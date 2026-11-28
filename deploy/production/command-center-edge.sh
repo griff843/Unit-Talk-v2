@@ -25,8 +25,14 @@
 #   command-center-edge.sh write   # reads env below, writes or removes over ssh
 #   command-center-edge.sh render  # prints what would be written, no ssh, secrets masked
 #
-# Env: CC_ENABLED, CC_PUBLIC, CC_DOMAIN, CC_ALLOWED_EMAILS, GOOGLE_CLIENT_ID,
-#      GOOGLE_CLIENT_SECRET, NEXTAUTH_SECRET, DEPLOY_USER, DEPLOY_HOST, DEPLOY_PATH
+# Env: CC_ENABLED, CC_PUBLIC, CC_DOMAIN, CC_ALLOWED_EMAILS, CC_GOOGLE_CLIENT_ID,
+#      CC_GOOGLE_CLIENT_SECRET, NEXTAUTH_SECRET, DEPLOY_USER, DEPLOY_HOST, DEPLOY_PATH
+#
+# The gate uses its OWN Google OAuth client ("Command Center (cc.unit-talk.com)",
+# GitHub secrets COMMAND_CENTER_GOOGLE_CLIENT_ID/SECRET). Smart Form's
+# GOOGLE_CLIENT_ID/SECRET are never read as a fallback; if they are present in
+# the environment (the deploy step shares it) and the CC id equals Smart Form's,
+# the script refuses.
 set -euo pipefail
 
 MODE="${1:-}"
@@ -62,11 +68,20 @@ if [ "${CC_ENABLED:-}" != 'true' ]; then
 fi
 
 missing=()
-for name in CC_DOMAIN CC_ALLOWED_EMAILS GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET NEXTAUTH_SECRET; do
+for name in CC_DOMAIN CC_ALLOWED_EMAILS CC_GOOGLE_CLIENT_ID CC_GOOGLE_CLIENT_SECRET NEXTAUTH_SECRET; do
   [ -n "${!name:-}" ] || missing+=("$name")
 done
 if [ ${#missing[@]} -gt 0 ]; then
   echo "::error::Command Center public edge is enabled but these values are empty: ${missing[*]}. Refusing to write a partial configuration." >&2
+  exit 1
+fi
+
+if [ -n "${GOOGLE_CLIENT_ID:-}" ] && [ "$CC_GOOGLE_CLIENT_ID" = "$GOOGLE_CLIENT_ID" ]; then
+  echo "::error::CC_GOOGLE_CLIENT_ID equals the Smart Form GOOGLE_CLIENT_ID. The Command Center edge must use its own OAuth client. Refusing." >&2
+  exit 1
+fi
+if [ -n "${GOOGLE_CLIENT_SECRET:-}" ] && [ "$CC_GOOGLE_CLIENT_SECRET" = "$GOOGLE_CLIENT_SECRET" ]; then
+  echo "::error::CC_GOOGLE_CLIENT_SECRET equals the Smart Form GOOGLE_CLIENT_SECRET. Refusing." >&2
   exit 1
 fi
 
@@ -105,8 +120,8 @@ fi
 
 env_file="$(printf '%s\n' \
   "OAUTH2_PROXY_PROVIDER=google" \
-  "OAUTH2_PROXY_CLIENT_ID=$GOOGLE_CLIENT_ID" \
-  "OAUTH2_PROXY_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET" \
+  "OAUTH2_PROXY_CLIENT_ID=$CC_GOOGLE_CLIENT_ID" \
+  "OAUTH2_PROXY_CLIENT_SECRET=$CC_GOOGLE_CLIENT_SECRET" \
   "OAUTH2_PROXY_COOKIE_SECRET=$cookie_secret" \
   "OAUTH2_PROXY_REDIRECT_URL=https://$CC_DOMAIN/oauth2/callback" \
   "OAUTH2_PROXY_WHITELIST_DOMAINS=$CC_DOMAIN" \

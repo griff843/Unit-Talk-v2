@@ -26,9 +26,13 @@ hostname behind Google sign-in.** This supersedes PM decision 7 (2026-09-24, int
 
 1. DNS: an `A` record for the chosen hostname (for example `cc.unit-talk.com`) pointing at the
    production host, the same address `picks.unit-talk.com` resolves to.
-2. Google Cloud console: on the OAuth client Smart Form already uses, add the authorised redirect URI
-   `https://<hostname>/oauth2/callback`.
-3. GitHub repository settings: secret `UNIT_TALK_COMMAND_CENTER_DOMAIN` = the hostname; secret
+2. Google Cloud console (project `unit-talk-507303`): a dedicated Web OAuth client,
+   "Command Center (cc.unit-talk.com)", with the authorised redirect URI
+   `https://<hostname>/oauth2/callback`. Smart Form keeps its own client and is not changed.
+3. GitHub repository settings: secrets `COMMAND_CENTER_GOOGLE_CLIENT_ID` and
+   `COMMAND_CENTER_GOOGLE_CLIENT_SECRET` = that dedicated client's ID and secret (the deploy refuses
+   if they are absent or equal Smart Form's `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`; there is no
+   fallback); secret `UNIT_TALK_COMMAND_CENTER_DOMAIN` = the hostname; secret
    `COMMAND_CENTER_ALLOWED_EMAILS` = the operator Google addresses, comma separated; variable
    `UNIT_TALK_COMMAND_CENTER_PUBLIC` = `true` (and `UNIT_TALK_COMMAND_CENTER_ENABLED` = `true`).
 4. Dispatch a production deploy. The promote job reloads Caddy and refuses to finish unless an

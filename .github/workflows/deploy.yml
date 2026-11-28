@@ -90,6 +90,11 @@ jobs:
           CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
           SECRET_UNIT_TALK_COMMAND_CENTER_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
           SECRET_COMMAND_CENTER_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # The edge has its OWN Google OAuth client (Command Center
+          # (cc.unit-talk.com), project unit-talk-507303). Smart Form keeps
+          # GOOGLE_CLIENT_ID/SECRET; the edge never falls back to them.
+          SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          SECRET_COMMAND_CENTER_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           missing=()
           test -n "$SECRET_SUPABASE_URL"              || missing+=(SUPABASE_URL)
@@ -163,8 +168,14 @@ jobs:
             edge_missing=()
             test -n "${SECRET_UNIT_TALK_COMMAND_CENTER_DOMAIN:-}" || edge_missing+=(UNIT_TALK_COMMAND_CENTER_DOMAIN)
             test -n "${SECRET_COMMAND_CENTER_ALLOWED_EMAILS:-}"   || edge_missing+=(COMMAND_CENTER_ALLOWED_EMAILS)
+            test -n "${SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID:-}"     || edge_missing+=(COMMAND_CENTER_GOOGLE_CLIENT_ID)
+            test -n "${SECRET_COMMAND_CENTER_GOOGLE_CLIENT_SECRET:-}" || edge_missing+=(COMMAND_CENTER_GOOGLE_CLIENT_SECRET)
             if [ ${#edge_missing[@]} -gt 0 ]; then
               echo "::error::UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true' but required secrets are not configured: ${edge_missing[*]}"
+              exit 1
+            fi
+            if [ "$SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID" = "${SECRET_GOOGLE_CLIENT_ID:-}" ]; then
+              echo "::error::COMMAND_CENTER_GOOGLE_CLIENT_ID equals the Smart Form GOOGLE_CLIENT_ID. The Command Center edge must use its own OAuth client."
               exit 1
             fi
             echo "{\"service\":\"deploy\",\"event\":\"command_center.public_edge.enabled\"}"
@@ -800,6 +811,9 @@ jobs:
           CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
           CC_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
           CC_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # Dedicated Command Center OAuth client; never the Smart Form one.
+          CC_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          CC_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           set -eu
           # Fail closed a second time at the point of use. The verify job checked
@@ -1633,6 +1647,9 @@ jobs:
           CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
           CC_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
           CC_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # Dedicated Command Center OAuth client; never the Smart Form one.
+          CC_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          CC_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           set -eu
           # Fail closed a second time at the point of use. The verify job checked

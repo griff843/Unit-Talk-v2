@@ -102,8 +102,8 @@ the canary and promote jobs. Present only when the repository variable
 
 ```
 OAUTH2_PROXY_PROVIDER=google
-OAUTH2_PROXY_CLIENT_ID=<GOOGLE_CLIENT_ID, shared with smart-form>
-OAUTH2_PROXY_CLIENT_SECRET=<GOOGLE_CLIENT_SECRET, shared with smart-form>
+OAUTH2_PROXY_CLIENT_ID=<COMMAND_CENTER_GOOGLE_CLIENT_ID, dedicated; never Smart Form's>
+OAUTH2_PROXY_CLIENT_SECRET=<COMMAND_CENTER_GOOGLE_CLIENT_SECRET, dedicated>
 OAUTH2_PROXY_COOKIE_SECRET=<HMAC-SHA256(NEXTAUTH_SECRET, "unit-talk/command-center-auth/cookie/v1"), base64url>
 OAUTH2_PROXY_REDIRECT_URL=https://<UNIT_TALK_COMMAND_CENTER_DOMAIN>/oauth2/callback
 OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE=/etc/oauth2-proxy/allowed-emails.txt
@@ -117,8 +117,11 @@ proxy can read it) and `caddy-sites/command-center.caddy` (the site template
 secret `UNIT_TALK_COMMAND_CENTER_DOMAIN`). With the variable off, all three are
 removed.
 
-The Google OAuth client must list `https://<UNIT_TALK_COMMAND_CENTER_DOMAIN>/oauth2/callback`
-as an authorised redirect URI.
+The dedicated Command Center Google OAuth client (project `unit-talk-507303`)
+must list `https://<UNIT_TALK_COMMAND_CENTER_DOMAIN>/oauth2/callback` as an
+authorised redirect URI. Smart Form's `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`
+are never used by the edge: the deploy and the script refuse when the dedicated
+secrets are absent or equal Smart Form's.
 
 ## The capper signing key is shared, deliberately
 
