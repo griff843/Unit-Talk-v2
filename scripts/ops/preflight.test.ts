@@ -548,7 +548,7 @@ test('preflight declares every module-level binding above its main() invocation'
   // `Cannot access 'WORK_ORDER_TIER_PATTERN' before initialization`, while
   // every import-based unit test passed, because importing never runs main().
   const lines = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8').split('\n');
-  const guard = lines.findIndex((line) => line.startsWith('if (import.meta.url === '));
+  const guard = lines.findIndex((line) => line.startsWith('if (') && line.includes('import.meta.url === '));
   assert.ok(guard > 0, 'the module-level main() invocation guard must exist');
   const late = lines
     .map((line, index) => ({ line, number: index + 1 }))
