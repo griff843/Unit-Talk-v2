@@ -6,7 +6,7 @@
 // for approval in "ask" mode (see below):
 //   - pushes that target the protected branch (default: main, master)
 //   - force pushes (--force, -f, --force-with-lease, +refspec)
-//   - bulk pushes (--all, --branches, --mirror)
+//   - bulk pushes (--all, --branches, --mirror, wildcard refspecs)
 //   - a bare `git push` / `git push origin HEAD` while on a protected branch
 // Everything else exits 0 silently so the normal permission flow applies.
 //
@@ -24,8 +24,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// currentBranch is a function so git is only asked when a push names no
-// branch (`git push`, `git push origin`, `git push origin HEAD`).
+// protectedBranches is an array, or a function of the target repository (see
+// below). currentBranch is a function so git is only asked when a push names
+// no branch (`git push`, `git push origin`, `git push origin HEAD`). Both
+// receive the `git -C` path parts of the push (empty when the push runs in the
+// session's own directory), so `git -C ../main-checkout push origin HEAD` is
+// judged against that checkout, not the session's.
 export function evaluateCommand(command, protectedBranches = defaultProtectedBranches(), currentBranch = () => null) {
   if (typeof command !== 'string' || !/\bgit\b/u.test(command) || !/\bpush\b/u.test(command)) {
     return { block: false };
@@ -34,49 +38,95 @@ export function evaluateCommand(command, protectedBranches = defaultProtectedBra
     const tokens = tokenize(segment);
     const gitIndex = tokens.findIndex((token) => /(^|[\\/])git(\.exe)?$/iu.test(token));
     if (gitIndex < 0) continue;
-    const pushIndex = tokens.indexOf('push', gitIndex + 1);
-    if (pushIndex < 0) continue;
-    const args = tokens.slice(pushIndex + 1);
+    const global = parseGitGlobals(tokens, gitIndex + 1);
+    if (tokens[global.subcommandIndex] !== 'push') continue;
+    const dirParts = global.dirParts;
+    const branches = typeof protectedBranches === 'function' ? protectedBranches(dirParts) : protectedBranches;
+    const block = (reason) => ({ block: true, reason, dirParts });
+    const { options, positional, repoFromOption } = parsePushArgs(tokens.slice(global.subcommandIndex + 1));
 
-    if (args.some((arg) => /^(--force(-with-lease)?(=.*)?|-f|--force-if-includes)$/u.test(arg) || /^-[a-z]*f[a-z]*$/u.test(arg))) {
-      return { block: true, reason: 'force push is blocked by agent-os-core git-guard. Push a new commit instead, or ask the owner.' };
+    if (options.some((arg) => /^(--force(-with-lease)?(=.*)?|-f|--force-if-includes)$/u.test(arg) || /^-[a-z]*f[a-z]*$/u.test(arg))) {
+      return block('force push is blocked by agent-os-core git-guard. Push a new commit instead, or ask the owner.');
     }
-    const bulk = args.find((arg) => arg === '--all' || arg === '--mirror' || arg === '--branches');
+    const bulk = options.find((arg) => arg === '--all' || arg === '--mirror' || arg === '--branches');
     if (bulk) {
-      return {
-        block: true,
-        reason: `"git push ${bulk}" can update protected branches and is blocked by agent-os-core git-guard. Push named feature branches instead.`,
-      };
+      return block(`"git push ${bulk}" can update protected branches and is blocked by agent-os-core git-guard. Push named feature branches instead.`);
     }
-    const positional = args.filter((arg) => !arg.startsWith('-'));
-    const refspecs = positional.slice(1);
+    const refspecs = repoFromOption ? positional : positional.slice(1);
     if (refspecs.length === 0) {
-      const branch = currentBranch();
-      if (branch && protectedBranches.includes(branch)) {
-        return {
-          block: true,
-          reason: `"git push" from protected branch "${branch}" is blocked by agent-os-core git-guard. Switch to a feature branch and open a pull request.`,
-        };
+      const branch = currentBranch(dirParts);
+      if (branch && branches.includes(branch)) {
+        return block(`"git push" from protected branch "${branch}" is blocked by agent-os-core git-guard. Switch to a feature branch and open a pull request.`);
       }
     }
     for (const refspec of refspecs) {
       if (refspec.startsWith('+')) {
-        return { block: true, reason: `force refspec "${refspec}" is blocked by agent-os-core git-guard.` };
+        return block(`force refspec "${refspec}" is blocked by agent-os-core git-guard.`);
       }
       let destination = refspec.includes(':') ? refspec.split(':').pop() : refspec;
+      if (destination.includes('*')) {
+        return block(`wildcard refspec "${refspec}" can update protected branches and is blocked by agent-os-core git-guard. Push named feature branches instead.`);
+      }
       if (destination === 'HEAD' || destination === '@') {
-        destination = currentBranch() ?? destination;
+        destination = currentBranch(dirParts) ?? destination;
       }
       const branch = destination.replace(/^refs\/heads\//u, '');
-      if (protectedBranches.includes(branch)) {
-        return {
-          block: true,
-          reason: `direct push to protected branch "${branch}" is blocked by agent-os-core git-guard. Push a feature branch and open a pull request.`,
-        };
+      if (branches.includes(branch)) {
+        return block(`direct push to protected branch "${branch}" is blocked by agent-os-core git-guard. Push a feature branch and open a pull request.`);
       }
     }
   }
   return { block: false };
+}
+
+// git's own options before the subcommand. Only -C changes which repository
+// the push acts on; the others are skipped with their values.
+function parseGitGlobals(tokens, index) {
+  const dirParts = [];
+  let i = index;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (token === '-C') {
+      if (tokens[i + 1] !== undefined) dirParts.push(tokens[i + 1]);
+      i += 2;
+    } else if (token === '-c' || token === '--git-dir' || token === '--work-tree' || token === '--namespace' || token === '--exec-path' || token === '--config-env') {
+      if (token === '--work-tree' && tokens[i + 1] !== undefined) dirParts.push(tokens[i + 1]);
+      i += 2;
+    } else if (token.startsWith('--work-tree=')) {
+      dirParts.push(token.slice('--work-tree='.length));
+      i += 1;
+    } else if (token.startsWith('-')) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return { subcommandIndex: i, dirParts };
+}
+
+// `git push` options that take their value as the next word. Without this,
+// `git push --receive-pack x origin` would read `origin` as a refspec.
+const PUSH_VALUE_OPTIONS = new Set(['--receive-pack', '--exec', '--repo', '-o', '--push-option']);
+
+function parsePushArgs(args) {
+  const options = [];
+  const positional = [];
+  let repoFromOption = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--') {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith('-')) {
+      options.push(arg);
+      if (arg === '--repo' || arg.startsWith('--repo=')) repoFromOption = true;
+      if (PUSH_VALUE_OPTIONS.has(arg)) i += 1;
+      continue;
+    }
+    positional.push(arg);
+  }
+  return { options, positional, repoFromOption };
 }
 
 function defaultProtectedBranches() {
@@ -162,13 +212,21 @@ function main() {
   }
   const cwd = typeof payload?.cwd === 'string' ? payload.cwd : process.cwd();
   const command = payload?.tool_input?.command;
-  // Only touch git and the policy file when the command could be a push.
-  const policy = typeof command === 'string' && /\bpush\b/u.test(command)
-    ? loadPolicy(readRepoRoot(cwd))
-    : { onViolation: 'block', protectedBranches: defaultProtectedBranches(), note: null };
-  if (policy.note) process.stderr.write(`agent-os-core git-guard: ${policy.note}\n`);
-  const result = evaluateCommand(command, policy.protectedBranches, () => readCurrentBranch(cwd));
-  const decision = decide(result, policy.onViolation);
+  const policies = new Map();
+  // Policy and branch come from the repository the push targets (`git -C`).
+  const policyFor = (dirParts = []) => {
+    const dir = path.resolve(cwd, ...dirParts);
+    if (!policies.has(dir)) {
+      const policy = loadPolicy(readRepoRoot(dir));
+      if (policy.note) process.stderr.write(`agent-os-core git-guard: ${policy.note}\n`);
+      policies.set(dir, policy);
+    }
+    return policies.get(dir);
+  };
+  const result = typeof command === 'string' && /\bpush\b/u.test(command)
+    ? evaluateCommand(command, (dirParts) => policyFor(dirParts).protectedBranches, (dirParts) => readCurrentBranch(path.resolve(cwd, ...dirParts)))
+    : { block: false };
+  const decision = decide(result, result.block ? policyFor(result.dirParts).onViolation : 'block');
   if (decision.stdout) process.stdout.write(decision.stdout);
   if (decision.stderr) process.stderr.write(decision.stderr);
   process.exit(decision.exitCode);

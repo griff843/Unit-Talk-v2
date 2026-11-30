@@ -29,7 +29,7 @@
     },
     {
       "path": ".claude/hooks/agent-os-git-guard.mjs",
-      "sha256": "0c3cc0a8253870b49f9aad3999ad28b27966654a046aa95dff43389e5936a4ed",
+      "sha256": "1ca1c4f7908110407649e53d68d48a56094ad09c7fccf00ce353b5946be4f2b0",
       "plugin": "agent-os-core"
     }
   ],
