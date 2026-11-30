@@ -22,6 +22,16 @@ const SCANNED_ROOTS = ['scripts', 'apps', 'packages'] as const;
 const SKIPPED_DIRS = new Set(['node_modules', 'dist', '.next', 'build', 'coverage', '.turbo']);
 const SOURCE_EXTENSIONS = new Set(['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']);
 
+/**
+ * Broken call sites that are deliberately left on `main`, with their exact count.
+ * `scripts/ci/file-scope-guard.ts` is a T1-floor path (`merge-risk.ts`), so fixing it
+ * needs its own T1 lane rather than riding in this T2 one. The count is a ratchet:
+ * a new broken site fails, and fixing this one without removing the entry fails too.
+ */
+const KNOWN_BROKEN: Readonly<Record<string, number>> = {
+  'scripts/ci/file-scope-guard.ts': 1,
+};
+
 /** Matches `import.meta.url === \`file://${process.argv[1]}\`` (either operand order). */
 const BROKEN_ENTRYPOINT_CHECK =
   /import\.meta\.url\s*===?\s*`file:\/\/\$\{\s*process\.argv\[1\]\s*\}`|`file:\/\/\$\{\s*process\.argv\[1\]\s*\}`\s*===?\s*import\.meta\.url/;
@@ -62,20 +72,31 @@ test('the broken form never matches the URL Node gives a Windows module', () => 
 });
 
 test('no script uses an entrypoint check that never matches on Windows', () => {
-  const offenders: string[] = [];
+  const found = new Map<string, string[]>();
   for (const root of SCANNED_ROOTS) {
     const absolute = path.join(REPO_ROOT, root);
     if (!fs.existsSync(absolute)) continue;
     for (const file of collectSourceFiles(absolute)) {
       if (file === fileURLToPath(import.meta.url)) continue;
-      for (const line of findBrokenChecks(fs.readFileSync(file, 'utf8'))) {
-        offenders.push(`${path.relative(REPO_ROOT, file).split(path.sep).join('/')}:${line}`);
-      }
+      const lines = findBrokenChecks(fs.readFileSync(file, 'utf8'));
+      if (lines.length === 0) continue;
+      const relative = path.relative(REPO_ROOT, file).split(path.sep).join('/');
+      found.set(relative, lines.map((line) => `${relative}:${line}`));
     }
   }
+  const unexpected = [...found].flatMap(([file, sites]) =>
+    sites.length === (KNOWN_BROKEN[file] ?? 0) ? [] : sites,
+  );
   assert.deepEqual(
-    offenders,
+    unexpected,
     [],
     'use `import.meta.url === pathToFileURL(process.argv[1]).href` (from node:url) instead',
   );
+  for (const [file, count] of Object.entries(KNOWN_BROKEN)) {
+    assert.equal(
+      found.get(file)?.length ?? 0,
+      count,
+      `${file} no longer has ${count} broken site(s): lower or remove its KNOWN_BROKEN entry`,
+    );
+  }
 });
