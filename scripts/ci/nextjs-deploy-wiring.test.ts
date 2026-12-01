@@ -18,6 +18,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+// The Command Center public-edge tests run under test:ops through this import,
+// so WORK-2026112501 does not need to touch the test:ops list in package.json.
+import './command-center-edge.test.ts';
 import { parse as parseYaml } from 'yaml';
 import { createTempWorkspace } from '../ops/temp-workspace.js';
 
