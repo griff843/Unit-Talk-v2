@@ -62,6 +62,24 @@ Changed files: 12
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
+Canonical gate, run on `8c7d0cda9` (code identical to `455d064ee`) in the lane worktree, staging target asserted (`xskgrzbteyqdufktjrjx`):
+
+```text
+$ pnpm verify        # exit 1, blocked only in test:live-db by a CI-only variable
+verify:static        # PASS (db-client-boundary, sync-check, system-alignment, automation-coverage, env:check, lint, type-check, build)
+pnpm test            # PASS (every suite)
+test:live-db
+  ci:assert-staging  # OK: target is the approved staging project xskgrzbteyqdufktjrjx
+  test:db            # 9 skipped: SUPABASE_ANON_KEY not configured locally
+  test:t1-proof:live # 1 fail:
+✖ WORK-2026103007 live staging: canonical authorization/release persists one outbox; Track Only and removed allowlist cannot enqueue
+  AssertionError [ERR_ASSERTION]: CI_FIXTURE_RUN_ID is required for cross-process fixture identity
+      at apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts:49:10
+# totals: 8,676 tests, 8,646 pass, 1 fail, 28 skipped, 1 todo
+```
+
+The failing assertion is a CI-only fixture-identity variable, not code in this diff. The full gate is not claimed green locally. CI's `verify` job, which runs the staging live-DB stage with that identity, passed on this PR head `8c7d0cda9`, as did `Writable DB proof (staging only)`.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge

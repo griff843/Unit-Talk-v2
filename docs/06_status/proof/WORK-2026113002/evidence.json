@@ -46,7 +46,13 @@
       "note": "No R-level artifacts are required for this diff."
     },
     "before_failure": "Run against main's versions of the five scripts, the new guard test fails and lists exactly file-scope-guard.ts:933, carry-forward-collect.ts:366, ci-dispatch-watchdog.ts:308, preflight.ts:521 and retention.ts:470. With this change it passes, with file-scope-guard.ts held at exactly 1 in KNOWN_BROKEN (T1-floor path, left for its own T1 lane).",
-    "windows_behavior": "On the Windows laptop, main's `pnpm ops:preflight` exits 0 and writes nothing because main() never runs; with this change (measured at 5e4fa6a6d, code identical) it reaches main(), runs its full check list and writes the result sidecar."
+    "windows_behavior": "On the Windows laptop, main's `pnpm ops:preflight` exits 0 and writes nothing because main() never runs; with this change (measured at 5e4fa6a6d, code identical) it reaches main(), runs its full check list and writes the result sidecar.",
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "Local run at 8c7d0cda9 (WSL lane worktree, staging target asserted xskgrzbteyqdufktjrjx): verify:static and every pnpm test suite passed; 8,676 tests, 8,646 pass, 1 fail, 28 skipped, 1 todo. The one failure is in test:live-db: t1-proof-work-2026103007-human-capper-delivery-live.test.ts:49 before() asserts CI_FIXTURE_RUN_ID, a CI-only fixture identity variable not set in a local shell; test:db skipped 9 tests because SUPABASE_ANON_KEY is not configured locally. CI's verify job (which includes the staging live-DB stage) passed on this PR head 8c7d0cda9 (check run 142682182403), as did Writable DB proof (staging only) (142666671517)."
+    }
   },
   "runtime_proof": {
     "claimed": false,
