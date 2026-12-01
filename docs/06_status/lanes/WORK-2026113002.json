@@ -8,7 +8,7 @@
   "branch": "claude/work-2026113002-entrypoint-portability",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1863",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026113002.md",
@@ -25,9 +25,9 @@
     "docs/06_status/proof/WORK-2026113002/evidence.json",
     "docs/06_status/proof/WORK-2026113002/verification.md"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-01T13:02:28.158Z",
-  "heartbeat_at": "2026-12-01T13:02:28.158Z",
+  "heartbeat_at": "2026-12-01T13:13:15.331Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026113002-entrypoint-portability.json",
