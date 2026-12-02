@@ -4,7 +4,7 @@
   "source_repo": "griff843/Agent-OS",
   "distribution": "vendored",
   "plugins": {
-    "agent-os-core": "0.2.0"
+    "agent-os-core": "0.2.1"
   },
   "files": [
     {
@@ -29,7 +29,7 @@
     },
     {
       "path": ".claude/hooks/agent-os-git-guard.mjs",
-      "sha256": "1ca1c4f7908110407649e53d68d48a56094ad09c7fccf00ce353b5946be4f2b0",
+      "sha256": "c292b21ff5826d8e59b9669a399d476f3f51fe75775609b386987f0a8ec61ef3",
       "plugin": "agent-os-core"
     }
   ],

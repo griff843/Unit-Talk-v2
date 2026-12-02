@@ -17,12 +17,12 @@
     "lint": {
       "command": "pnpm lint",
       "status": "PASS",
-      "note": "Exit 0 at 8046c3c80 in the lane worktree (WSL Ubuntu 24.04, node 24)."
+      "note": "Exit 0 at 8046c3c80 (0.2.0 hook; re-run on the re-pinned head recorded in verification.md) in the lane worktree (WSL Ubuntu 24.04, node 24)."
     },
     "type_check": {
       "command": "pnpm type-check",
       "status": "PASS",
-      "note": "Exit 0 at 8046c3c80 in the lane worktree."
+      "note": "Exit 0 at 8046c3c80 (0.2.0 hook; re-run on the re-pinned head recorded in verification.md) in the lane worktree."
     },
     "full_test": {
       "command": "pnpm test",
@@ -30,7 +30,7 @@
       "tests": 8248,
       "pass": 8234,
       "failures": 0,
-      "note": "Exit 0 at 8046c3c80 in the lane worktree; 13 skipped."
+      "note": "Exit 0 at 8046c3c80 (0.2.0 hook; re-run on the re-pinned head recorded in verification.md) in the lane worktree; 13 skipped."
     },
     "r_level": {
       "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
@@ -39,8 +39,14 @@
       "rules_matched": [],
       "note": "No R-level artifacts are required for this diff."
     },
-    "pinned_release": "The 7 adopted files are Agent-OS Core 0.2.0 from Agent-OS tag capabilities-2026.12.01 (2c4ecb0), vendored. `capabilities status --target .` at that tag reports no outdated, modified or missing files. They are byte-identical to the reviewed #1861 head 1cda023f2.",
-    "guard_behavior": "On main with pushes pointed at a local bare repo, the guard blocked 13 of 13 MUST_DENY cases from direct-main-push-guard.test.ts plus bare `git push` and `git push origin HEAD` on main, --all, --mirror and +refspec; it allowed 3 of 3 MUST_STILL_RUN pushes and lane-branch pushes."
+    "pinned_release": "The 7 adopted files are Agent-OS Core 0.2.1 from capabilities-2026.12.02 (Agent-OS main a795153, #30), vendored; `capabilities status --target .` reports no outdated, modified or missing files. Versus 0.2.0 (reviewed #1861 head 1cda023f2) only the hook and the lock changed.",
+    "guard_behavior": "Hook 0.2.1 with cwd on a main checkout blocks (exit 2): `git push origin 2>&1`, `git push origin # comment`, bare `git push`, `cd ../does-not-exist || git push`; from a lane checkout it blocks `cd ../<main checkout> && git push` and allows lane-branch pushes. Agent-OS hook suite: 36 tests pass.",
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "Local run at 8046c3c80 (WSL lane worktree, staging target asserted xskgrzbteyqdufktjrjx): verify:static PASS; pnpm test 8,511 tests, 8,497 pass, 0 fail. test:live-db: t1-proof-awaiting-approval.test.ts UTV2-1672 failed on a staging statement timeout in getPromotionBoardState (plus a knock-on fixture assertion); test:db skipped 9 (anon key not configured locally); later live-db files, including the one needing CI-only CI_FIXTURE_RUN_ID, did not run. This diff touches no application, database or test code. CI verify on the PR head is authoritative."
+    }
   },
   "runtime_proof": {
     "claimed": false,

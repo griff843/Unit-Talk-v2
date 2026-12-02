@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026113001
 
-Adopts Agent-OS Core 0.2.0 from the pinned Agent-OS release `capabilities-2026.12.01` as committed, repo-owned files.
+Adopts Agent-OS Core 0.2.1 from the pinned Agent-OS release `capabilities-2026.12.02` as committed, repo-owned files.
 
 | File | Change |
 |---|---|

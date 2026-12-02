@@ -9,13 +9,14 @@ Issue: WORK-2026113001
 Tier: T2
 Lane type: governance
 Branch: claude/work-2026113001-agent-os-core
-Code commit: 8046c3c800f902e92a5d912ba0ebf14e55dd1e8f (base `main` 415164ddc)
-result: pass. Lint, type-check and the full `pnpm test` exit 0; r-level-check PASS. The adopted files match the pinned Agent-OS release `capabilities-2026.12.01`.
+Code commit: 8046c3c800f902e92a5d912ba0ebf14e55dd1e8f (base `main` 415164ddc), re-pinned to agent-os-core 0.2.1 in the commit that adds this line
+result: pass. Lint, type-check and the full `pnpm test` exit 0; r-level-check PASS. The adopted files match the pinned Agent-OS release `capabilities-2026.12.02` (agent-os-core 0.2.1).
 
 ## ASSERTIONS:
 
-- [x] The 7 adopted files (`.claude/settings.json`, `.claude/hooks/agent-os-git-guard.mjs`, four `.agents/skills/*/SKILL.md` and `.agent-os/capabilities.lock.json`) are Agent-OS Core 0.2.0 from tag `capabilities-2026.12.01` (`2c4ecb0`). `capabilities status --target .` at that tag reports no outdated, modified or missing files.
-- [x] They are byte-identical to the reviewed #1861 head `1cda023f2`. `git diff --stat` over `.agent-os .agents .claude` is empty.
+- [x] The 7 adopted files (`.claude/settings.json`, `.claude/hooks/agent-os-git-guard.mjs`, the four `.agents/skills/*/SKILL.md` files and `.agent-os/capabilities.lock.json`) are Agent-OS Core 0.2.1 from `capabilities-2026.12.02` (Agent-OS `main` `a795153`, #30). Running `capabilities status --target .` from that commit reports no outdated, modified or missing files.
+- [x] The re-pin from 0.2.0 changes only the hook and the lock. The skills and `.claude/settings.json` are byte-identical to the reviewed #1861 head `1cda023f2`.
+- [x] The two Codex findings on this PR are fixed: redirections or comments after `git push origin`, and a `cd` into a checkout on `main` before a bare push. The follow-up Codex findings on Agent-OS #30 are also fixed: a failed `cd`, `pushd`/`popd`, and a subshell followed by a redirection.
 - [x] The guard blocks pushes to `main` that the existing deny rules miss (a bare `git push` and `git push origin HEAD` on `main`, `--all`, `--mirror`). It also blocks every `MUST_DENY` case in `direct-main-push-guard.test.ts`, and it allows every `MUST_STILL_RUN` push and lane-branch pushes.
 - [x] `.claude/settings.json` changes only by one appended `PreToolUse` entry. Permissions (39 deny / 3 ask) and the 11 existing hooks are unchanged.
 - [x] `pnpm lint`, `pnpm type-check` and `pnpm test` exit 0, and `scripts/ci/r-level-check.ts` passes with no rules matched.
@@ -23,8 +24,23 @@ result: pass. Lint, type-check and the full `pnpm test` exit 0; r-level-check PA
 ## EVIDENCE:
 
 ```text
-$ git diff --stat 1cda023f2 8046c3c80 -- .agent-os .agents .claude
+$ git diff --stat 1cda023f2 HEAD -- .agents .claude/settings.json
 (empty)
+
+$ node <agent-os@a795153>/scripts/capabilities.mjs status --target .
+{"ok":true,"code":"installed","plugins":{"agent-os-core":"0.2.1"},"outdated":[],"modified":[],"missing":[]}
+
+Hook process (0.2.1) run with cwd on a `main` checkout; exit 2 = blocked, 0 = allowed:
+  git push origin 2>&1                      => 2
+  git push origin # publish changes         => 2
+  git push                                  => 2
+  cd ../does-not-exist || git push          => 2
+  git push origin HEAD:claude/x-1           => 0
+From the lane checkout:
+  cd ../<main checkout> && git push          => 2
+  git push -u origin claude/work-2026113001-agent-os-core 2>&1  => 0
+
+Agent-OS hook suite at a795153: 36 tests pass (node --test plugins/agent-os-core/hooks/git-guard.test.mjs); Agent-OS `pnpm verify` exit 0 and CI verify green on ubuntu-latest and windows-latest.
 
 Guard on main, pushes pointed at a local bare repo:
   blocked 13/13 MUST_DENY cases from direct-main-push-guard.test.ts
@@ -57,7 +73,26 @@ Changed files: 12
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
-Canonical gate (`pnpm verify`) on `8046c3c80`: pending. The laptop run is in progress, and its result will be recorded here verbatim.
+The lint, type-check and test results above were measured with the 0.2.0 hook. The re-pin changes only `.claude/hooks/agent-os-git-guard.mjs` and the lock, and neither is imported by the workspace. The lane-worktree re-run on the re-pinned head is recorded below once it completes. CI `verify` runs the same commands on every head.
+
+Canonical gate, run on `8046c3c80` in the lane worktree (WSL Ubuntu 24.04, node 24), staging target asserted (`xskgrzbteyqdufktjrjx`):
+
+```text
+$ pnpm verify        # exit 1 after 351 s, blocked only in test:live-db
+verify:static        # PASS (db-client-boundary, sync-check, system-alignment, automation-coverage, env:check, lint, type-check, build)
+pnpm test            # PASS: 8,511 tests, 8,497 pass, 0 fail, 13 skipped, 1 todo
+test:live-db
+  ci:assert-staging  # OK: target is the approved staging project xskgrzbteyqdufktjrjx
+  test:db            # 9 skipped: SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY not configured
+  test:t1-proof:live # t1-proof-awaiting-approval.test.ts: 11 tests, 9 pass, 2 fail
+✖ UTV2-1672: a Track Only submission persists as track-only and creates no outbox row (12613.989215ms)
+  Error: Failed to query promotion board state: canceling statement due to statement timeout
+      at DatabasePickRepository.getPromotionBoardState (packages/db/src/runtime-repositories.ts:3929:13)
+✖ UTV2-1672: DatabaseOutboxRepository refuses to enqueue the persisted Track Only pick (62.900153ms)
+  AssertionError [ERR_ASSERTION]: the Track Only fixture must exist before the chokepoint is attacked
+```
+
+The first failure is a staging database statement timeout in `getPromotionBoardState`. The second fails only because the first never created its fixture. The same file passed in the WORK-2026113002 run. This diff touches no application, database or test code. Because the live-db files run chained with `&&`, the later files did not run, including the one that needs the CI-only `CI_FIXTURE_RUN_ID`. The full gate is not claimed green locally. CI's `verify` job, which runs the staging live-DB stage with the fixture identity, is the authoritative result for this head.
 
 ## Merge SHA Binding
 

@@ -34,15 +34,51 @@ export function evaluateCommand(command, protectedBranches = defaultProtectedBra
   if (typeof command !== 'string' || !/\bgit\b/u.test(command) || !/\bpush\b/u.test(command)) {
     return { block: false };
   }
-  for (const segment of splitCommands(command)) {
+  // Directory changes are tracked conservatively. The guard cannot know
+  // whether a `cd` succeeded, whether it ran inside a subshell, or what
+  // `popd`/`cd -` returned to, so instead of one "current" directory it keeps
+  // every directory the command could be in: the session's own directory plus
+  // each `cd`/`pushd`/`Set-Location` target. A push that depends on the
+  // current branch is judged in all of them and blocked if any is protected.
+  // `popd` and `cd -` only return to a directory already in the set. A change
+  // the guard cannot resolve (`cd ~`, `cd $VAR`) makes the directory unknown,
+  // and a branch-dependent push is then refused.
+  let candidates = [[]];
+  let cdUnknown = false;
+  for (const rawSegment of splitCommands(command)) {
+    // Subshell parentheses do not change what the guard tracks.
+    const segment = rawSegment.replace(/^\s*\(+/u, '').replace(/\)+(\s|$)/gu, '$1');
     const tokens = tokenize(segment);
+    const cd = parseDirectoryChange(tokens);
+    if (cd) {
+      if (cd.unknown) {
+        cdUnknown = true;
+      } else if (cd.dir !== null) {
+        const next = path.isAbsolute(cd.dir) ? [[cd.dir]] : candidates.map((parts) => [...parts, cd.dir]);
+        candidates = [...candidates, ...next].slice(0, MAX_CANDIDATES);
+        if (candidates.length >= MAX_CANDIDATES) cdUnknown = true;
+      }
+      continue;
+    }
     const gitIndex = tokens.findIndex((token) => /(^|[\\/])git(\.exe)?$/iu.test(token));
     if (gitIndex < 0) continue;
     const global = parseGitGlobals(tokens, gitIndex + 1);
     if (tokens[global.subcommandIndex] !== 'push') continue;
-    const dirParts = global.dirParts;
-    const branches = typeof protectedBranches === 'function' ? protectedBranches(dirParts) : protectedBranches;
-    const block = (reason) => ({ block: true, reason, dirParts });
+    const absoluteC = global.dirParts.some((part) => path.isAbsolute(part));
+    const dirs = absoluteC ? [global.dirParts] : candidates.map((parts) => [...parts, ...global.dirParts]);
+    const dirUnknown = cdUnknown && !absoluteC;
+    const branchesFor = (dirParts) => (typeof protectedBranches === 'function' ? protectedBranches(dirParts) : protectedBranches);
+    const block = (reason, dirParts = dirs[0]) => ({ block: true, reason, dirParts });
+    // The protected branch on the remote side, for pushes in this directory.
+    const protectedIn = (branch) => dirs.find((dirParts) => branchesFor(dirParts).includes(branch));
+    // The first directory whose checked-out branch is protected there.
+    const onProtected = () => {
+      for (const dirParts of dirs) {
+        const branch = currentBranch(dirParts);
+        if (branch && branchesFor(dirParts).includes(branch)) return { branch, dirParts };
+      }
+      return null;
+    };
     const { options, positional, repoFromOption } = parsePushArgs(tokens.slice(global.subcommandIndex + 1));
 
     if (options.some((arg) => /^(--force(-with-lease)?(=.*)?|-f|--force-if-includes)$/u.test(arg) || /^-[a-z]*f[a-z]*$/u.test(arg))) {
@@ -54,25 +90,36 @@ export function evaluateCommand(command, protectedBranches = defaultProtectedBra
     }
     const refspecs = repoFromOption ? positional : positional.slice(1);
     if (refspecs.length === 0) {
-      const branch = currentBranch(dirParts);
-      if (branch && branches.includes(branch)) {
-        return block(`"git push" from protected branch "${branch}" is blocked by agent-os-core git-guard. Switch to a feature branch and open a pull request.`);
+      if (dirUnknown) {
+        return block('"git push" without a refspec after a directory change the guard cannot resolve is blocked by agent-os-core git-guard. Name the branch to push, for example "git push origin <feature-branch>".');
+      }
+      const hit = onProtected();
+      if (hit) {
+        return block(`"git push" from protected branch "${hit.branch}" is blocked by agent-os-core git-guard. Switch to a feature branch and open a pull request.`, hit.dirParts);
       }
     }
     for (const refspec of refspecs) {
       if (refspec.startsWith('+')) {
         return block(`force refspec "${refspec}" is blocked by agent-os-core git-guard.`);
       }
-      let destination = refspec.includes(':') ? refspec.split(':').pop() : refspec;
+      const destination = refspec.includes(':') ? refspec.split(':').pop() : refspec;
       if (destination.includes('*')) {
         return block(`wildcard refspec "${refspec}" can update protected branches and is blocked by agent-os-core git-guard. Push named feature branches instead.`);
       }
       if (destination === 'HEAD' || destination === '@') {
-        destination = currentBranch(dirParts) ?? destination;
+        if (dirUnknown) {
+          return block(`"${refspec}" after a directory change the guard cannot resolve is blocked by agent-os-core git-guard. Name the branch to push instead of HEAD.`);
+        }
+        const hit = onProtected();
+        if (hit) {
+          return block(`direct push to protected branch "${hit.branch}" is blocked by agent-os-core git-guard. Push a feature branch and open a pull request.`, hit.dirParts);
+        }
+        continue;
       }
       const branch = destination.replace(/^refs\/heads\//u, '');
-      if (branches.includes(branch)) {
-        return block(`direct push to protected branch "${branch}" is blocked by agent-os-core git-guard. Push a feature branch and open a pull request.`);
+      const dirParts = protectedIn(branch);
+      if (dirParts) {
+        return block(`direct push to protected branch "${branch}" is blocked by agent-os-core git-guard. Push a feature branch and open a pull request.`, dirParts);
       }
     }
   }
@@ -106,6 +153,8 @@ function parseGitGlobals(tokens, index) {
 
 // `git push` options that take their value as the next word. Without this,
 // `git push --receive-pack x origin` would read `origin` as a refspec.
+const MAX_CANDIDATES = 16;
+
 const PUSH_VALUE_OPTIONS = new Set(['--receive-pack', '--exec', '--repo', '-o', '--push-option']);
 
 function parsePushArgs(args) {
@@ -193,13 +242,52 @@ function splitCommands(command) {
   return command.split(/&&|\|\||;|\||\r?\n/u);
 }
 
+// Splits a segment into words the way the shell would pass them to a
+// program: an unquoted `#` word starts a comment, and redirections (`2>&1`,
+// `> out.log`, `>>log`, `<in`, `&>/dev/null`) are not arguments, so neither
+// can be mistaken for a refspec.
+const REDIRECTION = /^(\d*|&)(>>?|<)(&\d+|&-)?$/u;
+const REDIRECTION_WITH_TARGET = /^(\d*|&)(>>?|<)(&?\S+)$/u;
+
 function tokenize(segment) {
   const tokens = [];
   const pattern = /"([^"]*)"|'([^']*)'|(\S+)/gu;
+  let skipNext = false;
   for (const match of segment.matchAll(pattern)) {
-    tokens.push(match[1] ?? match[2] ?? match[3]);
+    const quoted = match[1] ?? match[2];
+    if (quoted !== undefined) {
+      if (skipNext) { skipNext = false; continue; }
+      tokens.push(quoted);
+      continue;
+    }
+    const word = match[3];
+    if (skipNext) { skipNext = false; continue; }
+    if (word.startsWith('#')) break;
+    if (REDIRECTION.test(word)) {
+      // A bare operator (`>`, `2>`) takes the next word as its target;
+      // a descriptor duplication (`2>&1`) is complete on its own.
+      if (!/&(\d+|-)$/u.test(word)) skipNext = true;
+      continue;
+    }
+    if (REDIRECTION_WITH_TARGET.test(word)) continue;
+    tokens.push(word);
   }
   return tokens;
+}
+
+// `cd`, `pushd`, `chdir`, `Set-Location`/`sl` (PowerShell) and `cd /d` (cmd)
+// return { dir }; `popd`, `Pop-Location` and `cd -` return { dir: null }
+// (back to a directory already tracked); `cd ~` or `cd $VAR` return
+// { unknown: true }. Anything else returns null.
+function parseDirectoryChange(tokens) {
+  if (tokens.length === 0) return null;
+  if (/^(popd|pop-location|popl)$/iu.test(tokens[0])) return { dir: null };
+  if (!/^(cd|pushd|chdir|set-location|sl)$/iu.test(tokens[0])) return null;
+  const args = tokens.slice(1).filter((arg) => !/^(\/d|-path|-literalpath|--)$/iu.test(arg));
+  const dir = args[0];
+  if (dir === '-') return { dir: null };
+  if (!dir || dir.startsWith('~') || /[$%`*?]/u.test(dir)) return { unknown: true };
+  return { dir };
 }
 
 function main() {
