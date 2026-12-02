@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { loadEnvironment } from '@unit-talk/config';
 import { requireDelegationActive } from './delegation-state.js';
 import { readAllLeases } from './lease-registry.js';
@@ -484,7 +485,7 @@ function minimalFailureResult(
 // that exercise the throttle functions below) without re-running a full,
 // real preflight check as an import side effect. Matches the same pattern
 // scripts/ci/file-scope-guard.ts already uses for the same reason.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   void main()
     .then((exitCode) => {
       process.exitCode = exitCode;
