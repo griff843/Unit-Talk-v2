@@ -249,7 +249,7 @@ test('buildDispatchPlan blocks missing AC, singleton, forbidden, and capacity co
 
 test('parseWorkOrder reads tier, lane type, executor and acceptance criteria from a repo work order', () => {
   const body = [
-    '# WORK-2026112501 — Example governance change',
+    '# WORK-2026120201 — Example governance change',
     '',
     'Tier: T1 (mechanical floor: `.github/workflows/`) · Lane type: governance · Executor: claude',
     '',
@@ -261,7 +261,7 @@ test('parseWorkOrder reads tier, lane type, executor and acceptance criteria fro
     '',
     '- it is done',
   ].join('\n');
-  const parsed = parseWorkOrder('WORK-2026112501', body);
+  const parsed = parseWorkOrder('WORK-2026120201', body);
   assert.equal(parsed.title, 'Example governance change');
   assert.equal(parsed.tier, 'T1');
   assert.equal(parsed.lane_type, 'governance');

@@ -345,7 +345,7 @@ export function evaluateCloseoutTruthGate(input: CloseoutTruthGateInput): CheckR
 
   // C1: a lane recorded Done must carry a merge SHA, from the manifest or the
   // merged PR. The lane manifest is the only record of Done (tracker retired,
-  // WORK-2026112501).
+  // WORK-2026120201).
   if (manifestDone && !prMergeSha && !mergeSha) {
     fail('C1', 'manifest Done is not allowed without a merge SHA');
   } else {

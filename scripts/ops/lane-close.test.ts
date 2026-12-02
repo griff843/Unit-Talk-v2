@@ -4562,7 +4562,7 @@ test('UTV2-1828: the tolerant ordinary path also offers diff-summary.md, and its
 });
 
 // ---------------------------------------------------------------------------
-// Tracker retirement (WORK-2026112501). Closeout writes to no external tracker:
+// Tracker retirement (WORK-2026120201). Closeout writes to no external tracker:
 // an eligible close completes the issue from repo state alone.
 // ---------------------------------------------------------------------------
 

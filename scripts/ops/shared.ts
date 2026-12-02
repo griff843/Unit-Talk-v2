@@ -150,7 +150,7 @@ export interface LaneManifest {
   issue_id: string;
   /**
    * Legacy: the external tracker key a lane was opened against. The tracker
-   * was retired (WORK-2026112501); historical manifests keep the field as
+   * was retired (WORK-2026120201); historical manifests keep the field as
    * inert data and nothing reads it.
    */
   tracker_ref?: string | null;

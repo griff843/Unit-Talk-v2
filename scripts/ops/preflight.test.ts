@@ -327,7 +327,7 @@ test('readmission invalidates a prior token after terminal or infrastructure pre
 });
 
 // ---------------------------------------------------------------------------
-// Work-order preflight checks (tracker retired, WORK-2026112501).
+// Work-order preflight checks (tracker retired, WORK-2026120201).
 //
 // A legacy UTV2/UNI lane with no committed work order skips PL1-PL6 and stands
 // on the mechanical floor; any lane with a work order is checked against it.

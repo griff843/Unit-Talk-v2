@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { detectP0FromManifest } from './p0-detect.js';
 
 test('detectP0FromManifest: manifest declaring p0_protocol.required=true is P0', () => {
-  const result = detectP0FromManifest('work-2026112501', {
+  const result = detectP0FromManifest('work-2026120201', {
     exists: () => true,
     read: () => ({ p0_protocol: { required: true } }),
   });
-  assert.strictEqual(result.issue_id, 'WORK-2026112501');
+  assert.strictEqual(result.issue_id, 'WORK-2026120201');
   assert.strictEqual(result.is_p0, true);
   assert.strictEqual(result.source, 'manifest');
 });

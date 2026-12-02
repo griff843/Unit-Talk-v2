@@ -2943,7 +2943,7 @@ test('UTV2-1776: P10 fails closed when the GitHub merged-PR attestation is missi
 });
 
 // ---------------------------------------------------------------------------
-// Tracker retirement (WORK-2026112501): C1 and C7 read only the lane manifest
+// Tracker retirement (WORK-2026120201): C1 and C7 read only the lane manifest
 // and GitHub. Each control is proven by an input that makes it fail.
 // ---------------------------------------------------------------------------
 
