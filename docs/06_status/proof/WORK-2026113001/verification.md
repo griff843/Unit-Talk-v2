@@ -73,7 +73,17 @@ Changed files: 12
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
-The lint, type-check and test results above were measured with the 0.2.0 hook. The re-pin changes only `.claude/hooks/agent-os-git-guard.mjs` and the lock, and neither is imported by the workspace. The lane-worktree re-run on the re-pinned head is recorded below once it completes. CI `verify` runs the same commands on every head.
+Re-run on the re-pinned head `0243341f3fc6815dae892d42f8656dc86536b0c8` in the same lane worktree, after `git merge --ff-only`:
+
+```text
+$ pnpm lint          # exit 0
+$ pnpm type-check    # exit 0
+$ pnpm test          # exit 0
+# tests 8248
+# pass 8234
+# fail 0
+# skipped 13
+```
 
 Canonical gate, run on `8046c3c80` in the lane worktree (WSL Ubuntu 24.04, node 24), staging target asserted (`xskgrzbteyqdufktjrjx`):
 

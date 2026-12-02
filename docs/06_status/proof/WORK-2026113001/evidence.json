@@ -7,7 +7,7 @@
   "status": "pre_merge",
   "sha_binding": {
     "merge_sha": "pending merge",
-    "verified_source_sha": "8046c3c800f902e92a5d912ba0ebf14e55dd1e8f",
+    "verified_source_sha": "0243341f3fc6815dae892d42f8656dc86536b0c8",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "source_sha"
@@ -17,12 +17,12 @@
     "lint": {
       "command": "pnpm lint",
       "status": "PASS",
-      "note": "Exit 0 at 8046c3c80 (0.2.0 hook; re-run on the re-pinned head recorded in verification.md) in the lane worktree (WSL Ubuntu 24.04, node 24)."
+      "note": "Exit 0 at 8046c3c80 and again at 0243341f3 (re-pinned to 0.2.1)"
     },
     "type_check": {
       "command": "pnpm type-check",
       "status": "PASS",
-      "note": "Exit 0 at 8046c3c80 (0.2.0 hook; re-run on the re-pinned head recorded in verification.md) in the lane worktree."
+      "note": "Exit 0 at 8046c3c80 and again at 0243341f3 (re-pinned to 0.2.1)"
     },
     "full_test": {
       "command": "pnpm test",
@@ -30,7 +30,7 @@
       "tests": 8248,
       "pass": 8234,
       "failures": 0,
-      "note": "Exit 0 at 8046c3c80 (0.2.0 hook; re-run on the re-pinned head recorded in verification.md) in the lane worktree; 13 skipped."
+      "note": "Exit 0 at 8046c3c80 and again at 0243341f3 (re-pinned to 0.2.1)"
     },
     "r_level": {
       "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
