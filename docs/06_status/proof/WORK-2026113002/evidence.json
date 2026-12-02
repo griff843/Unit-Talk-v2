@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026113002",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "455d064ee3179803001f89f7e2b9a3506a6bba6e",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 at 455d064ee in the lane worktree (WSL Ubuntu 24.04, node 24)."
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 at 455d064ee in the lane worktree."
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 8248,
+      "pass": 8234,
+      "failures": 0,
+      "note": "Exit 0 at 455d064ee in the lane worktree; the 14 tests not counted as pass are skips or todos."
+    },
+    "focused_test": {
+      "command": "pnpm exec tsx --test scripts/ci/entrypoint-check-portability.test.ts scripts/ops/preflight.test.ts",
+      "status": "PASS",
+      "tests": 61,
+      "pass": 61,
+      "failures": 0
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "changed_files": 12,
+      "rules_matched": [],
+      "note": "No R-level artifacts are required for this diff."
+    },
+    "before_failure": "Run against main's versions of the five scripts, the new guard test fails and lists exactly file-scope-guard.ts:933, carry-forward-collect.ts:366, ci-dispatch-watchdog.ts:308, preflight.ts:521 and retention.ts:470. With this change it passes, with file-scope-guard.ts held at exactly 1 in KNOWN_BROKEN (T1-floor path, left for its own T1 lane).",
+    "windows_behavior": "On the Windows laptop, main's `pnpm ops:preflight` exits 0 and writes nothing because main() never runs; with this change (measured at 5e4fa6a6d, code identical) it reaches main(), runs its full check list and writes the result sidecar.",
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "Local run at 8c7d0cda9 (WSL lane worktree, staging target asserted xskgrzbteyqdufktjrjx): verify:static and every pnpm test suite passed; 8,676 tests, 8,646 pass, 1 fail, 28 skipped, 1 todo. The one failure is in test:live-db: t1-proof-work-2026103007-human-capper-delivery-live.test.ts:49 before() asserts CI_FIXTURE_RUN_ID, a CI-only fixture identity variable not set in a local shell; test:db skipped 9 tests because SUPABASE_ANON_KEY is not configured locally. CI's verify job (which includes the staging live-DB stage) passed on this PR head 8c7d0cda9 (check run 142682182403), as did Writable DB proof (staging only) (142666671517)."
+    }
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Static T2 ops-tooling change to script entrypoint guards only; no runtime, database, production, deployment or delivery path is touched."
+  }
+}
