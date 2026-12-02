@@ -24,5 +24,5 @@ After: their `main()` runs on every platform, and a test fails the build if the 
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 3d0055692b6d1aa093f7e46fb344f49ae4c5ca07
 PR: #1863

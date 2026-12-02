@@ -25,10 +25,10 @@
     "docs/06_status/proof/WORK-2026113002/evidence.json",
     "docs/06_status/proof/WORK-2026113002/verification.md"
   ],
-  "status": "merged",
+  "status": "done",
   "started_at": "2026-12-01T13:02:28.158Z",
-  "heartbeat_at": "2026-12-01T13:13:15.331Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-02T01:04:22.709Z",
+  "closed_at": "2026-12-02T01:04:22.709Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026113002-entrypoint-portability.json",
   "created_by": "claude",
@@ -41,6 +41,13 @@
         "ghost lane: PR https://github.com/griff843/Unit-Talk-v2/pull/1863 merged while manifest status was \"in_review\"; merge binding reconciled from GitHub and locks released. NOT closed — closing still requires a passing ops:truth-check."
       ],
       "runner": "ops:reconcile"
+    },
+    {
+      "checked_at": "2026-12-02T01:04:20.572Z",
+      "verdict": "pass",
+      "merge_sha": "3d0055692b6d1aa093f7e46fb344f49ae4c5ca07",
+      "failures": [],
+      "runner": "ops:lane-close"
     }
   ],
   "reopen_history": [],

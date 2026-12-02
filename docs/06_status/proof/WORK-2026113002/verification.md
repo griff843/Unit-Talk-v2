@@ -1,6 +1,6 @@
 # PROOF: WORK-2026113002
 
-MERGE_SHA: pending merge
+MERGE_SHA: 3d0055692b6d1aa093f7e46fb344f49ae4c5ca07
 
 > Pre-merge the merge row is intentionally the placeholder; the code commit below carries
 > the verified implementation identity. `post-merge-lane-close.yml` binds the merge SHA.
@@ -82,5 +82,5 @@ The failing assertion is a CI-only fixture-identity variable, not code in this d
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: #1863
+Merge SHA: `3d0055692b6d1aa093f7e46fb344f49ae4c5ca07`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1863
