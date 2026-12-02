@@ -1,0 +1,213 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026113002
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026113002
+  objective: Replace the broken check in the four non-T1 scripts with
+    `process.argv[1] && import.meta.url ===
+    pathToFileURL(process.argv[1]).href`, and add a guard so the broken form
+    cannot return (core invariant 11).
+  acceptance_criteria:
+    - "`scripts/ops/preflight.ts`, `scripts/ops/carry-forward-collect.ts`,
+      `scripts/ops/ci-dispatch-watchdog.ts` and `scripts/warehouse/retention.ts`
+      use the portable check. No other line of them changes."
+    - "`scripts/ci/entrypoint-check-portability.test.ts` (in `test:ops`) scans
+      `scripts/`, `apps/` and `packages/` and fails on the broken form. Against
+      `main` it reports the four fixed call sites. With this change it passes,
+      with `scripts/ci/file-scope-guard.ts` held at exactly 1 in its
+      `KNOWN_BROKEN` ledger."
+    - "`preflight.test.ts`'s binding-order test still finds the `main()` guard
+      (its locator matched the old text literally)."
+    - Running `tsx scripts/ops/preflight.ts` directly still reaches `main()` on
+      Linux.
+    - "On the Windows laptop, `pnpm ops:preflight` on this branch reaches
+      `main()` and writes its result sidecar. Verified 2026-11-30 at
+      `5e4fa6a6d`: it exited 3 (INFRA) with a full check list, where `main`
+      exits 0 and writes nothing. A Windows token additionally needs local.env
+      and a Windows-green `pnpm test` (`scripts/ops-brief.test.ts` spawns
+      `tsx.cmd` without a shell), which is out of scope here."
+    - "`pnpm lint`, `pnpm type-check` and `pnpm test` exit 0."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria:
+    - Proposal PR open with exact-head CI green. No `executor-result/v1`
+      self-attestation is posted, because that would satisfy the T2 merge gate
+      without Griff. Merge waits for Griff.
+  unmapped_sections:
+    - >-
+      WORK-2026113002 — Make ops script entrypoint checks work on Windows
+      (proposal)
+
+      Tier: T2 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-11-30, chose "Small Windows-fix PR first" to unblock the
+      lane manifest for WORK-2026113001 (#1861): a separate small PR fixing the
+      entrypoint checks, approved by Griff before the #1861 lane starts.
+
+      - `scripts/ops/preflight.ts` is lane tooling, so this is a proposal PR on
+      its own and is not merged without Griff's approval artifact. It changes no
+      lane policy: on Linux and macOS every check below resolves exactly as
+      before.
+
+
+      ## Finding
+
+
+      On a Windows checkout (laptop, 2026-11-30, `main` `5c341eaf4`), `pnpm
+      ops:preflight WORK-2026113001` exits 0 and writes no token. The entrypoint
+      check `import.meta.url === \`file://${process.argv[1]}\`` compares
+      `file:///C:/…/preflight.ts` with `file://C:\…\preflight.ts`, never
+      matches, and `main()` never runs. Five scripts carry that check.
+      `scripts/ci/file-scope-guard.ts` is one of them, but it is a T1-floor path
+      (`merge-risk.ts`), so this T2 lane leaves it and the guard pins it in a
+      ratchet ledger for its own T1 lane. `lane-start.ts` and most other scripts
+      already use a portable form, for example `import.meta.url ===
+      pathToFileURL(process.argv[1]).href` in `scripts/ops/canonical-health.ts`.
+
+
+      ## File scope
+
+
+      - `scripts/ops/preflight.ts`
+
+      - `scripts/ops/preflight.test.ts`
+
+      - `scripts/ops/carry-forward-collect.ts`
+
+      - `scripts/ops/ci-dispatch-watchdog.ts`
+
+      - `scripts/warehouse/retention.ts`
+
+      - `scripts/ci/entrypoint-check-portability.test.ts`
+
+      - `package.json`
+
+      - `.ops/work/WORK-2026113002.md`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026113002.md
+    title: WORK-2026113002 — Make ops script entrypoint checks work on Windows
+      (proposal)
+    description: >-
+      # WORK-2026113002 — Make ops script entrypoint checks work on Windows
+      (proposal)
+
+
+      Tier: T2 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-11-30, chose "Small Windows-fix PR first" to unblock the
+      lane manifest for WORK-2026113001 (#1861): a separate small PR fixing the
+      entrypoint checks, approved by Griff before the #1861 lane starts.
+
+      - `scripts/ops/preflight.ts` is lane tooling, so this is a proposal PR on
+      its own and is not merged without Griff's approval artifact. It changes no
+      lane policy: on Linux and macOS every check below resolves exactly as
+      before.
+
+
+      ## Finding
+
+
+      On a Windows checkout (laptop, 2026-11-30, `main` `5c341eaf4`), `pnpm
+      ops:preflight WORK-2026113001` exits 0 and writes no token. The entrypoint
+      check `import.meta.url === \`file://${process.argv[1]}\`` compares
+      `file:///C:/…/preflight.ts` with `file://C:\…\preflight.ts`, never
+      matches, and `main()` never runs. Five scripts carry that check.
+      `scripts/ci/file-scope-guard.ts` is one of them, but it is a T1-floor path
+      (`merge-risk.ts`), so this T2 lane leaves it and the guard pins it in a
+      ratchet ledger for its own T1 lane. `lane-start.ts` and most other scripts
+      already use a portable form, for example `import.meta.url ===
+      pathToFileURL(process.argv[1]).href` in `scripts/ops/canonical-health.ts`.
+
+
+      ## Objective
+
+
+      Replace the broken check in the four non-T1 scripts with `process.argv[1]
+      && import.meta.url === pathToFileURL(process.argv[1]).href`, and add a
+      guard so the broken form cannot return (core invariant 11).
+
+
+      ## Acceptance Criteria
+
+
+      - `scripts/ops/preflight.ts`, `scripts/ops/carry-forward-collect.ts`,
+      `scripts/ops/ci-dispatch-watchdog.ts` and `scripts/warehouse/retention.ts`
+      use the portable check. No other line of them changes.
+
+      - `scripts/ci/entrypoint-check-portability.test.ts` (in `test:ops`) scans
+      `scripts/`, `apps/` and `packages/` and fails on the broken form. Against
+      `main` it reports the four fixed call sites. With this change it passes,
+      with `scripts/ci/file-scope-guard.ts` held at exactly 1 in its
+      `KNOWN_BROKEN` ledger.
+
+      - `preflight.test.ts`'s binding-order test still finds the `main()` guard
+      (its locator matched the old text literally).
+
+      - Running `tsx scripts/ops/preflight.ts` directly still reaches `main()`
+      on Linux.
+
+      - On the Windows laptop, `pnpm ops:preflight` on this branch reaches
+      `main()` and writes its result sidecar. Verified 2026-11-30 at
+      `5e4fa6a6d`: it exited 3 (INFRA) with a full check list, where `main`
+      exits 0 and writes nothing. A Windows token additionally needs local.env
+      and a Windows-green `pnpm test` (`scripts/ops-brief.test.ts` spawns
+      `tsx.cmd` without a shell), which is out of scope here.
+
+      - `pnpm lint`, `pnpm type-check` and `pnpm test` exit 0.
+
+
+      ## File scope
+
+
+      - `scripts/ops/preflight.ts`
+
+      - `scripts/ops/preflight.test.ts`
+
+      - `scripts/ops/carry-forward-collect.ts`
+
+      - `scripts/ops/ci-dispatch-watchdog.ts`
+
+      - `scripts/warehouse/retention.ts`
+
+      - `scripts/ci/entrypoint-check-portability.test.ts`
+
+      - `package.json`
+
+      - `.ops/work/WORK-2026113002.md`
+
+
+      ## Exit Criteria
+
+
+      - Proposal PR open with exact-head CI green. No `executor-result/v1`
+      self-attestation is posted, because that would satisfy the T2 merge gate
+      without Griff. Merge waits for Griff.
+    captured_at: 2026-12-01T13:02:08.948Z
+    description_sha256: 6361ef7461ba1c76b4cfd0350c8f85a17c7a7d3db9229e881e9990741ca123de
+  contract_hash: 1a33d37c21316311a67a1d94f83f8caf6c69eaecd9f6452be6b993fe28f102f8
