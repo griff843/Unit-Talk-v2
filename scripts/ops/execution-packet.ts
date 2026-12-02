@@ -89,7 +89,7 @@ export interface TaskContract {
      *                              value or `.ops/work/<ID>.md`. The only
      *                              source new contracts are built from.
      *   'linear-issue-snapshot' -- legacy: captured from the retired external
-     *                              tracker (WORK-2026120201). Still accepted
+     *                              tracker (WORK-2026120210). Still accepted
      *                              so contracts persisted before retirement
      *                              keep validating; never produced any more.
      */
@@ -1333,7 +1333,7 @@ export function buildSyncYmlWithTaskContract(
 
 /**
  * Every lane's task contract is a repo work order at `.ops/work/<ID>.md`
- * (tracker retired, WORK-2026120201). A missing one is a refusal that names the
+ * (tracker retired, WORK-2026120210). A missing one is a refusal that names the
  * file to write, never a fallback to another source.
  */
 export function missingWorkOrderError(issueId: string): Error {

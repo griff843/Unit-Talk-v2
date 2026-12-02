@@ -10,7 +10,7 @@ Schema version: `execution-packet-v1`
 
 | Field | Type | Description |
 |---|---|---|
-| `issue_id` | `string` | Work order identifier such as `WORK-2026120201` (legacy lanes: `UTV2-969`). |
+| `issue_id` | `string` | Work order identifier such as `WORK-2026120210` (legacy lanes: `UTV2-969`). |
 | `title` | `string` | Human-facing issue title. If the manifest does not carry a title field, generators may fall back to the issue ID. |
 | `project` | `string` | Project name for the lane. Current generators use `Unit Talk V2`. |
 | `tier` | `string` | Lane tier, typically `T1`, `T2`, or `T3`. |

@@ -1262,7 +1262,7 @@ function runManifestOwnershipChecks(
 }
 
 /**
- * Work-order checks for every lane (tracker retired, WORK-2026120201).
+ * Work-order checks for every lane (tracker retired, WORK-2026120210).
  *
  * A `WORK-###` lane, or any lane whose work order is committed at
  * `.ops/work/<ID>.md`, runs the full PL1-PL6 work-order checks. A legacy

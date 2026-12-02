@@ -7,7 +7,7 @@
  * the daily digest, scope suggestion) reads these files instead.
  *
  * A work order carries a header line, e.g.
- *   `# WORK-2026120201 — Short work title`
+ *   `# WORK-2026120210 — Short work title`
  *   `Tier: T1 (mechanical floor: ...) · Lane type: governance · Executor: claude`
  * followed by the sections `buildTaskContract` parses (Objective, Acceptance
  * Criteria, Guardrails, Non-goals, Required Evidence, Exit Criteria).
