@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026113001",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": "pending merge",
+    "verified_source_sha": "8046c3c800f902e92a5d912ba0ebf14e55dd1e8f",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "source_sha"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 at 8046c3c80 in the lane worktree (WSL Ubuntu 24.04, node 24)."
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 at 8046c3c80 in the lane worktree."
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 8248,
+      "pass": 8234,
+      "failures": 0,
+      "note": "Exit 0 at 8046c3c80 in the lane worktree; 13 skipped."
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "changed_files": 12,
+      "rules_matched": [],
+      "note": "No R-level artifacts are required for this diff."
+    },
+    "pinned_release": "The 7 adopted files are Agent-OS Core 0.2.0 from Agent-OS tag capabilities-2026.12.01 (2c4ecb0), vendored. `capabilities status --target .` at that tag reports no outdated, modified or missing files. They are byte-identical to the reviewed #1861 head 1cda023f2.",
+    "guard_behavior": "On main with pushes pointed at a local bare repo, the guard blocked 13 of 13 MUST_DENY cases from direct-main-push-guard.test.ts plus bare `git push` and `git push origin HEAD` on main, --all, --mirror and +refspec; it allowed 3 of 3 MUST_STILL_RUN pushes and lane-branch pushes."
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Static T2 agent-tooling change: one appended Claude Code PreToolUse hook, four Codex skill files and an install lock. No runtime, database, production, deployment or delivery path is touched."
+  }
+}
