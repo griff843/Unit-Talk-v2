@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026113002",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T2",
+  "worktree_path": "/home/griff/projects/Unit-Talk-v2/.out/worktrees/claude__work-2026113002-entrypoint-portability",
+  "branch": "claude/work-2026113002-entrypoint-portability",
+  "base_branch": "main",
+  "commit_sha": "3d0055692b6d1aa093f7e46fb344f49ae4c5ca07",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1863",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026113002.md",
+    "package.json",
+    "scripts/ci/entrypoint-check-portability.test.ts",
+    "scripts/ops/carry-forward-collect.ts",
+    "scripts/ops/ci-dispatch-watchdog.ts",
+    "scripts/ops/preflight.test.ts",
+    "scripts/ops/preflight.ts",
+    "scripts/warehouse/retention.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026113002/diff-summary.md",
+    "docs/06_status/proof/WORK-2026113002/evidence.json",
+    "docs/06_status/proof/WORK-2026113002/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-01T13:02:28.158Z",
+  "heartbeat_at": "2026-12-02T01:04:22.709Z",
+  "closed_at": "2026-12-02T01:04:22.709Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026113002-entrypoint-portability.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-02T00:51:33.130Z",
+      "verdict": "fail",
+      "merge_sha": "3d0055692b6d1aa093f7e46fb344f49ae4c5ca07",
+      "failures": [
+        "ghost lane: PR https://github.com/griff843/Unit-Talk-v2/pull/1863 merged while manifest status was \"in_review\"; merge binding reconciled from GitHub and locks released. NOT closed — closing still requires a passing ops:truth-check."
+      ],
+      "runner": "ops:reconcile"
+    },
+    {
+      "checked_at": "2026-12-02T01:04:20.572Z",
+      "verdict": "pass",
+      "merge_sha": "3d0055692b6d1aa093f7e46fb344f49ae4c5ca07",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/projects/Unit-Talk-v2/.out/worktrees/claude__work-2026113002-entrypoint-portability",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}

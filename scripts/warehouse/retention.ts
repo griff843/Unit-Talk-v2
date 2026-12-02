@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { assertPostgresConnectionAllowed } from '@unit-talk/db/privileged-client-boundary';
 
@@ -467,7 +468,7 @@ export async function runRetentionCli(
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   runRetentionCli()
     .then((result) =>
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`),
