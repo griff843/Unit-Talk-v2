@@ -6,7 +6,7 @@
   "proof_profile": "static",
   "status": "pre_merge",
   "sha_binding": {
-    "merge_sha": "pending merge",
+    "merge_sha": null,
     "verified_source_sha": "0243341f3fc6815dae892d42f8656dc86536b0c8",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",

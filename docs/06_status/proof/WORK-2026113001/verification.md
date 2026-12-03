@@ -112,6 +112,10 @@ PM verdict (comment 7367865637) approved head `350feab67` and asked that the bra
 
 The first update (`ba938e835`) passed every required check: `verify`, `Writable DB proof (staging only)`, Merge Gate, P0 Protocol and the runtime verifier. Readiness Regression Gate was neutral, which means the debt was inherited and not caused by this PR. `main` then moved by #1866 (`ed1d441d9`, WORK-2026120202: the `ops:brief` test on Windows), so the branch was updated again. That second merge commit, which carries this paragraph, adds only #1866's files. None of them is in this lane's scope.
 
+GitHub's update-branch then produced `dc99805` (main at `2c4038e`) and `0dc6dc3` (main at `4b5300465`, another readiness-ledger refresh). On `dc99805`, `Writable DB proof (staging only)` first failed on a staging statement timeout in test 38 (main at `2c4038e` failed the same test the same way). The one allowed re-run passed and `verify` went green. Neither failure is waived.
+
+The executor-result posted for `0dc6dc3` failed validation because `evidence.json` declared `sha_binding.merge_sha` as the string "pending merge". The pre-merge contract requires an explicit `null` there. The commit that carries this paragraph sets it to `null` and changes nothing else. `proof-schema.ts proof-identity --phase pre-merge` now reports no failures, with provenance anchor `0243341f3`.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge
