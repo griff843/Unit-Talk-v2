@@ -50,6 +50,16 @@ pnpm test          exit 0  (8,251 tests: 8,237 pass, 0 fail, 13 skipped)
 npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD   Verdict: PASS, no rules matched
 ```
 
+`pnpm verify` at 6943cb4a7 (exit 1 in 347s): `verify:static` passed. `ci:assert-staging` printed `OK: target is the approved staging project xskgrzbteyqdufktjrjx`. Totals were 8,534 tests, 8,510 pass and 1 fail. The single failure is a staging statement timeout in live-DB code this diff does not touch:
+
+```
+✖ UTV2-519 atomic rollback: mismatched fromState leaves picks.status and pick_lifecycle untouched (10415.306318ms)
+  Error: Failed to query promotion board state: canceling statement due to statement timeout
+      at DatabasePickRepository.getPromotionBoardState (packages/db/src/runtime-repositories.ts:3929:13)
+```
+
+The same board query ran in 221 ms against staging earlier the same day, so this timeout is intermittent staging load and not something this lane changed. Live-DB proof is deferred to the staging CI run on the PR head.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge

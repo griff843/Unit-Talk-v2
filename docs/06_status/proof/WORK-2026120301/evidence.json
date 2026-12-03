@@ -51,6 +51,12 @@
       "changed_files": 7,
       "rules_matched": [],
       "note": "No R-level artifacts are required for this diff."
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "Local run at 6943cb4a7 (WSL lane worktree, staging target asserted xskgrzbteyqdufktjrjx), 347s: verify:static PASS; 8,534 tests, 8,510 pass, 1 fail. The one failure is live-DB test UTV2-519 in apps/api/src/t1-proof-awaiting-approval.test.ts: \"Failed to query promotion board state: canceling statement due to statement timeout\" in DatabasePickRepository.getPromotionBoardState. That is a staging-load timeout in code this diff does not touch; the same query ran in 221 ms against staging minutes earlier. CI verify on the PR head is authoritative."
     }
   },
   "runtime_proof": {
