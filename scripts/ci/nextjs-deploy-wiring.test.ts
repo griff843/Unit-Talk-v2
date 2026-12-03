@@ -2091,3 +2091,22 @@ test('deploy.yml wires the dedicated secrets into the verify inventory and both 
   assert.match(wf, /edge_missing\+=\(COMMAND_CENTER_GOOGLE_CLIENT_SECRET\)/);
   assert.ok(!/CC_GOOGLE_CLIENT_(ID|SECRET): \$\{\{ secrets\.GOOGLE_/.test(wf), 'never mapped from Smart Form secrets');
 });
+
+test('every deploy.yml run block is valid bash (a syntax error would fail every deploy, even with the edge off)', () => {
+  const wf = parseYaml(readFileSync(resolve(ROOT, '.github/workflows/deploy.yml'), 'utf8')) as {
+    jobs: Record<string, { steps?: Array<{ name?: string; run?: string; shell?: string }> }>;
+  };
+  let checked = 0;
+  const broken: string[] = [];
+  for (const [jobName, job] of Object.entries(wf.jobs)) {
+    for (const step of job.steps ?? []) {
+      if (!step.run) continue;
+      if (step.shell && !/\b(bash|sh)\b/.test(step.shell)) continue;
+      checked += 1;
+      const parsed = spawnSync('bash', ['-n'], { input: step.run, encoding: 'utf8' });
+      if (parsed.status !== 0) broken.push(`${jobName} / ${step.name ?? '(unnamed)'}: ${parsed.stderr.trim()}`);
+    }
+  }
+  assert.ok(checked > 0, 'no run blocks found in deploy.yml');
+  assert.deepEqual(broken, []);
+});

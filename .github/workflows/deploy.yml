@@ -1007,7 +1007,7 @@ jobs:
           CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
         run: |
           set -eu
-          compose_profile="
+          compose_profile=""
           if [ "${CC_ENABLED:-}" = 'true' ]; then
             compose_profile="--profile command-center"
             if [ "${CC_PUBLIC:-}" = 'true' ]; then
@@ -1839,7 +1839,7 @@ jobs:
           CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
         run: |
           set -eu
-          compose_profile="
+          compose_profile=""
           if [ "${CC_ENABLED:-}" = 'true' ]; then
             compose_profile="--profile command-center"
             if [ "${CC_PUBLIC:-}" = 'true' ]; then
