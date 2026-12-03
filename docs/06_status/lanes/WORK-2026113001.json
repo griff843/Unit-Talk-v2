@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/projects/Unit-Talk-v2/.out/worktrees/claude__work-2026113001-agent-os-core",
   "branch": "claude/work-2026113001-agent-os-core",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "8882bb86fd12476d802d8cac436a1750ba02b3e9",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1865",
   "files_changed": [],
   "file_scope_lock": [
@@ -25,14 +25,22 @@
     "docs/06_status/proof/WORK-2026113001/evidence.json",
     "docs/06_status/proof/WORK-2026113001/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-02T01:10:35.672Z",
-  "heartbeat_at": "2026-12-02T01:18:26.121Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-03T08:11:47.068Z",
+  "closed_at": "2026-12-03T08:11:47.068Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026113001-agent-os-core.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-03T08:11:44.194Z",
+      "verdict": "pass",
+      "merge_sha": "8882bb86fd12476d802d8cac436a1750ba02b3e9",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

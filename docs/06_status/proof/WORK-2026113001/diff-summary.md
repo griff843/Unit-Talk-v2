@@ -17,5 +17,5 @@ Adopts Agent-OS Core 0.2.1 from the pinned Agent-OS release `capabilities-2026.1
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 8882bb86fd12476d802d8cac436a1750ba02b3e9
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1865

@@ -1,6 +1,6 @@
 # PROOF: WORK-2026113001
 
-MERGE_SHA: pending merge
+MERGE_SHA: 8882bb86fd12476d802d8cac436a1750ba02b3e9
 
 > Pre-merge the merge row is intentionally the placeholder; the code commit below carries
 > the verified implementation identity. `post-merge-lane-close.yml` binds the merge SHA.
@@ -118,5 +118,5 @@ The executor-result posted for `0dc6dc3` failed validation because `evidence.jso
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `8882bb86fd12476d802d8cac436a1750ba02b3e9`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1865
