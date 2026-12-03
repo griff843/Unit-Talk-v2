@@ -104,12 +104,29 @@ jobs:
                 'Executor Result Validator': { path: '.github/workflows/executor-result-validator.yml', event: 'pull_request', conclusion: 'success', targets: ['merge'] },
                 'Merge Gate': { path: '.github/workflows/merge-gate.yml', event: 'pull_request_review', conclusion: null, targets: ['merge'] },
               };
+              // These exact identities complete routinely but never carry a refresh
+              // signal: CI also runs on protected-main pushes, and Merge Gate's own
+              // pull_request runs are the retry target (accepting them would loop).
+              // They end the job without any read or mutation instead of failing it,
+              // so the broker stays green on main. Any other identity still refuses.
+              const nonSignals = {
+                'CI': { path: '.github/workflows/ci.yml', event: 'push' },
+                'Merge Gate': { path: '.github/workflows/merge-gate.yml', event: 'pull_request' },
+              };
+              const ignored = nonSignals[run.name];
+              if (ignored && run.path === ignored.path && run.event === ignored.event) {
+                core.info(`${run.name} ${run.event} run ${run.id} is not a refresh signal; no retry requested.`);
+                return;
+              }
               const expected = trustedSignals[run.name];
               if (!expected || run.path !== expected.path || run.event !== expected.event) {
                 throw new Error(`Untrusted workflow_run identity ${run.name}/${run.path}/${run.event}; refusing refresh.`);
               }
               if (expected.conclusion && run.conclusion !== expected.conclusion) {
-                throw new Error(`Trusted workflow_run ${run.id} concluded ${run.conclusion}; refusing refresh.`);
+                // An unsuccessful upstream run already reports its own failure on the
+                // PR; there is nothing to carry forward, so end without mutation.
+                core.info(`Trusted workflow_run ${run.id} concluded ${run.conclusion}; refusing refresh, no retry requested.`);
+                return;
               }
               let linkedPulls = Array.isArray(run.pull_requests) ? run.pull_requests : [];
               if (linkedPulls.length === 0 && run.event === 'pull_request_review') {
