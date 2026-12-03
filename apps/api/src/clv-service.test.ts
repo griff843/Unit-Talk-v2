@@ -1033,6 +1033,142 @@ test('computeCLVOutcome returns missing_closing_line diagnostics with available 
   assert.deepEqual(outcome.availableMarkets, ['rebounds-all-game-ou']);
 });
 
+test('market-mismatch diagnostic reads only the event-scoped, partition-prunable offer window', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const participant = await repositories.participants.upsertByExternalId({
+    externalId: 'PLAYER_3',
+    displayName: 'Player Three',
+    participantType: 'player',
+    sport: 'NBA',
+    league: 'NBA',
+    metadata: {},
+  });
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'evt-3',
+    sportId: 'NBA',
+    eventName: 'Mismatch Event',
+    eventDate: '2026-03-28',
+    status: 'scheduled',
+    metadata: {
+      starts_at: '2026-03-28T23:00:00.000Z',
+    },
+  });
+  await repositories.eventParticipants.upsert({
+    eventId: event.id,
+    participantId: participant.id,
+    role: 'competitor',
+  });
+  await repositories.providerOffers.upsertBatch([
+    {
+      providerKey: 'sgo',
+      providerEventId: 'evt-3',
+      providerMarketKey: 'rebounds-all-game-ou',
+      providerParticipantId: 'PLAYER_3',
+      sportKey: 'NBA',
+      line: 9.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-03-28T22:50:00.000Z',
+      idempotencyKey: 'mismatch-offer-1',
+      bookmakerKey: null,
+    },
+    {
+      providerKey: 'sgo',
+      providerEventId: 'evt-other',
+      providerMarketKey: 'points-all-game-ou',
+      providerParticipantId: 'PLAYER_3',
+      sportKey: 'NBA',
+      line: 20.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-03-28T22:40:00.000Z',
+      idempotencyKey: 'mismatch-offer-other-event',
+      bookmakerKey: null,
+    },
+    {
+      providerKey: 'sgo',
+      providerEventId: 'evt-3',
+      providerMarketKey: 'steals-all-game-ou',
+      providerParticipantId: 'PLAYER_3',
+      sportKey: 'NBA',
+      line: 1.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-03-28T23:30:00.000Z',
+      idempotencyKey: 'mismatch-offer-after-start',
+      bookmakerKey: null,
+    },
+  ]);
+
+  const scopes: unknown[] = [];
+  const unscopedListByProvider = repositories.providerOffers.listByProvider.bind(
+    repositories.providerOffers,
+  );
+  repositories.providerOffers.listByProvider = async (providerKey, scope) => {
+    scopes.push({ providerKey, scope });
+    return unscopedListByProvider(providerKey, scope);
+  };
+
+  const outcome = await computeCLVOutcome(
+    {
+      id: 'pick-clv-3-scoped',
+      submission_id: 'submission-clv-3-scoped',
+      participant_id: participant.id,
+      player_id: null,
+      capper_id: null,
+      market_type_id: null,
+      sport_id: null,
+      market: 'assists-all-game-ou',
+      selection: 'Over 8.5',
+      line: 8.5,
+      odds: -105,
+      stake_units: 1,
+      confidence: 0.7,
+      source: 'api',
+      approval_status: 'approved',
+      promotion_status: 'qualified',
+      promotion_target: 'best-bets',
+      promotion_score: 88,
+      promotion_reason: 'test',
+      promotion_version: 'v1',
+      promotion_decided_at: '2026-03-28T20:00:00.000Z',
+      promotion_decided_by: 'api',
+      status: 'posted',
+      posted_at: '2026-03-28T20:05:00.000Z',
+      settled_at: null,
+      idempotency_key: null,
+      metadata: {},
+      created_at: '2026-03-28T20:00:00.000Z',
+      updated_at: '2026-03-28T20:05:00.000Z',
+    },
+    repositories,
+  );
+
+  assert.equal(outcome.result, null);
+  assert.equal(outcome.status, 'missing_closing_line');
+  assert.equal(outcome.resolvedMarketKey, 'assists-all-game-ou');
+  assert.deepEqual(outcome.availableMarkets, ['rebounds-all-game-ou']);
+  assert.deepEqual(scopes, [
+    {
+      providerKey: 'sgo',
+      scope: {
+        providerEventId: 'evt-3',
+        snapshotAtOrAfter: '2026-02-26T23:00:00.000Z',
+        snapshotAtOrBefore: '2026-03-28T23:00:00.000Z',
+      },
+    },
+  ]);
+});
+
 test('INIT-4.3.2: CLV is quarantined (missing_closing_line) when only opening line available — proxy removed', async () => {
   const repositories = createInMemoryRepositoryBundle();
 
