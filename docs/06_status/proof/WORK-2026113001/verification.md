@@ -104,6 +104,12 @@ test:live-db
 
 The first failure is a staging database statement timeout in `getPromotionBoardState`. The second fails only because the first never created its fixture. The same file passed in the WORK-2026113002 run. This diff touches no application, database or test code. Because the live-db files run chained with `&&`, the later files did not run, including the one that needs the CI-only `CI_FIXTURE_RUN_ID`. The full gate is not claimed green locally. CI's `verify` job, which runs the staging live-DB stage with the fixture identity, is the authoritative result for this head.
 
+## Branch update from main
+
+PM verdict (comment 7367865637) approved head `350feab67` and asked that the branch be updated from `main`, with proof reconciled to the resulting head. The merge commit that carries this section merges `origin/main` at `59fd5a178` ("ops(readiness): refresh ledger [skip ci]"). The only file it brings in is `docs/06_status/readiness/readiness-score.json`. Nothing under this lane's scope changes: the hook, lock, skills, settings and work order are identical to `0243341f3`, where lint, type-check, the full test suite and CI `verify` passed. CI on the merge commit is the current-head evidence. No failure is waived:
+- The `Writable DB proof (staging only)` / `verify` failures on `350feab67` were staging timeouts and a `fetch failed`.
+- The RED-to-RED readiness evaluation is recorded as is.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge
