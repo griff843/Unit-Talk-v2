@@ -110,6 +110,8 @@ PM verdict (comment 7367865637) approved head `350feab67` and asked that the bra
 - The `Writable DB proof (staging only)` / `verify` failures on `350feab67` were staging timeouts and a `fetch failed`.
 - The RED-to-RED readiness evaluation is recorded as is.
 
+The first update (`ba938e835`) passed every required check: `verify`, `Writable DB proof (staging only)`, Merge Gate, P0 Protocol and the runtime verifier. Readiness Regression Gate was neutral, which means the debt was inherited and not caused by this PR. `main` then moved by #1866 (`ed1d441d9`, WORK-2026120202: the `ops:brief` test on Windows), so the branch was updated again. That second merge commit, which carries this paragraph, adds only #1866's files. None of them is in this lane's scope.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge
