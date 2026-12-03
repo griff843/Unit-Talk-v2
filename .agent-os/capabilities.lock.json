@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "marketplace": "agent-os",
+  "source_repo": "griff843/Agent-OS",
+  "distribution": "vendored",
+  "plugins": {
+    "agent-os-core": "0.2.1"
+  },
+  "files": [
+    {
+      "path": ".agents/skills/owner-decisions/SKILL.md",
+      "sha256": "0c48fb0a623544c706b42e7c3d188c8416f24bf5ca5ddad3da69acc478318ba1",
+      "plugin": "agent-os-core"
+    },
+    {
+      "path": ".agents/skills/verify-before-claim/SKILL.md",
+      "sha256": "6b8f311529bbaf139866eb71b190007a2e06c44a6dea34be39d567384f8d6efe",
+      "plugin": "agent-os-core"
+    },
+    {
+      "path": ".agents/skills/watch-pr/SKILL.md",
+      "sha256": "1799418350a25d44a43b215a2f7f347affac2d0c1c9a29388072943e78c1b36e",
+      "plugin": "agent-os-core"
+    },
+    {
+      "path": ".agents/skills/windows-portability/SKILL.md",
+      "sha256": "82174776a68a8c1ae3c8d8c96d6fa696907227ec09294f73a28da8e6035dd312",
+      "plugin": "agent-os-core"
+    },
+    {
+      "path": ".claude/hooks/agent-os-git-guard.mjs",
+      "sha256": "c292b21ff5826d8e59b9669a399d476f3f51fe75775609b386987f0a8ec61ef3",
+      "plugin": "agent-os-core"
+    }
+  ],
+  "settings_added": [
+    "hooks.PreToolUse.agent-os-git-guard"
+  ]
+}
