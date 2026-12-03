@@ -8,19 +8,47 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026120301
 Tier: T1
-result: not_run
+result: PASS
 
 ## ASSERTIONS:
 
-- [ ] (state each behavior this lane proves, and the test that proves it)
+- [x] A trusted post-merge closeout with no explicit `--pr` removes `.ops/sync/<ID>.yml` and still does not request worktree cleanup (test: trusted post-merge closeout without --pr removes the per-issue sync file).
+- [x] A close without trusted post-merge context and without `trustedBindingRepair` keeps the sync file (test: an untrusted local close still keeps the per-issue sync file).
+- [x] `main()` passes `isTrustedPostMergeAutomation()` into completion, and the deletion is gated on it (test: main() passes the trusted post-merge context to completion).
+- [x] The existing UTV2-1586 trusted binding repair test (#13) still removes the sync file and cleans up the worktree.
 
 ## EVIDENCE:
 
-(paste measured output here, in fenced blocks)
+Head under test: 98bcbac2d79adcc427d971f6fd689ed8c69becbe. Lines below are verbatim from the lane worktree (WSL Ubuntu 24.04, Node 24.22.3).
+
+`npx tsx --test scripts/ops/lane-close.test.ts`, lines matching WORK-2026120301 plus totals:
+
+```
+✔ WORK-2026120301 trusted post-merge closeout without --pr removes the per-issue sync file (2.749994ms)
+✔ WORK-2026120301 an untrusted local close still keeps the per-issue sync file (1.239302ms)
+✔ WORK-2026120301 main() passes the trusted post-merge context to completion (3.373688ms)
+ℹ tests 197
+ℹ pass 197
+ℹ fail 0
+```
+
+Negative check: with only the gate reverted to `if (options.trustedBindingRepair) {`, `--test-name-pattern WORK-2026120301` gave:
+
+```
+ℹ pass 1
+ℹ fail 2
+```
 
 ## Verification
 
-(record every verification command run on the final code commit, with its real result)
+Run at 98bcbac2d79adcc427d971f6fd689ed8c69becbe:
+
+```
+pnpm lint          exit 0
+pnpm type-check    exit 0
+pnpm test          exit 0  (8,251 tests: 8,237 pass, 0 fail, 13 skipped)
+npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD   Verdict: PASS, no rules matched
+```
 
 ## Merge SHA Binding
 
