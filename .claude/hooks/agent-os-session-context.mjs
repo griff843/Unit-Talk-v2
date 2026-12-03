@@ -44,7 +44,13 @@ export function formatContext(state) {
     return lines.join('\n');
   }
   let branchLine = `- Branch \`${state.branch}\``;
-  if (state.upstream) branchLine += `, ${state.ahead ?? 0} ahead and ${state.behind ?? 0} behind \`${state.upstream}\``;
+  if (state.upstream) {
+    // A failed rev-list probe leaves ahead/behind unset: say unknown, never 0.
+    const known = Number.isFinite(state.ahead) && Number.isFinite(state.behind);
+    branchLine += known
+      ? `, ${state.ahead} ahead and ${state.behind} behind \`${state.upstream}\``
+      : `, divergence from \`${state.upstream}\` unknown (git rev-list did not answer)`;
+  }
   else branchLine += ', no upstream';
   lines.push(`${branchLine}.`);
   const tree = state.dirty === null || state.dirty === undefined ? 'unknown (git status did not answer)' : state.dirty === 0 ? 'clean' : `${state.dirty} changed file(s)`;
