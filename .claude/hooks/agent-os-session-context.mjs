@@ -90,7 +90,7 @@ export function collect(cwd) {
 
   const lockPath = path.join(top, '.agent-os', 'capabilities.lock.json');
   try {
-    const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8').replace(/^﻿/u, ''));
+    const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8').replace(/^\uFEFF/u, ''));
     const plugins = lock.plugins ?? {};
     const names = Array.isArray(plugins) ? plugins : Object.entries(plugins).map(([n, v]) => `${n} ${typeof v === 'string' ? v : v?.version ?? ''}`.trim());
     if (names.length) state.lock = names.join(', ');
