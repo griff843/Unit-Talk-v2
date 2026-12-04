@@ -64,6 +64,24 @@ pnpm test         exit 0 after 250s
 
 The r-level-check arguments match the R-Level Compliance Check workflow.
 
+## Rollback check at fa51654
+
+Acceptance criterion: rollback (`capabilities rollback` from Agent-OS, then a reinstall of 0.2.1) returns the tree to `main` byte for byte. Run 2026-12-04 in an isolated cloud clone of this branch at fa51654d1ea7cb390eb9554ea1f609750e79fe66, using Agent-OS worktrees at the pinned tags. Nothing was pushed from that clone except this proof update.
+
+```
+node <Agent-OS@capabilities-2026.12.04 (9089e62, core 0.3.2)>/scripts/capabilities.mjs status --target .
+  code: installed, agent-os-core 0.3.2, outdated/modified/missing: none
+node <Agent-OS@capabilities-2026.12.04>/scripts/capabilities.mjs rollback --target .
+  code: rolled_back; removed 7 owned files (5 skills, 2 hooks); kept: none
+  settings_removed: hooks.PreToolUse.agent-os-git-guard, hooks.SessionStart.agent-os-session-context
+node <Agent-OS@capabilities-2026.12.02 (a795153, core 0.2.1)>/scripts/capabilities.mjs install --target . --distribution vendored --no-claude-skills
+  code: installed, agent-os-core 0.2.1
+git diff --quiet origin/main -- .claude .agents .agent-os   -> exit 0 (identical)
+git ls-files --others --exclude-standard -- .claude .agents .agent-os   -> (none)
+```
+
+Result: PASS. After rollback and a 0.2.1 reinstall, `.claude/`, `.agents/` and `.agent-os/` (including `.claude/settings.json` and the lock) match `main` byte for byte.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge
