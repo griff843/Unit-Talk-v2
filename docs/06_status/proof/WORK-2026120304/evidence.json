@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120304",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "in_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "b31500b5e02b472543e3b789867718a74ebb47a9",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "verified_source_sha",
+    "bound_at": null
+  },
+  "static_proof": {
+    "status": "FAIL",
+    "focused_test": {
+      "command": "node --test scripts/agent-os-hooks.test.mjs",
+      "status": "PASS",
+      "tests": 7,
+      "pass": 7,
+      "failures": 0
+    },
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 at b31500b5e; the 0.3.1 no-irregular-whitespace error is fixed by core 0.3.2."
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 at b31500b5e"
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 8251,
+      "pass": 8237,
+      "failures": 0,
+      "note": "Exit 0 at b31500b5e; 13 skipped"
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "FAIL",
+      "static_stage": "FAIL",
+      "note": "Exit 1 after 12s at b31500b5e, in verify:static ops:automation-coverage / executable-wiring: \"[FAIL] WIRING_TEST_UNWIRED_NEW scripts/agent-os-hooks.test.mjs - test file is not reachable from any package script or workflow command and is not in the reviewed wiring baseline\". The new test must be wired into a test command (package.json, a singleton path outside this lane's scope) or given a reviewed wiring-baseline entry. Later verify stages did not run; lint, type-check and pnpm test were run separately and passed."
+    }
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Agent-tooling change: vendored Agent-OS Core 0.3.2 hooks, one skill, install lock and settings. No runtime, database, production, deployment or delivery path is touched."
+  }
+}
