@@ -1772,6 +1772,7 @@ interface RollbackOutcome {
   profiles: string;
   commandCenterConfigPresent: boolean;
   release: string;
+  execs: string;
   output: string;
 }
 
@@ -1779,6 +1780,15 @@ const ROLLBACK_STUB = `#!/usr/bin/env bash
 # Records the COMPOSE_PROFILES the rollback actually selected. A rollback that
 # selects \`command-center\` without the env file is the failure under test, so
 # the stub refuses exactly as compose would.
+if [ "\${1-}" = compose ] && [ "\${2-}" = exec ]; then
+  # \`docker compose exec -T caddy caddy reload ...\`: recorded, and failed on demand.
+  printf '%s\\n' "$*" >> "$UTV2_1922_DIR/.execs"
+  if [ "\${UTV2_CADDY_RELOAD_FAIL-}" = 1 ]; then
+    printf 'Error: loading new config: adapting config using caddyfile\\n' >&2
+    exit 1
+  fi
+  exit 0
+fi
 printf '%s\\n' "profiles=\${COMPOSE_PROFILES-}" >> "$UTV2_1922_DIR/.profiles"
 for a in "$@"; do
   if [ "$a" = up ] || [ "$a" = pull ]; then
@@ -1795,7 +1805,7 @@ exit 0
  * Runs the REAL remote script `deploy/rollback.sh` emits, against a docker stub,
  * in a temporary directory standing in for the deploy host.
  */
-function runRollback(options: { commandCenterFlag: boolean; snapshotPresent: boolean }): RollbackOutcome {
+function runRollback(options: { commandCenterFlag: boolean; snapshotPresent: boolean; caddyReloadFails?: boolean }): RollbackOutcome {
   const tag = 'cccccccccccccccccccccccccccccccccccccccc';
   const dir = createTempWorkspace('utv2-1922-rb-');
   const bin = join(dir, 'bin');
@@ -1832,7 +1842,12 @@ function runRollback(options: { commandCenterFlag: boolean; snapshotPresent: boo
     output = execFileSync('bash', ['-c', `bash "${scriptPath}" 2>&1`], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, UTV2_1922_DIR: host },
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        UTV2_1922_DIR: host,
+        UTV2_CADDY_RELOAD_FAIL: options.caddyReloadFails ? '1' : '0',
+      },
     });
   } catch (error) {
     const failure = error as { status?: number; stdout?: string; stderr?: string };
@@ -1845,6 +1860,7 @@ function runRollback(options: { commandCenterFlag: boolean; snapshotPresent: boo
     profiles: existsSync(join(host, '.profiles')) ? readFileSync(join(host, '.profiles'), 'utf8') : '',
     commandCenterConfigPresent: existsSync(join(host, '.env.command-center')),
     release: readFileSync(join(host, '.unit-talk-release'), 'utf8').trim(),
+    execs: existsSync(join(host, '.execs')) ? readFileSync(join(host, '.execs'), 'utf8') : '',
     output,
   };
   rmSync(dir, { recursive: true, force: true });
@@ -2109,4 +2125,24 @@ test('every deploy.yml run block is valid bash (a syntax error would fail every 
   }
   assert.ok(checked > 0, 'no run blocks found in deploy.yml');
   assert.deepEqual(broken, []);
+});
+
+test('rollback fails, and does not record the target release, when the Caddy reload fails', () => {
+  // PM CHANGES_REQUIRED on #1873: a failed reload used to be a WARNING, after
+  // which the release record advanced -- reporting a successful rollback while
+  // Caddy (whose reload is atomic) still served the previous release's
+  // hostname and access policy.
+  const failed = runRollback({ commandCenterFlag: true, snapshotPresent: true, caddyReloadFails: true });
+  assert.notEqual(failed.exitCode, 0, `a failed Caddy reload must fail the rollback: ${failed.output}`);
+  assert.equal(failed.release, OLD_TAG, 'the release record must still name the release Caddy is serving');
+  assert.match(failed.output, /caddy reload failed/, 'the operator must be told why the rollback failed');
+  assert.match(failed.output, /NOT recorded in \.unit-talk-release/, 'and that the release record was not advanced');
+  // Non-vacuity: the reload was actually attempted, after compose activated.
+  assert.match(failed.execs, /compose exec -T caddy caddy reload/, 'the harness must observe the reload attempt');
+  assert.match(failed.profiles, /profiles=/, 'compose must have run before the reload');
+
+  const ok = runRollback({ commandCenterFlag: true, snapshotPresent: true, caddyReloadFails: false });
+  assert.equal(ok.exitCode, 0, `a rollback whose reload succeeds must succeed: ${ok.output}`);
+  assert.equal(ok.release, 'cccccccccccccccccccccccccccccccccccccccc', 'and record the target release');
+  assert.match(ok.execs, /compose exec -T caddy caddy reload/, 'the successful path must reload Caddy too');
 });

@@ -167,7 +167,15 @@ fi
 COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose pull
 COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose up -d --remove-orphans
 # Caddy reads its configuration only at start; pick up the site set above.
-docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || echo 'WARNING: caddy reload failed; the edge keeps its previous configuration' >&2
+# A failed reload is a failed rollback, not a warning: \`caddy reload\` is atomic,
+# so on failure Caddy keeps serving the PREVIOUS release's hostname and access
+# policy (gate, allow-list) while the containers already run the target. The
+# release record below must not claim a rollback the edge has not taken, so the
+# script stops here, before .unit-talk-release is touched, and exits non-zero.
+# It goes through \`docker compose exec\` (caddy is a compose service) so it
+# resolves the same project and profiles as the activation above.
+COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || { echo 'ERROR: caddy reload failed - the edge may still serve the previous release access configuration. Rollback to $TAG is NOT recorded in .unit-talk-release; fix the Caddy configuration and rerun the rollback.' >&2; exit 1; }
+echo 'caddy configuration reloaded'
 # UTV2-1922: the release record is advanced only after the rollback has
 # actually activated. It used to be the FIRST thing written, so a rollback that
 # failed at \`docker compose up\` left the host naming a release it had not
