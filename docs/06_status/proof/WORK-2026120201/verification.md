@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026120201
 Tier: T1
 result: pass
-Verified source SHA: cafbcaef7ffcf407d5f054900540d48460ef0f6c
+Verified source SHA: c028248400a016e1885dd6c5df02478a0e840fa7
 
 ## ASSERTIONS:
 
@@ -18,20 +18,21 @@ Verified source SHA: cafbcaef7ffcf407d5f054900540d48460ef0f6c
 - [x] The gate uses only the dedicated Command Center OAuth client and refuses Smart Form's credentials; there is no fallback (test 50).
 - [x] deploy.yml wires the dedicated secrets into the verify inventory and both edge writers (test 51).
 - [x] Every deploy.yml run block is valid bash (test 52). Without cafbcaef7 it fails on both preflight steps.
+- [x] Rollback fails, and leaves `.unit-talk-release` naming the previous release, when the Caddy reload fails; a successful reload records the target (test 53, added for the PM review on 7d54c2964; it fails against the 7d54c2964 rollback.sh).
 - [x] The shared staging runtime is unaffected: test:db passes 9 of 9 against staging xskgrzbteyqdufktjrjx at this head.
 
 ## EVIDENCE:
 
 ```
-$ pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts      # cafbcaef7
-# tests 52
-# pass 52
+$ pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts      # c02824840
+# tests 53
+# pass 53
 # fail 0
 # skipped 0
 ```
 
 ```
-$ pnpm test:db      # laptop WSL lane worktree, HEAD cafbcaef7, staging xskgrzbteyqdufktjrjx
+$ pnpm test:db      # laptop WSL lane worktree, HEAD c02824840 (also 9/9 at cafbcaef7 and 93bc3d3af), staging xskgrzbteyqdufktjrjx
 9 tests, 9 pass, 0 fail, 0 skipped
 ```
 
@@ -44,14 +45,15 @@ test:db: # tests 9 / # pass 9 / # fail 0
 
 ## Verification
 
-| Command | Result at cafbcaef7 |
+| Command | Result |
 |---|---|
-| `pnpm verify` (WSL lane worktree, non-root, staging, at 93bc3d3af) | exit 1. **verify:static PASS**, every stage: 8519 tests, 8505 pass, 0 fail, 13 skipped. In test:live-db, test:db passed 9/9 and t1-proof:live passed 144/145; the one failure is `WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts` (`population membership changed while paging`) in `apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts`. It also failed on a rerun. That test and the code it runs are byte-identical to origin/main (`git diff 46f628f69..93bc3d3af -- apps packages` is empty), and on clean origin/main 46f628f69 against the same staging it passed 5/5 twice. Environmental: it is concurrent staging writes from other lanes' CI. |
-| `pnpm lint` | exit 0 |
-| `pnpm type-check` | exit 0 |
-| `pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts` | 52/52 pass |
-| `pnpm test` (cloud checkout, root) | 8037 pass, 2 fail, 12 skipped, 1 todo. Both failures are in `scripts/ops/proof-check.test.ts`, which is outside this diff, and are root-only: the fixture asserts that mktemp cannot write to a read-only TMPDIR, but root can. PB2 (`pnpm test`) passed in the non-root WSL lane checkout at lane start. |
-| `pnpm test:db` | 9/9 pass against staging (laptop, and the CI job above) |
+| `pnpm verify` (WSL lane worktree, non-root, staging, at c02824840) | exit 1. **verify:static PASS**, every stage: 8520 tests, 8506 pass, 0 fail, 13 skipped. In test:live-db, test:db passed 9/9 and t1-proof:live passed 144/145. The one failure is `WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts` (`population membership changed while paging`) in `apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts`. That test and all the code it runs are byte-identical to origin/main. On clean origin/main 46f628f69, against the same staging, the same test also failed on the latest run (`population changed during proof`) after passing twice earlier. This is staging contention from concurrent lanes, not this diff. |
+| `pnpm lint` | exit 0 at c02824840 |
+| `pnpm type-check` | exit 0 at c02824840 |
+| `pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts` | 53/53 pass at c02824840. Test 53 fails against the 7d54c2964 rollback.sh. |
+| `pnpm exec tsx --test scripts/ci/deploy-config-rollback.test.ts scripts/deploy-check.test.ts` | 24/24 and 8/8 at c02824840 |
+| `pnpm test` (cloud checkout, root, at cafbcaef7) | 8037 pass, 2 fail. Both failures are root-only: `proof-check.test.ts` cannot make its TMPDIR unwritable for root. The file is outside this diff, and non-root verify:static above has 0 failures. |
+| `pnpm test:db` | 9/9 pass against staging at c02824840 (laptop), and in CI job 144780167814 |
 | `npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` | PASS, no rules matched |
 
 Known gaps:
