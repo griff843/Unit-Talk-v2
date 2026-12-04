@@ -30,9 +30,9 @@
     "docs/06_status/proof/WORK-2026110804/evidence.json",
     "docs/06_status/proof/WORK-2026110804/verification.md"
   ],
-  "status": "in_review",
+  "status": "superseded",
   "started_at": "2026-11-11T05:54:14.073Z",
-  "heartbeat_at": "2026-11-11T06:00:32.143Z",
+  "heartbeat_at": "2026-12-04T03:26:21.419Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026110804-lean-mode.json",
