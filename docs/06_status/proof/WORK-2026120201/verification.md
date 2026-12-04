@@ -46,6 +46,7 @@ test:db: # tests 9 / # pass 9 / # fail 0
 
 | Command | Result at cafbcaef7 |
 |---|---|
+| `pnpm verify` (WSL lane worktree, non-root, staging, at 93bc3d3af) | exit 1. **verify:static PASS**, every stage: 8519 tests, 8505 pass, 0 fail, 13 skipped. In test:live-db, test:db passed 9/9 and t1-proof:live passed 144/145; the one failure is `WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts` (`population membership changed while paging`) in `apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts`. It also failed on a rerun. That test and the code it runs are byte-identical to origin/main (`git diff 46f628f69..93bc3d3af -- apps packages` is empty), and on clean origin/main 46f628f69 against the same staging it passed 5/5 twice. Environmental: it is concurrent staging writes from other lanes' CI. |
 | `pnpm lint` | exit 0 |
 | `pnpm type-check` | exit 0 |
 | `pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts` | 52/52 pass |

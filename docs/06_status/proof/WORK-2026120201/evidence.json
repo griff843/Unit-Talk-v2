@@ -48,7 +48,15 @@
       "rules_matched": [],
       "note": "No R-level artifacts are required for this diff."
     },
-    "before_failure": "Without the cafbcaef7 fix (compose_profile=\" unterminated at deploy.yml lines 1010 and 1842, found by Codex review), test 52 fails: bash -n reports an unexpected EOF for both preflight run blocks. With the fix all 52 pass."
+    "before_failure": "Without the cafbcaef7 fix (compose_profile=\" unterminated at deploy.yml lines 1010 and 1842, found by Codex review), test 52 fails: bash -n reports an unexpected EOF for both preflight run blocks. With the fix all 52 pass.",
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "head": "93bc3d3afc8edb7d9142e5b798ae467d4308e6d2",
+      "note": "Run in the non-root WSL lane worktree against staging xskgrzbteyqdufktjrjx. verify:static passed every stage (db-client-boundary, sync-check, system-alignment-check, automation-coverage-check, env:check, lint, type-check, build, test, test:production-post-migration, smart-form verify, verify:commands): 8519 tests, 8505 pass, 0 fail, 13 skipped. In test:live-db, ci:assert-staging passed, test:db passed 9/9, and t1-proof:live files 1-18 of 27 passed (145 tests, 144 pass). File 19, apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts, failed 1 test, 'WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts', with 'population membership changed while paging' (packages/db/src/runtime-repositories.ts:3574). It failed the same way on a rerun.",
+      "baseline": "git diff 46f628f69..93bc3d3af -- apps packages is empty, so that test and all the code it runs are byte-identical to origin/main. On a clean origin/main 46f628f69 worktree against the same staging project it passed 5/5 twice (33 s, 40 s), and on the lane head it failed after 66-128 s. The guard throws when the set of picks in a lifecycle state changes during a slow paged read, while other lanes' CI jobs (retire-linear, agent-os-core) were writing to staging at the same time. Environmental, not caused by this diff."
+    }
   },
   "runtime_proof": {
     "command": "pnpm test:db",
