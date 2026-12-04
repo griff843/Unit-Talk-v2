@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
+import { canPostMonitorComment } from '../ops/track-a-triggers.js';
 
 const workflowPath = path.join(process.cwd(), '.github', 'workflows', 'track-a-monitor.yml');
 
@@ -61,4 +62,17 @@ test('workflow holds least-privilege permissions (read contents, write only issu
   assert.equal(wf.permissions?.contents, 'read');
   assert.equal(wf.permissions?.issues, 'write');
   assert.deepEqual(Object.keys(wf.permissions ?? {}).sort(), ['contents', 'issues']);
+});
+
+test('a failed monitor state read never creates a new monitor issue', () => {
+  assert.equal(canPostMonitorComment({ issueNumber: null, stateReadFailed: true }), false);
+});
+
+test('a failed state read still allows posting to an already known issue', () => {
+  assert.equal(canPostMonitorComment({ issueNumber: 42, stateReadFailed: true }), true);
+});
+
+test('a successful lookup that found no issue may create the monitor issue', () => {
+  assert.equal(canPostMonitorComment({ issueNumber: null, stateReadFailed: false }), true);
+  assert.equal(canPostMonitorComment({ issueNumber: 42, stateReadFailed: false }), true);
 });

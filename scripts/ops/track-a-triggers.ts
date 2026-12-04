@@ -125,6 +125,22 @@ export interface TriggerResult {
   recommendation: string;
 }
 
+export interface CommentTargetInput {
+  /** Monitor issue found by the prior-state lookup, or null if none was found. */
+  issueNumber: number | null;
+  /** True when the prior-state lookup threw, so "no issue found" is unknown. */
+  stateReadFailed: boolean;
+}
+
+/**
+ * Decide whether a report may be posted. A new monitor issue is created only
+ * when the lookup succeeded and found none; if the lookup failed and no issue
+ * number is known, posting would create a duplicate monitor issue.
+ */
+export function canPostMonitorComment(input: CommentTargetInput): boolean {
+  return !(input.stateReadFailed && input.issueNumber === null);
+}
+
 /**
  * Decide whether the current snapshot warrants a report, and what to recommend.
  * Movement triggers fire only on INCREASE vs the last reported snapshot, so a

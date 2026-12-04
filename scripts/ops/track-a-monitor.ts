@@ -26,6 +26,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { loadEnvironment } from '@unit-talk/config';
 import {
+  canPostMonitorComment,
   evaluateTriggers,
   PROVIDER_FRESHNESS_THRESHOLD_MINUTES,
   type TrackASnapshot,
@@ -432,10 +433,12 @@ async function main(): Promise<void> {
   const ctx: GitHubContext | null = token && repo ? { token, repo } : null;
 
   let prior: PriorState = { issueNumber: null, previous: null, hoursSinceLastReport: null };
+  let stateReadFailed = false;
   if (ctx && !args.dryRun) {
     try {
       prior = await loadPriorState(ctx);
     } catch (err) {
+      stateReadFailed = true;
       snapshot.errors.push(`monitor state read failed: ${(err as Error).message}`);
     }
   }
@@ -455,7 +458,14 @@ async function main(): Promise<void> {
     console.log(`[track-a-monitor] wrote ${args.outputJson}`);
   }
 
-  if (decision.shouldReport && ctx && !args.dryRun) {
+  if (
+    decision.shouldReport &&
+    ctx &&
+    !args.dryRun &&
+    !canPostMonitorComment({ issueNumber: prior.issueNumber, stateReadFailed })
+  ) {
+    console.log('[track-a-monitor] state read failed; not creating a new monitor issue');
+  } else if (decision.shouldReport && ctx && !args.dryRun) {
     try {
       const issueNumber = await postComment(ctx, prior.issueNumber, renderComment(snapshot, decision));
       console.log(`[track-a-monitor] posted comment to issue #${issueNumber}`);
