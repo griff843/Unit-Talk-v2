@@ -2146,3 +2146,81 @@ test('rollback fails, and does not record the target release, when the Caddy rel
   assert.equal(ok.release, 'cccccccccccccccccccccccccccccccccccccccc', 'and record the target release');
   assert.match(ok.execs, /compose exec -T caddy caddy reload/, 'the successful path must reload Caddy too');
 });
+
+test('an interrupted first public-edge deploy cannot manufacture an edge snapshot for the outgoing release', () => {
+  // Codex review on 7998bb849: the snapshot step skipped absent files, and on a
+  // retry (in-flight marker present) it preserved only snapshots that EXIST. So
+  // a first public-edge deploy that wrote the edge files and then failed would,
+  // on retry, snapshot those files under the outgoing internal-only tag, and a
+  // later `rollback --command-center` to that tag would restore a public
+  // hostname the release never ran. Exercised for both deploy jobs, using the
+  // exact snapshot bytes deploy.yml sends and the real rollback script.
+  const wf = parseYaml(readFileSync(resolve(ROOT, '.github/workflows/deploy.yml'), 'utf8')) as {
+    jobs: Record<string, { steps?: Array<{ name?: string; run?: string }> }>;
+  };
+  const edgeFiles = ['.env.command-center-auth', 'command-center-auth/allowed-emails.txt', 'caddy-sites/command-center.caddy'];
+  const outgoing = 'cccccccccccccccccccccccccccccccccccccccc';
+  for (const jobId of ['canary', 'promote']) {
+    const step = (wf.jobs[jobId]?.steps ?? []).find((s) => s.name === 'Snapshot outgoing configuration for rollback');
+    assert.ok(step?.run, `${jobId} must have the snapshot step`);
+    const body = /<<'SNAPSHOT_REMOTE'\n([\s\S]*?)\nSNAPSHOT_REMOTE/.exec(step!.run!)?.[1];
+    assert.ok(body, `${jobId}: snapshot step must ship a SNAPSHOT_REMOTE heredoc`);
+
+    const dir = createTempWorkspace('cc-edge-snap-');
+    try {
+      const host = join(dir, 'host');
+      mkdirSync(host);
+      writeFileSync(join(host, '.unit-talk-release'), `${outgoing}\n`);
+      for (const name of ['.env.production', '.env.web', '.env.smart-form', '.env.edge', '.env.command-center']) {
+        writeFileSync(join(host, name), 'X=1\n');
+      }
+      const snapshot = () => {
+        const r = spawnSync('bash', ['-s', '--', host, 'run-1'], { input: body, encoding: 'utf8' });
+        assert.equal(r.status, 0, `${jobId}: snapshot step failed: ${r.stderr}`);
+        return r.stdout;
+      };
+
+      // Attempt 1: the outgoing release runs no public edge.
+      const first = snapshot();
+      assert.match(first, /recorded caddy-sites\/command-center\.caddy as absent/, `${jobId}: absence must be recorded`);
+      // The deploy then writes the edge files and dies before advancing the
+      // release record; the in-flight marker from attempt 1 is still on disk.
+      mkdirSync(join(host, 'command-center-auth'), { recursive: true });
+      mkdirSync(join(host, 'caddy-sites'), { recursive: true });
+      for (const f of edgeFiles) writeFileSync(join(host, f), 'NEW-PUBLIC-EDGE\n');
+      assert.ok(existsSync(join(host, '.unit-talk-deploy-inflight')), 'non-vacuity: the retry must be in-flight');
+
+      // Attempt 2 (retry).
+      snapshot();
+      for (const f of edgeFiles) {
+        assert.equal(existsSync(join(host, `${f}.${outgoing}`)), false, `${jobId}: retry must not snapshot ${f} under ${outgoing}`);
+        assert.equal(existsSync(join(host, `${f}.${outgoing}.absent`)), true, `${jobId}: absence of ${f} must survive the retry`);
+      }
+
+      // A later rollback to the outgoing release removes the public edge.
+      for (const name of ['.env.production', '.env.web', '.env.smart-form', '.env.edge', '.env.command-center']) {
+        assert.ok(existsSync(join(host, `${name}.${outgoing}`)), `${jobId}: ${name} snapshot must exist`);
+      }
+      const bin = join(dir, 'bin');
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'docker'), '#!/usr/bin/env bash\nprintf "%s\\n" "profiles=${COMPOSE_PROFILES-} $*" >> "$UTV2_HOST/.docker"\nexit 0\n', { mode: 0o755 });
+      const dry = execFileSync('bash', ['deploy/rollback.sh', '--tag', outgoing, '--path', host, '--command-center', '--dry-run'], {
+        encoding: 'utf8', cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const rb = spawnSync('bash', ['-s'], {
+        input: dry.slice(dry.indexOf('\n') + 1),
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, UTV2_HOST: host },
+      });
+      assert.equal(rb.status, 0, `${jobId}: rollback must succeed: ${rb.stderr}`);
+      const docker = readFileSync(join(host, '.docker'), 'utf8');
+      assert.match(docker, /profiles=command-center /, `${jobId}: rollback must still run the Command Center`);
+      assert.doesNotMatch(docker, /command-center-public/, `${jobId}: rollback must not select the public edge`);
+      for (const f of edgeFiles) {
+        assert.equal(existsSync(join(host, f)), false, `${jobId}: rollback must remove ${f}`);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});

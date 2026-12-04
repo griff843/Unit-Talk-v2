@@ -504,17 +504,33 @@ jobs:
             echo "         on disk is not what ran as $OUTGOING -- preserving snapshots" >&2
           fi
 
+          # A file's ABSENCE is part of the configuration too: the public
+          # Command Center edge files exist only once a deploy enables it. A
+          # clean run records an absent file as "$f.$OUTGOING.absent", so a
+          # retry after an interrupted deploy (whose files are now on disk)
+          # preserves that absence instead of snapshotting the interrupted
+          # deploy's files under the outgoing tag -- which a later rollback to
+          # that tag would restore as if the release had run them.
           for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
                    command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
-            [ -f "$f" ] || continue
+            if [ "$INFLIGHT" = 1 ] && { [ -e "$f.$OUTGOING" ] || [ -e "$f.$OUTGOING.absent" ]; }; then
+              echo "keeping existing snapshot record for $f at $OUTGOING"
+              continue
+            fi
 
-            if [ "$INFLIGHT" = 1 ] && [ -e "$f.$OUTGOING" ]; then
-              echo "keeping existing snapshot $f.$OUTGOING"
+            if [ ! -f "$f" ]; then
+              if [ "$INFLIGHT" = 0 ]; then
+                rm -f "$f.$OUTGOING"
+                mkdir -p "$(dirname "$f")"
+                : > "$f.$OUTGOING.absent"
+                echo "recorded $f as absent at $OUTGOING"
+              fi
               continue
             fi
 
             cp -p "$f" "$f.$OUTGOING"
             chmod 600 "$f.$OUTGOING"
+            rm -f "$f.$OUTGOING.absent"
             echo "snapshot $f -> $f.$OUTGOING"
           done
 
@@ -535,7 +551,7 @@ jobs:
           # become a silent step failure if it is ever hardened to match.
           for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
                    command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
-            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF "$f.$OUTGOING" || true; } | tail -n +6 | while read -r stale; do
+            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF -e "$f.$OUTGOING" -e "$f.$OUTGOING.absent" || true; } | tail -n +6 | while read -r stale; do
               rm -f "$stale"
               echo "pruned $stale"
             done
@@ -1347,17 +1363,33 @@ jobs:
             echo "         on disk is not what ran as $OUTGOING -- preserving snapshots" >&2
           fi
 
+          # A file's ABSENCE is part of the configuration too: the public
+          # Command Center edge files exist only once a deploy enables it. A
+          # clean run records an absent file as "$f.$OUTGOING.absent", so a
+          # retry after an interrupted deploy (whose files are now on disk)
+          # preserves that absence instead of snapshotting the interrupted
+          # deploy's files under the outgoing tag -- which a later rollback to
+          # that tag would restore as if the release had run them.
           for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
                    command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
-            [ -f "$f" ] || continue
+            if [ "$INFLIGHT" = 1 ] && { [ -e "$f.$OUTGOING" ] || [ -e "$f.$OUTGOING.absent" ]; }; then
+              echo "keeping existing snapshot record for $f at $OUTGOING"
+              continue
+            fi
 
-            if [ "$INFLIGHT" = 1 ] && [ -e "$f.$OUTGOING" ]; then
-              echo "keeping existing snapshot $f.$OUTGOING"
+            if [ ! -f "$f" ]; then
+              if [ "$INFLIGHT" = 0 ]; then
+                rm -f "$f.$OUTGOING"
+                mkdir -p "$(dirname "$f")"
+                : > "$f.$OUTGOING.absent"
+                echo "recorded $f as absent at $OUTGOING"
+              fi
               continue
             fi
 
             cp -p "$f" "$f.$OUTGOING"
             chmod 600 "$f.$OUTGOING"
+            rm -f "$f.$OUTGOING.absent"
             echo "snapshot $f -> $f.$OUTGOING"
           done
 
@@ -1378,7 +1410,7 @@ jobs:
           # become a silent step failure if it is ever hardened to match.
           for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
                    command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
-            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF "$f.$OUTGOING" || true; } | tail -n +6 | while read -r stale; do
+            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF -e "$f.$OUTGOING" -e "$f.$OUTGOING.absent" || true; } | tail -n +6 | while read -r stale; do
               rm -f "$stale"
               echo "pruned $stale"
             done
