@@ -8,7 +8,7 @@
   "branch": "claude/work-2026120201-command-center-public",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1873",
   "files_changed": [],
   "file_scope_lock": [
     ".github/workflows/deploy.yml",
@@ -29,7 +29,7 @@
   ],
   "status": "started",
   "started_at": "2026-12-03T12:24:46.116Z",
-  "heartbeat_at": "2026-12-03T12:24:46.116Z",
+  "heartbeat_at": "2026-12-04T03:03:27.000Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026120201-command-center-public.json",
