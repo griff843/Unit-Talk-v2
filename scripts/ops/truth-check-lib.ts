@@ -41,6 +41,7 @@ import {
 // reuse that single definition here rather than adding a third independent one.
 import { laneLifecycleScopePatterns, matchesLockPattern } from '../ci/file-scope-guard.js';
 import { readAllLeases, type DispatchLease } from './lease-registry.js';
+import { readWorkOrder, type WorkOrder } from './work-orders.js';
 import {
   validateEvidenceBundleContract,
   readEvidenceMergeSlot,
@@ -328,6 +329,32 @@ export function evaluateTerminalLeaseInvariant(
       ? `terminal manifest lease is ${lease.status}`
       : 'terminal manifest has no control-checkout lease',
   };
+}
+
+/**
+ * Whether a lane's closeout must carry runtime proof (C6).
+ *
+ * Before the tracker was retired (WORK-2026120210) this was
+ * `T1 || label runtime-truth || label kind:runtime`, with the labels read from
+ * Linear. The labels now live in repo-owned metadata, and either source is
+ * enough to require runtime proof:
+ *   - the lane manifest's `runtime_proof_required: true` (set by lane-start,
+ *     and carried forward by hand on any legacy lane whose tracker issue had
+ *     one of the labels);
+ *   - the work order's `Runtime proof: required` line.
+ * T1 always requires it. Nothing here can relax a requirement: an absent or
+ * `false` value only means "no additional requirement beyond tier".
+ */
+export function isRuntimeProofRequired(input: {
+  tier: LaneTier;
+  manifest: Pick<LaneManifest, 'runtime_proof_required'> | null;
+  workOrder: Pick<WorkOrder, 'runtime_proof_required'> | null;
+}): boolean {
+  return (
+    input.tier === 'T1' ||
+    input.manifest?.runtime_proof_required === true ||
+    input.workOrder?.runtime_proof_required === true
+  );
 }
 
 export function evaluateCloseoutTruthGate(input: CloseoutTruthGateInput): CheckResult[] {
@@ -1393,7 +1420,11 @@ export async function runTruthCheck(
         mtime_ms: fs.existsSync(proofPath) ? fs.statSync(proofPath).mtime.getTime() : undefined,
       })),
       merge_timestamp_ms: mergeTimestamp ? Date.parse(mergeTimestamp) : null,
-      runtime_proof_required: tier === 'T1',
+      runtime_proof_required: isRuntimeProofRequired({
+        tier,
+        manifest,
+        workOrder: readWorkOrder(issueId),
+      }),
     });
     for (const check of closeoutGateChecks) {
       addCheck(check.id, check.status === 'fail' ? 'fail' : 'pass', check.detail);

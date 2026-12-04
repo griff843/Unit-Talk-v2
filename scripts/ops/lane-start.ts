@@ -17,6 +17,7 @@ import {
   type TerminalLeaseSweepResult,
 } from './lease-registry.js';
 import { readMergeLock } from './merge-mutex.js';
+import { readWorkOrder, type WorkOrder } from './work-orders.js';
 import { evaluateSubstrate, gatherSubstrateFacts } from './substrate-guard.js';
 import { requireDelegationActive } from './delegation-state.js';
 import { assertSingleIssueArgs } from './cli-args-guard.js';
@@ -51,6 +52,7 @@ import {
   ROOT,
   type CanonicalLaneType,
   type LaneExecutor,
+  type LaneManifest,
   type LaneManifestStatus,
   type LaneTier,
   type PreflightToken,
@@ -773,6 +775,22 @@ function removeReadmissionWorktree(
   }
 }
 
+/**
+ * Copies the work order's `Runtime proof: required` declaration into the lane
+ * manifest (WORK-2026120210: repo-owned replacement for the retired tracker
+ * labels `runtime-truth` / `kind:runtime`). It only ever sets `true`: a work
+ * order without the line leaves an existing manifest value untouched, so a
+ * requirement carried forward on a legacy lane can never be dropped here.
+ */
+export function carryRuntimeProofRequirement(
+  manifest: Pick<LaneManifest, 'runtime_proof_required'>,
+  workOrder: Pick<WorkOrder, 'runtime_proof_required'> | null,
+): void {
+  if (workOrder?.runtime_proof_required === true) {
+    manifest.runtime_proof_required = true;
+  }
+}
+
 function main(): void {
   const { positionals, flags, bools } = parseArgs(process.argv.slice(2));
   const issueId = requireIssueId(positionals[0] ?? '');
@@ -1183,6 +1201,7 @@ function main(): void {
         manifest.blocked_by = [];
       }
       manifest.execution_location = setup.execution_location;
+      carryRuntimeProofRequirement(manifest, readWorkOrder(issueId));
       writeManifest(manifest);
       // Each destination merges against its OWN record, so the branch's
       // accumulated entities, findings, controls and proofs survive.
@@ -1404,6 +1423,7 @@ function main(): void {
           ...(verificationTargetFlag ? { verification_target: verificationTargetFlag } : {}),
         });
         manifest.execution_location = setup.execution_location;
+        carryRuntimeProofRequirement(manifest, readWorkOrder(issueId));
         manifest.notes =
           `existing-branch readmission; previous_lane_type=${token.previous_lane_type ?? 'unknown'}; ` +
           `new_lane_type=${canonicalLaneType}; preserved_head=${branchState.sha}; open_pr=${pullRequest.number}`;
@@ -1584,6 +1604,7 @@ function main(): void {
     }
 
     manifest.execution_location = setup.execution_location;
+    carryRuntimeProofRequirement(manifest, readWorkOrder(issueId));
     writeManifest(manifest);
     // Unreachable on the readmission path, which returns above; the early
     // capture is therefore always present here.

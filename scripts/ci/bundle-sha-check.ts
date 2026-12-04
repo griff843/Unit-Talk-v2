@@ -1,54 +1,126 @@
 /**
- * CI check: validate that an evidence bundle's mergeSha matches the PR head commit,
- * or is an ancestor of it (proof generated at X, metadata committed on top at Y).
+ * CI check: validate that a T1 lane's evidence is tied to the PR head commit:
+ * its recorded SHA equals the head, or is an ancestor of it (proof generated at
+ * X, metadata committed on top at Y).
  *
  * Usage:
- *   tsx scripts/ci/bundle-sha-check.ts --bundle-path <path> --expected-sha <sha> [--tier T1|T2|T3]
+ *   tsx scripts/ci/bundle-sha-check.ts --expected-sha <sha> [--tier T1|T2|T3]
+ *     [--branch <pr head ref>] [--bundle-path <path>]
+ *
+ * Which evidence is checked (WORK-2026120210):
+ *   1. With --branch, the lane manifest in docs/06_status/lanes/ whose `branch`
+ *      is that ref names the lane, and the lane's own scoped evidence at
+ *      docs/06_status/proof/<ID>/evidence.json is checked when it exists. This
+ *      is the governed path ops:proof-generate and ops:lane-close bind.
+ *   2. Otherwise --bundle-path is checked (the legacy shared
+ *      docs/06_status/proof/bundle.json). Reading the shared file for a lane
+ *      that has its own evidence compared some other lane's SHA to this head.
+ *
+ * Accepted SHA fields: schema v2 `sha_binding.merge_sha`, else
+ * `sha_binding.verified_source_sha`; legacy top-level `mergeSha` / `merge_sha`.
  *
  * Exit codes:
  *   0 — SHA verified (T1), or non-T1 advisory only
- *   1 — T1 check failed (missing bundle, SHA mismatch, malformed JSON)
+ *   1 — T1 check failed (missing evidence, SHA mismatch, malformed JSON)
  */
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
-function parseArgs(argv: string[]): {
+export interface BundleShaArgs {
   bundlePath: string | undefined;
   expectedSha: string | undefined;
   tier: string | undefined;
-} {
+  branch: string | undefined;
+}
+
+export function parseArgs(argv: string[]): BundleShaArgs {
   const args = argv.slice(2);
-  let bundlePath: string | undefined;
-  let expectedSha: string | undefined;
-  let tier: string | undefined;
+  const out: BundleShaArgs = { bundlePath: undefined, expectedSha: undefined, tier: undefined, branch: undefined };
+  const flags: Record<string, keyof BundleShaArgs> = {
+    '--bundle-path': 'bundlePath',
+    '--expected-sha': 'expectedSha',
+    '--tier': 'tier',
+    '--branch': 'branch',
+  };
 
   for (let i = 0; i < args.length; i++) {
-    const current = args[i];
-    if (current === '--bundle-path') {
-      bundlePath = args[++i];
-    } else if (current.startsWith('--bundle-path=')) {
-      bundlePath = current.slice('--bundle-path='.length);
-    } else if (current === '--expected-sha') {
-      expectedSha = args[++i];
-    } else if (current.startsWith('--expected-sha=')) {
-      expectedSha = current.slice('--expected-sha='.length);
-    } else if (current === '--tier') {
-      tier = args[++i];
-    } else if (current.startsWith('--tier=')) {
-      tier = current.slice('--tier='.length);
+    const current = args[i]!;
+    for (const [flag, key] of Object.entries(flags)) {
+      if (current === flag) {
+        out[key] = args[++i];
+      } else if (current.startsWith(`${flag}=`)) {
+        out[key] = current.slice(flag.length + 1);
+      }
     }
   }
 
-  return { bundlePath, expectedSha, tier };
+  return out;
+}
+
+const LANES_DIR = path.join('docs', '06_status', 'lanes');
+const ISSUE_ID_PATTERN = /^(?:UTV2|WORK)-\d+$/u;
+
+/**
+ * The lane whose manifest names `branch`, or null when no manifest does (or
+ * more than one does: an ambiguous branch never picks a lane).
+ */
+export function resolveLaneIdForBranch(branch: string, root: string = process.cwd()): string | null {
+  const dir = path.join(root, LANES_DIR);
+  if (!branch || !fs.existsSync(dir)) return null;
+  const matches: string[] = [];
+  for (const entry of fs.readdirSync(dir)) {
+    if (!entry.endsWith('.json')) continue;
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, entry), 'utf8')) as Record<string, unknown>;
+      const issueId = typeof manifest['issue_id'] === 'string' ? manifest['issue_id'] : '';
+      if (manifest['branch'] === branch && ISSUE_ID_PATTERN.test(issueId)) matches.push(issueId);
+    } catch {
+      // Malformed manifests are schema validation's failure mode, not this check's.
+    }
+  }
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+/** The evidence path to check: the lane's own scoped evidence when it exists, else the fallback. */
+export function resolveEvidencePath(
+  input: { branch?: string; bundlePath?: string },
+  root: string = process.cwd(),
+): { path: string | null; source: 'lane' | 'shared' | 'none'; laneId: string | null } {
+  const laneId = input.branch ? resolveLaneIdForBranch(input.branch, root) : null;
+  if (laneId) {
+    const scoped = path.posix.join('docs', '06_status', 'proof', laneId, 'evidence.json');
+    if (fs.existsSync(path.join(root, scoped))) return { path: scoped, source: 'lane', laneId };
+  }
+  if (input.bundlePath) return { path: input.bundlePath, source: 'shared', laneId };
+  return { path: null, source: 'none', laneId };
+}
+
+/** The SHA an evidence file is bound to, or undefined when it records none. */
+export function readBoundSha(bundle: Record<string, unknown>): string | undefined {
+  const binding = bundle['sha_binding'];
+  if (binding && typeof binding === 'object') {
+    const record = binding as Record<string, unknown>;
+    for (const key of ['merge_sha', 'verified_source_sha']) {
+      const value = record[key];
+      if (typeof value === 'string' && /^[0-9a-f]{7,40}$/iu.test(value)) return value;
+    }
+  }
+  for (const key of ['mergeSha', 'merge_sha']) {
+    const value = bundle[key];
+    if (typeof value === 'string') return value;
+  }
+  return undefined;
 }
 
 function main(): void {
-  const { bundlePath, expectedSha, tier } = parseArgs(process.argv);
+  const { bundlePath, expectedSha, tier, branch } = parseArgs(process.argv);
 
-  if (!bundlePath || !expectedSha) {
+  if ((!bundlePath && !branch) || !expectedSha) {
     console.log(
-      'usage: tsx scripts/ci/bundle-sha-check.ts --bundle-path <path> --expected-sha <sha> [--tier T1|T2|T3]',
+      'usage: tsx scripts/ci/bundle-sha-check.ts --expected-sha <sha> [--tier T1|T2|T3] [--branch <ref>] [--bundle-path <path>]',
     );
     process.exit(1);
   }
@@ -62,49 +134,37 @@ function main(): void {
   }
 
   // T1 path: enforce SHA match
-  if (!fs.existsSync(bundlePath)) {
-    console.log(`T1 PR requires evidence bundle at ${bundlePath}`);
+  const resolved = resolveEvidencePath({ branch, bundlePath });
+  if (!resolved.path || !fs.existsSync(resolved.path)) {
+    console.log(`T1 PR requires evidence at ${resolved.path ?? `docs/06_status/proof/<lane>/evidence.json`}`);
     process.exit(1);
   }
+  console.log(
+    `[bundle-sha-check] checking ${resolved.path} (${resolved.source === 'lane' ? `lane ${resolved.laneId}` : 'shared bundle'})`,
+  );
 
-  let raw: string;
+  let bundle: Record<string, unknown>;
   try {
-    raw = fs.readFileSync(bundlePath, 'utf8');
+    bundle = JSON.parse(fs.readFileSync(resolved.path, 'utf8')) as Record<string, unknown>;
   } catch {
-    console.log(`Bundle at ${bundlePath} is missing mergeSha field or is not valid JSON`);
+    console.log(`Evidence at ${resolved.path} is not valid JSON`);
     process.exit(1);
   }
 
-  type BundleJson = Record<string, unknown>;
-  let bundle: BundleJson;
-  try {
-    bundle = JSON.parse(raw) as BundleJson;
-  } catch {
-    console.log(`Bundle at ${bundlePath} is missing mergeSha field or is not valid JSON`);
+  const boundSha = readBoundSha(bundle);
+  if (boundSha === undefined) {
+    console.log(`Evidence at ${resolved.path} records no bound SHA (sha_binding or mergeSha)`);
     process.exit(1);
   }
 
-  // Support both camelCase (mergeSha) and snake_case (merge_sha) field names
-  const mergeSha =
-    typeof bundle['mergeSha'] === 'string'
-      ? bundle['mergeSha']
-      : typeof bundle['merge_sha'] === 'string'
-        ? bundle['merge_sha']
-        : undefined;
-
-  if (mergeSha === undefined) {
-    console.log(`Bundle at ${bundlePath} is missing mergeSha field or is not valid JSON`);
-    process.exit(1);
-  }
-
-  if (mergeSha === expectedSha) {
+  if (boundSha === expectedSha) {
     console.log(`Bundle SHA verified: ${expectedSha}`);
     process.exit(0);
   }
 
-  // Also accept mergeSha as an ancestor of expectedSha.
-  // This handles the normal case where proof is generated at commit X, then bundle.json
-  // is updated in a follow-on commit Y — the substantive code is the same.
+  // Also accept the bound SHA as an ancestor of expectedSha.
+  // This handles the normal case where proof is generated at commit X, then the
+  // evidence is committed in a follow-on commit Y — the substantive code is the same.
   // Deepen the shallow clone first so git merge-base can find ancestor commits.
   try {
     execSync('git fetch --deepen=20', { stdio: 'pipe' });
@@ -112,9 +172,9 @@ function main(): void {
     // Best-effort — proceed with whatever history is available
   }
   try {
-    execSync(`git merge-base --is-ancestor ${mergeSha} ${expectedSha}`, { stdio: 'pipe' });
+    execSync(`git merge-base --is-ancestor ${boundSha} ${expectedSha}`, { stdio: 'pipe' });
     console.log(
-      `Bundle SHA verified (ancestor): proof built at ${mergeSha}, PR head is ${expectedSha}`,
+      `Bundle SHA verified (ancestor): proof built at ${boundSha}, PR head is ${expectedSha}`,
     );
     process.exit(0);
   } catch {
@@ -122,9 +182,11 @@ function main(): void {
   }
 
   console.log(
-    `Bundle SHA mismatch — bundle was built against ${mergeSha} but PR head is ${expectedSha}. Re-run /t1-proof against the current commit.`,
+    `Bundle SHA mismatch — ${resolved.path} was built against ${boundSha} but PR head is ${expectedSha}. Re-run /t1-proof against the current commit.`,
   );
   process.exit(1);
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}

@@ -31,10 +31,16 @@ jobs:
       - name: Bundle SHA tie check (T1)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           TIER=$(gh pr view ${{ github.event.pull_request.number }} --json labels --jq '.labels[].name' | grep 'tier:T1' || echo "")
           if [ -n "$TIER" ]; then
+            # WORK-2026120210: check the lane's own scoped evidence
+            # (docs/06_status/proof/<ID>/evidence.json, resolved from the lane
+            # manifest whose branch is this PR's head ref). The shared
+            # bundle.json is only the fallback for a lane without one.
             npx tsx scripts/ci/bundle-sha-check.ts \
+              --branch "$HEAD_REF" \
               --bundle-path docs/06_status/proof/bundle.json \
               --expected-sha ${{ github.event.pull_request.head.sha }} \
               --tier T1

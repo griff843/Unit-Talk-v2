@@ -140,6 +140,12 @@ no tracker credential.
 C1 and C7 used to `skip` when no tracker was available. They are now repository-and-GitHub
 facts and always evaluate. `manifest.tracker_ref` is legacy, inert data on older manifests.
 
+**Runtime-proof requirement (`C6`).** Closeout requires runtime-proof evidence when the tier is T1,
+**or** the manifest carries `runtime_proof_required: true`, **or** the work order declares
+`Runtime proof: required`. The last two replace the retired tracker labels `runtime-truth` and
+`kind:runtime`, which used to add the requirement below T1; dropping them with the tracker would
+have silently relaxed closeout for those lanes. See `LANE_MANIFEST_SPEC.md` §4.3.
+
 ### 4.4 Proof Checks (tier-gated)
 
 **All tiers:**

@@ -18,6 +18,7 @@ import { assertSingleIssueArgs } from './cli-args-guard.js';
 import {
   buildProofScaffold,
   scaffoldLaneProofFiles,
+  carryRuntimeProofRequirement,
   captureOrReadTaskContract,
   type ExistingBranchReadmissionToken,
   findMissingReadmissionScopePaths,
@@ -2304,4 +2305,23 @@ test('assertSingleIssueArgs accepts one positional and a repeated --files', () =
 test('assertSingleIssueArgs leaves an absent --files to the existing checks', () => {
   const { positionals, flags } = parseArgs(['WORK-1', '--tier', 'T2']);
   assert.doesNotThrow(() => assertSingleIssueArgs(positionals, flags));
+});
+
+// WORK-2026120210: the work order's `Runtime proof: required` line is the
+// repo-owned replacement for the retired tracker labels, and lane-start copies
+// it into the manifest without ever clearing a value already there.
+test('carryRuntimeProofRequirement sets the manifest flag from the work order and never clears it', () => {
+  const fresh: { runtime_proof_required?: boolean } = {};
+  carryRuntimeProofRequirement(fresh, { runtime_proof_required: true });
+  assert.equal(fresh.runtime_proof_required, true);
+
+  const untouched: { runtime_proof_required?: boolean } = {};
+  carryRuntimeProofRequirement(untouched, { runtime_proof_required: false });
+  carryRuntimeProofRequirement(untouched, null);
+  assert.equal(untouched.runtime_proof_required, undefined);
+
+  const legacy: { runtime_proof_required?: boolean } = { runtime_proof_required: true };
+  carryRuntimeProofRequirement(legacy, null);
+  carryRuntimeProofRequirement(legacy, { runtime_proof_required: false });
+  assert.equal(legacy.runtime_proof_required, true);
 });

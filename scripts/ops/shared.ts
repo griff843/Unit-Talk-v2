@@ -212,6 +212,16 @@ export interface LaneManifest {
    * diff whose protection already exists rather than one that promises it.
    */
   t1_live_db_precondition?: T1LiveDbPrecondition;
+  /**
+   * The lane's closeout requires runtime proof (truth-check C6) even below T1.
+   *
+   * Repo-owned replacement for the retired tracker labels `runtime-truth` and
+   * `kind:runtime` (WORK-2026120210). `ops:lane-start` sets it from the work
+   * order's `Runtime proof: required` line, and a legacy lane carries it
+   * forward in its manifest. Only `true` has an effect: T1 always requires
+   * runtime proof, and an absent or `false` value never relaxes that.
+   */
+  runtime_proof_required?: boolean;
   stale?: boolean;
   orphaned?: boolean;
   override?: {
@@ -1958,6 +1968,12 @@ export function validateManifest(manifest: LaneManifest, filePath?: string): str
   }
   if (!['T1', 'T2', 'T3'].includes(manifest.tier)) {
     errors.push(`${sourcePath}: tier is invalid`);
+  }
+  if (
+    manifest.runtime_proof_required !== undefined &&
+    typeof manifest.runtime_proof_required !== 'boolean'
+  ) {
+    errors.push(`${sourcePath}: runtime_proof_required must be a boolean when present`);
   }
   if (!isPortableAbsolutePath(manifest.worktree_path)) {
     errors.push(`${sourcePath}: worktree_path must be absolute`);

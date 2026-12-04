@@ -18,6 +18,9 @@ import { ROOT } from './shared.js';
 
 export const WORK_ORDER_ID_PATTERN = /^WORK-\d+$/u;
 
+/** `Runtime proof: required`, on its own line, anywhere in the work order. */
+export const RUNTIME_PROOF_REQUIRED_PATTERN = /^Runtime proof:\s*required\b/imu;
+
 export function workOrderDir(root: string = ROOT): string {
   return path.join(root, '.ops', 'work');
 }
@@ -29,6 +32,13 @@ export interface WorkOrder {
   lane_type: string | null;
   executor: 'claude' | 'codex' | null;
   has_acceptance_criteria: boolean;
+  /**
+   * The work order declares `Runtime proof: required` on its own line. This is
+   * the repo-owned replacement for the retired tracker labels `runtime-truth`
+   * and `kind:runtime`, which made a below-T1 lane's closeout require runtime
+   * proof (WORK-2026120210). T1 always requires it regardless.
+   */
+  runtime_proof_required?: boolean;
   /** Repo-relative path of the work order file. */
   path: string;
   body: string;
@@ -51,6 +61,7 @@ export function parseWorkOrder(identifier: string, body: string): WorkOrder {
     lane_type: laneMatch?.[1] ? laneMatch[1].toLowerCase() : null,
     executor: executorRaw.startsWith('claude') ? 'claude' : executorRaw.startsWith('codex') ? 'codex' : null,
     has_acceptance_criteria: /^##\s+acceptance criteria/imu.test(body),
+    runtime_proof_required: RUNTIME_PROOF_REQUIRED_PATTERN.test(body),
     path: path.posix.join('.ops', 'work', `${id}.md`),
     body,
   };

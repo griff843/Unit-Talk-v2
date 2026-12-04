@@ -133,8 +133,24 @@ The manifest is a single JSON object. Unknown fields are preserved but not acted
 | `task_packet_hash` | string | for Codex lanes, hash of dispatched packet for scope-diff |
 | `notes` | string | human-readable commentary, non-authoritative |
 | `t1_live_db_precondition` | `"deferred_to_ci"` | T1 only. Records that preflight `PT1`'s live-DB check was deferred to the CI staging receipt; enforced at closeout by truth-check `G6` (UTV2-1848) |
+| `runtime_proof_required` | bool | Closeout requires runtime proof (truth-check `C6`) even below T1. Replaces the retired tracker labels `runtime-truth` / `kind:runtime` (WORK-2026120210); see below |
 
 Optional fields are additive. They do not change truth-check behavior unless explicitly referenced by spec.
+
+#### `runtime_proof_required` (WORK-2026120210)
+
+Also explicitly referenced by `docs/05_operations/TRUTH_CHECK_SPEC.md` (§4.3, `C6`). Before the
+tracker was retired, a closeout required runtime proof when the lane was T1 **or** its tracker
+issue carried the label `runtime-truth` or `kind:runtime`. The labels now live in the repository:
+
+- A work order declares the requirement with a line `Runtime proof: required`. `ops:lane-start`
+  copies it onto the manifest as `runtime_proof_required: true`.
+- A legacy lane whose tracker issue carried one of the labels carries `runtime_proof_required: true`
+  in its manifest.
+- Truth-check requires runtime proof when the tier is T1, or the manifest field is `true`, or the
+  work order declares it. Only `true` has an effect: `false` or an absent field never relaxes T1,
+  and `ops:lane-start` never clears a value already present. `validateManifest` refuses a
+  non-boolean value.
 
 #### `t1_live_db_precondition` (UTV2-1848)
 

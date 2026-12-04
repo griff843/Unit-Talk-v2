@@ -4,11 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseWorkOrder } from './work-orders.js';
 import {
   addUnsupportedRuntimeChecks,
   checkCommitReachableFromMain,
   classifyRuntimeProofGap,
   evaluateCloseoutTruthGate,
+  isRuntimeProofRequired,
   evaluateRequiredCheckResults,
   evaluateRequiredChecksWithHeadFallback,
   evaluateSchemaV2VerifierProvenanceCheck,
@@ -3307,4 +3309,58 @@ test('WORK-2026092608: the proof paths lane-start declares satisfy P11 at T1 and
     assert.ok(proofPaths.some((proofPath) => proofPath.endsWith('/evidence.json')), `tier ${tier}: evidence.json`);
     assert.ok(proofPaths.some((proofPath) => proofPath.endsWith('/verification.md')), `tier ${tier}: verification.md`);
   }
+});
+
+// WORK-2026120210: the runtime-proof requirement used to come from the tracker
+// labels `runtime-truth` / `kind:runtime` as well as from T1. Retiring the
+// tracker must not drop it for a below-T1 lane that carried one of them.
+test('runtime proof stays required for a below-T1 lane whose manifest carries the requirement', () => {
+  const required = isRuntimeProofRequired({
+    tier: 'T2',
+    manifest: { runtime_proof_required: true },
+    workOrder: null,
+  });
+  assert.equal(required, true);
+  // ...and the closeout gate then refuses static-only proof for it (C6).
+  assert.deepStrictEqual(
+    failedCloseoutIds(
+      closeoutInput({
+        runtime_proof_required: required,
+        proof_artifacts: [
+          {
+            path: 'docs/06_status/proof/UTV2-1058/evidence.json',
+            content: '{"schema_version":1,"merge_sha":"abc123merge","static_proof":{"summary":"tests passed"}}',
+            mtime_ms: 2000,
+          },
+        ],
+      }),
+    ),
+    ['C6'],
+  );
+});
+
+test('runtime proof is required for a below-T1 lane whose work order declares it', () => {
+  const workOrder = parseWorkOrder(
+    'WORK-1',
+    '# WORK-1 — Runtime fix\n\nTier: T2 · Lane type: runtime · Executor: claude\nRuntime proof: required\n',
+  );
+  assert.equal(workOrder.runtime_proof_required, true);
+  assert.equal(isRuntimeProofRequired({ tier: 'T3', manifest: {}, workOrder }), true);
+});
+
+test('runtime proof requirement: T1 always, and nothing relaxes it', () => {
+  assert.equal(isRuntimeProofRequired({ tier: 'T1', manifest: null, workOrder: null }), true);
+  assert.equal(
+    isRuntimeProofRequired({ tier: 'T1', manifest: { runtime_proof_required: false }, workOrder: null }),
+    true,
+  );
+  assert.equal(isRuntimeProofRequired({ tier: 'T2', manifest: {}, workOrder: null }), false);
+  assert.equal(
+    isRuntimeProofRequired({
+      tier: 'T2',
+      manifest: { runtime_proof_required: false },
+      workOrder: parseWorkOrder('WORK-2', '# WORK-2 — x\n\nTier: T2\nRuntime proof: not required\n'),
+    }),
+    false,
+  );
 });
