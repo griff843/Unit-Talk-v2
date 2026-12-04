@@ -26,7 +26,10 @@ import { collectConfiguredSgoApiKeyCandidates } from './sgo-key-manager.js';
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, '../../..');
 const startupEntry = resolve(currentDir, 'index.ts');
-const tsxBin = resolve(repoRoot, 'node_modules/.bin/tsx');
+// Run tsx through the current node binary. Spawning node_modules/.bin/tsx fails on
+// Windows, where it is a .cmd shim that Node will not spawn without a shell.
+const NODE = process.execPath;
+const TSX_ARGS = ['--import', 'tsx'];
 
 interface StartupProbeOptions {
   autorun: boolean;
@@ -54,7 +57,7 @@ function runStartupProbe(options: StartupProbeOptions) {
   );
 
   try {
-    return spawnSync(tsxBin, [runnerPath], {
+    return spawnSync(NODE, [...TSX_ARGS, runnerPath], {
       cwd: repoRoot,
       encoding: 'utf8',
       timeout: 10_000,
