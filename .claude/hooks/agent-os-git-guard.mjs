@@ -34,6 +34,26 @@ export function evaluateCommand(command, protectedBranches = defaultProtectedBra
   if (typeof command !== 'string' || !/\bgit\b/u.test(command) || !/\bpush\b/u.test(command)) {
     return { block: false };
   }
+  // The command is read three ways and blocked if any reading blocks it:
+  // split on separators outside quotes and backslash escapes, which is what
+  // the shell does; split on every separator character as 0.3.0 did, which
+  // keeps every block the older guard made; and that same split plus a single
+  // `&`. The last two stay conservative where quoting hides a command from
+  // the first, for example inside some `"$(...)"` command substitutions.
+  // None of them inspects `sh -c` strings.
+  const readings = [
+    splitCommands(command),
+    command.split(/&&|\|\||;|\||\r?\n/u),
+    command.split(/&&|\|\||;|\||\r?\n|(?<![<>&])&(?![>&])/u),
+  ];
+  for (const segments of readings) {
+    const result = evaluateSegments(segments, protectedBranches, currentBranch);
+    if (result.block) return result;
+  }
+  return { block: false };
+}
+
+function evaluateSegments(segments, protectedBranches, currentBranch) {
   // Directory changes are tracked conservatively. The guard cannot know
   // whether a `cd` succeeded, whether it ran inside a subshell, or what
   // `popd`/`cd -` returned to, so instead of one "current" directory it keeps
@@ -45,7 +65,7 @@ export function evaluateCommand(command, protectedBranches = defaultProtectedBra
   // and a branch-dependent push is then refused.
   let candidates = [[]];
   let cdUnknown = false;
-  for (const rawSegment of splitCommands(command)) {
+  for (const rawSegment of segments) {
     // Subshell parentheses do not change what the guard tracks.
     const segment = rawSegment.replace(/^\s*\(+/u, '').replace(/\)+(\s|$)/gu, '$1');
     const tokens = tokenize(segment);
@@ -238,8 +258,53 @@ function readCurrentBranch(cwd) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
+// Splits on the shell's command separators: `&&`, `||`, `;`, `|`, a newline
+// and a single `&` (background), so `cd . & git push origin main` is two
+// commands. Separators inside quotes or after a backslash are part of a word
+// (`git -c 'user.name=A&B' push origin main` is one command), and redirections
+// that contain `&` (`2>&1`, `>&2`, `&>log`, `&>>log`) are not separators.
 function splitCommands(command) {
-  return command.split(/&&|\|\||;|\||\r?\n/u);
+  const segments = [];
+  let current = '';
+  let quote = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      current += ch;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      current += ch + command[i + 1];
+      i += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+      current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    const next = command[i + 1];
+    let width = 0;
+    if ((ch === '&' && next === '&') || (ch === '|' && next === '|')) width = 2;
+    else if (ch === ';' || ch === '|' || ch === '\n') width = 1;
+    else if (ch === '\r' && next === '\n') width = 2;
+    else if (ch === '&' && !'<>&'.includes(command[i - 1] ?? '') && next !== '>') width = 1;
+    if (width === 0) {
+      current += ch;
+      continue;
+    }
+    segments.push(current);
+    current = '';
+    i += width - 1;
+  }
+  segments.push(current);
+  return segments;
 }
 
 // Splits a segment into words the way the shell would pass them to a
