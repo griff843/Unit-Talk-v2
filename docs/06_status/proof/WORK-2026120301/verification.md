@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120301
 
-MERGE_SHA: pending merge
+MERGE_SHA: e71a8f5320c9f5cff9635796bc1fe403692c69bc
 
 > Scaffolded by `ops:lane-start`. Nothing below has been run. Record each command
 > actually executed and its real result before review. `post-merge-lane-close.yml`
@@ -62,5 +62,5 @@ The same board query ran in 221 ms against staging earlier the same day, so this
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: pending
+Merge SHA: `e71a8f5320c9f5cff9635796bc1fe403692c69bc`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1869

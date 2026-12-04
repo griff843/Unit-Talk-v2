@@ -11,5 +11,5 @@ Push-triggered post-merge closeouts left the per-issue sync file tracked; this g
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: e71a8f5320c9f5cff9635796bc1fe403692c69bc
 PR: pending
