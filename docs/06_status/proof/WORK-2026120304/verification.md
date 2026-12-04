@@ -49,6 +49,21 @@ pnpm verify   exit 1 after 672s. verify:static PASS. ci:assert-staging OK (xskgr
 
 The one failure is a live-DB staging test that saw concurrent writes while paging. That code is outside this diff, so live-DB proof is deferred to the staging CI run on the PR head.
 
+## Verification at f481c3a
+
+Run at f481c3a033a7066cfb13dddbc0c19a9a1aedac7c. That commit only adds proof files, so the code is the same as at 331ac8a8d. Results:
+
+```
+pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD --pr-body-file <PR #1875 body>
+  exit 0. Verdict: PASS. Changed files: 14. Rules matched: (none). No R-level artifacts required for this diff.
+pnpm type-check   (pnpm exec tsc -b tsconfig.json)
+  exit 0
+pnpm test         exit 0 after 250s
+  totals across 124 runs: 8,258 tests, 8,244 pass, 0 fail, 13 skipped, 1 todo
+```
+
+The r-level-check arguments match the R-Level Compliance Check workflow.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge
