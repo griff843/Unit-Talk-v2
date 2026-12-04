@@ -7,7 +7,7 @@
   "status": "pre_merge",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "c028248400a016e1885dd6c5df02478a0e840fa7",
+    "verified_source_sha": "25b5fa16815d5abdd8d26ffececd8b8b1a697c98",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
@@ -16,12 +16,12 @@
     "lint": {
       "command": "pnpm lint",
       "status": "PASS",
-      "note": "Exit 0 at c02824840 (cloud checkout, node 22)."
+      "note": "Exit 0 at 25b5fa168 (cloud checkout, node 22)."
     },
     "type_check": {
       "command": "pnpm type-check",
       "status": "PASS",
-      "note": "Exit 0 at c02824840 (cloud checkout, node 22)."
+      "note": "Exit 0 at 25b5fa168 (cloud checkout, node 22)."
     },
     "full_test": {
       "command": "pnpm test",
@@ -36,10 +36,10 @@
     "focused_test": {
       "command": "pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts",
       "status": "PASS",
-      "tests": 53,
-      "pass": 53,
+      "tests": 54,
+      "pass": 54,
       "failures": 0,
-      "note": "Tests 45-53 are this lane's Command Center edge tests (53 is the rollback/Caddy-reload test added for the PM review); 15-44 are the existing Command Center wiring tests. Also at c02824840: scripts/ci/deploy-config-rollback.test.ts 24/24 and scripts/deploy-check.test.ts 8/8."
+      "note": "At 25b5fa168. Tests 45-54 are this lane's Command Center edge tests: 53 is the rollback Caddy-reload test (PM review on 7d54c2964), and 54 is the interrupted-deploy snapshot test (Codex review on 7998bb849). Tests 15-44 are the existing Command Center wiring tests. Also at 25b5fa168, every scripts/ci test that reads deploy.yml passes: deploy-config-rollback 24/24, deploy-discord-commands 7/7, deploy-parked-mode 34/34, ops-p0-containment-workflow 21/21, workflow-production-credential-guard 37/37."
     },
     "r_level": {
       "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
@@ -48,13 +48,13 @@
       "rules_matched": [],
       "note": "No R-level artifacts are required for this diff."
     },
-    "before_failure": "(1) Without cafbcaef7 (compose_profile=\" unterminated at deploy.yml lines 1010 and 1842), test 52 fails: bash -n reports unexpected EOF for both preflight run blocks. (2) PM CHANGES_REQUIRED on 7d54c2964: rollback.sh treated a failed Caddy reload as a WARNING and then wrote .unit-talk-release. With the 7d54c2964 rollback.sh, test 53 fails (the rollback exits 0 and records the target tag while the reload failed); with c02824840 it passes: a failed reload exits non-zero and leaves .unit-talk-release naming the previous release, and a successful reload records the target.",
+    "before_failure": "(1) Without cafbcaef7 (compose_profile=\" unterminated at deploy.yml lines 1010 and 1842), test 52 fails: bash -n reports unexpected EOF for both preflight run blocks. (2) PM CHANGES_REQUIRED on 7d54c2964: rollback.sh treated a failed Caddy reload as a WARNING and then wrote .unit-talk-release. With the 7d54c2964 rollback.sh, test 53 fails (the rollback exits 0 and records the target tag while the reload failed); with c02824840 it passes: a failed reload exits non-zero and leaves .unit-talk-release naming the previous release, and a successful reload records the target. (3) Codex review on 7998bb849: the snapshot step skipped absent files, so an in-flight retry after an interrupted first public-edge deploy snapshotted the new edge files under the outgoing tag. Against the 7998bb849 deploy.yml, test 54 fails. With 25b5fa168, absence is recorded as <file>.<tag>.absent and preserved across the retry, and the real rollback to that tag does not select command-center-public and removes the edge files.",
     "canonical_verify": {
       "command": "pnpm verify",
       "status": "BLOCKED_DEFERRED",
       "static_stage": "PASS",
       "head": "c028248400a016e1885dd6c5df02478a0e840fa7",
-      "note": "Non-root WSL lane worktree, staging xskgrzbteyqdufktjrjx. verify:static passed every stage (db-client-boundary, sync-check, system-alignment-check, automation-coverage-check, env:check, lint, type-check, build, test incl. t1-proof:local, test:production-post-migration, smart-form verify, verify:commands): 8520 tests, 8506 pass, 0 fail, 13 skipped (one more than at 93bc3d3af: the new rollback test). test:live-db: ci:assert-staging OK, test:db 9/9, t1-proof:live 144/145. The one failure is 'WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts' in apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts ('population membership changed while paging').",
+      "note": "Non-root WSL lane worktree, staging xskgrzbteyqdufktjrjx. verify:static passed every stage (db-client-boundary, sync-check, system-alignment-check, automation-coverage-check, env:check, lint, type-check, build, test incl. t1-proof:local, test:production-post-migration, smart-form verify, verify:commands): 8520 tests, 8506 pass, 0 fail, 13 skipped (one more than at 93bc3d3af: the new rollback test). test:live-db: ci:assert-staging OK, test:db 9/9, t1-proof:live 144/145. The one failure is 'WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts' in apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts ('population membership changed while paging'). Recorded at c02824840; since then 25b5fa168 changed only deploy.yml's two snapshot steps and the wiring test (no apps/ or packages/ code).",
       "baseline": "That test and every file it runs are byte-identical to origin/main (git diff 46f628f69 -- apps packages is empty). On clean origin/main 46f628f69 against the same staging project it passed twice earlier and failed on the latest run ('population changed during proof', same concurrent-write guard). The race reproduces on main with no lane code involved; it is staging contention from concurrent lanes' CI, not this diff."
     }
   },
@@ -67,7 +67,7 @@
     "fail": 0,
     "skipped": 0,
     "executed_at": "2026-12-04T04:05:00Z",
-    "executed_on": "Operator laptop, WSL Ubuntu-24.04 lane worktree at HEAD c028248400a016e1885dd6c5df02478a0e840fa7 (also 9/9 at cafbcaef7 and 93bc3d3af); ci:assert-staging confirmed xskgrzbteyqdufktjrjx. Key presence checked only; no values printed.",
+    "executed_on": "Operator laptop, WSL Ubuntu-24.04 lane worktree at HEAD c028248400a016e1885dd6c5df02478a0e840fa7 (also 9/9 at cafbcaef7 and 93bc3d3af); ci:assert-staging confirmed xskgrzbteyqdufktjrjx. Key presence checked only; no values printed. 25b5fa168 changes no apps/ or packages/ code relative to c02824840; CI's Writable DB proof re-runs test:db at the PR head.",
     "queries": [
       {
         "table": "unknown (no literal .from() table reference found in test source)",

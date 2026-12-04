@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026120201
 Tier: T1
 result: pass
-Verified source SHA: c028248400a016e1885dd6c5df02478a0e840fa7
+Verified source SHA: 25b5fa16815d5abdd8d26ffececd8b8b1a697c98
 
 ## ASSERTIONS:
 
@@ -19,14 +19,15 @@ Verified source SHA: c028248400a016e1885dd6c5df02478a0e840fa7
 - [x] deploy.yml wires the dedicated secrets into the verify inventory and both edge writers (test 51).
 - [x] Every deploy.yml run block is valid bash (test 52). Without cafbcaef7 it fails on both preflight steps.
 - [x] Rollback fails, and leaves `.unit-talk-release` naming the previous release, when the Caddy reload fails; a successful reload records the target (test 53, added for the PM review on 7d54c2964; it fails against the 7d54c2964 rollback.sh).
+- [x] A retry after an interrupted first public-edge deploy cannot manufacture an edge snapshot for the outgoing release. Absence is recorded as `<file>.<tag>.absent` and preserved, and a rollback to that tag removes the edge and does not select `command-center-public` (test 54, added for the Codex review on 7998bb849; it fails against the 7998bb849 deploy.yml).
 - [x] The shared staging runtime is unaffected: test:db passes 9 of 9 against staging xskgrzbteyqdufktjrjx at this head.
 
 ## EVIDENCE:
 
 ```
-$ pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts      # c02824840
-# tests 53
-# pass 53
+$ pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts      # 25b5fa168
+# tests 54
+# pass 54
 # fail 0
 # skipped 0
 ```
@@ -47,11 +48,11 @@ test:db: # tests 9 / # pass 9 / # fail 0
 
 | Command | Result |
 |---|---|
-| `pnpm verify` (WSL lane worktree, non-root, staging, at c02824840) | exit 1. **verify:static PASS**, every stage: 8520 tests, 8506 pass, 0 fail, 13 skipped. In test:live-db, test:db passed 9/9 and t1-proof:live passed 144/145. The one failure is `WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts` (`population membership changed while paging`) in `apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts`. That test and all the code it runs are byte-identical to origin/main. On clean origin/main 46f628f69, against the same staging, the same test also failed on the latest run (`population changed during proof`) after passing twice earlier. This is staging contention from concurrent lanes, not this diff. |
-| `pnpm lint` | exit 0 at c02824840 |
-| `pnpm type-check` | exit 0 at c02824840 |
-| `pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts` | 53/53 pass at c02824840. Test 53 fails against the 7d54c2964 rollback.sh. |
-| `pnpm exec tsx --test scripts/ci/deploy-config-rollback.test.ts scripts/deploy-check.test.ts` | 24/24 and 8/8 at c02824840 |
+| `pnpm verify` (WSL lane worktree, non-root, staging, at c02824840; 25b5fa168 changes only deploy.yml snapshot steps and the wiring test) | exit 1. **verify:static PASS**, every stage: 8520 tests, 8506 pass, 0 fail, 13 skipped. In test:live-db, test:db passed 9/9 and t1-proof:live passed 144/145. The one failure is `WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts` (`population membership changed while paging`) in `apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts`. That test and all the code it runs are byte-identical to origin/main. On clean origin/main 46f628f69, against the same staging, the same test also failed on the latest run (`population changed during proof`) after passing twice earlier. This is staging contention from concurrent lanes, not this diff. |
+| `pnpm lint` | exit 0 at 25b5fa168 |
+| `pnpm type-check` | exit 0 at 25b5fa168 |
+| `pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts` | 54/54 pass at 25b5fa168. Test 53 fails against the 7d54c2964 rollback.sh, and test 54 fails against the 7998bb849 deploy.yml. |
+| Every scripts/ci test that reads deploy.yml | at 25b5fa168: deploy-config-rollback 24/24, deploy-discord-commands 7/7, deploy-parked-mode 34/34, ops-p0-containment-workflow 21/21, workflow-production-credential-guard 37/37 |
 | `pnpm test` (cloud checkout, root, at cafbcaef7) | 8037 pass, 2 fail. Both failures are root-only: `proof-check.test.ts` cannot make its TMPDIR unwritable for root. The file is outside this diff, and non-root verify:static above has 0 failures. |
 | `pnpm test:db` | 9/9 pass against staging at c02824840 (laptop), and in CI job 144780167814 |
 | `npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` | PASS, no rules matched |
