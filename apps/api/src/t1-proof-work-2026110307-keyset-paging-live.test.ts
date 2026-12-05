@@ -11,11 +11,15 @@ import {
   readAllOrderedPages,
 } from '@unit-talk/db';
 import { processSubmission } from './submission-service.js';
+import { isPagingDriftError, observeStablePopulation } from './stable-population-observation.js';
+// WORK-2026120501: the helper's drift/regression tests run wherever this proof
+// runs (the staging DB proof job, on every PR), without a package.json change.
+import './stable-population-observation.test.js';
 
 const fixtureRun = process.env['CI_FIXTURE_RUN_ID'];
 const skip = !fixtureRun ? 'requires staging-ci CI_SUPABASE_* credentials and CI_FIXTURE_RUN_ID; writable proof deferred locally' : false;
 
-test('WORK0307 staging: complete readers and duplicate timestamp boundary mutations', { skip, timeout: 300_000 }, async t => {
+test('WORK0307 staging: complete readers and duplicate timestamp boundary mutations', { skip, timeout: 900_000 }, async t => {
   const environment = loadEnvironment();
   const url = environment.SUPABASE_URL ?? '';
   const key = environment.SUPABASE_SERVICE_ROLE_KEY ?? '';
@@ -32,23 +36,39 @@ test('WORK0307 staging: complete readers and duplicate timestamp boundary mutati
     ['track-only-validated', ['validated'], true],
     ['validated', ['validated'], false],
   ] as const) {
-    let countQuery = client.from('picks').select('id', { count: 'exact', head: true }).in('status', [...states]);
-    if (trackOnly) countQuery = countQuery.eq('metadata->>distributionMode', 'track-only');
-    const before = await countQuery;
-    assert.equal(before.error, null);
-    const started = performance.now();
+    const countPopulation = async () => {
+      let countQuery = client.from('picks').select('id', { count: 'exact', head: true }).in('status', [...states]);
+      if (trackOnly) countQuery = countQuery.eq('metadata->>distributionMode', 'track-only');
+      const counted = await countQuery;
+      assert.equal(counted.error, null);
+      assert.ok(typeof counted.count === 'number', `${label}: exact count must be present`);
+      return counted.count;
+    };
     // A statement timeout on any constituent query is an error and fails here.
     assert.equal(typeof repositories.picks.listTrackOnlyByLifecycleState, 'function');
-    const result = trackOnly
-      ? await repositories.picks.listTrackOnlyByLifecycleState!('validated')
-      : await repositories.picks.listByLifecycleStates([...states]);
-    const elapsedMs = performance.now() - started;
-    const after = await countQuery;
-    assert.equal(after.error, null);
-    assert.equal(before.count, after.count, `${label}: external population drift; rerun proof`);
-    assert.equal(result.length, after.count);
+    let elapsedMs = 0;
+    // WORK-2026120501: shared staging has writers outside this run. Only an
+    // observed count drift (or the reader's own fail-closed paging drift) is
+    // re-observed; completeness is asserted on the stable window, so a reader
+    // regression still fails on the first stable attempt.
+    const observation = await observeStablePopulation({
+      label,
+      count: countPopulation,
+      read: async () => {
+        const started = performance.now();
+        const rows = trackOnly
+          ? await repositories.picks.listTrackOnlyByLifecycleState!('validated')
+          : await repositories.picks.listByLifecycleStates([...states]);
+        elapsedMs = performance.now() - started;
+        return rows;
+      },
+      isReaderDrift: isPagingDriftError,
+    });
+    const result = observation.result;
+    assert.equal(result.length, observation.count, `${label}: reader must return the complete population`);
     assert.equal(new Set(result.map(row => row.id)).size, result.length);
-    t.diagnostic(JSON.stringify({ label, exactCount: after.count, rows: result.length, elapsedMs, statementTimeoutMs: 8000 }));
+    t.diagnostic(JSON.stringify({ label, exactCount: observation.count, rows: result.length, elapsedMs, statementTimeoutMs: 8000,
+      attempts: observation.attempts, discardedDrift: observation.discarded }));
   }
 
   // Submit through the canonical pipeline; only the run-owned fixture timestamps
