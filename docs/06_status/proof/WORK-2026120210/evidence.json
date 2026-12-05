@@ -7,21 +7,21 @@
   "status": "in_review",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "825195b361a107072b5b2402e8e6a37ddb7e5df4",
+    "verified_source_sha": "7c99a01ba9a6b8ba9e898786c32b2643107e1d2a",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "pending_merge",
-    "bound_at": "2026-12-04T04:05:00.000Z"
+    "bound_at": "2026-12-05T14:30:00.000Z"
   },
   "static_proof": {
     "status": "PASS",
     "verify_static": {
       "command": "pnpm verify:static",
       "status": "PASS",
-      "tests": 8440,
-      "pass": 8426,
+      "tests": 8459,
+      "pass": 8445,
       "failures": 0,
-      "note": "Stage of pnpm verify at 825195b36 (env:check, lint, type-check, build, test); 13 skipped, 1 todo."
+      "note": "Stage of pnpm verify at 7c99a01ba (env:check, lint, type-check, build, test); 13 skipped, 1 todo."
     },
     "test_db": {
       "command": "pnpm test:db",
@@ -30,25 +30,24 @@
       "tests": 9,
       "pass": 9,
       "failures": 0,
-      "note": "Exit 0 at 825195b36."
+      "note": "Exit 0 at 7c99a01ba."
     },
     "r_level": {
       "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
       "status": "PASS",
-      "changed_files": 177,
       "rules_matched": [
         "lifecycle-fsm",
         "operator-ui",
         "discord-delivery",
         "ingestor-provider"
       ],
-      "note": "Verdict: PASS at 825195b36."
+      "note": "Verdict: PASS at 7c99a01ba."
     },
     "canonical_verify": {
       "command": "pnpm verify",
       "status": "BLOCKED_DEFERRED",
       "static_stage": "PASS",
-      "note": "Run at 825195b36 (WSL lane worktree, staging asserted xskgrzbteyqdufktjrjx), 795s, exit 1: verify:static PASS; test:live-db 165 tests, 164 pass, 1 fail, then the && chain stopped. The failure was WORK-2026103007 ('CI_FIXTURE_RUN_ID is required for cross-process fixture identity'), a CI-only env precondition. Rerun of the rest of test:t1-proof:live on the same head with CI_FIXTURE_RUN_ID set: both WORK-2026103007 files passed; t1-proof-work-2026110302 and the three files after it refuse to run outside CI by design ('writable proof runs through CI only'). This diff touches none of those files. Binding live-DB gate: CI 'Writable DB proof (staging only)' on the PR head."
+      "note": "Run at 7c99a01ba (WSL lane worktree, staging asserted xskgrzbteyqdufktjrjx), 692s, exit 1: verify:static PASS; test:live-db 165 tests, 164 pass, 1 fail, then the && chain stopped. The failure was WORK-2026103007 ('CI_FIXTURE_RUN_ID is required for cross-process fixture identity'), a CI-only env precondition. Rerun of the rest of test:t1-proof:live on the same head with CI_FIXTURE_RUN_ID set: both WORK-2026103007 files passed; t1-proof-work-2026110302 and the three files after it refuse to run outside CI by design ('writable proof runs through CI only'). This diff touches none of those files. Binding live-DB gate: CI 'Writable DB proof (staging only)' on the PR head."
     },
     "track_a_monitor_fix": {
       "command": "tsx --test scripts/ci/track-a-monitor-workflow.test.ts scripts/ops/track-a-triggers.test.ts",
@@ -56,7 +55,15 @@
       "tests": 32,
       "pass": 32,
       "failures": 0,
-      "note": "Plus pnpm type-check exit 0 and eslint on the touched files exit 0, at 825195b36."
+      "note": "32/32 at the same tree, with pnpm type-check exit 0 and eslint on the touched files exit 0."
+    },
+    "fail_closed_checks": {
+      "command": "tsx --test scripts/ci/bundle-sha-check.test.ts scripts/ops/truth-check-lib.test.ts scripts/ops/lane-start.test.ts scripts/ops/lane-close.test.ts scripts/ops/proof-repair.test.ts",
+      "status": "PASS",
+      "tests": 442,
+      "pass": 442,
+      "failures": 0,
+      "note": "At 7c99a01ba (tree identical to 09c4f843e where these ran): unknown legacy runtime labels fail closed at C6; the T1 tie check refuses missing/ambiguous lanes, foreign evidence and base-branch-bound evidence."
     }
   },
   "runtime_proof": {
