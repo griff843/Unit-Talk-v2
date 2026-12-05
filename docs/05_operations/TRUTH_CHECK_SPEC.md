@@ -144,7 +144,10 @@ facts and always evaluate. `manifest.tracker_ref` is legacy, inert data on older
 **or** the manifest carries `runtime_proof_required: true`, **or** the work order declares
 `Runtime proof: required`. The last two replace the retired tracker labels `runtime-truth` and
 `kind:runtime`, which used to add the requirement below T1; dropping them with the tracker would
-have silently relaxed closeout for those lanes. See `LANE_MANIFEST_SPEC.md` §4.3.
+have silently relaxed closeout for those lanes. A legacy `UTV2-###` lane whose labels were never
+recorded in the repository is **unknown** and fails closed: runtime proof is required, and
+static-profile evidence cannot satisfy `C6`, until its manifest records `runtime_proof_required`
+from authoritative label evidence. See `LANE_MANIFEST_SPEC.md` §4.3.
 
 ### 4.4 Proof Checks (tier-gated)
 

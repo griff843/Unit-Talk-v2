@@ -11,6 +11,7 @@ import {
   classifyRuntimeProofGap,
   evaluateCloseoutTruthGate,
   isRuntimeProofRequired,
+  resolveRuntimeProofRequirement,
   evaluateRequiredCheckResults,
   evaluateRequiredChecksWithHeadFallback,
   evaluateSchemaV2VerifierProvenanceCheck,
@@ -3363,4 +3364,84 @@ test('runtime proof requirement: T1 always, and nothing relaxes it', () => {
     }),
     false,
   );
+});
+
+// PM review at df106ed59: legacy tracker lanes whose labels cannot be recovered
+// (UTV2-1517, 1523, 1826, 1828, 1895) are unknown, not "no label". They must
+// not close on static-only proof.
+test('a legacy tracker lane with unknown runtime labels fails closed and requires runtime proof', () => {
+  for (const issue_id of ['UTV2-1517', 'UTV2-1523', 'UTV2-1826', 'UTV2-1828', 'UTV2-1895']) {
+    assert.deepEqual(
+      resolveRuntimeProofRequirement({ tier: 'T2', manifest: { issue_id }, workOrder: null }),
+      { required: true, reason: 'legacy_unknown' },
+      issue_id,
+    );
+  }
+  assert.deepEqual(
+    resolveRuntimeProofRequirement({ tier: 'T3', manifest: { issue_id: 'UTV2-1895' }, workOrder: null }),
+    { required: true, reason: 'legacy_unknown' },
+  );
+});
+
+test('unknown legacy lane: static-only markdown proof and static-profile v2 evidence both fail C6', () => {
+  const staticMarkdown = closeoutInput({
+    runtime_proof_required: true,
+    runtime_proof_strict: true,
+    proof_artifacts: [
+      {
+        path: 'docs/06_status/proof/UTV2-1058/verification.md',
+        content: 'MERGE_SHA: abc123merge\npnpm verify pass\npnpm type-check pass',
+        mtime_ms: 2000,
+      },
+    ],
+  });
+  assert.deepStrictEqual(failedCloseoutIds(staticMarkdown), ['C6']);
+
+  const staticV2 = closeoutInput({
+    runtime_proof_required: true,
+    runtime_proof_strict: true,
+    proof_artifacts: [
+      {
+        path: 'docs/06_status/proof/UTV2-1058/evidence.json',
+        content: JSON.stringify({ schema_version: 2, proof_profile: 'static', issue_id: 'UTV2-1058' }),
+        mtime_ms: 2000,
+      },
+    ],
+  });
+  const c6 = evaluateCloseoutTruthGate(staticV2).find((check) => check.id === 'C6');
+  assert.equal(c6?.status, 'fail');
+  assert.match(c6?.detail ?? '', /legacy lane runtime labels are unknown/);
+
+  // No proof at all (UTV2-1895 is T3 with no expected proof paths) also fails.
+  assert.deepStrictEqual(
+    failedCloseoutIds(closeoutInput({ runtime_proof_required: true, runtime_proof_strict: true, proof_artifacts: [] })),
+    ['C6'],
+  );
+});
+
+test('only an explicit manifest record releases a legacy lane; repo-owned and opted-out lanes are unaffected', () => {
+  // UTV2-1701/1743/1924/1948/1950: PM read the labels; recording false is the reviewed release.
+  assert.deepEqual(
+    resolveRuntimeProofRequirement({
+      tier: 'T2',
+      manifest: { issue_id: 'UTV2-1701', runtime_proof_required: false },
+      workOrder: null,
+    }),
+    { required: false, reason: 'none' },
+  );
+  // A recorded `true` still wins, and T1 is never relaxed.
+  assert.equal(
+    resolveRuntimeProofRequirement({ tier: 'T2', manifest: { issue_id: 'UTV2-1', runtime_proof_required: true }, workOrder: null }).reason,
+    'manifest',
+  );
+  assert.equal(
+    isRuntimeProofRequired({ tier: 'T1', manifest: { issue_id: 'UTV2-1', runtime_proof_required: false }, workOrder: null }),
+    true,
+  );
+  // A lane that declared no tracker, or a repo-owned WORK lane, has no unknown labels.
+  assert.equal(
+    isRuntimeProofRequired({ tier: 'T2', manifest: { issue_id: 'UTV2-2', tracker_ref: null }, workOrder: null }),
+    false,
+  );
+  assert.equal(isRuntimeProofRequired({ tier: 'T2', manifest: { issue_id: 'WORK-2026120299' }, workOrder: null }), false);
 });

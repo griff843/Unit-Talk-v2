@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execSync, spawnSync } from 'node:child_process';
 import { parseArgs, readBoundSha, resolveEvidencePath, resolveLaneIdForBranch } from './bundle-sha-check.js';
 
 // WORK-2026120210: the T1 tie check read the shared docs/06_status/proof/bundle.json,
@@ -36,19 +37,41 @@ test('the lane resolved from the PR branch uses its own scoped evidence, not the
   );
 });
 
-test('a branch with no lane, or a lane with no scoped evidence, falls back to the shared bundle', () => {
+// PM review at df106ed59: the shared bundle is bound to an old main commit
+// (b959bcaf1), an ancestor of every later PR head, so as a fallback it would
+// "verify" any PR. Missing or ambiguous branch-scoped evidence fails closed.
+test('a branch no lane manifest names fails closed instead of falling back to the shared bundle', () => {
   const root = fixtureRoot();
-  assert.equal(
-    resolveEvidencePath({ branch: 'claude/other', bundlePath: 'shared.json' }, root).source,
-    'shared',
+  fs.writeFileSync(
+    path.join(root, 'docs/06_status/proof/bundle.json'),
+    JSON.stringify({ issue_id: 'UTV2-996', merge_sha: 'b959bcaf1da9803a5c18592ce41757c502354ffd' }),
   );
+  const resolved = resolveEvidencePath({ branch: 'claude/other', bundlePath: 'docs/06_status/proof/bundle.json' }, root);
+  assert.equal(resolved.path, null);
+  assert.match(resolved.refusal ?? '', /no lane manifest names branch claude\/other/);
+});
+
+test('a lane without scoped evidence refuses an unrelated shared bundle, and accepts only its own', () => {
+  const root = fixtureRoot();
   fs.rmSync(path.join(root, 'docs/06_status/proof/WORK-1/evidence.json'));
-  assert.deepEqual(resolveEvidencePath({ branch: 'claude/work-1-x', bundlePath: 'shared.json' }, root), {
-    path: 'shared.json',
-    source: 'shared',
-    laneId: 'WORK-1',
-  });
-  assert.equal(resolveEvidencePath({ branch: 'claude/work-1-x' }, root).source, 'none');
+  const bundle = path.join(root, 'docs/06_status/proof/bundle.json');
+
+  fs.writeFileSync(bundle, JSON.stringify({ issue_id: 'UTV2-996', merge_sha: 'b959bca' }));
+  const unrelated = resolveEvidencePath({ branch: 'claude/work-1-x', bundlePath: 'docs/06_status/proof/bundle.json' }, root);
+  assert.equal(unrelated.path, null);
+  assert.match(unrelated.refusal ?? '', /shared bundle belongs to UTV2-996/);
+
+  fs.writeFileSync(bundle, JSON.stringify({ issue_id: 'WORK-1', merge_sha: 'abcdef1' }));
+  assert.deepEqual(
+    resolveEvidencePath({ branch: 'claude/work-1-x', bundlePath: 'docs/06_status/proof/bundle.json' }, root),
+    { path: 'docs/06_status/proof/bundle.json', source: 'shared', laneId: 'WORK-1' },
+  );
+
+  fs.rmSync(bundle);
+  assert.match(
+    resolveEvidencePath({ branch: 'claude/work-1-x', bundlePath: 'docs/06_status/proof/bundle.json' }, root).refusal ?? '',
+    /lane WORK-1 has no evidence/,
+  );
 });
 
 test('two manifests naming the same branch never pick a lane', () => {
@@ -58,6 +81,21 @@ test('two manifests naming the same branch never pick a lane', () => {
     JSON.stringify({ issue_id: 'WORK-2', branch: 'claude/work-1-x' }),
   );
   assert.equal(resolveLaneIdForBranch('claude/work-1-x', root), null);
+  const resolved = resolveEvidencePath({ branch: 'claude/work-1-x', bundlePath: 'docs/06_status/proof/bundle.json' }, root);
+  assert.equal(resolved.path, null);
+  assert.match(resolved.refusal ?? '', /named by 2 lane manifests \(WORK-1, WORK-2\)/);
+});
+
+test('the CLI exits 1 for an unknown branch even though the shared bundle SHA is an ancestor of the head', () => {
+  const head = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+  const run = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', 'scripts/ci/bundle-sha-check.ts', '--branch', 'claude/no-such-lane-branch',
+      '--bundle-path', 'docs/06_status/proof/bundle.json', '--expected-sha', head, '--tier', 'T1'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /refused \(fail closed\): no lane manifest names branch/);
 });
 
 test('readBoundSha prefers schema-v2 sha_binding and still reads legacy fields', () => {

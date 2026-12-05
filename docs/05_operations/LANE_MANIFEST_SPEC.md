@@ -148,7 +148,12 @@ issue carried the label `runtime-truth` or `kind:runtime`. The labels now live i
 - A legacy lane whose tracker issue carried one of the labels carries `runtime_proof_required: true`
   in its manifest.
 - Truth-check requires runtime proof when the tier is T1, or the manifest field is `true`, or the
-  work order declares it. Only `true` has an effect: `false` or an absent field never relaxes T1,
+  work order declares it.
+- **Unknown legacy labels fail closed.** A legacy tracker lane (`UTV2-###` without `tracker_ref: null`)
+  whose manifest has no `runtime_proof_required` and no work order is treated as *unknown*, not as
+  "no label": runtime proof is required and static-profile evidence does not satisfy `C6`. Recording
+  `runtime_proof_required: false` on such a manifest releases it, and that edit must cite
+  authoritative label evidence (for example, PM's read of the original tracker issue). Only `true` has an effect: `false` or an absent field never relaxes T1,
   and `ops:lane-start` never clears a value already present. `validateManifest` refuses a
   non-boolean value.
 

@@ -12,9 +12,11 @@
  *      is that ref names the lane, and the lane's own scoped evidence at
  *      docs/06_status/proof/<ID>/evidence.json is checked when it exists. This
  *      is the governed path ops:proof-generate and ops:lane-close bind.
- *   2. Otherwise --bundle-path is checked (the legacy shared
- *      docs/06_status/proof/bundle.json). Reading the shared file for a lane
- *      that has its own evidence compared some other lane's SHA to this head.
+ *   2. A missing or ambiguous lane for the branch fails closed. The shared
+ *      docs/06_status/proof/bundle.json is used only when it names the lane
+ *      itself: it is bound to an old main commit, an ancestor of every later
+ *      PR head, so as a general fallback it would verify any PR.
+ *   3. Without --branch (manual invocation), --bundle-path is checked.
  *
  * Accepted SHA fields: schema v2 `sha_binding.merge_sha`, else
  * `sha_binding.verified_source_sha`; legacy top-level `mergeSha` / `merge_sha`.
@@ -67,9 +69,9 @@ const ISSUE_ID_PATTERN = /^(?:UTV2|WORK)-\d+$/u;
  * The lane whose manifest names `branch`, or null when no manifest does (or
  * more than one does: an ambiguous branch never picks a lane).
  */
-export function resolveLaneIdForBranch(branch: string, root: string = process.cwd()): string | null {
+function laneIdsForBranch(branch: string, root: string): string[] {
   const dir = path.join(root, LANES_DIR);
-  if (!branch || !fs.existsSync(dir)) return null;
+  if (!branch || !fs.existsSync(dir)) return [];
   const matches: string[] = [];
   for (const entry of fs.readdirSync(dir)) {
     if (!entry.endsWith('.json')) continue;
@@ -81,21 +83,76 @@ export function resolveLaneIdForBranch(branch: string, root: string = process.cw
       // Malformed manifests are schema validation's failure mode, not this check's.
     }
   }
+  return matches.sort();
+}
+
+/**
+ * The lane whose manifest names `branch`, or null when no manifest does (or
+ * more than one does: an ambiguous branch never picks a lane).
+ */
+export function resolveLaneIdForBranch(branch: string, root: string = process.cwd()): string | null {
+  const matches = laneIdsForBranch(branch, root);
   return matches.length === 1 ? matches[0]! : null;
 }
 
-/** The evidence path to check: the lane's own scoped evidence when it exists, else the fallback. */
+export interface ResolvedEvidence {
+  path: string | null;
+  source: 'lane' | 'shared' | 'none';
+  laneId: string | null;
+  /** Set when the check must fail closed; the reason is printed verbatim. */
+  refusal?: string;
+}
+
+/**
+ * The evidence path to check.
+ *
+ * With a branch (every PR run), the check is branch-scoped and fails closed:
+ *   - no lane manifest names the branch, or more than one does -> refuse. The
+ *     shared bundle is NOT a fallback here: it is bound to an old main commit,
+ *     which is an ancestor of every later PR head, so it would "verify" any PR.
+ *   - the lane has its own evidence -> check that.
+ *   - the lane has none -> the shared bundle only if it names this lane
+ *     (`issue_id`), else refuse.
+ * Without a branch (manual legacy invocation) the given --bundle-path is used.
+ */
 export function resolveEvidencePath(
   input: { branch?: string; bundlePath?: string },
   root: string = process.cwd(),
-): { path: string | null; source: 'lane' | 'shared' | 'none'; laneId: string | null } {
-  const laneId = input.branch ? resolveLaneIdForBranch(input.branch, root) : null;
-  if (laneId) {
+): ResolvedEvidence {
+  if (input.branch) {
+    const matches = laneIdsForBranch(input.branch, root);
+    if (matches.length === 0) {
+      return { path: null, source: 'none', laneId: null, refusal: `no lane manifest names branch ${input.branch}; T1 evidence must be branch-scoped` };
+    }
+    if (matches.length > 1) {
+      return {
+        path: null,
+        source: 'none',
+        laneId: null,
+        refusal: `branch ${input.branch} is named by ${matches.length} lane manifests (${matches.join(', ')}); refusing an ambiguous lane`,
+      };
+    }
+    const laneId = matches[0]!;
     const scoped = path.posix.join('docs', '06_status', 'proof', laneId, 'evidence.json');
     if (fs.existsSync(path.join(root, scoped))) return { path: scoped, source: 'lane', laneId };
+    if (input.bundlePath && fs.existsSync(path.join(root, input.bundlePath))) {
+      try {
+        const shared = JSON.parse(fs.readFileSync(path.join(root, input.bundlePath), 'utf8')) as Record<string, unknown>;
+        if (shared['issue_id'] === laneId) return { path: input.bundlePath, source: 'shared', laneId };
+        return {
+          path: null,
+          source: 'none',
+          laneId,
+          refusal: `lane ${laneId} has no ${scoped}, and the shared bundle belongs to ${String(shared['issue_id'] ?? 'no lane')}`,
+        };
+      } catch {
+        return { path: null, source: 'none', laneId, refusal: `shared bundle ${input.bundlePath} is not valid JSON` };
+      }
+    }
+    return { path: null, source: 'none', laneId, refusal: `lane ${laneId} has no evidence at ${scoped}` };
   }
-  if (input.bundlePath) return { path: input.bundlePath, source: 'shared', laneId };
-  return { path: null, source: 'none', laneId };
+  if (input.bundlePath) return { path: input.bundlePath, source: 'shared', laneId: null };
+  return { path: null, source: 'none', laneId: null, refusal: 'no --branch or --bundle-path given' };
 }
 
 /** The SHA an evidence file is bound to, or undefined when it records none. */
@@ -135,8 +192,12 @@ function main(): void {
 
   // T1 path: enforce SHA match
   const resolved = resolveEvidencePath({ branch, bundlePath });
-  if (!resolved.path || !fs.existsSync(resolved.path)) {
-    console.log(`T1 PR requires evidence at ${resolved.path ?? `docs/06_status/proof/<lane>/evidence.json`}`);
+  if (resolved.refusal || !resolved.path) {
+    console.log(`T1 tie check refused (fail closed): ${resolved.refusal ?? 'no evidence path resolved'}`);
+    process.exit(1);
+  }
+  if (!fs.existsSync(resolved.path)) {
+    console.log(`T1 PR requires evidence at ${resolved.path}`);
     process.exit(1);
   }
   console.log(

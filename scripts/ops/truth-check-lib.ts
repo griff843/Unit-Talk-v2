@@ -196,6 +196,12 @@ export interface CloseoutTruthGateInput {
   proof_artifacts: CloseoutProofArtifact[];
   merge_timestamp_ms?: number | null;
   runtime_proof_required?: boolean;
+  /**
+   * Set for a legacy lane whose runtime labels are unknown (WORK-2026120210).
+   * Static-profile schema-v2 evidence then does not satisfy C6: only evidence
+   * that actually carries runtime proof does.
+   */
+  runtime_proof_strict?: boolean;
 }
 
 /**
@@ -332,29 +338,51 @@ export function evaluateTerminalLeaseInvariant(
 }
 
 /**
- * Whether a lane's closeout must carry runtime proof (C6).
+ * Whether a lane's closeout must carry runtime proof (C6), and why.
  *
  * Before the tracker was retired (WORK-2026120210) this was
  * `T1 || label runtime-truth || label kind:runtime`, with the labels read from
- * Linear. The labels now live in repo-owned metadata, and either source is
- * enough to require runtime proof:
- *   - the lane manifest's `runtime_proof_required: true` (set by lane-start,
- *     and carried forward by hand on any legacy lane whose tracker issue had
- *     one of the labels);
+ * Linear. The labels now live in repo-owned metadata:
+ *   - the lane manifest's `runtime_proof_required: true` (set by lane-start
+ *     from the work order, or recorded on a legacy lane whose tracker issue
+ *     carried one of the labels);
  *   - the work order's `Runtime proof: required` line.
- * T1 always requires it. Nothing here can relax a requirement: an absent or
- * `false` value only means "no additional requirement beyond tier".
+ *
+ * Legacy tracker lanes (`UTV2-###`, no `tracker_ref: null`) whose labels were
+ * never recorded in the repository are UNKNOWN, not "no label". They fail
+ * closed: runtime proof is required (reason `legacy_unknown`), and C6 then
+ * refuses static-profile evidence for them. Only an explicit
+ * `runtime_proof_required: false` on the manifest -- a reviewed record of
+ * authoritative label evidence -- releases a legacy lane below T1. Nothing
+ * relaxes T1.
  */
-export function isRuntimeProofRequired(input: {
+export type RuntimeProofRequirementReason =
+  | 'tier'
+  | 'manifest'
+  | 'work_order'
+  | 'legacy_unknown'
+  | 'none';
+
+export function resolveRuntimeProofRequirement(input: {
   tier: LaneTier;
-  manifest: Pick<LaneManifest, 'runtime_proof_required'> | null;
+  manifest: (Pick<LaneManifest, 'runtime_proof_required'> &
+    Partial<Pick<LaneManifest, 'issue_id' | 'tracker_ref'>>) | null;
   workOrder: Pick<WorkOrder, 'runtime_proof_required'> | null;
-}): boolean {
-  return (
-    input.tier === 'T1' ||
-    input.manifest?.runtime_proof_required === true ||
-    input.workOrder?.runtime_proof_required === true
-  );
+}): { required: boolean; reason: RuntimeProofRequirementReason } {
+  if (input.tier === 'T1') return { required: true, reason: 'tier' };
+  if (input.manifest?.runtime_proof_required === true) return { required: true, reason: 'manifest' };
+  if (input.workOrder?.runtime_proof_required === true) return { required: true, reason: 'work_order' };
+  if (input.manifest?.runtime_proof_required === false) return { required: false, reason: 'none' };
+  const legacyTrackerLane =
+    /^UTV2-\d+$/u.test(input.manifest?.issue_id ?? '') && input.manifest?.tracker_ref !== null;
+  if (legacyTrackerLane && !input.workOrder) return { required: true, reason: 'legacy_unknown' };
+  return { required: false, reason: 'none' };
+}
+
+export function isRuntimeProofRequired(
+  input: Parameters<typeof resolveRuntimeProofRequirement>[0],
+): boolean {
+  return resolveRuntimeProofRequirement(input).required;
 }
 
 export function evaluateCloseoutTruthGate(input: CloseoutTruthGateInput): CheckResult[] {
@@ -430,12 +458,18 @@ export function evaluateCloseoutTruthGate(input: CloseoutTruthGateInput): CheckR
         repoRoot: ROOT,
         mergedPrAttestation: input.mergedPrAttestation,
       });
-      return contract.schemaVersion === 1
-        ? hasRuntimeReferences(parsed.runtime_proof)
-        : contract.valid;
+      if (contract.schemaVersion === 1) return hasRuntimeReferences(parsed.runtime_proof);
+      if (input.runtime_proof_strict && (parsed.proof_profile ?? 'static') === 'static') return false;
+      return contract.valid;
     });
     if (!runtimeEvidence) {
-      fail('C6', 'runtime-proof closeout requires evidence valid for the manifest-declared proof profile');
+      fail(
+        'C6',
+        input.runtime_proof_strict
+          ? 'runtime-proof closeout required: legacy lane runtime labels are unknown, so static-only proof cannot close it ' +
+              '(record runtime_proof_required:false on the manifest only with authoritative label evidence)'
+          : 'runtime-proof closeout requires evidence valid for the manifest-declared proof profile',
+      );
     } else {
       pass('C6', 'runtime-proof evidence satisfies the manifest-declared proof profile');
     }
@@ -1420,11 +1454,17 @@ export async function runTruthCheck(
         mtime_ms: fs.existsSync(proofPath) ? fs.statSync(proofPath).mtime.getTime() : undefined,
       })),
       merge_timestamp_ms: mergeTimestamp ? Date.parse(mergeTimestamp) : null,
-      runtime_proof_required: isRuntimeProofRequired({
-        tier,
-        manifest,
-        workOrder: readWorkOrder(issueId),
-      }),
+      ...(() => {
+        const requirement = resolveRuntimeProofRequirement({
+          tier,
+          manifest,
+          workOrder: readWorkOrder(issueId),
+        });
+        return {
+          runtime_proof_required: requirement.required,
+          runtime_proof_strict: requirement.reason === 'legacy_unknown',
+        };
+      })(),
     });
     for (const check of closeoutGateChecks) {
       addCheck(check.id, check.status === 'fail' ? 'fail' : 'pass', check.detail);
