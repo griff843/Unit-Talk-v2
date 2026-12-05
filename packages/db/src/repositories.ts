@@ -652,10 +652,7 @@ export interface ClosingLineLookupCriteria {
   bookmakerKey?: string | null;
 }
 
-/**
- * UTV2-1898: the complete scope a provider offer must match to back a pick.
- * See {@link ProviderOfferRepository.findLatestScopedOffer}.
- */
+/** One event's offers within an inclusive snapshot_at window, for partition-prunable reads. */
 export interface ProviderOfferEventScope {
   providerEventId: string;
   /** Inclusive lower bound on snapshot_at (ISO timestamp). */
@@ -664,6 +661,10 @@ export interface ProviderOfferEventScope {
   snapshotAtOrBefore: string;
 }
 
+/**
+ * UTV2-1898: the complete scope a provider offer must match to back a pick.
+ * See {@link ProviderOfferRepository.findLatestScopedOffer}.
+ */
 export interface ScopedProviderOfferLookup {
   /** Canonical sport of the pick, matched against `provider_offer_current.sport_key`. */
   sportKey: string;

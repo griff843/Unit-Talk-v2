@@ -1107,6 +1107,25 @@ test('market-mismatch diagnostic reads only the event-scoped, partition-prunable
       idempotencyKey: 'mismatch-offer-after-start',
       bookmakerKey: null,
     },
+    {
+      // Same event, before start, but 31 days out: only the 30-day lower bound
+      // of the scope keeps it out (the diagnostic's own snapshot_at <= start
+      // filter would admit it).
+      providerKey: 'sgo',
+      providerEventId: 'evt-3',
+      providerMarketKey: 'blocks-all-game-ou',
+      providerParticipantId: 'PLAYER_3',
+      sportKey: 'NBA',
+      line: 0.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-02-25T23:00:00.000Z',
+      idempotencyKey: 'mismatch-offer-31-days-before',
+      bookmakerKey: null,
+    },
   ]);
 
   const scopes: unknown[] = [];
@@ -1167,6 +1186,79 @@ test('market-mismatch diagnostic reads only the event-scoped, partition-prunable
       },
     },
   ]);
+});
+
+function scopedOfferInput(
+  idempotencyKey: string,
+  providerEventId: string,
+  snapshotAt: string | null,
+) {
+  return {
+    providerKey: 'sgo',
+    providerEventId,
+    providerMarketKey: 'points-all-game-ou',
+    providerParticipantId: 'PLAYER_SCOPE',
+    sportKey: 'NBA',
+    line: 20.5,
+    overOdds: -110,
+    underOdds: -110,
+    devigMode: 'PAIRED' as const,
+    isOpening: false,
+    isClosing: false,
+    // A null snapshot_at is not a valid upsert input; the cast lets the test
+    // pin how the scoped read treats a malformed row.
+    snapshotAt: snapshotAt as string,
+    idempotencyKey,
+    bookmakerKey: null,
+  };
+}
+
+test('in-memory listByProvider with an event scope keeps only that event inside the inclusive snapshot_at window', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await repositories.providerOffers.upsertBatch([
+    scopedOfferInput('at-lower-bound', 'evt-scope', '2026-03-01T00:00:00.000Z'),
+    scopedOfferInput('inside-window', 'evt-scope', '2026-03-15T12:00:00.000Z'),
+    scopedOfferInput('at-upper-bound', 'evt-scope', '2026-03-31T00:00:00.000Z'),
+    scopedOfferInput('before-window', 'evt-scope', '2026-02-28T23:59:59.999Z'),
+    scopedOfferInput('after-window', 'evt-scope', '2026-03-31T00:00:00.001Z'),
+    scopedOfferInput('other-event', 'evt-other', '2026-03-15T12:00:00.000Z'),
+    scopedOfferInput('null-snapshot', 'evt-scope', null),
+  ]);
+
+  const scoped = await repositories.providerOffers.listByProvider('sgo', {
+    providerEventId: 'evt-scope',
+    snapshotAtOrAfter: '2026-03-01T00:00:00.000Z',
+    snapshotAtOrBefore: '2026-03-31T00:00:00.000Z',
+  });
+
+  assert.deepEqual(
+    scoped.map((offer) => offer.idempotency_key).sort(),
+    ['at-lower-bound', 'at-upper-bound', 'inside-window'],
+  );
+
+  const unscoped = await repositories.providerOffers.listByProvider('sgo');
+  assert.equal(unscoped.length, 7);
+});
+
+test('in-memory listByProvider compares scope bounds as instants, so a -04:00 offset bound is honoured', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await repositories.providerOffers.upsertBatch([
+    // 2026-03-28T23:00:00-04:00 is 2026-03-29T03:00:00Z.
+    scopedOfferInput('at-offset-start', 'evt-offset', '2026-03-29T03:00:00.000Z'),
+    scopedOfferInput('before-offset-start', 'evt-offset', '2026-03-29T02:59:59.999Z'),
+    scopedOfferInput('after-offset-start', 'evt-offset', '2026-03-29T03:00:00.001Z'),
+  ]);
+
+  const scoped = await repositories.providerOffers.listByProvider('sgo', {
+    providerEventId: 'evt-offset',
+    snapshotAtOrAfter: '2026-02-26T23:00:00-04:00',
+    snapshotAtOrBefore: '2026-03-28T23:00:00-04:00',
+  });
+
+  assert.deepEqual(
+    scoped.map((offer) => offer.idempotency_key).sort(),
+    ['at-offset-start', 'before-offset-start'],
+  );
 });
 
 test('INIT-4.3.2: CLV is quarantined (missing_closing_line) when only opening line available — proxy removed', async () => {

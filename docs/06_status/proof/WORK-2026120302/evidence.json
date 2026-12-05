@@ -38,7 +38,7 @@
     "focused_test": {
       "command": "pnpm test (apps/api/src/clv-service.test.ts)",
       "status": "PASS",
-      "note": "New test 'market-mismatch diagnostic reads only the event-scoped, partition-prunable offer window' ok. It asserts listByProvider('sgo', scope) is called with the event's providerEventId and snapshot_at bounds [eventStart - 30d, eventStart]."
+      "note": "clv-service.test.ts 51/51 at the final commit. The market-mismatch test pins the exact scope and includes a same-event offer 31 days before start, which only the 30-day lower bound excludes. In-memory listByProvider scope tests cover inclusive bounds, out-of-window rows, another event, null snapshot_at, and -04:00 offset bounds compared as instants."
     },
     "r_level": {
       "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
@@ -58,22 +58,54 @@
     "before_failure": "PR #1875's CI job 'Writable DB proof (staging only)', job 145704490171 (run 47529888611, head 40e0c5729), failed the Track Only settlement proof at line 329 (grade.errors expected 0, got 1). 8 picks graded and 1 errored with 'Failed to list provider offers: canceling statement due to statement timeout'. In runtime-repositories.ts on main that message comes only from listByProvider (line 5841) and listAll (line 5896). The only non-test caller of either is apps/api/src/clv-service.ts:867, the unbounded listByProvider('sgo') in the market-mismatch diagnostic that grading runs. This diff bounds that call."
   },
   "runtime_proof": {
-    "command": "pnpm test:db",
+    "command": "pnpm test:db (CI) + read-only EXPLAIN on staging",
     "supabase_project": "xskgrzbteyqdufktjrjx",
     "test_file": "apps/api/src/database-smoke.test.ts",
-    "status": "PENDING_CI",
+    "status": "PASS_ON_PRIOR_HEAD_RECONFIRM_ON_NEW_HEAD",
     "tests": 9,
-    "pass": 0,
+    "pass": 9,
     "fail": 0,
-    "skipped": 9,
-    "executed_at": "2026-12-05T15:00:00Z",
-    "executed_on": "Operator laptop, WSL Ubuntu-24.04 lane worktree at HEAD a543d2d02. ci:assert-staging confirmed xskgrzbteyqdufktjrjx. All 9 cases skipped: 'SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY not configured', because SUPABASE_ANON_KEY is empty in local.env.",
+    "skipped": 0,
+    "executed_at": "2026-12-05T15:24:51Z",
+    "executed_on": "CI job 'Writable DB proof (staging only)' 145718968716 on head c69853ba5, staging-ci credentials, ci:assert-staging OK. Separately, the operator laptop (WSL lane worktree, a543d2d02) skipped all 9 test:db cases because SUPABASE_ANON_KEY is empty in local.env; no credentials were added.",
+    "queries": [
+      {
+        "table": "provider_offer_history",
+        "description": "Q1 scoped (new path). EXPLAIN (ANALYZE, SUMMARY, FORMAT TEXT) select * from provider_offer_history where provider_key='sgo' and provider_event_id='utv2-1898-evt-affb736f' and snapshot_at >= '2026-11-04T04:17:33Z' and snapshot_at <= '2026-12-04T04:17:33Z' order by snapshot_at desc limit 1000. 4 rows; planning 72.9 ms; execution 43.6 ms; 31 of 365 partitions scanned. Staging xskgrzbteyqdufktjrjx, 2026-12-05T15:10:10Z, read-only."
+      },
+      {
+        "table": "provider_offer_history",
+        "description": "Q2 unscoped (old path). EXPLAIN (ANALYZE, SUMMARY, FORMAT TEXT) select * from provider_offer_history where provider_key='sgo' order by snapshot_at desc limit 1000. 1000 rows (the PostgREST max_rows cap); planning 662.9 ms; execution 66.0 ms; all 365 partitions. Staging xskgrzbteyqdufktjrjx, 2026-12-05T15:10:11Z, read-only."
+      }
+    ],
+    "row_counts": [
+      {
+        "table": "provider_offer_history",
+        "count": 4,
+        "status": "read (Q1 scoped: one event, 30-day window)"
+      },
+      {
+        "table": "provider_offer_history",
+        "count": 1000,
+        "status": "read (Q2 unscoped: capped at max_rows 1000)"
+      }
+    ],
+    "row_counts_captured_at": "2026-12-05T15:10:11Z",
+    "row_counts_note": "Both queries are read-only EXPLAIN ANALYZE runs against staging xskgrzbteyqdufktjrjx with the code at head c69853ba5. The coordinator session captured them; the call log confirms the staging target. The unscoped read plans against every daily partition and returns only the newest 1000 sgo rows. The scoped read prunes to 31 partitions and returns that event's 4 rows.",
+    "scope_note": "This lane changes only the market-mismatch diagnostic's provider-offer read. test:db proves the shared staging write path still passes with the change. The EXPLAIN pair shows the change's effect: planning time 662.9 ms -> 72.9 ms, and partitions scanned 365 -> 31.",
     "ci_run": {
       "workflow": "CI",
       "job": "Writable DB proof (staging only)",
-      "pr": 1877,
-      "conclusion": "pending",
-      "conclusion_note": "This job, which has the staging-ci credentials, is the database proof of record for this lane. Record its run and job ids and result here when it completes."
+      "run_id": 47534503672,
+      "job_id": 145718968716,
+      "job_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/47534503672/job/145718968716",
+      "target_head_sha": "c69853ba5b7dc0ed9e831bb5744eb25920c91226",
+      "started_at": "2026-12-05T15:09:32Z",
+      "completed_at": "2026-12-05T15:24:51Z",
+      "test_db": "9 of 9 pass",
+      "totals": "180 tests, 180 pass, 0 fail, 0 skipped (test:db 9/9 plus the t1-proof:live suites, including the Track Only odds-api-scores staging grading proof)",
+      "conclusion": "success",
+      "conclusion_note": "Passed on c69853ba5. That head carries the same runtime code as this commit except for the upper-bound normalization in clv-service.ts (new Date(eventStartMs).toISOString() instead of the raw eventStartTime string). The CI job re-runs on the new head and should be re-confirmed there before merge."
     }
   }
 }

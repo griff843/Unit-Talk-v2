@@ -882,7 +882,7 @@ async function logMarketMismatchIfNeeded(
     snapshotAtOrAfter: new Date(
       eventStartMs - MARKET_MISMATCH_LOOKBACK_MS,
     ).toISOString(),
-    snapshotAtOrBefore: eventContext.eventStartTime,
+    snapshotAtOrBefore: new Date(eventStartMs).toISOString(),
   });
   const relatedOffers = offers.filter(
     (offer): offer is ClvComparableOffer =>
