@@ -12,7 +12,7 @@ result: PASS_LIVE_STAGING_ON_PRIOR_HEAD_RECONFIRM_ON_NEW_HEAD
 - [x] In-memory `listByProvider` with a scope keeps both bounds inclusive and excludes rows outside the window, other events and null `snapshot_at`. It compares `-04:00` offset bounds as instants. Proven by the two in-memory scope tests in `clv-service.test.ts`.
 - [x] `listByProvider` without a scope behaves as before. The interface change is additive and optional. Proven by `pnpm type-check` and the full `pnpm test` suite with 0 failures.
 - [x] An event start that can't be parsed yields no candidates and no unbounded read.
-- [x] Live staging: the scoped read prunes to 31 of 365 partitions, with planning 72.9 ms vs 662.9 ms for the old unscoped read. CI "Writable DB proof (staging only)" passed 180/180 on c69853ba5. It re-runs on the new head and should be re-confirmed there.
+- [x] Live staging: the scoped read prunes to 31 of 365 partitions, with planning 72.9 ms vs 662.9 ms for the old unscoped read. CI "Writable DB proof (staging only)" passed 180/180 on c69853ba5b7dc0ed9e831bb5744eb25920c91226. It re-runs on the new head and should be re-confirmed there.
 
 ## EVIDENCE:
 
@@ -51,7 +51,7 @@ Q2 unscoped provider_key='sgo' ORDER BY snapshot_at DESC LIMIT 1000   (old path)
             -> 1000 rows (max_rows cap); planning 662.9 ms; execution 66.0 ms; all 365 partitions
 ```
 
-CI "Writable DB proof (staging only)", run 47534503672, job 145718968716, head c69853ba5, 15:09:32Z to 15:24:51Z: success. 180 tests, 180 pass, 0 fail, 0 skipped. That covers test:db 9/9 plus the t1-proof:live suites, including the Track Only staging grading proof that failed on PR #1875.
+CI "Writable DB proof (staging only)", run 47534503672, job 145718968716, head c69853ba5b7dc0ed9e831bb5744eb25920c91226, 15:09:32Z to 15:24:51Z: success. 180 tests, 180 pass, 0 fail, 0 skipped. That covers test:db 9/9 plus the t1-proof:live suites, including the Track Only staging grading proof that failed on PR #1875.
 
 ## Verification
 
@@ -63,7 +63,7 @@ CI "Writable DB proof (staging only)", run 47534503672, job 145718968716, head c
   - That test file is not in this diff.
   - The same guard failed the same way on clean main in PR #1873's proof.
   - It was not re-run and no assertion was weakened.
-  - The CI run of the same live suites on c69853ba5 passed 180/180.
+  - The CI run of the same live suites on c69853ba5b7dc0ed9e831bb5744eb25920c91226 passed 180/180.
 
 ## Merge SHA Binding
 

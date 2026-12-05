@@ -67,7 +67,7 @@
     "fail": 0,
     "skipped": 0,
     "executed_at": "2026-12-05T15:24:51Z",
-    "executed_on": "CI job 'Writable DB proof (staging only)' 145718968716 on head c69853ba5, staging-ci credentials, ci:assert-staging OK. Separately, the operator laptop (WSL lane worktree, a543d2d02) skipped all 9 test:db cases because SUPABASE_ANON_KEY is empty in local.env; no credentials were added.",
+    "executed_on": "CI job 'Writable DB proof (staging only)' 145718968716 on head c69853ba5b7dc0ed9e831bb5744eb25920c91226, staging-ci credentials, ci:assert-staging OK. Separately, the operator laptop (WSL lane worktree, a543d2d02) skipped all 9 test:db cases because SUPABASE_ANON_KEY is empty in local.env; no credentials were added.",
     "queries": [
       {
         "table": "provider_offer_history",
@@ -91,7 +91,7 @@
       }
     ],
     "row_counts_captured_at": "2026-12-05T15:10:11Z",
-    "row_counts_note": "Both queries are read-only EXPLAIN ANALYZE runs against staging xskgrzbteyqdufktjrjx with the code at head c69853ba5. The coordinator session captured them; the call log confirms the staging target. The unscoped read plans against every daily partition and returns only the newest 1000 sgo rows. The scoped read prunes to 31 partitions and returns that event's 4 rows.",
+    "row_counts_note": "Both queries are read-only EXPLAIN ANALYZE runs against staging xskgrzbteyqdufktjrjx with the code at head c69853ba5b7dc0ed9e831bb5744eb25920c91226. The coordinator session captured them; the call log confirms the staging target. The unscoped read plans against every daily partition and returns only the newest 1000 sgo rows. The scoped read prunes to 31 partitions and returns that event's 4 rows.",
     "scope_note": "This lane changes only the market-mismatch diagnostic's provider-offer read. test:db proves the shared staging write path still passes with the change. The EXPLAIN pair shows the change's effect: planning time 662.9 ms -> 72.9 ms, and partitions scanned 365 -> 31.",
     "ci_run": {
       "workflow": "CI",
@@ -105,7 +105,7 @@
       "test_db": "9 of 9 pass",
       "totals": "180 tests, 180 pass, 0 fail, 0 skipped (test:db 9/9 plus the t1-proof:live suites, including the Track Only odds-api-scores staging grading proof)",
       "conclusion": "success",
-      "conclusion_note": "Passed on c69853ba5. That head carries the same runtime code as this commit except for the upper-bound normalization in clv-service.ts (new Date(eventStartMs).toISOString() instead of the raw eventStartTime string). The CI job re-runs on the new head and should be re-confirmed there before merge."
+      "conclusion_note": "Passed on c69853ba5b7dc0ed9e831bb5744eb25920c91226. That head carries the same runtime code as this commit except for the upper-bound normalization in clv-service.ts (new Date(eventStartMs).toISOString() instead of the raw eventStartTime string). The CI job re-runs on the new head and should be re-confirmed there before merge."
     }
   }
 }
