@@ -3445,3 +3445,23 @@ test('only an explicit manifest record releases a legacy lane; repo-owned and op
   );
   assert.equal(isRuntimeProofRequired({ tier: 'T2', manifest: { issue_id: 'WORK-2026120299' }, workOrder: null }), false);
 });
+
+// Codex P2 on aa0057b10.
+test('unknown legacy lane: contract-valid runtime evidence whose profile comes from the manifest is accepted', () => {
+  // schemaV2MigrationBundle omits proof_profile; the manifest's lane_type
+  // (migration) supplies it. Codex P2 on aa0057b10: the strict check must not
+  // read the omitted field as static and reject valid runtime proof.
+  const bundle = schemaV2MigrationBundle(AUTHENTIC_MERGE_SHA) as Record<string, unknown>;
+  assert.equal(bundle['proof_profile'], undefined);
+  const input = closeoutInput({
+    manifest: { ...closeoutInput().manifest, issue_id: 'UTV2-1517', lane_type: 'migration', tier: 'T2' } as never,
+    mergedPrAttestation: MERGED_PR_ATTESTATION,
+    runtime_proof_required: true,
+    runtime_proof_strict: true,
+    proof_artifacts: [
+      { path: 'docs/06_status/proof/UTV2-1517/evidence.json', content: JSON.stringify(bundle), mtime_ms: 2000 },
+    ],
+  });
+  const c6 = evaluateCloseoutTruthGate(input).find((check) => check.id === 'C6');
+  assert.equal(c6?.status, 'pass', c6?.detail);
+});

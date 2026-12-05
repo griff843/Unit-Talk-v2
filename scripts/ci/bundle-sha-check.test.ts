@@ -4,7 +4,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
-import { parseArgs, readBoundSha, resolveEvidencePath, resolveLaneIdForBranch } from './bundle-sha-check.js';
+import {
+  checkEvidenceOwner,
+  evaluateTie,
+  parseArgs,
+  readBoundSha,
+  resolveEvidencePath,
+  resolveLaneIdForBranch,
+  type Ancestry,
+} from './bundle-sha-check.js';
 
 // WORK-2026120210: the T1 tie check read the shared docs/06_status/proof/bundle.json,
 // so a lane with its own scoped evidence was compared against another lane's SHA.
@@ -24,7 +32,7 @@ function fixtureRoot(): string {
 test('parseArgs reads --branch alongside the existing flags', () => {
   assert.deepEqual(
     parseArgs(['node', 's', '--branch', 'claude/work-1-x', '--expected-sha=abc', '--tier', 'T1', '--bundle-path', 'b.json']),
-    { branch: 'claude/work-1-x', expectedSha: 'abc', tier: 'T1', bundlePath: 'b.json' },
+    { branch: 'claude/work-1-x', expectedSha: 'abc', tier: 'T1', bundlePath: 'b.json', baseSha: undefined },
   );
 });
 
@@ -105,4 +113,44 @@ test('readBoundSha prefers schema-v2 sha_binding and still reads legacy fields',
   assert.equal(readBoundSha({ merge_sha: 'b959bca' }), 'b959bca');
   assert.equal(readBoundSha({ mergeSha: 'b959bca' }), 'b959bca');
   assert.equal(readBoundSha({ sha_binding: { merge_sha: 'set-by-ci', verified_source_sha: null } }), undefined);
+});
+
+test('lane-resolved evidence must name that lane', () => {
+  assert.equal(checkEvidenceOwner({ issue_id: 'WORK-1' }, 'WORK-1'), null);
+  assert.match(checkEvidenceOwner({ issue_id: 'UTV2-996' }, 'WORK-1') ?? '', /UTV2-996, not lane WORK-1/);
+  assert.match(checkEvidenceOwner({}, 'WORK-1') ?? '', /missing, not lane WORK-1/);
+  assert.equal(checkEvidenceOwner({ issue_id: 'UTV2-996' }, null), null);
+});
+
+function ancestry(edges: Record<string, Ancestry>): (a: string, d: string) => Ancestry {
+  return (a, d) => edges[`${a}>${d}`] ?? 'no';
+}
+
+test('lane evidence bound to a commit already on the base branch cannot satisfy the tie check', () => {
+  const tie = evaluateTie(
+    { boundSha: 'b959bcaf1', expectedSha: 'aa0057b10', baseSha: 'a6c561b5a' },
+    ancestry({ 'b959bcaf1>aa0057b10': 'yes', 'b959bcaf1>a6c561b5a': 'yes' }),
+  );
+  assert.equal(tie.ok, false);
+  assert.match(tie.detail, /already on the base branch/);
+});
+
+test("evidence bound to the PR's own commit passes; unreadable ancestry fails", () => {
+  const own = ancestry({ '825195b36>aa0057b10': 'yes', '825195b36>a6c561b5a': 'no' });
+  assert.equal(evaluateTie({ boundSha: '825195b36', expectedSha: 'aa0057b10', baseSha: 'a6c561b5a' }, own).ok, true);
+  assert.equal(evaluateTie({ boundSha: 'aa0057b10', expectedSha: 'aa0057b10' }, ancestry({})).ok, true);
+  assert.equal(evaluateTie({ boundSha: 'abc1234', expectedSha: 'aa0057b10' }, ancestry({})).ok, false);
+  assert.equal(evaluateTie({ boundSha: '825195b36', expectedSha: 'aa0057b10' }, () => 'unknown').ok, false);
+  assert.equal(
+    evaluateTie(
+      { boundSha: '825195b36', expectedSha: 'aa0057b10', baseSha: 'a6c561b5a' },
+      ancestry({ '825195b36>aa0057b10': 'yes', '825195b36>a6c561b5a': 'unknown' }),
+    ).ok,
+    false,
+  );
+});
+
+test('a non-hex legacy SHA field is never handed to git', () => {
+  assert.equal(readBoundSha({ merge_sha: 'HEAD; echo injected' }), undefined);
+  assert.equal(readBoundSha({ mergeSha: 'b959bca' }), 'b959bca');
 });

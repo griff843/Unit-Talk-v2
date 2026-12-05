@@ -16,7 +16,11 @@
  *      docs/06_status/proof/bundle.json is used only when it names the lane
  *      itself: it is bound to an old main commit, an ancestor of every later
  *      PR head, so as a general fallback it would verify any PR.
- *   3. Without --branch (manual invocation), --bundle-path is checked.
+ *   3. Lane-resolved evidence must name the lane (`issue_id`).
+ *   4. With --base-sha, the bound SHA must not already be on the base branch:
+ *      evidence bound to a commit the PR inherited from main is unrelated
+ *      ancestor evidence, though it is an ancestor of the head.
+ *   5. Without --branch (manual invocation), --bundle-path is checked.
  *
  * Accepted SHA fields: schema v2 `sha_binding.merge_sha`, else
  * `sha_binding.verified_source_sha`; legacy top-level `mergeSha` / `merge_sha`.
@@ -28,7 +32,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 export interface BundleShaArgs {
@@ -36,16 +40,24 @@ export interface BundleShaArgs {
   expectedSha: string | undefined;
   tier: string | undefined;
   branch: string | undefined;
+  baseSha: string | undefined;
 }
 
 export function parseArgs(argv: string[]): BundleShaArgs {
   const args = argv.slice(2);
-  const out: BundleShaArgs = { bundlePath: undefined, expectedSha: undefined, tier: undefined, branch: undefined };
+  const out: BundleShaArgs = {
+    bundlePath: undefined,
+    expectedSha: undefined,
+    tier: undefined,
+    branch: undefined,
+    baseSha: undefined,
+  };
   const flags: Record<string, keyof BundleShaArgs> = {
     '--bundle-path': 'bundlePath',
     '--expected-sha': 'expectedSha',
     '--tier': 'tier',
     '--branch': 'branch',
+    '--base-sha': 'baseSha',
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -167,17 +179,73 @@ export function readBoundSha(bundle: Record<string, unknown>): string | undefine
   }
   for (const key of ['mergeSha', 'merge_sha']) {
     const value = bundle[key];
-    if (typeof value === 'string') return value;
+    // Only a hexadecimal SHA is ever handed to git.
+    if (typeof value === 'string' && /^[0-9a-f]{7,40}$/iu.test(value)) return value;
   }
   return undefined;
 }
 
+/** Evidence resolved for a lane must say it is that lane's evidence. */
+export function checkEvidenceOwner(bundle: Record<string, unknown>, laneId: string | null): string | null {
+  if (!laneId) return null;
+  const issueId = typeof bundle['issue_id'] === 'string' ? bundle['issue_id'] : null;
+  return issueId === laneId ? null : `evidence issue_id is ${issueId ?? 'missing'}, not lane ${laneId}`;
+}
+
+export type Ancestry = 'yes' | 'no' | 'unknown';
+
+/** `git merge-base --is-ancestor`, telling "no" (exit 1) apart from "cannot tell". */
+export function gitIsAncestor(ancestor: string, descendant: string): Ancestry {
+  const run = spawnSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], { stdio: 'pipe' });
+  if (run.status === 0) return 'yes';
+  if (run.status === 1) return 'no';
+  return 'unknown';
+}
+
+/**
+ * Whether the bound SHA ties the evidence to this PR: equal to the head, or an
+ * ancestor of it that (given the PR base) is not already on the base branch.
+ * Evidence bound to a commit the PR merely inherited from main is unrelated
+ * ancestor evidence even though it is an ancestor of the head. Anything that
+ * cannot be verified fails.
+ */
+export function evaluateTie(
+  input: { boundSha: string; expectedSha: string; baseSha?: string },
+  isAncestor: (ancestor: string, descendant: string) => Ancestry = gitIsAncestor,
+): { ok: boolean; detail: string } {
+  const { boundSha, expectedSha, baseSha } = input;
+  if (boundSha === expectedSha) return { ok: true, detail: `Bundle SHA verified: ${expectedSha}` };
+  const onHead = isAncestor(boundSha, expectedSha);
+  if (onHead !== 'yes') {
+    return {
+      ok: false,
+      detail:
+        onHead === 'unknown'
+          ? `cannot verify that ${boundSha} is an ancestor of PR head ${expectedSha}`
+          : `Bundle SHA mismatch — evidence was built against ${boundSha} but PR head is ${expectedSha}. Re-run /t1-proof against the current commit.`,
+    };
+  }
+  if (baseSha) {
+    const onBase = isAncestor(boundSha, baseSha);
+    if (onBase !== 'no') {
+      return {
+        ok: false,
+        detail:
+          onBase === 'unknown'
+            ? `cannot verify that ${boundSha} is not already on the base ${baseSha}`
+            : `evidence is bound to ${boundSha}, which is already on the base branch (${baseSha}); it does not prove this PR's commits`,
+      };
+    }
+  }
+  return { ok: true, detail: `Bundle SHA verified (ancestor): proof built at ${boundSha}, PR head is ${expectedSha}` };
+}
+
 function main(): void {
-  const { bundlePath, expectedSha, tier, branch } = parseArgs(process.argv);
+  const { bundlePath, expectedSha, tier, branch, baseSha } = parseArgs(process.argv);
 
   if ((!bundlePath && !branch) || !expectedSha) {
     console.log(
-      'usage: tsx scripts/ci/bundle-sha-check.ts --expected-sha <sha> [--tier T1|T2|T3] [--branch <ref>] [--bundle-path <path>]',
+      'usage: tsx scripts/ci/bundle-sha-check.ts --expected-sha <sha> [--tier T1|T2|T3] [--branch <ref>] [--base-sha <sha>] [--bundle-path <path>]',
     );
     process.exit(1);
   }
@@ -212,40 +280,27 @@ function main(): void {
     process.exit(1);
   }
 
+  const ownerProblem = checkEvidenceOwner(bundle, resolved.laneId);
+  if (ownerProblem) {
+    console.log(`T1 tie check refused (fail closed): ${resolved.path} ${ownerProblem}`);
+    process.exit(1);
+  }
+
   const boundSha = readBoundSha(bundle);
   if (boundSha === undefined) {
     console.log(`Evidence at ${resolved.path} records no bound SHA (sha_binding or mergeSha)`);
     process.exit(1);
   }
 
-  if (boundSha === expectedSha) {
-    console.log(`Bundle SHA verified: ${expectedSha}`);
-    process.exit(0);
+  // Deepen a shallow clone so ancestry can be read. Best-effort: ancestry that
+  // still cannot be read fails in evaluateTie rather than passing.
+  if (boundSha !== expectedSha) {
+    spawnSync('git', ['fetch', '--deepen=50'], { stdio: 'pipe' });
+    if (baseSha) spawnSync('git', ['fetch', '--no-tags', 'origin', baseSha], { stdio: 'pipe' });
   }
-
-  // Also accept the bound SHA as an ancestor of expectedSha.
-  // This handles the normal case where proof is generated at commit X, then the
-  // evidence is committed in a follow-on commit Y — the substantive code is the same.
-  // Deepen the shallow clone first so git merge-base can find ancestor commits.
-  try {
-    execSync('git fetch --deepen=20', { stdio: 'pipe' });
-  } catch {
-    // Best-effort — proceed with whatever history is available
-  }
-  try {
-    execSync(`git merge-base --is-ancestor ${boundSha} ${expectedSha}`, { stdio: 'pipe' });
-    console.log(
-      `Bundle SHA verified (ancestor): proof built at ${boundSha}, PR head is ${expectedSha}`,
-    );
-    process.exit(0);
-  } catch {
-    // Not an ancestor — fall through to mismatch error
-  }
-
-  console.log(
-    `Bundle SHA mismatch — ${resolved.path} was built against ${boundSha} but PR head is ${expectedSha}. Re-run /t1-proof against the current commit.`,
-  );
-  process.exit(1);
+  const tie = evaluateTie({ boundSha, expectedSha, ...(baseSha ? { baseSha } : {}) });
+  console.log(tie.detail);
+  process.exit(tie.ok ? 0 : 1);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

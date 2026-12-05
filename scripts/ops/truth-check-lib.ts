@@ -459,7 +459,9 @@ export function evaluateCloseoutTruthGate(input: CloseoutTruthGateInput): CheckR
         mergedPrAttestation: input.mergedPrAttestation,
       });
       if (contract.schemaVersion === 1) return hasRuntimeReferences(parsed.runtime_proof);
-      if (input.runtime_proof_strict && (parsed.proof_profile ?? 'static') === 'static') return false;
+      // Codex P2 on aa0057b10: judge the profile the contract resolved (the
+      // manifest lane_type can supply it), not the raw optional field.
+      if (input.runtime_proof_strict && (contract.profile === null || contract.profile === 'static')) return false;
       return contract.valid;
     });
     if (!runtimeEvidence) {
