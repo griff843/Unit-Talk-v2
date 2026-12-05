@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120304",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "in_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "331ac8a8d933a354fa682ed93bc533bdf68a8ac6",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "verified_source_sha",
+    "bound_at": null
+  },
+  "static_proof": {
+    "status": "PASS",
+    "focused_test": {
+      "command": "node --test scripts/agent-os-hooks.test.mjs",
+      "status": "PASS",
+      "tests": 7,
+      "pass": 7,
+      "failures": 0,
+      "note": "Also runs inside pnpm test:agent-tools (wired in 331ac8a8d); seen in the verify log."
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "Exit 1 after 672s at 331ac8a8d (WSL lane worktree, staging target asserted xskgrzbteyqdufktjrjx). verify:static passed: lint, type-check, executable-wiring and the full unit suite. Totals across all stages: 8,666 tests, 8,636 pass, 1 fail, 28 skipped. The one failure is live-DB test \"WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts\" (76s): \"Failed to listByLifecycleStates: population membership changed while paging\". That is concurrent staging writes during paging, in code this diff does not touch. CI verify on the PR head is authoritative."
+    }
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Agent-tooling change: vendored Agent-OS Core 0.3.2 hooks, one skill, install lock and settings. No runtime, database, production, deployment or delivery path is touched."
+  }
+}

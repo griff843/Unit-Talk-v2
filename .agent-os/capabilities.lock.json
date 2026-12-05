@@ -4,9 +4,14 @@
   "source_repo": "griff843/Agent-OS",
   "distribution": "vendored",
   "plugins": {
-    "agent-os-core": "0.2.1"
+    "agent-os-core": "0.3.2"
   },
   "files": [
+    {
+      "path": ".agents/skills/model-routing/SKILL.md",
+      "sha256": "869e8d71e6d4fd0505c7fc895147cc3a891c35e3e7518b491175e8bb0f150c91",
+      "plugin": "agent-os-core"
+    },
     {
       "path": ".agents/skills/owner-decisions/SKILL.md",
       "sha256": "0c48fb0a623544c706b42e7c3d188c8416f24bf5ca5ddad3da69acc478318ba1",
@@ -29,11 +34,17 @@
     },
     {
       "path": ".claude/hooks/agent-os-git-guard.mjs",
-      "sha256": "c292b21ff5826d8e59b9669a399d476f3f51fe75775609b386987f0a8ec61ef3",
+      "sha256": "41a5266f5473d693edebb7d20435f3e2caff3ff3e0a87f4d2c8c1227b1e11da0",
+      "plugin": "agent-os-core"
+    },
+    {
+      "path": ".claude/hooks/agent-os-session-context.mjs",
+      "sha256": "02e781d87b2fa0d7350a7b961162e6b69eebaaeaebc594d29bf04882fe16c6b4",
       "plugin": "agent-os-core"
     }
   ],
   "settings_added": [
-    "hooks.PreToolUse.agent-os-git-guard"
+    "hooks.PreToolUse.agent-os-git-guard",
+    "hooks.SessionStart.agent-os-session-context"
   ]
 }
