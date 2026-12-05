@@ -1,0 +1,79 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120302",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "in_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "a543d2d027caf11be8a023f8645002925eea951a",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "pending_merge",
+    "bound_at": "2026-12-05T15:08:34.000Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 at a543d2d02 (WSL Ubuntu-24.04 lane worktree, node 22.23.5, pnpm 10.29.3)."
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 at a543d2d02."
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 8262,
+      "pass": 8248,
+      "failures": 0,
+      "skipped": 13,
+      "todo": 1,
+      "note": "At 92c66141a (code commit; a543d2d02 only adds the lane-link manifest change)."
+    },
+    "focused_test": {
+      "command": "pnpm test (apps/api/src/clv-service.test.ts)",
+      "status": "PASS",
+      "note": "New test 'market-mismatch diagnostic reads only the event-scoped, partition-prunable offer window' ok. It asserts listByProvider('sgo', scope) is called with the event's providerEventId and snapshot_at bounds [eventStart - 30d, eventStart]."
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "changed_files": 9,
+      "rules_matched": [],
+      "note": "No R-level artifacts are required for this diff."
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "head": "a543d2d027caf11be8a023f8645002925eea951a",
+      "note": "verify:static passed every stage: db-client-boundary, sync-check, system-alignment-check, automation-coverage-check, env:check, lint, type-check, build, test incl. t1-proof:local, test:production-post-migration, smart-form verify, verify:commands. 8525 tests, 8511 pass, 0 fail, 13 skipped, 1 todo. test:live-db: ci:assert-staging OK (xskgrzbteyqdufktjrjx). test:db 9/9 skipped because the laptop local.env has SUPABASE_ANON_KEY empty; no credentials were added. t1-proof:live: 145 tests, 129 pass, 1 fail, 15 skipped. The one failure is the capper-attribution live proof test 5 ('repaired performance readers reconcile with exact live PostgREST counts'): 'population changed during proof', 38016 !== 38013.",
+      "baseline": "That test file is not in this diff (git diff origin/main...HEAD touches 9 files, none of them that test). Its concurrent-write guard tripped while other lanes' CI was writing to the shared staging project, and the same guard failed the same way on clean main in PR #1873's proof. It was not re-run and no assertion was weakened."
+    },
+    "before_failure": "PR #1875's CI job 'Writable DB proof (staging only)', job 145704490171 (run 47529888611, head 40e0c5729), failed the Track Only settlement proof at line 329 (grade.errors expected 0, got 1). 8 picks graded and 1 errored with 'Failed to list provider offers: canceling statement due to statement timeout'. In runtime-repositories.ts on main that message comes only from listByProvider (line 5841) and listAll (line 5896). The only non-test caller of either is apps/api/src/clv-service.ts:867, the unbounded listByProvider('sgo') in the market-mismatch diagnostic that grading runs. This diff bounds that call."
+  },
+  "runtime_proof": {
+    "command": "pnpm test:db",
+    "supabase_project": "xskgrzbteyqdufktjrjx",
+    "test_file": "apps/api/src/database-smoke.test.ts",
+    "status": "PENDING_CI",
+    "tests": 9,
+    "pass": 0,
+    "fail": 0,
+    "skipped": 9,
+    "executed_at": "2026-12-05T15:00:00Z",
+    "executed_on": "Operator laptop, WSL Ubuntu-24.04 lane worktree at HEAD a543d2d02. ci:assert-staging confirmed xskgrzbteyqdufktjrjx. All 9 cases skipped: 'SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY not configured', because SUPABASE_ANON_KEY is empty in local.env.",
+    "ci_run": {
+      "workflow": "CI",
+      "job": "Writable DB proof (staging only)",
+      "pr": 1877,
+      "conclusion": "pending",
+      "conclusion_note": "This job, which has the staging-ci credentials, is the database proof of record for this lane. Record its run and job ids and result here when it completes."
+    }
+  }
+}
