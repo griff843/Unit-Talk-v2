@@ -1,7 +1,7 @@
 /**
  * Track A monitor — pure trigger logic and snapshot types (UTV2-1276, UTV2-1278).
  *
- * No I/O. All Supabase / Linear access lives in `track-a-monitor.ts`; this file is
+ * No I/O. All Supabase / GitHub access lives in `track-a-monitor.ts`; this file is
  * pure so it can be unit-tested without network or env. It encodes the report/trigger
  * conditions from `docs/06_status/proof/UTV2-1276/MONITOR_SPEC.md`.
  *
@@ -123,6 +123,22 @@ export interface TriggerResult {
   isBaseline: boolean;
   reasons: string[];
   recommendation: string;
+}
+
+export interface CommentTargetInput {
+  /** Monitor issue found by the prior-state lookup, or null if none was found. */
+  issueNumber: number | null;
+  /** True when the prior-state lookup threw, so "no issue found" is unknown. */
+  stateReadFailed: boolean;
+}
+
+/**
+ * Decide whether a report may be posted. A new monitor issue is created only
+ * when the lookup succeeded and found none; if the lookup failed and no issue
+ * number is known, posting would create a duplicate monitor issue.
+ */
+export function canPostMonitorComment(input: CommentTargetInput): boolean {
+  return !(input.stateReadFailed && input.issueNumber === null);
 }
 
 /**
