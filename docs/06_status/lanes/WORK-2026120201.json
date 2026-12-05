@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120201-command-center-public",
   "branch": "claude/work-2026120201-command-center-public",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "be355833fa2dcb7b836e121489d5be3e25b7df31",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1873",
   "files_changed": [],
   "file_scope_lock": [
@@ -27,14 +27,22 @@
     "docs/06_status/proof/WORK-2026120201/evidence.json",
     "docs/06_status/proof/WORK-2026120201/verification.md"
   ],
-  "status": "started",
+  "status": "done",
   "started_at": "2026-12-03T12:24:46.116Z",
-  "heartbeat_at": "2026-12-04T03:03:27.000Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-05T00:16:34.334Z",
+  "closed_at": "2026-12-05T00:16:34.334Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026120201-command-center-public.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-05T00:16:31.719Z",
+      "verdict": "pass",
+      "merge_sha": "be355833fa2dcb7b836e121489d5be3e25b7df31",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

@@ -19,5 +19,5 @@ Smart Form's Google settings, the delivery kill-switches and containment are not
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: be355833fa2dcb7b836e121489d5be3e25b7df31
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1873

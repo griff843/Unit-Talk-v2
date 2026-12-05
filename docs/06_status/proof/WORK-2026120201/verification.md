@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120201
 
-MERGE_SHA: pending merge
+MERGE_SHA: be355833fa2dcb7b836e121489d5be3e25b7df31
 
 Issue: WORK-2026120201
 Tier: T1
@@ -63,5 +63,5 @@ Known gaps:
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `be355833fa2dcb7b836e121489d5be3e25b7df31`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1873
