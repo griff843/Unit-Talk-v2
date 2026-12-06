@@ -1,0 +1,323 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026120602
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026120602
+  objective: Publish the ledger to a dedicated, ledger-only branch
+    `ops/readiness-ledger` so a refresh no longer moves `main`. Consumers keep
+    working, before, during and after the switch. Rollback takes one repository
+    variable or one revert.
+  acceptance_criteria:
+    - "`readiness-refresh.yml` publishes through `pnpm exec tsx
+      scripts/ops/readiness-ledger-store.ts publish`. The default target
+      (`vars.READINESS_LEDGER_TARGET` unset or `branch`) pushes, without force,
+      one commit whose tree holds only the ledger at its canonical path to
+      `ops/readiness-ledger`. It never commits to the checkout of `main`. An
+      unrecognised target value fails the run."
+    - "Rollback: `READINESS_LEDGER_TARGET=main` restores the previous
+      commit-to-`main` behaviour, including the rebase-and-retry. Reverting the
+      PR is the equivalent rollback."
+    - The persistence proof still reads the copy pushed to the remote ref
+      (`--published-out`), never the workspace copy. The pre-run snapshot reads
+      the newest published copy.
+    - Consumers read through `resolveLedgerSource` (`pnpm exec tsx
+      scripts/ops/readiness-ledger-store.ts show`). It reads the ledger branch
+      and `main`, and the newer `generated_at` wins. With no remote it falls
+      back to the working-tree file. A test covers the transition and the
+      rollback.
+    - "`probeCiVerify` and `probeDeploySha` compare against the effective main
+      head: the newest commit that is not a bot ledger-only commit. A commit is
+      skipped only when its message, its author email and its changed paths
+      (exactly the ledger) all match. Otherwise it fails closed to the raw tip.
+      A CI run or deploy of a ledger commit above the effective head counts as
+      the same code. The raw tip and the skipped commits are recorded in
+      `measured`. `GENERATOR_VERSION` goes to 1.2.0."
+    - "`scripts/ci/readiness-refresh-workflow.ts` adds four rules, each proven
+      by a mutation test: `off-main-by-default`,
+      `publishes-through-ledger-store` (no raw `git push`),
+      `reads-back-published-ref`, and the publish step for
+      `persists-to-repository`."
+    - "`readiness-regression-gate.yml` uses the published `ops/readiness-ledger`
+      copy as its base, and the PR's own copy as head only when the PR edits the
+      ledger file. Before the first publish it falls back to today's base/head
+      comparison. (Folded in from the parallel prepared commit `f6a8efe` on
+      `claude/project-thread-8ak8xy`, so there is one WORK-2026120602 change.)"
+    - "Baseline integrity: `resolveLedgerSource` takes the publication target.
+      Under `branch` (default) a fetched ledger branch without the ledger file
+      throws `LedgerIntegrityError` (CLI exit 2) instead of falling back, and
+      the newer of branch and `main` wins so a stale branch copy never shadows
+      newer `main`. Under an explicit rollback (`main`), `main` is the baseline
+      and the abandoned branch is ignored. The regression gate passes
+      `READINESS_LEDGER_TARGET`, keeps the PR-edit check, and fails closed when
+      no baseline resolves; the refresh fails closed on exit 2. Tests: branch
+      present/file missing, stale baseline, newer main after rollback; each new
+      rule is mutation-checked."
+    - "Demonstrated unchanged PR heads: a test with real git repositories (a
+      bare origin, a checkout of `main` and an open PR branch) runs two
+      branch-mode refreshes. It asserts that `main`, the PR head and their merge
+      base are byte-identical, that `rev-list PR..main` is 0, and that rollback
+      mode moves `main` by exactly one commit."
+    - "`tsx --test` passes for `scripts/ops/readiness-ledger-store.test.ts`,
+      `scripts/ops/readiness-refresh.test.ts` and
+      `scripts/ci/readiness-refresh-workflow.test.ts`. `pnpm lint` and `pnpm
+      type-check` exit 0."
+  guardrails: []
+  non_goals:
+    - "`scripts/ci/direct-main-push-guard.ts` keeps its ledger allowlist entry,
+      which rollback mode still needs. `merge-gate.yml`, CODEOWNERS, branch
+      protection, `deploy.yml`, secrets, production and DB are untouched."
+    - Deleting historical ledger commits on `main`, and protecting the
+      `ops/readiness-ledger` branch (a Griff decision).
+    - Doc prose that names the committed path (`docs/06_status/CURRENT_STATE.md`
+      and others). That path stays valid as the fallback copy.
+    - "The `chore(lanes): close …` closeout commits, which also land directly on
+      `main`."
+  required_evidence: []
+  exit_criteria:
+    - Draft PR open with exact-head CI green and T1 proof. Merge only after the
+      `t1-approved` label and a `pm-verdict/v1` APPROVED comment. After merge, a
+      `workflow_dispatch` of `readiness-refresh.yml` shows
+      `ops/readiness-ledger` advancing while `main`'s SHA is unchanged.
+  unmapped_sections:
+    - >-
+      WORK-2026120602 — Publish the readiness-refresh ledger off `main`
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      tracker issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff/PM, 2026-12-06, issue #1747 comment 7458527364: Track B — prepare
+      readiness-refresh ledger off main, preserve consumers and rollback.
+
+
+      ## Finding
+
+
+      `readiness-refresh.yml` runs every 6h and commits `ops(readiness): refresh
+      ledger [skip ci]` (one file,
+      `docs/06_status/readiness/readiness-score.json`) straight to `main`. At
+      `1ca5fc6ae` the tip of `main` and two of the three commits beneath it are
+      such commits. Three consequences, none of them about readiness:
+
+
+      1. `main`'s tip is usually a `[skip ci]` commit, so it never gets a
+      `ci.yml` run. In `scripts/ops/readiness-refresh.ts`, `probeCiVerify` ("CI
+      verify green on main HEAD") and `probeDeploySha` ("Production SHA matches
+      main HEAD") compare against the raw tip, so both stay red for reasons
+      unrelated to code or deploys.
+
+      2. Every open pull request goes "behind" `main` up to four times a day
+      with no code change.
+
+      3. The merge base that approval carry-forward anchors to keeps moving.
+      `approval-carry-forward.ts` and `carry-forward-collect.ts` already
+      document working around this.
+
+
+      ## File scope
+
+
+      - `.github/workflows/readiness-refresh.yml`
+
+      - `.github/workflows/readiness-regression-gate.yml`
+
+      - `scripts/ops/readiness-ledger-store.ts`
+
+      - `scripts/ops/readiness-ledger-store.test.ts`
+
+      - `scripts/ops/readiness-refresh.ts`
+
+      - `scripts/ops/readiness-refresh.test.ts`
+
+      - `scripts/ci/readiness-refresh-workflow.ts`
+
+      - `scripts/ci/readiness-refresh-workflow.test.ts`
+
+      - `.ops/work/WORK-2026120602.md`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026120602.md
+    title: WORK-2026120602 — Publish the readiness-refresh ledger off `main`
+    description: >-
+      # WORK-2026120602 — Publish the readiness-refresh ledger off `main`
+
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      tracker issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff/PM, 2026-12-06, issue #1747 comment 7458527364: Track B — prepare
+      readiness-refresh ledger off main, preserve consumers and rollback.
+
+
+      ## Finding
+
+
+      `readiness-refresh.yml` runs every 6h and commits `ops(readiness): refresh
+      ledger [skip ci]` (one file,
+      `docs/06_status/readiness/readiness-score.json`) straight to `main`. At
+      `1ca5fc6ae` the tip of `main` and two of the three commits beneath it are
+      such commits. Three consequences, none of them about readiness:
+
+
+      1. `main`'s tip is usually a `[skip ci]` commit, so it never gets a
+      `ci.yml` run. In `scripts/ops/readiness-refresh.ts`, `probeCiVerify` ("CI
+      verify green on main HEAD") and `probeDeploySha` ("Production SHA matches
+      main HEAD") compare against the raw tip, so both stay red for reasons
+      unrelated to code or deploys.
+
+      2. Every open pull request goes "behind" `main` up to four times a day
+      with no code change.
+
+      3. The merge base that approval carry-forward anchors to keeps moving.
+      `approval-carry-forward.ts` and `carry-forward-collect.ts` already
+      document working around this.
+
+
+      ## Objective
+
+
+      Publish the ledger to a dedicated, ledger-only branch
+      `ops/readiness-ledger` so a refresh no longer moves `main`. Consumers keep
+      working, before, during and after the switch. Rollback takes one
+      repository variable or one revert.
+
+
+      ## Acceptance Criteria
+
+
+      - `readiness-refresh.yml` publishes through `pnpm exec tsx
+      scripts/ops/readiness-ledger-store.ts publish`. The default target
+      (`vars.READINESS_LEDGER_TARGET` unset or `branch`) pushes, without force,
+      one commit whose tree holds only the ledger at its canonical path to
+      `ops/readiness-ledger`. It never commits to the checkout of `main`. An
+      unrecognised target value fails the run.
+
+      - Rollback: `READINESS_LEDGER_TARGET=main` restores the previous
+      commit-to-`main` behaviour, including the rebase-and-retry. Reverting the
+      PR is the equivalent rollback.
+
+      - The persistence proof still reads the copy pushed to the remote ref
+      (`--published-out`), never the workspace copy. The pre-run snapshot reads
+      the newest published copy.
+
+      - Consumers read through `resolveLedgerSource` (`pnpm exec tsx
+      scripts/ops/readiness-ledger-store.ts show`). It reads the ledger branch
+      and `main`, and the newer `generated_at` wins. With no remote it falls
+      back to the working-tree file. A test covers the transition and the
+      rollback.
+
+      - `probeCiVerify` and `probeDeploySha` compare against the effective main
+      head: the newest commit that is not a bot ledger-only commit. A commit is
+      skipped only when its message, its author email and its changed paths
+      (exactly the ledger) all match. Otherwise it fails closed to the raw tip.
+      A CI run or deploy of a ledger commit above the effective head counts as
+      the same code. The raw tip and the skipped commits are recorded in
+      `measured`. `GENERATOR_VERSION` goes to 1.2.0.
+
+      - `scripts/ci/readiness-refresh-workflow.ts` adds four rules, each proven
+      by a mutation test: `off-main-by-default`,
+      `publishes-through-ledger-store` (no raw `git push`),
+      `reads-back-published-ref`, and the publish step for
+      `persists-to-repository`.
+
+      - `readiness-regression-gate.yml` uses the published
+      `ops/readiness-ledger` copy as its base, and the PR's own copy as head
+      only when the PR edits the ledger file. Before the first publish it falls
+      back to today's base/head comparison. (Folded in from the parallel
+      prepared commit `f6a8efe` on `claude/project-thread-8ak8xy`, so there is
+      one WORK-2026120602 change.)
+
+      - Baseline integrity: `resolveLedgerSource` takes the publication target.
+      Under `branch` (default) a fetched ledger branch without the ledger file
+      throws `LedgerIntegrityError` (CLI exit 2) instead of falling back, and
+      the newer of branch and `main` wins so a stale branch copy never shadows
+      newer `main`. Under an explicit rollback (`main`), `main` is the baseline
+      and the abandoned branch is ignored. The regression gate passes
+      `READINESS_LEDGER_TARGET`, keeps the PR-edit check, and fails closed when
+      no baseline resolves; the refresh fails closed on exit 2. Tests: branch
+      present/file missing, stale baseline, newer main after rollback; each new
+      rule is mutation-checked.
+
+      - Demonstrated unchanged PR heads: a test with real git repositories (a
+      bare origin, a checkout of `main` and an open PR branch) runs two
+      branch-mode refreshes. It asserts that `main`, the PR head and their merge
+      base are byte-identical, that `rev-list PR..main` is 0, and that rollback
+      mode moves `main` by exactly one commit.
+
+      - `tsx --test` passes for `scripts/ops/readiness-ledger-store.test.ts`,
+      `scripts/ops/readiness-refresh.test.ts` and
+      `scripts/ci/readiness-refresh-workflow.test.ts`. `pnpm lint` and `pnpm
+      type-check` exit 0.
+
+
+      ## Out of scope
+
+
+      - `scripts/ci/direct-main-push-guard.ts` keeps its ledger allowlist entry,
+      which rollback mode still needs. `merge-gate.yml`, CODEOWNERS, branch
+      protection, `deploy.yml`, secrets, production and DB are untouched.
+
+      - Deleting historical ledger commits on `main`, and protecting the
+      `ops/readiness-ledger` branch (a Griff decision).
+
+      - Doc prose that names the committed path
+      (`docs/06_status/CURRENT_STATE.md` and others). That path stays valid as
+      the fallback copy.
+
+      - The `chore(lanes): close …` closeout commits, which also land directly
+      on `main`.
+
+
+      ## File scope
+
+
+      - `.github/workflows/readiness-refresh.yml`
+
+      - `.github/workflows/readiness-regression-gate.yml`
+
+      - `scripts/ops/readiness-ledger-store.ts`
+
+      - `scripts/ops/readiness-ledger-store.test.ts`
+
+      - `scripts/ops/readiness-refresh.ts`
+
+      - `scripts/ops/readiness-refresh.test.ts`
+
+      - `scripts/ci/readiness-refresh-workflow.ts`
+
+      - `scripts/ci/readiness-refresh-workflow.test.ts`
+
+      - `.ops/work/WORK-2026120602.md`
+
+
+      ## Exit Criteria
+
+
+      - Draft PR open with exact-head CI green and T1 proof. Merge only after
+      the `t1-approved` label and a `pm-verdict/v1` APPROVED comment. After
+      merge, a `workflow_dispatch` of `readiness-refresh.yml` shows
+      `ops/readiness-ledger` advancing while `main`'s SHA is unchanged.
+    captured_at: 2026-12-06T23:19:34.272Z
+    description_sha256: ce4ed1a5c10d6df53805f622a1ff64ce9bb62b9a16f863413041e98759909ca5
+  contract_hash: 74f5b0c2a7049f4be0673926a32456563495b7b5365cedf92fbcf6e4017a4cd5
