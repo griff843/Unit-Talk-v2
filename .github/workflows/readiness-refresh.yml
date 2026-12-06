@@ -11,7 +11,8 @@ name: Readiness Ledger Refresh
 # Three rules make that irreproducible here:
 #   1. The generator runs, with a production READ credential, or the job fails.
 #   2. The result is committed and pushed, and the pushed copy is read back from
-#      origin/main — a result computed and discarded is not a refresh.
+#      origin/ops/readiness-ledger (WORK-2026120602; it was main before) — a
+#      result computed and discarded is not a refresh.
 #   3. Success requires proof the observation is NEW: `--mode persistence` refuses
 #      an unchanged file, an unadvanced timestamp, or a dimension carried forward
 #      from a previous run.
@@ -41,6 +42,11 @@ concurrency:
 
 env:
   LEDGER_PATH: docs/06_status/readiness/readiness-score.json
+  # WORK-2026120602: the ledger is published to this data branch, not to main.
+  # Every commit on main makes each open PR "behind" under strict branch
+  # protection and forces an update-branch plus a full CI re-run; a data branch
+  # leaves main and every PR head untouched. The branch holds only the ledger.
+  LEDGER_BRANCH: ops/readiness-ledger
   ALERT_TITLE: 'Readiness ledger: observer failure or stale artifact'
 
 jobs:
@@ -80,10 +86,18 @@ jobs:
           # persistence assertion: the first proves every dimension was observed
           # inside this run, the second proves the file actually changed.
           echo "RUN_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-          if [ -f "$LEDGER_PATH" ]; then
+          # The previous ledger is the published one on the data branch. Before
+          # the first publish there, main's last committed copy is the previous
+          # one, so the persistence assertion still has a baseline.
+          if git fetch --quiet origin "refs/heads/${LEDGER_BRANCH}:refs/remotes/origin/${LEDGER_BRANCH}" 2>/dev/null \
+            && git show "origin/${LEDGER_BRANCH}:${LEDGER_PATH}" > /tmp/readiness-previous.json 2>/dev/null; then
+            echo "Previous ledger (${LEDGER_BRANCH}) generated_at: $(jq -r '.generated_at' /tmp/readiness-previous.json)"
+          elif [ -f "$LEDGER_PATH" ]; then
+            rm -f /tmp/readiness-previous.json
             cp "$LEDGER_PATH" /tmp/readiness-previous.json
-            echo "Previous ledger generated_at: $(jq -r '.generated_at' "$LEDGER_PATH")"
+            echo "No ${LEDGER_BRANCH} yet; previous ledger is main's copy, generated_at: $(jq -r '.generated_at' "$LEDGER_PATH")"
           else
+            rm -f /tmp/readiness-previous.json
             echo "No previous ledger present."
           fi
 
@@ -100,24 +114,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "$LEDGER_PATH"
-          if git diff --cached --quiet; then
+          # Publish to the data branch with a non-forced push. main is never
+          # written, so no open pull request goes "behind" because of a refresh.
+          WT=/tmp/readiness-ledger-worktree
+          prepare_worktree() {
+            rm -rf "$WT"
+            git worktree prune
+            if git fetch --quiet origin "refs/heads/${LEDGER_BRANCH}:refs/remotes/origin/${LEDGER_BRANCH}" 2>/dev/null; then
+              git worktree add --quiet --detach "$WT" "origin/${LEDGER_BRANCH}"
+            else
+              # First publish: an orphan branch that holds only the ledger.
+              git worktree add --quiet --detach "$WT" HEAD
+              git -C "$WT" switch --quiet --orphan "${LEDGER_BRANCH}"
+            fi
+            git -C "$WT" config user.name "github-actions[bot]"
+            git -C "$WT" config user.email "github-actions[bot]@users.noreply.github.com"
+            mkdir -p "$WT/$(dirname "$LEDGER_PATH")"
+            cp "$LEDGER_PATH" "$WT/$LEDGER_PATH"
+            git -C "$WT" add "$LEDGER_PATH"
+          }
+          prepare_worktree
+          if git -C "$WT" diff --cached --quiet; then
             # Not swallowed: the persistence assertion below fails on an
             # unchanged ledger. Exiting 0 here keeps that the reported reason.
             echo "::warning::Generator produced a byte-identical ledger; the persistence assertion will fail."
             exit 0
           fi
-          git commit -m "ops(readiness): refresh ledger [skip ci]"
           for attempt in 1 2 3; do
-            if git push; then
-              echo "Pushed on attempt ${attempt}."
+            git -C "$WT" commit --quiet -m "ops(readiness): refresh ledger [skip ci]"
+            if git -C "$WT" push origin "HEAD:refs/heads/${LEDGER_BRANCH}"; then
+              echo "Pushed to ${LEDGER_BRANCH} on attempt ${attempt}."
               exit 0
             fi
-            echo "Push attempt ${attempt} failed; rebasing on origin/main and retrying."
-            git fetch origin main
-            git rebase origin/main
+            echo "Push attempt ${attempt} failed; re-applying the ledger on the latest ${LEDGER_BRANCH} and retrying."
+            prepare_worktree
           done
           echo "::error title=readiness refresh could not publish::git push failed three times; the measurement exists only in this workspace."
           exit 1
@@ -126,11 +156,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Read the ledger back from origin/main rather than trusting the
-          # workspace copy: "the generator wrote a file" and "the refresh was
-          # published" are different claims, and only the second one matters.
-          git fetch origin main
-          git show "origin/main:${LEDGER_PATH}" > /tmp/readiness-published.json
+          # Read the ledger back from the published data branch rather than
+          # trusting the workspace copy: "the generator wrote a file" and "the
+          # refresh was published" are different claims, and only the second
+          # one matters.
+          git fetch origin "refs/heads/${LEDGER_BRANCH}:refs/remotes/origin/${LEDGER_BRANCH}"
+          git show "origin/${LEDGER_BRANCH}:${LEDGER_PATH}" > /tmp/readiness-published.json
           PREVIOUS_ARG=()
           if [ -f /tmp/readiness-previous.json ]; then
             PREVIOUS_ARG=(--previous /tmp/readiness-previous.json)

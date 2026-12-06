@@ -12,7 +12,8 @@ name: Readiness Regression Gate
 #   OBSERVER_DEGRADED  → the ledger cannot be trusted (observer failure)
 #   READINESS_RED      → production is measurably failing (product condition)
 #
-# Pull requests compare the committed base and head ledgers. Existing repository
+# Pull requests compare the published ledger (ops/readiness-ledger, see
+# WORK-2026120602) with the PR's own copy only when the PR edits it. Existing repository
 # debt is reported as a neutral custom check; only a PR-caused classification
 # regression fails. Absolute readiness remains enforced by the scheduled and
 # operational refresh workflows, which continue to call gate mode directly.
@@ -55,13 +56,31 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           LEDGER_PATH: docs/06_status/readiness/readiness-score.json
+          LEDGER_BRANCH: ops/readiness-ledger
         run: |
-          git show "${BASE_SHA}:${LEDGER_PATH}" > /tmp/readiness-base.json
+          # WORK-2026120602: the scheduled refresh publishes to LEDGER_BRANCH
+          # instead of main. The current published ledger is the base. The head
+          # is the same ledger unless this PR itself edits the ledger file, so
+          # only a PR-caused change can be a regression. Before the first
+          # publish to LEDGER_BRANCH the old base/head comparison applies.
+          HEAD_LEDGER="${LEDGER_PATH}"
+          if git fetch --quiet origin "refs/heads/${LEDGER_BRANCH}:refs/remotes/origin/${LEDGER_BRANCH}" 2>/dev/null \
+            && git show "origin/${LEDGER_BRANCH}:${LEDGER_PATH}" > /tmp/readiness-base.json 2>/dev/null; then
+            echo "Base ledger: ${LEDGER_BRANCH} at $(git rev-parse --short "origin/${LEDGER_BRANCH}")"
+            if git diff --quiet "${BASE_SHA}" HEAD -- "${LEDGER_PATH}"; then
+              HEAD_LEDGER=/tmp/readiness-base.json
+            else
+              echo "This PR edits ${LEDGER_PATH}; comparing its copy against the published ledger."
+            fi
+          else
+            echo "No ${LEDGER_BRANCH} yet; comparing base and head commits as before."
+            git show "${BASE_SHA}:${LEDGER_PATH}" > /tmp/readiness-base.json
+          fi
           set +e
           pnpm ci:readiness-gate -- \
             --mode regression \
             --base /tmp/readiness-base.json \
-            --file "${LEDGER_PATH}" \
+            --file "${HEAD_LEDGER}" \
             --json > /tmp/readiness-regression-output.txt 2>&1
           COMMAND_EXIT=$?
           set -e

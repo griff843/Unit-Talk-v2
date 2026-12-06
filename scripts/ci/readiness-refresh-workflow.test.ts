@@ -148,3 +148,23 @@ test('the readiness regression gate holds no production credential and runs the 
     assert.equal(raw.includes(secret), false, `the pull-request gate must not reference ${secret}`);
   }
 });
+
+// WORK-2026120602: every commit on main makes each open PR "behind" under strict
+// branch protection, so the ledger is published to a data branch instead. This
+// pins that: the push goes to LEDGER_BRANCH, the read-back reads LEDGER_BRANCH,
+// and no step pushes to or reads the ledger back from main.
+test('the refresh publishes to the ledger data branch and never pushes to main', () => {
+  const doc = realWorkflow();
+  const env = doc['env'] as Record<string, unknown>;
+  assert.equal(env['LEDGER_BRANCH'], 'ops/readiness-ledger');
+  const runs = steps(doc).map((step) => (typeof step['run'] === 'string' ? (step['run'] as string) : ''));
+  const pushes = runs.flatMap((run) => run.split('\n').filter((line) => /^\s*(if )?git\b.*\bpush\b/.test(line)));
+  assert.ok(pushes.length > 0, 'a push step exists');
+  for (const line of pushes) {
+    assert.match(line, /HEAD:refs\/heads\/\$\{LEDGER_BRANCH\}/, `push targets the ledger branch: ${line.trim()}`);
+  }
+  const all = runs.join('\n');
+  assert.doesNotMatch(all, /origin\/main:\$\{LEDGER_PATH\}/, 'no read-back from main');
+  assert.doesNotMatch(all, /git (-C \S+ )?push origin (main|HEAD:main|HEAD:refs\/heads\/main)\b/, 'no push to main');
+  assert.match(all, /git show "origin\/\$\{LEDGER_BRANCH\}:\$\{LEDGER_PATH\}"/, 'read-back from the ledger branch');
+});
