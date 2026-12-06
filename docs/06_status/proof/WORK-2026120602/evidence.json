@@ -1,0 +1,77 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120602",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "in_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "3a597a0beef4b7b510f6f8f422e7ead45bf5d99d",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "pending_merge",
+    "bound_at": "2026-12-06T23:45:00.000Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 at 3a597a0 (cloud session, non-root user, node 22, pnpm 10.29.3)."
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 at 3a597a0."
+    },
+    "build": {
+      "command": "pnpm build",
+      "status": "PASS",
+      "note": "Exit 0 at 3a597a0."
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 3840,
+      "pass": 3829,
+      "failures": 1,
+      "skipped": 10,
+      "note": "At 3a597a0 as a non-root user. The one failure is scripts/codex-receive.test.ts ('cannot lock ref ... unable to create directory for .git/refs/heads/codex/...'): the non-root user cannot write the root-owned shared .git of this cloud checkout. That file re-run as root at the same tree: 6/6 pass. Conversely the two scripts/ops/proof-check.test.ts temp-file tests that fail only as root passed in this non-root run. Neither file is in this diff."
+    },
+    "focused_test": {
+      "command": "pnpm exec tsx --test scripts/ops/readiness-ledger-store.test.ts scripts/ops/readiness-refresh.test.ts scripts/ci/readiness-refresh-workflow.test.ts scripts/ci/temp-workspace-cleanup-guard.test.ts",
+      "status": "PASS",
+      "tests": 106,
+      "pass": 106,
+      "failures": 0,
+      "note": "Covers publish to the ops/readiness-ledger branch with main untouched; resolveLedgerSource newest-wins between ledger branch and main; ledger branch present but file missing throws LedgerIntegrityError and the CLI exits 2; a failed branch fetch or unreachable remote throws LedgerReadError instead of falling back; after rollback (target main) main is used even when an abandoned branch copy is newer; workflow assertions for the refresh and regression-gate jobs."
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "changed_files": 13,
+      "rules_matched": [],
+      "note": "No R-level artifacts required."
+    },
+    "automation_coverage": {
+      "command": "pnpm ops:automation-coverage-check",
+      "status": "PASS",
+      "note": "automation-coverage PASS (0 fail), executable-wiring PASS: readiness-ledger-store.test.ts runs from the regression-gate workflow step 'Prove the ledger baseline reader'."
+    },
+    "codex_review": {
+      "status": "PASS",
+      "note": "Codex review found no issues at c4edf48 (comment 7460014254), whose code tree 3a597a0 squashes unchanged."
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "env:check needs local.env, which this cloud session does not have; its other stages are recorded above. Binding gate: CI 'verify' and 'Writable DB proof (staging only)' on the PR head."
+    }
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Governance and tooling change: the readiness ledger is published to the ops/readiness-ledger branch instead of main, and the regression gate reads its baseline from there (rollback: repo variable READINESS_LEDGER_TARGET=main). No application runtime, database schema, production, deployment or delivery path changes. The publication and read paths are proven against real git remotes in readiness-ledger-store.test.ts."
+  }
+}
