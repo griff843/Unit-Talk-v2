@@ -26,7 +26,15 @@ export const LEDGER_PATH = 'docs/06_status/readiness/readiness-score.json';
 /** Marker each required mechanism is recognised by, in any step's `run` text. */
 const GENERATOR_MARKER = 'ops:readiness-refresh';
 const PERSISTENCE_PROOF_MARKER = '--mode persistence';
-const PUSH_MARKER = 'git push';
+/**
+ * WORK-2026120602: publishing goes through the ledger store, which owns the
+ * target switch (ops/readiness-ledger by default, main on rollback). A raw
+ * `git push` in the workflow would bypass that switch and could move main again.
+ */
+const PUBLISH_MARKER = 'readiness-ledger-store.ts publish';
+const RAW_PUSH_MARKER = 'git push';
+const READ_BACK_MARKER = '--published-out';
+export const LEDGER_TARGET_ENV = 'READINESS_LEDGER_TARGET';
 
 export interface WorkflowViolation {
   rule: string;
@@ -161,11 +169,36 @@ export function validateReadinessRefreshWorkflow(doc: unknown): WorkflowViolatio
     });
   }
 
-  const pushSteps = stepsMatching(workflow, PUSH_MARKER);
+  const pushSteps = stepsMatching(workflow, PUBLISH_MARKER);
   if (pushSteps.length === 0) {
     violations.push({
       rule: 'persists-to-repository',
-      detail: 'no step pushes the refreshed ledger; computing a result and discarding it is a false-green refresh',
+      detail: `no step runs "${PUBLISH_MARKER}"; computing a result and discarding it is a false-green refresh`,
+    });
+  }
+  if (pushSteps.length > 0 && !pushSteps.some((step) => runText(step).includes(READ_BACK_MARKER))) {
+    violations.push({
+      rule: 'reads-back-published-ref',
+      detail: `the publish step must pass ${READ_BACK_MARKER} so the persistence proof reads the copy pushed to the remote, not the workspace`,
+    });
+  }
+  for (const step of stepsMatching(workflow, RAW_PUSH_MARKER)) {
+    violations.push({
+      rule: 'publishes-through-ledger-store',
+      detail: `step "${String(step.name ?? runText(step).slice(0, 40))}" runs a raw git push; the ledger store owns the publish target, and a raw push can move main again`,
+    });
+  }
+
+  // Off main by default; `main` only when the rollback variable says so.
+  const targetExpression = asRecord(workflow['env'])?.[LEDGER_TARGET_ENV];
+  if (
+    typeof targetExpression !== 'string' ||
+    !targetExpression.includes(`vars.${LEDGER_TARGET_ENV}`) ||
+    !/\|\|\s*'branch'/.test(targetExpression)
+  ) {
+    violations.push({
+      rule: 'off-main-by-default',
+      detail: `env.${LEDGER_TARGET_ENV} must be \${{ vars.${LEDGER_TARGET_ENV} || 'branch' }}: off main by default, one repository variable to roll back`,
     });
   }
 
