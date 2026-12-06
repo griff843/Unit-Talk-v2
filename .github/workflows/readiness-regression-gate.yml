@@ -63,10 +63,15 @@ jobs:
           # is the same ledger unless this PR itself edits the ledger file, so
           # only a PR-caused change can be a regression. Before the first
           # publish to LEDGER_BRANCH the old base/head comparison applies.
+          # Once the data branch exists it is the only source: a missing file
+          # there is evaluated as LEDGER_MISSING, never replaced by main's copy.
           HEAD_LEDGER="${LEDGER_PATH}"
-          if git fetch --quiet origin "refs/heads/${LEDGER_BRANCH}:refs/remotes/origin/${LEDGER_BRANCH}" 2>/dev/null \
-            && git show "origin/${LEDGER_BRANCH}:${LEDGER_PATH}" > /tmp/readiness-base.json 2>/dev/null; then
+          if git fetch --quiet origin "refs/heads/${LEDGER_BRANCH}:refs/remotes/origin/${LEDGER_BRANCH}" 2>/dev/null; then
             echo "Base ledger: ${LEDGER_BRANCH} at $(git rev-parse --short "origin/${LEDGER_BRANCH}")"
+            if ! git show "origin/${LEDGER_BRANCH}:${LEDGER_PATH}" > /tmp/readiness-base.json 2>/dev/null; then
+              rm -f /tmp/readiness-base.json
+              echo "::warning::${LEDGER_PATH} is missing from ${LEDGER_BRANCH}; the gate will report LEDGER_MISSING."
+            fi
             if git diff --quiet "${BASE_SHA}" HEAD -- "${LEDGER_PATH}"; then
               HEAD_LEDGER=/tmp/readiness-base.json
             else
