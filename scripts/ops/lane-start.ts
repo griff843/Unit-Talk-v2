@@ -21,6 +21,14 @@ import { evaluateSubstrate, gatherSubstrateFacts } from './substrate-guard.js';
 import { requireDelegationActive } from './delegation-state.js';
 import { assertSingleIssueArgs } from './cli-args-guard.js';
 import {
+  BRANCH_ADOPTION_FLAG,
+  adoptionTokenErrors,
+  branchAdoptionRefusal,
+  findMissingAdoptionScopePaths,
+  readRepositoryViaRest,
+  type WorkOrderAdoptionSource,
+} from './branch-adoption.js';
+import {
   activeManifestOverlap,
   branchExists,
   createBranchAndWorktree,
@@ -126,6 +134,8 @@ export interface ExistingBranchReadmissionToken extends PreflightToken {
   no_worktree: true;
   no_active_lease: true;
   no_active_merge_mutex: true;
+  /** WORK-2026120604 (disabled candidate): set only by --adopt-branch-work-order preflight. */
+  work_order_adoption?: WorkOrderAdoptionSource;
 }
 
 export interface ReadmissionTokenRequest {
@@ -139,6 +149,8 @@ export interface ReadmissionTokenRequest {
   currentBranchSha: string;
   openPrNumber: number;
   openPrBaseRef: string;
+  /** WORK-2026120604: whether lane-start was invoked with --adopt-branch-work-order. */
+  adoptBranchWorkOrder?: boolean;
 }
 
 export function validateReadmissionTokenRequest(
@@ -172,6 +184,7 @@ export function validateReadmissionTokenRequest(
   ) {
     errors.push('token absence proofs are incomplete');
   }
+  errors.push(...adoptionTokenErrors(token, request.adoptBranchWorkOrder === true));
   return errors;
 }
 
@@ -203,7 +216,7 @@ const SINGLETON_ONLY_FILES = new Set([
   'packages/db/src/database.types.ts',
 ]);
 
-function isSingletonPath(filePath: string): boolean {
+export function isSingletonPath(filePath: string): boolean {
   const normalized = filePath.replaceAll('\\', '/').replace(/^\.\//, '');
   return (
     SINGLETON_ONLY_FILES.has(normalized) ||
@@ -793,11 +806,20 @@ export function findMissingReadmissionScopePaths(
   });
 }
 
-function assertReadmissionScopeExistsAtRef(sourceRef: string, fileScope: string[]): void {
-  const missing = findMissingReadmissionScopePaths(fileScope, (repoRelativePath, kind) => {
+function assertReadmissionScopeExistsAtRef(
+  sourceRef: string,
+  fileScope: string[],
+  adoptBranchWorkOrder = false,
+): void {
+  const existsAtRef = (repoRelativePath: string, kind: ReadmissionScopePathKind): boolean => {
     const object = git(['cat-file', '-t', `${sourceRef}:${repoRelativePath}`]);
     return object.ok && object.stdout === (kind === 'directory' ? 'tree' : 'blob');
-  });
+  };
+  // WORK-2026120604: only the disabled adoption mode may declare a not-yet-
+  // written *.test.ts under an existing directory; ordinary readmission is unchanged.
+  const missing = adoptBranchWorkOrder
+    ? findMissingAdoptionScopePaths(fileScope, existsAtRef, true)
+    : findMissingReadmissionScopePaths(fileScope, existsAtRef);
   if (missing.length > 0) {
     throw new Error(
       `Readmission file scope does not exist on ${sourceRef}: ${missing.join(', ')}`,
@@ -866,6 +888,17 @@ function currentRepository(): string {
     throw new Error(`unable to resolve current GitHub repository: ${result.stderr || 'unknown error'}`);
   }
   return result.stdout.trim();
+}
+
+/** WORK-2026120604 (disabled candidate): REST fallback for adoption mode only. */
+function currentRepositoryOrRest(): string {
+  try {
+    return currentRepository();
+  } catch (error) {
+    const viaRest = readRepositoryViaRest(ROOT);
+    if (viaRest) return viaRest;
+    throw error;
+  }
 }
 
 function exactOpenPullRequest(repository: string, branch: string): ExactOpenPr {
@@ -989,6 +1022,8 @@ function main(): void {
   const docsOnlyFastPath = bools.has('docs-only-fast-path') || flags.has('docs-only-fast-path');
   const readmitExistingBranch =
     bools.has('readmit-existing-branch') || flags.has('readmit-existing-branch');
+  const adoptBranchWorkOrder =
+    bools.has(BRANCH_ADOPTION_FLAG) || flags.has(BRANCH_ADOPTION_FLAG);
 
   try {
     // UTV2-1546: delegation kill switch. Independent of, and prior to, every
@@ -1040,6 +1075,16 @@ function main(): void {
     }
     if (readmitExistingBranch && docsOnlyFastPath) {
       throw new Error('--readmit-existing-branch cannot be combined with --docs-only-fast-path');
+    }
+    // WORK-2026120604: refused while the candidate is disabled, and outside
+    // readmission of a WORK-### identity -- before any lease, worktree or write.
+    const adoptionRefusal = branchAdoptionRefusal({
+      requested: adoptBranchWorkOrder,
+      readmitExistingBranch,
+      issueId,
+    });
+    if (adoptionRefusal) {
+      throw new Error(adoptionRefusal);
     }
 
     // Fail closed on an unsafe lane substrate before reserving a lease or
@@ -1511,7 +1556,7 @@ function main(): void {
       }
 
       const branchState = resolveExistingBranchSha(branch);
-      assertReadmissionScopeExistsAtRef(branchState.sourceRef, normalizedFiles);
+      assertReadmissionScopeExistsAtRef(branchState.sourceRef, normalizedFiles, adoptBranchWorkOrder);
       const mergeBase = git(['merge-base', 'origin/main', branchState.sourceRef]);
       if (!mergeBase.ok || !mergeBase.stdout) {
         throw new Error(`existing branch ${branch} no longer has related history with origin/main`);
@@ -1534,7 +1579,9 @@ function main(): void {
         throw new Error(`unable to revalidate existing branch divergence: ${relation.stderr || relation.stdout}`);
       }
 
-      const repository = currentRepository();
+      const repository = adoptBranchWorkOrder
+        ? currentRepositoryOrRest()
+        : currentRepository();
       const pullRequest = exactOpenPullRequest(repository, branch);
       if (pullRequest.head.sha !== branchState.sha) {
         throw new Error('open PR head and existing branch head no longer match');
@@ -1554,6 +1601,7 @@ function main(): void {
         currentBranchSha: branchState.sha,
         openPrNumber: pullRequest.number,
         openPrBaseRef: pullRequest.base.ref,
+        adoptBranchWorkOrder,
       });
       if (token.ahead_count !== ahead || token.behind_count !== behind) {
         tokenErrors.push('branch divergence changed after preflight');

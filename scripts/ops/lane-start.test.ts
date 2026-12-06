@@ -1,4 +1,7 @@
 import test from 'node:test';
+// WORK-2026120604: run the branch-adoption candidate's regression suite with this
+// file (package.json is singleton-only, so the new file is not added there).
+import './branch-adoption.test.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -776,7 +779,8 @@ test('readmission validates branch-only file scope against the target branch, no
   );
   assert.match(
     source,
-    /assertReadmissionScopeExistsAtRef\(branchState\.sourceRef, normalizedFiles\)/,
+    // WORK-2026120604: the only permitted third argument is the (disabled) adoption flag.
+    /assertReadmissionScopeExistsAtRef\(branchState\.sourceRef, normalizedFiles(?:, adoptBranchWorkOrder)?\)/,
     'branch-only scope must be checked against the exact existing branch before side effects',
   );
 });
