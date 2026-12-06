@@ -13,6 +13,7 @@ result: PASS_LIVE_STAGING_ON_PRIOR_HEAD_RECONFIRM_ON_NEW_HEAD
 - [x] `listByProvider` without a scope behaves as before. The interface change is additive and optional. Proven by `pnpm type-check` and the full `pnpm test` suite with 0 failures.
 - [x] An event start that can't be parsed yields no candidates and no unbounded read.
 - [x] Live staging: the scoped read prunes to 31 of 365 partitions, with planning 72.9 ms vs 662.9 ms for the old unscoped read. CI "Writable DB proof (staging only)" passed 180/180 on c69853ba5b7dc0ed9e831bb5744eb25920c91226. It re-runs on the new head and should be re-confirmed there.
+- [x] Live-DB proof case for the scoped read, in the provider-offer reader live proof file: "WORK-2026120302 staging: listByProvider with an event scope reads only that event inside the inclusive snapshot_at window". It is read-only and uses the file's existing staging gate (CI only, hostname xskgrzbteyqdufktjrjx, skipped without the CI fixture run id) and the real database repository bundle. It finds a recent real sgo event with a partition-pruned discovery read (snapshot_at window ending now: 3, then 30, then 180 days). It calls `listByProvider('sgo', { providerEventId, snapshotAtOrAfter: anchor - 30 d, snapshotAtOrBefore: anchor })` and asserts the result is non-empty, every row is that sgo event with snapshot_at inside the inclusive bounds, and the call takes under 4 s (half the 8 s statement timeout). No writes and no population counts. The file's existing case and its assertions are unchanged. It runs in CI "Writable DB proof (staging only)" through `pnpm test:t1-proof:live`, and its result on the new head is pending that run.
 
 ## EVIDENCE:
 
@@ -38,6 +39,12 @@ At the final commit (normalization, new tests and docs):
 pnpm lint                                     exit 0
 pnpm type-check                               exit 0
 npx tsx --test apps/api/src/clv-service.test.ts   tests 51, pass 51, fail 0
+```
+
+With the live-DB proof case added. The laptop has no staging-ci credentials, so the provider-offer reader live proof file skips locally by its gate, and the case runs in CI:
+
+```
+npx tsx --test <provider-offer reader live proof file>   tests 2, pass 0, fail 0, skipped 2 (local gate)
 ```
 
 Live staging, read-only `EXPLAIN (ANALYZE, SUMMARY, FORMAT TEXT)` on xskgrzbteyqdufktjrjx, 2026-12-05 15:10:10Z / 15:10:11Z:

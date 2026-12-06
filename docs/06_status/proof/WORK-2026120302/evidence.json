@@ -106,6 +106,16 @@
       "totals": "180 tests, 180 pass, 0 fail, 0 skipped (test:db 9/9 plus the t1-proof:live suites, including the Track Only odds-api-scores staging grading proof)",
       "conclusion": "success",
       "conclusion_note": "Passed on c69853ba5b7dc0ed9e831bb5744eb25920c91226. That head carries the same runtime code as this commit except for the upper-bound normalization in clv-service.ts (new Date(eventStartMs).toISOString() instead of the raw eventStartTime string). The CI job re-runs on the new head and should be re-confirmed there before merge."
+    },
+    "live_scope_case": {
+      "location": "the provider-offer reader live proof file (part of pnpm test:t1-proof:live)",
+      "name": "WORK-2026120302 staging: listByProvider with an event scope reads only that event inside the inclusive snapshot_at window",
+      "mode": "read-only; no writes, no population-count assertions",
+      "gate": "the file's existing staging gate: CI only, hostname xskgrzbteyqdufktjrjx, skipped without the CI fixture run id",
+      "method": "Real database repository bundle. Finds a recent real sgo event via a partition-pruned discovery read (snapshot_at window ending now: 3, then 30, then 180 days), then calls listByProvider('sgo', { providerEventId, snapshotAtOrAfter: anchor - 30 d, snapshotAtOrBefore: anchor }).",
+      "assertions": "Result non-empty; every row has provider_key sgo, that provider_event_id and snapshot_at inside the inclusive bounds; the call completes in under 4000 ms (half the 8000 ms statement timeout).",
+      "local_run": "tests 2, pass 0, fail 0, skipped 2 on the laptop (no staging-ci credentials; skipped by the gate).",
+      "status": "PENDING_CI_ON_NEW_HEAD"
     }
   }
 }
