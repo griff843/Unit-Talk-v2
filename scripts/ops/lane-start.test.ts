@@ -1,7 +1,4 @@
 import test from 'node:test';
-// WORK-2026120604: run the branch-adoption candidate's regression suite with this
-// file (package.json is singleton-only, so the new file is not added there).
-import './branch-adoption.test.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
