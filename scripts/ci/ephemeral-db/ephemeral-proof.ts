@@ -31,6 +31,8 @@ import { assertEphemeralTarget } from './target.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SUITE_SCRIPTS = ['test:db', 'test:t1-proof:live'] as const;
 const SUITE_TIMEOUT_MS = 20 * 60 * 1000;
+const PARTITION_DAYS_BACK = 365;
+const PARTITION_DAYS_AHEAD = 30;
 
 export interface SuiteResult {
   file: string;
@@ -120,6 +122,17 @@ async function seed(): Promise<void> {
     if (error) throw new Error(`[ephemeral-proof] seed ${table}: ${error.message}`);
     console.log(`[ephemeral-proof] seed ${table}: ${rows.length} row(s)`);
   }
+  // provider_offer_history is partitioned by day. Staging and production get their
+  // partitions from scheduled maintenance (staging carries a year of them); a fresh
+  // database has none, so a write fails with "no partition ... found for row".
+  // Create the same kind of window through the schema's own maintenance function.
+  const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+  const { data, error } = await client.rpc('ensure_provider_offer_history_partitions', {
+    p_start_day: day(-PARTITION_DAYS_BACK),
+    p_end_day: day(PARTITION_DAYS_AHEAD),
+  });
+  if (error) throw new Error(`[ephemeral-proof] provider_offer_history partitions: ${error.message}`);
+  console.log(`[ephemeral-proof] provider_offer_history partitions ensured: ${Array.isArray(data) ? data.length : 0} (${day(-PARTITION_DAYS_BACK)}..${day(PARTITION_DAYS_AHEAD)})`);
 }
 
 function runSuite(file: string, runId: string): Promise<{ code: number | null; output: string; ms: number }> {
