@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120302
 
-MERGE_SHA: pending merge
+MERGE_SHA: ddc05b23338db5a127de4960fdbf149dd113e372
 
 Issue: WORK-2026120302
 Tier: T1
@@ -74,5 +74,5 @@ CI "Writable DB proof (staging only)", run 47534503672, job 145718968716, head c
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `ddc05b23338db5a127de4960fdbf149dd113e372`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1877
