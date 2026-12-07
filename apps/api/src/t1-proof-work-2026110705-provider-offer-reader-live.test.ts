@@ -76,6 +76,7 @@ test(
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
     );
     const since = dayStart.toISOString();
+    const windowEnd = new Date(dayStart.getTime() + 24 * 3_600_000).toISOString();
     const snapshotSlots = [0, 1, 2].map((minute) =>
       new Date(dayStart.getTime() + 12 * 3_600_000 + minute * 60_000).toISOString(),
     );
@@ -240,10 +241,17 @@ test(
         }),
       );
     } finally {
+      // WORK-2026120501: bound every history statement by the fixture's own
+      // one-day window. An event-only predicate cannot prune the 365 daily
+      // partitions, so planning alone crossed the 8 s statement timeout under
+      // CI load, the delete failed, and the leftover future-dated rows then
+      // contaminated the next run's isolation guard and the 1282 dedup proof.
       const removedHistory = await client
         .from('provider_offer_history')
         .delete()
-        .eq('provider_event_id', historyEvent);
+        .eq('provider_event_id', historyEvent)
+        .gte('snapshot_at', since)
+        .lt('snapshot_at', windowEnd);
       const removedCurrent = await client
         .from('provider_offer_current')
         .delete()
@@ -253,7 +261,9 @@ test(
       const leftHistory = await client
         .from('provider_offer_history')
         .select('id', { count: 'exact', head: true })
-        .eq('provider_event_id', historyEvent);
+        .eq('provider_event_id', historyEvent)
+        .gte('snapshot_at', since)
+        .lt('snapshot_at', windowEnd);
       const leftCurrent = await client
         .from('provider_offer_current')
         .select('identity_key', { count: 'exact', head: true })
