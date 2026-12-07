@@ -1,0 +1,65 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120704",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "in_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "2c98e3239facebece5c1ef06a3d977e96158e426",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "pending_merge",
+    "bound_at": "2026-12-07T15:00:00.000Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "lint": { "command": "pnpm lint", "status": "PASS", "note": "Exit 0 at 2c98e32." },
+    "type_check": { "command": "pnpm type-check", "status": "PASS", "note": "Exit 0 at 2c98e32." },
+    "build": { "command": "pnpm build", "status": "PASS", "note": "Exit 0 at 2c98e32." },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 3811,
+      "pass": 3799,
+      "failures": 2,
+      "skipped": 10,
+      "note": "At 2c98e32 as root in a cloud session. Both failures are scripts/ops/proof-check.test.ts '...when no temp file can be allocated' ('fixture is vacuous unless mktemp genuinely fails under this TMPDIR'): the fixture cannot make mktemp fail for root. Known root-only environment failure; that file is not in this diff."
+    },
+    "focused_test": {
+      "command": "pnpm exec tsx --test scripts/ci/ephemeral-db/target.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts scripts/ci/ephemeral-db/workflow.test.ts scripts/ci/ephemeral-db/production-baseline.test.ts",
+      "status": "PASS",
+      "tests": 36,
+      "pass": 36,
+      "failures": 0,
+      "note": "Loopback target guard, regression gate (must_pass fail/skip/disappear fails; gaps that now pass are reported), populated_known_gaps upgrade-only excusal, population assertion fail-closed, cancellation-drill evaluation, workflow pins (no secrets, no environment, loopback assert before DB use, both legs gated), production-baseline resolution. Re-run after the baseline.json change: 36/36."
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "changed_files": 16,
+      "rules_matched": [],
+      "note": "No R-level artifacts required."
+    },
+    "automation_coverage": {
+      "command": "pnpm ops:automation-coverage-check",
+      "status": "PASS",
+      "note": "automation-coverage PASS (0 fail), executable-wiring PASS. The harness tests run as the first step of the fresh job in ephemeral-db-proof.yml; test:ops registration (root package.json) is outside the admitted scope and follows separately."
+    },
+    "ephemeral_db_proof": {
+      "status": "PASS",
+      "note": "Advisory workflow at 2c98e32. pull_request run 47843673333: fresh 21/21 gated (22/34 overall; 1886 also passes, promoted to must_pass in the proof commit), mutation PASS, cancellation drill PASS. push run 47843656231: upgrade from production schema a6c561b5 (deploy run 47457680698) 20/20 gated (21/34 overall), population floors met, mutation PASS, drill PASS; its fresh job hit a node:test IPC deserialization error in t1-proof-atomicity on attempt 1 and passed on attempt 2 (job 146715418651). Open, not claimed: 1954 promotion-replay 0/5 on the upgrade leg (excused there only; not a pass or waiver) and the 12 staging-host-pinned suites (WORK-2026120705, #1894)."
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "env:check needs local.env, which this cloud session does not have; its other stages are recorded above. Binding gates: CI 'verify' and 'Writable DB proof (staging only)' on the PR head, both unchanged by this lane."
+    }
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Governance and CI tooling change: an advisory per-PR disposable-database workflow beside the existing gates. ci.yml, verify, the staging Writable DB proof, merge-gate inputs and required checks are unchanged. No application runtime, database schema, production, deployment or delivery path changes. The harness itself is exercised against a real Supabase CLI stack (Postgres + PostgREST) on the runner in the runs recorded under ephemeral_db_proof."
+  }
+}

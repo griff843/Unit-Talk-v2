@@ -21,11 +21,11 @@
     "apps/api/src/t1-proof-utv2-1251-evidence-settlement.test.ts",
     "apps/api/src/t1-proof-utv2-1898-edge-scope.test.ts",
     "apps/api/src/t1-proof-utv2-1904-operator-evidence-settlement.test.ts",
-    "apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts"
+    "apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts",
+    "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts"
   ],
   "known_gaps": {
     "apps/api/src/database-smoke.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
-    "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts": "needs data the empty database does not have (e.g. \"staging must contain result fixtures\"); needs a synthetic fixture",
     "apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
     "apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
     "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
