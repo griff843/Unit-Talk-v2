@@ -13,7 +13,10 @@
  * Subcommands:
  *   assert                          refuse unless the target is the loopback ephemeral DB
  *   seed                            upsert the synthetic reference fixtures (same rows as staging)
- *   suites --out <dir> --label <l>  run every live suite file, write results.json + summary.md
+ *   suites --out <dir> --label <l> [--gate <baseline.json>]
+ *                                   run every live suite file, write results.json + summary.md;
+ *                                   with --gate, exit 1 when a suite the baseline says passes
+ *                                   on a disposable DB no longer passes (a regression)
  *   inventory --since <iso> [--until <iso>] [--out <file>]
  *                                   rows per public table created in the window (direct SQL)
  *   cancel-drill --suite <file> --out <dir>
@@ -47,6 +50,34 @@ export interface SuiteResult {
   /** Failure text that names the staging project or demands https/staging: pinned, not broken. */
   pinned_to_staging: boolean;
   first_failure: string | null;
+}
+
+export interface Baseline {
+  /** Suites proven to pass on a disposable DB. Any of them not passing is a regression. */
+  must_pass: string[];
+  /** Suites known not to pass yet on a disposable DB, with the reason (coverage gaps). */
+  known_gaps: Record<string, string>;
+}
+
+export interface GateVerdict {
+  regressions: Array<{ file: string; outcome: SuiteResult['outcome'] | 'missing'; first_failure: string | null }>;
+  /** Suites outside the baseline that now pass: candidates to promote into must_pass. */
+  promotable: string[];
+  /** Live suites the baseline does not mention at all (new suites must be classified). */
+  unclassified: string[];
+}
+
+/** Compare one run's results with the committed baseline. Pure, so it is unit-tested. */
+export function gate(results: SuiteResult[], baseline: Baseline): GateVerdict {
+  const byFile = new Map(results.map((r) => [r.file, r]));
+  const known = new Set([...baseline.must_pass, ...Object.keys(baseline.known_gaps)]);
+  const regressions = baseline.must_pass
+    .map((file) => ({ file, r: byFile.get(file) }))
+    .filter(({ r }) => !r || r.outcome !== 'pass')
+    .map(({ file, r }) => ({ file, outcome: r?.outcome ?? ('missing' as const), first_failure: r?.first_failure ?? null }));
+  const promotable = results.filter((r) => r.outcome === 'pass' && !baseline.must_pass.includes(r.file)).map((r) => r.file);
+  const unclassified = results.filter((r) => !known.has(r.file)).map((r) => r.file);
+  return { regressions, promotable, unclassified };
 }
 
 /** Live suite files in run order, read from the same package.json scripts staging runs. */
@@ -200,6 +231,24 @@ async function suites(args: string[]): Promise<void> {
   const md = markdown(label, results);
   writeFileSync(path.join(ROOT, out, `summary-${label}.md`), md);
   if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], md);
+
+  const gatePath = flag(args, 'gate');
+  if (!gatePath || only) return;
+  const baseline = JSON.parse(readFileSync(path.join(ROOT, gatePath), 'utf8')) as Baseline;
+  const verdict = gate(results, baseline);
+  writeFileSync(path.join(ROOT, out, `gate-${label}.json`), `${JSON.stringify(verdict, null, 2)}\n`);
+  const lines = [`### Regression gate (${label})`, ''];
+  lines.push(verdict.regressions.length === 0
+    ? `PASS: all ${baseline.must_pass.length} baseline suites pass on the disposable database.`
+    : `FAIL: ${verdict.regressions.length} baseline suite(s) regressed.`);
+  for (const r of verdict.regressions) lines.push(`- REGRESSION \`${r.file}\` (${r.outcome}) ${r.first_failure ?? ''}`);
+  for (const f of verdict.promotable) lines.push(`- now passes, not yet in baseline: \`${f}\``);
+  for (const f of verdict.unclassified) lines.push(`- unclassified live suite (add to must_pass or known_gaps): \`${f}\``);
+  const gateMd = `${lines.join('\n')}\n`;
+  if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], gateMd);
+  console.log(gateMd);
+  for (const r of verdict.regressions) console.log(`::error title=ephemeral-db regression (${label})::${r.file} ${r.outcome}`);
+  if (verdict.regressions.length > 0) process.exit(1);
 }
 
 function psql(dbUrl: string, sql: string): string {

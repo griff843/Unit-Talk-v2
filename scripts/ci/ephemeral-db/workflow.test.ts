@@ -29,3 +29,19 @@ test('every job that touches a database asserts the loopback target before seedi
     }
   }
 });
+
+test('both suite legs are regression-gated by the committed baseline', () => {
+  for (const id of ['fresh', 'upgrade']) {
+    const runs = (doc.jobs[id]?.steps ?? []).map((s) => s.run ?? '').join('\n');
+    assert.match(runs, /ephemeral-proof\.ts suites[^\n]*--gate scripts\/ci\/ephemeral-db\/baseline\.json/u, `${id} must pass --gate`);
+  }
+});
+
+test('the upgrade leg starts from the previous release schema, not only the PR base', () => {
+  const runs = (doc.jobs['upgrade']?.steps ?? []).map((s) => s.run ?? '').join('\n');
+  assert.match(runs, /git tag -l 'release-\*'/u);
+  assert.match(runs, /already-released migrations were edited/u);
+  assert.match(runs, /supabase migration up --local/u);
+  const ifs = (doc.jobs['upgrade']?.steps ?? []).map((s) => (s as { if?: string }).if ?? '');
+  assert.ok(!ifs.some((c) => c.includes('steps.diff.outputs.added')), 'the upgrade leg must run even when no migration changed');
+});

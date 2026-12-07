@@ -12,8 +12,11 @@ name: Ephemeral DB proof (advisory)
 #
 # Evidence it produces (artifact `ephemeral-db-proof-*`):
 #   fresh    — empty DB, every migration, the full staging live-suite list
-#   upgrade  — base branch schema + data, then only this PR's new migrations,
-#              then the same suites (skipped with a notice when no migration changed)
+#   upgrade  — previous release (newest release-* tag) schema + data written by
+#              the release's own code, then only the migrations added since, then
+#              the same suites. Runs on every change, migrations or not.
+#   Both legs are regression-gated by scripts/ci/ephemeral-db/baseline.json: a
+#   suite listed as must_pass that stops passing fails the (advisory) job.
 #   upgrade-mutation-check — proves the upgrade leg catches a breaking migration
 #              that a fresh install accepts
 #   cancel-drill — cancellation-recovery acceptance drill
@@ -68,8 +71,8 @@ jobs:
       - name: Seed synthetic reference fixtures
         run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
 
-      - name: Run the staging live-suite list against the disposable DB
-        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites --label fresh --out .out/ephemeral
+      - name: Run the staging live-suite list against the disposable DB (regression-gated)
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites --label fresh --out .out/ephemeral --gate scripts/ci/ephemeral-db/baseline.json
 
       - name: Scrub local.env
         if: always()
@@ -83,7 +86,7 @@ jobs:
           retention-days: 30
 
   upgrade:
-    name: Upgrade from base schema + live suites
+    name: Upgrade from previous release schema + live suites
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -102,77 +105,90 @@ jobs:
         with:
           version: latest
 
-      - name: Find this change's new migrations
+      # The previous release is the newest `release-*` tag. Release tags are cut on
+      # release branches, so they are compared by migration FILE SET, not git ancestry.
+      - name: Resolve the previous release and this change's new migrations
         id: diff
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          base="${BASE_REF:-}"
-          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            base=$(git rev-parse HEAD~1)
+          git fetch --force --tags origin >/dev/null 2>&1 || true
+          release=$(git tag -l 'release-*' --sort=-creatordate | head -1)
+          [ -n "$release" ] || { echo "::error title=ephemeral-db upgrade::no release-* tag found"; exit 1; }
+          git ls-tree --name-only "$release" supabase/migrations/ | xargs -n1 basename | sort > /tmp/release-migrations
+          ls supabase/migrations | sort > /tmp/head-migrations
+          removed=$(comm -23 /tmp/release-migrations /tmp/head-migrations | tr '\n' ' ')
+          if [ -n "${removed// /}" ]; then
+            echo "::error title=ephemeral-db upgrade::migrations shipped in $release are missing from this change: $removed"
+            exit 1
           fi
-          added=$(git diff --name-only --diff-filter=A "$base" HEAD -- supabase/migrations | tr '\n' ' ')
-          echo "base=$base" >> "$GITHUB_OUTPUT"
+          edited=""
+          for f in $(comm -12 /tmp/release-migrations /tmp/head-migrations); do
+            if [ "$(git rev-parse "$release:supabase/migrations/$f")" != "$(git hash-object "supabase/migrations/$f")" ]; then edited="$edited $f"; fi
+          done
+          if [ -n "$edited" ]; then
+            echo "::error title=ephemeral-db upgrade::already-released migrations were edited (a deployed database never re-runs them):$edited"
+            exit 1
+          fi
+          added=$(comm -13 /tmp/release-migrations /tmp/head-migrations | tr '\n' ' ')
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "release_sha=$(git rev-list -n1 "$release")" >> "$GITHUB_OUTPUT"
           echo "added=$added" >> "$GITHUB_OUTPUT"
-          if [ -z "$added" ]; then
-            echo "::notice title=ephemeral-db upgrade::no new migrations vs $base; the upgrade leg equals the fresh leg"
-          else
-            echo "new migrations: $added"
-          fi
+          echo "previous release: $release ($(wc -l < /tmp/release-migrations) migrations)"
+          echo "new since release: ${added:-none}"
+          {
+            echo "## Upgrade leg"
+            echo "- previous release: \`$release\` ($(wc -l < /tmp/release-migrations) migrations)"
+            echo "- migrations this change adds on top: ${added:-none (the suites still run against the release schema populated by release code)}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Start disposable Supabase at the BASE schema
-        if: steps.diff.outputs.added != ''
+      - name: Start disposable Supabase at the previous-release schema
         env:
-          BASE: ${{ steps.diff.outputs.base }}
+          RELEASE: ${{ steps.diff.outputs.release }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/pr-migrations
-          cp -a supabase/migrations/. /tmp/pr-migrations/
+          mkdir -p /tmp/head-migrations-dir
+          cp -a supabase/migrations/. /tmp/head-migrations-dir/
           rm -rf supabase/migrations
-          git checkout "$BASE" -- supabase/migrations
+          git checkout "$RELEASE" -- supabase/migrations
           bash scripts/ci/ephemeral-db/start-stack.sh
           bash scripts/ci/ephemeral-db/write-local-env.sh
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
 
-      - name: Populate with base-code data (base suites against base schema)
-        if: steps.diff.outputs.added != ''
+      - name: Populate with release-code data (release suites against release schema)
         env:
-          BASE: ${{ steps.diff.outputs.base }}
+          RELEASE_SHA: ${{ steps.diff.outputs.release_sha }}
         run: |
           set -euo pipefail
-          git worktree add /tmp/base "$BASE"
-          cp local.env /tmp/base/local.env
-          cd /tmp/base
+          git worktree add --detach /tmp/release "$RELEASE_SHA"
+          cp local.env /tmp/release/local.env
+          cd /tmp/release
           pnpm install --frozen-lockfile >/dev/null
           files=$(node -e "const s=require('./package.json').scripts;const f=new Set();for(const n of ['test:db','test:t1-proof:live'])for(const m of (s[n]||'').matchAll(/tsx --test (\S+)/g))f.add(m[1]);console.log([...f].join(' '))")
           for f in $files; do
-            CI_FIXTURE_RUN_ID="ephemeral-populate-${GITHUB_RUN_ID}" timeout 900 pnpm exec tsx --test "$f" >/dev/null 2>&1 || echo "populate: $f did not pass on base (data population only)"
+            CI_FIXTURE_RUN_ID="ephemeral-populate-${GITHUB_RUN_ID}" timeout 900 pnpm exec tsx --test "$f" >/dev/null 2>&1 || echo "populate: $f did not pass on the release (data population only)"
           done
-          rm -f /tmp/base/local.env
+          rm -f /tmp/release/local.env
           echo "rows after population:"
           psql "$(grep '^SUPABASE_DB_URL=' "$GITHUB_WORKSPACE/local.env" | cut -d= -f2-)" -tA -c "select relname, n_live_tup from pg_stat_user_tables where n_live_tup > 0 order by 2 desc limit 25"
 
-      - name: Apply ONLY this change's migrations on top of populated data
-        if: steps.diff.outputs.added != ''
+      - name: Apply ONLY the migrations added since the release, on top of populated data
         run: |
           set -euo pipefail
           rm -rf supabase/migrations
           mkdir -p supabase/migrations
-          cp -a /tmp/pr-migrations/. supabase/migrations/
+          cp -a /tmp/head-migrations-dir/. supabase/migrations/
           supabase migration up --local
 
-      - name: Run the live suites after the upgrade
-        if: steps.diff.outputs.added != ''
-        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites --label upgrade --out .out/ephemeral
+      - name: Run the live suites after the upgrade (regression-gated)
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites --label upgrade --out .out/ephemeral --gate scripts/ci/ephemeral-db/baseline.json
 
       - name: Scrub local.env
         if: always()
-        run: rm -f local.env /tmp/base/local.env
+        run: rm -f local.env /tmp/release/local.env
 
       - uses: actions/upload-artifact@v4
-        if: always() && steps.diff.outputs.added != ''
+        if: always()
         with:
           name: ephemeral-db-proof-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
           path: .out/ephemeral

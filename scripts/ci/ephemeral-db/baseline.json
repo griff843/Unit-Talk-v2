@@ -1,0 +1,41 @@
+{
+  "_comment": "WORK-2026120704. must_pass: suites proven green on a disposable DB; any of them failing fails the advisory job. known_gaps: suites that do not yet pass there, and why. A suite moves from known_gaps to must_pass in the PR that fixes it.",
+  "must_pass": [
+    "apps/api/src/t1-proof-awaiting-approval.test.ts",
+    "apps/api/src/t1-proof-atomicity.test.ts",
+    "apps/api/src/t1-proof-awaiting-approval-review.test.ts",
+    "apps/api/src/t1-proof-lifecycle-invariants.test.ts",
+    "apps/api/src/t1-proof-risk-score.test.ts",
+    "apps/api/src/t1-proof-utv2-1018-stranded-picks.test.ts",
+    "apps/ingestor/src/t1-proof-utv2-1084-raw-payload-archive.test.ts",
+    "apps/api/src/t1-proof-utv2-1116-artifact-sha-immutability.test.ts",
+    "apps/api/src/t1-proof-utv2-1107-picks-fsm-trigger.test.ts",
+    "apps/api/src/t1-proof-execution-intent.test.ts",
+    "apps/api/src/t1-proof-utv2-1136-settlement-records-immutability.test.ts",
+    "apps/api/src/t1-proof-utv2-1137-settlement-corrections.test.ts",
+    "apps/ingestor/src/t1-proof-utv2-1282-bounded-dedup.test.ts",
+    "apps/api/src/t1-proof-utv2-1327-promotion-enrichment.test.ts",
+    "apps/worker/src/t1-proof-utv2-1497-outbox-concurrent-claim.test.ts",
+    "apps/api/src/t1-proof-utv2-1815-stake-units.test.ts",
+    "apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts",
+    "apps/api/src/t1-proof-utv2-1251-evidence-settlement.test.ts",
+    "apps/api/src/t1-proof-utv2-1898-edge-scope.test.ts",
+    "apps/api/src/t1-proof-utv2-1904-operator-evidence-settlement.test.ts",
+    "apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts"
+  ],
+  "known_gaps": {
+    "apps/api/src/database-smoke.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts": "needs data the empty database does not have (e.g. \"staging must contain result fixtures\"); needs a synthetic fixture",
+    "apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/worker/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/api/src/t1-proof-work-2026110302-artwork-metadata-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/api/src/t1-proof-work-2026110309-submission-idempotency-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
+    "scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target"
+  }
+}

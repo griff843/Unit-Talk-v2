@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classifySuite, liveSuiteFiles, parseNodeTestSummary } from './ephemeral-proof.js';
+import { classifySuite, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
 
 test('suite list is read from the same package.json scripts the staging job runs', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -29,4 +29,44 @@ test('a staging-pinned assertion is classified as pinned, a real failure is not'
 test('a suite whose every test skipped is not counted as a pass', () => {
   const out = '# tests 2\n# pass 0\n# skipped 2\n# fail 0\n';
   assert.equal(classifySuite(out, 0, parseNodeTestSummary(out)).outcome, 'skipped-all');
+});
+
+function result(file: string, outcome: SuiteResult['outcome']): SuiteResult {
+  return { file, exit_code: outcome === 'pass' ? 0 : 1, tests: 1, pass: outcome === 'pass' ? 1 : 0, fail: outcome === 'fail' ? 1 : 0, skipped: 0, cancelled: 0, duration_ms: 1, outcome, pinned_to_staging: false, first_failure: outcome === 'pass' ? null : 'boom' };
+}
+
+test('regression gate fails a baseline suite that stops passing, and a baseline suite that disappears', () => {
+  const baseline: Baseline = { must_pass: ['a.test.ts', 'b.test.ts', 'c.test.ts'], known_gaps: { 'g.test.ts': 'pinned' } };
+  const v = gate([result('a.test.ts', 'pass'), result('b.test.ts', 'fail'), result('g.test.ts', 'fail')], baseline);
+  assert.deepEqual(v.regressions.map((r) => [r.file, r.outcome]), [['b.test.ts', 'fail'], ['c.test.ts', 'missing']]);
+  assert.deepEqual(v.promotable, []);
+  assert.deepEqual(v.unclassified, []);
+});
+
+test('regression gate passes when every baseline suite passes, and reports gaps that now pass and new suites', () => {
+  const baseline: Baseline = { must_pass: ['a.test.ts'], known_gaps: { 'g.test.ts': 'pinned' } };
+  const v = gate([result('a.test.ts', 'pass'), result('g.test.ts', 'pass'), result('new.test.ts', 'fail')], baseline);
+  assert.deepEqual(v.regressions, []);
+  assert.deepEqual(v.promotable, ['g.test.ts']);
+  assert.deepEqual(v.unclassified, ['new.test.ts']);
+});
+
+test('a skipped-all baseline suite counts as a regression, not a pass', () => {
+  const v = gate([result('a.test.ts', 'skipped-all')], { must_pass: ['a.test.ts'], known_gaps: {} });
+  assert.equal(v.regressions.length, 1);
+});
+
+test('committed baseline classifies every live suite exactly once', () => {
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+  const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
+  const files = liveSuiteFiles(pkg);
+  for (const f of files) {
+    const inPass = baseline.must_pass.includes(f);
+    const inGap = f in baseline.known_gaps;
+    assert.ok(inPass !== inGap, `${f} must be in exactly one of must_pass / known_gaps`);
+  }
+  for (const f of [...baseline.must_pass, ...Object.keys(baseline.known_gaps)]) {
+    assert.ok(files.includes(f), `baseline names ${f}, which is not a live suite`);
+  }
+  assert.ok(baseline.must_pass.length >= 20, 'baseline must keep at least the 20+ suites proven on the pilot');
 });
