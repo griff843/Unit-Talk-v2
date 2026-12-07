@@ -7,16 +7,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadEnvironment } from '@unit-talk/config';
-import { createDatabaseRepositoryBundle, createServiceRoleDatabaseConnectionConfig } from '@unit-talk/db';
+import { createDatabaseRepositoryBundle, createServiceRoleDatabaseConnectionConfig, isApprovedLiveProofTarget } from '@unit-talk/db';
 import { runWorkerCycles, type DeliveryAdapter } from './runner.js';
 
 const environment = loadEnvironment();
 const supabaseUrl = environment.SUPABASE_URL ?? '';
 const serviceRoleKey = environment.SUPABASE_SERVICE_ROLE_KEY ?? '';
 const fixtureRun = process.env['CI_FIXTURE_RUN_ID'];
-const host = new URL(supabaseUrl || 'http://localhost').hostname;
-const stagingHost = 'xskgrzbteyqdufktjrjx.supabase.co';
-const skip = !fixtureRun && host !== stagingHost
+const skip = !fixtureRun && !isApprovedLiveProofTarget(supabaseUrl, process.env)
   ? 'no approved staging target configured; CI staging receipt required'
   : false;
 const namespace = (fixtureRun ?? 'local-unconfigured').replace(/[^A-Za-z0-9-]/g, '-').slice(0, 48);
@@ -36,8 +34,7 @@ async function rest<T>(path: string, method = 'GET', body?: unknown): Promise<T[
 }
 
 test('WORK-2026103007 live staging: test-fixture retarget, real atomic claim/confirm, exactly once and owned kill control with SIMULATED Discord adapter; no official-picks claim', { skip }, async () => {
-  assert.equal(new URL(supabaseUrl).protocol, 'https:');
-  assert.equal(host, stagingHost, 'refusing any other database before client construction');
+  assert.ok(isApprovedLiveProofTarget(supabaseUrl, process.env), 'refusing any other database before client construction');
   assert.ok(serviceRoleKey);
   assert.ok(fixtureRun, 'shared CI fixture namespace is required');
   const repositories = createDatabaseRepositoryBundle(createServiceRoleDatabaseConnectionConfig(environment));

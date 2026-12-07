@@ -14,11 +14,12 @@ import { join } from 'node:path';
 
 import { loadEnvironment } from '@unit-talk/config';
 import {
-  createDatabaseRepositoryBundle,
   createDatabaseIngestorRepositoryBundle,
+  createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  EPHEMERAL_PROOF_OPT_IN_VAR,
+  isApprovedLiveProofTarget,
 } from '@unit-talk/db';
-import { isApprovedStagingTarget } from '@unit-talk/db/target-identity';
 
 import { ODDS_API_SCORES_TEAM_MAP } from '../../../apps/ingestor/src/odds-api-scores-team-map.js';
 import type { ScoresEvent } from '../../../apps/ingestor/src/odds-api-scores-parser.js';
@@ -39,7 +40,7 @@ test(
     // This loader is reached only in the staging CI job, never in local tests.
     const env = loadEnvironment();
     assert.ok(
-      isApprovedStagingTarget(env.SUPABASE_URL),
+      isApprovedLiveProofTarget(env.SUPABASE_URL, process.env),
       'Proof refuses any target other than approved staging',
     );
     assert.ok(
@@ -110,7 +111,10 @@ test(
             fixturePath,
             ...(apply ? ['--apply'] : []),
           ],
-          env: { SUPABASE_URL: env.SUPABASE_URL },
+          env: {
+            SUPABASE_URL: env.SUPABASE_URL,
+            [EPHEMERAL_PROOF_OPT_IN_VAR]: process.env[EPHEMERAL_PROOF_OPT_IN_VAR],
+          },
           fetchImpl: vendorForbidden,
           createRepositories: () => ingestor,
           now: () => new Date(fixture.evaluateAt),
@@ -411,7 +415,10 @@ test(
         };
         return runOddsApiScoresSync({
           argv: ['--league', 'NBA', '--fixture', partialPath, '--apply'],
-          env: { SUPABASE_URL: env.SUPABASE_URL },
+          env: {
+            SUPABASE_URL: env.SUPABASE_URL,
+            [EPHEMERAL_PROOF_OPT_IN_VAR]: process.env[EPHEMERAL_PROOF_OPT_IN_VAR],
+          },
           fetchImpl: vendorForbidden,
           createRepositories: () => ({ ...ingestor, gradeResults: faulty }),
           now: () => new Date(fixture.evaluateAt),
@@ -590,7 +597,10 @@ test(
       await writeFile(nonFinalPath, JSON.stringify(nonFinalFixture));
       const staged = await runOddsApiScoresSync({
         argv: ['--league', 'NBA', '--fixture', nonFinalPath, '--apply'],
-        env: { SUPABASE_URL: env.SUPABASE_URL },
+        env: {
+            SUPABASE_URL: env.SUPABASE_URL,
+            [EPHEMERAL_PROOF_OPT_IN_VAR]: process.env[EPHEMERAL_PROOF_OPT_IN_VAR],
+          },
         fetchImpl: vendorForbidden,
         createRepositories: () => ingestor,
         now: () => new Date(fixture.evaluateAt),
@@ -610,7 +620,10 @@ test(
       const applyConcurrent = () =>
         runOddsApiScoresSync({
           argv: ['--league', 'NBA', '--fixture', concurrentPath, '--apply'],
-          env: { SUPABASE_URL: env.SUPABASE_URL },
+          env: {
+            SUPABASE_URL: env.SUPABASE_URL,
+            [EPHEMERAL_PROOF_OPT_IN_VAR]: process.env[EPHEMERAL_PROOF_OPT_IN_VAR],
+          },
           fetchImpl: vendorForbidden,
           createRepositories: () => ingestor,
           now: () => new Date(fixture.evaluateAt),
