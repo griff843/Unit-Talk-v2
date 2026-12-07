@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120602
 
-MERGE_SHA: pending merge
+MERGE_SHA: 4c067851a063d0af2e924e77e3b5d88c02d22572
 
 Issue: WORK-2026120602
 Tier: T1
@@ -39,5 +39,5 @@ All commands above ran on 3a597a0beef4b7b510f6f8f422e7ead45bf5d99d, the lane-adm
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `4c067851a063d0af2e924e77e3b5d88c02d22572`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1881

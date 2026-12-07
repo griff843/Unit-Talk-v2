@@ -16,5 +16,5 @@ Rollback: set repo variable `READINESS_LEDGER_TARGET=main`.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 4c067851a063d0af2e924e77e3b5d88c02d22572
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1881
