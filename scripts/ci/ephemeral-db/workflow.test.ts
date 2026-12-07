@@ -57,3 +57,10 @@ test('the cancellation drill job proves a failing bounded cleanup turns it red',
   assert.ok(mutation, 'cancel-drill must run the failing-cleanup negative control');
   assert.match(mutation?.run ?? '', /exited 0 although bounded cleanup failed/u);
 });
+
+test('the cancellation job runs the bounded provider-offer cleanup proof directly', () => {
+  const steps = doc.jobs['cancel-drill']?.steps ?? [];
+  const proof = steps.find((step) => /ephemeral-proof\.ts offer-cleanup-drill/u.test(step.run ?? ''));
+  assert.ok(proof, 'the cleanup proof must run before advisory CI can pass');
+  assert.equal((proof as { continueOnError?: unknown; 'continue-on-error'?: unknown })['continue-on-error'], undefined);
+});

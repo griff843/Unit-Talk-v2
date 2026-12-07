@@ -279,6 +279,10 @@ jobs:
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts cancel-drill \
             --suite apps/api/src/t1-proof-awaiting-approval.test.ts --out .out/ephemeral
+      - name: Prove bounded cleanup of cancelled provider-offer fixtures
+        run: |
+          set -euo pipefail
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts offer-cleanup-drill --out .out/ephemeral
       # Negative control: a bounded cleanup that fails must turn the drill red, even
       # though recovery itself passes. If the drill exits 0 here, this step fails.
       - name: Mutation — a failing bounded cleanup turns the drill red

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
+import { cancelledOfferPredicate, classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
 
 test('suite list is read from the same package.json scripts the staging job runs', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -93,4 +93,17 @@ test('cancellation drill: recovery FAIL fails; PASS/PENDING cleanup with recover
   assert.equal(drillVerdict({ recovery: 'FAIL', bounded_cleanup: 'PASS' }).pass, false);
   assert.equal(drillVerdict({ recovery: 'PASS', bounded_cleanup: 'PASS' }).pass, true);
   assert.equal(drillVerdict({ recovery: 'PASS', bounded_cleanup: 'PENDING' }).pass, true);
+});
+
+test('offer cleanup requires an exact run identity and a half-open partition window', () => {
+  const id = '123e4567-e89b-42d3-a456-426614174000';
+  const start = '2026-12-06T00:00:00.000Z';
+  const end = '2026-12-07T00:00:00.000Z';
+  const predicate = cancelledOfferPredicate(id, start, end);
+  assert.ok(predicate.includes(`provider_event_id = 'ephemeral-cancel-${id}'`));
+  assert.ok(predicate.includes(`snapshot_at >= '${start}'::timestamptz`));
+  assert.ok(predicate.includes(`snapshot_at < '${end}'::timestamptz`));
+  assert.throws(() => cancelledOfferPredicate('', start, end));
+  assert.throws(() => cancelledOfferPredicate(id, end, start));
+  assert.throws(() => cancelledOfferPredicate(id, start, '2026-12-08T00:00:00.000Z'));
 });

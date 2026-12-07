@@ -22,6 +22,7 @@
  *   cancel-drill --suite <file> --out <dir>
  *                                   cancellation-recovery acceptance drill (see below)
  */
+import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -394,6 +395,99 @@ async function cancelDrill(args: string[]): Promise<void> {
   }
 }
 
+const OFFER_CLEANUP_TIMEOUT_MS = 8_000;
+const OFFER_CLEANUP_MARKET = 'ephemeral-cancellation-proof';
+
+export function cancelledOfferPredicate(runId: string, since: string, until: string): string {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+  const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+  const start = Date.parse(since);
+  const end = Date.parse(until);
+  if (!uuid.test(runId) || !utc.test(since) || !utc.test(until) ||
+      !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 86_400_000) {
+    throw new Error('Cleanup requires a fixture run UUID and a positive UTC window of at most one day');
+  }
+  return `provider_key = 'sgo'
+    and provider_market_key = '${OFFER_CLEANUP_MARKET}'
+    and provider_event_id = 'ephemeral-cancel-${runId}'
+    and snapshot_at >= '${since}'::timestamptz
+    and snapshot_at < '${until}'::timestamptz`;
+}
+
+async function offerCleanupDrill(args: string[]): Promise<void> {
+  const db = dbUrl(requireTarget());
+  const out = flag(args, 'out') ?? '.out/ephemeral';
+  const day = new Date();
+  day.setUTCHours(0, 0, 0, 0);
+  const since = day.toISOString();
+  const until = new Date(day.getTime() + 86_400_000).toISOString();
+  const abandoned = randomUUID();
+  const live = randomUUID();
+  const reference = randomUUID();
+  const marker = randomUUID();
+  const condition = cancelledOfferPredicate(abandoned, since, until);
+  const fixture = (id: string, runId: string, at: string, market: string) =>
+    `('${id}', '${at}', 'ephemeral-cancel:${id}', 'sgo', 'ephemeral-cancel-${runId}', '${market}', 'PAIRED', 1.5, -110, -110, false, false)`;
+  const insert = (values: string) => `insert into public.provider_offer_history
+    (id, snapshot_at, idempotency_key, provider_key, provider_event_id, provider_market_key,
+     devig_mode, line, over_odds, under_odds, is_opening, is_closing) values ${values}`;
+  const owned = [randomUUID(), randomUUID()];
+  const liveId = randomUUID();
+  const referenceId = randomUUID();
+  const outsideId = randomUUID();
+  const rowIds = [marker, liveId, referenceId, outsideId, ...owned];
+  const snapshot = () => psql(db, `select row_to_json(h)::text from public.provider_offer_history h
+    where snapshot_at >= '${since}' and snapshot_at <= '${until}'
+      and id in (${rowIds.map((id) => `'${id}'`).join(',')}) order by id`).split('\n').filter(Boolean);
+  psql(db, insert([
+    fixture(marker, abandoned, since, 'ephemeral-reference'),
+    fixture(referenceId, reference, since, OFFER_CLEANUP_MARKET),
+    fixture(outsideId, abandoned, until, OFFER_CLEANUP_MARKET),
+  ].join(',')));
+  const writer = spawn('psql', [db, '-v', 'ON_ERROR_STOP=1',
+    '-c', insert(owned.map((id) => fixture(id, abandoned, since, OFFER_CLEANUP_MARKET)).join(',')),
+    '-c', 'select pg_sleep(60)'], { stdio: 'ignore' });
+  const exited = new Promise<void>((resolve, reject) => {
+    writer.once('error', reject);
+    writer.once('close', () => resolve());
+  });
+  // Attach the rejection handler before polling to avoid an unhandled spawn error.
+  void exited.catch(() => {});
+  try {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (psql(db, `select count(*) from public.provider_offer_history where ${condition}`) === '2') break;
+      if (writer.exitCode !== null || attempt === 39) throw new Error('Cancelled writer did not commit its fixtures');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    if (!writer.kill('SIGKILL')) throw new Error('Fixture writer exited before it could be cancelled');
+  } finally {
+    if (writer.exitCode === null && writer.signalCode === null) writer.kill('SIGKILL');
+    await exited;
+  }
+  psql(db, insert(fixture(liveId, live, since, OFFER_CLEANUP_MARKET)));
+  const liveCondition = cancelledOfferPredicate(live, since, until);
+  const liveRows = psql(db, `select id from public.provider_offer_history where ${liveCondition}`);
+  if (liveRows !== liveId) throw new Error('Recovery run saw rows it did not write');
+  const before = snapshot();
+  if (before.length !== rowIds.length) throw new Error('Cleanup proof fixtures are incomplete');
+  const afterExpected = before.filter((row) => !owned.includes((JSON.parse(row) as { id: string }).id));
+  const removed = psql(db, `begin;
+    set local statement_timeout = '${OFFER_CLEANUP_TIMEOUT_MS}ms';
+    with deleted as (
+      delete from public.provider_offer_history where ${condition} returning id
+    ) select id from deleted order by id;
+    commit;`).split('\n').filter((line) => /^[0-9a-f-]{36}$/u.test(line));
+  const after = snapshot();
+  if (JSON.stringify(removed) !== JSON.stringify([...owned].sort()) ||
+      JSON.stringify(after) !== JSON.stringify(afterExpected)) {
+    throw new Error('Bounded cleanup removed an unexpected row or changed a protected fixture');
+  }
+  mkdirSync(path.join(ROOT, out), { recursive: true });
+  const report = { status: 'PASS', run_id: abandoned, since, until, deleted: removed, preserved: after.length };
+  writeFileSync(path.join(ROOT, out, 'offer-cleanup-drill.json'), `${JSON.stringify(report, null, 2)}\n`);
+  console.log(JSON.stringify(report));
+}
+
 async function main(): Promise<void> {
   const [cmd, ...args] = process.argv.slice(2);
   if (cmd === 'assert') { requireTarget(); return; }
@@ -401,7 +495,8 @@ async function main(): Promise<void> {
   if (cmd === 'suites') return suites(args);
   if (cmd === 'inventory') return inventory(args);
   if (cmd === 'cancel-drill') return cancelDrill(args);
-  console.error('usage: ephemeral-proof.ts assert|seed|suites|inventory|cancel-drill');
+  if (cmd === 'offer-cleanup-drill') return offerCleanupDrill(args);
+  console.error('usage: ephemeral-proof.ts assert|seed|suites|inventory|cancel-drill|offer-cleanup-drill');
   process.exit(2);
 }
 
