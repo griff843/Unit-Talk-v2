@@ -1,0 +1,53 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120705",
+  "lane_type": "runtime",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120705-live-proof-target",
+  "branch": "claude/work-2026120705-live-proof-target",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026120705.md",
+    "apps/api/src/database-smoke.test.ts",
+    "apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts",
+    "apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts",
+    "apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts",
+    "apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts",
+    "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts",
+    "apps/api/src/t1-proof-work-2026110302-artwork-metadata-live.test.ts",
+    "apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts",
+    "apps/api/src/t1-proof-work-2026110309-submission-idempotency-live.test.ts",
+    "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts",
+    "apps/worker/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts",
+    "packages/db/src/privileged-client-boundary.test.ts",
+    "packages/db/src/target-identity.ts",
+    "scripts/ops/odds-api-scores-sync.ts",
+    "scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts",
+    "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026120705/diff-summary.md",
+    "docs/06_status/proof/WORK-2026120705/evidence.json",
+    "docs/06_status/proof/WORK-2026120705/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-07T18:16:11.102Z",
+  "heartbeat_at": "2026-12-07T18:16:11.102Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026120705-live-proof-target.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120705-live-proof-target",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}
