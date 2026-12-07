@@ -173,7 +173,14 @@ async function suites(args: string[]): Promise<void> {
     const counts = parseNodeTestSummary(output);
     const result: SuiteResult = { file, exit_code: code, ...counts, duration_ms: ms, ...classifySuite(output, code, counts) };
     results.push(result);
-    console.log(`[ephemeral-proof] ${label} ${result.outcome.padEnd(11)} ${file} (${counts.pass}/${counts.tests}, ${Math.round(ms / 1000)}s)`);
+    console.log(`[ephemeral-proof] ${label} ${result.outcome.padEnd(11)} ${file} (${counts.pass}/${counts.tests}, ${Math.round(ms / 1000)}s)${result.pinned_to_staging ? ' [pinned to staging]' : ''}`);
+    if (result.outcome === 'fail' || result.outcome === 'error') {
+      // Artifacts are not always reachable by reviewers; the log carries the evidence too.
+      const failing = output.split('\n').filter((line) => /not ok|Error|error:|expected|actual|!==|assert/u.test(line)).slice(0, 40);
+      console.log(`::group::${file} failure detail`);
+      console.log(failing.join('\n'));
+      console.log('::endgroup::');
+    }
   }
   writeFileSync(path.join(ROOT, out, `results-${label}.json`), `${JSON.stringify({ label, run_id: runId, sha: process.env['GITHUB_SHA'] ?? null, results }, null, 2)}\n`);
   const md = markdown(label, results);

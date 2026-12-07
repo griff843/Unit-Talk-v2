@@ -57,12 +57,7 @@ jobs:
           version: latest
 
       - name: Start disposable Supabase (applies every migration)
-        run: |
-          set -euo pipefail
-          start=$(date +%s)
-          supabase start -x "$SUPABASE_START_EXCLUDE"
-          echo "::notice title=ephemeral-db::stack up and migrated in $(( $(date +%s) - start ))s"
-
+XX
       - name: Write loopback-only local.env
         run: bash scripts/ci/ephemeral-db/write-local-env.sh
 
@@ -135,7 +130,7 @@ jobs:
           cp -a supabase/migrations/. /tmp/pr-migrations/
           rm -rf supabase/migrations
           git checkout "$BASE" -- supabase/migrations
-          supabase start -x "$SUPABASE_START_EXCLUDE"
+          bash scripts/ci/ephemeral-db/start-stack.sh
           bash scripts/ci/ephemeral-db/write-local-env.sh
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
@@ -202,7 +197,7 @@ jobs:
       - name: Mutation — NOT NULL without default fails on data, passes on empty
         run: |
           set -euo pipefail
-          supabase start -x "$SUPABASE_START_EXCLUDE"
+          bash scripts/ci/ephemeral-db/start-stack.sh
           bash scripts/ci/ephemeral-db/write-local-env.sh
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
@@ -242,7 +237,7 @@ jobs:
       - name: Start, seed, cancel a writing proof mid-run, then recover
         run: |
           set -euo pipefail
-          supabase start -x "$SUPABASE_START_EXCLUDE"
+          bash scripts/ci/ephemeral-db/start-stack.sh
           bash scripts/ci/ephemeral-db/write-local-env.sh
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
