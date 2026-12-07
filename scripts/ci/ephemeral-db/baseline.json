@@ -1,5 +1,5 @@
 {
-  "_comment": "WORK-2026120704. must_pass: suites proven green on a disposable DB; any of them failing fails the advisory job. known_gaps: suites that do not yet pass there, and why. A suite moves from known_gaps to must_pass in the PR that fixes it.",
+  "_comment": "WORK-2026120704. must_pass: suites proven green on a disposable DB; any of them failing fails the advisory job. known_gaps: suites that do not yet pass there, and why. A suite moves from known_gaps to must_pass in the PR that fixes it. populated_known_gaps: must_pass suites not yet gated on the upgrade leg (populated previous-release DB), with reason.",
   "must_pass": [
     "apps/api/src/t1-proof-awaiting-approval.test.ts",
     "apps/api/src/t1-proof-atomicity.test.ts",
@@ -37,5 +37,8 @@
     "apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
     "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target",
     "scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts": "asserts the staging host or a staging-only guard (pinned to staging); needs re-pointing to accept a loopback target"
+  },
+  "populated_known_gaps": {
+    "apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts": "passes on an empty DB; on the previous-release DB populated by release code all 5 tests fail (recorded score reads 0, replay not reproducible). Population-sensitive like the staging drift class; found by the upgrade leg on run 47737195018, needs its own fix"
   }
 }

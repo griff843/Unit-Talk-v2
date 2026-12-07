@@ -70,3 +70,15 @@ test('committed baseline classifies every live suite exactly once', () => {
   }
   assert.ok(baseline.must_pass.length >= 20, 'baseline must keep at least the 20+ suites proven on the pilot');
 });
+
+test('populated_known_gaps are excused on the upgrade leg only', () => {
+  const baseline: Baseline = { must_pass: ['a.test.ts', 'p.test.ts'], known_gaps: {}, populated_known_gaps: { 'p.test.ts': 'population-sensitive' } };
+  const results = [result('a.test.ts', 'pass'), result('p.test.ts', 'fail')];
+  assert.deepEqual(gate(results, baseline).regressions.map((r) => r.file), ['p.test.ts']);
+  assert.deepEqual(gate(results, baseline, { populated: true }).regressions, []);
+});
+
+test('committed populated_known_gaps are a subset of must_pass', () => {
+  const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
+  for (const f of Object.keys(baseline.populated_known_gaps ?? {})) assert.ok(baseline.must_pass.includes(f), `${f} must be in must_pass`);
+});

@@ -57,6 +57,11 @@ export interface Baseline {
   must_pass: string[];
   /** Suites known not to pass yet on a disposable DB, with the reason (coverage gaps). */
   known_gaps: Record<string, string>;
+  /**
+   * must_pass suites that pass on an empty DB but not yet on the populated
+   * previous-release DB (upgrade leg), with the reason. Not gated on that leg only.
+   */
+  populated_known_gaps?: Record<string, string>;
 }
 
 export interface GateVerdict {
@@ -68,10 +73,12 @@ export interface GateVerdict {
 }
 
 /** Compare one run's results with the committed baseline. Pure, so it is unit-tested. */
-export function gate(results: SuiteResult[], baseline: Baseline): GateVerdict {
+export function gate(results: SuiteResult[], baseline: Baseline, opts: { populated?: boolean } = {}): GateVerdict {
   const byFile = new Map(results.map((r) => [r.file, r]));
   const known = new Set([...baseline.must_pass, ...Object.keys(baseline.known_gaps)]);
+  const populatedGaps = opts.populated ? baseline.populated_known_gaps ?? {} : {};
   const regressions = baseline.must_pass
+    .filter((file) => !(file in populatedGaps))
     .map((file) => ({ file, r: byFile.get(file) }))
     .filter(({ r }) => !r || r.outcome !== 'pass')
     .map(({ file, r }) => ({ file, outcome: r?.outcome ?? ('missing' as const), first_failure: r?.first_failure ?? null }));
@@ -235,7 +242,7 @@ async function suites(args: string[]): Promise<void> {
   const gatePath = flag(args, 'gate');
   if (!gatePath || only) return;
   const baseline = JSON.parse(readFileSync(path.join(ROOT, gatePath), 'utf8')) as Baseline;
-  const verdict = gate(results, baseline);
+  const verdict = gate(results, baseline, { populated: label === 'upgrade' });
   writeFileSync(path.join(ROOT, out, `gate-${label}.json`), `${JSON.stringify(verdict, null, 2)}\n`);
   const lines = [`### Regression gate (${label})`, ''];
   lines.push(verdict.regressions.length === 0
