@@ -190,9 +190,9 @@
     "docs/06_status/proof/WORK-2026120210/evidence.json",
     "docs/06_status/proof/WORK-2026120210/verification.md"
   ],
-  "status": "started",
+  "status": "superseded",
   "started_at": "2026-12-04T02:47:12.866Z",
-  "heartbeat_at": "2026-12-04T03:15:17.141Z",
+  "heartbeat_at": "2026-12-07T13:46:44.196Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026120210-retire-linear.json",
