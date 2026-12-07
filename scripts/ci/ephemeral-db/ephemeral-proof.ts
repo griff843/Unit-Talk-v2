@@ -513,6 +513,10 @@ async function offerCleanupDrill(args: string[]): Promise<void> {
   const snapshot = () => psql(db, `select row_to_json(h)::text from public.provider_offer_history h
     where snapshot_at >= '${since}' and snapshot_at <= '${until}'
       and id in (${rowIds.map((id) => `'${id}'`).join(',')}) order by id`).split('\n').filter(Boolean);
+  // provider_offer_history.provider_key references sportsbooks(id). The drill must
+  // not depend on an earlier suite having created the 'sgo' row: run 47748329089
+  // failed with provider_offer_history_provider_key_fkey when it had not.
+  psql(db, `insert into public.sportsbooks (id, display_name) values ('sgo', 'SGO (ephemeral fixture)') on conflict (id) do nothing`);
   psql(db, insert([
     fixture(marker, abandoned, since, 'ephemeral-reference'),
     fixture(referenceId, reference, since, OFFER_CLEANUP_MARKET),
