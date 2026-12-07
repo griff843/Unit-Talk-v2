@@ -7,6 +7,8 @@ import {
   computeCLVOutcome,
   isCLVFallbackSource,
   CLOSING_SOURCE_HIERARCHY_VERSION,
+  isManualPlayerUnverifiedIdentityPick,
+  resolveParticipantId,
 } from './clv-service.js';
 
 function makeGameTotalPick(overrides: Partial<PickRecord> = {}): PickRecord {
@@ -1029,6 +1031,234 @@ test('computeCLVOutcome returns missing_closing_line diagnostics with available 
   assert.equal(outcome.status, 'missing_closing_line');
   assert.equal(outcome.resolvedMarketKey, 'assists-all-game-ou');
   assert.deepEqual(outcome.availableMarkets, ['rebounds-all-game-ou']);
+});
+
+test('market-mismatch diagnostic reads only the event-scoped, partition-prunable offer window', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const participant = await repositories.participants.upsertByExternalId({
+    externalId: 'PLAYER_3',
+    displayName: 'Player Three',
+    participantType: 'player',
+    sport: 'NBA',
+    league: 'NBA',
+    metadata: {},
+  });
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'evt-3',
+    sportId: 'NBA',
+    eventName: 'Mismatch Event',
+    eventDate: '2026-03-28',
+    status: 'scheduled',
+    metadata: {
+      starts_at: '2026-03-28T23:00:00.000Z',
+    },
+  });
+  await repositories.eventParticipants.upsert({
+    eventId: event.id,
+    participantId: participant.id,
+    role: 'competitor',
+  });
+  await repositories.providerOffers.upsertBatch([
+    {
+      providerKey: 'sgo',
+      providerEventId: 'evt-3',
+      providerMarketKey: 'rebounds-all-game-ou',
+      providerParticipantId: 'PLAYER_3',
+      sportKey: 'NBA',
+      line: 9.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-03-28T22:50:00.000Z',
+      idempotencyKey: 'mismatch-offer-1',
+      bookmakerKey: null,
+    },
+    {
+      providerKey: 'sgo',
+      providerEventId: 'evt-other',
+      providerMarketKey: 'points-all-game-ou',
+      providerParticipantId: 'PLAYER_3',
+      sportKey: 'NBA',
+      line: 20.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-03-28T22:40:00.000Z',
+      idempotencyKey: 'mismatch-offer-other-event',
+      bookmakerKey: null,
+    },
+    {
+      providerKey: 'sgo',
+      providerEventId: 'evt-3',
+      providerMarketKey: 'steals-all-game-ou',
+      providerParticipantId: 'PLAYER_3',
+      sportKey: 'NBA',
+      line: 1.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-03-28T23:30:00.000Z',
+      idempotencyKey: 'mismatch-offer-after-start',
+      bookmakerKey: null,
+    },
+    {
+      // Same event, before start, but 31 days out: only the 30-day lower bound
+      // of the scope keeps it out (the diagnostic's own snapshot_at <= start
+      // filter would admit it).
+      providerKey: 'sgo',
+      providerEventId: 'evt-3',
+      providerMarketKey: 'blocks-all-game-ou',
+      providerParticipantId: 'PLAYER_3',
+      sportKey: 'NBA',
+      line: 0.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-02-25T23:00:00.000Z',
+      idempotencyKey: 'mismatch-offer-31-days-before',
+      bookmakerKey: null,
+    },
+  ]);
+
+  const scopes: unknown[] = [];
+  const unscopedListByProvider = repositories.providerOffers.listByProvider.bind(
+    repositories.providerOffers,
+  );
+  repositories.providerOffers.listByProvider = async (providerKey, scope) => {
+    scopes.push({ providerKey, scope });
+    return unscopedListByProvider(providerKey, scope);
+  };
+
+  const outcome = await computeCLVOutcome(
+    {
+      id: 'pick-clv-3-scoped',
+      submission_id: 'submission-clv-3-scoped',
+      participant_id: participant.id,
+      player_id: null,
+      capper_id: null,
+      market_type_id: null,
+      sport_id: null,
+      market: 'assists-all-game-ou',
+      selection: 'Over 8.5',
+      line: 8.5,
+      odds: -105,
+      stake_units: 1,
+      confidence: 0.7,
+      source: 'api',
+      approval_status: 'approved',
+      promotion_status: 'qualified',
+      promotion_target: 'best-bets',
+      promotion_score: 88,
+      promotion_reason: 'test',
+      promotion_version: 'v1',
+      promotion_decided_at: '2026-03-28T20:00:00.000Z',
+      promotion_decided_by: 'api',
+      status: 'posted',
+      posted_at: '2026-03-28T20:05:00.000Z',
+      settled_at: null,
+      idempotency_key: null,
+      metadata: {},
+      created_at: '2026-03-28T20:00:00.000Z',
+      updated_at: '2026-03-28T20:05:00.000Z',
+    },
+    repositories,
+  );
+
+  assert.equal(outcome.result, null);
+  assert.equal(outcome.status, 'missing_closing_line');
+  assert.equal(outcome.resolvedMarketKey, 'assists-all-game-ou');
+  assert.deepEqual(outcome.availableMarkets, ['rebounds-all-game-ou']);
+  assert.deepEqual(scopes, [
+    {
+      providerKey: 'sgo',
+      scope: {
+        providerEventId: 'evt-3',
+        snapshotAtOrAfter: '2026-02-26T23:00:00.000Z',
+        snapshotAtOrBefore: '2026-03-28T23:00:00.000Z',
+      },
+    },
+  ]);
+});
+
+function scopedOfferInput(
+  idempotencyKey: string,
+  providerEventId: string,
+  snapshotAt: string | null,
+) {
+  return {
+    providerKey: 'sgo',
+    providerEventId,
+    providerMarketKey: 'points-all-game-ou',
+    providerParticipantId: 'PLAYER_SCOPE',
+    sportKey: 'NBA',
+    line: 20.5,
+    overOdds: -110,
+    underOdds: -110,
+    devigMode: 'PAIRED' as const,
+    isOpening: false,
+    isClosing: false,
+    // A null snapshot_at is not a valid upsert input; the cast lets the test
+    // pin how the scoped read treats a malformed row.
+    snapshotAt: snapshotAt as string,
+    idempotencyKey,
+    bookmakerKey: null,
+  };
+}
+
+test('in-memory listByProvider with an event scope keeps only that event inside the inclusive snapshot_at window', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await repositories.providerOffers.upsertBatch([
+    scopedOfferInput('at-lower-bound', 'evt-scope', '2026-03-01T00:00:00.000Z'),
+    scopedOfferInput('inside-window', 'evt-scope', '2026-03-15T12:00:00.000Z'),
+    scopedOfferInput('at-upper-bound', 'evt-scope', '2026-03-31T00:00:00.000Z'),
+    scopedOfferInput('before-window', 'evt-scope', '2026-02-28T23:59:59.999Z'),
+    scopedOfferInput('after-window', 'evt-scope', '2026-03-31T00:00:00.001Z'),
+    scopedOfferInput('other-event', 'evt-other', '2026-03-15T12:00:00.000Z'),
+    scopedOfferInput('null-snapshot', 'evt-scope', null),
+  ]);
+
+  const scoped = await repositories.providerOffers.listByProvider('sgo', {
+    providerEventId: 'evt-scope',
+    snapshotAtOrAfter: '2026-03-01T00:00:00.000Z',
+    snapshotAtOrBefore: '2026-03-31T00:00:00.000Z',
+  });
+
+  assert.deepEqual(
+    scoped.map((offer) => offer.idempotency_key).sort(),
+    ['at-lower-bound', 'at-upper-bound', 'inside-window'],
+  );
+
+  const unscoped = await repositories.providerOffers.listByProvider('sgo');
+  assert.equal(unscoped.length, 7);
+});
+
+test('in-memory listByProvider compares scope bounds as instants, so a -04:00 offset bound is honoured', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await repositories.providerOffers.upsertBatch([
+    // 2026-03-28T23:00:00-04:00 is 2026-03-29T03:00:00Z.
+    scopedOfferInput('at-offset-start', 'evt-offset', '2026-03-29T03:00:00.000Z'),
+    scopedOfferInput('before-offset-start', 'evt-offset', '2026-03-29T02:59:59.999Z'),
+    scopedOfferInput('after-offset-start', 'evt-offset', '2026-03-29T03:00:00.001Z'),
+  ]);
+
+  const scoped = await repositories.providerOffers.listByProvider('sgo', {
+    providerEventId: 'evt-offset',
+    snapshotAtOrAfter: '2026-02-26T23:00:00-04:00',
+    snapshotAtOrBefore: '2026-03-28T23:00:00-04:00',
+  });
+
+  assert.deepEqual(
+    scoped.map((offer) => offer.idempotency_key).sort(),
+    ['at-offset-start', 'before-offset-start'],
+  );
 });
 
 test('INIT-4.3.2: CLV is quarantined (missing_closing_line) when only opening line available — proxy removed', async () => {
@@ -2469,4 +2699,162 @@ test('INIT-4.3.3: isCLVFallbackSource returns true for rank 3 and 4 (secondary f
   };
   assert.equal(isCLVFallbackSource(rank3), true, 'rank 3 is a fallback');
   assert.equal(isCLVFallbackSource(rank4), true, 'rank 4 is a fallback');
+});
+
+// ── WORK-2026110802: a manual coverage-gap player never receives CLV ────────────
+// The fixture is deliberately the worst case: the typed name equals a canonical participant
+// with an event link and a priced offer, so the metadata.player name fallback WOULD compute
+// CLV. A manual player is unverified by definition, and the mission forbids a CLV claim on it.
+
+async function seedNameMatchedPlayerProp() {
+  const repositories = createInMemoryRepositoryBundle();
+  const participant = await repositories.participants.upsertByExternalId({
+    externalId: 'PLAYER_TATUM',
+    displayName: 'Jayson Tatum',
+    participantType: 'player',
+    sport: 'NBA',
+    league: 'NBA',
+    metadata: {},
+  });
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'evt-tatum',
+    sportId: 'NBA',
+    eventName: 'Boston Celtics @ Milwaukee Bucks',
+    eventDate: '2026-11-08',
+    status: 'scheduled',
+    metadata: { starts_at: '2026-11-08T23:30:00.000Z' },
+  });
+  await repositories.eventParticipants.upsert({
+    eventId: event.id,
+    participantId: participant.id,
+    role: 'competitor',
+  });
+  await repositories.providerOffers.upsertBatch([
+    {
+      providerKey: 'sgo',
+      providerEventId: 'evt-tatum',
+      providerMarketKey: 'points-all-game-ou',
+      providerParticipantId: 'PLAYER_TATUM',
+      sportKey: 'NBA',
+      line: 27.5,
+      overOdds: -110,
+      underOdds: -110,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-11-08T23:00:00.000Z',
+      idempotencyKey: 'tatum-offer-1',
+      bookmakerKey: null,
+    },
+  ]);
+  return repositories;
+}
+
+function nameMatchedPick(metadata: Record<string, unknown>): PickRecord {
+  return makeGameTotalPick({
+    id: 'pick-manual-player',
+    submission_id: 'submission-manual-player',
+    market_type_id: null,
+    sport_id: null,
+    market: 'points-all-game-ou',
+    selection: 'Jayson Tatum O 27.5',
+    line: 27.5,
+    odds: -105,
+    source: 'smart-form',
+    metadata: { player: 'Jayson Tatum', sport: 'NBA', eventName: 'Boston Celtics @ Milwaukee Bucks', ...metadata },
+  });
+}
+
+const manualPlayerResolution = {
+  resolution: 'canonical',
+  sportId: 'NBA',
+  eventId: null,
+  player: null,
+  manualPlayer: { displayName: 'Jayson Tatum', canonicalParticipantId: null, reason: 'unverified-identity' },
+};
+
+// WORK-2026110802 PM ruling: stored rows written before the rewording keep the legacy stamp
+// and reason, and must be excluded exactly like new ones.
+const legacyManualPlayerResolution = {
+  ...manualPlayerResolution,
+  manualPlayer: { ...manualPlayerResolution.manualPlayer, reason: 'canonical-coverage-gap' },
+};
+
+test('WORK-2026110802: control -- the same name-matched pick without manual provenance computes CLV', async () => {
+  const repositories = await seedNameMatchedPlayerProp();
+  const outcome = await computeCLVOutcome(nameMatchedPick({}), repositories);
+  assert.equal(outcome.status, 'computed');
+  assert.ok(outcome.result, 'non-vacuity: the fixture must be one the name fallback prices');
+});
+
+for (const [label, metadata] of [
+  ['server-stamped playerProvenance', { playerProvenance: 'manual-unverified-identity' }],
+  ['legacy server-stamped playerProvenance', { playerProvenance: 'manual-coverage-gap' }],
+  ['participantResolution.manualPlayer only', { participantResolution: manualPlayerResolution }],
+  ['legacy participantResolution.manualPlayer only', { participantResolution: legacyManualPlayerResolution }],
+  ['both markers', { playerProvenance: 'manual-unverified-identity', participantResolution: manualPlayerResolution }],
+  ['both legacy markers', { playerProvenance: 'manual-coverage-gap', participantResolution: legacyManualPlayerResolution }],
+] as const) {
+  test(`WORK-2026110802: a manual, unverified player gets no CLV through the name fallback (${label})`, async () => {
+    const repositories = await seedNameMatchedPlayerProp();
+    assert.equal(isManualPlayerUnverifiedIdentityPick(nameMatchedPick(metadata)), true);
+    const outcome = await computeCLVOutcome(nameMatchedPick(metadata), repositories);
+    assert.equal(outcome.result, null);
+    assert.equal(outcome.status, 'manual_player_unverified_identity');
+    assert.equal(outcome.resolvedClosingLine, undefined);
+
+    const warnings: unknown[] = [];
+    const attached = await computeAndAttachCLV(nameMatchedPick(metadata), repositories, {
+      logger: { warn: (...args: unknown[]) => warnings.push(args) },
+    });
+    assert.equal(attached, null);
+    assert.equal(warnings.length, 1, 'the skip is logged with its explicit reason');
+  });
+}
+
+test('WORK-2026110802: a manual, unverified player gets no CLV even with a caller pre-resolved context', async () => {
+  // settlement-service builds preResolvedContext with its own metadata.player name match;
+  // the exclusion must hold on that path too.
+  const repositories = await seedNameMatchedPlayerProp();
+  const preResolvedContext = {
+    providerEventId: 'evt-tatum',
+    eventStartTime: '2026-11-08T23:30:00.000Z',
+    participantExternalId: 'PLAYER_TATUM',
+  };
+  const control = await computeCLVOutcome(nameMatchedPick({}), repositories, { preResolvedContext });
+  assert.equal(control.status, 'computed', 'non-vacuity: the pre-resolved context prices the control pick');
+
+  for (const playerProvenance of ['manual-unverified-identity', 'manual-coverage-gap']) {
+    const outcome = await computeCLVOutcome(nameMatchedPick({ playerProvenance }), repositories, {
+      preResolvedContext,
+    });
+    assert.equal(outcome.result, null, playerProvenance);
+    assert.equal(outcome.status, 'manual_player_unverified_identity', playerProvenance);
+  }
+});
+
+test('WORK-2026110802: an unrelated playerProvenance value does not suppress CLV', async () => {
+  const repositories = await seedNameMatchedPlayerProp();
+  const outcome = await computeCLVOutcome(
+    nameMatchedPick({ playerProvenance: 'something-else', participantResolution: { resolution: 'canonical', manualPlayer: null } }),
+    repositories,
+  );
+  assert.equal(outcome.status, 'computed');
+});
+
+test('WORK-2026110802 P3: the participant name fallback itself never resolves a manual, unverified player', async () => {
+  // computeCLVOutcome's early exclusion shadows this guard, so it is pinned directly: any
+  // other caller of the resolver must not launder a manual player into a canonical id.
+  const repositories = await seedNameMatchedPlayerProp();
+  const control = await resolveParticipantId(nameMatchedPick({}), repositories.participants);
+  assert.ok(control, 'non-vacuity: the name fallback resolves the unmarked control pick');
+
+  for (const metadata of [
+    { playerProvenance: 'manual-unverified-identity' },
+    { playerProvenance: 'manual-coverage-gap' },
+    { participantResolution: manualPlayerResolution },
+    { participantResolution: legacyManualPlayerResolution },
+  ]) {
+    assert.equal(await resolveParticipantId(nameMatchedPick(metadata), repositories.participants), null);
+  }
 });

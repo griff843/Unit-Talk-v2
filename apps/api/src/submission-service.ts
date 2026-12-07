@@ -35,7 +35,7 @@ import {
   computeSubmissionDomainAnalysis,
   enrichMetadataWithDomainAnalysis,
 } from './domain-analysis-service.js';
-import { resolvePickThumbnailUrl } from './pick-asset-resolver.js';
+import { resolvePickArtwork, type PickArtworkOptions } from './pick-asset-resolver.js';
 import { classifyMarketFamilyForGrading } from './grading-service.js';
 import { PROVIDER_OFFER_MAX_AGE_MS } from './real-edge-service.js';
 import type { RealEdgeMarketScope } from './real-edge-service.js';
@@ -77,8 +77,9 @@ function nextSubmissionId() {
 
 /**
  * Compute a deterministic idempotency key from the submission payload.
- * Hash of (source + market + selection + line + odds + eventDate/eventName).
- * Two identical submissions produce the same key, preventing duplicate picks.
+ * Preserve the legacy wager hash for unscoped automated submissions. Human retries
+ * are scoped to canonical capper attribution and the requested distribution mode.
+ * Historical keys are never rewritten or consulted as a fallback for scoped requests.
  */
 export function computeSubmissionIdempotencyKey(payload: SubmissionPayload): string {
   const parts = [
@@ -89,6 +90,25 @@ export function computeSubmissionIdempotencyKey(payload: SubmissionPayload): str
     String(payload.odds ?? ''),
     payload.eventName ?? '',
   ];
+  // Mirror derivePickForeignKeyCandidates in packages/db/src/pick-foreign-keys.ts:
+  // metadata string values win verbatim; only payload.submittedBy is trimmed.
+  // Account for the existing capper pin applied during pick materialization below.
+  const metadata: Record<string, unknown> = {
+    ...payload.metadata,
+    ...(payload.submittedBy ? { capper: payload.submittedBy } : {}),
+  };
+  const submitter =
+    (typeof metadata.capper === 'string' ? metadata.capper : null) ??
+    (typeof metadata.submittedBy === 'string' ? metadata.submittedBy : null) ??
+    (payload.submittedBy?.trim() || null);
+  const distributionMode = typeof metadata.distributionMode === 'string'
+    ? metadata.distributionMode
+    : null;
+  // JSON preserves field boundaries even when an identity contains '|'. Omit the
+  // suffix entirely for legacy producers, retaining their exact original bytes.
+  if (submitter !== null || distributionMode !== null) {
+    parts.push(JSON.stringify({ submitter, distributionMode }));
+  }
   return createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 32);
 }
 
@@ -139,6 +159,8 @@ export async function processSubmission(
   // UTV2-1842: optional and absent by default. An omitted outcome cannot waive anything --
   // see the event-existence gate below -- so every existing caller keeps today's behaviour.
   smartFormOutcome?: SmartFormValidationOutcome,
+  // WORK-2026110302: optional test seam for the artwork deadline and matcher.
+  artworkOptions?: PickArtworkOptions,
 ): Promise<SubmissionProcessingResult> {
   payload = ensureMeasurableStakeUnits(payload);
   const automatedWrite = prepareAutomatedSubmission(payload);
@@ -400,27 +422,25 @@ export async function processSubmission(
     }
   }
 
-  // Resolve thumbnail URL from enriched participant data (fail-open)
-  let thumbnailUrl: string | null = null;
-  if (repositories.participants) {
-    const pickSport = enrichedMetadata['sport'] as string | undefined;
-    thumbnailUrl = await resolvePickThumbnailUrl(
-      payload.selection,
-      pickSport ?? null,
-      repositories.participants,
-    );
-  }
+  // WORK-2026110302: artwork is bound to the resolved participant identity and
+  // verified, or absent. It never blocks or delays submission past its deadline.
+  const artworkMetadata = await resolveArtworkMetadata(
+    normalizedMarketKey,
+    { ...enrichedMetadata, ...normalizedIdentity },
+    repositories.participants,
+    artworkOptions,
+  );
 
   const enrichedPick: CanonicalPick = {
     ...materialized.pick,
     metadata: {
-      ...enrichedMetadata,
+      ...stripCallerArtwork(enrichedMetadata),
       ...normalizedIdentity,
       ...(deviggingResult ? { deviggingResult } : {}),
       kellySizing,
       ...realEdgeData,
       ...(payload.thesis ? { thesis: payload.thesis } : {}),
-      ...(thumbnailUrl ? { thumbnailUrl } : {}),
+      ...artworkMetadata,
       ...(payload.submittedBy ? { capper: payload.submittedBy } : {}),
     },
   };
@@ -557,6 +577,8 @@ export async function processShadowSubmission(
     participants?: import('@unit-talk/db').ParticipantRepository;
     events?: EventRepository;
   },
+  // WORK-2026110302: optional test seam for the artwork deadline and matcher.
+  artworkOptions?: PickArtworkOptions,
 ): Promise<ShadowSubmissionProcessingResult> {
   const normalizedMarketKey = normalizeMarketKey(payload.market);
   const shadowRecordedAt = new Date().toISOString();
@@ -618,26 +640,23 @@ export async function processShadowSubmission(
     normalizedMarketKey,
   );
 
-  // Resolve thumbnail URL from enriched participant data (fail-open)
-  let shadowThumbnailUrl: string | null = null;
-  if (repositories.participants) {
-    const pickSport = enrichedMetadata['sport'] as string | undefined;
-    shadowThumbnailUrl = await resolvePickThumbnailUrl(
-      payload.selection,
-      pickSport ?? null,
-      repositories.participants,
-    );
-  }
+  // WORK-2026110302: same identity-bound, deadline-bounded artwork as the primary path.
+  const shadowArtworkMetadata = await resolveArtworkMetadata(
+    normalizedMarketKey,
+    { ...enrichedMetadata, ...normalizedIdentity },
+    repositories.participants,
+    artworkOptions,
+  );
 
   const enrichedPick: CanonicalPick = {
     ...materialized.pick,
     metadata: {
-      ...enrichedMetadata,
+      ...stripCallerArtwork(enrichedMetadata),
       ...normalizedIdentity,
       ...(deviggingResult ? { deviggingResult } : {}),
       kellySizing,
       ...(payload.thesis ? { thesis: payload.thesis } : {}),
-      ...(shadowThumbnailUrl ? { thumbnailUrl: shadowThumbnailUrl } : {}),
+      ...shadowArtworkMetadata,
       ...(payload.submittedBy ? { capper: payload.submittedBy } : {}),
     },
   };
@@ -933,6 +952,27 @@ async function checkEventExistenceGate(eventName: string, events: EventRepositor
       `No event found matching "${eventName}" — verify the event name and try again`,
     );
   }
+}
+
+/** Artwork fields are server-derived only; a caller can never set them. */
+function stripCallerArtwork(metadata: Record<string, unknown>): Record<string, unknown> {
+  const { thumbnailUrl: _thumbnailUrl, thumbnailVerified: _thumbnailVerified, ...rest } = metadata;
+  return rest;
+}
+
+async function resolveArtworkMetadata(
+  marketKey: string,
+  identityMetadata: Record<string, unknown>,
+  participants: import('@unit-talk/db').ParticipantRepository | undefined,
+  options: PickArtworkOptions | undefined,
+): Promise<{ thumbnailUrl?: string; thumbnailVerified?: true }> {
+  const participantId =
+    readMetadataString(identityMetadata, 'participantId') ??
+    readMetadataString(identityMetadata, 'playerId');
+  const artwork = await resolvePickArtwork({ participantId, marketKey }, participants, options);
+  return artwork.verified && artwork.url
+    ? { thumbnailUrl: artwork.url, thumbnailVerified: true }
+    : {};
 }
 
 function readMetadataString(metadata: Record<string, unknown>, key: string): string | null {

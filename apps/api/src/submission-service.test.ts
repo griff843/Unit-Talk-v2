@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validateSubmissionPayload } from '@unit-talk/contracts';
 import type { CanonicalPick, PickSource, SubmissionPayload } from '@unit-talk/contracts';
@@ -3560,3 +3561,373 @@ test('UTV2-1842: waivesEventExistenceGate is the whole predicate, and it is fail
   }
 });
 // UTV2-1842 EVENT_GATE_FALLBACK_WAIVER_TESTS_END
+
+const scopedWager: SubmissionPayload = {
+  source: 'api', market: 'moneyline', selection: 'WORK0309 home', odds: -110,
+  stakeUnits: 1, eventName: 'WORK0309 fixture',
+};
+
+test('WORK0309 cross-capper: identical wagers create separate attributed picks; same-capper retry creates no rows', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  let writes = 0;
+  const save = repositories.picks.savePick.bind(repositories.picks);
+  repositories.picks.savePick = async (...args) => { writes++; return save(...args); };
+  const first = await processSubmission({ ...scopedWager, submittedBy: 'capper-a' }, repositories);
+  const second = await processSubmission({ ...scopedWager, submittedBy: 'capper-b' }, repositories);
+  assert.notEqual(first.pick.id, second.pick.id);
+  assert.equal(first.pickRecord.capper_id, 'capper-a');
+  assert.equal(second.pickRecord.capper_id, 'capper-b');
+  const snapshot = structuredClone(second.pickRecord);
+  const unexpectedWrite = async (): Promise<never> => { assert.fail('retry attempted persistence'); };
+  repositories.submissions.processSubmissionAtomic = unexpectedWrite;
+  repositories.submissions.saveSubmission = unexpectedWrite;
+  repositories.submissions.saveSubmissionEvent = unexpectedWrite;
+  repositories.picks.savePick = unexpectedWrite;
+  repositories.picks.saveLifecycleEvent = unexpectedWrite;
+  repositories.audit.record = unexpectedWrite;
+  const retry = await processSubmission({ ...scopedWager, submittedBy: 'capper-b' }, repositories);
+  assert.equal(retry.pick.id, second.pick.id);
+  assert.equal(retry.duplicate, true);
+  assert.equal(writes, 2);
+  assert.deepEqual(await repositories.picks.findPickById(second.pick.id), snapshot);
+});
+
+for (const modes of [
+  ['track-only', 'delivery-eligible'], ['delivery-eligible', 'track-only'],
+] as const) {
+  test(`WORK0309 distribution isolation: ${modes.join(' then ')} bypasses conflict guards with separate immutable picks`, async () => {
+    const repositories = createInMemoryRepositoryBundle();
+    const payload = (distributionMode: string): SubmissionPayload => ({
+      ...scopedWager, submittedBy: 'capper-a', metadata: { distributionMode },
+    });
+    const first = await submitPickController(payload(modes[0]), repositories);
+    assert.ok(first.body.ok);
+    if (!first.body.ok) return;
+    const id = first.body.data.pickId;
+    const snapshot = structuredClone(await repositories.picks.findPickById(id));
+    const outbox = structuredClone(await repositories.outbox.listByPickId(id));
+    const second = await submitPickController(payload(modes[1]), repositories);
+    assert.ok(second.body.ok);
+    if (!second.body.ok) return;
+    assert.notEqual(second.body.data.pickId, id);
+    assert.deepEqual(await repositories.picks.findPickById(id), snapshot);
+    assert.deepEqual(await repositories.outbox.listByPickId(id), outbox);
+    const trackedId = modes[0] === 'track-only' ? id : second.body.data.pickId;
+    assert.deepEqual(await repositories.outbox.listByPickId(trackedId), []);
+    const retry = await processSubmission(payload(modes[1]), repositories);
+    assert.equal(retry.duplicate, true);
+    assert.equal(retry.pick.id, second.body.data.pickId);
+  });
+}
+
+test('WORK0309 attribution precedence matches persistence, including materialization capper pin and metadata strings', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  for (const [submittedBy, metadata, expected] of [
+    ['payload', { capper: 'capper', submittedBy: 'metadata' }, 'payload'],
+    [undefined, { capper: 'capper', submittedBy: 'metadata' }, 'capper'],
+    [undefined, { submittedBy: 'metadata' }, 'metadata'],
+    [' payload ', {}, ' payload '],
+    [undefined, { capper: '', submittedBy: 'metadata' }, ''],
+    [undefined, { capper: 123, submittedBy: 'metadata' }, 'metadata'],
+  ] as const) {
+    const payload = { ...scopedWager, submittedBy, metadata };
+    const result = await processSubmission(payload, repositories);
+    assert.equal(result.pickRecord.capper_id, expected);
+    assert.equal(computeSubmissionIdempotencyKey(payload), computeSubmissionIdempotencyKey({
+      ...scopedWager, metadata: { capper: expected },
+    }));
+  }
+});
+
+test('WORK0309 scope encoding cannot alias identities containing separators', () => {
+  assert.notEqual(
+    computeSubmissionIdempotencyKey({ ...scopedWager, submittedBy: 'a|track-only' }),
+    computeSubmissionIdempotencyKey({ ...scopedWager, submittedBy: 'a', metadata: { distributionMode: 'track-only' } }),
+  );
+});
+
+test('WORK0309 historical scoped retry creates a new pick without rewriting the legacy row or key', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const legacyKey = computeSubmissionIdempotencyKey(scopedWager);
+  const created = await processSubmission({ ...scopedWager, submittedBy: 'capper-a' }, repositories);
+  const legacy = await repositories.picks.savePick(created.pick, legacyKey);
+  const snapshot = structuredClone(legacy);
+  const retry = await processSubmission({ ...scopedWager, submittedBy: 'capper-a' }, repositories);
+  assert.notEqual(retry.pick.id, legacy.id);
+  assert.equal(retry.duplicate, undefined);
+  assert.deepEqual(await repositories.picks.findPickById(legacy.id), snapshot);
+  assert.equal((await repositories.picks.findPickByIdempotencyKey(legacyKey))?.id, legacy.id);
+});
+
+
+test('WORK0309 legacy producers retain the exact six-field key bytes without submitter or mode', () => {
+  for (const source of ['board-construction', 'system-pick-scanner', 'alert-agent', 'api'] as const) {
+    const payload = { ...scopedWager, source };
+    const legacy = createHash('sha256').update([
+      source, payload.market, payload.selection, '', '-110', payload.eventName,
+    ].join('|')).digest('hex').slice(0, 32);
+    assert.equal(computeSubmissionIdempotencyKey(payload), legacy);
+    assert.equal(computeSubmissionIdempotencyKey({ ...payload, metadata: { unrelated: true } }), legacy);
+  }
+});
+
+// ─── WORK-2026110302: identity-bound, verified-only Discord artwork ───────────
+
+const ARTWORK_LEBRON_URL = 'https://cdn.nba.com/headshots/nba/latest/1040x760/2544.png';
+const ARTWORK_MAHOMES_URL = 'https://a.espncdn.com/i/headshots/nfl/players/full/3139477.png';
+
+function confirmingArtwork(url: string) {
+  const calls: string[] = [];
+  return {
+    calls,
+    options: {
+      resolveHeadshot: async (name: string) => {
+        calls.push(name);
+        return { url, reason: 'confirmed' as const };
+      },
+    },
+  };
+}
+
+async function seedArtworkPlayer(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  externalId: string,
+  displayName: string,
+  sport: string,
+  metadata: Record<string, unknown>,
+) {
+  return repositories.participants.upsertByExternalId({
+    externalId,
+    displayName,
+    participantType: 'player',
+    sport,
+    league: sport,
+    metadata,
+  });
+}
+
+test('WORK-2026110302: a last-name-only selection never attaches a thumbnail', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await seedArtworkPlayer(repositories, 'player-mahomes', 'Patrick Mahomes', 'NFL', {
+    headshot_url: ARTWORK_MAHOMES_URL,
+  });
+  const artwork = confirmingArtwork(ARTWORK_MAHOMES_URL);
+
+  const created = await processSubmission(
+    {
+      source: 'smart-form',
+      submittedBy: 'griff843',
+      market: 'player_passing_tds_ou',
+      selection: 'Mahomes Over 2.5 TDs',
+      line: 2.5,
+      odds: -110,
+      eventName: 'Chiefs vs Bills',
+      metadata: { sport: 'NFL' },
+    },
+    repositories,
+    undefined,
+    artwork.options,
+  );
+
+  const metadata = created.pick.metadata as Record<string, unknown>;
+  assert.equal(metadata['thumbnailUrl'], undefined);
+  assert.equal(metadata['thumbnailVerified'], undefined);
+  assert.deepEqual(artwork.calls, []);
+});
+
+test('WORK-2026110302: the selection text never substitutes an unrelated player\'s photo', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await seedArtworkPlayer(repositories, 'player-lebron', 'LeBron James', 'NBA', {
+    headshot_url: ARTWORK_LEBRON_URL,
+  });
+  const davis = await seedArtworkPlayer(repositories, 'player-davis', 'Anthony Davis', 'NBA', {});
+  const artwork = confirmingArtwork(ARTWORK_LEBRON_URL);
+
+  const created = await processSubmission(
+    {
+      source: 'smart-form',
+      submittedBy: 'griff843',
+      market: 'player_points_ou',
+      selection: 'LeBron James Over 27.5',
+      line: 27.5,
+      odds: -110,
+      eventName: 'Lakers vs Celtics',
+      metadata: { sport: 'NBA', participantId: davis.id },
+    },
+    repositories,
+    undefined,
+    artwork.options,
+  );
+
+  const metadata = created.pick.metadata as Record<string, unknown>;
+  assert.equal(metadata['participantId'], davis.id);
+  assert.equal(metadata['thumbnailUrl'], undefined);
+  assert.equal(metadata['thumbnailVerified'], undefined);
+});
+
+test('WORK-2026110302: a verified headshot for the resolved participant is persisted with thumbnailVerified', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const lebron = await seedArtworkPlayer(repositories, 'player-lebron', 'LeBron James', 'NBA', {
+    headshot_url: ARTWORK_LEBRON_URL,
+  });
+  const artwork = confirmingArtwork(ARTWORK_LEBRON_URL);
+
+  const created = await processSubmission(
+    {
+      source: 'smart-form',
+      submittedBy: 'griff843',
+      market: 'player_points_ou',
+      selection: 'Over 27.5',
+      line: 27.5,
+      odds: -110,
+      eventName: 'Lakers vs Celtics',
+      metadata: { playerId: lebron.id },
+    },
+    repositories,
+    undefined,
+    artwork.options,
+  );
+
+  const metadata = created.pick.metadata as Record<string, unknown>;
+  assert.equal(metadata['thumbnailUrl'], ARTWORK_LEBRON_URL);
+  assert.equal(metadata['thumbnailVerified'], true);
+  assert.deepEqual(artwork.calls, ['LeBron James']);
+  const stored = await repositories.picks.findPickById(created.pick.id);
+  const storedMetadata = (stored?.metadata ?? {}) as Record<string, unknown>;
+  assert.equal(storedMetadata['thumbnailVerified'], true);
+});
+
+test('WORK-2026110302: caller-supplied thumbnailUrl and thumbnailVerified are stripped before persisting', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+
+  const created = await processSubmission(
+    {
+      source: 'smart-form',
+      submittedBy: 'griff843',
+      market: 'player_points_ou',
+      selection: 'Someone Over 20.5',
+      line: 20.5,
+      odds: -110,
+      eventName: 'Lakers vs Celtics',
+      metadata: {
+        sport: 'NBA',
+        thumbnailUrl: 'https://example.com/someone-else.png',
+        thumbnailVerified: true,
+      },
+    },
+    repositories,
+  );
+
+  const metadata = created.pick.metadata as Record<string, unknown>;
+  assert.equal(metadata['thumbnailUrl'], undefined);
+  assert.equal(metadata['thumbnailVerified'], undefined);
+  const stored = await repositories.picks.findPickById(created.pick.id);
+  const storedMetadata = (stored?.metadata ?? {}) as Record<string, unknown>;
+  assert.equal(storedMetadata['thumbnailUrl'], undefined);
+  assert.equal(storedMetadata['thumbnailVerified'], undefined);
+});
+
+test('WORK-2026110302: a caller-supplied thumbnailVerified cannot upgrade an unverified resolver result', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const lebron = await seedArtworkPlayer(repositories, 'player-lebron', 'LeBron James', 'NBA', {
+    headshot_url: ARTWORK_LEBRON_URL,
+  });
+
+  const created = await processSubmission(
+    {
+      source: 'smart-form',
+      submittedBy: 'griff843',
+      market: 'player_points_ou',
+      selection: 'Over 27.5',
+      line: 27.5,
+      odds: -110,
+      eventName: 'Lakers vs Celtics',
+      metadata: { participantId: lebron.id, thumbnailVerified: true, thumbnailUrl: ARTWORK_LEBRON_URL },
+    },
+    repositories,
+    undefined,
+    { resolveHeadshot: async () => ({ url: null, reason: 'ambiguous' as const }) },
+  );
+
+  const metadata = created.pick.metadata as Record<string, unknown>;
+  assert.equal(metadata['thumbnailUrl'], undefined);
+  assert.equal(metadata['thumbnailVerified'], undefined);
+});
+
+test('WORK-2026110302: a resolver that never returns cannot hold submission past the 5s artwork budget', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const lebron = await seedArtworkPlayer(repositories, 'player-lebron', 'LeBron James', 'NBA', {
+    headshot_url: ARTWORK_LEBRON_URL,
+  });
+  const started = Date.now();
+
+  const created = await processSubmission(
+    {
+      source: 'smart-form',
+      submittedBy: 'griff843',
+      market: 'player_points_ou',
+      selection: 'Over 27.5',
+      line: 27.5,
+      odds: -110,
+      eventName: 'Lakers vs Celtics',
+      metadata: { participantId: lebron.id },
+    },
+    repositories,
+    undefined,
+    // Default budget (5s): only the matcher is replaced, with one that never settles.
+    { resolveHeadshot: () => new Promise(() => {}) },
+  );
+
+  const elapsedMs = Date.now() - started;
+  const metadata = created.pick.metadata as Record<string, unknown>;
+  assert.ok(created.pick.id, 'submission completed');
+  assert.equal(metadata['thumbnailUrl'], undefined);
+  assert.equal(metadata['thumbnailVerified'], undefined);
+  assert.ok(elapsedMs >= 4_900, `deadline enforced at ~5s, elapsed ${elapsedMs}ms`);
+  assert.ok(elapsedMs < 6_500, `submission finished within the budget, elapsed ${elapsedMs}ms`);
+});
+
+test('WORK-2026110302: shadow submissions strip caller artwork and use the same verified resolver', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const lebron = await seedArtworkPlayer(repositories, 'player-lebron', 'LeBron James', 'NBA', {
+    headshot_url: ARTWORK_LEBRON_URL,
+  });
+
+  const stripped = await processShadowSubmission(
+    {
+      source: 'model-driven',
+      market: 'player_points_ou',
+      selection: 'LeBron James Over 27.5',
+      line: 27.5,
+      confidence: 0.7,
+      eventName: 'Lakers vs Celtics',
+      metadata: {
+        sport: 'NBA',
+        thumbnailUrl: 'https://example.com/x.png',
+        thumbnailVerified: true,
+      },
+    },
+    repositories,
+    confirmingArtwork(ARTWORK_LEBRON_URL).options,
+  );
+  const strippedMetadata = stripped.pick.metadata as Record<string, unknown>;
+  assert.equal(strippedMetadata['thumbnailUrl'], undefined);
+  assert.equal(strippedMetadata['thumbnailVerified'], undefined);
+
+  const verified = await processShadowSubmission(
+    {
+      source: 'model-driven',
+      market: 'player_rebounds_ou',
+      selection: 'Over 7.5',
+      line: 7.5,
+      confidence: 0.7,
+      eventName: 'Lakers vs Celtics',
+      metadata: { participantId: lebron.id },
+    },
+    repositories,
+    confirmingArtwork(ARTWORK_LEBRON_URL).options,
+  );
+  const verifiedMetadata = verified.pick.metadata as Record<string, unknown>;
+  assert.equal(verifiedMetadata['thumbnailUrl'], ARTWORK_LEBRON_URL);
+  assert.equal(verifiedMetadata['thumbnailVerified'], true);
+});

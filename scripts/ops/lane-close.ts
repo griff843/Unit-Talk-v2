@@ -2056,6 +2056,17 @@ export async function completeSuccessfulLaneClose(
   authorizedTruthCheck: TruthCheckResult,
   options: {
     trustedBindingRepair?: boolean;
+    /**
+     * WORK-2026120301: the trusted post-merge closeout
+     * (isTrustedPostMergeAutomation()) persists this issue's sync-file deletion
+     * by staging it from the index (`git add -A -- .ops/sync/<issue>.yml`) in
+     * post-merge-lane-close.yml. That workflow passes an explicit --pr only on
+     * a manual dispatch, so gating the deletion on trustedBindingRepair alone
+     * left the tracked sync file behind on every push-triggered close. Worktree
+     * cleanup stays gated on trustedBindingRepair; local operator closes keep
+     * the sync file exactly as before.
+     */
+    trustedPostMergeCloseout?: boolean;
     repoRoot?: string;
     finalizeManifest?: (issue: string, result: TruthCheckResult) => LaneManifest;
     transitionLinear?: (issue: string) => Promise<void>;
@@ -2140,7 +2151,7 @@ export async function completeSuccessfulLaneClose(
 
   let syncRemoved = false;
   let worktreeCleanup: LaneWorktreeCleanup = 'not_requested';
-  if (options.trustedBindingRepair) {
+  if (options.trustedBindingRepair || options.trustedPostMergeCloseout) {
     const syncPath = path.join(
       options.repoRoot ?? process.cwd(),
       '.ops',
@@ -2673,6 +2684,7 @@ async function main(): Promise<void> {
       result,
       {
         trustedBindingRepair: Boolean(validatedPr),
+        trustedPostMergeCloseout: trustedPostMerge,
         preserveMergeLock: retainMergeLock,
       },
     );
