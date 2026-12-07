@@ -37,9 +37,10 @@ test('both suite legs are regression-gated by the committed baseline', () => {
   }
 });
 
-test('the upgrade leg starts from the previous release schema, not only the PR base', () => {
+test('the upgrade leg starts from the production deployment SHA, not a release tag or the PR base', () => {
   const runs = (doc.jobs['upgrade']?.steps ?? []).map((s) => s.run ?? '').join('\n');
-  assert.match(runs, /git tag -l 'release-\*'/u);
+  assert.match(runs, /production-baseline\.ts --out \.out\/ephemeral\/upgrade-baseline\.json/u);
+  assert.doesNotMatch(runs, /release-\*/u);
   assert.match(runs, /already-released migrations were edited/u);
   assert.match(runs, /supabase migration up --local/u);
   const ifs = (doc.jobs['upgrade']?.steps ?? []).map((s) => (s as { if?: string }).if ?? '');
@@ -48,4 +49,11 @@ test('the upgrade leg starts from the previous release schema, not only the PR b
 
 test('the Supabase CLI is pinned, never resolved as "latest" through the rate-limited API', () => {
   assert.doesNotMatch(SOURCE, /version: latest/u);
+});
+
+test('the cancellation drill job proves a failing bounded cleanup turns it red', () => {
+  const steps = doc.jobs['cancel-drill']?.steps ?? [];
+  const mutation = steps.find((st) => /EPHEMERAL_RUN_CLEANUP_CMD/u.test(JSON.stringify(st)));
+  assert.ok(mutation, 'cancel-drill must run the failing-cleanup negative control');
+  assert.match(mutation?.run ?? '', /exited 0 although bounded cleanup failed/u);
 });

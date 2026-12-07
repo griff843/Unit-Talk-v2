@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classifySuite, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
+import { classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
 
 test('suite list is read from the same package.json scripts the staging job runs', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -81,4 +81,16 @@ test('populated_known_gaps are excused on the upgrade leg only', () => {
 test('committed populated_known_gaps are a subset of must_pass', () => {
   const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
   for (const f of Object.keys(baseline.populated_known_gaps ?? {})) assert.ok(baseline.must_pass.includes(f), `${f} must be in must_pass`);
+});
+
+test('cancellation drill fails when bounded cleanup FAILs, even if recovery passes', () => {
+  const v = drillVerdict({ recovery: 'PASS', bounded_cleanup: 'FAIL' });
+  assert.equal(v.pass, false);
+  assert.match(v.reasons.join('\n'), /bounded_cleanup FAIL/u);
+});
+
+test('cancellation drill: recovery FAIL fails; PASS/PENDING cleanup with recovery PASS passes', () => {
+  assert.equal(drillVerdict({ recovery: 'FAIL', bounded_cleanup: 'PASS' }).pass, false);
+  assert.equal(drillVerdict({ recovery: 'PASS', bounded_cleanup: 'PASS' }).pass, true);
+  assert.equal(drillVerdict({ recovery: 'PASS', bounded_cleanup: 'PENDING' }).pass, true);
 });

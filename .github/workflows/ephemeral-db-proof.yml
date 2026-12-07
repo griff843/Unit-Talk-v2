@@ -12,8 +12,9 @@ name: Ephemeral DB proof (advisory)
 #
 # Evidence it produces (artifact `ephemeral-db-proof-*`):
 #   fresh    — empty DB, every migration, the full staging live-suite list
-#   upgrade  — previous release (newest release-* tag) schema + data written by
-#              the release's own code, then only the migrations added since, then
+#   upgrade  — production baseline (head SHA of the latest successful deploy.yml
+#              promotion) schema + data written by that SHA's own code, then only
+#              the migrations added since, then
 #              the same suites. Runs on every change, migrations or not.
 #   Both legs are regression-gated by scripts/ci/ephemeral-db/baseline.json: a
 #   suite listed as must_pass that stops passing fails the (advisory) job.
@@ -54,7 +55,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Harness unit tests
-        run: pnpm exec tsx --test scripts/ci/ephemeral-db/target.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts scripts/ci/ephemeral-db/workflow.test.ts
+        run: pnpm exec tsx --test scripts/ci/ephemeral-db/target.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts scripts/ci/ephemeral-db/workflow.test.ts scripts/ci/ephemeral-db/production-baseline.test.ts
       - uses: supabase/setup-cli@v1
         with:
           # Pinned: "latest" resolves through the GitHub API and hit its rate limit (run 47737655022). 3.5.0 is the release "latest" resolved to in the green runs.
@@ -87,8 +88,12 @@ jobs:
           retention-days: 30
 
   upgrade:
-    name: Upgrade from previous release schema + live suites
+    name: Upgrade from production schema + live suites
     runs-on: ubuntu-latest
+    # actions: read lets the job's own token list deploy.yml runs; no secret is used.
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -107,43 +112,53 @@ jobs:
           # Pinned: "latest" resolves through the GitHub API and hit its rate limit (run 47737655022). 3.5.0 is the release "latest" resolved to in the green runs.
           version: 3.5.0
 
-      # The previous release is the newest `release-*` tag. Release tags are cut on
-      # release branches, so they are compared by migration FILE SET, not git ancestry.
-      - name: Resolve the previous release and this change's new migrations
+      # The baseline is what production actually runs: the head SHA of the latest
+      # deploy.yml run whose "Promote production" job and whole run succeeded. Both the
+      # migration tree and the population code come from that immutable SHA. Compared
+      # by migration FILE SET because a deploy can come from a release branch.
+      - name: Resolve the production baseline
+        id: prod
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm exec tsx scripts/ci/ephemeral-db/production-baseline.ts --out .out/ephemeral/upgrade-baseline.json
+
+      - name: Compare migrations with the production baseline
         id: diff
+        env:
+          PROD_SHA: ${{ steps.prod.outputs.sha }}
+          PROD_RUN_ID: ${{ steps.prod.outputs.run_id }}
+          PROD_RUN_URL: ${{ steps.prod.outputs.run_url }}
         run: |
           set -euo pipefail
-          git fetch --force --tags origin >/dev/null 2>&1 || true
-          release=$(git tag -l 'release-*' --sort=-creatordate | head -1)
-          [ -n "$release" ] || { echo "::error title=ephemeral-db upgrade::no release-* tag found"; exit 1; }
-          git ls-tree --name-only "$release" supabase/migrations/ | xargs -n1 basename | sort > /tmp/release-migrations
+          git cat-file -e "$PROD_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$PROD_SHA"
+          git ls-tree --name-only "$PROD_SHA" supabase/migrations/ | xargs -n1 basename | sort > /tmp/release-migrations
           ls supabase/migrations | sort > /tmp/head-migrations
           removed=$(comm -23 /tmp/release-migrations /tmp/head-migrations | tr '\n' ' ')
           if [ -n "${removed// /}" ]; then
-            echo "::error title=ephemeral-db upgrade::migrations shipped in $release are missing from this change: $removed"
+            echo "::error title=ephemeral-db upgrade::migrations running in production ($PROD_SHA) are missing from this change: $removed"
             exit 1
           fi
           edited=""
           for f in $(comm -12 /tmp/release-migrations /tmp/head-migrations); do
-            if [ "$(git rev-parse "$release:supabase/migrations/$f")" != "$(git hash-object "supabase/migrations/$f")" ]; then edited="$edited $f"; fi
+            if [ "$(git rev-parse "$PROD_SHA:supabase/migrations/$f")" != "$(git hash-object "supabase/migrations/$f")" ]; then edited="$edited $f"; fi
           done
           if [ -n "$edited" ]; then
             echo "::error title=ephemeral-db upgrade::already-released migrations were edited (a deployed database never re-runs them):$edited"
             exit 1
           fi
           added=$(comm -13 /tmp/release-migrations /tmp/head-migrations | tr '\n' ' ')
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "release_sha=$(git rev-list -n1 "$release")" >> "$GITHUB_OUTPUT"
+          echo "release=$PROD_SHA" >> "$GITHUB_OUTPUT"
+          echo "release_sha=$PROD_SHA" >> "$GITHUB_OUTPUT"
           echo "added=$added" >> "$GITHUB_OUTPUT"
-          echo "previous release: $release ($(wc -l < /tmp/release-migrations) migrations)"
-          echo "new since release: ${added:-none}"
+          echo "production baseline: $PROD_SHA (deploy run $PROD_RUN_ID, $(wc -l < /tmp/release-migrations) migrations)"
+          echo "new since production: ${added:-none}"
           {
             echo "## Upgrade leg"
-            echo "- previous release: \`$release\` ($(wc -l < /tmp/release-migrations) migrations)"
-            echo "- migrations this change adds on top: ${added:-none (the suites still run against the release schema populated by release code)}"
+            echo "- production baseline: \`$PROD_SHA\` from deploy run [$PROD_RUN_ID]($PROD_RUN_URL) ($(wc -l < /tmp/release-migrations) migrations)"
+            echo "- migrations this change adds on top: ${added:-none (the suites still run against the production schema populated by production code)}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Start disposable Supabase at the previous-release schema
+      - name: Start disposable Supabase at the production schema
         env:
           RELEASE: ${{ steps.diff.outputs.release }}
         run: |
@@ -157,7 +172,7 @@ jobs:
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
 
-      - name: Populate with release-code data (release suites against release schema)
+      - name: Populate with production-code data (production suites against production schema)
         env:
           RELEASE_SHA: ${{ steps.diff.outputs.release_sha }}
         run: |
@@ -174,7 +189,7 @@ jobs:
           echo "rows after population:"
           psql "$(grep '^SUPABASE_DB_URL=' "$GITHUB_WORKSPACE/local.env" | cut -d= -f2-)" -tA -c "select relname, n_live_tup from pg_stat_user_tables where n_live_tup > 0 order by 2 desc limit 25"
 
-      - name: Apply ONLY the migrations added since the release, on top of populated data
+      - name: Apply ONLY the migrations added since production, on top of populated data
         run: |
           set -euo pipefail
           rm -rf supabase/migrations
@@ -264,6 +279,23 @@ jobs:
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
           pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts cancel-drill \
             --suite apps/api/src/t1-proof-awaiting-approval.test.ts --out .out/ephemeral
+      # Negative control: a bounded cleanup that fails must turn the drill red, even
+      # though recovery itself passes. If the drill exits 0 here, this step fails.
+      - name: Mutation — a failing bounded cleanup turns the drill red
+        env:
+          EPHEMERAL_RUN_CLEANUP_CMD: 'echo "deliberately failing cleanup" >&2; exit 1'
+        run: |
+          set -uo pipefail
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert || exit 1
+          if pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts cancel-drill \
+              --suite apps/api/src/t1-proof-awaiting-approval.test.ts --out .out/ephemeral/cleanup-mutation; then
+            echo "::error title=cancel-drill mutation::the drill exited 0 although bounded cleanup failed"
+            exit 1
+          fi
+          f=.out/ephemeral/cleanup-mutation/cancel-drill.json
+          grep -q '"recovery": "PASS"' "$f" && grep -q '"status": "FAIL"' "$f" \
+            || { echo "::error title=cancel-drill mutation::the drill failed for a reason other than bounded cleanup"; exit 1; }
+          echo "a failing bounded cleanup turned the drill red (expected)"
       - name: Scrub local.env
         if: always()
         run: rm -f local.env

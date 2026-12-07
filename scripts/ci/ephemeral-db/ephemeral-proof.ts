@@ -72,6 +72,21 @@ export interface GateVerdict {
   unclassified: string[];
 }
 
+export type CleanupStatus = 'PASS' | 'FAIL' | 'PENDING';
+
+/**
+ * Exit verdict of the cancellation drill. Both results stay visible in the report;
+ * the drill fails when recovery fails OR bounded cleanup ran and failed. PENDING
+ * (no cleanup command exists yet) is reported, never counted as PASS, and does not
+ * fail the job on its own.
+ */
+export function drillVerdict(r: { recovery: 'PASS' | 'FAIL'; bounded_cleanup: CleanupStatus }): { pass: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  if (r.recovery !== 'PASS') reasons.push('recovery FAIL: the next run did not pass after the cancelled one');
+  if (r.bounded_cleanup === 'FAIL') reasons.push('bounded_cleanup FAIL: run-scoped cleanup failed or touched rows outside the abandoned window');
+  return { pass: reasons.length === 0, reasons };
+}
+
 /** Compare one run's results with the committed baseline. Pure, so it is unit-tested. */
 export function gate(results: SuiteResult[], baseline: Baseline, opts: { populated?: boolean } = {}): GateVerdict {
   const byFile = new Map(results.map((r) => [r.file, r]));
@@ -361,13 +376,22 @@ async function cancelDrill(args: string[]): Promise<void> {
     report['bounded_cleanup'] = { status: ok ? 'PASS' : 'FAIL', exit_code: r.status, abandoned_after: abandonedAfter, second_before: secondRows, second_after: secondAfter };
   }
   report['second_run_rows'] = secondRows;
-  const pass = wrote && secondOutcome.outcome === 'pass';
-  report['recovery'] = pass ? 'PASS' : 'FAIL';
+  const recovered = wrote && secondOutcome.outcome === 'pass';
+  report['recovery'] = recovered ? 'PASS' : 'FAIL';
+  const verdict = drillVerdict({
+    recovery: recovered ? 'PASS' : 'FAIL',
+    bounded_cleanup: (report['bounded_cleanup'] as { status: CleanupStatus }).status,
+  });
+  report['verdict'] = verdict;
+  const pass = verdict.pass;
   writeFileSync(path.join(ROOT, out, 'cancel-drill.json'), `${JSON.stringify(report, null, 2)}\n`);
   const md = `## Cancellation-recovery drill\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`;
   if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], md);
   console.log(md);
-  if (!pass) process.exit(1);
+  if (!pass) {
+    for (const reason of verdict.reasons) console.log(`::error title=cancel-drill::${reason}`);
+    process.exit(1);
+  }
 }
 
 async function main(): Promise<void> {
