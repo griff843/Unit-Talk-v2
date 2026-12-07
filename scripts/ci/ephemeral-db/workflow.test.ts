@@ -70,5 +70,8 @@ test('the upgrade leg asserts population fail-closed and a negative control prov
   assert.match(up, /population-assert/u);
   assert.doesNotMatch(up, /\|\| echo "populate:/u, 'population failures must be recorded, not swallowed');
   const mut = (doc.jobs['upgrade-mutation-check']?.steps ?? []).map((s) => s.run ?? '').join('\n');
-  assert.match(mut, /population assertion PASSED on an unpopulated database/u);
+  for (const label of ['unpopulated-db', 'missing-inventory', 'empty-inventory', 'no-inventory-flag']) {
+    assert.match(mut, new RegExp(`refuse ${label} `, 'u'), `negative control ${label} must run`);
+  }
+  assert.match(up, /--production-suites \.out\/ephemeral\/production-suites\.txt/u);
 });

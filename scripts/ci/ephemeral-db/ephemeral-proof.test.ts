@@ -146,3 +146,16 @@ test('committed baseline configures population floors', () => {
   const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
   assert.ok(Object.keys(baseline.population?.min_rows ?? {}).length >= 5);
 });
+
+test('population assertion fails on partial results even when every row floor is met', () => {
+  const partial = new Map<string, 'pass' | 'fail'>([['a.test.ts', 'pass']]);
+  const v = assessPopulation({ picks: 91, settlement_records: 42 }, partial, ['a.test.ts', 'known-gap.test.ts'], popBaseline);
+  assert.equal(v.ok, false);
+  assert.match(v.problems.join('\n'), /no population result recorded for production suite known-gap\.test\.ts/u);
+});
+
+test('population assertion fails closed on an empty production-suite inventory', () => {
+  const v = assessPopulation({ picks: 91, settlement_records: 42 }, new Map([['a.test.ts', 'pass' as const]]), [], popBaseline);
+  assert.equal(v.ok, false);
+  assert.match(v.problems.join('\n'), /inventory is empty/u);
+});

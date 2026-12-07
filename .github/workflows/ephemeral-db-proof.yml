@@ -265,12 +265,22 @@ jobs:
           # Negative control: a DB with only reference fixtures and no recorded
           # population must FAIL the population assertion.
           : > /tmp/empty-populate-results.txt
-          if pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts population-assert \
-              --results /tmp/empty-populate-results.txt --gate scripts/ci/ephemeral-db/baseline.json --out .out/ephemeral/population-negative; then
-            echo "::error::population assertion PASSED on an unpopulated database"
-            exit 1
-          fi
-          echo "population assertion refused an unpopulated database (expected)"
+          node -e "const s=require('./package.json').scripts;const f=new Set();for(const n of ['test:db','test:t1-proof:live'])for(const m of (s[n]||'').matchAll(/tsx --test (\S+)/g))f.add(m[1]);console.log([...f].join(' '))" > /tmp/inventory.txt
+          [ -s /tmp/inventory.txt ] || { echo "::error::could not build the suite inventory for the negative control"; exit 1; }
+          : > /tmp/empty-inventory.txt
+          refuse() {  # $1 = label, rest = population-assert args; the assertion MUST fail
+            local label="$1"; shift
+            if pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts population-assert \
+                --gate scripts/ci/ephemeral-db/baseline.json --out ".out/ephemeral/population-negative-$label" "$@"; then
+              echo "::error::population assertion PASSED with $label"
+              exit 1
+            fi
+            echo "population assertion refused $label (expected)"
+          }
+          refuse unpopulated-db --results /tmp/empty-populate-results.txt --production-suites /tmp/inventory.txt
+          refuse missing-inventory --results /tmp/empty-populate-results.txt --production-suites /tmp/does-not-exist.txt
+          refuse empty-inventory --results /tmp/empty-populate-results.txt --production-suites /tmp/empty-inventory.txt
+          refuse no-inventory-flag --results /tmp/empty-populate-results.txt
           supabase db reset --local
           psql "$db" -tA -c "select 1 from information_schema.columns where table_name='market_types' and column_name='ephemeral_mutation_probe'" | grep -q 1 \
             || { echo "::error::FRESH leg did not apply the probe migration"; exit 1; }

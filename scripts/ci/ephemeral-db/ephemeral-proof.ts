@@ -91,6 +91,10 @@ export function assessPopulation(
     if (n < min) problems.push(`${table}: ${n} row(s) after population, floor is ${min}`);
   }
   if (populateResults.size === 0) problems.push('no population results recorded: the population step did not run any suite');
+  if (productionSuites.length === 0) problems.push('production-suite inventory is empty: cannot prove every production suite ran (fail-closed)');
+  for (const file of productionSuites) {
+    if (!populateResults.has(file)) problems.push(`no population result recorded for production suite ${file} (partial results)`);
+  }
   const excused = baseline.populated_known_gaps ?? {};
   for (const file of baseline.must_pass) {
     if (!productionSuites.includes(file) || file in excused) continue;
@@ -318,17 +322,19 @@ async function populationAssert(args: string[]): Promise<void> {
   const out = flag(args, 'out') ?? '.out/ephemeral';
   const suitesFrom = flag(args, 'production-suites');
   if (!resultsPath || !gatePath) throw new Error('--results and --gate are required');
+  if (!existsSync(resultsPath)) throw new Error(`population results ${resultsPath} are missing (fail-closed)`);
   const baseline = JSON.parse(readFileSync(path.join(ROOT, gatePath), 'utf8')) as Baseline;
   const populateResults = new Map<string, 'pass' | 'fail'>();
-  if (existsSync(resultsPath)) {
-    for (const line of readFileSync(resultsPath, 'utf8').split('\n')) {
-      const m = /^(pass|fail) (\S+)$/u.exec(line.trim());
-      if (m) populateResults.set(m[2] as string, m[1] as 'pass' | 'fail');
-    }
+  for (const line of readFileSync(resultsPath, 'utf8').split('\n')) {
+    const m = /^(pass|fail) (\S+)$/u.exec(line.trim());
+    if (m) populateResults.set(m[2] as string, m[1] as 'pass' | 'fail');
   }
-  const productionSuites = suitesFrom && existsSync(suitesFrom)
-    ? readFileSync(suitesFrom, 'utf8').split(/\s+/u).filter(Boolean)
-    : [...populateResults.keys()];
+  // The inventory is captured independently of the results (from the production
+  // SHA's package.json) and is mandatory: never derived from the results file.
+  if (!suitesFrom) throw new Error('--production-suites is required (fail-closed)');
+  if (!existsSync(suitesFrom)) throw new Error(`production-suite inventory ${suitesFrom} is missing (fail-closed)`);
+  const productionSuites = readFileSync(suitesFrom, 'utf8').split(/\s+/u).filter(Boolean);
+  if (productionSuites.length === 0) throw new Error(`production-suite inventory ${suitesFrom} is empty (fail-closed)`);
   const rows: Record<string, number> = {};
   for (const table of Object.keys(baseline.population?.min_rows ?? {})) {
     if (!/^[a-z0-9_]+$/u.test(table)) throw new Error(`bad table name ${table}`);
