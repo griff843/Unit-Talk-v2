@@ -1,16 +1,18 @@
-name: Ephemeral DB proof
+name: Ephemeral DB proof (advisory)
 
-# WORK-2026120704 — isolated per-PR database proof. Since the 2026-12-07
-# amendment this is the REQUIRED DB proof: ci.yml calls it (workflow_call) as
-# job `ephemeral-db-proof`, and the required `verify` context needs that job,
-# so EVERY job below (fresh, upgrade, upgrade mutation, cancellation drill)
-# must succeed and verify then re-checks the fresh and upgrade results for this
-# exact run and SHA. The shared-staging Writable DB proof is advisory.
+# WORK-2026120704 — isolated per-PR database proof, run ALONGSIDE the existing
+# merge gate. It is not a required check and changes nothing about `verify`,
+# which still binds to the shared staging proof. (A 2026-12-07 outage-time
+# amendment that made it verify's required DB proof was withdrawn the same day
+# on the owner's direction to run the pilot beside the existing gates and not
+# change what blocks a merge. `workflow_call` stays so that a separately
+# reviewed promotion change can call this workflow unchanged.)
 #
 # Every job starts its own Supabase stack on the GitHub runner (`supabase
 # start`), so its API is a literal loopback address. No job binds an
 # environment, reads a secret, or can reach staging or production. Because each
-# run owns its database, PRs never wait on or interfere with each other.
+# run owns its database, PRs never wait on or interfere with each other: the
+# concurrency group is per PR.
 #
 # Evidence it produces (artifacts `ephemeral-db-proof-*`):
 #   fresh    — empty DB, every migration, the full staging live-suite list
@@ -19,17 +21,16 @@ name: Ephemeral DB proof
 #              the migrations added since, then
 #              the same suites. Runs on every change, migrations or not.
 #   Both legs are regression-gated by scripts/ci/ephemeral-db/baseline.json: a
-#   suite listed as must_pass that stops passing fails the job.
+#   suite listed as must_pass that stops passing fails the (advisory) job.
 #   upgrade-mutation-check — proves the upgrade leg catches a breaking migration
 #              that a fresh install accepts
 #   cancel-drill — cancellation-recovery acceptance drill
 on:
-  # Pull requests and main pushes run it through ci.yml (required). It has no
-  # pull_request trigger of its own, so a PR never runs it twice.
-  workflow_call:
+  pull_request:
   push:
     # The work-order branch runs it before its PR exists (lane-start precedes the PR).
-    branches: ['claude/work-2026120704-**']
+    branches: [main, 'claude/work-2026120704-**']
+  workflow_call:
   workflow_dispatch:
 
 permissions:

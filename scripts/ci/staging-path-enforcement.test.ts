@@ -272,60 +272,29 @@ test('M26/M28/M29: artifact name is run+attempt scoped on upload AND download', 
 
 const CI_YML = readRepo('.github/workflows/ci.yml');
 
-// WORK-2026120704 amendment (Griff, 2026-12-07): the required `verify` context now depends on
-// the per-run ephemeral database proof. The shared-staging producer stays in the
-// workflow as an ADVISORY job that verify does not need.
-test('the required verify job depends on the ephemeral DB proof, not shared staging', () => {
+test('the required verify job depends on the staging DB proof producer', () => {
   assert.match(CI_YML, /^\s+verify:/mu, 'the required context job must be named verify');
-  const verifyJob = CI_YML.slice(CI_YML.indexOf('  verify:'));
   assert.match(
-    verifyJob,
-    /needs:\s*ephemeral-db-proof/,
-    'verify must depend on the ephemeral producer, so a failed DB proof fails the required context',
-  );
-  assert.doesNotMatch(
-    verifyJob,
-    /needs:[^\n]*staging-db-proof/,
-    'verify must not wait on the shared-staging proof (advisory since the WORK-2026120704 amendment)',
-  );
-  assert.match(
-    verifyJob,
-    /needs\.ephemeral-db-proof\.result/,
-    'verify must assert the producer result, since it runs with if: always()',
+    CI_YML,
+    /needs:\s*staging-db-proof/,
+    'verify must depend on the producer, so a failed DB proof fails the required context',
   );
 });
 
-test('verify downloads and verifies the SAME-RUN ephemeral result for BOTH legs', () => {
-  const verifyJob = CI_YML.slice(CI_YML.indexOf('  verify:'));
-  for (const leg of ['fresh', 'upgrade']) {
-    assert.match(
-      verifyJob,
-      new RegExp(`name: ephemeral-db-proof-${leg}-\\$\\{\\{\\s*github\\.run_id\\s*\\}\\}-\\$\\{\\{\\s*github\\.run_attempt\\s*\\}\\}`),
-      `verify must download the run+attempt scoped ${leg} artifact, so a previous run cannot be substituted`,
-    );
-  }
-  assert.match(verifyJob, /for \(const leg of \["fresh", "upgrade"\]\)/, 'verify must check both legs');
-  assert.match(verifyJob, /GITHUB_SHA/, 'verify must bind the results to this run\'s SHA');
-  assert.match(verifyJob, /regressions/, 'verify must fail on any gate regression');
-});
-
-test('the required DB proof producer is the full two-leg ephemeral workflow', () => {
-  const producer = CI_YML.slice(CI_YML.indexOf('  ephemeral-db-proof:'), CI_YML.indexOf('  verify:'));
+test('verify downloads and verifies the SAME-RUN receipt', () => {
   assert.match(
-    producer,
-    /uses:\s*\.\/\.github\/workflows\/ephemeral-db-proof\.yml/,
-    'the producer must call the whole workflow (fresh, upgrade, mutation, drill), not a fresh-only copy',
+    CI_YML,
+    /utv2-1630-db-proof-receipt-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/,
+    'the artifact must be run+attempt scoped so a previous run cannot be substituted',
   );
-  const workflow = readRepo('.github/workflows/ephemeral-db-proof.yml');
-  assert.match(workflow, /^\s+workflow_call:/mu);
-  for (const job of ['fresh:', 'upgrade:', 'upgrade-mutation-check:', 'cancel-drill:']) {
-    assert.ok(workflow.includes(`\n  ${job}\n`), `called workflow must keep job ${job}`);
-  }
-  for (const leg of ['fresh', 'upgrade']) {
-    const at = workflow.indexOf(`name: ephemeral-db-proof-${leg}-`);
-    assert.ok(at > 0, `${leg} artifact upload missing`);
-    assert.match(workflow.slice(at, at + 300), /if-no-files-found:\s*error/, `${leg} upload must fail when empty`);
-  }
+  assert.match(CI_YML, /if-no-files-found:\s*error/, 'a missing receipt must fail, not skip');
+  assert.match(
+    CI_YML,
+    /verify-db-proof-receipt\.ts/,
+    'verify must run the receipt verifier — removing it is what this test catches',
+  );
+  assert.match(CI_YML, /--expect-job\s+staging-db-proof/);
+  assert.match(CI_YML, /--expect-workflow\s+"CI"/);
 });
 
 test('only the producer job holds database credentials', () => {

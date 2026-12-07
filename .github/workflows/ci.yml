@@ -17,11 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ADVISORY since WORK-2026120704 (2026-12-07 amendment) (Griff, 2026-12-07): `verify` no longer needs
-  # this job; the required DB proof is `ephemeral-db-proof` below. It still runs
-  # so its evidence keeps accumulating, but its result cannot block a merge.
-  #
-  # UTV2-1630 — the writable DB proof PRODUCER (historical rationale below).
+  # UTV2-1630 — the writable DB proof PRODUCER.
   #
   # Split out of `verify` so the required context can depend on it. `verify` is
   # one of only four required status checks (verify, Executor Result Validation,
@@ -166,34 +162,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # WORK-2026120704 (2026-12-07 amendment) — the REQUIRED DB proof now runs on
-  # disposable databases.
-  #
-  # Owner approval, Griff 2026-12-07 04:53 UTC (project thread, replying to the
-  # proposal to make the throwaway per-PR database the required DB check and
-  # move the shared staging proof to advisory): "yes proceed". The shared
-  # staging project is paused.
-  #
-  # This job calls .github/workflows/ephemeral-db-proof.yml, which starts its
-  # own Supabase on each runner (loopback only) and binds BOTH legs of the
-  # recorded acceptance (#1747 comment 7469100606): fresh (empty DB, every
-  # migration) and upgrade (production deploy SHA's schema, populated by that
-  # SHA's code and asserted fail-closed, then the new migrations), plus the
-  # upgrade mutation check and the cancellation drill. Both suite legs are gated
-  # by scripts/ci/ephemeral-db/baseline.json: a must_pass suite that fails,
-  # skips or disappears fails it. No secret, no environment. Suites still pinned
-  # to staging are tracked in baseline.json known_gaps.
-  ephemeral-db-proof:
-    name: DB proof (ephemeral)
-    # Both legs are bound to the required context: the called workflow's fresh
-    # leg, populated upgrade-from-production leg, upgrade mutation check and
-    # cancellation drill must ALL succeed for this job to succeed. actions: read
-    # lets the upgrade leg list deploy.yml runs to find the production SHA.
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/ephemeral-db-proof.yml
-
   verify:
     runs-on: ubuntu-latest
     # UTV2-1630: `verify` is a REQUIRED status check. It depends on the producer
@@ -208,19 +176,16 @@ jobs:
     # check does not report red. That would invert the gate: a broken DB proof
     # would stop reporting instead of blocking. The job therefore always runs
     # and asserts the producer's result itself, as its very first step.
-    #
-    # WORK-2026120704 (2026-12-07 amendment): the producer is now `ephemeral-db-proof` (disposable DB on
-    # the runner). `staging-db-proof` is advisory and deliberately NOT in needs.
-    needs: ephemeral-db-proof
+    needs: staging-db-proof
     if: always()
     steps:
       - name: Assert the DB proof producer succeeded
         run: |
           set -euo pipefail
-          result="${{ needs.ephemeral-db-proof.result }}"
-          echo "ephemeral-db-proof result: $result"
+          result="${{ needs.staging-db-proof.result }}"
+          echo "staging-db-proof result: $result"
           if [ "$result" != "success" ]; then
-            echo "::error::ephemeral-db-proof did not succeed ($result). The required verify context fails closed."
+            echo "::error::staging-db-proof did not succeed ($result). The required verify context fails closed."
             exit 1
           fi
 
@@ -318,49 +283,22 @@ jobs:
       # The artifact name is scoped to this run and attempt, so a previous run's
       # receipt cannot be substituted, and `if-no-files-found: error` means a
       # deleted upload fails the required context rather than skipping it.
-      - name: Download ephemeral DB proof result (this run, fresh leg)
+      - name: Download staging DB proof receipt (this run)
         uses: actions/download-artifact@v4
         with:
-          name: ephemeral-db-proof-fresh-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .out/ephemeral-result/ephemeral-db-proof-fresh-${{ github.run_id }}-${{ github.run_attempt }}
+          name: utv2-1630-db-proof-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .out/receipt
+          if-no-files-found: error
 
-      - name: Download ephemeral DB proof result (this run, upgrade leg)
-        uses: actions/download-artifact@v4
-        with:
-          name: ephemeral-db-proof-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .out/ephemeral-result/ephemeral-db-proof-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # Same-run binding: the artifact names are scoped to this run and attempt,
-      # BOTH the fresh and the populated upgrade result must exist, name this
-      # exact SHA, list suites, and report zero gate regressions. The upgrade
-      # mutation check and cancellation drill are bound through the producer's
-      # result asserted in this job's first step.
-      - name: Verify ephemeral DB proof results (fresh + upgrade)
+      - name: Verify staging DB proof receipt
         id: live_db
-        env:
-          RUN_TAG: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          node -e '
-            const fs = require("fs");
-            const fail = (m) => { console.error("::error::" + m); process.exit(1); };
-            for (const leg of ["fresh", "upgrade"]) {
-              const dir = `.out/ephemeral-result/ephemeral-db-proof-${leg}-${process.env.RUN_TAG}`;
-              const read = (f) => {
-                const p = `${dir}/${f}`;
-                if (!fs.existsSync(p)) fail(`${leg}: ${f} missing from this run`);
-                return JSON.parse(fs.readFileSync(p, "utf8"));
-              };
-              const r = read(`results-${leg}.json`);
-              const g = read(`gate-${leg}.json`);
-              if (r.sha !== process.env.GITHUB_SHA) fail(`${leg}: result is for ${r.sha}, not ${process.env.GITHUB_SHA}`);
-              if (!Array.isArray(r.results) || r.results.length === 0) fail(`${leg}: result lists no suites`);
-              if (!Array.isArray(g.regressions)) fail(`${leg}: gate result malformed`);
-              if (g.regressions.length > 0) fail(`${leg}: ${g.regressions.length} baseline suite(s) regressed`);
-              const passed = r.results.filter((x) => x.outcome === "pass").length;
-              console.log(`ephemeral DB proof ${leg}: ${passed}/${r.results.length} live suites pass, 0 regressions, sha ${r.sha}`);
-            }
-          '
+          pnpm exec tsx scripts/ci/verify-db-proof-receipt.ts \
+            --receipt .out/receipt/ci-db-proof-receipt.json \
+            --command "pnpm test:db" \
+            --expect-workflow "CI" \
+            --expect-job staging-db-proof
 
       - name: CI truth summary
         if: always()
