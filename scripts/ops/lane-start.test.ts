@@ -34,6 +34,7 @@ import {
   resolveLaneTaskContract,
   resolveReadmissionContract,
   validateReadmissionTokenRequest,
+  evaluateSingletonAdmission,
 } from './lane-start.js';
 import { createTempWorkspace } from './temp-workspace.js';
 import { normalizePreMergeVerificationMarkdown, rebindMergeShaAnchorsInMarkdown } from './proof-generate.js';
@@ -2583,4 +2584,45 @@ test('assertSingleIssueArgs accepts one positional and a repeated --files', () =
 test('assertSingleIssueArgs leaves an absent --files to the existing checks', () => {
   const { positionals, flags } = parseArgs(['WORK-1', '--tier', 'T2']);
   assert.doesNotThrow(() => assertSingleIssueArgs(positionals, flags));
+});
+
+// WORK-2026120703: singleton serialization is checked against the active board.
+test('singleton admission: non-singleton scope is admitted without approval', () => {
+  const r = evaluateSingletonAdmission(['apps/api/src/clv-service.ts'], [], false);
+  assert.equal(r.admitted, true);
+  assert.equal(r.mode, 'none');
+});
+
+test('singleton admission: singleton scope is admitted automatically when no active lane holds a singleton path', () => {
+  const active = [{ issue_id: 'WORK-2099010101', file_scope_lock: ['apps/api/src/clv-service.ts', 'docs/x.md'] }];
+  const r = evaluateSingletonAdmission(['.github/workflows/ci.yml', 'package.json'], active, false);
+  assert.equal(r.admitted, true);
+  assert.equal(r.mode, 'automatic');
+  assert.deepEqual(r.singleton_paths, ['.github/workflows/ci.yml', 'package.json']);
+});
+
+test('singleton admission: refused while another active lane holds any singleton path, even a different one', () => {
+  const active = [
+    { issue_id: 'WORK-2099010101', file_scope_lock: ['apps/api/src/clv-service.ts'] },
+    { issue_id: 'WORK-2099010102', file_scope_lock: ['packages/domain/src/promotion.ts'] },
+  ];
+  const r = evaluateSingletonAdmission(['.github/workflows/ci.yml'], active, false);
+  assert.equal(r.admitted, false);
+  assert.equal(r.mode, 'refused');
+  assert.deepEqual(r.holders, [{ issue_id: 'WORK-2099010102', singleton_paths: ['packages/domain/src/promotion.ts'] }]);
+});
+
+test('singleton admission: --singleton-approved admits alongside a holder and records it', () => {
+  const active = [{ issue_id: 'WORK-2099010102', file_scope_lock: ['apps\\worker\\src\\a.ts'] }];
+  const r = evaluateSingletonAdmission(['package.json'], active, true);
+  assert.equal(r.admitted, true);
+  assert.equal(r.mode, 'approved');
+  assert.equal(r.holders.length, 1, 'Windows-style holder paths are normalized');
+});
+
+test('singleton admission: fails closed on an active manifest whose file_scope_lock is unreadable', () => {
+  const active = [{ issue_id: 'WORK-2099010103' } as unknown as { issue_id: string; file_scope_lock: string[] }];
+  const r = evaluateSingletonAdmission(['package.json'], active, false);
+  assert.equal(r.admitted, false);
+  assert.equal(r.mode, 'refused');
 });

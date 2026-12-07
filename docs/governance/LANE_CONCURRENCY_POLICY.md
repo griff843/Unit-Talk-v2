@@ -42,6 +42,8 @@ Active means `status ∈ {started, in_progress, in_review, blocked, reopened}`. 
 - Both are layered on top of, not a replacement for, the total/executor caps — a lane must clear all applicable checks.
 - Trial-mode headroom (§11) never widens `type_caps` — it is always sourced from base config, confirmed by test (`scripts/ops/concurrency-simulation.test.ts`, "trial activation does not silently remove type-level protections").
 
+**Singleton-only paths (WORK-2026120703).** `SINGLETON_ONLY_PREFIXES` / `SINGLETON_ONLY_FILES` in `scripts/ops/lane-start.ts` (workflows, `packages/domain/src/`, `packages/contracts/src/`, `apps/worker/`, migrations, root `package.json` and lockfile, and a few hot repository files) require serialized execution: at most one active lane may hold any of them. `evaluateSingletonAdmission()` checks that against the active board. A lane is admitted automatically (`singleton_admission: automatic`) when no other active lane holds a singleton path, and refused with the holders listed when one does. `--singleton-approved` is needed only to run alongside a holder, and is recorded as `singleton_admission: approved`. An active manifest whose scope can't be read counts as a holder (fail closed). This replaces the earlier rule that every singleton-path lane needed a manual flag even on an empty board.
+
 ---
 
 ## 2. File-scope lock precedence

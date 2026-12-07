@@ -181,8 +181,9 @@ function sameStrings(left: string[], right: string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
-// Paths that require serialized (singleton) execution — parallel dispatch is invalid
-// unless --singleton-approved is explicitly passed.
+// Paths that require serialized (singleton) execution: at most one active lane may
+// hold any of them, unless --singleton-approved is explicitly passed
+// (see evaluateSingletonAdmission).
 const SINGLETON_ONLY_PREFIXES = [
   'supabase/migrations/',
   'packages/contracts/src/',
@@ -209,6 +210,51 @@ function isSingletonPath(filePath: string): boolean {
     SINGLETON_ONLY_FILES.has(normalized) ||
     SINGLETON_ONLY_PREFIXES.some((prefix) => normalized.startsWith(prefix))
   );
+}
+
+export interface SingletonAdmission {
+  admitted: boolean;
+  /** none: no singleton path in scope. automatic: no other active lane holds one. */
+  mode: 'none' | 'automatic' | 'approved' | 'refused';
+  singleton_paths: string[];
+  /** Active lanes whose file_scope_lock also holds a singleton-only path. */
+  holders: Array<{ issue_id: string; singleton_paths: string[] }>;
+}
+
+/**
+ * WORK-2026120703: singleton-only paths need serialized execution, i.e. at most
+ * one active lane holding any of them at a time. That property is mechanical, so
+ * it is checked against the active-lane board instead of asking a human each time.
+ * A lane is admitted automatically when no other active lane holds a singleton
+ * path. When one does, the lane is refused unless --singleton-approved records
+ * PM/orchestrator approval to run alongside it. File-scope overlap, forbidden
+ * combinations and type caps are still enforced separately.
+ */
+export function evaluateSingletonAdmission(
+  fileScope: string[],
+  activeManifests: Array<Pick<LaneManifest, 'issue_id' | 'file_scope_lock'>>,
+  approved: boolean,
+): SingletonAdmission {
+  const singletonPaths = fileScope.filter(isSingletonPath);
+  if (singletonPaths.length === 0) {
+    return { admitted: true, mode: 'none', singleton_paths: [], holders: [] };
+  }
+  const holders = activeManifests
+    .map((m) => ({
+      issue_id: m.issue_id,
+      // Fail closed: a manifest whose scope can't be read is treated as holding.
+      singleton_paths: Array.isArray(m.file_scope_lock)
+        ? m.file_scope_lock.filter(isSingletonPath)
+        : ['<unknown file_scope_lock>'],
+    }))
+    .filter((h) => h.singleton_paths.length > 0);
+  if (holders.length === 0) {
+    return { admitted: true, mode: 'automatic', singleton_paths: singletonPaths, holders };
+  }
+  if (approved) {
+    return { admitted: true, mode: 'approved', singleton_paths: singletonPaths, holders };
+  }
+  return { admitted: false, mode: 'refused', singleton_paths: singletonPaths, holders };
 }
 
 function isDocsOnlyFastPathFile(filePath: string): boolean {
@@ -1236,14 +1282,15 @@ function main(): void {
       }
     }
 
-    const singletonPaths = normalizedFiles.filter(isSingletonPath);
     const singletonApproved = flags.has('singleton-approved') || bools.has('singleton-approved');
-    if (singletonPaths.length > 0 && !singletonApproved) {
+    const singletonAdmission = evaluateSingletonAdmission(normalizedFiles, activeManifests, singletonApproved);
+    if (!singletonAdmission.admitted) {
       emitJson({
         ok: false,
         code: 'singleton_path_conflict',
-        message: `File scope includes singleton-only paths that require serialized execution: ${singletonPaths.join(', ')}. Pass --singleton-approved to confirm PM/orchestrator approval for this singleton lane.`,
-        singleton_paths: singletonPaths,
+        message: `File scope includes singleton-only paths that require serialized execution: ${singletonAdmission.singleton_paths.join(', ')}. Active lane(s) ${singletonAdmission.holders.map((h) => h.issue_id).join(', ')} already hold singleton paths. Wait for them to close, or pass --singleton-approved to confirm PM/orchestrator approval to run alongside them.`,
+        singleton_paths: singletonAdmission.singleton_paths,
+        singleton_holders: singletonAdmission.holders,
       });
       process.exit(1);
     }
@@ -1920,6 +1967,7 @@ function main(): void {
       code: 'lane_started',
       issue_id: issueId,
       tier,
+      singleton_admission: singletonAdmission.mode,
       branch,
       worktree_path: worktreePath,
       cwd: setup.execution_location.cwd,
