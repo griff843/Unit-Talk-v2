@@ -22,7 +22,7 @@ result: PASS
 
 ## EVIDENCE:
 
-Head under test: 9dbe166fa8d817bbffde5ca360d13b14a8e2f063. Cloud container, Node 22, run as a non-root user.
+Code under test: commit 9dbe166fa8d817bbffde5ca360d13b14a8e2f063 (the last commit touching `apps/`). Cloud container, Node 22, run as a non-root user.
 
 `tsx --test apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts` (the live test skips without staging-ci credentials; the helper tests need none):
 
@@ -75,6 +75,10 @@ ok 11 - WORK0307 staging: complete readers and duplicate timestamp boundary muta
 Run at 9dbe166fa8d817bbffde5ca360d13b14a8e2f063:
 
 ```
+pnpm lint          exit 0  (inside verify:static)
+pnpm type-check    exit 0  (inside verify:static)
+pnpm build         exit 0  (inside verify:static)
+pnpm test          exit 0  (inside verify:static; 8,567 tests: 8,513 pass, 0 fail, 33 skipped)
 pnpm verify        exit 1: verify:static passed (sync-check, system-alignment PASS, automation-coverage PASS, executable-wiring PASS, env:check, lint, type-check, build, pnpm test 8,567 tests: 8,513 pass, 0 fail, 33 skipped). test:live-db then failed with "SUPABASE_SERVICE_ROLE_KEY required": run deliberately without staging credentials, so this cloud session doesn't become one more unserialized staging writer.
 npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD   Verdict: PASS, no rules matched
 ```

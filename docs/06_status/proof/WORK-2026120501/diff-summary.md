@@ -6,7 +6,7 @@
 | `apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts` | The three population reads use the helper. Timeout 300s → 900s to fit retries. Adds 10 credential-free helper tests (drift tolerated; truncation, duplication, timeouts and persistent drift still fail). |
 | `apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts` | WORK-2026101401: the full validated read and both slices are observed together; all assertions run on the stable window. |
 | `.ops/work/WORK-2026120501.md` | Work order. |
-| lane manifest / sync / proof | Lane bookkeeping from `ops:lane-start`. |
+| lane manifest / sync / proof | Lane bookkeeping from `ops:lane-start`; proof bundle (verification.md, evidence.json, this file). |
 
 No production code, workflow, gate or deploy control changed.
 
