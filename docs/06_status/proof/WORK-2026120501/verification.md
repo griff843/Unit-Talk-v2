@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120501
 
-MERGE_SHA: pending merge
+MERGE_SHA: 661bfbef13471ed488ffc00137d383ed70d3b427
 
 > Scaffolded by `ops:lane-start`. Record each command actually executed and its
 > real result before review. `post-merge-lane-close.yml` binds the merge SHA;
@@ -102,5 +102,5 @@ Live-DB proof is the `Writable DB proof (staging only)` job on the PR head (seri
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: pending
+Merge SHA: `661bfbef13471ed488ffc00137d383ed70d3b427`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1882
