@@ -244,9 +244,10 @@ async function suites(args: string[]): Promise<void> {
   const baseline = JSON.parse(readFileSync(path.join(ROOT, gatePath), 'utf8')) as Baseline;
   const verdict = gate(results, baseline, { populated: label === 'upgrade' });
   writeFileSync(path.join(ROOT, out, `gate-${label}.json`), `${JSON.stringify(verdict, null, 2)}\n`);
+  const excused = label === 'upgrade' ? Object.keys(baseline.populated_known_gaps ?? {}).length : 0;
   const lines = [`### Regression gate (${label})`, ''];
   lines.push(verdict.regressions.length === 0
-    ? `PASS: all ${baseline.must_pass.length} baseline suites pass on the disposable database.`
+    ? `PASS: all ${baseline.must_pass.length - excused} gated baseline suites pass on the disposable database${excused ? ` (${excused} population-sensitive suite(s) not gated on this leg)` : ''}.`
     : `FAIL: ${verdict.regressions.length} baseline suite(s) regressed.`);
   for (const r of verdict.regressions) lines.push(`- REGRESSION \`${r.file}\` (${r.outcome}) ${r.first_failure ?? ''}`);
   for (const f of verdict.promotable) lines.push(`- now passes, not yet in baseline: \`${f}\``);
