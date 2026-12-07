@@ -263,3 +263,89 @@ test(
     }
   },
 );
+
+const STATEMENT_TIMEOUT_MS = 8_000; // PostgREST statement_timeout on staging
+const MARKET_MISMATCH_LOOKBACK_MS = 30 * 86_400_000;
+
+test(
+  'WORK-2026120302 staging: listByProvider with an event scope reads only that event inside the inclusive snapshot_at window',
+  { skip, timeout: 120_000 },
+  async (t) => {
+    // Read-only: no insert, update or delete. It reads real sgo rows that
+    // already exist and asserts only properties of the rows returned, never a
+    // population count that concurrent staging writers could move.
+    const environment = loadEnvironment();
+    const url = environment.SUPABASE_URL ?? '';
+    assert.equal(process.env['CI'], 'true', 'live proof runs through CI only');
+    assert.equal(new URL(url).protocol, 'https:');
+    assert.equal(new URL(url).hostname, 'xskgrzbteyqdufktjrjx.supabase.co');
+
+    const connection = createServiceRoleDatabaseConnectionConfig(environment);
+    const client = createDatabaseClientFromConnection(connection);
+    const repositories = createDatabaseRepositoryBundle(connection);
+
+    // Find a recent real sgo event with offers. Every discovery read carries a
+    // snapshot_at window ending now, so it is partition-pruned and never sees
+    // the future-dated fixtures other proofs write; the window widens only if
+    // the narrower one is empty.
+    const now = Date.now();
+    let anchor: { provider_event_id: string; snapshot_at: string } | null = null;
+    for (const days of [3, 30, 180]) {
+      const found = await client
+        .from('provider_offer_history')
+        .select('provider_event_id, snapshot_at')
+        .eq('provider_key', 'sgo')
+        .not('provider_event_id', 'is', null)
+        .gte('snapshot_at', new Date(now - days * 86_400_000).toISOString())
+        .lte('snapshot_at', new Date(now).toISOString())
+        .order('snapshot_at', { ascending: false })
+        .limit(1);
+      assert.equal(found.error, null, `anchor discovery failed: ${found.error?.message}`);
+      const row = (found.data ?? [])[0] as
+        | { provider_event_id: string | null; snapshot_at: string | null }
+        | undefined;
+      if (row?.provider_event_id && row.snapshot_at) {
+        anchor = { provider_event_id: row.provider_event_id, snapshot_at: row.snapshot_at };
+        break;
+      }
+    }
+    assert.ok(anchor, 'no real sgo offer found on staging in the last 180 days; the proof would be vacuous');
+
+    // The same scope shape the market-mismatch diagnostic passes: one event,
+    // [start - 30 d, start]. The anchor row's own snapshot_at is the upper bound,
+    // so the inclusive window is guaranteed to contain at least that row.
+    const anchorMs = Date.parse(anchor.snapshot_at);
+    const scope = {
+      providerEventId: anchor.provider_event_id,
+      snapshotAtOrAfter: new Date(anchorMs - MARKET_MISMATCH_LOOKBACK_MS).toISOString(),
+      snapshotAtOrBefore: new Date(anchorMs).toISOString(),
+    };
+
+    const startedAt = performance.now();
+    const rows = await repositories.providerOffers.listByProvider('sgo', scope);
+    const elapsedMs = performance.now() - startedAt;
+
+    assert.ok(rows.length > 0, 'the scoped read must return the anchor event offers');
+    const lower = Date.parse(scope.snapshotAtOrAfter);
+    const upper = Date.parse(scope.snapshotAtOrBefore);
+    for (const row of rows) {
+      assert.equal(row.provider_key, 'sgo');
+      assert.equal(row.provider_event_id, scope.providerEventId, 'a row from another event leaked into the scope');
+      const at = Date.parse(row.snapshot_at ?? '');
+      assert.ok(Number.isFinite(at), `row ${row.id} has no snapshot_at`);
+      assert.ok(at >= lower && at <= upper, `row ${row.id} snapshot_at ${row.snapshot_at} is outside the scope`);
+    }
+    assert.ok(
+      elapsedMs < STATEMENT_TIMEOUT_MS / 2,
+      `scoped read took ${elapsedMs.toFixed(0)} ms; it must stay well under the ${STATEMENT_TIMEOUT_MS} ms statement timeout`,
+    );
+
+    t.diagnostic(
+      JSON.stringify({
+        scope,
+        returnedRows: rows.length,
+        elapsedMs: Math.round(elapsedMs),
+      }),
+    );
+  },
+);

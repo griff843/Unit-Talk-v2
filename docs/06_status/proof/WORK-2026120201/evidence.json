@@ -1,0 +1,168 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120201",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "merged",
+  "sha_binding": {
+    "merge_sha": "be355833fa2dcb7b836e121489d5be3e25b7df31",
+    "verified_source_sha": "25b5fa16815d5abdd8d26ffececd8b8b1a697c98",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-05T00:16:30.459Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 at 25b5fa168 (cloud checkout, node 22)."
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 at 25b5fa168 (cloud checkout, node 22)."
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS_EXCEPT_ENVIRONMENT",
+      "tests": 8052,
+      "pass": 8037,
+      "failures": 2,
+      "skipped": 12,
+      "todo": 1,
+      "note": "Run at cafbcaef7 (since then only deploy/rollback.sh, the wiring test and proof docs changed) in the cloud checkout, which runs as root. The 2 failures are scripts/ops/proof-check.test.ts tests 'a command that cannot be a commit is allowed even when no temp file can be allocated' and 'a real commit still fails closed when no temp file can be allocated'; both stop at their own guard 'fixture is vacuous unless mktemp genuinely fails under this TMPDIR', because root can write to the read-only TMPDIR fixture. That file is not in this lane's diff. On the laptop's WSL lane checkout (non-root), PB2 (pnpm test) passed at lane start."
+    },
+    "focused_test": {
+      "command": "pnpm exec tsx --test scripts/ci/nextjs-deploy-wiring.test.ts",
+      "status": "PASS",
+      "tests": 54,
+      "pass": 54,
+      "failures": 0,
+      "note": "At 25b5fa168. Tests 45-54 are this lane's Command Center edge tests: 53 is the rollback Caddy-reload test (PM review on 7d54c2964), and 54 is the interrupted-deploy snapshot test (Codex review on 7998bb849). Tests 15-44 are the existing Command Center wiring tests. Also at 25b5fa168, every scripts/ci test that reads deploy.yml passes: deploy-config-rollback 24/24, deploy-discord-commands 7/7, deploy-parked-mode 34/34, ops-p0-containment-workflow 21/21, workflow-production-credential-guard 37/37."
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "changed_files": 14,
+      "rules_matched": [],
+      "note": "No R-level artifacts are required for this diff."
+    },
+    "before_failure": "(1) Without cafbcaef7 (compose_profile=\" unterminated at deploy.yml lines 1010 and 1842), test 52 fails: bash -n reports unexpected EOF for both preflight run blocks. (2) PM CHANGES_REQUIRED on 7d54c2964: rollback.sh treated a failed Caddy reload as a WARNING and then wrote .unit-talk-release. With the 7d54c2964 rollback.sh, test 53 fails (the rollback exits 0 and records the target tag while the reload failed); with c02824840 it passes: a failed reload exits non-zero and leaves .unit-talk-release naming the previous release, and a successful reload records the target. (3) Codex review on 7998bb849: the snapshot step skipped absent files, so an in-flight retry after an interrupted first public-edge deploy snapshotted the new edge files under the outgoing tag. Against the 7998bb849 deploy.yml, test 54 fails. With 25b5fa168, absence is recorded as <file>.<tag>.absent and preserved across the retry, and the real rollback to that tag does not select command-center-public and removes the edge files.",
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "head": "c028248400a016e1885dd6c5df02478a0e840fa7",
+      "note": "Non-root WSL lane worktree, staging xskgrzbteyqdufktjrjx. verify:static passed every stage (db-client-boundary, sync-check, system-alignment-check, automation-coverage-check, env:check, lint, type-check, build, test incl. t1-proof:local, test:production-post-migration, smart-form verify, verify:commands): 8520 tests, 8506 pass, 0 fail, 13 skipped (one more than at 93bc3d3af: the new rollback test). test:live-db: ci:assert-staging OK, test:db 9/9, t1-proof:live 144/145. The one failure is 'WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts' in apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts ('population membership changed while paging'). Recorded at c02824840; since then 25b5fa168 changed only deploy.yml's two snapshot steps and the wiring test (no apps/ or packages/ code).",
+      "baseline": "That test and every file it runs are byte-identical to origin/main (git diff 46f628f69 -- apps packages is empty). On clean origin/main 46f628f69 against the same staging project it passed twice earlier and failed on the latest run ('population changed during proof', same concurrent-write guard). The race reproduces on main with no lane code involved; it is staging contention from concurrent lanes' CI, not this diff."
+    }
+  },
+  "runtime_proof": {
+    "command": "pnpm test:db",
+    "supabase_project": "xskgrzbteyqdufktjrjx",
+    "test_file": "apps/api/src/database-smoke.test.ts",
+    "tests": 9,
+    "pass": 9,
+    "fail": 0,
+    "skipped": 0,
+    "executed_at": "2026-12-04T04:05:00Z",
+    "executed_on": "Operator laptop, WSL Ubuntu-24.04 lane worktree at HEAD c028248400a016e1885dd6c5df02478a0e840fa7 (also 9/9 at cafbcaef7 and 93bc3d3af); ci:assert-staging confirmed xskgrzbteyqdufktjrjx. Key presence checked only; no values printed. 25b5fa168 changes no apps/ or packages/ code relative to c02824840; CI's Writable DB proof re-runs test:db at the PR head.",
+    "queries": [
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "ingestor health check canonical freshness SELECT executes against staging (ok)"
+      },
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "ingestor supervisor canonical freshness SELECT executes against staging (ok)"
+      },
+      {
+        "table": "picks,submissions",
+        "description": "database repository bundle persists a submission and settlement when Supabase is configured (ok)"
+      },
+      {
+        "table": "pick_lifecycle,picks,submissions",
+        "description": "UTV2-920: invalid atomic enqueue writes no lifecycle event or outbox row (ok)"
+      },
+      {
+        "table": "audit_log,distribution_outbox,distribution_receipts,pick_lifecycle,picks,submissions",
+        "description": "UTV2-920: invalid atomic delivery confirmation rolls back outbox status, receipt, lifecycle, and audit writes (ok)"
+      },
+      {
+        "table": "audit_log,pick_lifecycle,picks,settlement_records,submissions",
+        "description": "UTV2-920: invalid atomic settlement writes no settlement, lifecycle event, or audit row (ok)"
+      },
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "UTV2-883: no duplicate participants for the same external_id and sport (ok)"
+      },
+      {
+        "table": "picks,settlement_records,submissions",
+        "description": "UTV2-996: re-settling a settled pick creates a correction, no duplicate base rows (ok)"
+      },
+      {
+        "table": "audit_log,picks,settlement_records,submissions",
+        "description": "UTV2-996: correction chain is additive, original settlement row not mutated (ok)"
+      }
+    ],
+    "scope_note": "This lane changes deploy wiring (Caddy site, oauth2-proxy compose service, edge script, deploy.yml, rollback) and no database, submission, settlement or delivery code. test:db proves the shared staging runtime is unaffected at this head. The edge itself is default-off; its live proof (HTTPS, unauthenticated /picks redirect to /oauth2/start, operator sign-in, denial for an unlisted account, Smart Form still on its own client, rollback) runs only after merge, when Griff sets UNIT_TALK_COMMAND_CENTER_PUBLIC=true and dispatches deploy.yml; the deploy itself fails closed unless the unauthenticated redirect holds.",
+    "row_counts": [
+      {
+        "table": "distribution_receipts",
+        "count": 2,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "distribution_outbox",
+        "count": 14,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "system_runs",
+        "count": 28,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "sports",
+        "count": 9,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "cappers",
+        "count": 1,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "market_families",
+        "count": 6,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "selection_types",
+        "count": 3,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "market_types",
+        "count": 133,
+        "status": "upserted (synthetic reference rows)"
+      }
+    ],
+    "row_counts_captured_at": "2026-12-04T02:54:07Z",
+    "row_counts_note": "Copied from the 'Seed synthetic staging fixtures' step (scripts/ci/seed-staging-fixtures.ts) of CI job 'Writable DB proof (staging only)', run 47106235412 attempt 3, job 144780167814, on head cafbcaef7, which ran immediately before that job's test:db step. In that job test:db also passed 9 of 9.",
+    "ci_run": {
+      "workflow": "CI",
+      "job": "Writable DB proof (staging only)",
+      "run_id": 47106235412,
+      "job_id": 144780167814,
+      "job_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/47106235412/job/144780167814",
+      "target_head_sha": "cafbcaef7ffcf407d5f054900540d48460ef0f6c",
+      "test_db": "9 of 9 pass",
+      "conclusion": "failure",
+      "conclusion_note": "The job's test:db step and the next 22 live suites passed. The job failed in the last live suite, on 'WORK-2026101401: repaired performance readers reconcile with exact live PostgREST counts' (population membership changed while paging). The two earlier attempts failed on other staging-load tests: a Track Only 'fetch failed', then a promotion-board statement timeout. None of those code paths are in this lane's diff."
+    }
+  }
+}
