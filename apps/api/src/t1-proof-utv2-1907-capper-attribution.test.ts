@@ -78,6 +78,7 @@ import {
 import { submitPickController } from './controllers/submit-pick-controller.js';
 import { computeClvTrustAdjustment } from './clv-feedback.js';
 import { UNATTRIBUTED_CAPPER, isUnattributedCapper, resolveCapperIdentity } from './capper-identity.js';
+import { isPagingDriftError, observeStablePopulation } from './stable-population-observation.js';
 
 function hasSupabaseEnv(): boolean {
   try {
@@ -411,9 +412,28 @@ test(
     assert.ok(proofSettlementClv.size > 0, 'original settled fixtures must exist');
 
     const pickQuery = 'picks?select=id&status=in.(validated)';
-    const pickCount = await exactReaderCount(pickQuery);
-    const picks = await repositories.picks.listByLifecycleStates(['validated']);
-    assert.equal(await exactReaderCount(pickQuery), pickCount, 'population changed during proof');
+    // WORK-2026120501: shared staging has writers outside this run. The full
+    // read and both slices are re-observed only when the exact count drifted
+    // (or the reader failed closed on its own paging drift); every assertion
+    // below runs against the stable window, so reader defects still fail.
+    const observation = await observeStablePopulation({
+      label: 'validated',
+      count: () => exactReaderCount(pickQuery),
+      read: async () => {
+        const full = await repositories.picks.listByLifecycleStates(['validated']);
+        const slices: Array<{ offset: number; limit: number; ids: string[] }> = [];
+        for (const offset of [0, 1]) {
+          if (offset >= full.length) continue;
+          const limit = Math.min(3, full.length - offset);
+          const slice = await repositories.picks.listByLifecycleStates(['validated'], limit, offset);
+          slices.push({ offset, limit, ids: slice.map((pick) => pick.id) });
+        }
+        return { full, slices };
+      },
+      isReaderDrift: isPagingDriftError,
+    });
+    const pickCount = observation.count;
+    const picks = observation.result.full;
     assert.equal(picks.length, pickCount, 'reader must return the complete validated population');
     assertReaderOrder(picks, true);
     const picksById = new Map(picks.map((pick) => [pick.id, pick]));
@@ -429,10 +449,12 @@ test(
     for (const offset of [0, 1]) {
       if (offset >= picks.length) continue;
       const limit = Math.min(3, picks.length - offset);
-      const slice = await repositories.picks.listByLifecycleStates(['validated'], limit, offset);
-      assert.deepEqual(slice.map((pick) => pick.id), picks.slice(offset, offset + limit).map((pick) => pick.id));
+      const slice = observation.result.slices.find((entry) => entry.offset === offset);
+      assert.ok(slice, `slice at offset ${offset} was read`);
+      assert.equal(slice.limit, limit);
+      assert.deepEqual(slice.ids, picks.slice(offset, offset + limit).map((pick) => pick.id));
     }
-    assert.equal(await exactReaderCount(pickQuery), pickCount, 'population changed during slice proof');
+    t.diagnostic(JSON.stringify({ attempts: observation.attempts, discardedDrift: observation.discarded }));
     t.diagnostic(`live validated population=${pickCount}; cross-page=${pickCount > 1000}`);
 
     for (const [pickId, clvPercent] of proofSettlementClv) {
