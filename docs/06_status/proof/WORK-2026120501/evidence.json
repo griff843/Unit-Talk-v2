@@ -4,14 +4,14 @@
   "tier": "T2",
   "lane_type": "runtime",
   "proof_profile": "static",
-  "status": "in_review",
+  "status": "merged",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "661bfbef13471ed488ffc00137d383ed70d3b427",
     "verified_source_sha": "9dbe166fa8d817bbffde5ca360d13b14a8e2f063",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
-    "sha_type": "pending_merge",
-    "bound_at": "2026-12-07T01:15:00.000Z"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-07T17:20:21.641Z"
   },
   "static_proof": {
     "status": "PASS",
@@ -27,8 +27,16 @@
       "status": "PASS",
       "note": "Treating every observation as stable fails 3 tests (drift discarded, truncation after forced retry, persistent drift). Treating every error as drift fails the statement-timeout test. Both mutations reverted."
     },
-    "lint": { "command": "pnpm lint", "status": "PASS", "note": "Exit 0 inside verify:static" },
-    "type_check": { "command": "pnpm type-check", "status": "PASS", "note": "Exit 0 inside verify:static" },
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 inside verify:static"
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 inside verify:static"
+    },
     "full_test": {
       "command": "pnpm test",
       "status": "PASS",

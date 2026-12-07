@@ -14,5 +14,5 @@ No production code, workflow, gate or deploy control changed.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 661bfbef13471ed488ffc00137d383ed70d3b427
 PR: pending
