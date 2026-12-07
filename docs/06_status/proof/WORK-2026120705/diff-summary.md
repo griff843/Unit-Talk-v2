@@ -15,5 +15,5 @@ Live-DB proofs accept an opted-in disposable loopback database as well as the ap
 ## SHA Binding
 
 Verified source: 123e7a7eacc5de5257fc3f97fb8607b8c8882352
-Merge SHA: pending merge
+Merge SHA: 8a03723b9d152cb1422f05a95d292df6e7a6a5cb
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1894
