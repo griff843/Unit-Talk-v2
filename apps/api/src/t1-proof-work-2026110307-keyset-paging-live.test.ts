@@ -4,10 +4,11 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { loadEnvironment } from '@unit-talk/config';
 import {
-  createDatabaseRepositoryBundle,
-  createDatabaseClientFromConnection,
-  createServiceRoleDatabaseConnectionConfig,
   applyOrderedPageCursor,
+  createDatabaseClientFromConnection,
+  createDatabaseRepositoryBundle,
+  createServiceRoleDatabaseConnectionConfig,
+  isApprovedLiveProofTarget,
   readAllOrderedPages,
 } from '@unit-talk/db';
 import { processSubmission } from './submission-service.js';
@@ -25,8 +26,7 @@ test('WORK0307 staging: complete readers and duplicate timestamp boundary mutati
   const url = environment.SUPABASE_URL ?? '';
   const key = environment.SUPABASE_SERVICE_ROLE_KEY ?? '';
   assert.equal(process.env['CI'], 'true');
-  assert.equal(new URL(url).protocol, 'https:');
-  assert.equal(new URL(url).hostname, 'xskgrzbteyqdufktjrjx.supabase.co');
+  assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
   assert.ok(key);
   const client = createDatabaseClientFromConnection(createServiceRoleDatabaseConnectionConfig(environment));
   const repositories = createDatabaseRepositoryBundle(createServiceRoleDatabaseConnectionConfig(environment));

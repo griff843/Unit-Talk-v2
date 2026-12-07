@@ -62,6 +62,7 @@ import {
 import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  isApprovedLiveProofTarget,
   type RepositoryBundle,
 } from '@unit-talk/db';
 
@@ -125,9 +126,8 @@ before(async () => {
       'SUPABASE_SERVICE_ROLE_KEY are not configured. Failing rather than skipping.',
   );
   supabaseUrl = env['SUPABASE_URL']!;
-  assert.equal(
-    new URL(supabaseUrl).origin,
-    'https://xskgrzbteyqdufktjrjx.supabase.co',
+  assert.ok(
+    isApprovedLiveProofTarget(supabaseUrl, process.env),
     'live proof fixtures may only be written to the approved staging project',
   );
   assert.ok(
