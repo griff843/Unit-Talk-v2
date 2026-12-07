@@ -22,5 +22,5 @@ CLV values, settlement results and grading are unchanged. The market-mismatch di
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: ddc05b23338db5a127de4960fdbf149dd113e372
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1877
