@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   CANONICAL_PRODUCTION_SUPABASE_PROJECT_REF,
+  EPHEMERAL_PROOF_OPT_IN_VALUE,
+  EPHEMERAL_PROOF_OPT_IN_VAR,
   EXPECTED_STAGING_SUPABASE_PROJECT_REF,
+  isApprovedLiveProofTarget,
 } from './target-identity.js';
 import {
   PrivilegedTargetRefusedError,
@@ -183,4 +186,49 @@ test('createPrivilegedClient refuses production from this very test process', ()
 test('createPrivilegedClient returns a client for loopback from a test process', () => {
   const client = createPrivilegedClient('http://127.0.0.1:1', SERVICE_KEY);
   assert.equal(typeof client.from, 'function');
+});
+
+// WORK-2026120705: isApprovedLiveProofTarget accepts the approved staging
+// project, or an opted-in literal loopback database, and nothing else.
+const liveProofStaging = `https://${EXPECTED_STAGING_SUPABASE_PROJECT_REF}.supabase.co`;
+const liveProofProduction = `https://${CANONICAL_PRODUCTION_SUPABASE_PROJECT_REF}.supabase.co`;
+const liveProofOptIn = { [EPHEMERAL_PROOF_OPT_IN_VAR]: EPHEMERAL_PROOF_OPT_IN_VALUE };
+
+test('WORK-2026120705 live-proof target: approved staging qualifies with or without the opt-in', () => {
+  assert.equal(isApprovedLiveProofTarget(liveProofStaging, {}), true);
+  assert.equal(isApprovedLiveProofTarget(liveProofStaging, liveProofOptIn), true);
+});
+
+test('WORK-2026120705 live-proof target: production never qualifies, even with the opt-in', () => {
+  assert.equal(isApprovedLiveProofTarget(liveProofProduction, {}), false);
+  assert.equal(isApprovedLiveProofTarget(liveProofProduction, liveProofOptIn), false);
+});
+
+test('WORK-2026120705 live-proof target: a literal loopback database qualifies only with the explicit opt-in', () => {
+  for (const url of ['http://127.0.0.1:54321', 'http://localhost:54321', 'http://[::1]:54321']) {
+    assert.equal(isApprovedLiveProofTarget(url, liveProofOptIn), true, url);
+    assert.equal(isApprovedLiveProofTarget(url, {}), false, `${url} without opt-in`);
+    assert.equal(
+      isApprovedLiveProofTarget(url, { [EPHEMERAL_PROOF_OPT_IN_VAR]: 'yes' }),
+      false,
+      `${url} with a wrong opt-in value`,
+    );
+  }
+});
+
+test('WORK-2026120705 live-proof target: the offline unit-suite placeholder is not a proof target without the opt-in', () => {
+  assert.equal(isApprovedLiveProofTarget('http://127.0.0.1:1', {}), false);
+});
+
+test('WORK-2026120705 live-proof target: other hosts, DNS aliases of loopback, and empty values never qualify', () => {
+  for (const url of [
+    'https://other-project.supabase.co',
+    'http://loopback.example.com:54321',
+    'http://10.0.0.5:54321',
+    '',
+    undefined,
+    'not a url',
+  ]) {
+    assert.equal(isApprovedLiveProofTarget(url, liveProofOptIn), false, String(url));
+  }
 });
