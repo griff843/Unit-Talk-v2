@@ -45,3 +45,7 @@ test('the upgrade leg starts from the previous release schema, not only the PR b
   const ifs = (doc.jobs['upgrade']?.steps ?? []).map((s) => (s as { if?: string }).if ?? '');
   assert.ok(!ifs.some((c) => c.includes('steps.diff.outputs.added')), 'the upgrade leg must run even when no migration changed');
 });
+
+test('the Supabase CLI is pinned, never resolved as "latest" through the rate-limited API', () => {
+  assert.doesNotMatch(SOURCE, /version: latest/u);
+});
