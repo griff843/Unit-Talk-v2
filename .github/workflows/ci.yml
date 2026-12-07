@@ -203,7 +203,7 @@ jobs:
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
 
       - name: Start throwaway Supabase (applies every migration)
         run: bash scripts/ci/ephemeral-db/start-stack.sh

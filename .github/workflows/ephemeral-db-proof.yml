@@ -57,7 +57,7 @@ jobs:
         run: pnpm exec tsx --test scripts/ci/ephemeral-db/target.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts scripts/ci/ephemeral-db/workflow.test.ts
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
       - run: bash scripts/ci/ephemeral-db/start-stack.sh
       - run: bash scripts/ci/ephemeral-db/write-local-env.sh
       - run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
@@ -94,7 +94,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
 
       - name: Find this change's new migrations
         id: diff
@@ -188,7 +188,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
       - name: Mutation — NOT NULL without default fails on data, passes on empty
         run: |
           set -euo pipefail
@@ -228,7 +228,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
       - name: Start, seed, cancel a writing proof mid-run, then recover
         run: |
           set -euo pipefail

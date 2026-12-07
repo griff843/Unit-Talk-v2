@@ -57,3 +57,13 @@ test('the staging proof is advisory: no required job depends on it', () => {
     assert.ok(!needs.includes('staging-db-proof'), `${id} must not depend on the advisory staging proof`);
   }
 });
+
+test('every Supabase CLI install is pinned (an unpinned "latest" lookup hits the GitHub API rate limit)', () => {
+  const CI_SOURCE = readFileSync('.github/workflows/ci.yml', 'utf8');
+  for (const [name, text] of [['ephemeral-db-proof.yml', SOURCE], ['ci.yml', CI_SOURCE]] as const) {
+    const uses = text.match(/supabase\/setup-cli@\S+\s+with:\s+version:\s*(\S+)/gu) ?? [];
+    assert.ok(uses.length > 0, `${name} must install the Supabase CLI`);
+    assert.equal(uses.length, (text.match(/supabase\/setup-cli@/gu) ?? []).length, `${name}: every setup-cli step sets a version`);
+    for (const u of uses) assert.match(u, /version:\s*\d+\.\d+\.\d+$/u, `${name}: ${u} must pin an exact version`);
+  }
+});
