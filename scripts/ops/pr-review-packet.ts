@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 import micromatch from 'micromatch';
 import { parse as parseYaml } from 'yaml';
 import {
+  matchesLockPattern,
+  resolveApplicableOverride,
+  type ExternalScopeOverride,
+} from '../ci/file-scope-guard.js';
+import {
   ROOT,
   emitJson,
   getFlag,
@@ -161,6 +166,11 @@ interface PullRequestSnapshot {
   statusCheckRollup?: GitHubStatusCheck[] | null;
 }
 
+interface GitHubScopeComment {
+  body?: string | null;
+  user?: { login?: string; type?: string } | null;
+}
+
 interface GitDiffEntry {
   status: string;
   file: string;
@@ -184,6 +194,7 @@ export interface PacketInput {
     head_package_json?: PackageJsonSnapshot | null;
     untracked_artifacts?: string[];
     generated_at?: string;
+    scope_comments?: GitHubScopeComment[];
   };
 }
 
@@ -243,11 +254,23 @@ export async function generatePRReviewPacket(input: PacketInput): Promise<PRRevi
   );
   const rLevelCompliance = input.prebuilt?.r_level_compliance ?? readRLevelCompliance(baseRef, headRef);
   const syncMetadata = input.prebuilt?.sync_metadata ?? readSyncMetadata(manifest.issue_id);
+  const evaluatedHead = input.prebuilt
+    ? input.head_ref
+    : execFileSync('git', ['rev-parse', '--verify', '--end-of-options', `${headRef}^{commit}`], {
+        cwd: ROOT, encoding: 'utf8',
+      }).trim();
+  const scopeOverride = evaluatedHead && evaluatedHead === pullRequest.headRefOid
+    ? resolveApplicableOverride(
+        parseScopeComments(input.prebuilt ? input.prebuilt.scope_comments ?? [] : readScopeComments(pullRequest.number)),
+        { issueId: manifest.issue_id, prNumber: pullRequest.number, headSha: evaluatedHead },
+      )
+    : null;
   const scopeDiff = buildScopeDiff(
     changedFiles,
     manifest.file_scope_lock,
     manifest.issue_id,
     manifest.expected_proof_paths,
+    scopeOverride?.paths ?? [],
   );
   const packageTestDrift = buildPackageTestDrift({
     diffEntries,
@@ -483,6 +506,7 @@ function buildScopeDiff(
   scopeLock: string[],
   issueId: string,
   expectedProofPaths: string[],
+  overridePaths: string[],
 ): ScopeDiffResult {
   const allowedFileScope = normalizePaths([
     ...scopeLock,
@@ -490,8 +514,10 @@ function buildScopeDiff(
     ...expectedProofPaths,
   ]);
   return {
-    allowed_file_scope: allowedFileScope,
-    out_of_scope_files: changedFiles.filter((filePath) => !matchesAnyScopeLock(filePath, allowedFileScope)),
+    allowed_file_scope: normalizePaths([...allowedFileScope, ...overridePaths]),
+    out_of_scope_files: changedFiles.filter((filePath) =>
+      !matchesAnyScopeLock(filePath, allowedFileScope) &&
+      !overridePaths.some((pattern) => matchesLockPattern(filePath, pattern))),
   };
 }
 
@@ -705,6 +731,58 @@ function readPullRequest(prNumber: number | undefined, manifest: LaneManifest): 
     },
   );
   return JSON.parse(stdout) as PullRequestSnapshot;
+}
+
+function readScopeComments(prNumber: number): GitHubScopeComment[] {
+  try {
+    const output = execFileSync('gh', [
+      'api', `repos/{owner}/{repo}/issues/${prNumber}/comments?per_page=100`, '--paginate',
+      '--jq', '.[] | {body, user: {login: .user.login, type: .user.type}} | @json',
+    ], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return output.split(/\r?\n/u).filter(Boolean).map((line) => JSON.parse(line) as GitHubScopeComment);
+  } catch {
+    // Without GitHub-attested comments the declared scope still applies.
+    return [];
+  }
+}
+
+function parseScopeComments(comments: GitHubScopeComment[]): ExternalScopeOverride[] {
+  const overrides: ExternalScopeOverride[] = [];
+  for (const comment of comments) {
+    // Match the authorized human in file-scope-lock-check.yml and Merge Gate.
+    if (comment.user?.login !== 'griff843' || comment.user.type !== 'User') continue;
+    const [header, schema, ...lines] = (comment.body ?? '').split(/\r?\n/u).map((line) => line.trim());
+    if (header !== 'SCOPE_OVERRIDE: APPROVED' || schema !== 'schema: scope-override/v1') continue;
+    const fields = new Map<string, string>();
+    const paths: string[] = [];
+    let inPaths = false;
+    let malformed = false;
+    for (const line of lines) {
+      if (line === 'Paths:') {
+        if (fields.has('Paths')) { malformed = true; break; }
+        fields.set('Paths', '');
+        inPaths = true;
+      } else if (inPaths && line.startsWith('- ')) {
+        paths.push(line.slice(2).trim());
+      } else if (line) {
+        inPaths = false;
+        const field = /^(Issue|PR|Head-SHA|Reason):\s*(.+)$/u.exec(line);
+        if (!field || fields.has(field[1]!)) { malformed = true; break; }
+        fields.set(field[1]!, field[2]!.trim());
+      } else {
+        inPaths = false;
+      }
+    }
+    const issueId = fields.get('Issue') ?? '';
+    const pr = /^#(\d+)$/u.exec(fields.get('PR') ?? '');
+    const headSha = fields.get('Head-SHA') ?? '';
+    if (malformed || !/^(?:UTV2|WORK)-\d+$/u.test(issueId) || !pr || !/^[a-f0-9]{40}$/u.test(headSha)) continue;
+    overrides.push({
+      issue_id: issueId, pr_number: Number(pr[1]), head_sha: headSha,
+      paths, authorized_by: comment.user.login, reason: fields.get('Reason') ?? '',
+    });
+  }
+  return overrides;
 }
 
 function readPrNumberFromManifest(manifest: LaneManifest): number {
