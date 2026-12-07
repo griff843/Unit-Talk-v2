@@ -3012,13 +3012,17 @@ test('tier-c-path-guard honours a WORK lane manifest from the target worktree, a
 // run's in-flight rows, so every job that runs the reset joins one cross-workflow
 // concurrency group and never cancels a running proof.
 //
-// Only the resetting jobs may join. GitHub keeps one pending job per group and
-// cancels the older pending one when another arrives, so a sibling job fired by the
-// same pull_request event (proof-gate.yml's T1 Proof Gate) would cancel `verify`'s
-// staging job on every T1 push. Measured on the first revision of this change.
-test('every job that runs the staging seed reset, and only those, is serialized in staging-ci-db', () => {
+// WORK-2026120702: the group used to admit only resetters, because GitHub kept one
+// pending job per group and a sibling arrival evicted `verify`'s pending proof.
+// Other staging writers (proof-gate C2 `ci:db-smoke`, proof-regression's proof
+// scripts) therefore ran outside the mutex and overlapped live proofs. With
+// `queue: max` the group is a FIFO queue, so the invariant is now: every job that
+// binds the staging-ci environment (the only route to a staging credential) joins
+// staging-ci-db, never cancels in progress, and queues rather than evicts.
+test('every staging-ci job, and only those, is queued in staging-ci-db', () => {
   const workflowDir = path.join(ROOT, '.github', 'workflows');
   const resetters: string[] = [];
+  const stagingJobs: string[] = [];
   const grouped: string[] = [];
   for (const file of fs.readdirSync(workflowDir).filter((f) => /\.ya?ml$/.test(f)).sort()) {
     const doc = readWorkflowYaml(file);
@@ -3029,22 +3033,26 @@ test('every job that runs the staging seed reset, and only those, is serialized 
       const job = rawJob as WorkflowDocument;
       const steps = Array.isArray(job['steps']) ? (job['steps'] as WorkflowDocument[]) : [];
       const resets = steps.some((step) => typeof step?.['run'] === 'string' && (step['run'] as string).includes('seed-staging-fixtures.ts'));
+      const environment = job['environment'];
+      const envName = environment && typeof environment === 'object' ? (environment as WorkflowDocument)['name'] : environment;
       const concurrency = job['concurrency'];
       const group = concurrency && typeof concurrency === 'object' ? (concurrency as WorkflowDocument)['group'] : concurrency;
-      if (group === 'staging-ci-db') grouped.push(`${file}:${jobId}`);
-      if (!resets) continue;
-      resetters.push(`${file}:${jobId}`);
-      assert.ok(
-        concurrency && typeof concurrency === 'object',
-        `${file}:${jobId} runs the staging seed reset but declares no job-level concurrency`,
-      );
+      const id = `${file}:${jobId}`;
+      if (group === 'staging-ci-db') grouped.push(id);
+      if (resets) resetters.push(id);
+      if (envName !== 'staging-ci') continue;
+      stagingJobs.push(id);
+      assert.ok(concurrency && typeof concurrency === 'object', `${id} binds staging-ci but declares no job-level concurrency`);
       const c = concurrency as WorkflowDocument;
-      assert.equal(c['group'], 'staging-ci-db', `${file}:${jobId} must join concurrency group staging-ci-db`);
-      assert.equal(c['cancel-in-progress'], false, `${file}:${jobId} must never cancel a running staging proof`);
+      assert.equal(c['group'], 'staging-ci-db', `${id} must join concurrency group staging-ci-db`);
+      assert.equal(c['cancel-in-progress'], false, `${id} must never cancel a running staging proof`);
+      assert.equal(c['queue'], 'max', `${id} must queue (queue: max) so a newer arrival cannot evict a pending proof`);
     }
   }
   assert.ok(resetters.length >= 2, `expected at least 2 jobs running the staging seed reset, found ${resetters.length}: ${resetters.join(', ')}`);
-  assert.deepEqual(grouped, resetters, 'only jobs that run the staging seed reset may join staging-ci-db');
+  for (const r of resetters) assert.ok(stagingJobs.includes(r), `${r} runs the staging seed reset without binding staging-ci`);
+  assert.ok(stagingJobs.length >= 5, `expected the known staging writers to bind staging-ci, found ${stagingJobs.length}: ${stagingJobs.join(', ')}`);
+  assert.deepEqual(grouped, stagingJobs, 'only jobs that bind staging-ci may join staging-ci-db');
 });
 
 // A lane gate that resolves its lane from the PR branch must recognise every

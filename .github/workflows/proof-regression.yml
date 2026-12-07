@@ -34,6 +34,12 @@ jobs:
     # previously received PRODUCTION credentials. Binding staging-ci is what
     # releases CI_SUPABASE_* and denies this job any production credential.
     environment: staging-ci
+    # WORK-2026120702: the proof scripts below write to the shared staging
+    # database, so this job queues with every other staging writer.
+    concurrency:
+      group: staging-ci-db
+      cancel-in-progress: false
+      queue: max
 
     steps:
       - name: Checkout

@@ -52,12 +52,13 @@ jobs:
     # of system_runs / distribution_outbox / distribution_receipts in the shared
     # staging database. Two resets overlapping delete each other's in-flight rows,
     # so every job that runs the reset shares one group and runs one at a time
-    # (WORK-2026092706). Only resetting jobs may join: GitHub keeps one pending job
-    # per group, so a newer arrival cancels the older pending one, which fails
-    # closed and is rerun rather than corrupting a live proof.
+    # (WORK-2026092706). `queue: max` (WORK-2026120702) makes the group a FIFO
+    # queue: a newer arrival waits behind the pending job instead of cancelling
+    # it, so every job that writes to staging can join without evicting a proof.
     concurrency:
       group: staging-ci-db
       cancel-in-progress: false
+      queue: max
     outputs:
       receipt_sha256: ${{ steps.smoke.outputs.receipt_sha256 }}
       observed_ref: ${{ steps.smoke.outputs.observed_ref }}

@@ -263,6 +263,14 @@ jobs:
     # key values and failed for every T1 lane. Environment secrets are released
     # per job, never inherited from a sibling.
     environment: staging-ci
+    # WORK-2026120702: C2 runs `pnpm ci:db-smoke`, which writes to the shared
+    # staging database. It used to run outside staging-ci-db because GitHub kept
+    # one pending job per group and a sibling would evict `verify`'s proof. With
+    # `queue: max` the group is a real FIFO queue, so every staging writer joins.
+    concurrency:
+      group: staging-ci-db
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v4
         with:

@@ -43,6 +43,10 @@ jobs:
     # production credentials is one `workflow_dispatch` away from being a live
     # one, so it binds staging-ci like every other writable job.
     environment: staging-ci
+    concurrency:
+      group: staging-ci-db
+      cancel-in-progress: false
+      queue: max
 
     steps:
       - name: Checkout

@@ -52,6 +52,12 @@ jobs:
     name: Staging fixture reap
     runs-on: ubuntu-latest
     environment: staging-ci
+    # WORK-2026120702: execute mode deletes staging rows; queue with every other
+    # staging writer.
+    concurrency:
+      group: staging-ci-db
+      cancel-in-progress: false
+      queue: max
     timeout-minutes: 60
     steps:
       - name: Checkout
