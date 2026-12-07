@@ -1,0 +1,366 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026120704
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026120704
+  objective: WORK-2026120704 — Throwaway-database proof becomes the required DB
+    check; staging advisory
+  acceptance_criteria:
+    - "`.github/workflows/ephemeral-db-proof.yml`: not required; no `secrets.`
+      reference; no `environment:`; per-PR concurrency; every DB job asserts the
+      loopback target before seeding or running suites (pinned by
+      `scripts/ci/ephemeral-db/workflow.test.ts`)."
+    - "`scripts/ci/ephemeral-db/target.ts`: refuses anything but a literal
+      loopback `SUPABASE_URL` with the explicit
+      `UNIT_TALK_DB_PROOF_TARGET=ephemeral-loopback` opt-in, and any
+      non-loopback direct Postgres URL. Existing staging guards are not
+      widened."
+    - 'Fresh leg: empty DB, all migrations, reference fixtures, every suite file
+      in `test:db` + `test:t1-proof:live` (read from package.json), with
+      per-suite pass/fail/skip and "pinned to staging" classification published
+      as an artifact and step summary.'
+    - "Upgrade leg (Griff's criterion 1): base-branch schema populated by base
+      code, then only the change's new migrations (`supabase migration up`),
+      then the same suites. A mutation job proves the upgrade leg rejects `NOT
+      NULL` without default on a populated table while the fresh leg accepts
+      it."
+    - "Cancellation drill (Griff's criterion 2): SIGKILL a writing proof after
+      it has written rows, record exactly what it left, then the next run must
+      pass with no manual cleanup. The bounded run-scoped cleanup check runs
+      when `EPHEMERAL_RUN_CLEANUP_CMD` exists and must remove only the abandoned
+      window's rows. Until WORK-2026120701 / Stage D provide one it reports
+      PENDING, never PASS."
+    - Harness unit tests registered in `test:ops`. `pnpm lint`, `pnpm
+      type-check`, `pnpm test` exit 0.
+    - "Coverage-equivalence report (proof bundle): suite by suite, staging vs
+      ephemeral, with the list of suites pinned to the staging host that a
+      follow-up must re-point (they overlap the WORK-2026120501 /
+      WORK-2026120701 file locks, so they are NOT edited here)."
+  guardrails: []
+  non_goals:
+    - "Editing the live suites that assert the staging host (follow-up after
+      #1882 and WORK-2026120701 release those files)."
+    - Keep-or-replace decision on the 2 GB staging project (owner decision,
+      informed by this evidence).
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026120704 — Throwaway-database proof becomes the required DB check;
+      staging advisory
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-07 01:59 UTC, Agent OS project thread "Expand Unit Talk
+      past one runtime lane": "Advance the isolated database tests while the
+      current merge gate stays in place. Once those tests prove equivalent
+      coverage, move routine PR checks to disposable databases and use shared
+      staging for final checks before production."
+
+      - Griff, 2026-12-07 01:40 UTC: acceptance criteria for this plan — test
+      migrations both from an empty database and from the previous release's
+      schema; make cancellation recovery an acceptance test (#1747 comment
+      7469100606).
+
+      - `.github/workflows/` and root `package.json` are singleton-only paths,
+      so this needs `--singleton-approved` (or automatic admission once
+      WORK-2026120703 lands).
+
+
+      - Griff, 2026-12-07 04:55 UTC (Modernize thread): "I'm making the
+      throwaway database the required check and moving shared staging to
+      advisory, and the tests it doesn't cover yet are listed as gaps." 04:56
+      UTC: "find a solution" after staging (xskgrzbteyqdufktjrjx) was found
+      paused and not restorable on the Free plan (2.0 GB). This supersedes the
+      advisory-only objective below and is a merge-authority input change Griff
+      made himself.
+
+
+      ## Objective (revised 2026-12-07 04:55)
+
+
+      - `ci.yml` gains `ephemeral-db-proof` ("DB proof (throwaway database)"):
+      throwaway Supabase on the runner, every migration, the full live-suite
+      list in strict mode. Every suite not in
+      `scripts/ci/ephemeral-db/coverage-gaps.json` must pass; a listed gap that
+      passes fails until removed (ratchet). It writes a run+attempt-scoped
+      receipt.
+
+      - The required `verify` context (name unchanged, so branch protection is
+      unchanged) now `needs: ephemeral-db-proof`, asserts its result, and
+      verifies that same-run receipt (SHA, run, attempt, loopback target,
+      verdict, gap list).
+
+      - `staging-db-proof` keeps running but is advisory: no required job
+      depends on it.
+
+      - Preflight PT1: a failed staging health ping no longer refuses T1
+      admission. It reports `deferred_to_ci` (distinct from containment),
+      records the existing T1 live-DB deferral on the token, and closeout G6
+      requires `verify` + `DB proof (throwaway database)` green at the merge
+      SHA.
+
+
+      ## Original objective (2026-12-07 01:59, advisory phase)
+
+
+      Add an ADVISORY workflow that proves the staging live-suite list against a
+      disposable Supabase stack started on the GitHub runner (loopback only, no
+      secrets, no environment), and produces the evidence for coverage
+      equivalence. The required `verify` check, the `staging-ci-db` proof and
+      every merge-gate input stay exactly as they are. Switching routine PR
+      checks is a later, separate PM-architecture PR and an owner decision.
+
+
+      ## File scope
+
+
+      - `.github/workflows/ephemeral-db-proof.yml`
+
+      - `scripts/ci/ephemeral-db/target.ts`
+
+      - `scripts/ci/ephemeral-db/target.test.ts`
+
+      - `scripts/ci/ephemeral-db/ephemeral-proof.ts`
+
+      - `scripts/ci/ephemeral-db/ephemeral-proof.test.ts`
+
+      - `scripts/ci/ephemeral-db/workflow.test.ts`
+
+      - `scripts/ci/ephemeral-db/write-local-env.sh`
+
+      - `scripts/ci/ephemeral-db/start-stack.sh`
+
+      - `scripts/ci/ephemeral-db/coverage-gaps.json`
+
+      - `package.json`
+
+      - `.github/workflows/ci.yml`
+
+      - `scripts/ci/staging-path-enforcement.test.ts`
+
+      - `scripts/ops/preflight.ts`
+
+      - `scripts/ops/preflight.test.ts`
+
+      - `scripts/ops/shared.ts`
+
+      - `scripts/ops/truth-check-lib.ts`
+
+      - `scripts/ops/truth-check-lib.test.ts`
+
+      - `.ops/work/WORK-2026120704.md`
+
+
+      ## Known gaps after this change (follow-ups)
+
+
+      - The 13 suites in `coverage-gaps.json` (12 assert the staging host; 1886
+      depends on two of them).
+
+      - T1 proof bundles: `proof-generate` harvest and `proof-auditor-gate`
+      still look for the staging `ci-db-proof-receipt/v2`. Proof Auditor Gate is
+      not a required check, but T1 closeout evidence will need a follow-up to
+      accept the throwaway-DB receipt.
+
+      - `ci:db-smoke` (`required-db-smoke.ts`) remains staging-only by design.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026120704.md
+    title: WORK-2026120704 — Throwaway-database proof becomes the required DB check;
+      staging advisory
+    description: >-
+      # WORK-2026120704 — Throwaway-database proof becomes the required DB
+      check; staging advisory
+
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-07 01:59 UTC, Agent OS project thread "Expand Unit Talk
+      past one runtime lane": "Advance the isolated database tests while the
+      current merge gate stays in place. Once those tests prove equivalent
+      coverage, move routine PR checks to disposable databases and use shared
+      staging for final checks before production."
+
+      - Griff, 2026-12-07 01:40 UTC: acceptance criteria for this plan — test
+      migrations both from an empty database and from the previous release's
+      schema; make cancellation recovery an acceptance test (#1747 comment
+      7469100606).
+
+      - `.github/workflows/` and root `package.json` are singleton-only paths,
+      so this needs `--singleton-approved` (or automatic admission once
+      WORK-2026120703 lands).
+
+
+      - Griff, 2026-12-07 04:55 UTC (Modernize thread): "I'm making the
+      throwaway database the required check and moving shared staging to
+      advisory, and the tests it doesn't cover yet are listed as gaps." 04:56
+      UTC: "find a solution" after staging (xskgrzbteyqdufktjrjx) was found
+      paused and not restorable on the Free plan (2.0 GB). This supersedes the
+      advisory-only objective below and is a merge-authority input change Griff
+      made himself.
+
+
+      ## Objective (revised 2026-12-07 04:55)
+
+
+      - `ci.yml` gains `ephemeral-db-proof` ("DB proof (throwaway database)"):
+      throwaway Supabase on the runner, every migration, the full live-suite
+      list in strict mode. Every suite not in
+      `scripts/ci/ephemeral-db/coverage-gaps.json` must pass; a listed gap that
+      passes fails until removed (ratchet). It writes a run+attempt-scoped
+      receipt.
+
+      - The required `verify` context (name unchanged, so branch protection is
+      unchanged) now `needs: ephemeral-db-proof`, asserts its result, and
+      verifies that same-run receipt (SHA, run, attempt, loopback target,
+      verdict, gap list).
+
+      - `staging-db-proof` keeps running but is advisory: no required job
+      depends on it.
+
+      - Preflight PT1: a failed staging health ping no longer refuses T1
+      admission. It reports `deferred_to_ci` (distinct from containment),
+      records the existing T1 live-DB deferral on the token, and closeout G6
+      requires `verify` + `DB proof (throwaway database)` green at the merge
+      SHA.
+
+
+      ## Original objective (2026-12-07 01:59, advisory phase)
+
+
+      Add an ADVISORY workflow that proves the staging live-suite list against a
+      disposable Supabase stack started on the GitHub runner (loopback only, no
+      secrets, no environment), and produces the evidence for coverage
+      equivalence. The required `verify` check, the `staging-ci-db` proof and
+      every merge-gate input stay exactly as they are. Switching routine PR
+      checks is a later, separate PM-architecture PR and an owner decision.
+
+
+      ## Acceptance Criteria
+
+
+      - `.github/workflows/ephemeral-db-proof.yml`: not required; no `secrets.`
+      reference; no `environment:`; per-PR concurrency; every DB job asserts the
+      loopback target before seeding or running suites (pinned by
+      `scripts/ci/ephemeral-db/workflow.test.ts`).
+
+      - `scripts/ci/ephemeral-db/target.ts`: refuses anything but a literal
+      loopback `SUPABASE_URL` with the explicit
+      `UNIT_TALK_DB_PROOF_TARGET=ephemeral-loopback` opt-in, and any
+      non-loopback direct Postgres URL. Existing staging guards are not widened.
+
+      - Fresh leg: empty DB, all migrations, reference fixtures, every suite
+      file in `test:db` + `test:t1-proof:live` (read from package.json), with
+      per-suite pass/fail/skip and "pinned to staging" classification published
+      as an artifact and step summary.
+
+      - Upgrade leg (Griff's criterion 1): base-branch schema populated by base
+      code, then only the change's new migrations (`supabase migration up`),
+      then the same suites. A mutation job proves the upgrade leg rejects `NOT
+      NULL` without default on a populated table while the fresh leg accepts it.
+
+      - Cancellation drill (Griff's criterion 2): SIGKILL a writing proof after
+      it has written rows, record exactly what it left, then the next run must
+      pass with no manual cleanup. The bounded run-scoped cleanup check runs
+      when `EPHEMERAL_RUN_CLEANUP_CMD` exists and must remove only the abandoned
+      window's rows. Until WORK-2026120701 / Stage D provide one it reports
+      PENDING, never PASS.
+
+      - Harness unit tests registered in `test:ops`. `pnpm lint`, `pnpm
+      type-check`, `pnpm test` exit 0.
+
+      - Coverage-equivalence report (proof bundle): suite by suite, staging vs
+      ephemeral, with the list of suites pinned to the staging host that a
+      follow-up must re-point (they overlap the WORK-2026120501 /
+      WORK-2026120701 file locks, so they are NOT edited here).
+
+
+      ## File scope
+
+
+      - `.github/workflows/ephemeral-db-proof.yml`
+
+      - `scripts/ci/ephemeral-db/target.ts`
+
+      - `scripts/ci/ephemeral-db/target.test.ts`
+
+      - `scripts/ci/ephemeral-db/ephemeral-proof.ts`
+
+      - `scripts/ci/ephemeral-db/ephemeral-proof.test.ts`
+
+      - `scripts/ci/ephemeral-db/workflow.test.ts`
+
+      - `scripts/ci/ephemeral-db/write-local-env.sh`
+
+      - `scripts/ci/ephemeral-db/start-stack.sh`
+
+      - `scripts/ci/ephemeral-db/coverage-gaps.json`
+
+      - `package.json`
+
+      - `.github/workflows/ci.yml`
+
+      - `scripts/ci/staging-path-enforcement.test.ts`
+
+      - `scripts/ops/preflight.ts`
+
+      - `scripts/ops/preflight.test.ts`
+
+      - `scripts/ops/shared.ts`
+
+      - `scripts/ops/truth-check-lib.ts`
+
+      - `scripts/ops/truth-check-lib.test.ts`
+
+      - `.ops/work/WORK-2026120704.md`
+
+
+      ## Known gaps after this change (follow-ups)
+
+
+      - The 13 suites in `coverage-gaps.json` (12 assert the staging host; 1886
+      depends on two of them).
+
+      - T1 proof bundles: `proof-generate` harvest and `proof-auditor-gate`
+      still look for the staging `ci-db-proof-receipt/v2`. Proof Auditor Gate is
+      not a required check, but T1 closeout evidence will need a follow-up to
+      accept the throwaway-DB receipt.
+
+      - `ci:db-smoke` (`required-db-smoke.ts`) remains staging-only by design.
+
+
+      ## Out of scope
+
+      - Editing the live suites that assert the staging host (follow-up after
+      #1882 and WORK-2026120701 release those files).
+
+      - Keep-or-replace decision on the 2 GB staging project (owner decision,
+      informed by this evidence).
+    captured_at: 2026-12-07T13:58:35.176Z
+    description_sha256: cabc0542f9df96375def01f693eea10d5006a9b1aec81250990677f5c73c6879
+  contract_hash: 272c94cc8993f2a41a9776127fb476611eebb04302b9937543d6f7fe3be6d0b2
