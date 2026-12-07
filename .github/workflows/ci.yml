@@ -17,7 +17,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # UTV2-1630 — the writable DB proof PRODUCER.
+  # ADVISORY since WORK-2026120705 (Griff, 2026-12-07): `verify` no longer needs
+  # this job; the required DB proof is `ephemeral-db-proof` below. It still runs
+  # so its evidence keeps accumulating, but its result cannot block a merge.
+  #
+  # UTV2-1630 — the writable DB proof PRODUCER (historical rationale below).
   #
   # Split out of `verify` so the required context can depend on it. `verify` is
   # one of only four required status checks (verify, Executor Result Validation,
@@ -162,6 +166,63 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # WORK-2026120705 — the REQUIRED DB proof now runs on a disposable database.
+  #
+  # Ratified by Griff 2026-12-07 04:53 UTC (project thread, replying to the
+  # proposal to make the throwaway per-PR database the required DB check and
+  # move the shared staging proof to advisory): "yes proceed". The shared
+  # staging project is paused and blocked #1881, #1882 and #1875.
+  #
+  # This job starts its own Supabase on the runner (loopback only), applies every
+  # migration from empty, seeds the reference fixtures and runs the same live
+  # suite list as staging, gated by scripts/ci/ephemeral-db/baseline.json: a
+  # must_pass suite that fails, skips or disappears fails it. It holds no secret
+  # and binds no environment. Suites still pinned to staging are tracked in
+  # baseline.json known_gaps (WORK-2026120705 follow-up: port to seeded fixtures).
+  ephemeral-db-proof:
+    name: DB proof (ephemeral)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      UNIT_TALK_DB_PROOF_TARGET: ephemeral-loopback
+      SUPABASE_START_EXCLUDE: studio,imgproxy,edge-runtime,logflare,vector,supavisor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.5.0
+      - name: Start disposable Supabase (applies every migration from empty)
+        run: bash scripts/ci/ephemeral-db/start-stack.sh
+      - name: Write loopback-only local.env
+        run: bash scripts/ci/ephemeral-db/write-local-env.sh
+      - name: Assert loopback target
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
+      - name: Seed synthetic reference fixtures
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
+      - name: Run the live suite list (regression-gated)
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites --label fresh --out .out/ephemeral --gate scripts/ci/ephemeral-db/baseline.json
+      - name: Scrub local.env
+        if: always()
+        run: rm -f local.env
+      - name: Upload proof result (same-run artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ephemeral-db-proof-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .out/ephemeral/results-fresh.json
+            .out/ephemeral/gate-fresh.json
+          if-no-files-found: error
+          retention-days: 30
+
   verify:
     runs-on: ubuntu-latest
     # UTV2-1630: `verify` is a REQUIRED status check. It depends on the producer
@@ -176,16 +237,19 @@ jobs:
     # check does not report red. That would invert the gate: a broken DB proof
     # would stop reporting instead of blocking. The job therefore always runs
     # and asserts the producer's result itself, as its very first step.
-    needs: staging-db-proof
+    #
+    # WORK-2026120705: the producer is now `ephemeral-db-proof` (disposable DB on
+    # the runner). `staging-db-proof` is advisory and deliberately NOT in needs.
+    needs: ephemeral-db-proof
     if: always()
     steps:
       - name: Assert the DB proof producer succeeded
         run: |
           set -euo pipefail
-          result="${{ needs.staging-db-proof.result }}"
-          echo "staging-db-proof result: $result"
+          result="${{ needs.ephemeral-db-proof.result }}"
+          echo "ephemeral-db-proof result: $result"
           if [ "$result" != "success" ]; then
-            echo "::error::staging-db-proof did not succeed ($result). The required verify context fails closed."
+            echo "::error::ephemeral-db-proof did not succeed ($result). The required verify context fails closed."
             exit 1
           fi
 
@@ -283,22 +347,31 @@ jobs:
       # The artifact name is scoped to this run and attempt, so a previous run's
       # receipt cannot be substituted, and `if-no-files-found: error` means a
       # deleted upload fails the required context rather than skipping it.
-      - name: Download staging DB proof receipt (this run)
+      - name: Download ephemeral DB proof result (this run)
         uses: actions/download-artifact@v4
         with:
-          name: utv2-1630-db-proof-receipt-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .out/receipt
+          name: ephemeral-db-proof-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .out/ephemeral-result
           if-no-files-found: error
 
-      - name: Verify staging DB proof receipt
+      # Same-run binding: the artifact name is scoped to this run and attempt, the
+      # result must name this exact SHA, and the gate must report zero regressions.
+      - name: Verify ephemeral DB proof result
         id: live_db
         run: |
           set -euo pipefail
-          pnpm exec tsx scripts/ci/verify-db-proof-receipt.ts \
-            --receipt .out/receipt/ci-db-proof-receipt.json \
-            --command "pnpm test:db" \
-            --expect-workflow "CI" \
-            --expect-job staging-db-proof
+          node -e '
+            const fs = require("fs");
+            const r = JSON.parse(fs.readFileSync(".out/ephemeral-result/results-fresh.json", "utf8"));
+            const g = JSON.parse(fs.readFileSync(".out/ephemeral-result/gate-fresh.json", "utf8"));
+            const fail = (m) => { console.error("::error::" + m); process.exit(1); };
+            if (r.sha !== process.env.GITHUB_SHA) fail(`result is for ${r.sha}, not ${process.env.GITHUB_SHA}`);
+            if (!Array.isArray(r.results) || r.results.length === 0) fail("result lists no suites");
+            if (!Array.isArray(g.regressions)) fail("gate result malformed");
+            if (g.regressions.length > 0) fail(`${g.regressions.length} baseline suite(s) regressed`);
+            const passed = r.results.filter((x) => x.outcome === "pass").length;
+            console.log(`ephemeral DB proof: ${passed}/${r.results.length} live suites pass, 0 regressions, sha ${r.sha}`);
+          '
 
       - name: CI truth summary
         if: always()

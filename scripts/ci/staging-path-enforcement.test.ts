@@ -272,29 +272,39 @@ test('M26/M28/M29: artifact name is run+attempt scoped on upload AND download', 
 
 const CI_YML = readRepo('.github/workflows/ci.yml');
 
-test('the required verify job depends on the staging DB proof producer', () => {
+// WORK-2026120705 (Griff, 2026-12-07): the required `verify` context now depends on
+// the per-run ephemeral database proof. The shared-staging producer stays in the
+// workflow as an ADVISORY job that verify does not need.
+test('the required verify job depends on the ephemeral DB proof, not shared staging', () => {
   assert.match(CI_YML, /^\s+verify:/mu, 'the required context job must be named verify');
+  const verifyJob = CI_YML.slice(CI_YML.indexOf('  verify:'));
   assert.match(
-    CI_YML,
-    /needs:\s*staging-db-proof/,
-    'verify must depend on the producer, so a failed DB proof fails the required context',
+    verifyJob,
+    /needs:\s*ephemeral-db-proof/,
+    'verify must depend on the ephemeral producer, so a failed DB proof fails the required context',
+  );
+  assert.doesNotMatch(
+    verifyJob,
+    /needs:[^\n]*staging-db-proof/,
+    'verify must not wait on the shared-staging proof (advisory since WORK-2026120705)',
+  );
+  assert.match(
+    verifyJob,
+    /needs\.ephemeral-db-proof\.result/,
+    'verify must assert the producer result, since it runs with if: always()',
   );
 });
 
-test('verify downloads and verifies the SAME-RUN receipt', () => {
+test('verify downloads and verifies the SAME-RUN ephemeral result', () => {
   assert.match(
     CI_YML,
-    /utv2-1630-db-proof-receipt-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/,
+    /ephemeral-db-proof-result-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/,
     'the artifact must be run+attempt scoped so a previous run cannot be substituted',
   );
-  assert.match(CI_YML, /if-no-files-found:\s*error/, 'a missing receipt must fail, not skip');
-  assert.match(
-    CI_YML,
-    /verify-db-proof-receipt\.ts/,
-    'verify must run the receipt verifier — removing it is what this test catches',
-  );
-  assert.match(CI_YML, /--expect-job\s+staging-db-proof/);
-  assert.match(CI_YML, /--expect-workflow\s+"CI"/);
+  assert.match(CI_YML, /if-no-files-found:\s*error/, 'a missing result must fail, not skip');
+  const verifyJob = CI_YML.slice(CI_YML.indexOf('  verify:'));
+  assert.match(verifyJob, /GITHUB_SHA/, 'verify must bind the result to this run\'s SHA');
+  assert.match(verifyJob, /regressions/, 'verify must fail on any gate regression');
 });
 
 test('only the producer job holds database credentials', () => {
