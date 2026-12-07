@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cancelledOfferPredicate, classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
+import { assessPopulation, cancelledOfferPredicate, classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
 
 test('suite list is read from the same package.json scripts the staging job runs', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -106,4 +106,43 @@ test('offer cleanup requires an exact run identity and a half-open partition win
   assert.throws(() => cancelledOfferPredicate('', start, end));
   assert.throws(() => cancelledOfferPredicate(id, end, start));
   assert.throws(() => cancelledOfferPredicate(id, start, '2026-12-08T00:00:00.000Z'));
+});
+
+const popBaseline: Baseline = {
+  must_pass: ['a.test.ts', 'p.test.ts', 'new-since-prod.test.ts'],
+  known_gaps: {},
+  populated_known_gaps: { 'p.test.ts': 'population-sensitive' },
+  population: { min_rows: { picks: 60, settlement_records: 20 } },
+};
+
+test('population assertion fails on an absent population (no rows, no recorded suites)', () => {
+  const v = assessPopulation({}, new Map(), ['a.test.ts'], popBaseline);
+  assert.equal(v.ok, false);
+  assert.match(v.problems.join('\n'), /picks: 0 row\(s\)/u);
+  assert.match(v.problems.join('\n'), /no population results recorded/u);
+  assert.match(v.problems.join('\n'), /a\.test\.ts did not run/u);
+});
+
+test('population assertion fails below a floor or when a gated suite failed on production code', () => {
+  const good = new Map<string, 'pass' | 'fail'>([['a.test.ts', 'pass']]);
+  assert.equal(assessPopulation({ picks: 59, settlement_records: 42 }, good, ['a.test.ts'], popBaseline).ok, false);
+  const failed = new Map<string, 'pass' | 'fail'>([['a.test.ts', 'fail']]);
+  assert.match(assessPopulation({ picks: 88, settlement_records: 42 }, failed, ['a.test.ts'], popBaseline).problems.join('\n'), /a\.test\.ts FAILED/u);
+});
+
+test('population assertion passes on representative data; excused and not-yet-in-production suites are skipped', () => {
+  const results = new Map<string, 'pass' | 'fail'>([['a.test.ts', 'pass'], ['p.test.ts', 'fail']]);
+  const v = assessPopulation({ picks: 88, settlement_records: 42 }, results, ['a.test.ts', 'p.test.ts'], popBaseline);
+  assert.deepEqual(v.problems, []);
+  assert.equal(v.ok, true);
+});
+
+test('population assertion fails closed when no floors are configured', () => {
+  const v = assessPopulation({ picks: 88 }, new Map([['a.test.ts', 'pass' as const]]), ['a.test.ts'], { ...popBaseline, population: { min_rows: {} } });
+  assert.equal(v.ok, false);
+});
+
+test('committed baseline configures population floors', () => {
+  const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
+  assert.ok(Object.keys(baseline.population?.min_rows ?? {}).length >= 5);
 });

@@ -64,3 +64,11 @@ test('the cancellation job runs the bounded provider-offer cleanup proof directl
   assert.ok(proof, 'the cleanup proof must run before advisory CI can pass');
   assert.equal((proof as { continueOnError?: unknown; 'continue-on-error'?: unknown })['continue-on-error'], undefined);
 });
+
+test('the upgrade leg asserts population fail-closed and a negative control proves it refuses an empty DB', () => {
+  const up = (doc.jobs['upgrade']?.steps ?? []).map((s) => s.run ?? '').join('\n');
+  assert.match(up, /population-assert/u);
+  assert.doesNotMatch(up, /\|\| echo "populate:/u, 'population failures must be recorded, not swallowed');
+  const mut = (doc.jobs['upgrade-mutation-check']?.steps ?? []).map((s) => s.run ?? '').join('\n');
+  assert.match(mut, /population assertion PASSED on an unpopulated database/u);
+});

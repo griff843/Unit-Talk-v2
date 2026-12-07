@@ -63,6 +63,41 @@ export interface Baseline {
    * previous-release DB (upgrade leg), with the reason. Not gated on that leg only.
    */
   populated_known_gaps?: Record<string, string>;
+  /** Fail-closed population floors for the upgrade leg. */
+  population?: { min_rows: Record<string, number> };
+}
+
+export interface PopulationVerdict { ok: boolean; problems: string[] }
+
+/**
+ * Fail-closed check that the upgrade leg's DB really holds representative data
+ * written by production code, instead of trusting a population loop that swallows
+ * suite failures. Pure, so the absent-population case is unit-tested.
+ *   rows:              exact row counts per table after population
+ *   populateResults:   per-suite outcome of the population run (file -> pass|fail)
+ *   productionSuites:  live suite files that exist at the production SHA
+ */
+export function assessPopulation(
+  rows: Record<string, number>,
+  populateResults: Map<string, 'pass' | 'fail'>,
+  productionSuites: string[],
+  baseline: Baseline,
+): PopulationVerdict {
+  const problems: string[] = [];
+  const floors = baseline.population?.min_rows ?? {};
+  if (Object.keys(floors).length === 0) problems.push('baseline.population.min_rows is empty: nothing would prove population (fail-closed)');
+  for (const [table, min] of Object.entries(floors)) {
+    const n = rows[table] ?? 0;
+    if (n < min) problems.push(`${table}: ${n} row(s) after population, floor is ${min}`);
+  }
+  if (populateResults.size === 0) problems.push('no population results recorded: the population step did not run any suite');
+  const excused = baseline.populated_known_gaps ?? {};
+  for (const file of baseline.must_pass) {
+    if (!productionSuites.includes(file) || file in excused) continue;
+    const outcome = populateResults.get(file);
+    if (outcome !== 'pass') problems.push(`population suite ${file} ${outcome === 'fail' ? 'FAILED' : 'did not run'} on production code`);
+  }
+  return { ok: problems.length === 0, problems };
 }
 
 export interface GateVerdict {
@@ -273,6 +308,45 @@ async function suites(args: string[]): Promise<void> {
   console.log(gateMd);
   for (const r of verdict.regressions) console.log(`::error title=ephemeral-db regression (${label})::${r.file} ${r.outcome}`);
   if (verdict.regressions.length > 0) process.exit(1);
+}
+
+async function populationAssert(args: string[]): Promise<void> {
+  const e = requireTarget();
+  const db = dbUrl(e);
+  const resultsPath = flag(args, 'results');
+  const gatePath = flag(args, 'gate');
+  const out = flag(args, 'out') ?? '.out/ephemeral';
+  const suitesFrom = flag(args, 'production-suites');
+  if (!resultsPath || !gatePath) throw new Error('--results and --gate are required');
+  const baseline = JSON.parse(readFileSync(path.join(ROOT, gatePath), 'utf8')) as Baseline;
+  const populateResults = new Map<string, 'pass' | 'fail'>();
+  if (existsSync(resultsPath)) {
+    for (const line of readFileSync(resultsPath, 'utf8').split('\n')) {
+      const m = /^(pass|fail) (\S+)$/u.exec(line.trim());
+      if (m) populateResults.set(m[2] as string, m[1] as 'pass' | 'fail');
+    }
+  }
+  const productionSuites = suitesFrom && existsSync(suitesFrom)
+    ? readFileSync(suitesFrom, 'utf8').split(/\s+/u).filter(Boolean)
+    : [...populateResults.keys()];
+  const rows: Record<string, number> = {};
+  for (const table of Object.keys(baseline.population?.min_rows ?? {})) {
+    if (!/^[a-z0-9_]+$/u.test(table)) throw new Error(`bad table name ${table}`);
+    const exists = psql(db, `select to_regclass('public.${table}') is not null`) === 't';
+    rows[table] = exists ? Number(psql(db, `select count(*) from public."${table}"`)) : 0;
+  }
+  const verdict = assessPopulation(rows, populateResults, productionSuites, baseline);
+  mkdirSync(path.join(ROOT, out), { recursive: true });
+  writeFileSync(path.join(ROOT, out, 'population.json'), `${JSON.stringify({ rows, populate_results: Object.fromEntries(populateResults), ...verdict }, null, 2)}\n`);
+  const md = [`### Population assertion (upgrade leg)`, '', verdict.ok ? 'PASS: production-code population meets every floor and every gated suite passed during population.' : `FAIL: ${verdict.problems.length} problem(s).`,
+    ...verdict.problems.map((p) => `- ${p}`), '', '| table | rows | floor |', '|---|---:|---:|',
+    ...Object.entries(baseline.population?.min_rows ?? {}).map(([t, min]) => `| ${t} | ${rows[t] ?? 0} | ${min} |`)].join('\n');
+  if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], `${md}\n`);
+  console.log(md);
+  if (!verdict.ok) {
+    for (const p of verdict.problems) console.log(`::error title=ephemeral-db population::${p}`);
+    process.exit(1);
+  }
 }
 
 function psql(dbUrl: string, sql: string): string {
@@ -494,6 +568,7 @@ async function main(): Promise<void> {
   if (cmd === 'seed') return seed();
   if (cmd === 'suites') return suites(args);
   if (cmd === 'inventory') return inventory(args);
+  if (cmd === 'population-assert') return populationAssert(args);
   if (cmd === 'cancel-drill') return cancelDrill(args);
   if (cmd === 'offer-cleanup-drill') return offerCleanupDrill(args);
   console.error('usage: ephemeral-proof.ts assert|seed|suites|inventory|cancel-drill|offer-cleanup-drill');

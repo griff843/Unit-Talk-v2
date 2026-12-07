@@ -182,12 +182,28 @@ jobs:
           cd /tmp/release
           pnpm install --frozen-lockfile >/dev/null
           files=$(node -e "const s=require('./package.json').scripts;const f=new Set();for(const n of ['test:db','test:t1-proof:live'])for(const m of (s[n]||'').matchAll(/tsx --test (\S+)/g))f.add(m[1]);console.log([...f].join(' '))")
+          mkdir -p "$GITHUB_WORKSPACE/.out/ephemeral"
+          echo "$files" > "$GITHUB_WORKSPACE/.out/ephemeral/production-suites.txt"
+          : > "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
+          # Each outcome is RECORDED, not swallowed: the next step fails closed on it.
           for f in $files; do
-            CI_FIXTURE_RUN_ID="ephemeral-populate-${GITHUB_RUN_ID}" timeout 900 pnpm exec tsx --test "$f" >/dev/null 2>&1 || echo "populate: $f did not pass on the release (data population only)"
+            if CI_FIXTURE_RUN_ID="ephemeral-populate-${GITHUB_RUN_ID}" timeout 900 pnpm exec tsx --test "$f" >/dev/null 2>&1; then
+              echo "pass $f" >> "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
+            else
+              echo "fail $f" >> "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
+              echo "populate: $f did not pass on production code"
+            fi
           done
           rm -f /tmp/release/local.env
           echo "rows after population:"
           psql "$(grep '^SUPABASE_DB_URL=' "$GITHUB_WORKSPACE/local.env" | cut -d= -f2-)" -tA -c "select relname, n_live_tup from pg_stat_user_tables where n_live_tup > 0 order by 2 desc limit 25"
+
+      - name: Assert representative population (fail-closed)
+        run: |
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts population-assert \
+            --results .out/ephemeral/populate-results.txt \
+            --production-suites .out/ephemeral/production-suites.txt \
+            --gate scripts/ci/ephemeral-db/baseline.json --out .out/ephemeral
 
       - name: Apply ONLY the migrations added since production, on top of populated data
         run: |
@@ -246,6 +262,15 @@ jobs:
             exit 1
           fi
           echo "upgrade leg refused the breaking migration (expected)"
+          # Negative control: a DB with only reference fixtures and no recorded
+          # population must FAIL the population assertion.
+          : > /tmp/empty-populate-results.txt
+          if pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts population-assert \
+              --results /tmp/empty-populate-results.txt --gate scripts/ci/ephemeral-db/baseline.json --out .out/ephemeral/population-negative; then
+            echo "::error::population assertion PASSED on an unpopulated database"
+            exit 1
+          fi
+          echo "population assertion refused an unpopulated database (expected)"
           supabase db reset --local
           psql "$db" -tA -c "select 1 from information_schema.columns where table_name='market_types' and column_name='ephemeral_mutation_probe'" | grep -q 1 \
             || { echo "::error::FRESH leg did not apply the probe migration"; exit 1; }
