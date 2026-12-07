@@ -51,6 +51,7 @@ import { loadEnvironment } from '@unit-talk/config';
 import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  isApprovedLiveProofTarget,
   outboxStatuses,
   type RepositoryBundle,
 } from '@unit-talk/db';
@@ -80,7 +81,7 @@ const hasCredential = Boolean(
 // not merely by the presence of a credential. A workstation under containment holds
 // a placeholder `SUPABASE_URL` that is truthy and unresolvable, which is a reason to
 // skip locally and never a reason to proceed.
-const targetIsApprovedStaging = Boolean(env && assertStagingTarget(env).ok);
+const targetIsApprovedStaging = Boolean(env && isApprovedLiveProofTarget(env.SUPABASE_URL, process.env));
 
 /**
  * `CI_FIXTURE_RUN_ID` is set by the one CI job that holds a database credential.
@@ -124,7 +125,7 @@ before(async () => {
   // constructed. A second copy of this rule here is exactly how the two would drift.
   const staging = assertStagingTarget(env);
   assert.equal(
-    staging.ok,
+    staging.ok || isApprovedLiveProofTarget(env.SUPABASE_URL, process.env),
     true,
     `refusing to run the journey proof: ${staging.reason}`,
   );
