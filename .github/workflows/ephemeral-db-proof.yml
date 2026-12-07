@@ -1,38 +1,42 @@
-name: Ephemeral DB proof (advisory)
+name: Ephemeral DB proof
 
-# WORK-2026120704 — isolated per-PR database proof, run ALONGSIDE the required
-# merge gate. It is not a required check and changes nothing about `verify`,
-# which still binds to the shared staging proof.
+# WORK-2026120704 — isolated per-PR database proof. Since the 2026-12-07
+# amendment this is the REQUIRED DB proof: ci.yml calls it (workflow_call) as
+# job `ephemeral-db-proof`, and the required `verify` context needs that job,
+# so EVERY job below (fresh, upgrade, upgrade mutation, cancellation drill)
+# must succeed and verify then re-checks the fresh and upgrade results for this
+# exact run and SHA. The shared-staging Writable DB proof is advisory.
 #
 # Every job starts its own Supabase stack on the GitHub runner (`supabase
 # start`), so its API is a literal loopback address. No job binds an
 # environment, reads a secret, or can reach staging or production. Because each
-# run owns its database, PRs never wait on or interfere with each other: the
-# concurrency group is per PR.
+# run owns its database, PRs never wait on or interfere with each other.
 #
-# Evidence it produces (artifact `ephemeral-db-proof-*`):
+# Evidence it produces (artifacts `ephemeral-db-proof-*`):
 #   fresh    — empty DB, every migration, the full staging live-suite list
 #   upgrade  — production baseline (head SHA of the latest successful deploy.yml
 #              promotion) schema + data written by that SHA's own code, then only
 #              the migrations added since, then
 #              the same suites. Runs on every change, migrations or not.
 #   Both legs are regression-gated by scripts/ci/ephemeral-db/baseline.json: a
-#   suite listed as must_pass that stops passing fails the (advisory) job.
+#   suite listed as must_pass that stops passing fails the job.
 #   upgrade-mutation-check — proves the upgrade leg catches a breaking migration
 #              that a fresh install accepts
 #   cancel-drill — cancellation-recovery acceptance drill
 on:
-  pull_request:
+  # Pull requests and main pushes run it through ci.yml (required). It has no
+  # pull_request trigger of its own, so a PR never runs it twice.
+  workflow_call:
   push:
     # The work-order branch runs it before its PR exists (lane-start precedes the PR).
-    branches: [main, 'claude/work-2026120704-**']
+    branches: ['claude/work-2026120704-**']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ephemeral-db-proof-${{ github.event.pull_request.number || github.sha }}
+  group: ephemeral-db-proof-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -85,6 +89,7 @@ jobs:
         with:
           name: ephemeral-db-proof-fresh-${{ github.run_id }}-${{ github.run_attempt }}
           path: .out/ephemeral
+          if-no-files-found: error
           retention-days: 30
 
   upgrade:
@@ -225,6 +230,7 @@ jobs:
         with:
           name: ephemeral-db-proof-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
           path: .out/ephemeral
+          if-no-files-found: error
           retention-days: 30
 
   upgrade-mutation-check:
