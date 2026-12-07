@@ -33,3 +33,22 @@ test('ephemeral target: a non-loopback direct Postgres URL alongside is refused'
   });
   assert.equal(r.ok, false);
 });
+
+test('ephemeral target: a loopback Postgres URL whose query redirects libpq is refused', () => {
+  const base = { ...optIn, SUPABASE_URL: 'http://127.0.0.1:54321' };
+  for (const q of ['hostaddr=203.0.113.10', 'host=db.zfzdnfwdarxucxtaojxm.supabase.co', 'HOSTADDR=203.0.113.10', 'service=prod', 'sslmode=disable&hostaddr=203.0.113.10']) {
+    const r = assertEphemeralTarget({ ...base, SUPABASE_DB_URL: `postgresql://postgres:x@127.0.0.1:54322/postgres?${q}` });
+    assert.equal(r.ok, false, q);
+  }
+  // Parameters that cannot change the destination stay allowed.
+  const ok = assertEphemeralTarget({ ...base, SUPABASE_DB_URL: 'postgresql://postgres:x@127.0.0.1:54322/postgres?sslmode=disable&connect_timeout=5' });
+  assert.equal(ok.ok, true, ok.reason);
+});
+
+test('ephemeral target: libpq target environment variables are refused', () => {
+  const base = { ...optIn, SUPABASE_URL: 'http://127.0.0.1:54321', SUPABASE_DB_URL: 'postgresql://postgres:x@127.0.0.1:54322/postgres' };
+  assert.equal(assertEphemeralTarget(base).ok, true);
+  for (const name of ['PGHOST', 'PGHOSTADDR', 'PGSERVICE', 'PGSERVICEFILE']) {
+    assert.equal(assertEphemeralTarget({ ...base, [name]: '203.0.113.10' }).ok, false, name);
+  }
+});

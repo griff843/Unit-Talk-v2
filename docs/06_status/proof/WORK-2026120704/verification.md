@@ -11,7 +11,7 @@ Verified source SHA: 2c98e3239facebece5c1ef06a3d977e96158e426 (lane-admitted squ
 ## ASSERTIONS:
 
 - [x] The workflow is advisory and changes no merge input. `ci.yml` is byte-identical to `main`. No required check calls `ephemeral-db-proof.yml`. It has no `secrets.` reference and no `environment:` (`workflow.test.ts`).
-- [x] Every job that touches a database asserts the loopback target before seeding or running suites (`workflow.test.ts` "every job that touches a database asserts the loopback target..."). `target.ts` refuses non-loopback and unmarked targets (`target.test.ts`).
+- [x] Every job that touches a database asserts the loopback target before seeding or running suites (`workflow.test.ts` "every job that touches a database asserts the loopback target..."). `target.ts` refuses non-loopback and unmarked targets. After the Codex review of f722b70 it also refuses a loopback Postgres URL whose query string can redirect libpq (`host`, `hostaddr`, `service`, anything outside `sslmode`/`connect_timeout`/`application_name`), and it refuses the `PGHOST`/`PGHOSTADDR`/`PGSERVICE`/`PGSERVICEFILE` environment variables (`target.test.ts`).
 - [x] Fresh leg: empty database → all migrations → reference fixtures → every suite in `test:db` + `test:t1-proof:live`. All 21 gated suites pass at 2c98e32 (run 47843673333, job 146713656964). 1886 settlement-batch also passes there and during production-code population, so this proof commit moves it to `must_pass` (22). The other 12 failures are the `known_gaps`, each pinned to the staging host.
 - [x] Upgrade leg: production schema at `a6c561b5` (deploy run 47457680698, "Promote production"), populated by `a6c561b5`'s own code. The population floors are met. All 20 gated suites pass after upgrade (run 47843656231 attempt 2, job 146715501192). The production DB's newest applied migration `20261010170100_wnba_participant_catalog` is the newest migration file at `a6c561b5`, and `main` adds none.
 - [x] Mutation: the upgrade leg rejects a `NOT NULL` column without default on a populated table while the fresh leg accepts it (both runs, "Upgrade leg catches a breaking migration (mutation)": success).
@@ -28,6 +28,7 @@ $ pnpm type-check                             → exit 0
 $ pnpm build                                  → exit 0
 $ pnpm exec tsx --test scripts/ci/ephemeral-db/*.test.ts
   tests 36, pass 36, fail 0                   (also after the baseline.json change)
+  tests 38, pass 38, fail 0                   (after the libpq target-override fix)
 $ pnpm test   (cloud session, root)
   tests 3811, pass 3799, fail 2, skipped 10
   both failures: scripts/ops/proof-check.test.ts "...when no temp file can be allocated":

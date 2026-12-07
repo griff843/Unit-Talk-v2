@@ -31,9 +31,46 @@ export function assertEphemeralTarget(env: Record<string, string | undefined>): 
   }
   for (const name of ['SUPABASE_DB_URL', 'POSTGRES_URL']) {
     const value = env[name];
-    if (value && !isLoopbackTarget(value)) {
+    if (!value) continue;
+    if (!isLoopbackTarget(value)) {
       return { ok: false, reason: `${name} is set and is not a literal loopback address` };
+    }
+    const override = postgresTargetOverride(value);
+    if (override) {
+      return { ok: false, reason: `${name} carries a connection parameter that can redirect libpq (${override})` };
+    }
+  }
+  // libpq reads these from the environment for any parameter the URL leaves unset, so
+  // a loopback URL plus e.g. PGHOSTADDR would still connect to the PGHOSTADDR address.
+  for (const name of LIBPQ_TARGET_ENV) {
+    if (env[name]) {
+      return { ok: false, reason: `${name} is set; it can redirect libpq away from the loopback database` };
     }
   }
   return { ok: true, reason: `target ${url} is a loopback ephemeral database` };
+}
+
+/**
+ * libpq honours connection parameters in a URL's query string, and `host` /
+ * `hostaddr` / `service` there override the URL's authority (libpq docs: when
+ * both are present, "the value for hostaddr gives the server network address").
+ * A loopback hostname is therefore not enough: only parameters that cannot change
+ * where the connection goes are allowed.
+ */
+const ALLOWED_POSTGRES_URL_PARAMS = new Set(['sslmode', 'connect_timeout', 'application_name']);
+
+/** Environment variables libpq uses to choose the server when the URL does not. */
+export const LIBPQ_TARGET_ENV = ['PGHOST', 'PGHOSTADDR', 'PGSERVICE', 'PGSERVICEFILE'] as const;
+
+export function postgresTargetOverride(dbUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(dbUrl);
+  } catch {
+    return 'unparseable URL';
+  }
+  for (const key of parsed.searchParams.keys()) {
+    if (!ALLOWED_POSTGRES_URL_PARAMS.has(key.toLowerCase())) return `query parameter "${key}"`;
+  }
+  return null;
 }
