@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120501",
+  "lane_type": "runtime",
+  "executor": "claude",
+  "tier": "T2",
+  "worktree_path": "/home/user/Unit-Talk-v2/.out/worktrees/claude__work-2026120501-staging-proof-drift",
+  "branch": "claude/work-2026120501-staging-proof-drift",
+  "base_branch": "main",
+  "commit_sha": "661bfbef13471ed488ffc00137d383ed70d3b427",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1882",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026120501.md",
+    "apps/api/src/stable-population-observation.test.ts",
+    "apps/api/src/stable-population-observation.ts",
+    "apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts",
+    "apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026120501/diff-summary.md",
+    "docs/06_status/proof/WORK-2026120501/evidence.json",
+    "docs/06_status/proof/WORK-2026120501/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-07T00:52:43.346Z",
+  "heartbeat_at": "2026-12-07T17:20:28.820Z",
+  "closed_at": "2026-12-07T17:20:28.820Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026120501-staging-proof-drift.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-07T17:20:25.833Z",
+      "verdict": "pass",
+      "merge_sha": "661bfbef13471ed488ffc00137d383ed70d3b427",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/user/Unit-Talk-v2/.out/worktrees/claude__work-2026120501-staging-proof-drift",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}
