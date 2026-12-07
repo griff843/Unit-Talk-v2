@@ -470,6 +470,7 @@ async function cancelDrill(args: string[]): Promise<void> {
 }
 
 const OFFER_CLEANUP_TIMEOUT_MS = 8_000;
+const OFFER_CLEANUP_PROVIDER = 'ephemeral-cancellation-provider';
 const OFFER_CLEANUP_MARKET = 'ephemeral-cancellation-proof';
 
 export function cancelledOfferPredicate(runId: string, since: string, until: string): string {
@@ -481,7 +482,7 @@ export function cancelledOfferPredicate(runId: string, since: string, until: str
       !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 86_400_000) {
     throw new Error('Cleanup requires a fixture run UUID and a positive UTC window of at most one day');
   }
-  return `provider_key = 'sgo'
+  return `provider_key = '${OFFER_CLEANUP_PROVIDER}'
     and provider_market_key = '${OFFER_CLEANUP_MARKET}'
     and provider_event_id = 'ephemeral-cancel-${runId}'
     and snapshot_at >= '${since}'::timestamptz
@@ -501,7 +502,7 @@ async function offerCleanupDrill(args: string[]): Promise<void> {
   const marker = randomUUID();
   const condition = cancelledOfferPredicate(abandoned, since, until);
   const fixture = (id: string, runId: string, at: string, market: string) =>
-    `('${id}', '${at}', 'ephemeral-cancel:${id}', 'sgo', 'ephemeral-cancel-${runId}', '${market}', 'PAIRED', 1.5, -110, -110, false, false)`;
+    `('${id}', '${at}', 'ephemeral-cancel:${id}', '${OFFER_CLEANUP_PROVIDER}', 'ephemeral-cancel-${runId}', '${market}', 'PAIRED', 1.5, -110, -110, false, false)`;
   const insert = (values: string) => `insert into public.provider_offer_history
     (id, snapshot_at, idempotency_key, provider_key, provider_event_id, provider_market_key,
      devig_mode, line, over_odds, under_odds, is_opening, is_closing) values ${values}`;
@@ -513,10 +514,9 @@ async function offerCleanupDrill(args: string[]): Promise<void> {
   const snapshot = () => psql(db, `select row_to_json(h)::text from public.provider_offer_history h
     where snapshot_at >= '${since}' and snapshot_at <= '${until}'
       and id in (${rowIds.map((id) => `'${id}'`).join(',')}) order by id`).split('\n').filter(Boolean);
-  // provider_offer_history.provider_key references sportsbooks(id). The drill must
-  // not depend on an earlier suite having created the 'sgo' row: run 47748329089
-  // failed with provider_offer_history_provider_key_fkey when it had not.
-  psql(db, `insert into public.sportsbooks (id, display_name) values ('sgo', 'SGO (ephemeral fixture)') on conflict (id) do nothing`);
+  psql(db, `insert into public.sportsbooks (id, display_name)
+    values ('${OFFER_CLEANUP_PROVIDER}', 'Ephemeral cancellation proof')
+    on conflict (id) do nothing`);
   psql(db, insert([
     fixture(marker, abandoned, since, 'ephemeral-reference'),
     fixture(referenceId, reference, since, OFFER_CLEANUP_MARKET),
