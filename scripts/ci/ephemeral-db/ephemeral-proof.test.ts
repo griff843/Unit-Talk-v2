@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assessPopulation, cancelledOfferPredicate, classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
+import { assessPopulation, cancellationEvidence, cancelledOfferPredicate, classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
 
 test('suite list is read from the same package.json scripts the staging job runs', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -158,4 +158,14 @@ test('population assertion fails closed on an empty production-suite inventory',
   const v = assessPopulation({ picks: 91, settlement_records: 42 }, new Map([['a.test.ts', 'pass' as const]]), [], popBaseline);
   assert.equal(v.ok, false);
   assert.match(v.problems.join('\n'), /inventory is empty/u);
+});
+
+test('cancellation evidence: only a suite killed mid-run by the drill after writing counts', () => {
+  assert.equal(cancellationEvidence({ wrote: true, exitedBeforeKill: false, exitSignal: 'SIGKILL' }).interrupted, true);
+  // Finished on its own (fixtures left behind by design are not evidence of interruption).
+  assert.equal(cancellationEvidence({ wrote: true, exitedBeforeKill: true, exitSignal: null }).interrupted, false);
+  // Never wrote anything before the window ended.
+  assert.equal(cancellationEvidence({ wrote: false, exitedBeforeKill: false, exitSignal: 'SIGKILL' }).interrupted, false);
+  // Exited after the kill was sent, but not because of it.
+  assert.equal(cancellationEvidence({ wrote: true, exitedBeforeKill: false, exitSignal: null }).interrupted, false);
 });

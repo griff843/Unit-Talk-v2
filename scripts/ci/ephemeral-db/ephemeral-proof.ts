@@ -434,6 +434,25 @@ function inventory(args: string[]): void {
  *     removes only that window's rows and leaves the second run's rows intact.
  *     Until then step 4 reports PENDING and the drill says so; it never passes it.
  */
+export interface CancellationEvidenceInput {
+  wrote: boolean;
+  exitedBeforeKill: boolean;
+  exitSignal: string | null;
+}
+
+/**
+ * The drill counts as a cancellation only if the writing suite had written rows,
+ * was still running when the drill sent SIGKILL, and then died of that SIGKILL.
+ */
+export function cancellationEvidence(input: CancellationEvidenceInput): { interrupted: boolean; reason: string } {
+  if (!input.wrote) return { interrupted: false, reason: 'the suite wrote no rows before the kill window ended' };
+  if (input.exitedBeforeKill) return { interrupted: false, reason: 'the suite exited on its own before the drill killed it' };
+  if (input.exitSignal !== 'SIGKILL') {
+    return { interrupted: false, reason: `the suite did not die of the drill's SIGKILL (exit signal ${input.exitSignal ?? 'none'})` };
+  }
+  return { interrupted: true, reason: 'killed by the drill mid-run after writing rows' };
+}
+
 async function cancelDrill(args: string[]): Promise<void> {
   const e = requireTarget();
   const db = dbUrl(e);
@@ -450,16 +469,45 @@ async function cancelDrill(args: string[]): Promise<void> {
     stdio: 'ignore',
     detached: true,
   });
+  let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+  const exited = new Promise<void>((resolve) => {
+    child.on('exit', (code, signal) => {
+      exit = { code, signal };
+      resolve();
+    });
+  });
   let wrote = false;
-  for (let i = 0; i < 240 && !wrote; i++) {
+  for (let i = 0; i < 240 && !wrote && exit === null; i++) {
     await new Promise((r) => setTimeout(r, 500));
     wrote = Object.keys(inventoryRows(db, t0, null)).length > 0;
   }
-  try { process.kill(-(child.pid as number), 'SIGKILL'); } catch { /* already exited */ }
-  await new Promise((r) => setTimeout(r, 1000));
+  // Only a process that was still running when the drill killed it is evidence of
+  // cancellation. A suite that finished on its own (some leave fixtures behind by
+  // design) proves nothing about recovering from an interrupted run.
+  const exitedBeforeKill = exit !== null;
+  if (!exitedBeforeKill) {
+    try { process.kill(-(child.pid as number), 'SIGKILL'); } catch { /* raced to exit */ }
+  }
+  await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
+  const final = exit as { code: number | null; signal: NodeJS.Signals | null } | null;
+  const interruption = cancellationEvidence({
+    wrote,
+    exitedBeforeKill,
+    exitSignal: final?.signal ?? null,
+  });
   const t1 = psql(db, 'select now()');
   const abandoned = inventoryRows(db, t0, t1);
-  report['abandoned_window'] = { since: t0, until: t1, wrote_before_kill: wrote, rows: abandoned };
+  report['abandoned_window'] = {
+    since: t0,
+    until: t1,
+    wrote_before_kill: wrote,
+    exited_before_kill: exitedBeforeKill,
+    exit_code: final?.code ?? null,
+    exit_signal: final?.signal ?? null,
+    interrupted_by_drill: interruption.interrupted,
+    interruption_reason: interruption.reason,
+    rows: abandoned,
+  };
 
   const second = await runSuite(suite, `ephemeral-recovery-${Date.now()}`);
   const counts = parseNodeTestSummary(second.output);
@@ -485,7 +533,7 @@ async function cancelDrill(args: string[]): Promise<void> {
     report['bounded_cleanup'] = { status: ok ? 'PASS' : 'FAIL', exit_code: r.status, abandoned_after: abandonedAfter, second_before: secondRows, second_after: secondAfter };
   }
   report['second_run_rows'] = secondRows;
-  const recovered = wrote && secondOutcome.outcome === 'pass';
+  const recovered = interruption.interrupted && secondOutcome.outcome === 'pass';
   report['recovery'] = recovered ? 'PASS' : 'FAIL';
   const verdict = drillVerdict({
     recovery: recovered ? 'PASS' : 'FAIL',
