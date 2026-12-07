@@ -1,3 +1,4 @@
+import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
 import {
   resolveOutcome,
   buildRecapEmbedData,
@@ -5,7 +6,10 @@ import {
   resolveStakeUnits,
 } from '@unit-talk/domain';
 import type { StakeUnitsResolution } from '@unit-talk/domain';
-import { isHumanCapperDeliveryAuthorized, type CanonicalPick } from '@unit-talk/contracts';
+import {
+  isHumanCapperDeliveryAuthorized,
+  type CanonicalPick,
+} from '@unit-talk/contracts';
 import type {
   EventRow,
   PickRecord,
@@ -13,13 +17,17 @@ import type {
   SettlementRecord,
 } from '@unit-talk/db';
 import { atomicClaimForTransition } from '@unit-talk/db';
-import { observeSettlementRecap, type SettlementRecapOutcome } from './settlement-recap-observation.js';
+import {
+  observeSettlementRecap,
+  type SettlementRecapOutcome,
+} from './settlement-recap-observation.js';
 import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
 import {
   isEvidencePlanePick,
   recordGradedSettlement,
   recordEvidenceSettlement,
 } from './settlement-service.js';
+import { isManualPlayerUnverifiedIdentityPick } from './clv-service.js';
 
 export interface GradingPickResult {
   pickId: string;
@@ -61,8 +69,8 @@ export interface RunGradingPassOptions {
   logger?: Pick<Console, 'error' | 'warn'>;
   retryState?: GradingRetryState;
   /**
-   * Restricts the pass to these pick ids, applied AFTER the normal population
-   * read. Absent -- which is how every production caller invokes this -- the
+   * Loads only these pick ids and reapplies normal lifecycle and evidence-plane
+   * admission. Absent -- which is how every production caller invokes this -- the
    * pass grades its whole population exactly as before.
    *
    * This exists for the staging journey proof (UTV2-1889), which drives the real
@@ -70,7 +78,7 @@ export interface RunGradingPassOptions {
    * fixture pick settles would sweep and settle the entire staging backlog, and
    * the proof's own counters would be a statement about that backlog rather than
    * about the fixture. It narrows what is graded; it can never widen it, and it
-   * cannot admit a pick the population read did not already return.
+   * cannot admit a pick the unrestricted population would not admit.
    */
   restrictToPickIds?: ReadonlySet<string>;
   /** Test seam for deterministic freshness classification. */
@@ -92,12 +100,13 @@ export type GradingRetryState = Map<
 // before merge, so `operator` is deliberately NOT here: with no shipped writer for
 // that provenance, an allow-list entry for it would be trust with nothing to trust.
 // Re-admitting it is a review decision that arrives with its writer, not before.
-const TRUSTED_GRADING_EVENT_PROVIDERS = new Set(['sgo']);
+const TRUSTED_GRADING_EVENT_PROVIDERS = new Set(['sgo', 'odds-api']);
 
 // Keyed by provider rather than a flat allow-list of sources, so a provider can never
 // borrow another's ingestion source. An unknown provider has no entry and fails closed.
 const REQUIRED_INGESTION_SOURCE_BY_PROVIDER: Record<string, string> = {
   sgo: 'ingestor.cycle',
+  'odds-api': 'odds-api-scores.operator-run',
 };
 
 // The dedicated result key for a moneyline outcome. Deliberately NOT
@@ -124,9 +133,30 @@ const MONEYLINE_OUTCOME_BY_ACTUAL_VALUE = new Map<
   [0, 'loss'],
   [0.5, 'push'],
 ]);
-const MAX_EXPLICIT_EVENT_TIME_MISMATCH_MS = 36 * 60 * 60 * 1000;
+export const GRADING_SKIP_EVIDENCE_LIMIT = 100;
 const GRADING_FETCH_PAGE_SIZE = 500;
 export const GRADING_INPUT_FRESHNESS_THRESHOLD_MS = 6 * 60 * 60 * 1000;
+
+// WORK-2026110802: a Smart Form manual-player pick names a player whose identity is
+// unverified: a bounded catalog name search found no canonical match, which is not proof
+// the catalog lacks the player. Both the current `manual-unverified-identity` stamp and the
+// legacy `manual-coverage-gap` stamp count. Its player name is free text the capper
+// typed, so it is never resolved to a participant and never graded from provider
+// results: a name that
+// happens to equal a catalog player's would otherwise settle the pick against a
+// player nobody verified. The skip is permanent policy, like
+// `unsupported_market_family`, so it is deliberately in neither the identity nor the
+// data-dependent set below: fresher provider data cannot make it gradeable. It is
+// reported in `skipped_reasons`, and the pick stays open for manual operator
+// settlement, which does not pass through this loop.
+export const MANUAL_PLAYER_UNVERIFIED_IDENTITY_SKIP_REASON =
+  'manual_player_unverified_identity';
+
+const IDENTITY_SKIP_REASONS = new Set([
+  'event_id_mismatch',
+  'event_name_mismatch',
+  'event_match_ambiguous',
+]);
 
 const DATA_DEPENDENT_SKIP_REASONS = new Set([
   'event_link_not_found',
@@ -144,11 +174,15 @@ const DATA_DEPENDENT_SKIP_REASONS = new Set([
   'moneyline_result_market_key_unsupported',
   'moneyline_result_value_invalid',
   'spread_result_market_key_unsupported',
+  'odds_api_results_incomplete',
+  'odds_api_results_inconsistent',
 ]);
 
 interface GradingPassExecution extends GradingPassResult {
   rowsScanned: number;
   gradeableRows: number;
+  restricted: boolean;
+  requestedPickCount: number | null;
 }
 
 export async function fetchAllByLifecycleState(
@@ -158,7 +192,11 @@ export async function fetchAllByLifecycleState(
   const all: PickRecord[] = [];
   let offset = 0;
   while (true) {
-    const page = await picks.listByLifecycleState(state, GRADING_FETCH_PAGE_SIZE, offset);
+    const page = await picks.listByLifecycleState(
+      state,
+      GRADING_FETCH_PAGE_SIZE,
+      offset,
+    );
     all.push(...page);
     if (page.length < GRADING_FETCH_PAGE_SIZE) break;
     offset += GRADING_FETCH_PAGE_SIZE;
@@ -206,6 +244,8 @@ export async function runGradingPass(
   const thresholdMs =
     options.inputFreshnessThresholdMs ?? GRADING_INPUT_FRESHNESS_THRESHOLD_MS;
   const readNow = options.now ?? (() => new Date());
+  const restricted = options.restrictToPickIds !== undefined;
+  const requestedPickCount = options.restrictToPickIds?.size ?? null;
   const runRecord = await repositories.runs.startRun({
     runType: 'grading.run',
     actor: 'grading-service',
@@ -213,6 +253,8 @@ export async function runGradingPass(
     // completeRun, the row cannot be mistaken for successful work.
     details: buildGradingRunDetails({
       outcomeClass: 'failed',
+      restricted,
+      requestedPickCount,
       rowsScanned: 0,
       gradeableRows: 0,
       graded: 0,
@@ -221,6 +263,7 @@ export async function runGradingPass(
       dataDependentSkipped: 0,
       errors: 0,
       errorDetails: [],
+      skipDetails: [],
       inputFreshness: classifyInputFreshness(null, readNow(), thresholdMs),
     }),
   });
@@ -242,7 +285,9 @@ export async function runGradingPass(
     );
     const skipReasons = countSkipReasons(execution.details);
     const dataDependentSkipped = countDataDependentSkips(execution.details);
+    const identitySkipped = countIdentitySkips(execution.details);
     const outcomeClass = classifyGradingOutcome({
+      restricted: execution.restricted,
       graded: execution.graded,
       errors: execution.errors,
       rowsScanned: execution.rowsScanned,
@@ -265,14 +310,18 @@ export async function runGradingPass(
           : 'succeeded',
       details: buildGradingRunDetails({
         outcomeClass,
+        restricted: execution.restricted,
+        requestedPickCount: execution.requestedPickCount,
         rowsScanned: execution.rowsScanned,
         gradeableRows: execution.gradeableRows,
         graded: execution.graded,
         skipped: execution.skipped,
         skipReasons,
         dataDependentSkipped,
+        identitySkipped,
         errors: execution.errors,
         errorDetails,
+        skipDetails: execution.details,
         inputFreshness,
       }),
     });
@@ -287,7 +336,8 @@ export async function runGradingPass(
       inputFreshness,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'unknown grading error';
+    const message =
+      error instanceof Error ? error.message : 'unknown grading error';
     const inputFreshness = classifyInputFreshness(
       newestGameResultSourcedAt,
       readNow(),
@@ -299,14 +349,18 @@ export async function runGradingPass(
         status: 'failed',
         details: buildGradingRunDetails({
           outcomeClass: 'failed',
+          restricted,
+          requestedPickCount,
           rowsScanned: 0,
           gradeableRows: 0,
           graded: 0,
           skipped: 0,
           skipReasons: {},
           dataDependentSkipped: 0,
+          identitySkipped: 0,
           errors: 1,
           errorDetails: [{ reason: message }],
+          skipDetails: [],
           inputFreshness,
         }),
       });
@@ -342,31 +396,50 @@ async function executeGradingPass(
     Partial<Pick<RepositoryBundle, 'killSwitch'>>,
   options: RunGradingPassOptions,
 ): Promise<GradingPassExecution> {
-  // Evidence plane: also process awaiting_approval picks so outcome data
-  // accumulates without requiring public delivery approval. Per UTV2-1253.
-  // Paginated to bypass the Supabase 1000-row default cap (UTV2-1258).
-  // UTV2-1861: Track Only picks never reach `posted`. They are structurally
-  // unable to be delivered, so `validated` is where they stop, and grading
-  // never saw them. Admit the Track Only subset of `validated` -- and only
-  // that subset: `validated` on its own is the entire pre-delivery backlog
-  // (21,364 rows in production on 2026-09-10, against 1 Track Only pick), so
-  // the filter is what keeps this a targeted admission rather than a sweep.
-  const [postedPicks, evidencePicks, validatedPicks] = await Promise.all([
-    fetchAllByLifecycleState(repositories.picks, 'posted'),
-    fetchAllByLifecycleState(repositories.picks, 'awaiting_approval'),
-    fetchAllByLifecycleState(repositories.picks, 'validated'),
-  ]);
-  const trackOnlyPicks = validatedPicks.filter((pick) =>
-    isEvidencePlanePick(pick),
-  );
-  const population = [...postedPicks, ...evidencePicks, ...trackOnlyPicks];
-  // Applied after the read, never instead of it: the restriction is an
-  // intersection with what the population already contained, so it can only ever
-  // remove candidates. An id that is not in the population stays ungraded.
-  const restrictToPickIds = options.restrictToPickIds;
-  const picks = restrictToPickIds
-    ? population.filter((pick) => restrictToPickIds.has(pick.id))
-    : population;
+  let population: PickRecord[];
+  if (options.restrictToPickIds !== undefined) {
+    population = [];
+    const requestedIds = [...options.restrictToPickIds];
+    for (let offset = 0; offset < requestedIds.length; offset += 100) {
+      const chunk = requestedIds.slice(offset, offset + 100);
+      const requestedPicks = await repositories.picks.findPicksByIds(chunk);
+      for (const id of chunk) {
+        const pick = requestedPicks.get(id);
+        if (
+          pick &&
+          (pick.status === 'posted' ||
+            pick.status === 'awaiting_approval' ||
+            (pick.status === 'validated' && isEvidencePlanePick(pick)))
+        ) {
+          population.push(pick);
+        }
+      }
+    }
+  } else {
+    // Evidence plane: also process awaiting_approval picks so outcome data
+    // accumulates without requiring public delivery approval. Per UTV2-1253.
+    // Paginated to bypass the Supabase 1000-row default cap (UTV2-1258).
+    // UTV2-1861: Track Only picks never reach `posted`. They are structurally
+    // unable to be delivered, so `validated` is where they stop, and grading
+    // never saw them. Admit the Track Only subset of `validated` -- and only
+    // that subset: `validated` on its own is the entire pre-delivery backlog
+    // (21,364 rows in production on 2026-09-10, against 1 Track Only pick), so
+    // the filter is what keeps this a targeted admission rather than a sweep.
+    const [postedPicks, evidencePicks, validatedPicks] = await Promise.all([
+      fetchAllByLifecycleState(repositories.picks, 'posted'),
+      fetchAllByLifecycleState(repositories.picks, 'awaiting_approval'),
+      typeof repositories.picks.listTrackOnlyByLifecycleState === 'function'
+        ? repositories.picks.listTrackOnlyByLifecycleState('validated')
+        : fetchAllByLifecycleState(repositories.picks, 'validated'),
+    ]);
+    // Keep the contract predicate as a backstop: the optimized repository read
+    // may only remove candidates, never admit a non-Track-Only validated pick.
+    const trackOnlyPicks = validatedPicks.filter((pick) =>
+      isEvidencePlanePick(pick),
+    );
+    population = [...postedPicks, ...evidencePicks, ...trackOnlyPicks];
+  }
+  const picks = population;
 
   // UTV2-1886: one batched read instead of one query per pick. The loop below used to
   // open with `findLatestForPick(pick.id)` -- a sequential round trip for every pick in
@@ -394,6 +467,17 @@ async function executeGradingPass(
           pickId: pick.id,
           outcome: 'skipped',
           reason: 'settlement_already_exists',
+        });
+        continue;
+      }
+
+      // Before any participant resolution: the name fallback in
+      // `resolvePickParticipantId` must never see a manual player's name.
+      if (isManualPlayerUnverifiedIdentityPick(pick)) {
+        details.push({
+          pickId: pick.id,
+          outcome: 'skipped',
+          reason: MANUAL_PLAYER_UNVERIFIED_IDENTITY_SKIP_REASON,
         });
         continue;
       }
@@ -443,7 +527,7 @@ async function executeGradingPass(
         continue;
       }
 
-      const event =
+      const eventResolution =
         marketRule.participantRequirement === 'forbidden'
           ? await resolvePickEventByName(pick, repositories)
           : await resolvePickEvent(
@@ -452,14 +536,15 @@ async function executeGradingPass(
               repositories,
             );
 
-      if (!event) {
+      if (!eventResolution.event) {
         details.push({
           pickId: pick.id,
           outcome: 'skipped',
-          reason: 'event_link_not_found',
+          reason: eventResolution.reason,
         });
         continue;
       }
+      const event = eventResolution.event;
 
       if (event.status !== 'completed') {
         details.push({
@@ -470,7 +555,11 @@ async function executeGradingPass(
         continue;
       }
 
-      const provenance = validateEventProvenanceForGrading(pick, event);
+      const provenance = await validateEventProvenanceForGrading(
+        pick,
+        event,
+        repositories,
+      );
       if (!provenance.ok) {
         options.logger?.warn?.(
           `Skipping grading for pick ${pick.id}: ${provenance.reason}`,
@@ -680,7 +769,9 @@ async function executeGradingPass(
             receipts: repositories.receipts,
             runs: repositories.runs,
             // WORK-2026092901: the recap gate needs the live kill switch.
-            ...(repositories.killSwitch ? { killSwitch: repositories.killSwitch } : {}),
+            ...(repositories.killSwitch
+              ? { killSwitch: repositories.killSwitch }
+              : {}),
           },
           options,
         );
@@ -717,6 +808,8 @@ async function executeGradingPass(
     details,
     rowsScanned: population.length,
     gradeableRows,
+    restricted: options.restrictToPickIds !== undefined,
+    requestedPickCount: options.restrictToPickIds?.size ?? null,
   };
 }
 
@@ -725,9 +818,8 @@ export function classifyInputFreshness(
   now: Date,
   thresholdMs: number = GRADING_INPUT_FRESHNESS_THRESHOLD_MS,
 ): GradingInputFreshness {
-  const sourcedAtMs = newestSourcedAt === null
-    ? Number.NaN
-    : new Date(newestSourcedAt).getTime();
+  const sourcedAtMs =
+    newestSourcedAt === null ? Number.NaN : new Date(newestSourcedAt).getTime();
   if (!Number.isFinite(sourcedAtMs)) {
     return {
       status: 'missing',
@@ -747,6 +839,7 @@ export function classifyInputFreshness(
 }
 
 export function classifyGradingOutcome(input: {
+  restricted?: boolean;
   graded: number;
   errors: number;
   rowsScanned: number;
@@ -773,6 +866,11 @@ export function classifyGradingOutcome(input: {
   if (input.rowsScanned > 0 || input.skipped > 0) {
     return 'no_op_nothing_gradeable';
   }
+  // A restricted pass says nothing about the global backlog, even when none
+  // of its requested picks were admitted.
+  if (input.restricted) {
+    return 'no_op_nothing_gradeable';
+  }
   return 'no_op_no_input';
 }
 
@@ -792,7 +890,9 @@ function countSkipReasons(
   return counts;
 }
 
-function countDataDependentSkips(details: readonly GradingPickResult[]): number {
+function countDataDependentSkips(
+  details: readonly GradingPickResult[],
+): number {
   return details.filter(
     (detail) =>
       detail.outcome === 'skipped' &&
@@ -800,26 +900,56 @@ function countDataDependentSkips(details: readonly GradingPickResult[]): number 
   ).length;
 }
 
+function countIdentitySkips(details: readonly GradingPickResult[]): number {
+  return details.filter(
+    (detail) =>
+      detail.outcome === 'skipped' &&
+      IDENTITY_SKIP_REASONS.has(normalizeSkipReason(detail.reason)),
+  ).length;
+}
+
 function buildGradingRunDetails(input: {
   outcomeClass: GradingOutcomeClass;
+  restricted: boolean;
+  requestedPickCount: number | null;
   rowsScanned: number;
   gradeableRows: number;
   graded: number;
   skipped: number;
   skipReasons: Record<string, number>;
   dataDependentSkipped: number;
+  identitySkipped?: number;
   errors: number;
   errorDetails: Array<{ pickId?: string; reason?: string }>;
+  skipDetails: readonly GradingPickResult[];
   inputFreshness: GradingInputFreshness;
 }): Record<string, unknown> {
+  const skippedPicks: Array<{ pick_id: string; reason: string }> = [];
+  let skippedPickCount = 0;
+  for (const detail of input.skipDetails) {
+    if (detail.outcome !== 'skipped') continue;
+    skippedPickCount += 1;
+    if (skippedPicks.length < GRADING_SKIP_EVIDENCE_LIMIT) {
+      skippedPicks.push({
+        pick_id: detail.pickId,
+        reason: normalizeSkipReason(detail.reason),
+      });
+    }
+  }
+
   return {
     outcome_class: input.outcomeClass,
+    restricted: input.restricted,
+    requested_pick_count: input.requestedPickCount,
     rows_scanned: input.rowsScanned,
     gradeable_rows: input.gradeableRows,
     graded_count: input.graded,
     skipped_count: input.skipped,
     skipped_reasons: input.skipReasons,
+    skipped_picks: skippedPicks,
+    skipped_picks_truncated_count: skippedPickCount - skippedPicks.length,
     data_dependent_skipped_count: input.dataDependentSkipped,
+    identity_skipped_count: input.identitySkipped ?? 0,
     error_count: input.errors,
     newest_game_result_sourced_at: input.inputFreshness.newestSourcedAt,
     input_freshness: {
@@ -838,7 +968,9 @@ function buildGradingRunDetails(input: {
   };
 }
 
-export function classifyMarketFamilyForGrading(marketKey: string): MarketFamilyRule {
+export function classifyMarketFamilyForGrading(
+  marketKey: string,
+): MarketFamilyRule {
   if (marketKey === 'moneyline' || marketKey === 'game_moneyline') {
     return {
       family: 'game_moneyline',
@@ -896,7 +1028,13 @@ export function classifyMarketFamilyForGrading(marketKey: string): MarketFamilyR
   };
 }
 
-function isPlayerPropMarket(marketKey: string): boolean {
+/**
+ * The player-prop market keys grading classifies as `player_prop` (and so resolves a player
+ * for). Exported so Smart Form validation classifies a market exactly as grading will: a key
+ * grading treats as a player prop must never be admitted as a team market (WORK-2026110802
+ * Codex High review r4).
+ */
+export function isPlayerPropMarket(marketKey: string): boolean {
   return (
     marketKey.endsWith('-all-game-ou') ||
     /^player_[a-z0-9_]+_ou$/.test(marketKey) ||
@@ -987,10 +1125,11 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   player_3pm_ou: 'player_threes_ou',
 };
 
-function validateEventProvenanceForGrading(
+async function validateEventProvenanceForGrading(
   pick: PickRecord,
   event: EventRow,
-): { ok: true } | { ok: false; reason: string } {
+  repositories: Pick<RepositoryBundle, 'gradeResults' | 'eventParticipants'>,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (!readNonEmptyString(event.external_id)) {
     return { ok: false, reason: 'event_provenance_missing_external_id' };
   }
@@ -1013,7 +1152,8 @@ function validateEventProvenanceForGrading(
   if (!ingestionCycleRunId) {
     return { ok: false, reason: 'event_provenance_missing_ingestion_cycle' };
   }
-  const requiredIngestionSource = REQUIRED_INGESTION_SOURCE_BY_PROVIDER[provider];
+  const requiredIngestionSource =
+    REQUIRED_INGESTION_SOURCE_BY_PROVIDER[provider];
   if (!requiredIngestionSource) {
     return { ok: false, reason: 'event_provenance_untrusted_provider' };
   }
@@ -1022,13 +1162,107 @@ function validateEventProvenanceForGrading(
     return { ok: false, reason: 'event_provenance_invalid_ingestion_cycle' };
   }
 
-  if (
-    hasExplicitEventReferenceTime(pick) &&
-    eventReferenceMismatchMs(pick, event) > MAX_EXPLICIT_EVENT_TIME_MISMATCH_MS
-  ) {
-    return { ok: false, reason: 'event_provenance_historical_mismatch' };
+  if (provider === 'odds-api') {
+    if (!isEvidencePlanePick(pick)) {
+      return { ok: false, reason: 'event_provenance_provider_scope_track_only' };
+    }
+    const proof = asRecord(metadata?.resultsProof);
+    const lastUpdate = readNonEmptyString(proof?.providerLastUpdate);
+    const startsAt = readNonEmptyString(metadata?.starts_at);
+    const payloadKind = readNonEmptyString(proof?.payloadKind);
+    const nonProduction = isApprovedStagingTarget(process.env.SUPABASE_URL) ||
+      isLoopbackTarget(process.env.SUPABASE_URL);
+    if (proof?.completedObserved !== true || proof?.providerEventId !== event.external_id ||
+        !lastUpdate || !startsAt || !Number.isFinite(Date.parse(lastUpdate)) ||
+        !Number.isFinite(Date.parse(startsAt)) || Date.parse(lastUpdate) <= Date.parse(startsAt) ||
+        !payloadKind || !['live', 'fixture-doc-derived', 'fixture-recorded'].includes(payloadKind) ||
+        (payloadKind.startsWith('fixture') && !nonProduction)) {
+      return { ok: false, reason: 'event_provenance_results_proof_missing' };
+    }
+    // Inspect the stored key before the legacy normalizer can collapse a period
+    // or regulation moneyline into a full-game moneyline.
+    const family = classifyMarketFamilyForGrading(pick.market).family;
+    if (!['game_total', 'team_total', 'game_spread', 'game_moneyline'].includes(family)) {
+      return { ok: false, reason: 'unsupported_market_family' };
+    }
+    return validateOddsApiResults(event, lastUpdate, repositories);
   }
+  return { ok: true };
+}
 
+/** Completion proof is usable only with the complete, mutually consistent result set. */
+async function validateOddsApiResults(
+  event: EventRow,
+  lastUpdate: string,
+  repositories: Pick<RepositoryBundle, 'gradeResults' | 'eventParticipants'>,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const [results, links] = await Promise.all([
+    repositories.gradeResults.listByEvent(event.id),
+    repositories.eventParticipants.listByEvent(event.id),
+  ]);
+  const teamKeys = [
+    'team_total_ou',
+    'game_spread_margin',
+    'game_moneyline_win',
+  ];
+  const rows = results.filter(
+    (row) =>
+      row.market_key === 'game_total_ou' || teamKeys.includes(row.market_key),
+  );
+  const homes = links.filter((link) => link.role === 'home');
+  const aways = links.filter((link) => link.role === 'away');
+  const homeId = homes[0]?.participant_id;
+  const awayId = aways[0]?.participant_id;
+  const gameTotals = rows.filter(
+    (row) => row.market_key === 'game_total_ou' && row.participant_id === null,
+  );
+  if (
+    rows.length !== 7 ||
+    rows.some((row) => row.source !== 'odds-api') ||
+    homes.length !== 1 ||
+    aways.length !== 1 ||
+    !homeId ||
+    !awayId ||
+    homeId === awayId ||
+    gameTotals.length !== 1 ||
+    rows.some(
+      (row) =>
+        row !== gameTotals[0] &&
+        (!teamKeys.includes(row.market_key) ||
+          (row.participant_id !== homeId && row.participant_id !== awayId)),
+    ) ||
+    [homeId, awayId].some((id) =>
+      teamKeys.some(
+        (key) =>
+          rows.filter(
+            (row) => row.participant_id === id && row.market_key === key,
+          ).length !== 1,
+      ),
+    )
+  ) {
+    return { ok: false, reason: 'odds_api_results_incomplete' };
+  }
+  const value = (id: string, key: string) =>
+    rows.find((row) => row.participant_id === id && row.market_key === key)!
+      .actual_value;
+  const homeTotal = value(homeId, 'team_total_ou');
+  const awayTotal = value(awayId, 'team_total_ou');
+  if (
+    rows.some(
+      (row) =>
+        !Number.isFinite(row.actual_value) ||
+        Date.parse(row.sourced_at) !== Date.parse(lastUpdate),
+    ) ||
+    gameTotals[0]!.actual_value !== homeTotal + awayTotal ||
+    value(homeId, 'game_spread_margin') !== homeTotal - awayTotal ||
+    value(awayId, 'game_spread_margin') !== awayTotal - homeTotal ||
+    value(homeId, 'game_moneyline_win') !==
+      (homeTotal === awayTotal ? 0.5 : homeTotal > awayTotal ? 1 : 0) ||
+    value(awayId, 'game_moneyline_win') !==
+      (homeTotal === awayTotal ? 0.5 : awayTotal > homeTotal ? 1 : 0)
+  ) {
+    return { ok: false, reason: 'odds_api_results_inconsistent' };
+  }
   return { ok: true };
 }
 
@@ -1040,30 +1274,6 @@ function readNonEmptyString(value: unknown) {
   return typeof value === 'string' && value.trim().length > 0
     ? value.trim()
     : null;
-}
-
-function hasExplicitEventReferenceTime(pick: PickRecord) {
-  const metadata = asRecord(pick.metadata);
-  return [
-    metadata?.eventStartTime,
-    metadata?.eventTime,
-    metadata?.starts_at,
-  ].some(
-    (candidate) => typeof candidate === 'string' && candidate.trim().length > 0,
-  );
-}
-
-function eventReferenceMismatchMs(pick: PickRecord, event: EventRow) {
-  const referenceTime = readPickEventReferenceTime(pick);
-  if (referenceTime === null) {
-    return 0;
-  }
-
-  const rawTime = readEventStartTime(event);
-  const eventTime = rawTime != null ? new Date(rawTime).getTime() : NaN;
-  return Number.isFinite(eventTime)
-    ? Math.abs(eventTime - referenceTime)
-    : Number.POSITIVE_INFINITY;
 }
 
 /**
@@ -1085,95 +1295,121 @@ export async function postSettlementRecapIfPossible(
     Partial<Pick<RepositoryBundle, 'killSwitch'>>,
   options: RunGradingPassOptions,
 ): Promise<SettlementRecapOutcome> {
-  return observeSettlementRecap(pick.id, settlementRecord.id, repositories.runs, async () => {
-    // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_START
-    // The chokepoint for every per-pick recap, including the automated grading
-    // pass, which never checked a kill switch. A recap about an authorized
-    // human-capper pick is member-facing publication; it waits on both
-    // official-picks and the separate recap control. Fails closed when the
-    // caller supplies no kill switch.
-    if (
-      isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)) &&
-      (await isHumanCapperRecapStopped(repositories))
-    ) {
-      return { posted: false, reason: 'human-capper-recap-stopped' };
-    }
-    // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_END
+  return observeSettlementRecap(
+    pick.id,
+    settlementRecord.id,
+    repositories.runs,
+    async () => {
+      // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_START
+      // The chokepoint for every per-pick recap, including the automated grading
+      // pass, which never checked a kill switch. A recap about an authorized
+      // human-capper pick is member-facing publication; it waits on both
+      // official-picks and the separate recap control. Fails closed when the
+      // caller supplies no kill switch.
+      if (
+        isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)) &&
+        (await isHumanCapperRecapStopped(repositories))
+      ) {
+        return { posted: false, reason: 'human-capper-recap-stopped' };
+      }
+      // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_END
 
-    const botToken = process.env.DISCORD_BOT_TOKEN?.trim();
-    if (!botToken) {
-      return { posted: false, reason: 'no_discord_bot_token' };
-    }
+      const botToken = process.env.DISCORD_BOT_TOKEN?.trim();
+      if (!botToken) {
+        return { posted: false, reason: 'no_discord_bot_token' };
+      }
 
-    const resolution = await resolveRecapChannel(pick.id, repositories);
-    if (!resolution.ok) {
-      options.logger?.warn?.(
-        `Skipping recap for pick ${pick.id}: ${resolution.reason}`,
+      const resolution = await resolveRecapChannel(pick.id, repositories);
+      if (!resolution.ok) {
+        options.logger?.warn?.(
+          `Skipping recap for pick ${pick.id}: ${resolution.reason}`,
+        );
+        return { posted: false, reason: resolution.reason };
+      }
+
+      // UTV2-1815: fail closed on an unknown stake. The recap renders a
+      // profit/loss figure, and `RecapEmbedInput.profitLossUnits` is a bare
+      // non-nullable number -- so publishing here with an unknown stake is exactly
+      // the "emit a value indistinguishable from an observed one" failure. Refuse
+      // to publish and say why, rather than substituting a stake of 1. Changing how
+      // the embed RENDERS an unknown stake is deliberately not in this scope.
+      const stakeResolution = readStakeUnitsResolution(pick);
+      const profitLossUnits = computeProfitLossUnits(
+        normalizeSettlementResult(settlementRecord.result),
+        stakeResolution.stake_units,
+        pick.odds,
       );
-      return { posted: false, reason: resolution.reason };
-    }
+      if (stakeResolution.status !== 'canonical' || profitLossUnits === null) {
+        options.logger?.warn?.(
+          `Skipping recap for pick ${pick.id}: stake_units is ` +
+            `${stakeResolution.status}; refusing to publish a profit/loss figure ` +
+            'computed against an assumed stake',
+        );
+        return {
+          posted: false,
+          reason: `stake_units_${stakeResolution.status}`,
+        };
+      }
 
-    // UTV2-1815: fail closed on an unknown stake. The recap renders a
-    // profit/loss figure, and `RecapEmbedInput.profitLossUnits` is a bare
-    // non-nullable number -- so publishing here with an unknown stake is exactly
-    // the "emit a value indistinguishable from an observed one" failure. Refuse
-    // to publish and say why, rather than substituting a stake of 1. Changing how
-    // the embed RENDERS an unknown stake is deliberately not in this scope.
-    const stakeResolution = readStakeUnitsResolution(pick);
-    const profitLossUnits = computeProfitLossUnits(
-      normalizeSettlementResult(settlementRecord.result),
-      stakeResolution.stake_units,
-      pick.odds,
-    );
-    if (stakeResolution.status !== 'canonical' || profitLossUnits === null) {
-      options.logger?.warn?.(
-        `Skipping recap for pick ${pick.id}: stake_units is ` +
-          `${stakeResolution.status}; refusing to publish a profit/loss figure ` +
-          'computed against an assumed stake',
-      );
-      return { posted: false, reason: `stake_units_${stakeResolution.status}` };
-    }
-
-    const response = await fetch(
-      `https://discord.com/api/v10/channels/${resolution.channelId}/messages`,
-      {
-        method: 'POST',
-        signal: AbortSignal.timeout(8_000),
-        headers: {
-          Authorization: `Bot ${botToken}`,
-          'Content-Type': 'application/json',
+      const response = await fetch(
+        `https://discord.com/api/v10/channels/${resolution.channelId}/messages`,
+        {
+          method: 'POST',
+          signal: AbortSignal.timeout(8_000),
+          headers: {
+            Authorization: `Bot ${botToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            embeds: [
+              buildRecapEmbedData({
+                market: pick.market,
+                selection: pick.selection,
+                result: normalizeSettlementResult(settlementRecord.result),
+                stakeUnits: stakeResolution.stake_units,
+                profitLossUnits,
+                clvPercent: readClvPercent(settlementRecord.payload),
+                submittedBy: readSubmittedBy(pick),
+              }),
+            ],
+          }),
         },
-        body: JSON.stringify({
-          embeds: [
-            buildRecapEmbedData({
-              market: pick.market,
-              selection: pick.selection,
-              result: normalizeSettlementResult(settlementRecord.result),
-              stakeUnits: stakeResolution.stake_units,
-              profitLossUnits,
-              clvPercent: readClvPercent(settlementRecord.payload),
-              submittedBy: readSubmittedBy(pick),
-            }),
-          ],
-        }),
-      },
-    );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      options.logger?.warn?.(
-        `Recap post failed for pick ${pick.id}: ${response.status} ${errorText}`,
       );
-      return { posted: false, reason: `discord_post_failed_${response.status}`, channel: resolution.channelId, failed: true };
-    }
 
-    let messageId: string | undefined;
-    try {
-      const body: unknown = await response.json();
-      if (body && typeof body === 'object' && 'id' in body && typeof body.id === 'string') messageId = body.id;
-    } catch { /* Destination and the successful response remain recorded even without a message ID. */ }
-    return { posted: true, channel: resolution.channelId, ...(messageId ? { messageId } : {}) };
-  }, (message) => options.logger?.warn?.(message));
+      if (!response.ok) {
+        const errorText = await response.text();
+        options.logger?.warn?.(
+          `Recap post failed for pick ${pick.id}: ${response.status} ${errorText}`,
+        );
+        return {
+          posted: false,
+          reason: `discord_post_failed_${response.status}`,
+          channel: resolution.channelId,
+          failed: true,
+        };
+      }
+
+      let messageId: string | undefined;
+      try {
+        const body: unknown = await response.json();
+        if (
+          body &&
+          typeof body === 'object' &&
+          'id' in body &&
+          typeof body.id === 'string'
+        )
+          messageId = body.id;
+      } catch {
+        /* Destination and the successful response remain recorded even without a message ID. */
+      }
+      return {
+        posted: true,
+        channel: resolution.channelId,
+        ...(messageId ? { messageId } : {}),
+      };
+    },
+    (message) => options.logger?.warn?.(message),
+  );
 }
 
 async function resolveRecapChannel(
@@ -1227,21 +1463,24 @@ async function resolvePickEvent(
   pick: PickRecord,
   participantId: string,
   repositories: Pick<RepositoryBundle, 'events' | 'eventParticipants'>,
-): Promise<EventRow | null> {
+): Promise<PickEventResolution> {
   const links =
     await repositories.eventParticipants.listByParticipant(participantId);
   if (links.length === 0) {
-    return null;
+    return { event: null, reason: 'event_link_not_found' };
   }
 
   const candidateEvents = (
     await Promise.all(
       links.map((link) => repositories.events.findById(link.event_id)),
     )
-  ).filter((event): event is EventRow => event !== null);
+  ).filter(
+    (event): event is EventRow =>
+      event !== null && eventMatchesPickSport(pick, event),
+  );
 
   if (candidateEvents.length === 0) {
-    return null;
+    return { event: null, reason: 'event_link_not_found' };
   }
 
   return chooseEventForPick(pick, candidateEvents);
@@ -1313,56 +1552,66 @@ function readFirstString(
 function chooseEventForPick(
   pick: PickRecord,
   events: EventRow[],
-): EventRow | null {
+): PickEventResolution {
   const metadata = asRecord(pick.metadata);
-  const eventName =
-    typeof metadata?.eventName === 'string' ? metadata.eventName.trim() : null;
-  const namedCandidates = eventName
-    ? events.filter(
-        (event) =>
-          event.event_name.trim().toLowerCase() === eventName.toLowerCase(),
-      )
-    : [];
-  const eventCandidates = namedCandidates.length > 0 ? namedCandidates : events;
+  const explicitEventId = readNonEmptyString(metadata?.eventId);
+  const candidates = [
+    ...new Map(events.map((event) => [event.id, event])).values(),
+  ];
 
-  if (eventCandidates.length === 0) {
-    return null;
+  if (explicitEventId) {
+    const idMatches = candidates.filter(
+      (event) => event.id === explicitEventId,
+    );
+    return idMatches.length === 1
+      ? { event: idMatches[0]! }
+      : { event: null, reason: 'event_id_mismatch' };
   }
 
-  const referenceTime =
-    readPickEventReferenceTime(pick) ?? new Date(pick.created_at).getTime();
+  const eventName =
+    typeof metadata?.eventName === 'string' ? metadata.eventName.trim() : null;
+  if (eventName) {
+    const normalizedEventName = normalizeEventName(eventName);
+    const nameMatches = candidates.filter(
+      (event) => normalizeEventName(event.event_name) === normalizedEventName,
+    );
+    if (nameMatches.length === 1) {
+      return { event: nameMatches[0]! };
+    }
+    return nameMatches.length === 0
+      ? { event: null, reason: 'event_name_mismatch' }
+      : { event: null, reason: 'event_match_ambiguous' };
+  }
+
+  if (candidates.length === 1) {
+    return { event: candidates[0]! };
+  }
+  return candidates.length === 0
+    ? { event: null, reason: 'event_link_not_found' }
+    : { event: null, reason: 'event_match_ambiguous' };
+}
+
+type PickEventResolution =
+  | { event: EventRow; reason?: never }
+  | { event: null; reason: string };
+
+function readPickSport(pick: PickRecord): string | null {
+  const metadata = asRecord(pick.metadata);
   return (
-    [...eventCandidates].sort((left, right) => {
-      const leftRaw = readEventStartTime(left);
-      const rightRaw = readEventStartTime(right);
-      const leftDistance = leftRaw != null
-        ? Math.abs(new Date(leftRaw).getTime() - referenceTime)
-        : Number.POSITIVE_INFINITY;
-      const rightDistance = rightRaw != null
-        ? Math.abs(new Date(rightRaw).getTime() - referenceTime)
-        : Number.POSITIVE_INFINITY;
-      return leftDistance - rightDistance;
-    })[0] ?? null
+    readNonEmptyString(pick.sport_id) ?? readNonEmptyString(metadata?.sport)
   );
 }
 
-function readPickEventReferenceTime(pick: PickRecord): number | null {
-  const metadata = asRecord(pick.metadata);
-  const candidates = [
-    metadata?.eventStartTime,
-    metadata?.eventTime,
-    metadata?.starts_at,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate !== 'string' || candidate.trim().length === 0) {
-      continue;
-    }
-    const timestamp = new Date(candidate).getTime();
-    if (Number.isFinite(timestamp)) {
-      return timestamp;
-    }
-  }
-  return null;
+function eventMatchesPickSport(pick: PickRecord, event: EventRow): boolean {
+  const pickSport = readPickSport(pick);
+  return (
+    pickSport !== null &&
+    event.sport_id.trim().toLowerCase() === pickSport.toLowerCase()
+  );
+}
+
+function normalizeEventName(value: string): string {
+  return value.trim().toLowerCase();
 }
 
 export function readEventStartTime(event: EventRow): string | null {
@@ -1381,15 +1630,33 @@ export function readEventStartTime(event: EventRow): string | null {
 async function resolvePickEventByName(
   pick: PickRecord,
   repositories: Pick<RepositoryBundle, 'events'>,
-): Promise<EventRow | null> {
+): Promise<PickEventResolution> {
+  const metadata = asRecord(pick.metadata);
+  const explicitEventId = readNonEmptyString(metadata?.eventId);
   const eventName = readPickEventName(pick);
-  if (!eventName) {
-    return null;
+  if (explicitEventId) {
+    if (eventName) {
+      const namedCandidates = (
+        await repositories.events.listByName(eventName)
+      ).filter((event) => eventMatchesPickSport(pick, event));
+      return chooseEventForPick(pick, namedCandidates);
+    }
+
+    const explicitEvent = await repositories.events.findById(explicitEventId);
+    return explicitEvent && eventMatchesPickSport(pick, explicitEvent)
+      ? { event: explicitEvent }
+      : { event: null, reason: 'event_id_mismatch' };
   }
 
-  const candidates = await repositories.events.listByName(eventName);
+  if (!eventName) {
+    return { event: null, reason: 'event_link_not_found' };
+  }
+
+  const candidates = (await repositories.events.listByName(eventName)).filter(
+    (event) => eventMatchesPickSport(pick, event),
+  );
   if (candidates.length === 0) {
-    return null;
+    return { event: null, reason: 'event_name_mismatch' };
   }
 
   return chooseEventForPick(pick, candidates);
@@ -1472,7 +1739,11 @@ function normalizeSettlementResult(result: string | null) {
  * caller fall through to the receipt column and then refuse.
  */
 function readReceiptPayloadChannelId(payload: unknown): string | null {
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+  if (
+    typeof payload !== 'object' ||
+    payload === null ||
+    Array.isArray(payload)
+  ) {
     return null;
   }
   const channelId = (payload as Record<string, unknown>)['channelId'];

@@ -24,6 +24,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 
 import {
   REQUIRED_CONTEXTS,
@@ -363,7 +364,7 @@ export function collectAndEvaluate(opts: CollectOptions): CarryForwardResult | C
   return evaluateCarryForward(collected.inputs);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const prNumber = Number(args[args.indexOf('--pr') + 1]);
   const issueId = args[args.indexOf('--issue') + 1];

@@ -146,6 +146,14 @@ export interface PickRepository {
     limit?: number | undefined,
     offset?: number | undefined,
   ): Promise<PickRecord[]>;
+  /**
+   * Lists only Track Only picks in one lifecycle state. Optional so narrow
+   * repository fakes remain source-compatible; callers fall back to paging
+   * `listByLifecycleState` and filtering the result.
+   */
+  listTrackOnlyByLifecycleState?(
+    lifecycleState: CanonicalPick['lifecycleState'],
+  ): Promise<PickRecord[]>;
   listByLifecycleStates(
     lifecycleStates: CanonicalPick['lifecycleState'][],
     limit?: number | undefined,
@@ -644,6 +652,15 @@ export interface ClosingLineLookupCriteria {
   bookmakerKey?: string | null;
 }
 
+/** One event's offers within an inclusive snapshot_at window, for partition-prunable reads. */
+export interface ProviderOfferEventScope {
+  providerEventId: string;
+  /** Inclusive lower bound on snapshot_at (ISO timestamp). */
+  snapshotAtOrAfter: string;
+  /** Inclusive upper bound on snapshot_at (ISO timestamp). */
+  snapshotAtOrBefore: string;
+}
+
 /**
  * UTV2-1898: the complete scope a provider offer must match to back a pick.
  * See {@link ProviderOfferRepository.findLatestScopedOffer}.
@@ -700,7 +717,15 @@ export interface ProviderOfferRepository {
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
   listAll(): Promise<ProviderOfferRecord[]>;
-  listByProvider(providerKey: string): Promise<ProviderOfferRecord[]>;
+  /**
+   * Without `scope` this reads every partition of provider_offer_history, so its
+   * planning cost grows with the partition count. Callers on a hot path pass
+   * `scope`: the snapshot_at bounds let Postgres prune partitions at plan time.
+   */
+  listByProvider(
+    providerKey: string,
+    scope?: ProviderOfferEventScope,
+  ): Promise<ProviderOfferRecord[]>;
   /**
    * Returns offers with snapshot_at >= since, ordered by snapshot_at descending.
    * An optional limit caps the result set as a safety net (default: 10 000).
@@ -1170,6 +1195,21 @@ export interface EventOfferBrowseResult {
   providerParticipantId: string | null;
 }
 
+/**
+ * Explicit freshness state of the canonical current-offer projection for one
+ * event (WORK-2026110705). `empty` = no rows at all; `stale` = rows exist but
+ * none are newer than `freshSince`; `fresh` = at least one row observed at/after
+ * `freshSince`. Consumers must not treat `stale`/`empty` as "no data was ever
+ * recorded". `truncated` = a read hit the PostgREST row cap, so the offers are
+ * a sample, not the full set.
+ */
+export interface EventOffersState {
+  status: 'fresh' | 'stale' | 'empty';
+  newestObservedAt: string | null;
+  freshSince: string;
+  truncated: boolean;
+}
+
 export interface EventBrowseResult {
   eventId: string;
   externalId: string | null;
@@ -1182,6 +1222,8 @@ export interface EventBrowseResult {
   leagueId: string | null;
   participants: EventParticipantBrowseResult[];
   offers: EventOfferBrowseResult[];
+  /** Freshness of `offers`; absent only from non-database repositories. */
+  offersState?: EventOffersState;
 }
 
 export interface ReferenceDataRepository {

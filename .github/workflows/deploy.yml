@@ -84,6 +84,17 @@ jobs:
           SECRET_COMMAND_CENTER_AUTH_TOKEN: ${{ secrets.COMMAND_CENTER_AUTH_TOKEN }}
           SECRET_COMMAND_CENTER_AUTH_USERNAME: ${{ secrets.COMMAND_CENTER_AUTH_USERNAME }}
           SECRET_COMMAND_CENTER_AUTH_PASSWORD: ${{ secrets.COMMAND_CENTER_AUTH_PASSWORD }}
+          # Public Command Center edge (Google sign-in gate). A repository
+          # VARIABLE like CC_ENABLED; the hostname and allow-list are secrets
+          # like the other hostnames and ALLOWED_CAPPER_EMAILS.
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
+          SECRET_UNIT_TALK_COMMAND_CENTER_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
+          SECRET_COMMAND_CENTER_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # The edge has its OWN Google OAuth client (Command Center
+          # (cc.unit-talk.com), project unit-talk-507303). Smart Form keeps
+          # GOOGLE_CLIENT_ID/SECRET; the edge never falls back to them.
+          SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          SECRET_COMMAND_CENTER_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           missing=()
           test -n "$SECRET_SUPABASE_URL"              || missing+=(SUPABASE_URL)
@@ -146,6 +157,30 @@ jobs:
             echo "{\"service\":\"deploy\",\"event\":\"command_center.enabled\"}"
           else
             echo "{\"service\":\"deploy\",\"event\":\"command_center.disabled\"}"
+          fi
+          # The public edge is checked on the same terms: default-off, and when
+          # on, refused here before any container is touched.
+          if [ "${CC_PUBLIC:-}" = 'true' ]; then
+            if [ "${CC_ENABLED:-}" != 'true' ]; then
+              echo "::error::UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true' but UNIT_TALK_COMMAND_CENTER_ENABLED is not. A public edge needs a running Command Center behind it."
+              exit 1
+            fi
+            edge_missing=()
+            test -n "${SECRET_UNIT_TALK_COMMAND_CENTER_DOMAIN:-}" || edge_missing+=(UNIT_TALK_COMMAND_CENTER_DOMAIN)
+            test -n "${SECRET_COMMAND_CENTER_ALLOWED_EMAILS:-}"   || edge_missing+=(COMMAND_CENTER_ALLOWED_EMAILS)
+            test -n "${SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID:-}"     || edge_missing+=(COMMAND_CENTER_GOOGLE_CLIENT_ID)
+            test -n "${SECRET_COMMAND_CENTER_GOOGLE_CLIENT_SECRET:-}" || edge_missing+=(COMMAND_CENTER_GOOGLE_CLIENT_SECRET)
+            if [ ${#edge_missing[@]} -gt 0 ]; then
+              echo "::error::UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true' but required secrets are not configured: ${edge_missing[*]}"
+              exit 1
+            fi
+            if [ "$SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID" = "${SECRET_GOOGLE_CLIENT_ID:-}" ]; then
+              echo "::error::COMMAND_CENTER_GOOGLE_CLIENT_ID equals the Smart Form GOOGLE_CLIENT_ID. The Command Center edge must use its own OAuth client."
+              exit 1
+            fi
+            echo "{\"service\":\"deploy\",\"event\":\"command_center.public_edge.enabled\"}"
+          else
+            echo "{\"service\":\"deploy\",\"event\":\"command_center.public_edge.disabled\"}"
           fi
           case "$SECRET_SYNDICATE_MACHINE_ENABLED" in
             true) syndicate_machine_mode=active ;;
@@ -339,17 +374,24 @@ jobs:
 
       - name: Require a public API origin at build time
         env:
+          APP_PACKAGE: ${{ matrix.app_package }}
           CADDY_DOMAIN: ${{ secrets.CADDY_DOMAIN }}
+          WEB_DOMAIN: ${{ secrets.UNIT_TALK_WEB_DOMAIN }}
         run: |
           set -euo pipefail
           # Next.js substitutes NEXT_PUBLIC_* while the image is built, so an
-          # absent value here is not a runtime problem to fix later -- it is
-          # permanently compiled into the browser bundle as the 127.0.0.1 fallback.
+          # absent value here is not a runtime problem to fix later. The API
+          # origin would be compiled as the 127.0.0.1 fallback, while the public
+          # website cannot collect /robots.txt page data without its site origin.
           if [ -z "${CADDY_DOMAIN:-}" ]; then
             echo "::error title=Missing API origin::CADDY_DOMAIN is required to build the Next.js images; without it the browser bundle would ship its http://127.0.0.1:4000 fallback." >&2
             exit 1
           fi
-          echo "API origin resolved for build."
+          if [ "${APP_PACKAGE}" = '@unit-talk/web' ] && [ -z "${WEB_DOMAIN:-}" ]; then
+            echo "::error title=Missing website origin::UNIT_TALK_WEB_DOMAIN is required to build the Next.js images; without it the public website cannot collect page data." >&2
+            exit 1
+          fi
+          echo "Public origins resolved for build."
 
       - name: Build and push image
         uses: docker/build-push-action@v6
@@ -367,6 +409,7 @@ jobs:
             APP_PACKAGE=${{ matrix.app_package }}
             APP_PORT=${{ matrix.app_port }}
             NEXT_PUBLIC_API_BASE_URL=https://${{ secrets.CADDY_DOMAIN }}
+            NEXT_PUBLIC_SITE_URL=https://${{ secrets.UNIT_TALK_WEB_DOMAIN }}
             UNIT_TALK_GIT_SHA=${{ github.sha }}
             UNIT_TALK_BUILD_TIMESTAMP=${{ github.event.head_commit.timestamp }}
 
@@ -461,16 +504,33 @@ jobs:
             echo "         on disk is not what ran as $OUTGOING -- preserving snapshots" >&2
           fi
 
-          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center; do
-            [ -f "$f" ] || continue
+          # A file's ABSENCE is part of the configuration too: the public
+          # Command Center edge files exist only once a deploy enables it. A
+          # clean run records an absent file as "$f.$OUTGOING.absent", so a
+          # retry after an interrupted deploy (whose files are now on disk)
+          # preserves that absence instead of snapshotting the interrupted
+          # deploy's files under the outgoing tag -- which a later rollback to
+          # that tag would restore as if the release had run them.
+          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
+                   command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
+            if [ "$INFLIGHT" = 1 ] && { [ -e "$f.$OUTGOING" ] || [ -e "$f.$OUTGOING.absent" ]; }; then
+              echo "keeping existing snapshot record for $f at $OUTGOING"
+              continue
+            fi
 
-            if [ "$INFLIGHT" = 1 ] && [ -e "$f.$OUTGOING" ]; then
-              echo "keeping existing snapshot $f.$OUTGOING"
+            if [ ! -f "$f" ]; then
+              if [ "$INFLIGHT" = 0 ]; then
+                rm -f "$f.$OUTGOING"
+                mkdir -p "$(dirname "$f")"
+                : > "$f.$OUTGOING.absent"
+                echo "recorded $f as absent at $OUTGOING"
+              fi
               continue
             fi
 
             cp -p "$f" "$f.$OUTGOING"
             chmod 600 "$f.$OUTGOING"
+            rm -f "$f.$OUTGOING.absent"
             echo "snapshot $f -> $f.$OUTGOING"
           done
 
@@ -489,8 +549,9 @@ jobs:
           # not an error. This heredoc runs under `set -eu` today, but other
           # remote bodies in this workflow use `pipefail` and this line must not
           # become a silent step failure if it is ever hardened to match.
-          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center; do
-            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF "$f.$OUTGOING" || true; } | tail -n +6 | while read -r stale; do
+          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
+                   command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
+            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF -e "$f.$OUTGOING" -e "$f.$OUTGOING.absent" || true; } | tail -n +6 | while read -r stale; do
               rm -f "$stale"
               echo "pruned $stale"
             done
@@ -763,6 +824,12 @@ jobs:
           COMMAND_CENTER_AUTH_TOKEN: ${{ secrets.COMMAND_CENTER_AUTH_TOKEN }}
           COMMAND_CENTER_AUTH_USERNAME: ${{ secrets.COMMAND_CENTER_AUTH_USERNAME }}
           COMMAND_CENTER_AUTH_PASSWORD: ${{ secrets.COMMAND_CENTER_AUTH_PASSWORD }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
+          CC_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
+          CC_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # Dedicated Command Center OAuth client; never the Smart Form one.
+          CC_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          CC_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           set -eu
           # Fail closed a second time at the point of use. The verify job checked
@@ -895,6 +962,10 @@ jobs:
             ssh "$DEPLOY_USER@$DEPLOY_HOST" \
               "rm -f '$DEPLOY_PATH/.env.command-center' && echo 'env.command-center absent (Command Center disabled)'"
           fi
+          # Public Command Center edge: writes the sign-in gate's env, the
+          # allow-list and the Caddy site when UNIT_TALK_COMMAND_CENTER_PUBLIC
+          # is 'true', and removes all three otherwise.
+          bash deploy/production/command-center-edge.sh write
           echo "Next.js env files written; QA auth bypass absent."
 
       # UTV2-1648: replaces the long-lived GHCR_PAT secret. github.token is the
@@ -949,11 +1020,15 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
           CC_ENABLED: ${{ vars.UNIT_TALK_COMMAND_CENTER_ENABLED }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
         run: |
           set -eu
           compose_profile=""
           if [ "${CC_ENABLED:-}" = 'true' ]; then
             compose_profile="--profile command-center"
+            if [ "${CC_PUBLIC:-}" = 'true' ]; then
+              compose_profile="$compose_profile --profile command-center-public"
+            fi
           fi
           echo "resolving compose configuration for tag $IMAGE_TAG (profile: ${compose_profile:-default})"
           if ! services=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
@@ -976,6 +1051,15 @@ jobs:
               *" command-center "*) ;;
               *)
                 echo "::error::The command-center profile is selected but the resolved configuration does not include the command-center service. Refusing to proceed. Resolved services:$resolved"
+                exit 1
+                ;;
+            esac
+          fi
+          if [ "${CC_ENABLED:-}" = 'true' ] && [ "${CC_PUBLIC:-}" = 'true' ]; then
+            case "$resolved" in
+              *" command-center-auth "*) ;;
+              *)
+                echo "::error::The command-center-public profile is selected but the resolved configuration does not include the command-center-auth sign-in gate. Refusing to proceed. Resolved services:$resolved"
                 exit 1
                 ;;
             esac
@@ -1279,16 +1363,33 @@ jobs:
             echo "         on disk is not what ran as $OUTGOING -- preserving snapshots" >&2
           fi
 
-          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center; do
-            [ -f "$f" ] || continue
+          # A file's ABSENCE is part of the configuration too: the public
+          # Command Center edge files exist only once a deploy enables it. A
+          # clean run records an absent file as "$f.$OUTGOING.absent", so a
+          # retry after an interrupted deploy (whose files are now on disk)
+          # preserves that absence instead of snapshotting the interrupted
+          # deploy's files under the outgoing tag -- which a later rollback to
+          # that tag would restore as if the release had run them.
+          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
+                   command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
+            if [ "$INFLIGHT" = 1 ] && { [ -e "$f.$OUTGOING" ] || [ -e "$f.$OUTGOING.absent" ]; }; then
+              echo "keeping existing snapshot record for $f at $OUTGOING"
+              continue
+            fi
 
-            if [ "$INFLIGHT" = 1 ] && [ -e "$f.$OUTGOING" ]; then
-              echo "keeping existing snapshot $f.$OUTGOING"
+            if [ ! -f "$f" ]; then
+              if [ "$INFLIGHT" = 0 ]; then
+                rm -f "$f.$OUTGOING"
+                mkdir -p "$(dirname "$f")"
+                : > "$f.$OUTGOING.absent"
+                echo "recorded $f as absent at $OUTGOING"
+              fi
               continue
             fi
 
             cp -p "$f" "$f.$OUTGOING"
             chmod 600 "$f.$OUTGOING"
+            rm -f "$f.$OUTGOING.absent"
             echo "snapshot $f -> $f.$OUTGOING"
           done
 
@@ -1307,8 +1408,9 @@ jobs:
           # not an error. This heredoc runs under `set -eu` today, but other
           # remote bodies in this workflow use `pipefail` and this line must not
           # become a silent step failure if it is ever hardened to match.
-          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center; do
-            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF "$f.$OUTGOING" || true; } | tail -n +6 | while read -r stale; do
+          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
+                   command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
+            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF -e "$f.$OUTGOING" -e "$f.$OUTGOING.absent" || true; } | tail -n +6 | while read -r stale; do
               rm -f "$stale"
               echo "pruned $stale"
             done
@@ -1574,6 +1676,12 @@ jobs:
           COMMAND_CENTER_AUTH_TOKEN: ${{ secrets.COMMAND_CENTER_AUTH_TOKEN }}
           COMMAND_CENTER_AUTH_USERNAME: ${{ secrets.COMMAND_CENTER_AUTH_USERNAME }}
           COMMAND_CENTER_AUTH_PASSWORD: ${{ secrets.COMMAND_CENTER_AUTH_PASSWORD }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
+          CC_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
+          CC_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # Dedicated Command Center OAuth client; never the Smart Form one.
+          CC_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          CC_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           set -eu
           # Fail closed a second time at the point of use. The verify job checked
@@ -1706,6 +1814,10 @@ jobs:
             ssh "$DEPLOY_USER@$DEPLOY_HOST" \
               "rm -f '$DEPLOY_PATH/.env.command-center' && echo 'env.command-center absent (Command Center disabled)'"
           fi
+          # Public Command Center edge: writes the sign-in gate's env, the
+          # allow-list and the Caddy site when UNIT_TALK_COMMAND_CENTER_PUBLIC
+          # is 'true', and removes all three otherwise.
+          bash deploy/production/command-center-edge.sh write
           echo "Next.js env files written; QA auth bypass absent."
 
       # UTV2-1648: replaces the long-lived GHCR_PAT secret -- see the matching
@@ -1756,11 +1868,15 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
           CC_ENABLED: ${{ vars.UNIT_TALK_COMMAND_CENTER_ENABLED }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
         run: |
           set -eu
           compose_profile=""
           if [ "${CC_ENABLED:-}" = 'true' ]; then
             compose_profile="--profile command-center"
+            if [ "${CC_PUBLIC:-}" = 'true' ]; then
+              compose_profile="$compose_profile --profile command-center-public"
+            fi
           fi
           echo "resolving compose configuration for tag $IMAGE_TAG (profile: ${compose_profile:-default})"
           if ! services=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
@@ -1787,6 +1903,15 @@ jobs:
                 ;;
             esac
           fi
+          if [ "${CC_ENABLED:-}" = 'true' ] && [ "${CC_PUBLIC:-}" = 'true' ]; then
+            case "$resolved" in
+              *" command-center-auth "*) ;;
+              *)
+                echo "::error::The command-center-public profile is selected but the resolved configuration does not include the command-center-auth sign-in gate. Refusing to proceed. Resolved services:$resolved"
+                exit 1
+                ;;
+            esac
+          fi
           echo "compose configuration resolves; services:$resolved"
 
       - name: Promote all production containers
@@ -1794,6 +1919,7 @@ jobs:
           IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
           ROLLBACK_TAG: ${{ inputs.rollback_tag }}
           CC_ENABLED: ${{ vars.UNIT_TALK_COMMAND_CENTER_ENABLED }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
         run: |
           # UTV2-1918: the `command-center` compose profile is activated here and
           # nowhere else. With the flag unset or not exactly 'true' this is the
@@ -1810,6 +1936,9 @@ jobs:
           if [ "${CC_ENABLED:-}" = 'true' ]; then
             compose_profile="--profile command-center"
             cc_rollback_flag="--command-center"
+            if [ "${CC_PUBLIC:-}" = 'true' ]; then
+              compose_profile="$compose_profile --profile command-center-public"
+            fi
           fi
 
           # UTV2-1922: this body used to assert three things before they were
@@ -1985,6 +2114,59 @@ jobs:
       #     itself release-tag- and image-verified) AND rejects the evidence
       #     outright if more than one container matches service+project, and
       #     verifies each service's exact image tag -- not service-label alone.
+      # Public Command Center edge. Caddy only reads its configuration at
+      # start, and is not recreated when a site file appears or changes, so it
+      # is reloaded here. `caddy reload` is atomic: an invalid configuration is
+      # rejected and the running one keeps serving. Then the edge is proven
+      # from the host itself: the gate answers, and an UNAUTHENTICATED request
+      # for a Command Center page is redirected to Google sign-in rather than
+      # served. Either failing fails the deploy.
+      - name: Reload edge and verify Command Center sign-in gate
+        env:
+          CC_ENABLED: ${{ vars.UNIT_TALK_COMMAND_CENTER_ENABLED }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
+          CC_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
+        run: |
+          set -eu
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
+          echo "caddy configuration reloaded"
+          if [ "${CC_ENABLED:-}" != 'true' ] || [ "${CC_PUBLIC:-}" != 'true' ]; then
+            echo "public Command Center edge is off; nothing further to verify"
+            exit 0
+          fi
+          for attempt in $(seq 1 12); do
+            if ssh "$DEPLOY_USER@$DEPLOY_HOST" "docker exec caddy wget -qO- http://command-center-auth:4180/ping >/dev/null 2>&1"; then
+              break
+            fi
+            if [ "$attempt" = 12 ]; then
+              echo "::error::The Command Center sign-in gate (command-center-auth) does not answer /ping on the Docker network."
+              exit 1
+            fi
+            sleep 5
+          done
+          # TLS issuance for a new hostname can take a moment; retry, and accept
+          # only a redirect to /oauth2/start. A 200 here would mean the
+          # Command Center is reachable without Google sign-in.
+          for attempt in $(seq 1 12); do
+            result=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+              "curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 --resolve '$CC_DOMAIN:443:127.0.0.1' -H 'Accept: text/html' 'https://$CC_DOMAIN/picks'" || true)
+            echo "attempt $attempt: GET https://$CC_DOMAIN/picks (no session) -> $result"
+            case "$result" in
+              302\ https://$CC_DOMAIN/oauth2/start*)
+                echo "Command Center edge verified: unauthenticated requests are sent to Google sign-in"
+                exit 0
+                ;;
+              200*)
+                echo "::error::https://$CC_DOMAIN/picks answered 200 with no session. The sign-in gate is NOT in front of the Command Center."
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Could not verify the Command Center sign-in redirect on https://$CC_DOMAIN (DNS, TLS issuance or the gate). Last result: $result"
+          exit 1
+
       - name: Confirm syndicate machine gate in production container
         env:
           IMAGE_TAG: ${{ inputs.image_tag || github.sha }}

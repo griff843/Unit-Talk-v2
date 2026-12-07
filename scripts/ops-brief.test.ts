@@ -4,17 +4,16 @@ import path from 'node:path';
 import test from 'node:test';
 
 const ROOT = process.cwd();
-const TSX = path.join(
-  ROOT,
-  'node_modules',
-  '.bin',
-  process.platform === 'win32' ? 'tsx.cmd' : 'tsx',
-);
+// Run tsx through the current node binary. Spawning node_modules/.bin/tsx.cmd
+// without a shell is refused on Windows (Node 18.20.2+/20.12.2+), which left
+// result.status null there; this form behaves the same on every platform.
+const NODE = process.execPath;
+const TSX_ARGS = ['--import', 'tsx'];
 
 test('ops:brief --static is a local-only compact snapshot with no external/live sections', () => {
   const result = spawnSync(
-    TSX,
-    [path.join(ROOT, 'scripts', 'ops-brief.ts'), '--static', '--json'],
+    NODE,
+    [...TSX_ARGS, path.join(ROOT, 'scripts', 'ops-brief.ts'), '--static', '--json'],
     {
       cwd: ROOT,
       encoding: 'utf8',
@@ -51,8 +50,8 @@ test('ops:brief --static is a local-only compact snapshot with no external/live 
 
 test('ops:brief --agent remains a compatibility alias for static mode', () => {
   const result = spawnSync(
-    TSX,
-    [path.join(ROOT, 'scripts', 'ops-brief.ts'), '--agent', '--json'],
+    NODE,
+    [...TSX_ARGS, path.join(ROOT, 'scripts', 'ops-brief.ts'), '--agent', '--json'],
     { cwd: ROOT, encoding: 'utf8' },
   );
 

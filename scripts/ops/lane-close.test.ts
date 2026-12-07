@@ -4736,3 +4736,76 @@ test('close_refused_on_main_checkout carries actionable remediation', () => {
   assert.match(remediation, /DIRECT_MAIN_BYPASS_POLICY\.md/);
   assert.match(remediation, /\.out\/worktrees\//);
 });
+
+// WORK-2026120301: push-triggered post-merge closeouts never pass --pr, so the
+// sync-file deletion must follow the trusted post-merge context, not only an
+// explicit trusted binding repair.
+async function runSyncRemovalCompletion(
+  flags: { trustedBindingRepair?: boolean; trustedPostMergeCloseout?: boolean },
+): Promise<{ syncExists: boolean; syncRemoved: boolean; worktree: string; calls: string[] }> {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'work-2026120301-'));
+  const manifest = createMissingBindingManifest();
+  const truthCheck = createTruthCheckResult({ issue_id: manifest.issue_id, tier: manifest.tier });
+  const syncPath = path.join(repoRoot, '.ops', 'sync', `${manifest.issue_id}.yml`);
+  fs.mkdirSync(path.dirname(syncPath), { recursive: true });
+  fs.writeFileSync(syncPath, `entities:
+  issues: [${manifest.issue_id}]
+`);
+  const calls: string[] = [];
+  try {
+    const completion = await completeSuccessfulLaneClose(manifest.issue_id, manifest, truthCheck, {
+      ...flags,
+      repoRoot,
+      finalizeManifest: () => ({ ...manifest, status: 'done', closed_at: '2026-12-03T12:00:00.000Z' }),
+      transitionLinear: async () => {
+        calls.push('linear');
+      },
+      beginLeaseRelease: () => ({ warnings: [], commit: () => undefined, rollback: () => undefined }),
+      releaseLocks: (issueId, branch) => {
+        calls.push(`locks:${issueId}:${branch}`);
+        return { warnings: [] };
+      },
+      cleanupWorktree: () => {
+        calls.push('worktree');
+        return 'removed';
+      },
+    });
+    return {
+      syncExists: fs.existsSync(syncPath),
+      syncRemoved: completion.sync_removed,
+      worktree: completion.worktree_cleanup,
+      calls,
+    };
+  } finally {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+  }
+}
+
+test('WORK-2026120301 trusted post-merge closeout without --pr removes the per-issue sync file', async () => {
+  const result = await runSyncRemovalCompletion({ trustedPostMergeCloseout: true });
+  assert.strictEqual(result.syncRemoved, true);
+  assert.strictEqual(result.syncExists, false);
+  // Worktree cleanup remains gated on an explicit trusted binding repair.
+  assert.strictEqual(result.worktree, 'not_requested');
+  assert.strictEqual(result.calls.includes('worktree'), false);
+});
+
+test('WORK-2026120301 an untrusted local close still keeps the per-issue sync file', async () => {
+  const result = await runSyncRemovalCompletion({});
+  assert.strictEqual(result.syncRemoved, false);
+  assert.strictEqual(result.syncExists, true);
+  assert.strictEqual(result.worktree, 'not_requested');
+});
+
+test('WORK-2026120301 main() passes the trusted post-merge context to completion', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'scripts', 'ops', 'lane-close.ts'), 'utf8');
+  const flat = source.replace(/\s+/g, ' ');
+  assert.ok(
+    flat.includes('trustedBindingRepair: Boolean(validatedPr), trustedPostMergeCloseout: trustedPostMerge,'),
+    'main() must pass the trusted post-merge context into completeSuccessfulLaneClose',
+  );
+  assert.ok(
+    flat.includes('if (options.trustedBindingRepair || options.trustedPostMergeCloseout) { const syncPath'),
+    'sync-file deletion must follow the trusted post-merge context',
+  );
+});
