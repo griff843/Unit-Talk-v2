@@ -1,5 +1,7 @@
 # Diff summary: WORK-2026112101
 
+MERGE_SHA: pending merge
+
 ## Evidence
 
 | File | Change |

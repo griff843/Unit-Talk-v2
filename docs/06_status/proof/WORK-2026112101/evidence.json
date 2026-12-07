@@ -6,23 +6,49 @@
   "static_proof": {
     "status": "PASS",
     "focused_tests": {
-      "discord_presentation": { "pass": 20, "fail": 0 },
-      "official_picks_embed": { "pass": 11, "fail": 0 },
-      "delivery_adapters": { "pass": 29, "fail": 0 },
-      "discord_design_system": { "pass": 15, "fail": 0 }
+      "discord_presentation": {
+        "pass": 20,
+        "fail": 0
+      },
+      "official_picks_embed": {
+        "pass": 11,
+        "fail": 0
+      },
+      "delivery_adapters": {
+        "pass": 29,
+        "fail": 0
+      },
+      "discord_design_system": {
+        "pass": 15,
+        "fail": 0
+      }
     },
     "regression_before": {
-      "main_discord_presentation": { "pass": 18, "fail": 2 }
+      "main_discord_presentation": {
+        "pass": 18,
+        "fail": 2
+      }
     },
     "mutations": {
-      "a_ignore_stated_line": { "fail": 1 },
-      "b_drop_spread_sign": { "fail": 1 },
-      "c_restore_at_marker": { "fail": 1 },
-      "d_underscore_run_line": { "fail": 1 }
+      "a_ignore_stated_line": {
+        "fail": 1
+      },
+      "b_drop_spread_sign": {
+        "fail": 1
+      },
+      "c_restore_at_marker": {
+        "fail": 1
+      },
+      "d_underscore_run_line": {
+        "fail": 1
+      }
     },
     "rendered_titles": "rendered-titles/",
     "commands": {
-      "ci verify": { "exit_code": 0, "sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d" }
+      "ci verify": {
+        "exit_code": 0,
+        "sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d"
+      }
     },
     "verified_source_sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d"
   },
@@ -32,13 +58,64 @@
     "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/44951807571/job/136991279214",
     "reason": "Pure domain formatting change; no new write path. Exact-head staging suite run green.",
     "row_counts": [
-      { "table": "distribution_outbox", "observed_count": 1, "status": "staging reset: rows deleted" },
-      { "table": "sports", "observed_count": 9, "status": "staging seed upserted" },
-      { "table": "cappers", "observed_count": 1, "status": "staging seed upserted" },
-      { "table": "market_families", "observed_count": 6, "status": "staging seed upserted" },
-      { "table": "selection_types", "observed_count": 3, "status": "staging seed upserted" },
-      { "table": "market_types", "observed_count": 133, "status": "staging seed upserted" }
-    ]
+      {
+        "table": "distribution_outbox",
+        "observed_count": 1,
+        "status": "staging reset: rows deleted"
+      },
+      {
+        "table": "sports",
+        "observed_count": 9,
+        "status": "staging seed upserted"
+      },
+      {
+        "table": "cappers",
+        "observed_count": 1,
+        "status": "staging seed upserted"
+      },
+      {
+        "table": "market_families",
+        "observed_count": 6,
+        "status": "staging seed upserted"
+      },
+      {
+        "table": "selection_types",
+        "observed_count": 3,
+        "status": "staging seed upserted"
+      },
+      {
+        "table": "market_types",
+        "observed_count": 133,
+        "status": "staging seed upserted"
+      }
+    ],
+    "queries": [
+      {
+        "table": "distribution_outbox",
+        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging reset: rows deleted, observed 1 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "sports",
+        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 9 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "cappers",
+        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 1 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "market_families",
+        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 6 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "selection_types",
+        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 3 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "market_types",
+        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 133 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      }
+    ],
+    "reconfirm_note": "Exact-head re-run: the staging DB proof job in CI on the current head (set-by-ci binding)."
   },
   "open_blockers": [
     "Lane manifest not yet bound (ops:lane-start needs SUPABASE_SERVICE_ROLE_KEY on Griff's machine)",
@@ -51,8 +128,8 @@
   "sha_binding": {
     "merge_sha": null,
     "verified_source_sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d",
-    "evidence_commit_sha": null,
-    "current_pr_head_sha": null,
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
     "sha_type": "verified_source_sha"
   },
   "execution_sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d"
