@@ -761,10 +761,12 @@ test('UTV2-1845: PT1 reports blocked_by_containment for the placeholder host', a
   assert.equal(sink.byId('PT1')?.status, 'blocked_by_containment');
 });
 
-test('UTV2-1845 inversion: a real but unreachable host still reports infra_error', async () => {
-  // This is the control. The .invalid TLD never resolves, so the ping fails for the same reason
-  // the placeholder ping fails -- and the outcome must still be infra_error, because the cause is
-  // an unreachable database and not containment.
+// WORK-2026120704 (Griff, 2026-12-07): this test asserted `infra_error` for an unreachable real
+// host, which refused T1 admission whenever the shared staging project was down. Staging is now
+// advisory and the required `verify` carries the throwaway-database proof, so an unreachable
+// staging host defers the live-DB obligation to closeout (G6) instead. It is still NOT reported
+// as containment: the two causes stay distinguishable in the token and the audit trail.
+test('WORK-2026120704: a real but unreachable staging host defers PT1 to CI, not containment', async () => {
   const sink = collectChecks();
   await runT1Checks(
     {
@@ -773,7 +775,31 @@ test('UTV2-1845 inversion: a real but unreachable host still reports infra_error
     } as never,
     sink.addCheck,
   );
-  assert.equal(sink.byId('PT1')?.status, 'infra_error');
+  assert.equal(sink.byId('PT1')?.status, 'deferred_to_ci');
+  assert.match(sink.byId('PT1')?.detail ?? '', /deferred to the throwaway-database proof/);
+});
+
+test('WORK-2026120704: PT1 deferred_to_ci admits like containment, and nothing else is relaxed', () => {
+  assert.equal(
+    resolveVerdict([
+      { id: 'PE1', status: 'pass', detail: '' },
+      { id: 'PT1', status: 'deferred_to_ci', detail: '' },
+    ]),
+    'PASS',
+  );
+  assert.equal(
+    resolveVerdict([
+      { id: 'PT1', status: 'deferred_to_ci', detail: '' },
+      { id: 'PE1', status: 'fail', detail: '' },
+    ]),
+    'FAIL',
+    'any other failing check still fails the verdict',
+  );
+  assert.equal(
+    resolveVerdict([{ id: 'PE2', status: 'deferred_to_ci', detail: '' }]),
+    'INFRA',
+    'only PT1 may defer; another check reporting it is refused',
+  );
 });
 
 test('UTV2-1845 inversion: an absent credential still fails, and is not containment', async () => {

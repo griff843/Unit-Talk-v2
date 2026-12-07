@@ -284,7 +284,10 @@ export interface CloseoutTruthGateInput {
  */
 export const T1_DEFERRAL_RECEIPT_CONTEXTS = [
   'verify',
-  'Writable DB proof (staging only)',
+  // WORK-2026120704: the throwaway-database producer replaced the staging producer as
+  // the DB proof `verify` depends on. Staging (`Writable DB proof (staging only)`) is
+  // advisory and is no longer part of the closeout receipt.
+  'DB proof (throwaway database)',
 ] as const;
 
 /**

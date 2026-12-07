@@ -1,0 +1,19 @@
+{
+  "schema": "ephemeral-db-coverage-gaps/v1",
+  "note": "WORK-2026120704: live suites the throwaway-database proof does not cover yet. A listed suite is reported, not enforced. A listed suite that starts passing FAILS the proof until it is removed here (ratchet), so this list can only shrink by evidence. Adding a suite here is a merge-authority change: it needs Griff's approval in the PR.",
+  "gaps": [
+    { "file": "apps/api/src/database-smoke.test.ts", "reason": "2 freshness tests assert isApprovedStagingTarget; the other 7 pass on the throwaway DB" },
+    { "file": "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts", "reason": "needs game_results rows written earlier in the run by the staging-pinned sgo-journey / odds-api suites" },
+    { "file": "apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts", "reason": "asserts isApprovedStagingTarget (file in WORK-2026120501's lock)" },
+    { "file": "apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts", "reason": "asserts isApprovedStagingTarget" },
+    { "file": "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts", "reason": "asserts assertStagingTarget when CI_FIXTURE_RUN_ID is set" },
+    { "file": "apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts", "reason": "asserts the staging URL literally" },
+    { "file": "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts", "reason": "asserts https: and the staging host" },
+    { "file": "apps/worker/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts", "reason": "asserts https: and the staging host" },
+    { "file": "apps/api/src/t1-proof-work-2026110302-artwork-metadata-live.test.ts", "reason": "asserts https: and the staging host" },
+    { "file": "apps/api/src/t1-proof-work-2026110309-submission-idempotency-live.test.ts", "reason": "asserts https: and the staging host" },
+    { "file": "apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts", "reason": "asserts https: and the staging host (file in WORK-2026120501's lock)" },
+    { "file": "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts", "reason": "asserts https: and the staging host (file in WORK-2026120501's and WORK-2026120701's locks)" },
+    { "file": "scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts", "reason": "asserts isApprovedStagingTarget" }
+  ]
+}

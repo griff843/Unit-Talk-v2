@@ -461,7 +461,9 @@ async function main(): Promise<number> {
           collectCheckedDocs(requireDocs, tier, linearState.labels),
           readmissionContext,
           checks.some(
-            (check) => check.id === 'PT1' && check.status === 'blocked_by_containment',
+            (check) =>
+              check.id === 'PT1'
+              && (check.status === 'blocked_by_containment' || check.status === 'deferred_to_ci'),
           ),
         ),
       );
@@ -1473,7 +1475,17 @@ export async function runT1Checks(
           + 'on this outcome is a PM decision -- see docs/governance/PT1_CONTAINMENT_ADMISSION_DECISION.md',
       );
     } else {
-      addCheck('PT1', 'infra_error', ping.detail);
+      // WORK-2026120704 (Griff, 2026-12-07): the shared staging project is advisory. The
+      // required `verify` context now carries the throwaway-database proof that CI runs for
+      // every PR, so an unreachable staging project (paused, NXDOMAIN, outage) no longer
+      // blocks T1 admission. The live-DB obligation is not waived: it moves to closeout,
+      // where G6 requires a green `verify` (and its throwaway-DB producer) at the merge SHA.
+      addCheck(
+        'PT1',
+        'deferred_to_ci',
+        `staging health ping failed (${ping.detail}); live-DB obligation deferred to the `
+          + 'throwaway-database proof in the required verify check, enforced at closeout by G6',
+      );
     }
   }
 
@@ -1623,7 +1635,9 @@ export function resolveVerdict(checks: CheckResult[]): PreflightVerdict {
   //     INFRA, so a future emitter cannot inherit this admission without its own review.
   //   - Nothing else is relaxed. The `fail` handling below is untouched, so every other
   //     applicable preflight check must still pass for this to reach PASS.
-  const containmentBlocked = checks.filter((check) => check.status === 'blocked_by_containment');
+  const containmentBlocked = checks.filter(
+    (check) => check.status === 'blocked_by_containment' || check.status === 'deferred_to_ci',
+  );
   if (containmentBlocked.some((check) => check.id !== 'PT1')) {
     return 'INFRA';
   }

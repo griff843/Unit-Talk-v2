@@ -303,7 +303,7 @@ export interface CheckResult {
   // refusal -- it is a check that cannot run because containment deliberately withholds its
   // input. It resolves to the same verdict as `infra_error` today; the separation exists so a
   // deliberate policy state stops being reported as a broken dependency.
-  status: 'pass' | 'fail' | 'skip' | 'waived' | 'infra_error' | 'blocked_by_containment';
+  status: 'pass' | 'fail' | 'skip' | 'waived' | 'infra_error' | 'blocked_by_containment' | 'deferred_to_ci';
   detail: string;
 }
 

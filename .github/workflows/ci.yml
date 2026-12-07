@@ -31,6 +31,10 @@ jobs:
   # names that were never provisioned. The environment created for this lane
   # uses CI_SUPABASE_PUBLISHABLE_KEY / CI_SUPABASE_SECRET_KEY. UTV2-1627 must
   # rebase onto this version rather than restore its own.
+  # ADVISORY since WORK-2026120704 (Griff, 2026-12-07): nothing required depends
+  # on this job. It remains the real-data check against the shared staging
+  # project (partition volume, PostgREST limits, timeouts) while that project is
+  # reachable; the required DB proof is `ephemeral-db-proof` below.
   staging-db-proof:
     name: Writable DB proof (staging only)
     runs-on: ubuntu-latest
@@ -162,11 +166,84 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # WORK-2026120704 (Griff, 2026-12-07): the DB proof the required `verify`
+  # depends on. Each run starts its own Supabase stack on the runner (loopback
+  # only), applies every migration, seeds the same synthetic reference rows
+  # staging uses, and runs the same live-suite list (`test:db` +
+  # `test:t1-proof:live`). Every suite not listed in
+  # scripts/ci/ephemeral-db/coverage-gaps.json must pass; a listed gap that
+  # starts passing fails until it is removed (ratchet). No environment, no
+  # secret, and no shared state, so PRs never queue behind or collide with one
+  # another. The shared staging proof above is advisory.
+  ephemeral-db-proof:
+    name: DB proof (throwaway database)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      UNIT_TALK_DB_PROOF_TARGET: ephemeral-loopback
+      SUPABASE_START_EXCLUDE: studio,imgproxy,edge-runtime,logflare,vector,supavisor
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start throwaway Supabase (applies every migration)
+        run: bash scripts/ci/ephemeral-db/start-stack.sh
+
+      - name: Write loopback-only local.env
+        run: bash scripts/ci/ephemeral-db/write-local-env.sh
+
+      - name: Assert loopback target
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
+
+      - name: Seed synthetic reference fixtures
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
+
+      - name: Run the live suites (gaps reported, everything else enforced)
+        run: |
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites \
+            --label required --out .out/ephemeral --strict \
+            --gaps scripts/ci/ephemeral-db/coverage-gaps.json \
+            --receipt .out/ephemeral/ephemeral-db-proof-receipt.json
+
+      - name: Scrub local.env
+        if: always()
+        run: rm -f local.env
+
+      - name: Upload throwaway-DB proof receipt (same-run artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ephemeral-db-proof-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .out/ephemeral/ephemeral-db-proof-receipt.json
+          if-no-files-found: error
+          retention-days: 30
+
   verify:
     runs-on: ubuntu-latest
-    # UTV2-1630: `verify` is a REQUIRED status check. It depends on the producer
-    # above and verifies that run's receipt, so a merge cannot proceed without a
-    # genuine staging DB proof bound to this exact run and SHA.
+    # UTV2-1630: `verify` is a REQUIRED status check. It depends on a DB proof
+    # producer and verifies that run's receipt, so a merge cannot proceed without
+    # a genuine DB proof bound to this exact run and SHA. WORK-2026120704
+    # (Griff, 2026-12-07): the producer is the throwaway-database proof above;
+    # `staging-db-proof` still runs but is advisory and is not a dependency.
     #
     # This job holds NO database credential of any kind. It does not bind an
     # environment, so `staging-ci` secrets are not released to it.
@@ -176,16 +253,16 @@ jobs:
     # check does not report red. That would invert the gate: a broken DB proof
     # would stop reporting instead of blocking. The job therefore always runs
     # and asserts the producer's result itself, as its very first step.
-    needs: staging-db-proof
+    needs: ephemeral-db-proof
     if: always()
     steps:
       - name: Assert the DB proof producer succeeded
         run: |
           set -euo pipefail
-          result="${{ needs.staging-db-proof.result }}"
-          echo "staging-db-proof result: $result"
+          result="${{ needs.ephemeral-db-proof.result }}"
+          echo "ephemeral-db-proof result: $result"
           if [ "$result" != "success" ]; then
-            echo "::error::staging-db-proof did not succeed ($result). The required verify context fails closed."
+            echo "::error::ephemeral-db-proof did not succeed ($result). The required verify context fails closed."
             exit 1
           fi
 
@@ -283,22 +360,20 @@ jobs:
       # The artifact name is scoped to this run and attempt, so a previous run's
       # receipt cannot be substituted, and `if-no-files-found: error` means a
       # deleted upload fails the required context rather than skipping it.
-      - name: Download staging DB proof receipt (this run)
+      - name: Download throwaway-DB proof receipt (this run)
         uses: actions/download-artifact@v4
         with:
-          name: utv2-1630-db-proof-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ephemeral-db-proof-receipt-${{ github.run_id }}-${{ github.run_attempt }}
           path: .out/receipt
           if-no-files-found: error
 
-      - name: Verify staging DB proof receipt
+      - name: Verify throwaway-DB proof receipt
         id: live_db
         run: |
           set -euo pipefail
-          pnpm exec tsx scripts/ci/verify-db-proof-receipt.ts \
-            --receipt .out/receipt/ci-db-proof-receipt.json \
-            --command "pnpm test:db" \
-            --expect-workflow "CI" \
-            --expect-job staging-db-proof
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts verify-receipt \
+            --receipt .out/receipt/ephemeral-db-proof-receipt.json \
+            --gaps scripts/ci/ephemeral-db/coverage-gaps.json
 
       - name: CI truth summary
         if: always()

@@ -3203,10 +3203,10 @@ test('G6 fails when the deferred receipt is not green -- the deferral is not sel
   const result = evaluateT1LiveDbPreconditionDeferral({
     precondition: 'deferred_to_ci',
     mergeSha: 'c'.repeat(40),
-    receiptChecks: { passed: false, missing: ['Writable DB proof (staging only)'] },
+    receiptChecks: { passed: false, missing: ['DB proof (throwaway database)'] },
   });
   assert.strictEqual(result.status, 'fail');
-  assert.match(result.detail, /Writable DB proof \(staging only\)/);
+  assert.match(result.detail, /DB proof \(throwaway database\)/);
 });
 
 test('G6 fails when the checks at the merge SHA could not be read', () => {

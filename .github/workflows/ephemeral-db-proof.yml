@@ -1,4 +1,4 @@
-name: Ephemeral DB proof (advisory)
+name: Ephemeral DB proof (upgrade + drills)
 
 # WORK-2026120704 — isolated per-PR database proof, run ALONGSIDE the required
 # merge gate. It is not a required check and changes nothing about `verify`,
@@ -10,8 +10,8 @@ name: Ephemeral DB proof (advisory)
 # run owns its database, PRs never wait on or interfere with each other: the
 # concurrency group is per PR.
 #
-# Evidence it produces (artifact `ephemeral-db-proof-*`):
-#   fresh    — empty DB, every migration, the full staging live-suite list
+# The fresh-install proof is REQUIRED and lives in ci.yml (`ephemeral-db-proof`,
+# feeding `verify`). This workflow carries the slower acceptance legs:
 #   upgrade  — base branch schema + data, then only this PR's new migrations,
 #              then the same suites (skipped with a notice when no migration changed)
 #   upgrade-mutation-check — proves the upgrade leg catches a breaking migration
@@ -36,8 +36,11 @@ env:
   SUPABASE_START_EXCLUDE: studio,imgproxy,edge-runtime,logflare,vector,supavisor
 
 jobs:
-  fresh:
-    name: Fresh install + live suites
+  strict-preview:
+    # Runs the exact strict command ci.yml's required producer runs, for pushes to
+    # the work-order branch, which ci.yml does not run on (pull_request + main only).
+    name: Strict throwaway-DB proof (preview of the required check)
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -55,32 +58,23 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: latest
-
-      - name: Start disposable Supabase (applies every migration)
-        run: bash scripts/ci/ephemeral-db/start-stack.sh
-
-      - name: Write loopback-only local.env
-        run: bash scripts/ci/ephemeral-db/write-local-env.sh
-
-      - name: Assert loopback target
-        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
-
-      - name: Seed synthetic reference fixtures
-        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
-
-      - name: Run the staging live-suite list against the disposable DB
-        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites --label fresh --out .out/ephemeral
-
-      - name: Scrub local.env
-        if: always()
+      - run: bash scripts/ci/ephemeral-db/start-stack.sh
+      - run: bash scripts/ci/ephemeral-db/write-local-env.sh
+      - run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
+      - run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
+      - name: Strict suites + receipt
+        run: |
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites \
+            --label required --out .out/ephemeral --strict \
+            --gaps scripts/ci/ephemeral-db/coverage-gaps.json \
+            --receipt .out/ephemeral/ephemeral-db-proof-receipt.json
+      - name: Verify the receipt the way verify does
+        run: |
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts verify-receipt \
+            --receipt .out/ephemeral/ephemeral-db-proof-receipt.json \
+            --gaps scripts/ci/ephemeral-db/coverage-gaps.json
+      - if: always()
         run: rm -f local.env
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ephemeral-db-proof-fresh-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .out/ephemeral
-          retention-days: 30
 
   upgrade:
     name: Upgrade from base schema + live suites

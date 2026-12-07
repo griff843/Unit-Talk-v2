@@ -13,7 +13,11 @@
  * Subcommands:
  *   assert                          refuse unless the target is the loopback ephemeral DB
  *   seed                            upsert the synthetic reference fixtures (same rows as staging)
- *   suites --out <dir> --label <l>  run every live suite file, write results.json + summary.md
+ *   suites --out <dir> --label <l> [--strict --gaps <file> --receipt <file>]
+ *                                   run every live suite file, write results.json + summary.md;
+ *                                   --strict enforces every suite not listed as a gap
+ *   verify-receipt --receipt <file> --gaps <file>
+ *                                   the required `verify` job's check of the same-run receipt
  *   inventory --since <iso> [--until <iso>] [--out <file>]
  *                                   rows per public table created in the window (direct SQL)
  *   cancel-drill --suite <file> --out <dir>
@@ -200,6 +204,122 @@ async function suites(args: string[]): Promise<void> {
   const md = markdown(label, results);
   writeFileSync(path.join(ROOT, out, `summary-${label}.md`), md);
   if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], md);
+
+  if (!args.includes('--strict')) return;
+  const gapsPath = flag(args, 'gaps');
+  const receiptPath = flag(args, 'receipt');
+  if (!gapsPath || !receiptPath) throw new Error('--strict needs --gaps and --receipt');
+  const gaps = loadGaps(path.join(ROOT, gapsPath));
+  const verdict = enforceCoverage(results, gaps, files);
+  const receipt = buildReceipt(results, gaps, verdict);
+  mkdirSync(path.dirname(path.join(ROOT, receiptPath)), { recursive: true });
+  writeFileSync(path.join(ROOT, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
+  const gapMd = `\n### Coverage gaps (reported, not enforced)\n\n${gaps.map((g) => `- \`${g.file}\`: ${g.reason}`).join('\n')}\n`;
+  if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], gapMd);
+  for (const problem of verdict.problems) console.error(`::error title=ephemeral DB proof::${problem}`);
+  if (!verdict.ok) process.exit(1);
+}
+
+export interface CoverageGap { file: string; reason: string }
+
+export function loadGaps(file: string): CoverageGap[] {
+  const parsed = JSON.parse(readFileSync(file, 'utf8')) as { schema?: string; gaps?: CoverageGap[] };
+  if (parsed.schema !== 'ephemeral-db-coverage-gaps/v1' || !Array.isArray(parsed.gaps)) {
+    throw new Error(`${file}: not an ephemeral-db-coverage-gaps/v1 document`);
+  }
+  for (const gap of parsed.gaps) {
+    if (!gap.file || !gap.reason) throw new Error(`${file}: every gap needs a file and a reason`);
+  }
+  return parsed.gaps;
+}
+
+/**
+ * Every suite not listed as a gap must pass with at least one test executed. A listed
+ * gap that passes is also a failure (ratchet): the list can only shrink by evidence,
+ * never silently hide a suite that already works. A gap naming a suite that is not in
+ * the live list is refused, so the list cannot carry stale entries.
+ */
+export function enforceCoverage(
+  results: Array<Pick<SuiteResult, 'file' | 'outcome' | 'pass'>>,
+  gaps: CoverageGap[],
+  suiteFiles: string[],
+): { ok: boolean; problems: string[]; enforced: number; covered: number } {
+  const problems: string[] = [];
+  const gapFiles = new Set(gaps.map((g) => g.file));
+  for (const gap of gaps) {
+    if (!suiteFiles.includes(gap.file)) problems.push(`gap ${gap.file} is not in the live suite list; remove it`);
+  }
+  let enforced = 0;
+  let covered = 0;
+  for (const file of suiteFiles) {
+    const r = results.find((x) => x.file === file);
+    if (!r) { problems.push(`${file} produced no result`); continue; }
+    if (gapFiles.has(file)) {
+      if (r.outcome === 'pass') problems.push(`${file} now passes on the throwaway database; remove it from coverage-gaps.json`);
+      continue;
+    }
+    enforced += 1;
+    if (r.outcome === 'pass' && r.pass > 0) covered += 1;
+    else problems.push(`${file} is enforced and did not pass (${r.outcome})`);
+  }
+  return { ok: problems.length === 0, problems, enforced, covered };
+}
+
+export const RECEIPT_SCHEMA = 'ephemeral-db-proof-receipt/v1';
+
+function buildReceipt(results: SuiteResult[], gaps: CoverageGap[], verdict: ReturnType<typeof enforceCoverage>) {
+  return {
+    schema: RECEIPT_SCHEMA,
+    verdict: verdict.ok ? 'pass' : 'fail',
+    sha: process.env['GITHUB_SHA'] ?? null,
+    run_id: process.env['GITHUB_RUN_ID'] ?? null,
+    run_attempt: process.env['GITHUB_RUN_ATTEMPT'] ?? null,
+    job: process.env['GITHUB_JOB'] ?? null,
+    target: 'loopback-ephemeral',
+    suites_enforced: verdict.enforced,
+    suites_covered: verdict.covered,
+    gaps: gaps.map((g) => g.file),
+    problems: verdict.problems,
+    results: results.map((r) => ({ file: r.file, outcome: r.outcome, tests: r.tests, pass: r.pass, fail: r.fail, skipped: r.skipped })),
+  };
+}
+
+/** The required `verify` job's check: the receipt is this run's, for this SHA, and passing. */
+export function checkReceipt(
+  receipt: Record<string, unknown>,
+  expected: { sha: string; runId: string; runAttempt: string; gaps: string[] },
+): string[] {
+  const problems: string[] = [];
+  if (receipt['schema'] !== RECEIPT_SCHEMA) problems.push(`schema is ${String(receipt['schema'])}, expected ${RECEIPT_SCHEMA}`);
+  if (receipt['sha'] !== expected.sha) problems.push(`receipt sha ${String(receipt['sha'])} is not ${expected.sha}`);
+  if (receipt['run_id'] !== expected.runId) problems.push(`receipt run ${String(receipt['run_id'])} is not this run ${expected.runId}`);
+  if (receipt['run_attempt'] !== expected.runAttempt) problems.push(`receipt attempt ${String(receipt['run_attempt'])} is not ${expected.runAttempt}`);
+  if (receipt['target'] !== 'loopback-ephemeral') problems.push('receipt target is not the loopback throwaway database');
+  if (receipt['verdict'] !== 'pass') problems.push(`receipt verdict is ${String(receipt['verdict'])}`);
+  const gaps = Array.isArray(receipt['gaps']) ? (receipt['gaps'] as string[]) : null;
+  if (!gaps || JSON.stringify([...gaps].sort()) !== JSON.stringify([...expected.gaps].sort())) {
+    problems.push('receipt gap list differs from coverage-gaps.json at this SHA');
+  }
+  if (typeof receipt['suites_covered'] !== 'number' || (receipt['suites_covered'] as number) < 1) {
+    problems.push('receipt covers no suite');
+  }
+  return problems;
+}
+
+function verifyReceipt(args: string[]): void {
+  const receiptPath = flag(args, 'receipt');
+  const gapsPath = flag(args, 'gaps');
+  if (!receiptPath || !gapsPath) throw new Error('verify-receipt needs --receipt and --gaps');
+  const receipt = JSON.parse(readFileSync(receiptPath, 'utf8')) as Record<string, unknown>;
+  const problems = checkReceipt(receipt, {
+    sha: process.env['GITHUB_SHA'] ?? '',
+    runId: process.env['GITHUB_RUN_ID'] ?? '',
+    runAttempt: process.env['GITHUB_RUN_ATTEMPT'] ?? '',
+    gaps: loadGaps(path.join(ROOT, gapsPath)).map((g) => g.file),
+  });
+  for (const p of problems) console.error(`::error title=throwaway DB receipt::${p}`);
+  if (problems.length > 0) process.exit(1);
+  console.log(`[ephemeral-proof] receipt ok: ${String(receipt['suites_covered'])} enforced suite(s) passed, ${(receipt['gaps'] as string[]).length} listed gap(s)`);
 }
 
 function psql(dbUrl: string, sql: string): string {
@@ -320,6 +440,7 @@ async function main(): Promise<void> {
   if (cmd === 'suites') return suites(args);
   if (cmd === 'inventory') return inventory(args);
   if (cmd === 'cancel-drill') return cancelDrill(args);
+  if (cmd === 'verify-receipt') return verifyReceipt(args);
   console.error('usage: ephemeral-proof.ts assert|seed|suites|inventory|cancel-drill');
   process.exit(2);
 }

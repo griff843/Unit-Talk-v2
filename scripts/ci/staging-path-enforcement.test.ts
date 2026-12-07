@@ -272,29 +272,34 @@ test('M26/M28/M29: artifact name is run+attempt scoped on upload AND download', 
 
 const CI_YML = readRepo('.github/workflows/ci.yml');
 
-test('the required verify job depends on the staging DB proof producer', () => {
+// WORK-2026120704 (Griff, 2026-12-07): the required `verify` now depends on the
+// throwaway-database producer (`ephemeral-db-proof`); the staging producer is advisory.
+// These two tests previously pinned `needs: staging-db-proof` and the staging receipt.
+// The properties they protect are unchanged and re-asserted for the new producer: verify
+// fails closed on a failed producer, and it verifies a SAME-RUN, run+attempt-scoped
+// receipt whose absence fails rather than skips.
+test('the required verify job depends on the DB proof producer (throwaway database)', () => {
   assert.match(CI_YML, /^\s+verify:/mu, 'the required context job must be named verify');
   assert.match(
     CI_YML,
-    /needs:\s*staging-db-proof/,
+    /needs:\s*ephemeral-db-proof/,
     'verify must depend on the producer, so a failed DB proof fails the required context',
   );
+  assert.match(CI_YML, /needs\.ephemeral-db-proof\.result/, 'verify must assert the producer result itself');
 });
 
 test('verify downloads and verifies the SAME-RUN receipt', () => {
   assert.match(
     CI_YML,
-    /utv2-1630-db-proof-receipt-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/,
+    /ephemeral-db-proof-receipt-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/,
     'the artifact must be run+attempt scoped so a previous run cannot be substituted',
   );
   assert.match(CI_YML, /if-no-files-found:\s*error/, 'a missing receipt must fail, not skip');
   assert.match(
     CI_YML,
-    /verify-db-proof-receipt\.ts/,
+    /ephemeral-proof\.ts verify-receipt/,
     'verify must run the receipt verifier — removing it is what this test catches',
   );
-  assert.match(CI_YML, /--expect-job\s+staging-db-proof/);
-  assert.match(CI_YML, /--expect-workflow\s+"CI"/);
 });
 
 test('only the producer job holds database credentials', () => {
