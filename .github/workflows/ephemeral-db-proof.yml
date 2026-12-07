@@ -192,12 +192,20 @@ jobs:
           echo "$files" > "$GITHUB_WORKSPACE/.out/ephemeral/production-suites.txt"
           : > "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
           # Each outcome is RECORDED, not swallowed: the next step fails closed on it.
+          # A suite counts as pass only if it exited 0, ran at least one test, and
+          # skipped, failed and cancelled none: the exit status alone is not trusted.
           for f in $files; do
-            if CI_FIXTURE_RUN_ID="ephemeral-populate-${GITHUB_RUN_ID}" timeout 900 pnpm exec tsx --test "$f" >/dev/null 2>&1; then
+            log="$GITHUB_WORKSPACE/.out/ephemeral/populate-$(printf '%s' "$f" | tr '/' '_').log"
+            rc=0
+            CI_FIXTURE_RUN_ID="ephemeral-populate-${GITHUB_RUN_ID}" timeout 900 pnpm exec tsx --test "$f" >"$log" 2>&1 || rc=$?
+            count() { { grep -oE "^# $1 [0-9]+" "$log" || true; } | tail -1 | awk '{print $3}'; }
+            tests=$(count tests); passed=$(count pass); skipped=$(count skipped); failed=$(count fail); cancelled=$(count cancelled)
+            if [ "$rc" -eq 0 ] && [ "${tests:-0}" -gt 0 ] && [ "${passed:-0}" -eq "${tests:-0}" ] \
+               && [ "${skipped:-0}" -eq 0 ] && [ "${failed:-0}" -eq 0 ] && [ "${cancelled:-0}" -eq 0 ]; then
               echo "pass $f" >> "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
             else
               echo "fail $f" >> "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
-              echo "populate: $f did not pass on production code"
+              echo "populate: $f did not pass on production code (exit $rc, tests ${tests:-0}, pass ${passed:-0}, skipped ${skipped:-0}, fail ${failed:-0})"
             fi
           done
           rm -f /tmp/release/local.env

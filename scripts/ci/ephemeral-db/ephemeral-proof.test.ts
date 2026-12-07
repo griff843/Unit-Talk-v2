@@ -177,3 +177,41 @@ test('cancellation drill latency import is a single NODE_OPTIONS token that dela
   assert.match(src, /globalThis\.fetch=/u);
   assert.match(src, /DRILL_FETCH_DELAY_MS/u);
 });
+
+test('a partly skipped suite or a suite that ran no tests is not a pass, and the gate fails on it', () => {
+  const partly = '# tests 4\n# pass 3\n# skipped 1\n# fail 0\n# cancelled 0\n';
+  assert.equal(classifySuite(partly, 0, parseNodeTestSummary(partly)).outcome, 'skipped-some');
+  const empty = '# tests 0\n# pass 0\n# fail 0\n';
+  assert.equal(classifySuite(empty, 0, parseNodeTestSummary(empty)).outcome, 'error');
+  const full = '# tests 4\n# pass 4\n# skipped 0\n# fail 0\n# cancelled 0\n';
+  assert.equal(classifySuite(full, 0, parseNodeTestSummary(full)).outcome, 'pass');
+  const v = gate([result('a.test.ts', 'skipped-some'), result('b.test.ts', 'error')], { must_pass: ['a.test.ts', 'b.test.ts'], known_gaps: {} });
+  assert.deepEqual(v.regressions.map((r) => r.file), ['a.test.ts', 'b.test.ts']);
+});
+
+test('population_exempt narrows only the population requirement, never the gate', () => {
+  const b: Baseline = { ...popBaseline, populated_known_gaps: {}, population_exempt: { 'p.test.ts': 'production copy is staging-pinned' } };
+  const results = new Map<string, 'pass' | 'fail'>([['a.test.ts', 'pass'], ['p.test.ts', 'fail']]);
+  const v = assessPopulation({ picks: 88, settlement_records: 42 }, results, ['a.test.ts', 'p.test.ts'], b);
+  assert.equal(v.ok, true);
+  assert.deepEqual(v.notices, []);
+  // The same suite failing on the PR head is still a regression on both legs.
+  for (const populated of [false, true]) {
+    const g = gate([result('a.test.ts', 'pass'), result('p.test.ts', 'fail'), result('new-since-prod.test.ts', 'pass')], b, { populated });
+    assert.deepEqual(g.regressions.map((r) => r.file), ['p.test.ts']);
+  }
+  // A stale exemption is reported; an exemption outside must_pass is refused.
+  const stale = assessPopulation({ picks: 88, settlement_records: 42 }, new Map([['a.test.ts', 'pass' as const], ['p.test.ts', 'pass' as const]]), ['a.test.ts', 'p.test.ts'], b);
+  assert.match((stale.notices ?? []).join('\n'), /p\.test\.ts now passes on production code/u);
+  const widened = assessPopulation({ picks: 88, settlement_records: 42 }, results, ['a.test.ts', 'p.test.ts'], { ...b, population_exempt: { 'x.test.ts': 'not gated' } });
+  assert.equal(widened.ok, false);
+  assert.match(widened.problems.join('\n'), /x\.test\.ts is not in must_pass/u);
+});
+
+test('committed baseline enforces every live suite on both legs with no excusal', () => {
+  const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
+  assert.equal(baseline.must_pass.length, 34);
+  assert.deepEqual(baseline.known_gaps, {});
+  assert.deepEqual(baseline.populated_known_gaps ?? {}, {});
+  for (const f of Object.keys(baseline.population_exempt ?? {})) assert.ok(baseline.must_pass.includes(f), `${f} must be in must_pass`);
+});

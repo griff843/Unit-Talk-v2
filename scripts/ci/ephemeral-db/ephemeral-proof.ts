@@ -65,7 +65,8 @@ export interface SuiteResult {
   skipped: number;
   cancelled: number;
   duration_ms: number;
-  outcome: 'pass' | 'fail' | 'skipped-all' | 'error';
+  /** pass = at least one test ran and every test passed: no skips, no failures, no cancellations. */
+  outcome: 'pass' | 'fail' | 'skipped-all' | 'skipped-some' | 'error';
   /** Failure text that names the staging project or demands https/staging: pinned, not broken. */
   pinned_to_staging: boolean;
   first_failure: string | null;
@@ -83,9 +84,18 @@ export interface Baseline {
   populated_known_gaps?: Record<string, string>;
   /** Fail-closed population floors for the upgrade leg. */
   population?: { min_rows: Record<string, number> };
+  /**
+   * must_pass suites whose copy AT THE PRODUCTION SHA cannot target the disposable
+   * database (its target guard predates the change that re-pointed it), with the
+   * reason. Exempts only the population requirement that the production copy pass
+   * while seeding the upgrade leg. It never excuses the gate: the PR-head copy is
+   * still gated on both legs. An exemption whose suite passes during population is
+   * reported as stale, so it is removed once production catches up.
+   */
+  population_exempt?: Record<string, string>;
 }
 
-export interface PopulationVerdict { ok: boolean; problems: string[] }
+export interface PopulationVerdict { ok: boolean; problems: string[]; notices?: string[] }
 
 /**
  * Fail-closed check that the upgrade leg's DB really holds representative data
@@ -114,12 +124,21 @@ export function assessPopulation(
     if (!populateResults.has(file)) problems.push(`no population result recorded for production suite ${file} (partial results)`);
   }
   const excused = baseline.populated_known_gaps ?? {};
+  const exempt = baseline.population_exempt ?? {};
+  const notices: string[] = [];
+  for (const file of Object.keys(exempt)) {
+    if (!baseline.must_pass.includes(file)) problems.push(`population_exempt ${file} is not in must_pass (an exemption may only narrow population, never widen the gate)`);
+  }
   for (const file of baseline.must_pass) {
     if (!productionSuites.includes(file) || file in excused) continue;
     const outcome = populateResults.get(file);
-    if (outcome !== 'pass') problems.push(`population suite ${file} ${outcome === 'fail' ? 'FAILED' : 'did not run'} on production code`);
+    if (file in exempt) {
+      if (outcome === 'pass') notices.push(`population_exempt ${file} now passes on production code: remove the exemption`);
+      continue;
+    }
+    if (outcome !== 'pass') problems.push(`population suite ${file} ${outcome === 'fail' ? 'FAILED (failed, skipped, or ran no tests)' : 'did not run'} on production code`);
   }
-  return { ok: problems.length === 0, problems };
+  return { ok: problems.length === 0, problems, notices };
 }
 
 export interface GateVerdict {
@@ -195,13 +214,17 @@ export function classifySuite(output: string, exitCode: number | null, counts: R
   const errorLine =
     output.split('\n').find((line) => /AssertionError|Error:|error:/u.test(line))?.trim().slice(0, 300) ?? null;
   const failed = exitCode !== 0 || counts.fail > 0 || counts.cancelled > 0;
-  const outcome: SuiteResult['outcome'] = counts.tests === 0 && exitCode !== 0
+  // A gated suite passes only when it ran at least one test and every test passed.
+  // An exit-zero run with no tests, or one that skipped any test, is not a pass.
+  const outcome: SuiteResult['outcome'] = counts.tests === 0
     ? 'error'
     : failed
       ? 'fail'
-      : counts.tests > 0 && counts.skipped === counts.tests
+      : counts.skipped === counts.tests
         ? 'skipped-all'
-        : 'pass';
+        : counts.skipped > 0 || counts.pass !== counts.tests
+          ? 'skipped-some'
+          : 'pass';
   const pinned = failed && PIN_SIGNALS.some((re) => re.test(output));
   return { outcome, pinned_to_staging: pinned, first_failure: failed ? (errorLine ?? failing?.trim() ?? null) : null };
 }
@@ -281,7 +304,7 @@ function markdown(label: string, results: SuiteResult[]): string {
   const lines = [
     `## Ephemeral DB proof — ${label}`,
     '',
-    `Suites: ${results.length} · pass ${results.filter((r) => r.outcome === 'pass').length} · fail ${results.filter((r) => r.outcome === 'fail' || r.outcome === 'error').length} (pinned to staging ${results.filter((r) => r.pinned_to_staging).length}) · all-skipped ${results.filter((r) => r.outcome === 'skipped-all').length}`,
+    `Suites: ${results.length} · pass ${results.filter((r) => r.outcome === 'pass').length} · fail ${results.filter((r) => r.outcome === 'fail' || r.outcome === 'error').length} (pinned to staging ${results.filter((r) => r.pinned_to_staging).length}) · all-skipped ${results.filter((r) => r.outcome === 'skipped-all').length} · partly-skipped ${results.filter((r) => r.outcome === 'skipped-some').length}`,
     `Tests: ${sum('tests')} · pass ${sum('pass')} · fail ${sum('fail')} · skipped ${sum('skipped')}`,
     '',
     '| Suite | Outcome | Tests | Pass | Fail | Skip | Pinned | First failure |',
@@ -372,11 +395,12 @@ async function populationAssert(args: string[]): Promise<void> {
   const verdict = assessPopulation(rows, populateResults, productionSuites, baseline);
   mkdirSync(path.join(ROOT, out), { recursive: true });
   writeFileSync(path.join(ROOT, out, 'population.json'), `${JSON.stringify({ rows, populate_results: Object.fromEntries(populateResults), ...verdict }, null, 2)}\n`);
-  const md = [`### Population assertion (upgrade leg)`, '', verdict.ok ? 'PASS: production-code population meets every floor and every gated suite passed during population.' : `FAIL: ${verdict.problems.length} problem(s).`,
-    ...verdict.problems.map((p) => `- ${p}`), '', '| table | rows | floor |', '|---|---:|---:|',
+  const md = [`### Population assertion (upgrade leg)`, '', verdict.ok ? `PASS: production-code population meets every floor and every gated suite passed during population${Object.keys(baseline.population_exempt ?? {}).length ? ` (${Object.keys(baseline.population_exempt ?? {}).length} suite(s) exempt from population only, still gated on this leg from the PR head)` : ''}.` : `FAIL: ${verdict.problems.length} problem(s).`,
+    ...verdict.problems.map((p) => `- ${p}`), ...(verdict.notices ?? []).map((n) => `- notice: ${n}`), '', '| table | rows | floor |', '|---|---:|---:|',
     ...Object.entries(baseline.population?.min_rows ?? {}).map(([t, min]) => `| ${t} | ${rows[t] ?? 0} | ${min} |`)].join('\n');
   if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], `${md}\n`);
   console.log(md);
+  for (const n of verdict.notices ?? []) console.log(`::notice title=ephemeral-db population::${n}`);
   if (!verdict.ok) {
     for (const p of verdict.problems) console.log(`::error title=ephemeral-db population::${p}`);
     process.exit(1);

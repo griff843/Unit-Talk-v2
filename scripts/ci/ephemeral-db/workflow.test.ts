@@ -75,3 +75,11 @@ test('the upgrade leg asserts population fail-closed and a negative control prov
   }
   assert.match(up, /--production-suites \.out\/ephemeral\/production-suites\.txt/u);
 });
+
+test('population records a pass only when tests ran and none skipped, failed or were cancelled', () => {
+  const up = (doc.jobs['upgrade']?.steps ?? []).map((s) => s.run ?? '').join('\n');
+  assert.match(up, /"\$\{tests:-0\}" -gt 0/u, 'a population run with no tests must not count as pass');
+  assert.match(up, /"\$\{skipped:-0\}" -eq 0/u, 'a population run with skipped tests must not count as pass');
+  assert.match(up, /"\$\{passed:-0\}" -eq "\$\{tests:-0\}"/u, 'every population test must pass');
+  assert.doesNotMatch(up, /tsx --test "\$f" >\/dev\/null 2>&1; then/u, 'the exit status alone must not decide a population pass');
+});
