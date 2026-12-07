@@ -127,12 +127,13 @@ async function seed(): Promise<void> {
   // database has none, so a write fails with "no partition ... found for row".
   // Create the same kind of window through the schema's own maintenance function.
   const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
-  const { data, error } = await client.rpc('ensure_provider_offer_history_partitions', {
-    p_start_day: day(-PARTITION_DAYS_BACK),
-    p_end_day: day(PARTITION_DAYS_AHEAD),
-  });
-  if (error) throw new Error(`[ephemeral-proof] provider_offer_history partitions: ${error.message}`);
-  console.log(`[ephemeral-proof] provider_offer_history partitions ensured: ${Array.isArray(data) ? data.length : 0} (${day(-PARTITION_DAYS_BACK)}..${day(PARTITION_DAYS_AHEAD)})`);
+  // The function creates tables, which the service role may not do; call it as the
+  // local stack's own superuser over the loopback DB URL the guard already checked.
+  const created = psql(
+    dbUrl(e),
+    `select count(*) from public.ensure_provider_offer_history_partitions('${day(-PARTITION_DAYS_BACK)}'::date, '${day(PARTITION_DAYS_AHEAD)}'::date)`,
+  );
+  console.log(`[ephemeral-proof] provider_offer_history partitions ensured: ${created} (${day(-PARTITION_DAYS_BACK)}..${day(PARTITION_DAYS_AHEAD)})`);
 }
 
 function runSuite(file: string, runId: string): Promise<{ code: number | null; output: string; ms: number }> {
