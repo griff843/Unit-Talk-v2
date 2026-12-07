@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/control__work-2026102202/.out/worktrees/codex__work-2026102202-vip-checkout-cta-gated",
   "branch": "codex/work-2026102202-vip-checkout-cta-gated",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "840a292597339885d44d58cd60d18bd5f56f8010",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1772",
   "files_changed": [],
   "file_scope_lock": [
@@ -24,14 +24,22 @@
     "docs/06_status/proof/WORK-2026102202/verification.md",
     "docs/06_status/proof/WORK-2026102202/model-routing.json"
   ],
-  "status": "started",
+  "status": "done",
   "started_at": "2026-10-22T09:36:07.221Z",
-  "heartbeat_at": "2026-10-22T09:36:07.221Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-07T16:15:11.622Z",
+  "closed_at": "2026-12-07T16:15:11.622Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026102202-vip-checkout-cta-gated.json",
   "created_by": "codex-cli",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-07T16:15:07.644Z",
+      "verdict": "pass",
+      "merge_sha": "840a292597339885d44d58cd60d18bd5f56f8010",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "model_routing": {
     "profile": "codex-sol-medium",

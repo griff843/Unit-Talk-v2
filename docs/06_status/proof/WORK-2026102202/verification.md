@@ -1,6 +1,6 @@
 # PROOF: WORK-2026102202
 
-MERGE_SHA: pending merge
+MERGE_SHA: 840a292597339885d44d58cd60d18bd5f56f8010
 
 Issue: WORK-2026102202
 
@@ -68,7 +68,7 @@ No deployment, publication, environment enablement, or production access was per
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 840a292597339885d44d58cd60d18bd5f56f8010
 
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1772
 
