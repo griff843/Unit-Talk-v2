@@ -1,0 +1,53 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120602",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120602-readiness-ledger-off-main",
+  "branch": "claude/work-2026120602-readiness-ledger-off-main",
+  "base_branch": "main",
+  "commit_sha": "4c067851a063d0af2e924e77e3b5d88c02d22572",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1881",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/readiness-refresh.yml",
+    ".github/workflows/readiness-regression-gate.yml",
+    ".ops/work/WORK-2026120602.md",
+    "scripts/ci/readiness-refresh-workflow.test.ts",
+    "scripts/ci/readiness-refresh-workflow.ts",
+    "scripts/ops/readiness-ledger-store.test.ts",
+    "scripts/ops/readiness-ledger-store.ts",
+    "scripts/ops/readiness-refresh.test.ts",
+    "scripts/ops/readiness-refresh.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026120602/diff-summary.md",
+    "docs/06_status/proof/WORK-2026120602/evidence.json",
+    "docs/06_status/proof/WORK-2026120602/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-06T23:19:58.678Z",
+  "heartbeat_at": "2026-12-07T18:46:41.097Z",
+  "closed_at": "2026-12-07T18:46:41.097Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026120602-readiness-ledger-off-main.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-07T18:46:38.638Z",
+      "verdict": "pass",
+      "merge_sha": "4c067851a063d0af2e924e77e3b5d88c02d22572",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120602-readiness-ledger-off-main",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
