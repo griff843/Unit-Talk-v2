@@ -87,6 +87,7 @@ import type {
   ProviderOfferMergeInput,
   ProviderOfferMergeResult,
   ProviderOfferRepository,
+  ProviderOfferEventScope,
   ScopedProviderOfferLookup,
   ProviderOfferStageInput,
   ProviderOfferStageResult,
@@ -1864,9 +1865,19 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       .sort((left, right) => left.created_at.localeCompare(right.created_at));
   }
 
-  async listByProvider(providerKey: string): Promise<ProviderOfferRecord[]> {
+  async listByProvider(
+    providerKey: string,
+    scope?: ProviderOfferEventScope,
+  ): Promise<ProviderOfferRecord[]> {
     return Array.from(this.offers.values())
-      .filter((offer) => offer.provider_key === providerKey)
+      .filter(
+        (offer) =>
+          offer.provider_key === providerKey &&
+          (!scope ||
+            (offer.provider_event_id === scope.providerEventId &&
+              Date.parse(offer.snapshot_at ?? '') >= Date.parse(scope.snapshotAtOrAfter) &&
+              Date.parse(offer.snapshot_at ?? '') <= Date.parse(scope.snapshotAtOrBefore))),
+      )
       .sort((left, right) =>
         compareProviderOfferRecordsDescending(left, right),
       );
@@ -5825,14 +5836,25 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     return data ?? [];
   }
 
-  async listByProvider(providerKey: string): Promise<ProviderOfferRecord[]> {
-    const { data, error } = await (fromUntyped(
-      this.client,
-      'provider_offer_history',
-    )
+  async listByProvider(
+    providerKey: string,
+    scope?: ProviderOfferEventScope,
+  ): Promise<ProviderOfferRecord[]> {
+    let query = fromUntyped(this.client, 'provider_offer_history')
       .select('*')
-      .eq('provider_key', providerKey)
-      .order('snapshot_at', { ascending: false }) as unknown as Promise<{
+      .eq('provider_key', providerKey);
+    if (scope) {
+      // The snapshot_at bounds are what let Postgres prune daily partitions at
+      // plan time. Unbounded, planning alone opens every partition and its
+      // indexes, which is what tripped the 8 s PostgREST statement_timeout.
+      query = query
+        .eq('provider_event_id', scope.providerEventId)
+        .gte('snapshot_at', scope.snapshotAtOrAfter)
+        .lte('snapshot_at', scope.snapshotAtOrBefore);
+    }
+    const { data, error } = await (query.order('snapshot_at', {
+      ascending: false,
+    }) as unknown as Promise<{
       data: ProviderOfferRecord[] | null;
       error: { message: string } | null;
     }>);

@@ -858,13 +858,32 @@ function readEventStartTime(event: { event_date: string; metadata: Record<string
     : `${event.event_date}T23:59:59Z`;
 }
 
+/**
+ * How far before an event's start the market-mismatch diagnostic looks for
+ * offers. Every sport's pre-game offers fall well inside it.
+ */
+const MARKET_MISMATCH_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
+
 async function logMarketMismatchIfNeeded(
   pick: PickRecord,
   eventContext: PickEventContext,
   providerOffers: ProviderOfferRepository,
   logger: Pick<Console, 'warn'> | undefined,
 ): Promise<string[]> {
-  const offers = await providerOffers.listByProvider('sgo');
+  // Bounded to this event and a window ending at its start. The snapshot_at <=
+  // eventStartTime predicate is the same one applied below; the lower bound lets
+  // Postgres prune daily partitions instead of planning against all of them.
+  const eventStartMs = Date.parse(eventContext.eventStartTime);
+  if (!Number.isFinite(eventStartMs)) {
+    return [];
+  }
+  const offers = await providerOffers.listByProvider('sgo', {
+    providerEventId: eventContext.providerEventId,
+    snapshotAtOrAfter: new Date(
+      eventStartMs - MARKET_MISMATCH_LOOKBACK_MS,
+    ).toISOString(),
+    snapshotAtOrBefore: new Date(eventStartMs).toISOString(),
+  });
   const relatedOffers = offers.filter(
     (offer): offer is ClvComparableOffer =>
       isClvComparableOffer(offer) &&

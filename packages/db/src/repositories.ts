@@ -652,6 +652,15 @@ export interface ClosingLineLookupCriteria {
   bookmakerKey?: string | null;
 }
 
+/** One event's offers within an inclusive snapshot_at window, for partition-prunable reads. */
+export interface ProviderOfferEventScope {
+  providerEventId: string;
+  /** Inclusive lower bound on snapshot_at (ISO timestamp). */
+  snapshotAtOrAfter: string;
+  /** Inclusive upper bound on snapshot_at (ISO timestamp). */
+  snapshotAtOrBefore: string;
+}
+
 /**
  * UTV2-1898: the complete scope a provider offer must match to back a pick.
  * See {@link ProviderOfferRepository.findLatestScopedOffer}.
@@ -708,7 +717,15 @@ export interface ProviderOfferRepository {
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
   listAll(): Promise<ProviderOfferRecord[]>;
-  listByProvider(providerKey: string): Promise<ProviderOfferRecord[]>;
+  /**
+   * Without `scope` this reads every partition of provider_offer_history, so its
+   * planning cost grows with the partition count. Callers on a hot path pass
+   * `scope`: the snapshot_at bounds let Postgres prune partitions at plan time.
+   */
+  listByProvider(
+    providerKey: string,
+    scope?: ProviderOfferEventScope,
+  ): Promise<ProviderOfferRecord[]>;
   /**
    * Returns offers with snapshot_at >= since, ordered by snapshot_at descending.
    * An optional limit caps the result set as a safety net (default: 10 000).
