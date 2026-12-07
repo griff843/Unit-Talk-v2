@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+// WORK-2026120602: also run the ledger-store tests inside test:ops (they are
+// wired through readiness-regression-gate.yml; package.json is held by another lane).
+import './readiness-ledger-store.test.js';
 import {
   CANONICAL_LEDGER_PATH,
   collectLedger,
@@ -15,6 +18,9 @@ import {
   probeDeadLetterCount,
   SELECT_PAGE_SIZE,
   probeDeploySha,
+  probeCiVerify,
+  resolveEffectiveMainHead,
+  LEDGER_BOT_EMAIL,
   probeIngestorHealth,
   probeWorkerOutboxHealth,
   bucketStaleProcessingRows,
@@ -27,6 +33,7 @@ import {
   type ReadinessDimension,
   type ReadOnlyDb,
   type WorkflowRun,
+  type BranchCommit,
 } from './readiness-refresh.js';
 
 const NOW = new Date('2026-07-30T12:00:00.000Z');
@@ -852,4 +859,151 @@ test('proof coverage counts only lanes closed inside the window and needs a merg
 
 test('the canonical ledger path is the one the gate reads', () => {
   assert.equal(CANONICAL_LEDGER_PATH, 'docs/06_status/readiness/readiness-score.json');
+});
+
+// ── WORK-2026120602: "main HEAD" means the newest non-ledger commit ──────────
+
+const CODE_SHA = 'c'.repeat(40);
+const LEDGER_SHA_1 = '1'.repeat(40);
+const LEDGER_SHA_2 = '2'.repeat(40);
+
+function ledgerCommit(sha: string): BranchCommit {
+  return { sha, message: 'ops(readiness): refresh ledger [skip ci]', author_email: LEDGER_BOT_EMAIL };
+}
+
+/** main = CODE_SHA, then two bot ledger commits on top (tip = LEDGER_SHA_2). */
+function ledgerTopped(overrides: Partial<GithubReader> = {}, files: Record<string, string[]> = {}): GithubReader {
+  return stubGithub({
+    async headSha() {
+      return LEDGER_SHA_2;
+    },
+    async recentCommits() {
+      return [
+        ledgerCommit(LEDGER_SHA_2),
+        ledgerCommit(LEDGER_SHA_1),
+        { sha: CODE_SHA, message: 'feat: merged PR (#1)', author_email: 'dev@example.invalid' },
+      ];
+    },
+    async commitFiles(sha) {
+      return files[sha] ?? [CANONICAL_LEDGER_PATH];
+    },
+    ...overrides,
+  });
+}
+
+test('effective main head skips bot ledger-only commits and keeps the raw tip on record', async () => {
+  const head = await resolveEffectiveMainHead(ledgerTopped());
+  assert.equal(head.tip_sha, LEDGER_SHA_2);
+  assert.equal(head.effective_sha, CODE_SHA);
+  assert.deepEqual(head.skipped_ledger_commits, [LEDGER_SHA_2, LEDGER_SHA_1]);
+  assert.deepEqual(head.equivalent_shas, [CODE_SHA, LEDGER_SHA_2, LEDGER_SHA_1]);
+});
+
+test('effective main head is fail-closed: a ledger-titled commit touching any other file is not skipped', async () => {
+  const head = await resolveEffectiveMainHead(
+    ledgerTopped({}, { [LEDGER_SHA_1]: [CANONICAL_LEDGER_PATH, 'apps/api/src/server.ts'] }),
+  );
+  assert.equal(head.effective_sha, LEDGER_SHA_1);
+  assert.deepEqual(head.skipped_ledger_commits, [LEDGER_SHA_2]);
+});
+
+test('effective main head is fail-closed: a ledger-titled commit from a non-bot author is not skipped', async () => {
+  const head = await resolveEffectiveMainHead(
+    ledgerTopped({
+      async recentCommits() {
+        return [{ ...ledgerCommit(LEDGER_SHA_2), author_email: 'someone@example.invalid' }, ledgerCommit(LEDGER_SHA_1)];
+      },
+    }),
+  );
+  assert.equal(head.effective_sha, LEDGER_SHA_2);
+  assert.deepEqual(head.skipped_ledger_commits, []);
+});
+
+test('effective main head falls back to the raw tip when commits cannot be listed or the listing raced', async () => {
+  const noListing = await resolveEffectiveMainHead(stubGithub());
+  assert.equal(noListing.effective_sha, 'a'.repeat(40));
+  const raced = await resolveEffectiveMainHead(
+    ledgerTopped({
+      async headSha() {
+        return 'f'.repeat(40);
+      },
+    }),
+  );
+  assert.equal(raced.effective_sha, 'f'.repeat(40));
+});
+
+test('effective main head refuses to guess when the scan window is all ledger commits', async () => {
+  await assert.rejects(
+    resolveEffectiveMainHead(
+      ledgerTopped({
+        async recentCommits() {
+          return [ledgerCommit(LEDGER_SHA_2), ledgerCommit(LEDGER_SHA_1)];
+        },
+      }),
+    ),
+    /beyond the scan window/,
+  );
+});
+
+test('CI verify passes when green CI ran on the code commit beneath ledger-only commits', async () => {
+  const result = await probeCiVerify(
+    context({
+      githubUnavailableReason: null,
+      github: ledgerTopped({
+        async latestRun() {
+          return run({ head_sha: CODE_SHA, status: 'completed', conclusion: 'success' });
+        },
+      }),
+    }),
+  );
+  assert.equal(result.status, 'pass');
+  assert.equal(result.measured?.['main_sha'], CODE_SHA);
+  assert.equal(result.measured?.['main_tip_sha'], LEDGER_SHA_2);
+  assert.match(result.evidence, /2 ledger-only refresh commit\(s\)/);
+});
+
+test('CI verify still fails when the latest green run is older than the effective head', async () => {
+  const result = await probeCiVerify(
+    context({
+      githubUnavailableReason: null,
+      github: ledgerTopped({
+        async latestRun() {
+          return run({ head_sha: 'e'.repeat(40), status: 'completed', conclusion: 'success' });
+        },
+      }),
+    }),
+  );
+  assert.equal(result.status, 'fail');
+});
+
+test('deploy alignment treats a deploy of the code commit (or a ledger commit above it) as main HEAD', async () => {
+  for (const deployed of [CODE_SHA, LEDGER_SHA_1]) {
+    const result = await probeDeploySha(
+      context({
+        githubUnavailableReason: null,
+        github: ledgerTopped({
+          async latestRun() {
+            return run({ head_sha: deployed });
+          },
+        }),
+      }),
+    );
+    assert.equal(result.status, 'pass', `deploy of ${deployed} should align`);
+  }
+  const drifted = await probeDeploySha(
+    context({
+      githubUnavailableReason: null,
+      github: ledgerTopped({
+        async latestRun() {
+          return run({ head_sha: 'e'.repeat(40) });
+        },
+        async commitsBetween(base, headSha) {
+          assert.equal(headSha, CODE_SHA, 'distance is measured to the effective head');
+          return 3;
+        },
+      }),
+    }),
+  );
+  assert.equal(drifted.status, 'fail');
+  assert.match(drifted.evidence, /3 commits ahead/);
 });

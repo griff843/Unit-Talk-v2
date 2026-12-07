@@ -12,7 +12,8 @@ name: Readiness Regression Gate
 #   OBSERVER_DEGRADED  → the ledger cannot be trusted (observer failure)
 #   READINESS_RED      → production is measurably failing (product condition)
 #
-# Pull requests compare the committed base and head ledgers. Existing repository
+# Pull requests compare the published ledger (ops/readiness-ledger, see
+# WORK-2026120602) with the PR's own copy only when the PR edits it. Existing repository
 # debt is reported as a neutral custom check; only a PR-caused classification
 # regression fails. Absolute readiness remains enforced by the scheduled and
 # operational refresh workflows, which continue to call gate mode directly.
@@ -50,18 +51,44 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Prove the ledger baseline reader
+        # WORK-2026120602: the base below comes from readiness-ledger-store.ts.
+        # Its integrity rules (fail closed on a publication ref without the
+        # ledger, explicit rollback target, newest-copy choice) are proven here
+        # against real git remotes before the gate trusts the reader.
+        run: pnpm exec tsx --test scripts/ops/readiness-ledger-store.test.ts
+
       - name: Compare base and head readiness
         id: readiness
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           LEDGER_PATH: docs/06_status/readiness/readiness-score.json
+          READINESS_LEDGER_TARGET: ${{ vars.READINESS_LEDGER_TARGET || 'branch' }}
         run: |
-          git show "${BASE_SHA}:${LEDGER_PATH}" > /tmp/readiness-base.json
+          # WORK-2026120602: the scheduled refresh publishes to ops/readiness-ledger,
+          # or to main when READINESS_LEDGER_TARGET=main (rollback). The base is the
+          # current published baseline for that target, resolved by the same reader
+          # the refresh uses: under 'branch' the newer of the branch and main copies
+          # (a stale branch copy never shadows newer main); under 'main' main only.
+          # A publication ref that exists without the ledger file fails closed
+          # (exit 2), as does any other read failure. The head is that same ledger
+          # unless this PR itself edits the ledger file, so only a PR-caused change
+          # can be a regression.
+          HEAD_LEDGER="${LEDGER_PATH}"
+          if ! pnpm --silent exec tsx scripts/ops/readiness-ledger-store.ts show --out /tmp/readiness-base.json; then
+            echo "::error::Could not resolve the published readiness baseline; failing closed."
+            exit 1
+          fi
+          if git diff --quiet "${BASE_SHA}" HEAD -- "${LEDGER_PATH}"; then
+            HEAD_LEDGER=/tmp/readiness-base.json
+          else
+            echo "This PR edits ${LEDGER_PATH}; comparing its copy against the published ledger."
+          fi
           set +e
           pnpm ci:readiness-gate -- \
             --mode regression \
             --base /tmp/readiness-base.json \
-            --file "${LEDGER_PATH}" \
+            --file "${HEAD_LEDGER}" \
             --json > /tmp/readiness-regression-output.txt 2>&1
           COMMAND_EXIT=$?
           set -e
