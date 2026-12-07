@@ -28,6 +28,7 @@ import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
   fetchCurrentEventOffers,
+  isApprovedLiveProofTarget,
 } from '@unit-talk/db';
 
 const require = createRequire(import.meta.url);
@@ -53,8 +54,7 @@ test(
     const environment = loadEnvironment();
     const url = environment.SUPABASE_URL ?? '';
     assert.equal(process.env['CI'], 'true', 'writable proof runs through CI only');
-    assert.equal(new URL(url).protocol, 'https:');
-    assert.equal(new URL(url).hostname, 'xskgrzbteyqdufktjrjx.supabase.co');
+    assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
 
     const connection = createServiceRoleDatabaseConnectionConfig(environment);
     const client = createDatabaseClientFromConnection(connection);
@@ -277,8 +277,7 @@ test(
     const environment = loadEnvironment();
     const url = environment.SUPABASE_URL ?? '';
     assert.equal(process.env['CI'], 'true', 'live proof runs through CI only');
-    assert.equal(new URL(url).protocol, 'https:');
-    assert.equal(new URL(url).hostname, 'xskgrzbteyqdufktjrjx.supabase.co');
+    assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
 
     const connection = createServiceRoleDatabaseConnectionConfig(environment);
     const client = createDatabaseClientFromConnection(connection);

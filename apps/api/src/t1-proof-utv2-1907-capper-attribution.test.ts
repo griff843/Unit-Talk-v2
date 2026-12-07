@@ -72,7 +72,7 @@ import type { SubmissionPayload } from '@unit-talk/contracts';
 import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
-  isApprovedStagingTarget,
+  isApprovedLiveProofTarget,
   type RepositoryBundle,
 } from '@unit-talk/db';
 import { submitPickController } from './controllers/submit-pick-controller.js';
@@ -114,7 +114,7 @@ before(() => {
   if (skipReason) return;
   const env = loadEnvironment();
   assert.equal(
-    isApprovedStagingTarget(env.SUPABASE_URL),
+    isApprovedLiveProofTarget(env.SUPABASE_URL, process.env),
     true,
     'Capper attribution and performance reader proof requires approved staging',
   );

@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 import {
   createDatabaseIngestorRepositoryBundle,
+  isApprovedLiveProofTarget,
   type IngestorRepositoryBundle,
 } from '@unit-talk/db';
 import {
-  isApprovedStagingTarget,
   extractProjectRefFromUrl,
   CANONICAL_PRODUCTION_SUPABASE_PROJECT_REF,
 } from '@unit-talk/db/target-identity';
@@ -76,14 +76,14 @@ export async function runOddsApiScoresSync(deps: ScoresSyncDeps) {
   if (live && !deps.env['ODDS_API_KEY'])
     problems.push('--live requires ODDS_API_KEY');
   // Validate target before file reads, vendor requests, or repository construction.
-  if (apply && !isApprovedStagingTarget(deps.env['SUPABASE_URL'])) {
+  if (apply && !isApprovedLiveProofTarget(deps.env['SUPABASE_URL'], deps.env)) {
     const production =
       extractProjectRefFromUrl(deps.env['SUPABASE_URL']).projectRef ===
       CANONICAL_PRODUCTION_SUPABASE_PROJECT_REF;
     problems.push(
       production
         ? 'Production --apply is forbidden; only approved staging is allowed'
-        : '--apply requires the approved staging project',
+        : '--apply requires the approved staging project (or an opted-in disposable loopback database)',
     );
   }
   if (problems.length) {
