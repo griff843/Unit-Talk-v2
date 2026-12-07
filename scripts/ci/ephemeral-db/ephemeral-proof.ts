@@ -434,6 +434,20 @@ function inventory(args: string[]): void {
  *     removes only that window's rows and leaves the second run's rows intact.
  *     Until then step 4 reports PENDING and the drill says so; it never passes it.
  */
+const DRILL_FETCH_DELAY_MS = 400;
+
+/**
+ * `--import` of an inline module that delays every global fetch by
+ * DRILL_FETCH_DELAY_MS. Child test processes inherit NODE_OPTIONS, so the
+ * Supabase client in the abandoned suite is slowed without editing the suite.
+ */
+export function drillLatencyImport(): string {
+  const code =
+    'const o=globalThis.fetch;const d=Number(process.env.DRILL_FETCH_DELAY_MS||0);' +
+    'globalThis.fetch=async(...a)=>{await new Promise(r=>setTimeout(r,d));return o(...a)};';
+  return `--import data:text/javascript,${encodeURIComponent(code)}`;
+}
+
 export interface CancellationEvidenceInput {
   wrote: boolean;
   exitedBeforeKill: boolean;
@@ -463,9 +477,17 @@ async function cancelDrill(args: string[]): Promise<void> {
   const report: Record<string, unknown> = { suite };
 
   const t0 = psql(db, 'select now()');
+  // The abandoned run gets injected HTTP latency so it is reliably still running when
+  // the drill kills it: unslowed, a short suite can finish before the row poll sees
+  // its writes, which is not a cancellation. Its requests and writes are unchanged.
   const child = spawn('pnpm', ['exec', 'tsx', '--test', suite], {
     cwd: ROOT,
-    env: { ...process.env, CI_FIXTURE_RUN_ID: `ephemeral-abandoned-${Date.now()}` },
+    env: {
+      ...process.env,
+      CI_FIXTURE_RUN_ID: `ephemeral-abandoned-${Date.now()}`,
+      DRILL_FETCH_DELAY_MS: String(DRILL_FETCH_DELAY_MS),
+      NODE_OPTIONS: `${process.env['NODE_OPTIONS'] ?? ''} ${drillLatencyImport()}`.trim(),
+    },
     stdio: 'ignore',
     detached: true,
   });

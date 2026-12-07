@@ -30,10 +30,10 @@
     "focused_test": {
       "command": "pnpm exec tsx --test scripts/ci/ephemeral-db/target.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts scripts/ci/ephemeral-db/workflow.test.ts scripts/ci/ephemeral-db/production-baseline.test.ts",
       "status": "PASS",
-      "tests": 39,
-      "pass": 39,
+      "tests": 40,
+      "pass": 40,
       "failures": 0,
-      "note": "Loopback target guard, regression gate (must_pass fail/skip/disappear fails; gaps that now pass are reported), populated_known_gaps upgrade-only excusal, population assertion fail-closed, cancellation-drill evaluation, workflow pins (no secrets, no environment, loopback assert before DB use, both legs gated), production-baseline resolution. Re-run after the baseline.json change: 36/36. After the Codex P1 fix (libpq host/hostaddr/service overrides in the DB URL and PGHOST/PGHOSTADDR/PGSERVICE/PGSERVICEFILE refused): 38/38. After the Codex P2 fix (drill recovery counts only a suite killed mid-run by the drill): 39/39."
+      "note": "Loopback target guard, regression gate (must_pass fail/skip/disappear fails; gaps that now pass are reported), populated_known_gaps upgrade-only excusal, population assertion fail-closed, cancellation-drill evaluation, workflow pins (no secrets, no environment, loopback assert before DB use, both legs gated), production-baseline resolution. Re-run after the baseline.json change: 36/36. After the Codex P1 fix (libpq host/hostaddr/service overrides in the DB URL and PGHOST/PGHOSTADDR/PGSERVICE/PGSERVICEFILE refused): 38/38. After the Codex P2 fix (drill recovery counts only a suite killed mid-run by the drill): 39/39. After the drill latency injection (the abandoned child gets a 400 ms delay on each fetch via NODE_OPTIONS --import, so the kill lands mid-run; CI at 01dc2ec showed the suite had finished before the kill): 40/40."
     },
     "r_level": {
       "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",

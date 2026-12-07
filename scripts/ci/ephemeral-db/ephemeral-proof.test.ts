@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assessPopulation, cancellationEvidence, cancelledOfferPredicate, classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
+import { assessPopulation, cancellationEvidence, cancelledOfferPredicate, drillLatencyImport, classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
 
 test('suite list is read from the same package.json scripts the staging job runs', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -168,4 +168,12 @@ test('cancellation evidence: only a suite killed mid-run by the drill after writ
   assert.equal(cancellationEvidence({ wrote: false, exitedBeforeKill: false, exitSignal: 'SIGKILL' }).interrupted, false);
   // Exited after the kill was sent, but not because of it.
   assert.equal(cancellationEvidence({ wrote: true, exitedBeforeKill: false, exitSignal: null }).interrupted, false);
+});
+
+test('cancellation drill latency import is a single NODE_OPTIONS token that delays fetch', async () => {
+  const flag = drillLatencyImport();
+  assert.match(flag, /^--import data:text\/javascript,\S+$/u);
+  const src = decodeURIComponent(flag.slice('--import data:text/javascript,'.length));
+  assert.match(src, /globalThis\.fetch=/u);
+  assert.match(src, /DRILL_FETCH_DELAY_MS/u);
 });

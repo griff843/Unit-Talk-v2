@@ -30,6 +30,7 @@ $ pnpm exec tsx --test scripts/ci/ephemeral-db/*.test.ts
   tests 36, pass 36, fail 0                   (also after the baseline.json change)
   tests 38, pass 38, fail 0                   (after the libpq target-override fix)
   tests 39, pass 39, fail 0                   (after the cancellation-evidence fix)
+  tests 40, pass 40, fail 0                   (after the drill latency injection)
 $ pnpm test   (cloud session, root)
   tests 3811, pass 3799, fail 2, skipped 10
   both failures: scripts/ops/proof-check.test.ts "...when no temp file can be allocated":
