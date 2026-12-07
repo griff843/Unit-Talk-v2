@@ -8,7 +8,7 @@
   "branch": "codex/work-2026102202-vip-checkout-cta-gated",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1772",
   "files_changed": [],
   "file_scope_lock": [
     "apps/web/src/app/pricing/page.tsx",
