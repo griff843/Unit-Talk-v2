@@ -42,7 +42,7 @@
     "apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts": "passes on an empty DB; on the production-baseline DB populated by release code all 5 tests fail (recorded score reads 0, replay not reproducible). Population-sensitive like the staging drift class; found by the upgrade leg on run 47737195018, needs its own fix"
   },
   "population": {
-    "_comment": "Fail-closed floors for the upgrade leg's production-code population (PM disposition on #1883, comment 7470599134). Exact counts vary by a few rows between runs (88 to 91 picks) because some population suites are data-sensitive, so these are floors set well below the observed values, not exact pins. Every must_pass suite present at the production SHA must also PASS during population.",
+    "_comment": "Fail-closed floors for the upgrade leg's production-code population (PM disposition on #1883, comment 7470599134). Exact counts vary by a few rows between runs (88 to 91 picks) because some population suites are data-sensitive, so these are floors set well below the observed values, not exact pins. Every must_pass suite present at the production SHA must also PASS during population. Floors come from exact count(*) (run 47747999846), not pg_stat estimates: events reads 4 in n_live_tup but 0 exactly because suites delete their events, so it has no floor.",
     "min_rows": {
       "picks": 60,
       "submissions": 60,
@@ -51,8 +51,7 @@
       "settlement_records": 20,
       "audit_log": 60,
       "submission_events": 20,
-      "distribution_outbox": 1,
-      "events": 1
+      "distribution_outbox": 1
     }
   }
 }
