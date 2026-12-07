@@ -37,6 +37,24 @@ const SUITE_SCRIPTS = ['test:db', 'test:t1-proof:live'] as const;
 const SUITE_TIMEOUT_MS = 20 * 60 * 1000;
 const PARTITION_DAYS_BACK = 365;
 const PARTITION_DAYS_AHEAD = 30;
+// One deterministic, labelled result fixture (see seed()).
+export const RESULT_FIXTURE = {
+  event: {
+    id: '00000000-0000-4000-8000-000000001886',
+    external_id: 'ephemeral-seed-result-fixture',
+    event_name: 'Ephemeral seed result fixture (disposable DB only)',
+    event_date: '2026-01-01',
+    sport_id: 'NBA',
+  },
+  result: {
+    id: '00000000-0000-4000-8000-000000011886',
+    event_id: '00000000-0000-4000-8000-000000001886',
+    market_key: 'ephemeral-seed-result',
+    actual_value: 0,
+    source: 'ephemeral-seed',
+    sourced_at: '2026-01-01T00:00:00.000Z',
+  },
+} as const;
 
 export interface SuiteResult {
   file: string;
@@ -215,6 +233,16 @@ async function seed(): Promise<void> {
     if (error) throw new Error(`[ephemeral-proof] seed ${table}: ${error.message}`);
     console.log(`[ephemeral-proof] seed ${table}: ${rows.length} row(s)`);
   }
+  // The settlement-batch freshness proof (UTV2-1605) refuses a vacuous run: it
+  // needs at least one game_results row. On shared staging, earlier writers leave
+  // some behind; a fresh disposable database has none, so that one case failed
+  // for want of data rather than for a defect. Seed one deterministic, labelled
+  // result instead of depending on suite order.
+  for (const [table, row] of [['events', RESULT_FIXTURE.event], ['game_results', RESULT_FIXTURE.result]] as const) {
+    const { error } = await client.from(table).upsert(row, { onConflict: 'id' });
+    if (error) throw new Error(`[ephemeral-proof] seed ${table} result fixture: ${error.message}`);
+  }
+  console.log('[ephemeral-proof] seed game_results: 1 labelled result fixture');
   // provider_offer_history is partitioned by day. Staging and production get their
   // partitions from scheduled maintenance (staging carries a year of them); a fresh
   // database has none, so a write fails with "no partition ... found for row".
