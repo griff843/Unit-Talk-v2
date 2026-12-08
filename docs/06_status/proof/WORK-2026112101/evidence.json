@@ -47,20 +47,31 @@
     "commands": {
       "ci verify": {
         "exit_code": 0,
-        "sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d"
+        "sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5",
+        "job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/48085563240/job/147562545903"
       }
     },
-    "verified_source_sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d"
+    "verified_source_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5"
   },
   "runtime_proof": {
     "status": "PASS",
     "suite": "Writable DB proof (staging only)",
-    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/44951807571/job/136991279214",
-    "reason": "Pure domain formatting change; no new write path. Exact-head staging suite run green.",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/48085563240/job/147544978586",
+    "reason": "Pure domain formatting change; no new write path. Staging suite green on lane head da81edf (an ancestor of this proof commit; discord-presentation.* unchanged since).",
     "row_counts": [
       {
+        "table": "distribution_receipts",
+        "observed_count": 2,
+        "status": "staging reset: rows deleted"
+      },
+      {
         "table": "distribution_outbox",
-        "observed_count": 1,
+        "observed_count": 14,
+        "status": "staging reset: rows deleted"
+      },
+      {
+        "table": "system_runs",
+        "observed_count": 28,
         "status": "staging reset: rows deleted"
       },
       {
@@ -91,34 +102,41 @@
     ],
     "queries": [
       {
+        "table": "distribution_receipts",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging reset: rows deleted, observed 2 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
         "table": "distribution_outbox",
-        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging reset: rows deleted, observed 1 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging reset: rows deleted, observed 14 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "system_runs",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging reset: rows deleted, observed 28 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
       },
       {
         "table": "sports",
-        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 9 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 9 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
       },
       {
         "table": "cappers",
-        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 1 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 1 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
       },
       {
         "table": "market_families",
-        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 6 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 6 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
       },
       {
         "table": "selection_types",
-        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 3 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 3 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
       },
       {
         "table": "market_types",
-        "description": "Writable DB proof (staging only) suite, CI job 136991279214 on head 61db9ff (discord-presentation.* byte-identical to the current head): staging seed upserted, observed 133 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 133 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
       }
     ],
-    "reconfirm_note": "Exact-head re-run: the staging DB proof job in CI on the current head (set-by-ci binding)."
+    "reconfirm_note": "CI re-runs the staging DB proof on the PR head (set-by-ci binding); the head after da81edf changes only proof files."
   },
   "open_blockers": [
-    "Lane manifest not yet bound (ops:lane-start needs SUPABASE_SERVICE_ROLE_KEY on Griff's machine)",
     "Griff t1-approved label and exact-head pm-verdict/v1 APPROVED pending"
   ],
   "evidence_file": "verification.md",
@@ -127,10 +145,10 @@
   "proof_profile": "app-runtime",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d",
+    "verified_source_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "verified_source_sha"
   },
-  "execution_sha": "61db9ff7bfc47722e3753c023e5a0814e2de107d"
+  "execution_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5"
 }

@@ -4,10 +4,10 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026112101
 Tier: T1
-Verified source SHA: 61db9ff7bfc47722e3753c023e5a0814e2de107d
+Verified source SHA: da81edfe56382e6f4c457467d9cb8d213bc0e9a5
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1850
 
-result: review candidate. Static, regression, mutation and staging DB proof complete on the verified source SHA; lane binding, Griff `t1-approved` and exact-head `pm-verdict/v1` pending.
+result: review candidate. Static, regression, mutation and staging DB proof complete on the verified source SHA; Griff `t1-approved` and exact-head `pm-verdict/v1` pending.
 
 ## Verification
 
@@ -60,7 +60,24 @@ Pick Posted · Under @ +8.5                      Pick Posted · Under 8.5
 Pick Posted · Lakers ML                         Pick Posted · Lakers ML
 ```
 
-Exact-head CI on 61db9ff7bfc47722e3753c023e5a0814e2de107d:
+Exact-head CI on lane head da81edfe56382e6f4c457467d9cb8d213bc0e9a5 (governed lane WORK-2026112101; this is the
+verified source SHA, and the proof commit after it changes only files under this folder):
+
+```
+verify                                 success
+  job https://github.com/griff843/Unit-Talk-v2/actions/runs/48085563240/job/147562545903
+Writable DB proof (staging only)       success
+  job https://github.com/griff843/Unit-Talk-v2/actions/runs/48085563240/job/147544978586
+  staging suites: 34 suites, 0 failures (9/9, 11/11, 20/20, ... 10/10)
+  seed: distribution_receipts 2, distribution_outbox 14, system_runs 28 rows reset;
+        sports 9, cappers 1, market_families 6, selection_types 3, market_types 133 upserted (staging only)
+DB proof (ephemeral), both legs        success
+  run https://github.com/griff843/Unit-Talk-v2/actions/runs/48085563348
+```
+
+`packages/domain/src/discord-presentation.{ts,test.ts}` are byte-identical between 61db9ff and da81edfe56382e6f4c457467d9cb8d213bc0e9a5.
+
+Earlier exact-head CI on 61db9ff7bfc47722e3753c023e5a0814e2de107d (pre-admission branch, superseded by the squash at lane start):
 
 ```
 verify                                 success
