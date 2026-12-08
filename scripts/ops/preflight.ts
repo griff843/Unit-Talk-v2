@@ -51,6 +51,14 @@ import {
   acquireVerifySlot,
 } from './verify-semaphore.js';
 import { assertSingleIssueArgs } from './cli-args-guard.js';
+import {
+  BRANCH_ADOPTION_FLAG,
+  branchAdoptionRefusal,
+  evaluateBranchHeadWorkOrder,
+  readBranchHeadWorkOrderInput,
+  readRepositoryViaRest,
+  type WorkOrderAdoptionSource,
+} from './branch-adoption.js';
 
 type PreflightVerdict = PreflightResult['verdict'];
 type LinearIssueRecord = {
@@ -94,6 +102,12 @@ export interface ExistingBranchReadmissionContext {
   no_worktree: true;
   no_active_lease: true;
   no_active_merge_mutex: true;
+  /**
+   * WORK-2026120604 (disabled candidate): present only when the token was
+   * minted with --adopt-branch-work-order; records where PL1/PL2/PL4 read the
+   * work order from. Absent on every ordinary readmission token.
+   */
+  work_order_adoption?: WorkOrderAdoptionSource;
 }
 
 type ExistingBranchReadmissionToken = PreflightToken & ExistingBranchReadmissionContext;
@@ -229,6 +243,8 @@ async function main(): Promise<number> {
   const docsOnlyFastPath = bools.has('docs-only-fast-path') || flags.has('docs-only-fast-path');
   const readmitExistingBranch =
     bools.has('readmit-existing-branch') || flags.has('readmit-existing-branch');
+  const adoptBranchWorkOrder =
+    bools.has(BRANCH_ADOPTION_FLAG) || flags.has(BRANCH_ADOPTION_FLAG);
   const waiverReason = getFlag(flags, 'waiver-reason');
   const requestedSkips = [...new Set(getFlags(flags, 'skip'))];
   const requireDocs = getFlags(flags, 'require-doc').map((docPath) =>
@@ -327,6 +343,23 @@ async function main(): Promise<number> {
     }
   }
 
+  // WORK-2026120604: the adoption flag is refused outright while the candidate
+  // is disabled, and outside readmission of a WORK-### identity.
+  const adoptionRefusal = branchAdoptionRefusal({
+    requested: adoptBranchWorkOrder,
+    readmitExistingBranch,
+    issueId,
+  });
+  if (adoptionRefusal) {
+    const result = minimalFailureResult(issueId, branch, tier, 'FAIL', [
+      { id: 'PRA0', status: 'fail', detail: adoptionRefusal },
+    ]);
+    writeSidecar(resultPath, result);
+    removeFileIfExists(tokenPath);
+    writeOutput(result, json);
+    return 1;
+  }
+
   if (requestedSkips.length > 0 && !waiverReason) {
     const result = minimalFailureResult(issueId, branch, tier, 'FAIL', [
       {
@@ -396,8 +429,15 @@ async function main(): Promise<number> {
         requestedExecutor: requestedExecutor!,
         fileScope: normalizedCandidateFiles,
         addCheck,
+        adoptBranchWorkOrder,
       })
     : null;
+  const adoptedWorkOrder = adoptBranchWorkOrder
+    ? runBranchWorkOrderAdoptionCheck(issueId, branch, addCheck)
+    : null;
+  if (readmissionContext && adoptedWorkOrder) {
+    readmissionContext.work_order_adoption = adoptedWorkOrder.source;
+  }
   runRepoChecks(issueId, branch, addCheck, readmitExistingBranch, readmissionContext);
   runDependencyChecks(addCheck);
   validateDocsOnlyFastPath(tier, docsOnlyFastPath, normalizedCandidateFiles, addCheck);
@@ -410,6 +450,9 @@ async function main(): Promise<number> {
     addCheck,
     readmitExistingBranch,
     branch,
+    adoptBranchWorkOrder
+      ? (id: string) => (adoptedWorkOrder && id === issueId ? adoptedWorkOrder.text : null)
+      : readCommittedWorkOrder,
   );
   runRequiredDocChecks(tier, linearState.labels, requireDocs, addCheck);
   runGateEquivalentChecks(issueId, tier, branch, headSha, addCheck);
@@ -591,6 +634,7 @@ function runExistingBranchReadmissionChecks(input: {
   requestedExecutor: string;
   fileScope: string[];
   addCheck: (id: string, status: CheckResult['status'], detail: string) => void;
+  adoptBranchWorkOrder?: boolean;
 }): ExistingBranchReadmissionContext | null {
   const { issueId, branch, requestedLaneType, requestedExecutor, fileScope, addCheck } = input;
   let failed = false;
@@ -758,7 +802,12 @@ function runExistingBranchReadmissionChecks(input: {
     check('PRA13', false, '', 'target branch divergence is unavailable');
   }
 
-  const repository = readCurrentRepository();
+  // WORK-2026120604: `gh repo view` is GraphQL. Only in (disabled) adoption
+  // mode may the repository be resolved from origin and confirmed over REST;
+  // PRA14/PRA15/PRA17 below are unchanged and still require exactly one open
+  // PR at the exact branch head, in the same repository, based on main.
+  const repository =
+    readCurrentRepository() ?? (input.adoptBranchWorkOrder ? readRepositoryViaRest(ROOT) : null);
   const pullRequests = repository ? readOpenPullRequests(repository, branch) : [];
   const pullRequest = pullRequests.length === 1 ? pullRequests[0]! : null;
   check(
@@ -840,6 +889,43 @@ function runExistingBranchReadmissionChecks(input: {
     no_active_lease: true,
     no_active_merge_mutex: true,
   };
+}
+
+/**
+ * WORK-2026120604 (disabled candidate): PRA18. In adoption mode, decide which
+ * work order PL1/PL2/PL4 read. Main HEAD wins when it has one; otherwise the
+ * exact branch head may supply it, only if the branch adds exactly that work
+ * order and touches no other. Returns null (and fails PRA18) otherwise, so PL1
+ * then fails exactly as it does today.
+ */
+function runBranchWorkOrderAdoptionCheck(
+  issueId: string,
+  branch: string,
+  addCheck: (id: string, status: CheckResult['status'], detail: string) => void,
+): { source: WorkOrderAdoptionSource; text: string } | null {
+  const localRef = git(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).ok
+    ? `refs/heads/${branch}`
+    : null;
+  const remoteRef = git(['show-ref', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).ok
+    ? `refs/remotes/origin/${branch}`
+    : null;
+  const targetRef = localRef ?? remoteRef;
+  if (!targetRef) {
+    addCheck('PRA18', 'fail', `work-order adoption: target branch ${branch} does not exist`);
+    return null;
+  }
+  const input = readBranchHeadWorkOrderInput(issueId, targetRef, ROOT);
+  if ('error' in input) {
+    addCheck('PRA18', 'fail', `work-order adoption: ${input.error}`);
+    return null;
+  }
+  const evaluation = evaluateBranchHeadWorkOrder(input);
+  if (!evaluation.ok) {
+    addCheck('PRA18', 'fail', `work-order adoption: ${evaluation.detail}`);
+    return null;
+  }
+  addCheck('PRA18', 'pass', `work-order adoption: ${evaluation.detail}`);
+  return { source: evaluation.source, text: evaluation.text };
 }
 
 function readCurrentRepository(): string | null {
