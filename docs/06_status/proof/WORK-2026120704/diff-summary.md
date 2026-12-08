@@ -18,5 +18,5 @@ Not in this diff: root `package.json` (`test:ops` registration of the harness te
 ## SHA Binding
 
 Verified source SHA: 98b0d73b4c91f560721b2369f630f06657b31743
-Merge SHA: pending merge
+Merge SHA: a333d8b0b5b80f0c47d30d9b65793b88aac557fb
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1887

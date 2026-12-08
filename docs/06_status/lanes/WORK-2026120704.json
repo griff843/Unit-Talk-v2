@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120704-bounded-cleanup",
   "branch": "claude/work-2026120704-bounded-cleanup",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "a333d8b0b5b80f0c47d30d9b65793b88aac557fb",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1887",
   "files_changed": [],
   "file_scope_lock": [
@@ -29,14 +29,22 @@
     "docs/06_status/proof/WORK-2026120704/evidence.json",
     "docs/06_status/proof/WORK-2026120704/verification.md"
   ],
-  "status": "started",
+  "status": "done",
   "started_at": "2026-12-07T14:35:05.192Z",
-  "heartbeat_at": "2026-12-07T14:35:05.192Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-08T04:55:44.004Z",
+  "closed_at": "2026-12-08T04:55:44.004Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026120704-bounded-cleanup.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-08T04:55:41.881Z",
+      "verdict": "pass",
+      "merge_sha": "a333d8b0b5b80f0c47d30d9b65793b88aac557fb",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120704
 
-MERGE_SHA: pending merge
+MERGE_SHA: a333d8b0b5b80f0c47d30d9b65793b88aac557fb
 
 Issue: WORK-2026120704
 Tier: T1
@@ -70,5 +70,5 @@ Runtime proof: the ephemeral legs run the real live suites against a real Postgr
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `a333d8b0b5b80f0c47d30d9b65793b88aac557fb`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1887
