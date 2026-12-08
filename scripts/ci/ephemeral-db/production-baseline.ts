@@ -11,7 +11,12 @@
  * no deployment secret and touches no database.
  *
  *   tsx scripts/ci/ephemeral-db/production-baseline.ts --out <file.json>
- *   writes {sha, run_id, run_url, run_created_at} and, in Actions, GITHUB_OUTPUT keys.
+ *   writes {sha, run_id, run_url, run_created_at, promoted_at} and, in Actions, GITHUB_OUTPUT keys.
+ *
+ * Ordering is by PROMOTION time (completed_at of the run's latest-attempt "Promote
+ * production" job), not run creation time: re-running an older deploy after a newer one
+ * makes the older SHA what production runs while its run keeps the older created_at
+ * (Codex 4833953228).
  */
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -33,22 +38,32 @@ export interface ProductionBaseline {
   run_id: number;
   run_url: string;
   run_created_at: string;
+  promoted_at: string;
+}
+
+/** The run's latest-attempt "Promote production" job: its conclusion and completion time. */
+export interface PromoteJob {
+  conclusion: string | null;
+  completed_at: string | null;
 }
 
 /**
- * Newest deploy run whose whole run succeeded AND whose "Promote production" job
- * succeeded. A run whose promotion succeeded but whose later smoke failed is not
- * trusted as what production runs (it may have been rolled back).
+ * The deploy run whose successful "Promote production" job COMPLETED most recently,
+ * among runs whose whole run succeeded. A run whose promotion succeeded but whose later
+ * smoke failed is not trusted as what production runs (it may have been rolled back).
+ * A successful promotion without a completion time cannot be ordered and is skipped.
  */
-export function selectProductionBaseline(runs: DeployRun[], promoteConclusion: (runId: number) => string | null): ProductionBaseline | null {
-  const ordered = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at));
-  for (const run of ordered) {
+export function selectProductionBaseline(runs: DeployRun[], promoteJob: (runId: number) => PromoteJob | null): ProductionBaseline | null {
+  let best: ProductionBaseline | null = null;
+  for (const run of runs) {
     if (run.conclusion !== 'success') continue;
     if (!/^[0-9a-f]{40}$/u.test(run.head_sha)) continue;
-    if (promoteConclusion(run.id) !== 'success') continue;
-    return { sha: run.head_sha, run_id: run.id, run_url: run.html_url, run_created_at: run.created_at };
+    const job = promoteJob(run.id);
+    if (job?.conclusion !== 'success' || !job.completed_at) continue;
+    if (best && Date.parse(job.completed_at) <= Date.parse(best.promoted_at)) continue;
+    best = { sha: run.head_sha, run_id: run.id, run_url: run.html_url, run_created_at: run.created_at, promoted_at: job.completed_at };
   }
-  return null;
+  return best;
 }
 
 async function gh<T>(url: string, token: string): Promise<T> {
@@ -67,22 +82,24 @@ async function main(): Promise<void> {
   if (!token || !repo) throw new Error('GITHUB_TOKEN and GITHUB_REPOSITORY are required (fail-closed)');
   const { workflow_runs: runs } = await gh<{ workflow_runs: DeployRun[] }>(
     `${api}/repos/${repo}/actions/workflows/${DEPLOY_WORKFLOW}/runs?status=success&per_page=30`, token);
-  const promote = new Map<number, string | null>();
-  for (const run of [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at))) {
-    const { jobs } = await gh<{ jobs: Array<{ name: string; conclusion: string | null }> }>(
-      `${api}/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`, token);
-    promote.set(run.id, jobs.find((j) => j.name === PROMOTE_JOB)?.conclusion ?? null);
-    if (promote.get(run.id) === 'success') break;
+  // Every listed run is inspected: an older run re-run later can hold the newest promotion,
+  // so no early stop on the first success. filter=latest is the run's latest attempt.
+  const promote = new Map<number, PromoteJob | null>();
+  for (const run of runs) {
+    const { jobs } = await gh<{ jobs: Array<{ name: string; conclusion: string | null; completed_at: string | null }> }>(
+      `${api}/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, token);
+    const job = jobs.find((j) => j.name === PROMOTE_JOB);
+    promote.set(run.id, job ? { conclusion: job.conclusion, completed_at: job.completed_at } : null);
   }
   const baseline = selectProductionBaseline(runs, (id) => promote.get(id) ?? null);
   if (!baseline) throw new Error(`no successful "${PROMOTE_JOB}" run of ${DEPLOY_WORKFLOW} found (fail-closed)`);
-  console.log(`production baseline: ${baseline.sha} from deploy run ${baseline.run_id} (${baseline.run_created_at})`);
+  console.log(`production baseline: ${baseline.sha} from deploy run ${baseline.run_id} (promoted ${baseline.promoted_at}, run created ${baseline.run_created_at})`);
   if (out) {
     mkdirSync(path.dirname(out), { recursive: true });
     writeFileSync(out, `${JSON.stringify(baseline, null, 2)}\n`);
   }
   if (process.env['GITHUB_OUTPUT']) {
-    appendFileSync(process.env['GITHUB_OUTPUT'], `sha=${baseline.sha}\nrun_id=${baseline.run_id}\nrun_url=${baseline.run_url}\nrun_created_at=${baseline.run_created_at}\n`);
+    appendFileSync(process.env['GITHUB_OUTPUT'], `sha=${baseline.sha}\nrun_id=${baseline.run_id}\nrun_url=${baseline.run_url}\nrun_created_at=${baseline.run_created_at}\npromoted_at=${baseline.promoted_at}\n`);
   }
 }
 
