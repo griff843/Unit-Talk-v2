@@ -23,6 +23,7 @@ ASSERTIONS:
 - [x] Existing consumers of `buildPickPresentation` pass unchanged: official-picks-embed 11/11, delivery-adapters 29/29, discord-design-system 15/15.
 - [x] Four mutations (stated line ignored, spread sign dropped, ` @ ` restored, underscore run-line key) each fail a test; code restored after each.
 - [x] Exact-head CI on the verified source SHA: `verify` success and `Writable DB proof (staging only)` success.
+- [x] `pnpm verify` gate: the cloud session can't run `pnpm verify` locally (no local.env, so env:check fails), so this rests on the CI `verify` job (`pnpm verify:static`, the unit tests and the DB-proof receipt check). That job passed on lane head 6acf21b, with `discord-presentation.*` byte-identical to the verified source SHA: https://github.com/griff843/Unit-Talk-v2/actions/runs/47927171928/job/147027257723
 - [x] No change to targets, kill switches, outbox, receipts, audience, entitlement, delivery timing or Track Only gating; no schema change; no production write.
 
 ## EVIDENCE:
