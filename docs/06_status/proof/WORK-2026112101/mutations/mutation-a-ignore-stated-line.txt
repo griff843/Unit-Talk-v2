@@ -15,109 +15,109 @@ TAP version 13
 # Subtest: WORK-2026110302: allowlist is exactly the four verified media hosts
 ok 1 - WORK-2026110302: allowlist is exactly the four verified media hosts
   ---
-  duration_ms: 1.138479
+  duration_ms: 1.352781
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl accepts each allowlisted https host
 ok 2 - WORK-2026110302: allowedMediaUrl accepts each allowlisted https host
   ---
-  duration_ms: 0.191537
+  duration_ms: 0.225084
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses dead NHL host
 ok 3 - WORK-2026110302: allowedMediaUrl refuses dead NHL host
   ---
-  duration_ms: 0.087343
+  duration_ms: 0.105387
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses http scheme
 ok 4 - WORK-2026110302: allowedMediaUrl refuses http scheme
   ---
-  duration_ms: 0.045023
+  duration_ms: 0.065048
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses credentials
 ok 5 - WORK-2026110302: allowedMediaUrl refuses credentials
   ---
-  duration_ms: 0.047476
+  duration_ms: 0.055699
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses username only
 ok 6 - WORK-2026110302: allowedMediaUrl refuses username only
   ---
-  duration_ms: 0.038627
+  duration_ms: 0.132372
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses foreign host
 ok 7 - WORK-2026110302: allowedMediaUrl refuses foreign host
   ---
-  duration_ms: 0.12435
+  duration_ms: 0.109919
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses allowlisted host as subdomain suffix
 ok 8 - WORK-2026110302: allowedMediaUrl refuses allowlisted host as subdomain suffix
   ---
-  duration_ms: 0.485858
+  duration_ms: 0.091876
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses subdomain of an allowlisted host
 ok 9 - WORK-2026110302: allowedMediaUrl refuses subdomain of an allowlisted host
   ---
-  duration_ms: 1.098152
+  duration_ms: 0.142562
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses non-default port
 ok 10 - WORK-2026110302: allowedMediaUrl refuses non-default port
   ---
-  duration_ms: 0.197244
+  duration_ms: 0.238627
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses malformed
 ok 11 - WORK-2026110302: allowedMediaUrl refuses malformed
   ---
-  duration_ms: 0.070341
+  duration_ms: 0.077717
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses empty
 ok 12 - WORK-2026110302: allowedMediaUrl refuses empty
   ---
-  duration_ms: 0.026983
+  duration_ms: 0.037113
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses non-string
 ok 13 - WORK-2026110302: allowedMediaUrl refuses non-string
   ---
-  duration_ms: 0.021831
+  duration_ms: 0.047984
   type: 'test'
   ...
 # Subtest: WORK-2026110302: allowedMediaUrl refuses null
 ok 14 - WORK-2026110302: allowedMediaUrl refuses null
   ---
-  duration_ms: 0.020068
+  duration_ms: 0.029237
   type: 'test'
   ...
 # Subtest: WORK-2026110302: buildPresentationEmbed shows no thumbnail for a refused host and keeps the text brand
 ok 15 - WORK-2026110302: buildPresentationEmbed shows no thumbnail for a refused host and keeps the text brand
   ---
-  duration_ms: 0.302551
+  duration_ms: 1.70234
   type: 'test'
   ...
 # Subtest: WORK-2026110302: buildPickPresentation renders an allowlisted thumbnail and drops a foreign one
 ok 16 - WORK-2026110302: buildPickPresentation renders an allowlisted thumbnail and drops a foreign one
   ---
-  duration_ms: 0.315629
+  duration_ms: 0.548105
   type: 'test'
   ...
 # Subtest: WORK-2026110302: the result recap goes through the host guard
 ok 17 - WORK-2026110302: the result recap goes through the host guard
   ---
-  duration_ms: 0.293088
+  duration_ms: 0.260931
   type: 'test'
   ...
 # Subtest: pick title does not repeat a line the selection already states
 not ok 18 - pick title does not repeat a line the selection already states
   ---
-  duration_ms: 1.526773
+  duration_ms: 1.82972
   type: 'test'
   location: '/home/user/Unit-Talk-v2/packages/domain/src/discord-presentation.test.ts:1:3391'
   failureType: 'testCodeFailure'
@@ -145,13 +145,13 @@ not ok 18 - pick title does not repeat a line the selection already states
 # Subtest: pick title appends a missing line without an @ odds marker
 ok 19 - pick title appends a missing line without an @ odds marker
   ---
-  duration_ms: 0.352161
+  duration_ms: 0.340963
   type: 'test'
   ...
 # Subtest: pick title without a line is just the selection
 ok 20 - pick title without a line is just the selection
   ---
-  duration_ms: 0.069246
+  duration_ms: 0.060106
   type: 'test'
   ...
 1..20
@@ -162,4 +162,4 @@ ok 20 - pick title without a line is just the selection
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 197.883102
+# duration_ms 288.194993

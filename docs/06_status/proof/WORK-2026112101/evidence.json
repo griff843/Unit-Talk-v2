@@ -51,7 +51,8 @@
         "job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/48085563240/job/147562545903"
       }
     },
-    "verified_source_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5"
+    "verified_source_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5",
+    "execution_note": "Focused tests, main regression and four mutations re-executed 2026-12-08 on the code tree of da81edf (later commits are proof-only); results identical to the 61db9ff run."
   },
   "runtime_proof": {
     "status": "PASS",

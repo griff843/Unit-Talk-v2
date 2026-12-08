@@ -22,11 +22,14 @@ ASSERTIONS:
 - [x] The new title tests fail on unmodified `main` (18 pass, 2 fail) and pass at head (20/20).
 - [x] Existing consumers of `buildPickPresentation` pass unchanged: official-picks-embed 11/11, delivery-adapters 29/29, discord-design-system 15/15.
 - [x] Four mutations (stated line ignored, spread sign dropped, ` @ ` restored, underscore run-line key) each fail a test; code restored after each.
+- [x] Focused tests, regression and mutations re-executed on the code of lane head da81edf (see EVIDENCE).
 - [x] Exact-head CI on the verified source SHA: `verify` success and `Writable DB proof (staging only)` success.
 - [x] `pnpm verify` gate: the cloud session can't run `pnpm verify` locally (no local.env, so env:check fails), so this rests on the CI `verify` job (`pnpm verify:static`, the unit tests and the DB-proof receipt check). That job passed on lane head 6acf21b, with `discord-presentation.*` byte-identical to the verified source SHA: https://github.com/griff843/Unit-Talk-v2/actions/runs/47927171928/job/147027257723
 - [x] No change to targets, kill switches, outbox, receipts, audience, entitlement, delivery timing or Track Only gating; no schema change; no production write.
 
 ## EVIDENCE:
+
+Re-executed 2026-12-08 ~16:35 UTC (PM 7523064150) in a cloud checkout of the lane branch whose code tree equals lane head da81edfe56382e6f4c457467d9cb8d213bc0e9a5 (the only later commits change files in this proof folder). Same commands as before (`tsx --test <file>` from the repo root; main regression = this test file against `main`'s `discord-presentation.ts`; each mutation applied with `git apply`, run, and reverted). The results are identical to the 61db9ff run, and the files in `regression/` and `mutations/` are the new raw output.
 
 Regression (`regression/`):
 
