@@ -1,0 +1,361 @@
+name: Ephemeral DB proof (advisory)
+
+# WORK-2026120704 — isolated per-PR database proof, run ALONGSIDE the existing
+# merge gate. It is not a required check and changes nothing about `verify`,
+# which still binds to the shared staging proof. (A 2026-12-07 outage-time
+# amendment that made it verify's required DB proof was withdrawn the same day
+# on the owner's direction to run the pilot beside the existing gates and not
+# change what blocks a merge. `workflow_call` stays so that a separately
+# reviewed promotion change can call this workflow unchanged.)
+#
+# Every job starts its own Supabase stack on the GitHub runner (`supabase
+# start`), so its API is a literal loopback address. No job binds an
+# environment, reads a secret, or can reach staging or production. Because each
+# run owns its database, PRs never wait on or interfere with each other: the
+# concurrency group is per PR.
+#
+# Evidence it produces (artifacts `ephemeral-db-proof-*`):
+#   fresh    — empty DB, every migration, the full staging live-suite list
+#   upgrade  — production baseline (head SHA of the latest successful deploy.yml
+#              promotion) schema + data written by that SHA's own code, then only
+#              the migrations added since, then
+#              the same suites. Runs on every change, migrations or not.
+#   Both legs are regression-gated by scripts/ci/ephemeral-db/baseline.json: a
+#   suite listed as must_pass that stops passing fails the (advisory) job.
+#   upgrade-mutation-check — proves the upgrade leg catches a breaking migration
+#              that a fresh install accepts
+#   cancel-drill — cancellation-recovery acceptance drill
+on:
+  pull_request:
+  push:
+    # The work-order branch runs it before its PR exists (lane-start precedes the PR).
+    branches: [main, 'claude/work-2026120704-**']
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ephemeral-db-proof-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  UNIT_TALK_DB_PROOF_TARGET: ephemeral-loopback
+  SUPABASE_START_EXCLUDE: studio,imgproxy,edge-runtime,logflare,vector,supavisor
+
+jobs:
+  fresh:
+    name: Fresh install + live suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Harness unit tests
+        run: pnpm exec tsx --test scripts/ci/ephemeral-db/target.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts scripts/ci/ephemeral-db/workflow.test.ts scripts/ci/ephemeral-db/production-baseline.test.ts
+      - uses: supabase/setup-cli@v1
+        with:
+          # Pinned: "latest" resolves through the GitHub API and hit its rate limit (run 47737655022). 3.5.0 is the release "latest" resolved to in the green runs.
+          version: 3.5.0
+
+      - name: Start disposable Supabase (applies every migration)
+        run: bash scripts/ci/ephemeral-db/start-stack.sh
+
+      - name: Write loopback-only local.env
+        run: bash scripts/ci/ephemeral-db/write-local-env.sh
+
+      - name: Assert loopback target
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
+
+      - name: Seed synthetic reference fixtures
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
+
+      - name: Run the staging live-suite list against the disposable DB (regression-gated)
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites --label fresh --out .out/ephemeral --gate scripts/ci/ephemeral-db/baseline.json
+
+      - name: Scrub local.env
+        if: always()
+        run: rm -f local.env
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ephemeral-db-proof-fresh-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .out/ephemeral
+          if-no-files-found: error
+          retention-days: 30
+
+  upgrade:
+    name: Upgrade from production schema + live suites
+    runs-on: ubuntu-latest
+    # actions: read lets the job's own token list deploy.yml runs; no secret is used.
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v1
+        with:
+          # Pinned: "latest" resolves through the GitHub API and hit its rate limit (run 47737655022). 3.5.0 is the release "latest" resolved to in the green runs.
+          version: 3.5.0
+
+      # The baseline is what production actually runs: the head SHA of the latest
+      # deploy.yml run whose "Promote production" job and whole run succeeded. Both the
+      # migration tree and the population code come from that immutable SHA. Compared
+      # by migration FILE SET because a deploy can come from a release branch.
+      - name: Resolve the production baseline
+        id: prod
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm exec tsx scripts/ci/ephemeral-db/production-baseline.ts --out .out/ephemeral/upgrade-baseline.json
+
+      - name: Compare migrations with the production baseline
+        id: diff
+        env:
+          PROD_SHA: ${{ steps.prod.outputs.sha }}
+          PROD_RUN_ID: ${{ steps.prod.outputs.run_id }}
+          PROD_RUN_URL: ${{ steps.prod.outputs.run_url }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$PROD_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$PROD_SHA"
+          git ls-tree --name-only "$PROD_SHA" supabase/migrations/ | xargs -n1 basename | sort > /tmp/release-migrations
+          ls supabase/migrations | sort > /tmp/head-migrations
+          removed=$(comm -23 /tmp/release-migrations /tmp/head-migrations | tr '\n' ' ')
+          if [ -n "${removed// /}" ]; then
+            echo "::error title=ephemeral-db upgrade::migrations running in production ($PROD_SHA) are missing from this change: $removed"
+            exit 1
+          fi
+          edited=""
+          for f in $(comm -12 /tmp/release-migrations /tmp/head-migrations); do
+            if [ "$(git rev-parse "$PROD_SHA:supabase/migrations/$f")" != "$(git hash-object "supabase/migrations/$f")" ]; then edited="$edited $f"; fi
+          done
+          if [ -n "$edited" ]; then
+            echo "::error title=ephemeral-db upgrade::already-released migrations were edited (a deployed database never re-runs them):$edited"
+            exit 1
+          fi
+          added=$(comm -13 /tmp/release-migrations /tmp/head-migrations | tr '\n' ' ')
+          echo "release=$PROD_SHA" >> "$GITHUB_OUTPUT"
+          echo "release_sha=$PROD_SHA" >> "$GITHUB_OUTPUT"
+          echo "added=$added" >> "$GITHUB_OUTPUT"
+          echo "production baseline: $PROD_SHA (deploy run $PROD_RUN_ID, $(wc -l < /tmp/release-migrations) migrations)"
+          echo "new since production: ${added:-none}"
+          {
+            echo "## Upgrade leg"
+            echo "- production baseline: \`$PROD_SHA\` from deploy run [$PROD_RUN_ID]($PROD_RUN_URL) ($(wc -l < /tmp/release-migrations) migrations)"
+            echo "- migrations this change adds on top: ${added:-none (the suites still run against the production schema populated by production code)}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start disposable Supabase at the production schema
+        env:
+          RELEASE: ${{ steps.diff.outputs.release }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/head-migrations-dir
+          cp -a supabase/migrations/. /tmp/head-migrations-dir/
+          rm -rf supabase/migrations
+          git checkout "$RELEASE" -- supabase/migrations
+          bash scripts/ci/ephemeral-db/start-stack.sh
+          bash scripts/ci/ephemeral-db/write-local-env.sh
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
+
+      - name: Populate with production-code data (production suites against production schema)
+        env:
+          RELEASE_SHA: ${{ steps.diff.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          git worktree add --detach /tmp/release "$RELEASE_SHA"
+          cp local.env /tmp/release/local.env
+          cd /tmp/release
+          pnpm install --frozen-lockfile >/dev/null
+          files=$(node -e "const s=require('./package.json').scripts;const f=new Set();for(const n of ['test:db','test:t1-proof:live'])for(const m of (s[n]||'').matchAll(/tsx --test (\S+)/g))f.add(m[1]);console.log([...f].join(' '))")
+          mkdir -p "$GITHUB_WORKSPACE/.out/ephemeral"
+          echo "$files" > "$GITHUB_WORKSPACE/.out/ephemeral/production-suites.txt"
+          : > "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
+          # Each outcome is RECORDED, not swallowed: the next step fails closed on it.
+          # A suite counts as pass only if it exited 0, ran at least one test, and
+          # skipped, failed and cancelled none: the exit status alone is not trusted.
+          for f in $files; do
+            log="$GITHUB_WORKSPACE/.out/ephemeral/populate-$(printf '%s' "$f" | tr '/' '_').log"
+            rc=0
+            CI_FIXTURE_RUN_ID="ephemeral-populate-${GITHUB_RUN_ID}" timeout 900 pnpm exec tsx --test "$f" >"$log" 2>&1 || rc=$?
+            count() { { grep -oE "^# $1 [0-9]+" "$log" || true; } | tail -1 | awk '{print $3}'; }
+            tests=$(count tests); passed=$(count pass); skipped=$(count skipped); failed=$(count fail); cancelled=$(count cancelled)
+            if [ "$rc" -eq 0 ] && [ "${tests:-0}" -gt 0 ] && [ "${passed:-0}" -eq "${tests:-0}" ] \
+               && [ "${skipped:-0}" -eq 0 ] && [ "${failed:-0}" -eq 0 ] && [ "${cancelled:-0}" -eq 0 ]; then
+              echo "pass $f" >> "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
+            else
+              echo "fail $f" >> "$GITHUB_WORKSPACE/.out/ephemeral/populate-results.txt"
+              echo "populate: $f did not pass on production code (exit $rc, tests ${tests:-0}, pass ${passed:-0}, skipped ${skipped:-0}, fail ${failed:-0})"
+            fi
+          done
+          rm -f /tmp/release/local.env
+          echo "rows after population:"
+          psql "$(grep '^SUPABASE_DB_URL=' "$GITHUB_WORKSPACE/local.env" | cut -d= -f2-)" -tA -c "select relname, n_live_tup from pg_stat_user_tables where n_live_tup > 0 order by 2 desc limit 25"
+
+      - name: Assert representative population (fail-closed)
+        run: |
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts population-assert \
+            --results .out/ephemeral/populate-results.txt \
+            --production-suites .out/ephemeral/production-suites.txt \
+            --gate scripts/ci/ephemeral-db/baseline.json --out .out/ephemeral
+
+      - name: Apply ONLY the migrations added since production, on top of populated data
+        run: |
+          set -euo pipefail
+          rm -rf supabase/migrations
+          mkdir -p supabase/migrations
+          cp -a /tmp/head-migrations-dir/. supabase/migrations/
+          supabase migration up --local
+
+      - name: Run the live suites after the upgrade (regression-gated)
+        run: pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts suites --label upgrade --out .out/ephemeral --gate scripts/ci/ephemeral-db/baseline.json
+
+      - name: Scrub local.env
+        if: always()
+        run: rm -f local.env /tmp/release/local.env
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ephemeral-db-proof-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .out/ephemeral
+          if-no-files-found: error
+          retention-days: 30
+
+  upgrade-mutation-check:
+    name: Upgrade leg catches a breaking migration (mutation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v1
+        with:
+          # Pinned: "latest" resolves through the GitHub API and hit its rate limit (run 47737655022). 3.5.0 is the release "latest" resolved to in the green runs.
+          version: 3.5.0
+      - name: Mutation — NOT NULL without default fails on data, passes on empty
+        run: |
+          set -euo pipefail
+          bash scripts/ci/ephemeral-db/start-stack.sh
+          bash scripts/ci/ephemeral-db/write-local-env.sh
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
+          db=$(grep '^SUPABASE_DB_URL=' local.env | cut -d= -f2-)
+          rows=$(psql "$db" -tA -c "select count(*) from public.market_types")
+          [ "$rows" -gt 0 ] || { echo "::error::seed left market_types empty; mutation check is inconclusive"; exit 1; }
+          echo "alter table public.market_types add column ephemeral_mutation_probe text not null;" \
+            > supabase/migrations/99999999999999_ephemeral_mutation_probe.sql
+          if supabase migration up --local; then
+            echo "::error::UPGRADE leg accepted a NOT NULL column without default on a populated table"
+            exit 1
+          fi
+          echo "upgrade leg refused the breaking migration (expected)"
+          # Negative control: a DB with only reference fixtures and no recorded
+          # population must FAIL the population assertion.
+          : > /tmp/empty-populate-results.txt
+          node -e "const s=require('./package.json').scripts;const f=new Set();for(const n of ['test:db','test:t1-proof:live'])for(const m of (s[n]||'').matchAll(/tsx --test (\S+)/g))f.add(m[1]);console.log([...f].join(' '))" > /tmp/inventory.txt
+          [ -s /tmp/inventory.txt ] || { echo "::error::could not build the suite inventory for the negative control"; exit 1; }
+          : > /tmp/empty-inventory.txt
+          refuse() {  # $1 = label, rest = population-assert args; the assertion MUST fail
+            local label="$1"; shift
+            if pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts population-assert \
+                --gate scripts/ci/ephemeral-db/baseline.json --out ".out/ephemeral/population-negative-$label" "$@"; then
+              echo "::error::population assertion PASSED with $label"
+              exit 1
+            fi
+            echo "population assertion refused $label (expected)"
+          }
+          refuse unpopulated-db --results /tmp/empty-populate-results.txt --production-suites /tmp/inventory.txt
+          refuse missing-inventory --results /tmp/empty-populate-results.txt --production-suites /tmp/does-not-exist.txt
+          refuse empty-inventory --results /tmp/empty-populate-results.txt --production-suites /tmp/empty-inventory.txt
+          refuse no-inventory-flag --results /tmp/empty-populate-results.txt
+          supabase db reset --local
+          psql "$db" -tA -c "select 1 from information_schema.columns where table_name='market_types' and column_name='ephemeral_mutation_probe'" | grep -q 1 \
+            || { echo "::error::FRESH leg did not apply the probe migration"; exit 1; }
+          echo "fresh leg accepted the same migration on an empty table (expected): only the upgrade leg catches it"
+          rm -f supabase/migrations/99999999999999_ephemeral_mutation_probe.sql local.env
+
+  cancel-drill:
+    name: Cancellation-recovery drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v1
+        with:
+          # Pinned: "latest" resolves through the GitHub API and hit its rate limit (run 47737655022). 3.5.0 is the release "latest" resolved to in the green runs.
+          version: 3.5.0
+      - name: Start, seed, cancel a writing proof mid-run, then recover
+        run: |
+          set -euo pipefail
+          bash scripts/ci/ephemeral-db/start-stack.sh
+          bash scripts/ci/ephemeral-db/write-local-env.sh
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts seed
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts cancel-drill \
+            --suite apps/api/src/t1-proof-awaiting-approval.test.ts --out .out/ephemeral
+      - name: Prove bounded cleanup of cancelled provider-offer fixtures
+        run: |
+          set -euo pipefail
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts offer-cleanup-drill --out .out/ephemeral
+      # Negative control: a bounded cleanup that fails must turn the drill red, even
+      # though recovery itself passes. If the drill exits 0 here, this step fails.
+      - name: Mutation — a failing bounded cleanup turns the drill red
+        env:
+          EPHEMERAL_RUN_CLEANUP_CMD: 'echo "deliberately failing cleanup" >&2; exit 1'
+        run: |
+          set -uo pipefail
+          pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts assert || exit 1
+          if pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts cancel-drill \
+              --suite apps/api/src/t1-proof-awaiting-approval.test.ts --out .out/ephemeral/cleanup-mutation; then
+            echo "::error title=cancel-drill mutation::the drill exited 0 although bounded cleanup failed"
+            exit 1
+          fi
+          f=.out/ephemeral/cleanup-mutation/cancel-drill.json
+          grep -q '"recovery": "PASS"' "$f" && grep -q '"status": "FAIL"' "$f" \
+            || { echo "::error title=cancel-drill mutation::the drill failed for a reason other than bounded cleanup"; exit 1; }
+          echo "a failing bounded cleanup turned the drill red (expected)"
+      - name: Scrub local.env
+        if: always()
+        run: rm -f local.env
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ephemeral-db-proof-cancel-drill-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .out/ephemeral
+          retention-days: 30
