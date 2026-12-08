@@ -1,0 +1,77 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120704",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "in_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "98b0d73b4c91f560721b2369f630f06657b31743",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "pending_merge",
+    "bound_at": "2026-12-07T21:40:00.000Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 at 98b0d73."
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 at 98b0d73."
+    },
+    "build": {
+      "command": "pnpm build",
+      "status": "PASS",
+      "note": "Exit 0 at 98b0d73."
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 3840,
+      "pass": 3828,
+      "failures": 2,
+      "skipped": 10,
+      "note": "At 98b0d73 as root in a cloud session. Both failures are scripts/ops/proof-check.test.ts '...when no temp file can be allocated': the fixture cannot make mktemp fail for root. Known root-only environment failure; that file is not in this diff."
+    },
+    "focused_test": {
+      "command": "pnpm exec tsx --test scripts/ci/ephemeral-db/target.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts scripts/ci/ephemeral-db/workflow.test.ts scripts/ci/ephemeral-db/production-baseline.test.ts",
+      "status": "PASS",
+      "tests": 44,
+      "pass": 44,
+      "failures": 0,
+      "note": "Loopback target guard, regression gate (must_pass fail/skip/disappear fails; gaps that now pass are reported), populated_known_gaps upgrade-only excusal, population assertion fail-closed, cancellation-drill evaluation, workflow pins (no secrets, no environment, loopback assert before DB use, both legs gated), production-baseline resolution. Re-run after the baseline.json change: 36/36. After the Codex P1 fix (libpq host/hostaddr/service overrides in the DB URL and PGHOST/PGHOSTADDR/PGSERVICE/PGSERVICEFILE refused): 38/38. After the Codex P2 fix (drill recovery counts only a suite killed mid-run by the drill): 39/39. After the drill latency injection (the abandoned child gets a 400 ms delay on each fetch via NODE_OPTIONS --import, so the kill lands mid-run; CI at 01dc2ec showed the suite had finished before the kill): 40/40. At 98b0d73 after Codex P2s 4832116820/4832116840 (a pass needs tests > 0 and no skipped test; population records full counts) and population_exempt: 44/44."
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "changed_files": 17,
+      "rules_matched": [],
+      "note": "No R-level artifacts required (98b0d73)."
+    },
+    "automation_coverage": {
+      "command": "pnpm ops:automation-coverage-check",
+      "status": "PASS",
+      "note": "automation-coverage PASS (0 fail), executable-wiring PASS. The harness tests run as the first step of the fresh job in ephemeral-db-proof.yml; test:ops registration (root package.json) is outside the admitted scope and follows separately."
+    },
+    "ephemeral_db_proof": {
+      "status": "PASS",
+      "note": "At 98b0d73 (main includes #1894 at 8a03723), run 47920926926: fresh 146983380076 PASS, all 34 gated suites pass with no skipped test; upgrade from production schema a6c561b5 (deploy run 47457680698) 146983379579: population floors met (picks 91, submissions 89, settlement_records 42, audit_log 168), then all 34 gated suites pass; mutation 146983380190 PASS; cancellation drill 146983379993 PASS (exit_signal SIGKILL, interrupted_by_drill true). known_gaps and populated_known_gaps are empty. Limitation: baseline.population_exempt lists the 12 suites #1894 re-pointed, whose copies at a6c561b5 keep the staging-only guard and cannot seed a loopback DB; those production copies are not counted as executed, and their PR-head copies are gated on both legs. Earlier (2c98e32, before #1894): fresh 22/34, upgrade 21/34."
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "env:check needs local.env, which this cloud session does not have; its other stages are recorded above. Binding gates: CI 'verify' and 'Writable DB proof (staging only)' on the PR head, both unchanged by this lane."
+    }
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Governance and CI tooling change: an advisory per-PR disposable-database workflow beside the existing gates. ci.yml, verify, the staging Writable DB proof, merge-gate inputs and required checks are unchanged. No application runtime, database schema, production, deployment or delivery path changes. The harness itself is exercised against a real Supabase CLI stack (Postgres + PostgREST) on the runner in the runs recorded under ephemeral_db_proof (34/34 gated on both legs at 98b0d73)."
+  }
+}

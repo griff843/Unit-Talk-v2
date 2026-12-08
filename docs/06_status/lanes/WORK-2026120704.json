@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120704",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120704-bounded-cleanup",
+  "branch": "claude/work-2026120704-bounded-cleanup",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1887",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/ephemeral-db-proof.yml",
+    ".ops/work/WORK-2026120704.md",
+    "scripts/ci/ephemeral-db/baseline.json",
+    "scripts/ci/ephemeral-db/ephemeral-proof.test.ts",
+    "scripts/ci/ephemeral-db/ephemeral-proof.ts",
+    "scripts/ci/ephemeral-db/production-baseline.test.ts",
+    "scripts/ci/ephemeral-db/production-baseline.ts",
+    "scripts/ci/ephemeral-db/start-stack.sh",
+    "scripts/ci/ephemeral-db/target.test.ts",
+    "scripts/ci/ephemeral-db/target.ts",
+    "scripts/ci/ephemeral-db/workflow.test.ts",
+    "scripts/ci/ephemeral-db/write-local-env.sh"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026120704/diff-summary.md",
+    "docs/06_status/proof/WORK-2026120704/evidence.json",
+    "docs/06_status/proof/WORK-2026120704/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-07T14:35:05.192Z",
+  "heartbeat_at": "2026-12-07T14:35:05.192Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026120704-bounded-cleanup.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120704-bounded-cleanup",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
