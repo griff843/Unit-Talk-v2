@@ -1,0 +1,185 @@
+TAP version 13
+# {"timestamp":"2026-12-08T16:13:42.279Z","level":"warn","service":"worker","message":"Discord game-thread route missing; falling back to channel delivery","outboxId":"91cdc2f3-88ed-4222-a96d-b019ac8ef83f","target":"discord:game-threads","eventKey":"Lakers vs Celtics","fallbackChannelId":"111111111111111111"}
+# Subtest: createDiscordDeliveryAdapter routes game-thread target to mapped event thread
+ok 1 - createDiscordDeliveryAdapter routes game-thread target to mapped event thread
+  ---
+  duration_ms: 24.854398
+  type: 'test'
+  ...
+# Subtest: createDiscordDeliveryAdapter falls back to game-thread channel when event thread is missing
+ok 2 - createDiscordDeliveryAdapter falls back to game-thread channel when event thread is missing
+  ---
+  duration_ms: 1.414397
+  type: 'test'
+  ...
+# Subtest: createDiscordDeliveryAdapter routes strategy-room target through a Discord DM channel
+ok 3 - createDiscordDeliveryAdapter routes strategy-room target through a Discord DM channel
+  ---
+  duration_ms: 1.259678
+  type: 'test'
+  ...
+# Subtest: createDiscordDeliveryAdapter reports strategy-room DM setup failure as retryable
+ok 4 - createDiscordDeliveryAdapter reports strategy-room DM setup failure as retryable
+  ---
+  duration_ms: 0.746075
+  type: 'test'
+  ...
+# Subtest: UTV2-1923: a pinned destination routes to that capper channel, not the shared map
+ok 5 - UTV2-1923: a pinned destination routes to that capper channel, not the shared map
+  ---
+  duration_ms: 1.583113
+  type: 'test'
+  ...
+# Subtest: UTV2-1929: the receipt records the pinned channel, not the logical target
+ok 6 - UTV2-1929: the receipt records the pinned channel, not the logical target
+  ---
+  duration_ms: 1.399349
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: an archived locked Official Picks thread is safely reopened, re-read, then posted
+ok 7 - UTV2-1970: an archived locked Official Picks thread is safely reopened, re-read, then posted
+  ---
+  duration_ms: 1.867351
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: an unlocked Official Picks thread is refused before message POST
+ok 8 - UTV2-1970: an unlocked Official Picks thread is refused before message POST
+  ---
+  duration_ms: 0.760997
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: missing thread_metadata is refused before message POST
+ok 9 - UTV2-1970: missing thread_metadata is refused before message POST
+  ---
+  duration_ms: 0.868422
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: non-object thread_metadata is refused before message POST
+ok 10 - UTV2-1970: non-object thread_metadata is refused before message POST
+  ---
+  duration_ms: 0.839839
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: missing archived flag is refused before message POST
+ok 11 - UTV2-1970: missing archived flag is refused before message POST
+  ---
+  duration_ms: 4.844594
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: non-boolean locked flag is refused before message POST
+ok 12 - UTV2-1970: non-boolean locked flag is refused before message POST
+  ---
+  duration_ms: 0.676084
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: wrong channel id is refused before message POST
+ok 13 - UTV2-1970: wrong channel id is refused before message POST
+  ---
+  duration_ms: 0.722098
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: wrong guild id is refused before message POST
+ok 14 - UTV2-1970: wrong guild id is refused before message POST
+  ---
+  duration_ms: 1.203577
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: wrong channel type is refused before message POST
+ok 15 - UTV2-1970: wrong channel type is refused before message POST
+  ---
+  duration_ms: 0.651518
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: initial GET failure remains not-sent
+ok 16 - UTV2-1970: initial GET failure remains not-sent
+  ---
+  duration_ms: 0.645394
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: PATCH failure remains not-sent
+ok 17 - UTV2-1970: PATCH failure remains not-sent
+  ---
+  duration_ms: 0.619664
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: re-read failure remains not-sent
+ok 18 - UTV2-1970: re-read failure remains not-sent
+  ---
+  duration_ms: 0.611848
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: initial GET timeout remains not-sent
+ok 19 - UTV2-1970: initial GET timeout remains not-sent
+  ---
+  duration_ms: 7.83395
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: PATCH timeout remains not-sent
+ok 20 - UTV2-1970: PATCH timeout remains not-sent
+  ---
+  duration_ms: 6.031421
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: re-read timeout remains not-sent
+ok 21 - UTV2-1970: re-read timeout remains not-sent
+  ---
+  duration_ms: 5.655628
+  type: 'test'
+  ...
+# Subtest: UTV2-1970: an archived thread that re-reads unlocked is refused before message POST
+ok 22 - UTV2-1970: an archived thread that re-reads unlocked is refused before message POST
+  ---
+  duration_ms: 1.393538
+  type: 'test'
+  ...
+# Subtest: UTV2-1923: human delivery with no pinned destination refuses rather than falling back
+ok 23 - UTV2-1923: human delivery with no pinned destination refuses rather than falling back
+  ---
+  duration_ms: 0.685187
+  type: 'test'
+  ...
+# Subtest: UTV2-1923: a malformed pin is not a destination
+ok 24 - UTV2-1923: a malformed pin is not a destination
+  ---
+  duration_ms: 0.510018
+  type: 'test'
+  ...
+# Subtest: WORK-2026110302: buildDiscordMessagePayload drops an unverified thumbnail and still builds the embed
+ok 25 - WORK-2026110302: buildDiscordMessagePayload drops an unverified thumbnail and still builds the embed
+  ---
+  duration_ms: 0.301014
+  type: 'test'
+  ...
+# Subtest: WORK-2026110302: buildDiscordMessagePayload drops a thumbnail flagged with a non-boolean verified value
+ok 26 - WORK-2026110302: buildDiscordMessagePayload drops a thumbnail flagged with a non-boolean verified value
+  ---
+  duration_ms: 0.245339
+  type: 'test'
+  ...
+# Subtest: WORK-2026110302: buildDiscordMessagePayload renders a verified allowlisted thumbnail
+ok 27 - WORK-2026110302: buildDiscordMessagePayload renders a verified allowlisted thumbnail
+  ---
+  duration_ms: 0.371149
+  type: 'test'
+  ...
+# Subtest: WORK-2026110302: buildDiscordMessagePayload drops a verified dead-host NHL thumbnail
+ok 28 - WORK-2026110302: buildDiscordMessagePayload drops a verified dead-host NHL thumbnail
+  ---
+  duration_ms: 0.244846
+  type: 'test'
+  ...
+# Subtest: WORK-2026110302: an unverified thumbnail is dropped while the Discord message still sends
+ok 29 - WORK-2026110302: an unverified thumbnail is dropped while the Discord message still sends
+  ---
+  duration_ms: 0.94714
+  type: 'test'
+  ...
+1..29
+# tests 29
+# suites 0
+# pass 29
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 361.199526

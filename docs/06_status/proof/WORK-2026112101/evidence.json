@@ -1,0 +1,155 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026112101",
+  "tier": "T1",
+  "status": "in_review_candidate",
+  "static_proof": {
+    "status": "PASS",
+    "focused_tests": {
+      "discord_presentation": {
+        "pass": 20,
+        "fail": 0
+      },
+      "official_picks_embed": {
+        "pass": 11,
+        "fail": 0
+      },
+      "delivery_adapters": {
+        "pass": 29,
+        "fail": 0
+      },
+      "discord_design_system": {
+        "pass": 15,
+        "fail": 0
+      }
+    },
+    "regression_before": {
+      "main_discord_presentation": {
+        "pass": 18,
+        "fail": 2
+      }
+    },
+    "mutations": {
+      "a_ignore_stated_line": {
+        "fail": 1
+      },
+      "b_drop_spread_sign": {
+        "fail": 1
+      },
+      "c_restore_at_marker": {
+        "fail": 1
+      },
+      "d_underscore_run_line": {
+        "fail": 1
+      }
+    },
+    "rendered_titles": "rendered-titles/",
+    "commands": {
+      "ci verify": {
+        "exit_code": 0,
+        "sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5",
+        "job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/48085563240/job/147562545903"
+      }
+    },
+    "verified_source_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5",
+    "execution_note": "Focused tests, main regression and four mutations re-executed 2026-12-08 on the code tree of da81edf (later commits are proof-only); results identical to the 61db9ff run."
+  },
+  "runtime_proof": {
+    "status": "PASS",
+    "suite": "Writable DB proof (staging only)",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/48085563240/job/147544978586",
+    "reason": "Pure domain formatting change; no new write path. Staging suite green on lane head da81edf (an ancestor of this proof commit; discord-presentation.* unchanged since).",
+    "row_counts": [
+      {
+        "table": "distribution_receipts",
+        "observed_count": 2,
+        "status": "staging reset: rows deleted"
+      },
+      {
+        "table": "distribution_outbox",
+        "observed_count": 14,
+        "status": "staging reset: rows deleted"
+      },
+      {
+        "table": "system_runs",
+        "observed_count": 28,
+        "status": "staging reset: rows deleted"
+      },
+      {
+        "table": "sports",
+        "observed_count": 9,
+        "status": "staging seed upserted"
+      },
+      {
+        "table": "cappers",
+        "observed_count": 1,
+        "status": "staging seed upserted"
+      },
+      {
+        "table": "market_families",
+        "observed_count": 6,
+        "status": "staging seed upserted"
+      },
+      {
+        "table": "selection_types",
+        "observed_count": 3,
+        "status": "staging seed upserted"
+      },
+      {
+        "table": "market_types",
+        "observed_count": 133,
+        "status": "staging seed upserted"
+      }
+    ],
+    "queries": [
+      {
+        "table": "distribution_receipts",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging reset: rows deleted, observed 2 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "distribution_outbox",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging reset: rows deleted, observed 14 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "system_runs",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging reset: rows deleted, observed 28 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "sports",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 9 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "cappers",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 1 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "market_families",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 6 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "selection_types",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 3 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      },
+      {
+        "table": "market_types",
+        "description": "Writable DB proof (staging only) suite, CI job 147544978586 on lane head da81edf: staging seed upserted, observed 133 row(s). This lane adds no read or write path; the suite proves the unchanged pipeline still runs with this domain change."
+      }
+    ],
+    "reconfirm_note": "CI re-runs the staging DB proof on the PR head (set-by-ci binding); the head after da81edf changes only proof files."
+  },
+  "open_blockers": [
+    "Griff t1-approved label and exact-head pm-verdict/v1 APPROVED pending"
+  ],
+  "evidence_file": "verification.md",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1850",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "verified_source_sha"
+  },
+  "execution_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5"
+}
