@@ -1,6 +1,6 @@
 # PROOF: WORK-2026112101
 
-MERGE_SHA: pending merge
+MERGE_SHA: 3d27bb39c9675781b16c8d6a200f48f6ace8f16f
 
 Issue: WORK-2026112101
 Tier: T1
@@ -97,7 +97,7 @@ the full writable staging suite green, not a new write path.
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 3d27bb39c9675781b16c8d6a200f48f6ace8f16f
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1850
 
 Bound after merge by `post-merge-lane-close.yml`.

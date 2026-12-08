@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026112101
 
-MERGE_SHA: pending merge
+MERGE_SHA: 3d27bb39c9675781b16c8d6a200f48f6ace8f16f
 
 ## Evidence
 

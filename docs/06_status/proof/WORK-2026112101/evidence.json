@@ -145,11 +145,12 @@
   "lane_type": "runtime",
   "proof_profile": "app-runtime",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "3d27bb39c9675781b16c8d6a200f48f6ace8f16f",
     "verified_source_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
-    "sha_type": "verified_source_sha"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-08T17:34:57.996Z"
   },
   "execution_sha": "da81edfe56382e6f4c457467d9cb8d213bc0e9a5"
 }
