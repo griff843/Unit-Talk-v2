@@ -1,5 +1,15 @@
 # WORK-2026120801 — Minimal provider usage and rollback plan
 
+MERGE_SHA: pending merge
+
+## Merge SHA Binding
+
+Merge SHA: pending merge
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1897
+Execution SHA: 7efb23b4d78e01f8af06a220022d031c6bf58a80
+
+Anchor: `7efb23b4d78e01f8af06a220022d031c6bf58a80` is the lane head admitted by `ops:lane-start`. Only proof-path commits follow it. The measurements below were taken on the baseline `main` `6594c29336e5c35736223a2b206251351c1652a8` and are not re-measured at the anchor.
+
 Status: proposal for Griff. Written 2026-12-08 against `main` `6594c29`. It changes nothing: no key, purchase, activation, deploy, schedule or production write follows from it. SGO purchase and activation remain Griff's separate gate (reserved decisions 3 and 8 in `CLAUDE.md`), and the Odds API stays inside Amendment A1 of `docs/05_operations/PROVIDER_AUTHORITY_LOCK.md`.
 
 ## What is proven without a provider

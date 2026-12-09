@@ -1,5 +1,15 @@
 # WORK-2026120801 — Provider prerequisites: fixture and staging evidence
 
+MERGE_SHA: pending merge
+
+## Merge SHA Binding
+
+Merge SHA: pending merge
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1897
+Execution SHA: 7efb23b4d78e01f8af06a220022d031c6bf58a80
+
+Anchor: `7efb23b4d78e01f8af06a220022d031c6bf58a80` is the lane head admitted by `ops:lane-start`. Only proof-path commits follow it. The measurements below were taken on the baseline `main` `6594c29336e5c35736223a2b206251351c1652a8` and are not re-measured at the anchor.
+
 Measured 2026-12-08 against `main` `6594c29336e5c35736223a2b206251351c1652a8`, Node 22.23.5, with SGO parked and no provider key. Offline suites were run with `tsx --test` from the repository root. Staging evidence is CI run [47990273552](https://github.com/griff843/Unit-Talk-v2/actions/runs/47990273552), job `Writable DB proof (staging only)` (147220572588, success), on the same SHA. The disposable-database pilot passed on the same SHA in run [47990273540](https://github.com/griff843/Unit-Talk-v2/actions/runs/47990273540) (fresh, upgrade, mutation and cancellation legs).
 
 The exit evidence each row is held to is `docs/mission/plan.md` §5.
