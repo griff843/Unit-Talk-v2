@@ -2188,12 +2188,16 @@ import {
   TABLE_SIZE_SQL,
   countChecks,
   deriveOutcome,
-  evaluateAutovacuumRow,
+  describeUnobservedChecks,
+  evaluateAutovacuumTable,
   evaluateSizeRow,
   evaluateStatementTimeoutRate,
   evaluateToastRow,
   gateReceipt,
   notRunCheck,
+  parseTupleCounter,
+  renderUnobservedSection,
+  resolveAlertIssueNumber,
   resolveThresholds,
   type CheckOutcome,
   type SizeRow,
@@ -2442,46 +2446,76 @@ test('UTV2-1632: autovacuum, TOAST and timeout-rate checks each evaluate', () =>
   const stale = new Date('2026-07-01T00:00:00.000Z');
 
   const base: VacuumRow = {
+    hot_table: 'system_runs',
     relname: 'system_runs',
-    last_vacuum: fresh,
+    last_vacuum: null,
     last_autovacuum: fresh,
-    last_analyze: fresh,
+    last_analyze: null,
     last_autoanalyze: fresh,
     n_dead_tup: '10',
     n_live_tup: '1000',
-    dead_tup_pct: '0.99',
+    n_mod_since_analyze: '20',
+    vacuum_threshold: '50',
+    vacuum_scale_factor: '0.2',
+    analyze_threshold: '50',
+    analyze_scale_factor: '0.1',
   };
-  assert.strictEqual(evaluateAutovacuumRow(base, thresholds, now).status, 'pass');
+  const evalOne = (row: VacuumRow) => evaluateAutovacuumTable(row.hot_table, [row], thresholds, now);
+
   assert.strictEqual(
-    evaluateAutovacuumRow({ ...base, last_analyze: stale }, thresholds, now).status,
-    'tripped',
+    evalOne(base).status,
+    'pass',
+    'a table autovacuum manages has no manual VACUUM; that alone is not a finding',
   );
   assert.strictEqual(
-    evaluateAutovacuumRow({ ...base, last_vacuum: null }, thresholds, now).severity,
+    evalOne({ ...base, last_autovacuum: stale, last_autoanalyze: stale }).status,
+    'pass',
+    'old vacuum timestamps are fine while the table is under the autovacuum triggers',
+  );
+  const deadAutovacuum = evalOne({
+    ...base,
+    last_autovacuum: stale,
+    n_dead_tup: '400',
+    n_live_tup: '1000',
+  });
+  assert.strictEqual(deadAutovacuum.status, 'tripped');
+  assert.strictEqual(
+    deadAutovacuum.severity,
     'critical',
-    'a table that has never been vacuumed is the 2026-06-22 write-path signature',
+    'dead tuples past the trigger with no vacuum in the window is the 2026-06-22 signature',
   );
   assert.strictEqual(
-    evaluateAutovacuumRow({ ...base, n_dead_tup: '900', dead_tup_pct: '47.37' }, thresholds, now)
-      .status,
-    'tripped',
+    evalOne({ ...base, n_dead_tup: '900', n_live_tup: '1000' }).severity,
+    'critical',
+    'over 20% dead is bloat even if autovacuum ran recently',
   );
+  const analyzeBehind = evalOne({ ...base, last_autoanalyze: stale, n_mod_since_analyze: '500' });
+  assert.strictEqual(analyzeBehind.status, 'tripped');
+  assert.strictEqual(analyzeBehind.severity, 'warn');
 
   const toastBase = {
     relname: 'raw_payloads',
-    heap_size: '10 MB',
-    toast_plus_index_size: '20 MB',
-    total_size: '30 MB',
+    toast_relname: 'pg_toast_1234',
+    toast_size: '687 MB',
+    total_size: '694 MB',
   };
-  assert.strictEqual(evaluateToastRow({ ...toastBase, toast_pct: '66.7' }, thresholds).status, 'pass');
   assert.strictEqual(
-    evaluateToastRow({ ...toastBase, toast_pct: '95.0' }, thresholds).status,
+    evaluateToastRow({ ...toastBase, toast_live_tup: '100000', toast_dead_tup: '10' }, thresholds)
+      .status,
+    'pass',
+  );
+  assert.strictEqual(
+    evaluateToastRow({ ...toastBase, toast_live_tup: '1000', toast_dead_tup: '900' }, thresholds)
+      .status,
     'tripped',
   );
   assert.strictEqual(
-    evaluateToastRow({ ...toastBase, toast_pct: null }, thresholds).status,
+    evaluateToastRow(
+      { ...toastBase, toast_relname: null, toast_size: null, toast_live_tup: null, toast_dead_tup: null },
+      thresholds,
+    ).status,
     'not_run',
-    'an uncomputable ratio is not a pass',
+    'a table with no TOAST relation was not measured, so it is not a pass',
   );
 
   const t = (minutes: number): Date => new Date(now.getTime() + minutes * 60_000);
@@ -2504,31 +2538,194 @@ test('UTV2-1632: autovacuum, TOAST and timeout-rate checks each evaluate', () =>
 // --- Execution proof ---------------------------------------------------------
 
 test('UTV2-1632: a verdict may rest on an observation that has no number', () => {
-  // Caught by the first live production run: `provider_offer_history` has never
-  // been analysed, so `hours since last_analyze` has no value — yet the check
-  // correctly tripped. Requiring a numeric measurement rejected a genuine
-  // finding, so the gate asks whether the check OBSERVED anything, which is the
-  // property that actually distinguishes evaluation from non-evaluation.
+  // A relation that has never been vacuumed has no "hours since vacuum", yet the
+  // check still looked at real data. The gate asks whether the check OBSERVED
+  // anything, which is what distinguishes evaluation from non-evaluation.
   const thresholds = resolveThresholds({});
   const now = new Date('2026-07-31T00:00:00.000Z');
-  const neverAnalyzed: VacuumRow = {
-    relname: 'provider_offer_history',
+  const neverVacuumed: VacuumRow = {
+    hot_table: 'system_runs',
+    relname: 'system_runs',
+    last_vacuum: null,
+    last_autovacuum: null,
+    last_analyze: null,
+    last_autoanalyze: null,
+    n_dead_tup: '500000',
+    n_live_tup: '130',
+    n_mod_since_analyze: '500000',
+    vacuum_threshold: '50',
+    vacuum_scale_factor: '0.2',
+    analyze_threshold: '50',
+    analyze_scale_factor: '0.1',
+  };
+  const outcome = evaluateAutovacuumTable('system_runs', [neverVacuumed], thresholds, now);
+  assert.strictEqual(outcome.status, 'tripped');
+  assert.strictEqual(outcome.severity, 'critical');
+  assert.strictEqual(outcome.measured.value, null, 'a never-vacuumed table has no elapsed hours');
+  assert.strictEqual(outcome.measured.observed, true, 'the row was read, so it was observed');
+
+  // Not-run rows are the opposite: nothing was read at all.
+  assert.strictEqual(notRunCheck('table_size', 'x', 'unreachable').measured.observed, false);
+  assert.strictEqual(
+    evaluateAutovacuumTable('game_results', [], thresholds, now).status,
+    'not_run',
+    'no statistics rows at all is not a pass',
+  );
+});
+
+test('DB tripwire: the 2026-11-21 production readings no longer raise false alarms', () => {
+  // Measured live in run 44867172290. Postgres restarted 2026-09-23, resetting
+  // per-table statistics; the ingest tables have taken no writes since, and
+  // provider_offer_history is a partitioned parent with no stats of its own.
+  const thresholds = resolveThresholds({ TOAST_BLOAT_RATIO_THRESHOLD: '0.8' });
+  const now = new Date('2026-11-21T04:39:51.000Z');
+  const idle = (hot: string, rel = hot): VacuumRow => ({
+    hot_table: hot,
+    relname: rel,
     last_vacuum: null,
     last_autovacuum: null,
     last_analyze: null,
     last_autoanalyze: null,
     n_dead_tup: '0',
     n_live_tup: '0',
-    dead_tup_pct: null,
-  };
-  const outcome = evaluateAutovacuumRow(neverAnalyzed, thresholds, now);
-  assert.strictEqual(outcome.status, 'tripped');
-  assert.strictEqual(outcome.measured.value, null, 'a never-analysed table has no elapsed hours');
-  assert.strictEqual(outcome.measured.observed, true, 'the row was read, so it was observed');
-  assert.match(outcome.detail, /last_analyze=never run/);
+    n_mod_since_analyze: '0',
+    vacuum_threshold: '50',
+    vacuum_scale_factor: '0.2',
+    analyze_threshold: '50',
+    analyze_scale_factor: '0.1',
+  });
+  for (const table of ['game_results', 'odds_snapshots', 'raw_payloads']) {
+    const outcome = evaluateAutovacuumTable(table, [idle(table)], thresholds, now);
+    assert.strictEqual(outcome.status, 'pass', `${table} is idle, not unhealthy`);
+    assert.match(outcome.detail, /no writes/);
+  }
+  const partitions = Array.from({ length: 60 }, (_, i) =>
+    idle('provider_offer_history', `provider_offer_history_p${i}`),
+  );
+  assert.strictEqual(
+    evaluateAutovacuumTable('provider_offer_history', partitions, thresholds, now).status,
+    'pass',
+  );
 
-  // Not-run rows are the opposite: nothing was read at all.
-  assert.strictEqual(notRunCheck('table_size', 'x', 'unreachable').measured.observed, false);
+  const systemRuns: VacuumRow = {
+    hot_table: 'system_runs',
+    relname: 'system_runs',
+    last_vacuum: null,
+    last_autovacuum: new Date('2026-11-18T10:18:59.133Z'),
+    last_analyze: null,
+    last_autoanalyze: new Date('2026-11-20T20:37:59.642Z'),
+    n_dead_tup: '43202',
+    n_live_tup: '4401496',
+    n_mod_since_analyze: '26502',
+    // UTV2-1640 tuning, as read from pg_class.reloptions in production.
+    vacuum_threshold: '100',
+    vacuum_scale_factor: '0.02',
+    analyze_threshold: '50',
+    analyze_scale_factor: '0.01',
+  };
+  assert.strictEqual(
+    evaluateAutovacuumTable('system_runs', [systemRuns], thresholds, now).status,
+    'pass',
+    '43k dead on 4.4M rows is under even the tuned trigger (~88k)',
+  );
+  const stalledTuned = evaluateAutovacuumTable(
+    'system_runs',
+    [{ ...systemRuns, n_dead_tup: '200000', n_mod_since_analyze: '200000' }],
+    thresholds,
+    now,
+  );
+  assert.strictEqual(
+    stalledTuned.status,
+    'tripped',
+    'a tuned table is held to its own trigger: 200k dead is past 0.02 * 4.4M even though it is under stock 0.2',
+  );
+  assert.strictEqual(stalledTuned.severity, 'critical');
+  assert.strictEqual(
+    evaluateAutovacuumTable(
+      'system_runs',
+      [
+        {
+          ...systemRuns,
+          n_dead_tup: '200000',
+          n_mod_since_analyze: '200000',
+          vacuum_threshold: null,
+          vacuum_scale_factor: null,
+          analyze_threshold: null,
+          analyze_scale_factor: null,
+        },
+      ],
+      thresholds,
+      now,
+    ).status,
+    'pass',
+    'with settings unreadable the stock defaults apply',
+  );
+
+  // A partitioned table is judged by its partitions: one overdue partition trips it.
+  const overdue: VacuumRow = {
+    ...idle('provider_offer_history', 'provider_offer_history_p7'),
+    n_dead_tup: '90000',
+    n_live_tup: '100000',
+  };
+  const mixed = evaluateAutovacuumTable(
+    'provider_offer_history',
+    [...partitions.slice(1), overdue],
+    thresholds,
+    now,
+  );
+  assert.strictEqual(mixed.status, 'tripped');
+  assert.match(mixed.detail, /provider_offer_history_p7/);
+
+  // 99% of an append-only jsonb table's bytes in TOAST is the design, not bloat.
+  const jsonbArchive = evaluateToastRow(
+    {
+      relname: 'raw_payloads',
+      toast_relname: 'pg_toast_99',
+      toast_size: '687 MB',
+      total_size: '694 MB',
+      toast_live_tup: '0',
+      toast_dead_tup: '0',
+    },
+    thresholds,
+  );
+  assert.strictEqual(jsonbArchive.status, 'pass');
+});
+
+test('DB tripwire: the alert target is a GitHub issue number, validated up front', () => {
+  assert.strictEqual(resolveAlertIssueNumber({}), null, 'unset means no alert target, never a guessed default');
+  assert.strictEqual(resolveAlertIssueNumber({ DB_TRIPWIRE_ALERT_ISSUE: '  ' }), null);
+  assert.strictEqual(
+    resolveThresholds({ TOAST_BLOAT_RATIO_THRESHOLD: '0.8' })['TOAST_DEAD_TUPLE_RATIO_THRESHOLD']?.value,
+    0.2,
+    "the retired size-share value must not leak into the dead-tuple threshold",
+  );
+  assert.strictEqual(resolveAlertIssueNumber({ DB_TRIPWIRE_ALERT_ISSUE: ' 1747 ' }), 1747);
+  assert.strictEqual(resolveAlertIssueNumber({ DB_TRIPWIRE_ALERT_ISSUE: '#1747' }), 1747);
+  for (const bad of ['UTV2-1982', 'not an issue', '0', '-3', '12a']) {
+    assert.throws(
+      () => resolveAlertIssueNumber({ DB_TRIPWIRE_ALERT_ISSUE: bad }),
+      /must be a GitHub issue number/,
+      `${bad} must be refused as an alert target`,
+    );
+  }
+});
+
+test('DB tripwire: the workflow alerts a GitHub issue and carries no Linear wiring', () => {
+  const text = readWorkflow('db-health-tripwire.yml');
+  assert.doesNotMatch(text, /LINEAR/u, 'Linear is retired; the tripwire must not bind any Linear secret or variable');
+  assert.match(text, /DB_TRIPWIRE_ALERT_ISSUE: \$\{\{ vars\.DB_TRIPWIRE_ALERT_ISSUE \}\}/u);
+  assert.match(text, /issues: write/u, 'posting the alert comment needs issues: write on the job token');
+  assert.match(text, /TOAST_DEAD_TUPLE_RATIO_THRESHOLD: '0\.2'/u);
+  assert.doesNotMatch(text, /TOAST_BLOAT_RATIO_THRESHOLD/u, 'the retired size-share key must not be exported');
+  for (const key of [
+    'SYSTEM_RUNS_SIZE_THRESHOLD_MB: \'500\'',
+    'RAW_PAYLOADS_SIZE_THRESHOLD_MB: \'300\'',
+    'ODDS_SNAPSHOTS_SIZE_THRESHOLD_MB: \'300\'',
+    'PROVIDER_OFFER_HISTORY_SIZE_THRESHOLD_MB: \'300\'',
+    'GAME_RESULTS_SIZE_THRESHOLD_MB: \'300\'',
+  ]) {
+    assert.ok(text.includes(key), `table-size risk control ${key} must be retained unchanged`);
+  }
 });
 
 test('UTV2-1632: a run that evaluated nothing is a harness error, never a pass', () => {
@@ -2573,7 +2770,7 @@ test('UTV2-1632: the receipt gate is hostile to the receipt it is handed', () =>
     threshold_override_active: false,
     counts: countChecks(checks),
     checks,
-    linear_alert: 'not_applicable',
+    issue_alert: 'not_applicable',
   };
 
   assert.strictEqual(gateReceipt(receipt, {}).verdict, 'PASS');
@@ -3229,4 +3426,143 @@ test('closeout checks out the branch tip after the wait, not the merge SHA', () 
     '${{ github.ref }}',
     'checking out github.sha leaves the guarded push stale whenever main advances during the wait',
   );
+});
+
+test('WORK-2026120603: worktree cleanup calls ops:lane-clean with the contract it enforces', () => {
+  const text = readWorkflow('worktree-cleanup.yml');
+  const workflow = parseYaml(text) as WorkflowDocument;
+  const on = workflow['on'] as Record<string, unknown>;
+  assert.equal('schedule' in on, false, 'an ephemeral runner has no worktrees; a schedule only produced red runs');
+  assert.match(text, /pnpm ops:lane-clean --issue "\$ISSUE" --dry-run --json/u);
+  assert.doesNotMatch(text, /LINEAR/u, 'Linear is retired');
+  assert.doesNotMatch(text, /contents: write/u, 'a dry-run plan needs no write permission');
+});
+
+// Review finding on 747e742: the TOAST query LEFT JOINs pg_stat_all_tables, so the tuple
+// counters can come back NULL. They were read as 0 and recorded as a measured healthy pass.
+// Offline fixtures shaped like the query's rows (bigint::text or NULL).
+test('DB tripwire: TOAST counters that are missing or unparseable are unobserved, never a measured zero', () => {
+  const thresholds = resolveThresholds({});
+  const row = {
+    relname: 'raw_payloads',
+    toast_relname: 'pg_toast_16999',
+    toast_size: '687 MB',
+    total_size: '694 MB',
+  };
+
+  assert.strictEqual(parseTupleCounter('0'), 0, 'a real zero is an observation');
+  assert.strictEqual(parseTupleCounter(' 42 '), 42);
+  for (const bad of [null, undefined, '', ' ', 'NaN', '-1', '1.5', '12abc', '9007199254740993']) {
+    assert.strictEqual(parseTupleCounter(bad as string | null), null, JSON.stringify(bad));
+  }
+
+  // The LEFT JOIN miss: both counters NULL.
+  const joinMiss = evaluateToastRow({ ...row, toast_live_tup: null, toast_dead_tup: null }, thresholds);
+  assert.strictEqual(joinMiss.status, 'not_run');
+  assert.strictEqual(joinMiss.measured.observed, false);
+  assert.strictEqual(joinMiss.measured.value, null);
+  assert.match(joinMiss.detail, /UNOBSERVED for pg_toast_16999/);
+  assert.match(joinMiss.detail, /not a pass/);
+
+  // Only one counter missing, or garbage text: still unobserved.
+  for (const [live, dead] of [['1000', null], [null, '5'], ['abc', '0'], ['10', '-3']] as const) {
+    const outcome = evaluateToastRow({ ...row, toast_live_tup: live, toast_dead_tup: dead }, thresholds);
+    assert.strictEqual(outcome.status, 'not_run', `${live}/${dead}`);
+    assert.strictEqual(outcome.measured.observed, false, `${live}/${dead}`);
+  }
+
+  // A real zero is preserved as a measured, observed pass.
+  const realZero = evaluateToastRow({ ...row, toast_live_tup: '0', toast_dead_tup: '0' }, thresholds);
+  assert.strictEqual(realZero.status, 'pass');
+  assert.strictEqual(realZero.measured.observed, true);
+  assert.strictEqual(realZero.measured.value, 0);
+
+  // The gap is counted and surfaced, not folded into the healthy count.
+  const checks = [realZero, joinMiss];
+  assert.deepStrictEqual(countChecks(checks), { total: 2, executed: 1, passed: 1, tripped: 0, not_run: 1 });
+  assert.strictEqual(deriveOutcome(checks), 'checks_passed');
+  const gaps = describeUnobservedChecks(checks);
+  assert.strictEqual(gaps.length, 1);
+  assert.match(gaps[0]!, /^toast_bloat \(raw_payloads\): raw_payloads TOAST counters UNOBSERVED/);
+  const section = renderUnobservedSection(checks);
+  assert.match(section, /1 check\(s\) NOT observed/);
+  assert.match(section, /- toast_bloat \(raw_payloads\)/);
+  assert.strictEqual(renderUnobservedSection([realZero]), '');
+  assert.ok(gateReceiptChecksAccept(checks), 'an unobserved not_run row is a legitimate receipt row');
+});
+
+function gateReceiptChecksAccept(checks: CheckOutcome[]): boolean {
+  const receipt = {
+    schema: RECEIPT_SCHEMA,
+    outcome: deriveOutcome(checks),
+    counts: countChecks(checks),
+    checks,
+    read_only: { mechanism: 'fixture', observed_transaction_read_only: 'on' },
+  };
+  return gateReceipt(receipt, {}).verdict === 'PASS';
+}
+
+test('DB tripwire: a high TOAST ratio held under the dead-tuple floor reports the ratio and both thresholds', () => {
+  const thresholds = resolveThresholds({});
+  const outcome = evaluateToastRow(
+    {
+      relname: 'odds_snapshots',
+      toast_relname: 'pg_toast_17001',
+      toast_size: '1 MB',
+      total_size: '427 MB',
+      toast_live_tup: '10',
+      toast_dead_tup: '30',
+    },
+    thresholds,
+  );
+  assert.strictEqual(outcome.status, 'pass');
+  assert.strictEqual(outcome.measured.value, 75);
+  assert.doesNotMatch(outcome.detail, /is within/, 'a 75% ratio must not be described as within 20%');
+  assert.match(outcome.detail, /75\.0% exceeds the 20% ratio threshold/);
+  assert.match(outcome.detail, /30 dead tuple\(s\) do not exceed the minimum-dead-tuple floor 52 \(50 \+ 0\.2 x 10 live\)/);
+  assert.match(outcome.detail, /too small to trip: pass/);
+
+  const tripped = evaluateToastRow(
+    { relname: 'odds_snapshots', toast_relname: 'pg_toast_17001', toast_size: '9 MB', total_size: '427 MB', toast_live_tup: '1000', toast_dead_tup: '900' },
+    thresholds,
+  );
+  assert.strictEqual(tripped.status, 'tripped');
+  assert.match(tripped.detail, /47\.4% exceeds the 20% ratio threshold and 900 dead tuple\(s\) exceed the minimum-dead-tuple floor 250/);
+
+  const within = evaluateToastRow(
+    { relname: 'raw_payloads', toast_relname: 'pg_toast_16999', toast_size: '687 MB', total_size: '694 MB', toast_live_tup: '100000', toast_dead_tup: '10' },
+    thresholds,
+  );
+  assert.strictEqual(within.status, 'pass');
+  assert.match(within.detail, /0\.0% is within the 20% ratio threshold: pass/);
+});
+
+test('DB tripwire: --assert-healthy names unobserved checks beside a healthy verdict (offline receipt)', () => {
+  const thresholds = resolveThresholds({});
+  const checks = [
+    evaluateToastRow({ relname: 'raw_payloads', toast_relname: 'pg_toast_16999', toast_size: '687 MB', total_size: '694 MB', toast_live_tup: '0', toast_dead_tup: '0' }, thresholds),
+    evaluateToastRow({ relname: 'odds_snapshots', toast_relname: 'pg_toast_17001', toast_size: null, total_size: '427 MB', toast_live_tup: null, toast_dead_tup: null }, thresholds),
+  ];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tripwire-receipt-'));
+  try {
+    const receiptPath = path.join(dir, 'receipt.json');
+    fs.writeFileSync(
+      receiptPath,
+      JSON.stringify({ schema: RECEIPT_SCHEMA, outcome: deriveOutcome(checks), counts: countChecks(checks), checks }),
+    );
+    const env = { ...process.env };
+    delete env['GITHUB_RUN_ID'];
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', path.join(ROOT, 'scripts/ops/db-health-tripwire.ts'), '--assert-healthy', receiptPath],
+      { cwd: ROOT, encoding: 'utf8', env },
+    );
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.match(result.stdout, /HEALTHY for the 1 executed check\(s\) only — 1 of 2 were not observed/);
+    assert.match(result.stdout, /\[UNOBSERVED\] toast_bloat \(odds_snapshots\)/);
+    assert.match(result.stdout, /::warning title=DB Health Tripwire: 1 check\(s\) unobserved::/);
+    assert.doesNotMatch(result.stdout, /every check executed/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

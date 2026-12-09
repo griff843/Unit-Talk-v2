@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120603",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "in_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "56298b8762143b6c135b7b53214eed721b2dd4a3",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "pending_merge",
+    "bound_at": "2026-12-09T13:40:00.000Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 at 56298b8 (WSL laptop, node v22.23.5)."
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 at 56298b8."
+    },
+    "build": {
+      "command": "pnpm build",
+      "status": "PASS",
+      "note": "Exit 0 at 56298b8."
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 8337,
+      "pass": 8323,
+      "failures": 0,
+      "skipped": 13,
+      "note": "Exit 0 at 56298b8. Totals are summed over the 124 node:test summaries in the log."
+    },
+    "focused_test": {
+      "command": "pnpm exec tsx --test scripts/ops/workflow-hardening.test.ts scripts/ingestor-alert-check.test.ts scripts/grading-alert-evaluate.test.ts",
+      "status": "PASS",
+      "tests": 158,
+      "pass": 158,
+      "failures": 0,
+      "note": "Includes the three in-lane review fixes: grading start row (94a388c), TOAST unobserved counters and floor message (afef9eb), and provider provenance for the parked results verdict (56298b8)."
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "note": "Exit 0 at 56298b8. CI R-Level Compliance Check also succeeded at 56298b8."
+    },
+    "automation_coverage": {
+      "command": "pnpm ops:automation-coverage-check",
+      "status": "PASS",
+      "note": "Exit 0 at 56298b8."
+    },
+    "staging_monitor_proof": {
+      "status": "PASS",
+      "target": "staging xskgrzbteyqdufktjrjx (read-only)",
+      "note": "The ingestor and grading monitors ran locally against staging under the postures unset, parked, active and bogus. A NODE_OPTIONS fetch guard allowed only GET/HEAD to the staging host and recorded 0 blocks. No workflow was dispatched, because the monitor workflow_dispatch definitions bind production credentials. At 747e742 with the posture unset, main a03ee41 and the lane gave identical verdicts. Under parked, results 511m old became PARKED with an annotation, and a bogus value was refused by both monitors. At 56298b8, staging was being written by this PR's Writable DB proof (newest game_results source=sgo, 0m). Under parked this gave results CRITICAL 'provider-sourced results ... moved 0m ago', the live provider control. Grading under parked stayed WARN, because fresh, non-degraded runs are never relabelled."
+    },
+    "db_tripwire_live": {
+      "status": "BLOCKED_DEFERRED",
+      "note": "Not run live. local.env has no direct staging Postgres URL, and db-health-tripwire.yml binds production credentials, so it was not dispatched. Proven offline only: fixtures plus an offline --assert-healthy receipt run in workflow-hardening.test.ts."
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "Its stages are recorded above. Binding gates: CI 'verify' and 'Writable DB proof (staging only)' on the PR head, both unchanged by this lane. Live Schema Parity fails on the known vault.supabase_vault extension drift, the same as main's scheduled runs; it is reserved for Griff and outside this lane."
+    }
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Monitor scripts and workflows only. No application runtime, schema, production, deployment, delivery path, retention, cron, merge-gate input or required check changes. No repository variable is set, and nothing is unparked."
+  }
+}

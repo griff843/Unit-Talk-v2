@@ -4,10 +4,9 @@ import { buildServicePresentation } from '@unit-talk/domain';
  *
  * Queries system_runs for grading.run rows in the last 24h.
  *
- * Two failure conditions:
- *   1. No grading.run row in the last 24h → grading cron is dead or not running
- *   2. Any grading.run row with picksGraded = 0 → grading ran but graded nothing
- *      (potential upstream blockage: no settled results, no eligible picks)
+ * The verdict rule lives in grading-alert-evaluate.ts (pure, tested). Under a
+ * declared PROVIDER_INGESTION_POSTURE=parked, zero-graded runs that recorded no
+ * errors and had stale/missing input are reported PARKED, not as a fault.
  *
  * Intended to run on a scheduled GHA cron (daily or more frequent).
  *
@@ -19,6 +18,12 @@ import { buildServicePresentation } from '@unit-talk/domain';
 
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
 import { loadEnvironment } from '@unit-talk/config';
+import {
+  evaluateGradingRuns,
+  type GradingRunRow,
+  type GradingVerdictLevel,
+} from './grading-alert-evaluate.js';
+import { parkedAnnotation, resolveProviderIngestionPosture } from './provider-ingestion-posture.js';
 
 const WINDOW_HOURS = Number.parseInt(
   process.env['GRADING_ALERT_WINDOW_HOURS'] ?? '24',
@@ -32,21 +37,6 @@ if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     '[grading-alert] SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set — cannot check.',
   );
   process.exit(1);
-}
-
-interface GradingRunDetails {
-  picksGraded?: number;
-  failed?: number;
-  [key: string]: unknown;
-}
-
-interface SystemRunRow {
-  id: string;
-  run_type: string;
-  status: string;
-  started_at: string;
-  finished_at: string | null;
-  details: GradingRunDetails | null;
 }
 
 async function main() {
@@ -70,48 +60,20 @@ async function main() {
     return;
   }
 
-  const runs = (rows ?? []) as SystemRunRow[];
-
-  // Check 1: no grading run in window → cron is dead
-  if (runs.length === 0) {
-    const msg = `No grading.run in the last ${WINDOW_HOURS}h. Grading cron may be stalled or not configured.`;
-    emit('CRITICAL', msg);
-    await postDiscordAlert(msg);
-    process.exitCode = 1;
-    return;
+  // WORK-2026120603: an invalid posture value throws into the catch below and
+  // fails the run; a typo never relabels an alarm.
+  const posture = resolveProviderIngestionPosture(process.env);
+  const verdict = evaluateGradingRuns((rows ?? []) as GradingRunRow[], WINDOW_HOURS, posture);
+  emit(verdict.level, verdict.message);
+  if (verdict.level === 'PARKED' && process.env['GITHUB_ACTIONS'] === 'true') {
+    console.log(parkedAnnotation('Grading staleness', verdict.message));
   }
-
-  const mostRecent = runs[0]!;
-  const ageMin = Math.round(
-    (Date.now() - new Date(mostRecent.started_at).getTime()) / 60_000,
-  );
-
-  // Check 2: any run with 0 picks graded
-  const zeroGradedRuns = runs.filter(
-    (r) => typeof r.details?.picksGraded === 'number' && r.details.picksGraded === 0,
-  );
-
-  if (zeroGradedRuns.length > 0) {
-    const msg =
-      `${zeroGradedRuns.length} of ${runs.length} grading.run(s) in the last ${WINDOW_HOURS}h ` +
-      `completed with 0 picks graded. Last run was ${ageMin}m ago (status: ${mostRecent.status}). ` +
-      `Possible cause: no settled game results, no eligible picks, or upstream blockage.`;
-    emit('WARN', msg);
-    await postDiscordAlert(msg);
-    // Exit 1 so GHA step fails and the run is visible in the checks list
-    process.exitCode = 1;
-    return;
-  }
-
-  emit(
-    'OK',
-    `${runs.length} grading.run(s) in last ${WINDOW_HOURS}h. ` +
-      `Most recent was ${ageMin}m ago (status: ${mostRecent.status}, ` +
-      `picksGraded: ${mostRecent.details?.picksGraded ?? 'unknown'}).`,
-  );
+  if (verdict.notify) await postDiscordAlert(verdict.message);
+  // Exit 1 on WARN/CRITICAL so the GHA step fails and the run is visible.
+  process.exitCode = verdict.exitCode;
 }
 
-function emit(level: 'OK' | 'WARN' | 'CRITICAL', message: string) {
+function emit(level: GradingVerdictLevel, message: string) {
   console.log(
     JSON.stringify({
       level,
