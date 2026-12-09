@@ -75,6 +75,12 @@ $ npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD → exit 0
 $ pnpm ops:automation-coverage-check → exit 0
 $ pnpm test                → exit 0; across 124 suite summaries: tests 8337, pass 8323, fail 0, cancelled 0, skipped 13
 
+At d1bd81520c1d7360ddac252dd6b10e89dc153ea0 (56298b8 code plus the proof bundle only), with local.env (staging):
+$ pnpm verify:static       → exit 0 (170s)
+  = ci:db-client-boundary, ops:sync-check, ops:system-alignment-check, ops:automation-coverage-check,
+    env:check, lint, type-check, build, test, test:production-post-migration, smart-form verify, verify:commands
+  node:test totals: tests 8600, pass 8586, fail 0, cancelled 0, skipped 13
+
 Staging monitor proof, read-only:
 - Target: staging xskgrzbteyqdufktjrjx, never production.
 - A NODE_OPTIONS fetch guard allowed only GET/HEAD to the staging host and blocked everything else. It recorded 0 blocks.
@@ -108,6 +114,10 @@ CI at 56298b8762143b6c135b7b53214eed721b2dd4a3:
 ```
 
 ## Verification
+
+`pnpm verify` is `pnpm verify:static && pnpm test:live-db`.
+- `pnpm verify:static` ran locally on this laptop with `local.env` at `d1bd815` and exited 0 (EVIDENCE).
+- `pnpm test:live-db` writes to the staging database, so it was not run from the laptop. Two runs would race each other and CI's own staging run. Its binding run is CI `Writable DB proof (staging only)` on the PR head, against staging `xskgrzbteyqdufktjrjx` through the `staging-ci` environment.
 
 The commands above ran on 56298b8762143b6c135b7b53214eed721b2dd4a3. Earlier runs on `afef9eb` and `e71c4b3` were stopped when the next review finding changed the code, so they are not counted. The binding gates are CI `verify` and `Writable DB proof (staging only)` on the PR head. This lane leaves both unchanged and required.
 
