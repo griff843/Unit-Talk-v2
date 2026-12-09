@@ -29,5 +29,5 @@ Reserved for Griff and not in this diff:
 ## SHA Binding
 
 Verified source SHA: 56298b8762143b6c135b7b53214eed721b2dd4a3
-Merge SHA: pending merge
+Merge SHA: df63e53d9ff95d5e68a85cd6a6820a0e63ad05cc
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1880

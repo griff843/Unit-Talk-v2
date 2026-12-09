@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120603
 
-MERGE_SHA: pending merge
+MERGE_SHA: df63e53d9ff95d5e68a85cd6a6820a0e63ad05cc
 
 Issue: WORK-2026120603
 Tier: T1
@@ -133,5 +133,5 @@ Runtime proof: none is claimed for application runtime. This lane changes monito
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `df63e53d9ff95d5e68a85cd6a6820a0e63ad05cc`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1880
