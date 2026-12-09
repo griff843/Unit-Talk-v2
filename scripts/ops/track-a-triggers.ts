@@ -41,9 +41,9 @@ export const STALE_PRICE_SHARE_THRESHOLD = 0.5;
  *
  * UTV2-1278 additions (front-of-funnel signals):
  *   - stalePriceRejections / candidatesScanned: stale-price rejection rate from candidate scanner
- *   - providerOfferMaxAgeMinutes / providerOfferMedianAgeMinutes: freshness of provider_offer_history
+ *   - providerOfferMaxAgeMinutes / providerOfferMedianAgeMinutes: freshness of provider_offer_current player-prop rows
  *   - upcomingEventsWithPropCoverage / upcomingEventsTotal: per-event prop coverage
- *   - ingestorPropsFetched: SGO player props ingested per ingestor_cycles telemetry (null if unavailable)
+ *   - ingestorPropsFetched: SGO paired props in the latest succeeded system_runs ingestor.cycle (null if unavailable)
  */
 export interface TrackASnapshot {
   capturedAt: string;
@@ -68,7 +68,7 @@ export interface TrackASnapshot {
 
   /**
    * Number of candidates rejected due to stale prices in the last scanner cycle.
-   * Sourced from candidate_pick_scanner rejection telemetry (stale_price_data).
+   * Sourced from pick_candidates rows of the latest scan_run_id with rejection_reason = 'stale_price_data'.
    */
   stalePriceRejections: number;
 
@@ -79,13 +79,13 @@ export interface TrackASnapshot {
   candidatesScanned: number;
 
   /**
-   * Maximum age in minutes of provider_offer_history rows for upcoming events.
+   * Maximum age in minutes of provider_offer_current player-prop rows for upcoming events.
    * null when no upcoming events exist or the query failed.
    */
   providerOfferMaxAgeMinutes: number | null;
 
   /**
-   * Median age in minutes of provider_offer_history rows for upcoming events.
+   * Median age in minutes of provider_offer_current player-prop rows for upcoming events.
    * null when no upcoming events exist or the query failed.
    */
   providerOfferMedianAgeMinutes: number | null;
@@ -103,8 +103,8 @@ export interface TrackASnapshot {
   upcomingEventsTotal: number;
 
   /**
-   * SGO player props ingested in the most recent ingestor_cycles record.
-   * null when the ingestor_cycles table is unavailable or has no recent row.
+   * SGO paired player props (`details.pairedCount`) in the most recent succeeded
+   * `system_runs` row with `run_type = 'ingestor.cycle'`. null when no such row exists.
    */
   ingestorPropsFetched: number | null;
 }
@@ -195,7 +195,7 @@ export function evaluateTriggers(input: TriggerInput): TriggerResult {
     current.providerOfferMaxAgeMinutes > PROVIDER_FRESHNESS_THRESHOLD_MINUTES
   ) {
     reasons.push(
-      `PROVIDER_FRESHNESS_STALE: max provider_offer_history age ${current.providerOfferMaxAgeMinutes}min exceeds ${PROVIDER_FRESHNESS_THRESHOLD_MINUTES}min threshold (median: ${current.providerOfferMedianAgeMinutes ?? 'n/a'}min) — ingestor may be stalled`,
+      `PROVIDER_FRESHNESS_STALE: max player-prop offer age ${current.providerOfferMaxAgeMinutes}min exceeds ${PROVIDER_FRESHNESS_THRESHOLD_MINUTES}min threshold (median: ${current.providerOfferMedianAgeMinutes ?? 'n/a'}min) — ingestor may be stalled`,
     );
   }
 

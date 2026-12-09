@@ -9,6 +9,19 @@ import {
   STALE_PRICE_SHARE_THRESHOLD,
   type TrackASnapshot,
 } from './track-a-triggers.js';
+import { readFileSync } from 'node:fs';
+import {
+  CLV_COUNT_QUERIES,
+  EVENT_ID_CHUNK,
+  LATEST_INGESTOR_CYCLE_QUERY,
+  LATEST_SCAN_QUERY,
+  collectTrackASnapshot,
+  propOffersQuery,
+  scanCandidatesQuery,
+  scanStaleQuery,
+  upcomingEventsQuery,
+  type TrackAReader,
+} from './track-a-reads.js';
 
 function snap(over: Partial<TrackASnapshot> = {}): TrackASnapshot {
   return {
@@ -221,4 +234,200 @@ test('stale price threshold constant is exported with expected value', () => {
 
 test('provider freshness threshold constant is exported with expected value', () => {
   assert.equal(PROVIDER_FRESHNESS_THRESHOLD_MINUTES, 30);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026120901: the monitor's reads, checked offline against the generated schema
+// and exercised against fixtures. No database is touched.
+// ---------------------------------------------------------------------------
+
+
+/** table -> Row column names, from packages/db/src/database.types.ts (Tables and Views). */
+function schemaColumns(): Map<string, Set<string>> {
+  const src = readFileSync(new URL('../../packages/db/src/database.types.ts', import.meta.url), 'utf8');
+  const out = new Map<string, Set<string>>();
+  const re = /\n {6}(\w+): \{\n {8}Row: \{([\s\S]*?)\n {8}\}/gu;
+  for (const m of src.matchAll(re)) {
+    out.set(m[1]!, new Set([...m[2]!.matchAll(/\n {10}(\w+)\??:/gu)].map((c) => c[1]!)));
+  }
+  return out;
+}
+
+const baseColumn = (expr: string) => expr.split(/->>?/u)[0]!.trim();
+
+/** Problems for one PostgREST query: unknown table, select field, embed, filter or order column. */
+function schemaProblems(query: string, schema: Map<string, Set<string>>): string[] {
+  const [table, qs = ''] = query.split('?');
+  const problems: string[] = [];
+  const cols = schema.get(table!);
+  if (!cols) return [`unknown table ${table}`];
+  const has = (t: string, c: string) => schema.get(t)?.has(c) ?? false;
+  for (const raw of qs.split('&')) {
+    if (!raw) continue;
+    const eq = raw.indexOf('=');
+    const key = raw.slice(0, eq);
+    const value = decodeURIComponent(raw.slice(eq + 1));
+    if (key === 'limit') continue;
+    if (key === 'select') {
+      for (const field of value.split(/,(?![^(]*\))/u)) {
+        const embed = /^(\w+)(?:!\w+)?\(([^)]*)\)$/u.exec(field);
+        if (embed) {
+          if (!schema.has(embed[1]!)) problems.push(`unknown embedded table ${embed[1]}`);
+          for (const c of embed[2]!.split(',')) if (!has(embed[1]!, baseColumn(c))) problems.push(`unknown column ${embed[1]}.${c}`);
+          continue;
+        }
+        const expr = field.includes(':') ? field.split(':')[1]! : field;
+        if (!cols.has(baseColumn(expr))) problems.push(`unknown column ${table}.${expr}`);
+      }
+      continue;
+    }
+    if (key === 'order') {
+      const c = value.split('.')[0]!;
+      if (!cols.has(c)) problems.push(`unknown order column ${table}.${c}`);
+      continue;
+    }
+    const dotted = /^(\w+)\.(.+)$/u.exec(key);
+    if (dotted && schema.has(dotted[1]!) && dotted[1] !== table) {
+      if (!has(dotted[1]!, baseColumn(dotted[2]!))) problems.push(`unknown column ${dotted[1]}.${dotted[2]}`);
+    } else if (!cols.has(baseColumn(key))) {
+      problems.push(`unknown filter column ${table}.${key}`);
+    }
+  }
+  return problems;
+}
+
+const NOW = Date.parse('2026-12-09T12:00:00.000Z');
+const ALL_QUERIES = [
+  ...Object.values(CLV_COUNT_QUERIES),
+  LATEST_SCAN_QUERY,
+  scanCandidatesQuery('scan-1'),
+  scanStaleQuery('scan-1'),
+  LATEST_INGESTOR_CYCLE_QUERY,
+  upcomingEventsQuery(NOW, NOW + 86_400_000),
+  propOffersQuery(['evt-1', 'evt "2"']),
+];
+
+test('WORK-2026120901: every Track A read targets a real table and real columns', () => {
+  const schema = schemaColumns();
+  assert.ok(schema.size > 50, 'schema parse found the generated tables');
+  for (const q of ALL_QUERIES) assert.deepEqual(schemaProblems(q, schema), [], q);
+});
+
+test('WORK-2026120901: the schema check rejects the four reads that failed in production', () => {
+  const schema = schemaColumns();
+  const formerReads = [
+    'ingestor_cycles?select=stale_price_data,candidates_scanned,created_at&order=created_at.desc&limit=1',
+    'ingestor_cycles?select=player_props_fetched,created_at&order=created_at.desc&limit=1',
+    'events?start_time=gte.2026-12-09T00:00:00Z&start_time=lte.2026-12-10T00:00:00Z',
+    'provider_offer_history?select=snapshot_at&market=like.player_*&event_start_time=gte.x&event_start_time=lte.y&order=snapshot_at.desc&limit=500',
+  ];
+  for (const q of formerReads) assert.notDeepEqual(schemaProblems(q, schema), [], q);
+});
+
+interface Fixture {
+  counts?: Record<string, number>;
+  json?: Array<{ match: (q: string) => boolean; rows: unknown[] }>;
+}
+
+function fixtureReader(f: Fixture): TrackAReader & { seen: string[] } {
+  const seen: string[] = [];
+  return {
+    seen,
+    async count(q) {
+      seen.push(q);
+      return f.counts?.[q] ?? 0;
+    },
+    async json<T>(q: string) {
+      seen.push(q);
+      return (f.json?.find((j) => j.match(q))?.rows ?? []) as T[];
+    },
+  };
+}
+
+const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
+const hoursAhead = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
+
+test('WORK-2026120901: front-of-funnel metrics are derived from the primary sources', async () => {
+  const reader = fixtureReader({
+    counts: {
+      [CLV_COUNT_QUERIES.closingForClvTotal]: 10,
+      [CLV_COUNT_QUERIES.closingForClvBackfilled]: 4,
+      [scanCandidatesQuery('scan-9')]: 80,
+      [scanStaleQuery('scan-9')]: 30,
+    },
+    json: [
+      { match: (q) => q === LATEST_SCAN_QUERY, rows: [{ scan_run_id: 'scan-9', created_at: minutesAgo(5) }] },
+      { match: (q) => q === LATEST_INGESTOR_CYCLE_QUERY, rows: [{ details: { provider: 'sgo', pairedCount: 412 } }] },
+      {
+        match: (q) => q.startsWith('events?'),
+        rows: [
+          { external_id: 'e-soon', starts_at: hoursAhead(2) },
+          { external_id: 'e-later', starts_at: hoursAhead(20) },
+          { external_id: 'e-started', starts_at: minutesAgo(30) }, // already started: not upcoming
+          { external_id: 'e-far', starts_at: hoursAhead(30) }, // beyond the 24h window
+          { external_id: 'e-nostart', starts_at: null }, // no start time: not counted
+        ],
+      },
+      {
+        match: (q) => q.startsWith('provider_offer_current?'),
+        rows: [
+          { provider_event_id: 'e-soon', snapshot_at: minutesAgo(10) },
+          { provider_event_id: 'e-soon', snapshot_at: minutesAgo(20) },
+          { provider_event_id: 'e-later', snapshot_at: minutesAgo(90) },
+        ],
+      },
+    ],
+  });
+  const s = await collectTrackASnapshot(reader, [], NOW);
+  assert.equal(s.closingForClvNative, 6);
+  assert.equal(s.candidatesScanned, 80);
+  assert.equal(s.stalePriceRejections, 30);
+  assert.equal(s.ingestorPropsFetched, 412);
+  assert.equal(s.upcomingEventsTotal, 2);
+  assert.equal(s.upcomingEventsWithPropCoverage, 1, 'only e-soon has an offer within the freshness threshold');
+  assert.equal(s.providerOfferMaxAgeMinutes, 90);
+  assert.equal(s.providerOfferMedianAgeMinutes, 20);
+  const offerReads = reader.seen.filter((q) => q.startsWith('provider_offer_current?'));
+  assert.equal(offerReads.length, 1);
+  assert.match(decodeURIComponent(offerReads[0]!), /provider_event_id=in\.\("e-soon","e-later"\)/u);
+  assert.ok(reader.seen.every((q) => !/ingestor_cycles|start_time=|event_start_time|provider_offer_history/u.test(q)));
+});
+
+test('WORK-2026120901: no scan run, no SGO cycle and no upcoming events give empty metrics, not errors', async () => {
+  const reader = fixtureReader({ json: [{ match: (q) => q === LATEST_INGESTOR_CYCLE_QUERY, rows: [{ details: { provider: 'sgo' } }] }] });
+  const errors: string[] = [];
+  const s = await collectTrackASnapshot(reader, errors, NOW);
+  assert.deepEqual(
+    [s.candidatesScanned, s.stalePriceRejections, s.ingestorPropsFetched, s.upcomingEventsTotal, s.upcomingEventsWithPropCoverage],
+    [0, 0, null, 0, 0],
+  );
+  assert.equal(s.providerOfferMaxAgeMinutes, null);
+  assert.equal(s.providerOfferMedianAgeMinutes, null);
+  assert.deepEqual(errors, []);
+  assert.ok(!reader.seen.some((q) => q.startsWith('provider_offer_current?')), 'no offer read without upcoming events');
+  assert.ok(!reader.seen.some((q) => q.startsWith('pick_candidates?scan_run_id=eq.')), 'no per-run count without a scan run');
+});
+
+test('WORK-2026120901: offer reads are chunked so request URLs stay bounded', async () => {
+  const events = Array.from({ length: EVENT_ID_CHUNK + 50 }, (_, i) => ({ external_id: `e-${i}`, starts_at: hoursAhead(1) }));
+  const reader = fixtureReader({ json: [{ match: (q) => q.startsWith('events?'), rows: events }] });
+  const s = await collectTrackASnapshot(reader, [], NOW);
+  assert.equal(s.upcomingEventsTotal, EVENT_ID_CHUNK + 50);
+  assert.equal(reader.seen.filter((q) => q.startsWith('provider_offer_current?')).length, 2);
+});
+
+test('WORK-2026120901: read errors recorded by the reader reach the snapshot', async () => {
+  const errors: string[] = [];
+  const reader: TrackAReader = {
+    async count(q) {
+      if (q.startsWith('settlement_records')) errors.push('settlement_records -> HTTP 500');
+      return 0;
+    },
+    async json() {
+      return [];
+    },
+  };
+  const s = await collectTrackASnapshot(reader, errors, NOW);
+  assert.ok(s.errors.length > 0);
+  assert.equal(s.errors, errors);
 });
