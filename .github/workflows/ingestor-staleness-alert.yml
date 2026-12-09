@@ -88,6 +88,11 @@ jobs:
           # watches are produced by this same throttled scheduler (measured ~28 min
           # effective cadence against a */5 cron), so 15 marks a healthy system stale.
           ALERT_SYSTEM_STALE_MINUTES: ${{ vars.ALERT_SYSTEM_STALE_MINUTES || '60' }}
+          # WORK-2026120603: declared provider-ingestion posture ('parked' or
+          # 'active'; unset = active). Parked relabels STALE provider freshness
+          # as PARKED (annotated, not paged); fresh data while parked is
+          # CRITICAL; the alert-system checks are never relabelled.
+          PROVIDER_INGESTION_POSTURE: ${{ vars.PROVIDER_INGESTION_POSTURE }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           UNIT_TALK_DISCORD_TARGET_MAP: ${{ secrets.UNIT_TALK_DISCORD_TARGET_MAP }}

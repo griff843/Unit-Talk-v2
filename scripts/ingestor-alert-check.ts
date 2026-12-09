@@ -11,6 +11,11 @@ import {
 } from '@unit-talk/db';
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
 import {
+  parkedAnnotation,
+  resolveProviderIngestionPosture,
+  type ProviderIngestionPosture,
+} from './provider-ingestion-posture.js';
+import {
   loadAlertAgentConfig,
   runAlertDetectionPass,
   runAlertNotificationPass,
@@ -28,7 +33,12 @@ export type IngestorAlertCheck =
   | 'alert.notification';
 
 export interface AlertFinding {
-  level: 'OK' | 'CRITICAL';
+  /**
+   * PARKED (WORK-2026120603): provider data is stale and provider ingestion is
+   * declared parked. Distinct from OK on purpose; it never pages and never
+   * fails the run, and it is annotated so the run is not read as healthy.
+   */
+  level: 'OK' | 'CRITICAL' | 'PARKED';
   check: IngestorAlertCheck;
   ageMinutes: number | null;
   message: string;
@@ -376,15 +386,61 @@ export function evaluateAlertRunFinding(
   };
 }
 
+/**
+ * WORK-2026120603: relabel a provider-freshness finding under a declared
+ * posture. Under `active` nothing changes. Under `parked`:
+ *   - stale (age past threshold) becomes PARKED, never OK;
+ *   - fresh becomes CRITICAL, because ingestion is moving against the declared
+ *     parked containment and that is exactly what an operator must see;
+ *   - a missing or invalid timestamp stays CRITICAL: parking explains old data,
+ *     not absent data.
+ */
+export function applyIngestionPosture(
+  finding: AlertFinding,
+  thresholdMinutes: number,
+  posture: ProviderIngestionPosture,
+): AlertFinding {
+  if (posture === 'active') return finding;
+  if (finding.ageMinutes === null || finding.ageMinutes < 0) return finding;
+  if (finding.ageMinutes > thresholdMinutes) {
+    return {
+      ...finding,
+      level: 'PARKED',
+      message: `PARKED: provider ingestion is declared parked; ${finding.message} Expected while parked, not a fault.`,
+    };
+  }
+  return {
+    ...finding,
+    level: 'CRITICAL',
+    message:
+      `Provider ingestion is declared parked, but ${finding.check} moved ${finding.ageMinutes}m ago ` +
+      `(threshold: ${thresholdMinutes}m). Ingestion appears to be running against the declared parked ` +
+      'posture; reconcile containment or the posture declaration.',
+  };
+}
+
 export function evaluateMonitoringSnapshot(
   snapshot: AlertMonitoringSnapshot,
   thresholds: AlertMonitorThresholds,
   now = new Date(),
+  posture: ProviderIngestionPosture = 'active',
 ): AlertFinding[] {
   const findings = [
-    evaluateAgeFinding('cycle', snapshot.cycleStartedAt, thresholds.cycle, snapshot.cycleStatus, now),
-    evaluateAgeFinding('offers', snapshot.mergedCycleUpdatedAt, thresholds.offers, null, now),
-    evaluateAgeFinding('results', snapshot.resultCreatedAt, thresholds.results, null, now),
+    applyIngestionPosture(
+      evaluateAgeFinding('cycle', snapshot.cycleStartedAt, thresholds.cycle, snapshot.cycleStatus, now),
+      thresholds.cycle,
+      posture,
+    ),
+    applyIngestionPosture(
+      evaluateAgeFinding('offers', snapshot.mergedCycleUpdatedAt, thresholds.offers, null, now),
+      thresholds.offers,
+      posture,
+    ),
+    applyIngestionPosture(
+      evaluateAgeFinding('results', snapshot.resultCreatedAt, thresholds.results, null, now),
+      thresholds.results,
+      posture,
+    ),
     evaluateAlertRunFinding('alert.detection', snapshot.alertDetectionRun, thresholds.alertSystem, now),
     evaluateAlertRunFinding('alert.notification', snapshot.alertNotificationRun, thresholds.alertSystem, now),
   ];
@@ -398,11 +454,17 @@ export function evaluateMonitoringSnapshot(
     ]
       .filter((value): value is string => typeof value === 'string' && value.length > 0)
       .join('/');
+    const failureAge = failure.updatedAt ? timestampAgeMinutes(failure.updatedAt, now) : null;
+    // Under a parked posture a failure older than the cycle threshold is the
+    // last thing ingestion did before it was parked: PARKED, not a live fault.
+    // A recent failure while parked means something ran, so it stays CRITICAL.
+    const parkedHistorical =
+      posture === 'parked' && failureAge !== null && failureAge > thresholds.cycle;
     findings.push({
-      level: 'CRITICAL',
+      level: parkedHistorical ? 'PARKED' : 'CRITICAL',
       check: 'cycle',
-      ageMinutes: failure.updatedAt ? timestampAgeMinutes(failure.updatedAt, now) : null,
-      message: `Latest provider cycle failure category=${failure.failureCategory} scope=${failure.failureScope ?? 'cycle'} affected=${affected || 'n/a'} stage=${failure.stageStatus ?? 'unknown'} freshness=${failure.freshnessStatus ?? 'unknown'}. ${failure.lastError ?? ''}`.trim(),
+      ageMinutes: failureAge,
+      message: `${parkedHistorical ? 'PARKED: last provider cycle failure before parking. ' : ''}Latest provider cycle failure category=${failure.failureCategory} scope=${failure.failureScope ?? 'cycle'} affected=${affected || 'n/a'} stage=${failure.stageStatus ?? 'unknown'} freshness=${failure.freshnessStatus ?? 'unknown'}. ${failure.lastError ?? ''}`.trim(),
     });
   }
 
@@ -703,8 +765,20 @@ async function runMonitor(environment: AppEnv, repositories: AlertPassRepositori
     },
     { productionCadence },
   );
-  const findings = evaluateMonitoringSnapshot(snapshot, thresholds);
+  const posture = resolveProviderIngestionPosture(process.env);
+  const findings = evaluateMonitoringSnapshot(snapshot, thresholds, new Date(), posture);
   for (const finding of findings) emit(finding);
+  const parked = findings.filter((finding) => finding.level === 'PARKED');
+  if (parked.length > 0 && process.env.GITHUB_ACTIONS === 'true') {
+    console.log(
+      parkedAnnotation(
+        'Ingestor freshness',
+        `${parked.length} provider freshness check(s) are stale under the parked posture (${parked
+          .map((finding) => finding.check)
+          .join(', ')}).`,
+      ),
+    );
+  }
   return notifyCriticalFindings(findings, (message) => postOpsAlert(message, environment));
 }
 

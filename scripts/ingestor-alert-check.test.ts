@@ -22,6 +22,7 @@ import {
   unknownMonitorFinding,
   type AlertMonitoringSnapshot,
 } from './ingestor-alert-check.js';
+import { resolveProviderIngestionPosture } from './provider-ingestion-posture.js';
 
 test('ingestor alert thresholds prefer canonical provider-offer staleness env', () => {
   const thresholds = resolveIngestorAlertThresholds({
@@ -762,4 +763,107 @@ test('main() wires the loaded configuration into the scheduled pass', () => {
     /runScheduledAlertPass\(\s*repositories\s*\)/u,
     'runScheduledAlertPass must never be called without an explicit environment',
   );
+});
+
+// WORK-2026120603: parked provider ingestion is a distinct verdict, never OK,
+// and it never hides a fault that does not depend on ingestion.
+function parkedSnapshot(now: Date): AlertMonitoringSnapshot {
+  // The 2026-12-06 production shape: provider data last moved 2026-06-30.
+  const lastIngest = '2026-06-30T07:27:28.000Z';
+  return {
+    ...healthySnapshot(now),
+    cycleStartedAt: lastIngest,
+    cycleStatus: 'failed',
+    mergedCycleUpdatedAt: lastIngest,
+    resultCreatedAt: lastIngest,
+    latestCycleFailure: {
+      providerKey: 'sgo',
+      league: 'NFL',
+      stageStatus: 'failed',
+      freshnessStatus: null,
+      failureCategory: 'zero_offers',
+      failureScope: 'sport',
+      affectedProviderKey: 'sgo',
+      affectedSportKey: 'NFL',
+      affectedMarketKey: null,
+      lastError: 'Provider returned zero offers for sgo/NFL',
+      updatedAt: lastIngest,
+    },
+  };
+}
+
+test('posture: unset is active, explicit values are honoured, anything else is refused', () => {
+  assert.equal(resolveProviderIngestionPosture({}), 'active');
+  assert.equal(resolveProviderIngestionPosture({ PROVIDER_INGESTION_POSTURE: '' }), 'active');
+  assert.equal(resolveProviderIngestionPosture({ PROVIDER_INGESTION_POSTURE: ' Parked ' }), 'parked');
+  assert.equal(resolveProviderIngestionPosture({ PROVIDER_INGESTION_POSTURE: 'active' }), 'active');
+  for (const bad of ['true', 'park', 'off', 'paused']) {
+    assert.throws(() => resolveProviderIngestionPosture({ PROVIDER_INGESTION_POSTURE: bad }), /must be 'parked'/);
+  }
+});
+
+test('parked ingestion without a declaration is still CRITICAL (fail closed)', async () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const findings = evaluateMonitoringSnapshot(parkedSnapshot(now), defaultThresholds(), now);
+  assert.deepEqual(
+    findings.filter((finding) => finding.level === 'CRITICAL').map((finding) => finding.check),
+    ['cycle', 'offers', 'results', 'cycle'],
+  );
+  assert.equal(findings.some((finding) => finding.level === 'PARKED'), false);
+});
+
+test('declared parked: stale provider data is PARKED, not OK, and pages nobody', async () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const findings = evaluateMonitoringSnapshot(parkedSnapshot(now), defaultThresholds(), now, 'parked');
+  assert.deepEqual(
+    findings.filter((finding) => finding.level === 'PARKED').map((finding) => finding.check),
+    ['cycle', 'offers', 'results', 'cycle'],
+  );
+  assert.equal(findings.some((finding) => finding.level === 'OK' && /freshness/.test(finding.message)), false);
+  for (const finding of findings.filter((entry) => entry.level === 'PARKED')) {
+    assert.match(finding.message, /^PARKED: /);
+  }
+  const pages: string[] = [];
+  assert.equal(await notifyCriticalFindings(findings, async (message) => void pages.push(message)), 0);
+  assert.equal(pages.length, 0);
+});
+
+test('declared parked never hides an alert-system fault', async () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const snapshot = parkedSnapshot(now);
+  snapshot.alertNotificationRun = null;
+  const findings = evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked');
+  const critical = findings.filter((finding) => finding.level === 'CRITICAL');
+  assert.deepEqual(critical.map((finding) => finding.check), ['alert.notification']);
+  assert.equal(await notifyCriticalFindings(findings, async () => undefined), 1);
+});
+
+test('declared parked but provider data is fresh: CRITICAL containment contradiction', () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const snapshot = parkedSnapshot(now);
+  snapshot.mergedCycleUpdatedAt = new Date(now.getTime() - 60_000).toISOString();
+  const findings = evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked');
+  const offers = findings.find((finding) => finding.check === 'offers');
+  assert.equal(offers?.level, 'CRITICAL');
+  assert.match(offers?.message ?? '', /declared parked, but offers moved 1m ago/);
+});
+
+test('declared parked: missing timestamps and recent cycle failures stay CRITICAL', () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const snapshot = parkedSnapshot(now);
+  snapshot.resultCreatedAt = null;
+  snapshot.latestCycleFailure = {
+    ...snapshot.latestCycleFailure!,
+    updatedAt: new Date(now.getTime() - 60_000).toISOString(),
+  };
+  const findings = evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked');
+  assert.equal(findings.find((finding) => finding.check === 'results')?.level, 'CRITICAL');
+  assert.equal(findings.at(-1)?.level, 'CRITICAL', 'a cycle failure newer than the threshold means something ran');
+});
+
+test('the freshness monitor reads the posture from the repository variable only', () => {
+  const workflow = readFileSync('.github/workflows/ingestor-staleness-alert.yml', 'utf8');
+  const matches = workflow.match(/PROVIDER_INGESTION_POSTURE: \$\{\{ vars\.PROVIDER_INGESTION_POSTURE \}\}/g) ?? [];
+  assert.equal(matches.length, 1, 'only the freshness monitor step binds the posture');
+  assert.doesNotMatch(workflow, /PROVIDER_INGESTION_POSTURE:\s*'?parked/, 'the posture must never be hard-coded');
 });

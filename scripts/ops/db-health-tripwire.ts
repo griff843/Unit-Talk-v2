@@ -51,7 +51,7 @@
  * `TRIPWIRE_THRESHOLD_OVERRIDES`. That exists so the check logic can be shown
  * to *evaluate* rather than merely start: lower a threshold, watch a check
  * trip. Overrides are restricted to known threshold keys, are recorded per
- * check in the receipt, and suppress the Linear alert so a demonstration can
+ * check in the receipt, and suppress the issue alert so a demonstration can
  * never be mistaken for a production finding.
  *
  * No writes, no DDL, no mutations.
@@ -77,13 +77,12 @@ import {
   EXIT_HARNESS_ERROR,
   HOT_TABLES,
   HarnessError,
-  LINEAR_ISSUE_ID,
   RECEIPT_SCHEMA,
   TABLE_SIZE_SQL,
   TOAST_BLOAT_TABLES,
   countChecks,
   deriveOutcome,
-  evaluateAutovacuumRow,
+  evaluateAutovacuumTable,
   evaluateSizeRow,
   evaluateStatementTimeoutRate,
   evaluateToastRow,
@@ -91,10 +90,12 @@ import {
   hasOverriddenThreshold,
   notRunCheck,
   readRunContext,
+  resolveAlertIssueNumber,
+  ALERT_ISSUE_ENV,
   renderCheckTable,
   resolveThresholds,
   type CheckOutcome,
-  type LinearAlertDisposition,
+  type IssueAlertDisposition,
   type SizeRow,
   type ThresholdTable,
   type ToastBloatRow,
@@ -143,32 +144,63 @@ async function runDatabaseChecks(
       await tx.unsafe<Array<{ transaction_read_only: string }>>('SHOW transaction_read_only');
     observedReadOnly = readOnlyRows[0]?.transaction_read_only ?? null;
 
+    // One row per member of each hot table's partition tree. A partitioned
+    // parent never carries vacuum statistics of its own; its partitions do.
     const vacuumRows = await tx<VacuumRow[]>`
       SELECT
-        relname,
-        last_vacuum,
-        last_autovacuum,
-        last_analyze,
-        last_autoanalyze,
-        n_dead_tup::text,
-        n_live_tup::text,
-        ROUND(n_dead_tup::numeric / NULLIF(n_live_tup + n_dead_tup, 0) * 100, 2)::text AS dead_tup_pct
-      FROM pg_stat_user_tables
-      WHERE relname = ANY(${tx.array(HOT_TABLES as unknown as string[])})
-      ORDER BY relname
+        c.relname AS hot_table,
+        s.relname,
+        s.last_vacuum,
+        s.last_autovacuum,
+        s.last_analyze,
+        s.last_autoanalyze,
+        s.n_dead_tup::text,
+        s.n_live_tup::text,
+        s.n_mod_since_analyze::text,
+        COALESCE(
+          (SELECT option_value FROM pg_options_to_table(m.reloptions)
+            WHERE option_name = 'autovacuum_vacuum_threshold'),
+          current_setting('autovacuum_vacuum_threshold')
+        ) AS vacuum_threshold,
+        COALESCE(
+          (SELECT option_value FROM pg_options_to_table(m.reloptions)
+            WHERE option_name = 'autovacuum_vacuum_scale_factor'),
+          current_setting('autovacuum_vacuum_scale_factor')
+        ) AS vacuum_scale_factor,
+        COALESCE(
+          (SELECT option_value FROM pg_options_to_table(m.reloptions)
+            WHERE option_name = 'autovacuum_analyze_threshold'),
+          current_setting('autovacuum_analyze_threshold')
+        ) AS analyze_threshold,
+        COALESCE(
+          (SELECT option_value FROM pg_options_to_table(m.reloptions)
+            WHERE option_name = 'autovacuum_analyze_scale_factor'),
+          current_setting('autovacuum_analyze_scale_factor')
+        ) AS analyze_scale_factor
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      CROSS JOIN LATERAL (
+        SELECT c.oid AS relid
+        UNION
+        SELECT pt.relid::oid FROM pg_partition_tree(c.oid) pt
+      ) t
+      JOIN pg_stat_user_tables s ON s.relid = t.relid
+      JOIN pg_class m ON m.oid = t.relid
+      WHERE n.nspname = 'public'
+        AND c.relkind IN ('r', 'p')
+        AND m.relkind = 'r'
+        AND c.relname = ANY(${tx.array(HOT_TABLES as unknown as string[])})
+      ORDER BY c.relname, s.relname
     `;
-    const vacuumSeen = new Set(vacuumRows.map((row) => row.relname));
-    for (const row of vacuumRows) checks.push(evaluateAutovacuumRow(row, thresholds, now));
     for (const table of HOT_TABLES) {
-      if (!vacuumSeen.has(table)) {
-        checks.push(
-          notRunCheck(
-            'autovacuum_staleness',
-            table,
-            `${table} has no row in pg_stat_user_tables; vacuum statistics could not be measured`,
-          ),
-        );
-      }
+      checks.push(
+        evaluateAutovacuumTable(
+          table,
+          vacuumRows.filter((row) => row.hot_table === table),
+          thresholds,
+          now,
+        ),
+      );
     }
 
     const sizeRows = await tx.unsafe<SizeRow[]>(TABLE_SIZE_SQL);
@@ -188,22 +220,19 @@ async function runDatabaseChecks(
 
     const toastRows = await tx<ToastBloatRow[]>`
       SELECT
-        relname,
-        pg_size_pretty(pg_relation_size(pg_class.oid)) AS heap_size,
-        pg_size_pretty(
-          pg_total_relation_size(pg_class.oid) - pg_relation_size(pg_class.oid)
-        ) AS toast_plus_index_size,
-        pg_size_pretty(pg_total_relation_size(pg_class.oid)) AS total_size,
-        ROUND(
-          (pg_total_relation_size(pg_class.oid) - pg_relation_size(pg_class.oid))::numeric /
-          NULLIF(pg_total_relation_size(pg_class.oid), 0) * 100,
-          1
-        )::text AS toast_pct
-      FROM pg_class
-      JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace
-      WHERE nspname = 'public'
-        AND relname = ANY(${tx.array(TOAST_BLOAT_TABLES as unknown as string[])})
-      ORDER BY relname
+        c.relname,
+        tc.relname AS toast_relname,
+        pg_size_pretty(pg_total_relation_size(tc.oid)) AS toast_size,
+        pg_size_pretty(pg_total_relation_size(c.oid)) AS total_size,
+        ts.n_live_tup::text AS toast_live_tup,
+        ts.n_dead_tup::text AS toast_dead_tup
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      LEFT JOIN pg_class tc ON tc.oid = NULLIF(c.reltoastrelid, 0)
+      LEFT JOIN pg_stat_all_tables ts ON ts.relid = tc.oid
+      WHERE n.nspname = 'public'
+        AND c.relname = ANY(${tx.array(TOAST_BLOAT_TABLES as unknown as string[])})
+      ORDER BY c.relname
     `;
     const toastSeen = new Set(toastRows.map((row) => row.relname));
     for (const row of toastRows) checks.push(evaluateToastRow(row, thresholds));
@@ -282,81 +311,59 @@ async function runStatementTimeoutCheck(thresholds: ThresholdTable): Promise<Che
   }
 }
 
-async function linearGraphql(
-  apiKey: string,
-  query: string,
-  variables: Record<string, unknown>,
-): Promise<Record<string, unknown> | null> {
-  const resp = await fetch('https://api.linear.app/graphql', {
-    method: 'POST',
-    headers: { Authorization: apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, variables }),
-  });
-  const body = (await resp.json()) as { data?: Record<string, unknown>; errors?: unknown };
-  if (body.errors) {
-    console.warn('[tripwire] Linear API error:', JSON.stringify(body.errors));
-    return null;
-  }
-  return body.data ?? null;
-}
-
 /**
- * `commentCreate` takes the issue's UUID, not its human identifier. The previous
- * implementation passed `'UTV2-1300'` straight through, so every alert this
- * monitor would ever have raised failed with "Issue 'UTV2-1300' not found" —
- * a third way the tripwire was dark, invisible for the same reason as the other
- * two: the failure was logged as a warning and swallowed.
+ * Post the tripped checks as a comment on the configured GitHub issue. The
+ * workflow grants `issues: write` to its own GITHUB_TOKEN for exactly this.
+ * Any failure is returned as a disposition and annotated, never thrown: "could
+ * not notify" must not be confused with "the database is unhealthy".
  */
-async function resolveLinearIssueUuid(apiKey: string, identifier: string): Promise<string | null> {
-  const data = await linearGraphql(
-    apiKey,
-    'query IssueByIdentifier($id: String!) { issue(id: $id) { id identifier } }',
-    { id: identifier },
-  );
-  const issue = data?.['issue'] as { id?: string } | null | undefined;
-  return typeof issue?.id === 'string' ? issue.id : null;
-}
-
-async function postLinearAlert(checks: readonly CheckOutcome[]): Promise<LinearAlertDisposition> {
-  const apiKey = process.env['LINEAR_API_KEY'];
+async function postIssueAlert(checks: readonly CheckOutcome[]): Promise<IssueAlertDisposition> {
   const tripped = checks.filter((c) => c.status === 'tripped');
   if (tripped.length === 0) return 'not_applicable';
-  if (!apiKey) return 'skipped_no_api_key';
+  const issueNumber = resolveAlertIssueNumber();
+  if (issueNumber === null) return 'skipped_no_issue_configured';
+  const token = process.env['GITHUB_TOKEN'];
+  const repository = process.env['GITHUB_REPOSITORY'];
+  if (!token || !repository) return 'skipped_no_token';
 
   const lines = tripped.map(
     (c) =>
       `- **[${(c.severity ?? 'warn').toUpperCase()}]** ${c.check}` +
       `${c.subject ? ` (${c.subject})` : ''}: ${c.detail}`,
   );
+  const runUrl =
+    process.env['GITHUB_SERVER_URL'] && process.env['GITHUB_RUN_ID']
+      ? `${process.env['GITHUB_SERVER_URL']}/${repository}/actions/runs/${process.env['GITHUB_RUN_ID']}`
+      : null;
   const body =
-    `## DB Health Tripwire Alert\n\nChecked at ${new Date().toISOString()}\n\n` +
+    `## DB Health Tripwire Alert\n\nChecked at ${new Date().toISOString()}` +
+    `${runUrl ? ` in [run ${process.env['GITHUB_RUN_ID']}](${runUrl})` : ''}\n\n` +
     `${lines.join('\n')}\n\n` +
     '> Auto-posted by `db-health-tripwire.yml`. No DB mutation occurred. ' +
-    'All execution actions remain PM-gated.';
+    'Retention and deletion decisions remain reserved for Griff.';
 
   try {
-    const issueUuid = await resolveLinearIssueUuid(apiKey, LINEAR_ISSUE_ID);
-    if (!issueUuid) {
-      console.warn(`[tripwire] Linear issue ${LINEAR_ISSUE_ID} could not be resolved to a UUID`);
-      return 'failed';
-    }
-
-    const data = await linearGraphql(
-      apiKey,
-      `mutation CreateComment($issueId: String!, $body: String!) {
-         commentCreate(input: { issueId: $issueId, body: $body }) { success }
-       }`,
-      { issueId: issueUuid, body },
+    const resp = await fetch(
+      `https://api.github.com/repos/${repository}/issues/${issueNumber}/comments`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+        body: JSON.stringify({ body }),
+      },
     );
-    const created = data?.['commentCreate'] as { success?: boolean } | undefined;
-    if (created?.success !== true) {
-      console.warn('[tripwire] Linear comment failed:', JSON.stringify(data));
+    if (!resp.ok) {
+      console.warn(`[tripwire] GitHub issue #${issueNumber} comment failed: HTTP ${resp.status}`);
       return 'failed';
     }
-    console.log(`[tripwire] Alert posted to Linear ${LINEAR_ISSUE_ID} (${issueUuid})`);
+    console.log(`[tripwire] Alert posted to GitHub issue #${issueNumber}`);
     return 'posted';
   } catch (err) {
-    console.warn('[tripwire] Linear post error:', (err as Error).message);
+    console.warn('[tripwire] GitHub issue alert error:', (err as Error).message);
     return 'failed';
   }
 }
@@ -458,7 +465,7 @@ export async function runTripwire(receiptPath: string): Promise<number> {
       threshold_override_active: false,
       counts: countChecks([]),
       checks: [],
-      linear_alert: 'not_applicable',
+      issue_alert: 'not_applicable',
       ...extra,
     });
     writeStepSummary(`### DB Health Tripwire: harness error\n\n\`\`\`\n${message}\n\`\`\``);
@@ -468,6 +475,9 @@ export async function runTripwire(receiptPath: string): Promise<number> {
   let thresholds: ThresholdTable;
   try {
     thresholds = resolveThresholds();
+    // Validate the alert target up front so a malformed key is a harness
+    // error at the start of the run, not a silent alert failure at the end.
+    resolveAlertIssueNumber();
   } catch (err) {
     return failHarness((err as Error).message);
   }
@@ -517,9 +527,9 @@ export async function runTripwire(receiptPath: string): Promise<number> {
   const outcome = deriveOutcome(checks);
 
   // A demonstration must never be able to raise a production alert.
-  const linearAlert: LinearAlertDisposition = overridden
+  const issueAlert: IssueAlertDisposition = overridden
     ? 'suppressed_threshold_override'
-    : await postLinearAlert(checks);
+    : await postIssueAlert(checks);
 
   const receipt: TripwireReceipt = {
     schema: RECEIPT_SCHEMA,
@@ -537,7 +547,7 @@ export async function runTripwire(receiptPath: string): Promise<number> {
     threshold_override_active: overridden,
     counts: countChecks(checks),
     checks,
-    linear_alert: linearAlert,
+    issue_alert: issueAlert,
   };
 
   writeReceipt(receiptPath, receipt);
@@ -546,11 +556,23 @@ export async function runTripwire(receiptPath: string): Promise<number> {
   // monitor that never runs, so it is annotated rather than left in the receipt
   // alone. It is deliberately NOT a job failure: conflating "could not notify"
   // with "the database is unhealthy" is what this lane exists to undo.
-  if (linearAlert === 'failed') {
+  if (issueAlert === 'failed') {
     console.log(
-      '::warning title=DB Health Tripwire::Checks tripped but the Linear alert could not be ' +
-        `delivered to ${LINEAR_ISSUE_ID}. The finding is in the receipt artifact; the ` +
-        'notification path needs repair.',
+      '::warning title=DB Health Tripwire::Checks tripped but the GitHub issue alert could not be ' +
+        `delivered to #${resolveAlertIssueNumber()}. The finding is in the ` +
+        'receipt artifact; the notification path needs repair.',
+    );
+  }
+  if (issueAlert === 'skipped_no_issue_configured') {
+    console.log(
+      '::warning title=DB Health Tripwire::Checks tripped but no alert issue is configured ' +
+        `(repository variable ${ALERT_ISSUE_ENV} is unset). The finding is in the receipt artifact.`,
+    );
+  }
+  if (issueAlert === 'skipped_no_token') {
+    console.log(
+      '::warning title=DB Health Tripwire::Checks tripped but GITHUB_TOKEN/GITHUB_REPOSITORY is ' +
+        'unavailable, so no issue alert was posted. The finding is in the receipt artifact.',
     );
   }
 
@@ -568,7 +590,7 @@ export async function runTripwire(receiptPath: string): Promise<number> {
       `transaction_read_only=\`${observedReadOnly ?? 'unknown'}\`` +
       `${
         overridden
-          ? ' — **threshold override active (diagnostic run; Linear alert suppressed)**'
+          ? ' — **threshold override active (diagnostic run; issue alert suppressed)**'
           : ''
       }\n\n${table}`,
   );
