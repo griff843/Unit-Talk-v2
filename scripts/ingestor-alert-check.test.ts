@@ -21,6 +21,8 @@ import {
   applyMemberChannelPolicy,
   unknownMonitorFinding,
   type AlertMonitoringSnapshot,
+  PROVIDER_RESULT_SOURCES,
+  isProviderResultSource,
 } from './ingestor-alert-check.js';
 import { resolveProviderIngestionPosture } from './provider-ingestion-posture.js';
 
@@ -277,6 +279,8 @@ function healthySnapshot(now: Date): AlertMonitoringSnapshot {
     cycleStatus: 'succeeded',
     mergedCycleUpdatedAt: recent,
     resultCreatedAt: recent,
+    resultSource: 'sgo',
+    providerResultCreatedAt: recent,
     latestCycleFailure: null,
     alertDetectionRun: makeRun('alert.detection', recent),
     alertNotificationRun: makeRun('alert.notification', recent),
@@ -776,6 +780,8 @@ function parkedSnapshot(now: Date): AlertMonitoringSnapshot {
     cycleStatus: 'failed',
     mergedCycleUpdatedAt: lastIngest,
     resultCreatedAt: lastIngest,
+    resultSource: 'sgo',
+    providerResultCreatedAt: lastIngest,
     latestCycleFailure: {
       providerKey: 'sgo',
       league: 'NFL',
@@ -852,6 +858,7 @@ test('declared parked: missing timestamps and recent cycle failures stay CRITICA
   const now = new Date('2026-12-06T10:55:00.000Z');
   const snapshot = parkedSnapshot(now);
   snapshot.resultCreatedAt = null;
+  snapshot.providerResultCreatedAt = null;
   snapshot.latestCycleFailure = {
     ...snapshot.latestCycleFailure!,
     updatedAt: new Date(now.getTime() - 60_000).toISOString(),
@@ -866,4 +873,83 @@ test('the freshness monitor reads the posture from the repository variable only'
   const matches = workflow.match(/PROVIDER_INGESTION_POSTURE: \$\{\{ vars\.PROVIDER_INGESTION_POSTURE \}\}/g) ?? [];
   assert.equal(matches.length, 1, 'only the freshness monitor step binds the posture');
   assert.doesNotMatch(workflow, /PROVIDER_INGESTION_POSTURE:\s*'?parked/, 'the posture must never be hard-coded');
+});
+
+// Review finding on 747e742: game_results.source defaults to 'manual' and main supports
+// manual results, so a fresh manual row must never read as "provider ingestion resumed".
+test('declared parked: a fresh MANUAL result is an observation, not a provider-running verdict', async () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const snapshot = parkedSnapshot(now);
+  snapshot.resultCreatedAt = new Date(now.getTime() - 60_000).toISOString();
+  snapshot.resultSource = 'manual';
+  // providerResultCreatedAt stays at the last provider write, 2026-06-30.
+  const findings = evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked');
+  const results = findings.filter((finding) => finding.check === 'results');
+  assert.deepEqual(results.map((finding) => finding.level), ['PARKED', 'OK']);
+  assert.match(results[0]!.message, /^PARKED: /);
+  assert.match(results[1]!.message, /^Observation only: .*source="manual", 1m old/);
+  assert.match(results[1]!.message, /not evidence that provider ingestion resumed/);
+  assert.equal(findings.some((finding) => /declared parked, but/.test(finding.message)), false);
+  assert.equal(await notifyCriticalFindings(findings, async () => undefined), 0, 'a manual result pages nobody');
+});
+
+test('declared parked: a fresh PROVIDER result is the real control and stays CRITICAL', () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  for (const source of ['sgo', 'odds-api']) {
+    const snapshot = parkedSnapshot(now);
+    snapshot.resultCreatedAt = new Date(now.getTime() - 60_000).toISOString();
+    snapshot.resultSource = source;
+    snapshot.providerResultCreatedAt = snapshot.resultCreatedAt;
+    const findings = evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked');
+    const results = findings.filter((finding) => finding.check === 'results');
+    assert.deepEqual(results.map((finding) => finding.level), ['CRITICAL'], source);
+    assert.match(results[0]!.message, /declared parked, but provider-sourced results \(source in sgo, odds-api\) moved 1m ago/);
+  }
+});
+
+test('declared parked: a fresh provider result is CRITICAL even when a newer manual row exists', () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const snapshot = parkedSnapshot(now);
+  snapshot.resultCreatedAt = new Date(now.getTime() - 30_000).toISOString();
+  snapshot.resultSource = 'manual';
+  snapshot.providerResultCreatedAt = new Date(now.getTime() - 120_000).toISOString();
+  const findings = evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked');
+  const results = findings.filter((finding) => finding.check === 'results');
+  assert.deepEqual(results.map((finding) => finding.level), ['CRITICAL', 'OK']);
+});
+
+test('declared parked: no provider-sourced result at all stays CRITICAL, manual rows notwithstanding', () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const snapshot = parkedSnapshot(now);
+  snapshot.resultCreatedAt = new Date(now.getTime() - 60_000).toISOString();
+  snapshot.resultSource = 'manual';
+  snapshot.providerResultCreatedAt = null;
+  const findings = evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked');
+  assert.equal(findings.find((finding) => finding.check === 'results')?.level, 'CRITICAL');
+  assert.match(findings.find((finding) => finding.check === 'results')?.message ?? '', /No results timestamp found/);
+});
+
+test('posture unset: the results check is unchanged and still reads every source', () => {
+  const now = new Date('2026-12-06T10:55:00.000Z');
+  const snapshot = parkedSnapshot(now);
+  snapshot.resultCreatedAt = new Date(now.getTime() - 60_000).toISOString();
+  snapshot.resultSource = 'manual';
+  const findings = evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now);
+  const results = findings.filter((finding) => finding.check === 'results');
+  assert.deepEqual(results.map((finding) => finding.level), ['OK']);
+  assert.doesNotMatch(results[0]!.message, /Observation only/);
+});
+
+test('provider result sources are pinned to what provider ingestion writes', () => {
+  assert.deepEqual([...PROVIDER_RESULT_SOURCES], ['sgo', 'odds-api']);
+  assert.equal(isProviderResultSource('manual'), false);
+  assert.equal(isProviderResultSource(null), false);
+  assert.match(readFileSync('apps/ingestor/src/results-resolver.ts', 'utf8'), /source: 'sgo'/);
+  assert.match(readFileSync('apps/ingestor/src/odds-api-scores-resolver.ts', 'utf8'), /source: 'odds-api'/);
+  assert.match(
+    readFileSync('supabase/migrations/00000000000000_baseline_live_schema.sql', 'utf8'),
+    /CREATE TABLE public\.game_results \([\s\S]*?source text DEFAULT 'manual'::text NOT NULL/,
+  );
+  const monitor = readFileSync('scripts/ingestor-alert-check.ts', 'utf8');
+  assert.match(monitor, /\.from\('game_results'\)\s*\.select\('created_at'\)\s*\.in\('source', \[\.\.\.PROVIDER_RESULT_SOURCES\]\)/);
 });
