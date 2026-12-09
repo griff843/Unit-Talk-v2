@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120603",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120603-monitor-repairs",
+  "branch": "claude/work-2026120603-monitor-repairs",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/db-health-tripwire.yml",
+    ".github/workflows/grading-staleness-check.yml",
+    ".github/workflows/ingestor-staleness-alert.yml",
+    ".github/workflows/worktree-cleanup.yml",
+    ".ops/work/WORK-2026120603.md",
+    "docs/06_status/monitor-inventory-2026-12-06.md",
+    "package.json",
+    "scripts/grading-alert-check.ts",
+    "scripts/grading-alert-evaluate.test.ts",
+    "scripts/grading-alert-evaluate.ts",
+    "scripts/ingestor-alert-check.test.ts",
+    "scripts/ingestor-alert-check.ts",
+    "scripts/ops/db-health-checks.ts",
+    "scripts/ops/db-health-tripwire.ts",
+    "scripts/ops/workflow-hardening.test.ts",
+    "scripts/provider-ingestion-posture.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026120603/diff-summary.md",
+    "docs/06_status/proof/WORK-2026120603/evidence.json",
+    "docs/06_status/proof/WORK-2026120603/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-09T13:11:41.658Z",
+  "heartbeat_at": "2026-12-09T13:11:41.658Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026120603-monitor-repairs.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026120603-monitor-repairs",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}
