@@ -15,7 +15,10 @@ import {
   EVENT_ID_CHUNK,
   LATEST_INGESTOR_CYCLE_QUERY,
   LATEST_SCAN_QUERY,
+  MAX_PAGES,
+  PAGE_SIZE,
   collectTrackASnapshot,
+  latestValidScan,
   propOffersQuery,
   scanCandidatesQuery,
   scanStaleQuery,
@@ -267,7 +270,7 @@ function schemaProblems(query: string, schema: Map<string, Set<string>>): string
     const eq = raw.indexOf('=');
     const key = raw.slice(0, eq);
     const value = decodeURIComponent(raw.slice(eq + 1));
-    if (key === 'limit') continue;
+    if (key === 'limit' || key === 'offset') continue;
     if (key === 'select') {
       for (const field of value.split(/,(?![^(]*\))/u)) {
         const embed = /^(\w+)(?:!\w+)?\(([^)]*)\)$/u.exec(field);
@@ -282,8 +285,10 @@ function schemaProblems(query: string, schema: Map<string, Set<string>>): string
       continue;
     }
     if (key === 'order') {
-      const c = value.split('.')[0]!;
-      if (!cols.has(c)) problems.push(`unknown order column ${table}.${c}`);
+      for (const term of value.split(',')) {
+        const c = baseColumn(term.split('.')[0]!);
+        if (!cols.has(c)) problems.push(`unknown order column ${table}.${c}`);
+      }
       continue;
     }
     const dotted = /^(\w+)\.(.+)$/u.exec(key);
@@ -356,7 +361,10 @@ test('WORK-2026120901: front-of-funnel metrics are derived from the primary sour
       [scanStaleQuery('scan-9')]: 30,
     },
     json: [
-      { match: (q) => q === LATEST_SCAN_QUERY, rows: [{ scan_run_id: 'scan-9', created_at: minutesAgo(5) }] },
+      {
+        match: (q) => q === LATEST_SCAN_QUERY,
+        rows: [{ scan_run_id: 'scan-9', run_at: minutesAgo(5), provenance_scan_run_id: 'scan-9' }],
+      },
       { match: (q) => q === LATEST_INGESTOR_CYCLE_QUERY, rows: [{ details: { provider: 'sgo', pairedCount: 412 } }] },
       {
         match: (q) => q.startsWith('events?'),
@@ -430,4 +438,75 @@ test('WORK-2026120901: read errors recorded by the reader reach the snapshot', a
   const s = await collectTrackASnapshot(reader, errors, NOW);
   assert.ok(s.errors.length > 0);
   assert.equal(s.errors, errors);
+});
+
+test('WORK-2026120901: the latest scan is chosen by provenance.runAt, not created_at (upserted rows keep their first insert time)', async () => {
+  assert.match(LATEST_SCAN_QUERY, /order=provenance->>runAt\.desc/u);
+  assert.doesNotMatch(LATEST_SCAN_QUERY, /created_at|updated_at/u);
+  // scan-new re-scanned an existing universe row: inserted days ago, scanned 5 minutes ago.
+  // scan-old's row was inserted a minute ago but scanned an hour ago. The fake ignores ORDER.
+  const rows = [
+    { scan_run_id: 'scan-old', run_at: minutesAgo(60), provenance_scan_run_id: 'scan-old', created_at: minutesAgo(1) },
+    { scan_run_id: 'scan-new', run_at: minutesAgo(5), provenance_scan_run_id: 'scan-new', created_at: minutesAgo(3 * 24 * 60) },
+  ];
+  assert.equal(latestValidScan(rows)?.scanRunId, 'scan-new');
+  const reader = fixtureReader({
+    counts: { [scanCandidatesQuery('scan-new')]: 40, [scanStaleQuery('scan-new')]: 7 },
+    json: [{ match: (q) => q === LATEST_SCAN_QUERY, rows }],
+  });
+  const s = await collectTrackASnapshot(reader, [], NOW);
+  assert.deepEqual([s.candidatesScanned, s.stalePriceRejections], [40, 7]);
+  assert.ok(!reader.seen.includes(scanCandidatesQuery('scan-old')));
+});
+
+test('WORK-2026120901: a malformed runAt or a runAt not paired with its scan_run_id never wins', async () => {
+  const valid = { scan_run_id: 'scan-ok', run_at: minutesAgo(30), provenance_scan_run_id: 'scan-ok' };
+  assert.equal(
+    latestValidScan([
+      { scan_run_id: 'scan-bad', run_at: 'zzzz-not-a-time', provenance_scan_run_id: 'scan-bad' },
+      { scan_run_id: 'scan-local', run_at: '2026-12-09 11:59:00', provenance_scan_run_id: 'scan-local' },
+      { scan_run_id: 'scan-unpaired', run_at: minutesAgo(1), provenance_scan_run_id: 'scan-other' },
+      valid,
+    ])?.scanRunId,
+    'scan-ok',
+  );
+  const errors: string[] = [];
+  const reader = fixtureReader({
+    json: [{ match: (q) => q === LATEST_SCAN_QUERY, rows: [{ scan_run_id: 'x', run_at: 'bad', provenance_scan_run_id: 'x' }] }],
+  });
+  const s = await collectTrackASnapshot(reader, errors, NOW);
+  assert.deepEqual([s.candidatesScanned, s.stalePriceRejections], [0, 0]);
+  assert.ok(errors.some((e) => /provenance\.runAt/u.test(e)), 'an unusable scan timestamp is reported, not silently zero');
+});
+
+test('WORK-2026120901: offer reads page to the end, so coverage counts every row', async () => {
+  const full = Array.from({ length: PAGE_SIZE }, () => ({ provider_event_id: 'e-1', snapshot_at: minutesAgo(50) }));
+  const reader = fixtureReader({
+    json: [
+      { match: (q) => q.startsWith('events?'), rows: [{ external_id: 'e-1', starts_at: hoursAhead(1) }, { external_id: 'e-2', starts_at: hoursAhead(2) }] },
+      { match: (q) => q.startsWith('provider_offer_current?') && q.endsWith('&offset=0'), rows: full },
+      // The fresh offer for e-2 is only on the second page.
+      { match: (q) => q.startsWith('provider_offer_current?') && q.endsWith(`&offset=${PAGE_SIZE}`), rows: [{ provider_event_id: 'e-2', snapshot_at: minutesAgo(5) }] },
+    ],
+  });
+  const errors: string[] = [];
+  const s = await collectTrackASnapshot(reader, errors, NOW);
+  assert.equal(reader.seen.filter((q) => q.startsWith('provider_offer_current?')).length, 2);
+  assert.equal(s.upcomingEventsWithPropCoverage, 1);
+  assert.equal(s.providerOfferMaxAgeMinutes, 50);
+  assert.deepEqual(errors, []);
+});
+
+test('WORK-2026120901: a read that hits the page cap is reported incomplete, not presented as exact', async () => {
+  const full = Array.from({ length: PAGE_SIZE }, () => ({ provider_event_id: 'e-1', snapshot_at: minutesAgo(5) }));
+  const reader = fixtureReader({
+    json: [
+      { match: (q) => q.startsWith('events?'), rows: [{ external_id: 'e-1', starts_at: hoursAhead(1) }] },
+      { match: (q) => q.startsWith('provider_offer_current?'), rows: full },
+    ],
+  });
+  const errors: string[] = [];
+  await collectTrackASnapshot(reader, errors, NOW);
+  assert.equal(reader.seen.filter((q) => q.startsWith('provider_offer_current?')).length, MAX_PAGES);
+  assert.ok(errors.some((e) => /provider_offer_current -> incomplete/u.test(e)), errors.join('; '));
 });

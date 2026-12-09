@@ -7,10 +7,15 @@
  * (`events.start_time`, `provider_offer_history.market` / `event_start_time`), so
  * every scheduled run reported four read errors. Primary sources now:
  *
- *   - scanner telemetry  -> `pick_candidates`: the latest `scan_run_id`, its candidate
+ *   - scanner telemetry  -> `pick_candidates`: the most recent scan by the scanner-owned
+ *                           `provenance.runAt` (ISO timestamp, paired with the row's
+ *                           `scan_run_id` via `provenance.scan_run_id`), its candidate
  *                           count, and how many were rejected for `stale_price_data`
  *                           (the scanner writes the first failing filter key as
  *                           `rejection_reason`; apps/api/src/board-scan-service.ts).
+ *                           Not `created_at`: the scanner upserts per universe row, so a
+ *                           re-scanned row keeps its first insert time. Not `updated_at`:
+ *                           downstream writers may touch it.
  *   - ingestor props     -> `system_runs` where `run_type = 'ingestor.cycle'`, the most
  *                           recent succeeded SGO cycle's `details.pairedCount`
  *                           (apps/ingestor/src/ingest-league.ts completeRun).
@@ -19,6 +24,9 @@
  *   - offer freshness    -> `provider_offer_current` player-prop rows
  *                           (`provider_participant_id` not null) for those events,
  *                           joined on `provider_event_id = events.external_id`.
+ *
+ * Event and offer reads page to the end (PAGE_SIZE rows a page). A read that reaches
+ * MAX_PAGES records an error, so coverage is never presented as exact when it was capped.
  *
  * READ-ONLY: count and select requests only. The reader is injected, so tests run
  * these reads against offline fixtures and never touch a database.
@@ -31,8 +39,13 @@ export const PENDING_STATUSES = 'posted,awaiting_approval,queued';
 export const SCHEDULE_WINDOW_HOURS = 24;
 /** Max events per `in.(...)` filter, to keep request URLs bounded. */
 export const EVENT_ID_CHUNK = 100;
-/** Max offer rows read per chunk (distribution, not an exhaustive scan). */
-export const OFFER_ROW_LIMIT = 500;
+/** Page size for paged reads. */
+export const PAGE_SIZE = 500;
+/** Hard cap on pages per paged read; reaching it is reported as an incomplete read. */
+export const MAX_PAGES = 20;
+/** Scan rows inspected to find the newest valid `provenance.runAt`. */
+export const SCAN_LOOKBACK_ROWS = 50;
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/u;
 
 /** Injected PostgREST reader. Implementations record failures in `errors` and return 0 / []. */
 export interface TrackAReader {
@@ -72,27 +85,50 @@ export const CLV_COUNT_QUERIES = {
 } as const;
 
 export const LATEST_SCAN_QUERY =
-  'pick_candidates?select=scan_run_id,created_at&scan_run_id=not.is.null&order=created_at.desc&limit=1';
+  'pick_candidates?select=scan_run_id,run_at:provenance->>runAt,provenance_scan_run_id:provenance->>scan_run_id' +
+  '&scan_run_id=not.is.null&provenance->>runAt=not.is.null' +
+  `&order=provenance->>runAt.desc.nullslast&limit=${SCAN_LOOKBACK_ROWS}`;
 export const scanCandidatesQuery = (scanRunId: string) => `pick_candidates?scan_run_id=eq.${encodeURIComponent(scanRunId)}`;
 export const scanStaleQuery = (scanRunId: string) =>
   `${scanCandidatesQuery(scanRunId)}&rejection_reason=eq.stale_price_data`;
 export const LATEST_INGESTOR_CYCLE_QUERY =
   'system_runs?select=details,started_at&run_type=eq.ingestor.cycle&status=eq.succeeded' +
   '&details->>provider=eq.sgo&order=started_at.desc&limit=1';
+const page = (n: number) => `&limit=${PAGE_SIZE}&offset=${n * PAGE_SIZE}`;
 /** Events whose calendar day can fall inside [now, now + window]; exact start filtered in process. */
-export function upcomingEventsQuery(nowMs: number, windowEndMs: number): string {
+export function upcomingEventsQuery(nowMs: number, windowEndMs: number, pageNo = 0): string {
   return (
     'events?select=external_id,starts_at:metadata->>starts_at' +
     `&event_date=gte.${isoDay(nowMs - 86_400_000)}&event_date=lt.${isoDay(windowEndMs + 86_400_000)}` +
-    '&external_id=not.is.null&limit=5000'
+    `&external_id=not.is.null&order=id.asc${page(pageNo)}`
   );
 }
-export function propOffersQuery(eventIds: readonly string[]): string {
+export function propOffersQuery(eventIds: readonly string[], pageNo = 0): string {
   return (
     'provider_offer_current?select=provider_event_id,snapshot_at' +
     `&provider_event_id=in.${inList(eventIds)}&provider_participant_id=not.is.null` +
-    `&order=snapshot_at.desc&limit=${OFFER_ROW_LIMIT}`
+    `&order=id.asc${page(pageNo)}`
   );
+}
+
+/**
+ * Read every page of a query until a short page. Reaching MAX_PAGES records an error, so
+ * the snapshot reports the read as incomplete instead of presenting a capped count as exact.
+ */
+async function readAllPages<T>(
+  reader: TrackAReader,
+  errors: string[],
+  label: string,
+  query: (pageNo: number) => string,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let n = 0; n < MAX_PAGES; n++) {
+    const got = await reader.json<T>(query(n));
+    rows.push(...got);
+    if (got.length < PAGE_SIZE) return rows;
+  }
+  errors.push(`${label} -> incomplete: stopped at ${MAX_PAGES * PAGE_SIZE} rows (MAX_PAGES); coverage and counts are lower bounds`);
+  return rows;
 }
 
 export type FrontOfFunnel = Pick<
@@ -106,12 +142,42 @@ export type FrontOfFunnel = Pick<
   | 'ingestorPropsFetched'
 >;
 
-async function readScanner(reader: TrackAReader): Promise<{ stalePriceRejections: number; candidatesScanned: number }> {
-  const [latest] = await reader.json<{ scan_run_id: string | null }>(LATEST_SCAN_QUERY);
-  if (!latest?.scan_run_id) return { stalePriceRejections: 0, candidatesScanned: 0 };
+interface ScanRow {
+  scan_run_id: string | null;
+  run_at: string | null;
+  provenance_scan_run_id: string | null;
+}
+
+/**
+ * The newest scan among rows whose `provenance.runAt` is a valid ISO instant and whose
+ * `provenance.scan_run_id` matches the row's `scan_run_id`. Ordering is by parsed time, so a
+ * malformed value can never win. Exported for tests.
+ */
+export function latestValidScan(rows: readonly ScanRow[]): { scanRunId: string; runAt: string } | null {
+  let best: { scanRunId: string; runAt: string; ms: number } | null = null;
+  for (const r of rows) {
+    if (!r.scan_run_id || !r.run_at || !ISO_INSTANT.test(r.run_at)) continue;
+    if (r.provenance_scan_run_id !== r.scan_run_id) continue;
+    const ms = Date.parse(r.run_at);
+    if (!Number.isFinite(ms)) continue;
+    if (!best || ms > best.ms) best = { scanRunId: r.scan_run_id, runAt: r.run_at, ms };
+  }
+  return best ? { scanRunId: best.scanRunId, runAt: best.runAt } : null;
+}
+
+async function readScanner(
+  reader: TrackAReader,
+  errors: string[],
+): Promise<{ stalePriceRejections: number; candidatesScanned: number }> {
+  const rows = await reader.json<ScanRow>(LATEST_SCAN_QUERY);
+  const latest = latestValidScan(rows);
+  if (!latest) {
+    if (rows.length > 0) errors.push('pick_candidates -> no row with a valid provenance.runAt paired with its scan_run_id');
+    return { stalePriceRejections: 0, candidatesScanned: 0 };
+  }
   const [candidatesScanned, stalePriceRejections] = await Promise.all([
-    reader.count(scanCandidatesQuery(latest.scan_run_id)),
-    reader.count(scanStaleQuery(latest.scan_run_id)),
+    reader.count(scanCandidatesQuery(latest.scanRunId)),
+    reader.count(scanStaleQuery(latest.scanRunId)),
   ]);
   return { stalePriceRejections, candidatesScanned };
 }
@@ -124,11 +190,12 @@ async function readIngestorProps(reader: TrackAReader): Promise<number | null> {
 
 async function readScheduleAndOffers(
   reader: TrackAReader,
+  errors: string[],
   nowMs: number,
 ): Promise<Omit<FrontOfFunnel, 'stalePriceRejections' | 'candidatesScanned' | 'ingestorPropsFetched'>> {
   const windowEndMs = nowMs + SCHEDULE_WINDOW_HOURS * 3_600_000;
-  const events = await reader.json<{ external_id: string | null; starts_at: string | null }>(
-    upcomingEventsQuery(nowMs, windowEndMs),
+  const events = await readAllPages<{ external_id: string | null; starts_at: string | null }>(
+    reader, errors, 'events', (n) => upcomingEventsQuery(nowMs, windowEndMs, n),
   );
   const upcoming = [
     ...new Set(
@@ -145,8 +212,9 @@ async function readScheduleAndOffers(
 
   const rows: Array<{ provider_event_id: string; snapshot_at: string }> = [];
   for (let i = 0; i < upcoming.length; i += EVENT_ID_CHUNK) {
-    rows.push(...(await reader.json<{ provider_event_id: string; snapshot_at: string }>(
-      propOffersQuery(upcoming.slice(i, i + EVENT_ID_CHUNK)),
+    const ids = upcoming.slice(i, i + EVENT_ID_CHUNK);
+    rows.push(...(await readAllPages<{ provider_event_id: string; snapshot_at: string }>(
+      reader, errors, 'provider_offer_current', (n) => propOffersQuery(ids, n),
     )));
   }
   const aged = rows
@@ -172,9 +240,9 @@ export async function collectTrackASnapshot(
   const keys = Object.keys(CLV_COUNT_QUERIES) as Array<keyof typeof CLV_COUNT_QUERIES>;
   const [counts, scanner, ingestorPropsFetched, schedule] = await Promise.all([
     Promise.all(keys.map((k) => reader.count(CLV_COUNT_QUERIES[k]))),
-    readScanner(reader),
+    readScanner(reader, errors),
     readIngestorProps(reader),
-    readScheduleAndOffers(reader, nowMs),
+    readScheduleAndOffers(reader, errors, nowMs),
   ]);
   const c = Object.fromEntries(keys.map((k, i) => [k, counts[i]!])) as Record<keyof typeof CLV_COUNT_QUERIES, number>;
   return {
