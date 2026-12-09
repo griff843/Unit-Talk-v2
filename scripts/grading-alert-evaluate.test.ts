@@ -94,3 +94,108 @@ test('the grading workflow reads the posture from the repository variable', () =
   const workflow = readFileSync('.github/workflows/grading-staleness-check.yml', 'utf8');
   assert.match(workflow, /PROVIDER_INGESTION_POSTURE: \$\{\{ vars\.PROVIDER_INGESTION_POSTURE \}\}/);
 });
+
+// Review finding on 747e742: the grader's own start row. grading-service writes it fail-closed
+// before any work (startRun, apps/api/src/grading-service.ts): zero counts, outcome_class
+// 'failed', input_freshness 'missing', status 'running', no finished_at. Shaped exactly as
+// buildGradingRunDetails emits it for that call; credential-free.
+function graderStartRow(id: string, status = 'running'): GradingRunRow {
+  return {
+    id,
+    run_type: 'grading.run',
+    status,
+    started_at: '2026-12-06T13:50:00.000Z',
+    finished_at: null,
+    details: {
+      outcome_class: 'failed',
+      restricted: false,
+      requested_pick_count: null,
+      rows_scanned: 0,
+      gradeable_rows: 0,
+      graded_count: 0,
+      skipped_count: 0,
+      skipped_reasons: {},
+      skipped_picks: [],
+      skipped_picks_truncated_count: 0,
+      data_dependent_skipped_count: 0,
+      identity_skipped_count: 0,
+      error_count: 0,
+      newest_game_result_sourced_at: null,
+      input_freshness: { status: 'missing', age_ms: null, threshold_ms: 172800000, threshold_hours: 48 },
+      freshness_threshold_ms: 172800000,
+      freshness_threshold_hours: 48,
+      picksGraded: 0,
+      failed: 0,
+    },
+  };
+}
+
+test('parked posture never relabels the grader start row (unfinished, outcome_class failed)', () => {
+  const start = graderStartRow('s');
+  assert.equal(isExplainedByParkedIngestion(start), false);
+  const verdict = evaluateGradingRuns([start], 24, 'parked', NOW);
+  assert.equal(verdict.level, 'WARN');
+  assert.equal(verdict.exitCode, 1);
+  assert.equal(verdict.notify, true);
+});
+
+test('parked posture never relabels a start row whose process died (status failed, no finished_at)', () => {
+  const dead = graderStartRow('d', 'failed');
+  assert.equal(isExplainedByParkedIngestion(dead), false);
+  assert.equal(evaluateGradingRuns([dead, staleInputRun('a')], 24, 'parked', NOW).exitCode, 1);
+});
+
+test('parked posture never relabels a finished run whose outcome_class is failed', () => {
+  const failed: GradingRunRow = {
+    ...staleInputRun('x'),
+    details: { picksGraded: 0, failed: 0, error_count: 0, outcome_class: 'failed', input_freshness: { status: 'missing' } },
+  };
+  assert.equal(isExplainedByParkedIngestion(failed), false);
+  assert.equal(evaluateGradingRuns([failed], 24, 'parked', NOW).level, 'WARN');
+});
+
+test('parked posture never relabels a run with contradictory or absent freshness', () => {
+  for (const input_freshness of [{ status: 'fresh' }, {}, null]) {
+    const run: GradingRunRow = {
+      ...staleInputRun('c'),
+      details: { picksGraded: 0, error_count: 0, outcome_class: 'degraded_stale_input', input_freshness },
+    };
+    assert.equal(isExplainedByParkedIngestion(run), false, JSON.stringify(input_freshness));
+  }
+});
+
+test('parked posture requires the grader to classify the run degraded_stale_input', () => {
+  for (const outcome_class of [undefined, 'no_op_no_input', 'no_op_nothing_gradeable']) {
+    const run: GradingRunRow = {
+      ...staleInputRun('o'),
+      details: { picksGraded: 0, error_count: 0, outcome_class, input_freshness: { status: 'stale' } },
+    };
+    assert.equal(isExplainedByParkedIngestion(run), false, String(outcome_class));
+  }
+});
+
+test('parked posture never relabels a cancelled or still-running row, even with a parked-looking body', () => {
+  for (const status of ['running', 'cancelled']) {
+    assert.equal(isExplainedByParkedIngestion({ ...staleInputRun('r'), status }), false, status);
+  }
+});
+
+test('a completed degraded_stale_input run (grader completes it with status failed) stays PARKED', () => {
+  for (const freshness of ['stale', 'missing']) {
+    const run: GradingRunRow = {
+      ...staleInputRun('p'),
+      details: { picksGraded: 0, failed: 0, error_count: 0, outcome_class: 'degraded_stale_input', input_freshness: { status: freshness } },
+    };
+    assert.equal(run.status, 'failed');
+    assert.equal(isExplainedByParkedIngestion(run), true, freshness);
+  }
+  const verdict = evaluateGradingRuns([staleInputRun('a'), staleInputRun('b')], 24, 'parked', NOW);
+  assert.equal(verdict.level, 'PARKED');
+  assert.equal(verdict.exitCode, 0);
+});
+
+test('grading-service still writes the start row fail-closed and completes stale input as failed', () => {
+  const service = readFileSync('apps/api/src/grading-service.ts', 'utf8');
+  assert.match(service, /startRun\(\{\s*runType: 'grading\.run'[\s\S]{0,400}outcomeClass: 'failed'/);
+  assert.match(service, /outcomeClass === 'degraded_stale_input' \|\| outcomeClass === 'failed'\s*\? 'failed'/);
+});

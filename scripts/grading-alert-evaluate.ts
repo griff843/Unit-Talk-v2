@@ -7,11 +7,26 @@
  *   2. Any run that graded zero picks    -> WARN, and the run fails
  *
  * Under a declared `parked` provider-ingestion posture, a zero-graded run is
- * explained by parking only when the run itself says so: it recorded no
- * errors, and its grading input (game results) was stale or missing. Such
- * runs make the verdict PARKED, a passing but annotated outcome. Any zero-graded
- * run that recorded an error, or whose input was fresh, is not explained by
- * parking and still fails the run. Case 1 is never relabelled.
+ * explained by parking only when it is a completed, legitimate stale-input run.
+ * The run must say so itself, on every one of these points:
+ *   - it finished: `finished_at` is set and `status` is terminal (`succeeded` or
+ *     `failed`), never `running` or `cancelled`;
+ *   - the grader classified it `outcome_class: 'degraded_stale_input'`;
+ *   - it recorded no errors;
+ *   - its grading input (game results) was `stale` or `missing`.
+ * Such runs make the verdict PARKED, a passing but annotated outcome.
+ *
+ * `status: 'failed'` alone does not disqualify a run: grading-service completes
+ * every `degraded_stale_input` run with `status: 'failed'` by design. What
+ * disqualifies it is any other signal. Examples:
+ *   - The grader's own start row (`outcome_class: 'failed'`, no `finished_at`,
+ *     zero counts, `input_freshness: missing`) is written fail-closed before any
+ *     work. It is NOT a parked run, whether it is still running or the process
+ *     died.
+ *   - An explicit `outcome_class: 'failed'` is not a parked run.
+ *   - A run that recorded errors is not a parked run.
+ *   - A run whose freshness contradicts its outcome is not a parked run.
+ * Every such zero-graded run still fails the check. Case 1 is never relabelled.
  */
 import type { ProviderIngestionPosture } from './provider-ingestion-posture.js';
 
@@ -21,7 +36,7 @@ export interface GradingRunDetails {
   error_count?: number;
   errors?: unknown[];
   outcome_class?: string;
-  input_freshness?: { status?: string } | null;
+  input_freshness?: { status?: string; [key: string]: unknown } | null;
   [key: string]: unknown;
 }
 
@@ -53,17 +68,27 @@ function errorCount(details: GradingRunDetails): number {
   return Math.max(listed, ...counts, 0);
 }
 
-/** A zero-graded run that parked ingestion fully explains. */
+/** Terminal statuses a completed grading run can carry (see grading-service completeRun). */
+const COMPLETED_STATUSES: ReadonlySet<string> = new Set(['succeeded', 'failed']);
+
+/**
+ * A zero-graded run that parked ingestion fully explains: a completed,
+ * error-free run that the grader itself classified as degraded by stale or
+ * missing input. Everything else fails closed.
+ */
 export function isExplainedByParkedIngestion(run: GradingRunRow): boolean {
   const details = run.details;
   if (!details) return false;
+  // Unfinished: the grader's fail-closed start row, or a run whose process died.
+  if (run.finished_at === null || run.finished_at === undefined || run.finished_at === '') return false;
+  if (!COMPLETED_STATUSES.has(run.status)) return false;
+  // The grader's own classification must say stale input. An explicit 'failed'
+  // (or a missing or other class) is never relabelled.
+  if (details.outcome_class !== 'degraded_stale_input') return false;
   if (errorCount(details) > 0) return false;
+  // Freshness must agree with the outcome: 'fresh' (or absent) contradicts it.
   const inputStatus = details.input_freshness?.status;
-  return (
-    inputStatus === 'stale' ||
-    inputStatus === 'missing' ||
-    details.outcome_class === 'degraded_stale_input'
-  );
+  return inputStatus === 'stale' || inputStatus === 'missing';
 }
 
 export function evaluateGradingRuns(
@@ -107,7 +132,8 @@ export function evaluateGradingRuns(
       level: 'PARKED',
       message:
         `PARKED: ${zeroGraded.length} of ${runs.length} grading.run(s) in the last ${windowHours}h graded 0 picks, ` +
-        'each with no errors and stale or missing game-result input. Provider ingestion is declared parked, ' +
+        'each a completed run classified degraded_stale_input with no errors and stale or missing game-result input. ' +
+        'Provider ingestion is declared parked, ' +
         'so there is nothing to grade; this is expected, not a fault.',
       exitCode: 0,
       notify: false,
@@ -117,7 +143,7 @@ export function evaluateGradingRuns(
   const parkedNote =
     posture === 'parked'
       ? ` ${zeroGraded.length - unexplained.length} are explained by parked ingestion; ` +
-        `${unexplained.length} are not (recorded errors or fresh input).`
+        `${unexplained.length} are not (unfinished, failed, recorded errors, or contradictory freshness).`
       : '';
   return {
     level: 'WARN',
