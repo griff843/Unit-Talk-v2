@@ -444,6 +444,20 @@ function toInt(raw: string | null): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * A Postgres tuple counter as text (`bigint::text`), or null when it was not
+ * observed. Only a plain non-negative integer counts as an observation: a real
+ * `0` is preserved, while NULL (no `pg_stat_all_tables` row behind the LEFT
+ * JOIN), empty, negative or otherwise unparseable text is NOT read as zero.
+ */
+export function parseTupleCounter(raw: string | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null;
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return null;
+  const n = Number(text);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 interface MemberVerdict {
   relname: string;
   reasons: string[];
@@ -653,14 +667,53 @@ export function evaluateToastRow(row: ToastBloatRow, thresholds: ThresholdTable)
     };
   }
 
-  const dead = toInt(row.toast_dead_tup);
-  const live = toInt(row.toast_live_tup);
+  const dead = parseTupleCounter(row.toast_dead_tup);
+  const live = parseTupleCounter(row.toast_live_tup);
+  if (dead === null || live === null) {
+    // The LEFT JOIN to pg_stat_all_tables found no usable row (or the counters
+    // did not parse). That is a gap in observation, never a measured zero: it is
+    // recorded as not run so it lowers the executed count and is listed as
+    // unobserved, instead of contributing a healthy pass.
+    return {
+      check: 'toast_bloat',
+      subject: row.relname,
+      status: 'not_run',
+      measured: {
+        value: null,
+        unit: '%',
+        display:
+          `toast=${row.toast_relname}, toast_live_tup=${JSON.stringify(row.toast_live_tup)}, ` +
+          `toast_dead_tup=${JSON.stringify(row.toast_dead_tup)}`,
+        observed: false,
+      },
+      threshold: thresholdBlock,
+      severity: null,
+      detail:
+        `${row.relname} TOAST counters UNOBSERVED for ${row.toast_relname}: ` +
+        `toast_live_tup=${JSON.stringify(row.toast_live_tup)}, ` +
+        `toast_dead_tup=${JSON.stringify(row.toast_dead_tup)} ` +
+        '(no usable pg_stat_all_tables row); TOAST bloat was not measured, so this is not a pass',
+    };
+  }
+
   const deadPct = dead + live === 0 ? 0 : (dead / (dead + live)) * 100;
-  const tripped =
-    deadPct > limitPct && dead > AUTOVACUUM_VACUUM_THRESHOLD + AUTOVACUUM_VACUUM_SCALE_FACTOR * live;
+  const deadFloor = AUTOVACUUM_VACUUM_THRESHOLD + AUTOVACUUM_VACUUM_SCALE_FACTOR * live;
+  const ratioExceeded = deadPct > limitPct;
+  const floorExceeded = dead > deadFloor;
+  const tripped = ratioExceeded && floorExceeded;
   const display =
     `toast=${row.toast_relname} (${row.toast_size ?? 'unknown'}), total=${row.total_size}, ` +
     `toast_live_tup=${live}, toast_dead_tup=${dead}`;
+  const ratioClause =
+    `TOAST dead-tuple share ${deadPct.toFixed(1)}% ` +
+    `${ratioExceeded ? 'exceeds' : 'is within'} the ${limitPct.toFixed(0)}% ratio threshold`;
+  const floorClause =
+    `${dead} dead tuple(s) ${floorExceeded ? 'exceed' : 'do not exceed'} the minimum-dead-tuple floor ` +
+    `${deadFloor} (${AUTOVACUUM_VACUUM_THRESHOLD} + ${AUTOVACUUM_VACUUM_SCALE_FACTOR} x ${live} live)`;
+  let verdict: string;
+  if (tripped) verdict = `${ratioClause} and ${floorClause}: tripped`;
+  else if (ratioExceeded) verdict = `${ratioClause}, but ${floorClause}, so it is too small to trip: pass`;
+  else verdict = `${ratioClause}: pass`;
 
   return {
     check: 'toast_bloat',
@@ -669,9 +722,7 @@ export function evaluateToastRow(row: ToastBloatRow, thresholds: ThresholdTable)
     measured: { value: Number(deadPct.toFixed(1)), unit: '%', display, observed: true },
     threshold: thresholdBlock,
     severity: tripped ? (deadPct > Math.max(50, limitPct * 2) ? 'critical' : 'warn') : null,
-    detail:
-      `${row.relname} TOAST dead-tuple share ${deadPct.toFixed(1)}% ` +
-      `${tripped ? 'exceeds' : 'is within'} ${limitPct.toFixed(0)}%; ${display}`,
+    detail: `${row.relname} ${verdict}; ${display}`,
   };
 }
 
@@ -832,6 +883,26 @@ export function gateReceipt(receipt: unknown, env: NodeJS.ProcessEnv = process.e
   }
 
   return { verdict: reasons.length === 0 ? 'PASS' : 'FAIL', reasons };
+}
+
+/**
+ * Checks that produced no observation, one line each. A healthy verdict covers
+ * only executed checks, so these gaps must be shown beside it, never folded in.
+ */
+export function describeUnobservedChecks(checks: readonly CheckOutcome[]): string[] {
+  return checks
+    .filter((c) => c.status === 'not_run')
+    .map((c) => `${c.check}${c.subject ? ` (${c.subject})` : ''}: ${c.detail}`);
+}
+
+/** Markdown section listing unobserved checks; empty when every check executed. */
+export function renderUnobservedSection(checks: readonly CheckOutcome[]): string {
+  const gaps = describeUnobservedChecks(checks);
+  if (gaps.length === 0) return '';
+  return (
+    `\n\n**${gaps.length} check(s) NOT observed. They are not part of any healthy verdict:**\n\n` +
+    gaps.map((g) => `- ${g}`).join('\n')
+  );
 }
 
 /** Human-readable table used for both the console and the GitHub step summary. */

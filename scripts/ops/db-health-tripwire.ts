@@ -82,6 +82,8 @@ import {
   TOAST_BLOAT_TABLES,
   countChecks,
   deriveOutcome,
+  describeUnobservedChecks,
+  renderUnobservedSection,
   evaluateAutovacuumTable,
   evaluateSizeRow,
   evaluateStatementTimeoutRate,
@@ -427,8 +429,27 @@ export function assertHealthyMode(receiptPath: string): number {
     return 1;
   }
 
+  const gaps = describeUnobservedChecks(Array.isArray(receipt.checks) ? receipt.checks : []);
+  const reportGaps = (): void => {
+    if (gaps.length === 0) return;
+    console.log(
+      `[tripwire:verdict] ${gaps.length} check(s) were NOT observed and are not covered by this verdict:`,
+    );
+    for (const gap of gaps) console.log(`  [UNOBSERVED] ${gap}`);
+    console.log(
+      `::warning title=DB Health Tripwire: ${gaps.length} check(s) unobserved::` +
+        gaps.join(' | ').replace(/\r?\n/g, ' '),
+    );
+  };
+
   if (receipt.outcome === 'checks_passed') {
-    console.log('[tripwire:verdict] HEALTHY — every executed check is within threshold');
+    console.log(
+      gaps.length === 0
+        ? '[tripwire:verdict] HEALTHY — every check executed and is within threshold'
+        : `[tripwire:verdict] HEALTHY for the ${receipt.counts.executed} executed check(s) only — ` +
+            `${gaps.length} of ${receipt.counts.total} were not observed`,
+    );
+    reportGaps();
     return 0;
   }
   if (receipt.outcome === 'checks_tripped') {
@@ -437,6 +458,7 @@ export function assertHealthyMode(receiptPath: string): number {
     for (const c of tripped) {
       console.error(`  [${(c.severity ?? 'warn').toUpperCase()}] ${c.check}: ${c.detail}`);
     }
+    reportGaps();
     return 1;
   }
   console.error(
@@ -592,7 +614,7 @@ export async function runTripwire(receiptPath: string): Promise<number> {
         overridden
           ? ' — **threshold override active (diagnostic run; issue alert suppressed)**'
           : ''
-      }\n\n${table}`,
+      }\n\n${table}${renderUnobservedSection(checks)}`,
   );
 
   // The producer's exit code answers only "did the harness work". Whether a

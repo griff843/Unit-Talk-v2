@@ -2188,12 +2188,15 @@ import {
   TABLE_SIZE_SQL,
   countChecks,
   deriveOutcome,
+  describeUnobservedChecks,
   evaluateAutovacuumTable,
   evaluateSizeRow,
   evaluateStatementTimeoutRate,
   evaluateToastRow,
   gateReceipt,
   notRunCheck,
+  parseTupleCounter,
+  renderUnobservedSection,
   resolveAlertIssueNumber,
   resolveThresholds,
   type CheckOutcome,
@@ -3433,4 +3436,133 @@ test('WORK-2026120603: worktree cleanup calls ops:lane-clean with the contract i
   assert.match(text, /pnpm ops:lane-clean --issue "\$ISSUE" --dry-run --json/u);
   assert.doesNotMatch(text, /LINEAR/u, 'Linear is retired');
   assert.doesNotMatch(text, /contents: write/u, 'a dry-run plan needs no write permission');
+});
+
+// Review finding on 747e742: the TOAST query LEFT JOINs pg_stat_all_tables, so the tuple
+// counters can come back NULL. They were read as 0 and recorded as a measured healthy pass.
+// Offline fixtures shaped like the query's rows (bigint::text or NULL).
+test('DB tripwire: TOAST counters that are missing or unparseable are unobserved, never a measured zero', () => {
+  const thresholds = resolveThresholds({});
+  const row = {
+    relname: 'raw_payloads',
+    toast_relname: 'pg_toast_16999',
+    toast_size: '687 MB',
+    total_size: '694 MB',
+  };
+
+  assert.strictEqual(parseTupleCounter('0'), 0, 'a real zero is an observation');
+  assert.strictEqual(parseTupleCounter(' 42 '), 42);
+  for (const bad of [null, undefined, '', ' ', 'NaN', '-1', '1.5', '12abc', '9007199254740993']) {
+    assert.strictEqual(parseTupleCounter(bad as string | null), null, JSON.stringify(bad));
+  }
+
+  // The LEFT JOIN miss: both counters NULL.
+  const joinMiss = evaluateToastRow({ ...row, toast_live_tup: null, toast_dead_tup: null }, thresholds);
+  assert.strictEqual(joinMiss.status, 'not_run');
+  assert.strictEqual(joinMiss.measured.observed, false);
+  assert.strictEqual(joinMiss.measured.value, null);
+  assert.match(joinMiss.detail, /UNOBSERVED for pg_toast_16999/);
+  assert.match(joinMiss.detail, /not a pass/);
+
+  // Only one counter missing, or garbage text: still unobserved.
+  for (const [live, dead] of [['1000', null], [null, '5'], ['abc', '0'], ['10', '-3']] as const) {
+    const outcome = evaluateToastRow({ ...row, toast_live_tup: live, toast_dead_tup: dead }, thresholds);
+    assert.strictEqual(outcome.status, 'not_run', `${live}/${dead}`);
+    assert.strictEqual(outcome.measured.observed, false, `${live}/${dead}`);
+  }
+
+  // A real zero is preserved as a measured, observed pass.
+  const realZero = evaluateToastRow({ ...row, toast_live_tup: '0', toast_dead_tup: '0' }, thresholds);
+  assert.strictEqual(realZero.status, 'pass');
+  assert.strictEqual(realZero.measured.observed, true);
+  assert.strictEqual(realZero.measured.value, 0);
+
+  // The gap is counted and surfaced, not folded into the healthy count.
+  const checks = [realZero, joinMiss];
+  assert.deepStrictEqual(countChecks(checks), { total: 2, executed: 1, passed: 1, tripped: 0, not_run: 1 });
+  assert.strictEqual(deriveOutcome(checks), 'checks_passed');
+  const gaps = describeUnobservedChecks(checks);
+  assert.strictEqual(gaps.length, 1);
+  assert.match(gaps[0]!, /^toast_bloat \(raw_payloads\): raw_payloads TOAST counters UNOBSERVED/);
+  const section = renderUnobservedSection(checks);
+  assert.match(section, /1 check\(s\) NOT observed/);
+  assert.match(section, /- toast_bloat \(raw_payloads\)/);
+  assert.strictEqual(renderUnobservedSection([realZero]), '');
+  assert.ok(gateReceiptChecksAccept(checks), 'an unobserved not_run row is a legitimate receipt row');
+});
+
+function gateReceiptChecksAccept(checks: CheckOutcome[]): boolean {
+  const receipt = {
+    schema: RECEIPT_SCHEMA,
+    outcome: deriveOutcome(checks),
+    counts: countChecks(checks),
+    checks,
+    read_only: { mechanism: 'fixture', observed_transaction_read_only: 'on' },
+  };
+  return gateReceipt(receipt, {}).verdict === 'PASS';
+}
+
+test('DB tripwire: a high TOAST ratio held under the dead-tuple floor reports the ratio and both thresholds', () => {
+  const thresholds = resolveThresholds({});
+  const outcome = evaluateToastRow(
+    {
+      relname: 'odds_snapshots',
+      toast_relname: 'pg_toast_17001',
+      toast_size: '1 MB',
+      total_size: '427 MB',
+      toast_live_tup: '10',
+      toast_dead_tup: '30',
+    },
+    thresholds,
+  );
+  assert.strictEqual(outcome.status, 'pass');
+  assert.strictEqual(outcome.measured.value, 75);
+  assert.doesNotMatch(outcome.detail, /is within/, 'a 75% ratio must not be described as within 20%');
+  assert.match(outcome.detail, /75\.0% exceeds the 20% ratio threshold/);
+  assert.match(outcome.detail, /30 dead tuple\(s\) do not exceed the minimum-dead-tuple floor 52 \(50 \+ 0\.2 x 10 live\)/);
+  assert.match(outcome.detail, /too small to trip: pass/);
+
+  const tripped = evaluateToastRow(
+    { relname: 'odds_snapshots', toast_relname: 'pg_toast_17001', toast_size: '9 MB', total_size: '427 MB', toast_live_tup: '1000', toast_dead_tup: '900' },
+    thresholds,
+  );
+  assert.strictEqual(tripped.status, 'tripped');
+  assert.match(tripped.detail, /47\.4% exceeds the 20% ratio threshold and 900 dead tuple\(s\) exceed the minimum-dead-tuple floor 250/);
+
+  const within = evaluateToastRow(
+    { relname: 'raw_payloads', toast_relname: 'pg_toast_16999', toast_size: '687 MB', total_size: '694 MB', toast_live_tup: '100000', toast_dead_tup: '10' },
+    thresholds,
+  );
+  assert.strictEqual(within.status, 'pass');
+  assert.match(within.detail, /0\.0% is within the 20% ratio threshold: pass/);
+});
+
+test('DB tripwire: --assert-healthy names unobserved checks beside a healthy verdict (offline receipt)', () => {
+  const thresholds = resolveThresholds({});
+  const checks = [
+    evaluateToastRow({ relname: 'raw_payloads', toast_relname: 'pg_toast_16999', toast_size: '687 MB', total_size: '694 MB', toast_live_tup: '0', toast_dead_tup: '0' }, thresholds),
+    evaluateToastRow({ relname: 'odds_snapshots', toast_relname: 'pg_toast_17001', toast_size: null, total_size: '427 MB', toast_live_tup: null, toast_dead_tup: null }, thresholds),
+  ];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tripwire-receipt-'));
+  try {
+    const receiptPath = path.join(dir, 'receipt.json');
+    fs.writeFileSync(
+      receiptPath,
+      JSON.stringify({ schema: RECEIPT_SCHEMA, outcome: deriveOutcome(checks), counts: countChecks(checks), checks }),
+    );
+    const env = { ...process.env };
+    delete env['GITHUB_RUN_ID'];
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', path.join(ROOT, 'scripts/ops/db-health-tripwire.ts'), '--assert-healthy', receiptPath],
+      { cwd: ROOT, encoding: 'utf8', env },
+    );
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.match(result.stdout, /HEALTHY for the 1 executed check\(s\) only — 1 of 2 were not observed/);
+    assert.match(result.stdout, /\[UNOBSERVED\] toast_bloat \(odds_snapshots\)/);
+    assert.match(result.stdout, /::warning title=DB Health Tripwire: 1 check\(s\) unobserved::/);
+    assert.doesNotMatch(result.stdout, /every check executed/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
