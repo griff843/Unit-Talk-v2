@@ -34,6 +34,10 @@ Named failures and gaps, carried forward unchanged:
 - No live CLV evidence while ingestion is parked. NHL overtime and shootout settlement stays blocked under Amendment A1.
 - Staging and disposable-database evidence is CI on the baseline (runs 47990273552, 47990273540). It does not establish promotion or readiness.
 
+Correction 2026-12-09 (PM comment 7540371937): `minimal-provider-plan.md` no longer claims usage "orders of magnitude under" the SGO caps. It now separates the code upper bound (at least 240,000 objects an hour and 5,760,000 a day), unmeasured expected usage, unenforced stop rules, and unverified plan terms.
+
+CI note: on `edeedd16c7995a4c2149bef1fa19f4732882c647`, `verify` attempt 1 failed `scripts/ops/verify-semaphore.test.ts:612` (SIGTERM slot release), a recurrence of the race that frozen #1495 targets. Attempt 2 failed on a receipt-binding mismatch (requested suffix -2, published -1). Neither attempt is green. That is recorded against #1495's existing architecture review, not a new lane.
+
 ASSERTIONS:
 
 - [x] Evidence for the four prerequisites is recorded against one `main` SHA with pass/fail/skip counts.
