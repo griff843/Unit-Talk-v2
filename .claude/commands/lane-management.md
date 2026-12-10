@@ -1,3 +1,7 @@
+---
+description: "Use when starting, progressing, blocking or closing a lane (ops:lane-start, lane-finalize, lane-close)."
+---
+
 # /lane-management
 
 Govern lane lifecycle. The lane manifest is the sole authority for active lane state — not Linear, not chat.

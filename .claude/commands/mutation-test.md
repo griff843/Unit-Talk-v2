@@ -1,3 +1,7 @@
+---
+description: "Use when proving that a control, guard or test actually fails on the condition it names."
+---
+
 # /mutation-test
 
 Prove that a control actually works by making it **fail** on the condition it names.

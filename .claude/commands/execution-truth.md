@@ -1,3 +1,7 @@
+---
+description: "Use when deciding whether work is Done, whether a claim is authoritative, or when narrative and artifacts disagree."
+---
+
 # /execution-truth
 
 Operational guard against narrative-vs-artifact drift. Apply when deciding if work is Done, whether a claim is authoritative, or when a state can be trusted.

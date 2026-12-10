@@ -1,3 +1,7 @@
+---
+description: "Use when asked for a constitutional or enforcement audit of the repo; runs a deterministic 10-area check against merged main and fails closed on missing evidence."
+---
+
 # /audit
 
 Deterministic 10-area constitutional enforcement audit. Reads only from merged main and persisted repo files. Fail-closed: if evidence is absent, uncertain, or cannot be located, the area verdict is FAIL.
