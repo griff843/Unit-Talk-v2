@@ -1740,7 +1740,7 @@ test('a sidecar/manifest routing mismatch through the real repair path rolls bac
     );
     assert.strictEqual(fs.readFileSync(syncPath, 'utf8'), 'entities:\n  issues: [UTV2-1001]\n');
     assert.strictEqual(fs.readFileSync(leasePath, 'utf8'), '{"status":"active"}\n');
-    assert.strictEqual(fs.readFileSync(mergeLockPath, 'utf8'), '{"status":"held"}\n');
+    assert.strictEqual(fs.readFileSync(mergeLockPath, 'utf8'), '{"status":"released"}\n');
   } finally {
     fs.rmSync(repoRoot, { recursive: true, force: true });
   }
@@ -2642,16 +2642,16 @@ test('UTV2-1586 #12 failed truth-check rollback restores null PR binding and pro
     assert.strictEqual(fs.readFileSync(proofPath, 'utf8'), '{"sha":"pre-repair"}\n');
     assert.strictEqual(fs.readFileSync(syncPath, 'utf8'), 'entities:\n  issues: [UTV2-1585]\n');
     assert.strictEqual(fs.readFileSync(leasePath, 'utf8'), '{"status":"active"}\n');
-    assert.strictEqual(fs.readFileSync(mergeLockPath, 'utf8'), '{"status":"held"}\n');
+    assert.strictEqual(fs.readFileSync(mergeLockPath, 'utf8'), '{"status":"released"}\n');
 
     fs.rmSync(mergeLockPath);
     const beforeAutoAcquire = createRepairRollbackTransaction(issueId, repoRoot);
     fs.writeFileSync(mergeLockPath, '{"status":"acquired-for-failed-repair"}\n');
     beforeAutoAcquire.rollback();
     assert.strictEqual(
-      fs.existsSync(mergeLockPath),
-      false,
-      'rollback removes a mutex acquired after the pre-invocation snapshot',
+      fs.readFileSync(mergeLockPath, 'utf8'),
+      '{"status":"acquired-for-failed-repair"}\n',
+      'rollback leaves a later mutex acquisition for guarded release',
     );
   } finally {
     fs.rmSync(repoRoot, { recursive: true, force: true });

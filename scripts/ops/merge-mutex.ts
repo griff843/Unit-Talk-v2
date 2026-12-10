@@ -12,6 +12,8 @@ import {
   requireIssueId,
 } from './shared.js';
 import { loadConcurrencyConfig } from './concurrency-config.js';
+import { CONTROL_CHECKOUT_ROOT } from './lease-registry.js';
+import { withMergeHandoverGuard } from './merge-handover-guard.js';
 
 export type MergeLockStatus = 'held' | 'stale_reclaim_required' | 'released';
 
@@ -67,6 +69,7 @@ export type MergeLockResult =
   | {
       ok: false;
       code:
+        | 'merge_lock_admission_closed'
         | 'merge_lock_missing_required_fields'
         | 'merge_lock_held'
         | 'merge_lock_missing'
@@ -89,7 +92,7 @@ const VALID_STATUSES = new Set<MergeLockStatus>([
 ]);
 const VALID_STALE_REASONS = new Set<MergeLockStaleReason>(['expired', 'orphaned_pid']);
 
-export const MERGE_LOCK_PATH = path.join(ROOT, '.ops', 'merge-lock.json');
+export const MERGE_LOCK_PATH = path.join(CONTROL_CHECKOUT_ROOT, '.ops', 'merge-lock.json');
 
 /**
  * Liveness + host-matching options threaded through the lock-mutation entry
@@ -176,6 +179,14 @@ export function acquireMergeLock(
   options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions = {},
 ): MergeLockResult {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
+  return withMergeHandoverGuard(lockPath, 'hold', () => acquireMergeLockUnlocked(input, options, lockPath));
+}
+
+function acquireMergeLockUnlocked(
+  input: Partial<MergeLockInput>,
+  options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions,
+  lockPath: string,
+): MergeLockResult {
   const now = options.now ?? new Date();
   const configViolation = requireSupportedMergeSerialization();
   if (configViolation) {
@@ -243,10 +254,18 @@ export function acquireMergeLock(
 }
 
 export function releaseMergeLock(
-  input: { issue_id: string; branch?: string; force?: boolean },
+  input: { issue_id: string; branch?: string; force?: boolean; expected?: MergeLock },
   options: { lockPath?: string; now?: Date } = {},
 ): MergeLockResult {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
+  return withMergeHandoverGuard(lockPath, 'release', () => releaseMergeLockUnlocked(input, options, lockPath));
+}
+
+function releaseMergeLockUnlocked(
+  input: { issue_id: string; branch?: string; force?: boolean; expected?: MergeLock },
+  options: { lockPath?: string; now?: Date },
+  lockPath: string,
+): MergeLockResult {
   const issueId = requireIssueId(input.issue_id);
   const existingResult = readMergeLock(lockPath);
   if (!existingResult.ok) {
@@ -254,7 +273,14 @@ export function releaseMergeLock(
   }
 
   const lock = existingResult.lock;
-  if (!input.force && (lock.issue_id !== issueId || (input.branch && lock.branch !== input.branch))) {
+  const expected = input.expected;
+  const sameAcquisition = !expected || (
+    lock.acquired_at === expected.acquired_at &&
+    lock.owner.host === expected.owner.host &&
+    lock.owner.pid === expected.owner.pid &&
+    lock.owner.session_id === expected.owner.session_id
+  );
+  if (!sameAcquisition || (!input.force && (lock.issue_id !== issueId || (input.branch && lock.branch !== input.branch)))) {
     return {
       ok: false,
       code: 'merge_lock_owner_mismatch',
@@ -281,6 +307,14 @@ export function reclaimMergeLock(
   options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions = {},
 ): MergeLockResult {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
+  return withMergeHandoverGuard(lockPath, 'hold', () => reclaimMergeLockUnlocked(input, options, lockPath));
+}
+
+function reclaimMergeLockUnlocked(
+  input: Partial<MergeLockInput>,
+  options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions,
+  lockPath: string,
+): MergeLockResult {
   const now = options.now ?? new Date();
   const existingResult = readMergeLock(lockPath);
   if (!existingResult.ok) {
@@ -324,6 +358,14 @@ export function requireMergeLockHeld(
   options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions = {},
 ): MergeLockResult {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
+  return withMergeHandoverGuard(lockPath, 'hold', () => requireMergeLockHeldUnlocked(input, options, lockPath));
+}
+
+function requireMergeLockHeldUnlocked(
+  input: { issue_id: string; branch?: string; reason?: string },
+  options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions,
+  lockPath: string,
+): MergeLockResult {
   const issueId = requireIssueId(input.issue_id);
   const existingResult = readMergeLock(lockPath);
   if (!existingResult.ok) {
@@ -409,7 +451,7 @@ export function readMergeLock(lockPath = MERGE_LOCK_PATH): MergeLockResult {
   };
 }
 
-export function writeLockAtomic(lockPath: string, lock: MergeLock): void {
+function writeLockAtomic(lockPath: string, lock: MergeLock): void {
   const errors = validateMergeLock(lock);
   if (errors.length > 0) {
     throw new Error(errors.join('; '));
