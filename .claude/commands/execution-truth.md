@@ -1,5 +1,5 @@
 ---
-description: Use when deciding whether work is Done, whether a claim is authoritative, or when narrative and artifacts disagree.
+description: "Use when deciding whether work is Done, whether a claim is authoritative, or when narrative and artifacts disagree."
 ---
 
 # /execution-truth

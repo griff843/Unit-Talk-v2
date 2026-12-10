@@ -1,5 +1,5 @@
 ---
-description: Use when checking one pick's actual lifecycle state and proof chain end to end against live data.
+description: "Use when checking one pick's actual lifecycle state and proof chain end to end against live data."
 ---
 
 # /verify-pick

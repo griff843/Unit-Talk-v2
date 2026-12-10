@@ -1,5 +1,5 @@
 ---
-description: Use when a test, migration, CI run or runtime error resists a quick fix and needs structured diagnosis.
+description: "Use when a test, migration, CI run or runtime error resists a quick fix and needs structured diagnosis."
 ---
 
 # /systematic-debugging

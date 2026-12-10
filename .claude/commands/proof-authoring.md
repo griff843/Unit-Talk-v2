@@ -1,5 +1,5 @@
 ---
-description: Use when writing or correcting a proof bundle so it is true and passes every gate that reads it.
+description: "Use when writing or correcting a proof bundle so it is true and passes every gate that reads it."
 ---
 
 # /proof-authoring

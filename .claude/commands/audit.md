@@ -1,5 +1,5 @@
 ---
-description: Use when asked for a constitutional or enforcement audit of the repo; runs a deterministic 10-area check against merged main and fails closed on missing evidence.
+description: "Use when asked for a constitutional or enforcement audit of the repo; runs a deterministic 10-area check against merged main and fails closed on missing evidence."
 ---
 
 # /audit

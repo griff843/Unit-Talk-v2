@@ -1,5 +1,5 @@
 ---
-description: Use when starting, progressing, blocking or closing a lane (ops:lane-start, lane-finalize, lane-close).
+description: "Use when starting, progressing, blocking or closing a lane (ops:lane-start, lane-finalize, lane-close)."
 ---
 
 # /lane-management

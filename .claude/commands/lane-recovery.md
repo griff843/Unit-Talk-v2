@@ -1,5 +1,5 @@
 ---
-description: Use when a lane is stuck, a gate refuses, or manifest, tracker and GitHub disagree about a lane that has already broken.
+description: "Use when a lane is stuck, a gate refuses, or manifest, tracker and GitHub disagree about a lane that has already broken."
 ---
 
 # /lane-recovery

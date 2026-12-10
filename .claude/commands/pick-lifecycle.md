@@ -1,5 +1,5 @@
 ---
-description: Use when about to change pick lifecycle transitions (red-flag card); /verify-pick checks what already happened.
+description: "Use when about to change pick lifecycle transitions (red-flag card); /verify-pick checks what already happened."
 ---
 
 # /pick-lifecycle

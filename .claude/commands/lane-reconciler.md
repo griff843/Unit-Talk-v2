@@ -1,5 +1,5 @@
 ---
-description: Use when lane manifests, the tracker and GitHub have drifted (ghost lanes: active manifest but merged or abandoned PR).
+description: "Use when lane manifests, the tracker and GitHub have drifted (ghost lanes: active manifest but merged or abandoned PR)."
 ---
 
 # /lane-reconciler

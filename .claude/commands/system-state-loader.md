@@ -1,5 +1,5 @@
 ---
-description: Use when the injected system state looks stale or missing and you need lanes, queue and runtime state reloaded.
+description: "Use when the injected system state looks stale or missing and you need lanes, queue and runtime state reloaded."
 ---
 
 # /system-state-loader

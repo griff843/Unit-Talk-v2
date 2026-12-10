@@ -1,5 +1,5 @@
 ---
-description: Use before any merge claim or ops:truth-check: tier-aware verification that fails closed.
+description: "Use before any merge claim or ops:truth-check: tier-aware verification that fails closed."
 ---
 
 # /verification

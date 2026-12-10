@@ -1,5 +1,5 @@
 ---
-description: Use when asked to keep dispatching until the board is empty or everything left is blocked (repeats /dispatch-board).
+description: "Use when asked to keep dispatching until the board is empty or everything left is blocked (repeats /dispatch-board)."
 ---
 
 # /loop-dispatch

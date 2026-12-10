@@ -1,5 +1,5 @@
 ---
-description: Use when you need to verify live database state for a change; reports truth before any fix.
+description: "Use when you need to verify live database state for a change; reports truth before any fix."
 ---
 
 # /db-verify

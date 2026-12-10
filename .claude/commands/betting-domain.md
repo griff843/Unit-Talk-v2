@@ -1,5 +1,5 @@
 ---
-description: Use when touching CanonicalPick, scoring, promotion, lifecycle, CLV or grading, or anything under @unit-talk/domain (domain purity red flags).
+description: "Use when touching CanonicalPick, scoring, promotion, lifecycle, CLV or grading, or anything under @unit-talk/domain (domain purity red flags)."
 ---
 
 # /betting-domain

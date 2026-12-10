@@ -1,5 +1,5 @@
 ---
-description: Use when asked to clear the board: routes every executable backlog issue and runs the dispatch, execute, verify loop.
+description: "Use when asked to clear the board: routes every executable backlog issue and runs the dispatch, execute, verify loop."
 ---
 
 # /dispatch-board

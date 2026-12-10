@@ -1,5 +1,5 @@
 ---
-description: Use when performing or explaining one of the four failure-sensitive operator procedures without prior context.
+description: "Use when performing or explaining one of the four failure-sensitive operator procedures without prior context."
 ---
 
 # /operator-runbook

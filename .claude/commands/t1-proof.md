@@ -1,5 +1,5 @@
 ---
-description: Use when assembling a T1 evidence bundle (wraps pnpm proof:t1 and checks it against T1 gates).
+description: "Use when assembling a T1 evidence bundle (wraps pnpm proof:t1 and checks it against T1 gates)."
 ---
 
 # /t1-proof

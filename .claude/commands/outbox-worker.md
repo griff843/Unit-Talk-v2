@@ -1,5 +1,5 @@
 ---
-description: Use when touching apps/worker, distribution_outbox polling, the delivery adapter, retry or the circuit breaker.
+description: "Use when touching apps/worker, distribution_outbox polling, the delivery adapter, retry or the circuit breaker."
 ---
 
 # /outbox-worker

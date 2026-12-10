@@ -1,5 +1,5 @@
 ---
-description: Use when changing package/app boundaries, imports between workspaces, or generated files.
+description: "Use when changing package/app boundaries, imports between workspaces, or generated files."
 ---
 
 # /code-structure

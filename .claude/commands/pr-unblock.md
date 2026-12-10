@@ -1,5 +1,5 @@
 ---
-description: Use when a PR is red, BLOCKED or stalled and the refusing gate is not obvious.
+description: "Use when a PR is red, BLOCKED or stalled and the refusing gate is not obvious."
 ---
 
 # /pr-unblock

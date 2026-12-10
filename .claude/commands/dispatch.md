@@ -1,5 +1,5 @@
 ---
-description: Use when asked to execute a specific issue or pick the next candidates: one dispatch cycle from routing through lane closeout.
+description: "Use when asked to execute a specific issue or pick the next candidates: one dispatch cycle from routing through lane closeout."
 ---
 
 # /dispatch
