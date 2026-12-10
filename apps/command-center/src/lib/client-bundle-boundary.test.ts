@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { relative } from 'node:path';
+import { relative as nativeRelative, sep } from 'node:path';
 import {
   SRC,
   hasDirective,
@@ -19,6 +19,9 @@ import {
   resolveLocalSpecifier as resolveLocal,
   walkSource as walk,
 } from './test-support/source-walk';
+
+/** `path.relative` with `/` separators, so paths compare the same on Windows and POSIX. */
+const relative = (from: string, to: string): string => nativeRelative(from, to).split(sep).join('/');
 
 /** Modules a client bundle can never contain, whatever the path to them. */
 const SERVER_ONLY_MODULES = ['next/headers', 'server-only'];

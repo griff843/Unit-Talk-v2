@@ -15,7 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 
@@ -26,7 +26,9 @@ import { collectConfiguredSgoApiKeyCandidates } from './sgo-key-manager.js';
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, '../../..');
 const startupEntry = resolve(currentDir, 'index.ts');
-const tsxBin = resolve(repoRoot, 'node_modules/.bin/tsx');
+// tsx's CLI entry, run under this Node binary: `node_modules/.bin/tsx` is a
+// shell shim that spawnSync cannot start on Windows.
+const tsxCli = resolve(repoRoot, 'node_modules/tsx/dist/cli.mjs');
 
 interface StartupProbeOptions {
   autorun: boolean;
@@ -48,13 +50,13 @@ function runStartupProbe(options: StartupProbeOptions) {
           'x-requests-last': '1'
         }
       });
-      await import(${JSON.stringify(startupEntry)});
+      await import(${JSON.stringify(pathToFileURL(startupEntry).href)});
     `,
     'utf8',
   );
 
   try {
-    return spawnSync(tsxBin, [runnerPath], {
+    return spawnSync(process.execPath, [tsxCli, runnerPath], {
       cwd: repoRoot,
       encoding: 'utf8',
       timeout: 10_000,

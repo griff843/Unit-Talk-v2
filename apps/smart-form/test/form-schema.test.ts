@@ -674,7 +674,7 @@ describe('units bounds are stated once, in two forms that cannot diverge', () =>
   test('the constants and the literals describe the same bounds', () => {
     // Scoped to the `units:` field, not the whole file -- several other fields
     // declare their own `.min(`/`.max(` and would otherwise be matched first.
-    const unitsField = /\n\s*units:\s*z[\s\S]*?,\n\s*\w+:/u.exec(source);
+    const unitsField = /\n\s*units:\s*z[\s\S]*?,\r?\n\s*\w+:/u.exec(source);
     assert.ok(unitsField, 'units field not found in the schema');
     const parsedMin = /\.min\((\d+(?:\.\d+)?),/u.exec(unitsField[0]);
     const parsedMax = /\.max\((\d+(?:\.\d+)?),/u.exec(unitsField[0]);

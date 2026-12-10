@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { relative } from 'node:path';
+import { relative as nativeRelative, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import type { SubmissionDraft } from './pick-builder-model';
 import {
@@ -24,6 +24,9 @@ import {
   walkSource as walk,
 } from './test-support/source-walk';
 import { withLoopbackSupabaseTarget, withWorkspaceEnvDefaults } from './test-support/workspace-env';
+
+/** `path.relative` with `/` separators, so paths compare the same on Windows and POSIX. */
+const relative = (from: string, to: string): string => nativeRelative(from, to).split(sep).join('/');
 
 /** These test files transpile to CJS, so module discovery has to be synchronous. */
 const requireModule = createRequire(import.meta.url);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative as nativeRelative, sep } from 'node:path';
 import test from 'node:test';
 import { PrivilegedAccessDeniedError } from './request-auth';
 import { getGovernanceBoardSnapshot } from './governance-board';
@@ -11,6 +11,9 @@ import {
   resolveLocalSpecifier,
   walkSource as walk,
 } from './test-support/source-walk';
+
+/** `path.relative` with `/` separators, so paths compare the same on Windows and POSIX. */
+const relative = (from: string, to: string): string => nativeRelative(from, to).split(sep).join('/');
 
 const GUARD_CALL = /await\s+assertPrivilegedRequestAuthenticated\s*\(\s*\)\s*;/;
 
