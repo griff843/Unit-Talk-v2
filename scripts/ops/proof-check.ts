@@ -19,16 +19,22 @@ import {
   ROOT,
   git,
   readManifest,
+  readManifestAtRef,
   emitJson,
   parseArgs,
   getFlag,
   requireIssueId,
+  relativeToRoot,
 } from './shared.js';
 import {
   validateProofSchema,
   isProofStale,
   type ProofSchemaV2,
 } from './proof-schema.js';
+import {
+  checkCanonicalPreMergeProof,
+  isCanonicalSchemaV2Evidence,
+} from './proof-check-canonical.js';
 
 interface CliOptions {
   issueId: string;
@@ -83,7 +89,19 @@ function checkedProofLocations(issueId: string): string[] {
   ];
 }
 
-function readManifestOrWarn(issueId: string, warnings: string[]): ReturnType<typeof readManifest> | null {
+function readManifestOrWarn(
+  issueId: string,
+  warnings: string[],
+  exactRef?: string | null,
+): ReturnType<typeof readManifest> | null {
+  if (exactRef) {
+    try {
+      const exact = readManifestAtRef(issueId, exactRef);
+      if (exact) return exact.manifest;
+    } catch {
+      // The caller records a warning only if neither exact-head nor local metadata is readable.
+    }
+  }
   try {
     return readManifest(issueId);
   } catch {
@@ -138,12 +156,26 @@ function run(options: CliOptions): ProofCheckResult {
   const { issueId, prNumber, postMerge } = options;
   const failures: string[] = [];
   const warnings: string[] = [];
-  const manifest = readManifestOrWarn(issueId, warnings);
-
-  const proofPath = resolveProofPath(issueId);
+  const exactPrHead = prNumber == null ? null : getPrHeadSha(prNumber);
+  const manifest = readManifestOrWarn(issueId, warnings, exactPrHead);
+  const exactPrHeadKnown = Boolean(
+    exactPrHead && SHA_RE.test(exactPrHead) && git(['cat-file', '-e', `${exactPrHead}^{commit}`]).ok,
+  );
+  const readCommitted = (file: string) =>
+    exactPrHeadKnown && exactPrHead
+      ? git(['show', `${exactPrHead}:${relativeToRoot(file)}`])
+      : { ok: false, stdout: '' };
+  const committedProofPath = exactPrHeadKnown
+    ? checkedProofLocations(issueId).find(file => readCommitted(file).ok) ?? null
+    : null;
+  const useCommittedHead = !postMerge && prNumber != null && exactPrHeadKnown;
+  const proofPath = useCommittedHead ? committedProofPath : resolveProofPath(issueId);
+  const readProof = (file: string) =>
+    useCommittedHead ? readCommitted(file).stdout : fs.readFileSync(file, 'utf8');
   let proofSourceSha: string | null = null;
   let legacyProof: LegacyEvidenceBundle | null = null;
   let stale = false;
+  let canonicalPreMerge = false;
 
   // --- Locate proof file ---
   if (!proofPath) {
@@ -155,12 +187,13 @@ function run(options: CliOptions): ProofCheckResult {
   if (proofPath?.endsWith('.json')) {
     let rawProof: unknown;
     try {
-      rawProof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+      rawProof = JSON.parse(readProof(proofPath));
     } catch {
       failures.push(`Failed to parse proof JSON at ${proofPath}`);
     }
 
-    if (rawProof !== undefined) {
+    canonicalPreMerge = useCommittedHead && isCanonicalSchemaV2Evidence(rawProof);
+    if (rawProof !== undefined && !canonicalPreMerge) {
       const validation = validateProofSchema(rawProof);
       if (!validation.valid) {
         if (isLegacyEvidenceBundle(rawProof)) {
@@ -178,7 +211,7 @@ function run(options: CliOptions): ProofCheckResult {
     }
   } else if (proofPath) {
     // Legacy markdown proof — can't do full schema validation, just check it's non-empty
-    const content = fs.readFileSync(proofPath, 'utf8');
+    const content = readProof(proofPath);
     if (content.trim().length < 50) {
       failures.push(`Proof file appears empty or minimal: ${proofPath}`);
     }
@@ -187,14 +220,9 @@ function run(options: CliOptions): ProofCheckResult {
   }
 
   // --- Determine current PR head SHA ---
-  let currentHeadSha: string | null = null;
+  let currentHeadSha: string | null = exactPrHead;
 
-  // Prefer PR head via git ls-remote (works in CI)
-  if (prNumber != null) {
-    currentHeadSha = getPrHeadSha(prNumber);
-  }
-
-  // Fallback to lane manifest branch
+  // Fallback to lane manifest branch only when GitHub did not provide a PR head.
   if (!currentHeadSha) {
     if (manifest?.status === 'done' && manifest.commit_sha) {
       currentHeadSha = manifest.commit_sha;
@@ -203,6 +231,14 @@ function run(options: CliOptions): ProofCheckResult {
     }
   }
 
+  if (canonicalPreMerge) {
+    // The classifier only saw proof bytes committed to exactPrHead above.
+    const result = exactPrHead && prNumber != null
+      ? checkCanonicalPreMergeProof({ repoRoot: ROOT, issueId, prNumber, headSha: exactPrHead })
+      : { sourceSha: null, failures: ['Canonical proof requires the exact GitHub PR head and number'] };
+    proofSourceSha = result.sourceSha;
+    failures.push(...result.failures);
+  }
   // --- Staleness check ---
   if (proof && currentHeadSha) {
     stale = isProofStale(proof, currentHeadSha);
