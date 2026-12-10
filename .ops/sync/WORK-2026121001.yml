@@ -1,0 +1,188 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121001
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121001
+  objective: Make `ops:proof-check` safely validate a canonical schema-v2 proof
+    from the exact same-repository PR head without requiring a circular flat
+    `source_sha` equal to a commit that contains the proof itself.
+  acceptance_criteria:
+    - Classify proof format only after resolving the exact GitHub PR head, then
+      load evidence, verification markdown and lane manifest from that committed
+      head.
+    - Require exact repository, PR number, issue ID, admitted branch,
+      `governance` lane type and T1 tier. Require the authoritative proof
+      profile to resolve to `static`; refuse other canonical profiles through
+      this compatibility path.
+    - Validate the bundle with the shared pre-merge evidence and SHA identity
+      contracts. Require a null merge binding, a full verified source SHA that
+      is an ancestor of the exact PR head, and only work-order proof-directory
+      changes after that source SHA.
+    - Refuse when the exact head or source is unavailable, the checkout is
+      shallow/incomplete, remote identity is unexpected, the lane branch is not
+      the PR head, or any binding/profile/history check fails.
+    - Preserve existing flat schema and historical v1 behavior unchanged.
+    - Add direct regressions for positive canonical evidence,
+      PR/repository/branch/profile mismatches, malformed or missing committed
+      proof, source not ancestor, non-proof change after source, and incomplete
+      history.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121001 — Canonical pre-merge proof compatibility
+
+      Tier: T1 (proposed) · Lane type: governance · Executor: codex-cli
+
+
+      ## Authority
+
+
+      The owner approved a separate scoped work order and draft PR on 2026-12-10
+      after the existing WORK-2026120601 lock was confirmed immutable. This work
+      removes the native executor's false failure when it reads the same
+      canonical schema-v2 pre-merge proof already accepted by the hosted proof
+      contracts. WORK-2026120601 / PR #1899 retains its original scope and lock.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121001.md`
+
+      - `scripts/ops/proof-check.ts`
+
+      - `scripts/ops/proof-check-canonical.ts`
+
+      - `scripts/ops/proof-check-canonical.test.ts`
+
+
+      Expected work-order proof artifacts are under
+      `docs/06_status/proof/WORK-2026121001/`.
+
+
+      ## Boundaries
+
+
+      This validator remains read-only apart from Git reads. It does not fetch
+      or mutate refs, change the merge gate's authority, change branch
+      protection or required checks, publish proof on behalf of the executor,
+      create executor/PM approvals, merge a PR, or activate hosted authority.
+      The hosted WFR proof-check remains advisory; its inability to establish
+      full history must remain an explicit warning/refusal until its caller
+      supplies a complete history.
+
+
+      ## Verification
+
+
+      Run the focused canonical and legacy proof-check tests, `pnpm verify`, and
+      R-level compliance on the final commit. Record any unchanged baseline
+      failure without weakening a guard. Obtain independent exact-head review
+      and fresh hosted checks before returning #1899 to readiness evaluation.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121001.md
+    title: WORK-2026121001 — Canonical pre-merge proof compatibility
+    description: >-
+      # WORK-2026121001 — Canonical pre-merge proof compatibility
+
+
+      Tier: T1 (proposed) · Lane type: governance · Executor: codex-cli
+
+
+      ## Authority
+
+
+      The owner approved a separate scoped work order and draft PR on 2026-12-10
+      after the existing WORK-2026120601 lock was confirmed immutable. This work
+      removes the native executor's false failure when it reads the same
+      canonical schema-v2 pre-merge proof already accepted by the hosted proof
+      contracts. WORK-2026120601 / PR #1899 retains its original scope and lock.
+
+
+      ## Objective
+
+
+      Make `ops:proof-check` safely validate a canonical schema-v2 proof from
+      the exact same-repository PR head without requiring a circular flat
+      `source_sha` equal to a commit that contains the proof itself.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121001.md`
+
+      - `scripts/ops/proof-check.ts`
+
+      - `scripts/ops/proof-check-canonical.ts`
+
+      - `scripts/ops/proof-check-canonical.test.ts`
+
+
+      Expected work-order proof artifacts are under
+      `docs/06_status/proof/WORK-2026121001/`.
+
+
+      ## Acceptance Criteria
+
+
+      - Classify proof format only after resolving the exact GitHub PR head,
+      then load evidence, verification markdown and lane manifest from that
+      committed head.
+
+      - Require exact repository, PR number, issue ID, admitted branch,
+      `governance` lane type and T1 tier. Require the authoritative proof
+      profile to resolve to `static`; refuse other canonical profiles through
+      this compatibility path.
+
+      - Validate the bundle with the shared pre-merge evidence and SHA identity
+      contracts. Require a null merge binding, a full verified source SHA that
+      is an ancestor of the exact PR head, and only work-order proof-directory
+      changes after that source SHA.
+
+      - Refuse when the exact head or source is unavailable, the checkout is
+      shallow/incomplete, remote identity is unexpected, the lane branch is not
+      the PR head, or any binding/profile/history check fails.
+
+      - Preserve existing flat schema and historical v1 behavior unchanged.
+
+      - Add direct regressions for positive canonical evidence,
+      PR/repository/branch/profile mismatches, malformed or missing committed
+      proof, source not ancestor, non-proof change after source, and incomplete
+      history.
+
+
+      ## Boundaries
+
+
+      This validator remains read-only apart from Git reads. It does not fetch
+      or mutate refs, change the merge gate's authority, change branch
+      protection or required checks, publish proof on behalf of the executor,
+      create executor/PM approvals, merge a PR, or activate hosted authority.
+      The hosted WFR proof-check remains advisory; its inability to establish
+      full history must remain an explicit warning/refusal until its caller
+      supplies a complete history.
+
+
+      ## Verification
+
+
+      Run the focused canonical and legacy proof-check tests, `pnpm verify`, and
+      R-level compliance on the final commit. Record any unchanged baseline
+      failure without weakening a guard. Obtain independent exact-head review
+      and fresh hosted checks before returning #1899 to readiness evaluation.
+    captured_at: 2026-12-10T13:54:11.610Z
+    description_sha256: 30cf0d4d187ab8dea5ff6fe3759d2f59214a086dc19041068073ba9249d21513
+  contract_hash: 0576c334734701bde4776f51bf7f8f6e4af8ac6140cd65d608f7cdb1a39935d3
