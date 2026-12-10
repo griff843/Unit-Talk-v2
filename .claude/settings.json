@@ -141,6 +141,15 @@
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/agent-os-git-guard.mjs\""
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/mcp-db-write-guard.mjs\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
