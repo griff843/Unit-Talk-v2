@@ -10,9 +10,9 @@ PR: https://github.com/griff843/Unit-Talk-v2/pull/1899 (draft)
 
 ## ASSERTIONS:
 
-- Native mutex tests cover persisted fence refusal, legitimate drain, crash recovery, serialization and refusal of cleanup against a replacement acquisition.
-- Crash recovery and cross-process serialization invoke the pinned Agent-OS registry-lock implementation in child processes.
-- Both vendored files match the packet's hashes. Initial authority is local and matches the control checkout's .ops/leases/.registry-id.
+- [x] Native mutex tests cover persisted fence refusal, legitimate drain, crash recovery, serialization and refusal of cleanup against a replacement acquisition.
+- [x] Crash recovery and cross-process serialization invoke the pinned Agent-OS registry-lock implementation in child processes.
+- [x] Both vendored files match the packet's hashes. Initial authority is local and matches the control checkout's .ops/leases/.registry-id.
 - Shared admission, delegation, hosted merges and production changes remain unauthorized by this proof.
 
 ## EVIDENCE:
