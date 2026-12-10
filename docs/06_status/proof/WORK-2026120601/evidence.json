@@ -7,7 +7,7 @@
   "status": "pre_merge",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "49f1abc67b50fb4c0d4b86d9685a639e0094652d",
+    "verified_source_sha": "a2a324a537064f8766bf59fca4c9f02a9740b47a",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
@@ -47,10 +47,9 @@
     "log": "/tmp/WORK-2026120601-db.log"
   },
   "pending": [
-    "Exact-head CI and staging-ci writable proof receipt",
-    "Outer executor wrapper model-routing.json and mandatory execution truth",
-    "Independent exact-head review and PM/Griff merge approval",
-    "Post-merge writer smoke and first-request local-authority assertion",
+    "Exact-head CI and independent review for the next proof commit",
+    "Native executor completion and exact-head merge approval",
+    "Post-merge writer smoke and first-request local authority assertion",
     "Governed lane finalization and orchestration reconciliation"
   ],
   "verification_gate": {
@@ -60,5 +59,23 @@
     "failure": "CI_FIXTURE_RUN_ID is required for cross-process fixture identity",
     "file": "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts:47",
     "required_execution": "staging-ci GitHub environment with CI_SUPABASE_* credentials and canonical fixture identity"
+  },
+  "hosted_verification": {
+    "head_sha": "a2a324a537064f8766bf59fca4c9f02a9740b47a",
+    "ci_run": 48549364635,
+    "writable_staging": "PASS",
+    "verify": "PASS",
+    "ephemeral_db_run": 48549364435,
+    "t1_proof_gate_run": 48549364411,
+    "close_eligibility_run": 48549364994
+  },
+  "native_execution": {
+    "model_routing": "observed",
+    "wrapper_state": "INCOMPLETE_PHASE_PROGRESSION",
+    "pending_phases": [
+      "verify",
+      "closeout"
+    ],
+    "diagnostic": "ops:proof-check expects a different schema-v2 shape than the canonical pre-merge evidence validator"
   }
 }

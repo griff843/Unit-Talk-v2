@@ -36,7 +36,11 @@ The current staging target guard resolves xskgrzbteyqdufktjrjx and the DB smoke 
 
 Logs: /tmp/WORK-2026120601-focused.log, /tmp/WORK-2026120601-verify.log, /tmp/WORK-2026120601-final-static.log, /tmp/WORK-2026120601-db.log.
 
-The outer executor wrapper writes model-routing.json after this child exits and performs mandatory execution truth before any READY_FOR_REVIEW publication. No child attestation is published. Exact-head CI, independent review, PM/Griff approval, post-merge smoke, governed lane finalization and orchestration reconciliation remain pending.
+The native wrapper published observed model-routing receipts and returned INCOMPLETE_PHASE_PROGRESSION with verify and closeout incomplete. The resumed run changed only the routing receipt. No READY_FOR_REVIEW executor result was published.
+
+Hosted CI 48549364635 passed static Verify, writable staging and the T1 live suites at a2a324a537064f8766bf59fca4c9f02a9740b47a. The ephemeral database run 48549364435, T1 Proof Gate 48549364411, and Close Eligibility Preflight 48549364994 also passed on that head. The prior local combined verification failed for the fixture ID reason recorded above. The current proof commit requires fresh hosted CI.
+
+The schema-v2 bundle anchors its evidence at the verified source SHA and leaves merge authority pending. The legacy ops:proof-check expects incompatible flat fields and exact equality with the containing Git head. Its diagnostic remains recorded. Owner approval, post-merge smoke, and governed lane finalization remain pending.
 
 ## Merge SHA Binding
 
