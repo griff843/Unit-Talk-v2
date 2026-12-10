@@ -7,7 +7,7 @@
   "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121003-windows-test-portability",
   "branch": "claude/work-2026121003-windows-test-portability",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "9ad8b3501d1307726932d4bacc1086eb84556895",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1902",
   "files_changed": [],
   "file_scope_lock": [
@@ -28,14 +28,22 @@
     "scripts/warehouse/retention-workflow.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-10T16:59:26.434Z",
-  "heartbeat_at": "2026-12-10T17:17:58.563Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-10T19:56:28.669Z",
+  "closed_at": "2026-12-10T19:56:28.669Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121003-windows-test-portability.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-10T19:56:26.095Z",
+      "verdict": "pass",
+      "merge_sha": "9ad8b3501d1307726932d4bacc1086eb84556895",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
