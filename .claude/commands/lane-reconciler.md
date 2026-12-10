@@ -1,3 +1,7 @@
+---
+description: "Use when lane manifests, the tracker and GitHub have drifted (ghost lanes: active manifest but merged or abandoned PR)."
+---
+
 # /lane-reconciler
 
 Ghost lane detection and repair. Finds manifests where status is active but branch/PR/heartbeat state has drifted, then transitions them to their correct status.
