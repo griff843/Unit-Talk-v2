@@ -1,3 +1,7 @@
+---
+description: Use before any merge claim or ops:truth-check: tier-aware verification that fails closed.
+---
+
 # /verification
 
 Run tier-aware verification before any merge claim or `ops:truth-check`. Fail-closed: if a check is missing, uncertain, or stale, the verdict is FAIL.

@@ -1,3 +1,7 @@
+---
+description: Use when a test, migration, CI run or runtime error resists a quick fix and needs structured diagnosis.
+---
+
 # /systematic-debugging
 
 Structured debugging for Unit Talk V2. Use when a test fails, a migration breaks, CI goes red, or a runtime error resists a quick fix. Do not guess-and-retry — diagnose first.

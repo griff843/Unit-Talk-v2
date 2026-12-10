@@ -1,3 +1,7 @@
+---
+description: Use when asked to keep dispatching until the board is empty or everything left is blocked (repeats /dispatch-board).
+---
+
 # /loop-dispatch
 
 Continuous dispatch loop. Invokes `/dispatch-board` repeatedly until the board is empty, all remaining issues are blocked/external-gated, or a circuit breaker trips. Hard limit: 5 cycles per invocation.

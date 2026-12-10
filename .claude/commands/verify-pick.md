@@ -1,3 +1,7 @@
+---
+description: Use when checking one pick's actual lifecycle state and proof chain end to end against live data.
+---
+
 # /verify-pick
 
 Verify the actual V2 lifecycle state and proof chain for a single pick.

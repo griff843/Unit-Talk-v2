@@ -1,3 +1,7 @@
+---
+description: Use when you need to verify live database state for a change; reports truth before any fix.
+---
+
 # /db-verify
 
 Verify live DB state for a change. Report truth first. Do not fix while checking.

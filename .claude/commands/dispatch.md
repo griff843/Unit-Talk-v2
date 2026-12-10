@@ -1,3 +1,7 @@
+---
+description: Use when asked to execute a specific issue or pick the next candidates: one dispatch cycle from routing through lane closeout.
+---
+
 # /dispatch
 
 One-command lane execution. Pulls from the dispatch queue, routes to the right executor, and runs the full lane end-to-end.

@@ -1,3 +1,7 @@
+---
+description: Use when the injected system state looks stale or missing and you need lanes, queue and runtime state reloaded.
+---
+
 # /system-state-loader
 
 Load current system state before acting. Run at session start and after `/clear`. Never assume state from memory.
