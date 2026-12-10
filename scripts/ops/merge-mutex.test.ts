@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import {
   type MergeLockOwner,
   acquireMergeLock,
@@ -21,6 +23,8 @@ const OWNER: MergeLockOwner = {
   pid: 1002,
   session_id: 'merge-session-a',
 };
+
+const tsxImport = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
 
 function withTempLock(run: (lockPath: string) => void): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'utv2-merge-lock-'));
@@ -496,8 +500,13 @@ test('recovery of a dead local guard preserves the persisted handover fence', ()
     const guard = `${lockPath}.guard`;
     const guardFile = path.join(guard, '.registry.lock');
     fs.mkdirSync(guard);
-    const child = spawnSync(process.execPath, ['-e', `require('node:fs').writeFileSync(process.argv[1], JSON.stringify({host: require('node:os').hostname(), pid: process.pid, acquired_at: new Date().toISOString()}))`, guardFile]);
+    const child = spawnSync(process.execPath, ['--import', tsxImport, '--input-type=module', '-e', `
+      const registryLock = await import(process.argv[1]);
+      const { withRegistryLock } = registryLock.default ?? registryLock;
+      withRegistryLock(process.argv[2], () => process.exit(0));
+    `, new URL('../../.agent-os/vendor/registry-lock.ts', import.meta.url).href, guard]);
     assert.equal(child.status, 0, child.stderr.toString());
+    assert.equal(fs.existsSync(guardFile), true);
     assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_admission_closed');
     assert.equal(fs.existsSync(guardFile), false);
     assert.equal(fs.existsSync(lockPath), false);
@@ -526,14 +535,17 @@ test('a contender sees the fence written while the writer holds the same process
   fs.mkdirSync(registry);
   const guardFile = path.join(guard, '.registry.lock');
   const fence = path.join(registry, '.local-admission-closed');
-  const child = spawn(process.execPath, ['-e', `
-    const fs = require('node:fs');
-    const os = require('node:os');
-    const [lock, fence] = process.argv.slice(1);
-    fs.writeFileSync(lock, JSON.stringify({ host: os.hostname(), pid: process.pid, acquired_at: new Date().toISOString() }), { flag: 'wx' });
-    process.stdout.write('ready');
-    setTimeout(() => { fs.writeFileSync(fence, '{}'); fs.unlinkSync(lock); }, 200);
-  `, guardFile, fence], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--import', tsxImport, '--input-type=module', '-e', `
+    import fs from 'node:fs';
+    const registryLock = await import(process.argv[1]);
+    const { withRegistryLock } = registryLock.default ?? registryLock;
+    const [guard, fence] = process.argv.slice(2);
+    withRegistryLock(guard, () => {
+      process.stdout.write('ready');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      fs.writeFileSync(fence, '{}');
+    });
+  `, new URL('../../.agent-os/vendor/registry-lock.ts', import.meta.url).href, guard, fence], { stdio: ['ignore', 'pipe', 'pipe'] });
   const result = once(child, 'exit');
   try {
     const ready = once(child.stdout, 'data');
@@ -541,6 +553,7 @@ test('a contender sees the fence written while the writer holds the same process
     assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_admission_closed');
     assert.equal((await result)[0], 0);
     assert.equal(fs.existsSync(lockPath), false);
+    assert.equal(fs.existsSync(guardFile), false);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await result;
