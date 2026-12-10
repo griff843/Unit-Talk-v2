@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  markdownFencedLineIndexes,
   validateEvidenceBundleContract,
   validateProofMergeShaIdentity,
 } from './proof-schema.js';
@@ -17,6 +18,31 @@ export interface CanonicalProofCheckInput {
 export interface CanonicalProofCheckResult {
   sourceSha: string | null;
   failures: string[];
+}
+
+export interface GitHubPullRequestMetadata {
+  state: string;
+  head: { ref: string; sha: string; repository: string | null };
+  base: { ref: string; repository: string | null };
+}
+
+export type PullRequestMetadataLookup = (
+  repoRoot: string,
+  repository: string,
+  prNumber: number,
+) => GitHubPullRequestMetadata | null;
+
+export type ProofSourceMode = 'exact-pr-head' | 'local' | 'refuse';
+
+export function selectProofSourceMode(input: {
+  prNumber: number | null;
+  postMerge: boolean;
+  exactPrHeadKnown: boolean;
+}): ProofSourceMode {
+  if (input.prNumber !== null && !input.postMerge) {
+    return input.exactPrHeadKnown ? 'exact-pr-head' : 'refuse';
+  }
+  return 'local';
 }
 
 interface GitResult {
@@ -59,6 +85,75 @@ function parseRecord(content: string): Record<string, unknown> | null {
   }
 }
 
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function readPullRequestMetadata(
+  repoRoot: string,
+  repository: string,
+  prNumber: number,
+): GitHubPullRequestMetadata | null {
+  try {
+    const stdout = execFileSync('gh', ['api', 'repos/' + repository + '/pulls/' + prNumber], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      maxBuffer: 4 * 1024 * 1024,
+      timeout: 30_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const pullRequest = parseRecord(stdout);
+    const head = record(pullRequest?.['head']);
+    const base = record(pullRequest?.['base']);
+    const headRepository = record(head?.['repo']);
+    const baseRepository = record(base?.['repo']);
+    if (
+      typeof pullRequest?.['state'] !== 'string' ||
+      typeof head?.['ref'] !== 'string' ||
+      typeof head?.['sha'] !== 'string' ||
+      typeof base?.['ref'] !== 'string'
+    ) return null;
+    return {
+      state: pullRequest['state'],
+      head: {
+        ref: head['ref'],
+        sha: head['sha'],
+        repository: typeof headRepository?.['full_name'] === 'string' ? headRepository['full_name'] : null,
+      },
+      base: {
+        ref: base['ref'],
+        repository: typeof baseRepository?.['full_name'] === 'string' ? baseRepository['full_name'] : null,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function normalizePullRequestUrl(value: string): string {
+  return value.trim().replace(/\/+$/u, '').toLowerCase();
+}
+
+function readVerificationPullRequestUrl(markdown: string): string | null {
+  const fenced = markdownFencedLineIndexes(markdown);
+  const active = markdown.split(/\r?\n/u).map((line, index) => fenced.has(index) ? '' : line);
+  const headings = active.flatMap((line, index) =>
+    /^## Merge SHA Binding\s*$/u.test(line) ? [index] : [],
+  );
+  if (headings.length !== 1) return null;
+  const start = headings[0]! + 1;
+  const endOffset = active.slice(start).findIndex(line => /^##\s+/u.test(line));
+  const section = active.slice(start, endOffset === -1 ? undefined : start + endOffset);
+  const rows = section
+    .map(line => line.match(/^PR:\s*(.*)$/u))
+    .filter((match): match is RegExpMatchArray => match !== null);
+  if (rows.length !== 1) return null;
+  const value = (rows[0]?.[1] ?? '').trim();
+  return value.length > 0 ? value : null;
+}
+
 /** Identifies the canonical evidence contract; callers must pass data read from the exact PR head. */
 export function isCanonicalSchemaV2Evidence(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) &&
@@ -69,6 +164,7 @@ export function isCanonicalSchemaV2Evidence(value: unknown): value is Record<str
 /** Validates canonical schema-v2 pre-merge evidence against one exact same-repository PR head. */
 export function checkCanonicalPreMergeProof(
   input: CanonicalProofCheckInput,
+  lookupPullRequest: PullRequestMetadataLookup = readPullRequestMetadata,
 ): CanonicalProofCheckResult {
   const refuse = (message: string): CanonicalProofCheckResult => ({ sourceSha: null, failures: [message] });
   const { repoRoot, issueId, prNumber, headSha } = input;
@@ -113,14 +209,36 @@ export function checkCanonicalPreMergeProof(
     lane['tier'] !== 'T1' ||
     (lane['schema_version'] !== 1 && lane['schema_version'] !== 2) ||
     typeof branch !== 'string' ||
-    !runGit(repoRoot, ['check-ref-format', `refs/heads/${branch}`]).ok
+    typeof lane['base_branch'] !== 'string' ||
+    !runGit(repoRoot, ['check-ref-format', 'refs/heads/' + branch]).ok ||
+    !runGit(repoRoot, ['check-ref-format', 'refs/heads/' + lane['base_branch']]).ok
   ) {
     return refuse('Canonical evidence and lane must identify this open governance T1 PR in this repository');
+  }
+
+  const pullRequest = lookupPullRequest(repoRoot, repository, prNumber);
+  if (!pullRequest) {
+    return refuse('Authoritative GitHub PR metadata is unavailable; canonical proof cannot be verified');
+  }
+  if (
+    pullRequest.state !== 'open' ||
+    pullRequest.head.repository?.toLowerCase() !== repository ||
+    pullRequest.head.ref !== branch ||
+    pullRequest.head.sha.toLowerCase() !== headSha.toLowerCase() ||
+    pullRequest.base.repository?.toLowerCase() !== repository ||
+    pullRequest.base.ref !== lane['base_branch']
+  ) {
+    return refuse('GitHub PR must be open, use the admitted same-repository head branch and exact SHA, and target the admitted base');
   }
 
   const remoteBranch = runGit(repoRoot, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`]);
   if (!remoteBranch.ok || remoteBranch.stdout.trim().split('\t')[0] !== headSha) {
     return refuse('Admitted lane branch does not match the exact same-repository GitHub PR head');
+  }
+
+  const verificationPrUrl = readVerificationPullRequestUrl(verificationResult.stdout);
+  if (!verificationPrUrl || normalizePullRequestUrl(verificationPrUrl) !== normalizePullRequestUrl(expectedPrUrl)) {
+    return refuse('Verification markdown PR binding does not match the canonical GitHub PR URL');
   }
 
   const contract = validateEvidenceBundleContract(bundle, {

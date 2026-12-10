@@ -8,6 +8,8 @@ import test from 'node:test';
 import {
   checkCanonicalPreMergeProof,
   isCanonicalSchemaV2Evidence,
+  selectProofSourceMode,
+  type GitHubPullRequestMetadata,
 } from './proof-check-canonical.js';
 
 const ISSUE_ID = 'WORK-2026121001';
@@ -23,6 +25,15 @@ interface FixtureOptions {
   omitVerification?: boolean;
   malformedEvidence?: boolean;
   useUnrelatedSource?: boolean;
+  verificationPrUrl?: string;
+  pullRequestOverrides?: {
+    state?: string;
+    headRef?: string;
+    headSha?: string;
+    headRepository?: string | null;
+    baseRef?: string;
+    baseRepository?: string | null;
+  };
 }
 
 interface ProofFixture {
@@ -31,6 +42,7 @@ interface ProofFixture {
   headSha: string;
   cleanup: () => void;
   markShallow: () => void;
+  pullRequestMetadata: GitHubPullRequestMetadata;
 }
 
 function git(cwd: string, ...args: string[]): string {
@@ -114,7 +126,7 @@ function createFixture(options: FixtureOptions = {}): ProofFixture {
       '',
       '## Merge SHA Binding',
       `Merge SHA: pending merge`,
-      `PR: ${REPOSITORY_URL}/pull/${PR_NUMBER}`,
+      'PR: ' + (options.verificationPrUrl ?? (REPOSITORY_URL + '/pull/' + PR_NUMBER)),
       '',
     ].join('\n'));
   }
@@ -122,26 +134,50 @@ function createFixture(options: FixtureOptions = {}): ProofFixture {
     write(root, 'source-after-anchor.ts', 'export const changed = true;\n');
   }
   const headSha = commit(root, 'proof-only evidence');
-  git(root, 'push', 'origin', `HEAD:refs/heads/${BRANCH}`);
-  git(root, 'push', 'origin', `HEAD:refs/pull/${PR_NUMBER}/head`);
+  const laneBranch = typeof lane['branch'] === 'string' ? lane['branch'] : BRANCH;
+  const baseBranch = typeof lane['base_branch'] === 'string' ? lane['base_branch'] : 'main';
+  git(root, 'push', 'origin', 'HEAD:refs/heads/' + laneBranch);
+  git(root, 'push', 'origin', 'HEAD:refs/pull/' + PR_NUMBER + '/head');
+  const metadataOverrides = options.pullRequestOverrides ?? {};
+  const pullRequestMetadata: GitHubPullRequestMetadata = {
+    state: metadataOverrides.state ?? 'open',
+    head: {
+      ref: metadataOverrides.headRef ?? laneBranch,
+      sha: metadataOverrides.headSha ?? headSha,
+      repository: metadataOverrides.headRepository === undefined
+        ? 'griff843/Unit-Talk-v2'
+        : metadataOverrides.headRepository,
+    },
+    base: {
+      ref: metadataOverrides.baseRef ?? baseBranch,
+      repository: metadataOverrides.baseRepository === undefined
+        ? 'griff843/Unit-Talk-v2'
+        : metadataOverrides.baseRepository,
+    },
+  };
 
   return {
     root,
     sourceSha,
     headSha,
+    pullRequestMetadata,
     cleanup: () => fs.rmSync(parent, { recursive: true, force: true }),
     markShallow: () => fs.writeFileSync(path.join(root, '.git', 'shallow'), `${sourceSha}\n`),
   };
 }
 
-function check(fixture: ProofFixture, overrides: Partial<Parameters<typeof checkCanonicalPreMergeProof>[0]> = {}) {
+function check(
+  fixture: ProofFixture,
+  overrides: Partial<Parameters<typeof checkCanonicalPreMergeProof>[0]> = {},
+  lookup: () => GitHubPullRequestMetadata | null = () => fixture.pullRequestMetadata,
+) {
   return checkCanonicalPreMergeProof({
     repoRoot: fixture.root,
     issueId: ISSUE_ID,
     prNumber: PR_NUMBER,
     headSha: fixture.headSha,
     ...overrides,
-  });
+  }, lookup);
 }
 
 test('canonical v2 classifier requires the canonical binding field', () => {
@@ -170,9 +206,60 @@ test('rejects a lane URL for a different repository or PR number', t => {
 test('rejects an admitted branch that does not resolve to the exact PR head', t => {
   const fixture = createFixture({ laneOverrides: { branch: 'codex/other-branch' } });
   t.after(fixture.cleanup);
+  const result = check(fixture, {}, () => ({
+    ...fixture.pullRequestMetadata,
+    head: { ...fixture.pullRequestMetadata.head, ref: BRANCH },
+  }));
+  assert.equal(result.sourceSha, null);
+  assert.match(result.failures.join('\n'), /GitHub PR must be open/);
+});
+
+test('refuses an explicit pre-merge PR when its exact head is unavailable instead of selecting local proof', () => {
+  assert.equal(selectProofSourceMode({ prNumber: PR_NUMBER, postMerge: false, exactPrHeadKnown: false }), 'refuse');
+  assert.equal(selectProofSourceMode({ prNumber: PR_NUMBER, postMerge: false, exactPrHeadKnown: true }), 'exact-pr-head');
+  assert.equal(selectProofSourceMode({ prNumber: null, postMerge: false, exactPrHeadKnown: false }), 'local');
+  assert.equal(selectProofSourceMode({ prNumber: PR_NUMBER, postMerge: true, exactPrHeadKnown: false }), 'local');
+});
+
+test('refuses unavailable GitHub metadata and same-SHA PRs with a different head branch, fork, base, state, or SHA', t => {
+  const fixture = createFixture();
+  t.after(fixture.cleanup);
+  assert.match(check(fixture, {}, () => null).failures.join('\\n'), /metadata is unavailable/);
+  const mutations = [
+    { headRef: 'codex/same-sha-other-branch' },
+    { headRepository: 'attacker/Unit-Talk-v2' },
+    { baseRef: 'release' },
+    { baseRepository: 'attacker/Unit-Talk-v2' },
+    { state: 'closed' },
+    { headSha: 'a'.repeat(40) },
+  ];
+  for (const mutation of mutations) {
+    const result = check(fixture, {}, () => ({
+      ...fixture.pullRequestMetadata,
+      head: {
+        ...fixture.pullRequestMetadata.head,
+        ...('headRef' in mutation ? { ref: mutation.headRef } : {}),
+        ...('headRepository' in mutation ? { repository: mutation.headRepository } : {}),
+        ...('headSha' in mutation ? { sha: mutation.headSha } : {}),
+      },
+      base: {
+        ...fixture.pullRequestMetadata.base,
+        ...('baseRef' in mutation ? { ref: mutation.baseRef } : {}),
+        ...('baseRepository' in mutation ? { repository: mutation.baseRepository } : {}),
+      },
+      ...('state' in mutation ? { state: mutation.state } : {}),
+    }));
+    assert.equal(result.sourceSha, null);
+    assert.match(result.failures.join('\\n'), /GitHub PR must be open/);
+  }
+});
+
+test('rejects a verification markdown binding that names a different PR', t => {
+  const fixture = createFixture({ verificationPrUrl: REPOSITORY_URL + '/pull/1900' });
+  t.after(fixture.cleanup);
   const result = check(fixture);
   assert.equal(result.sourceSha, null);
-  assert.match(result.failures.join('\n'), /lane branch does not match/);
+  assert.match(result.failures.join('\\n'), /markdown PR binding/);
 });
 
 test('rejects non-governance, non-T1, and non-static proof profiles', () => {

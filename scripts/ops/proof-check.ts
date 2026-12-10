@@ -34,6 +34,7 @@ import {
 import {
   checkCanonicalPreMergeProof,
   isCanonicalSchemaV2Evidence,
+  selectProofSourceMode,
 } from './proof-check-canonical.js';
 
 interface CliOptions {
@@ -168,10 +169,21 @@ function run(options: CliOptions): ProofCheckResult {
   const committedProofPath = exactPrHeadKnown
     ? checkedProofLocations(issueId).find(file => readCommitted(file).ok) ?? null
     : null;
-  const useCommittedHead = !postMerge && prNumber != null && exactPrHeadKnown;
-  const proofPath = useCommittedHead ? committedProofPath : resolveProofPath(issueId);
+  const proofReadMode = selectProofSourceMode({ prNumber, postMerge, exactPrHeadKnown });
+  if (proofReadMode === 'refuse') {
+    failures.push('Cannot validate a pre-merge PR proof without the exact PR head commit');
+  }
+  const proofPath = proofReadMode === 'exact-pr-head'
+    ? committedProofPath
+    : proofReadMode === 'local'
+      ? resolveProofPath(issueId)
+      : null;
   const readProof = (file: string) =>
-    useCommittedHead ? readCommitted(file).stdout : fs.readFileSync(file, 'utf8');
+    proofReadMode === 'exact-pr-head' && exactPrHead
+      ? readCommitted(file).stdout
+      : proofReadMode === 'local'
+        ? fs.readFileSync(file, 'utf8')
+        : '';
   let proofSourceSha: string | null = null;
   let legacyProof: LegacyEvidenceBundle | null = null;
   let stale = false;
@@ -192,7 +204,7 @@ function run(options: CliOptions): ProofCheckResult {
       failures.push(`Failed to parse proof JSON at ${proofPath}`);
     }
 
-    canonicalPreMerge = useCommittedHead && isCanonicalSchemaV2Evidence(rawProof);
+    canonicalPreMerge = proofReadMode === 'exact-pr-head' && isCanonicalSchemaV2Evidence(rawProof);
     if (rawProof !== undefined && !canonicalPreMerge) {
       const validation = validateProofSchema(rawProof);
       if (!validation.valid) {
