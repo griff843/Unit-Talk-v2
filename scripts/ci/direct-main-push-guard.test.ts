@@ -221,8 +221,10 @@ test('classifyMainCommit: an unknown/null author login with no PR is unauthorize
 // action (docs/mission/intent.md, DB_MIGRATION_WORKFLOW.md, SUPABASE_BRANCH_COST_POLICY.md):
 // those operator-approval requirements remain binding and are verified independently of this file.
 //
-// `mcp__claude_ai_Supabase__execute_sql` is write-capable and is NOT restricted by these rules.
-// Closing that gap needs connector scoping (R2), not this change.
+// The Supabase connector reaches a session under several server names (claude.ai connector,
+// cloud/project server, a project `.mcp.json` server, and the desktop Code tab's connector id).
+// Every rule is pinned under each of them. `execute_sql` can write (DML/DDL), so it prompts;
+// a prompt is still not an authorization, and read-only isolation still needs connector scoping.
 type Permissions = { deny?: string[]; ask?: string[] };
 
 const settings = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '.claude/settings.json'), 'utf8')) as {
@@ -274,22 +276,27 @@ const MUST_STILL_RUN = [
   'supabase migration list --linked',
   'curl -s http://127.0.0.1:4000/health',
 ];
-const MUST_DENY_TOOLS = [
-  'mcp__claude_ai_Supabase__deploy_edge_function',
-  'mcp__claude_ai_Supabase__create_edge_function_secret',
-  'mcp__claude_ai_Supabase__create_branch',
-  'mcp__claude_ai_Supabase__merge_branch',
-  'mcp__claude_ai_Supabase__reset_branch',
-  'mcp__claude_ai_Supabase__create_project',
-  'mcp__claude_ai_Supabase__pause_project',
-  'mcp__claude_ai_Supabase__restore_project',
+const SUPABASE_CONNECTOR_PREFIXES = [
+  'mcp__claude_ai_Supabase__',
+  'mcp__Supabase__',
+  'mcp__supabase__',
+  'mcp__99309464-e562-4e4e-bc37-2c66d6fe05f1__',
 ];
-const MUST_ASK_TOOLS = ['mcp__claude_ai_Supabase__apply_migration', 'mcp__claude_ai_Supabase__delete_branch'];
-const MUST_STAY_AVAILABLE_READ_TOOLS = [
-  'mcp__claude_ai_Supabase__list_tables',
-  'mcp__claude_ai_Supabase__query_logs',
-];
-const WRITE_CAPABLE_TOOL_NOT_RESTRICTED = 'mcp__claude_ai_Supabase__execute_sql';
+const forEveryConnector = (tools: string[]) =>
+  SUPABASE_CONNECTOR_PREFIXES.flatMap((prefix) => tools.map((tool) => prefix + tool));
+const MUST_DENY_TOOLS = forEveryConnector([
+  'deploy_edge_function',
+  'create_edge_function_secret',
+  'create_branch',
+  'merge_branch',
+  'reset_branch',
+  'rebase_branch',
+  'create_project',
+  'pause_project',
+  'restore_project',
+]);
+const MUST_ASK_TOOLS = forEveryConnector(['execute_sql', 'apply_migration', 'delete_branch']);
+const MUST_STAY_AVAILABLE_READ_TOOLS = forEveryConnector(['list_tables', 'query_logs', 'list_migrations']);
 
 test('claude settings permissions: dangerous direct and wrapped commands are denied', () => {
   for (const command of MUST_DENY) {
@@ -320,12 +327,12 @@ test('claude settings permissions: listed Supabase MCP write tools are denied or
   }
 });
 
-// Documents a known limitation; asserts no read-only isolation. execute_sql can write (DML/DDL).
-test('claude settings permissions: execute_sql is write-capable and is not restricted by these rules (limitation, needs R2)', () => {
-  assert.ok(
-    !deny.includes(WRITE_CAPABLE_TOOL_NOT_RESTRICTED) && !ask.includes(WRITE_CAPABLE_TOOL_NOT_RESTRICTED),
-    'execute_sql is now restricted: update this test and the limitation text deliberately',
-  );
+// execute_sql can write (DML/DDL): it must prompt, but stay usable, under every connector name.
+test('claude settings permissions: execute_sql and apply_migration prompt and are not hard-denied under every connector name', () => {
+  for (const tool of forEveryConnector(['execute_sql', 'apply_migration'])) {
+    assert.ok(ask.includes(tool), `not ask-gated: ${tool}`);
+    assert.ok(!deny.includes(tool), `hard-denied, would block the operator-authorized flow: ${tool}`);
+  }
 });
 
 test('claude settings permissions: existing hooks are untouched by the permissions block', () => {
