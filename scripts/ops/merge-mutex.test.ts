@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   type MergeLockOwner,
   acquireMergeLock,
@@ -437,4 +438,112 @@ test('end-to-end: a lock owned by a real exited process on this host is detected
     assert.strictEqual(attempt.ok, false);
     assert.strictEqual(attempt.code, 'merge_lock_stale_reclaim_required');
   });
+});
+
+function placeFence(registry: string): string {
+  fs.mkdirSync(registry, { recursive: true });
+  const fence = path.join(registry, '.local-admission-closed');
+  // A malformed marker still means handover ownership is unknown.
+  fs.writeFileSync(fence, 'null');
+  return fence;
+}
+
+test('a fenced mutex refuses acquisition, reclaim and held checks while owner release can drain', () => {
+  withTempLock(lockPath => {
+    const issue_id = 'UTV2-1055';
+    const held = acquire(lockPath, issue_id);
+    assert.equal(held.code, 'merge_lock_acquired');
+    assert(held.ok);
+    const fence = placeFence(path.join(path.dirname(lockPath), 'leases'));
+    const later = { lockPath, now: new Date('2026-05-18T14:00:00.000Z') };
+    assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_admission_closed');
+    assert.equal(reclaimMergeLock({ issue_id }, later).code, 'merge_lock_admission_closed');
+    assert.equal(requireMergeLockHeld({ issue_id }, later).code, 'merge_lock_admission_closed');
+    assert.deepEqual(readMergeLock(lockPath).lock, held.lock);
+    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1056' }, later).code, 'merge_lock_owner_mismatch');
+    assert.equal(releaseMergeLock({ issue_id, expected: held.lock }, later).code, 'merge_lock_released');
+    assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_admission_closed');
+    fs.unlinkSync(fence);
+    assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_acquired');
+  });
+});
+
+test('registry binding follows the authority and malformed or missing bindings fail closed', () => {
+  withTempLock(lockPath => {
+    const root = path.dirname(lockPath);
+    placeFence(path.join(root, 'leases'));
+    const alternate = path.join(root, 'designated-leases');
+    fs.mkdirSync(alternate);
+    const guard = `${lockPath}.guard`;
+    fs.mkdirSync(guard);
+    const binding = path.join(guard, 'registries.json');
+    for (const invalid of ['null', '[]', '["relative"]', JSON.stringify([path.join(root, 'missing')])]) {
+      fs.writeFileSync(binding, invalid);
+      assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_admission_closed');
+      assert.equal(fs.existsSync(lockPath), false);
+    }
+    fs.writeFileSync(binding, JSON.stringify([alternate]));
+    assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_acquired');
+    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1055' }, { lockPath }).code, 'merge_lock_released');
+    placeFence(alternate);
+    assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_admission_closed');
+  });
+});
+
+test('recovery of a dead local guard preserves the persisted handover fence', () => {
+  withTempLock(lockPath => {
+    placeFence(path.join(path.dirname(lockPath), 'leases'));
+    const guard = `${lockPath}.guard`;
+    const guardFile = path.join(guard, '.registry.lock');
+    fs.mkdirSync(guard);
+    const child = spawnSync(process.execPath, ['-e', `require('node:fs').writeFileSync(process.argv[1], JSON.stringify({host: require('node:os').hostname(), pid: process.pid, acquired_at: new Date().toISOString()}))`, guardFile]);
+    assert.equal(child.status, 0, child.stderr.toString());
+    assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_admission_closed');
+    assert.equal(fs.existsSync(guardFile), false);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+});
+
+test('a late cleanup cannot release a replacement acquisition for the same issue and branch', () => {
+  withTempLock(lockPath => {
+    const issue_id = 'UTV2-1055';
+    const first = acquire(lockPath, issue_id);
+    assert(first.ok);
+    assert.equal(releaseMergeLock({ issue_id, expected: first.lock }, { lockPath }).code, 'merge_lock_released');
+    const replacement = acquireMergeLock({ ...first.lock, acquired_at: undefined, expires_at: undefined, owner: { ...OWNER, session_id: 'replacement' } }, { lockPath });
+    assert(replacement.ok);
+    assert.equal(releaseMergeLock({ issue_id, expected: first.lock }, { lockPath }).code, 'merge_lock_owner_mismatch');
+    assert.deepEqual(readMergeLock(lockPath).lock, replacement.lock);
+  });
+});
+
+test('a contender sees the fence written while the writer holds the same process guard', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'utv2-writer-guard-'));
+  const lockPath = path.join(root, 'merge-lock.json');
+  const guard = `${lockPath}.guard`;
+  const registry = path.join(root, 'leases');
+  fs.mkdirSync(guard);
+  fs.mkdirSync(registry);
+  const guardFile = path.join(guard, '.registry.lock');
+  const fence = path.join(registry, '.local-admission-closed');
+  const child = spawn(process.execPath, ['-e', `
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const [lock, fence] = process.argv.slice(1);
+    fs.writeFileSync(lock, JSON.stringify({ host: os.hostname(), pid: process.pid, acquired_at: new Date().toISOString() }), { flag: 'wx' });
+    process.stdout.write('ready');
+    setTimeout(() => { fs.writeFileSync(fence, '{}'); fs.unlinkSync(lock); }, 200);
+  `, guardFile, fence], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const result = once(child, 'exit');
+  try {
+    const ready = once(child.stdout, 'data');
+    assert.equal(String(await Promise.race([ready.then(([data]) => data), result.then(() => '')])), 'ready');
+    assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_admission_closed');
+    assert.equal((await result)[0], 0);
+    assert.equal(fs.existsSync(lockPath), false);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await result;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -1,0 +1,39 @@
+name: Lane state writer
+
+# The single writer for shared lane state (Agent-OS issue #38). One dispatch applies one
+# request. It runs only from the default branch, so the code, policy and authority actors
+# are the reviewed ones. The actor is GitHub's triggering actor; the request cannot name
+# one. No concurrency group: queued runs would be cancelled, and compare-and-swap already
+# serialises writers. Generated from griff843/Agent-OS@ffefd6b791f0dc5bc48e7cbad0f6b63b9fe41aaf.
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: 'Lane-state request JSON: {"request_id","not_after","op","params"}'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  write:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify the vendored lane-state kit
+        run: echo "8afa22dfee942f1e5de5777cb4fad2ef3ef69473599ca4257c26453c3c25ca57  .agent-os/vendor/lane-state.mjs" | sha256sum --check --strict -
+      - name: Apply lane-state request
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AGENT_OS_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          # Passed through env, never interpolated into the script.
+          LANE_REQUEST: ${{ inputs.request }}
+        run: node .agent-os/vendor/lane-state.mjs write

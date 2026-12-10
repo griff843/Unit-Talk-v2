@@ -1752,7 +1752,7 @@ export function releaseSelfAcquiredMergeLock(
   if (lock.code !== 'merge_lock_acquired' && lock.code !== 'merge_lock_reclaimed') return;
   try {
     releaseMergeLock(
-      { issue_id: manifest.issue_id, branch: manifest.branch },
+      { issue_id: manifest.issue_id, branch: manifest.branch, expected: lock.lock },
       { lockPath: options.mergeLockPath ?? controlMergeLockPath() },
     );
   } catch {
@@ -1778,9 +1778,10 @@ interface FileSnapshot {
 
 /**
  * Snapshots every local persistence surface changed by trusted repair:
- * manifest, proof, sync registration, lease, and merge mutex. Restoring this
+ * manifest, proof, sync registration, and the lane lease. Restoring this
  * snapshot prevents a failed closeout from leaving only pr_url/commit_sha (or
- * partially rebound proof/cleanup state) persisted.
+ * partially rebound proof/cleanup state) persisted. The shared merge mutex is
+ * released through its owner-checked API, never restored from a snapshot.
  */
 export function createRepairRollbackTransaction(
   issueId: string,
@@ -1797,7 +1798,6 @@ export function createRepairRollbackTransaction(
     snapshotFile(manifestPath),
     snapshotFile(path.join(repoRoot, '.ops', 'sync', `${issueId}.yml`)),
     snapshotFile(leasePathForIssue(issueId, leaseRegistryDir)),
-    snapshotFile(path.join(coordinationRoot, '.ops', path.basename(MERGE_LOCK_PATH))),
   ];
   const proofFiles = snapshotDirectory(proofDir);
   let active = true;
@@ -2449,20 +2449,12 @@ async function main(): Promise<void> {
       validatedPr = validation.pr;
     }
 
-    // Snapshot before auto-acquiring the merge mutex. If any later repair step
-    // fails, rollback must restore the caller's pre-invocation coordination
-    // state rather than preserve a mutex acquired only for this failed run.
-    if (repairMerged) {
-      transaction = createRepairRollbackTransaction(issueId);
-    }
 
     const lock = ensureCloseoutMergeLock(manifest, {
       acquireLock: !bools.has('no-acquire-lock'),
     });
     heldLock = lock;
     if (!lock.ok) {
-      transaction?.rollback();
-      transaction = null;
       heldLock = null;
       emitJson({
         ok: false,
@@ -2475,6 +2467,12 @@ async function main(): Promise<void> {
         merge_lock: lock,
       });
       process.exit(1);
+    }
+
+    // Snapshot lane files before repair. A failed run releases only its own
+    // merge mutex through abandonSelfAcquiredLock.
+    if (repairMerged) {
+      transaction = createRepairRollbackTransaction(issueId);
     }
 
     if (!repairMerged) {
