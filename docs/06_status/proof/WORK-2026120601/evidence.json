@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120601",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "49f1abc67b50fb4c0d4b86d9685a639e0094652d",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "result": "PASS",
+    "focused_tests": {
+      "passed": 220,
+      "failed": 0,
+      "skipped": 0
+    },
+    "static_chain": {
+      "tests": 8605,
+      "passed": 8591,
+      "failed": 0,
+      "skipped": 14
+    },
+    "lint": "PASS",
+    "type_check": "PASS",
+    "r_level": "PASS; no matching rules",
+    "lane_state_sha256": "8afa22dfee942f1e5de5777cb4fad2ef3ef69473599ca4257c26453c3c25ca57",
+    "registry_lock_git_blob": "13e3a50a174f12e5d76cd8b42c9702f30bcd6c32",
+    "registry_identity": "laptop/7139a88c-08d7-4e55-bf40-469b8f798e9e",
+    "logs": [
+      "/tmp/WORK-2026120601-focused.log",
+      "/tmp/WORK-2026120601-verify.log",
+      "/tmp/WORK-2026120601-lint.log",
+      "/tmp/WORK-2026120601-type-check.log"
+    ],
+    "verify_static": "PASS; pnpm verify:static exit 0 on final source"
+  },
+  "db_smoke": {
+    "command": "pnpm test:db",
+    "result": "PASS",
+    "passed": 9,
+    "failed": 0,
+    "staging_project": "xskgrzbteyqdufktjrjx",
+    "log": "/tmp/WORK-2026120601-db.log"
+  },
+  "pending": [
+    "Exact-head CI and staging-ci writable proof receipt",
+    "Outer executor wrapper model-routing.json and mandatory execution truth",
+    "Independent exact-head review and PM/Griff merge approval",
+    "Post-merge writer smoke and first-request local-authority assertion",
+    "Governed lane finalization and orchestration reconciliation"
+  ],
+  "verification_gate": {
+    "command": "pnpm verify",
+    "result": "FAIL",
+    "exit_code": 1,
+    "failure": "CI_FIXTURE_RUN_ID is required for cross-process fixture identity",
+    "file": "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts:47",
+    "required_execution": "staging-ci GitHub environment with CI_SUPABASE_* credentials and canonical fixture identity"
+  }
+}

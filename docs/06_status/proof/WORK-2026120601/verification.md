@@ -4,35 +4,41 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026120601
 Tier: T1
-result: pass
-
-The result above records GitHub CI on 5fbdbc9006c19319d9c1af0d918d8601169d97ba.
+result: blocked
+Verified source: 49f1abc67b50fb4c0d4b86d9685a639e0094652d
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1899 (draft)
 
 ## ASSERTIONS:
 
-- Focused lane-close and mutex tests cover persisted fence refusal, legitimate release, exact-token recovery, and concurrent cleanup.
-- The registry configuration identifies this laptop and remains in local mode.
+- Native mutex tests cover persisted fence refusal, legitimate drain, crash recovery, serialization and refusal of cleanup against a replacement acquisition.
+- Crash recovery and cross-process serialization invoke the pinned Agent-OS registry-lock implementation in child processes.
+- Both vendored files match the packet's hashes. Initial authority is local and matches the control checkout's .ops/leases/.registry-id.
+- Shared admission, delegation, hosted merges and production changes remain unauthorized by this proof.
 
 ## EVIDENCE:
 
-The owner-started native preflight passed 41 checks on the local work-order commit. The focused command below then ran in the admitted setup worktree with the transplant installed.
-
 ```text
-pnpm exec tsx --test scripts/ops/merge-mutex.test.ts scripts/ops/lane-close.test.ts
-220 passed, 0 failed
-```
+pnpm exec tsx --test scripts/ops/lane-close.test.ts scripts/ops/merge-mutex.test.ts
+220 passed, 0 failed, 0 skipped
 
-Before setting the registry identity, all twelve source paths matched the independently reviewed #1898 blobs and Git file modes. The setup commit binds the initial authority to the laptop registry.
+pnpm lint: exit 0 (rerun after final test edits)
+pnpm type-check: exit 0 (rerun after final test edits)
+pnpm test:db: exit 0; 9 passed, 0 failed
+pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
+Verdict: PASS; no matching rules
+```
 
 ## Verification
 
-GitHub Actions run 48484630009 passed on 5fbdbc9006c19319d9c1af0d918d8601169d97ba. It ran the static and writable staging portions of the pnpm verify contract as separate jobs, passed the real T1 live suites with seeded synthetic fixtures, and verified the staging receipt. The ephemeral database workflow 48484629733 also passed on the same head.
+The static portion of pnpm verify completed with 8,591 passes, zero failures and 14 skips across 8,605 reported tests. The standalone pnpm verify:static run exited 0 on final source. The full pnpm verify exited 1 in apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts:47 because CI_FIXTURE_RUN_ID is required for cross-process fixture identity. Writable fixture proof remains deferred to the canonical staging-ci path; no fixture identity was invented and no live test was changed.
 
-The separate local pnpm verify invocation completed static verification but stopped in the live suite because the CI-only cross-process fixture run ID was absent. It is not the basis of the passing result above.
+The current staging target guard resolves xskgrzbteyqdufktjrjx and the DB smoke passes. This supersedes the captured host=unparseable blocker for smoke. Writable live-DB receipt proof remains deferred to the staging-ci GitHub environment with CI_SUPABASE_* credentials; prior-head CI is historical evidence only.
 
-Independent review cleared the scope and the native PR binding delta. Native Codex model-routing evidence and post-merge smoke are pending.
+Logs: /tmp/WORK-2026120601-focused.log, /tmp/WORK-2026120601-verify.log, /tmp/WORK-2026120601-final-static.log, /tmp/WORK-2026120601-db.log.
+
+The outer executor wrapper writes model-routing.json after this child exits and performs mandatory execution truth before any READY_FOR_REVIEW publication. No child attestation is published. Exact-head CI, independent review, PM/Griff approval, post-merge smoke, governed lane finalization and orchestration reconciliation remain pending.
 
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1899
