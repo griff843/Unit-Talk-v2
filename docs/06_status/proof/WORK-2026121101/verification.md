@@ -23,6 +23,7 @@ result: pass
 - [x] Normal deny and normal allow behaviour is unchanged for all three hooks.
 - [x] Mutation control: with each hook reverted to origin/main, its fail-closed tests fail.
 - [x] Independent review B1 fixed: non-canonical Tier C paths (./, .., //, upper-cased tail on Windows, relative x/../) deny; with the pre-fix hooks the regression tests fail (3 tier-c tests).
+- [x] Independent re-review B2 fixed: device-namespace, root-relative, drive-relative, NTFS-stream and subdirectory-relative spellings deny; pnpm workspace links are matched as their target. With the previous hook-input.mjs the regression tests fail (2 tier-c tests).
 
 ## EVIDENCE:
 
@@ -42,6 +43,11 @@ tier-c-path-guard reverted to main:   pass 1, fail 3  (drive-letter paths; pytho
 
 $ mutation for review B1: hook-input.mjs and tier-c-path-guard.sh at the pre-fix PR head b4a5466
 tier-c-path-guard tests: pass 2, fail 3 (malformed/array payload; dot segments in relative paths; drive-letter and non-canonical paths)
+
+$ hook tests at this head: npx tsx --test --test-name-pattern="^(bash-safety-guard|pre-proof-validator|tier-c-path-guard):" scripts/ops/workflow-hardening.test.ts
+tests 13, pass 13, fail 0
+$ mutation for re-review B2: hook-input.mjs at 1cda9da
+tier-c-path-guard tests: pass 3, fail 2 (relative/subdirectory/link cases; device, root-relative, drive-relative and stream spellings)
 ```
 
 ## Verification
