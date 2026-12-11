@@ -144,7 +144,9 @@ test('UTV2-1022: risk scoring is deterministic — same inputs produce same prom
   const makePayload = (suffix: string): SubmissionPayload => ({
     source: 'smart-form',
     market: 'nfl-spread',
-    selection: `UTV2-1022 DETERMINISM ${suffix}`,
+    // runId keeps each run's picks distinct: an identical selection would
+    // return a previous run's picks and compare their stale history rows.
+    selection: `UTV2-1022 DETERMINISM ${runId} ${suffix}`,
     line: 3.0,
     odds: -110,
     stakeUnits: 1,
