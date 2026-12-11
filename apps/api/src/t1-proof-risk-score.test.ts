@@ -72,6 +72,7 @@ async function restQuery<T>(path: string): Promise<T[]> {
 interface PromotionHistoryRow {
   id: string;
   pick_id: string;
+  target?: string;
   score: number | null;
   payload: Record<string, unknown> | null;
 }
@@ -137,7 +138,7 @@ test('UTV2-1022: submitted pick persists riskScore and riskModifier in promotion
   }
 });
 
-test('UTV2-1022: risk scoring is deterministic — same inputs produce same promotion score', { skip: skipReason }, async () => {
+test('UTV2-1022: risk scoring is deterministic — same inputs produce same promotion score', { skip: skipReason }, async (t) => {
   const runId = randomUUID();
 
   const makePayload = (suffix: string): SubmissionPayload => ({
@@ -166,17 +167,63 @@ test('UTV2-1022: risk scoring is deterministic — same inputs produce same prom
   const idA = (r1.body as { ok: true; data: { pickId: string } }).data.pickId;
   const idB = (r2.body as { ok: true; data: { pickId: string } }).data.pickId;
 
+  // Each pick has one history row per promotion target, each scored with that
+  // target's weights, and a pick's score also depends on the board it was
+  // scored against. So compare like with like: the rows for the same target,
+  // read in a fixed order, and require equal scores whenever everything the
+  // score is computed from (inputs, weights, board state) is equal.
+  const historyQuery = (pickId: string) =>
+    `pick_promotion_history?pick_id=eq.${pickId}&select=id,pick_id,target,score,payload&order=target.asc,id.asc`;
   const [histA, histB] = await Promise.all([
-    restQuery<PromotionHistoryRow>(`pick_promotion_history?pick_id=eq.${idA}&select=id,pick_id,score,payload&limit=1`),
-    restQuery<PromotionHistoryRow>(`pick_promotion_history?pick_id=eq.${idB}&select=id,pick_id,score,payload&limit=1`),
+    restQuery<PromotionHistoryRow>(historyQuery(idA)),
+    restQuery<PromotionHistoryRow>(historyQuery(idB)),
   ]);
 
   if (histA.length === 0 || histB.length === 0) return;
 
-  const scoreA = histA[0]!.score;
-  const scoreB = histB[0]!.score;
+  assert.deepEqual(
+    histA.map((row) => row.target),
+    histB.map((row) => row.target),
+    'determinism: both picks must be evaluated for the same promotion targets',
+  );
 
-  if (typeof scoreA === 'number' && typeof scoreB === 'number') {
-    assert.equal(scoreA, scoreB, `promotion scores not deterministic: ${scoreA} vs ${scoreB}`);
+  const BOARD_INDEPENDENT_INPUTS = ['edge', 'trust', 'readiness', 'riskScore', 'riskModifier'] as const;
+  let comparedScores = 0;
+
+  for (let index = 0; index < histA.length; index += 1) {
+    const rowA = histA[index]!;
+    const rowB = histB[index]!;
+    const inputsA = (rowA.payload?.['scoreInputs'] ?? {}) as Record<string, unknown>;
+    const inputsB = (rowB.payload?.['scoreInputs'] ?? {}) as Record<string, unknown>;
+
+    for (const key of BOARD_INDEPENDENT_INPUTS) {
+      assert.deepEqual(
+        inputsA[key],
+        inputsB[key],
+        `determinism (${rowA.target}): same inputs must give the same ${key}`,
+      );
+    }
+
+    const scoredFrom = (row: PromotionHistoryRow) =>
+      JSON.stringify([
+        row.payload?.['scoreInputs'] ?? null,
+        row.payload?.['weightsUsed'] ?? null,
+        row.payload?.['boardStateAtDecision'] ?? null,
+      ]);
+
+    if (
+      scoredFrom(rowA) === scoredFrom(rowB)
+      && typeof rowA.score === 'number'
+      && typeof rowB.score === 'number'
+    ) {
+      assert.equal(
+        rowA.score,
+        rowB.score,
+        `promotion scores not deterministic for ${rowA.target}: ${rowA.score} vs ${rowB.score}`,
+      );
+      comparedScores += 1;
+    }
   }
+
+  t.diagnostic(`determinism: ${histA.length} target(s) compared, ${comparedScores} with identical scoring inputs`);
 });
