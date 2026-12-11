@@ -19,28 +19,32 @@ result: not_run
 
 This lane is a proposal only. Each box can be checked against the diff.
 
-- [x] `docs/06_status/proof/WORK-2026121004/PB2_CI_BASELINE_EVIDENCE.md` exists. It carries the amended architecture scope, with these sections: objective; current behaviour with code references; design (resolver, provenance, invalidation key, waiver means no execution, bounded execution with INFRA, journal-not-authority recovery, Agent-OS reuse); trust argument; failure modes; alternatives; coordination; rollout as four slices; rollback; decision requested.
-- [x] The PR carries a PM disposition request (an issue comment on #1903).
-- [x] An exact-head Codex review was requested with `@codex review` on the PR head. Its result is recorded on the PR.
-- [x] No change to `scripts/**`, `.github/**`, `.lane/**` or any policy document. The diff against `origin/main` is exactly four paths: this lane's sync file, its manifest, and two files in its own proof directory.
+- [x] `docs/05_operations/proposals/PB2_CI_BASELINE_EVIDENCE.md` exists. It records the PM's adoption of the direction (2026-12-10) and has these sections: objective; current behaviour with code references; design (resolver, provenance, invalidation key, waiver means no execution, bounded execution with INFRA, journal-not-authority recovery, Agent-OS reuse); trust argument; failure modes; alternatives; coordination; rollout as four slices; rollback; decision.
+- [x] `.ops/work/WORK-2026121004.md` records the PM decision verbatim and the admission record. The docs-only admission is marked non-compliant and superseded, and `scope-override/v1` is named as the reconciliation mechanism.
+- [x] `docs/06_status/proof/WORK-2026121004/admission-reconciliation.md` carries the evidence: the full-baseline preflight check table and verdict, the exact-base `verify` check run, and the lockfile and workflow digests.
+- [x] An exact-head Codex review was requested with `@codex review`. Its result is recorded on the PR.
+- [x] No change to `scripts/**`, `.github/**`, `.lane/**` or any policy document. The diff against `origin/main` is the work order, the proposal under `docs/05_operations/proposals/`, and this lane's own proof, manifest and sync file.
 
 ## EVIDENCE:
 
 ```
 $ git diff --name-only origin/main...HEAD
 .ops/sync/WORK-2026121004.yml
+.ops/work/WORK-2026121004.md
+docs/05_operations/proposals/PB2_CI_BASELINE_EVIDENCE.md
 docs/06_status/lanes/WORK-2026121004.json
-docs/06_status/proof/WORK-2026121004/PB2_CI_BASELINE_EVIDENCE.md
-docs/06_status/proof/WORK-2026121004/work-order.md
+docs/06_status/proof/WORK-2026121004/admission-reconciliation.md
+docs/06_status/proof/WORK-2026121004/diff-summary.md
+docs/06_status/proof/WORK-2026121004/verification.md
 $ npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
 Verdict: PASS
-Changed files: 4
+Changed files: 7
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
 ## Verification
 - [x] `npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`: PASS (output above).
-- Not run locally: `pnpm type-check`, `pnpm test` and `pnpm verify`. The lane changes only markdown and lane metadata, and it was admitted through the T3 docs-only fast path, which skips PB1 and PB2. The required CI `verify` context on the PR head (`pnpm verify:static`, which includes `pnpm type-check` and `pnpm test`) is the authority for these.
+- The full baseline (PB1 `pnpm type-check` PASS; PB2 `pnpm test` waived at T3) ran 17:29–19:19 on 2026-12-10 (see `admission-reconciliation.md`). The required CI `verify` context on the PR head is the authority for `pnpm type-check`, `pnpm test` and `pnpm verify`.
 
 ## Runtime Verification
 - Generated foundation artifact. Replace or append command output when runtime proof is executed.

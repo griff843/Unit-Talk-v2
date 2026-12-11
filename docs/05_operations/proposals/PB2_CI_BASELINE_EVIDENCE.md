@@ -197,9 +197,11 @@ Each slice has its own work order, branch, draft PR, CI, receipt and exact-head 
 - The fresh local run stays the final fallback, so an operator can force today's evidence path by admitting with no GitHub credential (PE3 is waivable at T3, and slice 3 can add `--baseline=local`).
 - Tokens already issued are unaffected.
 
-## 10. Decision requested
+## 10. Decision
 
-The direction is approved in principle (2026-12-10). This PR asks for a disposition on:
+**Recorded 2026-12-10:** the PM adopted the direction, subject to final exact-head verification of this PR. Slices 1 and 2 (#1904, #1905) advance through their own governed lanes. The questions below were the ones originally put to the PM. The timeout defaults and the PB2 substitute-evidence rule are still decided per slice.
+
+Originally requested:
 
 1. **The design as written in §3**, or with named amendments: the timeout defaults, and whether PB2 at T3 should prefer substitute CI evidence over a bare waiver.
 2. **The slice plan in §8.** Each slice is still adopted by its own disposition.
