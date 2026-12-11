@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { CheckResult, PreflightBaselineCache, PreflightToken } from './shared.js';
+import type { BoundedRunResult } from './process-tree.js';
 import {
   ROOT,
   PREFLIGHT_RESULT_SCHEMA_PATH,
@@ -40,9 +42,12 @@ import {
   runRequiredDocChecks,
   createCheckRecorder,
   waiverAbsorbs,
+  parseBaselineTimeoutMinutes,
+  DEFAULT_PB1_TIMEOUT_MINUTES,
+  DEFAULT_PB2_TIMEOUT_MINUTES,
 } from './preflight.js';
-import type { BaselineDeps } from './preflight.js';
-import { DEFAULT_HARD_DEADLINE_MS, DEFAULT_VERIFY_SEMAPHORE_DIR } from './verify-semaphore.js';
+import type { BaselineExecutionDeps } from './preflight.js';
+import { DEFAULT_HARD_DEADLINE_MS, DEFAULT_VERIFY_SEMAPHORE_DIR, acquireVerifySlot } from './verify-semaphore.js';
 
 test('preflight schema dependencies exist', () => {
   assert.doesNotThrow(() => validatePreflightSchemaDependencies());
@@ -979,12 +984,12 @@ const runBaselineWith = async (
   const commands: string[] = [];
   let slotsAcquired = 0;
   let slotsReleased = 0;
-  const deps: BaselineDeps = {
-    runCommand: (command, args) => {
+  const deps: Partial<BaselineExecutionDeps> = {
+    runBounded: async (command, args) => {
       commands.push([command, ...args].join(' '));
-      return { ok: true, stdout: '', detail: `${command} ${args.join(' ')} passed` };
+      return { ok: true, timedOut: false, stdout: '', detail: `${command} ${args.join(' ')} passed`, exitCode: 0 };
     },
-    acquireVerifySlot: (() => {
+    acquireSlot: () => {
       slotsAcquired += 1;
       return {
         slot: 0,
@@ -996,7 +1001,7 @@ const runBaselineWith = async (
           slotsReleased += 1;
         },
       };
-    }) as unknown as BaselineDeps['acquireVerifySlot'],
+    },
   };
   const result = await runBaselineChecks(
     'WORK-2026121007',
@@ -1322,4 +1327,289 @@ test('WORK-2026121007: a waived PB2 still surfaces infra_error and blocked_by_co
     /if \(id === 'PB2' && waiverAbsorbs\(id, status, waivedChecks\)\) \{/,
     'the baseline wrapper must defer to waiverAbsorbs, not drop every PB2 emission',
   );
+});
+
+// ── WORK-2026121006: bounded baseline execution and the INFRA verdict ───────
+
+type BaselineEvent = string;
+
+function fakeSlot(events: BaselineEvent[]) {
+  return {
+    slot: 0,
+    max_concurrent: 1,
+    waited_ms: 0,
+    reaped: [],
+    heartbeat: () => {
+      events.push('heartbeat');
+      return null;
+    },
+    release: () => {
+      events.push('release');
+    },
+  };
+}
+
+function boundedResult(overrides: Partial<BoundedRunResult>): BoundedRunResult {
+  return { ok: false, timedOut: false, stdout: '', detail: '', exitCode: null, ...overrides };
+}
+
+async function runInjectedBaseline(
+  outcomes: Record<'type-check' | 'test', BoundedRunResult>,
+  waivedChecks: ReadonlySet<string> = new Set(),
+): Promise<{ checks: CheckResult[]; events: BaselineEvent[]; timeouts: number[] }> {
+  const checks: CheckResult[] = [];
+  const events: BaselineEvent[] = [];
+  const timeouts: number[] = [];
+  await runBaselineChecks(
+    'WORK-2026121006',
+    'claude/work-2026121006-test',
+    'T3',
+    false,
+    false,
+    'deadbeef',
+    null,
+    [],
+    (id, status, detail) => checks.push({ id, status, detail }),
+    waivedChecks,
+    {
+      acquireSlot: () => {
+        events.push('acquire');
+        return fakeSlot(events);
+      },
+      runBounded: async (_command, args, timeoutMs) => {
+        const name = args[0] as 'type-check' | 'test';
+        timeouts.push(timeoutMs);
+        events.push(`run:${name}`);
+        const outcome = outcomes[name];
+        // The real runner has already killed the tree when it resolves a timeout.
+        if (outcome.timedOut) events.push(`tree-killed:${name}`);
+        return outcome;
+      },
+      pb1TimeoutMs: 111,
+      pb2TimeoutMs: 222,
+    },
+  );
+  return { checks, events, timeouts };
+}
+
+test('WORK-2026121006: a PB2 timeout records infra_error, releases the slot after the tree kill, and resolves INFRA', async () => {
+  const { checks, events, timeouts } = await runInjectedBaseline({
+    'type-check': boundedResult({ ok: true, exitCode: 0 }),
+    test: boundedResult({ timedOut: true, detail: 'pnpm test timed out after 2700s; process tree killed' }),
+  });
+  assert.deepEqual(timeouts, [111, 222], 'each baseline command receives its own bound');
+  assert.deepEqual(events, ['acquire', 'run:type-check', 'heartbeat', 'run:test', 'tree-killed:test', 'release']);
+  const pb2 = checks.find((check) => check.id === 'PB2')!;
+  assert.equal(pb2.status, 'infra_error');
+  assert.match(pb2.detail, /^INFRA: .*timed out/);
+  assert.equal(checks.find((check) => check.id === 'PB1')!.status, 'pass');
+  assert.equal(resolveVerdict(checks), 'INFRA');
+});
+
+test('WORK-2026121006: a PB1 timeout does not run pnpm test, still releases the slot, and resolves INFRA', async () => {
+  const { checks, events } = await runInjectedBaseline({
+    'type-check': boundedResult({ timedOut: true, detail: 'pnpm type-check timed out after 900s; process tree killed' }),
+    test: boundedResult({ ok: true, exitCode: 0 }),
+  });
+  assert.deepEqual(events, ['acquire', 'run:type-check', 'tree-killed:type-check', 'release']);
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [
+      ['PB1', 'infra_error'],
+      ['PB2', 'infra_error'],
+    ],
+  );
+  assert.equal(resolveVerdict(checks), 'INFRA');
+});
+
+test('WORK-2026121006: the slot is released even when the bounded runner throws', async () => {
+  const events: BaselineEvent[] = [];
+  await assert.rejects(
+    runBaselineChecks('WORK-2026121006', 'b', 'T3', false, false, 'sha', null, [], () => {}, new Set(), {
+      acquireSlot: () => fakeSlot(events),
+      runBounded: async () => {
+        throw new Error('spawn exploded');
+      },
+    }),
+    /spawn exploded/,
+  );
+  assert.deepEqual(events, ['release']);
+});
+
+test('WORK-2026121006: an ordinary PB2 failure stays fail, not infra (red base is distinct from no evidence)', async () => {
+  const { checks } = await runInjectedBaseline({
+    'type-check': boundedResult({ ok: true, exitCode: 0 }),
+    test: boundedResult({ exitCode: 1, detail: 'pnpm test failed: 1 failing' }),
+  });
+  assert.equal(checks.find((check) => check.id === 'PB2')!.status, 'fail');
+  assert.equal(resolveVerdict(checks), 'FAIL');
+});
+
+test('WORK-2026121006: a PB2 timeout is infra_error that a PB2 waiver never absorbs, so the verdict is INFRA', () => {
+  // PB2 is waivable at T3, but waiverAbsorbs never absorbs infra_error: a
+  // timeout produced no evidence and still fails closed.
+  const resolution = resolveWaivers('T3', ['PB2'], 'base is red on main', '2026-12-10T00:00:00.000Z');
+  assert.deepEqual([...resolution.waived], ['PB2']);
+  assert.equal(waiverAbsorbs('PB2', 'infra_error', resolution.waived), false);
+  const checks: CheckResult[] = [...resolution.checks];
+  const record = createCheckRecorder(checks, () => resolution.waived);
+  record('PB1', 'pass', 'pnpm type-check passed');
+  record('PB2', 'infra_error', 'INFRA: pnpm test timed out after 2700s; process tree killed');
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [
+      ['PB2', 'waived'],
+      ['PB1', 'pass'],
+      ['PB2', 'infra_error'],
+    ],
+  );
+  assert.equal(resolveVerdict(checks), 'INFRA');
+  assert.notEqual(resolveVerdict(checks), 'PASS');
+});
+
+test('WORK-2026121006 control: the same waiver does absorb an ordinary PB2 fail', () => {
+  const resolution = resolveWaivers('T3', ['PB2'], 'base is red on main', '2026-12-10T00:00:00.000Z');
+  const checks: CheckResult[] = [...resolution.checks];
+  const record = createCheckRecorder(checks, () => resolution.waived);
+  record('PB1', 'pass', 'pnpm type-check passed');
+  record('PB2', 'fail', 'pnpm test failed');
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [
+      ['PB2', 'waived'],
+      ['PB1', 'pass'],
+    ],
+  );
+  assert.equal(resolveVerdict(checks), 'PASS');
+});
+
+test('WORK-2026121006: a waived PB2 is not executed by the bounded runner; PB1 is still bounded and the slot released', async () => {
+  const { checks, events, timeouts } = await runInjectedBaseline(
+    {
+      'type-check': boundedResult({ ok: true, exitCode: 0 }),
+      test: boundedResult({ timedOut: true, detail: 'must never run' }),
+    },
+    new Set(['PB2']),
+  );
+  assert.deepEqual(events, ['acquire', 'run:type-check', 'release'], 'pnpm test is never handed to runBounded');
+  assert.deepEqual(timeouts, [111], 'only the PB1 bound is used');
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [['PB1', 'pass']],
+    'a waived PB2 emits no executed result',
+  );
+});
+
+test('WORK-2026121006: a PB1 timeout with a waived PB2 still resolves INFRA and never runs pnpm test', async () => {
+  const resolution = resolveWaivers('T3', ['PB2'], 'base is red on main', '2026-12-10T00:00:00.000Z');
+  const { checks, events } = await runInjectedBaseline(
+    {
+      'type-check': boundedResult({ timedOut: true, detail: 'pnpm type-check timed out after 900s; process tree killed' }),
+      test: boundedResult({ ok: true, exitCode: 0 }),
+    },
+    resolution.waived,
+  );
+  assert.deepEqual(events, ['acquire', 'run:type-check', 'tree-killed:type-check', 'release']);
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [['PB1', 'infra_error']],
+  );
+  assert.equal(resolveVerdict([...resolution.checks, ...checks]), 'INFRA');
+});
+
+test('WORK-2026121006: baseline timeout flags may only lower the policy default', () => {
+  assert.deepEqual(parseBaselineTimeoutMinutes('pb2-timeout-minutes', undefined, DEFAULT_PB2_TIMEOUT_MINUTES), {
+    ok: true,
+    minutes: 45,
+  });
+  assert.deepEqual(parseBaselineTimeoutMinutes('pb2-timeout-minutes', '10', DEFAULT_PB2_TIMEOUT_MINUTES), {
+    ok: true,
+    minutes: 10,
+  });
+  assert.deepEqual(parseBaselineTimeoutMinutes('pb1-timeout-minutes', '15', DEFAULT_PB1_TIMEOUT_MINUTES), {
+    ok: true,
+    minutes: 15,
+  });
+  for (const raw of ['16', '46', '0', '-1', 'abc', '', 'Infinity']) {
+    const parsed = parseBaselineTimeoutMinutes('pb1-timeout-minutes', raw, DEFAULT_PB1_TIMEOUT_MINUTES);
+    assert.equal(parsed.ok, false, `${JSON.stringify(raw)} must be refused for PB1`);
+  }
+  assert.equal(parseBaselineTimeoutMinutes('pb2-timeout-minutes', '46', DEFAULT_PB2_TIMEOUT_MINUTES).ok, false);
+  assert.equal(DEFAULT_PB1_TIMEOUT_MINUTES, 15);
+  assert.equal(DEFAULT_PB2_TIMEOUT_MINUTES, 45);
+});
+
+test('WORK-2026121006: the token is stamped at verdict time, not with the run-start timestamp', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  const call = source.match(/createToken\(\s*issueId,\s*tier,\s*branch,\s*headSha,\s*(\w+),/);
+  assert.ok(call, 'main() must call createToken');
+  assert.equal(call[1], 'verdictIssuedAt', 'generated_at must come from the verdict time');
+  const verdictStamp = source.indexOf('const verdictIssuedAt = new Date().toISOString();');
+  assert.ok(verdictStamp > source.indexOf('verdict: resolveVerdict(checks)'), 'stamped after the verdict resolves');
+
+  const issued = '2026-12-10T12:00:00.000Z';
+  const token = createToken('WORK-2026121006', 'T3', 'b', 'sha', issued, [], false, []);
+  assert.equal(token.generated_at, issued);
+  assert.equal(token.expires_at, '2026-12-10T12:30:00.000Z');
+});
+
+test('WORK-2026121006: on a PB2 timeout the REAL verify slot is released and its live heartbeat stops writing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-slot-'));
+  let handle: ReturnType<typeof acquireVerifySlot> | null = null;
+  let heartbeatAdvanced = false;
+  let slotPresentDuringRun = false;
+  const checks: CheckResult[] = [];
+  try {
+    await runBaselineChecks(
+      'WORK-2026121006',
+      'claude/work-2026121006-test',
+      'T3',
+      false,
+      false,
+      'deadbeef',
+      null,
+      [],
+      (id, status, detail) => checks.push({ id, status, detail }),
+      new Set(),
+      {
+        acquireSlot: (options) => {
+          handle = acquireVerifySlot({
+            ...options,
+            dir,
+            maxConcurrent: 1,
+            heartbeatIntervalMs: 50,
+            installSignalHandlers: false,
+          });
+          return handle;
+        },
+        runBounded: async (_command, args) => {
+          if (args[0] === 'type-check') {
+            return boundedResult({ ok: true, exitCode: 0 });
+          }
+          const ownerPath = handle!.owner_path;
+          const before = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string };
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          const after = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string };
+          heartbeatAdvanced = Date.parse(after.heartbeat_at) > Date.parse(before.heartbeat_at);
+          slotPresentDuringRun = fs.existsSync(handle!.slot_path);
+          return boundedResult({ timedOut: true, detail: 'pnpm test timed out after 2700s; process tree killed' });
+        },
+      },
+    );
+    assert.equal(slotPresentDuringRun, true, 'the slot was held while the bounded test ran');
+    assert.equal(heartbeatAdvanced, true, 'the worker-thread heartbeat was live during the run');
+    assert.equal(checks.find((check) => check.id === 'PB2')!.status, 'infra_error');
+    assert.equal(fs.existsSync(handle!.slot_path), false, 'the slot is released after the timeout');
+    // release() stops the heartbeat worker before removing the slot; several
+    // heartbeat intervals later nothing has been written back.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(fs.existsSync(handle!.slot_path), false, 'no heartbeat recreated the slot');
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((name) => name.startsWith('slot-')),
+      [],
+      'no slot directory remains',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
