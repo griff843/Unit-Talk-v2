@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121102
 
-MERGE_SHA: pending merge
+MERGE_SHA: 5bbe25dcf9426911bf2f012dec3fe024bdd6cb1b
 
 > Pre-merge the merge row is intentionally the placeholder; the Execution SHA row carries
 > the verified implementation identity. `post-merge-lane-close.yml` rebinds merge
