@@ -1,0 +1,467 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121006
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121006
+  objective: >-
+    Preflight admission runs `pnpm type-check` (PB1) and `pnpm test` (PB2)
+    through a blocking `spawnSync` with no timeout, inside a verify slot whose
+    heartbeat runs on a worker thread. If a run hangs, it holds the slot
+    forever. On Windows, even a `spawnSync` timeout would kill only `cmd.exe`
+    and leave the `pnpm -> tsx -> node` tree running. Separately, the token's
+    `generated_at` is the run-start time, so a baseline that runs longer than
+    the TTL produces a token that has already expired.
+
+    This slice:
+
+    Adds `scripts/ops/process-tree.ts`. It runs a command asynchronously with a
+    timeout. On timeout it kills the whole process tree: `taskkill /PID <pid> /T
+    /F` on win32; on POSIX the child is spawned `detached` and its process group
+    is killed with `process.kill(-pid, 'SIGKILL')`. Every side effect is
+    injectable.
+
+    Bounds PB1 and PB2 with per-command timeouts. The defaults are 15 minutes
+    for type-check and 45 minutes for test. `--pb1-timeout-minutes` and
+    `--pb2-timeout-minutes` may only lower them; a larger or invalid value fails
+    preflight at ARGS. On timeout the order is: kill the tree, then
+    `slot.release()`, which stops the heartbeat worker before it removes the
+    slot. The check is then recorded as `infra_error` with an `INFRA:` detail.
+    That status already exists, already resolves to verdict `INFRA` (exit 3),
+    and is never converted by `applyWaivers`, which converts only `fail`. If PB1
+    times out, PB2 does not run and is also recorded as `infra_error`.
+
+    Stamps the token's `generated_at`/`expires_at` when the verdict is issued.
+    `run_at` and the waiver timestamps keep the run-start time.
+  acceptance_criteria:
+    - "**Rebase onto #1905 (7a88537f2).** #1905 replaced `applyWaivers` with
+      pre-execution `resolveWaivers` and `waiverAbsorbs`. The criteria below
+      that name `applyWaivers` apply to the merged equivalent: a waiver never
+      absorbs a PB2 `infra_error` (including a timeout), and the verdict is
+      `INFRA`."
+    - A fixture spawns a child that spawns a long-lived grandchild which ignores
+      SIGTERM/SIGINT/SIGHUP. After `runBoundedCommand` times out, `timedOut ===
+      true` and the grandchild PID is gone. A control test shows that a
+      direct-child-only kill leaves the grandchild alive. As a mutation control,
+      removing the tree kill (`/T`, `-pid`) makes the grandchild test fail.
+    - "While a bounded child is live, a SIGINT, SIGTERM or SIGHUP to preflight,
+      or preflight exiting, kills the child's tree first. The runner's listeners
+      are prepended, so the kill happens before the verify-semaphore
+      slot-release handlers run. The runner never swallows the signal: if no
+      other listener is left to re-raise it, the runner re-raises it itself. The
+      handlers are deregistered when the child finishes. Injected tests cover
+      this on every platform. A real-signal test runs on POSIX only; it is
+      skipped on win32, which cannot deliver a catchable SIGINT to another
+      process."
+    - After a tree kill, if the child does not report exit within the grace
+      period (the kill was refused, or a descendant still holds a pipe), the
+      runner destroys stdout and stderr, unrefs the child, and says so in the
+      detail. A real-process test with an injected kill refusal shows that the
+      parent process still exits.
+    - "With an injected slot and runner, a PB2 timeout records `PB2:
+      infra_error`, the event order is run -> tree killed -> release, and
+      `resolveVerdict` returns `INFRA`. A PB1 timeout does not run `pnpm test`
+      and still releases the slot. If the runner throws, the slot is still
+      released."
+    - A test with a real verify slot (`acquireVerifySlot` in a temp dir, 50 ms
+      heartbeat) shows that the heartbeat advances while PB2 runs. After a PB2
+      timeout the slot directory is removed and is not recreated over the
+      following heartbeat intervals.
+    - 'A real deep tree shaped like production is fully killed on timeout:
+      cmd.exe → node "shim" → `cmd.exe /d /s /c` (`sh -c` on POSIX) → node
+      "tsx-like" → node "runner" → node "deepest", which hosts a
+      `worker_threads` Worker. Every level records its PID. After the timeout
+      every PID in the chain is gone, including both cmd.exe levels on win32.
+      The driver process that ran it exits by itself shortly after the bounded
+      promise resolves.'
+    - Windows escape probes record what was observed (see Known limitations).
+      Each test asserts the outcome that was actually observed. Tests for cases
+      that escape are titled `KNOWN LIMITATION` and assert that the process
+      survives.
+    - "`applyWaivers` with `--skip PB2` and a reason at T3 leaves an
+      `infra_error` PB2 unchanged and records no waiver, so the verdict is
+      `INFRA`. The same waiver still converts an ordinary `fail`."
+    - Timeout flags above the defaults, and zero, negative or non-numeric
+      values, are refused.
+    - "`createToken` is passed the verdict-time timestamp, not `runAt`."
+    - "`npx tsx --test scripts/ops/process-tree.test.ts
+      scripts/ops/preflight.test.ts` passes. ESLint is clean on the changed
+      files. The changed files add no new type errors."
+  guardrails: []
+  non_goals:
+    - CI evidence and baseline cache sources for PB2, the attempt journal, and
+      any change to `WAIVABLE_CHECKS`, `SUBSTITUTE_EVIDENCE` or the waiver
+      logic. Those belong to later or parallel slices.
+    - The other `runCommand` call sites (PD1–PD3 and the gate-equivalent
+      `verify:quick`). They stay synchronous and unbounded in this slice.
+    - "`scripts/ops/verify-semaphore.ts`: `release()` already stops the
+      heartbeat before it removes the slot."
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121006 — Preflight slice 1: bounded baseline execution and INFRA
+      verdict
+
+      Tier: T3 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Proposal WORK-2026121004 §8 slice 1, specified in its §3.5 ("Bounded
+      execution and the INFRA verdict"). The owner, acting as PM, approved the
+      direction in principle on 2026-12-10.
+
+      - This is a draft only. Adoption needs a PM disposition. It changes how
+      preflight runs and records PB1/PB2. It does not change which checks are
+      waivable, the waiver logic, the tier policy or any workflow.
+
+
+      ## Known limitations
+
+
+      Probed on Windows 11 (Node 24) on 2026-12-10 with real processes. The tree
+      kill is `taskkill /PID <root> /T /F`, which finds descendants through the
+      parent-PID links between live processes.
+
+
+      | Case | Observed | Test |
+
+      |---|---|---|
+
+      | Production-shaped deep tree (two cmd.exe levels, four node levels, a
+      Worker) | killed: every PID gone | `deep production-shaped tree ...` |
+
+      | Descendant spawned `detached: true, windowsHide: true` by a parent that
+      is still alive | killed | `escape probe (win32) 1a` |
+
+      | Descendant launched through `cmd /c start "" /b node ...` | **survived**
+      | `KNOWN LIMITATION (win32) 1b` |
+
+      | Non-detached orphan (its node parent exited before the timeout) | killed
+      when its parent exited, before the timeout fired, so not by our tree kill
+      | `escape probe (win32) 2a` |
+
+      | Detached orphan (its parent exited before the timeout) | **survived** |
+      `KNOWN LIMITATION (win32) 2b` |
+
+      | Breakaway from a job object (`CREATE_BREAKAWAY_FROM_JOB`) |
+      **untested**: Node cannot request it, and building it needs a native
+      helper | none |
+
+
+      Why each case behaves this way. These explanations are inferred and were
+      not measured, apart from the observed outcomes in the table:
+
+
+      - 1b: `start` returns at once, so the escapee's parent PID names a cmd.exe
+      that has already exited, and `/T` cannot get from the root to it.
+
+      - 2b: the same broken link, a dead parent.
+
+      - 2a: the result fits libuv's documented behaviour on Windows. libuv puts
+      each non-detached child into its parent's kill-on-job-close job object, so
+      the child dies with its node parent. That job object does not cover
+      grandchildren or detached children.
+
+
+      **What escapes, and the impact.** On Windows, a process that leaves the
+      parent-PID chain before the timeout survives the tree kill. That means
+      anything started through `start` or another launcher that exits at once,
+      and any detached descendant whose parent has already exited. The result is
+      still recorded as `INFRA` (never `pass`), and the verify slot is still
+      released, so the surviving process holds no slot and blocks no other lane.
+      It can, however, keep using CPU and memory and keep files locked in the
+      worktree until it ends or someone kills it. This slice did not audit
+      whether any test in `pnpm test` launches processes that way.
+
+
+      **POSIX (not probed here).** A descendant that calls `setsid` or is
+      spawned `detached` leaves the baseline's process group, so `kill(-pgid)`
+      misses it. This is the POSIX counterpart of the gap above. It is untested
+      in this slice.
+
+
+      **Follow-up (not in this slice).** On Windows, run the baseline inside a
+      Job Object created with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and without
+      breakaway permission. Every descendant, whether orphaned or started
+      through `start`, then stays in the job and dies when the job is closed.
+      This needs a small native helper, or a PowerShell/.NET P/Invoke wrapper
+      that creates the job and assigns the child. On POSIX, use a cgroup, or
+      `prctl(PR_SET_CHILD_SUBREAPER)` and a sweep of the reaped descendants.
+      Either change needs its own work order and PM disposition.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121006.md`
+
+      - `scripts/ops/process-tree.ts`
+
+      - `scripts/ops/process-tree.test.ts`
+
+      - `scripts/ops/preflight.ts`
+
+      - `scripts/ops/preflight.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121007/reconciliation.md` (the
+      lane-record reconciliation for #1905, which merged as 7a88537f2 under a
+      one-time owner exception. #1905's exception record says it lands through
+      the next natively admitted lane.)
+  source:
+    kind: local-description
+    issue_url: file:.ops\work\WORK-2026121006.md
+    title: "WORK-2026121006 — Preflight slice 1: bounded baseline execution and
+      INFRA verdict"
+    description: >-
+      # WORK-2026121006 — Preflight slice 1: bounded baseline execution and
+      INFRA verdict
+
+
+      Tier: T3 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Proposal WORK-2026121004 §8 slice 1, specified in its §3.5 ("Bounded
+      execution and the INFRA verdict"). The owner, acting as PM, approved the
+      direction in principle on 2026-12-10.
+
+      - This is a draft only. Adoption needs a PM disposition. It changes how
+      preflight runs and records PB1/PB2. It does not change which checks are
+      waivable, the waiver logic, the tier policy or any workflow.
+
+
+      ## Objective
+
+
+      Preflight admission runs `pnpm type-check` (PB1) and `pnpm test` (PB2)
+      through a blocking `spawnSync` with no timeout, inside a verify slot whose
+      heartbeat runs on a worker thread. If a run hangs, it holds the slot
+      forever. On Windows, even a `spawnSync` timeout would kill only `cmd.exe`
+      and leave the `pnpm -> tsx -> node` tree running. Separately, the token's
+      `generated_at` is the run-start time, so a baseline that runs longer than
+      the TTL produces a token that has already expired.
+
+
+      This slice:
+
+
+      1. Adds `scripts/ops/process-tree.ts`. It runs a command asynchronously
+      with a timeout. On timeout it kills the whole process tree: `taskkill /PID
+      <pid> /T /F` on win32; on POSIX the child is spawned `detached` and its
+      process group is killed with `process.kill(-pid, 'SIGKILL')`. Every side
+      effect is injectable.
+
+      2. Bounds PB1 and PB2 with per-command timeouts. The defaults are 15
+      minutes for type-check and 45 minutes for test. `--pb1-timeout-minutes`
+      and `--pb2-timeout-minutes` may only lower them; a larger or invalid value
+      fails preflight at ARGS. On timeout the order is: kill the tree, then
+      `slot.release()`, which stops the heartbeat worker before it removes the
+      slot. The check is then recorded as `infra_error` with an `INFRA:` detail.
+      That status already exists, already resolves to verdict `INFRA` (exit 3),
+      and is never converted by `applyWaivers`, which converts only `fail`. If
+      PB1 times out, PB2 does not run and is also recorded as `infra_error`.
+
+      3. Stamps the token's `generated_at`/`expires_at` when the verdict is
+      issued. `run_at` and the waiver timestamps keep the run-start time.
+
+
+      ## Acceptance Criteria
+
+
+      - **Rebase onto #1905 (7a88537f2).** #1905 replaced `applyWaivers` with
+      pre-execution `resolveWaivers` and `waiverAbsorbs`. The criteria below
+      that name `applyWaivers` apply to the merged equivalent: a waiver never
+      absorbs a PB2 `infra_error` (including a timeout), and the verdict is
+      `INFRA`.
+
+
+      - A fixture spawns a child that spawns a long-lived grandchild which
+      ignores SIGTERM/SIGINT/SIGHUP. After `runBoundedCommand` times out,
+      `timedOut === true` and the grandchild PID is gone. A control test shows
+      that a direct-child-only kill leaves the grandchild alive. As a mutation
+      control, removing the tree kill (`/T`, `-pid`) makes the grandchild test
+      fail.
+
+      - While a bounded child is live, a SIGINT, SIGTERM or SIGHUP to preflight,
+      or preflight exiting, kills the child's tree first. The runner's listeners
+      are prepended, so the kill happens before the verify-semaphore
+      slot-release handlers run. The runner never swallows the signal: if no
+      other listener is left to re-raise it, the runner re-raises it itself. The
+      handlers are deregistered when the child finishes. Injected tests cover
+      this on every platform. A real-signal test runs on POSIX only; it is
+      skipped on win32, which cannot deliver a catchable SIGINT to another
+      process.
+
+      - After a tree kill, if the child does not report exit within the grace
+      period (the kill was refused, or a descendant still holds a pipe), the
+      runner destroys stdout and stderr, unrefs the child, and says so in the
+      detail. A real-process test with an injected kill refusal shows that the
+      parent process still exits.
+
+      - With an injected slot and runner, a PB2 timeout records `PB2:
+      infra_error`, the event order is run -> tree killed -> release, and
+      `resolveVerdict` returns `INFRA`. A PB1 timeout does not run `pnpm test`
+      and still releases the slot. If the runner throws, the slot is still
+      released.
+
+      - A test with a real verify slot (`acquireVerifySlot` in a temp dir, 50 ms
+      heartbeat) shows that the heartbeat advances while PB2 runs. After a PB2
+      timeout the slot directory is removed and is not recreated over the
+      following heartbeat intervals.
+
+      - A real deep tree shaped like production is fully killed on timeout:
+      cmd.exe → node "shim" → `cmd.exe /d /s /c` (`sh -c` on POSIX) → node
+      "tsx-like" → node "runner" → node "deepest", which hosts a
+      `worker_threads` Worker. Every level records its PID. After the timeout
+      every PID in the chain is gone, including both cmd.exe levels on win32.
+      The driver process that ran it exits by itself shortly after the bounded
+      promise resolves.
+
+      - Windows escape probes record what was observed (see Known limitations).
+      Each test asserts the outcome that was actually observed. Tests for cases
+      that escape are titled `KNOWN LIMITATION` and assert that the process
+      survives.
+
+      - `applyWaivers` with `--skip PB2` and a reason at T3 leaves an
+      `infra_error` PB2 unchanged and records no waiver, so the verdict is
+      `INFRA`. The same waiver still converts an ordinary `fail`.
+
+      - Timeout flags above the defaults, and zero, negative or non-numeric
+      values, are refused.
+
+      - `createToken` is passed the verdict-time timestamp, not `runAt`.
+
+      - `npx tsx --test scripts/ops/process-tree.test.ts
+      scripts/ops/preflight.test.ts` passes. ESLint is clean on the changed
+      files. The changed files add no new type errors.
+
+
+      ## Known limitations
+
+
+      Probed on Windows 11 (Node 24) on 2026-12-10 with real processes. The tree
+      kill is `taskkill /PID <root> /T /F`, which finds descendants through the
+      parent-PID links between live processes.
+
+
+      | Case | Observed | Test |
+
+      |---|---|---|
+
+      | Production-shaped deep tree (two cmd.exe levels, four node levels, a
+      Worker) | killed: every PID gone | `deep production-shaped tree ...` |
+
+      | Descendant spawned `detached: true, windowsHide: true` by a parent that
+      is still alive | killed | `escape probe (win32) 1a` |
+
+      | Descendant launched through `cmd /c start "" /b node ...` | **survived**
+      | `KNOWN LIMITATION (win32) 1b` |
+
+      | Non-detached orphan (its node parent exited before the timeout) | killed
+      when its parent exited, before the timeout fired, so not by our tree kill
+      | `escape probe (win32) 2a` |
+
+      | Detached orphan (its parent exited before the timeout) | **survived** |
+      `KNOWN LIMITATION (win32) 2b` |
+
+      | Breakaway from a job object (`CREATE_BREAKAWAY_FROM_JOB`) |
+      **untested**: Node cannot request it, and building it needs a native
+      helper | none |
+
+
+      Why each case behaves this way. These explanations are inferred and were
+      not measured, apart from the observed outcomes in the table:
+
+
+      - 1b: `start` returns at once, so the escapee's parent PID names a cmd.exe
+      that has already exited, and `/T` cannot get from the root to it.
+
+      - 2b: the same broken link, a dead parent.
+
+      - 2a: the result fits libuv's documented behaviour on Windows. libuv puts
+      each non-detached child into its parent's kill-on-job-close job object, so
+      the child dies with its node parent. That job object does not cover
+      grandchildren or detached children.
+
+
+      **What escapes, and the impact.** On Windows, a process that leaves the
+      parent-PID chain before the timeout survives the tree kill. That means
+      anything started through `start` or another launcher that exits at once,
+      and any detached descendant whose parent has already exited. The result is
+      still recorded as `INFRA` (never `pass`), and the verify slot is still
+      released, so the surviving process holds no slot and blocks no other lane.
+      It can, however, keep using CPU and memory and keep files locked in the
+      worktree until it ends or someone kills it. This slice did not audit
+      whether any test in `pnpm test` launches processes that way.
+
+
+      **POSIX (not probed here).** A descendant that calls `setsid` or is
+      spawned `detached` leaves the baseline's process group, so `kill(-pgid)`
+      misses it. This is the POSIX counterpart of the gap above. It is untested
+      in this slice.
+
+
+      **Follow-up (not in this slice).** On Windows, run the baseline inside a
+      Job Object created with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and without
+      breakaway permission. Every descendant, whether orphaned or started
+      through `start`, then stays in the job and dies when the job is closed.
+      This needs a small native helper, or a PowerShell/.NET P/Invoke wrapper
+      that creates the job and assigns the child. On POSIX, use a cgroup, or
+      `prctl(PR_SET_CHILD_SUBREAPER)` and a sweep of the reaped descendants.
+      Either change needs its own work order and PM disposition.
+
+
+      ## Out of scope
+
+
+      - CI evidence and baseline cache sources for PB2, the attempt journal, and
+      any change to `WAIVABLE_CHECKS`, `SUBSTITUTE_EVIDENCE` or the waiver
+      logic. Those belong to later or parallel slices.
+
+      - The other `runCommand` call sites (PD1–PD3 and the gate-equivalent
+      `verify:quick`). They stay synchronous and unbounded in this slice.
+
+      - `scripts/ops/verify-semaphore.ts`: `release()` already stops the
+      heartbeat before it removes the slot.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121006.md`
+
+      - `scripts/ops/process-tree.ts`
+
+      - `scripts/ops/process-tree.test.ts`
+
+      - `scripts/ops/preflight.ts`
+
+      - `scripts/ops/preflight.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121007/reconciliation.md` (the
+      lane-record reconciliation for #1905, which merged as 7a88537f2 under a
+      one-time owner exception. #1905's exception record says it lands through
+      the next natively admitted lane.)
+    captured_at: 2026-12-11T12:49:14.304Z
+    description_sha256: d8139a6bdbe426722e11d3befdb8fed02cbc2280f9b493b1ea8f088d7cd12502
+  contract_hash: bec0a7fc90d353fdef4105cc37aaab47a7f97bb4c0ec2882722ba205d0be9b95
