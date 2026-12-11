@@ -406,14 +406,30 @@ const spawnRelayLocally: SpawnChild = (args) =>
     stdio: ['pipe', 'pipe', 'ignore'],
   });
 
+/** Emulate SSH's child-process pipes on Windows without depending on MSYS shell signal delivery. */
+function relayForDisconnectTest(upstreamPort: number): SpawnChild {
+  if (process.platform !== 'win32') return spawnRelayLocally;
+  return () => spawn(process.execPath, ['-e', `
+    const socket = require('node:net').connect(Number(process.argv[1]), '127.0.0.1');
+    process.stdin.pipe(socket);
+    socket.pipe(process.stdout, { end: false });
+    socket.on('error', () => { process.exitCode = 1; });
+    socket.on('close', () => {
+      process.stdin.destroy();
+      process.stdout.end();
+    });
+  `, String(upstreamPort)], { stdio: ['pipe', 'pipe', 'ignore'] });
+}
+
 async function withRelayedServer(
   handler: http.RequestListener,
   body: (bridgePort: number, agent: http.Agent) => Promise<void>,
+  relayForPort: (upstreamPort: number) => SpawnChild = () => spawnRelayLocally,
 ): Promise<void> {
   const upstream = http.createServer(handler);
   upstream.keepAliveTimeout = 200;
   const upstreamPort = await listening(upstream);
-  const bridge = createBridgeServer('unit-talk-prod', upstreamPort, spawnRelayLocally);
+  const bridge = createBridgeServer('unit-talk-prod', upstreamPort, relayForPort(upstreamPort));
   const bridgePort = await listening(bridge);
   // One pooled socket, as a browser reuses the connection that loaded the sign-in page.
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
@@ -531,5 +547,6 @@ test('a connection the server drops mid-request fails promptly instead of hangin
       assert.notEqual(outcome.error, 'stalled');
       assert.ok(Date.now() - started < 3000);
     },
+    relayForDisconnectTest,
   );
 });
