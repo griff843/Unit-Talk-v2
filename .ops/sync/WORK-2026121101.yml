@@ -1,0 +1,305 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121101
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121101
+  objective: >-
+    **Fail closed.** Each blocking guard (`bash-safety-guard.sh`,
+    `pre-proof-validator.sh`) and `tier-c-path-guard.sh` denies (exit 2, with a
+    clear stderr reason) when its input cannot be parsed, when its interpreter
+    is missing or broken, or when path normalisation fails. "Empty input" never
+    means "allow" unless the JSON was parsed successfully and the field is
+    genuinely absent.
+
+    **Robust interpreter resolution.** Parse the hook JSON without depending on
+    python, for example with `node`, which the repo requires. Where python is
+    still needed, resolve a *working* interpreter (`python3`, then `py -3`, then
+    `python`, each probed by running it), never by `command -v` alone.
+
+    **Drive-letter paths.** JSON-unescape correctly, and normalise `C:\...`,
+    `C:/...` and `/c/...` before the repo-root strip. Let the wrapper-descent
+    tokenizer accept `:`.
+
+    **Fix the `manifest_authorized` sentinel** (empty string means not
+    authorised).
+  acceptance_criteria:
+    - "New tests cover each guard (`bash-safety-guard.sh`,
+      `pre-proof-validator.sh`, `tier-c-path-guard.sh`):"
+    - a broken interpreter (a stub `python3` on PATH that exits non-zero) denies;
+    - malformed JSON denies;
+    - a drive-colon path (`C:\\...` JSON-escaped, and `C:/...`) is classified
+      correctly;
+    - a normal allow passes;
+    - a normal deny (for example `git reset --hard`, or a Tier C path) denies.
+    - 'A mutation control for each: restoring the old "empty means allow"
+      behaviour fails a test.'
+    - The tests run on Windows (this checkout) and Linux CI. No skips.
+    - No change to `.claude/settings.json`, to what the hooks block, or to any
+      policy. Only failure handling, parsing and path normalisation change.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121101 — Guard hooks fail closed when their interpreter or path
+      parsing fails
+
+      Tier: T3 (mechanical classifier) · Lane type: governance · Executor:
+      claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - PM direction (2026-12-11): open this as its own security lane, ahead of
+      the H11b B3 lanes. Make the guard hooks fail closed, tier per the
+      mechanical classifier, admit natively, require an exact-head Codex review
+      and an independent subagent review, then merge through the gate. It
+      restores an existing security boundary; it adds no new policy.
+
+
+      ## Finding (verified live on the Windows control checkout, 2026-12-11,
+      read-only)
+
+
+      `python3` on PATH is the Microsoft Store alias stub
+      (`WindowsApps\python3`, exit 49). Every guard hook parses its JSON input
+      with `python3 -c ... 2>/dev/null || echo ""`, or checks only `command -v
+      python3`, and then treats empty input as "allow". Results:
+
+
+      - **`bash-safety-guard.sh`** (blocking): `command` is empty and the hook
+      exits 0 for every Bash call. Its blocks on `git reset --hard`, force-push,
+      `git checkout --`, `git restore .`, `git clean -f`, `rm -rf`, `DROP TABLE`
+      and `DELETE FROM` without `WHERE` are all inactive. A `git checkout --
+      <file>` ran unblocked in this session.
+
+      - **`pre-proof-validator.sh`** (blocking): `command` is empty and it exits
+      0 for every Bash call (`bash -x`: `command=`, `exit 0`). Proof-bundle
+      validation on commit is inactive.
+
+      - **`tier-c-path-guard.sh`**: exits 0 for Tier C paths in every form
+      tested.
+        - With the stub present: `file_path` is empty, so the hook exits 0.
+        - With python3 absent: the grep fallback leaves JSON escapes in drive paths (`C:\\...` becomes `C://...`), the repo-root strip fails, and the hook exits 0.
+        - For relative paths: `manifest_authorized=false` is a non-empty string, so `[ -n ... ]` exits 0 (lines 122 and 166).
+      - **`pre-proof-validator.sh` wrapper descent** (lines 68 and 254): the
+      token regex excludes `:`, so `bash -c "git -C C:/path commit"` is never
+      detected. Windows fail-open, found by H11b at
+      `scripts/ops/proof-check.test.ts:945`.
+
+
+      ## Owner direction (relayed by the PM, 2026-12-11)
+
+
+      - **Authority:** the owner authorised restoring Python for the security
+      hooks and completing this fail-closed correction under existing security
+      governance.
+
+      - **This lane is the real fix, not hardening:**
+        - The host's `python3` still resolves to the Store stub.
+        - The machine PATH lists WindowsApps ahead of the user PATH's Python312, and changing that needs admin or the Settings UI.
+        - So the hooks stay fail-open on this laptop until this lane lands.
+      - **Required test:** run each hook with PATH resolving `python3` (and
+      `py`, `python`) to a stub that exits 49, and assert it denies.
+
+
+      ## Other hooks scanned (not changed here)
+
+
+      - `commit-msg-linear-check.sh`, `linear-sync-reminder.sh`,
+      `artifact-drift-check.sh`, `suggest-test-group.sh`,
+      `untracked-scripts-check.sh`, `session-start.sh`,
+      `post-compact-reinjector.sh`: same python3-parse pattern. All are advisory
+      or non-blocking (warnings, reminders, context injection), so they degrade
+      to silence, not to a lost boundary. They're listed for a follow-up.
+
+      - `agent-os-git-guard.mjs` is node-based and is not affected (it blocked a
+      push in this session).
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121101.md`
+
+      - `.claude/hooks/bash-safety-guard.sh`
+
+      - `.claude/hooks/pre-proof-validator.sh`
+
+      - `.claude/hooks/tier-c-path-guard.sh`
+
+      - `.claude/hooks/hook-input.mjs`
+
+      - `.claude/hooks/resolve-python.sh`
+
+      - `scripts/ops/workflow-hardening.test.ts` (new fail-closed section; the
+      file already tests tier-c-path-guard and is wired into `test:ops`, so the
+      lane needs no `package.json` singleton. Admit after WORK-2026121008
+      (#1908), which holds this file, closes.)
+  source:
+    kind: local-description
+    issue_url: file:.ops\work\WORK-2026121101.md
+    title: WORK-2026121101 — Guard hooks fail closed when their interpreter or path
+      parsing fails
+    description: >-
+      # WORK-2026121101 — Guard hooks fail closed when their interpreter or path
+      parsing fails
+
+
+      Tier: T3 (mechanical classifier) · Lane type: governance · Executor:
+      claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - PM direction (2026-12-11): open this as its own security lane, ahead of
+      the H11b B3 lanes. Make the guard hooks fail closed, tier per the
+      mechanical classifier, admit natively, require an exact-head Codex review
+      and an independent subagent review, then merge through the gate. It
+      restores an existing security boundary; it adds no new policy.
+
+
+      ## Finding (verified live on the Windows control checkout, 2026-12-11,
+      read-only)
+
+
+      `python3` on PATH is the Microsoft Store alias stub
+      (`WindowsApps\python3`, exit 49). Every guard hook parses its JSON input
+      with `python3 -c ... 2>/dev/null || echo ""`, or checks only `command -v
+      python3`, and then treats empty input as "allow". Results:
+
+
+      - **`bash-safety-guard.sh`** (blocking): `command` is empty and the hook
+      exits 0 for every Bash call. Its blocks on `git reset --hard`, force-push,
+      `git checkout --`, `git restore .`, `git clean -f`, `rm -rf`, `DROP TABLE`
+      and `DELETE FROM` without `WHERE` are all inactive. A `git checkout --
+      <file>` ran unblocked in this session.
+
+      - **`pre-proof-validator.sh`** (blocking): `command` is empty and it exits
+      0 for every Bash call (`bash -x`: `command=`, `exit 0`). Proof-bundle
+      validation on commit is inactive.
+
+      - **`tier-c-path-guard.sh`**: exits 0 for Tier C paths in every form
+      tested.
+        - With the stub present: `file_path` is empty, so the hook exits 0.
+        - With python3 absent: the grep fallback leaves JSON escapes in drive paths (`C:\\...` becomes `C://...`), the repo-root strip fails, and the hook exits 0.
+        - For relative paths: `manifest_authorized=false` is a non-empty string, so `[ -n ... ]` exits 0 (lines 122 and 166).
+      - **`pre-proof-validator.sh` wrapper descent** (lines 68 and 254): the
+      token regex excludes `:`, so `bash -c "git -C C:/path commit"` is never
+      detected. Windows fail-open, found by H11b at
+      `scripts/ops/proof-check.test.ts:945`.
+
+
+      ## Owner direction (relayed by the PM, 2026-12-11)
+
+
+      - **Authority:** the owner authorised restoring Python for the security
+      hooks and completing this fail-closed correction under existing security
+      governance.
+
+      - **This lane is the real fix, not hardening:**
+        - The host's `python3` still resolves to the Store stub.
+        - The machine PATH lists WindowsApps ahead of the user PATH's Python312, and changing that needs admin or the Settings UI.
+        - So the hooks stay fail-open on this laptop until this lane lands.
+      - **Required test:** run each hook with PATH resolving `python3` (and
+      `py`, `python`) to a stub that exits 49, and assert it denies.
+
+
+      ## Objective
+
+
+      1. **Fail closed.** Each blocking guard (`bash-safety-guard.sh`,
+      `pre-proof-validator.sh`) and `tier-c-path-guard.sh` denies (exit 2, with
+      a clear stderr reason) when its input cannot be parsed, when its
+      interpreter is missing or broken, or when path normalisation fails. "Empty
+      input" never means "allow" unless the JSON was parsed successfully and the
+      field is genuinely absent.
+
+      2. **Robust interpreter resolution.** Parse the hook JSON without
+      depending on python, for example with `node`, which the repo requires.
+      Where python is still needed, resolve a *working* interpreter (`python3`,
+      then `py -3`, then `python`, each probed by running it), never by `command
+      -v` alone.
+
+      3. **Drive-letter paths.** JSON-unescape correctly, and normalise
+      `C:\...`, `C:/...` and `/c/...` before the repo-root strip. Let the
+      wrapper-descent tokenizer accept `:`.
+
+      4. **Fix the `manifest_authorized` sentinel** (empty string means not
+      authorised).
+
+
+      ## Acceptance Criteria
+
+
+      - New tests cover each guard (`bash-safety-guard.sh`,
+      `pre-proof-validator.sh`, `tier-c-path-guard.sh`):
+        - a broken interpreter (a stub `python3` on PATH that exits non-zero) denies;
+        - malformed JSON denies;
+        - a drive-colon path (`C:\\...` JSON-escaped, and `C:/...`) is classified correctly;
+        - a normal allow passes;
+        - a normal deny (for example `git reset --hard`, or a Tier C path) denies.
+      - A mutation control for each: restoring the old "empty means allow"
+      behaviour fails a test.
+
+      - The tests run on Windows (this checkout) and Linux CI. No skips.
+
+      - No change to `.claude/settings.json`, to what the hooks block, or to any
+      policy. Only failure handling, parsing and path normalisation change.
+
+
+      ## Other hooks scanned (not changed here)
+
+
+      - `commit-msg-linear-check.sh`, `linear-sync-reminder.sh`,
+      `artifact-drift-check.sh`, `suggest-test-group.sh`,
+      `untracked-scripts-check.sh`, `session-start.sh`,
+      `post-compact-reinjector.sh`: same python3-parse pattern. All are advisory
+      or non-blocking (warnings, reminders, context injection), so they degrade
+      to silence, not to a lost boundary. They're listed for a follow-up.
+
+      - `agent-os-git-guard.mjs` is node-based and is not affected (it blocked a
+      push in this session).
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121101.md`
+
+      - `.claude/hooks/bash-safety-guard.sh`
+
+      - `.claude/hooks/pre-proof-validator.sh`
+
+      - `.claude/hooks/tier-c-path-guard.sh`
+
+      - `.claude/hooks/hook-input.mjs`
+
+      - `.claude/hooks/resolve-python.sh`
+
+      - `scripts/ops/workflow-hardening.test.ts` (new fail-closed section; the
+      file already tests tier-c-path-guard and is wired into `test:ops`, so the
+      lane needs no `package.json` singleton. Admit after WORK-2026121008
+      (#1908), which holds this file, closes.)
+    captured_at: 2026-12-11T20:43:53.340Z
+    description_sha256: 130df8ddc7afcf64e7b60201dd2d1873532791cd456ce0481bca6796f7ce5022
+  contract_hash: 2a61b5d35807fa9b86d6627223a7270364a44f8a4fce13904d7ae0827d1516c3
