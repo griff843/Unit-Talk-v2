@@ -397,6 +397,7 @@ test('parent handlers are deregistered once the child finishes, and a later sign
 // ── real-process drivers (P1 on POSIX, P2 everywhere) ───────────────────────
 
 const TSX_CLI = createRequire(path.join(process.cwd(), 'noop.js')).resolve('tsx/cli');
+const TSX_LOADER_URL = pathToFileURL(createRequire(path.join(process.cwd(), 'noop.js')).resolve('tsx')).href;
 const PROCESS_TREE_URL = pathToFileURL(path.join(process.cwd(), 'scripts', 'ops', 'process-tree.ts')).href;
 
 // Runs the orphaning fixture under runBoundedCommand in its own node process,
@@ -437,7 +438,10 @@ function startDriver(mode: 'refuse-kill' | 'long' | 'throw') {
   const driver = path.join(fixture.dir, 'driver.mts');
   const resultFile = path.join(fixture.dir, 'result.json');
   fs.writeFileSync(driver, DRIVER_SOURCE, 'utf8');
-  const proc = spawn(process.execPath, [TSX_CLI, driver, mode, fixture.script, fixture.pidFile, resultFile], {
+  // Load tsx as a loader (`--import`), not through the tsx CLI: the CLI is a
+  // wrapper process that relays a signal to its child and then exits with
+  // 128+n itself, which would hide how the driver really terminated.
+  const proc = spawn(process.execPath, ['--import', TSX_LOADER_URL, driver, mode, fixture.script, fixture.pidFile, resultFile], {
     cwd: process.cwd(),
     stdio: 'ignore',
   });
