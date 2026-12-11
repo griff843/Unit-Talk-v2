@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121109-track-only-coverage",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1910",
   "files_changed": [],
   "file_scope_lock": [
     "scripts/ops/track-only-report.test.ts",
@@ -16,9 +16,9 @@
     "scripts/ops/track-only/coverage.ts"
   ],
   "expected_proof_paths": [],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-11T16:16:40.739Z",
-  "heartbeat_at": "2026-12-11T16:16:40.739Z",
+  "heartbeat_at": "2026-12-11T16:21:20.310Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121109-track-only-coverage.json",
