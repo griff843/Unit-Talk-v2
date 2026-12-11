@@ -3849,6 +3849,40 @@ test('tier-c-path-guard: dot segments and repeated slashes in relative paths are
   }
 });
 
+test('tier-c-path-guard: a planted or nested .git cannot hide a Tier C path of the outer repository', () => {
+  const repo = makeRepo();
+  try {
+    // A .git file whose gitdir does not exist: git fails below it (review finding B3).
+    fs.mkdirSync(path.join(repo, 'apps', 'api', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'apps', '.git'), 'gitdir: nonexistent-dir\n');
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'apps', 'api', 'src', 'auth.ts'))).status, DENY);
+    fs.writeFileSync(path.join(repo, 'supabase', '.git'), 'gitdir: nonexistent-dir\n');
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'supabase', 'migrations', '001_x.sql'))).status,
+      DENY,
+    );
+    // A valid nested repository: git reports the inner root, but the path is
+    // still Tier C relative to the outer one.
+    const inner = path.join(repo, 'packages', 'domain');
+    fs.mkdirSync(path.join(inner, 'src'), { recursive: true });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: inner }).status, 0);
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(inner, 'src', 'x.ts'))).status, DENY);
+    // Control: an ordinary file in a nested repository (a worktree under the
+    // checkout) is not Tier C relative to either root.
+    const nested = path.join(repo, '.out', 'worktrees', 'w');
+    fs.mkdirSync(path.join(nested, 'docs'), { recursive: true });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: nested }).status, 0);
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(nested, 'docs', 'README.md'))).status, ALLOW);
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload(path.join(nested, 'supabase', 'migrations', '001_x.sql'))).status,
+      DENY,
+      'Tier C relative to the nested repository itself',
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test('tier-c-path-guard: python3/py/python stubbed to exit 49 still denies a Tier C write', () => {
   const repo = makeRepo();
   try {

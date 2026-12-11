@@ -60,7 +60,26 @@ case "$file_path" in
       echo "TIER-C GUARD: cannot resolve where $file_path lives (no existing ancestor directory) — denying (fail-closed). Hook: tier-c-path-guard." >&2
       exit 2
     fi
-    repo_root=$(git -C "$probe" rev-parse --show-toplevel 2>/dev/null)
+    # Every enclosing directory with a .git entry (file or directory), innermost
+    # first. A planted .git file (gitdir: nowhere) makes git fail, and a nested
+    # one makes git report an inner root; neither may hide a Tier C path of an
+    # outer repository (WORK-2026121101 review finding B3).
+    git_roots=()
+    d="$probe"
+    while :; do
+      [ -e "$d/.git" ] && git_roots+=("${d%/}")
+      parent=$(dirname "$d")
+      { [ "$parent" = "$d" ] || [ "$parent" = "." ]; } && break
+      d="$parent"
+    done
+    if ! repo_root=$(git -C "$probe" rev-parse --show-toplevel 2>/dev/null); then
+      repo_root=""
+      if [ ${#git_roots[@]} -gt 0 ]; then
+        echo "TIER-C GUARD: git cannot resolve the repository at ${git_roots[0]} for $file_path — denying (fail-closed). Hook: tier-c-path-guard." >&2
+        exit 2
+      fi
+    fi
+    abs_path="$file_path"
     case "$repo_root" in [a-z]:/*) repo_root="${repo_root^}" ;; esac
     # Drive-letter (Windows) paths compare case-insensitively; others exactly.
     case "$repo_root" in
@@ -101,48 +120,69 @@ esac
 tier_c_grep=(grep -qE)
 case "$repo_root" in [A-Za-z]:/*) tier_c_grep=(grep -iqE) ;; esac
 
+classify() {
+  local file_path="$1"
+  echo "$file_path" | "${tier_c_grep[@]}" '^supabase/migrations/' \
+    && matched="$file_path" \
+    && reason="Migration — Tier C. PM plan approval + serial merge required (never merge two migrations in one deploy)."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^packages/contracts/src/' \
+    && matched="$file_path" \
+    && reason="Cross-package contracts — Tier C. PM plan + merge approval required."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^packages/domain/src/' \
+    && matched="$file_path" \
+    && reason="Pure domain logic — Tier C. No I/O, no DB, no HTTP allowed. PM plan + merge approval required."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^apps/api/src/distribution-service\.ts$' \
+    && matched="$file_path" \
+    && reason="Routing/gating/GOVERNANCE_BRAKE_SOURCES — Tier C. PM plan + merge approval required."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^apps/api/src/auth\.ts$' \
+    && matched="$file_path" \
+    && reason="Auth/RBAC — Always escalate. Security posture change."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^apps/worker/' \
+    && matched="$file_path" \
+    && reason="Worker delivery adapters — Tier C. Exactly-one-DeliveryOutcome invariant must not drift."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^packages/db/src/(lifecycle|repositories|runtime-repositories)\.ts$' \
+    && matched="$file_path" \
+    && reason="DB write authority / lifecycle FSM — Tier C."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^packages/db/src/database\.types\.ts$' \
+    && matched="$file_path" \
+    && reason="GENERATED FILE — do not hand-edit. Regenerate only via: pnpm supabase:types"
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^docs/05_operations/DELEGATION_POLICY\.md$' \
+    && matched="$file_path" \
+    && reason="Self-amendment — Tier C regardless of diff size. PM must be in session."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^\.github/workflows/proof-coverage-guard\.yml$' \
+    && matched="$file_path" \
+    && reason="Proof coverage guard — Tier C. Orchestrator cannot widen its own autonomy."
+}
+
 matched=""
 reason=""
-
-echo "$file_path" | "${tier_c_grep[@]}" '^supabase/migrations/' \
-  && matched="$file_path" \
-  && reason="Migration — Tier C. PM plan approval + serial merge required (never merge two migrations in one deploy)."
-
-echo "$file_path" | "${tier_c_grep[@]}" '^packages/contracts/src/' \
-  && matched="$file_path" \
-  && reason="Cross-package contracts — Tier C. PM plan + merge approval required."
-
-echo "$file_path" | "${tier_c_grep[@]}" '^packages/domain/src/' \
-  && matched="$file_path" \
-  && reason="Pure domain logic — Tier C. No I/O, no DB, no HTTP allowed. PM plan + merge approval required."
-
-echo "$file_path" | "${tier_c_grep[@]}" '^apps/api/src/distribution-service\.ts$' \
-  && matched="$file_path" \
-  && reason="Routing/gating/GOVERNANCE_BRAKE_SOURCES — Tier C. PM plan + merge approval required."
-
-echo "$file_path" | "${tier_c_grep[@]}" '^apps/api/src/auth\.ts$' \
-  && matched="$file_path" \
-  && reason="Auth/RBAC — Always escalate. Security posture change."
-
-echo "$file_path" | "${tier_c_grep[@]}" '^apps/worker/' \
-  && matched="$file_path" \
-  && reason="Worker delivery adapters — Tier C. Exactly-one-DeliveryOutcome invariant must not drift."
-
-echo "$file_path" | "${tier_c_grep[@]}" '^packages/db/src/(lifecycle|repositories|runtime-repositories)\.ts$' \
-  && matched="$file_path" \
-  && reason="DB write authority / lifecycle FSM — Tier C."
-
-echo "$file_path" | "${tier_c_grep[@]}" '^packages/db/src/database\.types\.ts$' \
-  && matched="$file_path" \
-  && reason="GENERATED FILE — do not hand-edit. Regenerate only via: pnpm supabase:types"
-
-echo "$file_path" | "${tier_c_grep[@]}" '^docs/05_operations/DELEGATION_POLICY\.md$' \
-  && matched="$file_path" \
-  && reason="Self-amendment — Tier C regardless of diff size. PM must be in session."
-
-echo "$file_path" | "${tier_c_grep[@]}" '^\.github/workflows/proof-coverage-guard\.yml$' \
-  && matched="$file_path" \
-  && reason="Proof coverage guard — Tier C. Orchestrator cannot widen its own autonomy."
+classify "$file_path"
+# Not Tier C under the innermost root: check it against every outer root too.
+if [ -z "$matched" ] && [ -n "${abs_path:-}" ]; then
+  for root in "${git_roots[@]}"; do
+    case "$root" in
+      [A-Za-z]:*) cmp_root="${root,,}"; cmp_abs="${abs_path,,}" ;;
+      *) cmp_root="$root"; cmp_abs="$abs_path" ;;
+    esac
+    [ "${cmp_abs#"$cmp_root"/}" = "$cmp_abs" ] && continue
+    rel="${abs_path:$((${#root} + 1))}"
+    classify "$rel"
+    if [ -n "$matched" ]; then
+      file_path="$rel"
+      repo_root="$root"
+      break
+    fi
+  done
+fi
 
 if [ -n "$matched" ]; then
   # Check for manifest-authorized bypass before emitting full Tier C warning.
