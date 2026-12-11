@@ -1279,7 +1279,10 @@ test('operator cancellation is honoured before any codex process is spawned', ()
 // active lane -- and no production code carries a test-only root parameter.
 // ---------------------------------------------------------------------------
 
-const TSX_BIN = path.join(ROOT, 'node_modules', '.bin', 'tsx');
+// tsx's CLI, run under this node: node_modules/.bin/tsx is a POSIX shell shim
+// that Windows cannot spawn without a shell.
+const TSX_CLI = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+const TSC_CLI = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
 interface LaneRoot {
   tempRoot: string;
@@ -1308,6 +1311,20 @@ function stubExecutorClis(dir: string): string {
     '#!/bin/sh\n[ "$1" = "--version" ] && echo "claude-stub 1.0.0" && exit 0\nexit 0\n',
     { mode: 0o755 },
   );
+  if (process.platform === 'win32') {
+    // On Windows the entrypoints spawn through cmd.exe (shell: true), which
+    // resolves `codex`/`claude` via PATHEXT and never runs an extensionless
+    // script; without these the real installed CLIs would answer instead.
+    fs.writeFileSync(
+      path.join(bin, 'codex.cmd'),
+      '@echo off\r\nif "%~1"=="--version" (echo codex-stub 1.0.0& exit /b 0)\r\n' +
+        'if "%~1"=="exec" (echo usage: codex exec& exit /b 0)\r\nexit /b 0\r\n',
+    );
+    fs.writeFileSync(
+      path.join(bin, 'claude.cmd'),
+      '@echo off\r\nif "%~1"=="--version" (echo claude-stub 1.0.0& exit /b 0)\r\nexit /b 0\r\n',
+    );
+  }
   return bin;
 }
 
@@ -1419,7 +1436,7 @@ function runExecutor(
   lane: LaneRoot,
   args: string[],
 ): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(TSX_BIN, [path.join(ROOT, 'scripts', 'ops', script), ...args], {
+  const result = spawnSync(process.execPath, [TSX_CLI, path.join(ROOT, 'scripts', 'ops', script), ...args], {
     cwd: lane.root,
     encoding: 'utf8',
     timeout: 180_000,
@@ -1546,8 +1563,10 @@ test('executor modules resolve every imported symbol (narrow compile smoke)', ()
   // find name", TS2305 "has no exported member"), so pre-existing module-format
   // noise in the wider tree cannot make it flap.
   const result = spawnSync(
-    'npx',
-    ['tsc', '--noEmit', '--module', 'nodenext', '--moduleResolution', 'nodenext',
+    // The repo's own tsc under this node (what `npx tsc` resolves to): `npx` is a
+    // .cmd shim on Windows and cannot be spawned without a shell.
+    process.execPath,
+    [TSC_CLI, '--noEmit', '--module', 'nodenext', '--moduleResolution', 'nodenext',
      '--target', 'es2022', '--skipLibCheck',
      path.join(ROOT, 'scripts', 'ops', 'claude-exec.ts'),
      path.join(ROOT, 'scripts', 'ops', 'codex-exec.ts'),
@@ -1568,7 +1587,7 @@ test('executor modules resolve every imported symbol (narrow compile smoke)', ()
     `compile smoke could not spawn tsc: ${String(result.error)}`);
   assert.notEqual(result.status, null,
     'compile smoke was killed or timed out; its silence proves nothing');
-  const probe = spawnSync('npx', ['--no-install', 'tsc', '--version'], {
+  const probe = spawnSync(process.execPath, [TSC_CLI, '--version'], {
     cwd: ROOT, encoding: 'utf8', timeout: 120_000,
   });
   assert.equal(probe.error, undefined,
@@ -1781,7 +1800,7 @@ test('phase-complete from a separate lane repository writes into the launch chec
       dir: checkpointDir,
     });
     const env = buildCodexChildEnv(laneRoot, started.identity, checkpointDir);
-    const run = spawnSync(TSX_BIN, [path.join(ROOT, 'scripts', 'ops', 'execution-checkpoint.ts'),
+    const run = spawnSync(process.execPath, [TSX_CLI, path.join(ROOT, 'scripts', 'ops', 'execution-checkpoint.ts'),
       'phase-complete', '--issue', issueId, '--phase', 'orient', '--summary', 'cross repository phase',
     ], { cwd: laneRoot, env, encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);

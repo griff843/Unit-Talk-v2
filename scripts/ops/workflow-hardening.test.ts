@@ -2865,10 +2865,10 @@ test('UTV2-1684: post-merge proof binding uses resolved merge authority on every
 });
 
 test('UTV2-1722: proof binding is persisted only after the closeout gate passes', () => {
-  const workflow = fs.readFileSync(
-    path.join(ROOT, '.github/workflows/post-merge-lane-close.yml'),
-    'utf8',
-  );
+  // The checkout may carry CRLF (core.autocrlf on Windows); the committed file is LF.
+  const workflow = fs
+    .readFileSync(path.join(ROOT, '.github/workflows/post-merge-lane-close.yml'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const persistStart = workflow.indexOf('- name: Commit and push gate-evaluated closeout state');
   const closeStart = workflow.indexOf('- name: Run lane closeout (hard-gate)');
   const failStart = workflow.indexOf('- name: Fail on lane closeout failure');
@@ -2900,6 +2900,18 @@ function utv21684PostMergeStep(name: string): Record<string, unknown> {
   return step;
 }
 
+// The PATH list separator is ';' on Windows (Git Bash converts a ';'-separated Windows
+// PATH to POSIX form) and ':' elsewhere. Windows env keys are case-insensitive and
+// process.env carries 'Path' there, so drop every case variant before setting PATH,
+// or the child may see the unprefixed one.
+function prependPath(dir: string): string {
+  return [dir, process.env.PATH ?? ''].join(path.delimiter);
+}
+
+function envWithoutPath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+}
+
 function utv21684ExecutableMock(binDir: string, name: string, body: string): void {
   const target = path.join(binDir, name);
   fs.writeFileSync(target, `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n`);
@@ -2923,8 +2935,8 @@ function runUtv21684PostMergeStep(
     cwd: root,
     encoding: 'utf8',
     env: {
-      ...process.env,
-      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      ...envWithoutPath(process.env),
+      PATH: prependPath(binDir),
       GITHUB_OUTPUT: outputPath,
       ...options.env,
     },
@@ -3355,18 +3367,31 @@ function runCloseoutWait(
       ].join('\n'),
       { mode: 0o755 },
     );
+    const stepEnv = {
+      PATH: prependPath(bin),
+      // No credentials reach the step: if the fake gh were ever shadowed, a real gh
+      // would find an empty config and no token rather than the operator's login.
+      GH_CONFIG_DIR: path.join(dir, 'gh-config'),
+      REPO: 'o/r',
+      MERGE_SHA: 'abc',
+      WAIT_MINUTES: '50',
+      ABSENT_GRACE_SECONDS: '300',
+      POLL_SECONDS: '0',
+      ...env,
+    };
+    // Fail fast rather than poll a real or broken gh for WAIT_MINUTES: the step must
+    // resolve the fake gh above, and the fake needs jq to apply the step's --jq expression.
+    const probe = spawnSync(
+      'bash',
+      ['-c', '[ "$(command -v gh)" -ef "$FAKE_GH" ] || { echo "gh resolves to $(command -v gh)"; exit 1; }; command -v jq >/dev/null || { echo "jq is not on PATH"; exit 1; }'],
+      { cwd: dir, encoding: 'utf8', env: { ...stepEnv, FAKE_GH: path.join(bin, 'gh') } },
+    );
+    assert.equal(probe.status, 0, `closeout-wait harness is not isolated: ${probe.stdout}${probe.stderr}`);
     const result = spawnSync('bash', ['-e', '-c', closeoutWaitStep()], {
       cwd: dir,
       encoding: 'utf8',
-      env: {
-        PATH: `${bin}:${process.env.PATH ?? ''}`,
-        REPO: 'o/r',
-        MERGE_SHA: 'abc',
-        WAIT_MINUTES: '50',
-        ABSENT_GRACE_SECONDS: '300',
-        POLL_SECONDS: '0',
-        ...env,
-      },
+      timeout: 120_000,
+      env: stepEnv,
     });
     const calls = Number(fs.readFileSync(path.join(dir, 'calls'), 'utf8'));
     return { status: result.status, stdout: result.stdout, calls };

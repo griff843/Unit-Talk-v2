@@ -413,7 +413,10 @@ test('operator browser writes stay in the staging-only job before credential scr
 // substitution yields empty there and every existing test stayed green. Nothing
 // mechanical asked the question this test asks.
 test('the rollback remote heredoc performs no command substitution while it is assembled', () => {
-  const source = readRepo('deploy/rollback.sh');
+  // A checkout with core.autocrlf=true (Git for Windows default) stores the
+  // script as CRLF; bash reads it from the LF blob on the host. Normalise so the
+  // text scanned is the text git ships.
+  const source = readRepo('deploy/rollback.sh').replace(/\r\n/g, '\n');
   const open = source.indexOf('REMOTE_COMMAND=$(cat <<EOF\n');
   assert.ok(open >= 0, 'rollback.sh must still assemble its remote script from a heredoc');
 
