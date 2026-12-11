@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CheckResult, PreflightToken } from './shared.js';
+import type { CheckResult, PreflightBaselineCache, PreflightToken } from './shared.js';
 import {
   ROOT,
   PREFLIGHT_RESULT_SCHEMA_PATH,
@@ -30,7 +30,18 @@ import {
   readCommittedWorkOrder,
   runLinearChecks,
   runT1Checks,
+  runBaselineChecks,
+  resolveWaivers,
+  findNonWaivableSkips,
+  WAIVABLE_CHECKS,
+  SUBSTITUTE_EVIDENCE,
+  runEnvCheck,
+  runRepoChecks,
+  runRequiredDocChecks,
+  createCheckRecorder,
+  waiverAbsorbs,
 } from './preflight.js';
+import type { BaselineDeps } from './preflight.js';
 import { DEFAULT_HARD_DEADLINE_MS, DEFAULT_VERIFY_SEMAPHORE_DIR } from './verify-semaphore.js';
 
 test('preflight schema dependencies exist', () => {
@@ -945,4 +956,370 @@ test('UTV2-1884: the fast path only skips the local duplicate, never a CI obliga
   const source = fs.readFileSync(path.join(ROOT, 'scripts/ops/preflight.ts'), 'utf8');
   assert.match(source, /PB1 skipped via T3 docs-only fast path; CI\/pnpm verify remains required before PR/);
   assert.match(source, /PB2 skipped via T3 docs-only fast path; CI\/pnpm verify remains required before PR/);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121007: a waiver means the check is not executed.
+// ---------------------------------------------------------------------------
+
+type BaselineRun = {
+  commands: string[];
+  slotsAcquired: number;
+  slotsReleased: number;
+  sink: ReturnType<typeof collectChecks>;
+  result: Awaited<ReturnType<typeof runBaselineChecks>>;
+};
+
+const runBaselineWith = async (
+  waived: ReadonlySet<string>,
+  cache: PreflightBaselineCache | null = null,
+  fast = false,
+): Promise<BaselineRun> => {
+  const sink = collectChecks();
+  const commands: string[] = [];
+  let slotsAcquired = 0;
+  let slotsReleased = 0;
+  const deps: BaselineDeps = {
+    runCommand: (command, args) => {
+      commands.push([command, ...args].join(' '));
+      return { ok: true, stdout: '', detail: `${command} ${args.join(' ')} passed` };
+    },
+    acquireVerifySlot: (() => {
+      slotsAcquired += 1;
+      return {
+        slot: 0,
+        max_concurrent: 1,
+        waited_ms: 0,
+        reaped: [],
+        heartbeat: () => null,
+        release: () => {
+          slotsReleased += 1;
+        },
+      };
+    }) as unknown as BaselineDeps['acquireVerifySlot'],
+  };
+  const result = await runBaselineChecks(
+    'WORK-2026121007',
+    'claude/work-2026121007-test',
+    'T3',
+    fast,
+    false,
+    'a'.repeat(40),
+    cache,
+    [],
+    sink.addCheck,
+    waived,
+    deps,
+  );
+  return { commands, slotsAcquired, slotsReleased, sink, result };
+};
+
+test('WORK-2026121007: a waived PB2 never invokes the test runner; PB1 still runs', async () => {
+  const run = await runBaselineWith(new Set(['PB2']));
+  assert.deepEqual(run.commands, ['pnpm type-check'], 'only the type-check may run when PB2 is waived');
+  assert.equal(run.sink.byId('PB1')?.status, 'pass');
+  assert.equal(run.sink.byId('PB2'), undefined, 'a waived PB2 emits no executed result');
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined, 'no test-pass time is cached for a test that did not run');
+  assert.ok(run.result.updatedCache?.type_check_passed_at, 'the PB1 pass is still cached');
+  assert.equal(run.slotsReleased, run.slotsAcquired, 'the verify slot is still released');
+});
+
+test('WORK-2026121007: a waived PB2 never inherits a test pass cached for another HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), {
+    head_sha: 'b'.repeat(40),
+    type_check_passed_at: '2026-12-09T00:00:00.000Z',
+    tests_passed_at: '2026-12-09T00:00:00.000Z',
+  });
+  assert.equal(run.result.updatedCache?.head_sha, 'a'.repeat(40));
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined);
+});
+
+const PB1_ONLY_CACHE: PreflightBaselineCache = {
+  head_sha: 'a'.repeat(40),
+  type_check_passed_at: '2026-12-10T00:00:00.000Z',
+};
+
+test('WORK-2026121007: --fast with a waived PB2 accepts a PB1-only cache for this HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), PB1_ONLY_CACHE, true);
+  assert.deepEqual(run.commands, [], '--fast runs nothing');
+  assert.equal(run.slotsAcquired, 0);
+  assert.equal(run.sink.byId('PB1')?.status, 'skip', 'PB1 is satisfied by the cached type-check pass');
+  assert.equal(run.sink.byId('PB2'), undefined, 'PB2 keeps only its up-front waived record');
+  assert.equal(run.result.cacheHit, true);
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined, 'a waived run never writes a test pass');
+  assert.equal(resolveVerdict(run.sink.checks), 'PASS');
+});
+
+test('WORK-2026121007: --fast without a PB2 waiver still refuses a PB1-only cache', async () => {
+  const run = await runBaselineWith(new Set(), PB1_ONLY_CACHE, true);
+  assert.deepEqual(run.commands, []);
+  assert.equal(run.sink.byId('PB1')?.status, 'fail');
+  assert.equal(run.sink.byId('PB2')?.status, 'fail');
+  assert.equal(run.result.cacheHit, false);
+  assert.equal(resolveVerdict(run.sink.checks), 'FAIL');
+});
+
+test('WORK-2026121007: --fast with a waived PB2 still refuses a cache for another HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), { ...PB1_ONLY_CACHE, head_sha: 'b'.repeat(40) }, true);
+  assert.equal(run.sink.byId('PB1')?.status, 'fail');
+  assert.equal(run.result.cacheHit, false);
+});
+
+test('WORK-2026121007 control: without a waiver the same seam does run pnpm test', async () => {
+  const run = await runBaselineWith(new Set());
+  assert.deepEqual(run.commands, ['pnpm type-check', 'pnpm test']);
+  assert.equal(run.sink.byId('PB2')?.status, 'pass');
+});
+
+test('WORK-2026121007: a T3 PB2 waiver is recorded up front with its reason and executed:false', () => {
+  const runAt = '2026-12-10T00:00:00.000Z';
+  const resolution = resolveWaivers('T3', ['PB2'], 'CI verify is green on this base', runAt);
+  assert.deepEqual(resolution.refused, []);
+  assert.deepEqual([...resolution.waived], ['PB2']);
+  assert.deepEqual(resolution.waivers, [
+    { check_id: 'PB2', reason: 'CI verify is green on this base', waived_at: runAt, executed: false },
+  ]);
+  assert.equal(resolution.checks.length, 1);
+  assert.equal(resolution.checks[0]!.id, 'PB2');
+  assert.equal(resolution.checks[0]!.status, 'waived');
+  assert.match(resolution.checks[0]!.detail, /not executed/);
+  assert.match(resolution.checks[0]!.detail, /CI verify is green on this base/);
+  assert.equal(resolveVerdict(resolution.checks), 'PASS', 'a waived record alone does not fail the verdict');
+});
+
+test('WORK-2026121007: T2 --skip PB2 is still rejected, and nothing is waived for it', () => {
+  assert.deepEqual(findNonWaivableSkips('T2', ['PB2']), ['PB2']);
+  assert.deepEqual(findNonWaivableSkips('T1', ['PB2', 'PL4', 'PE3']), ['PB2', 'PL4']);
+  assert.deepEqual(findNonWaivableSkips('T3', ['PB2', 'PG3']), []);
+  const resolution = resolveWaivers('T2', ['PB2'], 'reason', '2026-12-10T00:00:00.000Z');
+  assert.deepEqual(resolution.refused, ['PB2']);
+  assert.equal(resolution.waived.size, 0);
+  assert.deepEqual(resolution.waivers, []);
+
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  assert.match(
+    source,
+    /const invalidSkips = findNonWaivableSkips\(tier, requestedSkips\);\s+if \(invalidSkips\.length > 0\) \{[\s\S]{0,200}?id: 'PS2'/,
+    'PS2 must still refuse non-waivable skips with the same helper',
+  );
+});
+
+test('WORK-2026121007: waivers are resolved before any check executes', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  const resolveAt = source.indexOf('const resolvedWaivers = resolveWaivers(');
+  const firstCheckAt = source.indexOf('const env = runEnvCheck(');
+  assert.ok(resolveAt > 0 && firstCheckAt > 0);
+  assert.ok(resolveAt < firstCheckAt, 'resolveWaivers must run before the first check');
+  assert.doesNotMatch(source, /function applyWaivers\(/, 'the after-the-fact fail-to-waived conversion is gone');
+});
+
+test('WORK-2026121007: the waivable sets and SUBSTITUTE_EVIDENCE encode exactly today\'s policy', () => {
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(WAIVABLE_CHECKS).map(([tier, ids]) => [tier, [...ids].sort()])),
+    { T1: ['PE3'], T2: ['PE3', 'PL4'], T3: ['PB2', 'PE3', 'PG3', 'PL4', 'PR7'] },
+    'no tier\'s waivable set may change in this slice',
+  );
+  for (const tier of ['T1', 'T2', 'T3'] as const) {
+    assert.deepEqual(
+      Object.keys(SUBSTITUTE_EVIDENCE[tier]).sort(),
+      [...WAIVABLE_CHECKS[tier]].sort(),
+      `${tier}: SUBSTITUTE_EVIDENCE must cover exactly the waivable checks`,
+    );
+    for (const rule of Object.values(SUBSTITUTE_EVIDENCE[tier])) {
+      assert.equal(rule, 'bare_waiver', `${tier}: a bare waiver is accepted wherever it is accepted today`);
+    }
+  }
+});
+
+test('WORK-2026121007: a waived PL4 is not evaluated for a WORK identity', async () => {
+  const sink = collectChecks();
+  const issueId = 'WORK-2026099901';
+  const emptyCriteria = VALID_WORK_ORDER.replace('- the thing is done\n', '');
+  await runLinearChecks(
+    issueId,
+    'T2',
+    null,
+    ['README.md'],
+    false,
+    sink.addCheck,
+    false,
+    '',
+    (id) => (id === issueId ? emptyCriteria : null),
+    new Set(['PL4']),
+  );
+  assert.equal(sink.byId('PL4'), undefined, 'a waived PL4 emits no evaluated result');
+  assert.equal(sink.byId('PL1')?.status, 'pass', 'the other PL checks still run');
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121007 review: every gate site has a test that fails if the gate is
+// removed, and a waiver never absorbs infra_error / blocked_by_containment.
+// ---------------------------------------------------------------------------
+
+test('WORK-2026121007: a waived PE3 is not evaluated; unwaived it still is', () => {
+  const previous = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'ghp_present_for_test';
+  try {
+    const envFile = path.join(ROOT, '.env.example');
+    const unwaived = collectChecks();
+    runEnvCheck(envFile, 'T3', unwaived.addCheck);
+    assert.equal(unwaived.byId('PE3')?.status, 'pass', 'control: PE3 is evaluated without a waiver');
+
+    const waived = collectChecks();
+    runEnvCheck(envFile, 'T3', waived.addCheck, new Set(['PE3']));
+    assert.equal(waived.byId('PE3'), undefined, 'a waived PE3 emits no evaluated result');
+    assert.equal(waived.byId('PE1')?.status, 'pass', 'the rest of the env check still runs');
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = previous;
+  }
+});
+
+const runRepoChecksWith = (waived: ReadonlySet<string>): { gitCalls: string[]; sink: ReturnType<typeof collectChecks> } => {
+  const sink = collectChecks();
+  const gitCalls: string[] = [];
+  const fakeGit = (args: string[]): { ok: boolean; stdout: string; stderr: string } => {
+    gitCalls.push(args.join(' '));
+    if (args[0] === 'rev-list') return { ok: true, stdout: '0\t0', stderr: '' };
+    return { ok: true, stdout: '', stderr: '' };
+  };
+  runRepoChecks(
+    'WORK-2026121007',
+    'claude/work-2026121007-no-such-branch-for-test',
+    sink.addCheck,
+    false,
+    null,
+    waived,
+    fakeGit as Parameters<typeof runRepoChecks>[6],
+  );
+  return { gitCalls, sink };
+};
+
+test('WORK-2026121007: a waived PG3 never runs git fetch origin main or the compare', () => {
+  const waived = runRepoChecksWith(new Set(['PG3']));
+  assert.equal(waived.gitCalls.includes('fetch origin main'), false, 'no fetch of origin/main when PG3 is waived');
+  assert.equal(
+    waived.gitCalls.some((call) => call.includes('main...origin/main')),
+    false,
+    'no main/origin comparison when PG3 is waived',
+  );
+  assert.equal(waived.sink.byId('PG3'), undefined);
+  assert.equal(waived.sink.byId('PG2')?.status, 'pass', 'the other repo checks still run');
+
+  const control = runRepoChecksWith(new Set());
+  assert.ok(control.gitCalls.includes('fetch origin main'), 'control: the fetch runs without a waiver');
+  assert.equal(control.sink.byId('PG3')?.status, 'pass');
+});
+
+test('WORK-2026121007: a waived PL4 is not evaluated on the tracker path', async () => {
+  const run = async (waived: ReadonlySet<string>): Promise<ReturnType<typeof collectChecks>> => {
+    const sink = collectChecks();
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            issue: {
+              id: 'id-1',
+              identifier: 'UTV2-999972',
+              title: 'test issue',
+              description: '',
+              state: { name: 'Ready' },
+              labels: { nodes: [{ name: 't2' }] },
+            },
+          },
+        }),
+        { status: 200 },
+      )) as typeof fetch;
+    try {
+      await runLinearChecks(
+        'UTV2-999972',
+        'T2',
+        { LINEAR_API_TOKEN: 'lin_api_present' } as never,
+        ['README.md'],
+        false,
+        sink.addCheck,
+        false,
+        '',
+        readCommittedWorkOrder,
+        waived,
+      );
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+    return sink;
+  };
+
+  const control = await run(new Set());
+  assert.equal(control.byId('PL1')?.status, 'pass', 'the mocked tracker issue resolves');
+  assert.equal(control.byId('PL4')?.status, 'fail', 'control: an empty description fails PL4 without a waiver');
+
+  const waived = await run(new Set(['PL4']));
+  assert.equal(waived.byId('PL4'), undefined, 'a waived PL4 emits no evaluated result');
+  assert.equal(waived.byId('PL3')?.status, 'pass', 'the other tracker checks still run');
+});
+
+test('WORK-2026121007: a waived PR7 is not evaluated', () => {
+  const control = collectChecks();
+  runRequiredDocChecks('T3', ['phase 2'], [], control.addCheck);
+  assert.ok(control.byId('PR7'), 'control: PR7 is evaluated without a waiver');
+
+  const waived = collectChecks();
+  runRequiredDocChecks('T3', ['phase 2'], [], waived.addCheck, new Set(['PR7']));
+  assert.equal(waived.byId('PR7'), undefined, 'a waived PR7 emits no evaluated result');
+  assert.ok(waived.byId('PR1'), 'the other doc checks still run');
+});
+
+test('WORK-2026121007: the check recorder never lets a waiver absorb infra_error or blocked_by_containment', () => {
+  const checks: CheckResult[] = [];
+  const record = createCheckRecorder(checks, () => new Set(['PG3', 'PE3']));
+  record('PG3', 'fail', 'absorbed');
+  record('PG3', 'pass', 'absorbed');
+  record('PG3', 'skip', 'absorbed');
+  record('PG3', 'infra_error', 'git unavailable');
+  record('PE3', 'blocked_by_containment', 'withheld');
+  record('PG2', 'fail', 'not waived');
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [
+      ['PG3', 'infra_error'],
+      ['PE3', 'blocked_by_containment'],
+      ['PG2', 'fail'],
+    ],
+  );
+  assert.equal(resolveVerdict(checks), 'INFRA', 'an infra_error on a waived check still fails closed');
+});
+
+test('WORK-2026121007: a waived PB2 still surfaces infra_error and blocked_by_containment from the baseline', async () => {
+  const sink = collectChecks();
+  // --fast with no cache emits PB2 `fail`, which the waiver absorbs. To drive an
+  // infra_error through the baseline wrapper, the emitter is observed directly.
+  const emitted: Array<[string, string]> = [];
+  const passThrough = (id: string, status: CheckResult['status'], detail: string): void => {
+    emitted.push([id, status]);
+    sink.addCheck(id, status, detail);
+  };
+  await runBaselineChecks(
+    'WORK-2026121007',
+    'claude/work-2026121007-test',
+    'T3',
+    true,
+    false,
+    'a'.repeat(40),
+    null,
+    [],
+    passThrough,
+    new Set(['PB2']),
+  );
+  assert.deepEqual(emitted, [['PB1', 'fail']], 'a waived PB2 `fail` is absorbed');
+  for (const status of ['infra_error', 'blocked_by_containment'] as const) {
+    assert.equal(waiverAbsorbs('PB2', status, new Set(['PB2'])), false, `${status} is never absorbed`);
+  }
+  assert.equal(waiverAbsorbs('PB2', 'fail', new Set(['PB2'])), true);
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  assert.match(
+    source,
+    /if \(id === 'PB2' && waiverAbsorbs\(id, status, waivedChecks\)\) \{/,
+    'the baseline wrapper must defer to waiverAbsorbs, not drop every PB2 emission',
+  );
 });

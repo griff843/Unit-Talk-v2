@@ -153,10 +153,32 @@ export function parseAheadBehind(value: string): { behind: number; ahead: number
 // PE3 (GITHUB_TOKEN) is waivable across all tiers: the token is only needed at
 // PR-creation time (ops:lane-link-pr), not during the coding/doc work itself.
 // Teams using SSH-based gh auth or PAT-less local environments can waive PE3.
-const WAIVABLE_CHECKS: Record<LaneTier, Set<string>> = {
+export const WAIVABLE_CHECKS: Record<LaneTier, Set<string>> = {
   T1: new Set(['PE3']),
   T2: new Set(['PE3', 'PL4']),
   T3: new Set(['PE3', 'PB2', 'PG3', 'PL4', 'PR7']),
+};
+
+// WORK-2026121007: what a waiver must be accompanied by, per tier and per
+// waivable check. This is a policy HOOK, not a policy change: today every entry
+// is 'bare_waiver', i.e. `--skip <ID> --waiver-reason "<text>"` alone is
+// accepted exactly where WAIVABLE_CHECKS accepts it now, and nowhere else.
+// A later slice may introduce a rule that requires substitute evidence (for
+// example CI evidence for PB2 at T3); until that slice also wires the evidence
+// in, any rule other than 'bare_waiver' is refused by resolveWaivers (fail
+// closed). The key set of each tier must equal WAIVABLE_CHECKS[tier] -- this
+// map can never make a check waivable on its own, and a test pins the equality.
+export type SubstituteEvidenceRule = 'bare_waiver';
+export const SUBSTITUTE_EVIDENCE: Record<LaneTier, Readonly<Record<string, SubstituteEvidenceRule>>> = {
+  T1: { PE3: 'bare_waiver' },
+  T2: { PE3: 'bare_waiver', PL4: 'bare_waiver' },
+  T3: {
+    PE3: 'bare_waiver',
+    PB2: 'bare_waiver',
+    PG3: 'bare_waiver',
+    PL4: 'bare_waiver',
+    PR7: 'bare_waiver',
+  },
 };
 
 // UTV2-1516: throttle concurrent `pnpm type-check && pnpm test` runs during
@@ -244,6 +266,10 @@ async function main(): Promise<number> {
   const headSha = currentHeadSha();
   const checks: CheckResult[] = [];
   const waivers: PreflightWaiver[] = [];
+  // WORK-2026121007: populated once the requested waivers are resolved, which
+  // happens before any check runs. A waived check is recorded up front as
+  // `waived` and is not executed; see resolveWaivers.
+  let waivedChecks: ReadonlySet<string> = new Set();
 
   // UTV2-1546: delegation kill switch. This must run before every other check
   // below -- including validatePreflightSchemaDependencies(), which is cheap
@@ -265,16 +291,7 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const addCheck = (
-    id: string,
-    status: CheckResult['status'],
-    detail: string,
-  ): void => {
-    checks.push({ id, status, detail });
-    if (explain) {
-      process.stderr.write(`[${status.toUpperCase()}] ${id} ${detail}\n`);
-    }
-  };
+  const addCheck = createCheckRecorder(checks, () => waivedChecks, explain);
 
   try {
     validatePreflightSchemaDependencies();
@@ -341,7 +358,7 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const invalidSkips = requestedSkips.filter((checkId) => !WAIVABLE_CHECKS[tier].has(checkId));
+  const invalidSkips = findNonWaivableSkips(tier, requestedSkips);
   if (invalidSkips.length > 0) {
     const result = minimalFailureResult(issueId, branch, tier, 'FAIL', [
       {
@@ -355,6 +372,31 @@ async function main(): Promise<number> {
     writeOutput(result, json);
     return 1;
   }
+
+  // WORK-2026121007: resolve waivers BEFORE any check executes. A waived check
+  // is recorded here as `waived` with its reason and is then not executed.
+  const resolvedWaivers = resolveWaivers(tier, requestedSkips, waiverReason, runAt);
+  if (resolvedWaivers.refused.length > 0) {
+    const result = minimalFailureResult(issueId, branch, tier, 'FAIL', [
+      {
+        id: 'PS4',
+        status: 'fail',
+        detail: `Waiver refused by SUBSTITUTE_EVIDENCE policy for ${tier}: ${resolvedWaivers.refused.join(', ')}`,
+      },
+    ]);
+    writeSidecar(resultPath, result);
+    removeFileIfExists(tokenPath);
+    writeOutput(result, json);
+    return 1;
+  }
+  for (const check of resolvedWaivers.checks) {
+    checks.push(check);
+    if (explain) {
+      process.stderr.write(`[WAIVED] ${check.id} ${check.detail}\n`);
+    }
+  }
+  waivers.push(...resolvedWaivers.waivers);
+  waivedChecks = resolvedWaivers.waived;
 
   if (fs.existsSync(tokenPath) && !refresh && !dryRun) {
     try {
@@ -386,7 +428,7 @@ async function main(): Promise<number> {
   const envFilePath = fs.existsSync(path.join(ROOT, 'local.env'))
     ? path.join(ROOT, 'local.env')
     : path.join(ROOT, '.env');
-  const env = runEnvCheck(envFilePath, tier, addCheck);
+  const env = runEnvCheck(envFilePath, tier, addCheck, waivedChecks);
   const readmissionContext = readmitExistingBranch
     ? runExistingBranchReadmissionChecks({
         issueId,
@@ -398,7 +440,7 @@ async function main(): Promise<number> {
         addCheck,
       })
     : null;
-  runRepoChecks(issueId, branch, addCheck, readmitExistingBranch, readmissionContext);
+  runRepoChecks(issueId, branch, addCheck, readmitExistingBranch, readmissionContext, waivedChecks);
   runDependencyChecks(addCheck);
   validateDocsOnlyFastPath(tier, docsOnlyFastPath, normalizedCandidateFiles, addCheck);
   const linearState = await runLinearChecks(
@@ -410,8 +452,10 @@ async function main(): Promise<number> {
     addCheck,
     readmitExistingBranch,
     branch,
+    readCommittedWorkOrder,
+    waivedChecks,
   );
-  runRequiredDocChecks(tier, linearState.labels, requireDocs, addCheck);
+  runRequiredDocChecks(tier, linearState.labels, requireDocs, addCheck, waivedChecks);
   runGateEquivalentChecks(issueId, tier, branch, headSha, addCheck);
   if (tier === 'T1') {
     await runT1Checks(env, addCheck);
@@ -427,9 +471,8 @@ async function main(): Promise<number> {
     readPreflightBaselineCache(),
     linearState.labels,
     addCheck,
+    waivedChecks,
   );
-
-  applyWaivers(tier, requestedSkips, waiverReason, runAt, checks, waivers);
 
   const result: PreflightResult = {
     schema_version: 1,
@@ -530,10 +573,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     });
 }
 
-function runEnvCheck(
+export function runEnvCheck(
   envFilePath: string,
   tier: LaneTier,
   addCheck: (id: string, status: CheckResult['status'], detail: string) => void,
+  waivedChecks: ReadonlySet<string> = new Set(),
 ): ReturnType<typeof loadEnvironment> | null {
   if (!fs.existsSync(envFilePath)) {
     addCheck('PE1', 'infra_error', 'Neither local.env nor .env exists at repo root');
@@ -557,11 +601,14 @@ function runEnvCheck(
         : 'no suspicious quoted credential values detected',
     );
 
-    const githubToken = process.env.GITHUB_TOKEN?.trim() || readConfiguredEnvValue('GITHUB_TOKEN')?.trim();
-    if (!githubToken) {
-      addCheck('PE3', 'fail', 'GITHUB_TOKEN must be present and non-empty');
-    } else {
-      addCheck('PE3', 'pass', 'GitHub credential present');
+    // WORK-2026121007: a PE3 waived before execution is not evaluated.
+    if (!waivedChecks.has('PE3')) {
+      const githubToken = process.env.GITHUB_TOKEN?.trim() || readConfiguredEnvValue('GITHUB_TOKEN')?.trim();
+      if (!githubToken) {
+        addCheck('PE3', 'fail', 'GITHUB_TOKEN must be present and non-empty');
+      } else {
+        addCheck('PE3', 'pass', 'GitHub credential present');
+      }
     }
 
     if (env.LINEAR_API_TOKEN?.trim() || process.env.LINEAR_API_KEY?.trim()) {
@@ -889,16 +936,20 @@ function readExistingBranchMetadata(targetRef: string, issueId: string): Existin
   }
 }
 
-function runRepoChecks(
+export function runRepoChecks(
   issueId: string,
   branch: string,
   addCheck: (id: string, status: CheckResult['status'], detail: string) => void,
   readmitExistingBranch = false,
   readmissionContext: ExistingBranchReadmissionContext | null = null,
+  waivedChecks: ReadonlySet<string> = new Set(),
+  // Test seam (WORK-2026121007): lets a test observe that a waived PG3 never
+  // runs `git fetch origin main`. Production always uses the real `git`.
+  runGit: typeof git = git,
 ): void {
   addCheck('PG1', 'pass', 'git repo root resolved');
 
-  const status = git(['status', '--porcelain=v1', '--untracked-files=all']);
+  const status = runGit(['status', '--porcelain=v1', '--untracked-files=all']);
   if (!status.ok) {
     addCheck('PG2', 'infra_error', status.stderr || 'git status failed');
   } else if (status.stdout.trim().length > 0) {
@@ -913,11 +964,15 @@ function runRepoChecks(
     addCheck('PG2', 'pass', 'working tree is clean');
   }
 
-  const fetchMain = git(['fetch', 'origin', 'main']);
-  if (!fetchMain.ok) {
+  // WORK-2026121007: a PG3 waived before execution does not fetch or compare.
+  // The fetch below feeds only PG3; readmission does its own fetch earlier.
+  const fetchMain = waivedChecks.has('PG3') ? null : runGit(['fetch', 'origin', 'main']);
+  if (fetchMain === null) {
+    // PG3 waived: not executed.
+  } else if (!fetchMain.ok) {
     addCheck('PG3', 'fail', `failed to fetch origin/main: ${fetchMain.stderr || 'unknown error'}`);
   } else {
-    const compare = git(['rev-list', '--left-right', '--count', 'main...origin/main']);
+    const compare = runGit(['rev-list', '--left-right', '--count', 'main...origin/main']);
     if (!compare.ok || !compare.stdout) {
       addCheck('PG3', 'fail', `failed to compare main with origin/main: ${compare.stderr || 'unknown error'}`);
     } else {
@@ -931,7 +986,7 @@ function runRepoChecks(
   }
 
   if (readmitExistingBranch) {
-    const currentBranch = git(['branch', '--show-current']);
+    const currentBranch = runGit(['branch', '--show-current']);
     if (!currentBranch.ok) {
       addCheck('PG4', 'fail', `failed to determine current branch: ${currentBranch.stderr || 'unknown error'}`);
     } else if (currentBranch.stdout !== 'main') {
@@ -942,7 +997,7 @@ function runRepoChecks(
   } else if (!branchExists(branch)) {
     addCheck('PG4', 'pass', `branch ${branch} does not yet exist locally`);
   } else {
-    const currentBranch = git(['branch', '--show-current']);
+    const currentBranch = runGit(['branch', '--show-current']);
     if (!currentBranch.ok) {
       addCheck('PG4', 'fail', `failed to determine current branch: ${currentBranch.stderr || 'unknown error'}`);
     } else if (currentBranch.stdout !== branch) {
@@ -965,7 +1020,7 @@ function runRepoChecks(
   } else if (!branchExists(branch)) {
     addCheck('PG5', 'pass', `branch ${branch} does not exist locally yet`);
   } else {
-    const relation = git(['rev-list', '--left-right', '--count', `main...${branch}`]);
+    const relation = runGit(['rev-list', '--left-right', '--count', `main...${branch}`]);
     if (!relation.ok || !relation.stdout) {
       addCheck('PG5', 'fail', `failed to compare ${branch} with main: ${relation.stderr || 'unknown error'}`);
     } else {
@@ -1009,7 +1064,7 @@ function runRepoChecks(
     }
   }
 
-  const hooksPath = git(['config', '--get', 'core.hooksPath']);
+  const hooksPath = runGit(['config', '--get', 'core.hooksPath']);
   const configuredHooksPath = hooksPath.stdout.trim();
   const hookRoot = configuredHooksPath
     ? path.isAbsolute(configuredHooksPath)
@@ -1030,8 +1085,8 @@ function runRepoChecks(
     addCheck('PG8', 'pass', 'no pre-commit hook present and hooks path is not bypassed');
   }
 
-  const userName = git(['config', '--get', 'user.name']);
-  const userEmail = git(['config', '--get', 'user.email']);
+  const userName = runGit(['config', '--get', 'user.name']);
+  const userEmail = runGit(['config', '--get', 'user.email']);
   if (!userName.ok || !userName.stdout || !userEmail.ok || !userEmail.stdout) {
     addCheck('PG9', 'fail', 'git config user.name and user.email must both be set');
   } else {
@@ -1212,6 +1267,7 @@ export function runRepoOwnedWorkChecks(
   readmitExistingBranch = false,
   branch = '',
   readWorkOrder: WorkOrderReader = readCommittedWorkOrder,
+  waivedChecks: ReadonlySet<string> = new Set(),
 ): void {
   const workPath = `.ops/work/${issueId}.md`;
   const floor = checkMechanicalFloor(tier, candidateFiles, addCheck, `repo-owned identity ${issueId} has no tracker issue`);
@@ -1246,7 +1302,9 @@ export function runRepoOwnedWorkChecks(
     addCheck('PL3', 'pass', 'repo-owned identity has no tracker state; lane ownership is checked by PL5');
   }
 
-  if (workOrder === null) {
+  if (waivedChecks.has('PL4')) {
+    // WORK-2026121007: PL4 waived before execution; not evaluated.
+  } else if (workOrder === null) {
     addCheck('PL4', 'skip', 'PL4 skipped because the work order could not be read');
   } else if (/^\s*[-*]\s+\S/mu.test(acceptanceCriteriaBody(workOrder))) {
     addCheck('PL4', 'pass', `${workPath} states acceptance criteria`);
@@ -1310,6 +1368,7 @@ export async function runLinearChecks(
   readmitExistingBranch = false,
   branch = '',
   readWorkOrder: WorkOrderReader = readCommittedWorkOrder,
+  waivedChecks: ReadonlySet<string> = new Set(),
 ): Promise<{ labels: string[]; stateName: string }> {
   // WORK-2026092622: a repo-minted `WORK-###` names no tracker issue, so asking
   // the tracker about it can only answer "not found". That made PL1 fail for any
@@ -1317,7 +1376,7 @@ export async function runLinearChecks(
   // the only way in. The identity is validated against its repo-owned contract
   // instead, and the decision does not depend on which credentials are present.
   if (isRepoOwnedWorkId(issueId)) {
-    runRepoOwnedWorkChecks(issueId, tier, candidateFiles, addCheck, readmitExistingBranch, branch, readWorkOrder);
+    runRepoOwnedWorkChecks(issueId, tier, candidateFiles, addCheck, readmitExistingBranch, branch, readWorkOrder, waivedChecks);
     return { labels: [], stateName: '' };
   }
 
@@ -1403,7 +1462,9 @@ export async function runLinearChecks(
     addCheck('PL3', 'fail', `issue state ${stateName || 'Unknown'} is not startable`);
   }
 
-  if ((issue.description ?? '').trim().length > 0) {
+  if (waivedChecks.has('PL4')) {
+    // WORK-2026121007: PL4 waived before execution; not evaluated.
+  } else if ((issue.description ?? '').trim().length > 0) {
     addCheck('PL4', 'pass', 'issue description is non-empty');
   } else {
     addCheck('PL4', 'fail', 'issue description is empty');
@@ -1414,11 +1475,12 @@ export async function runLinearChecks(
   return { labels, stateName };
 }
 
-function runRequiredDocChecks(
+export function runRequiredDocChecks(
   tier: LaneTier,
   linearLabels: string[],
   requireDocs: string[],
   addCheck: (id: string, status: CheckResult['status'], detail: string) => void,
+  waivedChecks: ReadonlySet<string> = new Set(),
 ): void {
   checkDoc('PR1', 'docs/05_operations/EXECUTION_TRUTH_MODEL.md', addCheck);
   checkDoc('PR2', 'docs/05_operations/LANE_MANIFEST_SPEC.md', addCheck);
@@ -1433,7 +1495,9 @@ function runRequiredDocChecks(
   }
 
   const hasPhase2Label = linearLabels.some((label) => /phase ?2/i.test(label));
-  if (tier === 'T1' || hasPhase2Label) {
+  if (waivedChecks.has('PR7')) {
+    // WORK-2026121007: PR7 waived before execution; not evaluated.
+  } else if (tier === 'T1' || hasPhase2Label) {
     checkDoc('PR7', 'docs/02_architecture/PHASE2_SCHEMA_CONTRACT.md', addCheck);
   } else {
     addCheck('PR7', 'skip', 'PR7 skipped because no active phase contract label was detected');
@@ -1488,7 +1552,17 @@ export async function runT1Checks(
     : 'active phase contract is missing');
 }
 
-async function runBaselineChecks(
+/**
+ * Injection seam for runBaselineChecks (WORK-2026121007). Production passes the
+ * real runner and semaphore; a test passes recorders so it can prove that a
+ * waived PB2 never reaches the test runner.
+ */
+export interface BaselineDeps {
+  runCommand: typeof runCommand;
+  acquireVerifySlot: typeof acquireVerifySlot;
+}
+
+export async function runBaselineChecks(
   issueId: string,
   branch: string,
   tier: LaneTier,
@@ -1497,10 +1571,22 @@ async function runBaselineChecks(
   headSha: string,
   cache: PreflightBaselineCache | null,
   linearLabels: string[],
-  addCheck: (id: string, status: CheckResult['status'], detail: string) => void,
+  emitCheck: (id: string, status: CheckResult['status'], detail: string) => void,
+  waivedChecks: ReadonlySet<string> = new Set(),
+  deps: BaselineDeps = { runCommand, acquireVerifySlot },
 ): Promise<{ cacheHit: boolean; updatedCache: PreflightBaselineCache | null }> {
   let updatedCache: PreflightBaselineCache | null = null;
   let cacheHit = false;
+  // WORK-2026121007: a PB2 waived before execution already has its `waived`
+  // record. `pnpm test` is then not run at all, no PB2 result is emitted, and
+  // no test-pass time is written to the baseline cache. PB1 is unaffected.
+  const pb2Waived = waivedChecks.has('PB2');
+  const addCheck = (id: string, status: CheckResult['status'], detail: string): void => {
+    if (id === 'PB2' && waiverAbsorbs(id, status, waivedChecks)) {
+      return;
+    }
+    emitCheck(id, status, detail);
+  };
 
   if (docsOnlyFastPath && tier === 'T3') {
     addCheck('PB1', 'skip', 'PB1 skipped via T3 docs-only fast path; CI/pnpm verify remains required before PR');
@@ -1509,7 +1595,14 @@ async function runBaselineChecks(
   }
 
   if (fast && fastBaselineAllowed(tier, linearLabels)) {
-    if (cache?.head_sha === headSha && cache.type_check_passed_at && cache.tests_passed_at) {
+    // A waived PB2 is not executed, so it needs no cached test pass: a cache
+    // entry for this HEAD with a type-check pass alone satisfies PB1. Without
+    // the waiver both passes are still required.
+    if (
+      cache?.head_sha === headSha &&
+      cache.type_check_passed_at &&
+      (pb2Waived || cache.tests_passed_at)
+    ) {
       cacheHit = true;
       addCheck('PB1', 'skip', `PB1 skipped via --fast using trusted cache ${relativeToRoot(PREFLIGHT_BASELINE_CACHE_PATH)}`);
       addCheck('PB2', 'skip', `PB2 skipped via --fast using trusted cache ${relativeToRoot(PREFLIGHT_BASELINE_CACHE_PATH)}`);
@@ -1520,10 +1613,10 @@ async function runBaselineChecks(
     return { cacheHit, updatedCache };
   }
 
-  const slot = acquireVerifySlot({
+  const slot = deps.acquireVerifySlot({
     issueId,
     branch,
-    reason: 'preflight PB1/PB2 full baseline',
+    reason: pb2Waived ? 'preflight PB1 baseline (PB2 waived, not executed)' : 'preflight PB1/PB2 full baseline',
     // A queued preflight prints who it is behind instead of looking hung, and
     // announces any corpse it reclaims so the reclaim is never silent.
     onWait: (progress) => process.stderr.write(`[preflight] ${progress.message}\n`),
@@ -1542,7 +1635,7 @@ async function runBaselineChecks(
     detail: 'pnpm test did not run because preflight baseline failed before test execution',
   };
   try {
-    const typeCheck = runCommand('pnpm', ['type-check']);
+    const typeCheck = deps.runCommand('pnpm', ['type-check']);
     addCheck('PB1', typeCheck.ok ? 'pass' : 'fail', typeCheck.ok ? 'pnpm type-check passed' : typeCheck.detail);
     if (typeCheck.ok) {
       updatedCache = {
@@ -1555,10 +1648,21 @@ async function runBaselineChecks(
     // The heartbeat runs on a worker thread, so it keeps beating through both
     // blocking spawnSync calls above and below and the slot never looks stale
     // to a contender while this verify is genuinely running.
-    slot.heartbeat();
-    testRun = runCommand('pnpm', ['test']);
+    if (!pb2Waived) {
+      slot.heartbeat();
+      testRun = deps.runCommand('pnpm', ['test']);
+    }
   } finally {
     slot.release();
+  }
+  if (pb2Waived) {
+    // A test pass recorded for another HEAD must not be carried onto this one:
+    // no test ran here, so a later --fast must not find a test pass for it.
+    if (updatedCache && cache?.head_sha !== headSha) {
+      updatedCache = { ...updatedCache };
+      delete updatedCache.tests_passed_at;
+    }
+    return { cacheHit, updatedCache };
   }
   addCheck(
     'PB2',
@@ -1577,34 +1681,112 @@ async function runBaselineChecks(
 }
 
 
-function applyWaivers(
+/**
+ * WORK-2026121007: does a waiver absorb this result? Only for a check waived
+ * before execution, and never for `infra_error` or `blocked_by_containment`:
+ * a waiver never neutralised those, and they still fail closed.
+ */
+export function waiverAbsorbs(
+  id: string,
+  status: CheckResult['status'],
+  waivedChecks: ReadonlySet<string>,
+): boolean {
+  return waivedChecks.has(id) && status !== 'infra_error' && status !== 'blocked_by_containment';
+}
+
+/**
+ * The preflight check recorder. A check waived before execution already has
+ * its single `waived` record, so any later result for it (a skip line, or a
+ * site that is not gated) is dropped -- unless waiverAbsorbs refuses to.
+ */
+export function createCheckRecorder(
+  checks: CheckResult[],
+  waivedChecks: () => ReadonlySet<string>,
+  explain = false,
+): (id: string, status: CheckResult['status'], detail: string) => void {
+  return (id, status, detail) => {
+    if (waiverAbsorbs(id, status, waivedChecks())) {
+      if (explain) {
+        process.stderr.write(`[WAIVED] ${id} result not recorded: waived before execution\n`);
+      }
+      return;
+    }
+    checks.push({ id, status, detail });
+    if (explain) {
+      process.stderr.write(`[${status.toUpperCase()}] ${id} ${detail}\n`);
+    }
+  };
+}
+
+/** Requested `--skip` IDs that are not waivable at this tier (PS2 refuses them). */
+export function findNonWaivableSkips(tier: LaneTier, requestedSkips: string[]): string[] {
+  return requestedSkips.filter((checkId) => !WAIVABLE_CHECKS[tier].has(checkId));
+}
+
+/**
+ * A waiver resolved before execution. `executed: false` states that the waived
+ * check was not run; it is never a converted result of a run that happened.
+ */
+export interface ResolvedWaiver extends PreflightWaiver {
+  executed: false;
+}
+
+export interface WaiverResolution {
+  /** IDs of checks waived up front; they must not be executed. */
+  waived: ReadonlySet<string>;
+  /** One `waived` record per waived check, recorded before any check runs. */
+  checks: CheckResult[];
+  waivers: ResolvedWaiver[];
+  /** Requested waivers that policy refuses; the caller must fail closed. */
+  refused: string[];
+}
+
+/**
+ * WORK-2026121007: resolve requested waivers BEFORE any check runs.
+ *
+ * Before this, waivers were applied after every check had executed and only
+ * turned a finished `fail` into `waived` -- so a T3 `--skip PB2` still ran the
+ * whole `pnpm test` and threw the result away. Now a validly requested waiver
+ * (the check is in WAIVABLE_CHECKS[tier], a reason is present, and
+ * SUBSTITUTE_EVIDENCE[tier] accepts a bare waiver for it) is recorded here, and
+ * the waived check is not executed.
+ *
+ * Which checks are waivable is unchanged. Non-waivable requests are refused
+ * earlier by PS2 and are refused here too (defence in depth); a request whose
+ * SUBSTITUTE_EVIDENCE rule is anything but 'bare_waiver' is refused, because no
+ * substitute evidence is wired in yet.
+ */
+export function resolveWaivers(
   tier: LaneTier,
   requestedSkips: string[],
   waiverReason: string | undefined,
   runAt: string,
-  checks: CheckResult[],
-  waivers: PreflightWaiver[],
-): void {
-  if (!waiverReason) {
-    return;
+): WaiverResolution {
+  const waived = new Set<string>();
+  const checks: CheckResult[] = [];
+  const waivers: ResolvedWaiver[] = [];
+  const refused: string[] = [];
+  const reason = waiverReason;
+  if (!reason) {
+    // PS1 already refuses --skip without --waiver-reason; nothing is waived.
+    return { waived, checks, waivers, refused: [...requestedSkips] };
   }
 
-  for (const checkId of requestedSkips) {
-    if (!WAIVABLE_CHECKS[tier].has(checkId)) {
+  for (const checkId of new Set(requestedSkips)) {
+    if (!WAIVABLE_CHECKS[tier].has(checkId) || SUBSTITUTE_EVIDENCE[tier][checkId] !== 'bare_waiver') {
+      refused.push(checkId);
       continue;
     }
-    const check = checks.find((entry) => entry.id === checkId);
-    if (!check || check.status !== 'fail') {
-      continue;
-    }
-    check.status = 'waived';
-    check.detail = `${check.detail} (waived: ${waiverReason})`;
-    waivers.push({
-      check_id: checkId,
-      reason: waiverReason,
-      waived_at: runAt,
+    waived.add(checkId);
+    checks.push({
+      id: checkId,
+      status: 'waived',
+      detail: `${checkId} not executed: waived before execution (waived: ${reason})`,
     });
+    waivers.push({ check_id: checkId, reason, waived_at: runAt, executed: false });
   }
+
+  return { waived, checks, waivers, refused };
 }
 
 export function resolveVerdict(checks: CheckResult[]): PreflightVerdict {
