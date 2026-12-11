@@ -27,6 +27,18 @@ export interface BoundedRunResult {
   exitCode: number | null;
 }
 
+/**
+ * The slice of `process` the runner uses to kill a live tree when preflight
+ * itself is interrupted or exits. Injectable so tests can raise signals.
+ */
+export interface ParentProcessLike {
+  readonly pid: number;
+  prependListener(event: string, listener: (...args: unknown[]) => void): unknown;
+  removeListener(event: string, listener: (...args: unknown[]) => void): unknown;
+  listenerCount(event: string): number;
+  kill(pid: number, signal?: NodeJS.Signals): unknown;
+}
+
 export interface ProcessTreeDeps {
   platform: NodeJS.Platform;
   spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -34,6 +46,7 @@ export interface ProcessTreeDeps {
   killTree: (pid: number, platform: NodeJS.Platform) => string | null;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
+  parent: ParentProcessLike;
 }
 
 export interface BoundedRunOptions {
@@ -48,6 +61,14 @@ export interface BoundedRunOptions {
 
 const DEFAULT_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 const DEFAULT_POST_KILL_GRACE_MS = 5_000;
+
+/**
+ * Signals on which a live bounded child's tree is killed before preflight
+ * terminates. On POSIX the child leads its own process group (`detached`), so
+ * a terminal Ctrl-C never reaches it; without this, the baseline would outlive
+ * an interrupted preflight.
+ */
+export const PARENT_TERMINATION_SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 /**
  * Kill a process and all of its descendants. Never throws; returns a short
@@ -88,7 +109,54 @@ function resolveDeps(overrides: Partial<ProcessTreeDeps> | undefined): ProcessTr
     killTree: overrides?.killTree ?? killProcessTree,
     setTimeout: overrides?.setTimeout ?? ((fn, ms) => setTimeout(fn, ms)),
     clearTimeout: overrides?.clearTimeout ?? ((handle) => clearTimeout(handle as NodeJS.Timeout)),
+    parent: overrides?.parent ?? (process as unknown as ParentProcessLike),
   };
+}
+
+/**
+ * While a bounded child is live, kill its tree if the parent is signalled or
+ * exits. Returns the deregistration function.
+ *
+ * Composition with other handlers (notably verify-semaphore's slot-release
+ * handlers, which are installed earlier and re-raise the signal):
+ *   - signal listeners are PREPENDED, so the tree dies before any slot release;
+ *   - this listener removes itself and never swallows the signal: if no other
+ *     listener remains to re-raise it, it re-raises the signal itself so the
+ *     default termination still happens.
+ */
+function installParentTerminationKill(
+  parent: ParentProcessLike,
+  killChildTree: (reason: string) => void,
+): () => void {
+  const signalHandlers = new Map<NodeJS.Signals, (...args: unknown[]) => void>();
+  let removed = false;
+  const remove = (): void => {
+    if (removed) {
+      return;
+    }
+    removed = true;
+    for (const [signal, handler] of signalHandlers) {
+      parent.removeListener(signal, handler);
+    }
+    parent.removeListener('exit', onExit);
+  };
+  const onExit = (): void => {
+    killChildTree('parent exiting');
+    remove();
+  };
+  for (const signal of PARENT_TERMINATION_SIGNALS) {
+    const handler = (): void => {
+      killChildTree(`parent received ${signal}`);
+      remove();
+      if (parent.listenerCount(signal) === 0) {
+        parent.kill(parent.pid, signal);
+      }
+    };
+    signalHandlers.set(signal, handler);
+    parent.prependListener(signal, handler);
+  }
+  parent.prependListener('exit', onExit);
+  return remove;
 }
 
 /**
@@ -152,14 +220,30 @@ export function runBoundedCommand(
 
     let settled = false;
     let timedOut = false;
+    let treeKilled = false;
     let killNote: string | null = null;
+    let graceNote: string | null = null;
     let graceHandle: unknown = null;
+
+    const killChildTree = (): string | null => {
+      if (treeKilled) {
+        return killNote;
+      }
+      treeKilled = true;
+      killNote = typeof child.pid === 'number' ? deps.killTree(child.pid, deps.platform) : 'child has no pid';
+      return killNote;
+    };
+
+    const removeParentHandlers = installParentTerminationKill(deps.parent, () => {
+      killChildTree();
+    });
 
     const finish = (result: BoundedRunResult): void => {
       if (settled) {
         return;
       }
       settled = true;
+      removeParentHandlers();
       deps.clearTimeout(timeoutHandle);
       if (graceHandle !== null) {
         deps.clearTimeout(graceHandle);
@@ -173,7 +257,8 @@ export function runBoundedCommand(
       stdout: Buffer.concat(stdout).toString('utf8').trim(),
       detail:
         `${label} timed out after ${Math.round(options.timeoutMs / 1000)}s; process tree killed` +
-        (killNote ? ` (kill reported: ${killNote})` : ''),
+        (killNote ? ` (kill reported: ${killNote})` : '') +
+        (graceNote ? `; ${graceNote}` : ''),
       exitCode,
     });
 
@@ -182,14 +267,20 @@ export function runBoundedCommand(
         return;
       }
       timedOut = true;
-      if (typeof child.pid === 'number') {
-        killNote = deps.killTree(child.pid, deps.platform);
-      } else {
-        killNote = 'child has no pid';
-      }
+      killChildTree();
       // The tree is dead (or the kill was refused); do not hang waiting for a
-      // close event that a surviving grandchild holding a pipe could withhold.
-      graceHandle = deps.setTimeout(() => finish(timedOutResult(null)), graceMs);
+      // close event that a surviving descendant holding a pipe could withhold.
+      // On grace expiry drop every handle that would keep this process alive,
+      // so the bound really bounds the CLI and not only the promise.
+      graceHandle = deps.setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+        graceNote =
+          `no exit reported within ${Math.round(graceMs / 1000)}s after the kill; ` +
+          'stdout/stderr destroyed and child unref\'d, a descendant may survive';
+        finish(timedOutResult(null));
+      }, graceMs);
     }, options.timeoutMs);
 
     child.on('error', (error) => {

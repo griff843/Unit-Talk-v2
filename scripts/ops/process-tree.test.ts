@@ -3,10 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import { killProcessTree, runBoundedCommand } from './process-tree.js';
+import {
+  PARENT_TERMINATION_SIGNALS,
+  killProcessTree,
+  runBoundedCommand,
+  type ParentProcessLike,
+} from './process-tree.js';
 
 // The fixture is a child that spawns a long-lived grandchild which ignores
 // SIGTERM/SIGINT, records both pids, and then never exits on its own. It is
@@ -148,10 +155,34 @@ test('runBoundedCommand: a non-zero exit is a failure, not a timeout', async () 
 
 // ── injected (no real processes) ────────────────────────────────────────────
 
+class FakeStream extends EventEmitter {
+  destroyed = false;
+  destroy(): void {
+    this.destroyed = true;
+  }
+}
+
 class FakeChild extends EventEmitter {
   pid = 4242;
-  stdout = new EventEmitter();
-  stderr = new EventEmitter();
+  stdout = new FakeStream();
+  stderr = new FakeStream();
+  unrefed = false;
+  unref(): void {
+    this.unrefed = true;
+  }
+}
+
+class FakeParent extends EventEmitter {
+  readonly pid = 9999;
+  readonly raised: Array<{ pid: number; signal: string | undefined }> = [];
+  kill(pid: number, signal?: NodeJS.Signals): boolean {
+    this.raised.push({ pid, signal });
+    return true;
+  }
+}
+
+function asParent(parent: FakeParent): ParentProcessLike {
+  return parent as unknown as ParentProcessLike;
 }
 
 function fakeTimers() {
@@ -192,6 +223,7 @@ test('injected: posix spawns detached and kills the tree via the injected killTr
       },
       setTimeout: timers.setTimeout,
       clearTimeout: timers.clearTimeout,
+      parent: asParent(new FakeParent()),
     },
   });
   assert.deepEqual(spawnCalls, [{ command: 'pnpm', args: ['test'], detached: true }]);
@@ -220,6 +252,7 @@ test('injected: win32 runs through cmd.exe and resolves after the grace period e
       killTree: () => 'taskkill exited 1: access denied',
       setTimeout: timers.setTimeout,
       clearTimeout: timers.clearTimeout,
+      parent: asParent(new FakeParent()),
     },
   });
   assert.deepEqual(spawned, { command: 'cmd.exe', args: ['/d', '/s', '/c', 'pnpm', 'type-check'] });
@@ -228,6 +261,11 @@ test('injected: win32 runs through cmd.exe and resolves after the grace period e
   const result = await run;
   assert.equal(result.timedOut, true);
   assert.match(result.detail, /kill reported: taskkill exited 1/);
+  // Grace expiry must drop every handle that would keep the CLI alive.
+  assert.equal(child.stdout.destroyed, true);
+  assert.equal(child.stderr.destroyed, true);
+  assert.equal(child.unrefed, true);
+  assert.match(result.detail, /stdout\/stderr destroyed and child unref'd/);
 });
 
 test('killProcessTree: an already-gone pid is not an error', () => {
@@ -236,3 +274,189 @@ test('killProcessTree: an already-gone pid is not an error', () => {
   assert.equal(done.status, 0);
   assert.equal(killProcessTree(done.pid!), null);
 });
+
+// ── parent termination (P1) ─────────────────────────────────────────────────
+
+function startInjectedRun(parent: FakeParent, killed: string[]) {
+  const child = new FakeChild();
+  const timers = fakeTimers();
+  const run = runBoundedCommand('pnpm', ['test'], {
+    timeoutMs: 60_000,
+    deps: {
+      platform: 'linux',
+      spawn: () => child as unknown as ChildProcess,
+      killTree: (pid) => {
+        killed.push(`kill-tree:${pid}`);
+        return null;
+      },
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      parent: asParent(parent),
+    },
+  });
+  return { child, run };
+}
+
+/** Mirrors verify-semaphore's installVerifySlotReleaseHandlers: release, remove self, re-raise. */
+function installSlotReleaseLike(parent: FakeParent, signal: NodeJS.Signals, events: string[]): void {
+  const handler = (): void => {
+    events.push('release');
+    parent.removeListener(signal, handler);
+    parent.kill(parent.pid, signal);
+  };
+  parent.on(signal, handler);
+}
+
+for (const signal of PARENT_TERMINATION_SIGNALS) {
+  test(`parent ${signal}: the tree is killed BEFORE the pre-installed slot release, and the signal is not swallowed`, async () => {
+    const parent = new FakeParent();
+    const events: string[] = [];
+    // The slot-release handler is installed first (acquire happens before spawn).
+    installSlotReleaseLike(parent, signal, events);
+    const { child, run } = startInjectedRun(parent, events);
+
+    parent.emit(signal);
+
+    assert.deepEqual(events, ['kill-tree:4242', 'release']);
+    // Exactly one re-raise, by the slot-release handler; ours did not double it.
+    assert.deepEqual(parent.raised, [{ pid: 9999, signal }]);
+    assert.equal(parent.listenerCount(signal), 0, 'both handlers removed themselves');
+    child.emit('close', null);
+    await run;
+  });
+}
+
+test('parent SIGINT with no other listener: the runner re-raises it itself so the default exit still happens', async () => {
+  const parent = new FakeParent();
+  const killed: string[] = [];
+  const { child, run } = startInjectedRun(parent, killed);
+  parent.emit('SIGINT');
+  assert.deepEqual(killed, ['kill-tree:4242']);
+  assert.deepEqual(parent.raised, [{ pid: 9999, signal: 'SIGINT' }]);
+  child.emit('close', null);
+  await run;
+});
+
+test('parent exit while the child is live kills the tree', async () => {
+  const parent = new FakeParent();
+  const killed: string[] = [];
+  const { child, run } = startInjectedRun(parent, killed);
+  parent.emit('exit', 0);
+  assert.deepEqual(killed, ['kill-tree:4242']);
+  assert.deepEqual(parent.raised, [], 'exit is not re-raised');
+  child.emit('close', null);
+  await run;
+});
+
+test('parent handlers are deregistered once the child finishes, and a later signal kills nothing', async () => {
+  const parent = new FakeParent();
+  const killed: string[] = [];
+  const { child, run } = startInjectedRun(parent, killed);
+  for (const event of [...PARENT_TERMINATION_SIGNALS, 'exit']) {
+    assert.equal(parent.listenerCount(event), 1, `${event} handler installed while the child is live`);
+  }
+  child.emit('close', 0);
+  const result = await run;
+  assert.equal(result.ok, true);
+  for (const event of [...PARENT_TERMINATION_SIGNALS, 'exit']) {
+    assert.equal(parent.listenerCount(event), 0, `${event} handler removed after close`);
+  }
+  assert.deepEqual(killed, []);
+});
+
+// ── real-process drivers (P1 on POSIX, P2 everywhere) ───────────────────────
+
+const TSX_CLI = createRequire(path.join(process.cwd(), 'noop.js')).resolve('tsx/cli');
+const PROCESS_TREE_URL = pathToFileURL(path.join(process.cwd(), 'scripts', 'ops', 'process-tree.ts')).href;
+
+// Runs the orphaning fixture under runBoundedCommand in its own node process,
+// with the real `process` as parent, and writes the result to a file.
+const DRIVER_SOURCE = `
+import fs from 'node:fs';
+// process-tree.ts may load as CommonJS (no "type": "module"), so take the
+// named export from whichever shape the loader produced.
+const loaded = await import(${JSON.stringify(PROCESS_TREE_URL)});
+const { runBoundedCommand } = loaded.runBoundedCommand ? loaded : loaded.default;
+const [mode, fixture, pidFile, resultFile] = process.argv.slice(2);
+const refuse = mode === 'refuse-kill';
+const result = await runBoundedCommand('node', [fixture, pidFile], {
+  timeoutMs: refuse ? 2_000 : 600_000,
+  postKillGraceMs: 500,
+  deps: refuse ? { killTree: () => 'kill refused (injected)' } : {},
+});
+fs.writeFileSync(resultFile, JSON.stringify(result));
+`;
+
+function startDriver(mode: 'refuse-kill' | 'long') {
+  const fixture = makeFixture();
+  const driver = path.join(fixture.dir, 'driver.mts');
+  const resultFile = path.join(fixture.dir, 'result.json');
+  fs.writeFileSync(driver, DRIVER_SOURCE, 'utf8');
+  const proc = spawn(process.execPath, [TSX_CLI, driver, mode, fixture.script, fixture.pidFile, resultFile], {
+    cwd: process.cwd(),
+    stdio: 'ignore',
+  });
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    proc.on('exit', (code, signal) => resolve({ code, signal }));
+  });
+  return { fixture, proc, exited, resultFile };
+}
+
+async function withinMs<T>(promise: Promise<T>, ms: number): Promise<T | 'timeout'> {
+  let handle: NodeJS.Timeout | undefined;
+  const timer = new Promise<'timeout'>((resolve) => {
+    handle = setTimeout(() => resolve('timeout'), ms);
+  });
+  try {
+    return await Promise.race([promise, timer]);
+  } finally {
+    clearTimeout(handle);
+  }
+}
+
+test('grace expiry really bounds the CLI: with the tree kill refused, the parent process still exits', async () => {
+  const { fixture, proc, exited, resultFile } = startDriver('refuse-kill');
+  let pids: { child: number; grandchild: number } | null = null;
+  try {
+    assert.ok(await waitFor(() => readPids(fixture.pidFile) !== null, 15_000), 'fixture should record its pids');
+    pids = readPids(fixture.pidFile)!;
+    const outcome = await withinMs(exited, 30_000);
+    assert.notEqual(outcome, 'timeout', 'the driver must exit even though its child tree was never killed');
+    assert.deepEqual(outcome, { code: 0, signal: null });
+    const result = JSON.parse(fs.readFileSync(resultFile, 'utf8')) as { timedOut: boolean; detail: string };
+    assert.equal(result.timedOut, true);
+    assert.match(result.detail, /kill refused \(injected\)/);
+    assert.match(result.detail, /stdout\/stderr destroyed and child unref'd/);
+    assert.equal(isAlive(pids.grandchild), true, 'the refused kill really left the tree running');
+  } finally {
+    if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+    if (pids) killProcessTree(pids.child);
+    cleanup(pids, fixture.dir);
+  }
+});
+
+// A real Ctrl-C cannot be reproduced on win32: process.kill(pid, 'SIGINT')
+// there terminates the target unconditionally without running its handlers,
+// and console control events cannot be sent to a windowless child. The
+// injected tests above cover the handler logic on every platform.
+test(
+  'POSIX: SIGINT to the parent kills the detached baseline group before the parent dies',
+  { skip: process.platform === 'win32' ? 'real signal delivery to handlers is not possible on win32' : false },
+  async () => {
+    const { fixture, proc, exited } = startDriver('long');
+    let pids: { child: number; grandchild: number } | null = null;
+    try {
+      assert.ok(await waitFor(() => readPids(fixture.pidFile) !== null, 15_000), 'fixture should record its pids');
+      pids = readPids(fixture.pidFile)!;
+      proc.kill('SIGINT');
+      const outcome = await withinMs(exited, 15_000);
+      assert.notEqual(outcome, 'timeout', 'the parent must still terminate on SIGINT');
+      assert.deepEqual(outcome, { code: null, signal: 'SIGINT' });
+      assert.ok(await waitFor(() => !isAlive(pids!.grandchild), 5_000), 'grandchild must be gone');
+      assert.ok(await waitFor(() => !isAlive(pids!.child), 5_000), 'child must be gone');
+    } finally {
+      if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+      cleanup(pids, fixture.dir);
+    }
+  },
+);
