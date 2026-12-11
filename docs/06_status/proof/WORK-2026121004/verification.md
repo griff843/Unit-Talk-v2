@@ -19,7 +19,7 @@ result: not_run
 
 This lane is a proposal only. Each box can be checked against the diff.
 
-- [x] `docs/06_status/proof/WORK-2026121004/PB2_CI_BASELINE_EVIDENCE.md` exists. Its sections are: problem, current behaviour with code references, proposed design, trust argument, failure modes, alternatives, rollback, implementation outline, and decision requested.
+- [x] `docs/06_status/proof/WORK-2026121004/PB2_CI_BASELINE_EVIDENCE.md` exists. It carries the amended architecture scope, with these sections: objective; current behaviour with code references; design (resolver, provenance, invalidation key, waiver means no execution, bounded execution with INFRA, journal-not-authority recovery, Agent-OS reuse); trust argument; failure modes; alternatives; coordination; rollout as four slices; rollback; decision requested.
 - [x] The PR carries a PM disposition request (an issue comment on #1903).
 - [x] An exact-head Codex review was requested with `@codex review` on the PR head. Its result is recorded on the PR.
 - [x] No change to `scripts/**`, `.github/**`, `.lane/**` or any policy document. The diff against `origin/main` is exactly four paths: this lane's sync file, its manifest, and two files in its own proof directory.
