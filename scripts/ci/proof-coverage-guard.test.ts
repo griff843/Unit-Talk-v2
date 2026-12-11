@@ -13,7 +13,8 @@ const OTHER_MIGRATION = 'supabase/migrations/20261010180000_unrelated_change.sql
 
 /** Returns the `run: |` body of the named workflow step, dedented. */
 function stepRunBody(stepName: string): string {
-  const lines = readFileSync(WORKFLOW_PATH, 'utf8').replace(/^\uFEFF/, '').split('\n');
+  // The checkout may carry CRLF (core.autocrlf on Windows); the committed workflow is LF.
+  const lines = readFileSync(WORKFLOW_PATH, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
   const start = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
   assert.notEqual(start, -1, `workflow step not found: ${stepName}`);
   const runIdx = lines.findIndex((line, i) => i > start && line.trim() === 'run: |');
@@ -41,8 +42,10 @@ function runStep(stepName: string, changed: string[], sensitiveOutput = ''): Ste
     const outputPath = path.join(dir, 'github-output');
     writeFileSync(changedPath, changed.join('\n') + '\n');
     writeFileSync(outputPath, '');
+    // Spliced into bash source, so use forward slashes: bash reads a Windows
+    // backslash as an escape. Git Bash accepts C:/... paths; a no-op on POSIX.
     const script = stepRunBody(stepName)
-      .replaceAll('/tmp/changed.txt', changedPath)
+      .replaceAll('/tmp/changed.txt', changedPath.split(path.sep).join('/'))
       .replaceAll('${{ steps.sensitive.outputs.sensitive }}', sensitiveOutput);
     const result = spawnSync('bash', ['-e', '-c', script], {
       env: { ...process.env, GITHUB_OUTPUT: outputPath },

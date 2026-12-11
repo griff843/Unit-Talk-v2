@@ -2217,7 +2217,9 @@ const REPO_ROOT_1783 = ((): string => {
   return dir;
 })();
 
-const TSX_BIN = path.join(REPO_ROOT_1783, 'node_modules/.bin/tsx');
+// Run tsx's CLI under this node directly: node_modules/.bin/tsx is a POSIX shell
+// shim (tsx.cmd on Windows) that Windows cannot spawn without a shell.
+const TSX_CLI = path.join(REPO_ROOT_1783, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
 interface IdentityFixture {
   repoRoot: string;
@@ -2279,7 +2281,7 @@ function runIdentityCli(proofDir: string, withEvidence = true): {
   if (withEvidence) argv.push('--evidence', path.join(proofDir, 'evidence.json'));
   // The tsx binary is resolved absolutely: `pnpm exec` refuses to run from the
   // fixture repo, which is deliberately outside this workspace.
-  const run = spawnSync(TSX_BIN, argv, { encoding: 'utf8', cwd: REPO_ROOT_1783 });
+  const run = spawnSync(process.execPath, [TSX_CLI, ...argv], { encoding: 'utf8', cwd: REPO_ROOT_1783 });
   return {
     status: run.status ?? -1,
     result: run.status === 0 ? JSON.parse(run.stdout) : null,
@@ -2289,8 +2291,9 @@ function runIdentityCli(proofDir: string, withEvidence = true): {
 /** Runs proof-binding-validator exactly as migration-reversibility-gate.yml runs it. */
 function runBindingValidator(fixture: IdentityFixture): { status: number; output: string } {
   const run = spawnSync(
-    TSX_BIN,
+    process.execPath,
     [
+      TSX_CLI,
       path.join(REPO_ROOT_1783, 'scripts/ci/proof-binding-validator.ts'),
       '--proof-dir',
       path.relative(fixture.repoRoot, fixture.proofDir),
@@ -2490,11 +2493,11 @@ test('the CLI refuses to run without an explicit phase rather than defaulting to
       '--evidence',
       path.join(fixture.proofDir, 'evidence.json'),
     ];
-    const run = spawnSync(TSX_BIN, argv, { encoding: 'utf8', cwd: REPO_ROOT_1783 });
+    const run = spawnSync(process.execPath, [TSX_CLI, ...argv], { encoding: 'utf8', cwd: REPO_ROOT_1783 });
     assert.equal(run.status, 2, 'a missing --phase must be an error, never a default');
     assert.match(run.stderr, /--phase is required/);
     for (const bad of ['', 'premerge', 'PRE-MERGE', 'unmerged']) {
-      const r = spawnSync(TSX_BIN, [...argv, '--phase', bad], { encoding: 'utf8', cwd: REPO_ROOT_1783 });
+      const r = spawnSync(process.execPath, [TSX_CLI, ...argv, '--phase', bad], { encoding: 'utf8', cwd: REPO_ROOT_1783 });
       assert.equal(r.status, 2, `--phase ${JSON.stringify(bad)} must be rejected`);
     }
   } finally {
