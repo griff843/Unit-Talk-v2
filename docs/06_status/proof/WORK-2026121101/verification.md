@@ -22,13 +22,14 @@ result: pass
 - [x] tier-c-path-guard classifies drive-letter paths (`C:\`, `c:/`, `/c/`) case-insensitively and denies absolute paths it cannot place.
 - [x] Normal deny and normal allow behaviour is unchanged for all three hooks.
 - [x] Mutation control: with each hook reverted to origin/main, its fail-closed tests fail.
+- [x] Independent review B1 fixed: non-canonical Tier C paths (./, .., //, upper-cased tail on Windows, relative x/../) deny; with the pre-fix hooks the regression tests fail (3 tier-c tests).
 
 ## EVIDENCE:
 
 ```
 $ npx tsx --test scripts/ops/workflow-hardening.test.ts      (Windows host)
-ℹ tests 118
-ℹ pass 118
+ℹ tests 119
+ℹ pass 119
 ℹ fail 0
 ℹ skipped 0
 
@@ -38,10 +39,13 @@ bash-safety-guard reverted to main:   pass 1, fail 2  (python stubs exit 49; bro
 pre-proof-validator reverted to main: pass 2, fail 3  (python stubs; broken node / malformed payload; drive-colon wrapped commit)
 tier-c-path-guard reverted to main:   pass 1, fail 3  (drive-letter paths; python stubs; broken node / malformed payload)
 (the passing cases are the normal allow/deny tests, which must pass on both versions)
+
+$ mutation for review B1: hook-input.mjs and tier-c-path-guard.sh at the pre-fix PR head b4a5466
+tier-c-path-guard tests: pass 2, fail 3 (malformed/array payload; dot segments in relative paths; drive-letter and non-canonical paths)
 ```
 
 ## Verification
-- [x] workflow-hardening.test.ts: 118/118 on the Windows host
+- [x] workflow-hardening.test.ts: 119/119 on the Windows host
 - [x] mutation control above
 - [ ] `pnpm test` / `pnpm verify`: delegated to CI `verify` on the PR (Windows host `pnpm test` is not yet green; preflight PB2 waived at T3)
 
