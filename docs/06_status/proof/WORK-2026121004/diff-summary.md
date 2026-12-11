@@ -7,7 +7,7 @@ Lane type: governance
 Branch: claude/work-2026121004-pb2-ci-baseline-proposal
 PR URL: https://github.com/griff843/Unit-Talk-v2/pull/1903
 Head SHA: 170a7b223e90ce0e5de5895f400fe3f579ff060f (last commit before this proof refresh)
-Merge SHA: N/A
+Merge SHA: ce8f5c103bf563ae5ee7a921a6feb2117a3e28ab
 Diff base: feaee2f7d080465443b3a3272f188319f2eeba77 (origin/main merge-base)
 Diff target: 170a7b223e90ce0e5de5895f400fe3f579ff060f
 
@@ -39,4 +39,4 @@ A	docs/06_status/proof/WORK-2026121004/verification.md
 
 ## SHA Binding
 Head SHA: 170a7b223e90ce0e5de5895f400fe3f579ff060f
-Merge SHA: N/A
+Merge SHA: ce8f5c103bf563ae5ee7a921a6feb2117a3e28ab
