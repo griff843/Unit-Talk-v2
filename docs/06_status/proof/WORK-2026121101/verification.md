@@ -24,6 +24,8 @@ result: pass
 - [x] Mutation control: with each hook reverted to origin/main, its fail-closed tests fail.
 - [x] Independent review B1 fixed: non-canonical Tier C paths (./, .., //, upper-cased tail on Windows, relative x/../) deny; with the pre-fix hooks the regression tests fail (3 tier-c tests).
 - [x] Independent re-review B2 fixed: device-namespace, root-relative, drive-relative, NTFS-stream and subdirectory-relative spellings deny; pnpm workspace links are matched as their target. With the previous hook-input.mjs the regression tests fail (2 tier-c tests).
+- [x] Independent review B3 fixed: a planted or nested .git no longer hides a Tier C path; git failure under a .git ancestor denies, and the path is classified against every enclosing root. With the previous hook the regression test fails.
+- [x] scripts/ops/proof-check.test.ts: mutated hook copies now carry hook-input.mjs and resolve-python.sh (Linux verify failure at b4a5466: Cannot find module .../hook-input.mjs). Outside the declared lock; scope-override/v1 requested from PM.
 
 ## EVIDENCE:
 
@@ -48,6 +50,13 @@ $ hook tests at this head: npx tsx --test --test-name-pattern="^(bash-safety-gua
 tests 13, pass 13, fail 0
 $ mutation for re-review B2: hook-input.mjs at 1cda9da
 tier-c-path-guard tests: pass 3, fail 2 (relative/subdirectory/link cases; device, root-relative, drive-relative and stream spellings)
+
+$ full file at the B3 head: npx tsx --test scripts/ops/workflow-hardening.test.ts
+tests 120, pass 120, fail 0
+$ mutation for review B3: tier-c-path-guard.sh at 1092390
+"a planted or nested .git ...": pass 0, fail 1
+$ npx tsx --test scripts/ops/proof-check.test.ts (Windows, with this PR's hooks)
+tests 57, pass 57, fail 0
 ```
 
 ## Verification
