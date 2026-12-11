@@ -30,6 +30,7 @@ import {
   assertCoverageReconciles,
   computeTrackOnlyCoverage,
   lifecycleBucket,
+  MARKET_NOT_RECORDED,
   NO_FAILING_PRECONDITION,
   SPORT_NOT_RECORDED,
   type CoveragePick,
@@ -913,6 +914,24 @@ test('coverage: quantity, diversity, lifecycle partition, blockers and provenanc
   assert.deepEqual(coverage.openBlockers.counts, [{ key: NO_FAILING_PRECONDITION, count: 1 }, { key: 'event_completed', count: 1 }]);
   assert.deepEqual(coverage.resultProvenance.counts, [{ key: 'operator', count: 4 }, { key: 'none', count: 2 }]);
   assert.equal(coverage.deliveryViolations, 1);
+});
+
+test('coverage: blank keys get named buckets, and cappers match statsByCapper keys', () => {
+  const picks = [
+    coveragePick({ market: '' }),
+    coveragePick({ market: '   ', sport: '' }),
+    coveragePick({ capperId: null }),
+  ];
+  const coverage = computeTrackOnlyCoverage(picks);
+  assert.deepEqual(coverage.markets.counts, [{ key: MARKET_NOT_RECORDED, count: 2 }, { key: 'moneyline', count: 1 }]);
+  assert.deepEqual(coverage.sports.counts, [{ key: 'MLB', count: 2 }, { key: SPORT_NOT_RECORDED, count: 1 }]);
+  const statsKeys = [...partitionByCapper(picks.map((pick) => statsPick({ capperId: pick.capperId }))).keys()].sort();
+  assert.deepEqual(coverage.cappers.counts.map((entry) => entry.key).sort(), statsKeys);
+});
+
+test('coverage: ties sort by code point, independent of locale', () => {
+  const coverage = computeTrackOnlyCoverage([coveragePick({ market: 'b' }), coveragePick({ market: 'B' }), coveragePick({ market: 'a' })]);
+  assert.deepEqual(coverage.markets.counts.map((entry) => entry.key), ['B', 'a', 'b']);
 });
 
 test('coverage: an empty cohort has no completion rate, not 0%', () => {

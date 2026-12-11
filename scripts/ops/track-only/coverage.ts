@@ -13,6 +13,7 @@ import type { TrackOnlyPickReport } from '../track-only-report.ts';
 import { UNATTRIBUTED_CAPPER } from './stats.ts';
 
 export const SPORT_NOT_RECORDED = '(sport not recorded)';
+export const MARKET_NOT_RECORDED = '(market not recorded)';
 export const NO_FAILING_PRECONDITION = '(no failing precondition)';
 
 export type CoveragePick = Pick<
@@ -55,7 +56,8 @@ export function tally(keys: readonly string[]): CoverageTally {
     distinct: counts.size,
     counts: [...counts]
       .map(([key, count]) => ({ key, count }))
-      .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)),
+      // Code-point order, not localeCompare: the same cohort sorts the same on every machine.
+      .sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
   };
 }
 
@@ -99,9 +101,11 @@ export function computeTrackOnlyCoverage(picks: readonly CoveragePick[]): TrackO
   };
   const coverage: TrackOnlyCoverage = {
     picks: size,
-    cappers: tally(picks.map((pick) => recorded(pick.capperId) ?? UNATTRIBUTED_CAPPER)),
+    // Keyed exactly as `partitionByCapper` (stats.ts) keys `statsByCapper`, so the two
+    // capper views in one report always name the same buckets.
+    cappers: tally(picks.map((pick) => pick.capperId ?? UNATTRIBUTED_CAPPER)),
     sports: tally(picks.map((pick) => recorded(pick.sport) ?? SPORT_NOT_RECORDED)),
-    markets: tally(picks.map((pick) => pick.market)),
+    markets: tally(picks.map((pick) => recorded(pick.market) ?? MARKET_NOT_RECORDED)),
     lifecycle,
     completion: {
       completed: lifecycle.settled,
