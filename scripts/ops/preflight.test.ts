@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CheckResult, PreflightToken } from './shared.js';
+import type { CheckResult, PreflightBaselineCache, PreflightToken } from './shared.js';
 import {
   ROOT,
   PREFLIGHT_RESULT_SCHEMA_PATH,
@@ -30,7 +30,13 @@ import {
   readCommittedWorkOrder,
   runLinearChecks,
   runT1Checks,
+  runBaselineChecks,
+  resolveWaivers,
+  findNonWaivableSkips,
+  WAIVABLE_CHECKS,
+  SUBSTITUTE_EVIDENCE,
 } from './preflight.js';
+import type { BaselineDeps } from './preflight.js';
 import { DEFAULT_HARD_DEADLINE_MS, DEFAULT_VERIFY_SEMAPHORE_DIR } from './verify-semaphore.js';
 
 test('preflight schema dependencies exist', () => {
@@ -945,4 +951,165 @@ test('UTV2-1884: the fast path only skips the local duplicate, never a CI obliga
   const source = fs.readFileSync(path.join(ROOT, 'scripts/ops/preflight.ts'), 'utf8');
   assert.match(source, /PB1 skipped via T3 docs-only fast path; CI\/pnpm verify remains required before PR/);
   assert.match(source, /PB2 skipped via T3 docs-only fast path; CI\/pnpm verify remains required before PR/);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121007: a waiver means the check is not executed.
+// ---------------------------------------------------------------------------
+
+type BaselineRun = {
+  commands: string[];
+  slotsAcquired: number;
+  slotsReleased: number;
+  sink: ReturnType<typeof collectChecks>;
+  result: Awaited<ReturnType<typeof runBaselineChecks>>;
+};
+
+const runBaselineWith = async (
+  waived: ReadonlySet<string>,
+  cache: PreflightBaselineCache | null = null,
+): Promise<BaselineRun> => {
+  const sink = collectChecks();
+  const commands: string[] = [];
+  let slotsAcquired = 0;
+  let slotsReleased = 0;
+  const deps: BaselineDeps = {
+    runCommand: (command, args) => {
+      commands.push([command, ...args].join(' '));
+      return { ok: true, stdout: '', detail: `${command} ${args.join(' ')} passed` };
+    },
+    acquireVerifySlot: (() => {
+      slotsAcquired += 1;
+      return {
+        slot: 0,
+        max_concurrent: 1,
+        waited_ms: 0,
+        reaped: [],
+        heartbeat: () => null,
+        release: () => {
+          slotsReleased += 1;
+        },
+      };
+    }) as unknown as BaselineDeps['acquireVerifySlot'],
+  };
+  const result = await runBaselineChecks(
+    'WORK-2026121007',
+    'claude/work-2026121007-test',
+    'T3',
+    false,
+    false,
+    'a'.repeat(40),
+    cache,
+    [],
+    sink.addCheck,
+    waived,
+    deps,
+  );
+  return { commands, slotsAcquired, slotsReleased, sink, result };
+};
+
+test('WORK-2026121007: a waived PB2 never invokes the test runner; PB1 still runs', async () => {
+  const run = await runBaselineWith(new Set(['PB2']));
+  assert.deepEqual(run.commands, ['pnpm type-check'], 'only the type-check may run when PB2 is waived');
+  assert.equal(run.sink.byId('PB1')?.status, 'pass');
+  assert.equal(run.sink.byId('PB2'), undefined, 'a waived PB2 emits no executed result');
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined, 'no test-pass time is cached for a test that did not run');
+  assert.ok(run.result.updatedCache?.type_check_passed_at, 'the PB1 pass is still cached');
+  assert.equal(run.slotsReleased, run.slotsAcquired, 'the verify slot is still released');
+});
+
+test('WORK-2026121007: a waived PB2 never inherits a test pass cached for another HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), {
+    head_sha: 'b'.repeat(40),
+    type_check_passed_at: '2026-12-09T00:00:00.000Z',
+    tests_passed_at: '2026-12-09T00:00:00.000Z',
+  });
+  assert.equal(run.result.updatedCache?.head_sha, 'a'.repeat(40));
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined);
+});
+
+test('WORK-2026121007 control: without a waiver the same seam does run pnpm test', async () => {
+  const run = await runBaselineWith(new Set());
+  assert.deepEqual(run.commands, ['pnpm type-check', 'pnpm test']);
+  assert.equal(run.sink.byId('PB2')?.status, 'pass');
+});
+
+test('WORK-2026121007: a T3 PB2 waiver is recorded up front with its reason and executed:false', () => {
+  const runAt = '2026-12-10T00:00:00.000Z';
+  const resolution = resolveWaivers('T3', ['PB2'], 'CI verify is green on this base', runAt);
+  assert.deepEqual(resolution.refused, []);
+  assert.deepEqual([...resolution.waived], ['PB2']);
+  assert.deepEqual(resolution.waivers, [
+    { check_id: 'PB2', reason: 'CI verify is green on this base', waived_at: runAt, executed: false },
+  ]);
+  assert.equal(resolution.checks.length, 1);
+  assert.equal(resolution.checks[0]!.id, 'PB2');
+  assert.equal(resolution.checks[0]!.status, 'waived');
+  assert.match(resolution.checks[0]!.detail, /not executed/);
+  assert.match(resolution.checks[0]!.detail, /CI verify is green on this base/);
+  assert.equal(resolveVerdict(resolution.checks), 'PASS', 'a waived record alone does not fail the verdict');
+});
+
+test('WORK-2026121007: T2 --skip PB2 is still rejected, and nothing is waived for it', () => {
+  assert.deepEqual(findNonWaivableSkips('T2', ['PB2']), ['PB2']);
+  assert.deepEqual(findNonWaivableSkips('T1', ['PB2', 'PL4', 'PE3']), ['PB2', 'PL4']);
+  assert.deepEqual(findNonWaivableSkips('T3', ['PB2', 'PG3']), []);
+  const resolution = resolveWaivers('T2', ['PB2'], 'reason', '2026-12-10T00:00:00.000Z');
+  assert.deepEqual(resolution.refused, ['PB2']);
+  assert.equal(resolution.waived.size, 0);
+  assert.deepEqual(resolution.waivers, []);
+
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  assert.match(
+    source,
+    /const invalidSkips = findNonWaivableSkips\(tier, requestedSkips\);\s+if \(invalidSkips\.length > 0\) \{[\s\S]{0,200}?id: 'PS2'/,
+    'PS2 must still refuse non-waivable skips with the same helper',
+  );
+});
+
+test('WORK-2026121007: waivers are resolved before any check executes', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  const resolveAt = source.indexOf('const resolvedWaivers = resolveWaivers(');
+  const firstCheckAt = source.indexOf('const env = runEnvCheck(');
+  assert.ok(resolveAt > 0 && firstCheckAt > 0);
+  assert.ok(resolveAt < firstCheckAt, 'resolveWaivers must run before the first check');
+  assert.doesNotMatch(source, /function applyWaivers\(/, 'the after-the-fact fail-to-waived conversion is gone');
+});
+
+test('WORK-2026121007: the waivable sets and SUBSTITUTE_EVIDENCE encode exactly today\'s policy', () => {
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(WAIVABLE_CHECKS).map(([tier, ids]) => [tier, [...ids].sort()])),
+    { T1: ['PE3'], T2: ['PE3', 'PL4'], T3: ['PB2', 'PE3', 'PG3', 'PL4', 'PR7'] },
+    'no tier\'s waivable set may change in this slice',
+  );
+  for (const tier of ['T1', 'T2', 'T3'] as const) {
+    assert.deepEqual(
+      Object.keys(SUBSTITUTE_EVIDENCE[tier]).sort(),
+      [...WAIVABLE_CHECKS[tier]].sort(),
+      `${tier}: SUBSTITUTE_EVIDENCE must cover exactly the waivable checks`,
+    );
+    for (const rule of Object.values(SUBSTITUTE_EVIDENCE[tier])) {
+      assert.equal(rule, 'bare_waiver', `${tier}: a bare waiver is accepted wherever it is accepted today`);
+    }
+  }
+});
+
+test('WORK-2026121007: a waived PL4 is not evaluated for a WORK identity', async () => {
+  const sink = collectChecks();
+  const issueId = 'WORK-2026099901';
+  const emptyCriteria = VALID_WORK_ORDER.replace('- the thing is done\n', '');
+  await runLinearChecks(
+    issueId,
+    'T2',
+    null,
+    ['README.md'],
+    false,
+    sink.addCheck,
+    false,
+    '',
+    (id) => (id === issueId ? emptyCriteria : null),
+    new Set(['PL4']),
+  );
+  assert.equal(sink.byId('PL4'), undefined, 'a waived PL4 emits no evaluated result');
+  assert.equal(sink.byId('PL1')?.status, 'pass', 'the other PL checks still run');
 });

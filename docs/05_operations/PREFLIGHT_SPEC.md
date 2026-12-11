@@ -219,7 +219,7 @@ Top-level verdicts:
 - `INFRA` — one or more `infra_error` results; token is not written, stale token not touched
 - `NOT_APPLICABLE` — Linear issue is not in a startable state or tier label is missing; token is not written
 
-**Waivable checks (T3 only):** `PB2`, `PG3`, `PL4`, `PR7`. Waivers require `--skip <id> --waiver-reason "<text>"`. Each waiver is recorded in the token under `waivers[]` with reason + timestamp, visible to `lane-start` and appearing in the daily digest. Waivers do not suppress check execution — they downgrade a `fail` to `waived` and the check detail remains in the output.
+**Waivable checks (T3 only):** `PB2`, `PG3`, `PL4`, `PR7`. Waivers require `--skip <id> --waiver-reason "<text>"`. Each waiver is recorded in the token under `waivers[]` with reason + timestamp, visible to `lane-start` and appearing in the daily digest. Waivers are resolved before any check runs (WORK-2026121007): a validly requested waiver is recorded up front, the waived check is not executed, and it appears as `waived` with detail `<ID> not executed: waived before execution (waived: <reason>)` and a `waivers[]` entry carrying `executed: false`. Which checks are waivable is set by `WAIVABLE_CHECKS` in `scripts/ops/preflight.ts`; `SUBSTITUTE_EVIDENCE` there states, per tier and check, whether a bare waiver suffices (today it does wherever a waiver is accepted).
 
 **Nothing is waivable on T1.** T2 may waive only `PL4`.
 
