@@ -24,7 +24,7 @@ The fixture and staging verdicts in that file are code-path evidence only. They 
 |---|---|---|
 | Provider | SGO Pro only (`PROVIDER_AUTHORITY_LOCK.md`) | Rookie has no Pinnacle, so no valid CLV |
 | Leagues | `UNIT_TALK_INGESTOR_LEAGUES` = one league in season (for example `NBA`) | Smallest real feed that exercises props and game lines |
-| Cadence | `UNIT_TALK_INGESTOR_OFFPEAK_POLL_MS=300000`, `UNIT_TALK_INGESTOR_PEAK_POLL_MS=300000` | One cycle every five minutes; at most 288 cycles a day |
+| Cadence | `UNIT_TALK_INGESTOR_POLL_MS=300000` with `UNIT_TALK_INGESTOR_SCHEDULING_ENABLED` unset | One cycle every five minutes; at most 288 cycles a day. (Corrected 2026-12-11: the PEAK/OFFPEAK variables this row named apply only when scheduling is enabled, and the scheduling default peak cadence is 30 s.) |
 | Pages per fetch | Code ceiling `MAX_SGO_PAGINATION_PAGES=100` at `SGO_EVENTS_PAGE_LIMIT=100` (`sgo-fetcher.ts`, `sgo-request-contract.ts`) | Upper bound per paginated fetch, not per cycle (see below) |
 | Delivery | All four targets stay kill-switched; picks stay Track Only | Reactivation proves data, not delivery |
 | Duration | Seven days, then stop and read the evidence | Enough for real closing lines on settled games |
@@ -33,10 +33,18 @@ The fixture and staging verdicts in that file are code-path evidence only. They 
 
 These are four separate things. Only the first is known.
 
-1. **Code upper bound (arithmetic, not a measurement).** One paginated fetch is capped at 100 pages x 100 objects = 10,000 objects. One fetch per five-minute cycle would give 12 x 10,000 = 120,000 objects an hour and 288 x 10,000 = 2,880,000 a day. A cycle actually makes at least two paginated fetches per league: `odds` (`fetchAndPairSGOProps`) and `results` (`fetchSGOResultsWithTelemetry`), both in `sgo-fetcher.ts`. It can also run finalized-event repolls (`runFinalizedRepollsForCycle`), which this plan has not bounded. So the per-cycle ceiling is at least 20,000 objects: at least 240,000 an hour and 5,760,000 a day before repolls, retries and key probes. That is close to the plan caps of 300,000 objects an hour and 7,000,000 a day (`PROVIDER_KNOWLEDGE_BASE.md` §1.2), not orders of magnitude below them. The 2026-12-08 version of this plan said "orders of magnitude under" those caps. That was wrong.
+1. **Code upper bound (arithmetic, not a measurement).** One paginated fetch is capped at 100 pages x 100 objects = 10,000 objects. One fetch per five-minute cycle would give 12 x 10,000 = 120,000 objects an hour and 288 x 10,000 = 2,880,000 a day. A cycle actually makes at least two paginated fetches per league: `odds` (`fetchAndPairSGOProps`) and `results` (`fetchSGOResultsWithTelemetry`), both in `sgo-fetcher.ts`. It can also run finalized-event repolls (`runFinalizedRepollsForCycle`), which this plan has not bounded. So the per-cycle ceiling is at least 20,000 objects: at least 240,000 an hour and 5,760,000 a day before repolls, retries and key probes. SGO's published defaults (https://sportsgameodds.com/docs/info/rate-limiting, checked by the PM on 2026-12-11) are 3,000,000 objects a day, 300,000 objects an hour and 50,000 requests an hour, and an account's own limits can differ. So the daily ceiling here is nearly twice the default daily limit. The 7,000,000-a-day figure this plan took from `PROVIDER_KNOWLEDGE_BASE.md` §1.2 does not match the vendor's published default; the account's actual limits are unverified. The 2026-12-08 version of this plan said "orders of magnitude under" those caps. That was wrong.
 2. **Expected usage: unmeasured.** One in-season league likely returns far fewer than 100 pages per fetch, but nothing here measures it. The first real figure would come from `/v2/account/usage` early in a reactivation.
-3. **Monitoring and stop-rule enforcement: not proven.** No code enforces an object or credit budget. `sgoUsage` is read each cycle, but nothing compares it to a threshold or halts ingestion. A daily read cannot enforce a 10%-of-daily-cap stop (700,000 objects), because the upper bound above could cross that in about three hours. A real stop rule needs a lower code ceiling or an automated budget check. Either one is a runtime change that this docs-only lane does not make or authorize.
+3. **Monitoring and stop-rule enforcement: not proven.** No code enforces an object or credit budget. `sgoUsage` is read each cycle, but nothing compares it to a threshold or halts ingestion. A daily read cannot enforce a 10%-of-daily-limit stop (300,000 objects at the published default), because the upper bound above could cross that in about an hour and a quarter. A real stop rule needs a lower code ceiling or an automated budget check. Either one is a runtime change that this docs-only lane does not make or authorize.
 4. **Actual cost and plan terms: Griff's decision, unverified.** SGO bills per event object returned. The price, and whether the caps are hard limits or overage charges, have not been checked against current SGO terms. This plan proposes no budget and does not claim the usage cost is zero.
+
+## Required before any activation decision (added 2026-12-11, PM 7638765638)
+
+1. **Enforced budget in code.** Work order WORK-2026121119 (prepared on branch `claude/work-2026121119-sgo-usage-budget`, not admitted) sets request and object limits from the account's own limits with conservative headroom. It counts every page, retry and finalized repoll. It refuses to start without the limits or with a second instance, stops before the page that would cross a limit, and halts on the account-usage check. Offline boundary tests come with it. It was renamed from WORK-2026121005 because of the id collision in issue #1906.
+2. **Smaller coverage and adaptive cadence first.** Coverage is the lever: one league, and fewer markets if that league alone approaches the budget. The cadence backs off when the hour's budget runs short. Buying higher limits is not part of this plan.
+3. **Account terms read from the account.** Its actual daily, hourly and request limits, whether overage is billed or refused, and the price. These are Griff's.
+
+The 179 offline fixtures Codex reports passing (and the counts in `provider-prerequisites-evidence.md`) are fixture evidence. They are not live grading or CLV evidence.
 
 ## How usage would be observed
 
@@ -62,6 +70,6 @@ Each step is a configuration change, not code, and none deletes data.
 
 ## Decisions this needs from Griff, in one place
 
-1. Whether and when to buy or renew SGO Pro, and which league to start with.
+1. Whether and when to buy or renew SGO Pro, which league to start with, and the account's actual limits and overage terms.
 2. Setting the key in production and dispatching the deploy that turns ingestion on.
 3. Whether the seven-day read-out is enough to call the provider prerequisites done.
