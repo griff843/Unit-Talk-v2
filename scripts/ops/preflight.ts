@@ -291,26 +291,7 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const addCheck = (
-    id: string,
-    status: CheckResult['status'],
-    detail: string,
-  ): void => {
-    // A check waived before execution already has its single `waived` record.
-    // Any later result for it (a skip line, or a site that is not gated) is
-    // dropped, never recorded -- except infra_error and blocked_by_containment,
-    // which a waiver never neutralised and which still fail closed.
-    if (waivedChecks.has(id) && status !== 'infra_error' && status !== 'blocked_by_containment') {
-      if (explain) {
-        process.stderr.write(`[WAIVED] ${id} result not recorded: waived before execution\n`);
-      }
-      return;
-    }
-    checks.push({ id, status, detail });
-    if (explain) {
-      process.stderr.write(`[${status.toUpperCase()}] ${id} ${detail}\n`);
-    }
-  };
+  const addCheck = createCheckRecorder(checks, () => waivedChecks, explain);
 
   try {
     validatePreflightSchemaDependencies();
@@ -592,7 +573,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     });
 }
 
-function runEnvCheck(
+export function runEnvCheck(
   envFilePath: string,
   tier: LaneTier,
   addCheck: (id: string, status: CheckResult['status'], detail: string) => void,
@@ -955,17 +936,20 @@ function readExistingBranchMetadata(targetRef: string, issueId: string): Existin
   }
 }
 
-function runRepoChecks(
+export function runRepoChecks(
   issueId: string,
   branch: string,
   addCheck: (id: string, status: CheckResult['status'], detail: string) => void,
   readmitExistingBranch = false,
   readmissionContext: ExistingBranchReadmissionContext | null = null,
   waivedChecks: ReadonlySet<string> = new Set(),
+  // Test seam (WORK-2026121007): lets a test observe that a waived PG3 never
+  // runs `git fetch origin main`. Production always uses the real `git`.
+  runGit: typeof git = git,
 ): void {
   addCheck('PG1', 'pass', 'git repo root resolved');
 
-  const status = git(['status', '--porcelain=v1', '--untracked-files=all']);
+  const status = runGit(['status', '--porcelain=v1', '--untracked-files=all']);
   if (!status.ok) {
     addCheck('PG2', 'infra_error', status.stderr || 'git status failed');
   } else if (status.stdout.trim().length > 0) {
@@ -982,13 +966,13 @@ function runRepoChecks(
 
   // WORK-2026121007: a PG3 waived before execution does not fetch or compare.
   // The fetch below feeds only PG3; readmission does its own fetch earlier.
-  const fetchMain = waivedChecks.has('PG3') ? null : git(['fetch', 'origin', 'main']);
+  const fetchMain = waivedChecks.has('PG3') ? null : runGit(['fetch', 'origin', 'main']);
   if (fetchMain === null) {
     // PG3 waived: not executed.
   } else if (!fetchMain.ok) {
     addCheck('PG3', 'fail', `failed to fetch origin/main: ${fetchMain.stderr || 'unknown error'}`);
   } else {
-    const compare = git(['rev-list', '--left-right', '--count', 'main...origin/main']);
+    const compare = runGit(['rev-list', '--left-right', '--count', 'main...origin/main']);
     if (!compare.ok || !compare.stdout) {
       addCheck('PG3', 'fail', `failed to compare main with origin/main: ${compare.stderr || 'unknown error'}`);
     } else {
@@ -1002,7 +986,7 @@ function runRepoChecks(
   }
 
   if (readmitExistingBranch) {
-    const currentBranch = git(['branch', '--show-current']);
+    const currentBranch = runGit(['branch', '--show-current']);
     if (!currentBranch.ok) {
       addCheck('PG4', 'fail', `failed to determine current branch: ${currentBranch.stderr || 'unknown error'}`);
     } else if (currentBranch.stdout !== 'main') {
@@ -1013,7 +997,7 @@ function runRepoChecks(
   } else if (!branchExists(branch)) {
     addCheck('PG4', 'pass', `branch ${branch} does not yet exist locally`);
   } else {
-    const currentBranch = git(['branch', '--show-current']);
+    const currentBranch = runGit(['branch', '--show-current']);
     if (!currentBranch.ok) {
       addCheck('PG4', 'fail', `failed to determine current branch: ${currentBranch.stderr || 'unknown error'}`);
     } else if (currentBranch.stdout !== branch) {
@@ -1036,7 +1020,7 @@ function runRepoChecks(
   } else if (!branchExists(branch)) {
     addCheck('PG5', 'pass', `branch ${branch} does not exist locally yet`);
   } else {
-    const relation = git(['rev-list', '--left-right', '--count', `main...${branch}`]);
+    const relation = runGit(['rev-list', '--left-right', '--count', `main...${branch}`]);
     if (!relation.ok || !relation.stdout) {
       addCheck('PG5', 'fail', `failed to compare ${branch} with main: ${relation.stderr || 'unknown error'}`);
     } else {
@@ -1080,7 +1064,7 @@ function runRepoChecks(
     }
   }
 
-  const hooksPath = git(['config', '--get', 'core.hooksPath']);
+  const hooksPath = runGit(['config', '--get', 'core.hooksPath']);
   const configuredHooksPath = hooksPath.stdout.trim();
   const hookRoot = configuredHooksPath
     ? path.isAbsolute(configuredHooksPath)
@@ -1101,8 +1085,8 @@ function runRepoChecks(
     addCheck('PG8', 'pass', 'no pre-commit hook present and hooks path is not bypassed');
   }
 
-  const userName = git(['config', '--get', 'user.name']);
-  const userEmail = git(['config', '--get', 'user.email']);
+  const userName = runGit(['config', '--get', 'user.name']);
+  const userEmail = runGit(['config', '--get', 'user.email']);
   if (!userName.ok || !userName.stdout || !userEmail.ok || !userEmail.stdout) {
     addCheck('PG9', 'fail', 'git config user.name and user.email must both be set');
   } else {
@@ -1491,7 +1475,7 @@ export async function runLinearChecks(
   return { labels, stateName };
 }
 
-function runRequiredDocChecks(
+export function runRequiredDocChecks(
   tier: LaneTier,
   linearLabels: string[],
   requireDocs: string[],
@@ -1598,7 +1582,7 @@ export async function runBaselineChecks(
   // no test-pass time is written to the baseline cache. PB1 is unaffected.
   const pb2Waived = waivedChecks.has('PB2');
   const addCheck = (id: string, status: CheckResult['status'], detail: string): void => {
-    if (id === 'PB2' && pb2Waived) {
+    if (id === 'PB2' && waiverAbsorbs(id, status, waivedChecks)) {
       return;
     }
     emitCheck(id, status, detail);
@@ -1696,6 +1680,43 @@ export async function runBaselineChecks(
   return { cacheHit, updatedCache };
 }
 
+
+/**
+ * WORK-2026121007: does a waiver absorb this result? Only for a check waived
+ * before execution, and never for `infra_error` or `blocked_by_containment`:
+ * a waiver never neutralised those, and they still fail closed.
+ */
+export function waiverAbsorbs(
+  id: string,
+  status: CheckResult['status'],
+  waivedChecks: ReadonlySet<string>,
+): boolean {
+  return waivedChecks.has(id) && status !== 'infra_error' && status !== 'blocked_by_containment';
+}
+
+/**
+ * The preflight check recorder. A check waived before execution already has
+ * its single `waived` record, so any later result for it (a skip line, or a
+ * site that is not gated) is dropped -- unless waiverAbsorbs refuses to.
+ */
+export function createCheckRecorder(
+  checks: CheckResult[],
+  waivedChecks: () => ReadonlySet<string>,
+  explain = false,
+): (id: string, status: CheckResult['status'], detail: string) => void {
+  return (id, status, detail) => {
+    if (waiverAbsorbs(id, status, waivedChecks())) {
+      if (explain) {
+        process.stderr.write(`[WAIVED] ${id} result not recorded: waived before execution\n`);
+      }
+      return;
+    }
+    checks.push({ id, status, detail });
+    if (explain) {
+      process.stderr.write(`[${status.toUpperCase()}] ${id} ${detail}\n`);
+    }
+  };
+}
 
 /** Requested `--skip` IDs that are not waivable at this tier (PS2 refuses them). */
 export function findNonWaivableSkips(tier: LaneTier, requestedSkips: string[]): string[] {
