@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # .claude/hooks/tier-c-path-guard.sh
 # PreToolUse hook (matcher: Write|Edit): warns before writing to Tier C sensitive paths.
-# Exit 0 = allow silently. Exit 2 = non-blocking warning surfaced to Claude.
+# Exit 0 = allow silently. Exit 2 = DENY (PreToolUse: any non-zero exit blocks
+# the call and surfaces stderr to Claude). Fails closed (WORK-2026121101): an
+# unreadable payload, a missing node, or a path that cannot be normalised
+# against its repository root is denied, not allowed.
 #
 # Tier C paths are defined in docs/05_operations/DELEGATION_POLICY.md sensitive-path matrix.
 # These paths require PM plan approval + PM merge approval before any change.
@@ -23,27 +26,22 @@
 
 input=$(cat)
 
-# Extract file_path from JSON input.
-# Prefer python3 for reliable parsing; fall back to grep+sed on systems where
-# python3 is absent from PATH (common on Windows Git Bash). Without this fallback
-# the hook would silently pass every Tier C write, defeating all protection.
-if command -v python3 >/dev/null 2>&1; then
-  file_path=$(echo "$input" | python3 -c "
-import json, sys
-try:
-    d = json.load(sys.stdin)
-    print(d.get('tool_input', {}).get('file_path', ''))
-except Exception:
-    print('')
-" 2>/dev/null)
-else
-  file_path=$(echo "$input" | grep -o '"file_path":"[^"]*"' | head -1 | sed 's/"file_path":"//;s/"$//')
-fi
+hook_dir=$(dirname "${BASH_SOURCE[0]}")
+
+# FAIL CLOSED (WORK-2026121101). Read file_path with node: a real JSON parse,
+# forward slashes, and an upper-cased drive letter. An unreadable payload, or a
+# missing or broken node, denies the write. The old `python3` parse returned ""
+# under the Windows Store python3 stub (exit 49), and its grep fallback kept
+# JSON escapes (C:\\x), so every Tier C write was allowed.
+file_path=$(printf '%s' "$input" | node "$hook_dir/hook-input.mjs" file_path --path) || {
+  echo "TIER-C GUARD: cannot read the hook payload (node missing, or the payload is malformed) — denying (fail-closed). Hook: tier-c-path-guard." >&2
+  exit 2
+}
 
 [ -z "$file_path" ] && exit 0
 
-# Normalize: forward slashes, strip leading ./
-file_path=$(echo "$file_path" | sed 's|\\|/|g' | sed 's|^\./||')
+# Strip a leading ./
+file_path="${file_path#./}"
 
 # Resolve the repo root the target belongs to. Relative paths resolve from cwd.
 repo_root=""
@@ -55,15 +53,40 @@ case "$file_path" in
       [ "$parent" = "$probe" ] && break
       probe="$parent"
     done
-    [ -d "$probe" ] && repo_root=$(git -C "$probe" rev-parse --show-toplevel 2>/dev/null)
-    if [ -n "$repo_root" ] && [ "${file_path#"$repo_root"/}" != "$file_path" ]; then
-      file_path="${file_path#"$repo_root"/}"
+    if [ "$probe" = "." ] || [ ! -d "$probe" ]; then
+      # No ancestor of this absolute path exists (e.g. a drive-letter path on a
+      # host without that drive), so it cannot be placed in or out of a
+      # repository. Deny rather than guess.
+      echo "TIER-C GUARD: cannot resolve where $file_path lives (no existing ancestor directory) — denying (fail-closed). Hook: tier-c-path-guard." >&2
+      exit 2
+    fi
+    repo_root=$(git -C "$probe" rev-parse --show-toplevel 2>/dev/null)
+    case "$repo_root" in [a-z]:/*) repo_root="${repo_root^}" ;; esac
+    # Drive-letter (Windows) paths compare case-insensitively; others exactly.
+    case "$repo_root" in
+      [A-Z]:/*) cmp_path="${file_path,,}"; cmp_root="${repo_root,,}" ;;
+      *) cmp_path="$file_path"; cmp_root="$repo_root" ;;
+    esac
+    if [ -n "$repo_root" ] && [ "${cmp_path#"$cmp_root"/}" != "$cmp_path" ]; then
+      file_path="${file_path:$((${#repo_root} + 1))}"
+    elif [ -n "$repo_root" ]; then
+      # The target sits in a repository, but its path does not start with that
+      # repository's root as git prints it. Normalisation failed, so the
+      # repo-relative Tier C match cannot be trusted. Legacy checkout layout
+      # first, then deny.
+      stripped=$(echo "$file_path" | sed 's|^.*/Unit-Talk-v2-main/||')
+      if [ "$stripped" = "$file_path" ]; then
+        echo "TIER-C GUARD: cannot normalise $file_path against its repository root $repo_root — denying (fail-closed). Hook: tier-c-path-guard." >&2
+        exit 2
+      fi
+      file_path="$stripped"
+      repo_root=""
     else
-      # Legacy Windows checkout layout, then: not inside a repository we know.
+      # Not inside any git repository: legacy checkout layout, else not Tier C
+      # (scratch and temp files).
       stripped=$(echo "$file_path" | sed 's|^.*/Unit-Talk-v2-main/||')
       [ "$stripped" = "$file_path" ] && exit 0
       file_path="$stripped"
-      repo_root=""
     fi
     ;;
   *)
@@ -119,10 +142,17 @@ if [ -n "$matched" ]; then
   # Check for manifest-authorized bypass before emitting full Tier C warning.
   # Requires: active lane manifest on current branch with file in file_scope_lock.
   current_branch=$(git -C "$repo_root" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-  manifest_authorized=false
+  # Empty means "not authorised". It used to start as the string "false",
+  # which is non-empty, so `[ -n ]` below allowed the write whenever the
+  # manifest check could not run (WORK-2026121101).
+  manifest_authorized=""
+  # shellcheck source=resolve-python.sh
+  . "$hook_dir/resolve-python.sh" || PYTHON=()
 
-  if [ -n "$current_branch" ] && command -v python3 >/dev/null 2>&1; then
-    manifest_authorized=$(python3 - "$file_path" "$current_branch" "$repo_root" <<'PYEOF'
+  # Without a working Python the manifest cannot be checked, so the write is
+  # treated as unauthorised and gets the Tier C denial below.
+  if [ -n "$current_branch" ] && resolve_python; then
+    manifest_authorized=$("${PYTHON[@]}" - "$file_path" "$current_branch" "$repo_root" <<'PYEOF'
 import sys, json, os, glob
 
 target_file = sys.argv[1]
