@@ -1,5 +1,7 @@
 # Proposal: preflight PB2 accepts exact-SHA CI `verify` on the base commit
 
+MERGE_SHA: pending merge
+
 Status: **PROPOSED, not adopted.** This is a lanes/admission change. Under the operating model in `CLAUDE.md` it is a PM architecture decision. Nothing here is in force until the PM records a disposition and a separate implementation lane lands.
 
 Work order: `docs/06_status/proof/WORK-2026121004/work-order.md`. Reset-plan item: H11, option 3.

@@ -1,5 +1,7 @@
 # WORK-2026121004 — Proposal: preflight PB2 accepts exact-SHA CI `verify` on the base commit
 
+MERGE_SHA: pending merge
+
 Tier: T3 · Lane type: governance · Executor: claude
 
 Repo-owned work order (tracker independence, ratified 2026-09-05). No Linear issue exists for this identity by design.
