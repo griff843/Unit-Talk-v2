@@ -66,9 +66,12 @@ const DEFAULT_POST_KILL_GRACE_MS = 5_000;
  * Signals on which a live bounded child's tree is killed before preflight
  * terminates. On POSIX the child leads its own process group (`detached`), so
  * a terminal Ctrl-C never reaches it; without this, the baseline would outlive
- * an interrupted preflight.
+ * an interrupted preflight. The set must cover every signal on which
+ * verify-semaphore's installVerifySlotReleaseHandlers releases the slot
+ * (including SIGQUIT, e.g. Ctrl-\); otherwise the slot could be released while
+ * the baseline keeps running.
  */
-export const PARENT_TERMINATION_SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+export const PARENT_TERMINATION_SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'];
 
 /**
  * Kill a process and all of its descendants. Never throws; returns a short

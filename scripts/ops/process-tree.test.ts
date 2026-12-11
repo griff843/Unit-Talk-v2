@@ -326,6 +326,20 @@ for (const signal of PARENT_TERMINATION_SIGNALS) {
   });
 }
 
+test('PARENT_TERMINATION_SIGNALS covers every signal on which verify-semaphore releases the slot', () => {
+  const source = fs.readFileSync(new URL('./verify-semaphore.ts', import.meta.url), 'utf8');
+  const match = /installVerifySlotReleaseHandlers[\s\S]*?const signals: NodeJS\.Signals\[\] = \[([^\]]*)\]/.exec(source);
+  assert.ok(match, 'verify-semaphore release-signal list not found');
+  const releaseSignals = [...match[1].matchAll(/'([A-Z]+)'/g)].map((m) => m[1]);
+  assert.ok(releaseSignals.length > 0);
+  for (const signal of releaseSignals) {
+    assert.ok(
+      (PARENT_TERMINATION_SIGNALS as readonly string[]).includes(signal),
+      `${signal} releases the verify slot but does not kill the baseline tree first`,
+    );
+  }
+});
+
 test('parent SIGINT with no other listener: the runner re-raises it itself so the default exit still happens', async () => {
   const parent = new FakeParent();
   const killed: string[] = [];
