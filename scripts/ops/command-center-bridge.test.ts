@@ -464,7 +464,15 @@ const sessionHandler: http.RequestListener = (request, response) => {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('the relay exits when the server closes, while the client still holds its side open', async () => {
+// The relay command runs on the Linux host over ssh. This test stands the host in
+// with a local bash; under MSYS bash on Windows the same command intermittently
+// never exits (measured 2 of 6 runs still open after 10 s; the others close in
+// about 1.3 s), so the stand-in does not represent the host there. Linux CI
+// keeps this test (WORK-2026121117).
+const HOST_SHELL_SKIP =
+  process.platform === 'win32' ? 'the relay runs on the Linux host; MSYS bash is not a faithful stand-in' : false;
+
+test('the relay exits when the server closes, while the client still holds its side open', { skip: HOST_SHELL_SKIP }, async () => {
   const upstream = http.createServer(sessionHandler);
   upstream.keepAliveTimeout = 200;
   const upstreamPort = await listening(upstream);
