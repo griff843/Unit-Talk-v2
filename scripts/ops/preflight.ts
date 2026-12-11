@@ -1611,7 +1611,14 @@ export async function runBaselineChecks(
   }
 
   if (fast && fastBaselineAllowed(tier, linearLabels)) {
-    if (cache?.head_sha === headSha && cache.type_check_passed_at && cache.tests_passed_at) {
+    // A waived PB2 is not executed, so it needs no cached test pass: a cache
+    // entry for this HEAD with a type-check pass alone satisfies PB1. Without
+    // the waiver both passes are still required.
+    if (
+      cache?.head_sha === headSha &&
+      cache.type_check_passed_at &&
+      (pb2Waived || cache.tests_passed_at)
+    ) {
       cacheHit = true;
       addCheck('PB1', 'skip', `PB1 skipped via --fast using trusted cache ${relativeToRoot(PREFLIGHT_BASELINE_CACHE_PATH)}`);
       addCheck('PB2', 'skip', `PB2 skipped via --fast using trusted cache ${relativeToRoot(PREFLIGHT_BASELINE_CACHE_PATH)}`);

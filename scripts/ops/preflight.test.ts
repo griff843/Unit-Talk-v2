@@ -968,6 +968,7 @@ type BaselineRun = {
 const runBaselineWith = async (
   waived: ReadonlySet<string>,
   cache: PreflightBaselineCache | null = null,
+  fast = false,
 ): Promise<BaselineRun> => {
   const sink = collectChecks();
   const commands: string[] = [];
@@ -996,7 +997,7 @@ const runBaselineWith = async (
     'WORK-2026121007',
     'claude/work-2026121007-test',
     'T3',
-    false,
+    fast,
     false,
     'a'.repeat(40),
     cache,
@@ -1026,6 +1027,37 @@ test('WORK-2026121007: a waived PB2 never inherits a test pass cached for anothe
   });
   assert.equal(run.result.updatedCache?.head_sha, 'a'.repeat(40));
   assert.equal(run.result.updatedCache?.tests_passed_at, undefined);
+});
+
+const PB1_ONLY_CACHE: PreflightBaselineCache = {
+  head_sha: 'a'.repeat(40),
+  type_check_passed_at: '2026-12-10T00:00:00.000Z',
+};
+
+test('WORK-2026121007: --fast with a waived PB2 accepts a PB1-only cache for this HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), PB1_ONLY_CACHE, true);
+  assert.deepEqual(run.commands, [], '--fast runs nothing');
+  assert.equal(run.slotsAcquired, 0);
+  assert.equal(run.sink.byId('PB1')?.status, 'skip', 'PB1 is satisfied by the cached type-check pass');
+  assert.equal(run.sink.byId('PB2'), undefined, 'PB2 keeps only its up-front waived record');
+  assert.equal(run.result.cacheHit, true);
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined, 'a waived run never writes a test pass');
+  assert.equal(resolveVerdict(run.sink.checks), 'PASS');
+});
+
+test('WORK-2026121007: --fast without a PB2 waiver still refuses a PB1-only cache', async () => {
+  const run = await runBaselineWith(new Set(), PB1_ONLY_CACHE, true);
+  assert.deepEqual(run.commands, []);
+  assert.equal(run.sink.byId('PB1')?.status, 'fail');
+  assert.equal(run.sink.byId('PB2')?.status, 'fail');
+  assert.equal(run.result.cacheHit, false);
+  assert.equal(resolveVerdict(run.sink.checks), 'FAIL');
+});
+
+test('WORK-2026121007: --fast with a waived PB2 still refuses a cache for another HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), { ...PB1_ONLY_CACHE, head_sha: 'b'.repeat(40) }, true);
+  assert.equal(run.sink.byId('PB1')?.status, 'fail');
+  assert.equal(run.result.cacheHit, false);
 });
 
 test('WORK-2026121007 control: without a waiver the same seam does run pnpm test', async () => {
