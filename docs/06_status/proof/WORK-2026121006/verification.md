@@ -29,8 +29,8 @@ result: pass (lane-scoped; full `pnpm test` runs in CI `verify`)
 
 ```
 $ npx tsx --test scripts/ops/process-tree.test.ts scripts/ops/preflight.test.ts
-ℹ tests 108
-ℹ pass 107
+ℹ tests 110
+ℹ pass 109
 ℹ fail 0
 ℹ skipped 1   (POSIX-only real-signal test; win32 host)
 $ npx eslint scripts/ops/process-tree.ts scripts/ops/process-tree.test.ts scripts/ops/preflight.ts scripts/ops/preflight.test.ts
@@ -48,6 +48,6 @@ not run locally: class-B Windows ops/ci failures are tracked by H11b (WORK-20261
 
 ## Verification
 - [x] `pnpm type-check`: exit 0
-- [x] lane tests (process-tree and preflight): 107/107 pass, 1 POSIX-only skip
+- [x] lane tests (process-tree and preflight): 109/109 pass, 1 POSIX-only skip
 - [x] `npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`: PASS
 - [ ] `pnpm test` (full): not run locally; CI `verify` is the authority

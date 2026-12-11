@@ -362,17 +362,33 @@ test('parent exit while the child is live kills the tree', async () => {
   await run;
 });
 
+test('parent uncaught exception: the tree is killed by the monitor BEFORE an uncaughtException slot release runs', async () => {
+  const parent = new FakeParent();
+  const events: string[] = [];
+  // verify-semaphore's uncaughtException handler releases the slot and rethrows,
+  // which ends Node without emitting 'exit'. Node emits the monitor event first.
+  parent.on('uncaughtException', () => events.push('release'));
+  const { child, run } = startInjectedRun(parent, events);
+  const error = new Error('boom');
+  parent.emit('uncaughtExceptionMonitor', error, 'uncaughtException');
+  parent.emit('uncaughtException', error);
+  assert.deepEqual(events, ['kill-tree:4242', 'release']);
+  assert.equal(parent.listenerCount('uncaughtExceptionMonitor'), 0, 'monitor removed itself');
+  child.emit('close', null);
+  await run;
+});
+
 test('parent handlers are deregistered once the child finishes, and a later signal kills nothing', async () => {
   const parent = new FakeParent();
   const killed: string[] = [];
   const { child, run } = startInjectedRun(parent, killed);
-  for (const event of [...PARENT_TERMINATION_SIGNALS, 'exit']) {
+  for (const event of [...PARENT_TERMINATION_SIGNALS, 'exit', 'uncaughtExceptionMonitor']) {
     assert.equal(parent.listenerCount(event), 1, `${event} handler installed while the child is live`);
   }
   child.emit('close', 0);
   const result = await run;
   assert.equal(result.ok, true);
-  for (const event of [...PARENT_TERMINATION_SIGNALS, 'exit']) {
+  for (const event of [...PARENT_TERMINATION_SIGNALS, 'exit', 'uncaughtExceptionMonitor']) {
     assert.equal(parent.listenerCount(event), 0, `${event} handler removed after close`);
   }
   assert.deepEqual(killed, []);
@@ -393,6 +409,21 @@ const loaded = await import(${JSON.stringify(PROCESS_TREE_URL)});
 const { runBoundedCommand } = loaded.runBoundedCommand ? loaded : loaded.default;
 const [mode, fixture, pidFile, resultFile] = process.argv.slice(2);
 const refuse = mode === 'refuse-kill';
+if (mode === 'throw') {
+  // Mirrors verify-semaphore's uncaughtException handler: release, then rethrow.
+  const releaseLike = (error) => {
+    fs.writeFileSync(resultFile + '.released', 'released');
+    process.removeListener('uncaughtException', releaseLike);
+    throw error;
+  };
+  process.on('uncaughtException', releaseLike);
+  void runBoundedCommand('node', [fixture, pidFile], { timeoutMs: 600_000, postKillGraceMs: 500 });
+  const until = Date.now() + 15_000;
+  const ready = () => { try { return fs.readFileSync(pidFile, 'utf8').trim().split(/s+/).length >= 2; } catch { return false; } };
+  while (!ready() && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  setTimeout(() => { throw new Error('boom (injected uncaught exception)'); }, 0);
+  await new Promise(() => {});
+}
 const result = await runBoundedCommand('node', [fixture, pidFile], {
   timeoutMs: refuse ? 2_000 : 600_000,
   postKillGraceMs: 500,
@@ -401,7 +432,7 @@ const result = await runBoundedCommand('node', [fixture, pidFile], {
 fs.writeFileSync(resultFile, JSON.stringify(result));
 `;
 
-function startDriver(mode: 'refuse-kill' | 'long') {
+function startDriver(mode: 'refuse-kill' | 'long' | 'throw') {
   const fixture = makeFixture();
   const driver = path.join(fixture.dir, 'driver.mts');
   const resultFile = path.join(fixture.dir, 'result.json');
@@ -442,6 +473,25 @@ test('grace expiry really bounds the CLI: with the tree kill refused, the parent
     assert.match(result.detail, /kill refused \(injected\)/);
     assert.match(result.detail, /stdout\/stderr destroyed and child unref'd/);
     assert.equal(isAlive(pids.grandchild), true, 'the refused kill really left the tree running');
+  } finally {
+    if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+    if (pids) killProcessTree(pids.child);
+    cleanup(pids, fixture.dir);
+  }
+});
+
+test('real process: an uncaught exception whose handler releases and rethrows still kills the baseline tree', async () => {
+  const { fixture, proc, exited, resultFile } = startDriver('throw');
+  let pids: { child: number; grandchild: number } | null = null;
+  try {
+    assert.ok(await waitFor(() => readPids(fixture.pidFile) !== null, 15_000), 'fixture should record its pids');
+    pids = readPids(fixture.pidFile)!;
+    const outcome = await withinMs(exited, 20_000);
+    assert.notEqual(outcome, 'timeout', 'the driver must terminate on the uncaught exception');
+    assert.notDeepEqual(outcome, { code: 0, signal: null }, 'an uncaught exception is not a clean exit');
+    assert.equal(fs.existsSync(resultFile + '.released'), true, 'the release-and-rethrow handler ran');
+    assert.ok(await waitFor(() => !isAlive(pids!.grandchild), 5_000), 'grandchild must be gone');
+    assert.ok(await waitFor(() => !isAlive(pids!.child), 5_000), 'child must be gone');
   } finally {
     if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
     if (pids) killProcessTree(pids.child);

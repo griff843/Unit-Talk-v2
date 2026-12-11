@@ -142,9 +142,17 @@ function installParentTerminationKill(
       parent.removeListener(signal, handler);
     }
     parent.removeListener('exit', onExit);
+    parent.removeListener('uncaughtExceptionMonitor', onUncaught);
   };
   const onExit = (): void => {
     killChildTree('parent exiting');
+    remove();
+  };
+  // verify-semaphore's uncaughtException handler releases the slot and then
+  // rethrows, which terminates Node without emitting 'exit'. The monitor event
+  // fires before any 'uncaughtException' listener, so the tree dies first.
+  const onUncaught = (): void => {
+    killChildTree('parent uncaught exception');
     remove();
   };
   for (const signal of PARENT_TERMINATION_SIGNALS) {
@@ -159,6 +167,7 @@ function installParentTerminationKill(
     parent.prependListener(signal, handler);
   }
   parent.prependListener('exit', onExit);
+  parent.prependListener('uncaughtExceptionMonitor', onUncaught);
   return remove;
 }
 
