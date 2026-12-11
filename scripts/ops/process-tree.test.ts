@@ -460,3 +460,277 @@ test(
     }
   },
 );
+
+// ── production-shaped deep tree and Windows escape probes ───────────────────
+//
+// Every level records {pid, ppid} to <dir>/<name>.json so the test can check
+// each PID afterwards. Levels ignore SIGTERM/SIGINT/SIGHUP.
+
+const LEVEL_PRELUDE = `
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const dir = process.argv[2];
+function rec(name, extra) {
+  fs.writeFileSync(path.join(dir, name + '.json'), JSON.stringify({ pid: process.pid, ppid: process.ppid, ...(extra || {}) }));
+}
+for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) { try { process.on(s, () => {}); } catch {} }
+setInterval(() => {}, 1000);
+`;
+
+function writeLevel(dir: string, name: string, body: string): string {
+  const file = path.join(dir, `${name}.cjs`);
+  fs.writeFileSync(file, LEVEL_PRELUDE + body, 'utf8');
+  return file;
+}
+
+function readRecord(dir: string, name: string): { pid: number; ppid: number; workerThreadId?: number } | null {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, `${name}.json`), 'utf8')) as {
+      pid: number;
+      ppid: number;
+      workerThreadId?: number;
+    };
+  } catch {
+    return null;
+  }
+}
+
+function forceKill(pids: number[]): void {
+  for (const pid of pids) {
+    if (isAlive(pid)) {
+      killProcessTree(pid);
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // gone
+      }
+    }
+  }
+}
+
+/**
+ * cmd.exe (runBoundedCommand, win32) -> node "shim" -> cmd.exe /d /s /c (win32; sh -c on
+ * POSIX) -> node "tsx-like" -> node "runner" -> node "deepest" (+ one worker_threads Worker).
+ */
+function writeDeepTree(dir: string): string {
+  const deepest = writeLevel(
+    dir,
+    'deepest',
+    `
+const { Worker } = require('node:worker_threads');
+const worker = new Worker("const { parentPort, threadId } = require('node:worker_threads'); setInterval(() => {}, 1000); parentPort.postMessage(threadId);", { eval: true });
+worker.on('message', (threadId) => rec('deepest', { workerThreadId: threadId }));
+`,
+  );
+  const runner = writeLevel(
+    dir,
+    'runner',
+    `rec('runner'); spawn(process.execPath, [${JSON.stringify(deepest)}, dir], { stdio: 'ignore' });`,
+  );
+  const tsxLike = writeLevel(
+    dir,
+    'tsxlike',
+    `rec('tsxlike'); spawn(process.execPath, [${JSON.stringify(runner)}, dir], { stdio: 'ignore' });`,
+  );
+  return writeLevel(
+    dir,
+    'shim',
+    `
+rec('shim');
+const tsxLike = ${JSON.stringify(tsxLike)};
+if (process.platform === 'win32') {
+  spawn('cmd.exe', ['/d', '/s', '/c', 'node', tsxLike, dir], { stdio: 'ignore', windowsHide: true });
+} else {
+  spawn('/bin/sh', ['-c', 'node "' + tsxLike + '" "' + dir + '"'], { stdio: 'ignore' });
+}
+`,
+  );
+}
+
+// Runs a script under runBoundedCommand in a separate node process with the
+// real `process` as parent, records when the promise resolved, then lets the
+// event loop drain: the process must exit on its own.
+const TREE_DRIVER_SOURCE = `
+import fs from 'node:fs';
+const loaded = await import(${JSON.stringify(PROCESS_TREE_URL)});
+const { runBoundedCommand } = loaded.runBoundedCommand ? loaded : loaded.default;
+const [script, dir, timeoutMs, resultFile] = process.argv.slice(2);
+const result = await runBoundedCommand('node', [script, dir], { timeoutMs: Number(timeoutMs), postKillGraceMs: 2_000 });
+fs.writeFileSync(resultFile, JSON.stringify({ ...result, resolvedAt: Date.now() }));
+`;
+
+test('deep production-shaped tree: every PID (cmd.exe levels, 4 node levels, Worker host) is gone and the driver exits promptly', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'process-tree-deep-'));
+  const shim = writeDeepTree(dir);
+  const driver = path.join(dir, 'tree-driver.mts');
+  const resultFile = path.join(dir, 'result.json');
+  fs.writeFileSync(driver, TREE_DRIVER_SOURCE, 'utf8');
+  const proc = spawn(process.execPath, [TSX_CLI, driver, shim, dir, '12000', resultFile], {
+    cwd: process.cwd(),
+    stdio: 'ignore',
+  });
+  let exitedAt = 0;
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    proc.on('exit', (code, signal) => {
+      exitedAt = Date.now();
+      resolve({ code, signal });
+    });
+  });
+  const chain: number[] = [];
+  try {
+    assert.ok(
+      await waitFor(() => readRecord(dir, 'deepest') !== null, 11_000),
+      'the whole chain, down to the Worker in the deepest process, must start before the timeout',
+    );
+    const shimRec = readRecord(dir, 'shim')!;
+    const tsxRec = readRecord(dir, 'tsxlike')!;
+    const runnerRec = readRecord(dir, 'runner')!;
+    const deepestRec = readRecord(dir, 'deepest')!;
+    assert.equal(typeof deepestRec.workerThreadId, 'number', 'the deepest process hosts a live Worker');
+    assert.equal(runnerRec.ppid, tsxRec.pid);
+    assert.equal(deepestRec.ppid, runnerRec.pid);
+    if (process.platform === 'win32') {
+      // shim's parent is runBoundedCommand's cmd.exe; tsxlike's parent is the inner cmd.exe.
+      chain.push(shimRec.ppid, tsxRec.ppid);
+      assert.notEqual(tsxRec.ppid, shimRec.pid, 'an explicit cmd.exe level sits between shim and tsxlike');
+    }
+    chain.push(shimRec.pid, tsxRec.pid, runnerRec.pid, deepestRec.pid);
+    for (const pid of chain) assert.ok(isAlive(pid), `pid ${pid} alive before the timeout`);
+
+    const outcome = await withinMs(exited, 30_000);
+    assert.notEqual(outcome, 'timeout', 'the driver must exit on its own');
+    assert.deepEqual(outcome, { code: 0, signal: null });
+    const result = JSON.parse(fs.readFileSync(resultFile, 'utf8')) as {
+      timedOut: boolean;
+      detail: string;
+      resolvedAt: number;
+    };
+    assert.equal(result.timedOut, true, 'the bounded promise resolved as a timeout');
+    assert.doesNotMatch(result.detail, /kill reported/, 'the tree kill reported no failure');
+    assert.ok(exitedAt - result.resolvedAt < 3_000, `driver exited ${exitedAt - result.resolvedAt}ms after resolve`);
+    for (const pid of chain) {
+      assert.ok(await waitFor(() => !isAlive(pid), 5_000), `pid ${pid} in the chain must be gone`);
+    }
+    t.diagnostic(`chain pids (all gone): ${chain.join(' ')}; worker threadId ${deepestRec.workerThreadId}; driver exit ${exitedAt - result.resolvedAt}ms after resolve`);
+  } finally {
+    if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+    forceKill(chain);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Run a probe tree under runBoundedCommand; return whether the escapee survived the tree kill. */
+async function runEscapeProbe(
+  dir: string,
+  root: string,
+  t: { diagnostic(message: string): void },
+): Promise<{ escapee: number; survived: boolean; root: number }> {
+  const run = runBoundedCommand(NODE, [root, dir], { timeoutMs: 6_000, postKillGraceMs: 1_000 });
+  assert.ok(await waitFor(() => readRecord(dir, 'escapee') !== null, 5_500), 'escapee must start before the timeout');
+  const escapee = readRecord(dir, 'escapee')!.pid;
+  const rootPid = readRecord(dir, 'root')!.pid;
+  assert.ok(isAlive(escapee), 'escapee alive before the timeout');
+  const result = await run;
+  assert.equal(result.timedOut, true);
+  // Let a killed process disappear before deciding it survived.
+  const gone = await waitFor(() => !isAlive(escapee), 3_000);
+  assert.ok(await waitFor(() => !isAlive(rootPid), 3_000), 'the probe root itself is always killed');
+  t.diagnostic(`root pid ${rootPid} killed; escapee pid ${escapee} ${gone ? 'killed' : 'SURVIVED'}`);
+  return { escapee, survived: !gone, root: rootPid };
+}
+
+const WIN_ONLY = process.platform === 'win32' ? false : 'Windows escape probe; POSIX process-group semantics differ (see work order)';
+
+test('escape probe (win32) 1a: detached+windowsHide child of a LIVE parent is still killed', { skip: WIN_ONLY }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'process-tree-probe-'));
+  let escapee = 0;
+  try {
+    const leaf = writeLevel(dir, 'leaf', `rec('escapee');`);
+    const root = writeLevel(
+      dir,
+      'root',
+      `rec('root'); spawn(process.execPath, [${JSON.stringify(leaf)}, dir], { detached: true, windowsHide: true, stdio: 'ignore' }).unref();`,
+    );
+    const outcome = await runEscapeProbe(dir, root, t);
+    escapee = outcome.escapee;
+    assert.equal(outcome.survived, false, 'taskkill /T follows the parent PID even for a DETACHED_PROCESS child');
+  } finally {
+    forceKill([escapee]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('KNOWN LIMITATION (win32) 1b: a descendant launched via `cmd /c start /b` survives the tree kill', { skip: WIN_ONLY }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'process-tree-probe-'));
+  let escapee = 0;
+  try {
+    const leaf = writeLevel(dir, 'leaf', `rec('escapee');`);
+    const root = writeLevel(
+      dir,
+      'root',
+      `rec('root'); spawn('cmd.exe', ['/d', '/s', '/c', '"start "" /b node "' + ${JSON.stringify(leaf)} + '" "' + dir + '""'], { windowsVerbatimArguments: true, windowsHide: true, stdio: 'ignore' });`,
+    );
+    const outcome = await runEscapeProbe(dir, root, t);
+    escapee = outcome.escapee;
+    // Documents the limitation: `start` returns at once, so the escapee's parent
+    // PID names a dead cmd.exe and taskkill /T cannot reach it from the root.
+    assert.equal(outcome.survived, true, 'documented: start /b breaks the parent-PID chain');
+  } finally {
+    forceKill([escapee]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeOrphanProbe(dir: string, detachedLeaf: boolean): string {
+  const leaf = writeLevel(dir, 'leaf', `rec('escapee');`);
+  const mid = writeLevel(
+    dir,
+    'mid',
+    `rec('mid'); const c = spawn(process.execPath, [${JSON.stringify(leaf)}, dir], { stdio: 'ignore', detached: ${detachedLeaf}, windowsHide: true }); c.unref(); const t = setInterval(() => { if (fs.existsSync(path.join(dir, 'escapee.json'))) { clearInterval(t); process.exit(0); } }, 50);`,
+  );
+  return writeLevel(dir, 'root', `rec('root'); spawn(process.execPath, [${JSON.stringify(mid)}, dir], { stdio: 'ignore' });`);
+}
+
+test('escape probe (win32) 2a: orphan of a node parent dies with that parent (libuv job object), before any timeout', { skip: WIN_ONLY }, async (t) => {
+  // libuv puts each non-detached child into its parent's KILL_ON_JOB_CLOSE job,
+  // so the orphan dies when its node parent exits. This is not the tree kill;
+  // it is recorded so nobody mistakes it for taskkill walking a dead parent.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'process-tree-probe-'));
+  let escapee = 0;
+  try {
+    const root = writeOrphanProbe(dir, false);
+    const run = runBoundedCommand(NODE, [root, dir], { timeoutMs: 15_000, postKillGraceMs: 1_000 });
+    assert.ok(await waitFor(() => readRecord(dir, 'escapee') !== null, 10_000), 'escapee must start');
+    escapee = readRecord(dir, 'escapee')!.pid;
+    const midPid = readRecord(dir, 'mid')!.pid;
+    assert.ok(await waitFor(() => !isAlive(midPid), 3_000), 'the intermediate parent exits');
+    const diedWithParent = await waitFor(() => !isAlive(escapee), 3_000);
+    const result = await run;
+    assert.equal(result.timedOut, true);
+    t.diagnostic(`mid pid ${midPid} exited; escapee pid ${escapee} ${diedWithParent ? 'died with its parent' : 'SURVIVED its parent'}`);
+    assert.equal(diedWithParent, true, 'the orphan died when its node parent exited, before the timeout fired');
+  } finally {
+    forceKill([escapee]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('KNOWN LIMITATION (win32) 2b: a detached orphan (parent already exited) survives the tree kill', { skip: WIN_ONLY }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'process-tree-probe-'));
+  let escapee = 0;
+  try {
+    const root = writeOrphanProbe(dir, true);
+    const outcome = await runEscapeProbe(dir, root, t);
+    escapee = outcome.escapee;
+    const midPid = readRecord(dir, 'mid')!.pid;
+    assert.equal(isAlive(midPid), false, 'the intermediate parent had exited');
+    // Documents the limitation: the escapee's parent PID names a dead process,
+    // so taskkill /T cannot reach it from the root, and as a detached child it
+    // was never in its parent's kill-on-close job.
+    assert.equal(outcome.survived, true, 'documented: taskkill /T cannot walk through a dead parent');
+  } finally {
+    forceKill([escapee]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

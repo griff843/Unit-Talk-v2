@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { CheckResult, PreflightToken, PreflightWaiver } from './shared.js';
 import type { BoundedRunResult } from './process-tree.js';
@@ -37,7 +38,7 @@ import {
   DEFAULT_PB1_TIMEOUT_MINUTES,
   DEFAULT_PB2_TIMEOUT_MINUTES,
 } from './preflight.js';
-import { DEFAULT_HARD_DEADLINE_MS, DEFAULT_VERIFY_SEMAPHORE_DIR } from './verify-semaphore.js';
+import { DEFAULT_HARD_DEADLINE_MS, DEFAULT_VERIFY_SEMAPHORE_DIR, acquireVerifySlot } from './verify-semaphore.js';
 
 test('preflight schema dependencies exist', () => {
   assert.doesNotThrow(() => validatePreflightSchemaDependencies());
@@ -1127,4 +1128,64 @@ test('WORK-2026121006: the token is stamped at verdict time, not with the run-st
   const token = createToken('WORK-2026121006', 'T3', 'b', 'sha', issued, [], false, []);
   assert.equal(token.generated_at, issued);
   assert.equal(token.expires_at, '2026-12-10T12:30:00.000Z');
+});
+
+test('WORK-2026121006: on a PB2 timeout the REAL verify slot is released and its live heartbeat stops writing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-slot-'));
+  let handle: ReturnType<typeof acquireVerifySlot> | null = null;
+  let heartbeatAdvanced = false;
+  let slotPresentDuringRun = false;
+  const checks: CheckResult[] = [];
+  try {
+    await runBaselineChecks(
+      'WORK-2026121006',
+      'claude/work-2026121006-test',
+      'T3',
+      false,
+      false,
+      'deadbeef',
+      null,
+      [],
+      (id, status, detail) => checks.push({ id, status, detail }),
+      {
+        acquireSlot: (options) => {
+          handle = acquireVerifySlot({
+            ...options,
+            dir,
+            maxConcurrent: 1,
+            heartbeatIntervalMs: 50,
+            installSignalHandlers: false,
+          });
+          return handle;
+        },
+        runBounded: async (_command, args) => {
+          if (args[0] === 'type-check') {
+            return boundedResult({ ok: true, exitCode: 0 });
+          }
+          const ownerPath = handle!.owner_path;
+          const before = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string };
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          const after = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string };
+          heartbeatAdvanced = Date.parse(after.heartbeat_at) > Date.parse(before.heartbeat_at);
+          slotPresentDuringRun = fs.existsSync(handle!.slot_path);
+          return boundedResult({ timedOut: true, detail: 'pnpm test timed out after 2700s; process tree killed' });
+        },
+      },
+    );
+    assert.equal(slotPresentDuringRun, true, 'the slot was held while the bounded test ran');
+    assert.equal(heartbeatAdvanced, true, 'the worker-thread heartbeat was live during the run');
+    assert.equal(checks.find((check) => check.id === 'PB2')!.status, 'infra_error');
+    assert.equal(fs.existsSync(handle!.slot_path), false, 'the slot is released after the timeout');
+    // release() stops the heartbeat worker before removing the slot; several
+    // heartbeat intervals later nothing has been written back.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(fs.existsSync(handle!.slot_path), false, 'no heartbeat recreated the slot');
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((name) => name.startsWith('slot-')),
+      [],
+      'no slot directory remains',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
