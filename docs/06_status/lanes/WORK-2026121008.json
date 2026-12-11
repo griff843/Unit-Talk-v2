@@ -7,7 +7,7 @@
   "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121008-windows-test-portability",
   "branch": "claude/work-2026121008-windows-test-portability",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "fe115ad7c5e9e3e4f1da3840a76698211c9ed4f8",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1908",
   "files_changed": [],
   "file_scope_lock": [
@@ -39,14 +39,22 @@
     "scripts/warehouse/conveyor-workflow.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-11T13:09:54.688Z",
-  "heartbeat_at": "2026-12-11T13:58:51.938Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-11T17:29:50.267Z",
+  "closed_at": "2026-12-11T17:29:50.267Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121008-windows-test-portability.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-11T17:29:47.950Z",
+      "verdict": "pass",
+      "merge_sha": "fe115ad7c5e9e3e4f1da3840a76698211c9ed4f8",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
