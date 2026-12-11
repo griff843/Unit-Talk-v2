@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121101
 
-MERGE_SHA: pending merge
+MERGE_SHA: 11118d7f59a15ee8ca59d4727db945a13ebd88e5
 
 > Pre-merge the merge row is intentionally the placeholder; the Execution SHA row carries
 > the verified implementation identity. `post-merge-lane-close.yml` rebinds merge
@@ -69,7 +69,7 @@ tests 57, pass 57, fail 0
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 11118d7f59a15ee8ca59d4727db945a13ebd88e5
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1914
 Approved PR head: pending merge
 Execution SHA: e0fd98b8ce1da1fbe62e97cea2977aa194141399
