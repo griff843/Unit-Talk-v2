@@ -263,7 +263,9 @@ test('claude-exec --dry-run on an unknown lane refuses structurally rather than 
 // modules would re-register the exporting file's tests in both runs.
 // ---------------------------------------------------------------------------
 
-const TSX_BIN = path.join(ROOT, 'node_modules', '.bin', 'tsx');
+// tsx's CLI, run under this node: node_modules/.bin/tsx is a POSIX shell shim
+// that Windows cannot spawn without a shell.
+const TSX_CLI = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
 interface LaneRoot {
   /** Repo root for the run; also the git repository whose cleanliness is asserted. */
@@ -286,6 +288,15 @@ function stubClaudeCli(dir: string): string {
     '#!/bin/sh\n[ "$1" = "--version" ] && echo "claude-stub 1.0.0" && exit 0\nexit 0\n',
     { mode: 0o755 },
   );
+  if (process.platform === 'win32') {
+    // On Windows claude-exec spawns through cmd.exe (shell: true), which
+    // resolves `claude` via PATHEXT and never runs an extensionless script;
+    // without this the real installed CLI would answer instead.
+    fs.writeFileSync(
+      path.join(bin, 'claude.cmd'),
+      '@echo off\r\nif "%~1"=="--version" (echo claude-stub 1.0.0& exit /b 0)\r\nexit /b 0\r\n',
+    );
+  }
   return bin;
 }
 
@@ -384,7 +395,7 @@ function runClaudeExec(lane: LaneRoot, args: string[]): {
   stdout: string;
   stderr: string;
 } {
-  const result = spawnSync(TSX_BIN, [path.join(ROOT, 'scripts', 'ops', 'claude-exec.ts'), ...args], {
+  const result = spawnSync(process.execPath, [TSX_CLI, path.join(ROOT, 'scripts', 'ops', 'claude-exec.ts'), ...args], {
     cwd: lane.root,
     encoding: 'utf8',
     timeout: 180_000,
