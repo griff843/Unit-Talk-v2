@@ -392,9 +392,19 @@ test('--check exits 0 through the bridge when the far side is healthy, 1 when it
 // WORK-2026102904: the relay itself, run locally in place of ssh, against a server that closes
 // idle keep-alive connections the way Next.js does (after 5 s in production, 200 ms here).
 
-/** Runs the host command locally, so the test exercises the real relay rather than a fake. */
+/**
+ * Runs the host command locally, so the test exercises the real relay rather than a fake.
+ *
+ * The relay's stdin is handed over through a shell pipe (`< <(exec cat)`), as sshd hands the
+ * remote command a POSIX pipe, rather than the test runner's own pipe. Under Git Bash (MSYS) a
+ * process blocked reading a native Windows pipe cannot receive the relay's `kill $w`, so `kill`
+ * hangs and the relay never exits; a shell pipe receives it on every platform. The command run
+ * is unchanged, and EOF on the test's stdin still reaches the relay through `cat`.
+ */
 const spawnRelayLocally: SpawnChild = (args) =>
-  spawn('sh', ['-c', args[args.length - 1]], { stdio: ['pipe', 'pipe', 'ignore'] });
+  spawn('bash', ['-c', 'exec sh -c "$1" < <(exec cat)', 'relay', args[args.length - 1]], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
 
 async function withRelayedServer(
   handler: http.RequestListener,

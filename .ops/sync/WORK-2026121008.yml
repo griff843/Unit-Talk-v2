@@ -1,0 +1,627 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121008
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121008
+  objective: Make the remaining Windows-only test failures pass on Windows without
+    weakening any test. **Skipping tests on win32 is out of scope** under the
+    repo's no-weakening rule. A skip would need its own reviewed decision.
+  acceptance_criteria:
+    - Every B1 and B2 file passes on the Windows control checkout and on Linux
+      CI. No test is skipped or loosened. Each changed mutation control still
+      fails when its subject is removed.
+    - Each B3 item (L1 to L5) gets its own work order and lane (T2 governance),
+      with a diagnosis recorded before any runtime change.
+    - "The definition of done for the whole effort: `pnpm test` exits 0 on the
+      Windows control checkout, so preflight PB2 passes natively. A
+      full-baseline preflight must also finish inside its token TTL (30 minutes
+      at T3, 15 at T1). Today it takes about 1h50m, so its token expires before
+      lane-start can use it."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121008 — Windows portability, class B: ops/ci tests (follow-up,
+      not yet admitted)
+
+      Tier: T3 · Lane type: hygiene · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      Identity note: this work order was first minted as WORK-2026121005, which
+      collided with an earlier claim on that id in another checkout (2026-12-10,
+      17:10). It was renamed before admission, and no lane or PR ever used the
+      old id for this work.
+
+
+      ## Authority
+
+
+      - PM disposition on the Windows baseline (H11 in the reset plan,
+      2026-12-10): record class B as one follow-up work order, with no fixes in
+      the class-A lane. Files that look like real Windows bugs in `scripts/ops`
+      runtime code are flagged below to become **their own lanes**. That code is
+      lane/dispatch-system code, so those lanes are T2 governance and are not
+      part of this T3 hygiene lane.
+
+      - Source: a per-step scan of `pnpm test` on the Windows control checkout,
+      2026-12-10, at `main` 21e363ff2. Class A (13 files) was fixed by
+      WORK-2026121003 (#1902).
+
+
+      ## Class B inventory (files failing only on Windows)
+
+
+      ### B1. Test-only portability defects (this lane)
+
+
+      - `scripts/ops/codex-exec.test.ts`: spawns `npx tsc` without a shell
+      (ENOENT). It also has dry-run packet failures that need diagnosis.
+
+      - `scripts/ops/proof-rebind.test.ts`: spawns `npx tsx` (ENOENT). It also
+      has 9 more failures: in-memory stores keyed by POSIX paths, and a
+      CRLF-sensitive heading check (`' * PARTIAL-BUNDLE RECOVERY\n * -----'`).
+
+      - `scripts/ops/execution-checkpoint.test.ts`: the CLI `--dir` / env-dir
+      precedence tests.
+
+      - `scripts/ops/execution-packet.test.ts`: the standalone packet CLI, and
+      the repo-owned identity tracker check.
+
+      - `scripts/ops/lane-link-pr.test.ts`: WORK-### branch resolution.
+
+      - `scripts/ops/shared.test.ts`: recursive parked-directory discovery.
+
+      - `scripts/ops/delegation-state.test.ts`: preflight ordering assertion
+      (likely a CRLF or path source scrape).
+
+      - `scripts/ops/merge-gate-verdict.test.ts`: workflow issue extraction is
+      bounded (likely CRLF).
+
+      - `scripts/ops/proof-generate.test.ts`,
+      `scripts/ops/proof-repair.test.ts`, `scripts/ops/proof-schema.test.ts`,
+      `scripts/ops/ci-db-proof-harvest.test.ts`,
+      `scripts/ops/proof-check.test.ts`: evidence harvest and git `--work-tree`
+      path forms.
+
+      - `scripts/ops/lane-maximizer.test.ts`: pnpm env isolation (shim or path).
+
+      - `scripts/ops/claude-exec.test.ts`, `scripts/codex-receive.test.ts`:
+      dry-run spawns and parsing pnpm output.
+
+      - `scripts/ci/proof-coverage-guard.test.ts`: path-separator matching on
+      sensitive paths.
+
+      - `scripts/ops/workflow-hardening.test.ts` (**fix first**): the
+      closeout-wait tests build `PATH` as `` `${bin}:${process.env.PATH}` ``.
+      Windows separates `PATH` with `;`, so the fake `gh` is never found and the
+      step runs the **real** `gh` (read calls against the placeholder repo
+      `o/r`, with the operator's credentials). "closeout waits for merge-SHA CI
+      to complete" then polls with the default `WAIT_MINUTES: '50'`. Each
+      Windows `pnpm test`, and therefore every Windows preflight, PB2 waived or
+      not, takes about 50 extra minutes. Use `path.delimiter`.
+
+
+      ### B2. Tests whose subject is POSIX-only (this lane; needs a design, not
+      a skip)
+
+
+      These run bash scripts, heredocs, docker or POSIX signals. Options include
+      running the subject under Git Bash or WSL where it is available, or
+      splitting a platform-independent assertion from the POSIX execution. Each
+      needs a reviewed choice.
+
+
+      - `scripts/ci/staging-path-enforcement.test.ts`: rollback remote heredoc.
+
+      - `scripts/ci/deploy-parked-mode.test.ts`: docker-inspect and compose
+      executable checks.
+
+      - `scripts/ci/deploy-config-rollback.test.ts`: snapshot/rollback byte and
+      mode restore (POSIX file modes).
+
+      - `scripts/ci/assert-unmodified-vs-base.test.ts`: shadow-parity checkout
+      and install script.
+
+      - `scripts/warehouse/conveyor-workflow.test.ts`: backfill dispatch inputs
+      through the shell.
+
+      - `scripts/ops/verify-semaphore.test.ts`: a killed process releases its
+      slot through the signal path.
+
+      - `scripts/ops/command-center-bridge.test.ts`: relay and socket close
+      semantics.
+
+
+      ### B3. Likely real Windows bugs: each is its own lane, not part of this
+      one
+
+
+      These are lane, dispatch, lease and merge-mutex code, so each lane is **T2
+      governance**. Each starts with a diagnosis that records whether the defect
+      is in the test or the runtime. None is fixed here and none is admitted
+      yet. Work-order IDs are minted when each lane opens.
+
+
+      - **L1. `C:\C:\` double-drive prefix**
+      (`scripts/ops/lane-manifest.test.ts`, "mutation control: every refusal is
+      load-bearing"). `new URL('./scope-release.ts', import.meta.url).pathname`
+      gives `/C:/...`, which `readFileSync` resolves to `C:\C:\...`. The
+      diagnosis so far points at the test (fix with `fileURLToPath`). The lane
+      must also grep `scripts/ops/**` runtime code for the same `.pathname`
+      pattern, because a runtime occurrence would break on Windows outside
+      tests.
+
+      - **L2. Lock and temp paths in `scripts/ops/merge-wrapper.ts`** (the merge
+      mutex):
+        - `merge-wrapper.test.ts` "pr-merge invokes the merge runner when pre-merge authorization succeeds" gets `result.ok === false`.
+        - `ops-merge-wrapper.test.ts` "a real conflict fails, aborts the merge, restores the stash, and only then releases the mutex" fails.
+        - Both report `ENOENT ... deferred-merges\<ID>.json` under the temp ops directory.
+
+        This may be a runtime defect in how the deferred-merge record and lock paths are built on Windows. It is the highest-priority B3 lane, because it touches the merge mutex.
+      - **L3. Work-order capture and propagation in
+      `scripts/ops/lane-start.ts`**: `lane-start.test.ts` G19, G20, G21, G25 and
+      G26 fail (control checkout to lane worktree, and readmission). These paths
+      run on every Windows admission.
+
+      - **L4. `scripts/ops/lease-registry.ts`**: `lease-registry.test.ts` passes
+      POSIX literals (`/repo/.out/worktrees/...`) through `path.resolve`, which
+      gives `\repo` on Windows. That is a test defect. The lane must also
+      confirm `resolveControlCheckoutRoot` against a real linked worktree on
+      Windows, because lease ownership depends on it.
+
+      - **L5. `lane-close` / `lane-finalize` / `reconcile`**: these fail
+      together:
+        - the `lane-close.test.ts` cases (#16 and the two later lane-close cases);
+        - the `lane-finalize.test.ts` refusal of a merged PR on the wrong base;
+        - `reconcile.test.ts`, where a write failure must exit non-zero.
+
+        Diagnose them together, and split the lane if there is more than one root cause.
+
+      ### B4. Flagged for the PM: admission tooling (a proposal, not fixed in
+      any H11b lane)
+
+
+      - `--skip PB2` still runs the full PB2 command: `applyWaivers`
+      (`scripts/ops/preflight.ts:1580`, called at line 432) only converts a
+      finished `fail` into `waived`.
+
+      - `runCommand` (`preflight.ts:2024`) is a `spawnSync` with no timeout. The
+      verify-slot heartbeat runs on a worker thread, so a hung `pnpm test` holds
+      the slot indefinitely.
+
+      - The token is stamped at run start (`preflight.ts:243`, `1657-1665`), so
+      a run longer than the 30-minute TTL produces an expired token.
+
+
+      Changing any of these changes admission tooling, which is a PM
+      architecture decision. They are proposed in the WORK-2026121004
+      admission-architecture proposal (#1903, §3.4–§3.5) and drafted as its
+      slices 1 and 2 (WORK-2026121006 and WORK-2026121007). The H11b lanes must
+      not change them.
+
+      - **Work-order id guard (proposed 2026-12-10, see issue #1906).**
+      Preflight does not refuse a repo-owned `WORK-###` id that is already
+      claimed elsewhere: by a different `.ops/work/<ID>.md` on `origin/main`, or
+      by another `origin` branch named `*/work-<id>-*`. PL5 and PL6
+      (`scripts/ops/preflight.ts:1260-1298`) only consult local active
+      manifests, so independent sessions minted colliding ids on 2026-12-10. The
+      proposal is a PL check that fails closed on a foreign claim. This is
+      admission tooling, so it is a PM decision and not part of the H11b test
+      lanes.
+
+      - **Existing-branch readmission can't admit a repo-owned WORK id (found
+      2026-12-11).** PL1 needs `.ops/work/<ID>.md` committed at control HEAD.
+      PRA7 (`docs/05_operations/EXISTING_BRANCH_READMISSION.md`) needs local
+      `main`, HEAD and `origin/main` to be the same commit. A WORK id whose work
+      order is not yet on `origin/main` can therefore never pass both. Observed
+      while readmitting #1904's branch: both runs failed on PRA7 once the work
+      order was committed. The workaround used was a fresh admission on a new
+      branch, superseding #1904. This is a PM decision; the H11b lanes must not
+      change it.
+
+
+      ## File scope (B1 + B2; to be confirmed at admission)
+
+
+      - `.ops/work/WORK-2026121008.md`
+
+      - `scripts/ops/codex-exec.test.ts`
+
+      - `scripts/ops/proof-rebind.test.ts`
+
+      - `scripts/ops/execution-checkpoint.test.ts`
+
+      - `scripts/ops/execution-packet.test.ts`
+
+      - `scripts/ops/lane-link-pr.test.ts`
+
+      - `scripts/ops/shared.test.ts`
+
+      - `scripts/ops/delegation-state.test.ts`
+
+      - `scripts/ops/merge-gate-verdict.test.ts`
+
+      - `scripts/ops/proof-generate.test.ts`
+
+      - `scripts/ops/proof-repair.test.ts`
+
+      - `scripts/ops/proof-schema.test.ts`
+
+      - `scripts/ops/ci-db-proof-harvest.test.ts`
+
+      - `scripts/ops/proof-check.test.ts`
+
+      - `scripts/ops/lane-maximizer.test.ts`
+
+      - `scripts/ops/claude-exec.test.ts`
+
+      - `scripts/codex-receive.test.ts`
+
+      - `scripts/ci/proof-coverage-guard.test.ts`
+
+      - `scripts/ops/workflow-hardening.test.ts`
+
+      - `scripts/ci/staging-path-enforcement.test.ts`
+
+      - `scripts/ci/deploy-parked-mode.test.ts`
+
+      - `scripts/ci/deploy-config-rollback.test.ts`
+
+      - `scripts/ci/assert-unmodified-vs-base.test.ts`
+
+      - `scripts/warehouse/conveyor-workflow.test.ts`
+
+      - `scripts/ops/verify-semaphore.test.ts`
+
+      - `scripts/ops/command-center-bridge.test.ts`
+  source:
+    kind: local-description
+    issue_url: file:.ops\work\WORK-2026121008.md
+    title: "WORK-2026121008 — Windows portability, class B: ops/ci tests (follow-up,
+      not yet admitted)"
+    description: "# WORK-2026121008 — Windows portability, class B: ops/ci tests
+      (follow-up, not yet admitted)\r
+
+      \r
+
+      Tier: T3 · Lane type: hygiene · Executor: claude\r
+
+      \r
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.\r
+
+      \r
+
+      Identity note: this work order was first minted as WORK-2026121005, which
+      collided with an earlier claim on that id in another checkout (2026-12-10,
+      17:10). It was renamed before admission, and no lane or PR ever used the
+      old id for this work.\r
+
+      \r
+
+      ## Authority\r
+
+      \r
+
+      - PM disposition on the Windows baseline (H11 in the reset plan,
+      2026-12-10): record class B as one follow-up work order, with no fixes in
+      the class-A lane. Files that look like real Windows bugs in `scripts/ops`
+      runtime code are flagged below to become **their own lanes**. That code is
+      lane/dispatch-system code, so those lanes are T2 governance and are not
+      part of this T3 hygiene lane.\r
+
+      - Source: a per-step scan of `pnpm test` on the Windows control checkout,
+      2026-12-10, at `main` 21e363ff2. Class A (13 files) was fixed by
+      WORK-2026121003 (#1902).\r
+
+      \r
+
+      ## Objective\r
+
+      \r
+
+      Make the remaining Windows-only test failures pass on Windows without
+      weakening any test. **Skipping tests on win32 is out of scope** under the
+      repo's no-weakening rule. A skip would need its own reviewed decision.\r
+
+      \r
+
+      ## Class B inventory (files failing only on Windows)\r
+
+      \r
+
+      ### B1. Test-only portability defects (this lane)\r
+
+      \r
+
+      - `scripts/ops/codex-exec.test.ts`: spawns `npx tsc` without a shell
+      (ENOENT). It also has dry-run packet failures that need diagnosis.\r
+
+      - `scripts/ops/proof-rebind.test.ts`: spawns `npx tsx` (ENOENT). It also
+      has 9 more failures: in-memory stores keyed by POSIX paths, and a
+      CRLF-sensitive heading check (`' * PARTIAL-BUNDLE RECOVERY\\n *
+      -----'`).\r
+
+      - `scripts/ops/execution-checkpoint.test.ts`: the CLI `--dir` / env-dir
+      precedence tests.\r
+
+      - `scripts/ops/execution-packet.test.ts`: the standalone packet CLI, and
+      the repo-owned identity tracker check.\r
+
+      - `scripts/ops/lane-link-pr.test.ts`: WORK-### branch resolution.\r
+
+      - `scripts/ops/shared.test.ts`: recursive parked-directory discovery.\r
+
+      - `scripts/ops/delegation-state.test.ts`: preflight ordering assertion
+      (likely a CRLF or path source scrape).\r
+
+      - `scripts/ops/merge-gate-verdict.test.ts`: workflow issue extraction is
+      bounded (likely CRLF).\r
+
+      - `scripts/ops/proof-generate.test.ts`,
+      `scripts/ops/proof-repair.test.ts`, `scripts/ops/proof-schema.test.ts`,
+      `scripts/ops/ci-db-proof-harvest.test.ts`,
+      `scripts/ops/proof-check.test.ts`: evidence harvest and git `--work-tree`
+      path forms.\r
+
+      - `scripts/ops/lane-maximizer.test.ts`: pnpm env isolation (shim or
+      path).\r
+
+      - `scripts/ops/claude-exec.test.ts`, `scripts/codex-receive.test.ts`:
+      dry-run spawns and parsing pnpm output.\r
+
+      - `scripts/ci/proof-coverage-guard.test.ts`: path-separator matching on
+      sensitive paths.\r
+
+      - `scripts/ops/workflow-hardening.test.ts` (**fix first**): the
+      closeout-wait tests build `PATH` as `` `${bin}:${process.env.PATH}` ``.
+      Windows separates `PATH` with `;`, so the fake `gh` is never found and the
+      step runs the **real** `gh` (read calls against the placeholder repo
+      `o/r`, with the operator's credentials). \"closeout waits for merge-SHA CI
+      to complete\" then polls with the default `WAIT_MINUTES: '50'`. Each
+      Windows `pnpm test`, and therefore every Windows preflight, PB2 waived or
+      not, takes about 50 extra minutes. Use `path.delimiter`.\r
+
+      \r
+
+      ### B2. Tests whose subject is POSIX-only (this lane; needs a design, not
+      a skip)\r
+
+      \r
+
+      These run bash scripts, heredocs, docker or POSIX signals. Options include
+      running the subject under Git Bash or WSL where it is available, or
+      splitting a platform-independent assertion from the POSIX execution. Each
+      needs a reviewed choice.\r
+
+      \r
+
+      - `scripts/ci/staging-path-enforcement.test.ts`: rollback remote
+      heredoc.\r
+
+      - `scripts/ci/deploy-parked-mode.test.ts`: docker-inspect and compose
+      executable checks.\r
+
+      - `scripts/ci/deploy-config-rollback.test.ts`: snapshot/rollback byte and
+      mode restore (POSIX file modes).\r
+
+      - `scripts/ci/assert-unmodified-vs-base.test.ts`: shadow-parity checkout
+      and install script.\r
+
+      - `scripts/warehouse/conveyor-workflow.test.ts`: backfill dispatch inputs
+      through the shell.\r
+
+      - `scripts/ops/verify-semaphore.test.ts`: a killed process releases its
+      slot through the signal path.\r
+
+      - `scripts/ops/command-center-bridge.test.ts`: relay and socket close
+      semantics.\r
+
+      \r
+
+      ### B3. Likely real Windows bugs: each is its own lane, not part of this
+      one\r
+
+      \r
+
+      These are lane, dispatch, lease and merge-mutex code, so each lane is **T2
+      governance**. Each starts with a diagnosis that records whether the defect
+      is in the test or the runtime. None is fixed here and none is admitted
+      yet. Work-order IDs are minted when each lane opens.\r
+
+      \r
+
+      - **L1. `C:\\C:\\` double-drive prefix**
+      (`scripts/ops/lane-manifest.test.ts`, \"mutation control: every refusal is
+      load-bearing\"). `new URL('./scope-release.ts', import.meta.url).pathname`
+      gives `/C:/...`, which `readFileSync` resolves to `C:\\C:\\...`. The
+      diagnosis so far points at the test (fix with `fileURLToPath`). The lane
+      must also grep `scripts/ops/**` runtime code for the same `.pathname`
+      pattern, because a runtime occurrence would break on Windows outside
+      tests.\r
+
+      - **L2. Lock and temp paths in `scripts/ops/merge-wrapper.ts`** (the merge
+      mutex):\r
+
+      \  - `merge-wrapper.test.ts` \"pr-merge invokes the merge runner when
+      pre-merge authorization succeeds\" gets `result.ok === false`.\r
+
+      \  - `ops-merge-wrapper.test.ts` \"a real conflict fails, aborts the
+      merge, restores the stash, and only then releases the mutex\" fails.\r
+
+      \  - Both report `ENOENT ... deferred-merges\\<ID>.json` under the temp
+      ops directory.\r
+
+      \r
+
+      \  This may be a runtime defect in how the deferred-merge record and lock
+      paths are built on Windows. It is the highest-priority B3 lane, because it
+      touches the merge mutex.\r
+
+      - **L3. Work-order capture and propagation in
+      `scripts/ops/lane-start.ts`**: `lane-start.test.ts` G19, G20, G21, G25 and
+      G26 fail (control checkout to lane worktree, and readmission). These paths
+      run on every Windows admission.\r
+
+      - **L4. `scripts/ops/lease-registry.ts`**: `lease-registry.test.ts` passes
+      POSIX literals (`/repo/.out/worktrees/...`) through `path.resolve`, which
+      gives `\\repo` on Windows. That is a test defect. The lane must also
+      confirm `resolveControlCheckoutRoot` against a real linked worktree on
+      Windows, because lease ownership depends on it.\r
+
+      - **L5. `lane-close` / `lane-finalize` / `reconcile`**: these fail
+      together:\r
+
+      \  - the `lane-close.test.ts` cases (#16 and the two later lane-close
+      cases);\r
+
+      \  - the `lane-finalize.test.ts` refusal of a merged PR on the wrong
+      base;\r
+
+      \  - `reconcile.test.ts`, where a write failure must exit non-zero.\r
+
+      \r
+
+      \  Diagnose them together, and split the lane if there is more than one
+      root cause.\r
+
+      \r
+
+      ### B4. Flagged for the PM: admission tooling (a proposal, not fixed in
+      any H11b lane)\r
+
+      \r
+
+      - `--skip PB2` still runs the full PB2 command: `applyWaivers`
+      (`scripts/ops/preflight.ts:1580`, called at line 432) only converts a
+      finished `fail` into `waived`.\r
+
+      - `runCommand` (`preflight.ts:2024`) is a `spawnSync` with no timeout. The
+      verify-slot heartbeat runs on a worker thread, so a hung `pnpm test` holds
+      the slot indefinitely.\r
+
+      - The token is stamped at run start (`preflight.ts:243`, `1657-1665`), so
+      a run longer than the 30-minute TTL produces an expired token.\r
+
+      \r
+
+      Changing any of these changes admission tooling, which is a PM
+      architecture decision. They are proposed in the WORK-2026121004
+      admission-architecture proposal (#1903, §3.4–§3.5) and drafted as its
+      slices 1 and 2 (WORK-2026121006 and WORK-2026121007). The H11b lanes must
+      not change them.\r
+
+      - **Work-order id guard (proposed 2026-12-10, see issue #1906).**
+      Preflight does not refuse a repo-owned `WORK-###` id that is already
+      claimed elsewhere: by a different `.ops/work/<ID>.md` on `origin/main`, or
+      by another `origin` branch named `*/work-<id>-*`. PL5 and PL6
+      (`scripts/ops/preflight.ts:1260-1298`) only consult local active
+      manifests, so independent sessions minted colliding ids on 2026-12-10. The
+      proposal is a PL check that fails closed on a foreign claim. This is
+      admission tooling, so it is a PM decision and not part of the H11b test
+      lanes.\r
+
+      - **Existing-branch readmission can't admit a repo-owned WORK id (found
+      2026-12-11).** PL1 needs `.ops/work/<ID>.md` committed at control HEAD.
+      PRA7 (`docs/05_operations/EXISTING_BRANCH_READMISSION.md`) needs local
+      `main`, HEAD and `origin/main` to be the same commit. A WORK id whose work
+      order is not yet on `origin/main` can therefore never pass both. Observed
+      while readmitting #1904's branch: both runs failed on PRA7 once the work
+      order was committed. The workaround used was a fresh admission on a new
+      branch, superseding #1904. This is a PM decision; the H11b lanes must not
+      change it.\r
+
+      \r
+
+      ## Acceptance Criteria\r
+
+      \r
+
+      - Every B1 and B2 file passes on the Windows control checkout and on Linux
+      CI. No test is skipped or loosened. Each changed mutation control still
+      fails when its subject is removed.\r
+
+      - Each B3 item (L1 to L5) gets its own work order and lane (T2
+      governance), with a diagnosis recorded before any runtime change.\r
+
+      - The definition of done for the whole effort: `pnpm test` exits 0 on the
+      Windows control checkout, so preflight PB2 passes natively. A
+      full-baseline preflight must also finish inside its token TTL (30 minutes
+      at T3, 15 at T1). Today it takes about 1h50m, so its token expires before
+      lane-start can use it.\r
+
+      \r
+
+      ## File scope (B1 + B2; to be confirmed at admission)\r
+
+      \r
+
+      - `.ops/work/WORK-2026121008.md`\r
+
+      - `scripts/ops/codex-exec.test.ts`\r
+
+      - `scripts/ops/proof-rebind.test.ts`\r
+
+      - `scripts/ops/execution-checkpoint.test.ts`\r
+
+      - `scripts/ops/execution-packet.test.ts`\r
+
+      - `scripts/ops/lane-link-pr.test.ts`\r
+
+      - `scripts/ops/shared.test.ts`\r
+
+      - `scripts/ops/delegation-state.test.ts`\r
+
+      - `scripts/ops/merge-gate-verdict.test.ts`\r
+
+      - `scripts/ops/proof-generate.test.ts`\r
+
+      - `scripts/ops/proof-repair.test.ts`\r
+
+      - `scripts/ops/proof-schema.test.ts`\r
+
+      - `scripts/ops/ci-db-proof-harvest.test.ts`\r
+
+      - `scripts/ops/proof-check.test.ts`\r
+
+      - `scripts/ops/lane-maximizer.test.ts`\r
+
+      - `scripts/ops/claude-exec.test.ts`\r
+
+      - `scripts/codex-receive.test.ts`\r
+
+      - `scripts/ci/proof-coverage-guard.test.ts`\r
+
+      - `scripts/ops/workflow-hardening.test.ts`\r
+
+      - `scripts/ci/staging-path-enforcement.test.ts`\r
+
+      - `scripts/ci/deploy-parked-mode.test.ts`\r
+
+      - `scripts/ci/deploy-config-rollback.test.ts`\r
+
+      - `scripts/ci/assert-unmodified-vs-base.test.ts`\r
+
+      - `scripts/warehouse/conveyor-workflow.test.ts`\r
+
+      - `scripts/ops/verify-semaphore.test.ts`\r
+
+      - `scripts/ops/command-center-bridge.test.ts`"
+    captured_at: 2026-12-11T13:08:34.395Z
+    description_sha256: 6eef5f68017611dbc98fab2c4345599f7f50dd7d449c13a064a1257a02bcab86
+  contract_hash: a5b6e8b332e5ce13045e390843ea72d38ba0647f87b404c9109f50e11cc166fd
