@@ -45,10 +45,12 @@ export interface OperatorPerformance {
 export const SPORT_NOT_RECORDED = 'Sport not recorded';
 export const MARKET_NOT_RECORDED = 'Market not recorded';
 export const NO_PROMOTION_SCORE = 'No promotion score';
+export const SCORE_OUT_OF_RANGE = 'Score outside 0–100';
 
 /**
  * Score band for a promotion score. Bands are half-open `[min, max)` except the
  * top band, which includes its upper bound so a score of exactly 100 is banded.
+ * A recorded score outside every band is reported as out of range, never as missing.
  */
 export function scoreBandFor(score: unknown): string {
   if (typeof score !== 'number' || !Number.isFinite(score)) return NO_PROMOTION_SCORE;
@@ -56,7 +58,7 @@ export function scoreBandFor(score: unknown): string {
   for (const band of SCORE_BANDS) {
     if (score >= band.min && (score < band.max || (band === top && score <= band.max))) return band.range;
   }
-  return NO_PROMOTION_SCORE;
+  return SCORE_OUT_OF_RANGE;
 }
 
 function recordedText(value: unknown): string | null {
@@ -172,7 +174,7 @@ export async function getOperatorPerformance(windowDays: number | null): Promise
     sport: partitionPerformance(rows, (row) => recordedText(row.sport_display_name) ?? SPORT_NOT_RECORDED),
     market: partitionPerformance(rows, (row) => recordedText(row.market) ?? MARKET_NOT_RECORDED),
     scoreBand: partitionPerformance(rows, (row) => scoreBandFor(row.promotion_score), undefined,
-      [...SCORE_BANDS.map((band) => band.range), NO_PROMOTION_SCORE]),
+      [...SCORE_BANDS.map((band) => band.range), SCORE_OUT_OF_RANGE, NO_PROMOTION_SCORE]),
   };
   assertPartitionReconciles('sport', aggregate, segments.sport);
   assertPartitionReconciles('market', aggregate, segments.market);

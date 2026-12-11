@@ -61,7 +61,7 @@ function SegmentTable({ title, groups }: { title: string; groups: OperatorPerfor
             </thead>
             <tbody>
               {groups.map((group) => (
-                <tr key={group.id} data-testid={`segment-${title}-row`} className="border-t border-gray-800/60 align-top">
+                <tr key={group.id} data-testid={`segment-${title.replaceAll(' ', '-')}-row`} className="border-t border-gray-800/60 align-top">
                   <th scope="row" className="py-2 pr-3 font-medium break-words">
                     {group.name}
                     {group.modes.some((mode) => mode.mode === 'track-only') &&
@@ -70,7 +70,11 @@ function SegmentTable({ title, groups }: { title: string; groups: OperatorPerfor
                   <td className="py-2 pr-3">{group.stats.total}</td>
                   <td className="py-2 pr-3">{group.stats.wins} / {group.stats.losses} / {group.stats.pushes}</td>
                   <td className="py-2 pr-3">{group.stats.unsettled}</td>
-                  <td className="py-2 pr-3">{units(group.stats.unitsNet, group.stats)}</td>
+                  <td className="py-2 pr-3">
+                    {units(group.stats.unitsNet, group.stats)}
+                    {group.stats.unpriced > 0 &&
+                      <span className="block text-xs text-amber-200">Priced sample only · {group.stats.unpriced} decided pick(s) lack usable odds or stake</span>}
+                  </td>
                   <td className="py-2 pr-3"><Rate sample={group.stats.rateSample} /></td>
                   <td className="py-2"><Rate sample={group.stats.flatBetSample} unavailable="No priced results" /></td>
                 </tr>

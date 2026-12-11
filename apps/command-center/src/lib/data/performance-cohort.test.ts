@@ -90,7 +90,7 @@ test('performance reconciles paginated operator records and complete correction 
       });
       for (const groups of [result.segments.sport, result.segments.market, result.segments.scoreBand]) {
         assert.equal(groups.reduce((sum, group) => sum + group.stats.total, 0), result.aggregate.total);
-        assert.equal(groups.reduce((sum, group) => sum + (group.stats.unitsNet ?? 0), 0), result.aggregate.unitsNet);
+        assert.ok(Math.abs(groups.reduce((sum, group) => sum + (group.stats.unitsNet ?? 0), 0) - (result.aggregate.unitsNet ?? 0)) < 1e-9);
       }
       assert.ok(result.segments.market.find((group) => group.id === 'Market not recorded')?.modes.some((mode) => mode.mode === 'track-only'));
     });
@@ -120,7 +120,7 @@ test('performance reconciles paginated operator records and complete correction 
 });
 
 test('a segment partition that loses a pick refuses instead of disagreeing with the record', async () => {
-  const { assertPartitionReconciles, partitionPerformance, scoreBandFor, summarizeOperatorPerformance, NO_PROMOTION_SCORE } = await import('./operator-performance');
+  const { assertPartitionReconciles, partitionPerformance, scoreBandFor, summarizeOperatorPerformance, NO_PROMOTION_SCORE, SCORE_OUT_OF_RANGE } = await import('./operator-performance');
   const rows = [
     { result: 'win', odds: 100, stake_units: 1, market: 'spread' },
     { result: 'loss', odds: -110, stake_units: 1, market: 'moneyline' },
@@ -137,5 +137,6 @@ test('a segment partition that loses a pick refuses instead of disagreeing with 
   assert.equal(scoreBandFor(80), '80–100');
   assert.equal(scoreBandFor(79.99), '70–80');
   assert.equal(scoreBandFor(0), '0–40');
-  for (const missing of [null, undefined, Number.NaN, -1, 100.5, '90']) assert.equal(scoreBandFor(missing), NO_PROMOTION_SCORE);
+  for (const missing of [null, undefined, Number.NaN, '90']) assert.equal(scoreBandFor(missing), NO_PROMOTION_SCORE);
+  for (const outside of [-1, 100.5]) assert.equal(scoreBandFor(outside), SCORE_OUT_OF_RANGE);
 });

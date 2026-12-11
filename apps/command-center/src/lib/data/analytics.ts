@@ -1071,7 +1071,8 @@ export async function getIntelligenceData(): Promise<IntelligenceData | null> {
     const scoreBands: ScoreBand[] = SCORE_BANDS.map(({ range, min, max }) => {
       const bandRows = publishedIntel.filter((r) => {
         const score = r._score;
-        return score !== null && score >= min && score < max;
+        // The top band includes 100, matching scoreBandFor on /performance.
+        return score !== null && score >= min && (score < max || (max === 100 && score === 100));
       });
       const stats = computeStats(bandRows);
       return {
