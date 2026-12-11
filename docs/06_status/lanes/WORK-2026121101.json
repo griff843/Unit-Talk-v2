@@ -7,7 +7,7 @@
   "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121101-guard-hooks-fail-closed",
   "branch": "claude/work-2026121101-guard-hooks-fail-closed",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "11118d7f59a15ee8ca59d4727db945a13ebd88e5",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1914",
   "files_changed": [],
   "file_scope_lock": [
@@ -20,14 +20,22 @@
     "scripts/ops/workflow-hardening.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-11T20:46:26.299Z",
-  "heartbeat_at": "2026-12-11T21:29:32.701Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-11T23:51:14.177Z",
+  "closed_at": "2026-12-11T23:51:14.177Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121101-guard-hooks-fail-closed.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-11T23:51:11.642Z",
+      "verdict": "pass",
+      "merge_sha": "11118d7f59a15ee8ca59d4727db945a13ebd88e5",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
