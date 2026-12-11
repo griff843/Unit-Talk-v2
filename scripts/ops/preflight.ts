@@ -49,7 +49,10 @@ import {
   DEFAULT_HARD_DEADLINE_MS,
   DEFAULT_VERIFY_SEMAPHORE_DIR,
   acquireVerifySlot,
+  type AcquireVerifySlotOptions,
+  type VerifySlotHandle,
 } from './verify-semaphore.js';
+import { runBoundedCommand, type BoundedRunResult } from './process-tree.js';
 import { assertSingleIssueArgs } from './cli-args-guard.js';
 
 type PreflightVerdict = PreflightResult['verdict'];
@@ -193,6 +196,14 @@ export const SUBSTITUTE_EVIDENCE: Record<LaneTier, Readonly<Record<string, Subst
 // call and a const declared further down the file is still in its temporal
 // dead zone at that point.
 const RUN_COMMAND_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+
+// WORK-2026121006: policy ceilings for the bounded baseline commands. A hung
+// run used to hold its verify slot forever. The --pb1-timeout-minutes /
+// --pb2-timeout-minutes flags may lower these, never raise them; raising them
+// is a policy change to these constants. A timeout records `infra_error`
+// (verdict INFRA), never `pass`, and waiverAbsorbs never absorbs it.
+export const DEFAULT_PB1_TIMEOUT_MINUTES = 15;
+export const DEFAULT_PB2_TIMEOUT_MINUTES = 45;
 
 // Read by runRepoOwnedWorkChecks, which `main()` reaches synchronously -- there is
 // no `await` before runLinearChecks. Declared here, above the module-level
@@ -373,6 +384,32 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  const pb1Timeout = parseBaselineTimeoutMinutes(
+    'pb1-timeout-minutes',
+    getFlag(flags, 'pb1-timeout-minutes'),
+    DEFAULT_PB1_TIMEOUT_MINUTES,
+  );
+  const pb2Timeout = parseBaselineTimeoutMinutes(
+    'pb2-timeout-minutes',
+    getFlag(flags, 'pb2-timeout-minutes'),
+    DEFAULT_PB2_TIMEOUT_MINUTES,
+  );
+  if (!pb1Timeout.ok || !pb2Timeout.ok) {
+    const result = minimalFailureResult(issueId, branch, tier, 'FAIL', [
+      {
+        id: 'ARGS',
+        status: 'fail',
+        detail: [pb1Timeout, pb2Timeout]
+          .flatMap((parsed) => (parsed.ok ? [] : [parsed.error]))
+          .join('; '),
+      },
+    ]);
+    writeSidecar(resultPath, result);
+    removeFileIfExists(tokenPath);
+    writeOutput(result, json);
+    return 1;
+  }
+
   // WORK-2026121007: resolve waivers BEFORE any check executes. A waived check
   // is recorded here as `waived` with its reason and is then not executed.
   const resolvedWaivers = resolveWaivers(tier, requestedSkips, waiverReason, runAt);
@@ -472,6 +509,10 @@ async function main(): Promise<number> {
     linearState.labels,
     addCheck,
     waivedChecks,
+    {
+      pb1TimeoutMs: pb1Timeout.minutes * 60_000,
+      pb2TimeoutMs: pb2Timeout.minutes * 60_000,
+    },
   );
 
   const result: PreflightResult = {
@@ -491,6 +532,11 @@ async function main(): Promise<number> {
 
   if (result.verdict === 'PASS') {
     if (!dryRun) {
+      // WORK-2026121006: the token's generated_at/expires_at are stamped when
+      // the verdict is issued, not at run start, so a baseline that runs longer
+      // than the TTL cannot yield an already-expired token. run_at and waiver
+      // timestamps keep runAt.
+      const verdictIssuedAt = new Date().toISOString();
       writeJsonFile(
         tokenPath,
         createToken(
@@ -498,7 +544,7 @@ async function main(): Promise<number> {
           tier,
           branch,
           headSha,
-          runAt,
+          verdictIssuedAt,
           waivers,
           baseline.cacheHit,
           collectCheckedDocs(requireDocs, tier, linearState.labels),
@@ -1553,13 +1599,59 @@ export async function runT1Checks(
 }
 
 /**
- * Injection seam for runBaselineChecks (WORK-2026121007). Production passes the
- * real runner and semaphore; a test passes recorders so it can prove that a
- * waived PB2 never reaches the test runner.
+ * Injection seam for runBaselineChecks (WORK-2026121007, bounded by
+ * WORK-2026121006). Production passes the real semaphore and the bounded
+ * tree-killing runner; a test passes recorders so it can prove that a waived
+ * PB2 never reaches the runner, and that a timeout releases the slot after the
+ * tree kill.
  */
-export interface BaselineDeps {
-  runCommand: typeof runCommand;
-  acquireVerifySlot: typeof acquireVerifySlot;
+export interface BaselineExecutionDeps {
+  acquireSlot: (
+    options: AcquireVerifySlotOptions,
+  ) => Pick<VerifySlotHandle, 'slot' | 'max_concurrent' | 'waited_ms' | 'reaped' | 'heartbeat' | 'release'>;
+  runBounded: (command: string, args: string[], timeoutMs: number) => Promise<BoundedRunResult>;
+  pb1TimeoutMs: number;
+  pb2TimeoutMs: number;
+}
+
+function defaultBaselineExecutionDeps(): BaselineExecutionDeps {
+  return {
+    acquireSlot: (options) => acquireVerifySlot(options),
+    runBounded: (command, args, timeoutMs) =>
+      runBoundedCommand(command, args, {
+        cwd: ROOT,
+        timeoutMs,
+        maxBufferBytes: RUN_COMMAND_MAX_BUFFER_BYTES,
+      }),
+    pb1TimeoutMs: DEFAULT_PB1_TIMEOUT_MINUTES * 60_000,
+    pb2TimeoutMs: DEFAULT_PB2_TIMEOUT_MINUTES * 60_000,
+  };
+}
+
+/**
+ * WORK-2026121006: a baseline timeout may only be lowered by flag. A value
+ * above the policy default, or anything that is not a positive number, is
+ * refused rather than clamped, so an operator can never silently widen it.
+ */
+export function parseBaselineTimeoutMinutes(
+  flagName: string,
+  raw: string | undefined,
+  defaultMinutes: number,
+): { ok: true; minutes: number } | { ok: false; error: string } {
+  if (raw === undefined) {
+    return { ok: true, minutes: defaultMinutes };
+  }
+  const minutes = Number(raw);
+  if (raw.trim() === '' || !Number.isFinite(minutes) || minutes <= 0) {
+    return { ok: false, error: `--${flagName} must be a positive number of minutes, got ${JSON.stringify(raw)}` };
+  }
+  if (minutes > defaultMinutes) {
+    return {
+      ok: false,
+      error: `--${flagName} ${minutes} exceeds the policy default of ${defaultMinutes}; the flag may only lower the limit`,
+    };
+  }
+  return { ok: true, minutes };
 }
 
 export async function runBaselineChecks(
@@ -1573,8 +1665,9 @@ export async function runBaselineChecks(
   linearLabels: string[],
   emitCheck: (id: string, status: CheckResult['status'], detail: string) => void,
   waivedChecks: ReadonlySet<string> = new Set(),
-  deps: BaselineDeps = { runCommand, acquireVerifySlot },
+  depsOverride: Partial<BaselineExecutionDeps> = {},
 ): Promise<{ cacheHit: boolean; updatedCache: PreflightBaselineCache | null }> {
+  const deps: BaselineExecutionDeps = { ...defaultBaselineExecutionDeps(), ...depsOverride };
   let updatedCache: PreflightBaselineCache | null = null;
   let cacheHit = false;
   // WORK-2026121007: a PB2 waived before execution already has its `waived`
@@ -1613,7 +1706,7 @@ export async function runBaselineChecks(
     return { cacheHit, updatedCache };
   }
 
-  const slot = deps.acquireVerifySlot({
+  const slot = deps.acquireSlot({
     issueId,
     branch,
     reason: pb2Waived ? 'preflight PB1 baseline (PB2 waived, not executed)' : 'preflight PB1/PB2 full baseline',
@@ -1629,14 +1722,26 @@ export async function runBaselineChecks(
     `full-verify slot ${slot.slot + 1}/${slot.max_concurrent}` +
     (slot.waited_ms >= 1_000 ? ` after waiting ${Math.round(slot.waited_ms / 1000)}s` : '') +
     (slot.reaped.length > 0 ? `; reclaimed ${slot.reaped.length} dead slot(s)` : '');
-  let testRun: ReturnType<typeof runCommand> = {
+  let testRun: BoundedRunResult = {
     ok: false,
+    timedOut: false,
     stdout: '',
     detail: 'pnpm test did not run because preflight baseline failed before test execution',
+    exitCode: null,
   };
+  let typeCheckTimedOut = false;
   try {
-    const typeCheck = deps.runCommand('pnpm', ['type-check']);
-    addCheck('PB1', typeCheck.ok ? 'pass' : 'fail', typeCheck.ok ? 'pnpm type-check passed' : typeCheck.detail);
+    // WORK-2026121006: each baseline command is bounded. On timeout the runner
+    // has already killed the whole process tree by the time it resolves; the
+    // finally below then releases the slot, and release() stops the heartbeat
+    // worker before it removes the slot: kill tree, stop heartbeat, release.
+    const typeCheck = await deps.runBounded('pnpm', ['type-check'], deps.pb1TimeoutMs);
+    if (typeCheck.timedOut) {
+      typeCheckTimedOut = true;
+      addCheck('PB1', 'infra_error', `INFRA: ${typeCheck.detail}; no type-check evidence was produced`);
+    } else {
+      addCheck('PB1', typeCheck.ok ? 'pass' : 'fail', typeCheck.ok ? 'pnpm type-check passed' : typeCheck.detail);
+    }
     if (typeCheck.ok) {
       updatedCache = {
         ...(cache ?? {}),
@@ -1645,17 +1750,22 @@ export async function runBaselineChecks(
       };
     }
 
-    // The heartbeat runs on a worker thread, so it keeps beating through both
-    // blocking spawnSync calls above and below and the slot never looks stale
-    // to a contender while this verify is genuinely running.
-    if (!pb2Waived) {
+    // A waived PB2 is not executed (WORK-2026121007); after a PB1 timeout PB2
+    // is not executed either (WORK-2026121006).
+    if (!pb2Waived && !typeCheckTimedOut) {
+      // The heartbeat runs on a worker thread, so it keeps beating while the
+      // baseline commands run and the slot never looks stale to a contender
+      // while this verify is genuinely running.
       slot.heartbeat();
-      testRun = deps.runCommand('pnpm', ['test']);
+      testRun = await deps.runBounded('pnpm', ['test'], deps.pb2TimeoutMs);
     }
   } finally {
     slot.release();
   }
   if (pb2Waived) {
+    // PB2 already has its single `waived` record and was not executed, so no
+    // PB2 result is emitted here -- not even after a PB1 timeout, whose own
+    // PB1 infra_error already resolves the verdict to INFRA.
     // A test pass recorded for another HEAD must not be carried onto this one:
     // no test ran here, so a later --fast must not find a test pass for it.
     if (updatedCache && cache?.head_sha !== headSha) {
@@ -1664,11 +1774,19 @@ export async function runBaselineChecks(
     }
     return { cacheHit, updatedCache };
   }
-  addCheck(
-    'PB2',
-    testRun.ok ? 'pass' : 'fail',
-    testRun.ok ? `pnpm test passed after ${throttleDetail}` : testRun.detail,
-  );
+  // A timeout is infra_error, which waiverAbsorbs never absorbs, so it reaches
+  // the verdict as INFRA whatever waivers were requested.
+  if (typeCheckTimedOut) {
+    addCheck('PB2', 'infra_error', 'INFRA: pnpm test did not run because pnpm type-check timed out');
+  } else if (testRun.timedOut) {
+    addCheck('PB2', 'infra_error', `INFRA: ${testRun.detail}; no test evidence was produced`);
+  } else {
+    addCheck(
+      'PB2',
+      testRun.ok ? 'pass' : 'fail',
+      testRun.ok ? `pnpm test passed after ${throttleDetail}` : testRun.detail,
+    );
+  }
   if (testRun.ok) {
     updatedCache = {
       ...(updatedCache ?? cache ?? {}),
