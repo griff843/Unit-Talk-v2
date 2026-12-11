@@ -84,10 +84,12 @@ test('ignores blank lines in git output', () => {
 
 // ── Base-pinned shadow execution control ───────────────────────────────────
 
+// Normalise CRLF: a core.autocrlf=true checkout (Git for Windows default)
+// stores the workflow as CRLF, while GitHub runs the LF blob.
 const SHADOW_WORKFLOW = readFileSync(
   join(ROOT, '.github/workflows/shadow-parity-required.yml'),
   'utf8',
-);
+).replace(/\r\n/g, '\n');
 
 function workflowPosition(text: string): number {
   const position = SHADOW_WORKFLOW.indexOf(text);

@@ -869,13 +869,39 @@ test('the standalone packet CLI produces a packet for a newly admitted pre-contr
   } } });
   fs.writeFileSync(path.join(bin, 'curl'),
     `#!/bin/sh\ncat >/dev/null 2>&1\ncat <<'JSON'\n${payload}\nJSON\nexit 0\n`, { mode: 0o755 });
+  // Windows resolves a bare `curl` spawn to curl.exe only (never an
+  // extensionless script on PATH), so the stub above would be bypassed and the
+  // real network reached. There, preload a hook in the CLI process that routes
+  // its `curl` spawn to an equivalent node stub returning the same payload.
+  let nodeOptions = process.env['NODE_OPTIONS'];
+  if (process.platform === 'win32') {
+    const stub = path.join(bin, 'curl-stub.cjs');
+    fs.writeFileSync(stub,
+      `process.stdin.resume();\nprocess.stdin.on('end', () => process.stdout.write(${JSON.stringify(`${payload}\n`)}));\n`);
+    const hook = path.join(bin, 'curl-hook.cjs');
+    fs.writeFileSync(hook, [
+      "const cp = require('node:child_process');",
+      'const original = cp.spawnSync;',
+      'cp.spawnSync = function (command, args, options) {',
+      `  if (command === 'curl') return original.call(this, process.execPath, [${JSON.stringify(stub)}, ...(args ?? [])], options);`,
+      '  return original.apply(this, arguments);',
+      '};',
+      "require('node:module').syncBuiltinESMExports();",
+      '',
+    ].join('\n'));
+    // NODE_OPTIONS treats a backslash inside quotes as an escape.
+    nodeOptions = `${nodeOptions ?? ''} --require "${hook.replaceAll('\\', '/')}"`.trim();
+  }
 
+  // tsx's CLI under this node: node_modules/.bin/tsx is a POSIX shell shim.
   const run = spawnSync(
-    path.join(ROOT, 'node_modules', '.bin', 'tsx'),
-    [path.join(ROOT, 'scripts', 'ops', 'execution-packet.ts'), issueId],
+    process.execPath,
+    [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+      path.join(ROOT, 'scripts', 'ops', 'execution-packet.ts'), issueId],
     { cwd: root, encoding: 'utf8', timeout: 180_000,
       env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env['PATH'] ?? ''}`,
-             LINEAR_API_TOKEN: 'stub-token' } },
+             LINEAR_API_TOKEN: 'stub-token',
+             ...(nodeOptions === undefined ? {} : { NODE_OPTIONS: nodeOptions }) } },
   );
 
   assert.equal(run.status, 0,
@@ -3097,7 +3123,7 @@ test('WORK-2026092622: a repo-owned identity never reaches the tracker for its t
 
   assert.throws(
     () => fetchLinearTaskSource('WORK-2026099901', 'lin_api_present', runner),
-    /WORK-2026099901 is a repo-owned identity with no tracker issue; its task contract is \.ops\/work\/WORK-2026099901\.md/u,
+    /WORK-2026099901 is a repo-owned identity with no tracker issue; its task contract is \.ops[\\/]work[\\/]WORK-2026099901\.md/u,
   );
   assert.equal(calls, 0, 'a WORK identity must be refused before curl is invoked, even with a credential');
 

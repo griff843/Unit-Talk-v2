@@ -2174,7 +2174,11 @@ test('UTV2-1631: a MERGE_SHA line quoted inside a fenced evidence block is not r
 
 const HARVEST_FIXTURES_DIR = path.join(__dirname, '__fixtures__', 'utv2-1641-ci-db-proof');
 const HARVEST_REAL_RECEIPT_RAW = fs.readFileSync(path.join(HARVEST_FIXTURES_DIR, 'real-utv2-1399-receipt.json'), 'utf8');
-const HARVEST_REAL_JOB_LOG = fs.readFileSync(path.join(HARVEST_FIXTURES_DIR, 'real-utv2-1399-job-log.txt'), 'utf8');
+// The checkout may carry CRLF (core.autocrlf on Windows); the committed fixture, like a
+// GitHub job log, is LF.
+const HARVEST_REAL_JOB_LOG = fs
+  .readFileSync(path.join(HARVEST_FIXTURES_DIR, 'real-utv2-1399-job-log.txt'), 'utf8')
+  .replace(/\r\n/g, '\n');
 const HARVEST_REAL_TEST_SOURCE = fs.readFileSync(path.join(ROOT, 'apps/api/src/database-smoke.test.ts'), 'utf8');
 const HARVEST_MERGE_SHA = 'fdc193582f94ad7538fa594b475847eb81a3647f';
 /**

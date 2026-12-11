@@ -126,7 +126,10 @@ function beginNext(input: {
 }
 
 function runCheckpointCli(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
-  return spawnSync(path.join(ROOT, 'node_modules', '.bin', 'tsx'), [
+  // Run tsx's CLI under this node directly: node_modules/.bin/tsx is a POSIX
+  // shell shim that Windows cannot spawn without a shell.
+  return spawnSync(process.execPath, [
+    path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
     path.join(ROOT, 'scripts', 'ops', 'execution-checkpoint.ts'), ...args,
   ], { cwd, env, encoding: 'utf8', timeout: 60_000 });
 }

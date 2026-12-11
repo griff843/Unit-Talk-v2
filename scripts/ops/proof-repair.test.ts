@@ -222,10 +222,12 @@ test('CLI validation: fails closed with a precise message when the runtime-proof
   let stdout = '';
   let threw = false;
   try {
+    // Run tsx's CLI under this node directly: npx is a .cmd shim on Windows that
+    // execFileSync cannot spawn without a shell.
     execFileSync(
-      'npx',
+      process.execPath,
       [
-        'tsx',
+        path.join(__dirname, '..', '..', 'node_modules', 'tsx', 'dist', 'cli.mjs'),
         scriptPath,
         'apply',
         '--issue',
