@@ -914,7 +914,9 @@ test('UTV2-1682: local manifest discovery recursively includes the parked direct
     );
 
     assert.deepStrictEqual(
-      readAllManifestPaths(manifestDir).map((filePath) => path.relative(manifestDir, filePath)),
+      readAllManifestPaths(manifestDir).map((filePath) =>
+        path.relative(manifestDir, filePath).split(path.sep).join('/'),
+      ),
       ['parked/UTV2-16821.json', 'UTV2-16820.json'],
     );
     assert.deepStrictEqual(

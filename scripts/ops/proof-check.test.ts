@@ -27,6 +27,20 @@ const PRE_PROOF_HOOK = fileURLToPath(
   new URL('../../.claude/hooks/pre-proof-validator.sh', import.meta.url),
 );
 
+/** The hook source as committed (LF); the checkout may carry CRLF (core.autocrlf on Windows). */
+function readPreProofHook(): string {
+  return fs.readFileSync(PRE_PROOF_HOOK, 'utf8').replace(/\r\n/g, '\n');
+}
+
+/**
+ * A path spliced into a shell command string. The hook tokenizes the command
+ * POSIX-style, where a Windows backslash is an escape; git and Python on Windows
+ * accept forward slashes. A no-op on POSIX.
+ */
+function shellPath(p: string): string {
+  return p.split(path.sep).join('/');
+}
+
 function makeProof(overrides: Partial<ProofSchemaV2> = {}): ProofSchemaV2 {
   return {
     schema_version: PROOF_SCHEMA_VERSION,
@@ -73,6 +87,8 @@ function initGitFixture(): string {
   runGit(repo, ['init', '--initial-branch=main']);
   runGit(repo, ['config', 'user.name', 'Unit Talk Test']);
   runGit(repo, ['config', 'user.email', 'unit-talk-test@example.invalid']);
+  // Byte-exact fixtures: an operator's global core.autocrlf would rewrite them on checkout.
+  runGit(repo, ['config', 'core.autocrlf', 'false']);
   writeFixture(repo, 'package.json', '{"scripts":{"test:ops":"base"}}\n');
   commitFixture(repo, 'base');
   runGit(repo, ['branch', 'topic']);
@@ -115,11 +131,18 @@ function runPreProofHook(
  * Point every temp-file allocation at a directory that cannot be written to,
  * so `mktemp` fails the way a full /tmp makes it fail. bash's mktemp honours
  * TMPDIR, so this reproduces ENOSPC without needing to fill a filesystem.
+ * Windows ignores a directory's write bits, so there TMPDIR names a regular
+ * file instead: mktemp fails with ENOTDIR. The callers' allocation probe
+ * proves the failure is real on either platform.
  */
 function unwritableTmpdir(): { env: NodeJS.ProcessEnv; cleanup: () => void } {
   const dir = createTempWorkspace('no-alloc-');
   const denied = path.join(dir, 'denied');
-  fs.mkdirSync(denied);
+  if (process.platform === 'win32') {
+    fs.writeFileSync(denied, '');
+  } else {
+    fs.mkdirSync(denied);
+  }
   fs.chmodSync(denied, 0o500);
   return {
     env: { TMPDIR: denied },
@@ -138,7 +161,7 @@ function unwritableTmpdir(): { env: NodeJS.ProcessEnv; cleanup: () => void } {
  */
 function writeNarrowedPrefilterMutation(repo: string): string {
   const mutatedHook = path.join(repo, 'narrow-prefilter-pre-proof-validator.sh');
-  const current = fs.readFileSync(PRE_PROOF_HOOK, 'utf8');
+  const current = readPreProofHook();
   const prefilter = 'case "$command" in\n  *git*) ;;\n  *) exit 0 ;;\nesac';
   assert.ok(
     current.includes(prefilter),
@@ -193,7 +216,7 @@ function setupInheritedMerge(options: {
 
 function writeLegacySelectionMutation(repo: string): string {
   const mutatedHook = path.join(repo, 'legacy-pre-proof-validator.sh');
-  const current = fs.readFileSync(PRE_PROOF_HOOK, 'utf8');
+  const current = readPreProofHook();
   const selection = /# BEGIN MERGE-AWARE SELECTION[\s\S]*?# END MERGE-AWARE SELECTION/;
   assert.match(current, selection);
   const legacy = current.replace(
@@ -499,7 +522,7 @@ test('the canonical-binding acceptance clause is load-bearing', () => {
   const repo = initGitFixture();
   const proofPath = 'docs/06_status/proof/TOPIC/evidence.json';
   try {
-    const current = fs.readFileSync(PRE_PROOF_HOOK, 'utf8');
+    const current = readPreProofHook();
     const clause = "if not sb.get('ci_sentinels') and not canonical_v2_post_merge:";
     assert.ok(current.includes(clause), 'acceptance clause must be present verbatim');
     const mutatedHook = path.join(repo, 'no-canonical-binding-pre-proof-validator.sh');
@@ -740,7 +763,7 @@ test('the raw-command fallback is load-bearing for untokenizable commands', () =
     writeFixture(repo, proofPath, invalidEvidence('mutation-control'));
     runGit(repo, ['add', proofPath]);
 
-    const current = fs.readFileSync(PRE_PROOF_HOOK, 'utf8');
+    const current = readPreProofHook();
     const fallback = /if \[ "\$verdict" != yes \]; then[\s\S]*?\nfi\n/;
     assert.match(current, fallback, 'fallback block must exist to be mutated');
     const mutatedHook = path.join(repo, 'no-fallback-pre-proof-validator.sh');
@@ -826,7 +849,7 @@ test('the pre-filter is a superset of both detection paths, and narrowing it is 
 
     // Commit forms that carry `git` but not the literal "git commit".
     const forms = [
-      `git -C ${repo} commit -m x`,
+      `git -C ${shellPath(repo)} commit -m x`,
       'git --git-dir=.git commit -m x',
       'git commit -m "unterminated',
     ];
@@ -886,7 +909,7 @@ test('pre-proof hook validates the repository the commit targets, not its own cw
   // worktree A's index -- a fail-open for every bad proof staged in B.
   const fixture = setupTwoRepos();
   try {
-    const result = runPreProofHook(fixture.a, PRE_PROOF_HOOK, `git -C ${fixture.b} commit -m test`);
+    const result = runPreProofHook(fixture.a, PRE_PROOF_HOOK, `git -C ${shellPath(fixture.b)} commit -m test`);
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /ci_sentinels missing or empty/);
     assert.match(result.stderr, /docs\/06_status\/proof\/CROSS\/evidence\.json/);
@@ -898,7 +921,7 @@ test('pre-proof hook validates the repository the commit targets, not its own cw
 test('cross-repository resolution is load-bearing, not decorative', () => {
   const fixture = setupTwoRepos();
   try {
-    const current = fs.readFileSync(PRE_PROOF_HOOK, 'utf8');
+    const current = readPreProofHook();
     // Mutate -C application away so resolution falls back to the hook's cwd,
     // which is exactly the shape of the reported P1.
     const chdirChain = `    directory = os.getcwd()
@@ -911,7 +934,7 @@ test('cross-repository resolution is load-bearing, not decorative', () => {
     const mutatedHook = path.join(fixture.a, 'cwd-bound-pre-proof-validator.sh');
     fs.writeFileSync(mutatedHook, current.replace(chdirChain, '    directory = os.getcwd()\n'));
 
-    const command = `git -C ${fixture.b} commit -m test`;
+    const command = `git -C ${shellPath(fixture.b)} commit -m test`;
     assert.equal(runPreProofHook(fixture.a, mutatedHook, command).status, 0);
     assert.equal(runPreProofHook(fixture.a, PRE_PROOF_HOOK, command).status, 2);
   } finally {
@@ -925,7 +948,7 @@ test('a wrapped cross-repository commit honours its own -C', () => {
     const result = runPreProofHook(
       fixture.a,
       PRE_PROOF_HOOK,
-      `bash -c "git -C ${fixture.b} commit -m test"`,
+      `bash -c "git -C ${shellPath(fixture.b)} commit -m test"`,
     );
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /docs\/06_status\/proof\/CROSS\/evidence\.json/);
@@ -940,7 +963,7 @@ test('--git-dir with a matching --work-tree resolves to that work tree', () => {
     const result = runPreProofHook(
       fixture.a,
       PRE_PROOF_HOOK,
-      `git --git-dir=${fixture.b}/.git --work-tree=${fixture.b} commit -m test`,
+      `git --git-dir=${shellPath(fixture.b)}/.git --work-tree=${shellPath(fixture.b)} commit -m test`,
     );
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /ci_sentinels missing or empty/);
@@ -956,7 +979,7 @@ test('commit forms whose target repository cannot be resolved are refused', asyn
       // `git --git-dir=B/.git` from A commits B's index while treating A as the
       // work tree. The pair disagrees, so neither index can be validated safely.
       name: '--git-dir without a matching work tree',
-      command: f => `git --git-dir=${f.b}/.git commit -m test`,
+      command: f => `git --git-dir=${shellPath(f.b)}/.git commit -m test`,
       reason: /does not belong to the resolved work tree/,
     },
     {
@@ -966,12 +989,12 @@ test('commit forms whose target repository cannot be resolved are refused', asyn
     },
     {
       name: '-C into a directory that is not a git work tree',
-      command: () => `git -C ${os.tmpdir()} commit -m test`,
+      command: () => `git -C ${shellPath(os.tmpdir())} commit -m test`,
       reason: /not a resolvable work tree|target directory does not exist/,
     },
     {
       name: 'two different repositories in one command',
-      command: f => `git -C ${f.a} commit -m x && git -C ${f.b} commit -m y`,
+      command: f => `git -C ${shellPath(f.a)} commit -m x && git -C ${shellPath(f.b)} commit -m y`,
       reason: /more than one repository/,
     },
   ];
