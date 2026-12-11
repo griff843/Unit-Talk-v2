@@ -26,6 +26,15 @@ import {
   runSgoJourneyProof,
   STAGING_FIXTURE_PREFIX,
 } from './track-only/sgo-journey-proof.ts';
+import {
+  assertCoverageReconciles,
+  computeTrackOnlyCoverage,
+  lifecycleBucket,
+  MARKET_NOT_RECORDED,
+  NO_FAILING_PRECONDITION,
+  SPORT_NOT_RECORDED,
+  type CoveragePick,
+} from './track-only/coverage.ts';
 
 function event(overrides: Record<string, unknown> = {}) {
   return {
@@ -860,4 +869,105 @@ test('buildPickReport publishes the resolved settlement, not the newest row', ()
   assert.equal(report.settlement.effectiveRecordId, 'tip');
   assert.equal(report.settlement.result, 'push');
   assert.equal(report.settlement.rows, 2);
+});
+
+// ── WORK-2026121109: cohort coverage ───────────────────────────────────────
+
+function coveragePick(over: Omit<Partial<CoveragePick>, 'settlement'> & { settlement?: Partial<CoveragePick['settlement']> } = {}): CoveragePick {
+  const { settlement, ...rest } = over;
+  return {
+    capperId: 'griff843',
+    sport: 'MLB',
+    market: 'moneyline',
+    firstBlocker: null,
+    resultProvenance: { class: 'operator', source: 'operator:griff843', sourcedAt: null, attestationDepth: 1, supersededSources: [] },
+    deliveryClean: true,
+    ...rest,
+    settlement: {
+      rows: 1, result: 'win', settledAt: '2026-09-10T02:00:00Z', stakeUnits: 1,
+      effectiveRecordId: 'sr-1', correctionDepth: 0, unresolvableReason: null,
+      ...settlement,
+    },
+  };
+}
+
+const OPEN = { rows: 0, result: null, settledAt: null, effectiveRecordId: null, correctionDepth: null } as const;
+
+test('coverage: quantity, diversity, lifecycle partition, blockers and provenance over a diverse cohort', () => {
+  const coverage = computeTrackOnlyCoverage([
+    coveragePick(),
+    coveragePick({ market: 'spread', settlement: { correctionDepth: 1, result: 'loss' } }),
+    coveragePick({ capperId: null, sport: null, market: 'team_total_ou', settlement: { result: null } }),
+    coveragePick({ sport: 'NBA', market: 'game_total_ou', settlement: { result: null, effectiveRecordId: null, unresolvableReason: 'fork' } }),
+    coveragePick({ sport: 'NBA', firstBlocker: 'event_completed', resultProvenance: { class: 'none', source: null, sourcedAt: null, attestationDepth: 0, supersededSources: [] }, settlement: OPEN }),
+    coveragePick({ sport: '  ', deliveryClean: false, resultProvenance: { class: 'none', source: null, sourcedAt: null, attestationDepth: 0, supersededSources: [] }, settlement: OPEN }),
+  ]);
+  assert.equal(coverage.picks, 6);
+  assert.deepEqual(coverage.cappers, { distinct: 2, counts: [{ key: 'griff843', count: 5 }, { key: UNATTRIBUTED_CAPPER, count: 1 }] });
+  assert.deepEqual(coverage.sports, { distinct: 3, counts: [
+    { key: SPORT_NOT_RECORDED, count: 2 }, { key: 'MLB', count: 2 }, { key: 'NBA', count: 2 },
+  ] });
+  assert.equal(coverage.markets.distinct, 4);
+  assert.deepEqual(coverage.markets.counts[0], { key: 'moneyline', count: 3 });
+  assert.deepEqual(coverage.lifecycle, { settled: 2, manualReview: 1, unresolvable: 1, open: 2, corrected: 1 });
+  assert.deepEqual(coverage.completion, { completed: 2, of: 6, ratePct: 33.3 });
+  assert.deepEqual(coverage.openBlockers.counts, [{ key: NO_FAILING_PRECONDITION, count: 1 }, { key: 'event_completed', count: 1 }]);
+  assert.deepEqual(coverage.resultProvenance.counts, [{ key: 'operator', count: 4 }, { key: 'none', count: 2 }]);
+  assert.equal(coverage.deliveryViolations, 1);
+});
+
+test('coverage: blank keys get named buckets, and cappers match statsByCapper keys', () => {
+  const picks = [
+    coveragePick({ market: '' }),
+    coveragePick({ market: '   ', sport: '' }),
+    coveragePick({ capperId: null }),
+  ];
+  const coverage = computeTrackOnlyCoverage(picks);
+  assert.deepEqual(coverage.markets.counts, [{ key: MARKET_NOT_RECORDED, count: 2 }, { key: 'moneyline', count: 1 }]);
+  assert.deepEqual(coverage.sports.counts, [{ key: 'MLB', count: 2 }, { key: SPORT_NOT_RECORDED, count: 1 }]);
+  const statsKeys = [...partitionByCapper(picks.map((pick) => statsPick({ capperId: pick.capperId }))).keys()].sort();
+  assert.deepEqual(coverage.cappers.counts.map((entry) => entry.key).sort(), statsKeys);
+});
+
+test('coverage: ties sort by code point, independent of locale', () => {
+  const coverage = computeTrackOnlyCoverage([coveragePick({ market: 'b' }), coveragePick({ market: 'B' }), coveragePick({ market: 'a' })]);
+  assert.deepEqual(coverage.markets.counts.map((entry) => entry.key), ['B', 'a', 'b']);
+});
+
+test('coverage: an empty cohort has no completion rate, not 0%', () => {
+  const coverage = computeTrackOnlyCoverage([]);
+  assert.equal(coverage.picks, 0);
+  assert.equal(coverage.completion.ratePct, null);
+  assert.deepEqual(coverage.lifecycle, { settled: 0, manualReview: 0, unresolvable: 0, open: 0, corrected: 0 });
+});
+
+test('coverage: lifecycle buckets follow the resolved settlement', () => {
+  assert.equal(lifecycleBucket(coveragePick({ settlement: OPEN }).settlement), 'open');
+  assert.equal(lifecycleBucket(coveragePick({ settlement: { unresolvableReason: 'fork', result: null } }).settlement), 'unresolvable');
+  assert.equal(lifecycleBucket(coveragePick({ settlement: { result: null } }).settlement), 'manualReview');
+  assert.equal(lifecycleBucket(coveragePick().settlement), 'settled');
+});
+
+test('coverage: a pick that escapes a partition fails the report instead of disagreeing with its rows', () => {
+  const good = computeTrackOnlyCoverage([coveragePick(), coveragePick({ market: 'spread', settlement: OPEN })]);
+  assert.doesNotThrow(() => assertCoverageReconciles(good));
+  const cases: Array<[string, typeof good, RegExp]> = [
+    ['lost market', { ...good, markets: { distinct: 1, counts: good.markets.counts.slice(1) } }, /markets does not reconcile/],
+    ['lost capper', { ...good, cappers: { distinct: 0, counts: [] } }, /cappers does not reconcile/],
+    ['lifecycle drift', { ...good, lifecycle: { ...good.lifecycle, open: 0 } }, /lifecycle does not reconcile/],
+    ['blocker drift', { ...good, openBlockers: { distinct: 0, counts: [] } }, /open blockers does not reconcile/],
+    ['corrected above settled', { ...good, lifecycle: { ...good.lifecycle, corrected: 2 } }, /corrected count exceeds/],
+    ['completion drift', { ...good, completion: { ...good.completion, completed: 0 } }, /completion does not reconcile/],
+  ];
+  for (const [name, coverage, pattern] of cases) assert.throws(() => assertCoverageReconciles(coverage), pattern, name);
+});
+
+test('coverage: the report publishes coverage computed from the same picks it prints', () => {
+  const report = buildPickReport(context());
+  const coverage = computeTrackOnlyCoverage([report]);
+  assert.equal(coverage.picks, 1);
+  assert.equal(coverage.cappers.counts[0]?.key, 'griff843');
+  assert.equal(coverage.sports.counts[0]?.key, 'MLB');
+  assert.equal(coverage.lifecycle.settled + coverage.lifecycle.manualReview + coverage.lifecycle.unresolvable + coverage.lifecycle.open, 1);
+  assert.equal(coverage.deliveryViolations, report.deliveryClean ? 0 : 1);
 });
