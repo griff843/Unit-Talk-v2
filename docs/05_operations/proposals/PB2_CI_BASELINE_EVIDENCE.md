@@ -1,12 +1,12 @@
 # Proposal: platform-independent baseline evidence for lane admission
 
-MERGE_SHA: pending merge
+**Status: direction ADOPTED by the PM (the owner acting as PM), 2026-12-10, subject to final exact-head verification of this PR.** The decision, quoted: "adopt the H11c architectural direction in #1903, subject to final exact-head verification … Advance #1904 and #1905 through their governed implementation paths … No owner-reserved authority or production activation is conveyed." Adopting the direction does not adopt any code. Each slice in §8 lands only through its own governed lane.
 
-**Status:**
+**Earlier status, kept as history:**
 - **Direction approved in principle by the owner acting as PM on 2026-12-10.** The approval, quoted: "PM approves the H11c architectural direction in principle. Advance the existing proposal and implementation candidates within governance. Ensure baseline evidence has trustworthy provenance and appropriate invalidation, timeouts safely release resources, and interrupted admission recovery preserves authoritative coordination. Design the capability for reuse by Agent-OS hosted execution. Avoid unnecessary sequential dependencies and duplicate infrastructure."
 - **Not adopted.** The approval covers direction only. Each implementation slice in §8 goes through its own work order, lane, CI, executor receipt, Merge Gate and exact-head Codex review. Under the operating model (`CLAUDE.md`, "Operating model"), adoption of each slice is a PM disposition.
 
-Work order: `docs/06_status/proof/WORK-2026121004/work-order.md`. Reset-plan item: H11c. Code references are to `main` at `feaee2f7d`.
+Work order: `.ops/work/WORK-2026121004.md`. Reset-plan item: H11c. Code references are to `main` at `feaee2f7d`.
 
 ## 1. Objective
 
