@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121117-pb2-ops-tests-windows",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1915",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026121117.md",
@@ -18,9 +18,9 @@
     "scripts/ops/verify-semaphore.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-11T22:22:59.097Z",
-  "heartbeat_at": "2026-12-11T22:22:59.097Z",
+  "heartbeat_at": "2026-12-11T22:36:58.924Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121117-pb2-ops-tests-windows.json",
