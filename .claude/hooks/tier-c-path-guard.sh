@@ -95,46 +95,52 @@ case "$file_path" in
 esac
 [ -z "$repo_root" ] && repo_root="."
 
+# Windows paths are case-insensitive: R/SUPABASE/migrations/x.sql is the same
+# file as R/supabase/migrations/x.sql. Match case-insensitively when the target
+# repository lives on a drive letter (WORK-2026121101 review finding B1).
+tier_c_grep=(grep -qE)
+case "$repo_root" in [A-Za-z]:/*) tier_c_grep=(grep -iqE) ;; esac
+
 matched=""
 reason=""
 
-echo "$file_path" | grep -qE '^supabase/migrations/' \
+echo "$file_path" | "${tier_c_grep[@]}" '^supabase/migrations/' \
   && matched="$file_path" \
   && reason="Migration — Tier C. PM plan approval + serial merge required (never merge two migrations in one deploy)."
 
-echo "$file_path" | grep -qE '^packages/contracts/src/' \
+echo "$file_path" | "${tier_c_grep[@]}" '^packages/contracts/src/' \
   && matched="$file_path" \
   && reason="Cross-package contracts — Tier C. PM plan + merge approval required."
 
-echo "$file_path" | grep -qE '^packages/domain/src/' \
+echo "$file_path" | "${tier_c_grep[@]}" '^packages/domain/src/' \
   && matched="$file_path" \
   && reason="Pure domain logic — Tier C. No I/O, no DB, no HTTP allowed. PM plan + merge approval required."
 
-echo "$file_path" | grep -qE '^apps/api/src/distribution-service\.ts$' \
+echo "$file_path" | "${tier_c_grep[@]}" '^apps/api/src/distribution-service\.ts$' \
   && matched="$file_path" \
   && reason="Routing/gating/GOVERNANCE_BRAKE_SOURCES — Tier C. PM plan + merge approval required."
 
-echo "$file_path" | grep -qE '^apps/api/src/auth\.ts$' \
+echo "$file_path" | "${tier_c_grep[@]}" '^apps/api/src/auth\.ts$' \
   && matched="$file_path" \
   && reason="Auth/RBAC — Always escalate. Security posture change."
 
-echo "$file_path" | grep -qE '^apps/worker/' \
+echo "$file_path" | "${tier_c_grep[@]}" '^apps/worker/' \
   && matched="$file_path" \
   && reason="Worker delivery adapters — Tier C. Exactly-one-DeliveryOutcome invariant must not drift."
 
-echo "$file_path" | grep -qE '^packages/db/src/(lifecycle|repositories|runtime-repositories)\.ts$' \
+echo "$file_path" | "${tier_c_grep[@]}" '^packages/db/src/(lifecycle|repositories|runtime-repositories)\.ts$' \
   && matched="$file_path" \
   && reason="DB write authority / lifecycle FSM — Tier C."
 
-echo "$file_path" | grep -qE '^packages/db/src/database\.types\.ts$' \
+echo "$file_path" | "${tier_c_grep[@]}" '^packages/db/src/database\.types\.ts$' \
   && matched="$file_path" \
   && reason="GENERATED FILE — do not hand-edit. Regenerate only via: pnpm supabase:types"
 
-echo "$file_path" | grep -qE '^docs/05_operations/DELEGATION_POLICY\.md$' \
+echo "$file_path" | "${tier_c_grep[@]}" '^docs/05_operations/DELEGATION_POLICY\.md$' \
   && matched="$file_path" \
   && reason="Self-amendment — Tier C regardless of diff size. PM must be in session."
 
-echo "$file_path" | grep -qE '^\.github/workflows/proof-coverage-guard\.yml$' \
+echo "$file_path" | "${tier_c_grep[@]}" '^\.github/workflows/proof-coverage-guard\.yml$' \
   && matched="$file_path" \
   && reason="Proof coverage guard — Tier C. Orchestrator cannot widen its own autonomy."
 

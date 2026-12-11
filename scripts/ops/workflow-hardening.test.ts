@@ -3776,6 +3776,19 @@ test('tier-c-path-guard: drive-letter paths are classified, not waved through', 
       const lower = native[0].toLowerCase() + native.slice(1).toLowerCase();
       assert.equal(runHook('tier-c-path-guard.sh', editPayload(lower)).status, DENY, 'lower-case drive path');
       assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'README.md'))).status, ALLOW);
+      // Non-canonical spellings of Tier C files (review finding B1). Windows
+      // resolves each of these to a Tier C file, so each must deny.
+      const root = posix(repo);
+      for (const variant of [
+        `${root}/./supabase/migrations/001_x.sql`,
+        `${root}/docs/../supabase/migrations/001_x.sql`,
+        `${root}//supabase/migrations/001_x.sql`,
+        `${root}/SUPABASE/Migrations/001_x.sql`,
+        `${root}/PACKAGES/DOMAIN/SRC/x.ts`,
+        `${root}/docs/05_operations/DELEGATION_POLICY.MD`,
+      ]) {
+        assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant)).status, DENY, variant);
+      }
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
@@ -3784,6 +3797,29 @@ test('tier-c-path-guard: drive-letter paths are classified, not waved through', 
     // placed in or out of a repository: deny rather than guess.
     const r = runHook('tier-c-path-guard.sh', editPayload('C:\\Dev\\repo\\supabase\\migrations\\001_x.sql'));
     assert.equal(r.status, DENY, r.stderr);
+  }
+});
+
+test('tier-c-path-guard: dot segments and repeated slashes in relative paths are collapsed', () => {
+  const repo = makeRepo();
+  try {
+    for (const variant of [
+      './supabase/migrations/001_x.sql',
+      'x/../supabase/migrations/001_x.sql',
+      'supabase//migrations/001_x.sql',
+      'supabase/./migrations/001_x.sql',
+      'docs/../packages/domain/src/x.ts',
+    ]) {
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant), { cwd: repo }).status, DENY, variant);
+    }
+    // A relative path that climbs out of the working directory cannot be placed.
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload('../elsewhere/x.sql'), { cwd: repo }).status, DENY);
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('docs/./notes/../README.md'), { cwd: repo }).status,
+      ALLOW,
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 });
 
@@ -3807,6 +3843,7 @@ test('tier-c-path-guard: python3/py/python stubbed to exit 49 still denies a Tie
 test('tier-c-path-guard: a broken node or a malformed payload denies', () => {
   assert.equal(runHook('tier-c-path-guard.sh', editPayload('README.md'), { pathPrefix: NODE_STUB }).status, DENY);
   assert.equal(runHook('tier-c-path-guard.sh', '{not json').status, DENY);
+  assert.equal(runHook('tier-c-path-guard.sh', JSON.stringify({ tool_input: [] })).status, DENY, 'array tool_input');
 });
 
 test.after(() => {

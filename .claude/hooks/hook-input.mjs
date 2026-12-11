@@ -13,11 +13,18 @@
 // backslashes become forward slashes and a drive letter is upper-cased
 // (c:\x -> C:/x). On win32 an MSYS path (/c/x) also becomes C:/x, so it
 // compares equal to what `git rev-parse --show-toplevel` prints there.
+// Then `.`, `..` and repeated slashes are collapsed (path.posix.normalize,
+// applied after the drive prefix so C:/../x stays absolute), so R/./supabase,
+// R/docs/../supabase and R//supabase all reach the Tier C match as
+// R/supabase. A path whose normalised form still climbs out with `..` cannot
+// be placed, so it exits 3 (deny). A leading // (UNC) is left as is: the
+// guard cannot place it either and denies it.
 //
 // This replaces `python3 -c 'json.load(...)' || echo ""`. On Windows `python3`
 // can be the Microsoft Store alias stub (exit 49), which made every guard read
 // an empty payload and allow the call.
 import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
 
 const fail = (message) => {
   process.stderr.write(`hook-input: ${message}\n`);
@@ -34,7 +41,9 @@ try {
   fail('hook payload is not valid JSON');
 }
 const toolInput = payload && typeof payload === 'object' ? payload.tool_input : undefined;
-if (!toolInput || typeof toolInput !== 'object') fail('hook payload has no tool_input object');
+if (!toolInput || typeof toolInput !== 'object' || Array.isArray(toolInput)) {
+  fail('hook payload has no tool_input object');
+}
 
 const value = toolInput[field];
 if (value === undefined || value === null) process.exit(0);
@@ -45,5 +54,13 @@ if (flag === '--path') {
   out = out.replace(/\\/g, '/');
   if (process.platform === 'win32') out = out.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:');
   out = out.replace(/^([a-z]):/, (_, drive) => `${drive.toUpperCase()}:`);
+  if (!out.startsWith('//')) {
+    const drive = /^[A-Z]:(?=\/|$)/.exec(out)?.[0] ?? '';
+    const rest = out.slice(drive.length);
+    let normalised = rest === '' ? '' : posix.normalize(rest);
+    if (normalised.split('/').includes('..')) fail(`tool_input.${field} climbs out with "..": ${value}`);
+    if (normalised === '.' || normalised === './') normalised = '';
+    out = drive + normalised;
+  }
 }
 process.stdout.write(out);
