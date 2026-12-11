@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121008-windows-test-portability",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1908",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026121008.md",
@@ -39,9 +39,9 @@
     "scripts/warehouse/conveyor-workflow.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-11T13:09:54.688Z",
-  "heartbeat_at": "2026-12-11T13:09:54.688Z",
+  "heartbeat_at": "2026-12-11T13:58:51.938Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121008-windows-test-portability.json",
