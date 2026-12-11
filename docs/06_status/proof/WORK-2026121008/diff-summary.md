@@ -1,6 +1,6 @@
 # WORK-2026121008 Diff Summary
 
-MERGE_SHA: pending merge
+MERGE_SHA: fe115ad7c5e9e3e4f1da3840a76698211c9ed4f8
 
 Generated at: 2026-12-11T13:58:54.365Z
 Issue: WORK-2026121008
@@ -9,7 +9,7 @@ Lane type: hygiene
 Branch: claude/work-2026121008-windows-test-portability
 PR URL: https://github.com/griff843/Unit-Talk-v2/pull/1908
 Head SHA: fc5f4d5edfa8dcb5ab7d6491b918dc6c3aaaf578
-Merge SHA: N/A
+Merge SHA: fe115ad7c5e9e3e4f1da3840a76698211c9ed4f8
 Diff base: c3afc05d038d2e05fd0ee7e499ba45cf3b203fca
 Diff target: fc5f4d5edfa8dcb5ab7d6491b918dc6c3aaaf578
 
@@ -75,4 +75,4 @@ M	scripts/warehouse/conveyor-workflow.test.ts
 
 ## SHA Binding
 Head SHA: fc5f4d5edfa8dcb5ab7d6491b918dc6c3aaaf578
-Merge SHA: N/A
+Merge SHA: fe115ad7c5e9e3e4f1da3840a76698211c9ed4f8
