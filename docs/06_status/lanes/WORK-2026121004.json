@@ -7,7 +7,7 @@
   "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121004-pb2-ci-baseline-proposal",
   "branch": "claude/work-2026121004-pb2-ci-baseline-proposal",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "ce8f5c103bf563ae5ee7a921a6feb2117a3e28ab",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1903",
   "files_changed": [],
   "file_scope_lock": [
@@ -15,14 +15,22 @@
     "docs/06_status/proof/WORK-2026121004/work-order.md"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-11T00:26:29.219Z",
-  "heartbeat_at": "2026-12-11T00:27:58.109Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-11T03:56:12.129Z",
+  "closed_at": "2026-12-11T03:56:12.129Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121004-pb2-ci-baseline-proposal.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-11T03:56:09.739Z",
+      "verdict": "pass",
+      "merge_sha": "ce8f5c103bf563ae5ee7a921a6feb2117a3e28ab",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
