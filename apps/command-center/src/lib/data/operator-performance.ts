@@ -1,4 +1,4 @@
-import { computeStats, pickProfitUnits, type Stats } from './analytics';
+import { SCORE_BANDS, computeStats, pickProfitUnits, type Stats } from './analytics';
 import { getPerformanceCohort, type PerformancePick } from './performance-cohort';
 
 type Row = Record<string, unknown>;
@@ -23,12 +23,89 @@ export interface OperatorPerformanceGroup {
   stats: OperatorPerformanceStats;
   modes: Array<{ mode: string; count: number }>;
 }
+/**
+ * Segment analysis (contract §14.1, §15.1). Each list is a complete partition of
+ * the rows `aggregate` summarizes: a pick with no recorded value lands in an
+ * explicit bucket, never outside the partition.
+ */
+export interface OperatorPerformanceSegments {
+  sport: OperatorPerformanceGroup[];
+  market: OperatorPerformanceGroup[];
+  scoreBand: OperatorPerformanceGroup[];
+}
 export interface OperatorPerformance {
   observedAt: string;
   windowDays: number | null;
   aggregate: OperatorPerformanceStats;
   cappers: OperatorPerformanceGroup[];
   modes: OperatorPerformanceGroup[];
+  segments: OperatorPerformanceSegments;
+}
+
+export const SPORT_NOT_RECORDED = 'Sport not recorded';
+export const MARKET_NOT_RECORDED = 'Market not recorded';
+export const NO_PROMOTION_SCORE = 'No promotion score';
+
+/**
+ * Score band for a promotion score. Bands are half-open `[min, max)` except the
+ * top band, which includes its upper bound so a score of exactly 100 is banded.
+ */
+export function scoreBandFor(score: unknown): string {
+  if (typeof score !== 'number' || !Number.isFinite(score)) return NO_PROMOTION_SCORE;
+  const top = SCORE_BANDS[SCORE_BANDS.length - 1]!;
+  for (const band of SCORE_BANDS) {
+    if (score >= band.min && (score < band.max || (band === top && score <= band.max))) return band.range;
+  }
+  return NO_PROMOTION_SCORE;
+}
+
+function recordedText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+/**
+ * A partition must reproduce the aggregate it splits. If it does not, the read
+ * refuses rather than showing segment figures that disagree with the record.
+ */
+export function assertPartitionReconciles(
+  label: string,
+  aggregate: OperatorPerformanceStats,
+  groups: OperatorPerformanceGroup[],
+): void {
+  for (const key of ['total', 'wins', 'losses', 'pushes', 'voids', 'cancelled', 'unsettled', 'corrections'] as const) {
+    if (groups.reduce((sum, group) => sum + group.stats[key], 0) !== aggregate[key]) {
+      throw new Error(`Performance ${label} partitions do not reconcile`);
+    }
+  }
+  for (const key of ['unitsStaked', 'unitsNet', 'unitsReturned'] as const) {
+    const sum = groups.reduce((total, group) => total + (group.stats[key] ?? 0), 0);
+    if (Math.abs(sum - (aggregate[key] ?? 0)) > Math.max(0.0001, groups.length * 0.0001)) {
+      throw new Error(`Performance ${label} units do not reconcile`);
+    }
+  }
+}
+
+/** Groups rows by a key, ordered by `order` when given, otherwise alphabetically. */
+export function partitionPerformance(
+  rows: Row[],
+  keyOf: (row: Row) => string,
+  nameOf: (id: string, group: Row[]) => string = (id) => id,
+  order?: readonly string[],
+): OperatorPerformanceGroup[] {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const id = keyOf(row);
+    const group = groups.get(id) ?? [];
+    group.push(row);
+    groups.set(id, group);
+  }
+  const rank = (id: string) => {
+    const index = order?.indexOf(id) ?? -1;
+    return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  return [...groups].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b)).map(([id, group]) => ({
+    id, name: nameOf(id, group), stats: summarizeOperatorPerformance(group), modes: modeCounts(group),
+  }));
 }
 
 export function summarizeOperatorPerformance(rows: Row[]): OperatorPerformanceStats {
@@ -85,32 +162,20 @@ export async function getOperatorPerformance(windowDays: number | null): Promise
       submittedInWindow: cutoff === null || (pick.created_at !== null && pick.created_at >= cutoff),
     }];
   });
-  const grouped = (key: 'capper_id' | 'mode'): OperatorPerformanceGroup[] => {
-    const groups = new Map<string, Row[]>();
-    for (const row of rows) {
-      const id = typeof row[key] === 'string' && row[key] ? String(row[key]) : 'unassigned';
-      const group = groups.get(id) ?? [];
-      group.push(row);
-      groups.set(id, group);
-    }
-    return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([id, group]) => ({
-      id,
-      name: key === 'capper_id' ? id === 'unassigned' ? 'No capper assigned' : String(group[0]?.capper_display_name ?? id) : id,
-      stats: summarizeOperatorPerformance(group), modes: modeCounts(group),
-    }));
-  };
+  const byKey = (key: 'capper_id' | 'mode') => (row: Row) =>
+    typeof row[key] === 'string' && row[key] ? String(row[key]) : 'unassigned';
   const aggregate = summarizeOperatorPerformance(rows);
-  const cappers = grouped('capper_id');
-  for (const key of ['total', 'wins', 'losses', 'pushes', 'voids', 'cancelled', 'unsettled', 'corrections'] as const) {
-    if (cappers.reduce((sum, capper) => sum + capper.stats[key], 0) !== aggregate[key]) {
-      throw new Error('Performance capper partitions do not reconcile');
-    }
-  }
-  for (const key of ['unitsStaked', 'unitsNet', 'unitsReturned'] as const) {
-    const sum = cappers.reduce((total, capper) => total + (capper.stats[key] ?? 0), 0);
-    if (Math.abs(sum - (aggregate[key] ?? 0)) > Math.max(0.0001, cappers.length * 0.0001)) {
-      throw new Error('Performance capper units do not reconcile');
-    }
-  }
-  return { observedAt: cohort.observedAt, windowDays, aggregate, cappers, modes: grouped('mode') };
+  const cappers = partitionPerformance(rows, byKey('capper_id'), (id, group) =>
+    id === 'unassigned' ? 'No capper assigned' : String(group[0]?.capper_display_name ?? id));
+  assertPartitionReconciles('capper', aggregate, cappers);
+  const segments: OperatorPerformanceSegments = {
+    sport: partitionPerformance(rows, (row) => recordedText(row.sport_display_name) ?? SPORT_NOT_RECORDED),
+    market: partitionPerformance(rows, (row) => recordedText(row.market) ?? MARKET_NOT_RECORDED),
+    scoreBand: partitionPerformance(rows, (row) => scoreBandFor(row.promotion_score), undefined,
+      [...SCORE_BANDS.map((band) => band.range), NO_PROMOTION_SCORE]),
+  };
+  assertPartitionReconciles('sport', aggregate, segments.sport);
+  assertPartitionReconciles('market', aggregate, segments.market);
+  assertPartitionReconciles('score band', aggregate, segments.scoreBand);
+  return { observedAt: cohort.observedAt, windowDays, aggregate, cappers, modes: partitionPerformance(rows, byKey('mode')), segments };
 }

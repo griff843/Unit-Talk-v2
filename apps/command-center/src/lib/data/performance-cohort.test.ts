@@ -21,6 +21,11 @@ test('performance reconciles paginated operator records and complete correction 
   });
   const picks = [pick('a', 'griff', 150, 2), pick('b', 'other', 100, 1), pick('c', 'griff', -110, 3, 'track-only'), pick('d', 'griff', -110, 1), pick('e', 'griff', 100, 1)];
   picks[0]!.created_at = old;
+  // Segment diversity: a market, a missing sport, a blank market and the score-band edges.
+  Object.assign(picks[0]!, { market: 'spread', promotion_score: 100 });
+  Object.assign(picks[1]!, { sport_display_name: null, promotion_score: 65 });
+  Object.assign(picks[2]!, { market: '  ', promotion_score: 40 });
+  Object.assign(picks[3]!, { promotion_score: 39.9 });
   const settlement = (id: string, pickId: string, result: string, corrects: string | null = null, date = recent) => ({
     id, pick_id: pickId, result, status: 'settled', confidence: 'confirmed',
     corrects_id: corrects, created_at: date, settled_at: date, payload: {}, source: 'operator', settled_by: 'operator:test',
@@ -71,6 +76,24 @@ test('performance reconciles paginated operator records and complete correction 
       assert.equal(result.cappers.reduce((sum, capper) => sum + capper.stats.total, 0), 5);
       assert.ok(pages >= 4, 'both picks and settlement history must traverse the server cap');
     });
+    await t.test('segments by sport, market and score band partition the aggregate', async () => {
+      const result = await run();
+      const summary = (groups: Array<{ id: string; stats: { total: number; wins: number; losses: number; voids: number; unsettled: number } }>) =>
+        Object.fromEntries(groups.map((group) => [group.id, [group.stats.total, group.stats.wins, group.stats.losses, group.stats.voids, group.stats.unsettled]]));
+      assert.deepEqual(summary(result.segments.sport), { NFL: [4, 0, 2, 1, 1], 'Sport not recorded': [1, 1, 0, 0, 0] });
+      assert.deepEqual(summary(result.segments.market), {
+        'Market not recorded': [1, 0, 1, 0, 0], moneyline: [3, 1, 0, 1, 1], spread: [1, 0, 1, 0, 0],
+      });
+      assert.deepEqual(result.segments.scoreBand.map((group) => group.id), ['0–40', '40–60', '60–70', '80–100', 'No promotion score']);
+      assert.deepEqual(summary(result.segments.scoreBand), {
+        '0–40': [1, 0, 0, 0, 1], '40–60': [1, 0, 1, 0, 0], '60–70': [1, 1, 0, 0, 0], '80–100': [1, 0, 1, 0, 0], 'No promotion score': [1, 0, 0, 1, 0],
+      });
+      for (const groups of [result.segments.sport, result.segments.market, result.segments.scoreBand]) {
+        assert.equal(groups.reduce((sum, group) => sum + group.stats.total, 0), result.aggregate.total);
+        assert.equal(groups.reduce((sum, group) => sum + (group.stats.unitsNet ?? 0), 0), result.aggregate.unitsNet);
+      }
+      assert.ok(result.segments.market.find((group) => group.id === 'Market not recorded')?.modes.some((mode) => mode.mode === 'track-only'));
+    });
     await t.test('the existing published aggregate and leaderboard also use corrections', async () => {
       const performance = await withRequestContext({ authorization: 'Bearer performance-reader-test' }, getPerformanceData);
       assert.ok(performance);
@@ -94,4 +117,25 @@ test('performance reconciles paginated operator records and complete correction 
     else process.env.COMMAND_CENTER_AUTH_TOKEN = oldToken;
     restoreTarget(); restoreDefaults();
   }
+});
+
+test('a segment partition that loses a pick refuses instead of disagreeing with the record', async () => {
+  const { assertPartitionReconciles, partitionPerformance, scoreBandFor, summarizeOperatorPerformance, NO_PROMOTION_SCORE } = await import('./operator-performance');
+  const rows = [
+    { result: 'win', odds: 100, stake_units: 1, market: 'spread' },
+    { result: 'loss', odds: -110, stake_units: 1, market: 'moneyline' },
+    { result: null, odds: -110, stake_units: 1, market: 'moneyline' },
+  ];
+  const aggregate = summarizeOperatorPerformance(rows);
+  const complete = partitionPerformance(rows, (row) => String(row.market));
+  assert.doesNotThrow(() => assertPartitionReconciles('market', aggregate, complete));
+  const missingRow = partitionPerformance(rows.slice(1), (row) => String(row.market));
+  assert.throws(() => assertPartitionReconciles('market', aggregate, missingRow), /market partitions do not reconcile/);
+  const unitsOff = complete.map((group) => group.id === 'spread' ? { ...group, stats: { ...group.stats, unitsNet: 0 } } : group);
+  assert.throws(() => assertPartitionReconciles('market', aggregate, unitsOff), /market units do not reconcile/);
+  assert.equal(scoreBandFor(100), '80–100');
+  assert.equal(scoreBandFor(80), '80–100');
+  assert.equal(scoreBandFor(79.99), '70–80');
+  assert.equal(scoreBandFor(0), '0–40');
+  for (const missing of [null, undefined, Number.NaN, -1, 100.5, '90']) assert.equal(scoreBandFor(missing), NO_PROMOTION_SCORE);
 });
