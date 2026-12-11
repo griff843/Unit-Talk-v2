@@ -3786,9 +3786,18 @@ test('tier-c-path-guard: drive-letter paths are classified, not waved through', 
         `${root}/SUPABASE/Migrations/001_x.sql`,
         `${root}/PACKAGES/DOMAIN/SRC/x.ts`,
         `${root}/docs/05_operations/DELEGATION_POLICY.MD`,
+        // Review finding B2: device namespace, root-relative, NTFS streams.
+        `\\\\.\\${native}`,
+        `//./${posix(native)}`,
+        posix(native).slice(2), // /Users/.../supabase/migrations/001_x.sql (no drive)
+        `${root}/apps/api/src/auth.ts::$DATA`,
+        `${root}/packages/db/src/database.types.ts::$DATA`,
       ]) {
         assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant)).status, DENY, variant);
       }
+      // Drive-relative: C:supabase/... is relative to that drive's cwd.
+      const driveRelative = `${native[0]}:supabase/migrations/001_x.sql`;
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(driveRelative), { cwd: repo }).status, DENY);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
@@ -3812,8 +3821,25 @@ test('tier-c-path-guard: dot segments and repeated slashes in relative paths are
     ]) {
       assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant), { cwd: repo }).status, DENY, variant);
     }
-    // A relative path that climbs out of the working directory cannot be placed.
-    assert.equal(runHook('tier-c-path-guard.sh', editPayload('../elsewhere/x.sql'), { cwd: repo }).status, DENY);
+    // Relative paths resolve against the working directory, including from a
+    // subdirectory (review finding B2).
+    fs.mkdirSync(path.join(repo, 'packages'), { recursive: true });
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('domain/src/x.ts'), { cwd: path.join(repo, 'packages') }).status,
+      DENY,
+      'relative path from a subdirectory',
+    );
+    // A link into a Tier C directory (a pnpm workspace link) is matched as its target.
+    fs.mkdirSync(path.join(repo, 'packages', 'domain', 'src'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'node_modules', '@unit-talk'), { recursive: true });
+    fs.symlinkSync(path.join(repo, 'packages', 'domain'), path.join(repo, 'node_modules', '@unit-talk', 'domain'), 'junction');
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('node_modules/@unit-talk/domain/src/x.ts'), { cwd: repo }).status,
+      DENY,
+      'workspace link into packages/domain',
+    );
+    // Climbing out of the repository lands outside any repository: allowed.
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload('../elsewhere/x.sql'), { cwd: repo }).status, ALLOW);
     assert.equal(
       runHook('tier-c-path-guard.sh', editPayload('docs/./notes/../README.md'), { cwd: repo }).status,
       ALLOW,
