@@ -7,7 +7,7 @@
   "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121107-performance-segments",
   "branch": "claude/work-2026121107-performance-segments",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "09fdb1af11e0d23674ca2c282b278ecd870c3202",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1909",
   "files_changed": [],
   "file_scope_lock": [
@@ -17,14 +17,22 @@
     "apps/command-center/src/lib/data/performance-cohort.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-11T15:28:43.051Z",
-  "heartbeat_at": "2026-12-11T15:33:50.361Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-12T13:12:52.419Z",
+  "closed_at": "2026-12-12T13:12:52.419Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121107-performance-segments.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-12T13:12:49.899Z",
+      "verdict": "pass",
+      "merge_sha": "09fdb1af11e0d23674ca2c282b278ecd870c3202",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
