@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { atomicWrite, rebindProofBundle, type AtomicWriteOps, type RebindDeps, type ShaSet } from './proof-rebind.js';
+import { proofDirectoryFsyncMarker } from './lane-close.js';
 
 const MERGE = '2822b709c74c43dc24a50dc6df35597e1a0463fe';
 const HEAD = 'e0464b519206ca63f707002ea91d91136750d797';
@@ -182,8 +183,8 @@ test('WORK-2026121121: a successful directory fsync reports durable on every pla
   }
 });
 
-test('WORK-2026121121: on win32, EPERM/EISDIR from the directory open or fsync is recorded as unsupported, not thrown', () => {
-  for (const on of ['dir-open', 'dir-fsync'] as const) {
+test('WORK-2026121121: on win32, EPERM/EISDIR from the directory FSYNC is recorded as unsupported, not thrown', () => {
+  for (const on of ['dir-fsync'] as const) {
     for (const code of ['EPERM', 'EISDIR']) {
       const r = runAtomicWrite({ on, error: () => errnoError(code) }, 'win32');
       assert.strictEqual(r.error, undefined, `${on}/${code}: must not throw on win32`);
@@ -218,6 +219,10 @@ test('WORK-2026121121: on win32 every OTHER failure still propagates', () => {
     { name: 'file fsync EPERM', fault: { on: 'file-fsync', error: () => errnoError('EPERM') }, content: EVIDENCE },
     // Only EPERM/EISDIR mean "unsupported"; real directory I/O errors propagate.
     { name: 'directory fsync EIO', fault: { on: 'dir-fsync', error: () => errnoError('EIO') }, content: 'rebound' },
+    // The directory OPEN is never excused: it succeeds on Windows, so any open
+    // failure -- EPERM and EISDIR included -- may be a real access denial.
+    { name: 'directory open EPERM', fault: { on: 'dir-open', error: () => errnoError('EPERM') }, content: 'rebound' },
+    { name: 'directory open EISDIR', fault: { on: 'dir-open', error: () => errnoError('EISDIR') }, content: 'rebound' },
     { name: 'directory open EACCES', fault: { on: 'dir-open', error: () => errnoError('EACCES') }, content: 'rebound' },
     // Uncoded (injected) faults are never mistaken for an unsupported platform.
     { name: 'uncoded directory fsync fault', fault: { on: 'dir-fsync' }, content: 'rebound' },
@@ -259,4 +264,21 @@ test('WORK-2026121121: the receipt records directory_fsync only when a forward w
     assert.strictEqual(result.code, 'proof_rebind_applied');
     assert.strictEqual('directory_fsync' in result, false, `${String(outcome)}: the receipt is unchanged`);
   }
+});
+
+test('WORK-2026121121: lane-close reports proof_directory_fsync only when a rebind outcome carries the marker', () => {
+  assert.strictEqual(proofDirectoryFsyncMarker(null), null, 'no rebind ran');
+  assert.strictEqual(proofDirectoryFsyncMarker([]), null);
+  assert.strictEqual(
+    proofDirectoryFsyncMarker([{ path: 'a/evidence.json', status: 'updated' }, { path: 'a/verification.md', status: 'unchanged' }]),
+    null,
+    'durable rebinds leave lane-close output unchanged',
+  );
+  assert.strictEqual(
+    proofDirectoryFsyncMarker([
+      { path: 'a/evidence.json', status: 'updated', directory_fsync: 'unsupported_on_platform' },
+      { path: 'a/diff-summary.md', status: 'updated' },
+    ]),
+    'unsupported_on_platform',
+  );
 });

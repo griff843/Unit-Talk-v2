@@ -1390,8 +1390,8 @@ const nodeAtomicWriteOps: AtomicWriteOps = {
  *
  * - 'durable': the containing directory was fsynced after the rename.
  * - 'unsupported_on_platform' (win32 ONLY): Windows cannot flush a directory
- *   handle -- opening it succeeds but `fsync` fails with EPERM (some setups
- *   refuse the open itself with EISDIR). The temp file was still written and
+ *   handle -- opening it succeeds but `fsync` fails with EPERM (reproduced
+ *   2026-12-11). The temp file was still written and
  *   fsynced and the rename is still atomic, but the durability of the
  *   directory entry across a host crash is NOT proven on Windows. The receipt
  *   records this as `directory_fsync: "unsupported_on_platform"` instead of
@@ -1402,9 +1402,10 @@ export type DirectoryFsyncOutcome = 'durable' | 'unsupported_on_platform';
 const WIN32_UNSUPPORTED_DIRECTORY_SYNC_CODES = new Set(['EPERM', 'EISDIR']);
 
 /**
- * True only for a coded EPERM/EISDIR from a DIRECTORY open or fsync on win32.
- * Anything else -- other platforms, other codes, uncoded or injected errors --
- * is not "unsupported" and keeps propagating.
+ * True only for a coded EPERM/EISDIR from the DIRECTORY FSYNC on win32. The
+ * directory OPEN is never excused: it succeeds on Windows, so a failure there can
+ * be a real access denial. Anything else -- other platforms, other codes,
+ * uncoded or injected errors -- is not "unsupported" and keeps propagating.
  */
 function isUnsupportedDirectorySync(error: unknown, platform: NodeJS.Platform): boolean {
   if (platform !== 'win32' || typeof error !== 'object' || error === null) return false;
@@ -1455,16 +1456,11 @@ export function atomicWrite(
   // withheld is only the unearned success claim.
   //
   // The one exception is win32, where a directory cannot be fsynced at all
-  // (EPERM; EISDIR on open). That is recorded as unsupported_on_platform --
-  // never as durable -- and every other failure, including the close, still
-  // propagates. On every other platform this path is unchanged.
-  let dirHandle: number;
-  try {
-    dirHandle = ops.openSync(dir, 'r');
-  } catch (error) {
-    if (isUnsupportedDirectorySync(error, platform)) return 'unsupported_on_platform';
-    throw error;
-  }
+  // (the handle opens, fsync fails with EPERM). That is recorded as
+  // unsupported_on_platform -- never as durable -- and every other failure,
+  // including the directory open and the close, still propagates. On every
+  // other platform this path is unchanged.
+  const dirHandle = ops.openSync(dir, 'r');
   let outcome: DirectoryFsyncOutcome = 'durable';
   try {
     ops.fsyncSync(dirHandle);
