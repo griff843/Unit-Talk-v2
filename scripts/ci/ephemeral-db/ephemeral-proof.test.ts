@@ -213,7 +213,7 @@ test('population_exempt narrows only the population requirement, never the gate'
 
 test('committed baseline enforces every live suite on both legs with no excusal', () => {
   const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
-  assert.equal(baseline.must_pass.length, 34);
+  assert.equal(baseline.must_pass.length, 35);
   assert.deepEqual(baseline.known_gaps, {});
   assert.deepEqual(baseline.populated_known_gaps ?? {}, {});
   for (const f of Object.keys(baseline.population_exempt ?? {})) assert.ok(baseline.must_pass.includes(f), `${f} must be in must_pass`);

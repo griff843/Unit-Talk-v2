@@ -109,10 +109,17 @@ export interface AutoRecoveryResult {
   correlationId: string;
 }
 
+/**
+ * WORK-2026121113: `targets` scopes the sweep to the targets this worker polls.
+ * Without it, enabling recovery would reset eligible failed/dead_letter rows on
+ * every target (historical canary and best-bets rows included) back to pending.
+ * Callers that omit it keep the old unscoped behaviour; the worker always passes it.
+ */
 export async function runAutoRecoverySweep(
   repositories: RepositoryBundle,
   correlationId: string,
   isEnabled: () => boolean = isRecoveryEnabled,
+  targets?: readonly string[],
 ): Promise<AutoRecoveryResult> {
   if (!isEnabled()) {
     return { recovered: 0, skipped: 0, errors: [], correlationId };
@@ -121,6 +128,7 @@ export async function runAutoRecoverySweep(
   const rows = await repositories.outbox.listForAutoRecovery(
     MAX_AUTO_RECOVERY_ATTEMPTS,
     AUTO_RECOVERY_SCAN_LIMIT,
+    targets,
   );
 
   let recovered = 0;
