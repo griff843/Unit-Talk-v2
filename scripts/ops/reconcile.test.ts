@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   reconcileManifest,
   selectReconcilableManifestEntries,
@@ -650,13 +651,15 @@ test('UTV2-1756 WRITE-FAILURE: a real OS write failure exits nonzero rather than
     heartbeat_at: STRANDED_HEARTBEAT,
   });
 
-  const moduleDir = path.dirname(new URL(import.meta.url).pathname);
+  // fileURLToPath, not URL.pathname: on Windows .pathname is /C:/... (WORK-2026121103).
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const importSpecifier = (file: string) => JSON.stringify(pathToFileURL(path.join(moduleDir, file)).href);
   const driver = path.join(dir, 'driver.ts');
   fs.writeFileSync(
     driver,
     [
-      `import { reconcileManifest } from ${JSON.stringify(path.join(moduleDir, 'reconcile.js'))};`,
-      `import { readAllManifestEntries } from ${JSON.stringify(path.join(moduleDir, 'shared.js'))};`,
+      `import { reconcileManifest } from ${importSpecifier('reconcile.js')};`,
+      `import { readAllManifestEntries } from ${importSpecifier('shared.js')};`,
       `const entries = readAllManifestEntries(${JSON.stringify(dir)});`,
       "const target = entries.find((e) => e.path.includes('parked'));",
       "if (!target) throw new Error('fixture did not yield a parked candidate');",
@@ -673,7 +676,13 @@ test('UTV2-1756 WRITE-FAILURE: a real OS write failure exits nonzero rather than
   );
 
   const drive = (writeTarget: string) =>
-    spawnSync('pnpm', ['exec', 'tsx', driver, writeTarget], { cwd: process.cwd(), encoding: 'utf8' });
+    // tsx's CLI module run by this node: a shell-less spawnSync('pnpm') cannot start
+    // pnpm's .cmd shim on Windows (WORK-2026121103).
+    spawnSync(
+      process.execPath,
+      [path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), driver, writeTarget],
+      { cwd: process.cwd(), encoding: 'utf8' },
+    );
 
   // Control FIRST, writing to the parked file it was read from. If this fails
   // the harness is broken and the failure arm below would prove nothing.

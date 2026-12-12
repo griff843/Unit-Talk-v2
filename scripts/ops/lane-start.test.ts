@@ -162,7 +162,7 @@ function readmissionToken(): ExistingBranchReadmissionToken {
 // operators/executors never need to hand-create it before preflight.
 
 test('lane-start rejects a T1 lane with no expected_proof_paths declared', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(
     source,
     /tier === 'T1' && manifest\.expected_proof_paths\.length === 0/,
@@ -171,7 +171,7 @@ test('lane-start rejects a T1 lane with no expected_proof_paths declared', () =>
 });
 
 test('lane-start scaffolds the empty proof directory inside the worktree', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(
     source,
     /worktreeProofDir = path\.join\(worktreePath, 'docs', '06_status', 'proof', issueId\)/,
@@ -192,7 +192,7 @@ test('lane-start scaffolds the empty proof directory inside the worktree', () =>
 });
 
 test('lane-start does not scaffold the proof directory in the main checkout', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.doesNotMatch(
     source,
     /path\.join\(ROOT, 'docs', '06_status', 'proof', issueId\)/,
@@ -201,7 +201,7 @@ test('lane-start does not scaffold the proof directory in the main checkout', ()
 });
 
 test('lane-start validates T3 docs-only fast path without creating lane state', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(source, /docs-only-fast-path/, 'lane-start should expose an explicit docs-only fast-path flag');
   assert.match(source, /code: 'docs_only_fast_path'/, 'valid docs-only fast path should emit a distinct no-op result');
   assert.match(source, /tier !== 'T3'/, 'docs-only fast path must be restricted to T3 lanes');
@@ -216,7 +216,7 @@ test('lane-start validates T3 docs-only fast path without creating lane state', 
 // against *current* manifest state immediately before returning success --
 // it must not rely solely on the earlier preflight PL6 result.
 test('lane-start rechecks file-scope overlap inside the docs-only fast path before returning success', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   const blockStart = source.indexOf('if (docsOnlyFastPath) {');
   assert.notStrictEqual(blockStart, -1, 'expected an `if (docsOnlyFastPath)` block in lane-start.ts');
@@ -265,7 +265,7 @@ test('lane-start rechecks file-scope overlap inside the docs-only fast path befo
 // existing model_routing untouched -- it must never be required to (re)specify
 // --model-profile, and must never reconstruct/overwrite model_routing.
 test('lane-start resume branch never requires or reconstructs model_routing', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   const resumeBlockStart = source.indexOf('if (branchAlreadyExists && worktreeAlreadyExists) {');
   assert.notStrictEqual(resumeBlockStart, -1, 'expected the branch+worktree-already-exist resume branch');
@@ -297,7 +297,7 @@ test('lane-start resume branch never requires or reconstructs model_routing', ()
 // PM review finding #4: the model-routing evidence sidecar's path must be declared in
 // the Codex lane's own expected_proof_paths at creation time, not left implicit.
 test('lane-start declares the model-routing evidence path in expected_proof_paths for Codex lanes', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(
     source,
     /if \(isCodexExecutor\) \{\s*\n\s*expectedProofPaths\.push\(`docs\/06_status\/proof\/\$\{issueId\}\/model-routing\.json`\)/,
@@ -310,7 +310,7 @@ test('lane-start declares the model-routing evidence path in expected_proof_path
 // re-supply --model-profile) -- the concurrency check must backfill from the existing
 // manifest, not treat every resume as a "missing target" violation.
 test('lane-start backfills verification_target from the existing manifest on resume, before the concurrency check', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   const backfillIndex = source.indexOf('const effectiveVerificationTarget = verificationTargetFlag ?? existingManifestForResume?.verification_target;');
   assert.notStrictEqual(backfillIndex, -1, 'expected the resume-backfill assignment for effectiveVerificationTarget');
@@ -342,7 +342,7 @@ test('lane-start backfills verification_target from the existing manifest on res
 // createBranchAndWorktree/reserveLease run, not deep inside createManifest -- otherwise a
 // typo leaves an orphaned branch/worktree/lease behind it.
 test('UTV2-1634: lane-start resolves the active-lane set from authoritative remote state and fails closed', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   assert.match(
     source,
@@ -382,7 +382,7 @@ test('UTV2-1634: lane-start resolves the active-lane set from authoritative remo
 });
 
 test('lane-start validates verification_target format before creating branch/worktree/lease state', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   const formatCheckIndex = source.indexOf("code: 'verification_target_malformed'");
   assert.notStrictEqual(formatCheckIndex, -1, 'expected an early verification_target_malformed precondition');
@@ -412,7 +412,7 @@ test('lane-start validates verification_target format before creating branch/wor
 // UNI-### (ISSUE_PATTERN), but verification_target is documented UTV2-### only in the
 // manifest schema and LANE_MANIFEST_SPEC.md §16.
 test('lane-start normalizes verification_target via requireVerificationTarget (UTV2-### only) before any downstream use', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   assert.match(
     source,
@@ -449,7 +449,7 @@ test('lane-start normalizes verification_target via requireVerificationTarget (U
 // full behavioral coverage (delegation-state.test.ts) for missing/malformed/
 // suspended/active state handling.
 test('lane-start checks delegation before argument validation and before any lease/worktree/manifest side effect', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const tryIndex = source.indexOf('try {');
   const delegationCallIndex = source.indexOf("requireDelegationActive('lane-start')");
   const missingArgsIndex = source.indexOf('const missing: string[] = [];');
@@ -473,7 +473,7 @@ test('lane-start checks delegation before argument validation and before any lea
 });
 
 test('lane-start exits non-zero (refuses) when delegation is suspended', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const delegationBlock = source.slice(
     source.indexOf("requireDelegationActive('lane-start')"),
     source.indexOf("requireDelegationActive('lane-start')") + 300,
@@ -483,7 +483,7 @@ test('lane-start exits non-zero (refuses) when delegation is suspended', () => {
 });
 
 test('readmission 25: the PR base-ref revalidation only exists inside the readmission branch, never on fresh admission or ordinary resume', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const mainHeadIndex = source.indexOf('const mainHead = assertCleanMainControlCheckout();');
   const readmissionBlockStart = source.lastIndexOf('if (readmitExistingBranch) {', mainHeadIndex);
   assert.notStrictEqual(readmissionBlockStart, -1, 'expected the main control checkout assertion to live inside a readmitExistingBranch-gated block');
@@ -497,7 +497,7 @@ test('readmission 25: the PR base-ref revalidation only exists inside the readmi
 });
 
 test('readmission 11: ordinary resume remains a separate lane_resumed path', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(
     source,
     /if \(branchAlreadyExists && worktreeAlreadyExists\) \{[\s\S]*if \(readmitExistingBranch\)/,
@@ -506,7 +506,7 @@ test('readmission 11: ordinary resume remains a separate lane_resumed path', () 
 });
 
 test('readmission 12: existing branch plus missing worktree still fails without the flag', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(
     source,
     /if \(!readmitExistingBranch && branchAlreadyExists && !worktreeAlreadyExists\) \{\s*throw new Error\('Branch exists but worktree does not exist; Phase 1 fails closed'\)/,
@@ -546,7 +546,7 @@ test('readmission 14: changed main head invalidates both token head bindings', (
   });
   assert.deepEqual(errors, ['main head changed after preflight']);
 
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const readmissionStart = source.indexOf('if (readmitExistingBranch) {', source.indexOf('let modelRouting'));
   const refreshMain = source.indexOf("git(['fetch', 'origin', 'main'])", readmissionStart);
   const readOriginMain = source.indexOf("git(['rev-parse', 'origin/main'])", readmissionStart);
@@ -557,7 +557,7 @@ test('readmission 14: changed main head invalidates both token head bindings', (
 });
 
 test('readmission 15: reconstructed worktree uses the existing branch without a new-branch flag', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const start = source.indexOf('function createWorktreeFromExistingBranch(');
   const end = source.indexOf('function removeReadmissionWorktree(', start);
   const block = source.slice(start, end);
@@ -582,7 +582,7 @@ test('readmission 16: fresh manifest records requested governance and prior hygi
   });
   assert.deepEqual(valid, []);
 
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(source, /lane_type: canonicalLaneType/);
   assert.match(source, /previous_lane_type=\$\{token\.previous_lane_type \?\? 'unknown'\}/);
   assert.doesNotMatch(source, /^\s*lane_type:\s*token\.previous_lane_type/m);
@@ -664,7 +664,7 @@ test('readmission 23: a malformed or tampered token that itself claims a non-mai
 });
 
 test('readmission 24: lane-start independently re-fetches and rejects a non-main PR before it ever consults the token', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const fnStart = source.indexOf('function exactOpenPullRequest(');
   const fnEnd = source.indexOf('\n}\n', fnStart);
   const fnBody = source.slice(fnStart, fnEnd);
@@ -704,7 +704,7 @@ test('readmission 18: post-worktree failures release lease, remove worktree, and
   );
   fs.rmSync(testRoot, { recursive: true, force: true });
 
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const transactionStart = source.indexOf('const manifestSnapshot = snapshotFile(manifestPath);');
   const transactionEnd = source.indexOf("if (!branchAlreadyExists && !worktreeAlreadyExists) {", transactionStart);
   const block = source.slice(transactionStart, transactionEnd);
@@ -716,7 +716,7 @@ test('readmission 18: post-worktree failures release lease, remove worktree, and
 });
 
 test('readmission 19: root checkout is checked as clean main and never switched to the lane branch', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(source, /function assertCleanMainControlCheckout\(\)/);
   assert.match(source, /currentBranch\.stdout !== 'main'/);
   assert.doesNotMatch(source, /git\(\['checkout', branch\]/);
@@ -729,7 +729,7 @@ test('readmission 19: root checkout is checked as clean main and never switched 
 });
 
 test('readmission 20: generic unsafe force cannot substitute for explicit readmission mode', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const legacyFailure = source.indexOf(
     "throw new Error('Branch exists but worktree does not exist; Phase 1 fails closed')",
   );
@@ -768,7 +768,7 @@ test('readmission validates branch-only file scope against the target branch, no
     'a path absent from the target branch must still fail closed',
   );
 
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   assert.match(
     source,
     /readmitExistingBranch\s*\?\s*normalizeRepoRelativePaths\(fileArgs\)\s*:\s*normalizeFileScope\(fileArgs\)/,
@@ -786,7 +786,7 @@ test('readmission validates branch-only file scope against the target branch, no
 // against real concurrent lanes, so a local-only view there is the same
 // fail-open as on the normal path.
 test('UTV2-1634: authoritative discovery runs BEFORE the docs-only fast path, and that path uses the resolved set', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   const discoveryIndex = source.indexOf('activeLaneDiscovery = resolveActiveLaneManifests()');
   const fastPathIndex = source.indexOf('if (docsOnlyFastPath) {');
@@ -817,7 +817,7 @@ test('UTV2-1634: authoritative discovery runs BEFORE the docs-only fast path, an
 });
 
 test('UTV2-1634: discovery failure blocks the docs-only fast path as well as normal admission', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   const guardIndex = source.indexOf("code: 'active_lane_discovery_failed'");
   const fastPathIndex = source.indexOf('if (docsOnlyFastPath) {');
@@ -842,7 +842,28 @@ test('UTV2-1634: discovery failure blocks the docs-only fast path as well as nor
 // cannot silently succeed against the real Linear.
 // ---------------------------------------------------------------------------
 
-const LANE_TSX_BIN = path.join(ROOT, 'node_modules', '.bin', 'tsx');
+// node_modules/.bin/tsx is a shell script that a shell-less spawnSync cannot start on
+// Windows (status null). Run tsx's CLI module with this node instead (WORK-2026121103).
+/**
+ * The lane-start main() and readmission tests stub gh, curl and git with
+ * extensionless shell scripts on PATH. lane-start.ts spawns them without a
+ * shell, and on Windows a shell-less spawn resolves only .exe/.com, so the stubs
+ * never run (the real binaries do). These tests run on Linux CI in full; on
+ * win32 they are skipped (Linux-only decision recorded on #1908; PM decision
+ * 2026-12-11, WORK-2026121103). A command-map seam for Windows-native coverage
+ * is a deferred follow-up.
+ */
+const PATH_STUB_SKIP =
+  process.platform === 'win32'
+    ? 'shell-less spawn cannot run extensionless PATH stubs on Windows (Linux-only, #1908)'
+    : false;
+
+/** lane-start.ts as committed (LF); the Windows checkout carries CRLF (WORK-2026121103). */
+function readLaneStartSource(): string {
+  return fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8').replace(/\r\n/g, '\n');
+}
+
+const LANE_TSX_CLI = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
 interface LaneFixture {
   root: string;
@@ -973,7 +994,7 @@ function runLaneStart(
   delete env['LINEAR_API_TOKEN'];
   delete env['LINEAR_API_KEY'];
   Object.assign(env, envOverride);
-  const r = spawnSync(LANE_TSX_BIN, [
+  const r = spawnSync(process.execPath, [LANE_TSX_CLI,
     path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), fixture.issueId,
     '--tier', 'T2', '--branch', fixture.branch, '--lane-type', 'governance',
     '--executor', 'claude', '--files', 'scripts/ops/fixture.ts', ...extra,
@@ -988,7 +1009,7 @@ function laneJson(out: string): Record<string, unknown> {
   return JSON.parse(out.slice(start, end + 1)) as Record<string, unknown>;
 }
 
-test('lane-start main() completes an offline resume without corrupting the lane contract', () => {
+test('lane-start main() completes an offline resume without corrupting the lane contract', { skip: PATH_STUB_SKIP }, () => {
   const f = seedLaneFixture('UTV2-999801', { withWorktree: true });
   const seeded = seedContractAt(f.worktree, f.issueId,
     '## Objective\nResume must reuse this contract.\n\n## Acceptance criteria\n- no refetch');
@@ -1008,7 +1029,7 @@ test('lane-start main() completes an offline resume without corrupting the lane 
     'resume must keep the lane contract hash stable');
 });
 
-test('lane-start main() persists one contract to both roots, merging each against its own record', () => {
+test('lane-start main() persists one contract to both roots, merging each against its own record', { skip: PATH_STUB_SKIP }, () => {
   const f = seedLaneFixture('UTV2-999802', { withWorktree: true });
   const seeded = seedContractAt(f.worktree, f.issueId,
     '## Objective\nPersist to both roots.\n\n## Acceptance criteria\n- merged per destination',
@@ -1028,7 +1049,7 @@ test('lane-start main() persists one contract to both roots, merging each agains
     'both roots must carry the same contract');
 });
 
-test('lane-start main() refuses two different valid contracts instead of choosing one', () => {
+test('lane-start main() refuses two different valid contracts instead of choosing one', { skip: PATH_STUB_SKIP }, () => {
   const f = seedLaneFixture('UTV2-999803', { withWorktree: true });
   seedContractAt(f.worktree, f.issueId,
     '## Objective\nThe lane is working from this one.\n\n## Acceptance criteria\n- a');
@@ -1042,7 +1063,7 @@ test('lane-start main() refuses two different valid contracts instead of choosin
   assert.notEqual(out['control_contract_hash'], out['worktree_contract_hash']);
 });
 
-test('lane-start main() resume capture failure creates no lane state at all', () => {
+test('lane-start main() resume capture failure creates no lane state at all', { skip: PATH_STUB_SKIP }, () => {
   // No contract anywhere and no token: the one bounded capture fails. Nothing
   // may be reserved, written or mutated -- a half-started lane is worse than a
   // refused one.
@@ -1064,7 +1085,7 @@ test('lane-start main() resume capture failure creates no lane state at all', ()
     'a failed capture must not touch the manifest');
 });
 
-test('lane-start main() fresh-lane capture failure refuses before creating any lane substrate', () => {
+test('lane-start main() fresh-lane capture failure refuses before creating any lane substrate', { skip: PATH_STUB_SKIP }, () => {
   // Exercises the OTHER real capture call site. Without it, a fresh lane with no
   // contract and no token would proceed past this point instead of refusing here.
   const f = seedLaneFixture('UTV2-999805', { withWorktree: false });
@@ -1082,7 +1103,7 @@ test('lane-start main() fresh-lane capture failure refuses before creating any l
 });
 
 test('F5: readmission resolves the branch contract instead of overwriting it with the control copy', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
 
   // This slice used to be anchored on the FIRST `if (readmitExistingBranch) {`,
   // which is the RESUME path's throw-guard, and its end anchor never matched --
@@ -1652,7 +1673,7 @@ function runReadmission(
   delete env['LINEAR_API_TOKEN'];
   delete env['LINEAR_API_KEY'];
   Object.assign(env, envOverride);
-  const r = spawnSync(LANE_TSX_BIN, [
+  const r = spawnSync(process.execPath, [LANE_TSX_CLI,
     path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), fixture.issueId,
     '--tier', 'T2', '--branch', fixture.branch, '--lane-type', 'governance',
     '--executor', 'claude', '--files', 'scripts/ops/fixture.ts',
@@ -1689,7 +1710,7 @@ function branchContractOf(f: ReadmissionFixture): TaskContract {
   return f.branchContract;
 }
 
-test('G19: readmission refuses when control and the branch carry different work orders, and never overwrites the branch copy', () => {
+test('G19: readmission refuses when control and the branch carry different work orders, and never overwrites the branch copy', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999960', {
     controlDescription:
       '## Objective\nCONTROL ORDER: do the stale thing.\n\n## Acceptance criteria\n- stale',
@@ -1757,7 +1778,7 @@ test('G19: readmission refuses when control and the branch carry different work 
   assert.match(control, /CONTROL ORDER/u, 'the control record must be restored by the rollback');
 });
 
-test('G20: readmission reuses a branch-carried work order offline and propagates it to the control checkout', () => {
+test('G20: readmission reuses a branch-carried work order offline and propagates it to the control checkout', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999961', {
     controlDescription: null,
     branchDescription:
@@ -1813,7 +1834,7 @@ test('G20: readmission reuses a branch-carried work order offline and propagates
   );
 });
 
-test('G21: when both roots agree, readmission runs on -- and reports -- the lane worktree copy', () => {
+test('G21: when both roots agree, readmission runs on -- and reports -- the lane worktree copy', { skip: PATH_STUB_SKIP }, () => {
   // The ordering half of finding 1. With two DIFFERENT valid contracts the
   // resolver fails closed (G19), so precedence can never serve a stale contract
   // to a lane; what it decides is which root the lane reports as the source of
@@ -1908,7 +1929,7 @@ test('G24: linearTaskToken reads a configured token, and LINEAR_API_TOKEN wins',
   }
 });
 
-test('G25: a worktree carrying NO contract inherits the control copy, and the persist reaches the worktree', () => {
+test('G25: a worktree carrying NO contract inherits the control copy, and the persist reaches the worktree', { skip: PATH_STUB_SKIP }, () => {
   // The remaining readmission case (branch none / control one) was asserted in
   // a source comment and covered by no test. It is also the only shape in which
   // the resume persist's worktree destination is observable: when the worktree
@@ -1944,7 +1965,7 @@ test('G25: a worktree carrying NO contract inherits the control copy, and the pe
   );
 });
 
-test('G26: a FRESH lane CAPTURES its work order and writes a sync record naming its own issue', () => {
+test('G26: a FRESH lane CAPTURES its work order and writes a sync record naming its own issue', { skip: PATH_STUB_SKIP }, () => {
   // The most common production path had no successful end-to-end test at all:
   // every fresh-lane fixture was driven only to a refusal. Two mutations
   // survived a 21-mutation battery because of it -- a fresh persist that writes
@@ -1999,7 +2020,7 @@ test('G26: a FRESH lane CAPTURES its work order and writes a sync record naming 
     'the persisted contract must be the CAPTURED one');
 });
 
-test('G27: a readmitted branch carrying NO work order inherits control -- and REPORTS control-checkout', () => {
+test('G27: a readmitted branch carrying NO work order inherits control -- and REPORTS control-checkout', { skip: PATH_STUB_SKIP }, () => {
   // A fifth review found the round-4 fix only half-applied: G23 is a unit test
   // that never reaches main(), and G20/G21 are the only tests that read
   // contract_source/contract_fetched on the READMISSION path -- both asserting
@@ -2042,7 +2063,7 @@ test('G27: a readmitted branch carrying NO work order inherits control -- and RE
   );
 });
 
-test('G28: readmission with NO work order at either root captures, and reports linear-capture', () => {
+test('G28: readmission with NO work order at either root captures, and reports linear-capture', { skip: PATH_STUB_SKIP }, () => {
   // The only shape in which readmission reaches a capture at all. Untested
   // until now, which is why `contract_fetched` could be hardcoded false at the
   // readmission emit site with every test green.
@@ -2077,7 +2098,7 @@ test('G28: readmission with NO work order at either root captures, and reports l
   );
 });
 
-test('G36: the readmission metadata commit STAGES the sync record, not only the manifest', () => {
+test('G36: the readmission metadata commit STAGES the sync record, not only the manifest', { skip: PATH_STUB_SKIP }, () => {
   // Without the sync path in metadataPaths an inherited work order is written
   // to the worktree and never committed, so the branch ships without the work
   // order the lane is running on -- and the next readmission re-derives it.
@@ -2119,7 +2140,7 @@ test('G37: a fresh sync record declares schema version 1 and both approval flags
     'a fresh record must not default to skipping the sync requirement');
 });
 
-test('G41: readmission REFUSES to commit when the worktree index carries a non-metadata path', () => {
+test('G41: readmission REFUSES to commit when the worktree index carries a non-metadata path', { skip: PATH_STUB_SKIP }, () => {
   // The sixth review found this guard (lane-start.ts, the `stagedPaths.some(...)`
   // clause) killed by nothing: replacing the whole condition with `false` left
   // both suites green. Every readmission test asserts a SUCCESS path, so none
@@ -2204,7 +2225,7 @@ function injectGitFault(fixture: ReadmissionFixture, script: string): void {
   );
 }
 
-test('G47: readmission refuses when staging the metadata fails', () => {
+test('G47: readmission refuses when staging the metadata fails', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999985', {
     controlDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
     branchDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
@@ -2219,7 +2240,7 @@ test('G47: readmission refuses when staging the metadata fails', () => {
   );
 });
 
-test('G48: readmission refuses when the staged-path probe itself fails, even with a non-empty result', () => {
+test('G48: readmission refuses when the staged-path probe itself fails, even with a non-empty result', { skip: PATH_STUB_SKIP }, () => {
   // This guard needs a probe that FAILS while still printing a plausible path.
   // A probe that fails and prints nothing is caught by the empty-index guard
   // instead (G49), so the two clauses would be indistinguishable and a mutation
@@ -2246,7 +2267,7 @@ test('G48: readmission refuses when the staged-path probe itself fails, even wit
   );
 });
 
-test('G49: readmission refuses when the metadata commit would stage nothing at all', () => {
+test('G49: readmission refuses when the metadata commit would stage nothing at all', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999987', {
     controlDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
     branchDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
@@ -2264,7 +2285,7 @@ test('G49: readmission refuses when the metadata commit would stage nothing at a
   );
 });
 
-test('G50: readmission refuses when the metadata commit fails', () => {
+test('G50: readmission refuses when the metadata commit fails', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999988', {
     controlDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
     branchDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
@@ -2374,7 +2395,7 @@ test('WORK-2026092608: scaffolding never overwrites authored proof', () => {
 });
 
 test('WORK-2026092608: both admission paths scaffold proof templates', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const main = source.slice(source.indexOf('function main(): void {'));
   assert.equal((main.match(/scaffoldLaneProofFiles\(\{/g) ?? []).length, 2, 'new-lane and readmission paths');
 });
@@ -2511,7 +2532,7 @@ test('WORK-2026092608: lane-start never moves an issue that is already started, 
 });
 
 test('WORK-2026092608: every lane-start path attempts the tracker transition after the manifest is written', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const main = source.slice(source.indexOf('function main(): void {'));
   const calls = [...main.matchAll(/runTrackerStartTransition\(manifest, executor\)/g)].map((m) => m.index ?? -1);
   assert.equal(calls.length, 3, 'resume, readmission and new-lane paths');
@@ -2528,7 +2549,7 @@ test('WORK-2026092608: every lane-start path attempts the tracker transition aft
 });
 
 test('WORK-2026092608: lane-start sweeps terminal leases before its first lease check', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8');
+  const source = readLaneStartSource();
   const main = source.slice(source.indexOf('function main(): void {'));
   const sweep = main.indexOf('const leaseSweep = runLeaseSweep();');
   assert.notEqual(sweep, -1, 'main runs the sweep');
