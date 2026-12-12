@@ -1,0 +1,313 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121103
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121103
+  objective: Every listed test passes on Windows and on Linux CI. Script code is
+    unchanged.
+  acceptance_criteria:
+    - Each listed failing test passes on the Windows control checkout and on
+      Linux CI, with no skip, no loosened assertion and no deleted case.
+    - Each fix is diagnosed (test defect, with the cause) in the proof. Any
+      script-side defect is split into a new lane and its tests are left out of
+      this one.
+    - Commits are grouped by suite.
+    - The merge safeguards above are met.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121103 — H11b B3 L2–L5 combined: Windows test fixes for
+      merge-wrapper, lane-start, lease-registry, lane-close/finalize/reconcile
+
+      Tier: T3 (PM ruling 2026-12-11) · Lane type: governance · Executor: claude
+
+
+      A repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this id by design.
+
+
+      ## Authority and tier
+
+
+      - **B3 tiering, PM ruling of 2026-12-11, verbatim:** "use T3 for B3 with
+      your safeguards".
+
+      - **Combination, PM decision of 2026-12-11:** "Combine B3 L2–L5 into one
+      governance lane, WORK-2026121103 widened to the four suites". It was
+      approved as a routine lane-shaping call, on these conditions:
+        - test-only, with no production or runtime code; if any fix needs a non-test change, that piece is split out;
+        - commits grouped by suite;
+        - each of WORK-2026121104, WORK-2026121105 and WORK-2026121106 recorded as superseded by this lane, with a pointer.
+      - **Owner direction (2026-12-11), relayed by the PM:** advance the
+      consolidated Windows remediation immediately. Windows PB2 (`pnpm test`)
+      gates admission of every T1 lane.
+
+      - **Safeguards required before merge:**
+        1. The full `verify` suite is green on Linux CI at the exact head.
+        2. A clean exact-head Codex review.
+        3. An independent review by a fresh subagent that did not write the change, posted on the PR.
+        4. Owner sign-off, unless the final diff is test-only. The lane is test-only by construction (see File scope), so items 1–3 apply. The test-only finding is recorded in the proof. The evidence package goes to the PM if the owner asks for sign-off.
+      - Each failure is diagnosed before it is fixed: whether the defect is in
+      the test or in the script. A script-side defect is split into its own
+      lane, not fixed here. There are no skips and no loosened assertions. Each
+      fix keeps the assertion it repairs; where a fix changes what a test
+      checks, a mutation control shows the test still fails on the condition it
+      names.
+
+
+      ## Findings (Windows, current main, 2026-12-11)
+
+
+      Measured by running each `test` suite separately: 39 of the 44 Windows
+      `test:ops` failures are in these suites.
+
+
+      | Suite | Failures | Former lane |
+
+      |---|---|---|
+
+      | `scripts/ops/merge-wrapper.test.ts` | 3 | L2 (this lane) |
+
+      | `scripts/ops/ops-merge-wrapper.test.ts` | 5 | L2 (this lane) |
+
+      | `scripts/ops/lane-start.test.ts` (G19–G28 readmission and capture) | 19
+      | L3, WORK-2026121104 |
+
+      | `scripts/ops/lease-registry.test.ts` | 1 | L4, WORK-2026121105 |
+
+      | `scripts/ops/lane-close.test.ts` | 9 | **not in this lane**, see below |
+
+      | `scripts/ops/lane-finalize.test.ts` (CLI refuses a wrong-base merged PR)
+      | 1 | L5, WORK-2026121106 |
+
+      | `scripts/ops/reconcile.test.ts` | 1 | L5, WORK-2026121106 |
+
+
+      First diagnosis, merge-wrapper: "pr-merge invokes the merge runner when
+      pre-merge authorization succeeds" fails because the test matches the
+      authorization command against the literal
+      `scripts/ops/pre-merge-authorization.ts`. The wrapper builds that path
+      with `path.join`, which gives backslashes on Windows. The defect is in the
+      test; the wrapper runs correctly on Windows.
+
+
+      ## Split out: lane-close.test.ts (2026-12-11)
+
+
+      `scripts/ops/lane-close.test.ts` is held by the file-scope lock of
+      WORK-2026120601 (Codex; PRs #1898 and #1899), so this lane cannot take it.
+      Its 9 Windows failures fall into two groups:
+
+      - 6 fail with `EPERM ... fsync` in proof re-attestation.
+      `scripts/ops/proof-rebind.ts` (around line 1415) fsyncs the directory
+      handle after the rename and propagates any failure, and Windows refuses
+      fsync on a directory, so re-attestation always rolls back on Windows. That
+      is a **script defect**, split into its own lane as the PM conditions
+      require.
+
+      - 3 (`workflowRunScript` and the dispatch-input regex) fail because the
+      Windows checkout has CRLF in `.github/workflows/*.yml` and the test splits
+      on `
+
+      `. That is a test defect, fixed in a follow-up once WORK-2026120601
+      releases the file.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121103.md`
+
+      - `.ops/work/WORK-2026121104.md`
+
+      - `.ops/work/WORK-2026121105.md`
+
+      - `.ops/work/WORK-2026121106.md`
+
+      - `scripts/ops/merge-wrapper.test.ts`
+
+      - `scripts/ops/ops-merge-wrapper.test.ts`
+
+      - `scripts/ops/lane-start.test.ts`
+
+      - `scripts/ops/lease-registry.test.ts`
+
+      - `scripts/ops/lane-finalize.test.ts`
+
+      - `scripts/ops/reconcile.test.ts`
+
+
+      ## History
+
+
+      The original L2 scope also included `scripts/ops/merge-wrapper.ts`. It was
+      dropped when the lane was combined and made test-only (PM, 2026-12-11).
+  source:
+    kind: local-description
+    issue_url: file:.ops\work\WORK-2026121103.md
+    title: "WORK-2026121103 — H11b B3 L2–L5 combined: Windows test fixes for
+      merge-wrapper, lane-start, lease-registry, lane-close/finalize/reconcile"
+    description: >-
+      # WORK-2026121103 — H11b B3 L2–L5 combined: Windows test fixes for
+      merge-wrapper, lane-start, lease-registry, lane-close/finalize/reconcile
+
+
+      Tier: T3 (PM ruling 2026-12-11) · Lane type: governance · Executor: claude
+
+
+      A repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this id by design.
+
+
+      ## Authority and tier
+
+
+      - **B3 tiering, PM ruling of 2026-12-11, verbatim:** "use T3 for B3 with
+      your safeguards".
+
+      - **Combination, PM decision of 2026-12-11:** "Combine B3 L2–L5 into one
+      governance lane, WORK-2026121103 widened to the four suites". It was
+      approved as a routine lane-shaping call, on these conditions:
+        - test-only, with no production or runtime code; if any fix needs a non-test change, that piece is split out;
+        - commits grouped by suite;
+        - each of WORK-2026121104, WORK-2026121105 and WORK-2026121106 recorded as superseded by this lane, with a pointer.
+      - **Owner direction (2026-12-11), relayed by the PM:** advance the
+      consolidated Windows remediation immediately. Windows PB2 (`pnpm test`)
+      gates admission of every T1 lane.
+
+      - **Safeguards required before merge:**
+        1. The full `verify` suite is green on Linux CI at the exact head.
+        2. A clean exact-head Codex review.
+        3. An independent review by a fresh subagent that did not write the change, posted on the PR.
+        4. Owner sign-off, unless the final diff is test-only. The lane is test-only by construction (see File scope), so items 1–3 apply. The test-only finding is recorded in the proof. The evidence package goes to the PM if the owner asks for sign-off.
+      - Each failure is diagnosed before it is fixed: whether the defect is in
+      the test or in the script. A script-side defect is split into its own
+      lane, not fixed here. There are no skips and no loosened assertions. Each
+      fix keeps the assertion it repairs; where a fix changes what a test
+      checks, a mutation control shows the test still fails on the condition it
+      names.
+
+
+      ## Findings (Windows, current main, 2026-12-11)
+
+
+      Measured by running each `test` suite separately: 39 of the 44 Windows
+      `test:ops` failures are in these suites.
+
+
+      | Suite | Failures | Former lane |
+
+      |---|---|---|
+
+      | `scripts/ops/merge-wrapper.test.ts` | 3 | L2 (this lane) |
+
+      | `scripts/ops/ops-merge-wrapper.test.ts` | 5 | L2 (this lane) |
+
+      | `scripts/ops/lane-start.test.ts` (G19–G28 readmission and capture) | 19
+      | L3, WORK-2026121104 |
+
+      | `scripts/ops/lease-registry.test.ts` | 1 | L4, WORK-2026121105 |
+
+      | `scripts/ops/lane-close.test.ts` | 9 | **not in this lane**, see below |
+
+      | `scripts/ops/lane-finalize.test.ts` (CLI refuses a wrong-base merged PR)
+      | 1 | L5, WORK-2026121106 |
+
+      | `scripts/ops/reconcile.test.ts` | 1 | L5, WORK-2026121106 |
+
+
+      First diagnosis, merge-wrapper: "pr-merge invokes the merge runner when
+      pre-merge authorization succeeds" fails because the test matches the
+      authorization command against the literal
+      `scripts/ops/pre-merge-authorization.ts`. The wrapper builds that path
+      with `path.join`, which gives backslashes on Windows. The defect is in the
+      test; the wrapper runs correctly on Windows.
+
+
+      ## Split out: lane-close.test.ts (2026-12-11)
+
+
+      `scripts/ops/lane-close.test.ts` is held by the file-scope lock of
+      WORK-2026120601 (Codex; PRs #1898 and #1899), so this lane cannot take it.
+      Its 9 Windows failures fall into two groups:
+
+      - 6 fail with `EPERM ... fsync` in proof re-attestation.
+      `scripts/ops/proof-rebind.ts` (around line 1415) fsyncs the directory
+      handle after the rename and propagates any failure, and Windows refuses
+      fsync on a directory, so re-attestation always rolls back on Windows. That
+      is a **script defect**, split into its own lane as the PM conditions
+      require.
+
+      - 3 (`workflowRunScript` and the dispatch-input regex) fail because the
+      Windows checkout has CRLF in `.github/workflows/*.yml` and the test splits
+      on `
+
+      `. That is a test defect, fixed in a follow-up once WORK-2026120601
+      releases the file.
+
+
+      ## Objective
+
+
+      Every listed test passes on Windows and on Linux CI. Script code is
+      unchanged.
+
+
+      ## Acceptance Criteria
+
+
+      - Each listed failing test passes on the Windows control checkout and on
+      Linux CI, with no skip, no loosened assertion and no deleted case.
+
+      - Each fix is diagnosed (test defect, with the cause) in the proof. Any
+      script-side defect is split into a new lane and its tests are left out of
+      this one.
+
+      - Commits are grouped by suite.
+
+      - The merge safeguards above are met.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121103.md`
+
+      - `.ops/work/WORK-2026121104.md`
+
+      - `.ops/work/WORK-2026121105.md`
+
+      - `.ops/work/WORK-2026121106.md`
+
+      - `scripts/ops/merge-wrapper.test.ts`
+
+      - `scripts/ops/ops-merge-wrapper.test.ts`
+
+      - `scripts/ops/lane-start.test.ts`
+
+      - `scripts/ops/lease-registry.test.ts`
+
+      - `scripts/ops/lane-finalize.test.ts`
+
+      - `scripts/ops/reconcile.test.ts`
+
+
+      ## History
+
+
+      The original L2 scope also included `scripts/ops/merge-wrapper.ts`. It was
+      dropped when the lane was combined and made test-only (PM, 2026-12-11).
+    captured_at: 2026-12-11T23:54:28.763Z
+    description_sha256: c494cf0837a2f303f0edb67bc02b985230f3d4892716a63316b9e4d163a506f8
+  contract_hash: 514751ce0c75117d8b2369ec5081d109d7c69d508ed8c26c31c748d964526629
