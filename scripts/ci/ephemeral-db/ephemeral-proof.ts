@@ -237,8 +237,15 @@ export interface EphemeralReceipt {
   receipt_sha256?: string;
 }
 
+/**
+ * One log per suite, keyed on the FULL repo-relative path. Keying on the basename
+ * collided: apps/api and apps/worker both carry
+ * t1-proof-work-2026103007-human-capper-delivery-live.test.ts, so the second
+ * suite overwrote the first one's log (found by verify-receipt on its first real
+ * run, #1919).
+ */
 export function suiteLogPath(file: string): string {
-  return `logs/${path.basename(file)}.log`;
+  return `logs/${file.replace(/[\\/]/gu, '__')}.log`;
 }
 
 function hostOf(url: string | undefined): string | null {
@@ -343,6 +350,11 @@ export function verifyEphemeralReceipt(
   const extra = recorded.filter((f) => !opts.expectedFiles.includes(f));
   if (recorded.length === 0 || missing.length > 0 || extra.length > 0 || new Set(recorded).size !== recorded.length) {
     return { ok: false, reason: `receipt suite list does not match the live suites at this commit (missing: ${missing.join(', ') || 'none'}; unexpected: ${extra.join(', ') || 'none'})` };
+  }
+
+  const logPaths = receipt.suites.map((s) => s.log);
+  if (new Set(logPaths).size !== logPaths.length) {
+    return { ok: false, reason: 'two suites share one log path, so one log overwrote another' };
   }
 
   // Re-derive every outcome from its hashed log; never trust the declared one.

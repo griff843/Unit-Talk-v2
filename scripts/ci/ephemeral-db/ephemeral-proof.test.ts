@@ -332,6 +332,19 @@ test('ephemeral receipt: the outcome is re-derived from the log, never trusted',
   assert.match(verifyFixture(lying, byPath).reason, /declared outcome pass, but its log shows fail/u);
 });
 
+test('ephemeral receipt: suites with the same basename get distinct logs, and a shared log path is refused', () => {
+  const api = 'apps/api/src/same-name.test.ts';
+  const worker = 'apps/worker/src/same-name.test.ts';
+  assert.notEqual(suiteLogPath(api), suiteLogPath(worker));
+  assert.equal(suiteLogPath(api), 'logs/apps__api__src__same-name.test.ts.log');
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+  const live = liveSuiteFiles(pkg);
+  assert.equal(new Set(live.map(suiteLogPath)).size, live.length, 'every committed live suite has its own log');
+  const { receipt, byPath } = receiptFixture();
+  const shared = reseal({ ...receipt, suites: receipt.suites.map((s) => ({ ...s, log: suiteLogPath(FILES[0]!) })) });
+  assert.equal(verifyFixture(shared, byPath).ok, false);
+});
+
 test('ephemeral receipt: a missing, extra or duplicated suite is refused', () => {
   const { receipt, byPath } = receiptFixture({ 'apps/x/a.test.ts': PASS_LOG });
   assert.match(verifyFixture(receipt, byPath).reason, /missing: apps\/x\/b\.test\.ts/u);
