@@ -1,0 +1,123 @@
+{
+  "schema": "model-trial-review/v0",
+  "issue_id": "WORK-2026121113",
+  "tier": "T1",
+  "trial_id": "astra-6.3-t1-2026-12",
+  "note": "Trial profile codex-astra63-medium-trial is not yet in codex-model-routing.json (WORK-2026121130 not admitted), so this run was a direct `codex exec`, logged here by hand in the shape model-trial.ts will read.",
+  "baseline_profile": "codex-sol-medium",
+  "reviews": [
+    {
+      "round": 1,
+      "kind": "exact-head",
+      "reviewed_head_sha": "511ee0ad1cbdb649bb5ca09e2154cc9fcf41ef87",
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "medium",
+      "codex_cli_version": "0.177.3",
+      "sandbox": "read-only",
+      "input": "git-archive snapshot of the reviewed head (touched areas plus context) and REVIEW.diff (origin/main...head)",
+      "started_at": "2026-12-12T12:58:44Z",
+      "finished_at": "2026-12-12T13:00:00Z",
+      "duration_s": 76,
+      "usage": {
+        "input_tokens": 328916,
+        "cached_input_tokens": 280576,
+        "non_cached_input_tokens": 48340,
+        "output_tokens": 1409,
+        "reasoning_output_tokens": 62
+      },
+      "findings": [
+        {
+          "id": 1,
+          "severity": "P1",
+          "where": "apps/worker/src/runner.ts",
+          "summary": "heartbeat counted written before completeRun; completion failures swallowed",
+          "verdict": "valid",
+          "disposition": "fixed"
+        },
+        {
+          "id": 2,
+          "severity": "P1",
+          "where": "apps/worker/src/worker-liveness.ts",
+          "summary": "a synchronous infinite loop starves the in-process watchdog",
+          "verdict": "valid",
+          "disposition": "fixed in a later head at PM direction: the container probe SIGKILLs the worker pid in a stale liveness file after verifying its /proc start time (opt-in UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE); runtime case 5"
+        },
+        {
+          "id": 3,
+          "severity": "P2",
+          "where": "apps/worker/src/worker-liveness.ts",
+          "summary": "watchdog on the wall clock",
+          "verdict": "valid",
+          "disposition": "fixed (monotonic clock)"
+        },
+        {
+          "id": 4,
+          "severity": "P2",
+          "where": "apps/worker/src/worker-liveness.ts",
+          "summary": "unref'd exit deadline lets Node exit 0 before exit(1)",
+          "verdict": "valid",
+          "disposition": "fixed (ref'd deadline, cleared on settle; process.exitCode set first)"
+        },
+        {
+          "id": 5,
+          "severity": "P2",
+          "where": "packages/observability/src/index.ts",
+          "summary": "close() ignores pushes already in flight",
+          "verdict": "valid",
+          "disposition": "fixed"
+        },
+        {
+          "id": 6,
+          "severity": "P2",
+          "where": "apps/worker/src/index.ts",
+          "summary": "unexpected loop return with maxCycles=0 exits 0",
+          "verdict": "valid",
+          "disposition": "fixed (exit 1, worker.loop-ended-unexpectedly)"
+        },
+        {
+          "id": 7,
+          "severity": "P2",
+          "where": "apps/worker/src/worker-runtime.test.ts",
+          "summary": "ordering assertion not matched per cycle",
+          "verdict": "valid",
+          "disposition": "fixed"
+        },
+        {
+          "id": 8,
+          "severity": "P2",
+          "where": "packages/observability/src/index.test.ts",
+          "summary": "test does not prove close stops the interval",
+          "verdict": "valid",
+          "disposition": "fixed"
+        }
+      ],
+      "summary": {
+        "findings": 8,
+        "p0": 0,
+        "p1": 2,
+        "p2": 6,
+        "valid": 8,
+        "false_positive": 0,
+        "fixed": 8,
+        "deferred": 0
+      }
+    }
+  ],
+  "first_pass_accepted": false,
+  "rework_rounds": 1,
+  "external_reviews": [
+    {
+      "source": "chatgpt-codex-connector (GitHub app, not the trial model)",
+      "reviewed_head_sha": "511ee0ad1cbdb649bb5ca09e2154cc9fcf41ef87",
+      "findings": [
+        {
+          "severity": "P2",
+          "where": "apps/worker/src/index.ts",
+          "summary": "liveness settings read from process.env, not the config loader",
+          "verdict": "valid observation",
+          "disposition": "kept: the watchdog and the container probe must read the same source, and the probe sees only the container env; config wiring is outside the lane lock; reported to PM as a follow-up"
+        }
+      ]
+    }
+  ]
+}
