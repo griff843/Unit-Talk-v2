@@ -7,8 +7,8 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121111-per-pr-ephemeral-db-proof",
   "branch": "claude/work-2026121111-per-pr-ephemeral-db-proof",
   "base_branch": "main",
-  "commit_sha": null,
-  "pr_url": null,
+  "commit_sha": "54fd9fd69b0cbfc1a73ce9c0b963a35ed5b0edf3",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1919",
   "files_changed": [],
   "file_scope_lock": [
     ".github/workflows/ci.yml",
@@ -23,14 +23,22 @@
     "docs/06_status/proof/WORK-2026121111/evidence.json",
     "docs/06_status/proof/WORK-2026121111/verification.md"
   ],
-  "status": "started",
+  "status": "done",
   "started_at": "2026-12-12T11:24:22.489Z",
-  "heartbeat_at": "2026-12-12T11:24:22.489Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-12T15:41:15.281Z",
+  "closed_at": "2026-12-12T15:41:15.281Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121111-per-pr-ephemeral-db-proof.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-12T15:41:12.984Z",
+      "verdict": "pass",
+      "merge_sha": "54fd9fd69b0cbfc1a73ce9c0b963a35ed5b0edf3",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
