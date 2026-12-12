@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { assessPopulation, cancellationEvidence, cancelledOfferPredicate, drillLatencyImport, classifySuite, drillVerdict, gate, liveSuiteFiles, parseNodeTestSummary, type Baseline, type SuiteResult } from './ephemeral-proof.js';
+import { assessPopulation, buildEphemeralReceipt, cancellationEvidence, cancelledOfferPredicate, drillLatencyImport, classifySuite, drillVerdict, gate, gateFails, liveSuiteFiles, parseNodeTestSummary, suiteLogPath, verifyEphemeralReceipt, type Baseline, type EphemeralReceipt, type SuiteResult } from './ephemeral-proof.js';
+import { parse as parseYaml } from 'yaml';
+import type { CiContext } from '../isolated-proof-attestation.js';
 
 test('suite list is read from the same package.json scripts the staging job runs', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -214,4 +217,200 @@ test('committed baseline enforces every live suite on both legs with no excusal'
   assert.deepEqual(baseline.known_gaps, {});
   assert.deepEqual(baseline.populated_known_gaps ?? {}, {});
   for (const f of Object.keys(baseline.population_exempt ?? {})) assert.ok(baseline.must_pass.includes(f), `${f} must be in must_pass`);
+});
+
+// ── WORK-2026121111: fatal unclassified suites ───────────────────────────────
+
+test('the gate fails on an unclassified live suite, not only on a regression', () => {
+  const baseline: Baseline = { must_pass: ['a.test.ts'], known_gaps: {} };
+  assert.deepEqual(gateFails(gate([result('a.test.ts', 'pass')], baseline)), []);
+  const unclassified = gateFails(gate([result('a.test.ts', 'pass'), result('new.test.ts', 'pass')], baseline));
+  assert.equal(unclassified.length, 1);
+  assert.match(unclassified[0] as string, /unclassified live suite: new\.test\.ts/u);
+  assert.match(gateFails(gate([result('a.test.ts', 'fail')], baseline))[0] as string, /regression: a\.test\.ts/u);
+});
+
+// ── WORK-2026121111: the hash-sealed ephemeral receipt ───────────────────────
+
+const PASS_LOG = 'ok 1 - works\n# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n';
+const FAIL_LOG = 'not ok 1 - works\n  Error: boom\n# tests 1\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n';
+const CI: CiContext = {
+  repository: 'o/r', workflow: 'CI', workflowRef: 'o/r/.github/workflows/ci.yml@refs/pull/1/merge',
+  runId: '100', runAttempt: '2', job: 'fresh', sha: 'abc123', refName: '1/merge',
+};
+const FILES = ['apps/x/a.test.ts', 'apps/x/b.test.ts'];
+const RBASE: Baseline = { must_pass: FILES, known_gaps: {} };
+
+function receiptFixture(logsByFile: Record<string, string> = { 'apps/x/a.test.ts': PASS_LOG, 'apps/x/b.test.ts': PASS_LOG }, over: Partial<CiContext> = {}, url = 'http://127.0.0.1:54321') {
+  const logs = new Map(Object.entries(logsByFile));
+  const results: SuiteResult[] = [...logs.entries()].map(([file, log]) => {
+    const counts = parseNodeTestSummary(log);
+    const code = counts.fail > 0 ? 1 : 0;
+    return { file, exit_code: code, ...counts, duration_ms: 1, ...classifySuite(log, code, counts) };
+  });
+  const receipt = buildEphemeralReceipt({ label: 'fresh', supabaseUrl: url, results, logs, ci: { ...CI, ...over } });
+  const byPath = new Map([...logs.entries()].map(([f, l]) => [suiteLogPath(f), l]));
+  return { receipt, byPath };
+}
+
+function verifyFixture(receipt: EphemeralReceipt | string, byPath: Map<string, string>, opts: Partial<Parameters<typeof verifyEphemeralReceipt>[2]> = {}) {
+  return verifyEphemeralReceipt(
+    typeof receipt === 'string' ? receipt : JSON.stringify(receipt),
+    (p) => byPath.get(p) ?? null,
+    { label: 'fresh', expectedJob: 'fresh', expectedWorkflow: 'CI', expectedFiles: FILES, baseline: RBASE, ci: CI, ...opts },
+  );
+}
+
+function reseal(r: EphemeralReceipt): EphemeralReceipt {
+  const { receipt_sha256: _old, ...rest } = r;
+  return { ...rest, receipt_sha256: createHash('sha256').update(JSON.stringify(rest), 'utf8').digest('hex') };
+}
+
+test('ephemeral receipt: a genuine run verifies', () => {
+  const { receipt, byPath } = receiptFixture();
+  const v = verifyFixture(receipt, byPath);
+  assert.equal(v.ok, true, v.reason);
+});
+
+test('ephemeral receipt: any edit to a sealed field is refused', () => {
+  const { receipt, byPath } = receiptFixture();
+  const edited = { ...receipt, github_sha: 'other' };
+  assert.match(verifyFixture(edited, byPath).reason, /modified receipt/u);
+  assert.match(verifyFixture('{not json', byPath).reason, /not valid JSON/u);
+  assert.match(verifyFixture({ ...receipt, schema: 'x' } as unknown as EphemeralReceipt, byPath).reason, /schema/u);
+});
+
+test('ephemeral receipt: a resealed receipt from another run, attempt, SHA, job, label or workflow is refused', () => {
+  const { byPath } = receiptFixture();
+  for (const [over, field] of [
+    [{ runId: '99' }, 'github_run_id'],
+    [{ runAttempt: '1' }, 'github_run_attempt'],
+    [{ sha: 'deadbeef' }, 'github_sha'],
+    [{ job: 'upgrade' }, 'github_job'],
+    [{ workflow: 'Ephemeral DB proof' }, 'workflow'],
+    [{ repository: 'evil/r' }, 'repository'],
+  ] as const) {
+    const { receipt } = receiptFixture(undefined, over);
+    const v = verifyFixture(receipt, byPath);
+    assert.equal(v.ok, false);
+    assert.match(v.reason, new RegExp(field, 'u'));
+  }
+  const { receipt } = receiptFixture();
+  assert.match(verifyFixture(receipt, byPath, { label: 'upgrade' }).reason, /label/u);
+  assert.match(verifyFixture(receipt, byPath, { ci: { ...CI, runId: null } }).reason, /outside GitHub Actions/u);
+});
+
+test('ephemeral receipt: a hosted or unparseable target is refused, loopback forms are accepted', () => {
+  for (const url of ['https://zfzdnfwdarxucxtaojxm.supabase.co', 'https://xskgrzbteyqdufktjrjx.supabase.co', 'http://10.0.0.5:54321', 'not a url']) {
+    const { receipt, byPath } = receiptFixture(undefined, {}, url);
+    assert.match(verifyFixture(receipt, byPath).reason, /not a literal loopback/u, url);
+  }
+  for (const url of ['http://localhost:54321', 'http://[::1]:54321']) {
+    const { receipt, byPath } = receiptFixture(undefined, {}, url);
+    assert.equal(verifyFixture(receipt, byPath).ok, true, url);
+  }
+});
+
+test('ephemeral receipt: an edited, missing or relocated log is refused', () => {
+  const { receipt, byPath } = receiptFixture();
+  const edited = new Map(byPath);
+  edited.set(suiteLogPath('apps/x/a.test.ts'), PASS_LOG.replace('works', 'w0rks'));
+  assert.match(verifyFixture(receipt, edited).reason, /edited log/u);
+  const missing = new Map(byPath);
+  missing.delete(suiteLogPath('apps/x/b.test.ts'));
+  assert.match(verifyFixture(receipt, missing).reason, /is missing/u);
+  const moved = reseal({ ...receipt, suites: receipt.suites.map((s, i) => (i === 0 ? { ...s, log: '../../etc/passwd' } : s)) });
+  assert.match(verifyFixture(moved, byPath).reason, /unexpected log path/u);
+});
+
+test('ephemeral receipt: the outcome is re-derived from the log, never trusted', () => {
+  const { receipt, byPath } = receiptFixture({ 'apps/x/a.test.ts': PASS_LOG, 'apps/x/b.test.ts': FAIL_LOG });
+  // Honest receipt of a failing suite: the re-derived gate refuses it.
+  assert.match(verifyFixture(receipt, byPath).reason, /regression: apps\/x\/b\.test\.ts/u);
+  // A resealed receipt that declares the failing suite passed is caught by the log.
+  const lying = reseal({ ...receipt, suites: receipt.suites.map((s) => ({ ...s, outcome: 'pass' as const, exit_code: 0 })) });
+  assert.match(verifyFixture(lying, byPath).reason, /declared outcome pass, but its log shows fail/u);
+});
+
+test('ephemeral receipt: a missing, extra or duplicated suite is refused', () => {
+  const { receipt, byPath } = receiptFixture({ 'apps/x/a.test.ts': PASS_LOG });
+  assert.match(verifyFixture(receipt, byPath).reason, /missing: apps\/x\/b\.test\.ts/u);
+  const full = receiptFixture();
+  assert.match(verifyFixture(full.receipt, full.byPath, { expectedFiles: ['apps/x/a.test.ts'] }).reason, /unexpected: apps\/x\/b\.test\.ts/u);
+  const dup = reseal({ ...full.receipt, suites: [...full.receipt.suites, full.receipt.suites[0]!] });
+  assert.equal(verifyFixture(dup, full.byPath).ok, false);
+  const empty = reseal({ ...full.receipt, suites: [] });
+  assert.equal(verifyFixture(empty, full.byPath, { expectedFiles: [] }).ok, false);
+});
+
+// ── WORK-2026121111: verify's DB proof bindings, per event ───────────────────
+//
+// On pull_request, `verify` requires the ephemeral proof; on push to main it
+// requires the shared staging proof. `dbProofBindingProblems` reads ci.yml; the
+// mutation controls below remove each binding in turn and must fail.
+
+type Job = { if?: string; uses?: string; needs?: string | string[]; permissions?: Record<string, string>; steps?: Array<{ name?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }> };
+
+function dbProofBindingProblems(ciYaml: string, ephemeralYaml: string): string[] {
+  const problems: string[] = [];
+  const jobs = (parseYaml(ciYaml) as { jobs: Record<string, Job> }).jobs;
+  const eph = jobs['ephemeral-db-proof'];
+  const staging = jobs['staging-db-proof'];
+  const verify = jobs['verify'];
+  if (!eph || eph.uses !== './.github/workflows/ephemeral-db-proof.yml') problems.push('no ephemeral-db-proof job calling the ephemeral workflow');
+  if (eph?.if !== "github.event_name == 'pull_request'") problems.push('ephemeral-db-proof is not bound to pull_request');
+  if (eph?.permissions?.['actions'] !== 'read') problems.push('ephemeral-db-proof does not grant actions: read to the upgrade leg');
+  if (staging?.if !== "github.event_name == 'push'") problems.push('staging-db-proof is not bound to push');
+  const needs = [verify?.needs ?? []].flat();
+  if (!needs.includes('ephemeral-db-proof')) problems.push('verify does not need ephemeral-db-proof');
+  if (!needs.includes('staging-db-proof')) problems.push('verify does not need staging-db-proof');
+  if (verify?.if !== 'always()') problems.push('verify is not if: always() (a failed producer would skip it)');
+  const steps = verify?.steps ?? [];
+  const assertStep = steps[0];
+  const script = assertStep?.run ?? '';
+  if (assertStep?.env?.['EPHEMERAL'] !== '${{ needs.ephemeral-db-proof.result }}') problems.push('the first verify step does not read the ephemeral result');
+  if (assertStep?.env?.['STAGING'] !== '${{ needs.staging-db-proof.result }}') problems.push('the first verify step does not read the staging result');
+  if (!/pull_request\)\s+required="\$EPHEMERAL"/u.test(script)) problems.push('pull_request does not require the ephemeral result');
+  if (!/push\)\s+required="\$STAGING"/u.test(script)) problems.push('push does not require the staging result');
+  if (!/\*\)[^\n]*exit 1/u.test(script)) problems.push('an unknown event does not fail closed');
+  if (!/"\$required" != "success"/u.test(script)) problems.push('the required result is not compared with success');
+  const ephVerify = steps.find((s) => /verify-receipt/u.test(s.run ?? ''));
+  if (!ephVerify || ephVerify.if !== "github.event_name == 'pull_request'") problems.push('no pull_request step runs verify-receipt');
+  for (const leg of ['fresh', 'upgrade']) {
+    const dl = steps.find((s) => s.with?.['name'] === `ephemeral-db-proof-${leg}-\${{ github.run_id }}-\${{ github.run_attempt }}`);
+    if (!dl || dl.if !== "github.event_name == 'pull_request'") problems.push(`verify does not download this run's ${leg} artifact on pull_request`);
+  }
+  const stagingVerify = steps.find((s) => /verify-db-proof-receipt\.ts/u.test(s.run ?? ''));
+  if (!stagingVerify || stagingVerify.if !== "github.event_name == 'push'") problems.push('no push step verifies the staging receipt');
+  const ephOn = (parseYaml(ephemeralYaml) as { on: Record<string, unknown> }).on;
+  if (!('workflow_call' in ephOn)) problems.push('the ephemeral workflow is not callable');
+  if ('pull_request' in ephOn) problems.push('the ephemeral workflow also runs standalone on pull_request (a duplicate run)');
+  return problems;
+}
+
+const CI_TEXT = readFileSync('.github/workflows/ci.yml', 'utf8');
+const EPH_TEXT = readFileSync('.github/workflows/ephemeral-db-proof.yml', 'utf8');
+
+test('verify binds pull requests to the ephemeral proof and main to the staging proof', () => {
+  assert.deepEqual(dbProofBindingProblems(CI_TEXT, EPH_TEXT), []);
+});
+
+test('mutation: removing either binding, or loosening one, fails the binding check', () => {
+  const mutants: Array<[string, string, string, RegExp]> = [
+    ['drop ephemeral from needs', 'needs: [staging-db-proof, ephemeral-db-proof]', 'needs: [staging-db-proof]', /verify does not need ephemeral-db-proof/u],
+    ['drop staging from needs', 'needs: [staging-db-proof, ephemeral-db-proof]', 'needs: [ephemeral-db-proof]', /verify does not need staging-db-proof/u],
+    ['PR requires staging', 'pull_request) required="$EPHEMERAL"', 'pull_request) required="$STAGING"', /pull_request does not require the ephemeral result/u],
+    ['push requires ephemeral', 'push)         required="$STAGING"', 'push)         required="$EPHEMERAL"', /push does not require the staging result/u],
+    ['staging also on PRs', "    if: github.event_name == 'push'\n    runs-on", '    runs-on', /staging-db-proof is not bound to push/u],
+    ['ephemeral not on PRs', "    if: github.event_name == 'pull_request'\n    permissions:", '    permissions:', /ephemeral-db-proof is not bound to pull_request/u],
+    ['verify not always()', 'ephemeral-db-proof]\n    if: always()', 'ephemeral-db-proof]\n    if: success()', /if: always\(\)/u],
+    ['no receipt re-check', 'ephemeral-proof.ts verify-receipt', 'ephemeral-proof.ts assert', /no pull_request step runs verify-receipt/u],
+  ];
+  for (const [label, from, to, expected] of mutants) {
+    assert.ok(CI_TEXT.includes(from), `mutation "${label}" no longer matches ci.yml`);
+    const problems = dbProofBindingProblems(CI_TEXT.replace(from, to), EPH_TEXT);
+    assert.ok(problems.some((p) => expected.test(p)), `mutation "${label}" survived: ${problems.join('; ') || 'no problems'}`);
+  }
+  const dup = dbProofBindingProblems(CI_TEXT, EPH_TEXT.replace('on:\n  push:', 'on:\n  pull_request:\n  push:'));
+  assert.ok(dup.some((p) => /duplicate run/u.test(p)));
 });

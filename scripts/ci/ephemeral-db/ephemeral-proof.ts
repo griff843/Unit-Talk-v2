@@ -8,7 +8,10 @@
  * question: which suites already prove the same thing on a disposable database,
  * and which are still pinned to the shared staging project.
  *
- * This runs ALONGSIDE the required merge gate. It changes no required check.
+ * WORK-2026121111: on pull requests this is the required DB proof. `verify`
+ * (ci.yml) needs the reusable workflow's jobs and re-checks each suite leg's
+ * hash-sealed receipt with `verify-receipt`. Pushes to main keep the shared
+ * staging proof.
  *
  * Subcommands:
  *   assert                          refuse unless the target is the loopback ephemeral DB
@@ -21,6 +24,8 @@
  *                                   rows per public table created in the window (direct SQL)
  *   cancel-drill --suite <file> --out <dir>
  *                                   cancellation-recovery acceptance drill (see below)
+ *   verify-receipt --dir <d> --label <l> --expect-job <j> --expect-workflow <w> --gate <baseline.json>
+ *                                   re-check one leg's receipt from its logs (no DB access)
  */
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -28,6 +33,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
+import { isLoopbackTarget, readCiContext, sha256, type CiContext } from '../isolated-proof-attestation.js';
 import { collectEffectiveEnv } from '../required-db-smoke.js';
 import { STAGING_FIXTURES } from '../seed-staging-fixtures.js';
 import { assertEphemeralTarget } from './target.js';
@@ -179,6 +185,189 @@ export function gate(results: SuiteResult[], baseline: Baseline, opts: { populat
   return { regressions, promotable, unclassified };
 }
 
+/**
+ * WORK-2026121111: the gate fails on a regression AND on an unclassified suite.
+ * A suite added to `test:t1-proof:live` but to neither `must_pass` nor
+ * `known_gaps` used to print a warning and pass, so a required DB proof could
+ * silently stop gating a new suite. Now it must be classified first.
+ */
+export function gateFails(verdict: GateVerdict): string[] {
+  return [
+    ...verdict.regressions.map((r) => `regression: ${r.file} (${r.outcome})`),
+    ...verdict.unclassified.map((f) => `unclassified live suite: ${f} (add it to must_pass or known_gaps in baseline.json)`),
+  ];
+}
+
+// ── WORK-2026121111: hash-sealed, run-bound receipt for an ephemeral leg ──────
+//
+// The shared staging proof is re-checked by `verify` through
+// ci-db-proof-receipt/v2 (scripts/ci/isolated-proof-attestation.ts). That
+// verifier requires a positively identified staging project ref, which a
+// loopback database cannot have by construction, so the ephemeral legs get
+// their own receipt with the same guarantees, built from the same primitives:
+//   - bound to the run id, attempt, SHA, repository, workflow and job;
+//   - sealed by receipt_sha256 over every other field;
+//   - every suite's log is hashed, and `verify` re-derives each outcome from the
+//     log itself and re-runs the gate against baseline.json at its own checkout,
+//     so nothing the producer declares (counts, outcomes, verdict) is trusted.
+
+export const EPHEMERAL_RECEIPT_SCHEMA = 'ephemeral-db-proof-receipt/v1';
+
+export interface EphemeralReceiptSuite {
+  file: string;
+  /** Relative to the receipt's directory: always `logs/<basename>.log`. */
+  log: string;
+  log_sha256: string;
+  exit_code: number | null;
+  outcome: SuiteResult['outcome'];
+}
+
+export interface EphemeralReceipt {
+  schema: typeof EPHEMERAL_RECEIPT_SCHEMA;
+  label: string;
+  repository: string | null;
+  workflow: string | null;
+  workflow_ref: string | null;
+  github_run_id: string | null;
+  github_run_attempt: string | null;
+  github_job: string | null;
+  github_sha: string | null;
+  observed_host: string | null;
+  suites: EphemeralReceiptSuite[];
+  receipt_sha256?: string;
+}
+
+export function suiteLogPath(file: string): string {
+  return `logs/${path.basename(file)}.log`;
+}
+
+function hostOf(url: string | undefined): string | null {
+  try {
+    return url ? new URL(url).hostname : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildEphemeralReceipt(input: {
+  label: string;
+  supabaseUrl: string | undefined;
+  results: SuiteResult[];
+  logs: Map<string, string>;
+  ci?: CiContext;
+}): EphemeralReceipt {
+  const ci = input.ci ?? readCiContext();
+  const receipt: EphemeralReceipt = {
+    schema: EPHEMERAL_RECEIPT_SCHEMA,
+    label: input.label,
+    repository: ci.repository,
+    workflow: ci.workflow,
+    workflow_ref: ci.workflowRef,
+    github_run_id: ci.runId,
+    github_run_attempt: ci.runAttempt,
+    github_job: ci.job,
+    github_sha: ci.sha,
+    observed_host: hostOf(input.supabaseUrl),
+    suites: input.results.map((r) => ({
+      file: r.file,
+      log: suiteLogPath(r.file),
+      log_sha256: sha256(input.logs.get(r.file) ?? ''),
+      exit_code: r.exit_code,
+      outcome: r.outcome,
+    })),
+  };
+  receipt.receipt_sha256 = sha256(JSON.stringify(receipt));
+  return receipt;
+}
+
+/**
+ * Verify an ephemeral receipt in the job that consumes it. Pure; fails closed.
+ *   raw:           the receipt text
+ *   readLog:       reads a log by its receipt-relative path (null when absent)
+ *   expectedFiles: the live suite list at the verifier's own checkout
+ */
+export function verifyEphemeralReceipt(
+  raw: string,
+  readLog: (relative: string) => string | null,
+  opts: {
+    label: string;
+    expectedJob: string;
+    expectedWorkflow: string;
+    expectedFiles: string[];
+    baseline: Baseline;
+    ci?: CiContext;
+  },
+): { ok: boolean; reason: string } {
+  const ci = opts.ci ?? readCiContext();
+  if (!ci.runId || !ci.sha) {
+    return { ok: false, reason: 'cannot verify an ephemeral DB proof outside GitHub Actions: no GITHUB_RUN_ID/GITHUB_SHA to bind against' };
+  }
+  let receipt: EphemeralReceipt;
+  try {
+    receipt = JSON.parse(raw) as EphemeralReceipt;
+  } catch {
+    return { ok: false, reason: 'receipt is not valid JSON' };
+  }
+  if (!receipt || receipt.schema !== EPHEMERAL_RECEIPT_SCHEMA) {
+    return { ok: false, reason: `receipt schema is not ${EPHEMERAL_RECEIPT_SCHEMA}` };
+  }
+  const { receipt_sha256: declared, ...unsealed } = receipt;
+  if (!declared || sha256(JSON.stringify(unsealed)) !== declared) {
+    return { ok: false, reason: 'receipt_sha256 does not match the receipt contents (modified receipt)' };
+  }
+
+  const mismatches: string[] = [];
+  if (receipt.label !== opts.label) mismatches.push('label');
+  if (receipt.github_run_id !== ci.runId) mismatches.push('github_run_id');
+  if (receipt.github_run_attempt !== ci.runAttempt) mismatches.push('github_run_attempt');
+  if (receipt.github_sha !== ci.sha) mismatches.push('github_sha');
+  if (ci.repository && receipt.repository !== ci.repository) mismatches.push('repository');
+  if (receipt.workflow !== opts.expectedWorkflow) mismatches.push('workflow');
+  if (receipt.github_job !== opts.expectedJob) mismatches.push('github_job');
+  if (mismatches.length > 0) {
+    return {
+      ok: false,
+      reason: `receipt is not bound to this run (mismatched: ${mismatches.join(', ')}). Expected ${opts.label}/${opts.expectedJob} in run ${ci.runId} attempt ${ci.runAttempt ?? '?'} @ ${ci.sha}`,
+    };
+  }
+
+  // The target: a literal loopback database, never a hosted project.
+  const host = receipt.observed_host;
+  if (!host || !isLoopbackTarget(`http://${host.includes(':') ? `[${host.replace(/^\[|\]$/gu, '')}]` : host}`)) {
+    return { ok: false, reason: `receipt target ${host ?? 'unknown'} is not a literal loopback database` };
+  }
+
+  // Every live suite at this checkout ran, exactly once, and no other.
+  const recorded = (receipt.suites ?? []).map((s) => s.file);
+  const missing = opts.expectedFiles.filter((f) => !recorded.includes(f));
+  const extra = recorded.filter((f) => !opts.expectedFiles.includes(f));
+  if (recorded.length === 0 || missing.length > 0 || extra.length > 0 || new Set(recorded).size !== recorded.length) {
+    return { ok: false, reason: `receipt suite list does not match the live suites at this commit (missing: ${missing.join(', ') || 'none'}; unexpected: ${extra.join(', ') || 'none'})` };
+  }
+
+  // Re-derive every outcome from its hashed log; never trust the declared one.
+  const results: SuiteResult[] = [];
+  for (const s of receipt.suites) {
+    if (s.log !== suiteLogPath(s.file)) return { ok: false, reason: `suite ${s.file} names an unexpected log path ${s.log}` };
+    const log = readLog(s.log);
+    if (log === null) return { ok: false, reason: `log ${s.log} for ${s.file} is missing` };
+    if (sha256(log) !== s.log_sha256) return { ok: false, reason: `log ${s.log} does not match its recorded hash (edited log)` };
+    const counts = parseNodeTestSummary(log);
+    const derived = classifySuite(log, s.exit_code, counts);
+    if (derived.outcome !== s.outcome) {
+      return { ok: false, reason: `${s.file}: declared outcome ${s.outcome}, but its log shows ${derived.outcome}` };
+    }
+    results.push({ file: s.file, exit_code: s.exit_code, ...counts, duration_ms: 0, ...derived });
+  }
+
+  const failures = gateFails(gate(results, opts.baseline, { populated: opts.label === 'upgrade' }));
+  if (failures.length > 0) return { ok: false, reason: `gate re-derived from the logs fails: ${failures.join('; ')}` };
+  return {
+    ok: true,
+    reason: `ephemeral ${opts.label} proof verified: run ${ci.runId} attempt ${ci.runAttempt ?? '1'} @ ${ci.sha}, loopback ${host}, ${results.length} suites re-derived from their logs, gate passes`,
+  };
+}
+
 /** Live suite files in run order, read from the same package.json scripts staging runs. */
 export function liveSuiteFiles(packageJson: { scripts?: Record<string, string> }): string[] {
   const files: string[] = [];
@@ -316,7 +505,7 @@ function markdown(label: string, results: SuiteResult[]): string {
 }
 
 async function suites(args: string[]): Promise<void> {
-  requireTarget();
+  const targetEnv = requireTarget();
   const out = flag(args, 'out') ?? '.out/ephemeral';
   const label = flag(args, 'label') ?? 'fresh';
   const only = flag(args, 'only');
@@ -325,9 +514,11 @@ async function suites(args: string[]): Promise<void> {
   const files = liveSuiteFiles(packageJson).filter((f) => !only || f === only);
   const runId = `ephemeral-${label}-${process.env['GITHUB_RUN_ID'] ?? 'local'}-${process.env['GITHUB_RUN_ATTEMPT'] ?? '0'}`;
   const results: SuiteResult[] = [];
+  const logs = new Map<string, string>();
   for (const file of files) {
     const { code, output, ms } = await runSuite(file, runId);
-    writeFileSync(path.join(ROOT, out, 'logs', `${path.basename(file)}.log`), output);
+    logs.set(file, output);
+    writeFileSync(path.join(ROOT, out, suiteLogPath(file)), output);
     const counts = parseNodeTestSummary(output);
     const result: SuiteResult = { file, exit_code: code, ...counts, duration_ms: ms, ...classifySuite(output, code, counts) };
     results.push(result);
@@ -341,6 +532,11 @@ async function suites(args: string[]): Promise<void> {
     }
   }
   writeFileSync(path.join(ROOT, out, `results-${label}.json`), `${JSON.stringify({ label, run_id: runId, sha: process.env['GITHUB_SHA'] ?? null, results }, null, 2)}\n`);
+  // Written for every full run (gated or not), so `verify` can re-derive the verdict.
+  if (!only) {
+    const receipt = buildEphemeralReceipt({ label, supabaseUrl: targetEnv['SUPABASE_URL'], results, logs });
+    writeFileSync(path.join(ROOT, out, `receipt-${label}.json`), `${JSON.stringify(receipt, null, 2)}\n`);
+  }
   const md = markdown(label, results);
   writeFileSync(path.join(ROOT, out, `summary-${label}.md`), md);
   if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], md);
@@ -362,7 +558,41 @@ async function suites(args: string[]): Promise<void> {
   if (process.env['GITHUB_STEP_SUMMARY']) appendFileSync(process.env['GITHUB_STEP_SUMMARY'], gateMd);
   console.log(gateMd);
   for (const r of verdict.regressions) console.log(`::error title=ephemeral-db regression (${label})::${r.file} ${r.outcome}`);
-  if (verdict.regressions.length > 0) process.exit(1);
+  for (const f of verdict.unclassified) console.log(`::error title=ephemeral-db unclassified suite (${label})::${f} is in no baseline list`);
+  if (gateFails(verdict).length > 0) process.exit(1);
+}
+
+/**
+ * WORK-2026121111: `verify` re-checks an ephemeral leg's receipt. Holds no
+ * database credential: it reads the downloaded artifact, this checkout's
+ * package.json and baseline.json, and the GITHUB_* values of its own run.
+ */
+function verifyReceiptCommand(args: string[]): void {
+  const dir = flag(args, 'dir');
+  const label = flag(args, 'label');
+  const job = flag(args, 'expect-job');
+  const workflow = flag(args, 'expect-workflow');
+  const gatePath = flag(args, 'gate');
+  if (!dir || !label || !job || !workflow || !gatePath) {
+    throw new Error('verify-receipt needs --dir, --label, --expect-job, --expect-workflow and --gate');
+  }
+  const receiptPath = path.join(dir, `receipt-${label}.json`);
+  if (!existsSync(receiptPath)) throw new Error(`receipt ${receiptPath} is missing (fail-closed)`);
+  const packageJson = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const baseline = JSON.parse(readFileSync(path.join(ROOT, gatePath), 'utf8')) as Baseline;
+  const verdict = verifyEphemeralReceipt(
+    readFileSync(receiptPath, 'utf8'),
+    (relative) => {
+      const p = path.join(dir, relative);
+      return existsSync(p) ? readFileSync(p, 'utf8') : null;
+    },
+    { label, expectedJob: job, expectedWorkflow: workflow, expectedFiles: liveSuiteFiles(packageJson), baseline },
+  );
+  console.log(`[ephemeral-proof] verify-receipt ${label}: ${verdict.ok ? 'PASS' : 'FAIL'}: ${verdict.reason}`);
+  if (!verdict.ok) {
+    console.log(`::error title=ephemeral DB proof receipt (${label})::${verdict.reason}`);
+    process.exit(1);
+  }
 }
 
 async function populationAssert(args: string[]): Promise<void> {
@@ -703,7 +933,8 @@ async function main(): Promise<void> {
   if (cmd === 'population-assert') return populationAssert(args);
   if (cmd === 'cancel-drill') return cancelDrill(args);
   if (cmd === 'offer-cleanup-drill') return offerCleanupDrill(args);
-  console.error('usage: ephemeral-proof.ts assert|seed|suites|inventory|cancel-drill|offer-cleanup-drill');
+  if (cmd === 'verify-receipt') return verifyReceiptCommand(args);
+  console.error('usage: ephemeral-proof.ts assert|seed|suites|inventory|cancel-drill|offer-cleanup-drill|verify-receipt');
   process.exit(2);
 }
 

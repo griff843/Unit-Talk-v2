@@ -276,7 +276,10 @@ test('the required verify job depends on the staging DB proof producer', () => {
   assert.match(CI_YML, /^\s+verify:/mu, 'the required context job must be named verify');
   assert.match(
     CI_YML,
-    /needs:\s*staging-db-proof/,
+    // WORK-2026121111: verify also needs the per-PR ephemeral producer, so the
+    // list form is accepted. ephemeral-proof.test.ts asserts the per-event
+    // bindings structurally, with mutation controls.
+    /needs:\s*(?:staging-db-proof\s*$|\[[^\]\n]*\bstaging-db-proof\b[^\]\n]*\])/mu,
     'verify must depend on the producer, so a failed DB proof fails the required context',
   );
 });
