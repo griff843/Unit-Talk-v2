@@ -1,0 +1,35 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121112",
+  "lane_type": "hygiene",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121112-flaky-t1-live-suites",
+  "branch": "claude/work-2026121112-flaky-t1-live-suites",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1912",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121112.md",
+    "apps/api/src/t1-proof-atomicity.test.ts",
+    "apps/api/src/t1-proof-risk-score.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "in_review",
+  "started_at": "2026-12-11T17:36:18.297Z",
+  "heartbeat_at": "2026-12-11T19:22:13.608Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121112-flaky-t1-live-suites.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "C:/Dev/Unit-Talk-v2/.out/worktrees/claude__work-2026121112-flaky-t1-live-suites",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}
