@@ -5,11 +5,13 @@ import {
   createLogger,
   createLokiLogWriter,
 } from '@unit-talk/observability';
+import { isProductionLikeRuntime, loadEnvironment } from '@unit-talk/config';
 import { createWorkerRuntimeDependencies } from './runtime.js';
 import { createDeliveryAdapter, createSimulationDeliveryAdapter } from './delivery-adapters.js';
 import { runWorkerCycles } from './runner.js';
 import { invalidateExpiredCertificationProofs } from './certification-runtime.js';
 import {
+  assertLoopWatchdogCoversCycle,
   createWorkerLivenessMonitor,
   exitAfterFlush,
   resolveLivenessFile,
@@ -99,7 +101,14 @@ if (runtime.autorun) {
     pollIntervalMs: runtime.pollIntervalMs,
     staleClaimMs: runtime.staleClaimMs,
   });
-  const testInjection = resolveWorkerTestInjection(process.env);
+  assertLoopWatchdogCoversCycle(process.env, loopWatchdogMs, {
+    pollIntervalMs: runtime.pollIntervalMs,
+    targetCount: runtime.distributionTargets.length,
+    deliveryWatchdogMs: runtime.watchdogMs,
+  });
+  const testInjection = resolveWorkerTestInjection(process.env, {
+    productionLike: isProductionLikeRuntime(loadEnvironment()),
+  });
   const livenessFile = resolveLivenessFile(process.env);
   const liveness: WorkerLivenessMonitor = createWorkerLivenessMonitor({
     filePath: livenessFile,

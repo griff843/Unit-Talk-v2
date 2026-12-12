@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  assertLoopWatchdogCoversCycle,
   DEFAULT_LIVENESS_FILE,
   LOOP_WATCHDOG_FLOOR_MS,
   createWorkerLivenessMonitor,
@@ -550,4 +551,22 @@ test('the monitor logs a failing liveness write once, and its recovery', () => {
   monitor.cycleStarted(3);
   assert.deepEqual(lines.map((l) => l['event']), ['worker.liveness-write-failing', 'worker.liveness-write-recovered']);
   assert.equal(monitor.snapshot().up, 1000);
+});
+
+// ---- review round 3 ---------------------------------------------------------------------
+
+test('an explicit loop watchdog must cover one full cycle of deliveries', () => {
+  const cycle = { pollIntervalMs: 5000, targetCount: 3, deliveryWatchdogMs: 30_000 };
+  const explicit = (v: string) => ({ UNIT_TALK_WORKER_LOOP_WATCHDOG_MS: v });
+  assert.throws(() => assertLoopWatchdogCoversCycle(explicit('60000'), 60_000, cycle), /must cover one full cycle/);
+  assert.throws(() => assertLoopWatchdogCoversCycle(explicit('94999'), 94_999, cycle), /must cover one full cycle/);
+  assert.doesNotThrow(() => assertLoopWatchdogCoversCycle(explicit('95000'), 95_000, cycle));
+  assert.doesNotThrow(() => assertLoopWatchdogCoversCycle(explicit('0'), 0, cycle), 'disabled');
+  assert.doesNotThrow(() => assertLoopWatchdogCoversCycle({}, 600_000, { ...cycle, targetCount: 30 }), 'the default is not an operator choice');
+});
+
+test('test injection is refused when the loaded configuration is production-like', () => {
+  const env = { UNIT_TALK_WORKER_TEST_INJECT: 'block' };
+  assert.throws(() => resolveWorkerTestInjection(env, { productionLike: true }), /refused/);
+  assert.equal(resolveWorkerTestInjection(env, { productionLike: false }), 'block');
 });

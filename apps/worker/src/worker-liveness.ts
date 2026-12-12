@@ -123,6 +123,29 @@ export function resolveLoopWatchdogMs(
 }
 
 /**
+ * An explicit loop watchdog must outlast one full cycle: the poll sleep plus
+ * one delivery per target, each bounded by the per-delivery watchdog. A shorter
+ * value would exit a healthy worker mid-cycle, so the worker refuses to start.
+ * Checked at startup only, where the target count is known; the healthcheck's
+ * window (resolveLivenessMaxAgeMs) is unchanged, and a worker that refused to
+ * start has no liveness file to judge.
+ */
+export function assertLoopWatchdogCoversCycle(
+  env: NodeJS.ProcessEnv,
+  loopWatchdogMs: number,
+  cycle: { pollIntervalMs: number; targetCount: number; deliveryWatchdogMs: number },
+): void {
+  const raw = env['UNIT_TALK_WORKER_LOOP_WATCHDOG_MS']?.trim();
+  if (raw === undefined || raw === '' || loopWatchdogMs === 0) return;
+  const longestCycleMs = cycle.pollIntervalMs + cycle.targetCount * cycle.deliveryWatchdogMs;
+  if (loopWatchdogMs < longestCycleMs) {
+    throw new Error(
+      `UNIT_TALK_WORKER_LOOP_WATCHDOG_MS must cover one full cycle (poll ${cycle.pollIntervalMs} + ${cycle.targetCount} targets x ${cycle.deliveryWatchdogMs} delivery watchdog = ${longestCycleMs}); got ${loopWatchdogMs}`,
+    );
+  }
+}
+
+/**
  * Healthcheck freshness window: the same threshold as the loop watchdog, read
  * from the same variables, so the probe and the watchdog never disagree. A
  * disabled watchdog (0) still gets the default window here: the healthcheck has
@@ -478,10 +501,15 @@ export async function exitAfterFlush(code: number, options: ExitAfterFlushOption
 /** Test-only fault injection for the runtime proof; refused in production. */
 export type WorkerTestInjection = 'reject' | 'hang' | 'block' | 'empty' | null;
 
-export function resolveWorkerTestInjection(env: NodeJS.ProcessEnv = process.env): WorkerTestInjection {
+export function resolveWorkerTestInjection(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { productionLike?: boolean } = {},
+): WorkerTestInjection {
   const raw = env['UNIT_TALK_WORKER_TEST_INJECT']?.trim();
   if (!raw) return null;
-  if (env['NODE_ENV'] === 'production') {
+  // productionLike comes from the loaded configuration (env files included), so
+  // NODE_ENV=production set only in .env refuses the injection too.
+  if (env['NODE_ENV'] === 'production' || options.productionLike === true) {
     throw new Error('UNIT_TALK_WORKER_TEST_INJECT is refused when NODE_ENV=production');
   }
   if (raw !== 'reject' && raw !== 'hang' && raw !== 'block' && raw !== 'empty') {

@@ -87,6 +87,12 @@ const fixtures: Fixture[] = [
     expected: 0,
   },
   {
+    name: 'explicit loop watchdog under two poll intervals falls back to the default window',
+    file: beat(70_000),
+    env: { UNIT_TALK_WORKER_LOOP_WATCHDOG_MS: '60000', UNIT_TALK_WORKER_POLL_MS: '40000' },
+    expected: 0,
+  },
+  {
     name: 'stale-claim window raises the default',
     file: beat(15 * 60_000),
     env: { UNIT_TALK_WORKER_STALE_CLAIM_MS: '500000' },
