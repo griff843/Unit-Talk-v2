@@ -4,7 +4,7 @@ MERGE_SHA: pending merge
 
 Issue: UTV2-1980
 Tier: T1
-result: blocked (precondition drill cannot be satisfied by a privilege-only migration; evidence.json withheld until drills have real PASS receipts)
+result: blocked (precondition drill WAIVED by griff843 on 2026-12-12, see below; evidence.json still withheld, because the migration profile requires a real precondition_drill PASS receipt and that waits on the grant-only drill landing on main)
 
 ## ASSERTIONS:
 
@@ -12,7 +12,12 @@ result: blocked (precondition drill cannot be satisfied by a privilege-only migr
 - [x] Schema round-trip drill passes on scratch Postgres (run 39805611542, job 119917901417).
 - [x] Live Schema Parity passes (run 39805611447, job 119917945208).
 - [x] On staging (xskgrzbteyqdufktjrjx), verbatim statements of the guarded SQL replayed in a rolled-back transaction: before/after/recovered/reapplied snapshots correct; a tamper (GRANT SELECT to anon) makes the end-state check raise (fail closed).
-- [ ] Fail-closed precondition drill: NOT MET. `[FAIL] declaration - ... has no "-- FAIL-CLOSED-PRECONDITION:" declaration`. The drill (scripts/ci/migration-precondition-drill.ts) seeds a declared relation as a decoy and requires SQLSTATE 42P07; a privilege-only migration on an existing view has no such relation. The NO-PRECONDITION-REQUIRED exemption is unreachable on a single-migration PR (drilled-0 backstop). No drill-shaped guard was added.
+- [x] Fail-closed precondition drill: WAIVED, approved by: griff843 on 2026-12-12 (Griff, verbatim: "yes, approve the 1775 drill waiver"; relayed by the PM session).
+  **Waiver**
+  Reason: the drill (scripts/ci/migration-precondition-drill.ts) seeds a declared relation as a decoy and requires SQLSTATE 42P07/42723. This migration creates no object (privileges and `security_invoker` on an existing view only), so there is nothing to seed: CI reports `[FAIL] declaration - ... has no "-- FAIL-CLOSED-PRECONDITION:" declaration`, and the NO-PRECONDITION-REQUIRED exemption is unreachable on a single-migration PR (drilled-0 backstop). No drill-shaped guard was added.
+  Substitute evidence: the copy/tamper drill. A copy of the migration with a privilege tampered (GRANT SELECT to anon) makes the end-state check raise and changes nothing, on staging (above) and on a local ephemeral Supabase stack at CLI 3.5.0 (tamper raised "end-state wrong: anon SELECT expected f").
+  Scope: this PR and this check only. All other T1 requirements stand: every other drill, the exact-head Codex review, `t1-approved`, a pm-verdict/v1, and Griff's separate production authorization.
+  Stop condition: ends when the grant-only drill (option ii, approved by Griff the same day; its own T1 PR) is on main. CI then drills this migration by tampering each REVOKE and emits real PASS run and job ids, which replace this waiver in evidence.json.
 - [ ] Down-script presence check: NOT MET. The script exists; the step fails only at proof binding (`evidence.json not found`). evidence.json is withheld because the migration profile requires PASS receipts for precondition_drill, which does not exist.
 
 ## EVIDENCE:
