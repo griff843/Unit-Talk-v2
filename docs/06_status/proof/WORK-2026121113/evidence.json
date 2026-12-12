@@ -6,53 +6,124 @@
   "proof_profile": "app-runtime",
   "status": "ready_for_review",
   "sha_binding": {
-    "merge_sha": "pending merge",
-    "verified_source_sha": "adaa8ea15a25a2aa448e8d4e228384e74fde2521",
+    "merge_sha": null,
+    "verified_source_sha": "c3ee91b8ce0519bfbeb46f4caa6953466088d2f9",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "source_sha",
-    "bound_at": "2026-12-12T13:00:00.000Z"
+    "bound_at": "2026-12-12T14:32:01.035Z"
   },
   "static_proof": {
     "status": "PASS",
-    "lint": { "command": "pnpm lint", "status": "PASS", "note": "Exit 0 on the tree committed as adaa8ea." },
-    "type_check": { "command": "pnpm type-check", "status": "PASS", "note": "Exit 0 on the tree committed as adaa8ea." },
-    "build": { "command": "pnpm build", "status": "PASS", "note": "Exit 0 on the tree committed as adaa8ea." },
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS"
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS"
+    },
+    "build": {
+      "command": "pnpm build",
+      "status": "PASS"
+    },
     "full_test": {
       "command": "pnpm test",
       "status": "PASS",
-      "tests": 8522,
-      "pass": 8504,
-      "failures": 0,
-      "note": "WSL, Node 22. The root package.json test:apps-rest change was applied during this run; test:apps-rest was re-run after it (below)."
+      "tests": 8542,
+      "pass": 8524,
+      "failures": 0
     },
     "focused_test": {
       "command": "pnpm test:apps-rest",
       "status": "PASS",
-      "tests": 1023,
-      "pass": 1020,
-      "failures": 0,
-      "note": "Includes the newly registered worker-automated-recovery, worker-liveness, healthcheck and observability index tests. apps/worker `pnpm test`: 166/166."
+      "tests": 1043,
+      "pass": 1040,
+      "failures": 0
     },
     "mutation": {
       "status": "PASS",
-      "killed": 16,
+      "killed": 36,
       "survived": 0,
-      "note": "Each guard removed alone and its named tests run; table in verification.md."
+      "note": "16 first pass, 7 review round 1, 12 blocked-loop kill and identity guards, 1 live (Supabase target filter); table in verification.md."
     }
   },
   "runtime_proof": {
     "claimed": true,
     "status": "PASS",
-    "target": "staging Supabase xskgrzbteyqdufktjrjx (pnpm ci:assert-staging OK)",
-    "test_db": { "command": "pnpm test:db", "status": "PASS", "tests": 9, "pass": 9, "failures": 0 },
-    "cases": [
-      { "case": "healthy loop", "restart_count": 0, "status": "running", "health": "healthy", "note": "45s; liveness file at cycle 8; worker.heartbeat system_runs written each cycle." },
-      { "case": "UNIT_TALK_WORKER_TEST_INJECT=reject", "restart_count": 8, "exit_code": 1, "note": "40s; the process exits and Docker restarts it (previously exitCode only, 0 restarts)." },
-      { "case": "UNIT_TALK_WORKER_TEST_INJECT=hang, UNIT_TALK_WORKER_LOOP_WATCHDOG_MS=60000", "restart_count": 2, "note": "150s; worker.loop-watchdog-fired at stalledForMs 61331 and 61535." },
-      { "case": "test injection under NODE_ENV=production", "status": "NOT_RUN_AT_RUNTIME", "note": "Existing production startup guards (fail_closed runtime mode, Discord secrets) stop the boot first; production secrets are out of scope. Proven by unit test and mutation." }
+    "target": "staging Supabase xskgrzbteyqdufktjrjx (pnpm ci:assert-staging OK; the worker config loader in the container resolves the same ref)",
+    "queries": [
+      "select count(*) from system_runs where run_type = worker.heartbeat and actor like w1113-proof-%",
+      "select count(*) from system_runs where run_type = worker.heartbeat and actor like w1113-proof-% and status = succeeded",
+      "select count(*) from distribution_outbox where target = proof:work-2026121113",
+      "select count(*) from distribution_outbox where target like work-2026121113-proof-%"
     ],
-    "writes": "worker.heartbeat system_runs rows on staging only. Target proof:work-2026121113 has no rows; stub adapter, dry run, automated recovery off: no outbox row claimed, nothing delivered, no kill switch read or changed.",
-    "limitations": "Runtime Node v20.19.5 from a local image used as a glibc Node runtime (production image is node:22-alpine). Runtime run on the working tree that was then committed as adaa8ea unchanged."
+    "row_counts": [
+      {
+        "table": "system_runs",
+        "filter": "run_type = worker.heartbeat, actor w1113-proof-healthy",
+        "count": 7
+      },
+      {
+        "table": "system_runs",
+        "filter": "same, status = succeeded",
+        "count": 7
+      },
+      {
+        "table": "distribution_outbox",
+        "filter": "target = proof:work-2026121113",
+        "count": 0
+      },
+      {
+        "table": "distribution_outbox",
+        "filter": "target like work-2026121113-proof-% (after the live proof cleanup)",
+        "count": 0
+      }
+    ],
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "PASS",
+      "tests": 9,
+      "pass": 9,
+      "failures": 0
+    },
+    "live_db": {
+      "command": "tsx --test apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts",
+      "status": "PASS",
+      "tests": 1,
+      "pass": 1,
+      "failures": 0,
+      "note": "Registered in test:t1-proof:live; the whole chain runs in CI."
+    },
+    "cases": [
+      {
+        "case": "healthy loop",
+        "restart_count": 0,
+        "status": "running",
+        "health": "healthy"
+      },
+      {
+        "case": "UNIT_TALK_WORKER_TEST_INJECT=reject",
+        "restart_count": 6,
+        "note": "exits 1, Docker restarts it"
+      },
+      {
+        "case": "UNIT_TALK_WORKER_TEST_INJECT=hang, watchdog 60000",
+        "restart_count": 2,
+        "note": "worker.loop-watchdog-fired each time"
+      },
+      {
+        "case": "UNIT_TALK_WORKER_TEST_INJECT=block, watchdog 60000",
+        "restart_count": 2,
+        "note": "no watchdog event (loop blocked); restarts are the probe SIGKILL of the identity-verified worker pid"
+      },
+      {
+        "case": "test injection under NODE_ENV=production",
+        "status": "NOT_RUN_AT_RUNTIME",
+        "note": "production startup guards stop the boot first; proven by unit test and mutation"
+      }
+    ],
+    "writes": "Staging only: worker.heartbeat system_runs rows; the live proof seeds and deletes its own outbox rows (picks and submissions left for the staging reset). Nothing claimed or delivered; no kill switch or delivery target read or changed.",
+    "limitations": "Runtime Node v20.19.5 from a local image used as a glibc Node runtime (production image is node:22-alpine). The kill takes effect in production only through a separately authorized deploy."
   }
 }
