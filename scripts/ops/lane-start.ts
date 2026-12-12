@@ -203,7 +203,7 @@ const SINGLETON_ONLY_FILES = new Set([
   'packages/db/src/database.types.ts',
 ]);
 
-function isSingletonPath(filePath: string): boolean {
+export function isSingletonPath(filePath: string): boolean {
   const normalized = filePath.replaceAll('\\', '/').replace(/^\.\//, '');
   return (
     SINGLETON_ONLY_FILES.has(normalized) ||

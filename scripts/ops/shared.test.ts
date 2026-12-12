@@ -797,6 +797,34 @@ test('deriveDeliveryUiApp rejects unauthorized, forbidden and malformed supporti
   }
 });
 
+// WORK-2026121207: WORK-2026121220's exact file scope, as registered.
+const WORK_2026121220_SCOPE = [
+  '.ops/work/WORK-2026121220.md',
+  'packages/presentation-cards/**',
+  'scripts/presentation/preview.ts',
+  'scripts/presentation/coverage.ts',
+  'docs/discord/premium_presentation_v2.md',
+  'docs/discord/discord_embed_system_spec.md',
+  'docs/discord/discord_embed_system_spec_addendum_assets.md',
+  'package.json',
+  'pnpm-lock.yaml',
+  'tsconfig.json',
+];
+
+test('deriveDeliveryUiApp admits the presentation-cards package as one canonical app (WORK-2026121207)', () => {
+  assert.strictEqual(deriveDeliveryUiApp(WORK_2026121220_SCOPE), 'presentation-cards');
+  assert.strictEqual(deriveDeliveryUiApp(['packages/presentation-cards/src/render.ts']), 'presentation-cards');
+});
+
+test('deriveDeliveryUiApp still fails closed for presentation-cards with a second app or a forbidden path (WORK-2026121207)', () => {
+  assert.strictEqual(deriveDeliveryUiApp([...WORK_2026121220_SCOPE, 'apps/discord-bot/**']), null);
+  assert.strictEqual(deriveDeliveryUiApp([...WORK_2026121220_SCOPE, 'apps/worker/src/index.ts']), null);
+  assert.strictEqual(deriveDeliveryUiApp([...WORK_2026121220_SCOPE, 'supabase/migrations/202612120000_x.sql']), null);
+  assert.strictEqual(deriveDeliveryUiApp([...WORK_2026121220_SCOPE, 'packages/domain/src/lifecycle/index.ts']), null);
+  // Supporting paths alone still identify no app.
+  assert.strictEqual(deriveDeliveryUiApp(['package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'docs/discord/x.md']), null);
+});
+
 test('deriveDeliveryUiApp fails closed when supporting-path policy cannot be read', (t) => {
   t.mock.method(fs, 'readFileSync', () => { throw new Error('policy unavailable'); });
   assert.strictEqual(deriveDeliveryUiApp(['apps/web/**']), null);

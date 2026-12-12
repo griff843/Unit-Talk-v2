@@ -26,6 +26,7 @@ import {
   fetchLinearTaskSource,
   findMissingReadmissionScopePaths,
   isPermittedControlRegistryPath,
+  isSingletonPath,
   laneContractRoots,
   linearTaskToken,
   mirrorPreflightTokenToWorktree,
@@ -758,6 +759,35 @@ test('readmission 19b: lane-start and preflight agree on lane registry paths (WO
       `lane-start and preflight disagree on ${filePath}`,
     );
   }
+});
+
+// WORK-2026121207: delivery-ui now admits root package.json and pnpm-lock.yaml for a
+// new delivery package's wiring. That must not weaken the singleton guard.
+test('singleton guard: WORK-2026121220 delivery-ui scope still needs --singleton-approved (WORK-2026121207)', () => {
+  const scope = [
+    '.ops/work/WORK-2026121220.md',
+    'packages/presentation-cards/**',
+    'scripts/presentation/preview.ts',
+    'scripts/presentation/coverage.ts',
+    'docs/discord/premium_presentation_v2.md',
+    'docs/discord/discord_embed_system_spec.md',
+    'docs/discord/discord_embed_system_spec_addendum_assets.md',
+    'package.json',
+    'pnpm-lock.yaml',
+    'tsconfig.json',
+  ];
+  assert.deepEqual(scope.filter(isSingletonPath), ['package.json', 'pnpm-lock.yaml']);
+
+  // The refusal is unconditional on lane type: nothing between the singleton
+  // filter and the singleton_path_conflict refusal consults --lane-type.
+  const source = readLaneStartSource();
+  const refusal = source.indexOf("code: 'singleton_path_conflict'");
+  assert.ok(refusal > 0, 'singleton_path_conflict refusal exists');
+  const guardStart = source.lastIndexOf('const singletonPaths = normalizedFiles.filter(isSingletonPath);', refusal);
+  assert.ok(guardStart > 0, 'singleton filter precedes the refusal');
+  const guard = source.slice(guardStart, refusal);
+  assert.match(guard, /if \(singletonPaths\.length > 0 && !singletonApproved\)/);
+  assert.doesNotMatch(guard, /laneType|canonicalLaneType|lane_type|delivery-ui/);
 });
 
 test('readmission 20: generic unsafe force cannot substitute for explicit readmission mode', () => {
