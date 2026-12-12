@@ -3468,7 +3468,8 @@ test('runWorkerCycles reports each cycle start to the liveness hooks before any 
   const events: string[] = [];
   const originalStartRun = repositories.runs.startRun.bind(repositories.runs);
   repositories.runs.startRun = async (input) => {
-    events.push(`run:${input.runType}`);
+    const cycle = (input.details as { cycle?: unknown } | undefined)?.cycle;
+    events.push(`run:${input.runType}:${typeof cycle === 'number' ? cycle : '-'}`);
     return originalStartRun(input);
   };
 
@@ -3489,11 +3490,12 @@ test('runWorkerCycles reports each cycle start to the liveness hooks before any 
 
   const cycleStarts = events.filter((e) => e.startsWith('cycle:'));
   assert.deepEqual(cycleStarts, ['cycle:1', 'cycle:2', 'cycle:3']);
-  // Each cycle start precedes that cycle's heartbeat write.
+  // Each cycle start precedes that same cycle's heartbeat write.
   for (const cycle of [1, 2, 3]) {
     const startAt = events.indexOf(`cycle:${cycle}`);
-    const heartbeatAt = events.indexOf('run:worker.heartbeat', startAt);
-    assert.ok(heartbeatAt > startAt, `cycle ${cycle} started before its heartbeat`);
+    const heartbeatAt = events.indexOf(`run:worker.heartbeat:${cycle}`);
+    assert.ok(startAt >= 0 && heartbeatAt >= 0, `cycle ${cycle} has a start and a heartbeat`);
+    assert.ok(heartbeatAt > startAt, `cycle ${cycle} started before its own heartbeat`);
   }
   assert.deepEqual(events.filter((e) => e.startsWith('heartbeat:')), ['heartbeat:true', 'heartbeat:true', 'heartbeat:true']);
 });
@@ -3548,4 +3550,33 @@ test('runWorkerCycles scopes the automated recovery sweep to its own targets', a
   });
 
   assert.deepEqual(seenTargets, [['discord:canary']]);
+});
+
+test('runWorkerCycles counts a heartbeat whose run cannot be completed as a failed write', async () => {
+  const { repositories } = createWorkerTestRepositories([]);
+  const originalCompleteRun = repositories.runs.completeRun.bind(repositories.runs);
+  repositories.runs.completeRun = async (input) => {
+    if (input.details && (input.details as { cycle?: unknown }).cycle !== undefined) {
+      throw new Error('completeRun failed: fetch failed');
+    }
+    return originalCompleteRun(input);
+  };
+  const results: boolean[] = [];
+
+  await runWorkerCycles({
+    repositories,
+    workerId: 'worker-heartbeat-complete-failing',
+    targets: ['discord:canary'],
+    deliver: createStubDeliveryAdapter(),
+    maxCycles: 3,
+    sleep: async () => {},
+    persistenceMode: 'in_memory',
+    autoRecoveryEnabled: false,
+    liveness: {
+      cycleStarted: () => {},
+      heartbeatWriteResult: (ok) => results.push(ok),
+    },
+  });
+
+  assert.deepEqual(results, [false, false, false], 'a heartbeat left running is not reported as written');
 });

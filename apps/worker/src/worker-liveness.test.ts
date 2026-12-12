@@ -14,7 +14,9 @@ import {
   resolveLivenessFile,
   resolveLivenessMaxAgeMs,
   resolveLoopWatchdogMs,
+  readProcStartTime,
   resolveWorkerTestInjection,
+  shouldKillStaleWorker,
   writeLiveness,
   type TimerApi,
   type WorkerLiveness,
@@ -149,6 +151,7 @@ test('monitor writes the liveness file at every cycle start', () => {
       loopWatchdogMs: 600000,
       now: () => now,
       pid: 99,
+      procStart: null,
       timers: timers.api,
       onStall: () => assert.fail('must not stall'),
       log: () => {},
@@ -232,7 +235,7 @@ test('a disabled loop watchdog starts no timer but still writes liveness', () =>
   });
   monitor.cycleStarted(1);
   assert.equal(timers.handlers.length, 0);
-  assert.deepEqual(writes, [1]);
+  assert.deepEqual(writes, [0, 1], 'written at startup, then per cycle');
 });
 
 test('repeated heartbeat write failures mark the worker degraded and log once; a success clears it', () => {
@@ -336,9 +339,137 @@ test('worker test injection is off by default, validated, and refused in product
   assert.equal(resolveWorkerTestInjection({}), null);
   assert.equal(resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'reject' }), 'reject');
   assert.equal(resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'hang' }), 'hang');
-  assert.throws(() => resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'crash' }), /must be "reject" or "hang"/);
+  assert.equal(resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'block' }), 'block');
+  assert.throws(() => resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'crash' }), /must be "reject", "hang" or "block"/);
   assert.throws(
     () => resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'reject', NODE_ENV: 'production' }),
     /refused when NODE_ENV=production/,
   );
+});
+
+// ---- review fixes (Astra exact-head review) --------------------------------------------
+
+test('loop watchdog measures stalls on the monotonic clock, not the wall clock', () => {
+  let wall = 0;
+  let mono = 0;
+  const timers = fakeTimers();
+  const stalls: number[] = [];
+  const monitor = createWorkerLivenessMonitor({
+    filePath: '/dev/null',
+    loopWatchdogMs: 60000,
+    now: () => wall,
+    monotonicNow: () => mono,
+    timers: timers.api,
+    onStall: (ms) => stalls.push(ms),
+    log: () => {},
+    write: () => true,
+  });
+  monitor.cycleStarted(1);
+  wall += 3_600_000; // the wall clock jumps an hour forward
+  mono += 1000;
+  timers.tick();
+  assert.deepEqual(stalls, [], 'a wall-clock jump must not kill a healthy worker');
+
+  wall -= 7_200_000; // and then two hours back
+  mono += 61_000;
+  timers.tick();
+  assert.deepEqual(stalls, [62_000], 'a backwards wall clock must not hide a real stall');
+  monitor.stop();
+});
+
+test('exitAfterFlush holds the event loop until its deadline, so Node cannot exit 0 first', async () => {
+  const before = activeTimeoutCount();
+  const exits: number[] = [];
+  const done = exitAfterFlush(1, {
+    flush: () => new Promise<void>(() => {}),
+    deadlineMs: 50,
+    exit: (code) => exits.push(code),
+  });
+  assert.equal(activeTimeoutCount(), before + 1, 'the deadline timer must be ref-ed');
+  await done;
+  assert.deepEqual(exits, [1]);
+  assert.equal(activeTimeoutCount(), before);
+});
+
+test('exitAfterFlush clears its deadline once the flush settles', async () => {
+  const before = activeTimeoutCount();
+  const exits: number[] = [];
+  await exitAfterFlush(0, { flush: async () => {}, deadlineMs: 10_000, exit: (code) => exits.push(code) });
+  assert.deepEqual(exits, [0]);
+  assert.equal(activeTimeoutCount(), before, 'no deadline timer left behind');
+});
+
+function activeTimeoutCount(): number {
+  return process.getActiveResourcesInfo().filter((type) => type === 'Timeout').length;
+}
+
+test('the monitor writes a fresh liveness file at startup, replacing a stale one from a previous process', () => {
+  const { file, cleanup } = tmpFile();
+  try {
+    writeLiveness(file, live({ ts: 1, cycle: 900, pid: 22 }));
+    createWorkerLivenessMonitor({
+      filePath: file,
+      loopWatchdogMs: 0,
+      now: () => 5_000_000,
+      pid: 22,
+      procStart: null,
+      onStall: () => {},
+      log: () => {},
+    });
+    assert.deepEqual(readLiveness(file), { ts: 5_000_000, cycle: 0, pid: 22, heartbeatWriteFailures: 0, degraded: false });
+  } finally {
+    cleanup();
+  }
+});
+
+test('shouldKillStaleWorker only targets a genuinely stale worker, and only when enabled', () => {
+  const on = { UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: 'true' };
+  const max = 600000;
+  const t0 = 1_000_000;
+  const late = t0 + max + 1;
+  const same = () => '777';
+  const rec = (overrides: Partial<WorkerLiveness> = {}) => live({ ts: t0, pid: 42, procStart: '777', ...overrides });
+  assert.equal(shouldKillStaleWorker(on, rec(), max, late, same), true);
+  assert.equal(shouldKillStaleWorker({}, rec(), max, late, same), false, 'disabled');
+  assert.equal(shouldKillStaleWorker({ UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: '1' }, rec(), max, late, same), false);
+  assert.equal(shouldKillStaleWorker(on, rec(), max, t0 + max, same), false, 'fresh at the boundary');
+  assert.equal(shouldKillStaleWorker(on, null, max, t0, same), false, 'missing (startup)');
+  assert.equal(shouldKillStaleWorker(on, rec({ degraded: true }), max, t0, same), false, 'degraded but alive');
+  assert.equal(shouldKillStaleWorker(on, rec({ ts: t0 + 60_000 }), max, t0, same), false, 'future timestamp');
+  assert.equal(shouldKillStaleWorker(on, rec({ pid: 1 }), max, late, same), false, 'never pid 1');
+  assert.equal(shouldKillStaleWorker(on, rec({ pid: 0 }), max, late, same), false);
+});
+
+test('shouldKillStaleWorker never kills a pid that no longer names the recorded process', () => {
+  const on = { UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: 'true' };
+  const stale = live({ ts: 0, pid: 42, procStart: '777' });
+  assert.equal(shouldKillStaleWorker(on, stale, 1000, 5000, () => '778'), false, 'pid reused by another process');
+  assert.equal(shouldKillStaleWorker(on, stale, 1000, 5000, () => null), false, 'process gone or /proc unreadable');
+  assert.equal(shouldKillStaleWorker(on, live({ ts: 0, pid: 42 }), 1000, 5000, () => '777'), false, 'no recorded identity');
+});
+
+test('readProcStartTime parses field 22, tolerating spaces and parentheses in the command name', () => {
+  const stat = '4242 (node (my worker)) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 1 0 0 20 0 11 0 98765 1000 200';
+  assert.equal(readProcStartTime(4242, () => stat), '98765');
+  assert.equal(readProcStartTime(4242, () => { throw new Error('ENOENT'); }), null);
+  assert.equal(readProcStartTime(4242, () => '4242 (x) S'), null);
+});
+
+test('readProcStartTime identifies this process on Linux', { skip: process.platform !== 'linux' }, () => {
+  const mine = readProcStartTime('self');
+  assert.match(mine ?? '', /^\d+$/);
+  assert.equal(readProcStartTime(process.pid), mine);
+});
+
+test('the monitor records this process\'s start time so the healthcheck can identify it', { skip: process.platform !== 'linux' }, () => {
+  const { file, cleanup } = tmpFile();
+  try {
+    createWorkerLivenessMonitor({ filePath: file, loopWatchdogMs: 0, onStall: () => {}, log: () => {} });
+    const record = readLiveness(file);
+    assert.equal(record?.pid, process.pid);
+    assert.equal(record?.procStart, readProcStartTime('self'));
+    assert.match(record?.procStart ?? '', /^\d+$/);
+  } finally {
+    cleanup();
+  }
 });

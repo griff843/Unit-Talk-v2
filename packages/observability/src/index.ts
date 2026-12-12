@@ -598,10 +598,18 @@ export function createLokiLogWriter(options: LokiLogWriterOptions): LokiLogWrite
     }
   }
 
+  const inflight = new Set<Promise<void>>();
+
   async function flush() {
     if (buffer.length === 0) return;
     const batch = buffer.splice(0);
-    await pushToLoki(batch);
+    const push = pushToLoki(batch);
+    inflight.add(push);
+    try {
+      await push;
+    } finally {
+      inflight.delete(push);
+    }
   }
 
   flushTimer = setInterval(() => {
@@ -638,12 +646,13 @@ export function createLokiLogWriter(options: LokiLogWriterOptions): LokiLogWrite
       return new Promise<void>((resolve) => {
         const deadline = setTimeout(resolve, deadlineMs);
         deadline.unref?.();
-        flush()
-          .catch(() => {})
-          .finally(() => {
-            clearTimeout(deadline);
-            resolve();
-          });
+        // Wait for this final flush and for any batch- or interval-triggered
+        // push that is already in flight, so exiting cannot drop them.
+        const final = flush();
+        Promise.allSettled([final, ...inflight]).then(() => {
+          clearTimeout(deadline);
+          resolve();
+        });
       });
     },
   };

@@ -183,7 +183,6 @@ export async function runWorkerCycles(
           targets: options.targets,
           runId: hb.id,
         }));
-        options.liveness?.heartbeatWriteResult(true);
       } catch (heartbeatError: unknown) {
         // Non-fatal: the loop keeps running. Repeated failures are surfaced by the
         // liveness hooks (worker.heartbeat-write-failing) instead of vanishing.
@@ -449,8 +448,12 @@ export async function runWorkerCycles(
           status: 'succeeded',
           details: { cycle, targets: options.targets },
         });
-      } catch {
-        // Non-fatal
+        // A heartbeat counts as written only once its run is completed: a row
+        // left 'running' is not a liveness signal anyone can read.
+        options.liveness?.heartbeatWriteResult(true);
+      } catch (completeError: unknown) {
+        // Non-fatal, but reported: repeated failures surface as degraded.
+        options.liveness?.heartbeatWriteResult(false, completeError);
       }
     }
 
