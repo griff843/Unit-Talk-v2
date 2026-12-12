@@ -354,7 +354,16 @@ export interface OutboxRepository {
   ): Promise<OutboxRecord>;
   listByPickId(pickId: string): Promise<OutboxRecord[]>;
   resetForRetry(outboxId: string): Promise<OutboxRecord>;
-  listForAutoRecovery(maxAttemptCount: number, limit: number): Promise<OutboxRecord[]>;
+  /**
+   * Failed/dead_letter rows eligible for automated recovery. When `targets` is
+   * given, only rows on those targets are returned (WORK-2026121113). An empty
+   * array returns nothing.
+   */
+  listForAutoRecovery(
+    maxAttemptCount: number,
+    limit: number,
+    targets?: readonly string[],
+  ): Promise<OutboxRecord[]>;
   resetForAutoRecovery(outboxId: string, expectedStatus: string): Promise<OutboxRecord | null>;
 }
 

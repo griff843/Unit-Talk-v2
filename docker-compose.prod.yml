@@ -25,6 +25,17 @@ services:
     build: null
     restart: always
     ports: []
+    healthcheck:
+      # WORK-2026121113: liveness, not process existence. `pgrep node` passed for
+      # days on 2026-12-07 while the cycle loop was dead. This plain-node probe
+      # (no tsx: it must fit beside the worker in 256m) reads the per-cycle
+      # liveness file and applies the rule in apps/worker/src/healthcheck.ts;
+      # healthcheck.test.ts runs this exact line against the same fixtures.
+      test: ["CMD", "node", "-e", "const e=process.env,i=(v,d)=>{const p=parseInt(v||'',10);return p>0?p:d};const def=Math.max(600000,3*i(e.UNIT_TALK_WORKER_POLL_MS,5000),2*i(e.UNIT_TALK_WORKER_STALE_CLAIM_MS,300000));const r=(e.UNIT_TALK_WORKER_LOOP_WATCHDOG_MS||'').trim();const n=/^\\d+$/.test(r)?Number(r):0;const max=n>=60000?n:def;const f=(e.UNIT_TALK_WORKER_LIVENESS_FILE||'').trim()||require('path').join(require('os').tmpdir(),'unit-talk-worker-liveness.json');let h;try{h=JSON.parse(require('fs').readFileSync(f,'utf8'))}catch{process.exit(1)}const a=Date.now()-h.ts;process.exit(typeof h.ts==='number'&&typeof h.cycle==='number'&&typeof h.pid==='number'&&a>=0&&a<=max&&h.degraded!==true?0:1)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
     deploy:
       resources:
         limits:
