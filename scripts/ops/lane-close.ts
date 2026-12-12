@@ -1145,6 +1145,24 @@ function activeStaticReattestationCandidate(
 }
 
 /**
+ * A rebind outcome as lane-close reports it. `directory_fsync` is present ONLY
+ * when the attested rebind could not fsync the containing directory because the
+ * platform does not support it (win32, WORK-2026121121); its absence means the
+ * rename's durability was proven, so output off Windows is unchanged.
+ */
+export type LaneCloseRebindOutcome = ShaRebindOutcome & { directory_fsync?: 'unsupported_on_platform' };
+
+/** The marker lane-close emits, or null when every rebind was durable. */
+export function proofDirectoryFsyncMarker(
+  outcomes: readonly LaneCloseRebindOutcome[] | null,
+): 'unsupported_on_platform' | null {
+  return outcomes?.some((outcome) => outcome.directory_fsync === 'unsupported_on_platform')
+    ? 'unsupported_on_platform'
+    : null;
+}
+
+
+/**
  * Post-merge automation initially sees the repair PR's merge SHA, but
  * --repair-merged resolves the implementation PR recorded in manifest.pr_url.
  * Rebind proof to that authoritative implementation SHA before truth-check so
@@ -1175,7 +1193,7 @@ export function rebindRepairedLaneProof(
     /** Test seam. Defaults to true; set false to skip the network-touching harvest. */
     harvestEvidence?: boolean;
   } = {},
-): ShaRebindOutcome[] {
+): LaneCloseRebindOutcome[] {
   const repoRoot = options.repoRoot ?? process.cwd();
   const generatedAt = (options.now ?? new Date()).toISOString();
   const mergeSha = manifest.commit_sha;
@@ -1256,7 +1274,7 @@ export function rebindRepairedLaneProof(
     }
   }
 
-  let outcomes: ShaRebindOutcome[];
+  let outcomes: LaneCloseRebindOutcome[];
   if (mergeSha && attestedShas) {
     const files = [structuralCandidate!.evidencePath, structuralCandidate!.verificationPath]
       .map((absolutePath) => path.relative(repoRoot, absolutePath).split(path.sep).join(path.posix.sep));
@@ -1270,6 +1288,9 @@ export function rebindRepairedLaneProof(
     outcomes = result.checksums.map((checksum) => ({
       path: checksum.file,
       status: checksum.changed ? 'updated' : 'unchanged',
+      // Carried into lane-close's own output (proof_directory_fsync) so the
+      // reduced Windows durability is recorded, never silently dropped.
+      ...(result.directory_fsync ? { directory_fsync: result.directory_fsync } : {}),
     }));
     // UTV2-1828: `rebindProofBundle` covers exactly evidence.json and
     // verification.md, but `ops:truth-check` P3 ("proof files missing merge SHA
@@ -2429,6 +2450,7 @@ async function main(): Promise<void> {
     let validatedPr: RepairMergedPrInfo | undefined;
     let repairedManifest: LaneManifest | null = null;
     let repairChangedFields: string[] = [];
+    let proofRebindOutcomes: LaneCloseRebindOutcome[] | null = null;
     let mergeBinding: MergeBindingInference | null = null;
     if (explicitPr) {
       const validation = validateTrustedPostMergeRepair(manifest, explicitPr, {
@@ -2583,7 +2605,7 @@ async function main(): Promise<void> {
       repairedManifest = repair.manifest;
       repairChangedFields = repair.changed_fields;
       mergeBinding = repair.merge_binding ?? null;
-      rebindRepairedLaneProof(manifest, { pr: repair.pr ?? validatedPr });
+      proofRebindOutcomes = rebindRepairedLaneProof(manifest, { pr: repair.pr ?? validatedPr });
     }
 
     requireCloseCommitSha(manifest);
@@ -2674,6 +2696,9 @@ async function main(): Promise<void> {
         merge_binding: mergeBinding,
         merge_binding_persisted: mergeBindingPersisted,
         repair_packet_path: repairPacketPathWritten,
+        ...(proofDirectoryFsyncMarker(proofRebindOutcomes)
+          ? { proof_directory_fsync: proofDirectoryFsyncMarker(proofRebindOutcomes) }
+          : {}),
       });
       process.exit(result.exit_code);
     }
@@ -2710,6 +2735,9 @@ async function main(): Promise<void> {
       measured_pass: isMeasuredPass(receipt),
       merge_binding: mergeBinding,
       repair_packet_path: repairPacketPathWritten,
+      ...(proofDirectoryFsyncMarker(proofRebindOutcomes)
+        ? { proof_directory_fsync: proofDirectoryFsyncMarker(proofRebindOutcomes) }
+        : {}),
     });
   } catch (error) {
     abandonSelfAcquiredLock();

@@ -27,6 +27,18 @@ const PRE_PROOF_HOOK = fileURLToPath(
   new URL('../../.claude/hooks/pre-proof-validator.sh', import.meta.url),
 );
 
+/**
+ * Write a mutated copy of the hook. The hook loads hook-input.mjs and
+ * resolve-python.sh from its own directory and fails closed without them, so
+ * they are copied beside the copy (WORK-2026121101).
+ */
+function writeHookVariant(file: string, content: string): void {
+  fs.writeFileSync(file, content);
+  for (const helper of ['hook-input.mjs', 'resolve-python.sh']) {
+    fs.copyFileSync(path.join(path.dirname(PRE_PROOF_HOOK), helper), path.join(path.dirname(file), helper));
+  }
+}
+
 /** The hook source as committed (LF); the checkout may carry CRLF (core.autocrlf on Windows). */
 function readPreProofHook(): string {
   return fs.readFileSync(PRE_PROOF_HOOK, 'utf8').replace(/\r\n/g, '\n');
@@ -167,7 +179,7 @@ function writeNarrowedPrefilterMutation(repo: string): string {
     current.includes(prefilter),
     'pre-filter must be present verbatim for this mutation to be meaningful',
   );
-  fs.writeFileSync(
+  writeHookVariant(
     mutatedHook,
     current.replace(prefilter, 'case "$command" in\n  *"git commit"*) ;;\n  *) exit 0 ;;\nesac'),
   );
@@ -235,7 +247,7 @@ done
 [ "$has_proof" = false ] && exit 0
 # END MERGE-AWARE SELECTION`,
   );
-  fs.writeFileSync(mutatedHook, legacy);
+  writeHookVariant(mutatedHook, legacy);
   return mutatedHook;
 }
 
@@ -526,7 +538,7 @@ test('the canonical-binding acceptance clause is load-bearing', () => {
     const clause = "if not sb.get('ci_sentinels') and not canonical_v2_post_merge:";
     assert.ok(current.includes(clause), 'acceptance clause must be present verbatim');
     const mutatedHook = path.join(repo, 'no-canonical-binding-pre-proof-validator.sh');
-    fs.writeFileSync(
+    writeHookVariant(
       mutatedHook,
       current.replace(clause, "if not sb.get('ci_sentinels'):"),
     );
@@ -767,7 +779,7 @@ test('the raw-command fallback is load-bearing for untokenizable commands', () =
     const fallback = /if \[ "\$verdict" != yes \]; then[\s\S]*?\nfi\n/;
     assert.match(current, fallback, 'fallback block must exist to be mutated');
     const mutatedHook = path.join(repo, 'no-fallback-pre-proof-validator.sh');
-    fs.writeFileSync(mutatedHook, current.replace(fallback, ''));
+    writeHookVariant(mutatedHook, current.replace(fallback, ''));
 
     const untokenizable = 'git commit -m "unterminated';
     assert.equal(runPreProofHook(repo, mutatedHook, untokenizable).status, 0);
@@ -932,7 +944,7 @@ test('cross-repository resolution is load-bearing, not decorative', () => {
 `;
     assert.ok(current.includes(chdirChain), '-C resolution block must exist to be mutated');
     const mutatedHook = path.join(fixture.a, 'cwd-bound-pre-proof-validator.sh');
-    fs.writeFileSync(mutatedHook, current.replace(chdirChain, '    directory = os.getcwd()\n'));
+    writeHookVariant(mutatedHook, current.replace(chdirChain, '    directory = os.getcwd()\n'));
 
     const command = `git -C ${shellPath(fixture.b)} commit -m test`;
     assert.equal(runPreProofHook(fixture.a, mutatedHook, command).status, 0);

@@ -94,7 +94,7 @@ function failRunner(calls: string[][]): CommandRunner {
 // other command is delegated to the wrapped runner unchanged.
 function withAuthorizedPreMerge(runner: CommandRunner): CommandRunner {
   return (command, args, options) => {
-    if (command === 'pnpm' && args[0] === 'exec' && args[1] === 'tsx' && args[2] === 'scripts/ops/pre-merge-authorization.ts') {
+    if (command === 'pnpm' && args[0] === 'exec' && args[1] === 'tsx' && args[2] === path.join('scripts', 'ops', 'pre-merge-authorization.ts')) {
       return {
         status: 0,
         stdout: Buffer.from(
@@ -1571,6 +1571,10 @@ function git(cwd: string, ...args: string[]): string {
   if (r.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${r.stderr || r.stdout}`);
   }
+  // Byte-exact fixtures: Git for Windows ships core.autocrlf=true in its system
+  // config, which rewrites LF to CRLF on checkout and stash restore. Pin it per
+  // repository so the round-trip assertions compare bytes (WORK-2026121103).
+  if (args[0] === 'init') git(cwd, 'config', 'core.autocrlf', 'false');
   return r.stdout.trim();
 }
 

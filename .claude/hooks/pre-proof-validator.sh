@@ -7,14 +7,15 @@
 # fix the listed issues and re-run the commit.
 
 input=$(cat)
-command=$(echo "$input" | python3 -c "
-import json, sys
-try:
-    d = json.load(sys.stdin)
-    print(d.get('tool_input', {}).get('command', ''))
-except Exception:
-    print('')
-" 2>/dev/null || echo "")
+hook_dir=$(dirname "${BASH_SOURCE[0]}")
+# Fail closed (WORK-2026121101): an unreadable payload, or a missing or broken
+# node, denies the call. It used to be parsed with `python3 ... || echo ""`,
+# and the Windows Store python3 stub (exit 49) made every command read as
+# empty, which allowed every commit through unvalidated.
+command=$(printf '%s' "$input" | node "$hook_dir/hook-input.mjs" command) || {
+  echo "PROOF VALIDATOR: call blocked — cannot read the hook payload (node missing, or the payload is malformed); denying (fail-closed)" >&2
+  exit 2
+}
 
 [ -z "$command" ] && exit 0
 
@@ -41,6 +42,14 @@ case "$command" in
   *) exit 0 ;;
 esac
 
+# Every step below needs a working Python 3. Probe for one (python3, py -3,
+# python) instead of trusting `command -v`, and deny when there is none.
+# shellcheck source=resolve-python.sh
+. "$hook_dir/resolve-python.sh" && resolve_python || {
+  echo "PROOF VALIDATOR: call blocked — no working Python 3 (tried python3, py -3, python); cannot check whether this command commits; denying (fail-closed)" >&2
+  exit 2
+}
+
 detection_file=$(mktemp) || {
   echo "PROOF VALIDATOR: commit blocked — cannot allocate detection workspace" >&2
   exit 2
@@ -52,7 +61,7 @@ trap 'rm -f "$detection_file"' EXIT
 # writes to, so a validator that detects the commit but then resolves paths from
 # its own cwd will inspect the wrong index -- allowing a bad proof through in
 # worktree B while it reads worktree A.
-python3 - "$command" >"$detection_file" <<'PY'
+"${PYTHON[@]}" - "$command" >"$detection_file" <<'PY' || { echo "PROOF VALIDATOR: call blocked — commit detection did not run; denying (fail-closed)" >&2; exit 2; }
 import os
 import re
 import shlex
@@ -65,7 +74,9 @@ VALUE_OPTIONS = {
     '-C', '-c', '--config-env', '--exec-path', '--git-dir', '--namespace',
     '--super-prefix', '--work-tree',
 }
-GIT_COMMIT_RE = re.compile(r'git[\s]+([-_./=\w]+[\s]+)*commit(\s|$)')
+# ':' is in the token class so a drive-letter path (`git -C C:/repo commit`)
+# inside a wrapper argument is still recognised (WORK-2026121101).
+GIT_COMMIT_RE = re.compile(r'git[\s]+([-_./=:\w]+[\s]+)*commit(\s|$)')
 MISSING = object()
 
 
@@ -251,7 +262,7 @@ if [ "$verdict" != yes ]; then
   # not an argv chain the tokenizer above can walk, so it would read as "not a
   # commit". The legacy substring detection did cover those forms; keep it as a
   # fail-closed fallback so this rewrite is a strict superset, never a bypass.
-  if echo "$command" | grep -Eq 'git[[:space:]]+([-_./=[:alnum:]]+[[:space:]]+)*commit([[:space:]]|$)'; then
+  if echo "$command" | grep -Eq 'git[[:space:]]+([-_./=:[:alnum:]]+[[:space:]]+)*commit([[:space:]]|$)'; then
     verdict=yes
     repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || {
       echo "PROOF VALIDATOR: commit blocked — cannot resolve repository root" >&2
@@ -277,7 +288,7 @@ selection_file=$(mktemp) || {
 }
 trap 'rm -f "$detection_file" "$selection_file"' EXIT
 
-if ! python3 - "$repo_root" "$git_dir" >"$selection_file" <<'PY'
+if ! "${PYTHON[@]}" - "$repo_root" "$git_dir" >"$selection_file" <<'PY'
 import ast
 import os
 import re
@@ -405,7 +416,7 @@ for f in "${staged_files[@]}"; do
     failures+=("[$f] proof file is staged as deleted or unavailable")
     continue
   fi
-  result=$(python3 - "$repo_root" "$f" <<'PY'
+  result=$("${PYTHON[@]}" - "$repo_root" "$f" <<'PY'
 import json, re, subprocess, sys
 failures = []
 try:
@@ -447,7 +458,7 @@ except Exception as e:
 for msg in failures:
     print(msg)
 PY
-)
+) || failures+=("[$f] the evidence check did not run (python exited non-zero)")
   if [ -n "$result" ]; then
     while IFS= read -r line; do
       failures+=("[$f] $line")
@@ -461,7 +472,7 @@ for f in "${staged_files[@]}"; do
     failures+=("[$f] proof file is staged as deleted or unavailable")
     continue
   fi
-  result=$(python3 - "$repo_root" "$f" <<'PY'
+  result=$("${PYTHON[@]}" - "$repo_root" "$f" <<'PY'
 import subprocess, sys
 staged = subprocess.run(
     ['git', '-C', sys.argv[1], 'show', ':' + sys.argv[2]],
@@ -474,7 +485,7 @@ if b'## Verification' not in staged:
 if len(staged) <= 100:
     print(f'file too small ({len(staged)} bytes, need >100)')
 PY
-)
+) || failures+=("[$f] the verification check did not run (python exited non-zero)")
   if [ -n "$result" ]; then
     while IFS= read -r line; do
       failures+=("[$f] $line")

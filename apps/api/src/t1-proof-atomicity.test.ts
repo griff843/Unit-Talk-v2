@@ -119,7 +119,7 @@ describe('STEP 1 — RPC existence', () => {
     'confirm_delivery_atomic',
     'settle_pick_atomic',
   ]) {
-    test(`${name} exists`, async () => {
+    test(`${name} exists`, async (t) => {
       const resp = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
         method: 'POST',
         headers: headers(),
@@ -128,7 +128,7 @@ describe('STEP 1 — RPC existence', () => {
       const body = await resp.json() as { message?: string; code?: string };
       const notFound = body.message?.includes('does not exist') || body.code === '42883';
       assert.ok(!notFound, `RPC ${name} does not exist: ${body.message}`);
-      console.log(`  ✓ ${name}`);
+      t.diagnostic(`${name}`);
     });
   }
 });
@@ -140,7 +140,7 @@ describe('STEP 2 — Submission atomicity (UTV2-218)', () => {
   const submissionId = randomUUID();
   const idempotencyKey = `t1-sub-${randomUUID()}`;
 
-  test('A. atomic submission creates all records', async () => {
+  test('A. atomic submission creates all records', async (t) => {
     const now = new Date().toISOString();
     const { data, error } = await rpc<SubmissionAtomicResponse>('process_submission_atomic', {
       p_submission: {
@@ -172,10 +172,10 @@ describe('STEP 2 — Submission atomicity (UTV2-218)', () => {
     assert.ok(data.lifecycleEvent, 'Missing lifecycleEvent');
     assert.equal(data.pick.id, pickId);
     assert.equal(data.pick.status, 'validated');
-    console.log(`  ✓ Submission ${submissionId}, Pick ${pickId} created atomically`);
+    t.diagnostic(`Submission ${submissionId}, Pick ${pickId} created atomically`);
   });
 
-  test('B. duplicate returns existing pick (idempotent)', async () => {
+  test('B. duplicate returns existing pick (idempotent)', async (t) => {
     const now = new Date().toISOString();
     const { data, error } = await rpc<SubmissionAtomicResponse>('process_submission_atomic', {
       p_submission: {
@@ -199,13 +199,13 @@ describe('STEP 2 — Submission atomicity (UTV2-218)', () => {
     assert.ok(!error, `Duplicate failed: ${error?.message}`);
     assert.ok(data, 'Duplicate returned null');
     assert.equal(data.pick.id, pickId, `Idempotency FAILED: expected ${pickId}, got ${data.pick.id}`);
-    console.log(`  ✓ Duplicate returned original pick ${pickId}`);
+    t.diagnostic(`Duplicate returned original pick ${pickId}`);
   });
 
-  test('C. exactly 1 pick for idempotency key', async () => {
+  test('C. exactly 1 pick for idempotency key', async (t) => {
     const picks = await query<PickIdRow>('picks', `idempotency_key=eq.${idempotencyKey}&select=id`);
     assert.equal(picks.length, 1, `Expected 1 pick, got ${picks.length}`);
-    console.log(`  ✓ 1 pick record — no orphans`);
+    t.diagnostic(`1 pick record — no orphans`);
   });
 });
 
@@ -230,7 +230,7 @@ describe('STEP 3 — Enqueue atomicity (UTV2-219)', () => {
     });
   });
 
-  test('A. atomic enqueue transitions + creates outbox', async () => {
+  test('A. atomic enqueue transitions + creates outbox', async (t) => {
     const { data, error } = await rpc<EnqueueAtomicResponse>('enqueue_distribution_atomic', {
       p_pick_id: enqueuePickId, p_from_state: 'validated', p_to_state: 'queued',
       p_writer_role: 'promoter', p_reason: 'proof: ready',
@@ -244,19 +244,19 @@ describe('STEP 3 — Enqueue atomicity (UTV2-219)', () => {
     assert.ok(data, 'Enqueue returned null');
     assert.equal(data.pick.status, 'queued');
     assert.equal(data.outbox.status, 'pending');
-    console.log(`  ✓ Pick queued + outbox pending — atomic`);
+    t.diagnostic(`Pick queued + outbox pending — atomic`);
   });
 
-  test('B. no zombie pick (outbox exists for queued pick)', async () => {
+  test('B. no zombie pick (outbox exists for queued pick)', async (t) => {
     const picks = await query<PickStatusRow>('picks', `id=eq.${enqueuePickId}&select=status`);
     assert.equal(picks[0]?.status, 'queued');
 
     const outbox = await query<OutboxRow>('distribution_outbox', `pick_id=eq.${enqueuePickId}&select=id,status`);
     assert.ok(outbox.length >= 1, 'ZOMBIE: queued pick has no outbox row');
-    console.log(`  ✓ Consistent: pick=queued, outbox rows=${outbox.length}`);
+    t.diagnostic(`Consistent: pick=queued, outbox rows=${outbox.length}`);
   });
 
-  test('C. re-enqueue returns null (already queued)', async () => {
+  test('C. re-enqueue returns null (already queued)', async (t) => {
     const { data, error } = await rpc<null>('enqueue_distribution_atomic', {
       p_pick_id: enqueuePickId, p_from_state: 'validated', p_to_state: 'queued',
       p_writer_role: 'promoter', p_reason: 'retry',
@@ -267,7 +267,7 @@ describe('STEP 3 — Enqueue atomicity (UTV2-219)', () => {
 
     assert.ok(!error, `Re-enqueue error: ${error?.message}`);
     assert.equal(data, null, 'Expected null — pick not in validated state');
-    console.log(`  ✓ Re-enqueue correctly returned null`);
+    t.diagnostic(`Re-enqueue correctly returned null`);
   });
 
   // WORK-2026092602: this fixture is a qualified best-bets pick, so left queued it
@@ -322,16 +322,16 @@ describe('STEP 4 — Delivery idempotency (UTV2-220)', () => {
     });
   });
 
-  test('A. claim returns null for empty target', async () => {
+  test('A. claim returns null for empty target', async (t) => {
     const { data, error } = await rpc<null>('claim_next_outbox', {
       p_target: `none-${randomUUID()}`, p_worker_id: 'proof',
     });
     assert.ok(!error, `Claim error: ${error?.message}`);
     assert.equal(data, null);
-    console.log(`  ✓ claim_next_outbox returns null for empty target`);
+    t.diagnostic(`claim_next_outbox returns null for empty target`);
   });
 
-  test('B. confirm_delivery_atomic — marks sent + lifecycle + receipt', async () => {
+  test('B. confirm_delivery_atomic — marks sent + lifecycle + receipt', async (t) => {
     const { data, error } = await rpc<ConfirmDeliveryAtomicResponse>('confirm_delivery_atomic', {
       p_outbox_id: dlvOutboxId, p_pick_id: dlvPickId, p_worker_id: 'proof-worker',
       p_receipt_type: 'discord.message', p_receipt_status: 'sent',
@@ -347,10 +347,10 @@ describe('STEP 4 — Delivery idempotency (UTV2-220)', () => {
     assert.ok(data, 'Confirm returned null');
     assert.equal(data.alreadyConfirmed, false);
     assert.equal(data.outbox.status, 'sent');
-    console.log(`  ✓ Outbox=sent, lifecycle=posted, receipt created, audit logged`);
+    t.diagnostic(`Outbox=sent, lifecycle=posted, receipt created, audit logged`);
   });
 
-  test('C. re-confirm returns alreadyConfirmed=true (NO double post)', async () => {
+  test('C. re-confirm returns alreadyConfirmed=true (NO double post)', async (t) => {
     const { data, error } = await rpc<ConfirmDeliveryAtomicResponse>('confirm_delivery_atomic', {
       p_outbox_id: dlvOutboxId, p_pick_id: dlvPickId, p_worker_id: 'proof-worker',
       p_receipt_type: 'discord.message', p_receipt_status: 'sent',
@@ -365,14 +365,14 @@ describe('STEP 4 — Delivery idempotency (UTV2-220)', () => {
     assert.ok(!error, `Re-confirm error: ${error?.message}`);
     assert.ok(data, 'Re-confirm null');
     assert.equal(data.alreadyConfirmed, true, 'Expected alreadyConfirmed=true');
-    console.log(`  ✓ Re-confirm idempotent — NO duplicate delivery`);
+    t.diagnostic(`Re-confirm idempotent — NO duplicate delivery`);
   });
 
-  test('D. pick is posted (not stuck in queued)', async () => {
+  test('D. pick is posted (not stuck in queued)', async (t) => {
     const picks = await query<PickPostedRow>('picks', `id=eq.${dlvPickId}&select=status,posted_at`);
     assert.equal(picks[0]?.status, 'posted');
     assert.ok(picks[0]?.posted_at, 'posted_at missing');
-    console.log(`  ✓ Pick status=posted, posted_at=${picks[0].posted_at}`);
+    t.diagnostic(`Pick status=posted, posted_at=${picks[0].posted_at}`);
   });
 });
 
@@ -396,7 +396,7 @@ describe('STEP 5 — Settlement atomicity (UTV2-221)', () => {
     });
   });
 
-  test('A. atomic settlement creates record + transitions', async () => {
+  test('A. atomic settlement creates record + transitions', async (t) => {
     const { data, error } = await rpc<SettlePickAtomicResponse>('settle_pick_atomic', {
       p_pick_id: settlePickId,
       p_settlement: {
@@ -416,10 +416,10 @@ describe('STEP 5 — Settlement atomicity (UTV2-221)', () => {
     assert.ok(data.settlement, 'Missing settlement');
     assert.ok(data.lifecycleEvent, 'Missing lifecycle event');
     assert.equal(data.pick.status, 'settled');
-    console.log(`  ✓ Settlement + lifecycle + audit — atomic`);
+    t.diagnostic(`Settlement + lifecycle + audit — atomic`);
   });
 
-  test('B. duplicate returns existing (idempotent)', async () => {
+  test('B. duplicate returns existing (idempotent)', async (t) => {
     const { data, error } = await rpc<SettlePickAtomicResponse>('settle_pick_atomic', {
       p_pick_id: settlePickId,
       p_settlement: {
@@ -436,28 +436,28 @@ describe('STEP 5 — Settlement atomicity (UTV2-221)', () => {
     assert.ok(!error, `Dup settlement error: ${error?.message}`);
     assert.ok(data, 'Dup settlement null');
     assert.equal(data.duplicate, true, 'Expected duplicate=true');
-    console.log(`  ✓ Duplicate settlement idempotent`);
+    t.diagnostic(`Duplicate settlement idempotent`);
   });
 
-  test('C. exactly 1 settlement record', async () => {
+  test('C. exactly 1 settlement record', async (t) => {
     const settlements = await query<PickIdRow>('settlement_records',
       `pick_id=eq.${settlePickId}&corrects_id=is.null&select=id`);
     assert.equal(settlements.length, 1, `Expected 1, got ${settlements.length}`);
-    console.log(`  ✓ 1 settlement record — no duplicates`);
+    t.diagnostic(`1 settlement record — no duplicates`);
   });
 
-  test('D. pick is settled with timestamp', async () => {
+  test('D. pick is settled with timestamp', async (t) => {
     const picks = await query<PickSettledRow>('picks', `id=eq.${settlePickId}&select=status,settled_at`);
     assert.equal(picks[0]?.status, 'settled');
     assert.ok(picks[0]?.settled_at);
-    console.log(`  ✓ Pick settled, settled_at=${picks[0].settled_at}`);
+    t.diagnostic(`Pick settled, settled_at=${picks[0].settled_at}`);
   });
 });
 
 // ─── STEP 6: FAIL-CLOSED (UTV2-217) ────────────────────────────────
 
 describe('STEP 6 — Fail-closed (UTV2-217)', () => {
-  test('API refuses to start in fail_closed without DB', async () => {
+  test('API refuses to start in fail_closed without DB', async (t) => {
     const { createApiRuntimeDependencies } = await import('./server.js');
     const failClosedEnvironment: AppEnv = {
       NODE_ENV: 'production',
@@ -483,6 +483,6 @@ describe('STEP 6 — Fail-closed (UTV2-217)', () => {
         return true;
       },
     );
-    console.log(`  ✓ fail_closed rejects startup without DB — no silent data loss`);
+    t.diagnostic(`fail_closed rejects startup without DB — no silent data loss`);
   });
 });
