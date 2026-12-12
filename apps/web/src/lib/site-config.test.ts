@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
   resolveSiteUrl,
@@ -187,7 +189,6 @@ test('VIP checkout is fail-closed and enabled only by the explicit public gate',
 });
 test('website brand assets are byte-identical copies of canonical masters', () => {
   for (const name of [
-    'unit-talk-horizontal-white.svg',
     'unit-talk-mark-white.svg',
     'unit-talk-discord.svg',
     'unit-talk-icon-512.png',
@@ -207,6 +208,65 @@ test('website brand assets are byte-identical copies of canonical masters', () =
     );
     assert.deepEqual(publicAsset, master, name);
   }
+});
+
+const emblemPaths = (source: string) =>
+  [...source.matchAll(/<path[^>]*\bd=["']([^"']+)["']/g)].map(
+    (match) => match[1],
+  );
+
+test('website logo uses the approved Smart Form emblem geometry exactly', () => {
+  const smartForm = readFileSync(
+    new URL(
+      '../../../smart-form/app/submit/components/BrandLogo.tsx',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const approved = emblemPaths(smartForm);
+  assert.equal(approved.length, 2, 'Smart Form emblem has two paths');
+
+  const website = readFileSync(
+    new URL('../components/BrandLogo.tsx', import.meta.url),
+    'utf8',
+  );
+  const quoted = [...website.matchAll(/'(M[^']+Z)'/g)].map((m) => m[1]);
+  assert.deepEqual(quoted, approved);
+  assert.doesNotMatch(website, /\/brand\/unit-talk-horizontal/);
+
+  for (const name of ['unit-talk-mark-white.svg', 'unit-talk-discord.svg']) {
+    const svg = readFileSync(
+      new URL('../../public/brand/' + name, import.meta.url),
+      'utf8',
+    );
+    assert.deepEqual(emblemPaths(svg), approved, name);
+  }
+});
+
+test('no tracked file carries the removed Concept 06 mark geometry', () => {
+  // Signatures of the removed monogram's two paths, split so this file does not match itself.
+  const signatures = ['M110 80h' + '175v385', 'M355 80h' + '535v175'];
+  const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
+  const result = spawnSync(
+    'git',
+    [
+      'grep',
+      '-l',
+      '-F',
+      ...signatures.flatMap((signature) => ['-e', signature]),
+      '--',
+      '.',
+      // Work orders and their sync records describe the removal in prose.
+      ':(exclude).ops',
+    ],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+  // git grep exits 1 when nothing matches; anything else is a failure to look.
+  assert.equal(
+    result.status,
+    1,
+    `old mark found or grep failed:\n${result.stdout}${result.stderr}`,
+  );
 });
 
 test('membership and FAQ copy contains no fabricated performance figures or affirmative guarantees', () => {

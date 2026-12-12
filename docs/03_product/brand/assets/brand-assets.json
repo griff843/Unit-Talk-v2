@@ -1,29 +1,26 @@
 {
-  "brand": "Unit Talk",
-  "version": "2026-10-02-c",
-  "status": "canonical-current",
-  "monogram_direction": "06-soft-geometry",
-  "wordmark_direction": "C-custom-geometric",
-  "master_colors": {
-    "black": "#000000",
-    "white": "#FFFFFF"
-  },
-  "canonical": {
-    "mark_dark": "unit-talk-mark.svg",
-    "mark_light": "unit-talk-mark-white.svg",
-    "wordmark_dark": "unit-talk-wordmark.svg",
-    "wordmark_light": "unit-talk-wordmark-white.svg",
-    "horizontal_dark": "unit-talk-horizontal.svg",
-    "horizontal_light": "unit-talk-horizontal-white.svg",
-    "stacked_dark": "unit-talk-stacked.svg",
-    "stacked_light": "unit-talk-stacked-white.svg",
-    "icon_dark": "unit-talk-icon-dark.svg",
-    "discord": "unit-talk-discord.svg"
-  },
-  "rules": {
-    "tagline_in_master": false,
-    "geometry_may_be_reinterpreted": false,
-    "color_treatments_may_change_geometry": false,
-    "wordmark_requires_font": false
+  "identity": "Unit Talk UT emblem",
+  "identity_version": "2026-12-12",
+  "approved_by": "Griff (owner), 2026-12-12: \"the correct one is the one being used for the smart form\"",
+  "geometry_source": "apps/smart-form/app/submit/components/BrandLogo.tsx",
+  "geometry_sha256": "084cc44739af5071b063161b166b882555ce95d9986f908c4deb01836059e8b9",
+  "wordmark": "\"UNIT TALK\" is live type beside the emblem (weight 600, tracking .19em), as in Smart Form",
+  "generator": "scripts/brand/generate-brand-assets.ts",
+  "files": {
+    "unit-talk-mark.svg": "590113e6013110fa6d26a1230bafc8b7a7e50c37a8ceae9749c8370fbcbd05d6",
+    "unit-talk-mark-white.svg": "08e58fa103c8b8b5099d3edd5896a4117c8e963c7a92f51970d25bb8f6cc57ac",
+    "unit-talk-icon-dark.svg": "199ce45da95b350a6974114343a6edd2e8002636620306de8b826c529e820cca",
+    "unit-talk-discord.svg": "5d340077d14002d4a1dff7fe35d649e4873c519efe64c81eace91b22528dff36",
+    "unit-talk-icon-1024.png": "59b1f68e5b42e04ad33273bcb6801768a1f0b3c71055e2b09f5e958c1133f9ce",
+    "unit-talk-icon-512.png": "f3605842e3445de7701ce32d16969db4f429ccff61d624d6fa2c303df4bbe41e",
+    "unit-talk-icon-256.png": "726f23414192373e267a2a860bebf3be558a07cf46b84613f59890d23d83f05c",
+    "unit-talk-icon-128.png": "4e6856b1531064758181f096be359c694210240a3a74992e5a707c3592dee9a4",
+    "unit-talk-icon-64.png": "7916852d12b99a3ca82bc16a792b8d5cf2590c8ec3f7ab1fd8c13d1a68992412",
+    "unit-talk-icon-32.png": "638d5625e98069127318c85aa6e19d7fd7fb305a0ae544a8c583e3d23467db9b",
+    "unit-talk-discord-1024.png": "0f0cf0850d415047da8328f5971ed2dd8440958f90ba7a3edf3f1f8455ae7e1c",
+    "favicon-32.png": "638d5625e98069127318c85aa6e19d7fd7fb305a0ae544a8c583e3d23467db9b",
+    "favicon-64.png": "7916852d12b99a3ca82bc16a792b8d5cf2590c8ec3f7ab1fd8c13d1a68992412",
+    "unit-talk-mark-2048.png": "662c49b29fe45e23bbed69720cecac941efe41f25eb362e7710a8fbd4ab1bece",
+    "unit-talk-mark-white-2048.png": "d211412fcd49c98f3f640b9e9534f9b0eba8462d2dfc523c88378fff2caba625"
   }
 }
