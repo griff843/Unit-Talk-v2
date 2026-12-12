@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121111-per-pr-ephemeral-db-proof",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1919",
   "files_changed": [],
   "file_scope_lock": [
     ".github/workflows/ci.yml",
