@@ -131,7 +131,9 @@ function faultyOps(
           if (fault.on === 'dir-fsync') fail('fsync');
           return;
         }
-        if (fault.on === 'file-fsync') fail('file fsync');
+        if (fault.on === 'file-fsync') {
+          throw fault.error ? fault.error() : new Error('simulated file fsync failure');
+        }
         fs.fsyncSync(fd);
       },
       closeSync: (fd) => {
@@ -281,4 +283,32 @@ test('WORK-2026121121: lane-close reports proof_directory_fsync only when a rebi
     ]),
     'unsupported_on_platform',
   );
+});
+
+test('WORK-2026121121: a rollback write never sets the marker; only an applied receipt can carry it', () => {
+  // Every write reports unsupported_on_platform, and the second forward write
+  // throws: the run rolls back. The rollback writes also report unsupported,
+  // but a rolled-back receipt must not carry directory_fsync.
+  const store: Record<string, string> = pathKeyed({ '/r/e.json': EVIDENCE, '/r/v.md': RICH_VERIFICATION });
+  let forward = 0;
+  const deps: RebindDeps = {
+    exists: (p) => p in store,
+    readFile: (p) => store[p],
+    writeFile: (p, c) => {
+      const isRestore = c === EVIDENCE || c === RICH_VERIFICATION;
+      if (!isRestore) {
+        forward += 1;
+        if (forward === 2) throw new Error('simulated second write failure');
+      }
+      store[p] = c;
+      return 'unsupported_on_platform';
+    },
+  };
+  const result = rebindProofBundle(
+    { issueId: 'X', shas: SHAS, prUrl: null, root: '/r', files: ['e.json', 'v.md'] },
+    { write: true },
+    deps,
+  );
+  assert.strictEqual(result.code, 'proof_rebind_rolled_back');
+  assert.strictEqual('directory_fsync' in result, false, 'a rolled-back receipt never carries the marker');
 });

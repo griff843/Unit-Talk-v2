@@ -1145,6 +1145,24 @@ function activeStaticReattestationCandidate(
 }
 
 /**
+ * A rebind outcome as lane-close reports it. `directory_fsync` is present ONLY
+ * when the attested rebind could not fsync the containing directory because the
+ * platform does not support it (win32, WORK-2026121121); its absence means the
+ * rename's durability was proven, so output off Windows is unchanged.
+ */
+export type LaneCloseRebindOutcome = ShaRebindOutcome & { directory_fsync?: 'unsupported_on_platform' };
+
+/** The marker lane-close emits, or null when every rebind was durable. */
+export function proofDirectoryFsyncMarker(
+  outcomes: readonly LaneCloseRebindOutcome[] | null,
+): 'unsupported_on_platform' | null {
+  return outcomes?.some((outcome) => outcome.directory_fsync === 'unsupported_on_platform')
+    ? 'unsupported_on_platform'
+    : null;
+}
+
+
+/**
  * Post-merge automation initially sees the repair PR's merge SHA, but
  * --repair-merged resolves the implementation PR recorded in manifest.pr_url.
  * Rebind proof to that authoritative implementation SHA before truth-check so
@@ -1163,23 +1181,6 @@ function activeStaticReattestationCandidate(
  * lease, merge-lock, and the whole proof directory) via
  * `createRepairRollbackTransaction()`.
  */
-/**
- * A rebind outcome as lane-close reports it. `directory_fsync` is present ONLY
- * when the attested rebind could not fsync the containing directory because the
- * platform does not support it (win32, WORK-2026121121); its absence means the
- * rename's durability was proven, so output off Windows is unchanged.
- */
-export type LaneCloseRebindOutcome = ShaRebindOutcome & { directory_fsync?: 'unsupported_on_platform' };
-
-/** The marker lane-close emits, or null when every rebind was durable. */
-export function proofDirectoryFsyncMarker(
-  outcomes: readonly LaneCloseRebindOutcome[] | null,
-): 'unsupported_on_platform' | null {
-  return outcomes?.some((outcome) => outcome.directory_fsync === 'unsupported_on_platform')
-    ? 'unsupported_on_platform'
-    : null;
-}
-
 export function rebindRepairedLaneProof(
   manifest: LaneManifest,
   options: {
