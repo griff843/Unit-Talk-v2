@@ -32,5 +32,5 @@ This lane gives the worker the liveness defences the ingestor got in UTV2-1284.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 0d90f5e9859f4c0eee52b9c37008473532f5a589
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1920

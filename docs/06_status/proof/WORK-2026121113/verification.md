@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121113
 
-MERGE_SHA: pending merge
+MERGE_SHA: 0d90f5e9859f4c0eee52b9c37008473532f5a589
 
 Issue: WORK-2026121113
 Tier: T1
@@ -101,5 +101,5 @@ Production: the kill takes effect only through a separately authorized deploy. U
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `0d90f5e9859f4c0eee52b9c37008473532f5a589`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1920
