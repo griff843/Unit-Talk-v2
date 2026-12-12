@@ -656,3 +656,36 @@ test('createLokiLogWriter close resolves by its deadline when the transport neve
   const elapsed = Date.now() - started;
   assert.ok(elapsed < 1000, `close must honour its deadline (took ${elapsed}ms)`);
 });
+
+test('createLokiLogWriter close waits for a push that is already in flight', async () => {
+  let completed = 0;
+  const writer = createLokiLogWriter({
+    url: 'http://loki.invalid',
+    batchSize: 1,
+    fetchImpl: (async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      completed += 1;
+      return new Response(null);
+    }) as typeof fetch,
+  });
+  writer.write('error', lokiEntry('batch-triggered')); // batchSize 1: the push starts now
+  await writer.close(2000);
+  assert.equal(completed, 1, 'the in-flight push finished before close resolved');
+});
+
+test('createLokiLogWriter close stops the interval flush', async () => {
+  const bodies: string[] = [];
+  const writer = createLokiLogWriter({
+    url: 'http://loki.invalid',
+    batchSize: 100,
+    flushIntervalMs: 20,
+    fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''));
+      return new Response(null);
+    }) as typeof fetch,
+  });
+  await writer.close(500);
+  writer.write('error', lokiEntry('after close'));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(bodies.length, 0, 'no interval flush runs after close');
+});

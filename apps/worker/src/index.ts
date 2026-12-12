@@ -80,6 +80,8 @@ if (process.env['AUTOMATED_RECOVERY_ENABLED'] === 'true') {
  * (`pgrep node`) passed, and `restart: unless-stopped` never fired.
  */
 function shutdown(code: number, liveness: WorkerLivenessMonitor | null): Promise<void> {
+  // Set first, so that however the process ends from here it ends with this code.
+  process.exitCode = code;
   liveness?.stop();
   return exitAfterFlush(code, {
     flush: () => lokiWriter?.close(EXIT_FLUSH_DEADLINE_MS - 500) ?? Promise.resolve(),
@@ -146,6 +148,15 @@ if (runtime.autorun) {
         setInterval(() => {}, 60_000);
         return new Promise<never>(() => {});
       }
+      if (testInjection === 'block') {
+        // Runtime proof only: the event loop itself is blocked by synchronous
+        // code, so nothing in this process (the watchdog included) can run.
+        // Only the out-of-process healthcheck can end it.
+        liveness.cycleStarted(1);
+        for (;;) {
+          // busy
+        }
+      }
       return runWorkerCycles({
     liveness,
     repositories: runtime.repositories,
@@ -173,6 +184,18 @@ if (runtime.autorun) {
           2,
         ),
       );
+      if (runtime.maxCyclesPerRun === 0) {
+        // Configured to run indefinitely, yet the loop returned: that is a
+        // failure, and it must exit non-zero like any other loop death.
+        console.error(
+          JSON.stringify({
+            event: 'worker.loop-ended-unexpectedly',
+            workerId: runtime.workerId,
+            executedCycles: cycles.length,
+          }),
+        );
+        return shutdown(1, liveness);
+      }
       // The run reached its configured cycle limit: end the process cleanly.
       return shutdown(0, liveness);
     })

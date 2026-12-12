@@ -12,20 +12,51 @@
  * same rule, because a tsx probe (~190 MB peak) does not fit beside the worker
  * in its 256m limit. `healthcheck.test.ts` runs that one-liner against the same
  * fixtures and requires both to agree.
+ *
+ * With UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE=true it also SIGKILLs the worker
+ * recorded in a stale file (see shouldKillStaleWorker): an event loop blocked by
+ * synchronous code cannot run its own watchdog, and Docker never restarts a
+ * container just for being unhealthy.
  */
 
-import { evaluateLiveness, readLiveness, resolveLivenessFile, resolveLivenessMaxAgeMs } from './worker-liveness.js';
+import {
+  evaluateLiveness,
+  readLiveness,
+  readProcStartTime,
+  resolveLivenessFile,
+  resolveLivenessMaxAgeMs,
+  shouldKillStaleWorker,
+} from './worker-liveness.js';
+
+export type KillProcess = (pid: number, signal: NodeJS.Signals) => void;
 
 export function runHealthcheck(
   env: NodeJS.ProcessEnv = process.env,
   now: number = Date.now(),
-): { code: 0 | 1; message: string } {
+  kill: KillProcess = (pid, signal) => {
+    process.kill(pid, signal);
+  },
+  currentStartOf: (pid: number) => string | null = (pid) => readProcStartTime(pid),
+): { code: 0 | 1; message: string; killedPid: number | null } {
   const filePath = resolveLivenessFile(env);
   const maxAgeMs = resolveLivenessMaxAgeMs(env);
-  const liveness = evaluateLiveness(readLiveness(filePath), maxAgeMs, now);
+  const record = readLiveness(filePath);
+  const liveness = evaluateLiveness(record, maxAgeMs, now);
+  let killedPid: number | null = null;
+  if (shouldKillStaleWorker(env, record, maxAgeMs, now, currentStartOf)) {
+    try {
+      kill(record.pid, 'SIGKILL');
+      killedPid = record.pid;
+    } catch {
+      // Already gone, or not ours to signal: the exit code still reports unhealthy.
+    }
+  }
   return {
     code: liveness.healthy ? 0 : 1,
-    message: `worker healthcheck: ${liveness.healthy ? 'OK' : 'UNHEALTHY'} (${liveness.state}) — ${liveness.reason} (file=${filePath})`,
+    killedPid,
+    message:
+      `worker healthcheck: ${liveness.healthy ? 'OK' : 'UNHEALTHY'} (${liveness.state}) — ${liveness.reason} (file=${filePath})` +
+      (killedPid === null ? '' : `; sent SIGKILL to stale worker pid ${killedPid}`),
   };
 }
 

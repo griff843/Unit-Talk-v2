@@ -18,11 +18,21 @@
  * fail while the loop is alive (2026-11-05..07). Those mark the liveness file
  * degraded and log once; the process does not exit, because the loop is alive.
  *
+ * An in-process watchdog cannot fire while the event loop itself is blocked
+ * (a synchronous infinite loop). That case is handled out of process: the
+ * container healthcheck, which runs as its own process, SIGKILLs the pid in a
+ * stale liveness file when UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE=true (set on
+ * the worker service only). The worker is the tsx launcher's child, never
+ * PID 1, so the kill lands; the launcher exits and the restart policy fires.
+ * Plain Docker does not restart a container for being unhealthy, so detection
+ * alone would leave a blocked worker running.
+ *
  * Everything here takes its clock, timers and exit as parameters so it can be
  * tested without a real process.
  */
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -35,6 +45,12 @@ export interface WorkerLiveness {
   heartbeatWriteFailures: number;
   /** True once heartbeatWriteFailures reached the threshold; cleared by a successful write. */
   degraded: boolean;
+  /**
+   * The writing process's start time (field 22 of /proc/self/stat), recorded so
+   * the healthcheck can prove a pid still names this worker before killing it.
+   * Absent where /proc is unavailable; then nothing is ever killed.
+   */
+  procStart?: string;
 }
 
 export type LivenessState = 'fresh' | 'stale' | 'missing' | 'degraded';
@@ -119,6 +135,54 @@ function positiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+/**
+ * A process's start time in clock ticks since boot (field 22 of
+ * /proc/<pid>/stat), or null when it cannot be read. With the pid, it
+ * identifies one process: a reused pid has a different start time.
+ */
+export function readProcStartTime(
+  pid: number | 'self',
+  read: (path: string) => string = (path) => readFileSync(path, 'utf8'),
+): string | null {
+  try {
+    const stat = read(`/proc/${pid}/stat`);
+    // The command name (field 2) is parenthesised and may contain spaces.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const start = fields[19];
+    return start !== undefined && /^\d+$/.test(start) ? start : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the healthcheck should SIGKILL the worker recorded in the liveness
+ * file. Only for a file that is genuinely older than the window: never a
+ * missing or malformed file (startup), a degraded one (the loop is alive), a
+ * future timestamp (clock skew), or pid 1 (the container's init). And only when
+ * the pid still names the same process: its current start time must equal the
+ * one the worker recorded, so a stale or reused pid can never kill anything else.
+ */
+export function shouldKillStaleWorker(
+  env: NodeJS.ProcessEnv,
+  liveness: WorkerLiveness | null,
+  maxAgeMs: number,
+  now: number,
+  currentStartOf: (pid: number) => string | null = (pid) => readProcStartTime(pid),
+): liveness is WorkerLiveness {
+  if (
+    env['UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE'] !== 'true' ||
+    liveness === null ||
+    !Number.isInteger(liveness.pid) ||
+    liveness.pid <= 1 ||
+    now - liveness.ts <= maxAgeMs ||
+    typeof liveness.procStart !== 'string'
+  ) {
+    return false;
+  }
+  return currentStartOf(liveness.pid) === liveness.procStart;
+}
+
 /** Best-effort write. Never throws into the cycle loop. */
 export function writeLiveness(filePath: string, liveness: WorkerLiveness): boolean {
   try {
@@ -142,6 +206,7 @@ export function readLiveness(filePath: string): WorkerLiveness | null {
       pid: parsed.pid,
       heartbeatWriteFailures: typeof parsed.heartbeatWriteFailures === 'number' ? parsed.heartbeatWriteFailures : 0,
       degraded: parsed.degraded === true,
+      ...(typeof parsed.procStart === 'string' ? { procStart: parsed.procStart } : {}),
     };
   } catch {
     return null;
@@ -201,7 +266,14 @@ export interface WorkerLivenessOptions {
   filePath: string;
   /** 0 disables the watchdog; the liveness file is still written. */
   loopWatchdogMs: number;
+  /** Wall clock for the liveness file's `ts` (read by the healthcheck). */
   now?: () => number;
+  /**
+   * Clock the watchdog measures stalls with. Defaults to a monotonic clock, so a
+   * wall-clock correction can neither kill a healthy worker nor hide a stall.
+   * When only `now` is injected (tests), the watchdog uses it too.
+   */
+  monotonicNow?: () => number;
   pid?: number;
   timers?: TimerApi;
   /** How often the watchdog checks for progress. Default: a tenth of the threshold, at least 1s. */
@@ -211,10 +283,13 @@ export interface WorkerLivenessOptions {
   onStall: (stalledForMs: number) => void;
   failureThreshold?: number;
   write?: (filePath: string, liveness: WorkerLiveness) => boolean;
+  /** This process's start time; defaults to /proc/self/stat. null records none. */
+  procStart?: string | null;
 }
 
 export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): WorkerLivenessMonitor {
   const now = options.now ?? Date.now;
+  const monotonicNow = options.monotonicNow ?? options.now ?? (() => performance.now());
   const timers = options.timers ?? realTimers;
   const log = options.log ?? ((line) => console.log(JSON.stringify(line)));
   const write = options.write ?? writeLiveness;
@@ -226,6 +301,13 @@ export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): Wor
     heartbeatWriteFailures: 0,
     degraded: false,
   };
+  const procStart = options.procStart === undefined ? readProcStartTime('self') : options.procStart;
+  if (procStart !== null) state.procStart = procStart;
+  // Written immediately, so a liveness file left in the container's /tmp by the
+  // previous process (the filesystem survives a restart, and pids repeat in a
+  // fresh namespace) never reads as this process being stale.
+  write(options.filePath, state);
+  let progressAt = monotonicNow();
   let stalled = false;
   let handle: { unref?(): unknown } | null = null;
 
@@ -233,7 +315,7 @@ export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): Wor
     const checkMs = options.checkIntervalMs ?? Math.max(1000, Math.floor(options.loopWatchdogMs / 10));
     handle = timers.setInterval(() => {
       if (stalled) return;
-      const stalledForMs = now() - state.ts;
+      const stalledForMs = monotonicNow() - progressAt;
       if (stalledForMs > options.loopWatchdogMs) {
         stalled = true;
         log({
@@ -251,6 +333,7 @@ export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): Wor
 
   return {
     cycleStarted(cycle: number) {
+      progressAt = monotonicNow();
       state.ts = now();
       state.cycle = cycle;
       write(options.filePath, state);
@@ -292,16 +375,22 @@ export interface ExitAfterFlushOptions {
   flush: () => Promise<void>;
   deadlineMs: number;
   exit: (code: number) => void;
-  setTimer?: (handler: () => void, ms: number) => { unref?(): unknown };
+  setTimer?: (handler: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
 }
 
 /**
  * Flush logs, then exit with `code`, and never wait longer than `deadlineMs`
  * for the flush: a log transport that hangs must not keep a dead worker alive.
  * Exit is called exactly once.
+ *
+ * The deadline timer is deliberately NOT unref'd. If the flush is pending on
+ * nothing that holds the event loop, an unref'd deadline would let Node exit
+ * on its own, with code 0, before `exit(code)` ran.
  */
 export async function exitAfterFlush(code: number, options: ExitAfterFlushOptions): Promise<void> {
-  const setTimer = options.setTimer ?? ((handler, ms) => setTimeout(handler, ms));
+  const setTimer = options.setTimer ?? ((handler: () => void, ms: number) => setTimeout(handler, ms));
+  const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   let exited = false;
   const exitOnce = () => {
     if (exited) return;
@@ -313,11 +402,11 @@ export async function exitAfterFlush(code: number, options: ExitAfterFlushOption
       exitOnce();
       resolve();
     }, options.deadlineMs);
-    timer.unref?.();
     options
       .flush()
       .catch(() => {})
       .finally(() => {
+        clearTimer(timer);
         exitOnce();
         resolve();
       });
@@ -325,7 +414,7 @@ export async function exitAfterFlush(code: number, options: ExitAfterFlushOption
 }
 
 /** Test-only fault injection for the runtime proof; refused in production. */
-export type WorkerTestInjection = 'reject' | 'hang' | null;
+export type WorkerTestInjection = 'reject' | 'hang' | 'block' | null;
 
 export function resolveWorkerTestInjection(env: NodeJS.ProcessEnv = process.env): WorkerTestInjection {
   const raw = env['UNIT_TALK_WORKER_TEST_INJECT']?.trim();
@@ -333,8 +422,8 @@ export function resolveWorkerTestInjection(env: NodeJS.ProcessEnv = process.env)
   if (env['NODE_ENV'] === 'production') {
     throw new Error('UNIT_TALK_WORKER_TEST_INJECT is refused when NODE_ENV=production');
   }
-  if (raw !== 'reject' && raw !== 'hang') {
-    throw new Error(`UNIT_TALK_WORKER_TEST_INJECT must be "reject" or "hang"; got "${raw}"`);
+  if (raw !== 'reject' && raw !== 'hang' && raw !== 'block') {
+    throw new Error(`UNIT_TALK_WORKER_TEST_INJECT must be "reject", "hang" or "block"; got "${raw}"`);
   }
   return raw;
 }
