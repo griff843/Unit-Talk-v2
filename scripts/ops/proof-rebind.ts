@@ -137,6 +137,14 @@ export interface RebindResult {
     checksums_match: boolean;
     possibly_corrupted?: string[];
   };
+  /**
+   * Present ONLY when at least one write could not fsync its containing
+   * directory because the platform does not support it (win32). Absent means
+   * every rename was followed by a successful directory fsync -- so receipts on
+   * Linux and macOS are byte-identical to before this field existed. See
+   * `atomicWrite` for the reduced guarantee it records (WORK-2026121121).
+   */
+  directory_fsync?: 'unsupported_on_platform';
 }
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -1346,7 +1354,8 @@ export function repairActiveSchemaV2Structure(
 
 export interface RebindDeps {
   readFile: (absPath: string) => string;
-  writeFile: (absPath: string, content: string) => void;
+  /** Returns the directory-fsync outcome when it knows one (atomicWrite does). */
+  writeFile: (absPath: string, content: string) => void | DirectoryFsyncOutcome;
   exists: (absPath: string) => boolean;
 }
 
@@ -1376,7 +1385,39 @@ const nodeAtomicWriteOps: AtomicWriteOps = {
   unlinkSync: (target) => fs.unlinkSync(target),
 };
 
-export function atomicWrite(target: string, content: string, ops: AtomicWriteOps = nodeAtomicWriteOps): void {
+/**
+ * What `atomicWrite` could prove about the durability of its rename.
+ *
+ * - 'durable': the containing directory was fsynced after the rename.
+ * - 'unsupported_on_platform' (win32 ONLY): Windows cannot flush a directory
+ *   handle -- opening it succeeds but `fsync` fails with EPERM (some setups
+ *   refuse the open itself with EISDIR). The temp file was still written and
+ *   fsynced and the rename is still atomic, but the durability of the
+ *   directory entry across a host crash is NOT proven on Windows. The receipt
+ *   records this as `directory_fsync: "unsupported_on_platform"` instead of
+ *   claiming a durable rebind (WORK-2026121121).
+ */
+export type DirectoryFsyncOutcome = 'durable' | 'unsupported_on_platform';
+
+const WIN32_UNSUPPORTED_DIRECTORY_SYNC_CODES = new Set(['EPERM', 'EISDIR']);
+
+/**
+ * True only for a coded EPERM/EISDIR from a DIRECTORY open or fsync on win32.
+ * Anything else -- other platforms, other codes, uncoded or injected errors --
+ * is not "unsupported" and keeps propagating.
+ */
+function isUnsupportedDirectorySync(error: unknown, platform: NodeJS.Platform): boolean {
+  if (platform !== 'win32' || typeof error !== 'object' || error === null) return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  return typeof code === 'string' && WIN32_UNSUPPORTED_DIRECTORY_SYNC_CODES.has(code);
+}
+
+export function atomicWrite(
+  target: string,
+  content: string,
+  ops: AtomicWriteOps = nodeAtomicWriteOps,
+  platform: NodeJS.Platform = process.platform,
+): DirectoryFsyncOutcome {
   const dir = path.dirname(target);
   const temp = path.join(dir, `.${path.basename(target)}.rebind-${process.pid}.tmp`);
   const handle = ops.openSync(temp, 'w');
@@ -1412,12 +1453,28 @@ export function atomicWrite(target: string, content: string, ops: AtomicWriteOps
   // restores the original bytes and reports the failure. The rename has already
   // taken effect in the page cache, so restoring is still meaningful; what is
   // withheld is only the unearned success claim.
-  const dirHandle = ops.openSync(dir, 'r');
+  //
+  // The one exception is win32, where a directory cannot be fsynced at all
+  // (EPERM; EISDIR on open). That is recorded as unsupported_on_platform --
+  // never as durable -- and every other failure, including the close, still
+  // propagates. On every other platform this path is unchanged.
+  let dirHandle: number;
+  try {
+    dirHandle = ops.openSync(dir, 'r');
+  } catch (error) {
+    if (isUnsupportedDirectorySync(error, platform)) return 'unsupported_on_platform';
+    throw error;
+  }
+  let outcome: DirectoryFsyncOutcome = 'durable';
   try {
     ops.fsyncSync(dirHandle);
+  } catch (error) {
+    if (!isUnsupportedDirectorySync(error, platform)) throw error;
+    outcome = 'unsupported_on_platform';
   } finally {
     ops.closeSync(dirHandle);
   }
+  return outcome;
 }
 
 /**
@@ -1550,6 +1607,9 @@ export function rebindProofBundle(
 
   const written: Array<{ abs: string; rel: string; before: string }> = [];
   let failing: { abs: string; rel: string; before: string } | null = null;
+  // Set when a forward write could not fsync its directory on win32; recorded
+  // in the applied receipt only (rollback writes are not a durability claim).
+  let directoryFsyncUnsupported = false;
   try {
     for (const entry of planned) {
       if (entry.before === entry.next) continue;
@@ -1563,7 +1623,7 @@ export function rebindProofBundle(
         if (options.simulatePartialWrite) deps.writeFile(entry.abs, entry.next.slice(0, 10));
         throw new Error(`simulated write failure for ${entry.rel}`);
       }
-      deps.writeFile(entry.abs, entry.next);
+      if (deps.writeFile(entry.abs, entry.next) === 'unsupported_on_platform') directoryFsyncUnsupported = true;
       written.push(failing);
       failing = null;
     }
@@ -1604,7 +1664,12 @@ export function rebindProofBundle(
     };
   }
 
-  return { ...base, ok: true, code: 'proof_rebind_applied' };
+  return {
+    ...base,
+    ok: true,
+    code: 'proof_rebind_applied',
+    ...(directoryFsyncUnsupported ? { directory_fsync: 'unsupported_on_platform' as const } : {}),
+  };
 }
 
 async function main(): Promise<void> {
