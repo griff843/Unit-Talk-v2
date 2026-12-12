@@ -474,3 +474,35 @@ test('generatePRReviewPacket preserves packet shape for prompt consumers', async
   ]);
   assert.strictEqual(packet.merge_order_notes, 'No open lanes share overlapping files.');
 });
+
+
+test('packet honors only the latest authenticated exact-head scope override', async () => {
+  const sha = 'a'.repeat(40);
+  const permitted = '.github/workflows/evidence-bundle-validate.yml';
+  const sibling = '.github/workflows/unapproved.yml';
+  const comment = (path: string, head = sha, number = 1057, issue = 'UTV2-1057') =>
+    ['SCOPE_OVERRIDE: APPROVED', 'schema: scope-override/v1', `Issue: ${issue}`, `PR: #${number}`,
+      `Head-SHA: ${head}`, 'Paths:', `- ${path}`, 'Reason: reviewed scope'].join('\n');
+  const human = { login: 'griff843', type: 'User' };
+  const input = createInput();
+  input.head_ref = sha;
+  input.prebuilt!.pull_request.headRefOid = sha;
+  input.prebuilt!.pull_request.files.push({ path: permitted }, { path: sibling });
+  input.prebuilt!.scope_comments = [
+    { user: human, body: comment(sibling) },
+    { user: human, body: comment(permitted) },
+    { user: { login: 'someone-else', type: 'User' }, body: comment(sibling) },
+    { user: { login: 'griff843', type: 'Bot' }, body: comment(sibling) },
+    { user: human, body: comment(sibling, 'b'.repeat(40)) },
+    { user: human, body: comment(sibling, sha, 1058) },
+    { user: human, body: comment(sibling, sha, 1057, 'WORK-123') },
+    { user: human, body: comment(sibling).replace('- ', '') },
+    { user: human, body: comment(sibling) + '\nPR: #1057' },
+  ];
+  const packet = await generatePRReviewPacket(input);
+  assert.deepEqual(packet.out_of_scope_files, [sibling]);
+  assert.ok(packet.allowed_file_scope.includes(permitted));
+  input.head_ref = 'b'.repeat(40);
+  const stale = await generatePRReviewPacket(input);
+  assert.deepEqual(stale.out_of_scope_files, [permitted, sibling]);
+});
