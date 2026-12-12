@@ -1,12 +1,17 @@
-name: Ephemeral DB proof (advisory)
+name: Ephemeral DB proof
 
-# WORK-2026120704 — isolated per-PR database proof, run ALONGSIDE the existing
-# merge gate. It is not a required check and changes nothing about `verify`,
-# which still binds to the shared staging proof. (A 2026-12-07 outage-time
-# amendment that made it verify's required DB proof was withdrawn the same day
-# on the owner's direction to run the pilot beside the existing gates and not
-# change what blocks a merge. `workflow_call` stays so that a separately
-# reviewed promotion change can call this workflow unchanged.)
+# WORK-2026120704 — isolated per-PR database proof.
+#
+# WORK-2026121111 — promoted, on the owner's 2026-12-11 ruling: on pull requests
+# this is `verify`'s required DB proof. ci.yml calls this workflow (workflow_call)
+# for every pull_request, `verify` needs that call (so all four jobs below must
+# succeed), and `verify` re-checks the fresh and upgrade receipts with
+# `ephemeral-proof.ts verify-receipt`. Pushes to main keep the shared staging
+# proof (`staging-db-proof` in ci.yml). This workflow therefore has no
+# pull_request trigger of its own: a second, standalone run would only duplicate
+# the required one. On main it still runs standalone, as advisory evidence.
+# (The 2026-12-07 outage-time promotion was withdrawn the same day; this is the
+# separately reviewed promotion its header called for.)
 #
 # Every job starts its own Supabase stack on the GitHub runner (`supabase
 # start`), so its API is a literal loopback address. No job binds an
@@ -21,12 +26,13 @@ name: Ephemeral DB proof (advisory)
 #              the migrations added since, then
 #              the same suites. Runs on every change, migrations or not.
 #   Both legs are regression-gated by scripts/ci/ephemeral-db/baseline.json: a
-#   suite listed as must_pass that stops passing fails the (advisory) job.
+#   suite listed as must_pass that stops passing, or a live suite listed in
+#   neither must_pass nor known_gaps, fails the job. Each leg also writes a
+#   hash-sealed receipt-<leg>.json that `verify` re-checks.
 #   upgrade-mutation-check — proves the upgrade leg catches a breaking migration
 #              that a fresh install accepts
 #   cancel-drill — cancellation-recovery acceptance drill
 on:
-  pull_request:
   push:
     # The work-order branch runs it before its PR exists (lane-start precedes the PR).
     branches: [main, 'claude/work-2026120704-**']
@@ -358,4 +364,5 @@ jobs:
         with:
           name: ephemeral-db-proof-cancel-drill-${{ github.run_id }}-${{ github.run_attempt }}
           path: .out/ephemeral
+          if-no-files-found: error
           retention-days: 30
