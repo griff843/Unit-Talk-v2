@@ -676,7 +676,13 @@ test('UTV2-1756 WRITE-FAILURE: a real OS write failure exits nonzero rather than
   );
 
   const drive = (writeTarget: string) =>
-    spawnSync('pnpm', ['exec', 'tsx', driver, writeTarget], { cwd: process.cwd(), encoding: 'utf8' });
+    // tsx's CLI module run by this node: a shell-less spawnSync('pnpm') cannot start
+    // pnpm's .cmd shim on Windows (WORK-2026121103).
+    spawnSync(
+      process.execPath,
+      [path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), driver, writeTarget],
+      { cwd: process.cwd(), encoding: 'utf8' },
+    );
 
   // Control FIRST, writing to the parked file it was read from. If this fails
   // the harness is broken and the failure arm below would prove nothing.
