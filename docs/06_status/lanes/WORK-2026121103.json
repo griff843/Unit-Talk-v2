@@ -1,0 +1,50 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121103",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121103-b3-windows-test-fixes",
+  "branch": "claude/work-2026121103-b3-windows-test-fixes",
+  "base_branch": "main",
+  "commit_sha": "9662b8155ffa636132fa9ebff8985dfaa8299a36",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1916",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121103.md",
+    ".ops/work/WORK-2026121104.md",
+    ".ops/work/WORK-2026121105.md",
+    ".ops/work/WORK-2026121106.md",
+    "scripts/ops/lane-finalize.test.ts",
+    "scripts/ops/lane-start.test.ts",
+    "scripts/ops/lease-registry.test.ts",
+    "scripts/ops/merge-wrapper.test.ts",
+    "scripts/ops/ops-merge-wrapper.test.ts",
+    "scripts/ops/reconcile.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "done",
+  "started_at": "2026-12-12T00:03:09.058Z",
+  "heartbeat_at": "2026-12-12T06:18:23.648Z",
+  "closed_at": "2026-12-12T06:18:23.648Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121103-b3-windows-test-fixes.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-12T06:18:21.118Z",
+      "verdict": "pass",
+      "merge_sha": "9662b8155ffa636132fa9ebff8985dfaa8299a36",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "C:/Dev/Unit-Talk-v2/.out/worktrees/claude__work-2026121103-b3-windows-test-fixes",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

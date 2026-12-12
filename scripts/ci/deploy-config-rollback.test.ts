@@ -130,6 +130,14 @@ test('rollback.sh restores the configuration snapshot for the tag it rolls back 
   );
 });
 
+/**
+ * Windows has no POSIX permission bits: chmod 0600 reads back as 0666 there, so
+ * the mode assertions run only on POSIX. The deploy host is Linux, and Linux CI
+ * keeps them (decision recorded on #1908; WORK-2026121117). Every byte-level
+ * assertion still runs on Windows.
+ */
+const POSIX_MODES = process.platform !== 'win32';
+
 test('snapshot then rollback restores the exact bytes and mode that were overwritten', () => {
   const dir = mkdtempSync(join(tmpdir(), 'utv2-1834-'));
   const outgoingTag = 'e48106fc0000000000000000000000000000abcd';
@@ -157,7 +165,7 @@ test('snapshot then rollback restores the exact bytes and mode that were overwri
     for (const name of CONFIG_FILES) {
       const snapPath = join(dir, `${name}.${outgoingTag}`);
       assert.equal(readFileSync(snapPath, 'utf8'), original[name], `${name} snapshot must be byte-identical`);
-      assert.equal(statSync(snapPath).mode & 0o777, 0o600, `${name} snapshot must be mode 0600`);
+      if (POSIX_MODES) assert.equal(statSync(snapPath).mode & 0o777, 0o600, `${name} snapshot must be mode 0600`);
     }
 
     // 2. Simulate the deploy overwriting every env file in place, exactly as the
@@ -192,7 +200,9 @@ test('snapshot then rollback restores the exact bytes and mode that were overwri
         original[name],
         `${name} must be restored to the configuration that ran with ${outgoingTag}`,
       );
-      assert.equal(statSync(join(dir, name)).mode & 0o777, 0o600, `${name} must be restored as mode 0600`);
+      if (POSIX_MODES) {
+        assert.equal(statSync(join(dir, name)).mode & 0o777, 0o600, `${name} must be restored as mode 0600`);
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

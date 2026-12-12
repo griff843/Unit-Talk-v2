@@ -829,9 +829,23 @@ test('possibly_corrupted is derived from final checksums, not from whether resto
  * else goes through node's fs, so the ordering under test is the production
  * ordering, not a re-implementation of it.
  */
-function faultyOps(fault: { on: 'dir-open' | 'dir-fsync' }): { ops: AtomicWriteOps; calls: string[] } {
+type DirFault = 'dir-open' | 'dir-fsync' | 'dir-close' | 'file-fsync' | 'none';
+
+/**
+ * The directory handle is SIMULATED, never a real directory fd: Windows cannot
+ * fsync a real directory handle (EPERM), so a real one made these tests fail on
+ * Windows before the injected fault fired (WORK-2026121121). `error` is what the
+ * fault throws -- an uncoded Error by default, or a coded errno-style error.
+ */
+function faultyOps(
+  fault: { on: DirFault; error?: () => Error },
+): { ops: AtomicWriteOps; calls: string[] } {
   const calls: string[] = [];
   const dirHandles = new Set<number>();
+  let nextDirHandle = -100;
+  const fail = (what: string): never => {
+    throw fault.error ? fault.error() : new Error(`simulated directory ${what} failure`);
+  };
   return {
     calls,
     ops: {
@@ -840,20 +854,33 @@ function faultyOps(fault: { on: 'dir-open' | 'dir-fsync' }): { ops: AtomicWriteO
         const isDir = fs.existsSync(target) && fs.statSync(target).isDirectory();
         if (isDir) {
           calls.push('dir-open');
-          if (fault.on === 'dir-open') throw new Error('simulated directory open failure');
+          if (fault.on === 'dir-open') fail('open');
+          const handle = nextDirHandle--;
+          dirHandles.add(handle);
+          return handle;
         }
-        const fd = fs.openSync(target, flags);
-        if (isDir) dirHandles.add(fd);
-        return fd;
+        return fs.openSync(target, flags);
       },
       writeFileSync: (fd, data, encoding) => { calls.push('write'); fs.writeFileSync(fd, data, encoding); },
       fsyncSync: (fd) => {
         const isDir = dirHandles.has(fd);
         calls.push(isDir ? 'dir-fsync' : 'file-fsync');
-        if (isDir && fault.on === 'dir-fsync') throw new Error('simulated directory fsync failure');
+        if (isDir) {
+          if (fault.on === 'dir-fsync') fail('fsync');
+          return;
+        }
+        if (fault.on === 'file-fsync') fail('file fsync');
         fs.fsyncSync(fd);
       },
-      closeSync: (fd) => { calls.push(dirHandles.has(fd) ? 'dir-close' : 'file-close'); fs.closeSync(fd); },
+      closeSync: (fd) => {
+        if (dirHandles.has(fd)) {
+          calls.push('dir-close');
+          if (fault.on === 'dir-close') fail('close');
+          return;
+        }
+        calls.push('file-close');
+        fs.closeSync(fd);
+      },
       renameSync: (from, to) => { calls.push('rename'); fs.renameSync(from, to); },
       unlinkSync: (target) => { calls.push('unlink'); fs.unlinkSync(target); },
     },
