@@ -1,0 +1,245 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121107
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121107
+  objective: '`getOperatorPerformance` returns `segments.sport`, `segments.market`
+    and `segments.scoreBand`, each a partition of the same window rows that
+    `aggregate` summarizes, built with `summarizeOperatorPerformance`. Missing
+    values get an explicit bucket ("Sport not recorded", "Market not recorded",
+    "No promotion score"), never a silent drop. Each partition is reconciled
+    against the aggregate with the same checks the capper partition already
+    uses, and the read throws (the page renders its degraded state) if one does
+    not reconcile. `/performance` renders a "Segment analysis" card listing each
+    segment row with record, net units, and every rate with its N and the
+    existing "volume gate not configured" marking. Track Only rows remain
+    labeled as internal evidence (the page already states this).'
+  acceptance_criteria:
+    - "Unit test (loopback Supabase harness in `performance-cohort.test.ts`):
+      segments by sport, market and score band partition the aggregate (totals,
+      W/L/P, voids, unsettled, units), missing values land in the explicit
+      bucket, and a score of exactly 100 lands in the top band."
+    - "Mutation check: dropping rows from one segment bucket makes the
+      reconciliation throw (tested)."
+    - "`pnpm --filter @unit-talk/command-center test`, `pnpm lint`, `pnpm
+      type-check` pass locally; full `verify` green on CI."
+    - "No new Supabase reads: segments come from the rows already read for the
+      aggregate (§5.7)."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121107 — Command Center performance: segment analysis by sport,
+      market and score band
+
+      Tier: T3 · Lane type: delivery-ui · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design. Id checked free on
+      2026-12-11 against `.ops/work/`, `origin` branches and PR titles (#1906
+      collision notice).
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-11 (via the product-delivery session): "Continue the
+      existing authoritative roadmaps." "Do not wait for the complete
+      engineering reset before implementing eligible product functionality."
+
+      - `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` (sole Command
+      Center product authority):
+        - §14.1 / §14.3: "Segmentation by sport, market and time window" — band 2.
+        - §15.1: "Performance by distribution mode, source, sport, market and score band" — band 2.
+        - §4.6: "Segment analysis — Performance by sport, market, source, distribution mode, score band" — band 2.
+        - §4.7: one implementation per view. `/performance` (`getOperatorPerformance`) is the existing reconciled performance record with distribution-mode split and window selector, so the segments are added there, not as a second implementation on `/intelligence/roi`.
+        - §5.5 / §15.2: every rate carries its N; partitions reconcile against the aggregate or the surface refuses.
+
+      ## Why this slice
+
+
+      Production read-only, 2026-12-11: every governed pick (17) is Track Only,
+      so the published-only `/intelligence/roi` segments are empty, while
+      `/performance` already shows the Track Only record. The current mission
+      goal is quantity and diversity of real Track Only lifecycles; a
+      sport/market/score-band breakdown of that record is the operator's direct
+      measure of diversity and of where results come from.
+
+
+      ## Tier rationale (T3)
+
+
+      Read-only display over the existing reconciled cohort, inside one app
+      (`apps/command-center`), reusing
+      `computeStats`/`summarizeOperatorPerformance` unchanged. No write path,
+      API, schema, migration, contract, domain, routing or delivery change;
+      mechanical tier floor is T3. Safeguards, matching the 2026-12-11 PM ruling
+      for T3 lanes admitted with `--skip PB2`:
+
+      1. Full `verify` green on Linux CI at the exact head.
+
+      2. A clean exact-head Codex review.
+
+      3. An independent review by a fresh subagent that did not write the
+      change, posted on the PR.
+
+
+      ## Not in scope
+
+
+      - Volume-gate thresholds (undefined in the contract; an owner product
+      decision).
+
+      - Custom date ranges, window comparison and trend over time
+      (WORK-2026121108).
+
+      - `/intelligence/roi` published-cohort segments and CLV (band 4).
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121107.md`
+
+      - `apps/command-center/src/lib/data/operator-performance.ts`
+
+      - `apps/command-center/src/lib/data/performance-cohort.test.ts`
+
+      - `apps/command-center/src/lib/data/analytics.ts`
+
+      - `apps/command-center/src/app/performance/page.tsx`
+  source:
+    kind: local-description
+    issue_url: file:.ops\work\WORK-2026121107.md
+    title: "WORK-2026121107 — Command Center performance: segment analysis by sport,
+      market and score band"
+    description: >-
+      # WORK-2026121107 — Command Center performance: segment analysis by sport,
+      market and score band
+
+
+      Tier: T3 · Lane type: delivery-ui · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design. Id checked free on
+      2026-12-11 against `.ops/work/`, `origin` branches and PR titles (#1906
+      collision notice).
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-11 (via the product-delivery session): "Continue the
+      existing authoritative roadmaps." "Do not wait for the complete
+      engineering reset before implementing eligible product functionality."
+
+      - `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` (sole Command
+      Center product authority):
+        - §14.1 / §14.3: "Segmentation by sport, market and time window" — band 2.
+        - §15.1: "Performance by distribution mode, source, sport, market and score band" — band 2.
+        - §4.6: "Segment analysis — Performance by sport, market, source, distribution mode, score band" — band 2.
+        - §4.7: one implementation per view. `/performance` (`getOperatorPerformance`) is the existing reconciled performance record with distribution-mode split and window selector, so the segments are added there, not as a second implementation on `/intelligence/roi`.
+        - §5.5 / §15.2: every rate carries its N; partitions reconcile against the aggregate or the surface refuses.
+
+      ## Why this slice
+
+
+      Production read-only, 2026-12-11: every governed pick (17) is Track Only,
+      so the published-only `/intelligence/roi` segments are empty, while
+      `/performance` already shows the Track Only record. The current mission
+      goal is quantity and diversity of real Track Only lifecycles; a
+      sport/market/score-band breakdown of that record is the operator's direct
+      measure of diversity and of where results come from.
+
+
+      ## Tier rationale (T3)
+
+
+      Read-only display over the existing reconciled cohort, inside one app
+      (`apps/command-center`), reusing
+      `computeStats`/`summarizeOperatorPerformance` unchanged. No write path,
+      API, schema, migration, contract, domain, routing or delivery change;
+      mechanical tier floor is T3. Safeguards, matching the 2026-12-11 PM ruling
+      for T3 lanes admitted with `--skip PB2`:
+
+      1. Full `verify` green on Linux CI at the exact head.
+
+      2. A clean exact-head Codex review.
+
+      3. An independent review by a fresh subagent that did not write the
+      change, posted on the PR.
+
+
+      ## Objective
+
+
+      `getOperatorPerformance` returns `segments.sport`, `segments.market` and
+      `segments.scoreBand`, each a partition of the same window rows that
+      `aggregate` summarizes, built with `summarizeOperatorPerformance`. Missing
+      values get an explicit bucket ("Sport not recorded", "Market not
+      recorded", "No promotion score"), never a silent drop. Each partition is
+      reconciled against the aggregate with the same checks the capper partition
+      already uses, and the read throws (the page renders its degraded state) if
+      one does not reconcile. `/performance` renders a "Segment analysis" card
+      listing each segment row with record, net units, and every rate with its N
+      and the existing "volume gate not configured" marking. Track Only rows
+      remain labeled as internal evidence (the page already states this).
+
+
+      ## Acceptance Criteria
+
+
+      - Unit test (loopback Supabase harness in `performance-cohort.test.ts`):
+      segments by sport, market and score band partition the aggregate (totals,
+      W/L/P, voids, unsettled, units), missing values land in the explicit
+      bucket, and a score of exactly 100 lands in the top band.
+
+      - Mutation check: dropping rows from one segment bucket makes the
+      reconciliation throw (tested).
+
+      - `pnpm --filter @unit-talk/command-center test`, `pnpm lint`, `pnpm
+      type-check` pass locally; full `verify` green on CI.
+
+      - No new Supabase reads: segments come from the rows already read for the
+      aggregate (§5.7).
+
+
+      ## Not in scope
+
+
+      - Volume-gate thresholds (undefined in the contract; an owner product
+      decision).
+
+      - Custom date ranges, window comparison and trend over time
+      (WORK-2026121108).
+
+      - `/intelligence/roi` published-cohort segments and CLV (band 4).
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121107.md`
+
+      - `apps/command-center/src/lib/data/operator-performance.ts`
+
+      - `apps/command-center/src/lib/data/performance-cohort.test.ts`
+
+      - `apps/command-center/src/lib/data/analytics.ts`
+
+      - `apps/command-center/src/app/performance/page.tsx`
+    captured_at: 2026-12-11T15:25:24.178Z
+    description_sha256: 6ac5030ef351f55c1cc9bbcb62a3dbd34b2af6da461cc52b157b1fb0f367b3f7
+  contract_hash: aa3061c8270f12830ee9df306a346075aa03f36610f29886140f6e05c9adad39

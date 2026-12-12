@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121107",
+  "lane_type": "delivery-ui",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121107-performance-segments",
+  "branch": "claude/work-2026121107-performance-segments",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1909",
+  "files_changed": [],
+  "file_scope_lock": [
+    "apps/command-center/src/app/performance/page.tsx",
+    "apps/command-center/src/lib/data/analytics.ts",
+    "apps/command-center/src/lib/data/operator-performance.ts",
+    "apps/command-center/src/lib/data/performance-cohort.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "in_review",
+  "started_at": "2026-12-11T15:28:43.051Z",
+  "heartbeat_at": "2026-12-11T15:33:50.361Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121107-performance-segments.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "C:/Dev/Unit-Talk-v2/.out/worktrees/claude__work-2026121107-performance-segments",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
