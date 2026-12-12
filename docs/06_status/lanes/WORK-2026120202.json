@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120202",
+  "lane_type": "hygiene",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026120202-ops-brief-windows-tests",
+  "branch": "claude/work-2026120202-ops-brief-windows-tests",
+  "base_branch": "main",
+  "commit_sha": "ed1d441d9af0c7976c3eca4c7104593405730308",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1866",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026120202.md",
+    "scripts/ops-brief.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "done",
+  "started_at": "2026-12-02T05:57:23.653Z",
+  "heartbeat_at": "2026-12-03T05:28:47.387Z",
+  "closed_at": "2026-12-03T05:28:47.387Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026120202-ops-brief-windows-tests.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-03T05:28:45.249Z",
+      "verdict": "pass",
+      "merge_sha": "ed1d441d9af0c7976c3eca4c7104593405730308",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "C:/Dev/Unit-Talk-v2/.out/worktrees/claude__work-2026120202-ops-brief-windows-tests",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121120",
+  "lane_type": "hygiene",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121120-workflow-yaml-lf",
+  "branch": "claude/work-2026121120-workflow-yaml-lf",
+  "base_branch": "main",
+  "commit_sha": "3c29b7378ac6db11e5d31453395553b1ce59f56b",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1917",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".gitattributes",
+    ".ops/work/WORK-2026121120.md"
+  ],
+  "expected_proof_paths": [],
+  "status": "done",
+  "started_at": "2026-12-12T01:01:47.626Z",
+  "heartbeat_at": "2026-12-12T04:23:46.026Z",
+  "closed_at": "2026-12-12T04:23:46.026Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121120-workflow-yaml-lf.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-12T04:23:43.985Z",
+      "verdict": "pass",
+      "merge_sha": "3c29b7378ac6db11e5d31453395553b1ce59f56b",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "C:/Dev/Unit-Talk-v2/.out/worktrees/claude__work-2026121120-workflow-yaml-lf",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

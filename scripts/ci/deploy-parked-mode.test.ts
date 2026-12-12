@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
 const DEPLOY_WORKFLOW_PATH = resolve(process.cwd(), '.github/workflows/deploy.yml');
-const deployWorkflowSource = readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8');
+// A core.autocrlf=true checkout (Git for Windows default) stores the workflow as
+// CRLF; GitHub runs the LF blob. Normalise so the audited text is the shipped text.
+const deployWorkflowSource = readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8').replace(/\r\n/g, '\n');
 
 for (const jobId of ['canary', 'promote']) {
   test(`UTV2-1962 ${jobId} preserves the selected Trial role and omits an unconfigured role`, () => {
@@ -742,11 +744,16 @@ function runScriptWithMocks(
   try {
     writeFakeSsh(dir, sshRules);
     writeFakeCurl(dir, KILL_SWITCH_BOTH_ENGAGED);
-    const result = spawnSync('bash', ['-e', '-c', script], {
+    // Run the step from a file, as Actions does (`bash -e {0}`). Passing the
+    // ~13 KB script as a `-c` argument is truncated at ~8 KB by the Windows /
+    // MSYS command line, which bash then reports as a syntax error.
+    const scriptPath = join(dir, 'step.sh');
+    writeFileSync(scriptPath, script);
+    const result = spawnSync('bash', ['-e', scriptPath], {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        PATH: `${dir}:${process.env.PATH}`,
+        PATH: `${dir}${delimiter}${process.env.PATH}`,
         SYNDICATE_MACHINE_MODE: 'parked',
         ...BASE_ENV,
         ...extraEnv,

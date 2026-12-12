@@ -21,6 +21,18 @@ name: Readiness Ledger Refresh
 # to the operational lane that owns the outage. This job goes red only when the
 # OBSERVER is broken (could not read, could not publish, could not prove).
 #
+# WORK-2026120602 — the ledger is published OFF main by default. Committing it to
+# main every 6h left main's tip a `[skip ci]` commit (so "CI verify green on main
+# HEAD" could never pass) and pushed every open pull request "behind" main with no
+# code change. The publisher (scripts/ops/readiness-ledger-store.ts) now writes a
+# ledger-only commit to the dedicated branch `ops/readiness-ledger`; main does not
+# move. Consumers read through `pnpm exec tsx scripts/ops/readiness-ledger-store.ts show`, which takes the
+# newer of the branch copy and the copy committed on main.
+#
+# ROLLBACK (restores commit-to-main exactly as before): set the repository
+# variable READINESS_LEDGER_TARGET=main, or revert the PR that introduced this
+# paragraph. Unset/`branch` is the off-main default; any other value fails the run.
+#
 # Read-only against production: the generator's only database surface is the
 # read-only wrapper in scripts/ops/readiness-refresh.ts. Not pull-request
 # triggered — see scripts/ci/workflow-production-credential-guard.ts.
@@ -41,6 +53,8 @@ concurrency:
 
 env:
   LEDGER_PATH: docs/06_status/readiness/readiness-score.json
+  # `branch` (default) → publish to ops/readiness-ledger; `main` → rollback.
+  READINESS_LEDGER_TARGET: ${{ vars.READINESS_LEDGER_TARGET || 'branch' }}
   ALERT_TITLE: 'Readiness ledger: observer failure or stale artifact'
 
 jobs:
@@ -80,12 +94,19 @@ jobs:
           # persistence assertion: the first proves every dimension was observed
           # inside this run, the second proves the file actually changed.
           echo "RUN_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-          if [ -f "$LEDGER_PATH" ]; then
-            cp "$LEDGER_PATH" /tmp/readiness-previous.json
-            echo "Previous ledger generated_at: $(jq -r '.generated_at' "$LEDGER_PATH")"
-          else
-            echo "No previous ledger present."
-          fi
+          # The previous ledger is the newest published copy — ledger branch or
+          # main — not just the file in this checkout of main.
+          # Exit 1 means no ledger anywhere (first run). Exit 2 is a baseline
+          # integrity failure (a publication ref without the ledger) and fails closed.
+          set +e
+          pnpm --silent exec tsx scripts/ops/readiness-ledger-store.ts show --out /tmp/readiness-previous.json
+          SHOW_EXIT=$?
+          set -e
+          case "$SHOW_EXIT" in
+            0) echo "Previous ledger generated_at: $(jq -r '.generated_at' /tmp/readiness-previous.json)" ;;
+            1) rm -f /tmp/readiness-previous.json; echo "No previous ledger present." ;;
+            *) echo "::error::Readiness ledger baseline integrity failure (exit $SHOW_EXIT)."; exit "$SHOW_EXIT" ;;
+          esac
 
       - name: Measure production readiness (read-only)
         env:
@@ -96,41 +117,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pnpm ops:readiness-refresh
 
-      - name: Commit and push the refreshed ledger
+      - name: Publish the refreshed ledger
         shell: bash
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "$LEDGER_PATH"
-          if git diff --cached --quiet; then
-            # Not swallowed: the persistence assertion below fails on an
-            # unchanged ledger. Exiting 0 here keeps that the reported reason.
-            echo "::warning::Generator produced a byte-identical ledger; the persistence assertion will fail."
-            exit 0
-          fi
-          git commit -m "ops(readiness): refresh ledger [skip ci]"
-          for attempt in 1 2 3; do
-            if git push; then
-              echo "Pushed on attempt ${attempt}."
-              exit 0
-            fi
-            echo "Push attempt ${attempt} failed; rebasing on origin/main and retrying."
-            git fetch origin main
-            git rebase origin/main
-          done
-          echo "::error title=readiness refresh could not publish::git push failed three times; the measurement exists only in this workspace."
-          exit 1
+          # Publishes $LEDGER_PATH to the target ref (ops/readiness-ledger, or main
+          # on rollback) with a non-force push, retried on rejection, and reads the pushed copy
+          # back from origin into /tmp/readiness-published.json. A byte-identical
+          # ledger is not swallowed: the persistence assertion below fails on it.
+          pnpm exec tsx scripts/ops/readiness-ledger-store.ts publish \
+            --target "$READINESS_LEDGER_TARGET" \
+            --file "$LEDGER_PATH" \
+            --published-out /tmp/readiness-published.json
 
       - name: Prove the measurement is durable and current
         shell: bash
         run: |
           set -euo pipefail
-          # Read the ledger back from origin/main rather than trusting the
-          # workspace copy: "the generator wrote a file" and "the refresh was
-          # published" are different claims, and only the second one matters.
-          git fetch origin main
-          git show "origin/main:${LEDGER_PATH}" > /tmp/readiness-published.json
+          # /tmp/readiness-published.json was read back from the remote ref the
+          # publisher pushed to, not from the workspace: "the generator wrote a
+          # file" and "the refresh was published" are different claims.
+          test -s /tmp/readiness-published.json
           PREVIOUS_ARG=()
           if [ -f /tmp/readiness-previous.json ]; then
             PREVIOUS_ARG=(--previous /tmp/readiness-previous.json)

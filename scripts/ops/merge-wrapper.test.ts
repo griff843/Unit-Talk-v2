@@ -53,7 +53,9 @@ function failRunner(calls: string[][]): CommandRunner {
   };
 }
 
-const PRE_MERGE_AUTH_COMMAND = ['pnpm', 'exec', 'tsx', 'scripts/ops/pre-merge-authorization.ts'];
+// The wrapper builds the script path with path.join, so on Windows it has backslashes (WORK-2026121103).
+const PRE_MERGE_AUTH_SCRIPT = path.join('scripts', 'ops', 'pre-merge-authorization.ts');
+const PRE_MERGE_AUTH_COMMAND = ['pnpm', 'exec', 'tsx', PRE_MERGE_AUTH_SCRIPT];
 
 function isPreMergeAuthorizationCall(command: string, args: string[]): boolean {
   return [command, ...args].slice(0, PRE_MERGE_AUTH_COMMAND.length).every(
@@ -400,7 +402,7 @@ test('wrapper records deferred auto-merge after releasing the lock', () => {
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.code, 'merge_wrapper_deferred');
     assert.deepStrictEqual(calls, [
-      ['pnpm', 'exec', 'tsx', 'scripts/ops/pre-merge-authorization.ts', '--owner', 'griff843', '--repo', 'Unit-Talk-v2', '--pr', '761'],
+      ['pnpm', 'exec', 'tsx', PRE_MERGE_AUTH_SCRIPT, '--owner', 'griff843', '--repo', 'Unit-Talk-v2', '--pr', '761'],
       ['gh', 'pr', 'merge', '761', '--squash', '--auto'],
     ]);
     assert.strictEqual(lock.ok ? lock.lock.status : '', 'released');

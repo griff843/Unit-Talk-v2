@@ -112,3 +112,29 @@ export function isLoopbackTarget(rawUrl: string | undefined): boolean {
   // 127.0.0.0/8 in dotted-quad form.
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u.test(host);
 }
+
+/** WORK-2026120705: the explicit opt-in that marks a run as a disposable-database proof. */
+export const EPHEMERAL_PROOF_OPT_IN_VAR = 'UNIT_TALK_DB_PROOF_TARGET';
+export const EPHEMERAL_PROOF_OPT_IN_VALUE = 'ephemeral-loopback';
+
+/**
+ * WORK-2026120705: true when a live-DB proof may write to this target.
+ *
+ * Two targets qualify, and nothing else:
+ *   1. the approved staging project (exactly `isApprovedStagingTarget`), or
+ *   2. a disposable database on THIS machine: a literal loopback `SUPABASE_URL`
+ *      (`isLoopbackTarget`, so DNS cannot widen it) AND the explicit opt-in
+ *      `UNIT_TALK_DB_PROOF_TARGET=ephemeral-loopback`.
+ *
+ * The opt-in is required so the offline unit suite's `http://127.0.0.1:1`
+ * placeholder is never mistaken for a proof target. Production can never
+ * qualify: it is neither the staging ref nor a loopback address. The caller
+ * passes its environment explicitly; this package reads no ambient state.
+ */
+export function isApprovedLiveProofTarget(
+  supabaseUrl: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (isApprovedStagingTarget(supabaseUrl)) return true;
+  return env[EPHEMERAL_PROOF_OPT_IN_VAR] === EPHEMERAL_PROOF_OPT_IN_VALUE && isLoopbackTarget(supabaseUrl);
+}

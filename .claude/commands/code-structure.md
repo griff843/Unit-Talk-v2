@@ -1,3 +1,7 @@
+---
+description: "Use when changing package/app boundaries, imports between workspaces, or generated files."
+---
+
 # /code-structure
 
 Architectural boundaries for the package/app graph. Canonical reference: `docs/CODEBASE_GUIDE.md`.

@@ -1,3 +1,7 @@
+---
+description: "Use when assembling a T1 evidence bundle (wraps pnpm proof:t1 and checks it against T1 gates)."
+---
+
 # /t1-proof
 
 Assemble a T1 evidence bundle for a bounded change. Wraps `pnpm proof:t1` and verifies the output against T1 gates.
@@ -52,7 +56,7 @@ Confirm at least one T1 trigger applies — if none, flag for re-classification 
 - [ ] `supabase/migrations/` file created or modified
 - [ ] Live routing target changed (`discord:best-bets`, `discord:trader-insights`)
 - [ ] Settlement write path changed (`recordInitialSettlement`, `recordSettlementCorrection`, `recordManualReview`)
-- [ ] `PROGRAM_STATUS.md` routing-state table changed
+- [ ] Delivery kill-switch, containment mode (`syndicate_machine_mode`) or delivery target registry configuration changed
 
 ---
 

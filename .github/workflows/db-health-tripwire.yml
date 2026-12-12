@@ -39,13 +39,17 @@ on:
           Diagnostic only. JSON object of threshold overrides for this run, e.g.
           {"SYSTEM_RUNS_SIZE_THRESHOLD_MB":"1"}. Used to demonstrate that the
           check logic evaluates rather than merely starts. Unknown keys fail the
-          run closed, and any override suppresses the Linear alert so a
+          run closed, and any override suppresses the issue alert so a
           demonstration can never be mistaken for a production finding.
         required: false
         default: ''
 
+# issues: write lets the job's own GITHUB_TOKEN comment tripped checks on the
+# GitHub issue named by the DB_TRIPWIRE_ALERT_ISSUE repository variable
+# (WORK-2026120603; Linear is retired). Nothing else is written anywhere.
 permissions:
   contents: read
+  issues: write
 
 env:
   SYSTEM_RUNS_SIZE_THRESHOLD_MB: '500'
@@ -55,7 +59,10 @@ env:
   GAME_RESULTS_SIZE_THRESHOLD_MB: '300'
   AUTOVACUUM_STALENESS_HOURS: '24'
   STATEMENT_TIMEOUT_RATE_THRESHOLD: '3'
-  TOAST_BLOAT_RATIO_THRESHOLD: '0.8'
+  # Dead-tuple share of each TOAST relation (WORK-2026120603). Replaces the
+  # retired TOAST size-share key, which measured TOAST's share of table size
+  # and reads ~99% on any healthy append-only jsonb archive.
+  TOAST_DEAD_TUPLE_RATIO_THRESHOLD: '0.2'
   TRIPWIRE_RECEIPT_PATH: artifacts/db-health-tripwire-receipt.json
 
 jobs:
@@ -94,7 +101,10 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # GitHub issue number that receives alerts. Unset means no alert
+          # target; the run annotates that instead of posting nowhere.
+          DB_TRIPWIRE_ALERT_ISSUE: ${{ vars.DB_TRIPWIRE_ALERT_ISSUE }}
           TRIPWIRE_THRESHOLD_OVERRIDES: ${{ inputs.threshold_overrides }}
           SYSTEM_RUNS_SIZE_THRESHOLD_MB: ${{ env.SYSTEM_RUNS_SIZE_THRESHOLD_MB }}
           RAW_PAYLOADS_SIZE_THRESHOLD_MB: ${{ env.RAW_PAYLOADS_SIZE_THRESHOLD_MB }}
@@ -103,7 +113,7 @@ jobs:
           GAME_RESULTS_SIZE_THRESHOLD_MB: ${{ env.GAME_RESULTS_SIZE_THRESHOLD_MB }}
           AUTOVACUUM_STALENESS_HOURS: ${{ env.AUTOVACUUM_STALENESS_HOURS }}
           STATEMENT_TIMEOUT_RATE_THRESHOLD: ${{ env.STATEMENT_TIMEOUT_RATE_THRESHOLD }}
-          TOAST_BLOAT_RATIO_THRESHOLD: ${{ env.TOAST_BLOAT_RATIO_THRESHOLD }}
+          TOAST_DEAD_TUPLE_RATIO_THRESHOLD: ${{ env.TOAST_DEAD_TUPLE_RATIO_THRESHOLD }}
         run: pnpm exec tsx scripts/ops/db-health-tripwire.ts --receipt "$TRIPWIRE_RECEIPT_PATH"
 
       # Runs even when the step above failed, so a receipt that was never
