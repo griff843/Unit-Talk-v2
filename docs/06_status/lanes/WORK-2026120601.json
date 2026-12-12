@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120601",
+  "lane_type": "governance",
+  "executor": "codex-cli",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026120601-fresh-setup",
+  "branch": "codex/work-2026120601-fresh-setup",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1899",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".agent-os/config.json",
+    ".agent-os/vendor/lane-state.mjs",
+    ".agent-os/vendor/registry-lock.ts",
+    ".github/workflows/lane-state-writer.yml",
+    ".ops/work/WORK-2026120601.md",
+    "eslint.config.mjs",
+    "scripts/ops/lane-close.test.ts",
+    "scripts/ops/lane-close.ts",
+    "scripts/ops/lane-finalize.ts",
+    "scripts/ops/merge-handover-guard.ts",
+    "scripts/ops/merge-mutex.test.ts",
+    "scripts/ops/merge-mutex.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026120601/diff-summary.md",
+    "docs/06_status/proof/WORK-2026120601/evidence.json",
+    "docs/06_status/proof/WORK-2026120601/verification.md",
+    "docs/06_status/proof/WORK-2026120601/model-routing.json"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-10T05:47:55.457Z",
+  "heartbeat_at": "2026-12-10T06:05:59.997Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026120601-fresh-setup.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-sol-medium",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "medium",
+    "selected_by": "three-brain",
+    "policy_version": "3.0.0"
+  },
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026120601-fresh-setup",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

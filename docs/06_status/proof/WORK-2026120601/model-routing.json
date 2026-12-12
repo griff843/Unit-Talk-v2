@@ -1,0 +1,37 @@
+{
+  "issue_id": "WORK-2026120601",
+  "manifest_schema_version": 2,
+  "model_profile": "codex-sol-medium",
+  "model": "gpt-6.1-sol",
+  "reasoning_effort": "medium",
+  "policy_version": "3.0.0",
+  "codex_cli_version": "codex-cli 0.170.0",
+  "legacy_compatibility_used": false,
+  "override_used": false,
+  "override_authorized_by": null,
+  "codex_exit_code": 0,
+  "prompt_bytes": 14488,
+  "estimated_prompt_tokens": 3622,
+  "wall_time_ms": 277935,
+  "generated_at": "2026-12-10T12:47:58.113Z",
+  "routing_source": "declared",
+  "observation": {
+    "status": "observed",
+    "reason": null,
+    "session_id": "01a25ffa-cb5d-7523-b811-924a1c859318",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "medium",
+    "cli_version": "0.170.0",
+    "turns": 1,
+    "token_usage": {
+      "input_tokens": 1733058,
+      "cached_input_tokens": 1649024,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 6441,
+      "reasoning_output_tokens": 1419,
+      "total_tokens": 1739499
+    },
+    "unavailable_fields": [],
+    "mismatched_fields": []
+  }
+}

@@ -1,0 +1,283 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026120601
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026120601
+  objective: "Install the shared lane-state writer and client so that the laptop's
+    local registry can lend one partition to hosted lanes (delegated mode).
+    Authority starts and stays **local**: the state branch, created on the first
+    request, names the laptop registry as the authority. Shared admission opens
+    only inside a partition that the laptop delegates, and the merge lock is
+    never lent."
+  acceptance_criteria:
+    - "`eslint.config.mjs` ignores `.agent-os/vendor/**`. The bundle is
+      generated and hash-checked, and linting it fails on unused bundled
+      constants."
+    - "The writer workflow verifies the kit hash and refuses runs from any
+      branch other than main. Evidence: the workflow file plus a post-merge
+      smoke."
+    - The first post-merge request creates `agent-os/lane-state` in local mode
+      under the laptop's registry name. No shared admission is possible until
+      the laptop runs `lanes delegate`.
+    - No change to merge-gate, branch protection, required checks, CODEOWNERS,
+      secrets or production containment.
+    - "`pnpm lint`, `pnpm type-check`, `pnpm test` and `pnpm verify` exit 0."
+    - Isolated tests prove persisted fence refusal, legitimate drain, crash
+      recovery, cross-process handover serialization, and that old cleanup
+      cannot release a replacement lock. Verify both the Unit Talk native path
+      and the pinned Agent-OS guard protocol before considering real handover.
+  guardrails: []
+  non_goals:
+    - Cutover to shared mode, which is a separate Unit Talk PR with Griff's
+      approval.
+    - A ruleset on `agent-os/lane-state`, which is an owner settings change.
+    - Changes to `ops:lane-start`. The local registry stays as it is.
+  required_evidence: []
+  exit_criteria:
+    - PR open with exact-head CI green and T1 proof. Merge only after Griff's
+      final approval.
+  unmapped_sections:
+    - >-
+      WORK-2026120601 — Install the Agent-OS shared lane-state kit, starting in
+      local authority
+
+      Tier: T1 (proposed) · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order. This is a lane/dispatch-system change, so it is a
+      PM architecture decision in its own PR (CLAUDE.md, Operating model).
+      Nothing merges without Griff's approval.
+
+
+      ## Authority
+
+
+      - Agent-OS #38, "Next verification milestone" (2026-12-06): prove one
+      low-risk hosted Unit Talk work order through admission, execution,
+      verification and governed closeout with the laptop offline, using the
+      delegated pilot path.
+
+      - Owner criteria on #38: no Unit Talk authority activation without Griff,
+      no merge-authority change, and a separate merge-time fence check before
+      any cutover.
+
+
+      - Owner-approved scope expansion (2026-12-09): prepare the Unit Talk
+      laptop mutex interlock and verify recovery. Live authority and hosted
+      merge activation remain separate decisions.
+
+
+      ## Changes
+
+
+      - `.agent-os/vendor/lane-state.mjs`: Agent-OS lane-state kit built from
+      griff843/Agent-OS@ffefd6b. sha256
+      `8afa22dfee942f1e5de5777cb4fad2ef3ef69473599ca4257c26453c3c25ca57`.
+      Reproduce with `pnpm kit:build` at that commit.
+
+      - `.github/workflows/lane-state-writer.yml`: the generated single-writer
+      workflow. It is `workflow_dispatch` only, runs only from the default
+      branch with `contents: write`, and checks the kit's sha256 before running
+      it.
+
+      - `.agent-os/config.json`: `lane_state` with:
+        - `authority_actors: ["griff843"]`;
+        - `policy_path: docs/governance/CONCURRENCY_CONFIG.json`, so the writer and local lane-start enforce one policy;
+        - `initial_authority: {mode: local, local_authority: <laptop registry name>}`. The name is the output of `lanes identity` on the laptop and must be filled in before merge.
+
+      - `.agent-os/vendor/registry-lock.ts`: exact copy of
+      `packages/core/src/registry-lock.ts` from `griff843/Agent-OS@ffefd6b` (Git
+      blob `13e3a50a174f12e5d76cd8b42c9702f30bcd6c32`). Unit Talk shares the
+      same lock-file and crashed-process recovery protocol as the writer.
+
+      - Unit Talk’s local mutex uses the canonical control checkout for linked
+      worktrees and shares the writer’s guard while checking the handover fence.
+      Recovery releases only the relevant acquisition and never restores a mutex
+      snapshot.
+
+
+      ## File scope
+
+
+      - `.agent-os/vendor/lane-state.mjs`
+
+      - `.agent-os/config.json`
+
+      - `.github/workflows/lane-state-writer.yml`
+
+      - `eslint.config.mjs` (ignore `.agent-os/vendor/**`: generated,
+      hash-pinned code)
+
+      - `.ops/work/WORK-2026120601.md`
+
+      - `.agent-os/vendor/registry-lock.ts`
+
+      - `scripts/ops/merge-handover-guard.ts`
+
+      - `scripts/ops/merge-mutex.ts`
+
+      - `scripts/ops/merge-mutex.test.ts`
+
+      - `scripts/ops/lane-close.ts` and `scripts/ops/lane-close.test.ts` (mutex
+      rollback only)
+
+      - `scripts/ops/lane-finalize.ts` (guarded mutex cleanup only)
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026120601.md
+    title: WORK-2026120601 — Install the Agent-OS shared lane-state kit, starting in
+      local authority
+    description: >-
+      # WORK-2026120601 — Install the Agent-OS shared lane-state kit, starting
+      in local authority
+
+
+      Tier: T1 (proposed) · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order. This is a lane/dispatch-system change, so it is a
+      PM architecture decision in its own PR (CLAUDE.md, Operating model).
+      Nothing merges without Griff's approval.
+
+
+      ## Authority
+
+
+      - Agent-OS #38, "Next verification milestone" (2026-12-06): prove one
+      low-risk hosted Unit Talk work order through admission, execution,
+      verification and governed closeout with the laptop offline, using the
+      delegated pilot path.
+
+      - Owner criteria on #38: no Unit Talk authority activation without Griff,
+      no merge-authority change, and a separate merge-time fence check before
+      any cutover.
+
+
+      - Owner-approved scope expansion (2026-12-09): prepare the Unit Talk
+      laptop mutex interlock and verify recovery. Live authority and hosted
+      merge activation remain separate decisions.
+
+
+      ## Objective
+
+
+      Install the shared lane-state writer and client so that the laptop's local
+      registry can lend one partition to hosted lanes (delegated mode).
+      Authority starts and stays **local**: the state branch, created on the
+      first request, names the laptop registry as the authority. Shared
+      admission opens only inside a partition that the laptop delegates, and the
+      merge lock is never lent.
+
+
+      ## Changes
+
+
+      - `.agent-os/vendor/lane-state.mjs`: Agent-OS lane-state kit built from
+      griff843/Agent-OS@ffefd6b. sha256
+      `8afa22dfee942f1e5de5777cb4fad2ef3ef69473599ca4257c26453c3c25ca57`.
+      Reproduce with `pnpm kit:build` at that commit.
+
+      - `.github/workflows/lane-state-writer.yml`: the generated single-writer
+      workflow. It is `workflow_dispatch` only, runs only from the default
+      branch with `contents: write`, and checks the kit's sha256 before running
+      it.
+
+      - `.agent-os/config.json`: `lane_state` with:
+        - `authority_actors: ["griff843"]`;
+        - `policy_path: docs/governance/CONCURRENCY_CONFIG.json`, so the writer and local lane-start enforce one policy;
+        - `initial_authority: {mode: local, local_authority: <laptop registry name>}`. The name is the output of `lanes identity` on the laptop and must be filled in before merge.
+
+      - `.agent-os/vendor/registry-lock.ts`: exact copy of
+      `packages/core/src/registry-lock.ts` from `griff843/Agent-OS@ffefd6b` (Git
+      blob `13e3a50a174f12e5d76cd8b42c9702f30bcd6c32`). Unit Talk shares the
+      same lock-file and crashed-process recovery protocol as the writer.
+
+      - Unit Talk’s local mutex uses the canonical control checkout for linked
+      worktrees and shares the writer’s guard while checking the handover fence.
+      Recovery releases only the relevant acquisition and never restores a mutex
+      snapshot.
+
+
+      ## Acceptance Criteria
+
+
+      - `eslint.config.mjs` ignores `.agent-os/vendor/**`. The bundle is
+      generated and hash-checked, and linting it fails on unused bundled
+      constants.
+
+
+      - The writer workflow verifies the kit hash and refuses runs from any
+      branch other than main. Evidence: the workflow file plus a post-merge
+      smoke.
+
+      - The first post-merge request creates `agent-os/lane-state` in local mode
+      under the laptop's registry name. No shared admission is possible until
+      the laptop runs `lanes delegate`.
+
+      - No change to merge-gate, branch protection, required checks, CODEOWNERS,
+      secrets or production containment.
+
+      - `pnpm lint`, `pnpm type-check`, `pnpm test` and `pnpm verify` exit 0.
+
+
+      - Isolated tests prove persisted fence refusal, legitimate drain, crash
+      recovery, cross-process handover serialization, and that old cleanup
+      cannot release a replacement lock. Verify both the Unit Talk native path
+      and the pinned Agent-OS guard protocol before considering real handover.
+
+
+      ## Out of scope
+
+
+      - Cutover to shared mode, which is a separate Unit Talk PR with Griff's
+      approval.
+
+      - A ruleset on `agent-os/lane-state`, which is an owner settings change.
+
+      - Changes to `ops:lane-start`. The local registry stays as it is.
+
+
+      ## File scope
+
+
+      - `.agent-os/vendor/lane-state.mjs`
+
+      - `.agent-os/config.json`
+
+      - `.github/workflows/lane-state-writer.yml`
+
+      - `eslint.config.mjs` (ignore `.agent-os/vendor/**`: generated,
+      hash-pinned code)
+
+      - `.ops/work/WORK-2026120601.md`
+
+      - `.agent-os/vendor/registry-lock.ts`
+
+      - `scripts/ops/merge-handover-guard.ts`
+
+      - `scripts/ops/merge-mutex.ts`
+
+      - `scripts/ops/merge-mutex.test.ts`
+
+      - `scripts/ops/lane-close.ts` and `scripts/ops/lane-close.test.ts` (mutex
+      rollback only)
+
+      - `scripts/ops/lane-finalize.ts` (guarded mutex cleanup only)
+
+
+      ## Exit Criteria
+
+
+      - PR open with exact-head CI green and T1 proof. Merge only after Griff's
+      final approval.
+    captured_at: 2026-12-10T05:47:35.598Z
+    description_sha256: d76a7f7f3e4e15025bd0248cb9ab3d4232f90b37b285e222e24ffc7b355102ff
+  contract_hash: 0ff292ae04c76e438ed41e5f5a807f5a459d06995a0ef6f45ac95311ea99d463
