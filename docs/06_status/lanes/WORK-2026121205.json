@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121205-register-work-orders",
   "branch": "claude/work-2026121205-register-work-orders",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "29561cc00424b0b3c5a92c60d69d7ecdbca46b47",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1923",
   "files_changed": [],
   "file_scope_lock": [
@@ -30,14 +30,22 @@
     ".ops/work/WORK-2026121240.md"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-12T18:45:11.021Z",
-  "heartbeat_at": "2026-12-12T18:46:58.591Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-12T21:13:44.110Z",
+  "closed_at": "2026-12-12T21:13:44.110Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121205-register-work-orders.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-12T21:13:42.252Z",
+      "verdict": "pass",
+      "merge_sha": "29561cc00424b0b3c5a92c60d69d7ecdbca46b47",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
