@@ -7,7 +7,7 @@ Lane type: hygiene
 Branch: claude/work-2026121112-flaky-t1-live-suites
 PR URL: https://github.com/griff843/Unit-Talk-v2/pull/1912
 Head SHA: 5cff61e0e4a172f3427c0d56c670338a8d6ee2e1 (code head; this proof commit follows it)
-Merge SHA: N/A
+Merge SHA: 6440feca565f608eb4137925a7f6aac9f6f48de0
 Diff base: ee1eda80b2ee4f3aee78123ab579cf4322adae49 (merge-base with origin/main; set by hand — proof-generate picked a local control-main commit, the defect tracked as WORK-2026121110)
 Diff target: 5cff61e0e4a172f3427c0d56c670338a8d6ee2e1
 
@@ -35,6 +35,6 @@ A	docs/06_status/lanes/WORK-2026121112.json
 
 ## SHA Binding
 Head SHA: 5cff61e0e4a172f3427c0d56c670338a8d6ee2e1 (code head; this proof commit follows it)
-Merge SHA: N/A
+Merge SHA: 6440feca565f608eb4137925a7f6aac9f6f48de0
 
-MERGE_SHA: pending merge
+MERGE_SHA: 6440feca565f608eb4137925a7f6aac9f6f48de0
