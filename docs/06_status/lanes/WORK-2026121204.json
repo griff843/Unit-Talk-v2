@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121204-approved-logo",
   "branch": "claude/work-2026121204-approved-logo",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "a11efa7492f723a51263ca87139cd27b8940fe36",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1925",
   "files_changed": [],
   "file_scope_lock": [
@@ -20,14 +20,22 @@
     "scripts/brand/**"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-12T21:45:03.655Z",
-  "heartbeat_at": "2026-12-12T21:59:31.917Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-12T23:56:10.703Z",
+  "closed_at": "2026-12-12T23:56:10.703Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121204-approved-logo.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-12T23:56:08.670Z",
+      "verdict": "pass",
+      "merge_sha": "a11efa7492f723a51263ca87139cd27b8940fe36",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
