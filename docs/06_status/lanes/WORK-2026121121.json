@@ -1,0 +1,35 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121121",
+  "lane_type": "hygiene",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "C:\\Dev\\Unit-Talk-v2\\.out\\worktrees\\claude__work-2026121121-proof-rebind-win32-dir-fsync",
+  "branch": "claude/work-2026121121-proof-rebind-win32-dir-fsync",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1918",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121121.md",
+    "scripts/ops/proof-rebind.test.ts",
+    "scripts/ops/proof-rebind.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "in_review",
+  "started_at": "2026-12-12T02:28:27.619Z",
+  "heartbeat_at": "2026-12-12T02:58:10.642Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121121-proof-rebind-win32-dir-fsync.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "C:/Dev/Unit-Talk-v2/.out/worktrees/claude__work-2026121121-proof-rebind-win32-dir-fsync",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
