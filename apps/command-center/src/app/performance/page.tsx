@@ -1,7 +1,7 @@
 import Link from '@/components/OperatorLink';
 import { Card } from '@/components/ui/Card';
 import { DegradedState } from '@/components/ui';
-import { getOperatorPerformance, type OperatorPerformanceStats } from '@/lib/data/operator-performance';
+import { getOperatorPerformance, type OperatorPerformanceGroup, type OperatorPerformanceStats } from '@/lib/data/operator-performance';
 
 export const metadata = { title: 'Performance — Unit Talk Command Center' };
 export const dynamic = 'force-dynamic';
@@ -38,6 +38,51 @@ function PerformanceRecord({ name, stats }: { name: string; stats: OperatorPerfo
       {stats.unpriced > 0 && <p className="mt-2 text-xs text-amber-200">{stats.unpriced} decided pick(s) lack usable odds or stake; units cover the priced sample only.</p>}
       {stats.unpricedRefunds > 0 && <p className="mt-2 text-xs text-amber-200">{stats.unpricedRefunds} refund(s) lack a recorded stake.</p>}
     </article>
+  );
+}
+
+function SegmentTable({ title, groups }: { title: string; groups: OperatorPerformanceGroup[] }) {
+  return (
+    <section aria-label={`Performance by ${title}`} className="min-w-0">
+      <h3 className="text-sm font-semibold">By {title}</h3>
+      {groups.length === 0 ? <p className="mt-2 text-sm cc-text-muted">No operator picks are recorded in this window.</p> :
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="cc-text-muted text-xs">
+              <tr>
+                <th scope="col" className="py-1 pr-3 font-normal">{title}</th>
+                <th scope="col" className="py-1 pr-3 font-normal">Picks</th>
+                <th scope="col" className="py-1 pr-3 font-normal">W / L / P</th>
+                <th scope="col" className="py-1 pr-3 font-normal">Unsettled</th>
+                <th scope="col" className="py-1 pr-3 font-normal">Net units · decided</th>
+                <th scope="col" className="py-1 pr-3 font-normal">Hit rate</th>
+                <th scope="col" className="py-1 font-normal">Flat-bet ROI</th>
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map((group) => (
+                <tr key={group.id} data-testid={`segment-${title.replaceAll(' ', '-')}-row`} className="border-t border-gray-800/60 align-top">
+                  <th scope="row" className="py-2 pr-3 font-medium break-words">
+                    {group.name}
+                    {group.modes.some((mode) => mode.mode === 'track-only') &&
+                      <span className="block text-xs cc-text-muted">{group.modes.map((mode) => `${modeName(mode.mode)}: ${mode.count}`).join(' · ')}</span>}
+                  </th>
+                  <td className="py-2 pr-3">{group.stats.total}</td>
+                  <td className="py-2 pr-3">{group.stats.wins} / {group.stats.losses} / {group.stats.pushes}</td>
+                  <td className="py-2 pr-3">{group.stats.unsettled}</td>
+                  <td className="py-2 pr-3">
+                    {units(group.stats.unitsNet, group.stats)}
+                    {group.stats.unpriced > 0 &&
+                      <span className="block text-xs text-amber-200">Priced sample only · {group.stats.unpriced} decided pick(s) lack usable odds or stake</span>}
+                  </td>
+                  <td className="py-2 pr-3"><Rate sample={group.stats.rateSample} /></td>
+                  <td className="py-2"><Rate sample={group.stats.flatBetSample} unavailable="No priced results" /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>}
+    </section>
   );
 }
 
@@ -92,6 +137,14 @@ export default async function PerformancePage({ searchParams }: {
       <Card title="Distribution-mode record">
         <div className="grid gap-4 lg:grid-cols-2">{data.modes.map((mode) => <PerformanceRecord key={mode.id} name={modeName(mode.id)} stats={mode.stats} />)}</div>
         {data.modes.length === 0 && <p className="text-sm cc-text-muted">No distribution-mode records in this window.</p>}
+      </Card>
+      <Card title="Segment analysis">
+        <p className="mb-4 text-xs cc-text-muted">Each breakdown partitions the same picks as the aggregate above and is checked to sum to it. Picks with no recorded sport, market or promotion score are listed under their own heading rather than left out. Track Only picks are internal evidence; each row shows its distribution-mode split.</p>
+        <div className="space-y-6">
+          <SegmentTable title="sport" groups={data.segments.sport} />
+          <SegmentTable title="market" groups={data.segments.market} />
+          <SegmentTable title="score band" groups={data.segments.scoreBand} />
+        </div>
       </Card>
       <p className="text-sm cc-text-muted">Closing-line value awaits a verified closing-line feed. <Link href="/settlement" className="text-blue-300 underline">Inspect settlement and correction history</Link>.</p>
     </div>
