@@ -7,11 +7,11 @@
   "status": "ready_for_review",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "92f79dbe41dc30c499c5d9cde3a2e208307f81da",
+    "verified_source_sha": "0001eda96e1cc6ed9a544b32a1165bad53bf67c3",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "source_sha",
-    "bound_at": "2026-12-12T15:47:01.742Z"
+    "bound_at": "2026-12-12T16:07:06.236Z"
   },
   "static_proof": {
     "status": "PASS",
@@ -30,24 +30,23 @@
     "full_test": {
       "command": "pnpm test",
       "status": "PASS",
-      "tests": 8549,
-      "pass": 8531,
+      "tests": 8551,
+      "pass": 8533,
       "failures": 0
     },
     "focused_test": {
       "command": "pnpm test:apps-rest",
       "status": "PASS",
-      "tests": 1048,
-      "pass": 1045,
+      "tests": 1050,
+      "pass": 1047,
       "failures": 0
     },
     "mutation": {
       "status": "PASS",
-      "killed": 46,
+      "killed": 51,
       "survived": 0,
-      "note": "16 first pass, 7 review round 1, 12 blocked-loop kill and identity, 9 review round 2, 2 live on staging; table in verification.md."
-    },
-    "note": "Run on 87ec9b03f; the final source adds only the owner-approved baseline count, re-tested (ephemeral-proof 36/36)."
+      "note": "16 first pass, 7 review round 1, 12 blocked-loop kill and identity, 9 review round 2, 5 review round 3, 2 live on staging; table in verification.md."
+    }
   },
   "runtime_proof": {
     "claimed": true,
@@ -62,13 +61,13 @@
     "row_counts": [
       {
         "table": "system_runs",
-        "filter": "run_type = worker.heartbeat, actor w1113-proof-% (read right after the healthy case)",
-        "count": 7
+        "filter": "run_type = worker.heartbeat, actor w1113-proof-% (8 from the final run, cycle 8; 7 from the previous run)",
+        "count": 15
       },
       {
         "table": "system_runs",
         "filter": "same, status = succeeded",
-        "count": 7
+        "count": 15
       },
       {
         "table": "distribution_outbox",
@@ -121,7 +120,7 @@
       },
       {
         "case": "UNIT_TALK_WORKER_TEST_INJECT=empty",
-        "restart_count": 8,
+        "restart_count": 9,
         "note": "worker.loop-ended-unexpectedly (event loop emptied), exit 1"
       },
       {
@@ -131,6 +130,6 @@
       }
     ],
     "writes": "Staging only: worker.heartbeat system_runs rows; the live proof seeds and deletes its own outbox rows (picks and submissions left for the staging reset). Nothing claimed or delivered; no kill switch or delivery target read or changed.",
-    "limitations": "Runtime Node v20.19.5 from a local image used as a glibc Node runtime (production image is node:22-alpine). The kill takes effect in production only through a separately authorized deploy. Accepted residual: identity check and SIGKILL are two steps (no pidfd in Node)."
+    "limitations": "Runtime Node v20.19.5 from a local image used as a glibc Node runtime (production image is node:22-alpine). The kill takes effect in production only through a separately authorized deploy. Accepted residuals: identity check and SIGKILL are two steps (no pidfd); read-only /tmp after a good write (one bounded kill); write failure then a blocked loop (two faults)."
   }
 }

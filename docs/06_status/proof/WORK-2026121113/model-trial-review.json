@@ -198,10 +198,99 @@
         "accepted_residual": 1,
         "deferred": 0
       }
+    },
+    {
+      "round": 3,
+      "kind": "exact-head",
+      "reviewed_head_sha": "cc86f35726522916b537868a72d6ef251726b317",
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "medium",
+      "codex_cli_version": "0.177.3",
+      "sandbox": "read-only",
+      "input": "git-archive snapshot of the reviewed head and REVIEW.diff (origin/main...head); prompt named the accepted pidfd residual",
+      "started_at": "2026-12-12T15:48:12Z",
+      "finished_at": "2026-12-12T15:49:59Z",
+      "duration_s": 107,
+      "usage": {
+        "input_tokens": 520791,
+        "cached_input_tokens": 443520,
+        "non_cached_input_tokens": 77271,
+        "output_tokens": 1741,
+        "reasoning_output_tokens": 105
+      },
+      "findings": [
+        {
+          "id": 1,
+          "severity": "P1",
+          "where": "apps/worker/src/worker-liveness.ts",
+          "summary": "read-only /tmp after a good write: unlink fails, the record ages into a kill",
+          "verdict": "valid",
+          "disposition": "proposed residual: bounded to one restart (the restarted worker cannot write, reads missing, never killed)"
+        },
+        {
+          "id": 2,
+          "severity": "P1",
+          "where": "apps/worker/src/worker-liveness.ts",
+          "summary": "after a write failure a blocked loop has no record to kill",
+          "verdict": "valid",
+          "disposition": "proposed residual: two independent faults; container still unhealthy"
+        },
+        {
+          "id": 3,
+          "severity": "P1",
+          "where": "apps/worker/src/worker-liveness.ts",
+          "summary": "explicit watchdog can be shorter than a cycle of sequential deliveries",
+          "verdict": "valid",
+          "disposition": "fixed: refuses to start below poll + targets x per-delivery watchdog"
+        },
+        {
+          "id": 4,
+          "severity": "P2",
+          "where": "apps/worker/src/index.ts",
+          "summary": "injection guard ignores NODE_ENV from env files",
+          "verdict": "valid",
+          "disposition": "fixed: also refused when the loaded config is production-like"
+        },
+        {
+          "id": 5,
+          "severity": "P2",
+          "where": "apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts",
+          "summary": "guard leaves audit writes unrestricted",
+          "verdict": "valid",
+          "disposition": "fixed: audit writes guarded"
+        },
+        {
+          "id": 6,
+          "severity": "P2",
+          "where": "apps/worker/src/healthcheck.test.ts",
+          "summary": "no fixture exercises the two-poll floor; mutation was killed only by the files-differ test",
+          "verdict": "valid",
+          "disposition": "fixed: fixture added; both probes dropping the floor now fails"
+        },
+        {
+          "id": 7,
+          "severity": "P2",
+          "where": "apps/worker/src/worker-liveness.test.ts",
+          "summary": "atomic-write test does not prove atomicity",
+          "verdict": "false positive",
+          "disposition": "no change: a direct-write mutation fails the existing failed-write test"
+        }
+      ],
+      "summary": {
+        "findings": 7,
+        "p0": 0,
+        "p1": 3,
+        "p2": 4,
+        "valid": 6,
+        "false_positive": 1,
+        "fixed": 4,
+        "residual_proposed": 2,
+        "deferred": 0
+      }
     }
   ],
   "first_pass_accepted": false,
-  "rework_rounds": 2,
+  "rework_rounds": 3,
   "external_reviews": [
     {
       "source": "chatgpt-codex-connector (GitHub app, not the trial model)",
