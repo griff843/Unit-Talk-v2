@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121113
 Tier: T1
 result: pass
-Verified source commit: c3ee91b8ce0519bfbeb46f4caa6953466088d2f9
+Verified source commit: 92f79dbe41dc30c499c5d9cde3a2e208307f81da
 Environment: WSL Ubuntu, Node v22.23.5 (`nvm use 22`), staging Supabase `xskgrzbteyqdufktjrjx` (asserted by `pnpm ci:assert-staging` before every DB-touching step). Production was not contacted.
 
 ## ASSERTIONS:
@@ -16,6 +16,10 @@ Environment: WSL Ubuntu, Node v22.23.5 (`nvm use 22`), staging Supabase `xskgrzb
 - [x] A wedged loop with the process held open is force-exited by the in-process loop watchdog (monotonic clock) and restarted: runtime case 3.
 - [x] A loop blocked by synchronous code, where no in-process timer can run, is ended from outside: the container probe SIGKILLs the worker pid in a stale liveness file and Docker restarts it: runtime case 5.
 - [x] The kill can never hit the wrong process: the probe kills only when `UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE=true`, the file is stale (not missing, degraded or future-dated), the pid is an integer above 1, and the pid's current `/proc/<pid>/stat` start time equals the `procStart` the worker recorded. A reused pid, a file with no recorded identity, or no opt-in: nothing is killed (`healthcheck.test.ts` with real spawned processes, for each compose file; `worker-liveness.test.ts` `shouldKillStaleWorker`).
+- [x] The kill also requires staleness on the shared uptime clock (`/proc/uptime`, recorded as `up`), so a wall-clock step can never kill a healthy worker. Residual, accepted by PM: the identity read and the signal are two steps (Node has no pidfd).
+- [x] Liveness writes are atomic (temp file and rename); a failed write removes the record, so it reads missing (unhealthy, never killed) instead of ageing into a kill; failures are logged once.
+- [x] An emptied event loop (an await that never settles, holding no handle) exits 1 via `beforeExit`, not 0: runtime case 6.
+- [x] An explicit loop watchdog shorter than two poll intervals refuses to start, in the worker and the probes.
 - [x] The worker writes its liveness file at startup, so a file left by the previous process (pids repeat across a container restart) never reads as stale.
 - [x] A healthy loop stays healthy and is not restarted: runtime case 1.
 - [x] The container healthcheck checks loop liveness, not process existence, and the deployed probe matches the reference: `healthcheck.test.ts` (fixtures through `runHealthcheck`; the probe from each compose file executed against the same fixtures and required to agree; both files identical).
@@ -28,7 +32,7 @@ Environment: WSL Ubuntu, Node v22.23.5 (`nvm use 22`), staging Supabase `xskgrzb
 
 ### Live-DB proof (staging)
 
-`pnpm test:t1-proof:live` now also runs `apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts`. It seeds dead-letter rows on two run-unique targets, then on real Postgres: `listForAutoRecovery(..., [A])` returns exactly A's rows, `[A, B]` returns all three, `[]` returns none; `runAutoRecoverySweep(..., [A])` resets A's two rows to `pending` and leaves B's `dead_letter`. It deletes the outbox rows it created and asserts they are gone. Mutation: with the Supabase `.in('target', ...)` filter removed, the suite fails.
+`pnpm test:t1-proof:live` now also runs `apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts`. It seeds dead-letter rows on two run-unique targets, then on real Postgres: `listForAutoRecovery(..., [A])` returns exactly A's rows, `[A, B]` returns all three, `[]` returns none; `runAutoRecoverySweep(..., [A])` resets A's two rows to `pending` and leaves B's `dead_letter`. The sweep runs on a bundle that refuses to reset any row this run did not create, and its errors must be empty, so a regression cannot touch unrelated staging rows. Keys are run-unique (it passes twice in a row). It deletes the outbox rows it created and asserts they are gone. Mutations: the Supabase `.in('target', ...)` filter removed fails it; the sweep dropping its targets fails it (3 rows reset, not 2).
 
 ### Runtime proof (Docker, real staging Supabase)
 
@@ -42,46 +46,51 @@ Each case runs `apps/worker/src/index.ts` from this worktree under `docker run -
 
 | Case | Setting | Result |
 |---|---|---|
-| 1 healthy loop (45s) | — | `0 running 0 healthy`; liveness file `{"cycle":4,"pid":22,"heartbeatWriteFailures":0,"degraded":false,"procStart":"9927310"}` |
-| 2 loop rejects (40s) | `UNIT_TALK_WORKER_TEST_INJECT=reject` | `6 running 0 starting`: exits 1 each time, Docker restarts it (before this lane: exitCode only, 0 restarts) |
+| 1 healthy loop (45s) | — | `0 running 0 healthy`; liveness file `{"cycle":7,"pid":22,"heartbeatWriteFailures":0,"degraded":false,"procStart":"10618218","up":106220650}` |
+| 2 loop rejects (40s) | `UNIT_TALK_WORKER_TEST_INJECT=reject` | `8 restarting 1 unhealthy`: exits 1 each time, Docker restarts it (before this lane: exitCode only, 0 restarts) |
 | 3 loop hangs, process held open (150s) | `…=hang`, `UNIT_TALK_WORKER_LOOP_WATCHDOG_MS=60000` | `2 running 0 healthy`: `worker.loop-watchdog-fired` each time |
-| 5 event loop blocked by `for(;;){}` (150s) | `…=block`, watchdog 60000 | `2 running 0 healthy`: three starts (`worker.liveness-configured` x3) and no `worker.loop-watchdog-fired`, since a blocked loop cannot run it. The restarts are the probe's SIGKILL of the identified worker (pid 22, a child of the tsx launcher at PID 1). |
+| 5 event loop blocked by `for(;;){}` (150s) | `…=block`, watchdog 60000 | `2 running 0 healthy`: no `worker.loop-watchdog-fired` (a blocked loop cannot run it); the restarts are the probe's SIGKILL of the identity-verified worker (pid 22, a child of the tsx launcher at PID 1), stale on both the wall clock and uptime |
+| 6 an await that never settles, no handle (40s) | `…=empty` | `8 restarting 1 unhealthy`: `worker.loop-ended-unexpectedly` ("event loop emptied") and exit 1 each time |
 | 4 injection under `NODE_ENV=production` | — | not reached at runtime: the existing production startup guards (`RUNTIME_MODE_MUST_FAIL_CLOSED`, then missing `DISCORD_BOT_TOKEN` / `UNIT_TALK_DISCORD_TARGET_MAP`) stop the boot first. Production secrets are out of scope; proven by unit test and mutation. |
 
-Heartbeat rows (healthy case re-run alone on the final source, read back at once, select only): worker `w1113-proof-healthy` logged 7 `worker.heartbeat` events in 45s; `select count(*) from system_runs where run_type = 'worker.heartbeat' and actor like 'w1113-proof-%'` = 7, of which `status = 'succeeded'` = 7 (each run completed); `distribution_outbox` rows for `proof:work-2026121113` = 0 and for `work-2026121113-proof-%` = 0 (the live proof cleaned up).
+Heartbeat rows (read right after case 1, select only): `select count(*) from system_runs where run_type = 'worker.heartbeat' and actor like 'w1113-proof-%'` = 7, of which `status = 'succeeded'` = 7 (each run completed; the liveness file shows cycle 7); `distribution_outbox` rows for `proof:work-2026121113` = 0 and for `work-2026121113-proof-%` = 0.
 
 Note: staging's `system_runs` and `distribution_outbox` are cleared by other live suites, so heartbeat rows from earlier runs are not durable there; the counts above were read immediately after the case.
 
 ### Mutation checks
 
-Each guard was removed in turn, the named tests run, the file restored. 36/36 caught.
+Each guard was removed in turn, the named tests run, the file restored. 46/46 caught.
 
 | Group | Mutations | Result |
 |---|---|---|
 | First pass (Loki timer and deadline, watchdog unref and firing, degraded and future-dated handling, watchdog floor, `exitAfterFlush`, production injection refusal, runner cycle hook, heartbeat reporting and recovery scoping, sweep and in-memory target filters, both compose probes) | 16 | 16 KILLED |
 | Review round 1 (heartbeat reported only after completion, never before; wall clock for the watchdog; exit deadline unref'd or not cleared; `close` ignoring in-flight pushes or leaving the interval running) | 7 | 7 KILLED |
 | Blocked-loop kill (each probe without the identity check; never killing; ignoring the opt-in; killing a fresh worker; worker service without the opt-in; TS kill without identity, allowing pid 1, or on a fresh file; no startup write; `procStart` not recorded; `runHealthcheck` never killing) | 12 | 12 KILLED |
-| Live proof: Supabase `listForAutoRecovery` without the target filter | 1 | KILLED on staging |
+| Review round 2 (each probe and the TS kill ignoring the uptime clock or a missing `up`; `readLiveness` dropping `up`; the monitor not recording it; a failed write keeping the old record; write failures not logged; a watchdog under two polls accepted; the probe ignoring that floor) | 9 | 9 KILLED |
+| Live proof on staging: Supabase `listForAutoRecovery` without the target filter; the sweep dropping its targets | 2 | 2 KILLED |
 
-The `index.ts` exit path has no unit test (it is the process entry point); runtime cases 2, 3 and 5 prove it.
+The `index.ts` exit path has no unit test (it is the process entry point); runtime cases 2, 3, 5 and 6 prove it.
 
 ## Verification
 
-`pnpm verify` stages, run individually on commit c3ee91b8ce0519bfbeb46f4caa6953466088d2f9 (WSL, Node 22):
+`pnpm verify` stages, run individually (WSL, Node 22) on 87ec9b03f; the final source commit adds only the owner-approved baseline count (34 to 35) and its comment, re-tested there:
 
 | Command | Result |
 |---|---|
 | `pnpm build` | exit 0 |
 | `pnpm lint` | exit 0 |
 | `pnpm type-check` | exit 0 |
-| `pnpm test` | exit 0; 8542 tests, 8524 pass, 0 fail, rest skipped |
-| `pnpm test:apps-rest` | exit 0; 1043 tests, 1040 pass, 0 fail; the newly registered files run |
+| `pnpm test` | exit 0; 8549 tests, 8531 pass, 0 fail, rest skipped |
+| `pnpm test:apps-rest` | exit 0; 1048 tests, 1045 pass, 0 fail; the newly registered files run |
 | `pnpm test:db` | exit 0; staging asserted; 9/9 |
-| `tsx --test apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts` | staging asserted; 1/1 pass; fails with the Supabase target filter removed |
-| `pnpm test:t1-proof:live` (whole chain, locally) | not completed locally: the chain stops at suites that refuse to run outside CI (`CI_FIXTURE_RUN_ID is required`, `writable proof runs through CI only`) and once at a transient `fetch failed`; 155 to 157 tests passed before each stop, 0 attributable to this change. The full chain runs in CI on this head. |
+| `tsx --test apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts` | staging asserted; 1/1 (and twice in a row) |
+| `tsx --test scripts/ci/ephemeral-db/ephemeral-proof.test.ts` | 36/36 on the final source |
+| `pnpm test:t1-proof:live` (whole chain) | runs in CI: locally the chain stops at suites that refuse to run outside CI (`CI_FIXTURE_RUN_ID is required`, `writable proof runs through CI only`) |
 | `pnpm env:check` | not run separately; the environment was asserted by `pnpm ci:assert-staging` |
 
-Scope: root `package.json` (the `test:apps-rest` and `test:t1-proof:live` appends), `docs/05_operations/db-writer-classification.json` (one entry) and the new live-proof file are outside the admitted lock, under a PM-approved scope override posted on the final head.
+Branch rebuild (owner-approved): rebuilt on origin/main 54fd9fd69 from this lane's own commits only, so no commit names another lane. Before the round-2 fixes the rebuilt head e11133f1d is identical to the previous head 7d26beb2c in all 26 lane files (`git diff --quiet`). Backups: `backup/work-2026121113-7d26beb2c`, `backup/work-2026121113-pre-rebuild`.
+
+Scope: root `package.json` (the `test:apps-rest` and `test:t1-proof:live` appends), `docs/05_operations/db-writer-classification.json` (one entry), `scripts/ci/ephemeral-db/baseline.json` (one `must_pass` entry and the count in its comment), `scripts/ci/ephemeral-db/ephemeral-proof.test.ts` (the count 34 to 35) and the new live-proof file are outside the admitted lock: owner-approved, under a PM scope override posted on the final head.
 
 Production: the kill takes effect only through a separately authorized deploy. Until then production keeps its current healthcheck.
 

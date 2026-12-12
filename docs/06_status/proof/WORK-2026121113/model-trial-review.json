@@ -3,7 +3,7 @@
   "issue_id": "WORK-2026121113",
   "tier": "T1",
   "trial_id": "astra-6.3-t1-2026-12",
-  "note": "Trial profile codex-astra63-medium-trial is not yet in codex-model-routing.json (WORK-2026121130 not admitted), so this run was a direct `codex exec`, logged here by hand in the shape model-trial.ts will read.",
+  "note": "Trial profile codex-astra63-medium-trial is not yet in codex-model-routing.json (WORK-2026121130 not admitted), so this run was a direct `codex exec`, logged here by hand in the shape model-trial.ts will read. Round 2 found 4 P1s that round 1 and the implementer missed; all valid.",
   "baseline_profile": "codex-sol-medium",
   "reviews": [
     {
@@ -101,10 +101,107 @@
         "fixed": 8,
         "deferred": 0
       }
+    },
+    {
+      "round": 2,
+      "kind": "exact-head",
+      "reviewed_head_sha": "7d26beb2ce1f7655bdf6b717d285c49980f9027f",
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "medium",
+      "codex_cli_version": "0.177.3",
+      "sandbox": "read-only",
+      "input": "git-archive snapshot of the reviewed head (touched areas plus context) and REVIEW.diff (origin/main...head)",
+      "started_at": "2026-12-12T14:41:26Z",
+      "finished_at": "2026-12-12T14:44:15Z",
+      "duration_s": 169,
+      "usage": {
+        "input_tokens": 378433,
+        "cached_input_tokens": 325760,
+        "non_cached_input_tokens": 52673,
+        "output_tokens": 1951,
+        "reasoning_output_tokens": 108
+      },
+      "findings": [
+        {
+          "id": 1,
+          "severity": "P1",
+          "where": "apps/worker/src/healthcheck.ts, both compose probes",
+          "summary": "identity check and SIGKILL are two steps; a pid reused between them would be killed",
+          "verdict": "valid",
+          "disposition": "accepted residual (PM): Node has no pidfd; needs pid reuse within microseconds; documented in shouldKillStaleWorker"
+        },
+        {
+          "id": 2,
+          "severity": "P1",
+          "where": "apps/worker/src/worker-liveness.ts, both compose probes",
+          "summary": "kill decision on the wall clock; a forward clock step kills a healthy worker",
+          "verdict": "valid",
+          "disposition": "fixed: kill also requires staleness on /proc/uptime (recorded as up)"
+        },
+        {
+          "id": 3,
+          "severity": "P1",
+          "where": "apps/worker/src/worker-liveness.ts",
+          "summary": "liveness write failures ignored; a frozen record ages into a kill, truncated JSON hides a blocked loop",
+          "verdict": "valid",
+          "disposition": "fixed: atomic temp+rename; a failed write removes the record (reads missing, never killed); failure and recovery logged once"
+        },
+        {
+          "id": 4,
+          "severity": "P1",
+          "where": "apps/worker/src/worker-liveness.ts, index.ts",
+          "summary": "an emptied event loop (never-settling await, no handle) exits 0 before the unref-ed watchdog fires",
+          "verdict": "valid",
+          "disposition": "fixed: beforeExit exits 1 with worker.loop-ended-unexpectedly; runtime case 6"
+        },
+        {
+          "id": 5,
+          "severity": "P2",
+          "where": "apps/worker/src/worker-liveness.ts",
+          "summary": "explicit watchdog shorter than the poll interval exits a healthy worker",
+          "verdict": "valid",
+          "disposition": "fixed: explicit value under two poll intervals refuses to start (worker and probes)"
+        },
+        {
+          "id": 6,
+          "severity": "P2",
+          "where": "apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts",
+          "summary": "fixed pick idempotency keys break reruns before a staging reset",
+          "verdict": "valid",
+          "disposition": "fixed: run-unique keys; ran twice in a row"
+        },
+        {
+          "id": 7,
+          "severity": "P2",
+          "where": "apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts",
+          "summary": "a regressed sweep could reset unrelated staging rows before the assertion catches it",
+          "verdict": "valid",
+          "disposition": "fixed: sweep runs on a bundle refusing resets of rows the run did not create; sweep errors asserted empty"
+        },
+        {
+          "id": 8,
+          "severity": "P2",
+          "where": "apps/worker/src/healthcheck.test.ts",
+          "summary": "the agreement test never ran the compose probe",
+          "verdict": "valid",
+          "disposition": "fixed: runs both on separate real processes"
+        }
+      ],
+      "summary": {
+        "findings": 8,
+        "p0": 0,
+        "p1": 4,
+        "p2": 4,
+        "valid": 8,
+        "false_positive": 0,
+        "fixed": 7,
+        "accepted_residual": 1,
+        "deferred": 0
+      }
     }
   ],
   "first_pass_accepted": false,
-  "rework_rounds": 1,
+  "rework_rounds": 2,
   "external_reviews": [
     {
       "source": "chatgpt-codex-connector (GitHub app, not the trial model)",

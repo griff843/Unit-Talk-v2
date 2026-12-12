@@ -7,11 +7,11 @@
   "status": "ready_for_review",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "c3ee91b8ce0519bfbeb46f4caa6953466088d2f9",
+    "verified_source_sha": "92f79dbe41dc30c499c5d9cde3a2e208307f81da",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "source_sha",
-    "bound_at": "2026-12-12T14:32:01.035Z"
+    "bound_at": "2026-12-12T15:47:01.742Z"
   },
   "static_proof": {
     "status": "PASS",
@@ -30,23 +30,24 @@
     "full_test": {
       "command": "pnpm test",
       "status": "PASS",
-      "tests": 8542,
-      "pass": 8524,
+      "tests": 8549,
+      "pass": 8531,
       "failures": 0
     },
     "focused_test": {
       "command": "pnpm test:apps-rest",
       "status": "PASS",
-      "tests": 1043,
-      "pass": 1040,
+      "tests": 1048,
+      "pass": 1045,
       "failures": 0
     },
     "mutation": {
       "status": "PASS",
-      "killed": 36,
+      "killed": 46,
       "survived": 0,
-      "note": "16 first pass, 7 review round 1, 12 blocked-loop kill and identity guards, 1 live (Supabase target filter); table in verification.md."
-    }
+      "note": "16 first pass, 7 review round 1, 12 blocked-loop kill and identity, 9 review round 2, 2 live on staging; table in verification.md."
+    },
+    "note": "Run on 87ec9b03f; the final source adds only the owner-approved baseline count, re-tested (ephemeral-proof 36/36)."
   },
   "runtime_proof": {
     "claimed": true,
@@ -61,7 +62,7 @@
     "row_counts": [
       {
         "table": "system_runs",
-        "filter": "run_type = worker.heartbeat, actor w1113-proof-healthy",
+        "filter": "run_type = worker.heartbeat, actor w1113-proof-% (read right after the healthy case)",
         "count": 7
       },
       {
@@ -93,18 +94,19 @@
       "tests": 1,
       "pass": 1,
       "failures": 0,
-      "note": "Registered in test:t1-proof:live; the whole chain runs in CI."
+      "note": "Registered in test:t1-proof:live and the ephemeral-DB baseline must_pass; passes twice in a row; the whole chain runs in CI."
     },
     "cases": [
       {
         "case": "healthy loop",
         "restart_count": 0,
         "status": "running",
-        "health": "healthy"
+        "health": "healthy",
+        "note": "liveness file carries procStart and up"
       },
       {
         "case": "UNIT_TALK_WORKER_TEST_INJECT=reject",
-        "restart_count": 6,
+        "restart_count": 8,
         "note": "exits 1, Docker restarts it"
       },
       {
@@ -115,7 +117,12 @@
       {
         "case": "UNIT_TALK_WORKER_TEST_INJECT=block, watchdog 60000",
         "restart_count": 2,
-        "note": "no watchdog event (loop blocked); restarts are the probe SIGKILL of the identity-verified worker pid"
+        "note": "no watchdog event (loop blocked); restarts are the probe SIGKILL of the identity-verified worker"
+      },
+      {
+        "case": "UNIT_TALK_WORKER_TEST_INJECT=empty",
+        "restart_count": 8,
+        "note": "worker.loop-ended-unexpectedly (event loop emptied), exit 1"
       },
       {
         "case": "test injection under NODE_ENV=production",
@@ -124,6 +131,6 @@
       }
     ],
     "writes": "Staging only: worker.heartbeat system_runs rows; the live proof seeds and deletes its own outbox rows (picks and submissions left for the staging reset). Nothing claimed or delivered; no kill switch or delivery target read or changed.",
-    "limitations": "Runtime Node v20.19.5 from a local image used as a glibc Node runtime (production image is node:22-alpine). The kill takes effect in production only through a separately authorized deploy."
+    "limitations": "Runtime Node v20.19.5 from a local image used as a glibc Node runtime (production image is node:22-alpine). The kill takes effect in production only through a separately authorized deploy. Accepted residual: identity check and SIGKILL are two steps (no pidfd in Node)."
   }
 }
