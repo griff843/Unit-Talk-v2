@@ -16,6 +16,7 @@
     "apps/ingestor/src/t1-proof-utv2-1282-bounded-dedup.test.ts",
     "apps/api/src/t1-proof-utv2-1327-promotion-enrichment.test.ts",
     "apps/worker/src/t1-proof-utv2-1497-outbox-concurrent-claim.test.ts",
+    "apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts",
     "apps/api/src/t1-proof-utv2-1815-stake-units.test.ts",
     "apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts",
     "apps/api/src/t1-proof-utv2-1251-evidence-settlement.test.ts",
