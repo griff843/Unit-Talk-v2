@@ -1,0 +1,163 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026120801
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026120801
+  objective: Record, against one `main` SHA, fresh evidence for the four
+    prerequisites from the repository's existing fixture suites and the existing
+    staging and disposable-database CI proofs. Write the bounded
+    minimal-provider usage and rollback plan that the ingestion row of plan §5
+    asks for. Name every gap found honestly.
+  acceptance_criteria:
+    - "`docs/06_status/proof/WORK-2026120801/provider-prerequisites-evidence.md`
+      gives, per prerequisite, the suites run, pass/fail/skip counts, the `main`
+      SHA and the CI run that carries the staging evidence. Failures and
+      unregistered suites are reported, not hidden."
+    - "`docs/06_status/proof/WORK-2026120801/minimal-provider-plan.md` states
+      what a minimal SGO reactivation would run, the quota and cost bounds and
+      how they are observed, the rollback, and that activation, spend and keys
+      stay Griff's decisions."
+    - No code, test, workflow, check, policy, provider key or environment
+      change. Docs only.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026120801 — Provider prerequisites: fresh fixture evidence and a
+      bounded provider plan
+
+      Tier: T3 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-08 12:32 UTC, Unit Talk V2 project: "Resume the existing
+      commercial lane for the four provider prerequisites: fresh fixture
+      evidence for ingestion, matching, grading and closing-line capture plus
+      the bounded provider plan. Use existing work orders; no provider spend,
+      activation, production changes, or added authority."
+
+      - The prerequisites and their exit evidence are already defined in
+      `docs/mission/plan.md` §5 "Pre-SGO engineering completion" (Provider
+      ingestion, Event and result matching, Automated grading, CLV snapshot
+      plumbing). No work order on `main` covered them, so this order records
+      that work; it adds no new scope or gate.
+
+
+      ## Invariants
+
+
+      - No provider call, purchase, key, activation, production read or write,
+      deploy or containment change.
+
+      - No change to required checks, merge-gate inputs, tier policy or
+      `docs/05_operations/` authority documents.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026120801.md`
+
+      -
+      `docs/06_status/proof/WORK-2026120801/provider-prerequisites-evidence.md`
+
+      - `docs/06_status/proof/WORK-2026120801/minimal-provider-plan.md`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026120801.md
+    title: "WORK-2026120801 — Provider prerequisites: fresh fixture evidence and a
+      bounded provider plan"
+    description: >-
+      # WORK-2026120801 — Provider prerequisites: fresh fixture evidence and a
+      bounded provider plan
+
+
+      Tier: T3 · Lane type: governance · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-08 12:32 UTC, Unit Talk V2 project: "Resume the existing
+      commercial lane for the four provider prerequisites: fresh fixture
+      evidence for ingestion, matching, grading and closing-line capture plus
+      the bounded provider plan. Use existing work orders; no provider spend,
+      activation, production changes, or added authority."
+
+      - The prerequisites and their exit evidence are already defined in
+      `docs/mission/plan.md` §5 "Pre-SGO engineering completion" (Provider
+      ingestion, Event and result matching, Automated grading, CLV snapshot
+      plumbing). No work order on `main` covered them, so this order records
+      that work; it adds no new scope or gate.
+
+
+      ## Objective
+
+
+      Record, against one `main` SHA, fresh evidence for the four prerequisites
+      from the repository's existing fixture suites and the existing staging and
+      disposable-database CI proofs. Write the bounded minimal-provider usage
+      and rollback plan that the ingestion row of plan §5 asks for. Name every
+      gap found honestly.
+
+
+      ## Acceptance Criteria
+
+
+      -
+      `docs/06_status/proof/WORK-2026120801/provider-prerequisites-evidence.md`
+      gives, per prerequisite, the suites run, pass/fail/skip counts, the `main`
+      SHA and the CI run that carries the staging evidence. Failures and
+      unregistered suites are reported, not hidden.
+
+      - `docs/06_status/proof/WORK-2026120801/minimal-provider-plan.md` states
+      what a minimal SGO reactivation would run, the quota and cost bounds and
+      how they are observed, the rollback, and that activation, spend and keys
+      stay Griff's decisions.
+
+      - No code, test, workflow, check, policy, provider key or environment
+      change. Docs only.
+
+
+      ## Invariants
+
+
+      - No provider call, purchase, key, activation, production read or write,
+      deploy or containment change.
+
+      - No change to required checks, merge-gate inputs, tier policy or
+      `docs/05_operations/` authority documents.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026120801.md`
+
+      -
+      `docs/06_status/proof/WORK-2026120801/provider-prerequisites-evidence.md`
+
+      - `docs/06_status/proof/WORK-2026120801/minimal-provider-plan.md`
+    captured_at: 2026-12-09T02:38:32.657Z
+    description_sha256: 336ecf2c8fbff3b57e24238321d8bb908fdf9560170ec587522897acfbc2aef6
+  contract_hash: 9b8e7076a1f3ff07561c861f8b1035d8c3a16a428a89a6f4e6b76534a3b19733
