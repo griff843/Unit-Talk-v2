@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121206",
+  "tier": "T1",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "4a3781eafd3eeb94d9a2fd2d8e683cf9f4095907",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "source_sha",
+    "bound_at": "2026-12-12T22:20:00.000Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS"
+    },
+    "focused_test": {
+      "command": "npx tsx --test scripts/ops/lane-start.test.ts",
+      "status": "PASS",
+      "tests": 79,
+      "pass": 79,
+      "failures": 0
+    },
+    "ci_suite": {
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150813158044, run 49030269666)",
+      "status": "PASS",
+      "tests": 3958,
+      "pass": 3944,
+      "failures": 0,
+      "skipped": 14
+    },
+    "mutation": {
+      "status": "PASS",
+      "killed": 1,
+      "survived": 0,
+      "note": "Old UTV2-only predicate restored in the working tree: readmission 19b fails ('lane-start and preflight disagree on .ops/sync/WORK-2026121205.yml'); fixed predicate restored: passes."
+    },
+    "not_run_locally": "pnpm verify and full pnpm test: the worktree holds local.env (live credentials), so the full suite is taken from CI verify on the exact code SHA."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Ops tooling only (one path predicate); no database, worker, API or delivery surface. No hosted database was reached.",
+    "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is reached",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49030269666",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49030269666/job/150813158044",
+    "receipts": [
+      "verify-receipt fresh: PASS, run 49030269666 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes",
+      "verify-receipt upgrade: PASS, run 49030269666 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes"
+    ]
+  }
+}

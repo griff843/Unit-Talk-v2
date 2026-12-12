@@ -36,6 +36,7 @@ import {
   validateReadmissionTokenRequest,
 } from './lane-start.js';
 import { createTempWorkspace } from './temp-workspace.js';
+import { isLaneRegistryPath } from './preflight.js';
 import { normalizePreMergeVerificationMarkdown, rebindMergeShaAnchorsInMarkdown } from './proof-generate.js';
 import { evaluateT2ProofEvidence } from './truth-check-lib.js';
 
@@ -726,6 +727,37 @@ test('readmission 19: root checkout is checked as clean main and never switched 
   assert.equal(isPermittedControlRegistryPath('docs/06_status/lanes/UTV2-1584.json'), true);
   assert.equal(isPermittedControlRegistryPath('.ops/sync/arbitrary.txt'), false);
   assert.equal(isPermittedControlRegistryPath('docs/06_status/lanes/UTV2-1584.json.bak'), false);
+});
+
+// WORK-2026121206: preflight (PRA6/PG2) and lane-start's readmission
+// cleanliness check must agree on what counts as lane registry state;
+// before this fix lane-start refused untracked WORK- registry files that
+// preflight had already accepted.
+const REGISTRY_PREDICATE_FIXTURES: ReadonlyArray<readonly [string, boolean]> = [
+  ['.ops/sync/UTV2-1584.yml', true],
+  ['docs/06_status/lanes/UTV2-1584.json', true],
+  ['.ops/sync/WORK-2026121205.yml', true],
+  ['docs/06_status/lanes/WORK-2026121205.json', true],
+  ['.ops/sync/WORK-2026121205.yml.bak', false],
+  ['docs/06_status/lanes/WORK-2026121205.json.bak', false],
+  ['.ops/work/WORK-2026121205.md', false],
+  ['docs/06_status/lanes/NOTES-1.json', false],
+  ['.ops/sync/arbitrary.txt', false],
+  ['docs/06_status/lanes/nested/WORK-2026121205.json', false],
+  ['.ops/sync/work-2026121205.yml', false],
+  ['.ops/sync/WORK-.yml', false],
+  ['docs/06_status/proof/WORK-2026121205/evidence.json', false],
+];
+
+test('readmission 19b: lane-start and preflight agree on lane registry paths (WORK-2026121206)', () => {
+  for (const [filePath, expected] of REGISTRY_PREDICATE_FIXTURES) {
+    assert.equal(isLaneRegistryPath(filePath), expected, `preflight isLaneRegistryPath(${filePath})`);
+    assert.equal(
+      isPermittedControlRegistryPath(filePath),
+      isLaneRegistryPath(filePath),
+      `lane-start and preflight disagree on ${filePath}`,
+    );
+  }
 });
 
 test('readmission 20: generic unsafe force cannot substitute for explicit readmission mode', () => {

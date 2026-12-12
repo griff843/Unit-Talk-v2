@@ -805,11 +805,13 @@ function assertReadmissionScopeExistsAtRef(sourceRef: string, fileScope: string[
   }
 }
 
+// Must accept exactly what preflight's isLaneRegistryPath accepts (UTV2- and
+// WORK- lane registry state); lane-start.test.ts asserts the two agree.
 export function isPermittedControlRegistryPath(filePath: string): boolean {
   const normalized = filePath.trim().replaceAll('\\', '/');
   return (
-    /^\.ops\/sync\/UTV2-\d+\.yml$/.test(normalized) ||
-    /^docs\/06_status\/lanes\/UTV2-\d+\.json$/.test(normalized)
+    /^\.ops\/sync\/(?:UTV2|WORK)-\d+\.yml$/.test(normalized) ||
+    /^docs\/06_status\/lanes\/(?:UTV2|WORK)-\d+\.json$/.test(normalized)
   );
 }
 
