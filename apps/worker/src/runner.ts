@@ -97,6 +97,18 @@ export interface WorkerRunnerOptions {
    * Default: 'database' (fail-closed).
    */
   persistenceMode?: 'database' | 'in_memory' | undefined;
+  /**
+   * WORK-2026121113: loop liveness hooks. `cycleStarted` runs at the start of
+   * every cycle, before any I/O, so the liveness file and the loop watchdog see
+   * progress even when the database is unreachable. `heartbeatWriteResult`
+   * reports each worker.heartbeat write, so repeated silent failures surface.
+   */
+  liveness?: WorkerLoopLivenessHooks | undefined;
+}
+
+export interface WorkerLoopLivenessHooks {
+  cycleStarted(cycle: number): void;
+  heartbeatWriteResult(ok: boolean, error?: unknown): void;
 }
 
 export interface WorkerProcessKillSwitchUnavailableResult {
@@ -148,6 +160,7 @@ export async function runWorkerCycles(
   const heartbeatIntervalMs = options.workerHeartbeatIntervalMs ?? 30000;
 
   for (let cycle = 1; maxCycles === 0 || cycle <= maxCycles; cycle += 1) {
+    options.liveness?.cycleStarted(cycle);
     let heartbeatRunId: string | undefined;
     if (heartbeatIntervalMs > 0) {
       try {
@@ -170,8 +183,11 @@ export async function runWorkerCycles(
           targets: options.targets,
           runId: hb.id,
         }));
-      } catch {
-        // Non-fatal — heartbeat write is best-effort
+        options.liveness?.heartbeatWriteResult(true);
+      } catch (heartbeatError: unknown) {
+        // Non-fatal: the loop keeps running. Repeated failures are surfaced by the
+        // liveness hooks (worker.heartbeat-write-failing) instead of vanishing.
+        options.liveness?.heartbeatWriteResult(false, heartbeatError);
       }
     }
 
@@ -208,6 +224,7 @@ export async function runWorkerCycles(
             options.autoRecoveryEnabled !== undefined
               ? options.autoRecoveryEnabled
               : isRecoveryEnabled(),
+          options.targets,
         );
         if (autoRecovery.recovered > 0) {
           console.log(

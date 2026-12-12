@@ -1192,13 +1192,15 @@ export class InMemoryOutboxRepository implements OutboxRepository {
   async listForAutoRecovery(
     maxAttemptCount: number,
     limit: number,
+    targets?: readonly string[],
   ): Promise<OutboxRecord[]> {
     return this.entries
       .filter(
         (e) =>
           (e.status === 'failed' || e.status === 'dead_letter') &&
           e.attempt_count < maxAttemptCount &&
-          e.last_error !== null,
+          e.last_error !== null &&
+          (targets === undefined || targets.includes(e.target)),
       )
       .slice(0, limit);
   }
@@ -4620,13 +4622,19 @@ export class DatabaseOutboxRepository implements OutboxRepository {
   async listForAutoRecovery(
     maxAttemptCount: number,
     limit: number,
+    targets?: readonly string[],
   ): Promise<OutboxRecord[]> {
-    const { data, error } = await this.client
+    if (targets !== undefined && targets.length === 0) return [];
+    let query = this.client
       .from('distribution_outbox')
       .select('*')
       .in('status', ['failed', 'dead_letter'])
       .lt('attempt_count', maxAttemptCount)
-      .not('last_error', 'is', null)
+      .not('last_error', 'is', null);
+    if (targets !== undefined) {
+      query = query.in('target', [...targets]);
+    }
+    const { data, error } = await query
       .order('updated_at', { ascending: true })
       .limit(limit);
     if (error) throw new Error(`listForAutoRecovery failed: ${error.message}`);
