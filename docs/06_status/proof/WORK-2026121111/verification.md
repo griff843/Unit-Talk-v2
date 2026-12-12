@@ -63,6 +63,11 @@ Run on `6ac6441e8518b22a13e8dc47867b537f23e588a5` (canonical WSL worktree):
 - [x] `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`: `Verdict: PASS`.
 - [x] `npx tsx --test` on `ephemeral-proof.test.ts`, `workflow.test.ts` and `staging-path-enforcement.test.ts`: 99/99. eslint is clean.
 - [x] CI run 48975826177: `verify` passes, along with all four `ephemeral-db-proof / *` jobs.
+- [x] **`pnpm verify`** (`pnpm verify:static && pnpm test:live-db`):
+  - **In CI:** the required `verify` job ran both halves on head 6a56cf73a46b0f9d404722b53296b77fa2d0a6b7 (run 48977021822, job 150641501665): SUCCESS.
+    - It runs `pnpm verify:static` in full.
+    - For `test:live-db`, it uses this lane's per-PR ephemeral DB proof (the fresh and upgrade receipts, verified on the runner's loopback stack).
+  - **Locally:** deliberately not run. That worktree holds a `local.env` with live credentials, and `test:live-db` would use them against a hosted database. Its static half is covered locally by `pnpm type-check` and `pnpm test` above, and by the R-level check.
 - [x] Codex review of exact head 6ac6441e8: no major issues.
 
 ## Merge SHA Binding
