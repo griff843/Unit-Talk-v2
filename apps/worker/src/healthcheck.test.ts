@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { runHealthcheck } from './healthcheck.js';
-import { readProcStartTime } from './worker-liveness.js';
+import { readProcStartTime, readUptimeMs } from './worker-liveness.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const COMPOSE_FILES = ['deploy/production/docker-compose.yml', 'docker-compose.prod.yml'];
@@ -174,25 +174,31 @@ test('runHealthcheck SIGKILLs the pid in a stale file only when enabled, and nev
     };
     const on = { UNIT_TALK_WORKER_LIVENESS_FILE: file, UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: 'true' };
     const same = () => '777';
+    const upStale = () => 11 * 60_000;
 
-    fs.writeFileSync(file, JSON.stringify({ ts: now - 11 * 60_000, cycle: 4, pid: 4242, procStart: '777' }));
-    const stale = runHealthcheck(on, now, kill, same);
+    fs.writeFileSync(file, JSON.stringify({ ts: now - 11 * 60_000, cycle: 4, pid: 4242, procStart: '777', up: 0 }));
+    const stale = runHealthcheck(on, now, kill, same, upStale);
     assert.equal(stale.code, 1);
     assert.equal(stale.killedPid, 4242);
     assert.deepEqual(killed, [[4242, 'SIGKILL']]);
     assert.match(stale.message, /sent SIGKILL to stale worker pid 4242/);
 
     killed.length = 0;
-    assert.equal(runHealthcheck({ UNIT_TALK_WORKER_LIVENESS_FILE: file }, now, kill, same).killedPid, null, 'not enabled');
-    const reused = runHealthcheck(on, now, kill, () => '778');
+    const stepped = runHealthcheck(on, now, kill, same, () => 60_000);
+    assert.equal(stepped.code, 1, 'the wall clock still reports it unhealthy');
+    assert.equal(stepped.killedPid, null, 'a wall-clock step alone (fresh by uptime) never kills');
+
+    killed.length = 0;
+    assert.equal(runHealthcheck({ UNIT_TALK_WORKER_LIVENESS_FILE: file }, now, kill, same, upStale).killedPid, null, 'not enabled');
+    const reused = runHealthcheck(on, now, kill, () => '778', upStale);
     assert.equal(reused.code, 1, 'still reported unhealthy');
     assert.equal(reused.killedPid, null, 'a reused pid is never killed');
-    fs.writeFileSync(file, JSON.stringify({ ts: now - 1000, cycle: 4, pid: 4242, procStart: '777' }));
-    runHealthcheck(on, now, kill, same);
-    fs.writeFileSync(file, JSON.stringify({ ts: now - 1000, cycle: 4, pid: 4242, procStart: '777', degraded: true, heartbeatWriteFailures: 3 }));
-    runHealthcheck(on, now, kill, same);
+    fs.writeFileSync(file, JSON.stringify({ ts: now - 1000, cycle: 4, pid: 4242, procStart: '777', up: 0 }));
+    runHealthcheck(on, now, kill, same, upStale);
+    fs.writeFileSync(file, JSON.stringify({ ts: now - 1000, cycle: 4, pid: 4242, procStart: '777', up: 0, degraded: true, heartbeatWriteFailures: 3 }));
+    runHealthcheck(on, now, kill, same, upStale);
     fs.rmSync(file);
-    runHealthcheck(on, now, kill, same);
+    runHealthcheck(on, now, kill, same, upStale);
     assert.deepEqual(killed, [], 'reused, fresh, degraded and missing are never killed');
   });
 });
@@ -200,7 +206,7 @@ test('runHealthcheck SIGKILLs the pid in a stale file only when enabled, and nev
 test('runHealthcheck still reports unhealthy when the kill fails', () => {
   withDir((dir) => {
     const file = path.join(dir, 'l.json');
-    fs.writeFileSync(file, JSON.stringify({ ts: now - 11 * 60_000, cycle: 4, pid: 4242, procStart: '777' }));
+    fs.writeFileSync(file, JSON.stringify({ ts: now - 11 * 60_000, cycle: 4, pid: 4242, procStart: '777', up: 0 }));
     const result = runHealthcheck(
       { UNIT_TALK_WORKER_LIVENESS_FILE: file, UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: 'true' },
       now,
@@ -208,6 +214,7 @@ test('runHealthcheck still reports unhealthy when the kill fails', () => {
         throw new Error('ESRCH');
       },
       () => '777',
+      () => 11 * 60_000,
     );
     assert.equal(result.code, 1);
     assert.equal(result.killedPid, null);
@@ -236,21 +243,32 @@ for (const composeFile of COMPOSE_FILES) {
       const staleStart = readProcStartTime(stale.child.pid!);
       assert.ok(freshStart && staleStart);
       const staleAt = Date.now() - 11 * 60_000;
+      const upNow = readUptimeMs();
+      assert.ok(upNow !== null);
+      const staleUp = upNow - 11 * 60_000;
 
-      fs.writeFileSync(file, JSON.stringify({ ts: Date.now() - 1000, cycle: 2, pid: fresh.child.pid, procStart: freshStart }));
+      fs.writeFileSync(file, JSON.stringify({ ts: Date.now() - 1000, cycle: 2, pid: fresh.child.pid, procStart: freshStart, up: upNow - 1000 }));
       assert.equal(runProbe(probe, env), 0);
 
       // A stale file whose pid now names a different process (recorded start time differs).
-      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid, procStart: `${staleStart}1` }));
+      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid, procStart: `${staleStart}1`, up: staleUp }));
       assert.equal(runProbe(probe, env), 1);
       // A stale file with no recorded identity.
-      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid }));
+      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid, up: staleUp }));
       assert.equal(runProbe(probe, env), 1);
       // The genuine stale worker, without the opt-in.
-      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid, procStart: staleStart }));
+      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid, procStart: staleStart, up: staleUp }));
       assert.equal(runProbe(probe, { UNIT_TALK_WORKER_LIVENESS_FILE: file }), 1);
+      // Stale by the wall clock only (a clock step): fresh by uptime.
+      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid, procStart: staleStart, up: upNow - 1000 }));
+      assert.equal(runProbe(probe, env), 1);
+      // Stale, identified, but no uptime recorded.
+      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid, procStart: staleStart }));
+      assert.equal(runProbe(probe, env), 1);
+      // The genuine stale worker again, for the opted-in kill below.
+      fs.writeFileSync(file, JSON.stringify({ ts: staleAt, cycle: 2, pid: stale.child.pid, procStart: staleStart, up: staleUp }));
       await new Promise((resolve) => setTimeout(resolve, 100));
-      assert.equal(stale.child.exitCode, null, 'mismatch, no identity and no opt-in all leave it alone');
+      assert.equal(stale.child.exitCode, null, 'mismatch, no identity, no opt-in, a clock step and no uptime all leave it alone');
       assert.equal(stale.child.signalCode, null);
 
       // The genuine stale worker, opted in: killed.
@@ -267,17 +285,29 @@ for (const composeFile of COMPOSE_FILES) {
 
   test(`${composeFile}: runHealthcheck and the probe agree on killing a real stale worker`, { skip: process.platform !== 'linux', timeout: 15000 }, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-hc-kill-'));
-    const file = path.join(dir, 'l.json');
-    const target = spawnIdleChild();
+    const env = (file: string) => ({ UNIT_TALK_WORKER_LIVENESS_FILE: file, UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: 'true' });
+    const viaReference = spawnIdleChild();
+    const viaProbe = spawnIdleChild();
     try {
-      const start = readProcStartTime(target.child.pid!);
-      fs.writeFileSync(file, JSON.stringify({ ts: Date.now() - 11 * 60_000, cycle: 2, pid: target.child.pid, procStart: start }));
-      const result = runHealthcheck({ UNIT_TALK_WORKER_LIVENESS_FILE: file, UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: 'true' });
-      assert.equal(result.killedPid, target.child.pid);
-      assert.equal(await target.exited, 'SIGKILL');
+      const upNow = readUptimeMs();
+      assert.ok(upNow !== null);
+      const record = (pid: number) => JSON.stringify({ ts: Date.now() - 11 * 60_000, cycle: 2, pid, procStart: readProcStartTime(pid), up: upNow - 11 * 60_000 });
+      const referenceFile = path.join(dir, 'reference.json');
+      const probeFile = path.join(dir, 'probe.json');
+      fs.writeFileSync(referenceFile, record(viaReference.child.pid!));
+      fs.writeFileSync(probeFile, record(viaProbe.child.pid!));
+
+      const result = runHealthcheck(env(referenceFile));
+      assert.equal(result.code, 1);
+      assert.equal(result.killedPid, viaReference.child.pid);
+      assert.equal(runProbe(workerProbe(composeFile), env(probeFile)), result.code, 'same exit code');
+      assert.equal(await viaReference.exited, 'SIGKILL', 'runHealthcheck killed its worker');
+      assert.equal(await viaProbe.exited, 'SIGKILL', 'the compose probe killed its worker');
     } finally {
-      target.child.kill('SIGKILL');
+      viaReference.child.kill('SIGKILL');
+      viaProbe.child.kill('SIGKILL');
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
 }

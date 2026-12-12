@@ -12,7 +12,9 @@
  *   - `listForAutoRecovery(…, [A])` returns only target A's rows;
  *   - `listForAutoRecovery(…, [A, B])` returns both; `[]` returns nothing;
  *   - `runAutoRecoverySweep(…, [A])` resets A's rows and leaves B's dead_letter.
- * It deletes the outbox rows it created afterwards (picks and submissions are
+ * The sweep runs against a bundle that refuses to reset any row this run did
+ * not create, so a regression cannot touch unrelated staging rows. It deletes
+ * the outbox rows it created afterwards (picks and submissions are
  * left for the staging reset, as every other live suite does).
  *
  * Writable: runs only against a classified isolated target. `test:t1-proof:live`
@@ -104,7 +106,7 @@ async function seedDeadLetter(label: string, target: string): Promise<string> {
     metadata: { testRun: RUN_ID, label },
     createdAt: now,
   };
-  const savedPick = await repositories.picks.savePick(pick, `work-2026121113-${label}`);
+  const savedPick = await repositories.picks.savePick(pick, `work-2026121113-${label}-${RUN_ID}`);
 
   const row = await repositories.outbox.enqueue({
     pickId: savedPick.id,
@@ -137,8 +139,20 @@ test(
     const none = await repositories.outbox.listForAutoRecovery(MAX_AUTO_RECOVERY_ATTEMPTS, limit, []);
     assert.deepEqual(none, [], 'an empty target list returns nothing');
 
-    const sweep = await runAutoRecoverySweep(repositories, randomUUID(), () => true, [TARGET_A]);
-    assert.equal(sweep.recovered, 2, `the sweep reset A's two rows (errors: ${sweep.errors.join('; ')})`);
+    // The sweep gets a bundle that refuses to reset any row this proof did not
+    // create, so a regression that drops the target scope fails here without
+    // touching unrelated staging rows.
+    const guardedOutbox = Object.create(repositories.outbox) as RepositoryBundle['outbox'];
+    guardedOutbox.resetForAutoRecovery = (id: string, ...rest: unknown[]) => {
+      if (!created.includes(id)) {
+        throw new Error(`recovery proof refused to reset row ${id}: not created by this run`);
+      }
+      return (repositories.outbox.resetForAutoRecovery as (...args: unknown[]) => ReturnType<RepositoryBundle['outbox']['resetForAutoRecovery']>)(id, ...rest);
+    };
+    const guarded: RepositoryBundle = { ...repositories, outbox: guardedOutbox };
+    const sweep = await runAutoRecoverySweep(guarded, randomUUID(), () => true, [TARGET_A]);
+    assert.deepEqual(sweep.errors, [], 'the sweep touched no row outside its targets');
+    assert.equal(sweep.recovered, 2, "the sweep reset A's two rows");
 
     const client = createDatabaseClientFromConnection(createServiceRoleDatabaseConnectionConfig(loadEnvironment()));
     const { data, error } = await client.from('distribution_outbox').select('id,status').in('id', [a1, a2, b1]);

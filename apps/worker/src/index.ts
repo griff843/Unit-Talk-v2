@@ -79,7 +79,10 @@ if (process.env['AUTOMATED_RECOVERY_ENABLED'] === 'true') {
  * timer kept the process alive: Docker saw a running container, the healthcheck
  * (`pgrep node`) passed, and `restart: unless-stopped` never fired.
  */
+let shuttingDown = false;
+
 function shutdown(code: number, liveness: WorkerLivenessMonitor | null): Promise<void> {
+  shuttingDown = true;
   // Set first, so that however the process ends from here it ends with this code.
   process.exitCode = code;
   liveness?.stop();
@@ -104,6 +107,14 @@ if (runtime.autorun) {
     onStall: () => {
       void shutdown(1, liveness);
     },
+  });
+  // An await that never settles and holds no handle empties the event loop, and
+  // Node would then exit 0 with the unref-ed watchdog never firing. Treat it as
+  // the loop dying.
+  process.once('beforeExit', () => {
+    if (shuttingDown) return;
+    console.log(JSON.stringify({ event: 'worker.loop-ended-unexpectedly', workerId: runtime.workerId, reason: 'event loop emptied' }));
+    void shutdown(1, liveness);
   });
   console.log(
     JSON.stringify({
@@ -146,6 +157,11 @@ if (runtime.autorun) {
         // timer standing in for a hung socket) keeps the process alive.
         liveness.cycleStarted(1);
         setInterval(() => {}, 60_000);
+        return new Promise<never>(() => {});
+      }
+      if (testInjection === 'empty') {
+        // Runtime proof only: an await that never settles and holds no handle.
+        liveness.cycleStarted(1);
         return new Promise<never>(() => {});
       }
       if (testInjection === 'block') {

@@ -15,6 +15,7 @@ import {
   resolveLivenessMaxAgeMs,
   resolveLoopWatchdogMs,
   readProcStartTime,
+  readUptimeMs,
   resolveWorkerTestInjection,
   shouldKillStaleWorker,
   writeLiveness,
@@ -152,12 +153,13 @@ test('monitor writes the liveness file at every cycle start', () => {
       now: () => now,
       pid: 99,
       procStart: null,
+      uptimeNow: () => 777,
       timers: timers.api,
       onStall: () => assert.fail('must not stall'),
       log: () => {},
     });
     monitor.cycleStarted(1);
-    assert.deepEqual(readLiveness(file), { ts: 5000, cycle: 1, pid: 99, heartbeatWriteFailures: 0, degraded: false });
+    assert.deepEqual(readLiveness(file), { ts: 5000, cycle: 1, pid: 99, heartbeatWriteFailures: 0, degraded: false, up: 777 });
     now = 9000;
     monitor.cycleStarted(2);
     assert.equal(readLiveness(file)?.ts, 9000);
@@ -340,7 +342,8 @@ test('worker test injection is off by default, validated, and refused in product
   assert.equal(resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'reject' }), 'reject');
   assert.equal(resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'hang' }), 'hang');
   assert.equal(resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'block' }), 'block');
-  assert.throws(() => resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'crash' }), /must be "reject", "hang" or "block"/);
+  assert.equal(resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'empty' }), 'empty');
+  assert.throws(() => resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'crash' }), /must be "reject", "hang", "block" or "empty"/);
   assert.throws(
     () => resolveWorkerTestInjection({ UNIT_TALK_WORKER_TEST_INJECT: 'reject', NODE_ENV: 'production' }),
     /refused when NODE_ENV=production/,
@@ -413,6 +416,7 @@ test('the monitor writes a fresh liveness file at startup, replacing a stale one
       now: () => 5_000_000,
       pid: 22,
       procStart: null,
+      uptimeNow: () => null,
       onStall: () => {},
       log: () => {},
     });
@@ -428,24 +432,29 @@ test('shouldKillStaleWorker only targets a genuinely stale worker, and only when
   const t0 = 1_000_000;
   const late = t0 + max + 1;
   const same = () => '777';
-  const rec = (overrides: Partial<WorkerLiveness> = {}) => live({ ts: t0, pid: 42, procStart: '777', ...overrides });
-  assert.equal(shouldKillStaleWorker(on, rec(), max, late, same), true);
-  assert.equal(shouldKillStaleWorker({}, rec(), max, late, same), false, 'disabled');
-  assert.equal(shouldKillStaleWorker({ UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: '1' }, rec(), max, late, same), false);
-  assert.equal(shouldKillStaleWorker(on, rec(), max, t0 + max, same), false, 'fresh at the boundary');
-  assert.equal(shouldKillStaleWorker(on, null, max, t0, same), false, 'missing (startup)');
-  assert.equal(shouldKillStaleWorker(on, rec({ degraded: true }), max, t0, same), false, 'degraded but alive');
-  assert.equal(shouldKillStaleWorker(on, rec({ ts: t0 + 60_000 }), max, t0, same), false, 'future timestamp');
-  assert.equal(shouldKillStaleWorker(on, rec({ pid: 1 }), max, late, same), false, 'never pid 1');
-  assert.equal(shouldKillStaleWorker(on, rec({ pid: 0 }), max, late, same), false);
+  const upStale = () => max + 1;
+  const rec = (overrides: Partial<WorkerLiveness> = {}) => live({ ts: t0, pid: 42, procStart: '777', up: 0, ...overrides });
+  assert.equal(shouldKillStaleWorker(on, rec(), max, late, same, upStale), true);
+  assert.equal(shouldKillStaleWorker({}, rec(), max, late, same, upStale), false, 'disabled');
+  assert.equal(shouldKillStaleWorker({ UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: '1' }, rec(), max, late, same, upStale), false);
+  assert.equal(shouldKillStaleWorker(on, rec(), max, t0 + max, same, upStale), false, 'fresh at the boundary');
+  assert.equal(shouldKillStaleWorker(on, null, max, t0, same, upStale), false, 'missing (startup)');
+  assert.equal(shouldKillStaleWorker(on, rec({ degraded: true }), max, t0, same, upStale), false, 'degraded but alive');
+  assert.equal(shouldKillStaleWorker(on, rec({ ts: t0 + 60_000 }), max, t0, same, upStale), false, 'future timestamp');
+  assert.equal(shouldKillStaleWorker(on, rec({ pid: 1 }), max, late, same, upStale), false, 'never pid 1');
+  assert.equal(shouldKillStaleWorker(on, rec({ pid: 0 }), max, late, same, upStale), false);
+  assert.equal(shouldKillStaleWorker(on, rec(), max, late, same, () => max), false, 'a wall-clock step: stale by the wall clock, fresh by uptime');
+  assert.equal(shouldKillStaleWorker(on, live({ ts: t0, pid: 42, procStart: '777' }), max, late, same, upStale), false, 'no uptime recorded');
+  assert.equal(shouldKillStaleWorker(on, rec(), max, late, same, () => null), false, 'uptime unreadable');
 });
 
 test('shouldKillStaleWorker never kills a pid that no longer names the recorded process', () => {
   const on = { UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: 'true' };
-  const stale = live({ ts: 0, pid: 42, procStart: '777' });
-  assert.equal(shouldKillStaleWorker(on, stale, 1000, 5000, () => '778'), false, 'pid reused by another process');
-  assert.equal(shouldKillStaleWorker(on, stale, 1000, 5000, () => null), false, 'process gone or /proc unreadable');
-  assert.equal(shouldKillStaleWorker(on, live({ ts: 0, pid: 42 }), 1000, 5000, () => '777'), false, 'no recorded identity');
+  const stale = live({ ts: 0, pid: 42, procStart: '777', up: 0 });
+  assert.equal(shouldKillStaleWorker(on, stale, 1000, 5000, () => '778', () => 5000), false, 'pid reused by another process');
+  assert.equal(shouldKillStaleWorker(on, stale, 1000, 5000, () => null, () => 5000), false, 'process gone or /proc unreadable');
+  assert.equal(shouldKillStaleWorker(on, live({ ts: 0, pid: 42, up: 0 }), 1000, 5000, () => '777', () => 5000), false, 'no recorded identity');
+  assert.equal(shouldKillStaleWorker(on, stale, 1000, 5000, () => '777', () => 5000), true, 'the same process, stale on both clocks');
 });
 
 test('readProcStartTime parses field 22, tolerating spaces and parentheses in the command name', () => {
@@ -472,4 +481,73 @@ test('the monitor records this process\'s start time so the healthcheck can iden
   } finally {
     cleanup();
   }
+});
+
+// ---- review round 2 (Astra exact-head review of 7d26beb2c) -------------------------------
+
+test('an explicit loop watchdog shorter than two poll intervals refuses to start', () => {
+  const timing = { pollIntervalMs: 120_000, staleClaimMs: 300_000 };
+  assert.throws(() => resolveLoopWatchdogMs({ UNIT_TALK_WORKER_LOOP_WATCHDOG_MS: '60000' }, timing), /at least twice the poll interval/);
+  assert.throws(() => resolveLoopWatchdogMs({ UNIT_TALK_WORKER_LOOP_WATCHDOG_MS: '239999' }, timing), /at least twice the poll interval/);
+  assert.equal(resolveLoopWatchdogMs({ UNIT_TALK_WORKER_LOOP_WATCHDOG_MS: '240000' }, timing), 240000);
+});
+
+test('readUptimeMs parses /proc/uptime and returns null when it cannot', () => {
+  assert.equal(readUptimeMs(() => '12345.67 999.00\n'), 12345670);
+  assert.equal(readUptimeMs(() => 'garbage'), null);
+  assert.equal(readUptimeMs(() => { throw new Error('ENOENT'); }), null);
+});
+
+test('liveness writes are atomic and a failed write removes the old record instead of letting it age', () => {
+  const { file, cleanup } = tmpFile();
+  try {
+    assert.equal(writeLiveness(file, live({ cycle: 3 })), true);
+    assert.equal(readLiveness(file)?.cycle, 3);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((n) => n.endsWith('.tmp')), [], 'no temp file left behind');
+    // A path whose parent is a regular file cannot be written; the old record must not survive.
+    const blocked = path.join(file, 'nested.json');
+    assert.equal(writeLiveness(blocked, live()), false);
+    fs.writeFileSync(file + '.old', 'x');
+    const victim = file + '.old';
+    const dirAsFile = path.join(victim, 'x.json');
+    assert.equal(writeLiveness(dirAsFile, live()), false);
+    assert.equal(fs.existsSync(victim), true, 'only the target path is removed, never its parent');
+  } finally {
+    cleanup();
+  }
+});
+
+test('a failed write removes a previously good liveness file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'liveness-rm-'));
+  const file = path.join(dir, 'l.json');
+  try {
+    assert.equal(writeLiveness(file, live({ cycle: 1 })), true);
+    // Make the temp path unwritable by occupying it with a directory.
+    fs.mkdirSync(`${file}.${process.pid}.tmp`);
+    assert.equal(writeLiveness(file, live({ cycle: 2 })), false);
+    assert.equal(fs.existsSync(file), false, 'the stale record is gone, so it reads missing (never killed)');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the monitor logs a failing liveness write once, and its recovery', () => {
+  const lines: Array<Record<string, unknown>> = [];
+  let ok = true;
+  const monitor = createWorkerLivenessMonitor({
+    filePath: '/unused',
+    loopWatchdogMs: 0,
+    onStall: () => {},
+    log: (line) => lines.push(line),
+    write: () => ok,
+    procStart: null,
+    uptimeNow: () => 1000,
+  });
+  ok = false;
+  monitor.cycleStarted(1);
+  monitor.cycleStarted(2);
+  ok = true;
+  monitor.cycleStarted(3);
+  assert.deepEqual(lines.map((l) => l['event']), ['worker.liveness-write-failing', 'worker.liveness-write-recovered']);
+  assert.equal(monitor.snapshot().up, 1000);
 });

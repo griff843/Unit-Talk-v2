@@ -23,6 +23,7 @@ import {
   evaluateLiveness,
   readLiveness,
   readProcStartTime,
+  readUptimeMs,
   resolveLivenessFile,
   resolveLivenessMaxAgeMs,
   shouldKillStaleWorker,
@@ -37,13 +38,14 @@ export function runHealthcheck(
     process.kill(pid, signal);
   },
   currentStartOf: (pid: number) => string | null = (pid) => readProcStartTime(pid),
+  uptimeNow: () => number | null = () => readUptimeMs(),
 ): { code: 0 | 1; message: string; killedPid: number | null } {
   const filePath = resolveLivenessFile(env);
   const maxAgeMs = resolveLivenessMaxAgeMs(env);
   const record = readLiveness(filePath);
   const liveness = evaluateLiveness(record, maxAgeMs, now);
   let killedPid: number | null = null;
-  if (shouldKillStaleWorker(env, record, maxAgeMs, now, currentStartOf)) {
+  if (shouldKillStaleWorker(env, record, maxAgeMs, now, currentStartOf, uptimeNow)) {
     try {
       kill(record.pid, 'SIGKILL');
       killedPid = record.pid;

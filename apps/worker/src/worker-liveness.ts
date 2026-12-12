@@ -31,7 +31,7 @@
  * tested without a real process.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,6 +51,12 @@ export interface WorkerLiveness {
    * Absent where /proc is unavailable; then nothing is ever killed.
    */
   procStart?: string;
+  /**
+   * System uptime in ms (/proc/uptime) at the write: a clock every process on
+   * the host shares and that no wall-clock correction moves. The healthcheck
+   * only kills when this too shows the file stale.
+   */
+  up?: number;
 }
 
 export type LivenessState = 'fresh' | 'stale' | 'missing' | 'degraded';
@@ -109,6 +115,10 @@ export function resolveLoopWatchdogMs(
   if (value < LOOP_WATCHDOG_MIN_EXPLICIT_MS) {
     throw new Error(`UNIT_TALK_WORKER_LOOP_WATCHDOG_MS must be 0 or an integer >= ${LOOP_WATCHDOG_MIN_EXPLICIT_MS}; got ${value}`);
   }
+  // A threshold inside the poll sleep would exit a healthy worker between cycles.
+  if (value < 2 * timing.pollIntervalMs) {
+    throw new Error(`UNIT_TALK_WORKER_LOOP_WATCHDOG_MS must be at least twice the poll interval (${2 * timing.pollIntervalMs}); got ${value}`);
+  }
   return value;
 }
 
@@ -155,6 +165,16 @@ export function readProcStartTime(
   }
 }
 
+/** System uptime in ms from /proc/uptime, or null when it cannot be read. */
+export function readUptimeMs(read: (path: string) => string = (path) => readFileSync(path, 'utf8')): number | null {
+  try {
+    const seconds = Number(read('/proc/uptime').split(' ')[0]);
+    return Number.isFinite(seconds) ? Math.round(seconds * 1000) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Whether the healthcheck should SIGKILL the worker recorded in the liveness
  * file. Only for a file that is genuinely older than the window: never a
@@ -162,6 +182,12 @@ export function readProcStartTime(
  * future timestamp (clock skew), or pid 1 (the container's init). And only when
  * the pid still names the same process: its current start time must equal the
  * one the worker recorded, so a stale or reused pid can never kill anything else.
+ * Staleness must also hold on the shared uptime clock, so a wall-clock step can
+ * never make a healthy worker look stale. Residual, accepted: identity is read
+ * and the signal sent as two steps (Node has no pidfd), so in principle the pid
+ * could be reused between them; that needs the worker to die and the kernel to
+ * cycle its pid space within microseconds, and a dead worker takes its
+ * container down with it.
  */
 export function shouldKillStaleWorker(
   env: NodeJS.ProcessEnv,
@@ -169,6 +195,7 @@ export function shouldKillStaleWorker(
   maxAgeMs: number,
   now: number,
   currentStartOf: (pid: number) => string | null = (pid) => readProcStartTime(pid),
+  uptimeNow: () => number | null = () => readUptimeMs(),
 ): liveness is WorkerLiveness {
   if (
     env['UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE'] !== 'true' ||
@@ -180,15 +207,32 @@ export function shouldKillStaleWorker(
   ) {
     return false;
   }
+  if (typeof liveness.up !== 'number') return false;
+  const up = uptimeNow();
+  if (up === null || up - liveness.up <= maxAgeMs) return false;
   return currentStartOf(liveness.pid) === liveness.procStart;
 }
 
-/** Best-effort write. Never throws into the cycle loop. */
+/**
+ * Best-effort write. Never throws into the cycle loop. Atomic (temp file and
+ * rename), so a reader never sees truncated JSON. On failure the old file is
+ * removed: a record that can no longer be kept current must not age into a
+ * stale one that gets a healthy worker killed. Missing reads unhealthy, never kill.
+ */
 export function writeLiveness(filePath: string, liveness: WorkerLiveness): boolean {
+  const tmp = `${filePath}.${process.pid}.tmp`;
   try {
-    writeFileSync(filePath, JSON.stringify(liveness), 'utf8');
+    writeFileSync(tmp, JSON.stringify(liveness), 'utf8');
+    renameSync(tmp, filePath);
     return true;
   } catch {
+    for (const path of [tmp, filePath]) {
+      try {
+        unlinkSync(path);
+      } catch {
+        // already gone
+      }
+    }
     return false;
   }
 }
@@ -207,6 +251,7 @@ export function readLiveness(filePath: string): WorkerLiveness | null {
       heartbeatWriteFailures: typeof parsed.heartbeatWriteFailures === 'number' ? parsed.heartbeatWriteFailures : 0,
       degraded: parsed.degraded === true,
       ...(typeof parsed.procStart === 'string' ? { procStart: parsed.procStart } : {}),
+      ...(typeof parsed.up === 'number' && Number.isFinite(parsed.up) ? { up: parsed.up } : {}),
     };
   } catch {
     return null;
@@ -285,6 +330,8 @@ export interface WorkerLivenessOptions {
   write?: (filePath: string, liveness: WorkerLiveness) => boolean;
   /** This process's start time; defaults to /proc/self/stat. null records none. */
   procStart?: string | null;
+  /** Shared uptime clock for `up`; defaults to /proc/uptime. */
+  uptimeNow?: () => number | null;
 }
 
 export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): WorkerLivenessMonitor {
@@ -303,10 +350,25 @@ export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): Wor
   };
   const procStart = options.procStart === undefined ? readProcStartTime('self') : options.procStart;
   if (procStart !== null) state.procStart = procStart;
+  const uptimeNow = options.uptimeNow ?? (() => readUptimeMs());
+  let writeFailing = false;
+  const persist = () => {
+    const up = uptimeNow();
+    if (up === null) delete state.up;
+    else state.up = up;
+    const ok = write(options.filePath, state) !== false;
+    if (!ok && !writeFailing) {
+      writeFailing = true;
+      log({ event: 'worker.liveness-write-failing', file: options.filePath, cycle: state.cycle });
+    } else if (ok && writeFailing) {
+      writeFailing = false;
+      log({ event: 'worker.liveness-write-recovered', file: options.filePath, cycle: state.cycle });
+    }
+  };
   // Written immediately, so a liveness file left in the container's /tmp by the
   // previous process (the filesystem survives a restart, and pids repeat in a
   // fresh namespace) never reads as this process being stale.
-  write(options.filePath, state);
+  persist();
   let progressAt = monotonicNow();
   let stalled = false;
   let handle: { unref?(): unknown } | null = null;
@@ -336,7 +398,7 @@ export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): Wor
       progressAt = monotonicNow();
       state.ts = now();
       state.cycle = cycle;
-      write(options.filePath, state);
+      persist();
     },
     heartbeatWriteResult(ok: boolean, error?: unknown) {
       if (ok) {
@@ -346,7 +408,7 @@ export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): Wor
         const changed = state.degraded || state.heartbeatWriteFailures > 0;
         state.heartbeatWriteFailures = 0;
         state.degraded = false;
-        if (changed) write(options.filePath, state);
+        if (changed) persist();
         return;
       }
       state.heartbeatWriteFailures += 1;
@@ -358,7 +420,7 @@ export function createWorkerLivenessMonitor(options: WorkerLivenessOptions): Wor
           consecutiveFailures: state.heartbeatWriteFailures,
           error: error instanceof Error ? error.message : error === undefined ? null : String(error),
         });
-        write(options.filePath, state);
+        persist();
       }
     },
     snapshot() {
@@ -414,7 +476,7 @@ export async function exitAfterFlush(code: number, options: ExitAfterFlushOption
 }
 
 /** Test-only fault injection for the runtime proof; refused in production. */
-export type WorkerTestInjection = 'reject' | 'hang' | 'block' | null;
+export type WorkerTestInjection = 'reject' | 'hang' | 'block' | 'empty' | null;
 
 export function resolveWorkerTestInjection(env: NodeJS.ProcessEnv = process.env): WorkerTestInjection {
   const raw = env['UNIT_TALK_WORKER_TEST_INJECT']?.trim();
@@ -422,8 +484,8 @@ export function resolveWorkerTestInjection(env: NodeJS.ProcessEnv = process.env)
   if (env['NODE_ENV'] === 'production') {
     throw new Error('UNIT_TALK_WORKER_TEST_INJECT is refused when NODE_ENV=production');
   }
-  if (raw !== 'reject' && raw !== 'hang' && raw !== 'block') {
-    throw new Error(`UNIT_TALK_WORKER_TEST_INJECT must be "reject", "hang" or "block"; got "${raw}"`);
+  if (raw !== 'reject' && raw !== 'hang' && raw !== 'block' && raw !== 'empty') {
+    throw new Error(`UNIT_TALK_WORKER_TEST_INJECT must be "reject", "hang", "block" or "empty"; got "${raw}"`);
   }
   return raw;
 }
