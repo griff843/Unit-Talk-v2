@@ -844,6 +844,20 @@ test('UTV2-1634: discovery failure blocks the docs-only fast path as well as nor
 
 // node_modules/.bin/tsx is a shell script that a shell-less spawnSync cannot start on
 // Windows (status null). Run tsx's CLI module with this node instead (WORK-2026121103).
+/**
+ * The lane-start main() and readmission tests stub gh, curl and git with
+ * extensionless shell scripts on PATH. lane-start.ts spawns them without a
+ * shell, and on Windows a shell-less spawn resolves only .exe/.com, so the stubs
+ * never run (the real binaries do). These tests run on Linux CI in full; on
+ * win32 they are skipped (Linux-only decision recorded on #1908; PM decision
+ * 2026-12-11, WORK-2026121103). A command-map seam for Windows-native coverage
+ * is a deferred follow-up.
+ */
+const PATH_STUB_SKIP =
+  process.platform === 'win32'
+    ? 'shell-less spawn cannot run extensionless PATH stubs on Windows (Linux-only, #1908)'
+    : false;
+
 /** lane-start.ts as committed (LF); the Windows checkout carries CRLF (WORK-2026121103). */
 function readLaneStartSource(): string {
   return fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'lane-start.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -995,7 +1009,7 @@ function laneJson(out: string): Record<string, unknown> {
   return JSON.parse(out.slice(start, end + 1)) as Record<string, unknown>;
 }
 
-test('lane-start main() completes an offline resume without corrupting the lane contract', () => {
+test('lane-start main() completes an offline resume without corrupting the lane contract', { skip: PATH_STUB_SKIP }, () => {
   const f = seedLaneFixture('UTV2-999801', { withWorktree: true });
   const seeded = seedContractAt(f.worktree, f.issueId,
     '## Objective\nResume must reuse this contract.\n\n## Acceptance criteria\n- no refetch');
@@ -1015,7 +1029,7 @@ test('lane-start main() completes an offline resume without corrupting the lane 
     'resume must keep the lane contract hash stable');
 });
 
-test('lane-start main() persists one contract to both roots, merging each against its own record', () => {
+test('lane-start main() persists one contract to both roots, merging each against its own record', { skip: PATH_STUB_SKIP }, () => {
   const f = seedLaneFixture('UTV2-999802', { withWorktree: true });
   const seeded = seedContractAt(f.worktree, f.issueId,
     '## Objective\nPersist to both roots.\n\n## Acceptance criteria\n- merged per destination',
@@ -1035,7 +1049,7 @@ test('lane-start main() persists one contract to both roots, merging each agains
     'both roots must carry the same contract');
 });
 
-test('lane-start main() refuses two different valid contracts instead of choosing one', () => {
+test('lane-start main() refuses two different valid contracts instead of choosing one', { skip: PATH_STUB_SKIP }, () => {
   const f = seedLaneFixture('UTV2-999803', { withWorktree: true });
   seedContractAt(f.worktree, f.issueId,
     '## Objective\nThe lane is working from this one.\n\n## Acceptance criteria\n- a');
@@ -1049,7 +1063,7 @@ test('lane-start main() refuses two different valid contracts instead of choosin
   assert.notEqual(out['control_contract_hash'], out['worktree_contract_hash']);
 });
 
-test('lane-start main() resume capture failure creates no lane state at all', () => {
+test('lane-start main() resume capture failure creates no lane state at all', { skip: PATH_STUB_SKIP }, () => {
   // No contract anywhere and no token: the one bounded capture fails. Nothing
   // may be reserved, written or mutated -- a half-started lane is worse than a
   // refused one.
@@ -1071,7 +1085,7 @@ test('lane-start main() resume capture failure creates no lane state at all', ()
     'a failed capture must not touch the manifest');
 });
 
-test('lane-start main() fresh-lane capture failure refuses before creating any lane substrate', () => {
+test('lane-start main() fresh-lane capture failure refuses before creating any lane substrate', { skip: PATH_STUB_SKIP }, () => {
   // Exercises the OTHER real capture call site. Without it, a fresh lane with no
   // contract and no token would proceed past this point instead of refusing here.
   const f = seedLaneFixture('UTV2-999805', { withWorktree: false });
@@ -1696,7 +1710,7 @@ function branchContractOf(f: ReadmissionFixture): TaskContract {
   return f.branchContract;
 }
 
-test('G19: readmission refuses when control and the branch carry different work orders, and never overwrites the branch copy', () => {
+test('G19: readmission refuses when control and the branch carry different work orders, and never overwrites the branch copy', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999960', {
     controlDescription:
       '## Objective\nCONTROL ORDER: do the stale thing.\n\n## Acceptance criteria\n- stale',
@@ -1764,7 +1778,7 @@ test('G19: readmission refuses when control and the branch carry different work 
   assert.match(control, /CONTROL ORDER/u, 'the control record must be restored by the rollback');
 });
 
-test('G20: readmission reuses a branch-carried work order offline and propagates it to the control checkout', () => {
+test('G20: readmission reuses a branch-carried work order offline and propagates it to the control checkout', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999961', {
     controlDescription: null,
     branchDescription:
@@ -1820,7 +1834,7 @@ test('G20: readmission reuses a branch-carried work order offline and propagates
   );
 });
 
-test('G21: when both roots agree, readmission runs on -- and reports -- the lane worktree copy', () => {
+test('G21: when both roots agree, readmission runs on -- and reports -- the lane worktree copy', { skip: PATH_STUB_SKIP }, () => {
   // The ordering half of finding 1. With two DIFFERENT valid contracts the
   // resolver fails closed (G19), so precedence can never serve a stale contract
   // to a lane; what it decides is which root the lane reports as the source of
@@ -1915,7 +1929,7 @@ test('G24: linearTaskToken reads a configured token, and LINEAR_API_TOKEN wins',
   }
 });
 
-test('G25: a worktree carrying NO contract inherits the control copy, and the persist reaches the worktree', () => {
+test('G25: a worktree carrying NO contract inherits the control copy, and the persist reaches the worktree', { skip: PATH_STUB_SKIP }, () => {
   // The remaining readmission case (branch none / control one) was asserted in
   // a source comment and covered by no test. It is also the only shape in which
   // the resume persist's worktree destination is observable: when the worktree
@@ -1951,7 +1965,7 @@ test('G25: a worktree carrying NO contract inherits the control copy, and the pe
   );
 });
 
-test('G26: a FRESH lane CAPTURES its work order and writes a sync record naming its own issue', () => {
+test('G26: a FRESH lane CAPTURES its work order and writes a sync record naming its own issue', { skip: PATH_STUB_SKIP }, () => {
   // The most common production path had no successful end-to-end test at all:
   // every fresh-lane fixture was driven only to a refusal. Two mutations
   // survived a 21-mutation battery because of it -- a fresh persist that writes
@@ -2006,7 +2020,7 @@ test('G26: a FRESH lane CAPTURES its work order and writes a sync record naming 
     'the persisted contract must be the CAPTURED one');
 });
 
-test('G27: a readmitted branch carrying NO work order inherits control -- and REPORTS control-checkout', () => {
+test('G27: a readmitted branch carrying NO work order inherits control -- and REPORTS control-checkout', { skip: PATH_STUB_SKIP }, () => {
   // A fifth review found the round-4 fix only half-applied: G23 is a unit test
   // that never reaches main(), and G20/G21 are the only tests that read
   // contract_source/contract_fetched on the READMISSION path -- both asserting
@@ -2049,7 +2063,7 @@ test('G27: a readmitted branch carrying NO work order inherits control -- and RE
   );
 });
 
-test('G28: readmission with NO work order at either root captures, and reports linear-capture', () => {
+test('G28: readmission with NO work order at either root captures, and reports linear-capture', { skip: PATH_STUB_SKIP }, () => {
   // The only shape in which readmission reaches a capture at all. Untested
   // until now, which is why `contract_fetched` could be hardcoded false at the
   // readmission emit site with every test green.
@@ -2084,7 +2098,7 @@ test('G28: readmission with NO work order at either root captures, and reports l
   );
 });
 
-test('G36: the readmission metadata commit STAGES the sync record, not only the manifest', () => {
+test('G36: the readmission metadata commit STAGES the sync record, not only the manifest', { skip: PATH_STUB_SKIP }, () => {
   // Without the sync path in metadataPaths an inherited work order is written
   // to the worktree and never committed, so the branch ships without the work
   // order the lane is running on -- and the next readmission re-derives it.
@@ -2126,7 +2140,7 @@ test('G37: a fresh sync record declares schema version 1 and both approval flags
     'a fresh record must not default to skipping the sync requirement');
 });
 
-test('G41: readmission REFUSES to commit when the worktree index carries a non-metadata path', () => {
+test('G41: readmission REFUSES to commit when the worktree index carries a non-metadata path', { skip: PATH_STUB_SKIP }, () => {
   // The sixth review found this guard (lane-start.ts, the `stagedPaths.some(...)`
   // clause) killed by nothing: replacing the whole condition with `false` left
   // both suites green. Every readmission test asserts a SUCCESS path, so none
@@ -2211,7 +2225,7 @@ function injectGitFault(fixture: ReadmissionFixture, script: string): void {
   );
 }
 
-test('G47: readmission refuses when staging the metadata fails', () => {
+test('G47: readmission refuses when staging the metadata fails', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999985', {
     controlDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
     branchDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
@@ -2226,7 +2240,7 @@ test('G47: readmission refuses when staging the metadata fails', () => {
   );
 });
 
-test('G48: readmission refuses when the staged-path probe itself fails, even with a non-empty result', () => {
+test('G48: readmission refuses when the staged-path probe itself fails, even with a non-empty result', { skip: PATH_STUB_SKIP }, () => {
   // This guard needs a probe that FAILS while still printing a plausible path.
   // A probe that fails and prints nothing is caught by the empty-index guard
   // instead (G49), so the two clauses would be indistinguishable and a mutation
@@ -2253,7 +2267,7 @@ test('G48: readmission refuses when the staged-path probe itself fails, even wit
   );
 });
 
-test('G49: readmission refuses when the metadata commit would stage nothing at all', () => {
+test('G49: readmission refuses when the metadata commit would stage nothing at all', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999987', {
     controlDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
     branchDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
@@ -2271,7 +2285,7 @@ test('G49: readmission refuses when the metadata commit would stage nothing at a
   );
 });
 
-test('G50: readmission refuses when the metadata commit fails', () => {
+test('G50: readmission refuses when the metadata commit fails', { skip: PATH_STUB_SKIP }, () => {
   const f = seedReadmissionFixture('UTV2-999988', {
     controlDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
     branchDescription: '## Objective\nSHARED.\n\n## Acceptance criteria\n- shared',
