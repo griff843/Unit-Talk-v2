@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121206
 
-MERGE_SHA: pending merge
+MERGE_SHA: cbf83a855cb7343427ab8dedf0c282a001d01425
 
 Issue: WORK-2026121206
 Tier: T1
@@ -89,5 +89,5 @@ This lane changes ops tooling only: one path predicate in `scripts/ops/lane-star
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `cbf83a855cb7343427ab8dedf0c282a001d01425`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1924

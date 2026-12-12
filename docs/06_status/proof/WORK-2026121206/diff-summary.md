@@ -20,5 +20,5 @@ Not changed: `assertCleanMainControlCheckout`, `preflight.ts`, and any other lan
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: cbf83a855cb7343427ab8dedf0c282a001d01425
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1924
