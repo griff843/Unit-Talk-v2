@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import type { CheckResult, PreflightToken } from './shared.js';
+import type { CheckResult, PreflightBaselineCache, PreflightToken } from './shared.js';
+import type { BoundedRunResult } from './process-tree.js';
 import {
   ROOT,
   PREFLIGHT_RESULT_SCHEMA_PATH,
@@ -30,8 +32,22 @@ import {
   readCommittedWorkOrder,
   runLinearChecks,
   runT1Checks,
+  runBaselineChecks,
+  resolveWaivers,
+  findNonWaivableSkips,
+  WAIVABLE_CHECKS,
+  SUBSTITUTE_EVIDENCE,
+  runEnvCheck,
+  runRepoChecks,
+  runRequiredDocChecks,
+  createCheckRecorder,
+  waiverAbsorbs,
+  parseBaselineTimeoutMinutes,
+  DEFAULT_PB1_TIMEOUT_MINUTES,
+  DEFAULT_PB2_TIMEOUT_MINUTES,
 } from './preflight.js';
-import { DEFAULT_HARD_DEADLINE_MS, DEFAULT_VERIFY_SEMAPHORE_DIR } from './verify-semaphore.js';
+import type { BaselineExecutionDeps } from './preflight.js';
+import { DEFAULT_HARD_DEADLINE_MS, DEFAULT_VERIFY_SEMAPHORE_DIR, acquireVerifySlot } from './verify-semaphore.js';
 
 test('preflight schema dependencies exist', () => {
   assert.doesNotThrow(() => validatePreflightSchemaDependencies());
@@ -945,4 +961,655 @@ test('UTV2-1884: the fast path only skips the local duplicate, never a CI obliga
   const source = fs.readFileSync(path.join(ROOT, 'scripts/ops/preflight.ts'), 'utf8');
   assert.match(source, /PB1 skipped via T3 docs-only fast path; CI\/pnpm verify remains required before PR/);
   assert.match(source, /PB2 skipped via T3 docs-only fast path; CI\/pnpm verify remains required before PR/);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121007: a waiver means the check is not executed.
+// ---------------------------------------------------------------------------
+
+type BaselineRun = {
+  commands: string[];
+  slotsAcquired: number;
+  slotsReleased: number;
+  sink: ReturnType<typeof collectChecks>;
+  result: Awaited<ReturnType<typeof runBaselineChecks>>;
+};
+
+const runBaselineWith = async (
+  waived: ReadonlySet<string>,
+  cache: PreflightBaselineCache | null = null,
+  fast = false,
+): Promise<BaselineRun> => {
+  const sink = collectChecks();
+  const commands: string[] = [];
+  let slotsAcquired = 0;
+  let slotsReleased = 0;
+  const deps: Partial<BaselineExecutionDeps> = {
+    runBounded: async (command, args) => {
+      commands.push([command, ...args].join(' '));
+      return { ok: true, timedOut: false, stdout: '', detail: `${command} ${args.join(' ')} passed`, exitCode: 0 };
+    },
+    acquireSlot: () => {
+      slotsAcquired += 1;
+      return {
+        slot: 0,
+        max_concurrent: 1,
+        waited_ms: 0,
+        reaped: [],
+        heartbeat: () => null,
+        release: () => {
+          slotsReleased += 1;
+        },
+      };
+    },
+  };
+  const result = await runBaselineChecks(
+    'WORK-2026121007',
+    'claude/work-2026121007-test',
+    'T3',
+    fast,
+    false,
+    'a'.repeat(40),
+    cache,
+    [],
+    sink.addCheck,
+    waived,
+    deps,
+  );
+  return { commands, slotsAcquired, slotsReleased, sink, result };
+};
+
+test('WORK-2026121007: a waived PB2 never invokes the test runner; PB1 still runs', async () => {
+  const run = await runBaselineWith(new Set(['PB2']));
+  assert.deepEqual(run.commands, ['pnpm type-check'], 'only the type-check may run when PB2 is waived');
+  assert.equal(run.sink.byId('PB1')?.status, 'pass');
+  assert.equal(run.sink.byId('PB2'), undefined, 'a waived PB2 emits no executed result');
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined, 'no test-pass time is cached for a test that did not run');
+  assert.ok(run.result.updatedCache?.type_check_passed_at, 'the PB1 pass is still cached');
+  assert.equal(run.slotsReleased, run.slotsAcquired, 'the verify slot is still released');
+});
+
+test('WORK-2026121007: a waived PB2 never inherits a test pass cached for another HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), {
+    head_sha: 'b'.repeat(40),
+    type_check_passed_at: '2026-12-09T00:00:00.000Z',
+    tests_passed_at: '2026-12-09T00:00:00.000Z',
+  });
+  assert.equal(run.result.updatedCache?.head_sha, 'a'.repeat(40));
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined);
+});
+
+const PB1_ONLY_CACHE: PreflightBaselineCache = {
+  head_sha: 'a'.repeat(40),
+  type_check_passed_at: '2026-12-10T00:00:00.000Z',
+};
+
+test('WORK-2026121007: --fast with a waived PB2 accepts a PB1-only cache for this HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), PB1_ONLY_CACHE, true);
+  assert.deepEqual(run.commands, [], '--fast runs nothing');
+  assert.equal(run.slotsAcquired, 0);
+  assert.equal(run.sink.byId('PB1')?.status, 'skip', 'PB1 is satisfied by the cached type-check pass');
+  assert.equal(run.sink.byId('PB2'), undefined, 'PB2 keeps only its up-front waived record');
+  assert.equal(run.result.cacheHit, true);
+  assert.equal(run.result.updatedCache?.tests_passed_at, undefined, 'a waived run never writes a test pass');
+  assert.equal(resolveVerdict(run.sink.checks), 'PASS');
+});
+
+test('WORK-2026121007: --fast without a PB2 waiver still refuses a PB1-only cache', async () => {
+  const run = await runBaselineWith(new Set(), PB1_ONLY_CACHE, true);
+  assert.deepEqual(run.commands, []);
+  assert.equal(run.sink.byId('PB1')?.status, 'fail');
+  assert.equal(run.sink.byId('PB2')?.status, 'fail');
+  assert.equal(run.result.cacheHit, false);
+  assert.equal(resolveVerdict(run.sink.checks), 'FAIL');
+});
+
+test('WORK-2026121007: --fast with a waived PB2 still refuses a cache for another HEAD', async () => {
+  const run = await runBaselineWith(new Set(['PB2']), { ...PB1_ONLY_CACHE, head_sha: 'b'.repeat(40) }, true);
+  assert.equal(run.sink.byId('PB1')?.status, 'fail');
+  assert.equal(run.result.cacheHit, false);
+});
+
+test('WORK-2026121007 control: without a waiver the same seam does run pnpm test', async () => {
+  const run = await runBaselineWith(new Set());
+  assert.deepEqual(run.commands, ['pnpm type-check', 'pnpm test']);
+  assert.equal(run.sink.byId('PB2')?.status, 'pass');
+});
+
+test('WORK-2026121007: a T3 PB2 waiver is recorded up front with its reason and executed:false', () => {
+  const runAt = '2026-12-10T00:00:00.000Z';
+  const resolution = resolveWaivers('T3', ['PB2'], 'CI verify is green on this base', runAt);
+  assert.deepEqual(resolution.refused, []);
+  assert.deepEqual([...resolution.waived], ['PB2']);
+  assert.deepEqual(resolution.waivers, [
+    { check_id: 'PB2', reason: 'CI verify is green on this base', waived_at: runAt, executed: false },
+  ]);
+  assert.equal(resolution.checks.length, 1);
+  assert.equal(resolution.checks[0]!.id, 'PB2');
+  assert.equal(resolution.checks[0]!.status, 'waived');
+  assert.match(resolution.checks[0]!.detail, /not executed/);
+  assert.match(resolution.checks[0]!.detail, /CI verify is green on this base/);
+  assert.equal(resolveVerdict(resolution.checks), 'PASS', 'a waived record alone does not fail the verdict');
+});
+
+test('WORK-2026121007: T2 --skip PB2 is still rejected, and nothing is waived for it', () => {
+  assert.deepEqual(findNonWaivableSkips('T2', ['PB2']), ['PB2']);
+  assert.deepEqual(findNonWaivableSkips('T1', ['PB2', 'PL4', 'PE3']), ['PB2', 'PL4']);
+  assert.deepEqual(findNonWaivableSkips('T3', ['PB2', 'PG3']), []);
+  const resolution = resolveWaivers('T2', ['PB2'], 'reason', '2026-12-10T00:00:00.000Z');
+  assert.deepEqual(resolution.refused, ['PB2']);
+  assert.equal(resolution.waived.size, 0);
+  assert.deepEqual(resolution.waivers, []);
+
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  assert.match(
+    source,
+    /const invalidSkips = findNonWaivableSkips\(tier, requestedSkips\);\s+if \(invalidSkips\.length > 0\) \{[\s\S]{0,200}?id: 'PS2'/,
+    'PS2 must still refuse non-waivable skips with the same helper',
+  );
+});
+
+test('WORK-2026121007: waivers are resolved before any check executes', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  const resolveAt = source.indexOf('const resolvedWaivers = resolveWaivers(');
+  const firstCheckAt = source.indexOf('const env = runEnvCheck(');
+  assert.ok(resolveAt > 0 && firstCheckAt > 0);
+  assert.ok(resolveAt < firstCheckAt, 'resolveWaivers must run before the first check');
+  assert.doesNotMatch(source, /function applyWaivers\(/, 'the after-the-fact fail-to-waived conversion is gone');
+});
+
+test('WORK-2026121007: the waivable sets and SUBSTITUTE_EVIDENCE encode exactly today\'s policy', () => {
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(WAIVABLE_CHECKS).map(([tier, ids]) => [tier, [...ids].sort()])),
+    { T1: ['PE3'], T2: ['PE3', 'PL4'], T3: ['PB2', 'PE3', 'PG3', 'PL4', 'PR7'] },
+    'no tier\'s waivable set may change in this slice',
+  );
+  for (const tier of ['T1', 'T2', 'T3'] as const) {
+    assert.deepEqual(
+      Object.keys(SUBSTITUTE_EVIDENCE[tier]).sort(),
+      [...WAIVABLE_CHECKS[tier]].sort(),
+      `${tier}: SUBSTITUTE_EVIDENCE must cover exactly the waivable checks`,
+    );
+    for (const rule of Object.values(SUBSTITUTE_EVIDENCE[tier])) {
+      assert.equal(rule, 'bare_waiver', `${tier}: a bare waiver is accepted wherever it is accepted today`);
+    }
+  }
+});
+
+test('WORK-2026121007: a waived PL4 is not evaluated for a WORK identity', async () => {
+  const sink = collectChecks();
+  const issueId = 'WORK-2026099901';
+  const emptyCriteria = VALID_WORK_ORDER.replace('- the thing is done\n', '');
+  await runLinearChecks(
+    issueId,
+    'T2',
+    null,
+    ['README.md'],
+    false,
+    sink.addCheck,
+    false,
+    '',
+    (id) => (id === issueId ? emptyCriteria : null),
+    new Set(['PL4']),
+  );
+  assert.equal(sink.byId('PL4'), undefined, 'a waived PL4 emits no evaluated result');
+  assert.equal(sink.byId('PL1')?.status, 'pass', 'the other PL checks still run');
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121007 review: every gate site has a test that fails if the gate is
+// removed, and a waiver never absorbs infra_error / blocked_by_containment.
+// ---------------------------------------------------------------------------
+
+test('WORK-2026121007: a waived PE3 is not evaluated; unwaived it still is', () => {
+  const previous = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'ghp_present_for_test';
+  try {
+    const envFile = path.join(ROOT, '.env.example');
+    const unwaived = collectChecks();
+    runEnvCheck(envFile, 'T3', unwaived.addCheck);
+    assert.equal(unwaived.byId('PE3')?.status, 'pass', 'control: PE3 is evaluated without a waiver');
+
+    const waived = collectChecks();
+    runEnvCheck(envFile, 'T3', waived.addCheck, new Set(['PE3']));
+    assert.equal(waived.byId('PE3'), undefined, 'a waived PE3 emits no evaluated result');
+    assert.equal(waived.byId('PE1')?.status, 'pass', 'the rest of the env check still runs');
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = previous;
+  }
+});
+
+const runRepoChecksWith = (waived: ReadonlySet<string>): { gitCalls: string[]; sink: ReturnType<typeof collectChecks> } => {
+  const sink = collectChecks();
+  const gitCalls: string[] = [];
+  const fakeGit = (args: string[]): { ok: boolean; stdout: string; stderr: string } => {
+    gitCalls.push(args.join(' '));
+    if (args[0] === 'rev-list') return { ok: true, stdout: '0\t0', stderr: '' };
+    return { ok: true, stdout: '', stderr: '' };
+  };
+  runRepoChecks(
+    'WORK-2026121007',
+    'claude/work-2026121007-no-such-branch-for-test',
+    sink.addCheck,
+    false,
+    null,
+    waived,
+    fakeGit as Parameters<typeof runRepoChecks>[6],
+  );
+  return { gitCalls, sink };
+};
+
+test('WORK-2026121007: a waived PG3 never runs git fetch origin main or the compare', () => {
+  const waived = runRepoChecksWith(new Set(['PG3']));
+  assert.equal(waived.gitCalls.includes('fetch origin main'), false, 'no fetch of origin/main when PG3 is waived');
+  assert.equal(
+    waived.gitCalls.some((call) => call.includes('main...origin/main')),
+    false,
+    'no main/origin comparison when PG3 is waived',
+  );
+  assert.equal(waived.sink.byId('PG3'), undefined);
+  assert.equal(waived.sink.byId('PG2')?.status, 'pass', 'the other repo checks still run');
+
+  const control = runRepoChecksWith(new Set());
+  assert.ok(control.gitCalls.includes('fetch origin main'), 'control: the fetch runs without a waiver');
+  assert.equal(control.sink.byId('PG3')?.status, 'pass');
+});
+
+test('WORK-2026121007: a waived PL4 is not evaluated on the tracker path', async () => {
+  const run = async (waived: ReadonlySet<string>): Promise<ReturnType<typeof collectChecks>> => {
+    const sink = collectChecks();
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            issue: {
+              id: 'id-1',
+              identifier: 'UTV2-999972',
+              title: 'test issue',
+              description: '',
+              state: { name: 'Ready' },
+              labels: { nodes: [{ name: 't2' }] },
+            },
+          },
+        }),
+        { status: 200 },
+      )) as typeof fetch;
+    try {
+      await runLinearChecks(
+        'UTV2-999972',
+        'T2',
+        { LINEAR_API_TOKEN: 'lin_api_present' } as never,
+        ['README.md'],
+        false,
+        sink.addCheck,
+        false,
+        '',
+        readCommittedWorkOrder,
+        waived,
+      );
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+    return sink;
+  };
+
+  const control = await run(new Set());
+  assert.equal(control.byId('PL1')?.status, 'pass', 'the mocked tracker issue resolves');
+  assert.equal(control.byId('PL4')?.status, 'fail', 'control: an empty description fails PL4 without a waiver');
+
+  const waived = await run(new Set(['PL4']));
+  assert.equal(waived.byId('PL4'), undefined, 'a waived PL4 emits no evaluated result');
+  assert.equal(waived.byId('PL3')?.status, 'pass', 'the other tracker checks still run');
+});
+
+test('WORK-2026121007: a waived PR7 is not evaluated', () => {
+  const control = collectChecks();
+  runRequiredDocChecks('T3', ['phase 2'], [], control.addCheck);
+  assert.ok(control.byId('PR7'), 'control: PR7 is evaluated without a waiver');
+
+  const waived = collectChecks();
+  runRequiredDocChecks('T3', ['phase 2'], [], waived.addCheck, new Set(['PR7']));
+  assert.equal(waived.byId('PR7'), undefined, 'a waived PR7 emits no evaluated result');
+  assert.ok(waived.byId('PR1'), 'the other doc checks still run');
+});
+
+test('WORK-2026121007: the check recorder never lets a waiver absorb infra_error or blocked_by_containment', () => {
+  const checks: CheckResult[] = [];
+  const record = createCheckRecorder(checks, () => new Set(['PG3', 'PE3']));
+  record('PG3', 'fail', 'absorbed');
+  record('PG3', 'pass', 'absorbed');
+  record('PG3', 'skip', 'absorbed');
+  record('PG3', 'infra_error', 'git unavailable');
+  record('PE3', 'blocked_by_containment', 'withheld');
+  record('PG2', 'fail', 'not waived');
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [
+      ['PG3', 'infra_error'],
+      ['PE3', 'blocked_by_containment'],
+      ['PG2', 'fail'],
+    ],
+  );
+  assert.equal(resolveVerdict(checks), 'INFRA', 'an infra_error on a waived check still fails closed');
+});
+
+test('WORK-2026121007: a waived PB2 still surfaces infra_error and blocked_by_containment from the baseline', async () => {
+  const sink = collectChecks();
+  // --fast with no cache emits PB2 `fail`, which the waiver absorbs. To drive an
+  // infra_error through the baseline wrapper, the emitter is observed directly.
+  const emitted: Array<[string, string]> = [];
+  const passThrough = (id: string, status: CheckResult['status'], detail: string): void => {
+    emitted.push([id, status]);
+    sink.addCheck(id, status, detail);
+  };
+  await runBaselineChecks(
+    'WORK-2026121007',
+    'claude/work-2026121007-test',
+    'T3',
+    true,
+    false,
+    'a'.repeat(40),
+    null,
+    [],
+    passThrough,
+    new Set(['PB2']),
+  );
+  assert.deepEqual(emitted, [['PB1', 'fail']], 'a waived PB2 `fail` is absorbed');
+  for (const status of ['infra_error', 'blocked_by_containment'] as const) {
+    assert.equal(waiverAbsorbs('PB2', status, new Set(['PB2'])), false, `${status} is never absorbed`);
+  }
+  assert.equal(waiverAbsorbs('PB2', 'fail', new Set(['PB2'])), true);
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  assert.match(
+    source,
+    /if \(id === 'PB2' && waiverAbsorbs\(id, status, waivedChecks\)\) \{/,
+    'the baseline wrapper must defer to waiverAbsorbs, not drop every PB2 emission',
+  );
+});
+
+// ── WORK-2026121006: bounded baseline execution and the INFRA verdict ───────
+
+type BaselineEvent = string;
+
+function fakeSlot(events: BaselineEvent[]) {
+  return {
+    slot: 0,
+    max_concurrent: 1,
+    waited_ms: 0,
+    reaped: [],
+    heartbeat: () => {
+      events.push('heartbeat');
+      return null;
+    },
+    release: () => {
+      events.push('release');
+    },
+  };
+}
+
+function boundedResult(overrides: Partial<BoundedRunResult>): BoundedRunResult {
+  return { ok: false, timedOut: false, stdout: '', detail: '', exitCode: null, ...overrides };
+}
+
+async function runInjectedBaseline(
+  outcomes: Record<'type-check' | 'test', BoundedRunResult>,
+  waivedChecks: ReadonlySet<string> = new Set(),
+): Promise<{ checks: CheckResult[]; events: BaselineEvent[]; timeouts: number[] }> {
+  const checks: CheckResult[] = [];
+  const events: BaselineEvent[] = [];
+  const timeouts: number[] = [];
+  await runBaselineChecks(
+    'WORK-2026121006',
+    'claude/work-2026121006-test',
+    'T3',
+    false,
+    false,
+    'deadbeef',
+    null,
+    [],
+    (id, status, detail) => checks.push({ id, status, detail }),
+    waivedChecks,
+    {
+      acquireSlot: () => {
+        events.push('acquire');
+        return fakeSlot(events);
+      },
+      runBounded: async (_command, args, timeoutMs) => {
+        const name = args[0] as 'type-check' | 'test';
+        timeouts.push(timeoutMs);
+        events.push(`run:${name}`);
+        const outcome = outcomes[name];
+        // The real runner has already killed the tree when it resolves a timeout.
+        if (outcome.timedOut) events.push(`tree-killed:${name}`);
+        return outcome;
+      },
+      pb1TimeoutMs: 111,
+      pb2TimeoutMs: 222,
+    },
+  );
+  return { checks, events, timeouts };
+}
+
+test('WORK-2026121006: a PB2 timeout records infra_error, releases the slot after the tree kill, and resolves INFRA', async () => {
+  const { checks, events, timeouts } = await runInjectedBaseline({
+    'type-check': boundedResult({ ok: true, exitCode: 0 }),
+    test: boundedResult({ timedOut: true, detail: 'pnpm test timed out after 2700s; process tree killed' }),
+  });
+  assert.deepEqual(timeouts, [111, 222], 'each baseline command receives its own bound');
+  assert.deepEqual(events, ['acquire', 'run:type-check', 'heartbeat', 'run:test', 'tree-killed:test', 'release']);
+  const pb2 = checks.find((check) => check.id === 'PB2')!;
+  assert.equal(pb2.status, 'infra_error');
+  assert.match(pb2.detail, /^INFRA: .*timed out/);
+  assert.equal(checks.find((check) => check.id === 'PB1')!.status, 'pass');
+  assert.equal(resolveVerdict(checks), 'INFRA');
+});
+
+test('WORK-2026121006: a PB1 timeout does not run pnpm test, still releases the slot, and resolves INFRA', async () => {
+  const { checks, events } = await runInjectedBaseline({
+    'type-check': boundedResult({ timedOut: true, detail: 'pnpm type-check timed out after 900s; process tree killed' }),
+    test: boundedResult({ ok: true, exitCode: 0 }),
+  });
+  assert.deepEqual(events, ['acquire', 'run:type-check', 'tree-killed:type-check', 'release']);
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [
+      ['PB1', 'infra_error'],
+      ['PB2', 'infra_error'],
+    ],
+  );
+  assert.equal(resolveVerdict(checks), 'INFRA');
+});
+
+test('WORK-2026121006: the slot is released even when the bounded runner throws', async () => {
+  const events: BaselineEvent[] = [];
+  await assert.rejects(
+    runBaselineChecks('WORK-2026121006', 'b', 'T3', false, false, 'sha', null, [], () => {}, new Set(), {
+      acquireSlot: () => fakeSlot(events),
+      runBounded: async () => {
+        throw new Error('spawn exploded');
+      },
+    }),
+    /spawn exploded/,
+  );
+  assert.deepEqual(events, ['release']);
+});
+
+test('WORK-2026121006: an ordinary PB2 failure stays fail, not infra (red base is distinct from no evidence)', async () => {
+  const { checks } = await runInjectedBaseline({
+    'type-check': boundedResult({ ok: true, exitCode: 0 }),
+    test: boundedResult({ exitCode: 1, detail: 'pnpm test failed: 1 failing' }),
+  });
+  assert.equal(checks.find((check) => check.id === 'PB2')!.status, 'fail');
+  assert.equal(resolveVerdict(checks), 'FAIL');
+});
+
+test('WORK-2026121006: a PB2 timeout is infra_error that a PB2 waiver never absorbs, so the verdict is INFRA', () => {
+  // PB2 is waivable at T3, but waiverAbsorbs never absorbs infra_error: a
+  // timeout produced no evidence and still fails closed.
+  const resolution = resolveWaivers('T3', ['PB2'], 'base is red on main', '2026-12-10T00:00:00.000Z');
+  assert.deepEqual([...resolution.waived], ['PB2']);
+  assert.equal(waiverAbsorbs('PB2', 'infra_error', resolution.waived), false);
+  const checks: CheckResult[] = [...resolution.checks];
+  const record = createCheckRecorder(checks, () => resolution.waived);
+  record('PB1', 'pass', 'pnpm type-check passed');
+  record('PB2', 'infra_error', 'INFRA: pnpm test timed out after 2700s; process tree killed');
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [
+      ['PB2', 'waived'],
+      ['PB1', 'pass'],
+      ['PB2', 'infra_error'],
+    ],
+  );
+  assert.equal(resolveVerdict(checks), 'INFRA');
+  assert.notEqual(resolveVerdict(checks), 'PASS');
+});
+
+test('WORK-2026121006 control: the same waiver does absorb an ordinary PB2 fail', () => {
+  const resolution = resolveWaivers('T3', ['PB2'], 'base is red on main', '2026-12-10T00:00:00.000Z');
+  const checks: CheckResult[] = [...resolution.checks];
+  const record = createCheckRecorder(checks, () => resolution.waived);
+  record('PB1', 'pass', 'pnpm type-check passed');
+  record('PB2', 'fail', 'pnpm test failed');
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [
+      ['PB2', 'waived'],
+      ['PB1', 'pass'],
+    ],
+  );
+  assert.equal(resolveVerdict(checks), 'PASS');
+});
+
+test('WORK-2026121006: a waived PB2 is not executed by the bounded runner; PB1 is still bounded and the slot released', async () => {
+  const { checks, events, timeouts } = await runInjectedBaseline(
+    {
+      'type-check': boundedResult({ ok: true, exitCode: 0 }),
+      test: boundedResult({ timedOut: true, detail: 'must never run' }),
+    },
+    new Set(['PB2']),
+  );
+  assert.deepEqual(events, ['acquire', 'run:type-check', 'release'], 'pnpm test is never handed to runBounded');
+  assert.deepEqual(timeouts, [111], 'only the PB1 bound is used');
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [['PB1', 'pass']],
+    'a waived PB2 emits no executed result',
+  );
+});
+
+test('WORK-2026121006: a PB1 timeout with a waived PB2 still resolves INFRA and never runs pnpm test', async () => {
+  const resolution = resolveWaivers('T3', ['PB2'], 'base is red on main', '2026-12-10T00:00:00.000Z');
+  const { checks, events } = await runInjectedBaseline(
+    {
+      'type-check': boundedResult({ timedOut: true, detail: 'pnpm type-check timed out after 900s; process tree killed' }),
+      test: boundedResult({ ok: true, exitCode: 0 }),
+    },
+    resolution.waived,
+  );
+  assert.deepEqual(events, ['acquire', 'run:type-check', 'tree-killed:type-check', 'release']);
+  assert.deepEqual(
+    checks.map((check) => [check.id, check.status]),
+    [['PB1', 'infra_error']],
+  );
+  assert.equal(resolveVerdict([...resolution.checks, ...checks]), 'INFRA');
+});
+
+test('WORK-2026121006: baseline timeout flags may only lower the policy default', () => {
+  assert.deepEqual(parseBaselineTimeoutMinutes('pb2-timeout-minutes', undefined, DEFAULT_PB2_TIMEOUT_MINUTES), {
+    ok: true,
+    minutes: 45,
+  });
+  assert.deepEqual(parseBaselineTimeoutMinutes('pb2-timeout-minutes', '10', DEFAULT_PB2_TIMEOUT_MINUTES), {
+    ok: true,
+    minutes: 10,
+  });
+  assert.deepEqual(parseBaselineTimeoutMinutes('pb1-timeout-minutes', '15', DEFAULT_PB1_TIMEOUT_MINUTES), {
+    ok: true,
+    minutes: 15,
+  });
+  for (const raw of ['16', '46', '0', '-1', 'abc', '', 'Infinity']) {
+    const parsed = parseBaselineTimeoutMinutes('pb1-timeout-minutes', raw, DEFAULT_PB1_TIMEOUT_MINUTES);
+    assert.equal(parsed.ok, false, `${JSON.stringify(raw)} must be refused for PB1`);
+  }
+  assert.equal(parseBaselineTimeoutMinutes('pb2-timeout-minutes', '46', DEFAULT_PB2_TIMEOUT_MINUTES).ok, false);
+  assert.equal(DEFAULT_PB1_TIMEOUT_MINUTES, 15);
+  assert.equal(DEFAULT_PB2_TIMEOUT_MINUTES, 45);
+});
+
+test('WORK-2026121006: the token is stamped at verdict time, not with the run-start timestamp', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  const call = source.match(/createToken\(\s*issueId,\s*tier,\s*branch,\s*headSha,\s*(\w+),/);
+  assert.ok(call, 'main() must call createToken');
+  assert.equal(call[1], 'verdictIssuedAt', 'generated_at must come from the verdict time');
+  const verdictStamp = source.indexOf('const verdictIssuedAt = new Date().toISOString();');
+  assert.ok(verdictStamp > source.indexOf('verdict: resolveVerdict(checks)'), 'stamped after the verdict resolves');
+
+  const issued = '2026-12-10T12:00:00.000Z';
+  const token = createToken('WORK-2026121006', 'T3', 'b', 'sha', issued, [], false, []);
+  assert.equal(token.generated_at, issued);
+  assert.equal(token.expires_at, '2026-12-10T12:30:00.000Z');
+});
+
+test('WORK-2026121006: on a PB2 timeout the REAL verify slot is released and its live heartbeat stops writing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-slot-'));
+  let handle: ReturnType<typeof acquireVerifySlot> | null = null;
+  let heartbeatAdvanced = false;
+  let slotPresentDuringRun = false;
+  const checks: CheckResult[] = [];
+  try {
+    await runBaselineChecks(
+      'WORK-2026121006',
+      'claude/work-2026121006-test',
+      'T3',
+      false,
+      false,
+      'deadbeef',
+      null,
+      [],
+      (id, status, detail) => checks.push({ id, status, detail }),
+      new Set(),
+      {
+        acquireSlot: (options) => {
+          handle = acquireVerifySlot({
+            ...options,
+            dir,
+            maxConcurrent: 1,
+            heartbeatIntervalMs: 50,
+            installSignalHandlers: false,
+          });
+          return handle;
+        },
+        runBounded: async (_command, args) => {
+          if (args[0] === 'type-check') {
+            return boundedResult({ ok: true, exitCode: 0 });
+          }
+          const ownerPath = handle!.owner_path;
+          const before = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string };
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          const after = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string };
+          heartbeatAdvanced = Date.parse(after.heartbeat_at) > Date.parse(before.heartbeat_at);
+          slotPresentDuringRun = fs.existsSync(handle!.slot_path);
+          return boundedResult({ timedOut: true, detail: 'pnpm test timed out after 2700s; process tree killed' });
+        },
+      },
+    );
+    assert.equal(slotPresentDuringRun, true, 'the slot was held while the bounded test ran');
+    assert.equal(heartbeatAdvanced, true, 'the worker-thread heartbeat was live during the run');
+    assert.equal(checks.find((check) => check.id === 'PB2')!.status, 'infra_error');
+    assert.equal(fs.existsSync(handle!.slot_path), false, 'the slot is released after the timeout');
+    // release() stops the heartbeat worker before removing the slot; several
+    // heartbeat intervals later nothing has been written back.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(fs.existsSync(handle!.slot_path), false, 'no heartbeat recreated the slot');
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((name) => name.startsWith('slot-')),
+      [],
+      'no slot directory remains',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

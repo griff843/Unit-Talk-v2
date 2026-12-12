@@ -1052,7 +1052,7 @@ async function withCapperGuardRemoved<T>(
   const mutantPath = sourcePath.replace(/\.ts$/u, `${suffix}.ts`);
   const source = await readFile(sourcePath, 'utf8');
   const guardPattern = new RegExp(
-    `[ ]*// UTV2-1672 ${guardName}_START[\\s\\S]*?// UTV2-1672 ${guardName}_END\\n`,
+    `[ ]*// UTV2-1672 ${guardName}_START[\\s\\S]*?// UTV2-1672 ${guardName}_END\\r?\\n`,
     'u',
   );
   const mutantSource = source.replace(guardPattern, '');

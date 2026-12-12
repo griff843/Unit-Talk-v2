@@ -50,7 +50,7 @@ test('migration is allowlisted, bounded, fail-closed, and keeps legacy cron disa
 
 test('migration proof authenticates authoritative parity receipt reads', () => {
   const workflow = fs.readFileSync(migrationWorkflowPath, 'utf8');
-  assert.match(workflow, /permissions:\n\s+actions: read\n\s+contents: read/);
+  assert.match(workflow, /permissions:\r?\n\s+actions: read\r?\n\s+contents: read/);
   assert.match(
     workflow,
     /name: Validate schema v2 proof binding \(fail-closed\)[\s\S]*?GH_TOKEN: \$\{\{ github\.token \}\}[\s\S]*?proof-binding-validator\.ts/,

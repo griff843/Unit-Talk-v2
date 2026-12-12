@@ -926,7 +926,7 @@ async function withGuardRemoved<T>(
   const mutantPath = sourcePath.replace(/\.ts$/u, `${suffix}.ts`);
   const source = await readFile(sourcePath, 'utf8');
   const guardPattern = new RegExp(
-    `[ ]*// UTV2-1923 ${guardName}_START[\\s\\S]*?// UTV2-1923 ${guardName}_END\\n`,
+    `[ ]*// UTV2-1923 ${guardName}_START[\\s\\S]*?// UTV2-1923 ${guardName}_END\\r?\\n`,
     'u',
   );
   const mutantSource = source.replace(guardPattern, '');
@@ -1342,7 +1342,7 @@ test('mutation control: removing RECAP_HUMAN_DELIVERY_STOP_GUARD republishes the
   const mutantPath = sourcePath.replace(/\.ts$/u, `${suffix}.ts`);
   const source = await readFile(sourcePath, 'utf8');
   const mutantSource = source.replace(
-    /[ ]*\/\/ UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_START[\s\S]*?\/\/ UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_END\n/u,
+    /[ ]*\/\/ UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_START[\s\S]*?\/\/ UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_END\r?\n/u,
     '',
   );
   assert.notEqual(mutantSource, source, 'mutation control could not remove the guard');
@@ -1724,7 +1724,7 @@ test('mutation control: restoring the pre-fix widening turns the production requ
   const mutantPath = sourcePath.replace(/\.ts$/u, `${suffix}.ts`);
   const source = await readFile(sourcePath, 'utf8');
   const guardPattern =
-    /[ ]*\/\/ WORK-2026092802 TRACK_ONLY_INTENT_GUARD_START[\s\S]*?\/\/ WORK-2026092802 TRACK_ONLY_INTENT_GUARD_END\n/u;
+    /[ ]*\/\/ WORK-2026092802 TRACK_ONLY_INTENT_GUARD_START[\s\S]*?\/\/ WORK-2026092802 TRACK_ONLY_INTENT_GUARD_END\r?\n/u;
   const mutantSource = source.replace(guardPattern, PRE_FIX_BLOCK);
   assert.notEqual(mutantSource, source, 'mutation control could not locate TRACK_ONLY_INTENT_GUARD');
   await writeFile(mutantPath, mutantSource, 'utf8');

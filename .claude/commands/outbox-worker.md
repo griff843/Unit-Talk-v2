@@ -1,3 +1,7 @@
+---
+description: "Use when touching apps/worker, distribution_outbox polling, the delivery adapter, retry or the circuit breaker."
+---
+
 # /outbox-worker
 
 Red-flag card for `apps/worker/` and `distribution_outbox` changes. Exactly one DeliveryOutcome per attempt. Worker contains no business logic.

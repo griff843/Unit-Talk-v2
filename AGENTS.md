@@ -28,9 +28,8 @@ Canonical contracts win over intent documents. Report disagreement; do not silen
 
 ## Workspace and execution
 
-- Repository: `/home/griff843/code/Unit-Talk-v2` (`C:\Dev\Unit-Talk-v2-main`).
-- Legacy `C:\dev\unit-talk-production` is read-only reference; never copy behavior without V2
-  re-ratification.
+- The legacy `unit-talk-production` repository is read-only reference; never copy behavior without
+  V2 re-ratification.
 - The main checkout is control/merge only. Execute implementation in the worktree created or resumed
   by `pnpm ops:lane-start`; never branch-switch the main checkout for lane work.
 - Concurrency authority is `docs/governance/CONCURRENCY_CONFIG.json`; never hard-code or infer caps.
@@ -124,19 +123,13 @@ Never activate blocked Discord targets. Currently blocked: `discord:trader-insig
 `discord:exclusive-insights`, `discord:game-threads`, and `discord:strategy-room`. Approval and
 promotion remain separate concepts; never collapse them.
 
-## Verification and PR closeout
+## Done when
 
-Before a PR:
+- `pnpm verify` is green, and `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`
+  reports PASS (it applies `docs/05_operations/r1-r5-rules.json`).
+- Every changed file is in scope, no test count dropped, and no unjustified `any` cast was added.
+- The PR follows `.github/pull_request_template.md` with the verification and R-level evidence, and
+  carries the issue's tier label (`gh pr edit <PR> --add-label "tier:T#"`).
 
-1. Inspect `docs/05_operations/r1-r5-rules.json` for rules matching changed paths and satisfy every
-   required artifact.
-2. Run `pnpm verify`, then
-   `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` until PASS.
-3. Confirm every changed file is in scope, no test count decreased, and no new `any` cast was added
-   without an existing-code justification.
-4. Use a commit message referencing the repository work ID or Linear ID when one exists.
-5. Open the PR using `.github/pull_request_template.md`; paste verification and R-level evidence.
-6. Apply the actual issue tier label immediately: `gh pr edit <PR> --add-label "tier:T#"`.
-
-Never claim completion with a red gate. Do not fix unrelated baseline debt while checking; report it
-with precise evidence and keep the assigned scope bounded.
+Never claim completion with a red gate. Report unrelated baseline debt with evidence rather than fixing
+it, and keep the assigned scope bounded.

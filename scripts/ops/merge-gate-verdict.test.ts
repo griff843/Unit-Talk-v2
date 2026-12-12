@@ -479,7 +479,7 @@ test('UTV2-1892: merge-gate.yml issue extraction and parseVerdict admit the same
 // UTV2-1892: an identifier embedded in a longer token is not an identifier.
 // `homework-123` and `work-123abc` must not resolve as WORK-123 in any of the
 // three workflow extractors, while ordinary lane branches and titles still do.
-test('UTV2-1892: workflow issue extraction is bounded at both ends', async () => {
+test('UTV2-1892: workflow issue extraction is bounded at both ends', async (t) => {
   const fs = await import('node:fs');
   const path = await import('node:path');
   const { execFileSync } = await import('node:child_process');
@@ -496,9 +496,21 @@ test('UTV2-1892: workflow issue extraction is bounded at both ends', async () =>
   const grepAt = workflow.indexOf("grep -oiP '");
   assert.ok(grepAt >= 0);
   const grepPattern = workflow.slice(grepAt + "grep -oiP '".length).split("'")[0];
+  // The pattern goes through a file (-f) rather than argv: on Windows the MSYS
+  // grep re-parses its command line and mangles the PCRE metacharacters. -P also
+  // needs a UTF-8 locale, which the Ubuntu runner has and Git-for-Windows lacks.
+  const os = await import('node:os');
+  const patternDir = fs.mkdtempSync(path.join(os.tmpdir(), 'utv2-1892-grep-'));
+  t.after(() => fs.rmSync(patternDir, { recursive: true, force: true }));
+  const patternFile = path.join(patternDir, 'pattern.txt');
+  fs.writeFileSync(patternFile, `${grepPattern}\n`);
   const grep = (branch: string): string | null => {
     try {
-      return execFileSync('grep', ['-oiP', grepPattern], { input: `${branch}\n`, encoding: 'utf8' }).trim().split('\n')[0].toUpperCase() || null;
+      return execFileSync('grep', ['-oiP', '-f', patternFile], {
+        input: `${branch}\n`,
+        encoding: 'utf8',
+        env: { ...process.env, LC_ALL: 'C.UTF-8' },
+      }).trim().split('\n')[0].toUpperCase() || null;
     } catch {
       return null;
     }
