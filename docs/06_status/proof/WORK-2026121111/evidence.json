@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121111",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "6ac6441e8518b22a13e8dc47867b537f23e588a5",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "pass",
+    "command": "pnpm test",
+    "conclusion": "success",
+    "verified_source_sha": "6ac6441e8518b22a13e8dc47867b537f23e588a5",
+    "full_suite": {
+      "command": "pnpm test",
+      "pass": 8400,
+      "fail": 0,
+      "skipped": 17,
+      "exit_code": 0
+    },
+    "type_check": "pnpm type-check exit 0",
+    "r_level": "PASS",
+    "note": "Measured in the canonical WSL worktree on 6ac6441e8. The head after this proof commit differs only by proof files and by removing 12 other lanes' add-only work orders, so no code changed."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is reached",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/48975826177",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/48975826177/job/150637757351",
+    "receipts": [
+      "verify-receipt fresh: PASS, run 48975826177 attempt 1, loopback 127.0.0.1, 34 suites re-derived from their logs, gate passes",
+      "verify-receipt upgrade: PASS, run 48975826177 attempt 1, loopback 127.0.0.1, 34 suites re-derived from their logs, gate passes"
+    ],
+    "negative_controls": [
+      "Run 48974687751 (head 34ae4dfc2): verify failed on a real receipt mismatch, the basename log collision fixed in 6ac6441e8",
+      "upgrade-mutation-check refuses a NOT NULL, no-default migration on a seeded table on every run (job 150636928779, run 48975826177)"
+    ],
+    "draft_pr_probe": "not performed: blocked by the executing session's auto-mode classifier; PM decision (option c) accepts the three items above instead"
+  }
+}

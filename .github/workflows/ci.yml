@@ -17,6 +17,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # WORK-2026121111 — on pull requests, the per-PR ephemeral DB proof is the
+  # required DB proof (owner ruling 2026-12-11). Each of its jobs starts its own
+  # Supabase stack on the runner, so concurrent PRs never share a database or a
+  # concurrency group, and nothing cancels another PR's proof. It holds no
+  # credential and binds no environment. `actions: read` lets its upgrade leg
+  # list deploy.yml runs to resolve the production baseline; a called
+  # workflow's jobs cannot hold more than this caller job grants.
+  ephemeral-db-proof:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ephemeral-db-proof.yml
+
   # UTV2-1630 — the writable DB proof PRODUCER.
   #
   # Split out of `verify` so the required context can depend on it. `verify` is
@@ -33,6 +47,12 @@ jobs:
   # rebase onto this version rather than restore its own.
   staging-db-proof:
     name: Writable DB proof (staging only)
+    # WORK-2026121111: protected-main pushes only. Pull requests are proven on
+    # their own ephemeral database above and no longer queue on staging-ci-db.
+    # Every merge SHA on main still gets this shared staging proof, which also
+    # covers what a loopback stack cannot: the hosted platform and its
+    # long-lived data.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # Binding the environment is what releases CI_SUPABASE_*. This is the ONLY
     # job in this workflow with any database credential.
@@ -176,16 +196,34 @@ jobs:
     # check does not report red. That would invert the gate: a broken DB proof
     # would stop reporting instead of blocking. The job therefore always runs
     # and asserts the producer's result itself, as its very first step.
-    needs: staging-db-proof
+    #
+    # WORK-2026121111: which producer is required depends on the event, and the
+    # assertion below says so explicitly. On pull_request the ephemeral proof must
+    # succeed (all four of its jobs); on push the staging proof must. The other
+    # producer is skipped by its own `if:`, and that is the only result accepted
+    # for it, so neither binding can be dropped by making a producer not run.
+    needs: [staging-db-proof, ephemeral-db-proof]
     if: always()
     steps:
       - name: Assert the DB proof producer succeeded
+        env:
+          EVENT: ${{ github.event_name }}
+          STAGING: ${{ needs.staging-db-proof.result }}
+          EPHEMERAL: ${{ needs.ephemeral-db-proof.result }}
         run: |
           set -euo pipefail
-          result="${{ needs.staging-db-proof.result }}"
-          echo "staging-db-proof result: $result"
-          if [ "$result" != "success" ]; then
-            echo "::error::staging-db-proof did not succeed ($result). The required verify context fails closed."
+          echo "event: $EVENT; staging-db-proof: $STAGING; ephemeral-db-proof: $EPHEMERAL"
+          case "$EVENT" in
+            pull_request) required="$EPHEMERAL"; name=ephemeral-db-proof; other="$STAGING" ;;
+            push)         required="$STAGING";   name=staging-db-proof;   other="$EPHEMERAL" ;;
+            *) echo "::error::verify has no DB proof binding for event $EVENT; failing closed."; exit 1 ;;
+          esac
+          if [ "$required" != "success" ]; then
+            echo "::error::$name did not succeed ($required). The required verify context fails closed."
+            exit 1
+          fi
+          if [ "$other" != "skipped" ]; then
+            echo "::error::the producer not bound to $EVENT reported '$other', not 'skipped'; failing closed."
             exit 1
           fi
 
@@ -284,6 +322,7 @@ jobs:
       # receipt cannot be substituted, and `if-no-files-found: error` means a
       # deleted upload fails the required context rather than skipping it.
       - name: Download staging DB proof receipt (this run)
+        if: github.event_name == 'push'
         uses: actions/download-artifact@v4
         with:
           name: utv2-1630-db-proof-receipt-${{ github.run_id }}-${{ github.run_attempt }}
@@ -291,6 +330,7 @@ jobs:
           if-no-files-found: error
 
       - name: Verify staging DB proof receipt
+        if: github.event_name == 'push'
         id: live_db
         run: |
           set -euo pipefail
@@ -300,6 +340,41 @@ jobs:
             --expect-workflow "CI" \
             --expect-job staging-db-proof
 
+      # WORK-2026121111 — the pull_request counterpart. The artifacts are scoped
+      # to this run and attempt (a called workflow shares its caller's run id),
+      # and `if-no-files-found: error` fails the required context when one is
+      # missing. verify-receipt re-derives each suite's outcome from its hashed
+      # log and re-runs the baseline gate at this checkout; it trusts nothing the
+      # producing job declared.
+      - name: Download ephemeral fresh-leg artifact (this run)
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@v4
+        with:
+          name: ephemeral-db-proof-fresh-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .out/ephemeral-receipts/fresh
+          if-no-files-found: error
+
+      - name: Download ephemeral upgrade-leg artifact (this run)
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@v4
+        with:
+          name: ephemeral-db-proof-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .out/ephemeral-receipts/upgrade
+          if-no-files-found: error
+
+      - name: Verify ephemeral DB proof receipts
+        if: github.event_name == 'pull_request'
+        id: ephemeral_db
+        run: |
+          set -euo pipefail
+          for leg in fresh upgrade; do
+            dir=".out/ephemeral-receipts/$leg"
+            test -f "$dir/receipt-$leg.json" || { echo "::error::ephemeral $leg receipt was not downloaded"; exit 1; }
+            pnpm exec tsx scripts/ci/ephemeral-db/ephemeral-proof.ts verify-receipt \
+              --dir "$dir" --label "$leg" --expect-job "$leg" --expect-workflow "CI" \
+              --gate scripts/ci/ephemeral-db/baseline.json
+          done
+
       - name: CI truth summary
         if: always()
         run: |
@@ -307,6 +382,7 @@ jobs:
             echo "### CI truth gate"
             echo "- verify_static: ${{ steps.verify.outcome }}"
             echo "- live_db (classified): ${{ steps.live_db.outcome }}"
+            echo "- ephemeral_db (pull_request): ${{ steps.ephemeral_db.outcome }}"
             echo "- command_center_tests: ${{ steps.command_center.outcome }}"
             echo "- audit: ${{ steps.audit.outcome }}"
             if [ -f live-db-verdict.json ]; then
