@@ -102,8 +102,10 @@ async function main() {
 
   mkdirSync(outDir, { recursive: true });
   for (const [n, s] of Object.entries(svgs)) writeFileSync(join(outDir, n), s);
-  // sharp is a transitive dependency (Next.js); resolve it from apps/web without adding a root dependency.
-  const require = createRequire(join(ROOT, 'apps/web/package.json'));
+  // sharp is Next.js's image dependency. pnpm isolates transitive dependencies, so resolve
+  // it through next (from apps/web), without adding a root dependency.
+  const webRequire = createRequire(join(ROOT, 'apps/web/package.json'));
+  const require = createRequire(webRequire.resolve('next/package.json'));
   type SharpChain = {
     resize(o: { width: number }): SharpChain;
     png(o: { compressionLevel: number }): SharpChain;
