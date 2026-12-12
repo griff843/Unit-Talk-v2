@@ -82,6 +82,7 @@ The `index.ts` exit path has no unit test (it is the process entry point); runti
 | `pnpm build` | exit 0 |
 | `pnpm lint` | exit 0 |
 | `pnpm type-check` | exit 0 |
+| `pnpm verify:static` (full, incl. the executable-wiring check) | exit 0 on 7e36499a9; 8814 tests, 8796 pass, 0 fail. The first CI run at fe1d49321 failed it (`WIRING_BASELINE_TEST_ENTRY_STALE` for `worker-automated-recovery.test.ts`, now wired by `test:apps-rest`); the stage-by-stage runs above had missed it. 7e36499a9 removes only that baseline entry |
 | `pnpm test` | exit 0; 8551 tests, 8533 pass, 0 fail, rest skipped |
 | `pnpm test:apps-rest` | exit 0; 1050 tests, 1047 pass, 0 fail; the newly registered files run |
 | `pnpm test:db` | exit 0; staging asserted; 9/9 |
