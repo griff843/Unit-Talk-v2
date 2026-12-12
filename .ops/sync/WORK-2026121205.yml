@@ -1,0 +1,276 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121205
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121205
+  objective: WORK-2026121205 — Register 16 pending work orders on origin, so the
+    WSL control checkout's main can equal origin/main
+  acceptance_criteria:
+    - The PR adds exactly these 16 `.ops/work/*.md` files plus this work order
+      and the lane's own control-plane and proof files. It modifies or deletes
+      nothing else.
+    - Each added file's blob equals the WSL control checkout `main` copy. The
+      proof lists both blob hashes for each file.
+    - After merge, every file from the control checkout's local-only commits is
+      present on `origin/main` and identical. The checkout is then restored to
+      `main == origin/main`, with a backup ref kept.
+    - "**T3 merge authority:** green CI and an `executor-result/v1` receipt,
+      plus an exact-head Codex review."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121205 — Register 16 pending work orders on origin, so the WSL
+      control checkout's main can equal origin/main
+
+      Tier: T3 (only add-only `.ops/work/*.md` files; no Tier C path) · Lane
+      type: governance · Executor: claude
+
+
+      A repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this id by design.
+
+
+      **Identity:** registered 2026-12-12 in the canonical WSL control checkout.
+      Before registering, I checked `WORK-2026121205` against
+      `origin/main:.ops/work/`, remote branch names, PR titles, WSL `main` and
+      the shared notes; it appeared in none of them.
+
+
+      ## Authority
+
+
+      - **Owner (Griff, 2026-12-12):** Linux-first, with WSL as the canonical
+      control checkout. He approved landing the WSL-migration work orders on
+      origin.
+
+      - **PM (2026-12-12):**
+        - Use a dedicated T3 registration lane whose scope is exactly the missing add-only work orders. Everything is in-lock, so no scope override is needed.
+        - The lane includes 121115, 121203, 121204 and 121220, so those lanes can still be admitted after the control checkout is reset to origin. Option (i) was confirmed.
+        - It excludes 121113, which is carried by its own admitted lane, #1920.
+        - It adds 121240, the #1920 follow-up for the worker timing guard and env-source fix (PM, 2026-12-12). That brings the set to 16.
+        - It adds 121221, Lane C of Premium Presentation V2 (official art resolvers, T2, Codex, after 121220), registered from ut-presentation's draft (PM, 2026-12-12). That brings the set to 17.
+        - It drops 120601 (PM, 2026-12-12): preflight PL6 found its active local manifest locking `.ops/work/WORK-2026120601.md`. That work order already lives on its own branch, `origin/codex/work-2026120601-fresh-setup`, and the lane stays parked and untouched. That brings the set to 16.
+
+      ## Problem
+
+
+      - The canonical WSL control checkout's `main` is ahead of `origin/main` by
+      commits that only add `.ops/work` files.
+        - Those commits are the Windows work-order import, admission records, and new registrations.
+      - Preflight PRA7 requires local `main`, HEAD and `origin/main` to be the
+      same commit. PG5 also fails.
+        - So every readmission is blocked, including #1775 (UTV2-1980), a live production security fix.
+      - Lane admission (PL1) needs a lane's work order committed at HEAD. So the
+      work orders must reach origin before the checkout can be reset to equal
+      origin.
+
+
+      ## Scope
+
+
+      Add these 16 work orders to `origin/main`, byte-identical to the WSL
+      control checkout's copies:
+
+
+      - WORK-2026121009
+
+      - WORK-2026121107, WORK-2026121108, WORK-2026121109, WORK-2026121110
+
+      - WORK-2026121115, WORK-2026121116
+
+      - WORK-2026121130, WORK-2026121131
+
+      - WORK-2026121201, WORK-2026121202, WORK-2026121203, WORK-2026121204
+
+      - WORK-2026121220
+
+      - WORK-2026121221
+
+      - WORK-2026121240
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121205.md`
+
+      - `.ops/work/WORK-2026121009.md`
+
+      - `.ops/work/WORK-2026121107.md`
+
+      - `.ops/work/WORK-2026121108.md`
+
+      - `.ops/work/WORK-2026121109.md`
+
+      - `.ops/work/WORK-2026121110.md`
+
+      - `.ops/work/WORK-2026121115.md`
+
+      - `.ops/work/WORK-2026121116.md`
+
+      - `.ops/work/WORK-2026121130.md`
+
+      - `.ops/work/WORK-2026121131.md`
+
+      - `.ops/work/WORK-2026121201.md`
+
+      - `.ops/work/WORK-2026121202.md`
+
+      - `.ops/work/WORK-2026121203.md`
+
+      - `.ops/work/WORK-2026121204.md`
+
+      - `.ops/work/WORK-2026121220.md`
+
+      - `.ops/work/WORK-2026121221.md`
+
+      - `.ops/work/WORK-2026121240.md`
+
+      - `docs/06_status/proof/WORK-2026121205/**`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121205.md
+    title: WORK-2026121205 — Register 16 pending work orders on origin, so the WSL
+      control checkout's main can equal origin/main
+    description: >-
+      # WORK-2026121205 — Register 16 pending work orders on origin, so the WSL
+      control checkout's main can equal origin/main
+
+
+      Tier: T3 (only add-only `.ops/work/*.md` files; no Tier C path) · Lane
+      type: governance · Executor: claude
+
+
+      A repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this id by design.
+
+
+      **Identity:** registered 2026-12-12 in the canonical WSL control checkout.
+      Before registering, I checked `WORK-2026121205` against
+      `origin/main:.ops/work/`, remote branch names, PR titles, WSL `main` and
+      the shared notes; it appeared in none of them.
+
+
+      ## Authority
+
+
+      - **Owner (Griff, 2026-12-12):** Linux-first, with WSL as the canonical
+      control checkout. He approved landing the WSL-migration work orders on
+      origin.
+
+      - **PM (2026-12-12):**
+        - Use a dedicated T3 registration lane whose scope is exactly the missing add-only work orders. Everything is in-lock, so no scope override is needed.
+        - The lane includes 121115, 121203, 121204 and 121220, so those lanes can still be admitted after the control checkout is reset to origin. Option (i) was confirmed.
+        - It excludes 121113, which is carried by its own admitted lane, #1920.
+        - It adds 121240, the #1920 follow-up for the worker timing guard and env-source fix (PM, 2026-12-12). That brings the set to 16.
+        - It adds 121221, Lane C of Premium Presentation V2 (official art resolvers, T2, Codex, after 121220), registered from ut-presentation's draft (PM, 2026-12-12). That brings the set to 17.
+        - It drops 120601 (PM, 2026-12-12): preflight PL6 found its active local manifest locking `.ops/work/WORK-2026120601.md`. That work order already lives on its own branch, `origin/codex/work-2026120601-fresh-setup`, and the lane stays parked and untouched. That brings the set to 16.
+
+      ## Problem
+
+
+      - The canonical WSL control checkout's `main` is ahead of `origin/main` by
+      commits that only add `.ops/work` files.
+        - Those commits are the Windows work-order import, admission records, and new registrations.
+      - Preflight PRA7 requires local `main`, HEAD and `origin/main` to be the
+      same commit. PG5 also fails.
+        - So every readmission is blocked, including #1775 (UTV2-1980), a live production security fix.
+      - Lane admission (PL1) needs a lane's work order committed at HEAD. So the
+      work orders must reach origin before the checkout can be reset to equal
+      origin.
+
+
+      ## Scope
+
+
+      Add these 16 work orders to `origin/main`, byte-identical to the WSL
+      control checkout's copies:
+
+
+      - WORK-2026121009
+
+      - WORK-2026121107, WORK-2026121108, WORK-2026121109, WORK-2026121110
+
+      - WORK-2026121115, WORK-2026121116
+
+      - WORK-2026121130, WORK-2026121131
+
+      - WORK-2026121201, WORK-2026121202, WORK-2026121203, WORK-2026121204
+
+      - WORK-2026121220
+
+      - WORK-2026121221
+
+      - WORK-2026121240
+
+
+      ## Acceptance Criteria
+
+
+      - The PR adds exactly these 16 `.ops/work/*.md` files plus this work order
+      and the lane's own control-plane and proof files. It modifies or deletes
+      nothing else.
+
+      - Each added file's blob equals the WSL control checkout `main` copy. The
+      proof lists both blob hashes for each file.
+
+      - After merge, every file from the control checkout's local-only commits
+      is present on `origin/main` and identical. The checkout is then restored
+      to `main == origin/main`, with a backup ref kept.
+
+      - **T3 merge authority:** green CI and an `executor-result/v1` receipt,
+      plus an exact-head Codex review.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121205.md`
+
+      - `.ops/work/WORK-2026121009.md`
+
+      - `.ops/work/WORK-2026121107.md`
+
+      - `.ops/work/WORK-2026121108.md`
+
+      - `.ops/work/WORK-2026121109.md`
+
+      - `.ops/work/WORK-2026121110.md`
+
+      - `.ops/work/WORK-2026121115.md`
+
+      - `.ops/work/WORK-2026121116.md`
+
+      - `.ops/work/WORK-2026121130.md`
+
+      - `.ops/work/WORK-2026121131.md`
+
+      - `.ops/work/WORK-2026121201.md`
+
+      - `.ops/work/WORK-2026121202.md`
+
+      - `.ops/work/WORK-2026121203.md`
+
+      - `.ops/work/WORK-2026121204.md`
+
+      - `.ops/work/WORK-2026121220.md`
+
+      - `.ops/work/WORK-2026121221.md`
+
+      - `.ops/work/WORK-2026121240.md`
+
+      - `docs/06_status/proof/WORK-2026121205/**`
+    captured_at: 2026-12-12T18:42:49.008Z
+    description_sha256: aefc707eb3a247acb7b1fd3d84f94d37e72392489f4186ce0700152d48e0f0f2
+  contract_hash: 68b3119326ef989b2364bd5cc57187382629acbb6ac995b0c34156dd27967603
