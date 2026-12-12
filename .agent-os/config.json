@@ -1,0 +1,7 @@
+{
+  "lane_state": {
+    "authority_actors": ["griff843"],
+    "policy_path": "docs/governance/CONCURRENCY_CONFIG.json",
+    "initial_authority": { "mode": "local", "local_authority": "REPLACE-WITH-LANES-IDENTITY-OUTPUT" }
+  }
+}
