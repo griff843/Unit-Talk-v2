@@ -20,5 +20,5 @@ Not changed: any other preflight check, `lane-start.ts`, and any other lane's fi
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 7963e56c105fc12b081e93cd79511f01c2308610
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1928

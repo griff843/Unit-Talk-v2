@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121253
 
-MERGE_SHA: pending merge
+MERGE_SHA: 7963e56c105fc12b081e93cd79511f01c2308610
 
 Issue: WORK-2026121253
 Tier: T1
@@ -114,5 +114,5 @@ This lane changes preflight admission logic only: which revision PL1 reads a wor
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `7963e56c105fc12b081e93cd79511f01c2308610`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1928
