@@ -17,7 +17,7 @@ Source code commit: `5857ad22a97fd77feb3d63023f23297844144680` (full SHA in evid
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 2cee263fa9ea114d634253d557f0d86ed12f24c3
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1929
 
 ## Rework changes

@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121252
 
-MERGE_SHA: pending merge
+MERGE_SHA: 2cee263fa9ea114d634253d557f0d86ed12f24c3
 source_sha: 5857ad22a97fd77feb3d63023f23297844144680
 
 Issue: WORK-2026121252
@@ -88,5 +88,5 @@ Outer executor receipt/provenance, authorized staging-ci proof, Claude independe
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `2cee263fa9ea114d634253d557f0d86ed12f24c3`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1929
