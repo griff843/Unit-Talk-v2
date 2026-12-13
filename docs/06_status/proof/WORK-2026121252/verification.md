@@ -8,12 +8,30 @@ Tier: T2
 pr_number: 1929
 result: rework_static_pass_acceptance_pending
 
-## Assertions
+## ASSERTIONS:
 
-- Approved emblem equality, byte-identical fonts, deterministic fixture SVGs, forbidden-field mutation and no remote href are covered by `cards.test.ts`.
-- Both-policy rights, participant identity and scope mutation controls, official league integrity/fallbacks, canonical recap parity/pagination and layout safe areas are covered by `cards.test.ts`.
-- Magic/decode/dimension/size/timeout validation, TTL refresh, last-good fallback and 300-insert byte-capped LRU behavior are covered by `asset.test.ts`.
-- Forced rasterizer errors and slow builds return null within the deadline; renderer and cache scenarios are registered in root tests.
+- [x] Approved emblem equality, byte-identical fonts, deterministic fixture SVGs, forbidden-field mutation and no remote href are covered by `cards.test.ts`.
+- [x] Both-policy rights, participant identity and scope mutation controls, official league integrity/fallbacks, canonical recap parity/pagination and layout safe areas are covered by `cards.test.ts`.
+- [x] Magic/decode/dimension/size/timeout validation, TTL refresh, last-good fallback and 300-insert byte-capped LRU behavior are covered by `asset.test.ts`.
+- [x] Forced rasterizer errors and slow builds return null within the deadline; renderer and cache scenarios are registered in root tests.
+
+- [x] R1–R4 rework findings are fixed and covered by four named regression tests.
+- [x] `pnpm type-check` and `pnpm test` pass at the verified head (inside `pnpm verify:static`).
+## EVIDENCE:
+
+Claude independent exact-head acceptance, run in the lane worktree at `870802d118b38f4ec4d0ec2b8b48eaa6fae87156` (static only, per the PM interim rule; no live DB command). `pnpm verify:static` runs `pnpm lint`, `pnpm type-check` (`tsc -b tsconfig.json`), `pnpm build` and `pnpm test`.
+
+```text
+head=870802d118b38f4ec4d0ec2b8b48eaa6fae87156 dirty=0
+pnpm verify:static          exit=0   (lint, pnpm type-check, build, pnpm test, smart-form verify, verify:commands)
+pnpm test:presentation-cards exit=0  # tests 43  # pass 43  # fail 0  # skipped 0
+pnpm presentation:preview   exit=0   cards=84 (owner-accepted + documented-only)
+max warm p95  recap-weekly-no-art-2   10.84 ms   (budget 500 ms)
+max pick/settlement PNG  pick-fde5860a-cached-art-1  133456 bytes (budget 256000)
+art cache bytes 102133
+```
+
+Visual acceptance (Claude): Tatum and Adesanya with cached headshots and official league logos; Georgia with team logo and with the MATCHUP fallback; documented-only NCAAF typographic badge; Miami loss settlement; daily recap (−1.94u, −12.93%, 15.00u, layout-sample label); 8-leg parlay with a leg-count panel and no event association; long-name PICK fallback.
 
 ## Previous epoch verification (historical; not current-head proof)
 
