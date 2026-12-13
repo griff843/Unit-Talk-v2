@@ -22,7 +22,11 @@
     "scripts/ops/lane-finalize.ts",
     "scripts/ops/merge-handover-guard.ts",
     "scripts/ops/merge-mutex.test.ts",
-    "scripts/ops/merge-mutex.ts"
+    "scripts/ops/merge-mutex.ts",
+    "scripts/ops/merge-wrapper.test.ts",
+    "scripts/ops/merge-wrapper.ts",
+    "scripts/ops/ops-merge-wrapper.test.ts",
+    "scripts/ops/ops-merge-wrapper.ts"
   ],
   "expected_proof_paths": [
     "docs/06_status/proof/WORK-2026120601/diff-summary.md",
@@ -31,12 +35,10 @@
     "docs/06_status/proof/WORK-2026120601/model-routing.json"
   ],
   "status": "started",
-  "started_at": "2026-12-13T04:15:58.208Z",
-  "heartbeat_at": "2026-12-13T08:19:54.420Z",
+  "started_at": "2026-12-13T13:31:19.191Z",
+  "heartbeat_at": "2026-12-13T13:31:19.191Z",
   "closed_at": null,
-  "blocked_by": [
-    "WORK-2026121255"
-  ],
+  "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026120601-fresh-setup.json",
   "created_by": "codex-cli",
   "truth_check_history": [],
@@ -55,5 +57,5 @@
     "setup_command": null,
     "main_checkout_control_only": true
   },
-  "notes": "existing-branch readmission; previous_lane_type=governance; new_lane_type=governance; preserved_head=9d9101710be5b15279eff960a61627b1bcf4bd4d; open_pr=1899"
+  "notes": "existing-branch readmission; previous_lane_type=governance; new_lane_type=governance; preserved_head=d769dac4e96f9e779f093b3a93b6be2753a43c1f; open_pr=1899"
 }
