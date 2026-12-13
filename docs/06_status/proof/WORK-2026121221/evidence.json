@@ -1,0 +1,65 @@
+{
+  "issue_id": "WORK-2026121221",
+  "tier": "T2",
+  "status": "BLOCKED_STATIC_GATE_FAILED",
+  "implementation_sha": "9ef618952f5dc5b8c89ff8d295087d18564cad2c",
+  "source_sha256": {
+    "packages/presentation-cards/src/resolvers.ts": "47cdad0f0f4d8885b20192311c4b563175bfab4644a38edb1317207fa8b53ab6",
+    "packages/presentation-cards/src/resolvers.test.ts": "85ab12b840c2844af530e8c8a481a40091d45098542b493a85331071e1390646",
+    "packages/presentation-cards/src/art-coverage.ts": "78221ed70398cc2caacf6be777f3ea34518fcdb858d9b246c6ed91c3073ff7f8",
+    "packages/presentation-cards/src/art-coverage.test.ts": "f9997619e3cead85e1f3ad3ac1dafc655ea806f48a319e2908ac522468933160",
+    "packages/presentation-cards/src/index.ts": "364480ad7471d8a7e71bf0c84510373b1c3e70533629588621ad224296cc7c35",
+    "scripts/presentation/art-coverage-dry-run.ts": "17abd5ca50daa92be98a38248cfdc4d10e086373a821bdf94d2e39a5b8454024"
+  },
+  "verification": {
+    "pnpm test:presentation-cards": {
+      "status": "PASS",
+      "tests": 59,
+      "passed": 59,
+      "failed": 0,
+      "skipped": 0
+    },
+    "pnpm verify:static": {
+      "status": "FAIL",
+      "exit_code": 1,
+      "passed_stages": [
+        "db-client-boundary",
+        "sync-check",
+        "system-alignment-check",
+        "automation-coverage-check",
+        "env-check",
+        "lint",
+        "type-check",
+        "build"
+      ],
+      "failed_stage": "pnpm test / test:ops",
+      "operations_tests": 3990,
+      "operations_passed": 3975,
+      "operations_failed": 1,
+      "operations_skipped": 14,
+      "failure": "scripts/ops/preflight.test.ts:1736: heartbeat did not advance during 400ms timer"
+    },
+    "r_level": {
+      "status": "PASS",
+      "rules_matched": [],
+      "note": "Will be repeated on evidence commit; see PR verification for final head."
+    }
+  },
+  "work_order_correction": {
+    "authority": "PM ruling 2026-12-13, session local_0f8e6ca3",
+    "contract": "Existing fetchAndCacheArt unchanged: any 2xx, minimum decoded dimension 64px, PNG/JPEG/WebP magic, size cap, sha256"
+  },
+  "database_access_performed": false,
+  "writable_db_proof": "blocked/deferred; target identity host=unparseable; staging-ci with CI_SUPABASE_* and required target xskgrzbteyqdufktjrjx",
+  "pending": [
+    "Green static gate",
+    "Claude production SELECT query, public participant input and output report",
+    "Claude exact-head acceptance",
+    "Subsequent Codex exact-head review",
+    "Outer wrapper execution truth/provenance",
+    "PM approval and governed merge",
+    "Post-merge lane finalization and orchestration reconciliation"
+  ],
+  "model_routing_note": "Wrapper-produced existing sidecar retained; outer wrapper owns current execution observation after child returns.",
+  "no_ready_for_review_attestation": true
+}
