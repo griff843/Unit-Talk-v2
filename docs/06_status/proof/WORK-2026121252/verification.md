@@ -1,7 +1,7 @@
 # PROOF: WORK-2026121252
 
 MERGE_SHA: pending merge
-source_sha: c6477a2bde6f7924b09c090ec852a412b39ac263
+source_sha: 5857ad22a97fd77feb3d63023f23297844144680
 
 Issue: WORK-2026121252
 Tier: T2
@@ -17,7 +17,23 @@ result: rework_static_pass_acceptance_pending
 
 - [x] R1–R4 rework findings are fixed and covered by four named regression tests.
 - [x] `pnpm type-check` and `pnpm test` pass at the verified head (inside `pnpm verify:static`).
+- [x] Every public template, render/preview rasterizer, art admission/cache/league loader and coverage summary requires explicit validated `rightsPolicy`; missing/invalid values refuse before rendering or asset I/O. No package source accesses environment variables.
+
 ## EVIDENCE:
+
+## Explicit-policy rework (current epoch)
+
+Verified source: `5857ad22a97fd77feb3d63023f23297844144680`; immutable rework baseline: `eef3937a385f3c23e2fa18bcbb02109735a220a3`.
+The subsequent proof commit changes only the named proof artifacts. The earlier acceptance below is historical, not acceptance of this head.
+
+- `pnpm verify:static`: **PASS (exit 0)**, including lint, type-check, build, root tests (46 presentation tests), static post-migration checks, Smart Form verification and command checks. Optional Smart Form browser E2E was not enabled.
+- `pnpm test:presentation-cards`: **46/46 passed**, zero failures/skips. Named regressions cover undefined parsing, invalid and omitted policies across every render/admission entry point, source environment access, and cross-policy render refusal. All existing rights/scope/participant and R1–R4 regressions pass.
+- `pnpm presentation:preview`: **PASS**. 84 cards under both policies; max warm p95 5.99 ms; max pick/settlement PNG 133,456 bytes; art cache 102,133 bytes. Desktop/mobile mocks are included for every card. Budgets remain 500 ms and 250 KiB.
+- The preview caller supplies bundled-font fontconfig; the package embeds bundled fonts without touching environment. Lane B owns AppEnv/`.env.example` registration and caller configuration wiring.
+- Coverage requires `--rights-policy`; its pure summary is unit-tested with empty rows. No coverage command, DB suite, full `pnpm verify`, or standalone R-level command ran under R6.
+- Fresh log/metrics hashes are in `evidence.json`. Claude independent exact-head visual/functional acceptance and the subsequent Codex review remain pending. No receipt or READY_FOR_REVIEW attestation is published by this executor.
+
+## Previous independent acceptance (historical)
 
 Claude independent exact-head acceptance, run in the lane worktree at `870802d118b38f4ec4d0ec2b8b48eaa6fae87156` (static only, per the PM interim rule; no live DB command). `pnpm verify:static` runs `pnpm lint`, `pnpm type-check` (`tsc -b tsconfig.json`), `pnpm build` and `pnpm test`.
 
@@ -51,7 +67,7 @@ Logs and metrics are under `.out/`; their hashes and metric values are recorded 
 
 An unplanned full `pnpm verify` in attempt 3 ran `test:db` (apps/api/src/database-smoke.test.ts) against the staging project xskgrzbteyqdufktjrjx through the worktree's hard-linked local.env. Tests 1–8 completed and the run was terminated during test 9. No proof is claimed from it; staging is being checked read-only under PM direction.
 
-## Rework verification
+## Previous R1–R6 rework verification (historical)
 
 R1–R4 correct the parlay event association, recap market labels, synthetic opponent consistency, and matchup alignment/accent. Four named regression tests cover these findings. `pr_number` is 1929 in `evidence.json`; routing provenance remains wrapper-owned.
 
