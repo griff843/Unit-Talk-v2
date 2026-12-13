@@ -1,0 +1,430 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121302
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121302
+  objective: >-
+    Three mechanical defects stop #1775 (UTV2-1980, a production security change
+    revoking `anon` access to a governed view) from producing passing evidence,
+    although nothing is wrong with the change. The PM bundled them into one
+    governance lane (2026-12-13) so they need one singleton approval and one
+    review.
+
+    ### 1. Live Schema Parity has failed since 2026-11-16, and production has
+    not drifted
+
+    `.github/workflows/live-schema-parity.yml` installs the Supabase CLI with
+    `supabase/setup-cli@v1` and `version: latest`. Each CLI release pins its own
+    local Postgres image, and `supabase start` boots that image to build the
+    comparison schema. When `latest` moved, the comparison began reporting
+    `extensions changed vault.supabase_vault`: the local image ships
+    `supabase_vault` 0.3.2, production 0.3.1. Evidence from each run's `supabase
+    CLI:` line and pulled image:
+
+    | Run | Date | Result | CLI | Local image | |---|---|---|---|---| |
+    43735117728 | 2026-11-15 | success (last green) | 3.1.0 |
+    `public.ecr.aws/supabase/postgres:17.11.0.018` | | 43941254389 | 2026-11-16
+    | failure (first red) | 3.2.0 |
+    `public.ecr.aws/supabase/postgres:17.12.0.000` | | 49049751843 | 2026-12-12
+    | failure | 3.6.0 | `public.ecr.aws/supabase/postgres:17.12.0.006` |
+
+    PM decision: pin the version and record why. No vault allowlist, because it
+    would also hide a real vault drift.
+
+    ### 2. Migration proof demands an empty-scratch case a privilege-only
+    migration cannot have
+
+    `scripts/ops/proof-schema.ts` (around lines 1609–1625) requires a passing
+    `runtime_proof.precondition_drill`, and then
+    `migration_empty_scratch_missing` unless one of its `cases` shows the
+    migration applying to an empty scratch target. That fits CREATE-style
+    migrations. A privilege-only migration such as #1775's (only `ALTER VIEW ...
+    SET (security_invoker)`, `REVOKE`/`GRANT`, and a fail-closed end-state
+    assertion) creates nothing. Its correctness is proved instead by
+    `scripts/ci/privilege-only-view-drill.ts` (#1776, WORK-2026102205), which
+    reports a `classification` case plus six named cases: `down script`, `target
+    resolves to a view`, `permissive pre-state`, `declared post-state`,
+    `rollback exact restoration`, `up/down/up parity`.
+
+    PM decision: for a migration the privilege-only classifier accepts, the
+    privilege-only drill's PASS shape replaces the empty-scratch requirement.
+    CREATE-style migrations keep it.
+
+    ### 3. Lane authority rejects a lane's own work order
+
+    `.github/workflows/lane-check.yml` runs `pnpm lane:check --lane <type>` for
+    branches carrying a `UTV2-` ID. `validateLaneAuthority`
+    (`scripts/lane-contract.ts`) refuses any changed file outside the lane
+    type's `.lane/lanes/<type>.yml` `allowed_path_globs`. Only `delivery-ui`
+    lists `.ops/work/**`, and its comment names "admitting only the lane's own
+    `.ops/work/<issue_id>.md`" as the follow-up. #1775's run on base 7b287649d
+    failed with `outside_allowed_paths: .ops/work/UTV2-1980.md is outside
+    allowed paths for lane migration`.
+  acceptance_criteria:
+    - "### Item 1: CLI pin"
+    - "`live-schema-parity.yml` pins `supabase/setup-cli` to an exact version:
+      3.1.0, unless the proof run (AC5) shows a later version's image also
+      matches production. In that case, pin the latest such version and record
+      the evidence."
+    - "A comment at the pin records the reason (`supabase_vault` 0.3.2 locally
+      versus 0.3.1 in production), the evidence runs (43735117728, 43941254389),
+      the date, and when to revisit: when production's `supabase_vault` changes,
+      or the pinned CLI is retired. Same style as the pin comment in
+      `ephemeral-db-proof.yml`."
+    - No extension allowlist or comparison exception is added.
+      `--allow-extension pg_catalog.pg_cron` is unchanged.
+    - "`live-schema-parity-workflow.test.ts` gains a test that fails when the
+      `supabase/setup-cli` version is `latest`, missing, or not an exact
+      `MAJOR.MINOR.PATCH`."
+    - A `workflow_dispatch` run of `live-schema-parity.yml` on the lane branch
+      passes the comparison against production, with the pinned CLI and image in
+      its diagnostics.
+    - "### Item 2: migration proof profile"
+    - Whether a migration is privilege-only is decided by the validator running
+      `classifyPrivilegeOnlyViewMigration` on the migration file contents, never
+      by a flag or claim in `evidence.json`. A migration is privilege-only only
+      if **every** migration file the lane adds classifies as `valid`.
+    - "For a privilege-only migration, `migration_empty_scratch_missing` is not
+      raised when the evidence carries the privilege-only drill's PASS shape:"
+    - result `PASS`;
+    - exact run and job ids, the same rule `migrationReceiptPass` applies;
+    - cases containing `classification` and each of the six named cases, every
+      one `pass`.
+    - Missing ids, a missing or failed case, an unknown case name standing in
+      for one, or a `FAIL` result each raise a named failure.
+    - For any migration that is not privilege-only (any file classifies
+      `ordinary` or `invalid`), the existing empty-scratch requirement is
+      unchanged. A privilege-only drill receipt does not satisfy it.
+    - "Negative controls, each a test that fails when its check is removed:"
+    - the classifier gate (a CREATE migration with a privilege-only drill
+      receipt still fails);
+    - each required drill case;
+    - the run and job id requirement;
+    - the existing empty-scratch requirement for CREATE-style migrations.
+    - "### Item 3: a lane's own work order"
+    - "`validateLaneAuthority` accepts a changed `.ops/work/<ISSUE_ID>.md` for
+      every lane type when `<ISSUE_ID>` is the lane's own issue ID, passed to
+      `lane:check` as `--issue` by `lane-check.yml`. Any other `.ops/work/*`
+      file is still refused for lane types that do not list it. `delivery-ui`'s
+      existing broad `.ops/work/**` entry is unchanged."
+    - "Tests: a migration lane changing its own work order passes, and the same
+      lane changing another issue's work order fails. With no `--issue`,
+      behaviour is exactly as today. Each has a negative control."
+    - "**Optional:** if a Linear triage step in the same checks fails on IDs
+      missing from Linear, it skips them and logs the skip. It must never pass a
+      check that would otherwise fail for another reason. Done only if the step
+      is identified in #1775's run; otherwise it is listed as a follow-up."
+    - "### All items"
+    - No other workflow, check, threshold or required context changes. Every
+      gate still fails closed on a real defect.
+  guardrails: []
+  non_goals:
+    - "`production-post-migration-verify.yml` and `schema-baseline-dump.yml`
+      also use `version: latest`. They are listed as follow-ups and not changed
+      here."
+    - No waiver mechanism in proof validation; item 2 is a precise acceptance of
+      a mechanically classified migration shape.
+    - No change to `migration-precondition-drill.ts`, merge authority beyond
+      item 2's input, branch protection or required check names.
+    - "Nothing applied to #1775 by this lane. #1775 regenerates its own evidence
+      after merge."
+  required_evidence:
+    - The CLI table, re-derived from run logs with the command shown.
+    - Focused runs of the four test files, `type-check`, eslint on changed
+      files, and every negative control, with pasted output.
+    - The `workflow_dispatch` PASS run (AC5).
+    - CI `verify` on the PR head.
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121302 — #1775 evidence unblock: pin the Live Schema Parity CLI,
+      accept the privilege-only drill in migration proof, admit a lane's own
+      work order
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      ## Authority required at lane start
+
+
+      - **Griff, singleton approval:** `.github/workflows/` is a singleton path.
+
+      - **Griff, policy-input approval:** `proof-schema.ts` feeds Executor
+      Result Validation, a required check. Changing what it accepts is a
+      merge-gate policy-input change (CLAUDE.md reserved item 7; also recorded
+      in `pr1775-precondition-drill-exemption-request-2026-12-12.md`). This lane
+      needs Griff's explicit approval of item 2 in addition to the singleton
+      approval.
+
+
+      ## Scope
+
+
+      - `.ops/work/WORK-2026121302.md`
+
+      - `.github/workflows/live-schema-parity.yml`
+
+      - `scripts/ci/live-schema-parity-workflow.test.ts`
+
+      - `scripts/ops/proof-schema.ts`
+
+      - `scripts/ops/proof-schema.test.ts`
+
+      - `scripts/lane-contract.ts`
+
+      - `scripts/lane-check.ts`
+
+      - `scripts/lane-contract.test.ts`
+
+      - `.github/workflows/lane-check.yml` (pass the issue ID to `lane:check`)
+
+      - `docs/06_status/proof/WORK-2026121302/`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121302.md
+    title: "WORK-2026121302 — #1775 evidence unblock: pin the Live Schema Parity
+      CLI, accept the privilege-only drill in migration proof, admit a lane's
+      own work order"
+    description: >-
+      # WORK-2026121302 — #1775 evidence unblock: pin the Live Schema Parity
+      CLI, accept the privilege-only drill in migration proof, admit a lane's
+      own work order
+
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      ## Objective
+
+
+      Three mechanical defects stop #1775 (UTV2-1980, a production security
+      change revoking `anon` access to a governed view) from producing passing
+      evidence, although nothing is wrong with the change. The PM bundled them
+      into one governance lane (2026-12-13) so they need one singleton approval
+      and one review.
+
+
+      ### 1. Live Schema Parity has failed since 2026-11-16, and production has
+      not drifted
+
+
+      `.github/workflows/live-schema-parity.yml` installs the Supabase CLI with
+      `supabase/setup-cli@v1` and `version: latest`. Each CLI release pins its
+      own local Postgres image, and `supabase start` boots that image to build
+      the comparison schema. When `latest` moved, the comparison began reporting
+      `extensions changed vault.supabase_vault`: the local image ships
+      `supabase_vault` 0.3.2, production 0.3.1. Evidence from each run's
+      `supabase CLI:` line and pulled image:
+
+
+      | Run | Date | Result | CLI | Local image |
+
+      |---|---|---|---|---|
+
+      | 43735117728 | 2026-11-15 | success (last green) | 3.1.0 |
+      `public.ecr.aws/supabase/postgres:17.11.0.018` |
+
+      | 43941254389 | 2026-11-16 | failure (first red) | 3.2.0 |
+      `public.ecr.aws/supabase/postgres:17.12.0.000` |
+
+      | 49049751843 | 2026-12-12 | failure | 3.6.0 |
+      `public.ecr.aws/supabase/postgres:17.12.0.006` |
+
+
+      PM decision: pin the version and record why. No vault allowlist, because
+      it would also hide a real vault drift.
+
+
+      ### 2. Migration proof demands an empty-scratch case a privilege-only
+      migration cannot have
+
+
+      `scripts/ops/proof-schema.ts` (around lines 1609–1625) requires a passing
+      `runtime_proof.precondition_drill`, and then
+      `migration_empty_scratch_missing` unless one of its `cases` shows the
+      migration applying to an empty scratch target. That fits CREATE-style
+      migrations. A privilege-only migration such as #1775's (only `ALTER VIEW
+      ... SET (security_invoker)`, `REVOKE`/`GRANT`, and a fail-closed end-state
+      assertion) creates nothing. Its correctness is proved instead by
+      `scripts/ci/privilege-only-view-drill.ts` (#1776, WORK-2026102205), which
+      reports a `classification` case plus six named cases: `down script`,
+      `target resolves to a view`, `permissive pre-state`, `declared
+      post-state`, `rollback exact restoration`, `up/down/up parity`.
+
+
+      PM decision: for a migration the privilege-only classifier accepts, the
+      privilege-only drill's PASS shape replaces the empty-scratch requirement.
+      CREATE-style migrations keep it.
+
+
+      ### 3. Lane authority rejects a lane's own work order
+
+
+      `.github/workflows/lane-check.yml` runs `pnpm lane:check --lane <type>`
+      for branches carrying a `UTV2-` ID. `validateLaneAuthority`
+      (`scripts/lane-contract.ts`) refuses any changed file outside the lane
+      type's `.lane/lanes/<type>.yml` `allowed_path_globs`. Only `delivery-ui`
+      lists `.ops/work/**`, and its comment names "admitting only the lane's own
+      `.ops/work/<issue_id>.md`" as the follow-up. #1775's run on base 7b287649d
+      failed with `outside_allowed_paths: .ops/work/UTV2-1980.md is outside
+      allowed paths for lane migration`.
+
+
+      ## Authority required at lane start
+
+
+      - **Griff, singleton approval:** `.github/workflows/` is a singleton path.
+
+      - **Griff, policy-input approval:** `proof-schema.ts` feeds Executor
+      Result Validation, a required check. Changing what it accepts is a
+      merge-gate policy-input change (CLAUDE.md reserved item 7; also recorded
+      in `pr1775-precondition-drill-exemption-request-2026-12-12.md`). This lane
+      needs Griff's explicit approval of item 2 in addition to the singleton
+      approval.
+
+
+      ## Scope
+
+
+      - `.ops/work/WORK-2026121302.md`
+
+      - `.github/workflows/live-schema-parity.yml`
+
+      - `scripts/ci/live-schema-parity-workflow.test.ts`
+
+      - `scripts/ops/proof-schema.ts`
+
+      - `scripts/ops/proof-schema.test.ts`
+
+      - `scripts/lane-contract.ts`
+
+      - `scripts/lane-check.ts`
+
+      - `scripts/lane-contract.test.ts`
+
+      - `.github/workflows/lane-check.yml` (pass the issue ID to `lane:check`)
+
+      - `docs/06_status/proof/WORK-2026121302/`
+
+
+      ## Acceptance Criteria
+
+
+      ### Item 1: CLI pin
+
+
+      1. `live-schema-parity.yml` pins `supabase/setup-cli` to an exact version:
+      3.1.0, unless the proof run (AC5) shows a later version's image also
+      matches production. In that case, pin the latest such version and record
+      the evidence.
+
+      2. A comment at the pin records the reason (`supabase_vault` 0.3.2 locally
+      versus 0.3.1 in production), the evidence runs (43735117728, 43941254389),
+      the date, and when to revisit: when production's `supabase_vault` changes,
+      or the pinned CLI is retired. Same style as the pin comment in
+      `ephemeral-db-proof.yml`.
+
+      3. No extension allowlist or comparison exception is added.
+      `--allow-extension pg_catalog.pg_cron` is unchanged.
+
+      4. `live-schema-parity-workflow.test.ts` gains a test that fails when the
+      `supabase/setup-cli` version is `latest`, missing, or not an exact
+      `MAJOR.MINOR.PATCH`.
+
+      5. A `workflow_dispatch` run of `live-schema-parity.yml` on the lane
+      branch passes the comparison against production, with the pinned CLI and
+      image in its diagnostics.
+
+
+      ### Item 2: migration proof profile
+
+
+      6. Whether a migration is privilege-only is decided by the validator
+      running `classifyPrivilegeOnlyViewMigration` on the migration file
+      contents, never by a flag or claim in `evidence.json`. A migration is
+      privilege-only only if **every** migration file the lane adds classifies
+      as `valid`.
+
+      7. For a privilege-only migration, `migration_empty_scratch_missing` is
+      not raised when the evidence carries the privilege-only drill's PASS
+      shape:
+         - result `PASS`;
+         - exact run and job ids, the same rule `migrationReceiptPass` applies;
+         - cases containing `classification` and each of the six named cases, every one `pass`.
+         
+         Missing ids, a missing or failed case, an unknown case name standing in for one, or a `FAIL` result each raise a named failure.
+      8. For any migration that is not privilege-only (any file classifies
+      `ordinary` or `invalid`), the existing empty-scratch requirement is
+      unchanged. A privilege-only drill receipt does not satisfy it.
+
+      9. Negative controls, each a test that fails when its check is removed:
+         - the classifier gate (a CREATE migration with a privilege-only drill receipt still fails);
+         - each required drill case;
+         - the run and job id requirement;
+         - the existing empty-scratch requirement for CREATE-style migrations.
+
+      ### Item 3: a lane's own work order
+
+
+      10. `validateLaneAuthority` accepts a changed `.ops/work/<ISSUE_ID>.md`
+      for every lane type when `<ISSUE_ID>` is the lane's own issue ID, passed
+      to `lane:check` as `--issue` by `lane-check.yml`. Any other `.ops/work/*`
+      file is still refused for lane types that do not list it. `delivery-ui`'s
+      existing broad `.ops/work/**` entry is unchanged.
+
+      11. Tests: a migration lane changing its own work order passes, and the
+      same lane changing another issue's work order fails. With no `--issue`,
+      behaviour is exactly as today. Each has a negative control.
+
+      12. **Optional:** if a Linear triage step in the same checks fails on IDs
+      missing from Linear, it skips them and logs the skip. It must never pass a
+      check that would otherwise fail for another reason. Done only if the step
+      is identified in #1775's run; otherwise it is listed as a follow-up.
+
+
+      ### All items
+
+
+      13. No other workflow, check, threshold or required context changes. Every
+      gate still fails closed on a real defect.
+
+
+      ## Non-goals
+
+
+      - `production-post-migration-verify.yml` and `schema-baseline-dump.yml`
+      also use `version: latest`. They are listed as follow-ups and not changed
+      here.
+
+      - No waiver mechanism in proof validation; item 2 is a precise acceptance
+      of a mechanically classified migration shape.
+
+      - No change to `migration-precondition-drill.ts`, merge authority beyond
+      item 2's input, branch protection or required check names.
+
+      - Nothing applied to #1775 by this lane. #1775 regenerates its own
+      evidence after merge.
+
+
+      ## Required evidence
+
+
+      - The CLI table, re-derived from run logs with the command shown.
+
+      - Focused runs of the four test files, `type-check`, eslint on changed
+      files, and every negative control, with pasted output.
+
+      - The `workflow_dispatch` PASS run (AC5).
+
+      - CI `verify` on the PR head.
+    captured_at: 2026-12-13T12:08:03.723Z
+    description_sha256: 1055476198a810adff72299a6a4e72be7191057dfa30a8ff802614ba2377c3e6
+  contract_hash: a5b31dd4d754868175870dc175269054f7c9f08a9514e53b8c726681f472d59b
