@@ -1742,7 +1742,13 @@ export type RecordAuthorityReadmissionResult =
 export function recordAuthorityReadmission(
   issueId: string,
   entry: Omit<AuthorityReadmission, 'recorded_at' | 'source'>,
-  options: { dir?: string; now?: Date; executorEpochId?: string | null } = {},
+  options: {
+    dir?: string;
+    now?: Date;
+    executorEpochId?: string | null;
+    /** Injectable for the test that must fail the write part-way. */
+    write?: (checkpoint: ExecutionCheckpoint, dir: string) => void;
+  } = {},
 ): RecordAuthorityReadmissionResult {
   const refuse = (reason: string): RecordAuthorityReadmissionResult => ({
     ok: false,
@@ -1782,12 +1788,40 @@ export function recordAuthorityReadmission(
         },
         nowIso,
       );
-      writeCheckpoint(next, dir);
+      // Snapshot and restore happen HERE, inside the mutation lock: only this
+      // call's own failed write is ever undone, so a restore can never erase
+      // another writer's state.
+      const files = [checkpointPath(issueId, dir), checkpointRecoveryPath(issueId, dir)];
+      const before = files.map((file) => (fs.existsSync(file) ? fs.readFileSync(file) : null));
+      try {
+        (options.write ?? writeCheckpoint)(next, dir);
+      } catch (error) {
+        const unrestored: string[] = [];
+        files.forEach((file, index) => {
+          try {
+            const bytes = before[index];
+            if (bytes === null || bytes === undefined) fs.rmSync(file, { force: true });
+            else fs.writeFileSync(file, bytes);
+            fs.rmSync(`${file}.tmp-${process.pid}`, { force: true });
+          } catch {
+            unrestored.push(file);
+          }
+        });
+        const message = error instanceof Error ? error.message : String(error);
+        return refuse(
+          unrestored.length === 0
+            ? `persisting the re-admission failed (${message}); the checkpoint was restored`
+            : `persisting the re-admission failed (${message}); could NOT restore ${unrestored.join(', ')}`,
+        );
+      }
       return { ok: true, code: 'execution_checkpoint_readmitted', checkpoint: next };
     });
   } catch (error) {
-    if (!(error instanceof CheckpointMutationLockedError)) throw error;
-    return refuse(error.message);
+    if (error instanceof CheckpointMutationLockedError) return refuse(error.message);
+    // Anything else thrown before a write (for example acquiring the lock)
+    // touched no checkpoint state; report it as a refusal so the caller can
+    // roll back its own work without touching the checkpoint.
+    return refuse(`re-admission failed before writing: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

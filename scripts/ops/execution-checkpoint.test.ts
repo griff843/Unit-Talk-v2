@@ -1502,3 +1502,36 @@ test('WORK-2026121255: recordAuthorityReadmission refuses without state, during 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('WORK-2026121255: a re-admission write that fails part-way restores the checkpoint inside the lock', () => {
+  const dir = tmpDir();
+  try {
+    const timeoutPolicy = resolveExecutionTimeout(T1_SOL_HIGH);
+    const fresh = beginAttempt({
+      kind: 'fresh', issueId: RECON_ID, currentHeadSha: RECON_REJECTED,
+      objectiveIdentity: 'o', authority: 'codex-exec', timeoutPolicy, dir,
+    });
+    finishAttemptWithIdentity({ issueId: RECON_ID, outcome: 'failed', reason: 'rejected', dir, identity: fresh.identity });
+    const snapshot = () => fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+    const before = snapshot();
+    const result = recordAuthorityReadmission(
+      RECON_ID,
+      { authority_baseline_sha: RECON_HEAD, reason: 'amended', authority: 'pm', actor: 'orchestrator-test' },
+      {
+        dir,
+        write: (_checkpoint, target) => {
+          // Mimic writeCheckpoint dying between its sidecar and primary writes.
+          fs.writeFileSync(checkpointRecoveryPath(RECON_ID, target), 'partial');
+          fs.writeFileSync(`${checkpointPath(RECON_ID, target)}.tmp-${process.pid}`, 'partial');
+          throw new Error('EIO: simulated');
+        },
+      },
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.reason, /persisting the re-admission failed \(EIO: simulated\); the checkpoint was restored/u);
+    assert.deepEqual(snapshot(), before, 'checkpoint directory byte-identical, lock released');
+    assert.equal(readCheckpointState(RECON_ID, dir).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

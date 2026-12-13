@@ -40,6 +40,7 @@ import {
   beginAttempt,
   finishAttempt,
   readCheckpointState,
+  recordAuthorityReadmission,
   resolveExecutionTimeout,
 } from './execution-checkpoint.js';
 import { parse as parseYamlRaw } from 'yaml';
@@ -3508,17 +3509,14 @@ test('WORK-2026121255 AC3: an open attempt, an unreadable checkpoint or a failed
     [
       'failed re-admission after the commit',
       (dir) => seedCheckpoint(dir, false),
-      /recording the authority re-admission failed \(simulated\); the checkpoint was restored; the amendment commit was undone; nothing kept/u,
+      /recording the authority re-admission failed \(simulated\); the amendment commit was undone; nothing kept/u,
       () => ({ ok: false, code: 'execution_checkpoint_readmission_refused', reason: 'simulated' }),
     ],
     [
-      're-admission persistence throws after a partial write',
+      're-admission throws',
       (dir) => seedCheckpoint(dir, false),
-      /recording the authority re-admission failed \(threw: EIO: simulated\); the checkpoint was restored; the amendment commit was undone; nothing kept/u,
-      (_issueId: string, _entry: unknown, options: { dir: string }) => {
-        // Mimic writeCheckpoint failing between its sidecar and primary writes.
-        fs.writeFileSync(path.join(options.dir, `${AMEND_ID}.json.bak`), 'partial');
-        fs.writeFileSync(path.join(options.dir, `${AMEND_ID}.json.tmp-${process.pid}`), 'partial');
+      /recording the authority re-admission failed \(threw: EIO: simulated\); the amendment commit was undone; nothing kept/u,
+      () => {
         throw new Error('EIO: simulated');
       },
     ],
@@ -3544,5 +3542,43 @@ test('WORK-2026121255 AC3: an open attempt, an unreadable checkpoint or a failed
     } finally {
       fs.rmSync(lane.dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('WORK-2026121255: a refused re-admission never overwrites state another writer created meanwhile', () => {
+  const lane = seedAmendLane();
+  try {
+    const dir = amendInput(lane.root).checkpointDir;
+    seedCheckpoint(dir, false);
+    commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+    const before = lane.readBoth();
+    const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+    let raced = '';
+    const result = amendTaskContract(lane.manifest, {
+      ...amendInput(lane.root),
+      // Another process opens an executor attempt after the amendment's own
+      // state check, then the real re-admission runs and refuses.
+      recordReadmission: ((issueId: string, entry: never, options: { dir: string }) => {
+        beginAttempt({
+          kind: 'rework',
+          issueId: AMEND_ID,
+          rejectedHeadSha: 'f'.repeat(40),
+          objectiveIdentity: `${AMEND_ID}:fixture`,
+          findingsIdentity: 'f',
+          authority: 'codex-exec',
+          timeoutPolicy: resolveExecutionTimeout({ tier: 'T1', reasoningEffort: 'high', phase: 'implement' }),
+          dir: options.dir,
+        });
+        raced = fs.readFileSync(path.join(options.dir, `${AMEND_ID}.json`), 'utf8');
+        return recordAuthorityReadmission(issueId, entry, options);
+      }) as never,
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /is active: .* in progress.*the amendment commit was undone; nothing kept/su);
+    assertAmendLeftNothing(lane, before, head, 'raced');
+    assert.equal(fs.readFileSync(path.join(dir, `${AMEND_ID}.json`), 'utf8'), raced, 'the other writer\'s attempt survives');
+    assert.equal(readCheckpointState(AMEND_ID, dir).checkpoint?.status, 'in_progress');
+  } finally {
+    fs.rmSync(lane.dir, { recursive: true, force: true });
   }
 });
