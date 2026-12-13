@@ -4,7 +4,7 @@ Issue: WORK-2026121221
 Tier: T2
 Implementation SHA: 9ef618952f5dc5b8c89ff8d295087d18564cad2c
 MERGE_SHA: pending merge
-result: blocked_static_gate_failed
+result: ready_for_review (Claude exact-head acceptance; see EVIDENCE:)
 
 ## Verification
 
@@ -17,17 +17,36 @@ The binding PM interim rule authorizes only `pnpm verify:static` and `pnpm test:
 
 An earlier presentation run passed 58/59: the pre-existing source scanner matched environment-access text in a new test title. Renaming that title fixed it without changing runtime behavior. An earlier static run passed lint/type-check/build, then was deliberately terminated with exit 143 during tests when schema inspection identified that MMA fighters are stored as `player`; it is superseded by the final full static run. No terminated run is counted as a passing gate.
 
-## Assertions and evidence
+## ASSERTIONS:
 
-- Dead NHL host is absent; current NHL headshot URL derives only from a stored NHL player ID.
-- Admitted stored URLs retain the original string, including query text.
-- An explicit art participant id mismatch refuses before stored/resolved URL admission. Existing usableArt also refuses an asset for a different card participant id.
-- ESPN NCAAF/WNBA team logos and NFL/WNBA/MMA headshots use stored ESPN IDs. MMA accepts canonical `player` rows as well as explicit `fighter` projections. No name/selection search occurs.
-- Name-only candidates produce `proposed-for-review`, with no URL; coverage reports list them with their candidate details.
-- Missing/invalid policies throw before resolution/reporting; documented-only produces no owner-accepted stored or resolved URLs.
-- Existing fetchAndCacheArt accepts the integration fixture with status 201 and records sha256. Invalid bytes or 404 in a fresh cache return null; constructing the card then exactly equals the designed no-art card.
-- Coverage counts all statuses, dead-host absence and sport/type groups without input mutation. JSON parser rejects malformed input; local CLI rejects missing/invalid/duplicate/unknown flags and writes the expected report for synthetic rows.
-- Existing package source scan and new runtime-source scan prove absence of ambient environment access.
+- [x] Dead NHL host is absent; current NHL headshot URL derives only from a stored NHL player ID.
+- [x] Admitted stored URLs retain the original string, including query text.
+- [x] An explicit art participant id mismatch refuses before stored/resolved URL admission. Existing usableArt also refuses an asset for a different card participant id.
+- [x] ESPN NCAAF/WNBA team logos and NFL/WNBA/MMA headshots use stored ESPN IDs. MMA accepts canonical `player` rows as well as explicit `fighter` projections. No name/selection search occurs.
+- [x] Name-only candidates produce `proposed-for-review`, with no URL; coverage reports list them with their candidate details.
+- [x] Missing/invalid policies throw before resolution/reporting; documented-only produces no owner-accepted stored or resolved URLs.
+- [x] Existing fetchAndCacheArt accepts the integration fixture with status 201 and records sha256. Invalid bytes or 404 in a fresh cache return null; constructing the card then exactly equals the designed no-art card.
+- [x] Coverage counts all statuses, dead-host absence and sport/type groups without input mutation. JSON parser rejects malformed input; local CLI rejects missing/invalid/duplicate/unknown flags and writes the expected report for synthetic rows.
+- [x] Existing package source scan and new runtime-source scan prove absence of ambient environment access.
+
+- [x] Production dry-run evidence (SELECT-only, public participant rows) is committed with its query text, input and output (`dry-run.md`).
+- [x] `pnpm type-check` and `pnpm test` pass at the verified head (inside `pnpm verify:static`, second run, exit 0).
+## EVIDENCE:
+
+Claude independent exact-head acceptance in the lane worktree at `4bc64eb6199c52f5780f1a2e09bd6a9992de4ba1` (origin branch head identical, clean tree). Static only, per the PM interim rule: no `pnpm verify`, `test:db` or live-DB suite. `pnpm verify:static` runs `pnpm lint`, `pnpm type-check`, `pnpm build` and `pnpm test`.
+
+```text
+head=4bc64eb6199c52f5780f1a2e09bd6a9992de4ba1 dirty=0
+pnpm test:presentation-cards              exit=0  # tests 59  # pass 59  # fail 0  # skipped 0
+pnpm verify:static (run 1)                exit=1  not ok 2517 WORK-2026121006 PB2 heartbeat (scripts/ops/preflight.test.ts:1736)
+tsx --test scripts/ops/preflight.test.ts  exit=0  # pass 92  # fail 0   (same head, isolated)
+pnpm verify:static (run 2)                exit=0  all suites pass (lint, type-check, build, test, verify:commands, migration lint)
+PR #1932 CI `verify`                      pass
+```
+
+The run-1 failure is in an unchanged operations test outside this lane's file scope. It reproduced once under full-suite load, passed in isolation, and passed on the full static re-run at the same head, so it is load-sensitive and not caused by this change. It is recorded as a flaky follow-up, not relabelled.
+
+Production dry-run (Claude, SELECT-only via the Supabase connector, PM limits of 2026-12-13): see `dry-run.md` for the verbatim queries, the one documented URL normalization, the input (`dry-run-input.json`, 1,928 rows) and both reports. Under owner-accepted: 1,299 valid-stored, 0 resolved, 629 unresolvable, 0 proposed-for-review; 318 NHL headshots dead-host. Under documented-only: 1,928 unresolvable. The resolvers resolve 0 production rows today because production stores no provider-id mapping; persisting mappings is a separate data-canonical decision (Griff).
 
 ## Work-order correction
 
@@ -35,7 +54,7 @@ PM ruling, 2026-12-13, session `local_0f8e6ca3`: scope item 2's HTTP-200/100px w
 
 ## Deferred external evidence and authority
 
-Claude owns the production SELECT-only query text, public participant input JSON and output report with per-sport counts. These are pending and have not been fabricated from fixtures. Claude exact-head acceptance and subsequent Codex exact-head review are pending.
+Claude owns the production SELECT-only query text, public participant input JSON and output report with per-sport counts. Claude has since run them; they are committed in this directory (`dry-run.md`), not derived from fixtures. Claude exact-head acceptance is recorded under EVIDENCE:. The Codex exact-head review follows on the PR.
 
 Writable live-DB proof is blocked/deferred: target identity could not be resolved from its URL (host=unparseable). Writable DB verification requires xskgrzbteyqdufktjrjx. Run it through the staging-ci GitHub environment with CI_SUPABASE_* credentials.
 
@@ -46,7 +65,7 @@ PM approval, governed merge, lane finalization and post-merge orchestration reco
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: blocked draft to be opened after evidence commit; see branch codex/work-2026121221-art-resolvers
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1932 (branch codex/work-2026121221-art-resolvers)
 
 ## Static gate failure: outside this lane
 

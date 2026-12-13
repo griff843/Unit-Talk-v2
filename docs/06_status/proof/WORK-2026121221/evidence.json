@@ -1,7 +1,7 @@
 {
   "issue_id": "WORK-2026121221",
   "tier": "T2",
-  "status": "BLOCKED_STATIC_GATE_FAILED",
+  "status": "READY_FOR_REVIEW",
   "implementation_sha": "9ef618952f5dc5b8c89ff8d295087d18564cad2c",
   "source_sha256": {
     "packages/presentation-cards/src/resolvers.ts": "47cdad0f0f4d8885b20192311c4b563175bfab4644a38edb1317207fa8b53ab6",
@@ -61,5 +61,54 @@
     "Post-merge lane finalization and orchestration reconciliation"
   ],
   "model_routing_note": "Wrapper-produced existing sidecar retained; outer wrapper owns current execution observation after child returns.",
-  "no_ready_for_review_attestation": true
+  "no_ready_for_review_attestation": true,
+  "pr_number": 1932,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1932",
+  "claude_exact_head_acceptance": {
+    "head_sha": "4bc64eb6199c52f5780f1a2e09bd6a9992de4ba1",
+    "pnpm test:presentation-cards": {
+      "status": "PASS",
+      "tests": 59,
+      "passed": 59,
+      "failed": 0
+    },
+    "pnpm verify:static": [
+      {
+        "run": 1,
+        "status": "FAIL",
+        "exit_code": 1,
+        "failure": "scripts/ops/preflight.test.ts:1736 PB2 heartbeat (unchanged, out of scope)"
+      },
+      {
+        "run": 2,
+        "status": "PASS",
+        "exit_code": 0
+      }
+    ],
+    "scripts/ops/preflight.test.ts isolated": {
+      "status": "PASS",
+      "passed": 92,
+      "failed": 0
+    }
+  },
+  "production_dry_run": {
+    "run_by": "claude",
+    "project": "production (read-only, SELECT-only)",
+    "doc": "docs/06_status/proof/WORK-2026121221/dry-run.md",
+    "rows": 1928,
+    "owner-accepted": {
+      "valid-stored": 1299,
+      "resolved": 0,
+      "unresolvable": 629,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 318
+    },
+    "documented-only": {
+      "valid-stored": 0,
+      "resolved": 0,
+      "unresolvable": 1928,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 318
+    }
+  }
 }
