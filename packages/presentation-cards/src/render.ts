@@ -1,12 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { parseRightsPolicy, type RightsPolicy } from './art-rights.js';
 import sharp from 'sharp';
 import { sha256 } from './asset.js';
 import type { Card } from './types.js';
-// librsvg resolves only the bundled faces. SVGs also carry the fonts for portable consumers.
-process.env['FONTCONFIG_FILE'] = fileURLToPath(
-  new URL('../fonts/fonts.conf', import.meta.url),
-);
 export async function loadFontCss(): Promise<string> {
   const fonts = [
     ['Barlow', 'Barlow-SemiBold.ttf', 600],
@@ -71,6 +67,7 @@ export function canonicalJson(value: unknown): string {
 }
 const defaultCache = new RenderCache();
 export interface RenderOptions {
+  rightsPolicy: RightsPolicy;
   deadlineMs?: number;
   cache?: RenderCache;
   rasterize?: (svg: Buffer) => Promise<Buffer>;
@@ -81,11 +78,12 @@ export async function renderCard(
   version: string,
   canonicalInput: unknown,
   build: () => Card | null | Promise<Card | null>,
-  opts: RenderOptions = {},
+  opts: RenderOptions,
 ): Promise<RenderResult | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let expired = false;
   try {
+    const rightsPolicy = parseRightsPolicy(opts?.rightsPolicy);
     const deadline = opts.deadlineMs ?? 2000,
       cache = opts.cache ?? defaultCache;
     const work = async (): Promise<RenderResult | null> => {
@@ -93,6 +91,7 @@ export async function renderCard(
       if (
         expired ||
         !card ||
+        card.rightsPolicy !== rightsPolicy ||
         card.height > 4096 ||
         card.width > 4096 ||
         Buffer.byteLength(card.svg) > 8 * 1024 * 1024
@@ -142,7 +141,9 @@ export async function discordPreview(
   png: Buffer,
   card: Pick<Card, 'width' | 'height'>,
   width: number,
+  rightsPolicy: RightsPolicy,
 ): Promise<Buffer> {
+  parseRightsPolicy(rightsPolicy);
   const resized = await sharp(png)
     .resize({ width: width - 40 })
     .png()

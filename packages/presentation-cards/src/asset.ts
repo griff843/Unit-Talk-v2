@@ -14,7 +14,7 @@ import sharp from 'sharp';
 import {
   admittedUrl,
   ART_DEPLOYMENT_SCOPE,
-  RIGHTS_POLICY,
+  parseRightsPolicy,
   type RightsPolicy,
   type RightsStatus,
 } from './art-rights.js';
@@ -29,7 +29,7 @@ export interface CachedArt {
 }
 export interface AssetOptions {
   cacheDir: string;
-  policy?: RightsPolicy;
+  rightsPolicy: RightsPolicy;
   scope?: string;
   ttlMs?: number;
   timeoutMs?: number;
@@ -65,11 +65,12 @@ export async function validatedArt(
   participantId: string,
   sourceUrl: string,
   bytes: Buffer,
-  policy: RightsPolicy = RIGHTS_POLICY,
+  rightsPolicy: RightsPolicy,
   scope: string = ART_DEPLOYMENT_SCOPE,
 ): Promise<CachedArt | null> {
+  parseRightsPolicy(rightsPolicy);
   try {
-    const rightsStatus = admittedUrl(sourceUrl, policy, scope);
+    const rightsStatus = admittedUrl(sourceUrl, rightsPolicy, scope);
     const kind = magic(bytes);
     if (!rightsStatus || !kind || bytes.length > 2 * 1024 * 1024) return null;
     const meta = await sharp(bytes, {
@@ -102,13 +103,14 @@ export async function validatedArt(
 export function usableArt(
   asset: CachedArt | undefined,
   participantId: string,
-  policy: RightsPolicy,
+  rightsPolicy: RightsPolicy,
   scope: string = ART_DEPLOYMENT_SCOPE,
 ): CachedArt | null {
+  parseRightsPolicy(rightsPolicy);
   if (
     !asset ||
     asset.participantId !== participantId ||
-    admittedUrl(asset.sourceUrl, policy, scope) !== asset.rightsStatus
+    admittedUrl(asset.sourceUrl, rightsPolicy, scope) !== asset.rightsStatus
   )
     return null;
   const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(
@@ -172,6 +174,7 @@ export async function loadCachedArt(
   url: string,
   opts: AssetOptions,
 ): Promise<CachedArt | null> {
+  parseRightsPolicy(opts?.rightsPolicy);
   return serialized(async () => {
     try {
       const key = sha256(`${participantId}|${url}`),
@@ -192,7 +195,7 @@ export async function loadCachedArt(
         participantId,
         url,
         bytes,
-        opts.policy,
+        opts.rightsPolicy,
         opts.scope,
       );
       if (art) {
@@ -211,9 +214,9 @@ export async function fetchAndCacheArt(
   url: string,
   opts: AssetOptions,
 ): Promise<CachedArt | null> {
-  const policy = opts.policy ?? RIGHTS_POLICY,
+  const rightsPolicy = parseRightsPolicy(opts?.rightsPolicy),
     scope = opts.scope ?? ART_DEPLOYMENT_SCOPE;
-  if (!admittedUrl(url, policy, scope)) return null;
+  if (!admittedUrl(url, rightsPolicy, scope)) return null;
   const old = await loadCachedArt(participantId, url, opts);
   const key = sha256(`${participantId}|${url}`),
     now = opts.now ?? Date.now(),
@@ -266,7 +269,9 @@ export async function fetchAndCacheArt(
             `image/${kind}`
         )
           return old;
-        if (!(await validatedArt(participantId, url, bytes, policy, scope)))
+        if (
+          !(await validatedArt(participantId, url, bytes, rightsPolicy, scope))
+        )
           return old;
         const meta = await sharp(bytes).metadata();
         const extension = opts.logo && meta.hasAlpha ? 'png' : 'webp';
@@ -313,7 +318,13 @@ export async function fetchAndCacheArt(
           } catch {
             return null;
           }
-          return validatedArt(participantId, url, encoded.data, policy, scope);
+          return validatedArt(
+            participantId,
+            url,
+            encoded.data,
+            rightsPolicy,
+            scope,
+          );
         });
       })(),
       new Promise<CachedArt | null>((resolve) => {
@@ -330,10 +341,11 @@ export async function fetchAndCacheArt(
   }
 }
 export async function loadLeagueLogos(
-  policy: RightsPolicy = RIGHTS_POLICY,
+  rightsPolicy: RightsPolicy,
   scope: string = ART_DEPLOYMENT_SCOPE,
   directory = fileURLToPath(new URL('../assets/leagues/', import.meta.url)),
 ): Promise<Record<string, CachedArt>> {
+  parseRightsPolicy(rightsPolicy);
   const result: Record<string, CachedArt> = {};
   try {
     const manifest = JSON.parse(
@@ -347,7 +359,7 @@ export async function loadLeagueLogos(
           `league:${key}`,
           entry.source,
           bytes,
-          policy,
+          rightsPolicy,
           scope,
         );
         if (art) result[key] = art;

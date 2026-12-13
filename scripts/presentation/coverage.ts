@@ -3,7 +3,8 @@ import { createDatabaseClient, type Database } from '@unit-talk/db';
 import {
   admittedUrl,
   ART_REGISTRY,
-  RIGHTS_POLICY,
+  parseRightsPolicy,
+  type RightsPolicy,
 } from '../../packages/presentation-cards/src/art-rights.js';
 interface Counts {
   total: number;
@@ -14,7 +15,9 @@ interface Counts {
 type Participant = Database['public']['Tables']['participants']['Row'];
 export function summarizeCoverage(
   rows: readonly Pick<Participant, 'sport' | 'participant_type' | 'metadata'>[],
+  rightsPolicy: RightsPolicy,
 ): Record<string, Counts> {
+  parseRightsPolicy(rightsPolicy);
   const groups: Record<string, Counts> = {};
   for (const row of rows) {
     const key = `${row.sport ?? 'unknown'}/${row.participant_type}`,
@@ -47,12 +50,16 @@ export function summarizeCoverage(
     if (valid.length) count.hasArt++;
     if (valid.some((url) => ART_REGISTRY[new URL(url).hostname]))
       count.registryHost++;
-    if (valid.some((url) => admittedUrl(url, RIGHTS_POLICY)))
+    if (valid.some((url) => admittedUrl(url, rightsPolicy)))
       count.policyAdmits++;
   }
   return groups;
 }
 async function main() {
+  const flag = process.argv.indexOf('--rights-policy');
+  const rightsPolicy = parseRightsPolicy(
+    flag < 0 ? undefined : process.argv[flag + 1],
+  );
   const client = createDatabaseClient();
   const rows: Participant[] = [];
   let cursor: string | undefined;
@@ -72,7 +79,7 @@ async function main() {
   }
   console.log(
     JSON.stringify(
-      { rightsPolicy: RIGHTS_POLICY, coverage: summarizeCoverage(rows) },
+      { rightsPolicy, coverage: summarizeCoverage(rows, rightsPolicy) },
       null,
       2,
     ),

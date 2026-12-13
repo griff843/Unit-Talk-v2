@@ -14,13 +14,16 @@ The palette is black `#0A0A0B`, panel `#151618`, graphite `#24262A`, rule `#3336
 white and gold `#C7A34B`. State colours are muted green, red, grey, slate and violet. The exact Smart
 Form emblem paths sit beside the typed UNIT TALK wordmark. Approved Barlow faces and their OFL
 license are bundled byte-for-byte; glyph advance tables come from their cmap/hmtx tables. SVGs
-embed the fonts, and the rasterizer points fontconfig at the bundled directory. There are no authored
+embed the bundled fonts. The preview caller configures fontconfig with the bundled directory. There are no authored
 sport glyphs, monograms, gradients or generated imagery.
 
 ## Rights and fallback
 
-`PRESENTATION_ART_RIGHTS_POLICY` is parsed once at module startup. Unset means `owner-accepted`;
-`documented-only` is the explicit restrictive policy. Any other value throws at startup. The registry
+Every render, rasterizer and art-admission caller must pass an explicit `rightsPolicy`.
+`parseRightsPolicy` accepts only `owner-accepted` and `documented-only`; missing or invalid values
+are refused. The package accesses no environment variables. Lane B registers
+`PRESENTATION_ART_RIGHTS_POLICY` in AppEnv and `.env.example`, loads repository environment files,
+and passes the parsed value. The registry
 admits the four existing `allowedMediaUrl` hosts (NBA, MLB, ESPN and NHL assets) under Griff's
 2026-12-12 owner decision, stored once in `OWNER_DECISION`. The dead NHL bamgrid host is refused.
 Owned and documented assets are eligible under either policy; owner-accepted assets additionally
@@ -64,7 +67,7 @@ cross policy or asset revisions.
 ## Verification and previews
 
 Run `pnpm test:presentation-cards` (also registered in `pnpm test`), `pnpm presentation:preview`, and
-`pnpm presentation:coverage`. Coverage uses the existing anon DB read client and keyset pagination;
+`pnpm presentation:coverage -- --rights-policy <owner-accepted|documented-only>`. Coverage uses the existing anon DB read client and keyset pagination;
 it reports total, has-art, registry-host and policy-admitted counts by sport/participant type. Refused
 URLs count as absent. It performs no writes or art resolution.
 

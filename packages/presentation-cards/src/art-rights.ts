@@ -28,34 +28,33 @@ export const ART_REGISTRY: Readonly<
     ['cms.nhl.bamgrid.com', { status: 'refused' as const }],
   ]),
 );
-export function parseRightsPolicy(value?: string): RightsPolicy {
-  if (value === undefined || value === 'owner-accepted')
-    return 'owner-accepted';
-  if (value === 'documented-only') return value;
-  throw new Error('Invalid PRESENTATION_ART_RIGHTS_POLICY');
+export function parseRightsPolicy(value: unknown): RightsPolicy {
+  if (value === 'owner-accepted' || value === 'documented-only') return value;
+  throw new Error(
+    'Invalid rightsPolicy: expected owner-accepted or documented-only',
+  );
 }
-export const RIGHTS_POLICY = parseRightsPolicy(
-  process.env['PRESENTATION_ART_RIGHTS_POLICY'],
-);
 export function admits(
   status: RightsStatus,
-  policy: RightsPolicy,
+  rightsPolicy: RightsPolicy,
   scope: string = ART_DEPLOYMENT_SCOPE,
 ): boolean {
+  parseRightsPolicy(rightsPolicy);
   return (
     status === 'owned' ||
     status === 'documented' ||
     (status === 'owner-accepted' &&
-      policy === 'owner-accepted' &&
+      rightsPolicy === 'owner-accepted' &&
       scope === 'private-server')
   );
 }
 export function admittedUrl(
   url: string,
-  policy: RightsPolicy,
+  rightsPolicy: RightsPolicy,
   scope: string = ART_DEPLOYMENT_SCOPE,
 ): RightsStatus | null {
+  parseRightsPolicy(rightsPolicy);
   if (!allowedMediaUrl(url)) return null;
   const status = ART_REGISTRY[new URL(url).hostname]?.status;
-  return status && admits(status, policy, scope) ? status : null;
+  return status && admits(status, rightsPolicy, scope) ? status : null;
 }

@@ -95,8 +95,8 @@ test('bundled Barlow fonts and license retain approved sha256', async () => {
       name,
     );
 });
-test('policy default and unset are owner-accepted; unknown flag is a startup error', () => {
-  assert.equal(parseRightsPolicy(), 'owner-accepted');
+test('parseRightsPolicy(undefined) throws; only explicit valid policies are accepted', () => {
+  assert.throws(() => parseRightsPolicy(undefined), /rightsPolicy/);
   assert.equal(parseRightsPolicy('owner-accepted'), 'owner-accepted');
   assert.equal(parseRightsPolicy('documented-only'), 'documented-only');
   for (const value of ['', 'public', 'OWNER-ACCEPTED'])
@@ -120,7 +120,12 @@ for (const policy of ['owner-accepted', 'documented-only'] as const) {
     assert.equal(admits('documented', policy), true);
   });
   test(`${policy}: participant-ID check mutation control falls back on mismatch`, async () => {
-    const art = await validatedArt(basePick.participantId, url, bytes);
+    const art = await validatedArt(
+      basePick.participantId,
+      url,
+      bytes,
+      'owner-accepted',
+    );
     assert.ok(art);
     const wrong = { ...art, participantId: 'other' };
     assert.equal(usableArt(wrong, basePick.participantId, policy), null);
@@ -135,7 +140,12 @@ for (const policy of ['owner-accepted', 'documented-only'] as const) {
     );
   });
   test(`${policy}: deployment scope mutation control falls back outside private-server`, async () => {
-    const art = await validatedArt(basePick.participantId, url, bytes);
+    const art = await validatedArt(
+      basePick.participantId,
+      url,
+      bytes,
+      'owner-accepted',
+    );
     assert.ok(art);
     assert.equal(
       usableArt(art, basePick.participantId, policy, 'public'),
@@ -150,7 +160,12 @@ for (const policy of ['owner-accepted', 'documented-only'] as const) {
   test(`${policy}: complete fixture matrix is byte deterministic, safe, disjoint and contains no forbidden content`, async () => {
     const leagueLogos = await loadLeagueLogos(policy),
       fontCss = await loadFontCss();
-    const art = await validatedArt(basePick.participantId, url, bytes);
+    const art = await validatedArt(
+      basePick.participantId,
+      url,
+      bytes,
+      'owner-accepted',
+    );
     assert.ok(art);
     const picks = pickFixtures.flatMap((p) => [
       p,
@@ -188,7 +203,12 @@ for (const policy of ['owner-accepted', 'documented-only'] as const) {
   });
 }
 test('owner-accepted cached art renders; documented-only has no third-party bytes', async () => {
-  const art = await validatedArt(basePick.participantId, url, bytes);
+  const art = await validatedArt(
+    basePick.participantId,
+    url,
+    bytes,
+    'owner-accepted',
+  );
   assert.ok(art);
   const owner = pickCard(
     { ...basePick, art },
@@ -214,7 +234,7 @@ test('owner-accepted cached art renders; documented-only has no third-party byte
   );
 });
 test('each supported league uses its official logo; MMA promotion comes from canonical promotion only', async () => {
-  const logos = await loadLeagueLogos();
+  const logos = await loadLeagueLogos('owner-accepted');
   assert.equal(Object.keys(logos).length, 10);
   for (const key of Object.keys(logos)) {
     const pick = {
@@ -261,7 +281,7 @@ test('rendering and template construction perform no network I/O', async (t) => 
   t.after(() => {
     globalThis.fetch = original;
   });
-  const logos = await loadLeagueLogos();
+  const logos = await loadLeagueLogos('owner-accepted');
   const fontCss = await loadFontCss();
   for (const f of fixtureMatrix())
     for (const card of f.build({
@@ -275,11 +295,12 @@ test('rendering and template construction perform no network I/O', async (t) => 
           card.templateVersion,
           f.input,
           () => card,
+          { rightsPolicy: 'owner-accepted' },
         ),
       );
 });
 test('recap canonical parity, complete pagination and null-summary behavior', () => {
-  assert.equal(recapCard(null), null);
+  assert.equal(recapCard(null, { rightsPolicy: 'owner-accepted' }), null);
   for (const source of recapFixtures) {
     // Deliberately inconsistent totals prove templates display, rather than derive, the supplied summary.
     const summary = {
@@ -290,7 +311,7 @@ test('recap canonical parity, complete pagination and null-summary behavior', ()
       totalPicks: 987,
       record: '81–29',
     };
-    const pages = recapCard(summary)!;
+    const pages = recapCard(summary, { rightsPolicy: 'owner-accepted' })!;
     for (const card of pages)
       for (const value of recapMetrics(summary)) {
         assert.ok(card.svg.includes(value), value);
@@ -327,7 +348,7 @@ test('recap zero baseline uses a common true scale for positive and negative per
       { ...source.picks[0]!, profitLossUnits: -4 },
     ],
   };
-  const svg = recapCard(summary)![0]!.svg;
+  const svg = recapCard(summary, { rightsPolicy: 'owner-accepted' })![0]!.svg;
   assert.match(svg, /<rect x="56" y="332" width="391.68" height="24"/);
   assert.match(svg, /<rect x="600" y="356" width="391.68" height="48"/);
 });
@@ -344,13 +365,14 @@ test('confidence field mutation control is rejected by the pick view model', () 
   // @ts-expect-error This directive becomes an error if confidence is added to PickView.
   const bad: PickView = { ...basePick, confidence: 99 };
   assert.ok(!Object.keys(basePick).includes('confidence'));
-  const card = pickCard(bad);
+  const card = pickCard(bad, { rightsPolicy: 'owner-accepted' });
   assert.doesNotMatch(card.svg + card.altText, /confidence/i);
 });
 test('graceful sharp error, rejected build and slow asset return null within the overall deadline', async () => {
-  const card = pickCard(basePick);
+  const card = pickCard(basePick, { rightsPolicy: 'owner-accepted' });
   assert.equal(
     await renderCard('forced', '1', {}, () => card, {
+      rightsPolicy: 'owner-accepted',
       rasterize: async () => {
         throw new Error('forced sharp failure');
       },
@@ -359,9 +381,15 @@ test('graceful sharp error, rejected build and slow asset return null within the
     null,
   );
   assert.equal(
-    await renderCard('throw', '1', {}, () => {
-      throw new Error('bad asset');
-    }),
+    await renderCard(
+      'throw',
+      '1',
+      {},
+      () => {
+        throw new Error('bad asset');
+      },
+      { rightsPolicy: 'owner-accepted' },
+    ),
     null,
   );
   const start = performance.now();
@@ -370,17 +398,23 @@ test('graceful sharp error, rejected build and slow asset return null within the
     resolveBuild = resolve;
   });
   assert.equal(
-    await renderCard('slow', '1', {}, () => slow, { deadlineMs: 30 }),
+    await renderCard('slow', '1', {}, () => slow, {
+      rightsPolicy: 'owner-accepted',
+      deadlineMs: 30,
+    }),
     null,
   );
   assert.ok(performance.now() - start < 250);
   resolveBuild!(card);
   assert.equal(
-    await renderCard('too-tall', '1', {}, () => ({ ...card, height: 4097 })),
+    await renderCard('too-tall', '1', {}, () => ({ ...card, height: 4097 }), {
+      rightsPolicy: 'owner-accepted',
+    }),
     null,
   );
   assert.equal(
     await renderCard('too-big', '1', {}, () => card, {
+      rightsPolicy: 'owner-accepted',
       rasterize: async () => Buffer.alloc(8 * 1024 * 1024 + 1),
       cache: new RenderCache(),
     }),
@@ -396,12 +430,14 @@ test('render cache canonical key, policy separation and LRU byte cap', async () 
     return Buffer.from('png');
   };
   const a = await renderCard('pick', '2', { b: 2, a: 1 }, build, {
+    rightsPolicy: 'owner-accepted',
     cache,
     rasterize,
   });
   assert.ok(a);
   assert.equal(
     (await renderCard('pick', '2', { a: 1, b: 2 }, build, {
+      rightsPolicy: 'owner-accepted',
       cache,
       rasterize,
     }))!.cacheKey,
@@ -413,7 +449,7 @@ test('render cache canonical key, policy separation and LRU byte cap', async () 
     '2',
     {},
     () => pickCard(basePick, { rightsPolicy: 'documented-only' }),
-    { cache, rasterize },
+    { rightsPolicy: 'documented-only', cache, rasterize },
   );
   assert.ok(b);
   assert.notEqual(a.cacheKey, b.cacheKey);
@@ -455,31 +491,12 @@ test('all fixture view models reject forbidden metric fields at compile time and
   for (const fixture of fixtureMatrix()) check(fixture.input);
 });
 
-test('invalid policy fails actual module startup', () => {
-  const result = spawnSync(
-    process.execPath,
-    [
-      '--import',
-      'tsx',
-      '--input-type=module',
-      '-e',
-      `await import(${JSON.stringify(new URL('./art-rights.ts', import.meta.url).href)})`,
-    ],
-    {
-      env: { ...process.env, PRESENTATION_ART_RIGHTS_POLICY: 'unknown-policy' },
-      encoding: 'utf8',
-      timeout: 10000,
-    },
-  );
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Invalid PRESENTATION_ART_RIGHTS_POLICY/);
-});
-
 test('MATCHUP replaces a colour block with an admitted canonical team logo under both policies', async () => {
   const art = await validatedArt(
     'bos',
     'https://a.espncdn.com/i/teamlogos/nba/500/bos.png',
     await readFile(new URL('assets/fixtures/team-nba-bos.png', root)),
+    'owner-accepted',
   );
   assert.ok(art);
   for (const rightsPolicy of ['owner-accepted', 'documented-only'] as const) {
@@ -539,15 +556,19 @@ test('changing the deployment constant to public fails closed under both policie
     {
       encoding: 'utf8',
       timeout: 10000,
-      env: { ...process.env, PRESENTATION_ART_RIGHTS_POLICY: 'owner-accepted' },
     },
   );
   assert.equal(result.status, 0, result.stderr);
 });
 
 test('parlay SVG and alt text contain no team name or abbreviation absent from the legs', async () => {
-  const leagueLogos = await loadLeagueLogos();
-  const art = await validatedArt(basePick.participantId, url, bytes);
+  const leagueLogos = await loadLeagueLogos('owner-accepted');
+  const art = await validatedArt(
+    basePick.participantId,
+    url,
+    bytes,
+    'owner-accepted',
+  );
   assert.ok(art);
   for (const rightsPolicy of ['owner-accepted', 'documented-only'] as const) {
     for (const fixture of pickFixtures.filter((p) => p.market === 'parlay')) {
@@ -596,10 +617,13 @@ test('daily recap uses source market labels and omits an absent market segment',
       'Team total',
     ],
   );
-  for (const card of recapCard(daily)!)
+  for (const card of recapCard(daily, { rightsPolicy: 'owner-accepted' })!)
     assert.doesNotMatch(card.svg + card.altText, /Settled selection/i);
   const { market: _market, ...pick } = daily.picks[0]!;
-  const card = recapCard({ ...daily, picks: [pick] })![0]!;
+  const card = recapCard(
+    { ...daily, picks: [pick] },
+    { rightsPolicy: 'owner-accepted' },
+  )![0]!;
   assert.ok(card.svg.includes(`1. ${pick.selection}</text>`));
   assert.ok(card.altText.includes(`${pick.selection}; ${pick.result};`));
   assert.doesNotMatch(
@@ -617,7 +641,8 @@ test('long NCAAF and individual synthetic opponents match their sport', () => {
   assert.equal(individual.home!.name, 'Synthetic tennis opponent');
   for (const pick of [long, individual])
     assert.doesNotMatch(
-      pickCard(pick).svg + pickCard(pick).altText,
+      pickCard(pick, { rightsPolicy: 'owner-accepted' }).svg +
+        pickCard(pick, { rightsPolicy: 'owner-accepted' }).altText,
       /Boston|Detroit|Celtics|Pistons/,
     );
 });

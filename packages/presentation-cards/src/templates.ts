@@ -9,7 +9,7 @@ import {
   type LayoutBox,
 } from './layout.js';
 import { usableArt, type CachedArt } from './asset.js';
-import { RIGHTS_POLICY } from './art-rights.js';
+import { parseRightsPolicy } from './art-rights.js';
 import {
   pickAlt,
   settlementAlt,
@@ -30,13 +30,14 @@ import type {
   PerformanceRow,
 } from './types.js';
 export const TEMPLATE_VERSION = '2.0.0';
-const defaultContext: TemplateContext = { rightsPolicy: RIGHTS_POLICY };
 /** Each text run records its measured bounds for mechanical layout verification. */
 class Canvas {
   boxes: LayoutBox[] = [];
   assets: { participantId: string; rightsStatus: CachedArt['rightsStatus'] }[] =
     [];
-  constructor(readonly context: TemplateContext) {}
+  constructor(readonly context: TemplateContext) {
+    parseRightsPolicy(context?.rightsPolicy);
+  }
   text(
     id: string,
     x: number,
@@ -251,10 +252,7 @@ function panel(c: Canvas, p: PickView): { body: string; hasArt: boolean } {
     body += c.text('start', 812, 548, p.startsAt, 304, 18, 14, C.mute);
   return { body, hasArt: false };
 }
-export function pickCard(
-  p: PickView,
-  context: TemplateContext = defaultContext,
-): Card {
+export function pickCard(p: PickView, context: TemplateContext): Card {
   const c = new Canvas(context),
     art = panel(c, p);
   let body = c.text(
@@ -328,7 +326,7 @@ export function pickCard(
 }
 export function settlementCard(
   s: SettlementView,
-  context: TemplateContext = defaultContext,
+  context: TemplateContext,
 ): Card {
   const c = new Canvas(context),
     p = s.pick;
@@ -401,8 +399,9 @@ export function settlementCard(
 }
 export function recapCard(
   s: RecapSummary | null,
-  context: TemplateContext = defaultContext,
+  context: TemplateContext,
 ): Card[] | null {
+  parseRightsPolicy(context?.rightsPolicy);
   if (s === null) return null;
   const perPage = 12,
     pages = Math.max(1, Math.ceil(s.picks.length / perPage));
@@ -509,13 +508,13 @@ export function recapCard(
 }
 export function capperCard(
   row: PerformanceRow,
-  context: TemplateContext = defaultContext,
+  context: TemplateContext,
 ): Card {
   return performanceCard([row], context, 'capper');
 }
 export function leaderboardCard(
   rows: readonly PerformanceRow[],
-  context: TemplateContext = defaultContext,
+  context: TemplateContext,
 ): Card[] {
   return Array.from(
     { length: Math.max(1, Math.ceil(rows.length / 7)) },

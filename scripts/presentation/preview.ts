@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
@@ -17,6 +18,13 @@ import {
   pickFixtures,
   settlementFixtures,
 } from '../../packages/presentation-cards/src/fixtures.js';
+// The preview caller supplies fontconfig; the reusable package does not access environment.
+process.env['FONTCONFIG_FILE'] = fileURLToPath(
+  new URL(
+    '../../packages/presentation-cards/fonts/fonts.conf',
+    import.meta.url,
+  ),
+);
 const output = resolve(
   '.out/presentation-v2',
   new Date().toISOString().slice(0, 10),
@@ -41,6 +49,7 @@ async function withArt(p: PickView): Promise<PickView> {
         : `https://a.espncdn.com/i/teamlogos/${p.participantId === 'lar' ? 'nfl/500/lar' : 'ncaa/500/' + (p.participantId === 'uga' ? '61' : '2390')}.png`;
   const art = await fetchAndCacheArt(p.participantId, url, {
     cacheDir: join(output, 'art-cache'),
+    rightsPolicy: 'owner-accepted',
     logo: !['1628369', '4285679'].includes(p.participantId),
     fetchImpl: async () =>
       new Response(new Uint8Array(bytes), {
@@ -96,7 +105,7 @@ async function main() {
           TEMPLATE_VERSION,
           fixture.input,
           () => fixture.build(ctx)[page] ?? null,
-          { cache },
+          { rightsPolicy: rightsPolicy, cache },
         );
         cold.push(performance.now() - start);
         if (!result) throw new Error('Failed render ' + id);
@@ -108,7 +117,7 @@ async function main() {
               TEMPLATE_VERSION,
               fixture.input,
               () => fixture.build(ctx)[page] ?? null,
-              { cache },
+              { rightsPolicy: rightsPolicy, cache },
             ))
           )
             throw new Error('Failed warm ' + id);
@@ -125,7 +134,7 @@ async function main() {
         ] as const) {
           await writeFile(
             join(dir, id + '-discord-' + label + '.png'),
-            await discordPreview(result.png, card, width),
+            await discordPreview(result.png, card, width, rightsPolicy),
           );
         }
         const entry = {

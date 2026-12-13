@@ -39,8 +39,8 @@ for (const policy of ['owner-accepted', 'documented-only'] as const) {
       const start = performance.now();
       const art = await fetchAndCacheArt(basePick.participantId, url, {
         cacheDir,
+        rightsPolicy: policy,
         fetchImpl,
-        policy,
         timeoutMs: 20,
       });
       assert.equal(art, null);
@@ -80,10 +80,17 @@ test('asset validation rejects MIME mismatch, out-of-range dimensions, corrupt d
     },
   ])
     assert.equal(
-      await fetchAndCacheArt('p', url, { cacheDir, fetchImpl }),
+      await fetchAndCacheArt('p', url, {
+        cacheDir,
+        rightsPolicy: 'owner-accepted' as const,
+        fetchImpl,
+      }),
       null,
     );
-  assert.equal(await validatedArt('p', url, Buffer.from('nope')), null);
+  assert.equal(
+    await validatedArt('p', url, Buffer.from('nope'), 'owner-accepted'),
+    null,
+  );
 });
 test('cache downscales, records sidecar integrity, uses fresh bytes without fetching and rejects tampering', async (t) => {
   const cacheDir = await mkdtemp(join(tmpdir(), 'ut-art-'));
@@ -93,7 +100,12 @@ test('cache downscales, records sidecar integrity, uses fresh bytes without fetc
     calls++;
     return response();
   };
-  const opts = { cacheDir, fetchImpl, now: 1000 };
+  const opts = {
+    cacheDir,
+    rightsPolicy: 'owner-accepted' as const,
+    fetchImpl,
+    now: 1000,
+  };
   const art = await fetchAndCacheArt('p', url, opts);
   assert.ok(art);
   assert.equal(calls, 1);
@@ -127,6 +139,7 @@ test('failed TTL refresh serves last good bytes up to two TTLs, then falls back'
   assert.ok(
     await fetchAndCacheArt('p', url, {
       cacheDir,
+      rightsPolicy: 'owner-accepted' as const,
       fetchImpl: async () => response(),
       now: 100,
       ttlMs: 100,
@@ -138,6 +151,7 @@ test('failed TTL refresh serves last good bytes up to two TTLs, then falls back'
   assert.ok(
     await fetchAndCacheArt('p', url, {
       cacheDir,
+      rightsPolicy: 'owner-accepted' as const,
       fetchImpl,
       now: 250,
       ttlMs: 100,
@@ -146,6 +160,7 @@ test('failed TTL refresh serves last good bytes up to two TTLs, then falls back'
   assert.equal(
     await fetchAndCacheArt('p', url, {
       cacheDir,
+      rightsPolicy: 'owner-accepted' as const,
       fetchImpl,
       now: 301,
       ttlMs: 100,
@@ -159,7 +174,12 @@ test('art-cache 300 inserts stay within disk byte cap and evict the least recent
   const small = await sharp(source).resize(128, 128).png().toBuffer();
   const fetchImpl: typeof fetch = async () => response(small);
   const byteCap = 18000,
-    opts = { cacheDir, fetchImpl, byteCap };
+    opts = {
+      cacheDir,
+      rightsPolicy: 'owner-accepted' as const,
+      fetchImpl,
+      byteCap,
+    };
   for (let i = 0; i < 300; i++) {
     await fetchAndCacheArt('p' + i, url, { ...opts, now: 1000 + i });
     assert.ok((await artCacheSize(cacheDir)) <= byteCap);
@@ -171,7 +191,11 @@ test('art-cache 300 inserts stay within disk byte cap and evict the least recent
 test('LRU access protects a recently read asset during subsequent inserts', async (t) => {
   const cacheDir = await mkdtemp(join(tmpdir(), 'ut-art-lru-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
-  const opts = { cacheDir, fetchImpl: async () => response() };
+  const opts = {
+    cacheDir,
+    rightsPolicy: 'owner-accepted' as const,
+    fetchImpl: async () => response(),
+  };
   await fetchAndCacheArt('first', url, { ...opts, now: 1000 });
   const oneSize = await artCacheSize(cacheDir);
   const byteCap = oneSize * 2 + 100;
@@ -190,6 +214,7 @@ test('cached WebP becomes a visible PNG image in sharp SVG rasterization', async
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const art = await fetchAndCacheArt(basePick.participantId, url, {
     cacheDir,
+    rightsPolicy: 'owner-accepted' as const,
     fetchImpl: async () => response(),
   });
   assert.ok(art);
@@ -214,7 +239,12 @@ test('cached WebP becomes a visible PNG image in sharp SVG rasterization', async
 test('format-changing refresh removes prior bytes from disk cache accounting', async (t) => {
   const cacheDir = await mkdtemp(join(tmpdir(), 'ut-art-format-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
-  const opts = { cacheDir, fetchImpl: async () => response(), ttlMs: 100 };
+  const opts = {
+    cacheDir,
+    rightsPolicy: 'owner-accepted' as const,
+    fetchImpl: async () => response(),
+    ttlMs: 100,
+  };
   assert.ok(await fetchAndCacheArt('p', url, { ...opts, now: 100 }));
   assert.ok(
     await fetchAndCacheArt('p', url, { ...opts, now: 250, logo: true }),
