@@ -489,7 +489,7 @@ async function main(): Promise<number> {
     addCheck,
     readmitExistingBranch,
     branch,
-    readCommittedWorkOrder,
+    workOrderReaderFor(issueId, readmissionContext),
     waivedChecks,
   );
   runRequiredDocChecks(tier, linearState.labels, requireDocs, addCheck, waivedChecks);
@@ -1247,8 +1247,77 @@ export function isRepoOwnedWorkId(issueId: string): boolean {
   return /^WORK-\d+$/.test(issueId);
 }
 
+/**
+ * A work-order read. A bare string is the text committed at control-main HEAD;
+ * `null` means it is not committed there. A reader that resolves the work order
+ * somewhere else names that `source`, and a reader that must fail closed returns
+ * `refused` with the reason, which PL1 reports verbatim.
+ */
+export type WorkOrderRead = string | null | { text: string; source: string } | { refused: string };
+
 /** Returns the work order's committed text, or `null` when it is not committed. */
-export type WorkOrderReader = (issueId: string) => string | null;
+export type WorkOrderReader = (issueId: string) => WorkOrderRead;
+
+/** A file's blob id and text at a revision, or `null` when the revision lacks it. */
+export type RevisionFileReader = (rev: string, filePath: string) => { blob: string; text: string } | null;
+
+function readFileAtRevision(rev: string, filePath: string): { blob: string; text: string } | null {
+  const blob = git(['rev-parse', '--verify', '--quiet', `${rev}:${filePath}`]);
+  const text = git(['show', `${rev}:${filePath}`]);
+  return blob.ok && text.ok && blob.stdout ? { blob: blob.stdout, text: text.stdout } : null;
+}
+
+/**
+ * WORK-2026121253: a readmitted WORK- lane's work order may exist only on its
+ * own branch. Requiring it at control-main HEAD could never pass alongside PRA7
+ * (main == HEAD == origin), and no other lane can carry it to origin while the
+ * lane's manifest locks it. So on readmission PL1 reads it from the readmitted
+ * branch head -- the same root lane-start's readmission resolves the task
+ * contract from -- and fails closed when the branch lacks it, or when origin/main
+ * holds a different copy (origin is the shared record; a branch never overrides it).
+ */
+export function readmissionWorkOrderReader(
+  branchHeadSha: string,
+  originMainSha: string,
+  readAt: RevisionFileReader = readFileAtRevision,
+): WorkOrderReader {
+  return (issueId) => {
+    const workPath = `.ops/work/${issueId}.md`;
+    const branchHead = branchHeadSha.slice(0, 9);
+    const branchCopy = readAt(branchHeadSha, workPath);
+    if (branchCopy === null) {
+      return {
+        refused:
+          `repo-owned work order ${workPath} is not committed at the readmitted branch head ${branchHead}; ` +
+          'a WORK-### identity is valid only with a committed work order',
+      };
+    }
+    const originCopy = readAt(originMainSha, workPath);
+    if (originCopy !== null && originCopy.blob !== branchCopy.blob) {
+      return {
+        refused:
+          `${workPath} at the readmitted branch head ${branchHead} (blob ${branchCopy.blob.slice(0, 12)}) differs from ` +
+          `origin/main ${originMainSha.slice(0, 9)} (blob ${originCopy.blob.slice(0, 12)}); reconcile the work order before readmission`,
+      };
+    }
+    return { text: branchCopy.text, source: `the readmitted branch head ${branchHead}` };
+  };
+}
+
+/**
+ * PL1's reader. Only a repo-owned WORK- identity in existing-branch readmission
+ * with a resolved readmission context reads from the branch; every other path
+ * (fresh lane-start, tracker identities, an unresolved readmission, which its
+ * own PRA checks already fail) keeps reading control-main HEAD.
+ */
+export function workOrderReaderFor(
+  issueId: string,
+  readmissionContext: Pick<ExistingBranchReadmissionContext, 'branch_head_sha' | 'origin_main_sha'> | null,
+  readAt: RevisionFileReader = readFileAtRevision,
+): WorkOrderReader {
+  if (readmissionContext === null || !isRepoOwnedWorkId(issueId)) return readCommittedWorkOrder;
+  return readmissionWorkOrderReader(readmissionContext.branch_head_sha, readmissionContext.origin_main_sha, readAt);
+}
 
 /**
  * The work order as committed at HEAD -- never the working copy. An untracked
@@ -1318,14 +1387,19 @@ export function runRepoOwnedWorkChecks(
   const workPath = `.ops/work/${issueId}.md`;
   const floor = checkMechanicalFloor(tier, candidateFiles, addCheck, `repo-owned identity ${issueId} has no tracker issue`);
 
-  const workOrder = readWorkOrder(issueId);
+  const read = readWorkOrder(issueId);
+  const refusal = read !== null && typeof read === 'object' && 'refused' in read ? read.refused : null;
+  const workOrder = read === null || refusal !== null ? null : typeof read === 'string' ? read : read.text;
+  const source = read !== null && typeof read === 'object' && 'source' in read ? read.source : 'HEAD';
   const heading = workOrder?.match(/^#\s+(\S+)/mu)?.[1] ?? null;
-  if (workOrder === null) {
+  if (refusal !== null) {
+    addCheck('PL1', 'fail', refusal);
+  } else if (workOrder === null) {
     addCheck('PL1', 'fail', `repo-owned work order ${workPath} is not committed at HEAD; a WORK-### identity is valid only with a committed work order`);
   } else if (heading !== issueId) {
     addCheck('PL1', 'fail', `${workPath} title heading names ${heading ?? '(none)'}, not ${issueId}`);
   } else {
-    addCheck('PL1', 'pass', `repo-owned work order ${workPath} is committed at HEAD`);
+    addCheck('PL1', 'pass', `repo-owned work order ${workPath} is committed at ${source}`);
   }
 
   const declaredTier = workOrder?.match(WORK_ORDER_TIER_PATTERN)?.[1] ?? null;
