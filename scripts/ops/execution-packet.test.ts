@@ -10,8 +10,11 @@ import {
   assertTaskContract,
   buildSyncYmlWithTaskContract,
   buildScopedRepoBrief,
+  amendTaskContract,
   buildTaskContract,
   captureOrReadTaskContract,
+  persistTaskContractToRoots,
+  resolveTaskContractAcrossRoots,
   localTaskSourcePath,
   readLocalTaskSource,
   deriveSkillRouting,
@@ -33,6 +36,17 @@ import {
   type TaskContract,
 } from './execution-packet.js';
 import { ROOT, type LaneManifest } from './shared.js';
+import {
+  beginAttempt,
+  finishAttempt,
+  readCheckpointState,
+  recordAuthorityReadmissionUnderLock,
+  resolveExecutionTimeout,
+} from './execution-checkpoint.js';
+import { parse as parseYamlRaw } from 'yaml';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const parseYamlForTest = (text: string): any => parseYamlRaw(text);
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -3139,4 +3153,474 @@ test('WORK-2026092622: a repo-owned identity never reaches the tracker for its t
   }) as typeof spawnSync;
   assert.equal(fetchLinearTaskSource('UTV2-999972', 'lin_api_present', trackerRunner).identifier, 'UTV2-999972');
   assert.equal(calls, 1);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121255: recorded task-contract amendment. Every fixture is a real
+// git repository; nothing here reaches the tracker.
+// ---------------------------------------------------------------------------
+
+const AMEND_ID = 'WORK-2026099955';
+const amendWorkOrder = (criterion: string): string =>
+  [
+    `# ${AMEND_ID} — Amendment fixture`,
+    '',
+    '## Objective',
+    'Exercise a recorded task-contract amendment.',
+    '',
+    '## Acceptance Criteria',
+    `- ${criterion}`,
+    '',
+  ].join('\n');
+
+function amendGit(cwd: string, args: string[]): string {
+  const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
+  return (result.stdout ?? '').trim();
+}
+
+const neverTracker = ((): never => {
+  throw new Error('the tracker must not be contacted');
+}) as never;
+
+/** Control root + lane worktree (a git repo on the lane branch) with v1 captured in both roots. */
+function seedAmendLane(): {
+  dir: string;
+  root: string;
+  lane: string;
+  manifest: LaneManifest;
+  v1Hash: string;
+  readBoth: () => [string, string];
+} {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-2026121255-amend-'));
+  const root = path.join(dir, 'control');
+  const lane = path.join(dir, 'lane');
+  fs.mkdirSync(path.join(root, '.ops', 'sync'), { recursive: true });
+  fs.mkdirSync(lane, { recursive: true });
+  const manifest = dispatchManifest(AMEND_ID, lane);
+  amendGit(lane, ['init', `--initial-branch=${manifest.branch}`]);
+  amendGit(lane, ['config', 'user.email', 'test@example.com']);
+  amendGit(lane, ['config', 'user.name', 'Test']);
+  fs.mkdirSync(path.join(lane, '.ops', 'work'), { recursive: true });
+  fs.writeFileSync(localTaskSourcePath(AMEND_ID, lane), amendWorkOrder('v1 criterion'), 'utf8');
+  const v1 = buildTaskContract(readLocalTaskSource(AMEND_ID, { root: lane })!, '2026-12-13T00:00:00.000Z', 'local-description');
+  persistTaskContractToRoots(AMEND_ID, v1, [root, lane]);
+  amendGit(lane, ['add', '-A']);
+  amendGit(lane, ['commit', '-q', '-m', 'v1 work order and captured contract']);
+  const syncAt = (base: string): string => path.join(base, '.ops', 'sync', `${AMEND_ID}.yml`);
+  return {
+    dir,
+    root,
+    lane,
+    manifest,
+    v1Hash: v1.contract_hash,
+    readBoth: () => [fs.readFileSync(syncAt(root), 'utf8'), fs.readFileSync(syncAt(lane), 'utf8')],
+  };
+}
+
+function commitAmendedWorkOrder(lane: string, criterion: string): string {
+  fs.writeFileSync(localTaskSourcePath(AMEND_ID, lane), amendWorkOrder(criterion), 'utf8');
+  amendGit(lane, ['add', '-A']);
+  amendGit(lane, ['commit', '-q', '-m', `amend work order: ${criterion}`]);
+  return amendGit(lane, ['rev-parse', 'HEAD']);
+}
+
+const amendInput = (root: string) => ({
+  reason: 'PM ruling: add the fail-closed criterion',
+  authority: 'pm-verdict comment 123',
+  actor: 'orchestrator-test',
+  executorEpochId: null,
+  root,
+  now: new Date('2026-12-13T01:00:00.000Z'),
+  checkpointDir: path.join(path.dirname(root), 'checkpoints'),
+});
+
+test('WORK-2026121255 AC1/AC2/AC4: an amendment recaptures from the committed work order, records itself, and resolves', () => {
+  const lane = seedAmendLane();
+  try {
+    const sourceHead = commitAmendedWorkOrder(lane.lane, 'v2 criterion: stale release fails closed');
+    const result = amendTaskContract(lane.manifest, amendInput(lane.root));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    if (!result.ok) return;
+    assert.equal(result.code, 'task_contract_amended');
+    assert.equal(result.authority_readmission, 'no_checkpoint');
+    assert.equal(result.previous_contract_hash, lane.v1Hash);
+    assert.notEqual(result.contract_hash, lane.v1Hash);
+
+    for (const base of [lane.root, lane.lane]) {
+      const contract = readTaskContract(AMEND_ID, base);
+      assert.equal(contract.contract_hash, result.contract_hash);
+      assert.deepEqual(contract.acceptance_criteria, ['v2 criterion: stale release fails closed']);
+      const parsed = parseYamlForTest(fs.readFileSync(path.join(base, '.ops', 'sync', `${AMEND_ID}.yml`), 'utf8'));
+      assert.equal(parsed.task_contract_amendments.length, 1);
+      const record = parsed.task_contract_amendments[0];
+      assert.equal(record.previous_contract_hash, lane.v1Hash);
+      assert.equal(record.contract_hash, result.contract_hash);
+      assert.equal(record.reason, 'PM ruling: add the fail-closed criterion');
+      assert.equal(record.authority, 'pm-verdict comment 123');
+      assert.equal(record.actor, 'orchestrator-test');
+      assert.equal(record.amended_at, '2026-12-13T01:00:00.000Z');
+      assert.deepEqual(record.source_ref, {
+        branch: lane.manifest.branch,
+        commit_sha: sourceHead,
+        path: `.ops/work/${AMEND_ID}.md`,
+      });
+      assert.match(record.previous_description_sha256, /^[0-9a-f]{64}$/u);
+      assert.match(record.description_sha256, /^[0-9a-f]{64}$/u);
+    }
+
+    // The lane copy is committed, alone, so codex-exec reads it at its next baseline.
+    assert.equal(result.commit_sha, amendGit(lane.lane, ['rev-parse', 'HEAD']));
+    assert.equal(
+      amendGit(lane.lane, ['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD']),
+      `.ops/sync/${AMEND_ID}.yml`,
+    );
+    assert.equal(amendGit(lane.lane, ['status', '--porcelain']), '');
+
+    // AC4: resolution now returns the amended contract with no conflict and no tracker.
+    const resolved = resolveTaskContractAcrossRoots(AMEND_ID, [lane.lane, lane.root], '', neverTracker);
+    assert.equal(resolved.contract.contract_hash, result.contract_hash);
+
+    // A second amendment appends; history is never rewritten.
+    commitAmendedWorkOrder(lane.lane, 'v3 criterion');
+    const second = amendTaskContract(lane.manifest, amendInput(lane.root));
+    assert.equal(second.ok, true, JSON.stringify(second));
+    const history = parseYamlForTest(lane.readBoth()[1]).task_contract_amendments;
+    assert.equal(history.length, 2);
+    assert.equal(history[0].contract_hash, result.contract_hash);
+    assert.equal(history[1].previous_contract_hash, result.contract_hash);
+  } finally {
+    fs.rmSync(lane.dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255 AC3: every refusal writes nothing to either root and commits nothing', () => {
+  type Case = {
+    name: string;
+    pattern: RegExp;
+    code?: string;
+    arrange: (lane: ReturnType<typeof seedAmendLane>) => { manifest?: LaneManifest; input?: Partial<ReturnType<typeof amendInput>> };
+  };
+  const cases: Case[] = [
+    { name: 'empty reason', pattern: /--reason is required/u, arrange: () => ({ input: { reason: '  ' } }) },
+    { name: 'empty authority', pattern: /--authority is required/u, arrange: () => ({ input: { authority: '' } }) },
+    {
+      name: 'executor identity',
+      pattern: /orchestrator-only/u,
+      arrange: () => ({ input: { executorEpochId: 'epoch-under-execution' } as never }),
+    },
+    {
+      name: 'tracker identity',
+      pattern: /not a repo-owned WORK- identity/u,
+      arrange: (lane) => ({ manifest: { ...lane.manifest, issue_id: 'UTV2-999955' } }),
+    },
+    {
+      name: 'work order not committed at the branch head',
+      pattern: /is not committed at the lane branch head/u,
+      arrange: (lane) => {
+        amendGit(lane.lane, ['rm', '-q', '--', `.ops/work/${AMEND_ID}.md`]);
+        amendGit(lane.lane, ['commit', '-q', '-m', 'drop work order']);
+        return {};
+      },
+    },
+    {
+      name: 'origin/main holds a different work order',
+      pattern: /differs from origin\/main/u,
+      arrange: (lane) => {
+        const v1Head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+        commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+        amendGit(lane.lane, ['update-ref', 'refs/remotes/origin/main', v1Head]);
+        return {};
+      },
+    },
+    {
+      name: 'conflicting valid contracts in the two roots',
+      pattern: /conflicting valid task contracts/u,
+      arrange: (lane) => {
+        commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+        const other = buildTaskContract(
+          { identifier: AMEND_ID, title: 't', url: 'u', description: '## Objective\nother\n\n## Acceptance Criteria\n- other' },
+          '2026-12-13T00:00:00.000Z',
+          'local-description',
+        );
+        persistTaskContractToRoots(AMEND_ID, other, [lane.root]);
+        return {};
+      },
+    },
+    {
+      name: 'no captured contract',
+      pattern: /has no captured task contract to amend/u,
+      arrange: (lane) => {
+        commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+        for (const base of [lane.root, lane.lane]) {
+          fs.writeFileSync(path.join(base, '.ops', 'sync', `${AMEND_ID}.yml`), 'version: 1\n', 'utf8');
+        }
+        amendGit(lane.lane, ['commit', '-q', '-am', 'contract-less sync record']);
+        return {};
+      },
+    },
+    {
+      name: 'lane worktree is not on the lane branch',
+      pattern: /not the lane branch/u,
+      arrange: (lane) => {
+        amendGit(lane.lane, ['checkout', '-q', '-b', 'some-other-branch']);
+        return {};
+      },
+    },
+    {
+      name: 'uncommitted sync record in the lane worktree',
+      pattern: /has uncommitted changes/u,
+      arrange: (lane) => {
+        commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+        fs.appendFileSync(path.join(lane.lane, '.ops', 'sync', `${AMEND_ID}.yml`), '# local edit\n');
+        return {};
+      },
+    },
+    {
+      name: 'no-op: committed work order equals the captured contract',
+      pattern: /identical to the captured contract/u,
+      code: 'task_contract_amend_noop',
+      arrange: () => ({}),
+    },
+  ];
+
+  for (const entry of cases) {
+    const lane = seedAmendLane();
+    try {
+      const arranged = entry.arrange(lane);
+      const before = lane.readBoth();
+      const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+      const result = amendTaskContract(arranged.manifest ?? lane.manifest, {
+        ...amendInput(lane.root),
+        ...(arranged.input ?? {}),
+      });
+      assert.equal(result.ok, false, `${entry.name}: must refuse`);
+      if (result.ok) continue;
+      assert.equal(result.code, entry.code ?? 'task_contract_amend_refused', entry.name);
+      assert.match(result.message, entry.pattern, entry.name);
+      assert.deepEqual(lane.readBoth(), before, `${entry.name}: nothing written`);
+      assert.equal(amendGit(lane.lane, ['rev-parse', 'HEAD']), head, `${entry.name}: nothing committed`);
+    } finally {
+      fs.rmSync(lane.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+/** Both roots byte-identical, nothing staged, a clean tree and HEAD unmoved. */
+function assertAmendLeftNothing(lane: ReturnType<typeof seedAmendLane>, before: [string, string], head: string, label: string): void {
+  assert.deepEqual(lane.readBoth(), before, `${label}: both roots restored`);
+  assert.equal(amendGit(lane.lane, ['diff', '--cached', '--name-only']), '', `${label}: nothing staged`);
+  assert.equal(amendGit(lane.lane, ['status', '--porcelain']), '', `${label}: clean tree`);
+  assert.equal(amendGit(lane.lane, ['rev-parse', 'HEAD']), head, `${label}: HEAD unmoved`);
+}
+
+test('WORK-2026121255 AC3: a commit rejected by a real pre-commit hook restores the files AND the index', () => {
+  const lane = seedAmendLane();
+  try {
+    commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+    const before = lane.readBoth();
+    const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+    const hook = path.join(lane.lane, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\necho "hook rejects" >&2\nexit 1\n', { mode: 0o755 });
+    const result = amendTaskContract(lane.manifest, amendInput(lane.root));
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /committing the amended .* failed: .*hook rejects.*; nothing kept/su);
+    assertAmendLeftNothing(lane, before, head, 'rejected commit');
+  } finally {
+    fs.rmSync(lane.dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255 AC3: a failed write of a later root rolls back the earlier one', () => {
+  const lane = seedAmendLane();
+  try {
+    commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+    const before = lane.readBoth();
+    const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+    const controlSync = path.join(lane.root, '.ops', 'sync', `${AMEND_ID}.yml`);
+    const writes: string[] = [];
+    const result = amendTaskContract(lane.manifest, {
+      ...amendInput(lane.root),
+      writeFile: (target, content) => {
+        writes.push(target);
+        if (target === controlSync) throw new Error('ENOSPC: simulated full filesystem');
+        fs.writeFileSync(target, content, 'utf8');
+      },
+    });
+    assert.equal(writes.length, 2, 'the lane root was written before the control root failed');
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /ENOSPC.*nothing kept/su);
+    assertAmendLeftNothing(lane, before, head, 'failed write');
+  } finally {
+    fs.rmSync(lane.dir, { recursive: true, force: true });
+  }
+});
+
+function seedCheckpoint(dir: string, open: boolean): void {
+  const started = beginAttempt({
+    kind: 'fresh',
+    issueId: AMEND_ID,
+    currentHeadSha: 'e'.repeat(40),
+    objectiveIdentity: `${AMEND_ID}:fixture`,
+    authority: 'codex-exec',
+    timeoutPolicy: resolveExecutionTimeout({ tier: 'T1', reasoningEffort: 'high', phase: 'implement' }),
+    dir,
+  });
+  if (!open) {
+    finishAttempt({ issueId: AMEND_ID, outcome: 'failed', reason: 'review rejected', dir, identity: started.identity });
+  }
+}
+
+test('WORK-2026121255 AC4: an amendment on a lane with an idle checkpoint re-admits validation authority at the amendment commit', () => {
+  const lane = seedAmendLane();
+  try {
+    const dir = amendInput(lane.root).checkpointDir;
+    seedCheckpoint(dir, false);
+    commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+    const result = amendTaskContract(lane.manifest, amendInput(lane.root));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    if (!result.ok) return;
+    assert.equal(result.authority_readmission, 'recorded');
+    const state = readCheckpointState(AMEND_ID, dir);
+    assert.equal(state.ok, true, 'the re-admitted checkpoint still validates');
+    const latest = state.checkpoint!.authority_readmissions!.at(-1)!;
+    assert.equal(latest.source, 'contract-amendment');
+    assert.equal(latest.authority_baseline_sha, result.commit_sha);
+    assert.equal(latest.contract_hash, result.contract_hash);
+    assert.equal(latest.authority, 'pm-verdict comment 123');
+  } finally {
+    fs.rmSync(lane.dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255 AC3: an open attempt, an unreadable checkpoint or a failed re-admission refuses with nothing kept', () => {
+  const arrangements: Array<[string, (dir: string) => void, RegExp, ((...args: never[]) => unknown) | undefined]> = [
+    ['open attempt', (dir) => seedCheckpoint(dir, true), /an executor attempt is open/u, undefined],
+    [
+      'unreadable checkpoint',
+      (dir) => {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${AMEND_ID}.json`), '{"not":"a checkpoint"}\n');
+      },
+      /unreadable/u,
+      undefined,
+    ],
+    [
+      'failed re-admission after the commit',
+      (dir) => seedCheckpoint(dir, false),
+      /recording the authority re-admission failed \(simulated\); the amendment commit was undone; nothing kept/u,
+      () => ({ ok: false, code: 'execution_checkpoint_readmission_refused', reason: 'simulated' }),
+    ],
+    [
+      're-admission throws',
+      (dir) => seedCheckpoint(dir, false),
+      /recording the authority re-admission failed \(threw: EIO: simulated\); the amendment commit was undone; nothing kept/u,
+      () => {
+        throw new Error('EIO: simulated');
+      },
+    ],
+  ];
+  for (const [name, arrange, pattern, recordReadmission] of arrangements) {
+    const lane = seedAmendLane();
+    try {
+      const dir = amendInput(lane.root).checkpointDir;
+      arrange(dir);
+      commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+      const before = lane.readBoth();
+      const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+      const checkpointBefore = fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+      const result = amendTaskContract(lane.manifest, {
+        ...amendInput(lane.root),
+        ...(recordReadmission ? { recordReadmission: recordReadmission as never } : {}),
+      });
+      assert.equal(result.ok, false, `${name}: must refuse`);
+      if (!result.ok) assert.match(result.message, pattern, name);
+      assertAmendLeftNothing(lane, before, head, name);
+      const checkpointAfter = fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+      assert.deepEqual(checkpointAfter, checkpointBefore, `${name}: checkpoint untouched`);
+    } finally {
+      fs.rmSync(lane.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('WORK-2026121255: no executor attempt can start while an amendment holds the lock, so none binds a commit it may remove', () => {
+  for (const readmissionFails of [false, true]) {
+    const lane = seedAmendLane();
+    try {
+      const dir = amendInput(lane.root).checkpointDir;
+      seedCheckpoint(dir, false);
+      commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+      const before = lane.readBoth();
+      const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+      let racedError = '';
+      let racedHead = '';
+      const result = amendTaskContract(lane.manifest, {
+        ...amendInput(lane.root),
+        recordReadmission: ((issueId: string, entry: never, options: { dir: string }) => {
+          // Another process tries to start a rework on the real branch head --
+          // the amendment commit -- after the commit and before re-admission.
+          racedHead = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+          try {
+            beginAttempt({
+              kind: 'rework',
+              issueId: AMEND_ID,
+              rejectedHeadSha: racedHead,
+              objectiveIdentity: `${AMEND_ID}:fixture`,
+              findingsIdentity: 'f',
+              authority: 'codex-exec',
+              timeoutPolicy: resolveExecutionTimeout({ tier: 'T1', reasoningEffort: 'high', phase: 'implement' }),
+              dir: options.dir,
+            });
+          } catch (error) {
+            racedError = error instanceof Error ? error.message : String(error);
+          }
+          return readmissionFails
+            ? { ok: false, code: 'execution_checkpoint_readmission_refused', reason: 'simulated' }
+            : recordAuthorityReadmissionUnderLock(issueId, entry, options);
+        }) as never,
+      });
+      assert.notEqual(racedHead, head, 'the racing attempt saw the amendment commit as the branch head');
+      assert.match(racedError, /EXECUTION_STATE_LOCKED/u, 'the racing attempt was refused by the held lock');
+      const state = readCheckpointState(AMEND_ID, dir);
+      assert.equal(state.checkpoint?.status === 'in_progress', false, 'no attempt started during the amendment');
+      if (readmissionFails) {
+        assert.equal(result.ok, false);
+        assertAmendLeftNothing(lane, before, head, 'failed re-admission under the lock');
+      } else {
+        assert.equal(result.ok, true, JSON.stringify(result));
+        if (result.ok) assert.equal(amendGit(lane.lane, ['rev-parse', 'HEAD']), result.commit_sha, 'the amendment commit stays');
+      }
+    } finally {
+      fs.rmSync(lane.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('WORK-2026121255 AC3: an amendment refuses, writing nothing, while another process holds the checkpoint lock', () => {
+  const lane = seedAmendLane();
+  try {
+    const dir = amendInput(lane.root).checkpointDir;
+    seedCheckpoint(dir, false);
+    commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+    fs.writeFileSync(
+      path.join(dir, `${AMEND_ID}.json.lock`),
+      `${JSON.stringify({ pid: process.pid, host: os.hostname() || 'unknown', token: 'other-writer' })}\n`,
+    );
+    const before = lane.readBoth();
+    const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+    const checkpointBefore = fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+    const result = amendTaskContract(lane.manifest, amendInput(lane.root));
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /another execution-state transition is active .*nothing written/su);
+    assertAmendLeftNothing(lane, before, head, 'lock held');
+    assert.deepEqual(
+      fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]),
+      checkpointBefore,
+      'checkpoint and the other writer\'s lock untouched',
+    );
+  } finally {
+    fs.rmSync(lane.dir, { recursive: true, force: true });
+  }
 });
