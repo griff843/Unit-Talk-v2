@@ -1,0 +1,234 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121303
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121303
+  objective: WORK-2026121303 — Register four work orders on origin
+    (WORK-2026121221 amended in place; 1254, 1301 and 1302 registrations)
+  acceptance_criteria:
+    - The PR changes exactly these four work orders, plus this work order and
+      the lane's own control-plane and proof files. Nothing else is modified or
+      deleted.
+    - Each file's blob on the PR head equals its source blob, and the proof
+      lists both hashes per file. For WORK-2026121221, the source is the
+      shared-notes file with line endings normalised to LF.
+    - "After merge, origin holds every file that control main's local-only
+      registration commits carried, except WORK-2026121255.md, which #1930
+      lands."
+    - Merge authority follows the classified tier, with an exact-head Codex
+      review either way.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121303 — Register four work orders on origin (WORK-2026121221
+      amended in place; 1254, 1301 and 1302 registrations)
+
+      Tier: T3 (only `.ops/work/*.md` work-order files; no Tier C path) · Lane
+      type: governance · Executor: claude
+
+
+      A repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this ID by design.
+
+
+      **Identity:** registered 2026-12-13 in the canonical WSL control checkout.
+      Before registering, I checked `WORK-2026121303` against
+      `origin/main:.ops/work/`, remote branch names and the shared notes, and it
+      appeared in none of them.
+
+
+      ## Authority
+
+
+      - **PM (2026-12-13):** amend WORK-2026121221 (Lane C) in place, same ID,
+      in the next registration PR. It must reach origin before 1221's first
+      lane-start, because its task contract is captured from origin's text. No
+      contract has been captured yet; the lane has never started.
+
+      - **Precedent:** WORK-2026121251 (#1927) and WORK-2026121205 (#1923). A
+      registration lane opened by Claude lands control-main registrations on
+      origin. Tier is set by the classifier.
+
+      - **Left out, as in #1927:** work orders already carried by their own
+      lane's PR.
+        - `.ops/work/WORK-2026121255.md` is carried by #1930.
+        - `.ops/work/WORK-2026121240.md`'s heading rename is carried by 1240's branch.
+        - Lane-start would refuse either with `file_scope_conflict`.
+
+      ## Problem
+
+
+      - WORK-2026121221's text on origin describes a data-canonical lane rooted
+      in `apps/api`. The PM re-scoped it to delivery-ui under
+      `packages/presentation-cards`: pure, with no database writes. A lane-start
+      from origin's current text would capture the withdrawn contract.
+
+      - The control checkout carries registration-only commits that are not on
+      origin, for 1254, 1301 and 1302. Every readmission window needs them moved
+      aside and re-applied.
+
+
+      ## Scope
+
+
+      Land on `origin/main`, each file byte-identical to its source:
+
+
+      - **Modify** `.ops/work/WORK-2026121221.md`. Its source is the shared
+      notes `WORK-2026121221-amended-2026-12-13.md` (ut-presentation,
+      PM-approved 2026-12-13), applied verbatim.
+
+      - **Add** `.ops/work/WORK-2026121254.md`: scheduled Discord recaps on US
+      Eastern time. Source: control main's three 1254 registration commits, as
+      amended there.
+
+      - **Add** `.ops/work/WORK-2026121301.md`: a readmitted T1 lane can close.
+
+      - **Add** `.ops/work/WORK-2026121302.md`: the #1775 evidence unblock, as
+      widened.
+
+
+      The sources are the control checkout's `main` at the registration commit
+      for this lane.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121303.md`
+
+      - `.ops/work/WORK-2026121221.md`
+
+      - `.ops/work/WORK-2026121254.md`
+
+      - `.ops/work/WORK-2026121301.md`
+
+      - `.ops/work/WORK-2026121302.md`
+
+      - `docs/06_status/proof/WORK-2026121303/**`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121303.md
+    title: WORK-2026121303 — Register four work orders on origin (WORK-2026121221
+      amended in place; 1254, 1301 and 1302 registrations)
+    description: >-
+      # WORK-2026121303 — Register four work orders on origin (WORK-2026121221
+      amended in place; 1254, 1301 and 1302 registrations)
+
+
+      Tier: T3 (only `.ops/work/*.md` work-order files; no Tier C path) · Lane
+      type: governance · Executor: claude
+
+
+      A repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this ID by design.
+
+
+      **Identity:** registered 2026-12-13 in the canonical WSL control checkout.
+      Before registering, I checked `WORK-2026121303` against
+      `origin/main:.ops/work/`, remote branch names and the shared notes, and it
+      appeared in none of them.
+
+
+      ## Authority
+
+
+      - **PM (2026-12-13):** amend WORK-2026121221 (Lane C) in place, same ID,
+      in the next registration PR. It must reach origin before 1221's first
+      lane-start, because its task contract is captured from origin's text. No
+      contract has been captured yet; the lane has never started.
+
+      - **Precedent:** WORK-2026121251 (#1927) and WORK-2026121205 (#1923). A
+      registration lane opened by Claude lands control-main registrations on
+      origin. Tier is set by the classifier.
+
+      - **Left out, as in #1927:** work orders already carried by their own
+      lane's PR.
+        - `.ops/work/WORK-2026121255.md` is carried by #1930.
+        - `.ops/work/WORK-2026121240.md`'s heading rename is carried by 1240's branch.
+        - Lane-start would refuse either with `file_scope_conflict`.
+
+      ## Problem
+
+
+      - WORK-2026121221's text on origin describes a data-canonical lane rooted
+      in `apps/api`. The PM re-scoped it to delivery-ui under
+      `packages/presentation-cards`: pure, with no database writes. A lane-start
+      from origin's current text would capture the withdrawn contract.
+
+      - The control checkout carries registration-only commits that are not on
+      origin, for 1254, 1301 and 1302. Every readmission window needs them moved
+      aside and re-applied.
+
+
+      ## Scope
+
+
+      Land on `origin/main`, each file byte-identical to its source:
+
+
+      - **Modify** `.ops/work/WORK-2026121221.md`. Its source is the shared
+      notes `WORK-2026121221-amended-2026-12-13.md` (ut-presentation,
+      PM-approved 2026-12-13), applied verbatim.
+
+      - **Add** `.ops/work/WORK-2026121254.md`: scheduled Discord recaps on US
+      Eastern time. Source: control main's three 1254 registration commits, as
+      amended there.
+
+      - **Add** `.ops/work/WORK-2026121301.md`: a readmitted T1 lane can close.
+
+      - **Add** `.ops/work/WORK-2026121302.md`: the #1775 evidence unblock, as
+      widened.
+
+
+      The sources are the control checkout's `main` at the registration commit
+      for this lane.
+
+
+      ## Acceptance Criteria
+
+
+      - The PR changes exactly these four work orders, plus this work order and
+      the lane's own control-plane and proof files. Nothing else is modified or
+      deleted.
+
+      - Each file's blob on the PR head equals its source blob, and the proof
+      lists both hashes per file. For WORK-2026121221, the source is the
+      shared-notes file with line endings normalised to LF.
+
+      - After merge, origin holds every file that control main's local-only
+      registration commits carried, except WORK-2026121255.md, which #1930
+      lands.
+
+      - Merge authority follows the classified tier, with an exact-head Codex
+      review either way.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121303.md`
+
+      - `.ops/work/WORK-2026121221.md`
+
+      - `.ops/work/WORK-2026121254.md`
+
+      - `.ops/work/WORK-2026121301.md`
+
+      - `.ops/work/WORK-2026121302.md`
+
+      - `docs/06_status/proof/WORK-2026121303/**`
+    captured_at: 2026-12-13T07:50:58.619Z
+    description_sha256: 447dbb7fc1442b80f146ce82aed7611680bdb384cb38892e148821eb93c3c637
+  contract_hash: c2629ced301c0223e5c3585633253ef0f1ec9292f65c62f8c689291d3b280d68
