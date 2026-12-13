@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121255-contract-amend-rework-recovery",
   "branch": "claude/work-2026121255-contract-amend-rework-recovery",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "b1d22aced9b0f625d935881e84e42cd032f8fdaa",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1930",
   "files_changed": [],
   "file_scope_lock": [
@@ -24,14 +24,22 @@
     "docs/06_status/proof/WORK-2026121255/evidence.json",
     "docs/06_status/proof/WORK-2026121255/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-13T04:56:27.837Z",
-  "heartbeat_at": "2026-12-13T05:10:30.379Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-13T08:53:22.644Z",
+  "closed_at": "2026-12-13T08:53:22.644Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121255-contract-amend-rework-recovery.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-13T08:53:20.512Z",
+      "verdict": "pass",
+      "merge_sha": "b1d22aced9b0f625d935881e84e42cd032f8fdaa",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

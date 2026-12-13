@@ -28,5 +28,5 @@ Not changed: `package.json`, lane-start, preflight, admission, tiering, merge au
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: b1d22aced9b0f625d935881e84e42cd032f8fdaa
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1930
