@@ -36,6 +36,12 @@ import {
   type TaskContract,
 } from './execution-packet.js';
 import { ROOT, type LaneManifest } from './shared.js';
+import {
+  beginAttempt,
+  finishAttempt,
+  readCheckpointState,
+  resolveExecutionTimeout,
+} from './execution-checkpoint.js';
 import { parse as parseYamlRaw } from 'yaml';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -3225,6 +3231,7 @@ const amendInput = (root: string) => ({
   executorEpochId: null,
   root,
   now: new Date('2026-12-13T01:00:00.000Z'),
+  checkpointDir: path.join(path.dirname(root), 'checkpoints'),
 });
 
 test('WORK-2026121255 AC1/AC2/AC4: an amendment recaptures from the committed work order, records itself, and resolves', () => {
@@ -3235,6 +3242,7 @@ test('WORK-2026121255 AC1/AC2/AC4: an amendment recaptures from the committed wo
     assert.equal(result.ok, true, JSON.stringify(result));
     if (!result.ok) return;
     assert.equal(result.code, 'task_contract_amended');
+    assert.equal(result.authority_readmission, 'no_checkpoint');
     assert.equal(result.previous_contract_hash, lane.v1Hash);
     assert.notEqual(result.contract_hash, lane.v1Hash);
 
@@ -3397,22 +3405,133 @@ test('WORK-2026121255 AC3: every refusal writes nothing to either root and commi
   }
 });
 
-test('WORK-2026121255 AC3: a failed commit restores both roots', () => {
+/** Both roots byte-identical, nothing staged, a clean tree and HEAD unmoved. */
+function assertAmendLeftNothing(lane: ReturnType<typeof seedAmendLane>, before: [string, string], head: string, label: string): void {
+  assert.deepEqual(lane.readBoth(), before, `${label}: both roots restored`);
+  assert.equal(amendGit(lane.lane, ['diff', '--cached', '--name-only']), '', `${label}: nothing staged`);
+  assert.equal(amendGit(lane.lane, ['status', '--porcelain']), '', `${label}: clean tree`);
+  assert.equal(amendGit(lane.lane, ['rev-parse', 'HEAD']), head, `${label}: HEAD unmoved`);
+}
+
+test('WORK-2026121255 AC3: a commit rejected by a real pre-commit hook restores the files AND the index', () => {
   const lane = seedAmendLane();
   try {
     commitAmendedWorkOrder(lane.lane, 'v2 criterion');
     const before = lane.readBoth();
-    const realGit = (cwd: string, args: string[]) => {
-      const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
-      return { ok: result.status === 0, stdout: (result.stdout ?? '').trim(), stderr: (result.stderr ?? '').trim() };
-    };
-    const failingCommit = (cwd: string, args: string[]) =>
-      args[0] === 'commit' ? { ok: false, stdout: '', stderr: 'simulated commit failure' } : realGit(cwd, args);
-    const result = amendTaskContract(lane.manifest, { ...amendInput(lane.root), git: failingCommit });
+    const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+    const hook = path.join(lane.lane, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\necho "hook rejects" >&2\nexit 1\n', { mode: 0o755 });
+    const result = amendTaskContract(lane.manifest, amendInput(lane.root));
     assert.equal(result.ok, false);
-    if (!result.ok) assert.match(result.message, /simulated commit failure/u);
-    assert.deepEqual(lane.readBoth(), before, 'both roots restored');
+    if (!result.ok) assert.match(result.message, /committing the amended .* failed: .*hook rejects.*; nothing kept/su);
+    assertAmendLeftNothing(lane, before, head, 'rejected commit');
   } finally {
     fs.rmSync(lane.dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255 AC3: a failed write of a later root rolls back the earlier one', () => {
+  const lane = seedAmendLane();
+  try {
+    commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+    const before = lane.readBoth();
+    const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+    const controlSync = path.join(lane.root, '.ops', 'sync', `${AMEND_ID}.yml`);
+    const writes: string[] = [];
+    const result = amendTaskContract(lane.manifest, {
+      ...amendInput(lane.root),
+      writeFile: (target, content) => {
+        writes.push(target);
+        if (target === controlSync) throw new Error('ENOSPC: simulated full filesystem');
+        fs.writeFileSync(target, content, 'utf8');
+      },
+    });
+    assert.equal(writes.length, 2, 'the lane root was written before the control root failed');
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /ENOSPC.*nothing kept/su);
+    assertAmendLeftNothing(lane, before, head, 'failed write');
+  } finally {
+    fs.rmSync(lane.dir, { recursive: true, force: true });
+  }
+});
+
+function seedCheckpoint(dir: string, open: boolean): void {
+  const started = beginAttempt({
+    kind: 'fresh',
+    issueId: AMEND_ID,
+    currentHeadSha: 'e'.repeat(40),
+    objectiveIdentity: `${AMEND_ID}:fixture`,
+    authority: 'codex-exec',
+    timeoutPolicy: resolveExecutionTimeout({ tier: 'T1', reasoningEffort: 'high', phase: 'implement' }),
+    dir,
+  });
+  if (!open) {
+    finishAttempt({ issueId: AMEND_ID, outcome: 'failed', reason: 'review rejected', dir, identity: started.identity });
+  }
+}
+
+test('WORK-2026121255 AC4: an amendment on a lane with an idle checkpoint re-admits validation authority at the amendment commit', () => {
+  const lane = seedAmendLane();
+  try {
+    const dir = amendInput(lane.root).checkpointDir;
+    seedCheckpoint(dir, false);
+    commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+    const result = amendTaskContract(lane.manifest, amendInput(lane.root));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    if (!result.ok) return;
+    assert.equal(result.authority_readmission, 'recorded');
+    const state = readCheckpointState(AMEND_ID, dir);
+    assert.equal(state.ok, true, 'the re-admitted checkpoint still validates');
+    const latest = state.checkpoint!.authority_readmissions!.at(-1)!;
+    assert.equal(latest.source, 'contract-amendment');
+    assert.equal(latest.authority_baseline_sha, result.commit_sha);
+    assert.equal(latest.contract_hash, result.contract_hash);
+    assert.equal(latest.authority, 'pm-verdict comment 123');
+  } finally {
+    fs.rmSync(lane.dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255 AC3: an open attempt, an unreadable checkpoint or a failed re-admission refuses with nothing kept', () => {
+  const arrangements: Array<[string, (dir: string) => void, RegExp, ((...args: never[]) => unknown) | undefined]> = [
+    ['open attempt', (dir) => seedCheckpoint(dir, true), /an executor attempt is open/u, undefined],
+    [
+      'unreadable checkpoint',
+      (dir) => {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${AMEND_ID}.json`), '{"not":"a checkpoint"}\n');
+      },
+      /unreadable/u,
+      undefined,
+    ],
+    [
+      'failed re-admission after the commit',
+      (dir) => seedCheckpoint(dir, false),
+      /recording the authority re-admission failed \(simulated\); the amendment commit was undone; nothing kept/u,
+      () => ({ ok: false, code: 'execution_checkpoint_readmission_refused', reason: 'simulated' }),
+    ],
+  ];
+  for (const [name, arrange, pattern, recordReadmission] of arrangements) {
+    const lane = seedAmendLane();
+    try {
+      const dir = amendInput(lane.root).checkpointDir;
+      arrange(dir);
+      commitAmendedWorkOrder(lane.lane, 'v2 criterion');
+      const before = lane.readBoth();
+      const head = amendGit(lane.lane, ['rev-parse', 'HEAD']);
+      const checkpointBefore = fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+      const result = amendTaskContract(lane.manifest, {
+        ...amendInput(lane.root),
+        ...(recordReadmission ? { recordReadmission: recordReadmission as never } : {}),
+      });
+      assert.equal(result.ok, false, `${name}: must refuse`);
+      if (!result.ok) assert.match(result.message, pattern, name);
+      assertAmendLeftNothing(lane, before, head, name);
+      const checkpointAfter = fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+      assert.deepEqual(checkpointAfter, checkpointBefore, `${name}: checkpoint untouched`);
+    } finally {
+      fs.rmSync(lane.dir, { recursive: true, force: true });
+    }
   }
 });

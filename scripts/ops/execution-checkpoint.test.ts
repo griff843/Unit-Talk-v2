@@ -31,6 +31,7 @@ import {
   parseReconstructFindings,
   readCheckpointState,
   reconstructRejectedEpoch,
+  recordAuthorityReadmission,
   resolveReconstructionHeads,
   recordFinding as recordFindingWithIdentity,
   recordHeartbeat as recordHeartbeatWithIdentity,
@@ -1424,6 +1425,79 @@ test('WORK-2026121255: resolveReconstructionHeads proves the rejected head is on
     if (!wrongBranch.ok) assert.match(wrongBranch.reason, /not on the lane branch/u);
     const shortSha = resolveReconstructionHeads(dir, 'codex/work-2026099956-fixture', rejected.slice(0, 9));
     assert.equal(shortSha.ok, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255: reconstruct records the reconstruction head as the first authority re-admission', () => {
+  const dir = tmpDir();
+  try {
+    assert.equal(reconstructRejectedEpoch(reconInput(dir)).ok, true);
+    const readmissions = readCheckpoint(RECON_ID, dir)!.authority_readmissions!;
+    assert.equal(readmissions.length, 1);
+    assert.equal(readmissions[0]!.source, 'reconstruction');
+    assert.equal(readmissions[0]!.authority_baseline_sha, RECON_HEAD);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255: authority re-admissions are carried across rework and resume epochs', () => {
+  const dir = tmpDir();
+  try {
+    const timeoutPolicy = resolveExecutionTimeout(T1_SOL_HIGH);
+    const fresh = beginAttempt({
+      kind: 'fresh', issueId: RECON_ID, currentHeadSha: RECON_REJECTED,
+      objectiveIdentity: 'o', authority: 'codex-exec', timeoutPolicy, dir,
+    });
+    finishAttemptWithIdentity({ issueId: RECON_ID, outcome: 'failed', reason: 'rejected', dir, identity: fresh.identity });
+    const readmit = recordAuthorityReadmission(
+      RECON_ID,
+      { authority_baseline_sha: RECON_HEAD, reason: 'amended', authority: 'pm', actor: 'orchestrator-test', contract_hash: 'h' },
+      { dir },
+    );
+    assert.equal(readmit.ok, true, JSON.stringify(readmit));
+    const rework = beginAttempt({
+      kind: 'rework', issueId: RECON_ID, rejectedHeadSha: RECON_HEAD,
+      objectiveIdentity: 'o', findingsIdentity: 'f', authority: 'codex-exec', timeoutPolicy, dir,
+    });
+    assert.equal(rework.checkpoint.authority_readmissions?.at(-1)?.authority_baseline_sha, RECON_HEAD);
+    finishAttemptWithIdentity({ issueId: RECON_ID, outcome: 'timed_out', reason: 'cut short', dir, identity: rework.identity });
+    const resumed = beginAttempt({ kind: 'resume', issueId: RECON_ID, attemptStartSha: RECON_HEAD, timeoutPolicy, dir });
+    assert.equal(resumed.checkpoint.authority_readmissions?.length, 1);
+    assert.equal(readCheckpointState(RECON_ID, dir).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255: recordAuthorityReadmission refuses without state, during an attempt, or on bad input', () => {
+  const entry = { authority_baseline_sha: RECON_HEAD, reason: 'amended', authority: 'pm', actor: 'orchestrator-test' };
+  const dir = tmpDir();
+  try {
+    const none = recordAuthorityReadmission(RECON_ID, entry, { dir });
+    assert.equal(none.ok, false);
+    if (!none.ok) assert.match(none.reason, /no execution state/u);
+
+    const timeoutPolicy = resolveExecutionTimeout(T1_SOL_HIGH);
+    beginAttempt({
+      kind: 'fresh', issueId: RECON_ID, currentHeadSha: RECON_REJECTED,
+      objectiveIdentity: 'o', authority: 'codex-exec', timeoutPolicy, dir,
+    });
+    const before = fs.readFileSync(checkpointPath(RECON_ID, dir), 'utf8');
+    const cases: Array<[string, Parameters<typeof recordAuthorityReadmission>[1], Parameters<typeof recordAuthorityReadmission>[2], RegExp]> = [
+      ['open attempt', entry, { dir }, /is active: .* in progress/u],
+      ['executor identity', entry, { dir, executorEpochId: 'epoch-x' }, /orchestrator-only/u],
+      ['short sha', { ...entry, authority_baseline_sha: 'abc' }, { dir }, /full 40-character/u],
+      ['empty reason', { ...entry, reason: ' ' }, { dir }, /non-empty reason/u],
+    ];
+    for (const [name, input, options, pattern] of cases) {
+      const result = recordAuthorityReadmission(RECON_ID, input, options);
+      assert.equal(result.ok, false, `${name}: must refuse`);
+      if (!result.ok) assert.match(result.reason, pattern, name);
+      assert.equal(fs.readFileSync(checkpointPath(RECON_ID, dir), 'utf8'), before, `${name}: checkpoint untouched`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

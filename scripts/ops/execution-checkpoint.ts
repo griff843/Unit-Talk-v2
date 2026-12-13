@@ -239,6 +239,24 @@ export interface EpochReconstruction {
   reconstructed_at: string;
 }
 
+/**
+ * WORK-2026121255: an orchestrator-recorded point from which `codex-exec`
+ * reads frozen execution authority (scope and acceptance criteria), replacing
+ * the original admission. Written only by `reconstruct` and by a recorded
+ * task-contract amendment, never by an executor and never while an attempt is
+ * open. Not epoch-bound: the list is carried across every later epoch.
+ */
+export interface AuthorityReadmission {
+  source: 'reconstruction' | 'contract-amendment';
+  authority_baseline_sha: string;
+  reason: string;
+  authority: string;
+  actor: string;
+  recorded_at: string;
+  /** For a contract amendment: the amended contract's hash. */
+  contract_hash?: string;
+}
+
 export interface ArchivedExecutionEpoch {
   epoch: ExecutionEpoch;
   /** Only on an archived reconstructed epoch. */
@@ -281,6 +299,8 @@ export interface ExecutionCheckpoint {
   orchestrator_rulings?: OrchestratorRuling[];
   /** Optional: only a reconstructed rejected epoch carries it (WORK-2026121255). */
   reconstruction?: EpochReconstruction;
+  /** Optional, carried across epochs; the latest entry is the authority baseline (WORK-2026121255). */
+  authority_readmissions?: AuthorityReadmission[];
   cancel_requested: boolean;
   cancel_reason: string | null;
   owner: { pid: number; host: string } | null;
@@ -445,6 +465,13 @@ function isCheckpoint(value: unknown, issueId: string): value is ExecutionCheckp
       (Array.isArray(checkpoint.orchestrator_rulings) &&
         checkpoint.orchestrator_rulings.every(
           (ruling) => ruling.epoch_id === currentEpochId && ruling.author === 'orchestrator',
+        ))) &&
+    (checkpoint.authority_readmissions === undefined ||
+      (Array.isArray(checkpoint.authority_readmissions) &&
+        checkpoint.authority_readmissions.every(
+          (entry) =>
+            (entry.source === 'reconstruction' || entry.source === 'contract-amendment') &&
+            isSha(entry.authority_baseline_sha),
         ))) &&
     checkpoint.integrity?.algorithm === 'sha256' &&
     /^[0-9a-f]{64}$/i.test(checkpoint.integrity.checksum) &&
@@ -997,6 +1024,11 @@ export function beginAttempt(input: BeginAttemptInput): BeginAttemptResult {
     pending_actions: pendingActions,
     attempts: [...priorAttempts, attemptRecord],
     orchestrator_rulings: rulings,
+    // Not epoch-bound: an orchestrator re-admission stays the authority
+    // baseline for every later epoch until a newer one is recorded.
+    ...(existing?.authority_readmissions?.length
+      ? { authority_readmissions: existing.authority_readmissions }
+      : {}),
     cancel_requested: false,
     cancel_reason: null,
     owner: { pid: process.pid, host: os.hostname() || 'unknown' },
@@ -1652,6 +1684,16 @@ export function reconstructRejectedEpoch(input: ReconstructRejectedEpochInput): 
       ],
       orchestrator_rulings: [],
       reconstruction,
+      authority_readmissions: [
+        {
+          source: 'reconstruction',
+          authority_baseline_sha: input.authorityBaselineSha,
+          reason: reconstruction.reason,
+          authority: reconstruction.authority,
+          actor: reconstruction.actor,
+          recorded_at: now,
+        },
+      ],
       cancel_requested: false,
       cancel_reason: null,
       owner: null,
@@ -1660,6 +1702,93 @@ export function reconstructRejectedEpoch(input: ReconstructRejectedEpochInput): 
     const filePath = writeCheckpoint(checkpoint, dir);
     return { ok: true, code: 'execution_checkpoint_reconstructed', checkpoint, path: filePath };
   });
+}
+
+// ── authority re-admission (WORK-2026121255) ────────────────────────────────
+
+export type CheckpointPresence =
+  | { kind: 'none' }
+  | { kind: 'unreadable'; reason: string }
+  | { kind: 'active'; reason: string }
+  | { kind: 'idle'; checkpoint: ExecutionCheckpoint };
+
+/** Classify a lane's execution state for an orchestrator write that must not race an executor. */
+export function checkpointPresence(issueId: string, dir: string = EXECUTION_CHECKPOINT_DIR): CheckpointPresence {
+  const anyFile = [checkpointPath(issueId, dir), checkpointRecoveryPath(issueId, dir)].some((candidate) =>
+    fs.existsSync(candidate),
+  );
+  if (!anyFile) return { kind: 'none' };
+  const state = readCheckpointState(issueId, dir);
+  if (!state.checkpoint) return { kind: 'unreadable', reason: state.reason };
+  const checkpoint = state.checkpoint;
+  if (checkpoint.status === 'in_progress' || checkpoint.attempts.some((attempt) => attempt.ended_at === null)) {
+    return {
+      kind: 'active',
+      reason: `epoch ${checkpoint.epoch.epoch_id} attempt ${checkpoint.attempt} is in progress`,
+    };
+  }
+  return { kind: 'idle', checkpoint };
+}
+
+export type RecordAuthorityReadmissionResult =
+  | { ok: true; code: 'execution_checkpoint_readmitted'; checkpoint: ExecutionCheckpoint }
+  | { ok: false; code: 'execution_checkpoint_readmission_refused'; reason: string };
+
+/**
+ * Append a contract-amendment re-admission to an existing, idle checkpoint.
+ * Exported for the amendment command; deliberately NOT a CLI command, so
+ * authority can move only together with a recorded, committed amendment.
+ */
+export function recordAuthorityReadmission(
+  issueId: string,
+  entry: Omit<AuthorityReadmission, 'recorded_at' | 'source'>,
+  options: { dir?: string; now?: Date; executorEpochId?: string | null } = {},
+): RecordAuthorityReadmissionResult {
+  const refuse = (reason: string): RecordAuthorityReadmissionResult => ({
+    ok: false,
+    code: 'execution_checkpoint_readmission_refused',
+    reason,
+  });
+  if (options.executorEpochId) return refuse('re-admission is orchestrator-only; refused under an executor attempt identity');
+  if (!isSha(entry.authority_baseline_sha)) return refuse('the authority baseline must be a full 40-character Git SHA');
+  if (!entry.reason.trim() || !entry.authority.trim() || !entry.actor.trim()) {
+    return refuse('re-admission requires a non-empty reason, authority and actor');
+  }
+  const dir = options.dir ?? EXECUTION_CHECKPOINT_DIR;
+  try {
+    return withCheckpointMutationLock(issueId, dir, () => {
+      const presence = checkpointPresence(issueId, dir);
+      if (presence.kind !== 'idle') {
+        return refuse(
+          presence.kind === 'none'
+            ? `no execution state exists for ${issueId}`
+            : `execution state for ${issueId} is ${presence.kind}: ${presence.reason}`,
+        );
+      }
+      const nowIso = (options.now ?? new Date()).toISOString();
+      const recorded: AuthorityReadmission = {
+        source: 'contract-amendment',
+        authority_baseline_sha: entry.authority_baseline_sha,
+        reason: entry.reason.trim(),
+        authority: entry.authority.trim(),
+        actor: entry.actor.trim(),
+        recorded_at: nowIso,
+        ...(entry.contract_hash ? { contract_hash: entry.contract_hash } : {}),
+      };
+      const next = touch(
+        {
+          ...presence.checkpoint,
+          authority_readmissions: [...(presence.checkpoint.authority_readmissions ?? []), recorded],
+        },
+        nowIso,
+      );
+      writeCheckpoint(next, dir);
+      return { ok: true, code: 'execution_checkpoint_readmitted', checkpoint: next };
+    });
+  } catch (error) {
+    if (!(error instanceof CheckpointMutationLockedError)) throw error;
+    return refuse(error.message);
+  }
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────────

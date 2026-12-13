@@ -12,6 +12,11 @@ import {
 import { assertStagingTarget } from '../ci/assert-staging-target.js';
 import { validateExecutionCwd } from './lane-execution.js';
 import {
+  EXECUTION_CHECKPOINT_DIR,
+  checkpointPresence,
+  recordAuthorityReadmission,
+} from './execution-checkpoint.js';
+import {
   ROOT,
   emitJson,
   parseArgs,
@@ -1719,6 +1724,8 @@ export type AmendTaskContractResult =
       commit_sha: string;
       roots: string[];
       amendment: TaskContractAmendment;
+      /** Whether an existing execution checkpoint was re-admitted at the amendment commit. */
+      authority_readmission: 'recorded' | 'no_checkpoint';
     }
   | {
       ok: false;
@@ -1750,6 +1757,12 @@ export interface AmendTaskContractInput {
   root?: string;
   now?: Date;
   git?: AmendGitRunner;
+  /** Where the lane's execution checkpoint lives; defaults to the checkpoint module's directory. */
+  checkpointDir?: string;
+  /** Injectable for tests that must fail one root's write. */
+  writeFile?: (target: string, content: string) => void;
+  /** Injectable for the test that must fail the re-admission after the commit. */
+  recordReadmission?: typeof recordAuthorityReadmission;
 }
 
 function shortHash(value: string): string {
@@ -1912,16 +1925,51 @@ export function amendTaskContract(
     return { syncPath, before, after: syncContentWithAmendment(base, issueId, contract, amendment) };
   });
 
-  const restore = (): void => {
+  const writeFile = input.writeFile ?? ((target: string, content: string) => fs.writeFileSync(target, content, 'utf8'));
+  /** Best-effort restore of every root; returns the paths it could not restore. */
+  const restoreFiles = (): string[] => {
+    const failed: string[] = [];
     for (const plan of plans) {
-      if (plan.before === null) fs.rmSync(plan.syncPath, { force: true });
-      else fs.writeFileSync(plan.syncPath, plan.before, 'utf8');
+      try {
+        if (plan.before === null) fs.rmSync(plan.syncPath, { force: true });
+        else fs.writeFileSync(plan.syncPath, plan.before, 'utf8');
+      } catch {
+        failed.push(plan.syncPath);
+      }
     }
+    return failed;
+  };
+  const rollback = (why: string): AmendTaskContractResult => {
+    // The sync record was clean against HEAD before this command, so HEAD is
+    // also the right index entry; a staged amendment must not survive.
+    git(laneRoot, ['reset', '-q', 'HEAD', '--', syncRel]);
+    const failed = restoreFiles();
+    return refuse(
+      failed.length === 0
+        ? `${why}; nothing kept`
+        : `${why}; could NOT restore ${failed.join(', ')} -- repair these sync records before any further dispatch`,
+    );
   };
 
-  for (const plan of plans) {
-    fs.mkdirSync(path.dirname(plan.syncPath), { recursive: true });
-    fs.writeFileSync(plan.syncPath, plan.after, 'utf8');
+  // The checkpoint is checked BEFORE anything is written: an amendment to a
+  // lane with live execution state must also re-admit validation authority,
+  // and must not race an open attempt.
+  const checkpointDir = input.checkpointDir ?? EXECUTION_CHECKPOINT_DIR;
+  const presence = checkpointPresence(issueId, checkpointDir);
+  if (presence.kind === 'unreadable') {
+    return refuse(`execution state for ${issueId} is unreadable (${presence.reason}); refusing to amend without re-admitting authority`);
+  }
+  if (presence.kind === 'active') {
+    return refuse(`an executor attempt is open for ${issueId} (${presence.reason}); amend only between attempts`);
+  }
+
+  try {
+    for (const plan of plans) {
+      fs.mkdirSync(path.dirname(plan.syncPath), { recursive: true });
+      writeFile(plan.syncPath, plan.after);
+    }
+  } catch (error) {
+    return rollback(`writing the amended sync records failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   const message =
@@ -1932,10 +1980,31 @@ export function amendTaskContract(
   const added = git(laneRoot, ['add', '--', syncRel]);
   const commit = added.ok ? git(laneRoot, ['commit', '--only', '-m', message, '--', syncRel]) : added;
   if (!commit.ok) {
-    restore();
-    return refuse(`committing the amended ${syncRel} failed, nothing kept: ${commit.stderr || commit.stdout}`);
+    return rollback(`committing the amended ${syncRel} failed: ${commit.stderr || commit.stdout}`);
   }
-  const commitSha = git(laneRoot, ['rev-parse', 'HEAD']);
+  const commitSha = git(laneRoot, ['rev-parse', 'HEAD']).stdout;
+
+  let authorityReadmission: 'recorded' | 'no_checkpoint' = 'no_checkpoint';
+  if (presence.kind === 'idle') {
+    const readmitted = (input.recordReadmission ?? recordAuthorityReadmission)(
+      issueId,
+      {
+        authority_baseline_sha: commitSha,
+        reason: amendment.reason,
+        authority: amendment.authority,
+        actor: amendment.actor,
+        contract_hash: contract.contract_hash,
+      },
+      { dir: checkpointDir, now: input.now },
+    );
+    if (!readmitted.ok) {
+      // Undo the amendment commit: an amended contract that validation would
+      // not use is exactly the silent divergence this command exists to end.
+      git(laneRoot, ['reset', '-q', '--soft', 'HEAD~1']);
+      return rollback(`recording the authority re-admission failed (${readmitted.reason}); the amendment commit was undone`);
+    }
+    authorityReadmission = 'recorded';
+  }
 
   return {
     ok: true,
@@ -1943,9 +2012,10 @@ export function amendTaskContract(
     issue_id: issueId,
     previous_contract_hash: previous.contract_hash,
     contract_hash: contract.contract_hash,
-    commit_sha: commitSha.stdout,
+    commit_sha: commitSha,
     roots,
     amendment,
+    authority_readmission: authorityReadmission,
   };
 }
 

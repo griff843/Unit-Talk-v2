@@ -342,19 +342,15 @@ function isSubstantiveExternalEvidenceChange(input: {
 }
 
 export function originalAdmissionBaseline(checkpoint: ExecutionCheckpoint): string {
-  // WORK-2026121255: an orchestrator reconstruction of a lost rejected epoch is
-  // a re-admission point -- the original admission's checkpoint no longer
-  // exists to name it. The LATEST reconstruction wins; it can only be written
-  // by the orchestrator CLI, never under an executor attempt identity, so an
-  // executor still cannot move its own authority.
-  const reconstructions = [
-    ...checkpoint.prior_epochs.map((entry) => entry.reconstruction),
-    checkpoint.reconstruction,
-  ].filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
-  const latest = reconstructions.at(-1);
+  // WORK-2026121255: an orchestrator re-admission (a reconstruction of a lost
+  // rejected epoch, or a recorded task-contract amendment) replaces the
+  // original admission as the place frozen authority is read. The LATEST one
+  // wins. Both writers refuse under an executor attempt identity and while an
+  // attempt is open, so an executor still cannot move its own authority.
+  const latest = checkpoint.authority_readmissions?.at(-1);
   if (latest) {
     if (!/^[0-9a-f]{40}$/iu.test(latest.authority_baseline_sha ?? '')) {
-      throw new Error('reconstructed epoch does not record a valid authority baseline');
+      throw new Error('authority re-admission does not record a valid authority baseline');
     }
     return latest.authority_baseline_sha;
   }

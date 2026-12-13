@@ -26,6 +26,7 @@ import {
   recordPhaseComplete,
   readCheckpoint,
   reconstructRejectedEpoch,
+  recordAuthorityReadmission,
   resolveExecutionTimeout,
   type ExecutionStateIdentity,
 } from './execution-checkpoint.js';
@@ -1883,30 +1884,66 @@ test('WORK-2026121255 AC7: rework from a reconstructed epoch is validated agains
   }
 });
 
-test('WORK-2026121255: originalAdmissionBaseline keeps the first fresh epoch unless an orchestrator reconstruction re-admitted', () => {
+test('WORK-2026121255: originalAdmissionBaseline keeps the first fresh epoch unless an orchestrator re-admitted', () => {
   const sha = (c: string) => c.repeat(40);
   const epoch = (mode: 'fresh' | 'rework', base: string) => ({ mode, implementation_baseline_sha: base });
-  const recon = (base: string) => ({ authority_baseline_sha: base });
+  const readmit = (base: string) => ({ authority_baseline_sha: base });
   const plain = { prior_epochs: [{ epoch: epoch('fresh', sha('1')) }], epoch: epoch('rework', sha('2')) };
   assert.equal(originalAdmissionBaseline(plain as never), sha('1'));
-  const current = { prior_epochs: [], epoch: epoch('fresh', sha('3')), reconstruction: recon(sha('4')) };
-  assert.equal(originalAdmissionBaseline(current as never), sha('4'));
-  const archived = {
-    prior_epochs: [{ epoch: epoch('fresh', sha('3')), reconstruction: recon(sha('4')) }],
-    epoch: epoch('rework', sha('5')),
-  };
-  assert.equal(originalAdmissionBaseline(archived as never), sha('4'));
+  const one = { prior_epochs: [], epoch: epoch('fresh', sha('3')), authority_readmissions: [readmit(sha('4'))] };
+  assert.equal(originalAdmissionBaseline(one as never), sha('4'));
   const latestWins = {
-    prior_epochs: [
-      { epoch: epoch('fresh', sha('3')), reconstruction: recon(sha('4')) },
-      { epoch: epoch('rework', sha('5')), reconstruction: recon(sha('6')) },
-    ],
-    epoch: epoch('rework', sha('7')),
+    prior_epochs: [{ epoch: epoch('fresh', sha('3')) }],
+    epoch: epoch('rework', sha('5')),
+    authority_readmissions: [readmit(sha('4')), readmit(sha('6'))],
   };
   assert.equal(originalAdmissionBaseline(latestWins as never), sha('6'));
   assert.throws(
-    () => originalAdmissionBaseline({ prior_epochs: [], epoch: epoch('fresh', sha('3')), reconstruction: recon('short') } as never),
+    () =>
+      originalAdmissionBaseline({
+        prior_epochs: [],
+        epoch: epoch('fresh', sha('3')),
+        authority_readmissions: [readmit('short')],
+      } as never),
     /valid authority baseline/u,
   );
   assert.throws(() => originalAdmissionBaseline({ prior_epochs: [], epoch: epoch('rework', sha('3')) } as never), /original admission epoch/u);
+});
+
+test('WORK-2026121255: a contract-amendment re-admission on an existing checkpoint moves validation authority', () => {
+  const issueId = 'UTV2-1711';
+  for (const readmitted of [true, false]) {
+    // The original admission allows only docs/**; the orchestrator's amendment commit widens it to scripts/**.
+    const repo = initTruthRepo({ scope: ['docs/**'] });
+    try {
+      const timeoutPolicy = resolveExecutionTimeout({ tier: 'T1', reasoningEffort: 'high', phase: 'implement' });
+      const first = beginAttempt({
+        kind: 'fresh', issueId, currentHeadSha: repo.baseline,
+        objectiveIdentity: `issue:${issueId}`, authority: 'codex-exec', timeoutPolicy, dir: repo.checkpointDir,
+      });
+      finishAttempt({ issueId, outcome: 'failed', reason: 'review rejected', dir: repo.checkpointDir, identity: first.identity });
+      const amendedHead = commitTruthFile(
+        repo.dir,
+        `docs/06_status/lanes/${issueId}.json`,
+        `${JSON.stringify({ issue_id: issueId, file_scope_lock: ['scripts/**'], expected_proof_paths: [] }, null, 2)}\n`,
+      );
+      if (readmitted) {
+        const result = recordAuthorityReadmission(
+          issueId,
+          { authority_baseline_sha: amendedHead, reason: 'PM ruling', authority: 'pm-verdict', actor: 'orchestrator-test' },
+          { dir: repo.checkpointDir },
+        );
+        assert.equal(result.ok, true, JSON.stringify(result));
+      }
+      const verdict = reworkAndChangeScripts(repo, issueId);
+      if (readmitted) {
+        assert.equal(verdict.code, 'SUCCESS');
+      } else {
+        // Without the re-admission the original admission still governs: the finding Codex raised.
+        assert.equal(verdict.code, 'REWORK_NO_SOURCE_CHANGE');
+      }
+    } finally {
+      fs.rmSync(repo.dir, { recursive: true, force: true });
+    }
+  }
 });
