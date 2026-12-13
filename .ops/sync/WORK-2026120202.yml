@@ -1,0 +1,154 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026120202
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026120202
+  objective: Spawn tsx through the current Node binary (`process.execPath` with
+    `--import tsx`) instead of the `.bin` shim, so both tests run the same way
+    on every platform.
+  acceptance_criteria:
+    - "`scripts/ops-brief.test.ts` spawns `process.execPath` with `['--import',
+      'tsx', <script>, ...]` in both tests. Assertions and the test environment
+      are unchanged."
+    - On the Windows checkout, `tsx --test scripts/ops-brief.test.ts` passes
+      2/2, where `main` fails 2/2.
+    - "`pnpm test:agent-tools` passes. `pnpm lint` and `pnpm type-check` exit 0."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria:
+    - PR open with exact-head CI green. Merge follows the T3 gates.
+  unmapped_sections:
+    - >-
+      WORK-2026120202 — Make the ops:brief tests run on Windows
+
+      Tier: T3 · Lane type: hygiene · Executor: claude
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-02, project thread: "open the small work lane." It
+      unblocks the T1 preflight for WORK-2026120201 (Command Center public URL,
+      re-issue of PR #1853) on the Windows operator checkout.
+
+
+      ## Finding
+
+
+      On the Windows operator checkout (2026-12-02, `main` `415164ddc`, Node
+      24.22.1), T1 preflight check PB2 (`pnpm test`) fails on exactly two tests
+      in `scripts/ops-brief.test.ts`. Both spawn `node_modules/.bin/tsx.cmd`
+      with `spawnSync` and no shell. Node refuses to spawn a `.cmd` shim without
+      a shell on Windows (Node 18.20.2+/20.12.2+), so `result.status` is `null`
+      and the assertion `status === 0` fails. Linux CI is unaffected. PB2 is not
+      waivable at T1, so no T1 lane can be admitted from a Windows checkout
+      until this passes. WORK-2026113002 recorded the same defect as out of its
+      scope.
+
+
+      ## File scope
+
+
+      - `scripts/ops-brief.test.ts`
+
+      - `.ops/work/WORK-2026120202.md`
+  source:
+    kind: local-description
+    issue_url: file:.ops\work\WORK-2026120202.md
+    title: WORK-2026120202 — Make the ops:brief tests run on Windows
+    description: "# WORK-2026120202 — Make the ops:brief tests run on Windows\r
+
+      \r
+
+      Tier: T3 · Lane type: hygiene · Executor: claude\r
+
+      \r
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.\r
+
+      \r
+
+      ## Authority\r
+
+      \r
+
+      - Griff, 2026-12-02, project thread: \"open the small work lane.\" It
+      unblocks the T1 preflight for WORK-2026120201 (Command Center public URL,
+      re-issue of PR #1853) on the Windows operator checkout.\r
+
+      \r
+
+      ## Finding\r
+
+      \r
+
+      On the Windows operator checkout (2026-12-02, `main` `415164ddc`, Node
+      24.22.1), T1 preflight check PB2 (`pnpm test`) fails on exactly two tests
+      in `scripts/ops-brief.test.ts`. Both spawn `node_modules/.bin/tsx.cmd`
+      with `spawnSync` and no shell. Node refuses to spawn a `.cmd` shim without
+      a shell on Windows (Node 18.20.2+/20.12.2+), so `result.status` is `null`
+      and the assertion `status === 0` fails. Linux CI is unaffected. PB2 is not
+      waivable at T1, so no T1 lane can be admitted from a Windows checkout
+      until this passes. WORK-2026113002 recorded the same defect as out of its
+      scope.\r
+
+      \r
+
+      ## Objective\r
+
+      \r
+
+      Spawn tsx through the current Node binary (`process.execPath` with
+      `--import tsx`) instead of the `.bin` shim, so both tests run the same way
+      on every platform.\r
+
+      \r
+
+      ## Acceptance Criteria\r
+
+      \r
+
+      - `scripts/ops-brief.test.ts` spawns `process.execPath` with `['--import',
+      'tsx', <script>, ...]` in both tests. Assertions and the test environment
+      are unchanged.\r
+
+      - On the Windows checkout, `tsx --test scripts/ops-brief.test.ts` passes
+      2/2, where `main` fails 2/2.\r
+
+      - `pnpm test:agent-tools` passes. `pnpm lint` and `pnpm type-check` exit
+      0.\r
+
+      \r
+
+      ## File scope\r
+
+      \r
+
+      - `scripts/ops-brief.test.ts`\r
+
+      - `.ops/work/WORK-2026120202.md`\r
+
+      \r
+
+      ## Exit Criteria\r
+
+      \r
+
+      - PR open with exact-head CI green. Merge follows the T3 gates."
+    captured_at: 2026-12-02T05:50:34.325Z
+    description_sha256: c3352690c9260968bece2d30c01905c95935c8cd2781951f24e19d30a06add12
+  contract_hash: cb529910060b3e997675441ecca2ab10d5ee41dbc625cc22e3e819a641dace65

@@ -809,6 +809,32 @@ test('CLI refuses wrong-base merged PR truth even when canonical manifest has no
       'utf8',
     );
     fs.chmodSync(fakeGh, 0o755);
+    // Windows runs only .exe/.com from a shell-less spawnSync('gh'), so the script above
+    // is invisible there and the CLI reached the real gh. On win32 the fake is node.exe
+    // linked as gh.exe plus a --require shim that answers only when the running
+    // executable is named gh (WORK-2026121103).
+    let fakeNodeOptions: string | undefined;
+    if (process.platform === 'win32') {
+      const fakeGhExe = path.join(fakeBin, 'gh.exe');
+      try {
+        fs.linkSync(process.execPath, fakeGhExe);
+      } catch {
+        fs.copyFileSync(process.execPath, fakeGhExe);
+      }
+      const shim = path.join(fakeBin, 'fake-gh-shim.cjs');
+      fs.writeFileSync(
+        shim,
+        [
+          'if (require("node:path").parse(process.execPath).name.toLowerCase() === "gh") {',
+          '  process.stdout.write(JSON.stringify({ baseRefName: "release-candidate", state: "MERGED" }) + "\\n");',
+          '  process.exit(0);',
+          '}',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      fakeNodeOptions = `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(shim)}`.trim();
+    }
 
     const result = spawnSync(
       process.execPath,
@@ -829,6 +855,7 @@ test('CLI refuses wrong-base merged PR truth even when canonical manifest has no
         env: {
           ...process.env,
           PATH: `${fakeBin}${path.delimiter}${process.env.PATH ?? ''}`,
+          ...(fakeNodeOptions ? { NODE_OPTIONS: fakeNodeOptions } : {}),
         },
       },
     );

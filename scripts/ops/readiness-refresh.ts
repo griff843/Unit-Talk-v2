@@ -67,7 +67,7 @@ export const READINESS_LEDGER_SCHEMA_VERSION = 2;
  * Bumped whenever measurement semantics change, so a ledger can be attributed to
  * the code that produced it rather than to "some earlier version of the script".
  */
-export const GENERATOR_VERSION = '1.1.0';
+export const GENERATOR_VERSION = '1.2.0';
 
 /**
  * Freshness contract. The refresher runs every 6h; `max_age_hours` is the SLA an
@@ -221,6 +221,19 @@ export interface GithubReader {
   headSha(branch: string): Promise<string>;
   latestRun(workflowFile: string, options?: { branch?: string; status?: string }): Promise<WorkflowRun | null>;
   commitsBetween(base: string, head: string): Promise<number | null>;
+  /**
+   * WORK-2026120602. Newest-first commits of a branch. Optional so a reader that
+   * cannot list commits degrades to the raw tip (the pre-change behaviour).
+   */
+  recentCommits?(branch: string, limit: number): Promise<BranchCommit[]>;
+  /** WORK-2026120602. Paths a single commit touched. */
+  commitFiles?(sha: string): Promise<string[]>;
+}
+
+export interface BranchCommit {
+  sha: string;
+  message: string;
+  author_email: string | null;
 }
 
 export interface ProbeContext {
@@ -303,6 +316,85 @@ export function computeObservability(dimensions: ReadinessDimension[]): Observab
   return dimensions.some((dimension) => dimension.status === 'unknown') ? 'degraded' : 'complete';
 }
 
+// ── Effective main head (WORK-2026120602) ────────────────────────────────────
+
+/**
+ * The scheduled ledger commit, as readiness-refresh.yml writes it when it runs in
+ * the `main` (rollback) publish mode. Mirrors the allowlist entry in
+ * scripts/ci/direct-main-push-guard.ts.
+ */
+export const LEDGER_COMMIT_MESSAGE_PATTERN = /^ops\(readiness\): refresh ledger/;
+export const LEDGER_BOT_EMAIL = 'github-actions[bot]@users.noreply.github.com';
+const EFFECTIVE_HEAD_SCAN_LIMIT = 100;
+
+export interface EffectiveMainHead {
+  /** The raw tip of main. */
+  tip_sha: string;
+  /** The newest commit of main that is not a ledger-only bot commit. */
+  effective_sha: string;
+  /** Ledger-only commits sitting on top of `effective_sha`, newest first. */
+  skipped_ledger_commits: string[];
+  /**
+   * Every SHA whose code content equals `effective_sha`: the effective head plus
+   * the ledger commits above it. A CI run or deploy of any of them is a run of
+   * the same code.
+   */
+  equivalent_shas: string[];
+}
+
+function isLedgerCommitCandidate(commit: BranchCommit): boolean {
+  return LEDGER_COMMIT_MESSAGE_PATTERN.test(commit.message) && commit.author_email === LEDGER_BOT_EMAIL;
+}
+
+/**
+ * "CI green on main HEAD" and "Production SHA matches main HEAD" are questions
+ * about code. A ledger refresh commit changes no code, carries `[skip ci]`, and is
+ * never deployed on its own, so while one sits on main the raw tip can never have
+ * a CI run or a matching deploy — the two dimensions stayed red forever. This
+ * resolves the commit those questions are really about: the newest commit that is
+ * not a bot ledger commit touching exactly the ledger file.
+ *
+ * Fail-closed on identity: a commit is skipped only when its message, its author
+ * email AND its changed paths all match. Anything else — including a reader that
+ * cannot list commits or files — stops the walk at that commit.
+ */
+export async function resolveEffectiveMainHead(github: GithubReader, branch = 'main'): Promise<EffectiveMainHead> {
+  const tip = await github.headSha(branch);
+  if (!github.recentCommits || !github.commitFiles) {
+    return { tip_sha: tip, effective_sha: tip, skipped_ledger_commits: [], equivalent_shas: [tip] };
+  }
+  const commits = await github.recentCommits(branch, EFFECTIVE_HEAD_SCAN_LIMIT);
+  if (commits.length === 0 || commits[0]?.sha !== tip) {
+    // The listing raced a push or is empty; the raw tip is the only safe answer.
+    return { tip_sha: tip, effective_sha: tip, skipped_ledger_commits: [], equivalent_shas: [tip] };
+  }
+  const skipped: string[] = [];
+  for (const commit of commits) {
+    if (isLedgerCommitCandidate(commit)) {
+      const files = await github.commitFiles(commit.sha);
+      if (files.length === 1 && files[0] === CANONICAL_LEDGER_PATH) {
+        skipped.push(commit.sha);
+        continue;
+      }
+    }
+    return {
+      tip_sha: tip,
+      effective_sha: commit.sha,
+      skipped_ledger_commits: skipped,
+      equivalent_shas: [commit.sha, ...skipped],
+    };
+  }
+  throw new Error(
+    `the newest ${commits.length} commits of ${branch} are all ledger refresh commits; the effective head is beyond the scan window`,
+  );
+}
+
+function effectiveHeadEvidence(head: EffectiveMainHead): string {
+  return head.skipped_ledger_commits.length === 0
+    ? ''
+    : ` (main tip ${head.tip_sha} is ${head.skipped_ledger_commits.length} ledger-only refresh commit(s) above it; those change no code and are not compared)`;
+}
+
 // ── Probes ───────────────────────────────────────────────────────────────────
 
 export async function probeDeploySha(ctx: ProbeContext): Promise<ReadinessDimension> {
@@ -321,23 +413,30 @@ export async function probeDeploySha(ctx: ProbeContext): Promise<ReadinessDimens
 
   try {
     const github = requireGithub(ctx);
-    const [mainSha, deployRun] = await Promise.all([
-      github.headSha('main'),
+    const [head, deployRun] = await Promise.all([
+      resolveEffectiveMainHead(github),
       github.latestRun('deploy.yml', { branch: 'main', status: 'success' }),
     ]);
+    const mainSha = head.effective_sha;
 
     if (!deployRun) {
       return {
         ...base,
         status: 'fail',
         observed_at: ctx.now.toISOString(),
-        evidence: `No successful deploy.yml run exists on main. main HEAD is ${mainSha}; nothing has been proven deployed.`,
-        measured: { main_sha: mainSha, deployed_sha: null, successful_deploy_runs: 0 },
+        evidence: `No successful deploy.yml run exists on main. main HEAD is ${mainSha}${effectiveHeadEvidence(head)}; nothing has been proven deployed.`,
+        measured: {
+          main_sha: mainSha,
+          main_tip_sha: head.tip_sha,
+          skipped_ledger_commits: head.skipped_ledger_commits,
+          deployed_sha: null,
+          successful_deploy_runs: 0,
+        },
         unreadable_reason: null,
       };
     }
 
-    const aligned = deployRun.head_sha === mainSha;
+    const aligned = head.equivalent_shas.includes(deployRun.head_sha);
     const behind = aligned ? 0 : await github.commitsBetween(deployRun.head_sha, mainSha);
     const ageHours = hoursBetween(deployRun.updated_at, ctx.now);
 
@@ -346,11 +445,13 @@ export async function probeDeploySha(ctx: ProbeContext): Promise<ReadinessDimens
       status: aligned ? 'pass' : 'fail',
       observed_at: ctx.now.toISOString(),
       evidence: aligned
-        ? `Last successful deploy (${deployRun.html_url}, ${deployRun.updated_at}) shipped ${deployRun.head_sha}, which is main HEAD.`
-        : `Last successful deploy (${deployRun.html_url}, ${deployRun.updated_at}, ${ageHours}h ago) shipped ${deployRun.head_sha}; main HEAD is ${mainSha}` +
+        ? `Last successful deploy (${deployRun.html_url}, ${deployRun.updated_at}) shipped ${deployRun.head_sha}, which is main HEAD${effectiveHeadEvidence(head)}.`
+        : `Last successful deploy (${deployRun.html_url}, ${deployRun.updated_at}, ${ageHours}h ago) shipped ${deployRun.head_sha}; main HEAD is ${mainSha}${effectiveHeadEvidence(head)}` +
           (behind === null ? ' (commit distance unreadable).' : `, ${behind} commits ahead.`),
       measured: {
         main_sha: mainSha,
+        main_tip_sha: head.tip_sha,
+        skipped_ledger_commits: head.skipped_ledger_commits,
         deployed_sha: deployRun.head_sha,
         deploy_run_url: deployRun.html_url,
         deploy_run_completed_at: deployRun.updated_at,
@@ -1027,10 +1128,11 @@ export async function probeCiVerify(ctx: ProbeContext): Promise<ReadinessDimensi
 
   try {
     const github = requireGithub(ctx);
-    const [mainSha, run] = await Promise.all([
-      github.headSha('main'),
+    const [head, run] = await Promise.all([
+      resolveEffectiveMainHead(github),
       github.latestRun('ci.yml', { branch: 'main' }),
     ]);
+    const mainSha = head.effective_sha;
 
     if (!run || run.status !== 'completed') {
       return unreadable(
@@ -1040,7 +1142,7 @@ export async function probeCiVerify(ctx: ProbeContext): Promise<ReadinessDimensi
       );
     }
 
-    const onHead = run.head_sha === mainSha;
+    const onHead = head.equivalent_shas.includes(run.head_sha);
     const ageHours = hoursBetween(run.updated_at, ctx.now);
 
     return {
@@ -1049,9 +1151,13 @@ export async function probeCiVerify(ctx: ProbeContext): Promise<ReadinessDimensi
       observed_at: ctx.now.toISOString(),
       evidence:
         `ci.yml run ${run.html_url} on ${run.head_sha} concluded "${run.conclusion}" at ${run.updated_at} (${ageHours}h ago). ` +
-        (onHead ? 'That commit is main HEAD.' : `main HEAD is ${mainSha}, so main HEAD itself has no completed CI result.`),
+        (onHead
+          ? `That commit is main HEAD${effectiveHeadEvidence(head)}.`
+          : `main HEAD is ${mainSha}${effectiveHeadEvidence(head)}, so main HEAD itself has no completed CI result.`),
       measured: {
         main_sha: mainSha,
+        main_tip_sha: head.tip_sha,
+        skipped_ledger_commits: head.skipped_ledger_commits,
         run_head_sha: run.head_sha,
         conclusion: run.conclusion,
         completed_at: run.updated_at,
@@ -1460,6 +1566,20 @@ export function createGithubReader(): { github: GithubReader | null; reason: str
               .filter((step) => step.conclusion === 'failure')
               .map((step) => step.name ?? 'unnamed step'),
           );
+        },
+        async recentCommits(branch, limit) {
+          const response = ghApi(
+            `repos/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=${Math.min(Math.max(limit, 1), 100)}`,
+          ) as { sha?: string; commit?: { message?: string; author?: { email?: string } } }[];
+          return (Array.isArray(response) ? response : []).flatMap((entry) =>
+            typeof entry.sha === 'string'
+              ? [{ sha: entry.sha, message: entry.commit?.message ?? '', author_email: entry.commit?.author?.email ?? null }]
+              : [],
+          );
+        },
+        async commitFiles(sha) {
+          const response = ghApi(`repos/${repo}/commits/${sha}`) as { files?: { filename?: string }[] };
+          return (response.files ?? []).flatMap((file) => (typeof file.filename === 'string' ? [file.filename] : []));
         },
         async commitsBetween(baseSha, headSha) {
           try {

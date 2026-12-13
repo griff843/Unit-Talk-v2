@@ -749,6 +749,11 @@ function createWorkerTestRepositories(entries: OutboxRecord[]): {
 
   return {
     repositories: {
+      killSwitch: {
+        isKilled: async () => false,
+        setKilled: async () => { throw new Error('Test stub does not support writes'); },
+        listAll: async () => [],
+      },
       submissions: {} as RepositoryBundle['submissions'],
       picks,
       outbox,
@@ -3367,4 +3372,211 @@ test('UTV2-1952: an attempted delivery emits no skip line', async () => {
     'pending',
     'the row was claimed and processed',
   );
+});
+
+// WORK-2026103006 — missing or unreadable kill-switch wiring must never claim.
+for (const destination of ['official-picks', 'best-bets', 'trader-insights', 'exclusive-insights', 'foo'] as const) {
+  test(`WORK-2026103006: unwired kill switch holds discord:${destination} pending`, async () => {
+    const target = `discord:${destination}`;
+    const outbox = createOutboxRecord(target);
+    const { repositories } = createWorkerTestRepositories([outbox]);
+    delete repositories.killSwitch;
+    const claims = spyOnClaims(repositories);
+    let adapterCalls = 0;
+    const logged = await captureWorkerLogs(async () => {
+      const cycles = await runWorkerCycles({
+        repositories, workerId: 'worker-unwired', targets: [target],
+        deliver: async (row) => { adapterCalls += 1; return createStubDeliveryAdapter()(row); },
+        maxCycles: 1, persistenceMode: 'in_memory',
+        // Synthetic registry does not bypass the canonical blocked-target guard.
+        targetRegistry: [
+          { target: 'official-picks', enabled: true, rolloutPct: 100 },
+          { target: 'best-bets', enabled: true, rolloutPct: 100 },
+          { target: 'trader-insights', enabled: true, rolloutPct: 100 },
+          { target: 'exclusive-insights', enabled: true, rolloutPct: 100 },
+        ],
+      });
+      assert.deepEqual(cycles[0]?.results[0], {
+        status: 'kill-switch-unwired', target, workerId: 'worker-unwired',
+      });
+    });
+    assert.deepEqual(logged.find((line) => line['event'] === 'worker.delivery-skipped-kill-switch-unwired'), {
+      event: 'worker.delivery-skipped-kill-switch-unwired', target,
+      workerId: 'worker-unwired', cycle: 1, reason: 'kill-switch-unwired', outboxClaimed: false,
+    });
+    assert.equal(adapterCalls, 0);
+    assert.equal(claims.count(), 0);
+    assert.equal(outbox.status, 'pending');
+    assert.equal(outbox.attempt_count, 0);
+    assert.equal(outbox.claimed_at, null);
+    assert.equal(outbox.claimed_by, null);
+    assert.ok(await repositories.outbox.claimNext(target, 'proof-claimable'), 'held row remains claimable');
+  });
+}
+
+for (const mode of ['throw', 'reject'] as const) {
+  test(`WORK-2026103006: kill-switch ${mode} fails closed`, async () => {
+    const outbox = createOutboxRecord('discord:official-picks');
+    const { repositories } = createWorkerTestRepositories([outbox]);
+    assert.ok(repositories.killSwitch);
+    repositories.killSwitch.isKilled = mode === 'throw'
+      ? () => { throw new Error('synchronous read failure'); }
+      : () => Promise.reject(new Error('asynchronous read failure'));
+    const claims = spyOnClaims(repositories);
+    let adapterCalls = 0;
+    const logged = await captureWorkerLogs(async () => {
+      const cycles = await runWorkerCycles({
+        repositories, workerId: 'worker-read-error', targets: [outbox.target],
+        deliver: async (row) => { adapterCalls += 1; return createStubDeliveryAdapter()(row); },
+        maxCycles: 1, persistenceMode: 'in_memory',
+        targetRegistry: [{ target: 'official-picks', enabled: true, rolloutPct: 100 }],
+      });
+      assert.equal(cycles[0]?.results[0]?.status, 'kill-switch-read-error');
+    });
+    assert.equal(logged.filter((line) => line['event'] === 'worker.delivery-skipped-kill-switch-read-error').length, 1);
+    assert.equal(adapterCalls, 0);
+    assert.equal(claims.count(), 0);
+    assert.equal(outbox.status, 'pending');
+    assert.equal(outbox.attempt_count, 0);
+    assert.equal(outbox.claimed_at, null);
+    assert.equal(outbox.claimed_by, null);
+  });
+}
+
+for (const target of ['discord:canary', 'discord:best-bets']) {
+  test(`WORK-2026103006: ${target} delivers with ${target === 'discord:canary' ? 'no repository' : 'a released switch'}`, async () => {
+    const outbox = createOutboxRecord(target);
+    const { repositories } = createWorkerTestRepositories([outbox]);
+    if (target === 'discord:canary') delete repositories.killSwitch;
+    let adapterCalls = 0;
+    const cycles = await runWorkerCycles({
+      repositories, workerId: 'worker-positive-control', targets: [target],
+      deliver: async (row) => { adapterCalls += 1; return createStubDeliveryAdapter()(row); },
+      maxCycles: 1, persistenceMode: 'in_memory',
+      targetRegistry: [{ target: 'best-bets', enabled: true, rolloutPct: 100 }],
+    });
+    assert.equal(cycles[0]?.results[0]?.status, 'sent');
+    assert.equal(adapterCalls, 1);
+    assert.equal(outbox.status, 'sent');
+  });
+}
+
+// ---- WORK-2026121113: loop liveness hooks and the scoped recovery sweep ------------------
+
+test('runWorkerCycles reports each cycle start to the liveness hooks before any work', async () => {
+  const { repositories } = createWorkerTestRepositories([]);
+  const events: string[] = [];
+  const originalStartRun = repositories.runs.startRun.bind(repositories.runs);
+  repositories.runs.startRun = async (input) => {
+    const cycle = (input.details as { cycle?: unknown } | undefined)?.cycle;
+    events.push(`run:${input.runType}:${typeof cycle === 'number' ? cycle : '-'}`);
+    return originalStartRun(input);
+  };
+
+  await runWorkerCycles({
+    repositories,
+    workerId: 'worker-liveness-hooks',
+    targets: ['discord:canary'],
+    deliver: createStubDeliveryAdapter(),
+    maxCycles: 3,
+    sleep: async () => {},
+    persistenceMode: 'in_memory',
+    autoRecoveryEnabled: false,
+    liveness: {
+      cycleStarted: (cycle) => events.push(`cycle:${cycle}`),
+      heartbeatWriteResult: (ok) => events.push(`heartbeat:${ok}`),
+    },
+  });
+
+  const cycleStarts = events.filter((e) => e.startsWith('cycle:'));
+  assert.deepEqual(cycleStarts, ['cycle:1', 'cycle:2', 'cycle:3']);
+  // Each cycle start precedes that same cycle's heartbeat write.
+  for (const cycle of [1, 2, 3]) {
+    const startAt = events.indexOf(`cycle:${cycle}`);
+    const heartbeatAt = events.indexOf(`run:worker.heartbeat:${cycle}`);
+    assert.ok(startAt >= 0 && heartbeatAt >= 0, `cycle ${cycle} has a start and a heartbeat`);
+    assert.ok(heartbeatAt > startAt, `cycle ${cycle} started before its own heartbeat`);
+  }
+  assert.deepEqual(events.filter((e) => e.startsWith('heartbeat:')), ['heartbeat:true', 'heartbeat:true', 'heartbeat:true']);
+});
+
+test('runWorkerCycles reports failed worker.heartbeat writes instead of swallowing them', async () => {
+  const { repositories } = createWorkerTestRepositories([]);
+  const originalStartRun = repositories.runs.startRun.bind(repositories.runs);
+  repositories.runs.startRun = async (input) => {
+    if (input.runType === 'worker.heartbeat') throw new Error('TypeError: fetch failed');
+    return originalStartRun(input);
+  };
+  const results: Array<{ ok: boolean; error: unknown }> = [];
+
+  const cycles = await runWorkerCycles({
+    repositories,
+    workerId: 'worker-heartbeat-failing',
+    targets: ['discord:canary'],
+    deliver: createStubDeliveryAdapter(),
+    maxCycles: 2,
+    sleep: async () => {},
+    persistenceMode: 'in_memory',
+    autoRecoveryEnabled: false,
+    liveness: {
+      cycleStarted: () => {},
+      heartbeatWriteResult: (ok, error) => results.push({ ok, error }),
+    },
+  });
+
+  assert.equal(cycles.length, 2, 'the loop keeps running when heartbeat writes fail');
+  assert.equal(results.length, 2);
+  assert.ok(results.every((r) => r.ok === false));
+  assert.match(String((results[0]!.error as Error).message), /fetch failed/);
+});
+
+test('runWorkerCycles scopes the automated recovery sweep to its own targets', async () => {
+  const { repositories } = createWorkerTestRepositories([]);
+  const seenTargets: Array<readonly string[] | undefined> = [];
+  repositories.outbox.listForAutoRecovery = async (_max, _limit, targets) => {
+    seenTargets.push(targets);
+    return [];
+  };
+
+  await runWorkerCycles({
+    repositories,
+    workerId: 'worker-scoped-recovery',
+    targets: ['discord:canary'],
+    deliver: createStubDeliveryAdapter(),
+    maxCycles: 1,
+    sleep: async () => {},
+    persistenceMode: 'in_memory',
+    autoRecoveryEnabled: true,
+  });
+
+  assert.deepEqual(seenTargets, [['discord:canary']]);
+});
+
+test('runWorkerCycles counts a heartbeat whose run cannot be completed as a failed write', async () => {
+  const { repositories } = createWorkerTestRepositories([]);
+  const originalCompleteRun = repositories.runs.completeRun.bind(repositories.runs);
+  repositories.runs.completeRun = async (input) => {
+    if (input.details && (input.details as { cycle?: unknown }).cycle !== undefined) {
+      throw new Error('completeRun failed: fetch failed');
+    }
+    return originalCompleteRun(input);
+  };
+  const results: boolean[] = [];
+
+  await runWorkerCycles({
+    repositories,
+    workerId: 'worker-heartbeat-complete-failing',
+    targets: ['discord:canary'],
+    deliver: createStubDeliveryAdapter(),
+    maxCycles: 3,
+    sleep: async () => {},
+    persistenceMode: 'in_memory',
+    autoRecoveryEnabled: false,
+    liveness: {
+      cycleStarted: () => {},
+      heartbeatWriteResult: (ok) => results.push(ok),
+    },
+  });
+
+  assert.deepEqual(results, [false, false, false], 'a heartbeat left running is not reported as written');
 });

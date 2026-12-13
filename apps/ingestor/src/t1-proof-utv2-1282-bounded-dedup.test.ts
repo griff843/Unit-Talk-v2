@@ -78,9 +78,16 @@ test(
     const client = createDatabaseClientFromConnection(connection);
 
     // Pick a real, recent provider_event_id (read-only). Prefer MLB; fall back to any.
+    // WORK-2026120501: only rows at or before now. Other staging proofs write
+    // future-dated fixtures (WORK0705 isolates itself in tomorrow's partition),
+    // and a future row is outside the [now - 72h, now] window this lookup is
+    // asked for, so choosing one made the window-content assertion fail on
+    // another proof's fixture instead of on this repository's behaviour.
+    const nowIso = new Date().toISOString();
     const recent = await client
       .from('provider_offer_history')
       .select('provider_event_id, snapshot_at, sport_key')
+      .lte('snapshot_at', nowIso)
       .order('snapshot_at', { ascending: false })
       .limit(1);
     const eventId = recent.data?.[0]?.provider_event_id ?? null;
@@ -91,7 +98,6 @@ test(
     }
 
     const repositories = createDatabaseIngestorRepositoryBundle(connection);
-    const nowIso = new Date().toISOString();
     const afterIso = new Date(Date.now() - DEDUP_LOOKBACK_HOURS * 3_600_000).toISOString();
 
     // The fix: a lower-bounded lookup prunes to the last few daily partitions instead

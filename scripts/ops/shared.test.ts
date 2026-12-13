@@ -766,11 +766,81 @@ test('deriveDeliveryUiApp fails closed when scope spans more than one app', () =
   );
 });
 
-test('deriveDeliveryUiApp fails closed when a path is outside any canonical app root', () => {
+test('deriveDeliveryUiApp fails closed when a supporting path is outside Delivery/UI policy', () => {
   assert.strictEqual(
-    deriveDeliveryUiApp(['apps/command-center/src/app/page.tsx', 'scripts/ops/shared.ts']),
+    deriveDeliveryUiApp(['apps/command-center/src/app/page.tsx', 'packages/domain/src/lifecycle/index.ts']),
     null,
   );
+});
+
+test('deriveDeliveryUiApp admits product and brand documentation beside exactly one app', () => {
+  assert.strictEqual(deriveDeliveryUiApp(['apps/web/**', 'docs/03_product/brand/**']), 'web');
+  assert.strictEqual(deriveDeliveryUiApp(['apps/web/src/components/PublicHeader.tsx', 'docs/03_product/brand/README.md']), 'web');
+  assert.strictEqual(deriveDeliveryUiApp(['docs/03_product/brand/**']), null);
+  assert.strictEqual(deriveDeliveryUiApp(['apps/web/**', 'apps/command-center/**', 'docs/03_product/brand/**']), null);
+});
+
+test('deriveDeliveryUiApp admits independently authorized lane, sync, proof and script paths', () => {
+  assert.strictEqual(deriveDeliveryUiApp([
+    'apps/web/**',
+    'docs/06_status/proof/UTV2-1976/verification.md',
+    'docs/06_status/lanes/UTV2-1976.json',
+    '.ops/sync/UTV2-1976.yml',
+  ]), 'web');
+  assert.strictEqual(deriveDeliveryUiApp(['apps/command-center/**', 'scripts/ops/shared.ts']), 'command-center');
+  assert.strictEqual(deriveDeliveryUiApp(['docs/06_status/proof/UTV2-1976/**', '.ops/sync/UTV2-1976.yml']), null);
+});
+
+test('deriveDeliveryUiApp rejects unauthorized, forbidden and malformed supporting paths', () => {
+  for (const supportingPath of ['unknown/file.ts', 'docs/governance/CONCURRENCY_CONFIG.json', 'supabase/migrations/example.sql', 'apps/unknown/page.tsx', 'docs/03_product/../../governance/file.md', '/docs/03_product/brand/README.md', '']) {
+    assert.strictEqual(deriveDeliveryUiApp(['apps/web/**', supportingPath]), null, supportingPath);
+  }
+});
+
+// WORK-2026121207: WORK-2026121220's exact file scope, as registered.
+const WORK_2026121220_SCOPE = [
+  '.ops/work/WORK-2026121220.md',
+  'packages/presentation-cards/**',
+  'scripts/presentation/preview.ts',
+  'scripts/presentation/coverage.ts',
+  'docs/discord/premium_presentation_v2.md',
+  'docs/discord/discord_embed_system_spec.md',
+  'docs/discord/discord_embed_system_spec_addendum_assets.md',
+  'package.json',
+  'pnpm-lock.yaml',
+  'tsconfig.json',
+];
+
+test('deriveDeliveryUiApp admits the presentation-cards package as one canonical app (WORK-2026121207)', () => {
+  assert.strictEqual(deriveDeliveryUiApp(WORK_2026121220_SCOPE), 'presentation-cards');
+  assert.strictEqual(deriveDeliveryUiApp(['packages/presentation-cards/src/render.ts']), 'presentation-cards');
+});
+
+test('deriveDeliveryUiApp still fails closed for presentation-cards with a second app or a forbidden path (WORK-2026121207)', () => {
+  assert.strictEqual(deriveDeliveryUiApp([...WORK_2026121220_SCOPE, 'apps/discord-bot/**']), null);
+  assert.strictEqual(deriveDeliveryUiApp([...WORK_2026121220_SCOPE, 'apps/worker/src/index.ts']), null);
+  assert.strictEqual(deriveDeliveryUiApp([...WORK_2026121220_SCOPE, 'supabase/migrations/202612120000_x.sql']), null);
+  assert.strictEqual(deriveDeliveryUiApp([...WORK_2026121220_SCOPE, 'packages/domain/src/lifecycle/index.ts']), null);
+  // Supporting paths alone still identify no app.
+  assert.strictEqual(deriveDeliveryUiApp(['package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'docs/discord/x.md']), null);
+});
+
+test('deriveDeliveryUiApp fails closed when supporting-path policy cannot be read', (t) => {
+  t.mock.method(fs, 'readFileSync', () => { throw new Error('policy unavailable'); });
+  assert.strictEqual(deriveDeliveryUiApp(['apps/web/**']), null);
+  assert.strictEqual(deriveDeliveryUiApp(['apps/web/**', 'docs/03_product/brand/**']), null);
+});
+
+test('deriveDeliveryUiApp fails closed when supporting-path policy is invalid', (t) => {
+  t.mock.method(fs, 'readFileSync', () => 'schema_version: 999\nlane_type: delivery-ui\n');
+  assert.strictEqual(deriveDeliveryUiApp(['apps/web/**']), null);
+  assert.strictEqual(deriveDeliveryUiApp(['apps/web/**', 'docs/03_product/brand/**']), null);
+});
+
+test('deriveDeliveryUiApp gives the policy denylist precedence over its allowlist', (t) => {
+  const policy = fs.readFileSync(path.join(ROOT, '.lane/lanes/delivery-ui.yml'), 'utf8');
+  t.mock.method(fs, 'readFileSync', () => policy.replace('forbidden_path_globs:', 'forbidden_path_globs:\n  - docs/03_product/brand/**'));
+  assert.strictEqual(deriveDeliveryUiApp(['apps/web/**', 'docs/03_product/brand/**']), null);
 });
 
 // ── mergeVerifierIdentity (UTV2-1642) ──────────────────────────────────────────
@@ -872,7 +942,9 @@ test('UTV2-1682: local manifest discovery recursively includes the parked direct
     );
 
     assert.deepStrictEqual(
-      readAllManifestPaths(manifestDir).map((filePath) => path.relative(manifestDir, filePath)),
+      readAllManifestPaths(manifestDir).map((filePath) =>
+        path.relative(manifestDir, filePath).split(path.sep).join('/'),
+      ),
       ['parked/UTV2-16821.json', 'UTV2-16820.json'],
     );
     assert.deepStrictEqual(
@@ -1009,6 +1081,70 @@ test('UTV2-1634 issueIdFromBranchName extracts the canonical id from lane branch
   assert.strictEqual(issueIdFromBranchName('griffadavi/uni-100-thing'), 'UNI-100');
   assert.strictEqual(issueIdFromBranchName('main'), null);
   assert.strictEqual(issueIdFromBranchName('dependabot/npm_and_yarn/foo-1.2.3'), null);
+});
+
+test('WORK-2026111104 issueIdFromBranchName recognizes repo-minted WORK-### lane branches', () => {
+  assert.strictEqual(
+    issueIdFromBranchName('claude/work-2026110804-lean-mode'),
+    'WORK-2026110804',
+  );
+  assert.strictEqual(
+    issueIdFromBranchName('codex/work-2026110601-guard-statement-retry'),
+    'WORK-2026110601',
+  );
+  // Still not lane branches: no namespace-prefixed id directly after the owner.
+  assert.strictEqual(issueIdFromBranchName('claude/readiness-contract-measurement'), null);
+  assert.strictEqual(issueIdFromBranchName('codex/website-primary-logo-owner-source'), null);
+  assert.strictEqual(issueIdFromBranchName('claude/workflow-cleanup'), null);
+  assert.strictEqual(issueIdFromBranchName('claude/work-abc-slug'), null);
+});
+
+test('WORK-2026111104: a WORK lane whose manifest exists ONLY on its PR head is discovered, so its file lock refuses an overlapping lane-start', () => {
+  // The exact gap: a WORK lane started from another checkout. Nothing local --
+  // no manifest, no lease -- so the PR head is the only place its lock lives.
+  const discovery = resolveActiveLaneManifests({
+    readLocalManifests: () => [],
+    listOpenPullRequests: (): OpenPullRequestRef[] => [
+      { number: 1842, headRefName: 'claude/work-2026110804-lean-mode' },
+    ],
+    readManifestAtRef: (issueId) =>
+      issueId === 'WORK-2026110804'
+        ? laneManifest({
+            issue_id: 'WORK-2026110804',
+            status: 'in_review',
+            file_scope_lock: ['docs/05_operations/LEAN_MODE.md'],
+          })
+        : null,
+  });
+
+  assert.deepStrictEqual(discovery.skippedPullRequests, []);
+  assert.deepStrictEqual(discovery.manifests.map((m) => m.issue_id), ['WORK-2026110804']);
+  assert.strictEqual(discovery.lanes[0]!.source, 'open_pr_head');
+  assert.strictEqual(discovery.lanes[0]!.prNumber, 1842);
+  assert.deepStrictEqual(
+    activeManifestOverlap('WORK-2026111199', ['docs/05_operations/LEAN_MODE.md'], discovery.manifests),
+    { issue_id: 'WORK-2026110804', overlapping_files: ['docs/05_operations/LEAN_MODE.md'] },
+  );
+});
+
+test('WORK-2026111104 fail-closed: an unreadable WORK lane manifest throws rather than being skipped', () => {
+  assert.throws(
+    () =>
+      resolveActiveLaneManifests({
+        readLocalManifests: () => [],
+        listOpenPullRequests: (): OpenPullRequestRef[] => [
+          { number: 1842, headRefName: 'claude/work-2026110804-lean-mode' },
+        ],
+        readManifestAtRef: () => {
+          throw new Error('gh: 502 Bad Gateway');
+        },
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof ActiveLaneDiscoveryError);
+      assert.match((error as Error).message, /WORK-2026110804 on PR #1842/);
+      return true;
+    },
+  );
 });
 
 test('UTV2-1634: a lane whose manifest exists ONLY on its PR branch is counted as active', () => {

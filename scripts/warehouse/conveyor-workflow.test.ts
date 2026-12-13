@@ -24,8 +24,10 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const WORKFLOW_PATH = path.join(REPO_ROOT, '.github/workflows/warehouse-archive-conveyor.yml');
 const CLI_PATH = path.join(REPO_ROOT, 'scripts/warehouse/cli.ts');
 
-const workflow = fs.readFileSync(WORKFLOW_PATH, 'utf8');
-const cli = fs.readFileSync(CLI_PATH, 'utf8');
+// Normalise CRLF: a core.autocrlf=true checkout (Git for Windows default)
+// stores these as CRLF, while GitHub and Node read the LF blob.
+const workflow = fs.readFileSync(WORKFLOW_PATH, 'utf8').replace(/\r\n/g, '\n');
+const cli = fs.readFileSync(CLI_PATH, 'utf8').replace(/\r\n/g, '\n');
 
 test('the conveyor runs on a schedule and can be dispatched by hand', () => {
   assert.ok(workflow.includes('schedule:'));

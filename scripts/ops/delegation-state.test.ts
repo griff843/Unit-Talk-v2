@@ -207,7 +207,10 @@ test('lane-start.ts runs the delegation check before it ever reads/validates a p
 });
 
 test('preflight.ts runs the delegation check before it removes or writes the preflight token', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  // Normalize CRLF so the multi-line anchor below also matches a Windows checkout.
+  const source = fs
+    .readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const delegationCallIndex = source.indexOf('requireDelegationActive(');
   const firstTokenWriteIndex = source.indexOf('writeJsonFile(\n        tokenPath');
   assert.ok(delegationCallIndex >= 0, 'preflight.ts must call requireDelegationActive');

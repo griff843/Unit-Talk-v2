@@ -11,6 +11,16 @@
       "expires_at": "2026-09-05",
       "milestone": "UTV2-1619 Milestone 1: lane lifecycle capacity semantics, truth-gated completion transitions, close eligibility preflight, closeout artifact verification",
       "reason": "Capability 13 (lane lifecycle capacity semantics) is the admission dependency for this milestone and lives inside the issue the caps refuse to admit. Measured 2026-08-05: total 15/10, claude 11/4, governance 8/3. A PM-directed read-only investigation of the three multi-identity Merge Gate PRs recovered no capacity -- all are genuinely blocked on CHANGES_REQUIRED verdicts and a missing t1-approved label, not on stale duplicate check identities. Scope is governance work only, no production writes, no feature work. Remove this entry when Milestone 1 completes."
+    },
+    {
+      "issue_id": "WORK-2026120704",
+      "lane_type": "governance",
+      "tier": "T1",
+      "authorized_by": "griff843",
+      "authorized_at": "2026-12-06",
+      "expires_at": "2026-12-14T05:00:00Z",
+      "milestone": "Register the existing WORK-2026120704 work order through #1889",
+      "reason": "Griff authorized the governed bootstrap for #1889. Preflight requires the work order on main and the registration PR needs authoritative tier evidence before a lane can exist. This single-issue grant expires at the start of Dec 14 ET. Remove the entry after registration. Existing required checks, file-scope locks, shared staging, and production settings remain in force."
     }
   ]
 }

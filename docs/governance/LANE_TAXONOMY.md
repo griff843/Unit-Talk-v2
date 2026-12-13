@@ -274,6 +274,9 @@ The executor routing layer (`/three-brain`) uses this taxonomy to determine exec
 - `apps/discord-bot/**`
 - `apps/smart-form/**`
 - `apps/qa-agent/**` (QA scaffolding for the above)
+- `packages/presentation-cards/**` (the Discord presentation card renderer; a canonical Delivery/UI app root, WORK-2026121207)
+- `docs/discord/**`, and root `package.json`, `pnpm-lock.yaml` and `tsconfig.json` for a new delivery package's wiring. `package.json` and `pnpm-lock.yaml` remain singleton paths that need `--singleton-approved`.
+- `.ops/work/**` (the lane's own work order)
 - Shared UI component libraries within the app boundary
 
 **Forbidden paths:**

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
   resolveSiteUrl,
+  createTiers,
+  isVipCheckoutEnabled,
   TIERS,
   NAV_LINKS,
   LEGAL_LINKS,
@@ -50,7 +54,10 @@ test('every internal navigation target resolves to an application route or ancho
   const sourceFiles: URL[] = [];
   const visit = (directory: URL) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const child = new URL(entry.name + (entry.isDirectory() ? '/' : ''), directory);
+      const child = new URL(
+        entry.name + (entry.isDirectory() ? '/' : ''),
+        directory,
+      );
       if (entry.isDirectory()) visit(child);
       else if (/\.(?:ts|tsx)$/.test(entry.name)) sourceFiles.push(child);
     }
@@ -61,17 +68,25 @@ test('every internal navigation target resolves to an application route or ancho
     sourceFiles
       .filter((file) => file.pathname.endsWith('/page.tsx'))
       .map((file) => {
-        const relative = decodeURIComponent(file.pathname).split('/src/app/')[1];
-        const segment = relative === 'page.tsx' ? '' : relative.replace(/\/page\.tsx$/, '');
+        const relative = decodeURIComponent(file.pathname).split(
+          '/src/app/',
+        )[1];
+        const segment =
+          relative === 'page.tsx' ? '' : relative.replace(/\/page\.tsx$/, '');
         return segment ? `/${segment}` : '/';
       }),
   );
-  assert.ok(routes.size >= 9, 'all public application routes must be discoverable');
-
-  const source = sourceFiles.map((file) => readFileSync(file, 'utf8')).join('\n');
-  const literalLinks = [...source.matchAll(/href=["'](\/?#[^"']+|\/[^"']*)["']/g)].map(
-    (match) => match[1],
+  assert.ok(
+    routes.size >= 9,
+    'all public application routes must be discoverable',
   );
+
+  const source = sourceFiles
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n');
+  const literalLinks = [
+    ...source.matchAll(/href=["'](\/?#[^"']+|\/[^"']*)["']/g),
+  ].map((match) => match[1]);
   const configuredLinks = [
     ...NAV_LINKS.map((link) => link.href),
     ...LEGAL_LINKS.map((link) => link.href),
@@ -85,8 +100,12 @@ test('every internal navigation target resolves to an application route or ancho
   for (const href of new Set([...literalLinks, ...configuredLinks])) {
     const [pathname, fragment] = href.split('#');
     const route = pathname || '/';
-    assert.ok(routes.has(route), `${href} must resolve to an application route`);
-    if (fragment) assert.ok(knownIds.has(fragment), `${href} must resolve to an anchor`);
+    assert.ok(
+      routes.has(route),
+      `${href} must resolve to an application route`,
+    );
+    if (fragment)
+      assert.ok(knownIds.has(fragment), `${href} must resolve to an anchor`);
   }
 
   assert.ok(appRoot.pathname.endsWith('/src/app/'));
@@ -115,9 +134,61 @@ test('commercial authority preserves the Trial, complete VIP and unavailable fut
   );
   assert.ok(NAV_LINKS.some((link) => link.href === '/cappers'));
 });
+
+test('VIP checkout is fail-closed and enabled only by the explicit public gate', () => {
+  assert.equal(isVipCheckoutEnabled('true'), true);
+  for (const value of [undefined, '', 'false', 'TRUE', '1', 'yes', ' true ']) {
+    assert.equal(isVipCheckoutEnabled(value), false);
+    assert.ok(
+      createTiers(value).every((tier) => tier.checkoutHref === null),
+      `${String(value)} must not enable a checkout href`,
+    );
+  }
+
+  const disabledTiers = createTiers();
+  const disabledVip = disabledTiers.find((tier) => tier.id === 'vip')!;
+  assert.equal(disabledVip.state, 'Website checkout unavailable');
+  assert.equal(disabledVip.cta, 'Understand VIP');
+  assert.equal(disabledVip.href, '/how-it-works');
+
+  const enabledTiers = createTiers('true');
+  const checkoutTiers = enabledTiers.filter((tier) => tier.checkoutHref);
+  assert.deepEqual(
+    checkoutTiers.map((tier) => tier.id),
+    ['vip'],
+  );
+  assert.equal(
+    checkoutTiers[0]?.checkoutHref,
+    'https://whop.com/checkout/plan_pf6AQQgGbIRZg/',
+  );
+  assert.equal(checkoutTiers[0]?.checkoutCta, 'Join VIP');
+  assert.equal(checkoutTiers[0]?.state, 'VIP checkout available');
+  assert.equal(
+    enabledTiers.find((tier) => tier.id === 'trial')?.checkoutHref,
+    null,
+  );
+  assert.equal(
+    enabledTiers.find((tier) => tier.id === 'vip-plus')?.checkoutHref,
+    null,
+  );
+
+  const planCardSource = readFileSync(
+    new URL('../components/PlanCard.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    planCardSource,
+    /showCheckout && tier\.checkoutHref && tier\.checkoutCta/,
+  );
+  const ctaSource = readFileSync(
+    new URL('../components/CTAButton.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(ctaSource, /target="_blank"/);
+  assert.match(ctaSource, /rel="noopener noreferrer"/);
+});
 test('website brand assets are byte-identical copies of canonical masters', () => {
   for (const name of [
-    'unit-talk-horizontal-white.svg',
     'unit-talk-mark-white.svg',
     'unit-talk-discord.svg',
     'unit-talk-icon-512.png',
@@ -139,6 +210,65 @@ test('website brand assets are byte-identical copies of canonical masters', () =
   }
 });
 
+const emblemPaths = (source: string) =>
+  [...source.matchAll(/<path[^>]*\bd=["']([^"']+)["']/g)].map(
+    (match) => match[1],
+  );
+
+test('website logo uses the approved Smart Form emblem geometry exactly', () => {
+  const smartForm = readFileSync(
+    new URL(
+      '../../../smart-form/app/submit/components/BrandLogo.tsx',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const approved = emblemPaths(smartForm);
+  assert.equal(approved.length, 2, 'Smart Form emblem has two paths');
+
+  const website = readFileSync(
+    new URL('../components/BrandLogo.tsx', import.meta.url),
+    'utf8',
+  );
+  const quoted = [...website.matchAll(/'(M[^']+Z)'/g)].map((m) => m[1]);
+  assert.deepEqual(quoted, approved);
+  assert.doesNotMatch(website, /\/brand\/unit-talk-horizontal/);
+
+  for (const name of ['unit-talk-mark-white.svg', 'unit-talk-discord.svg']) {
+    const svg = readFileSync(
+      new URL('../../public/brand/' + name, import.meta.url),
+      'utf8',
+    );
+    assert.deepEqual(emblemPaths(svg), approved, name);
+  }
+});
+
+test('no tracked file carries the removed Concept 06 mark geometry', () => {
+  // Signatures of the removed monogram's two paths, split so this file does not match itself.
+  const signatures = ['M110 80h' + '175v385', 'M355 80h' + '535v175'];
+  const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
+  const result = spawnSync(
+    'git',
+    [
+      'grep',
+      '-l',
+      '-F',
+      ...signatures.flatMap((signature) => ['-e', signature]),
+      '--',
+      '.',
+      // Work orders and their sync records describe the removal in prose.
+      ':(exclude).ops',
+    ],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+  // git grep exits 1 when nothing matches; anything else is a failure to look.
+  assert.equal(
+    result.status,
+    1,
+    `old mark found or grep failed:\n${result.stdout}${result.stderr}`,
+  );
+});
+
 test('membership and FAQ copy contains no fabricated performance figures or affirmative guarantees', () => {
   const copy = [
     BRAND.description,
@@ -155,7 +285,10 @@ test('all rendered site copy contains no numeric performance or win-rate claim',
   const copyFiles: URL[] = [];
   const visit = (directory: URL) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const child = new URL(entry.name + (entry.isDirectory() ? '/' : ''), directory);
+      const child = new URL(
+        entry.name + (entry.isDirectory() ? '/' : ''),
+        directory,
+      );
       if (entry.isDirectory()) visit(child);
       else if (/\.(?:ts|tsx)$/.test(entry.name)) copyFiles.push(child);
     }

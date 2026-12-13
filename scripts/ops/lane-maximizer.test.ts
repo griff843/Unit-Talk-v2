@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -96,7 +97,7 @@ function withTempManifests(manifests: LaneManifest[], run: () => void): void {
 
 function withTempFile(contents: string, run: (filePath: string) => void): void {
   const filePath = path.join(
-    fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'lane-maximizer-')),
+    fs.mkdtempSync(path.join(os.tmpdir(), 'lane-maximizer-')),
     'queue.md',
   );
   fs.writeFileSync(filePath, contents, 'utf8');
@@ -421,9 +422,10 @@ test('lane-start pnpm env isolates state without overriding the shared pnpm stor
 
     assert.equal(env.NPM_CONFIG_STORE_DIR, process.env.NPM_CONFIG_STORE_DIR);
     assert.equal(env.npm_config_store_dir, process.env.npm_config_store_dir);
-    assert.match(env.PNPM_HOME ?? '', /\.out\/pnpm-state\/home$/);
-    assert.match(env.NPM_CONFIG_CACHE ?? '', /\.out\/pnpm-state\/cache$/);
-    assert.match(env.NPM_CONFIG_STATE_DIR ?? '', /\.out\/pnpm-state\/state$/);
+    // Either separator: these are native paths (backslashes on Windows).
+    assert.match(env.PNPM_HOME ?? '', /\.out[\\/]pnpm-state[\\/]home$/);
+    assert.match(env.NPM_CONFIG_CACHE ?? '', /\.out[\\/]pnpm-state[\\/]cache$/);
+    assert.match(env.NPM_CONFIG_STATE_DIR ?? '', /\.out[\\/]pnpm-state[\\/]state$/);
     assert.ok(fs.existsSync(env.PNPM_HOME ?? ''));
     assert.ok(fs.existsSync(env.COREPACK_HOME ?? ''));
     assert.ok(fs.existsSync(env.NPM_CONFIG_CACHE ?? ''));

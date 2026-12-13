@@ -45,7 +45,9 @@ const FIXTURES_DIR = path.join(__dirname, '__fixtures__', 'utv2-1641-ci-db-proof
  * derivation reproduces what a human derived by hand from the same real run.
  */
 const REAL_RECEIPT_RAW = fs.readFileSync(path.join(FIXTURES_DIR, 'real-utv2-1399-receipt.json'), 'utf8');
-const REAL_JOB_LOG = fs.readFileSync(path.join(FIXTURES_DIR, 'real-utv2-1399-job-log.txt'), 'utf8');
+// The checkout may carry CRLF (core.autocrlf on Windows); the committed fixture, like a
+// GitHub job log, is LF.
+const REAL_JOB_LOG = fs.readFileSync(path.join(FIXTURES_DIR, 'real-utv2-1399-job-log.txt'), 'utf8').replace(/\r\n/g, '\n');
 const REAL_TEST_SOURCE = fs.readFileSync(path.join(REPO_ROOT, 'apps/api/src/database-smoke.test.ts'), 'utf8');
 /**
  * The receipt fixture's `github_sha`. Captured from a `pull_request` run

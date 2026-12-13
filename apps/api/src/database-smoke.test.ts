@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { loadEnvironment } from '@unit-talk/config';
 import {
-  createDatabaseRepositoryBundle,
   createDatabaseClientFromConnection,
+  createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
-  isApprovedStagingTarget,
+  isApprovedLiveProofTarget,
 } from '@unit-talk/db';
 import { processSubmission } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
@@ -32,7 +32,7 @@ for (const reader of [
     skip: smokeSkip(),
   }, async (t) => {
     const environment = loadEnvironment();
-    assert.ok(isApprovedStagingTarget(environment.SUPABASE_URL), 'freshness proof requires authorized staging');
+    assert.ok(isApprovedLiveProofTarget(environment.SUPABASE_URL, process.env), 'freshness proof requires authorized staging');
     const originalCwd = process.cwd();
     let output: string;
     try {

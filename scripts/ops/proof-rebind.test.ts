@@ -109,8 +109,26 @@ const EVIDENCE = JSON.stringify(
   2,
 ) + '\n';
 
+// Run tsx's CLI under this node directly: npx is a .cmd shim on Windows that
+// execFileSync cannot spawn without a shell. Resolved like the script paths below.
+const TSX_CLI = path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
+
+// The rebind builds absolute paths with path.join, which yields backslashes on Windows.
+// Key the in-memory filesystem by path.join too, so '/r/e.json' and
+// path.join('/r', 'e.json') name one file on every platform (a no-op on POSIX).
+function pathKeyed(files: Record<string, string>): Record<string, string> {
+  const norm = (key: string | symbol) => (typeof key === 'string' ? path.join(key) : key);
+  return new Proxy(Object.fromEntries(Object.entries(files).map(([k, v]) => [path.join(k), v])), {
+    get: (target, key) => Reflect.get(target, norm(key)),
+    set: (target, key, value) => Reflect.set(target, norm(key), value),
+    has: (target, key) => Reflect.has(target, norm(key)),
+    deleteProperty: (target, key) => Reflect.deleteProperty(target, norm(key)),
+    getOwnPropertyDescriptor: (target, key) => Reflect.getOwnPropertyDescriptor(target, norm(key)),
+  });
+}
+
 function memoryDeps(files: Record<string, string>): { deps: RebindDeps; store: Record<string, string> } {
-  const store = { ...files };
+  const store = pathKeyed(files);
   return {
     store,
     deps: {
@@ -334,8 +352,8 @@ test('CLI previews by default and writes only with --apply', () => {
 
   const script = path.join(process.cwd(), 'scripts', 'ops', 'proof-rebind.ts');
   const out = execFileSync(
-    'npx',
-    ['tsx', script, '--issue', 'UTV2-1592', '--merge-sha', MERGE, '--approved-head', HEAD],
+    process.execPath,
+    [TSX_CLI, script, '--issue', 'UTV2-1592', '--merge-sha', MERGE, '--approved-head', HEAD],
     { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: process.env.PATH ?? '' } },
   );
   const parsed = JSON.parse(out);
@@ -782,13 +800,13 @@ test('possibly_corrupted is derived from final checksums, not from whether resto
   // be reported. Deriving the field from the restore call's success would report
   // a clean rollback over a corrupted file.
   const files = { '/r/e.json': EVIDENCE, '/r/v.md': RICH_VERIFICATION };
-  const store: Record<string, string> = { ...files };
+  const store: Record<string, string> = pathKeyed(files);
   const deps: RebindDeps = {
     exists: (p) => p in store,
     readFile: (p) => store[p],
     writeFile: (p, c) => {
       // Silently refuse to restore v.md: no throw, but the bytes stay wrong.
-      if (p === '/r/v.md' && c === RICH_VERIFICATION) { store[p] = 'STILL CORRUPT'; return; }
+      if (p === path.join('/r/v.md') && c === RICH_VERIFICATION) { store[p] = 'STILL CORRUPT'; return; }
       store[p] = c;
     },
   };
@@ -811,9 +829,23 @@ test('possibly_corrupted is derived from final checksums, not from whether resto
  * else goes through node's fs, so the ordering under test is the production
  * ordering, not a re-implementation of it.
  */
-function faultyOps(fault: { on: 'dir-open' | 'dir-fsync' }): { ops: AtomicWriteOps; calls: string[] } {
+type DirFault = 'dir-open' | 'dir-fsync' | 'dir-close' | 'file-fsync' | 'none';
+
+/**
+ * The directory handle is SIMULATED, never a real directory fd: Windows cannot
+ * fsync a real directory handle (EPERM), so a real one made these tests fail on
+ * Windows before the injected fault fired (WORK-2026121121). `error` is what the
+ * fault throws -- an uncoded Error by default, or a coded errno-style error.
+ */
+function faultyOps(
+  fault: { on: DirFault; error?: () => Error },
+): { ops: AtomicWriteOps; calls: string[] } {
   const calls: string[] = [];
   const dirHandles = new Set<number>();
+  let nextDirHandle = -100;
+  const fail = (what: string): never => {
+    throw fault.error ? fault.error() : new Error(`simulated directory ${what} failure`);
+  };
   return {
     calls,
     ops: {
@@ -822,20 +854,33 @@ function faultyOps(fault: { on: 'dir-open' | 'dir-fsync' }): { ops: AtomicWriteO
         const isDir = fs.existsSync(target) && fs.statSync(target).isDirectory();
         if (isDir) {
           calls.push('dir-open');
-          if (fault.on === 'dir-open') throw new Error('simulated directory open failure');
+          if (fault.on === 'dir-open') fail('open');
+          const handle = nextDirHandle--;
+          dirHandles.add(handle);
+          return handle;
         }
-        const fd = fs.openSync(target, flags);
-        if (isDir) dirHandles.add(fd);
-        return fd;
+        return fs.openSync(target, flags);
       },
       writeFileSync: (fd, data, encoding) => { calls.push('write'); fs.writeFileSync(fd, data, encoding); },
       fsyncSync: (fd) => {
         const isDir = dirHandles.has(fd);
         calls.push(isDir ? 'dir-fsync' : 'file-fsync');
-        if (isDir && fault.on === 'dir-fsync') throw new Error('simulated directory fsync failure');
+        if (isDir) {
+          if (fault.on === 'dir-fsync') fail('fsync');
+          return;
+        }
+        if (fault.on === 'file-fsync') fail('file fsync');
         fs.fsyncSync(fd);
       },
-      closeSync: (fd) => { calls.push(dirHandles.has(fd) ? 'dir-close' : 'file-close'); fs.closeSync(fd); },
+      closeSync: (fd) => {
+        if (dirHandles.has(fd)) {
+          calls.push('dir-close');
+          if (fault.on === 'dir-close') fail('close');
+          return;
+        }
+        calls.push('file-close');
+        fs.closeSync(fd);
+      },
       renameSync: (from, to) => { calls.push('rename'); fs.renameSync(from, to); },
       unlinkSync: (target) => { calls.push('unlink'); fs.unlinkSync(target); },
     },
@@ -878,14 +923,14 @@ test('a durability failure can never be reported as proof_rebind_applied', () =>
   // roll back and report the failure, never emit an applied receipt.
   const files = { '/r/e.json': EVIDENCE, '/r/v.md': RICH_VERIFICATION };
   const originals = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, sha256(v)]));
-  const store: Record<string, string> = { ...files };
+  const store: Record<string, string> = pathKeyed(files);
   let durabilityFailed = false;
   const deps: RebindDeps = {
     exists: (p) => p in store,
     readFile: (p) => store[p],
     writeFile: (p, c) => {
       store[p] = c;
-      if (!durabilityFailed && p === '/r/e.json' && c !== EVIDENCE) {
+      if (!durabilityFailed && p === path.join('/r/e.json') && c !== EVIDENCE) {
         durabilityFailed = true;
         throw new Error('simulated directory fsync failure');
       }
@@ -909,12 +954,12 @@ test('a durability failure can never be reported as proof_rebind_applied', () =>
 
 test('restored_files and possibly_corrupted are disjoint and both come from the final checksum pass', () => {
   const files = { '/r/e.json': EVIDENCE, '/r/v.md': RICH_VERIFICATION };
-  const store: Record<string, string> = { ...files };
+  const store: Record<string, string> = pathKeyed(files);
   const deps: RebindDeps = {
     exists: (p) => p in store,
     readFile: (p) => store[p],
     // v.md's restore returns cleanly but leaves the wrong bytes.
-    writeFile: (p, c) => { store[p] = p === '/r/v.md' && c === RICH_VERIFICATION ? 'STILL CORRUPT' : c; },
+    writeFile: (p, c) => { store[p] = p === path.join('/r/v.md') && c === RICH_VERIFICATION ? 'STILL CORRUPT' : c; },
   };
 
   const result = rebindProofBundle(
@@ -937,7 +982,10 @@ test('restored_files and possibly_corrupted are disjoint and both come from the 
 });
 
 test('the recovery guidance is present as a section, not merely mentioned', () => {
-  const source = fs.readFileSync(path.join(process.cwd(), 'scripts', 'ops', 'proof-rebind.ts'), 'utf8');
+  // The checkout may carry CRLF (core.autocrlf on Windows); the committed source is LF.
+  const source = fs
+    .readFileSync(path.join(process.cwd(), 'scripts', 'ops', 'proof-rebind.ts'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const occurrences = (source.match(/PARTIAL-BUNDLE RECOVERY/g) ?? []).length;
   assert.ok(occurrences >= 2, 'must be both cross-referenced and present as a heading');
   const heading = source.indexOf(' * PARTIAL-BUNDLE RECOVERY\n * -----');
@@ -1127,8 +1175,8 @@ test('P1: the CLI always requests BOTH canonical artifacts, so a missing one ref
   let out = '';
   try {
     out = execFileSync(
-      'npx',
-      ['tsx', script, '--issue', 'UTV2-1592', '--merge-sha', MERGE, '--approved-head', HEAD],
+      process.execPath,
+      [TSX_CLI, script, '--issue', 'UTV2-1592', '--merge-sha', MERGE, '--approved-head', HEAD],
       { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: process.env.PATH ?? '' } },
     );
   } catch (error) {
@@ -1622,7 +1670,7 @@ test('P1: an issue ID that could escape the proof directory is refused by the CL
   for (const evil of ['../../../..', 'UTV2-1/../../..', './..']) {
     let out = '';
     try {
-      out = execFileSync('npx', ['tsx', script, '--issue', evil, '--merge-sha', MERGE, '--approved-head', HEAD],
+      out = execFileSync(process.execPath, [TSX_CLI, script, '--issue', evil, '--merge-sha', MERGE, '--approved-head', HEAD],
         { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: process.env.PATH ?? '' } });
     } catch (error) {
       out = (error as { stdout?: string }).stdout ?? '';
@@ -1957,7 +2005,7 @@ test('P1: --apply without a completed PR identity validation is refused BY THE C
   const run = (args: string[]): { code: string; errors: string[] } => {
     let out = '';
     try {
-      out = execFileSync('npx', ['tsx', script, ...args],
+      out = execFileSync(process.execPath, [TSX_CLI, script, ...args],
         { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: process.env.PATH ?? '' } });
     } catch (error) {
       out = (error as { stdout?: string }).stdout ?? '';
@@ -2370,7 +2418,7 @@ test('HARD GUARD: the CLI refuses --apply against a non-static bundle BEFORE ide
   const run = (args: string[]): { code: string; errors?: string[]; profile?: string | null } => {
     let out = '';
     try {
-      out = execFileSync('npx', ['tsx', script, ...args],
+      out = execFileSync(process.execPath, [TSX_CLI, script, ...args],
         { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: process.env.PATH ?? '' } });
     } catch (error) {
       out = (error as { stdout?: string }).stdout ?? '';

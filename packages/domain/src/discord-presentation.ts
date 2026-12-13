@@ -105,12 +105,32 @@ export function sourceTimestamp(value: unknown): string | undefined {
   const time = Date.parse(text);
   return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
-function mediaUrl(value: unknown): string | undefined {
+/**
+ * WORK-2026110302: the only hosts whose images an embed may show. A pure
+ * constant: adding a host is a reviewed code change, never configuration.
+ * `cms.nhl.bamgrid.com` is deliberately absent (it does not resolve in public DNS).
+ */
+export const DISCORD_MEDIA_HOST_ALLOWLIST: readonly string[] = Object.freeze([
+  'cdn.nba.com',
+  'img.mlbstatic.com',
+  'a.espncdn.com',
+  'assets.nhle.com',
+]);
+/**
+ * Returns the URL only when it is https, carries no credentials and is served
+ * by an allowlisted host. Anything else yields no image, so the embed falls
+ * back to its text brand instead of a broken or foreign image.
+ */
+export function allowedMediaUrl(value: unknown): string | undefined {
   const text = knownText(value);
   if (!text) return undefined;
   try {
     const url = new URL(text);
-    return url.protocol === 'https:' && !url.username && !url.password
+    return url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      DISCORD_MEDIA_HOST_ALLOWLIST.includes(url.hostname)
       ? text
       : undefined;
   } catch {
@@ -124,7 +144,7 @@ export function buildPresentationEmbed(
 ): PresentationEmbed {
   const description = knownText(input.description);
   const timestamp = sourceTimestamp(input.timestamp);
-  const thumbnailUrl = mediaUrl(input.thumbnailUrl);
+  const thumbnailUrl = allowedMediaUrl(input.thumbnailUrl);
   const fields = (input.fields ?? [])
     .flatMap((field) => {
       const name = knownText(field.name);
@@ -180,14 +200,31 @@ export interface PickPresentationInput {
   timestamp?: string | null | undefined;
   thumbnailUrl?: string | null | undefined;
 }
+/**
+ * The line belongs in the title only when the selection does not already state
+ * it, and never with an `@` (which reads as odds). Spreads keep their sign;
+ * totals and props show the bare number ("Over" + 27.5 -> "Over 27.5").
+ */
+function pickTitleLine(
+  selection: string | undefined,
+  market: unknown,
+  line: unknown,
+): string {
+  if (!finiteMetric(line)) return '';
+  const magnitude = String(Math.abs(line));
+  const stated = (selection?.match(/\d+(?:\.\d+)?/gu) ?? []).some(
+    (number) => Number(number) === Math.abs(line),
+  );
+  if (stated) return '';
+  const spread = /spread|handicap|run[\s_-]?line|puck[\s_-]?line/iu.test(knownText(market) ?? '');
+  return ` ${spread && line > 0 ? '+' : ''}${spread || line < 0 ? line : magnitude}`;
+}
 export function buildPickPresentation(
   family: 'official-pick' | 'pick-posted',
   input: PickPresentationInput,
 ): PresentationEmbed {
   const selection = knownText(input.selection);
-  const line = finiteMetric(input.line)
-    ? ` @ ${input.line > 0 ? '+' : ''}${input.line}`
-    : '';
+  const line = pickTitleLine(selection, input.market, input.line);
   const eventTime = sourceTimestamp(input.eventTime);
   return buildPresentationEmbed(family, {
     title: selection
