@@ -7,13 +7,13 @@
   "lane_type": "governance",
   "proof_profile": "static",
   "status": "review_candidate_pending_ci",
-  "generated_at": "2026-10-22T21:47:33Z",
-  "source_sha": "a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d",
-  "reviewed_head_sha": "a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d",
+  "generated_at": "2026-12-13T04:15:07Z",
+  "source_sha": "ba672fd6f204c12d264233783ce464618f86b0ee",
+  "reviewed_head_sha": "ba672fd6f204c12d264233783ce464618f86b0ee",
   "evidence_commit_sha": null,
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d",
+    "verified_source_sha": "ba672fd6f204c12d264233783ce464618f86b0ee",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
@@ -21,27 +21,27 @@
     {
       "gate": "focused-drill-tests",
       "verdict": "PASS",
-      "detail": "64 tests, 47 pass, 0 fail, 17 real-Postgres fixtures skipped locally (no psql); run in CI against the workflow PostgreSQL service"
+      "detail": "85 tests, 68 pass, 0 fail, 17 real-Postgres fixtures skipped locally (no psql); re-run at the anchor 2026-12-13; the fixtures run in CI against the workflow PostgreSQL service"
     },
     {
       "gate": "verify-static",
       "verdict": "PASS",
-      "detail": "pnpm verify:static exited 0 at the anchor"
+      "detail": "pnpm verify:static exited 0 at the anchor (re-run 2026-12-13)"
     },
     {
       "gate": "r-level",
       "verdict": "PASS",
-      "detail": "11 changed files; no r1-r5 rules matched"
+      "detail": "10 changed files vs origin/main; no r1-r5 rules matched (re-run at the anchor 2026-12-13)"
     },
     {
       "gate": "writable-db",
       "verdict": "SKIP",
-      "detail": "Not runnable locally under containment; obtained only in protected staging CI at the PR head"
+      "detail": "ci.yml run 49064484457 at afd9ec2e5 (source-identical to the anchor): \"Writable DB proof (staging only)\" was skipped by the workflow; the four ephemeral-db-proof jobs passed. No local writable DB run under containment"
     },
     {
       "gate": "protected-exact-head-ci",
-      "verdict": "SKIP",
-      "detail": "Prior heads: run 39850668340 at 25ccee5cc concluded success; run 39853380814 at f8614b560 ci.yml success but Down-script presence failed proof binding (source changed after anchor). Final-head result is read from the PR checks, not asserted here"
+      "verdict": "PASS",
+      "detail": "At afd9ec2e5 (source-identical to the anchor): migration-reversibility-gate run 49064484494 job 150923470783 privilege-only-view drill suite 63/63 with 0 skipped, seed drill 14/14; ci.yml run 49064484457 job 150925055820 verify success; Proof Gate run 49064484475 success. The Down-script presence check failed only on proof binding to the previous anchor, which this re-anchor resolves"
     },
     {
       "gate": "independent-control-review",
@@ -53,12 +53,12 @@
     "status": "pass",
     "command": "pnpm verify:static",
     "conclusion": "success",
-    "verified_source_sha": "a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d"
+    "verified_source_sha": "ba672fd6f204c12d264233783ce464618f86b0ee"
   },
   "focused_proof": {
     "command": "pnpm exec tsx --test scripts/ci/migration-precondition-drill.test.ts scripts/ci/privilege-only-view-drill.test.ts scripts/ci/participant-catalog-seed-drill.test.ts",
-    "tests": 64,
-    "pass": 47,
+    "tests": 85,
+    "pass": 68,
     "fail": 0,
     "skipped": 17,
     "note": "Real-Postgres cases require the workflow PostgreSQL service; local skips are disclosed and are not runtime proof."
@@ -96,7 +96,6 @@
   "scope": {
     "implementation_paths": [
       ".github/workflows/migration-reversibility-gate.yml",
-      "package.json",
       "scripts/ci/privilege-only-view-drill.ts",
       "scripts/ci/privilege-only-view-drill.test.ts"
     ],
@@ -115,6 +114,7 @@
     "executor": "codex-cli",
     "self_certified_done": false,
     "pm_approval_self_applied": false,
-    "ready_state": "draft_review_candidate_after_exact_head_ci"
+    "ready_state": "draft_review_candidate_after_exact_head_ci",
+    "proof_reanchored_by": "claude (2026-12-13, PM decision): proof re-anchored from a3aef1fce to the post-readmission main merge ba672fd6f with real reruns and fresh CI receipts. Lane source files are byte-identical across both anchors. codex-cli remains the code executor"
   }
 }

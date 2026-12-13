@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026102205
 
-Tier: T1. Verified source anchor: `a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d`.
+Tier: T1. Verified source anchor: `ba672fd6f204c12d264233783ce464618f86b0ee`.
 
 This lane adds a fail-closed alternate for migrations that only change one existing
 view's `security_invoker` option and table privileges. It does not modify PR #1775,
@@ -19,9 +19,11 @@ by the first protected workflow run. Existing
 `migration-precondition-drill.test.ts` and `participant-catalog-seed-drill.test.ts`
 remain unchanged and pass in the focused combined run.
 
+Re-anchor note (2026-12-13): readmission merged main into this branch at `ba672fd6f204c12d264233783ce464618f86b0ee`. The six lane source files are byte-identical at the old anchor `a3aef1fce` and the new one. Claude re-anchored the proof on the PM's decision; codex-cli remains the code executor.
+
 ## SHA Binding
 
-Verified source SHA: `a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d`
+Verified source SHA: `ba672fd6f204c12d264233783ce464618f86b0ee`
 
 Merge SHA: pending merge
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1776

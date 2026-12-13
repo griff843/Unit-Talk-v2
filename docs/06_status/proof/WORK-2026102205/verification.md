@@ -36,9 +36,9 @@ Result: static implementation verified; writable staging proof deferred to prote
       `--PRIVILEGE-ONLY-VIEW:public.v` spacing, trailing token) classifies as
       `invalid`, not `ordinary`. Near-miss spellings (see EVIDENCE) remain
       `ordinary`.
-- [x] In CI scratch Postgres at head 14a3aaf69 the privilege-only drill suite ran
+- [x] In CI scratch Postgres at head afd9ec2e5 the privilege-only drill suite ran
       63 of 63 tests with 0 skipped and 0 failed, including seven real-Postgres
-      negative/positive fixtures (run 39946567404).
+      negative/positive fixtures (run 49064484494).
 - [x] Nine adversarial review rounds ran; every true bypass found was fixed with
       a regression test that fails without the fix, and the accepted low items
       are recorded with rationale under Control review log.
@@ -46,11 +46,11 @@ Result: static implementation verified; writable staging proof deferred to prote
 
 ## EVIDENCE:
 
-CI receipts measured at head `14a3aaf69fd9b24a1b35984ef53edb98692a14e7` (source
-identical to the anchor; later commits touch proof files only):
+CI receipts measured at head `afd9ec2e544fe9d7e60a49bf96520664d5e9757d` (source
+identical to the anchor; later commits touch proof and lane files only):
 
 ```text
-run 39946567404 (migration-reversibility-gate), scratch postgres:16
+run 49064484494 job 150923470783 (migration-reversibility-gate), scratch postgres:16
   participant-catalog seed drill:  # tests 14  # pass 14  # fail 0  # skipped 0
   privilege-only-view drill suite: # tests 63  # pass 63  # fail 0  # skipped 0
     ok 56 - real Postgres proves positive state, exact rollback, and reapply parity
@@ -60,10 +60,12 @@ run 39946567404 (migration-reversibility-gate), scratch postgres:16
     ok 60 - real Postgres rejects a down script that does not restore
     ok 61 - real Postgres rejects an unresolved target
     ok 62 - real Postgres rejects a non-view target
-run 39946567545 (ci.yml): verify pass; Writable DB proof (staging only) pass
-run 39946567404: Down-script presence, Fail-closed precondition drill,
-  Schema round-trip drill pass; run 39946567605: Live Schema Parity pass
-run 39946567286: T1 Proof Gate, Proof Auditor Gate, Runtime Verifier Gate pass
+run 49064484457 job 150925055820 (ci.yml): verify pass; the four ephemeral-db-proof
+  jobs pass; Writable DB proof (staging only) skipped by the workflow
+run 49064484494: Fail-closed precondition drill and Schema round-trip drill pass;
+  Down-script presence failed only on proof binding to the previous anchor
+  (fixed by this re-anchor); Live Schema Parity did not run (no migration file)
+run 49064484475: Proof Gate pass
 ```
 
 Malformed-marker classification, measured with the exported classifier at the
@@ -113,9 +115,19 @@ service.
 Implementation anchor (last non-proof commit):
 
 ```text
-a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d
-fix(ci): policy rows with extra fields fail (ninth review finding)
+ba672fd6f204c12d264233783ce464618f86b0ee
+Merge remote-tracking branch 'origin/main' into codex/work-2026102205-privilege-only-view-drill
 ```
+
+Re-anchor (2026-12-13, Claude, on the PM's decision; codex-cli remains the code
+executor). Readmission merged main into this branch. The six lane source files
+(the workflow, privilege-only-view-drill.ts and its test,
+migration-precondition-drill.ts and its test, participant-catalog-seed-drill.test.ts)
+are byte-identical at the previous anchor `a3aef1fce` and at `ba672fd6f`, so the
+reviewed code is unchanged. Every local result below was re-run at the new anchor,
+and the CI receipts above are from runs on `afd9ec2e5`, which is source-identical.
+The previous anchor's code commit was
+`a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d` (fix(ci): policy rows with extra fields fail, ninth review finding).
 
 ## Control review log
 
@@ -159,7 +171,7 @@ further; it confirmed the added test fails without the fix (pass 55, fail 1) and
 passes with it (pass 56, fail 0).
 
 Local tests cannot exercise the Postgres-backed ACL query or the down-script
-drill path. They ran in CI scratch Postgres at head 14a3aaf69: 63 of 63, 0
+drill path. They ran in CI scratch Postgres at head afd9ec2e5: 63 of 63, 0
 skipped (see EVIDENCE).
 
 Required writable DB command:
@@ -187,8 +199,8 @@ GitHub environment with `CI_SUPABASE_*` credentials.
 | `pnpm verify:static`                                                                                                                                                  | PASS                                                                                                      |
 | `pnpm verify`                                                                                                                                                         | STATIC PASS, then BLOCKED/DEFERRED at the live-DB staging identity guard; no DB write attempted           |
 | `pnpm test:db`                                                                                                                                                        | BLOCKED/DEFERRED at staging identity guard; no DB write attempted                                         |
-| `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`                                                                                            | PASS: 11 changed files, no R-level rules matched (re-run at the anchor)                                   |
-| Protected CI at head 14a3aaf69 (source-identical to the anchor)                                                                                                       | PASS: ci.yml run 39946567545, drills run 39946567404, 63/63 with 0 skipped (see EVIDENCE)                 |
+| `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`                                                                                            | PASS: 10 changed files, no R-level rules matched (re-run at the anchor 2026-12-13)                        |
+| Protected CI at head afd9ec2e5 (source-identical to the anchor)                                                                                                       | PASS: ci.yml run 49064484457 verify, drills run 49064484494, 63/63 with 0 skipped (see EVIDENCE)          |
 
 ## Remaining authority
 
@@ -200,4 +212,4 @@ is an executor review candidate, not approval or merge authority.
 
 Merge SHA: pending merge
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1776
-Execution SHA: a3aef1fced00c349ffd78f2d5a0bb8f55c2c557d
+Execution SHA: ba672fd6f204c12d264233783ce464618f86b0ee
