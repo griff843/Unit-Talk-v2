@@ -323,7 +323,7 @@ export function checkpointMutationLockPath(issueId: string, dir: string = EXECUT
   return `${checkpointPath(issueId, dir)}.lock`;
 }
 
-class CheckpointMutationLockedError extends Error {
+export class CheckpointMutationLockedError extends Error {
   constructor(issueId: string) {
     super(`EXECUTION_STATE_LOCKED: another checkpoint transition is active for ${issueId}`);
     this.name = 'CheckpointMutationLockedError';
@@ -362,7 +362,7 @@ function readCheckpointLockOwner(lockPath: string): CheckpointMutationLockOwner 
  * share this lock, so clear can never delete an attempt created between its
  * active-state check and file removal.
  */
-function withCheckpointMutationLock<T>(issueId: string, dir: string, action: () => T): T {
+export function withCheckpointMutationLock<T>(issueId: string, dir: string, action: () => T): T {
   fs.mkdirSync(dir, { recursive: true });
   const lockPath = checkpointMutationLockPath(issueId, dir);
   const owner: CheckpointMutationLockOwner = {
@@ -1734,94 +1734,121 @@ export type RecordAuthorityReadmissionResult =
   | { ok: true; code: 'execution_checkpoint_readmitted'; checkpoint: ExecutionCheckpoint }
   | { ok: false; code: 'execution_checkpoint_readmission_refused'; reason: string };
 
+export interface RecordAuthorityReadmissionOptions {
+  dir?: string;
+  now?: Date;
+  executorEpochId?: string | null;
+  /** Injectable for the test that must fail the write part-way. */
+  write?: (checkpoint: ExecutionCheckpoint, dir: string) => void;
+}
+
+function refuseReadmission(reason: string): RecordAuthorityReadmissionResult {
+  return { ok: false, code: 'execution_checkpoint_readmission_refused', reason };
+}
+
+function readmissionInputError(
+  entry: Omit<AuthorityReadmission, 'recorded_at' | 'source'>,
+  options: RecordAuthorityReadmissionOptions,
+): string | null {
+  if (options.executorEpochId) return 're-admission is orchestrator-only; refused under an executor attempt identity';
+  if (!isSha(entry.authority_baseline_sha)) return 'the authority baseline must be a full 40-character Git SHA';
+  if (!entry.reason.trim() || !entry.authority.trim() || !entry.actor.trim()) {
+    return 're-admission requires a non-empty reason, authority and actor';
+  }
+  return null;
+}
+
 /**
- * Append a contract-amendment re-admission to an existing, idle checkpoint.
- * Exported for the amendment command; deliberately NOT a CLI command, so
- * authority can move only together with a recorded, committed amendment.
+ * The re-admission body, for a caller that ALREADY holds the checkpoint
+ * mutation lock for this issue (the amendment command holds it across its
+ * whole commit-and-re-admit sequence). Never call it without the lock.
+ */
+export function recordAuthorityReadmissionUnderLock(
+  issueId: string,
+  entry: Omit<AuthorityReadmission, 'recorded_at' | 'source'>,
+  options: RecordAuthorityReadmissionOptions = {},
+): RecordAuthorityReadmissionResult {
+  const refuse = refuseReadmission;
+  const inputError = readmissionInputError(entry, options);
+  if (inputError) return refuse(inputError);
+  const dir = options.dir ?? EXECUTION_CHECKPOINT_DIR;
+  try {
+    const presence = checkpointPresence(issueId, dir);
+    if (presence.kind !== 'idle') {
+      return refuse(
+        presence.kind === 'none'
+          ? `no execution state exists for ${issueId}`
+          : `execution state for ${issueId} is ${presence.kind}: ${presence.reason}`,
+      );
+    }
+    const nowIso = (options.now ?? new Date()).toISOString();
+    const recorded: AuthorityReadmission = {
+      source: 'contract-amendment',
+      authority_baseline_sha: entry.authority_baseline_sha,
+      reason: entry.reason.trim(),
+      authority: entry.authority.trim(),
+      actor: entry.actor.trim(),
+      recorded_at: nowIso,
+      ...(entry.contract_hash ? { contract_hash: entry.contract_hash } : {}),
+    };
+    const next = touch(
+      {
+        ...presence.checkpoint,
+        authority_readmissions: [...(presence.checkpoint.authority_readmissions ?? []), recorded],
+      },
+      nowIso,
+    );
+    // Snapshot and restore happen HERE, inside the mutation lock: only this
+    // call's own failed write is ever undone, so a restore can never erase
+    // another writer's state.
+    const files = [checkpointPath(issueId, dir), checkpointRecoveryPath(issueId, dir)];
+    const before = files.map((file) => (fs.existsSync(file) ? fs.readFileSync(file) : null));
+    try {
+      (options.write ?? writeCheckpoint)(next, dir);
+    } catch (error) {
+      const unrestored: string[] = [];
+      files.forEach((file, index) => {
+        try {
+          const bytes = before[index];
+          if (bytes === null || bytes === undefined) fs.rmSync(file, { force: true });
+          else fs.writeFileSync(file, bytes);
+          fs.rmSync(`${file}.tmp-${process.pid}`, { force: true });
+        } catch {
+          unrestored.push(file);
+        }
+      });
+      const message = error instanceof Error ? error.message : String(error);
+      return refuse(
+        unrestored.length === 0
+          ? `persisting the re-admission failed (${message}); the checkpoint was restored`
+          : `persisting the re-admission failed (${message}); could NOT restore ${unrestored.join(', ')}`,
+      );
+    }
+    return { ok: true, code: 'execution_checkpoint_readmitted', checkpoint: next };
+  } catch (error) {
+    return refuse(`re-admission failed before writing: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * Append a contract-amendment re-admission to an existing, idle checkpoint,
+ * taking the checkpoint mutation lock. Exported for orchestrator use;
+ * deliberately NOT a CLI command, so authority can move only together with a
+ * recorded, committed amendment.
  */
 export function recordAuthorityReadmission(
   issueId: string,
   entry: Omit<AuthorityReadmission, 'recorded_at' | 'source'>,
-  options: {
-    dir?: string;
-    now?: Date;
-    executorEpochId?: string | null;
-    /** Injectable for the test that must fail the write part-way. */
-    write?: (checkpoint: ExecutionCheckpoint, dir: string) => void;
-  } = {},
+  options: RecordAuthorityReadmissionOptions = {},
 ): RecordAuthorityReadmissionResult {
-  const refuse = (reason: string): RecordAuthorityReadmissionResult => ({
-    ok: false,
-    code: 'execution_checkpoint_readmission_refused',
-    reason,
-  });
-  if (options.executorEpochId) return refuse('re-admission is orchestrator-only; refused under an executor attempt identity');
-  if (!isSha(entry.authority_baseline_sha)) return refuse('the authority baseline must be a full 40-character Git SHA');
-  if (!entry.reason.trim() || !entry.authority.trim() || !entry.actor.trim()) {
-    return refuse('re-admission requires a non-empty reason, authority and actor');
-  }
+  const inputError = readmissionInputError(entry, options);
+  if (inputError) return refuseReadmission(inputError);
   const dir = options.dir ?? EXECUTION_CHECKPOINT_DIR;
   try {
-    return withCheckpointMutationLock(issueId, dir, () => {
-      const presence = checkpointPresence(issueId, dir);
-      if (presence.kind !== 'idle') {
-        return refuse(
-          presence.kind === 'none'
-            ? `no execution state exists for ${issueId}`
-            : `execution state for ${issueId} is ${presence.kind}: ${presence.reason}`,
-        );
-      }
-      const nowIso = (options.now ?? new Date()).toISOString();
-      const recorded: AuthorityReadmission = {
-        source: 'contract-amendment',
-        authority_baseline_sha: entry.authority_baseline_sha,
-        reason: entry.reason.trim(),
-        authority: entry.authority.trim(),
-        actor: entry.actor.trim(),
-        recorded_at: nowIso,
-        ...(entry.contract_hash ? { contract_hash: entry.contract_hash } : {}),
-      };
-      const next = touch(
-        {
-          ...presence.checkpoint,
-          authority_readmissions: [...(presence.checkpoint.authority_readmissions ?? []), recorded],
-        },
-        nowIso,
-      );
-      // Snapshot and restore happen HERE, inside the mutation lock: only this
-      // call's own failed write is ever undone, so a restore can never erase
-      // another writer's state.
-      const files = [checkpointPath(issueId, dir), checkpointRecoveryPath(issueId, dir)];
-      const before = files.map((file) => (fs.existsSync(file) ? fs.readFileSync(file) : null));
-      try {
-        (options.write ?? writeCheckpoint)(next, dir);
-      } catch (error) {
-        const unrestored: string[] = [];
-        files.forEach((file, index) => {
-          try {
-            const bytes = before[index];
-            if (bytes === null || bytes === undefined) fs.rmSync(file, { force: true });
-            else fs.writeFileSync(file, bytes);
-            fs.rmSync(`${file}.tmp-${process.pid}`, { force: true });
-          } catch {
-            unrestored.push(file);
-          }
-        });
-        const message = error instanceof Error ? error.message : String(error);
-        return refuse(
-          unrestored.length === 0
-            ? `persisting the re-admission failed (${message}); the checkpoint was restored`
-            : `persisting the re-admission failed (${message}); could NOT restore ${unrestored.join(', ')}`,
-        );
-      }
-      return { ok: true, code: 'execution_checkpoint_readmitted', checkpoint: next };
-    });
+    return withCheckpointMutationLock(issueId, dir, () => recordAuthorityReadmissionUnderLock(issueId, entry, options));
   } catch (error) {
-    if (error instanceof CheckpointMutationLockedError) return refuse(error.message);
-    // Anything else thrown before a write (for example acquiring the lock)
-    // touched no checkpoint state; report it as a refusal so the caller can
-    // roll back its own work without touching the checkpoint.
-    return refuse(`re-admission failed before writing: ${error instanceof Error ? error.message : String(error)}`);
+    if (error instanceof CheckpointMutationLockedError) return refuseReadmission(error.message);
+    return refuseReadmission(`re-admission failed before writing: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

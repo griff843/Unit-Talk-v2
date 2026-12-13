@@ -12,9 +12,11 @@ import {
 import { assertStagingTarget } from '../ci/assert-staging-target.js';
 import { validateExecutionCwd } from './lane-execution.js';
 import {
+  CheckpointMutationLockedError,
   EXECUTION_CHECKPOINT_DIR,
   checkpointPresence,
-  recordAuthorityReadmission,
+  recordAuthorityReadmissionUnderLock,
+  withCheckpointMutationLock,
 } from './execution-checkpoint.js';
 import {
   ROOT,
@@ -1762,7 +1764,7 @@ export interface AmendTaskContractInput {
   /** Injectable for tests that must fail one root's write. */
   writeFile?: (target: string, content: string) => void;
   /** Injectable for the test that must fail the re-admission after the commit. */
-  recordReadmission?: typeof recordAuthorityReadmission;
+  recordReadmission?: typeof recordAuthorityReadmissionUnderLock;
 }
 
 function shortHash(value: string): string {
@@ -1951,83 +1953,95 @@ export function amendTaskContract(
     );
   };
 
-  // The checkpoint is checked BEFORE anything is written: an amendment to a
-  // lane with live execution state must also re-admit validation authority,
-  // and must not race an open attempt.
+  // The whole sequence -- state check, sync writes, commit, re-admission and
+  // any rollback -- runs under the lane's checkpoint mutation lock, the same
+  // lock beginAttempt takes. No executor attempt can start in between, so none
+  // can bind the amendment commit as its baseline while a rollback may still
+  // remove that commit.
   const checkpointDir = input.checkpointDir ?? EXECUTION_CHECKPOINT_DIR;
-  const presence = checkpointPresence(issueId, checkpointDir);
-  if (presence.kind === 'unreadable') {
-    return refuse(`execution state for ${issueId} is unreadable (${presence.reason}); refusing to amend without re-admitting authority`);
-  }
-  if (presence.kind === 'active') {
-    return refuse(`an executor attempt is open for ${issueId} (${presence.reason}); amend only between attempts`);
-  }
-
   try {
-    for (const plan of plans) {
-      fs.mkdirSync(path.dirname(plan.syncPath), { recursive: true });
-      writeFile(plan.syncPath, plan.after);
-    }
+    return withCheckpointMutationLock(issueId, checkpointDir, (): AmendTaskContractResult => {
+      // The checkpoint is checked BEFORE anything is written: an amendment to a
+      // lane with live execution state must also re-admit validation authority,
+      // and must not race an open attempt.
+      const presence = checkpointPresence(issueId, checkpointDir);
+      if (presence.kind === 'unreadable') {
+        return refuse(`execution state for ${issueId} is unreadable (${presence.reason}); refusing to amend without re-admitting authority`);
+      }
+      if (presence.kind === 'active') {
+        return refuse(`an executor attempt is open for ${issueId} (${presence.reason}); amend only between attempts`);
+      }
+
+      try {
+        for (const plan of plans) {
+          fs.mkdirSync(path.dirname(plan.syncPath), { recursive: true });
+          writeFile(plan.syncPath, plan.after);
+        }
+      } catch (error) {
+        return rollback(`writing the amended sync records failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+
+      const message =
+        `chore(lanes): amend ${issueId} task contract ` +
+        `(${shortHash(previous.contract_hash)} -> ${shortHash(contract.contract_hash)})\n\n` +
+        `Reason: ${amendment.reason}\nAuthority: ${amendment.authority}\nActor: ${amendment.actor}\n` +
+        `Source: ${workPath} at ${manifest.branch}@${head.stdout}\n`;
+      const added = git(laneRoot, ['add', '--', syncRel]);
+      const commit = added.ok ? git(laneRoot, ['commit', '--only', '-m', message, '--', syncRel]) : added;
+      if (!commit.ok) {
+        return rollback(`committing the amended ${syncRel} failed: ${commit.stderr || commit.stdout}`);
+      }
+      const commitSha = git(laneRoot, ['rev-parse', 'HEAD']).stdout;
+
+      let authorityReadmission: 'recorded' | 'no_checkpoint' = 'no_checkpoint';
+      if (presence.kind === 'idle') {
+        // The checkpoint itself is never written here. The re-admission checks
+        // state, writes and (on its own failed write) restores; this command only
+        // undoes its own commit and sync records on any failure.
+        let failure: string | null = null;
+        try {
+          const readmitted = (input.recordReadmission ?? recordAuthorityReadmissionUnderLock)(
+            issueId,
+            {
+              authority_baseline_sha: commitSha,
+              reason: amendment.reason,
+              authority: amendment.authority,
+              actor: amendment.actor,
+              contract_hash: contract.contract_hash,
+            },
+            { dir: checkpointDir, now: input.now },
+          );
+          if (!readmitted.ok) failure = readmitted.reason;
+        } catch (error) {
+          failure = `threw: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        if (failure !== null) {
+          // Undo the amendment commit: an amended contract that validation would
+          // not use is exactly the silent divergence this command exists to end.
+          git(laneRoot, ['reset', '-q', '--soft', 'HEAD~1']);
+          return rollback(`recording the authority re-admission failed (${failure}); the amendment commit was undone`);
+        }
+        authorityReadmission = 'recorded';
+      }
+
+      return {
+        ok: true,
+        code: 'task_contract_amended',
+        issue_id: issueId,
+        previous_contract_hash: previous.contract_hash,
+        contract_hash: contract.contract_hash,
+        commit_sha: commitSha,
+        roots,
+        amendment,
+        authority_readmission: authorityReadmission,
+      };
+    });
   } catch (error) {
-    return rollback(`writing the amended sync records failed: ${error instanceof Error ? error.message : String(error)}`);
-  }
-
-  const message =
-    `chore(lanes): amend ${issueId} task contract ` +
-    `(${shortHash(previous.contract_hash)} -> ${shortHash(contract.contract_hash)})\n\n` +
-    `Reason: ${amendment.reason}\nAuthority: ${amendment.authority}\nActor: ${amendment.actor}\n` +
-    `Source: ${workPath} at ${manifest.branch}@${head.stdout}\n`;
-  const added = git(laneRoot, ['add', '--', syncRel]);
-  const commit = added.ok ? git(laneRoot, ['commit', '--only', '-m', message, '--', syncRel]) : added;
-  if (!commit.ok) {
-    return rollback(`committing the amended ${syncRel} failed: ${commit.stderr || commit.stdout}`);
-  }
-  const commitSha = git(laneRoot, ['rev-parse', 'HEAD']).stdout;
-
-  let authorityReadmission: 'recorded' | 'no_checkpoint' = 'no_checkpoint';
-  if (presence.kind === 'idle') {
-    // The checkpoint itself is never written here. recordAuthorityReadmission
-    // checks state, writes and (on its own failed write) restores, all inside
-    // the shared checkpoint mutation lock; another writer's state is never
-    // overwritten. On any failure this command only undoes its own commit and
-    // sync records.
-    let failure: string | null = null;
-    try {
-      const readmitted = (input.recordReadmission ?? recordAuthorityReadmission)(
-        issueId,
-        {
-          authority_baseline_sha: commitSha,
-          reason: amendment.reason,
-          authority: amendment.authority,
-          actor: amendment.actor,
-          contract_hash: contract.contract_hash,
-        },
-        { dir: checkpointDir, now: input.now },
-      );
-      if (!readmitted.ok) failure = readmitted.reason;
-    } catch (error) {
-      failure = `threw: ${error instanceof Error ? error.message : String(error)}`;
+    if (error instanceof CheckpointMutationLockedError) {
+      return refuse(`another execution-state transition is active for ${issueId} (${error.message}); nothing written`);
     }
-    if (failure !== null) {
-      // Undo the amendment commit: an amended contract that validation would
-      // not use is exactly the silent divergence this command exists to end.
-      git(laneRoot, ['reset', '-q', '--soft', 'HEAD~1']);
-      return rollback(`recording the authority re-admission failed (${failure}); the amendment commit was undone`);
-    }
-    authorityReadmission = 'recorded';
+    throw error;
   }
-
-  return {
-    ok: true,
-    code: 'task_contract_amended',
-    issue_id: issueId,
-    previous_contract_hash: previous.contract_hash,
-    contract_hash: contract.contract_hash,
-    commit_sha: commitSha,
-    roots,
-    amendment,
-    authority_readmission: authorityReadmission,
-  };
 }
 
 /**
