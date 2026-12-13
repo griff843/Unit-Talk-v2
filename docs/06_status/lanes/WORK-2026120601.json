@@ -30,9 +30,9 @@
     "docs/06_status/proof/WORK-2026120601/verification.md",
     "docs/06_status/proof/WORK-2026120601/model-routing.json"
   ],
-  "status": "parked",
+  "status": "started",
   "started_at": "2026-12-13T04:15:58.208Z",
-  "heartbeat_at": "2026-12-13T04:34:35.011Z",
+  "heartbeat_at": "2026-12-13T08:19:54.420Z",
   "closed_at": null,
   "blocked_by": [
     "WORK-2026121255"
