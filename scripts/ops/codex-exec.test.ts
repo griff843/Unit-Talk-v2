@@ -14,6 +14,7 @@ import {
   findCodexRollouts,
   observeModelRouting,
   observePullRequest,
+  originalAdmissionBaseline,
   resolveCodexExecutionPacket,
   resolveExecModelRouting,
 } from './codex-exec.js';
@@ -24,6 +25,7 @@ import {
   finishAttempt,
   recordPhaseComplete,
   readCheckpoint,
+  reconstructRejectedEpoch,
   resolveExecutionTimeout,
   type ExecutionStateIdentity,
 } from './execution-checkpoint.js';
@@ -1809,4 +1811,102 @@ test('phase-complete from a separate lane repository writes into the launch chec
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121255: a reconstructed rejected epoch is a re-admission point.
+// ---------------------------------------------------------------------------
+
+function reconstructInto(
+  repo: { dir: string; checkpointDir: string },
+  issueId: string,
+  rejected: string,
+  authorityBaseline: string,
+): void {
+  const result = reconstructRejectedEpoch({
+    issueId,
+    branch: 'main',
+    worktree: repo.dir,
+    rejectedHeadSha: rejected,
+    authorityBaselineSha: authorityBaseline,
+    headsVerifiedOnLaneBranch: true,
+    findings: [{ id: 'pm-1', phase: 'verify', summary: 'widen the scope to scripts/' }],
+    findingsFileSha256: 'd'.repeat(64),
+    reason: 'checkpoint lost',
+    authority: 'PM ruling',
+    actor: 'orchestrator-test',
+    executorEpochId: null,
+    dir: repo.checkpointDir,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+}
+
+function reworkAndChangeScripts(repo: { dir: string; checkpointDir: string }, issueId: string) {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo.dir, encoding: 'utf8' }).stdout.trim();
+  const rework = beginAttempt({
+    kind: 'rework', issueId, rejectedHeadSha: head,
+    objectiveIdentity: `${issueId}:main`, findingsIdentity: 'pm-1', authority: 'codex-exec',
+    timeoutPolicy: resolveExecutionTimeout({ tier: 'T1', reasoningEffort: 'high', phase: 'implement' }),
+    dir: repo.checkpointDir,
+  });
+  completeSuccessPhases(issueId, repo.checkpointDir, rework.identity);
+  commitTruthFile(repo.dir, 'scripts/source-change.ts', 'export const changed = true;\n');
+  return evaluateExecutionTruth({
+    issueId, cwd: repo.dir, checkpointDir: repo.checkpointDir, stateIdentity: rework.identity,
+  });
+}
+
+test('WORK-2026121255 AC7: rework from a reconstructed epoch is validated against authority at the reconstruction head', () => {
+  const issueId = 'UTV2-1711';
+  for (const baselineAt of ['reconstruction-head', 'rejected-head'] as const) {
+    // The rejected head admits only docs/**; the orchestrator's amendment at H widens scope to scripts/**.
+    const repo = initTruthRepo({ scope: ['docs/**'] });
+    try {
+      const amendedHead = commitTruthFile(
+        repo.dir,
+        `docs/06_status/lanes/${issueId}.json`,
+        `${JSON.stringify({ issue_id: issueId, file_scope_lock: ['scripts/**'], expected_proof_paths: [] }, null, 2)}\n`,
+      );
+      reconstructInto(repo, issueId, repo.baseline, baselineAt === 'reconstruction-head' ? amendedHead : repo.baseline);
+      const verdict = reworkAndChangeScripts(repo, issueId);
+      if (baselineAt === 'reconstruction-head') {
+        assert.equal(verdict.code, 'SUCCESS', 'the amended authority at the reconstruction head admits scripts/');
+        assert.equal(verdict.source_files_changed, 1);
+      } else {
+        // Negative control: reading authority at the rejected head would reject the same work.
+        assert.equal(verdict.code, 'REWORK_NO_SOURCE_CHANGE');
+        assert.equal(verdict.source_files_changed, 0);
+      }
+    } finally {
+      fs.rmSync(repo.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('WORK-2026121255: originalAdmissionBaseline keeps the first fresh epoch unless an orchestrator reconstruction re-admitted', () => {
+  const sha = (c: string) => c.repeat(40);
+  const epoch = (mode: 'fresh' | 'rework', base: string) => ({ mode, implementation_baseline_sha: base });
+  const recon = (base: string) => ({ authority_baseline_sha: base });
+  const plain = { prior_epochs: [{ epoch: epoch('fresh', sha('1')) }], epoch: epoch('rework', sha('2')) };
+  assert.equal(originalAdmissionBaseline(plain as never), sha('1'));
+  const current = { prior_epochs: [], epoch: epoch('fresh', sha('3')), reconstruction: recon(sha('4')) };
+  assert.equal(originalAdmissionBaseline(current as never), sha('4'));
+  const archived = {
+    prior_epochs: [{ epoch: epoch('fresh', sha('3')), reconstruction: recon(sha('4')) }],
+    epoch: epoch('rework', sha('5')),
+  };
+  assert.equal(originalAdmissionBaseline(archived as never), sha('4'));
+  const latestWins = {
+    prior_epochs: [
+      { epoch: epoch('fresh', sha('3')), reconstruction: recon(sha('4')) },
+      { epoch: epoch('rework', sha('5')), reconstruction: recon(sha('6')) },
+    ],
+    epoch: epoch('rework', sha('7')),
+  };
+  assert.equal(originalAdmissionBaseline(latestWins as never), sha('6'));
+  assert.throws(
+    () => originalAdmissionBaseline({ prior_epochs: [], epoch: epoch('fresh', sha('3')), reconstruction: recon('short') } as never),
+    /valid authority baseline/u,
+  );
+  assert.throws(() => originalAdmissionBaseline({ prior_epochs: [], epoch: epoch('rework', sha('3')) } as never), /original admission epoch/u);
 });

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
@@ -1684,6 +1685,270 @@ export function persistTaskContractToRoots(
   }
 }
 
+// ---------------------------------------------------------------------------
+// WORK-2026121255: recorded task-contract amendment.
+//
+// Resolution is first-valid-wins and never recaptures, which is what keeps an
+// executor's work order stable under it. The cost was that a started lane had
+// no sanctioned way to change its contract at all: an amendment committed to
+// the lane's own work order was silently ignored, and the only remaining route
+// was a hand edit of the sync record (refused; WORK-2026121220 had to be
+// superseded instead). This is the one explicit, orchestrator-only, audited
+// path. It never runs implicitly.
+// ---------------------------------------------------------------------------
+
+export interface TaskContractAmendment {
+  amended_at: string;
+  previous_contract_hash: string;
+  contract_hash: string;
+  previous_description_sha256: string;
+  description_sha256: string;
+  source_ref: { branch: string; commit_sha: string; path: string };
+  reason: string;
+  authority: string;
+  actor: string;
+}
+
+export type AmendTaskContractResult =
+  | {
+      ok: true;
+      code: 'task_contract_amended';
+      issue_id: string;
+      previous_contract_hash: string;
+      contract_hash: string;
+      commit_sha: string;
+      roots: string[];
+      amendment: TaskContractAmendment;
+    }
+  | {
+      ok: false;
+      code: 'task_contract_amend_refused' | 'task_contract_amend_noop';
+      issue_id: string;
+      message: string;
+    };
+
+export type AmendGitRunner = (
+  cwd: string,
+  args: string[],
+) => { ok: boolean; stdout: string; stderr: string };
+
+const defaultAmendGit: AmendGitRunner = (cwd, args) => {
+  const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+  return {
+    ok: result.status === 0,
+    stdout: (result.stdout ?? '').trim(),
+    stderr: (result.stderr ?? '').trim(),
+  };
+};
+
+export interface AmendTaskContractInput {
+  reason: string;
+  authority: string;
+  actor: string;
+  /** The caller's executor attempt identity, if any. An executor may not amend its own work order. */
+  executorEpochId?: string | null;
+  root?: string;
+  now?: Date;
+  git?: AmendGitRunner;
+}
+
+function shortHash(value: string): string {
+  return value.slice(0, 12);
+}
+
+/** Append one amendment record and the new contract to a root's own sync record. */
+export function syncContentWithAmendment(
+  existingContent: string,
+  issueId: string,
+  contract: TaskContract,
+  amendment: TaskContractAmendment,
+): string {
+  const parsed = parseYaml(existingContent) as Record<string, unknown> | null;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`sync record for ${issueId} is malformed`);
+  }
+  const prior = parsed['task_contract_amendments'];
+  if (prior !== undefined && !Array.isArray(prior)) {
+    throw new Error(`sync record for ${issueId} has a malformed task_contract_amendments history`);
+  }
+  const withContract = parseYaml(
+    buildSyncYmlWithTaskContract(issueId, contract, existingContent),
+  ) as Record<string, unknown>;
+  return stringifyYaml({
+    ...withContract,
+    task_contract_amendments: [...((prior as unknown[] | undefined) ?? []), amendment],
+  });
+}
+
+/**
+ * Recapture a started lane's task contract from its repo-owned work order as
+ * COMMITTED at the lane worktree's branch head, persist it to the control and
+ * lane roots with an append-only amendment record, and commit the lane's sync
+ * record so the amended contract is what `codex-exec` reads at its next epoch
+ * baseline. Fails closed, writing nothing, on every ambiguity.
+ */
+export function amendTaskContract(
+  manifest: LaneManifest,
+  input: AmendTaskContractInput,
+): AmendTaskContractResult {
+  const issueId = manifest.issue_id;
+  const root = input.root ?? ROOT;
+  const git = input.git ?? defaultAmendGit;
+  const refuse = (message: string): AmendTaskContractResult => ({
+    ok: false,
+    code: 'task_contract_amend_refused',
+    issue_id: issueId,
+    message,
+  });
+
+  if (input.executorEpochId) {
+    return refuse('a task contract amendment is orchestrator-only; refused under an executor attempt identity');
+  }
+  if (!input.reason.trim()) return refuse('--reason is required and must be non-empty');
+  if (!input.authority.trim()) return refuse('--authority is required and must be non-empty');
+  if (!input.actor.trim()) return refuse('an actor is required and must be non-empty');
+  if (!/^WORK-\d+$/u.test(issueId)) {
+    return refuse(`${issueId} is not a repo-owned WORK- identity; only a repo-owned work order can be amended`);
+  }
+
+  const laneCwd = manifest.execution_location?.cwd ?? manifest.worktree_path;
+  if (!laneCwd) return refuse(`lane ${issueId} has no worktree`);
+  const laneRoot = path.isAbsolute(laneCwd) ? laneCwd : path.resolve(root, laneCwd);
+  if (path.resolve(laneRoot) === path.resolve(root) || !fs.existsSync(laneRoot)) {
+    return refuse(`lane worktree ${laneRoot} does not exist`);
+  }
+
+  const branch = git(laneRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (!branch.ok || branch.stdout !== manifest.branch) {
+    return refuse(
+      `lane worktree is on ${branch.ok ? branch.stdout : '(unknown)'}, not the lane branch ${manifest.branch}`,
+    );
+  }
+  const head = git(laneRoot, ['rev-parse', 'HEAD']);
+  if (!head.ok || !/^[0-9a-f]{40}$/u.test(head.stdout)) {
+    return refuse('cannot resolve the lane branch head');
+  }
+
+  const workPath = `.ops/work/${issueId}.md`;
+  const syncRel = `.ops/sync/${issueId}.yml`;
+  const syncDirty = git(laneRoot, ['status', '--porcelain', '--', syncRel]);
+  if (!syncDirty.ok || syncDirty.stdout !== '') {
+    return refuse(`${syncRel} has uncommitted changes in the lane worktree; commit or discard them first`);
+  }
+
+  const branchBlob = git(laneRoot, ['rev-parse', '--verify', '--quiet', `HEAD:${workPath}`]);
+  if (!branchBlob.ok || !branchBlob.stdout) {
+    return refuse(`${workPath} is not committed at the lane branch head ${shortHash(head.stdout)}`);
+  }
+  const originBlob = git(laneRoot, ['rev-parse', '--verify', '--quiet', `origin/main:${workPath}`]);
+  if (originBlob.ok && originBlob.stdout && originBlob.stdout !== branchBlob.stdout) {
+    return refuse(
+      `${workPath} at the lane branch head (blob ${shortHash(branchBlob.stdout)}) differs from origin/main ` +
+        `(blob ${shortHash(originBlob.stdout)}); reconcile the work order before amending`,
+    );
+  }
+  const committed = git(laneRoot, ['show', `HEAD:${workPath}`]);
+  if (!committed.ok || !committed.stdout.trim()) {
+    return refuse(`${workPath} at the lane branch head is empty or unreadable`);
+  }
+
+  const roots = [laneRoot, root];
+  const found = roots
+    .map((candidate) => ({ root: candidate, contract: readValidTaskContractAt(candidate, issueId) }))
+    .filter((entry): entry is { root: string; contract: TaskContract } => entry.contract !== null);
+  if (found.length === 0) {
+    return refuse(`lane ${issueId} has no captured task contract to amend`);
+  }
+  if (new Set(found.map((entry) => entry.contract.contract_hash)).size > 1) {
+    return refuse(
+      `lane ${issueId} has conflicting valid task contracts: ` +
+        found.map((entry) => `${entry.root} ${entry.contract.contract_hash}`).join(' vs '),
+    );
+  }
+  const previous = found[0]!.contract;
+
+  const description = committed.stdout;
+  const titleMatch = description.match(/^#\s+(.+)$/mu);
+  const amendedAt = (input.now ?? new Date()).toISOString();
+  const contract = buildTaskContract(
+    {
+      identifier: issueId,
+      title: titleMatch ? titleMatch[1]!.trim() : issueId,
+      url: `file:${relativeWorkPath(issueId)}`,
+      description,
+    },
+    amendedAt,
+    'local-description',
+  );
+  if (contract.source.description_sha256 === previous.source.description_sha256) {
+    return {
+      ok: false,
+      code: 'task_contract_amend_noop',
+      issue_id: issueId,
+      message: `the committed work order is identical to the captured contract (${shortHash(previous.contract_hash)}); nothing to amend`,
+    };
+  }
+
+  const amendment: TaskContractAmendment = {
+    amended_at: amendedAt,
+    previous_contract_hash: previous.contract_hash,
+    contract_hash: contract.contract_hash,
+    previous_description_sha256: previous.source.description_sha256,
+    description_sha256: contract.source.description_sha256,
+    source_ref: { branch: manifest.branch, commit_sha: head.stdout, path: workPath },
+    reason: input.reason.trim(),
+    authority: input.authority.trim(),
+    actor: input.actor.trim(),
+  };
+
+  // Compute every root's new content before writing any, so a malformed record
+  // anywhere refuses with nothing written.
+  const plans = roots.map((candidate) => {
+    const syncPath = path.join(candidate, '.ops', 'sync', `${issueId}.yml`);
+    const before = fs.existsSync(syncPath) ? fs.readFileSync(syncPath, 'utf8') : null;
+    const base =
+      before ??
+      buildSyncYmlWithTaskContract(issueId, previous);
+    return { syncPath, before, after: syncContentWithAmendment(base, issueId, contract, amendment) };
+  });
+
+  const restore = (): void => {
+    for (const plan of plans) {
+      if (plan.before === null) fs.rmSync(plan.syncPath, { force: true });
+      else fs.writeFileSync(plan.syncPath, plan.before, 'utf8');
+    }
+  };
+
+  for (const plan of plans) {
+    fs.mkdirSync(path.dirname(plan.syncPath), { recursive: true });
+    fs.writeFileSync(plan.syncPath, plan.after, 'utf8');
+  }
+
+  const message =
+    `chore(lanes): amend ${issueId} task contract ` +
+    `(${shortHash(previous.contract_hash)} -> ${shortHash(contract.contract_hash)})\n\n` +
+    `Reason: ${amendment.reason}\nAuthority: ${amendment.authority}\nActor: ${amendment.actor}\n` +
+    `Source: ${workPath} at ${manifest.branch}@${head.stdout}\n`;
+  const added = git(laneRoot, ['add', '--', syncRel]);
+  const commit = added.ok ? git(laneRoot, ['commit', '--only', '-m', message, '--', syncRel]) : added;
+  if (!commit.ok) {
+    restore();
+    return refuse(`committing the amended ${syncRel} failed, nothing kept: ${commit.stderr || commit.stdout}`);
+  }
+  const commitSha = git(laneRoot, ['rev-parse', 'HEAD']);
+
+  return {
+    ok: true,
+    code: 'task_contract_amended',
+    issue_id: issueId,
+    previous_contract_hash: previous.contract_hash,
+    contract_hash: contract.contract_hash,
+    commit_sha: commitSha.stdout,
+    roots,
+    amendment,
+  };
+}
+
 /**
  * Executor-facing compatibility path. A pre-contract lane captures exactly one
  * authoritative snapshot at dispatch time, persists it in the control checkout
@@ -2200,12 +2465,25 @@ function packetTimestamp(): string {
 }
 
 function main(): void {
-  const { positionals, bools } = parseArgs(process.argv.slice(2));
+  const { positionals, bools, flags } = parseArgs(process.argv.slice(2));
   const issueId = positionals[0];
   if (!issueId) {
     throw new Error(
-      'Usage: npx tsx scripts/ops/execution-packet.ts <ISSUE-ID> [--enforce-cwd]',
+      'Usage: npx tsx scripts/ops/execution-packet.ts <ISSUE-ID> [--enforce-cwd] | ' +
+        '<WORK-ID> --amend-contract --reason "<why>" --authority "<approval ref>" [--actor <who>]',
     );
+  }
+
+  if (bools.has('amend-contract') || flags.has('amend-contract')) {
+    const result = amendTaskContract(readManifest(issueId), {
+      reason: flags.get('reason')?.at(-1) ?? '',
+      authority: flags.get('authority')?.at(-1) ?? '',
+      actor: flags.get('actor')?.at(-1) ?? `operator@${os.hostname() || 'unknown'}`,
+      executorEpochId: process.env['UNIT_TALK_EXECUTION_EPOCH_ID'] ?? null,
+    });
+    emitJson(result);
+    process.exitCode = result.ok ? 0 : 1;
+    return;
   }
 
   // A newly admitted lane has no captured contract yet, so the strict packet

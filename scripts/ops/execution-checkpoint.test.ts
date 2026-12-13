@@ -28,7 +28,10 @@ import {
   finishAttempt as finishAttemptWithIdentity,
   nextPhaseAfter,
   readCheckpoint,
+  parseReconstructFindings,
   readCheckpointState,
+  reconstructRejectedEpoch,
+  resolveReconstructionHeads,
   recordFinding as recordFindingWithIdentity,
   recordHeartbeat as recordHeartbeatWithIdentity,
   recordPendingActions as recordPendingActionsWithIdentity,
@@ -1188,5 +1191,240 @@ test('the clear CLI refuses under an executor attempt identity when the checkpoi
     assert.equal(readCheckpointState(issueId, dir).ok, false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121255: reconstruct a lost rejected epoch, then rework from it.
+// The fixture finding is the open PM finding on PR #1899 at 60ac5d3.
+// ---------------------------------------------------------------------------
+
+const RECON_ID = 'WORK-2026099956';
+const RECON_REJECTED = 'a'.repeat(40);
+const RECON_HEAD = 'b'.repeat(40);
+const PR1899_FINDINGS_FILE = JSON.stringify({
+  schema: 'rework-findings/v1',
+  findings: [
+    {
+      id: 'pm-60ac5d3-1',
+      phase: 'verify',
+      summary:
+        'Retained-lock workflow still releases by issue and branch only, and releaseMergeLock still accepts an ' +
+        'omitted acquisition identity. A non-force release without the acquisition identity must be refused.',
+    },
+    { summary: 'Each guard must make a test fail when removed.' },
+  ],
+});
+
+function reconInput(dir: string, overrides: Partial<Parameters<typeof reconstructRejectedEpoch>[0]> = {}) {
+  return {
+    issueId: RECON_ID,
+    branch: 'codex/work-2026099956-fixture',
+    worktree: '/tmp/lane',
+    rejectedHeadSha: RECON_REJECTED,
+    authorityBaselineSha: RECON_HEAD,
+    headsVerifiedOnLaneBranch: true,
+    findings: parseReconstructFindings(PR1899_FINDINGS_FILE),
+    findingsFileSha256: 'c'.repeat(64),
+    reason: 'original checkpoint lost with the retired Windows checkout',
+    authority: 'PM ruling option 3, 2026-12-13',
+    actor: 'orchestrator-test',
+    executorEpochId: null,
+    dir,
+    now: new Date('2026-12-13T02:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+test('WORK-2026121255 AC5: reconstruct writes one sealed, valid rejected epoch with its provenance', () => {
+  const dir = tmpDir();
+  try {
+    const result = reconstructRejectedEpoch(reconInput(dir));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const state = readCheckpointState(RECON_ID, dir);
+    assert.equal(state.ok, true, 'the reconstructed checkpoint must validate like any other');
+    const checkpoint = state.checkpoint!;
+    assert.equal(checkpoint.status, 'completed');
+    assert.equal(checkpoint.epoch.mode, 'fresh');
+    assert.equal(checkpoint.epoch.implementation_baseline_sha, RECON_REJECTED);
+    assert.equal(checkpoint.epoch.authority, 'reconstructed:PM ruling option 3, 2026-12-13');
+    assert.deepEqual(
+      checkpoint.findings.map((finding) => [finding.id, finding.phase]),
+      [['pm-60ac5d3-1', 'verify'], ['review-2', 'verify']],
+    );
+    assert.deepEqual(checkpoint.reconstruction, {
+      reason: 'original checkpoint lost with the retired Windows checkout',
+      authority: 'PM ruling option 3, 2026-12-13',
+      actor: 'orchestrator-test',
+      rejected_head_sha: RECON_REJECTED,
+      authority_baseline_sha: RECON_HEAD,
+      findings_file_sha256: 'c'.repeat(64),
+      reconstructed_at: '2026-12-13T02:00:00.000Z',
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255 AC7: a rework from the reconstructed epoch carries every finding verbatim and archives the provenance', () => {
+  const dir = tmpDir();
+  try {
+    const reconstructed = reconstructRejectedEpoch(reconInput(dir));
+    assert.equal(reconstructed.ok, true);
+    const before = readCheckpoint(RECON_ID, dir)!;
+    const brief = buildReworkBrief(before);
+    for (const finding of before.findings) {
+      assert.ok(brief.includes(finding.summary), `rework brief must carry ${finding.id} verbatim`);
+      assert.ok(brief.includes(`\`${finding.id}\``));
+    }
+    assert.match(brief, /reconstructed by orchestrator-test/u);
+
+    const rework = beginAttempt({
+      kind: 'rework',
+      issueId: RECON_ID,
+      rejectedHeadSha: RECON_HEAD,
+      objectiveIdentity: `${RECON_ID}:codex/work-2026099956-fixture`,
+      findingsIdentity: 'bound-by-codex-exec',
+      authority: 'codex-exec',
+      timeoutPolicy: resolveExecutionTimeout(T1_SOL_HIGH),
+      dir,
+    });
+    assert.equal(rework.checkpoint.epoch.mode, 'rework');
+    assert.deepEqual(
+      rework.resume.carried_findings.map((finding) => [finding.id, finding.summary, finding.source_epoch_id]),
+      before.findings.map((finding) => [finding.id, finding.summary, before.epoch.epoch_id]),
+    );
+    assert.equal(rework.checkpoint.reconstruction, undefined, 'provenance belongs to the archived epoch only');
+    assert.deepEqual(rework.checkpoint.prior_epochs[0]!.reconstruction, before.reconstruction);
+    assert.equal(readCheckpointState(RECON_ID, dir).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255: a rework brief from an ordinary rejected epoch now renders its findings too', () => {
+  const dir = tmpDir();
+  try {
+    const timeoutPolicy = resolveExecutionTimeout(T1_SOL_HIGH);
+    const fresh = beginAttempt({
+      kind: 'fresh', issueId: RECON_ID, currentHeadSha: RECON_REJECTED,
+      objectiveIdentity: 'o', authority: 'codex-exec', timeoutPolicy, dir,
+    });
+    recordFindingWithIdentity(RECON_ID, { phase: 'verify', summary: 'reviewer: guard is bypassable' }, { dir, identity: fresh.identity });
+    const brief = buildReworkBrief(readCheckpoint(RECON_ID, dir));
+    assert.match(brief, /reviewer: guard is bypassable/u);
+    assert.doesNotMatch(brief, /reconstructed by/u);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255 AC6: every reconstruct refusal writes nothing', () => {
+  const cases: Array<[string, Partial<Parameters<typeof reconstructRejectedEpoch>[0]>, RegExp]> = [
+    ['executor identity', { executorEpochId: 'epoch-under-execution' }, /orchestrator-only/u],
+    ['empty reason', { reason: ' ' }, /--reason is required/u],
+    ['empty authority', { authority: '' }, /--authority is required/u],
+    ['short rejected head', { rejectedHeadSha: 'abc123' }, /full 40-character/u],
+    ['bad authority baseline', { authorityBaselineSha: 'nope' }, /authority baseline/u],
+    ['unverified heads', { headsVerifiedOnLaneBranch: false }, /not verified reachable/u],
+    ['bad findings digest', { findingsFileSha256: 'x' }, /digest is invalid/u],
+    ['no findings', { findings: [] }, /holds no findings/u],
+    ['empty summary', { findings: [{ summary: '   ' }] }, /empty summary/u],
+    ['unknown phase', { findings: [{ summary: 's', phase: 'deploy' }] }, /has phase "deploy"/u],
+    ['duplicate id', { findings: [{ id: 'x', summary: 'a' }, { id: 'x', summary: 'b' }] }, /duplicate id/u],
+  ];
+  for (const [name, overrides, pattern] of cases) {
+    const dir = tmpDir();
+    try {
+      const result = reconstructRejectedEpoch(reconInput(dir, overrides));
+      assert.equal(result.ok, false, `${name}: must refuse`);
+      if (!result.ok) assert.match(result.reason, pattern, name);
+      assert.equal(fs.existsSync(checkpointPath(RECON_ID, dir)), false, `${name}: no primary written`);
+      assert.equal(fs.existsSync(checkpointRecoveryPath(RECON_ID, dir)), false, `${name}: no sidecar written`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('WORK-2026121255 AC6: reconstruct never replaces existing state, valid, corrupt or a lone sidecar', () => {
+  for (const arrange of ['valid', 'corrupt-primary', 'lone-sidecar'] as const) {
+    const dir = tmpDir();
+    try {
+      if (arrange === 'valid') {
+        assert.equal(reconstructRejectedEpoch(reconInput(dir)).ok, true);
+      } else {
+        fs.mkdirSync(dir, { recursive: true });
+        const target = arrange === 'corrupt-primary' ? checkpointPath(RECON_ID, dir) : checkpointRecoveryPath(RECON_ID, dir);
+        fs.writeFileSync(target, '{"not":"a checkpoint"}\n');
+      }
+      const before = fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]);
+      const again = reconstructRejectedEpoch(reconInput(dir, { reason: 'second try' }));
+      assert.equal(again.ok, false, `${arrange}: must refuse`);
+      if (!again.ok) assert.match(again.reason, /execution state already exists/u);
+      const after = fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]);
+      assert.deepEqual(after, before, `${arrange}: state untouched`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('WORK-2026121255: a reconstructed rejected epoch can be reworked but never resumed', () => {
+  const dir = tmpDir();
+  try {
+    assert.equal(reconstructRejectedEpoch(reconInput(dir)).ok, true);
+    assert.throws(
+      () =>
+        beginAttempt({
+          kind: 'resume',
+          issueId: RECON_ID,
+          attemptStartSha: RECON_HEAD,
+          timeoutPolicy: resolveExecutionTimeout(T1_SOL_HIGH),
+          dir,
+        }),
+      /reconstructed rejected epoch; start a rework epoch instead/u,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121255: parseReconstructFindings accepts the wrapped and bare forms and rejects malformed input', () => {
+  assert.equal(parseReconstructFindings(PR1899_FINDINGS_FILE).length, 2);
+  assert.deepEqual(parseReconstructFindings('[{"summary":"s"}]'), [{ summary: 's' }]);
+  assert.throws(() => parseReconstructFindings('{"items":[]}'), /"findings" array/u);
+  assert.throws(() => parseReconstructFindings('[{"text":"no summary"}]'), /string "summary"/u);
+  assert.throws(() => parseReconstructFindings('not json'));
+});
+
+test('WORK-2026121255: resolveReconstructionHeads proves the rejected head is on the lane branch (real git)', () => {
+  const dir = tmpDir();
+  try {
+    const git = (...args: string[]) => {
+      const result = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return (result.stdout ?? '').trim();
+    };
+    git('init', '-q', '--initial-branch=codex/work-2026099956-fixture');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    git('commit', '-q', '--allow-empty', '-m', 'rejected');
+    const rejected = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'amended contract');
+    const head = git('rev-parse', 'HEAD');
+
+    assert.deepEqual(resolveReconstructionHeads(dir, 'codex/work-2026099956-fixture', rejected), { ok: true, head });
+    const unrelated = git('commit-tree', '-m', 'unrelated', git('rev-parse', 'HEAD^{tree}'));
+    const notAncestor = resolveReconstructionHeads(dir, 'codex/work-2026099956-fixture', unrelated);
+    assert.equal(notAncestor.ok, false);
+    if (!notAncestor.ok) assert.match(notAncestor.reason, /not reachable from the lane branch/u);
+    const wrongBranch = resolveReconstructionHeads(dir, 'codex/some-other-branch', rejected);
+    assert.equal(wrongBranch.ok, false);
+    if (!wrongBranch.ok) assert.match(wrongBranch.reason, /not on the lane branch/u);
+    const shortSha = resolveReconstructionHeads(dir, 'codex/work-2026099956-fixture', rejected.slice(0, 9));
+    assert.equal(shortSha.ok, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
