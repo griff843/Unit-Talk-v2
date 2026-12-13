@@ -5,50 +5,56 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121255
 Tier: T1
 Lane type: governance
-result: pass. A started lane's task contract can now be amended through one recorded, orchestrator-only command, and a rejected epoch whose checkpoint was lost can be reconstructed so `codex-exec --rework` carries the review findings and validates against the orchestrator's current authority. Verified on `8ddc33d65d0d9e9461d11a052ca1a471fe15505f`, in CI (run 49070291695, event pull_request, attempt 1) and locally (three suites, type-check, eslint, twelve negative controls).
+result: pass. A started lane's task contract can now be amended through one recorded, orchestrator-only command that also moves `codex-exec`'s validation authority to the amendment commit. A rejected epoch whose checkpoint was lost can be reconstructed, so `codex-exec --rework` carries the review findings and validates against the orchestrator's current authority. Verified on `d3671c70fbff750899761b5c0d2aacede03109a0`, in CI (run 49072136984, event pull_request, attempt 3) and locally (three suites, type-check, eslint, nineteen negative controls).
 
 ## Summary
 
 - **`scripts/ops/execution-packet.ts`:** `amendTaskContract` and the CLI mode `ops:execution-packet <WORK-ID> --amend-contract --reason --authority [--actor]`.
   - Recaptures from `.ops/work/<ID>.md` as committed at the lane worktree's branch head (`git show HEAD:<path>`), never the working tree.
   - Writes the new contract to both roots with an append-only `task_contract_amendments` entry (`syncContentWithAmendment`): previous and new contract hash, previous and new description sha256, source branch, commit and path, reason, authority, actor, time.
-  - Commits only `.ops/sync/<ID>.yml` in the lane worktree (`git commit --only`), so the amendment is committed lane state. The execution packet and prompt use it immediately. `codex-exec` result validation uses it once a re-admission point at or after that commit exists, which today means a reconstruction (see Known gaps). A failed commit restores both roots.
-  - Refuses, writing nothing: empty reason or authority; an executor identity (`UNIT_TALK_EXECUTION_EPOCH_ID`); a non-`WORK-` ID; the worktree not on the lane branch; a dirty lane sync record; the work order not committed at the branch head; origin/main holding a different blob; conflicting valid contracts across roots; no captured contract; a no-op (same description hash, code `task_contract_amend_noop`).
+  - Commits only `.ops/sync/<ID>.yml` in the lane worktree (`git commit --only`).
+  - If the lane has an idle execution checkpoint, appends an orchestrator-only `contract-amendment` entry to the checkpoint's `authority_readmissions` at the amendment commit, so `codex-exec` result validation reads the amended scope and acceptance criteria. The result reports `authority_readmission: recorded` or `no_checkpoint`.
+  - Every write, the commit and the re-admission sit inside one rollback: a failed write of any root, a failed commit (including a rejecting hook) or a failed re-admission restores both roots' files, resets the staged sync record in the index, and (for a failed re-admission) undoes the amendment commit.
+  - Refuses, writing nothing: empty reason or authority; an executor identity (`UNIT_TALK_EXECUTION_EPOCH_ID`); a non-`WORK-` ID; the worktree not on the lane branch; a dirty lane sync record; the work order not committed at the branch head; origin/main holding a different blob; conflicting valid contracts across roots; no captured contract; a no-op (same description hash, code `task_contract_amend_noop`); an open executor attempt; an unreadable checkpoint.
 - **`scripts/ops/execution-checkpoint.ts`:**
-  - `reconstructRejectedEpoch` and `ops:exec-checkpoint reconstruct --issue --rejected-head --findings-file --reason --authority [--actor]`. Writes one sealed, valid checkpoint (status `completed`, baseline = the rejected head, findings from the file) with an `EpochReconstruction` record: reason, authority, actor, rejected head, authority baseline (the lane branch head at reconstruction), findings-file sha256, time. Refuses under an executor identity, when any primary or sidecar file exists (valid or not), on a short SHA, an unverified head relation, a bad digest, empty or malformed findings, an unknown phase or a duplicate ID.
+  - `AuthorityReadmission` and the optional checkpoint field `authority_readmissions`, validated by `readCheckpointState` and carried across every later epoch (rework and resume).
+  - `recordAuthorityReadmission` (exported for the amendment command only, deliberately not a CLI command): refuses under an executor identity, with no state, with an open attempt, on a short SHA or empty reason, authority or actor. `checkpointPresence` classifies state as none, unreadable, active or idle.
+  - `reconstructRejectedEpoch` and `ops:exec-checkpoint reconstruct --issue --rejected-head --findings-file --reason --authority [--actor]`. Writes one sealed, valid checkpoint (status `completed`, baseline = the rejected head, findings from the file) with an `EpochReconstruction` record and a first `reconstruction` re-admission at the lane branch head. Refuses under an executor identity, when any primary or sidecar file exists (valid or not), on a short SHA, an unverified head relation, a bad digest, empty or malformed findings, an unknown phase or a duplicate ID.
   - `resolveReconstructionHeads` proves, with real git, that the worktree is on the lane branch and the rejected head is an ancestor of its head.
   - `parseReconstructFindings` accepts `{ "findings": [...] }` or a bare array.
-  - `beginAttempt`: a reconstructed epoch can be reworked but never resumed; on rework its `reconstruction` is archived with it in `prior_epochs` and not copied to the new epoch.
+  - `beginAttempt`: a reconstructed epoch can be reworked but never resumed; on rework its `reconstruction` is archived with it in `prior_epochs`.
   - `buildReworkBrief` now renders every carried finding verbatim (`id`, phase, summary), plus the reconstruction provenance when present. Before this lane it rendered rulings only, so a rework prompt never showed the findings.
-- **`scripts/ops/codex-exec.ts`:** `originalAdmissionBaseline` (now exported) returns the latest reconstruction's `authority_baseline_sha` when one exists, and otherwise the first fresh epoch's baseline as before. Only the orchestrator CLI writes a reconstruction, so an executor still cannot move its own frozen authority.
-- **Code commit:** a4945326e. `8ddc33d65` adds only the link-pr lane metadata.
+- **`scripts/ops/codex-exec.ts`:** `originalAdmissionBaseline` (now exported) returns the latest `authority_readmissions` entry's baseline when one exists, and otherwise the first fresh epoch's baseline as before. Both writers refuse under an executor identity and during an open attempt, so an executor still cannot move its own frozen authority.
+- **Review history:** the Codex review at `37292317e` raised three P2 findings (index left staged on a failed commit; no rollback when a later root write fails; amendments not reaching validation for a lane whose checkpoint still exists). All three are fixed in `d3671c70f`, each with a test and a negative control.
 
 ## ASSERTIONS:
 
-- [x] **AC1, AC2, AC4:** an amendment recaptures the committed work order, records all fields in both roots, commits only the lane sync record, leaves a clean tree, resolves afterwards to the amended hash with no conflict and no tracker call, and a second amendment appends to the history. `ok 1350` in CI.
-- [x] **AC3:** all eleven matrix cases (ten refusals and the no-op), plus a failed commit, leave both roots byte-identical and HEAD unmoved. `ok 1351`, `ok 1352`.
-- [x] **AC5:** reconstruct writes one checkpoint that `readCheckpointState` validates, with the expected baseline, findings and provenance. `ok 1232`.
-- [x] **AC6:** eleven input refusals write no primary or sidecar; a valid, corrupt or sidecar-only state is never replaced. `ok 1235`, `ok 1236`.
-- [x] **AC7:** a rework from the reconstructed epoch carries every finding verbatim (IDs, summaries, `source_epoch_id`), the brief contains each summary, and the provenance is archived. `ok 1233`. End to end in `codex-exec`: authority read at the reconstruction head returns `SUCCESS`; the same work with authority at the rejected head returns `REWORK_NO_SOURCE_CHANGE`. `ok 995`, `ok 996`.
-- [x] **Never resumed:** `ok 1237`. **Ordinary rework brief renders findings:** `ok 1234`. **Parsing and real-git head resolution:** `ok 1238`, `ok 1239`.
-- [x] **AC8:** each new guard fails its own test when removed (twelve negative controls below).
+- [x] **AC1, AC2, AC4:** an amendment recaptures the committed work order, records all fields in both roots, commits only the lane sync record, leaves a clean tree, resolves afterwards to the amended hash with no conflict and no tracker call, and a second amendment appends to the history. `ok 1354`.
+- [x] **AC3:** all eleven matrix cases (ten refusals and the no-op) leave both roots byte-identical and HEAD unmoved (`ok 1355`). A commit rejected by a real pre-commit hook restores the files and the index (`ok 1356`). A failed later root write rolls back the earlier one (`ok 1357`). An open attempt, an unreadable checkpoint or a failed re-admission refuses with roots, index, HEAD and checkpoint untouched (`ok 1359`).
+- [x] **AC4, existing checkpoint:** an amendment on a lane with an idle checkpoint records a `contract-amendment` re-admission at the amendment commit, and the checkpoint still validates. `ok 1358`. End to end in `codex-exec`: with the re-admission an amended-scope rework returns `SUCCESS`; without it, `REWORK_NO_SOURCE_CHANGE`. `ok 997`.
+- [x] **AC5:** reconstruct writes one checkpoint that `readCheckpointState` validates, with the expected baseline, findings, provenance and first re-admission. `ok 1233`, `ok 1241`.
+- [x] **AC6:** eleven input refusals write no primary or sidecar; a valid, corrupt or sidecar-only state is never replaced. `ok 1236`, `ok 1237`.
+- [x] **AC7:** a rework from the reconstructed epoch carries every finding verbatim (IDs, summaries, `source_epoch_id`), the brief contains each summary, and the provenance is archived. `ok 1234`. End to end in `codex-exec`: authority read at the reconstruction head returns `SUCCESS`; with authority at the rejected head, `REWORK_NO_SOURCE_CHANGE`. `ok 995`, `ok 996`.
+- [x] **Re-admission:** carried across rework and resume (`ok 1242`); `recordAuthorityReadmission` refusals leave the checkpoint byte-identical (`ok 1243`).
+- [x] **Never resumed:** `ok 1238`. **Ordinary rework brief renders findings:** `ok 1235`. **Parsing and real-git head resolution:** `ok 1239`, `ok 1240`.
+- [x] **AC8:** each new guard fails its own test when removed (nineteen negative controls below).
 - [x] **AC9:** existing behaviour unchanged: all pre-existing tests in the three files pass, and all of test:ops passes in CI.
 
 ## EVIDENCE:
 
 ```text
-# Local, WSL worktree, code identical to a4945326e / 8ddc33d65
+# Local, WSL worktree, code identical to d3671c70f
 $ npx tsx --test scripts/ops/execution-packet.test.ts
-# tests 113
-# pass 113
+# tests 116
+# pass 116
 # fail 0
 $ npx tsx --test scripts/ops/execution-checkpoint.test.ts
-# tests 54
-# pass 54
+# tests 57
+# pass 57
 # fail 0
 $ npx tsx --test scripts/ops/codex-exec.test.ts
-# tests 56
-# pass 56
+# tests 57
+# pass 57
 # fail 0
 $ pnpm type-check
 type-check rc=0
@@ -69,61 +75,77 @@ NC9 reconstructed epoch never resumed: CAUGHT (exit 1, pass 0, fail 1)
 NC10 provenance archived on rework: CAUGHT (exit 1, pass 0, fail 1)
 NC11 rejected head must be an ancestor: CAUGHT (exit 1, pass 0, fail 1)
 NC12 codex-exec reads authority at the reconstruction head: CAUGHT (exit 1, pass 0, fail 1)
+NC13 rollback resets the staged sync record: CAUGHT (exit 1, pass 0, fail 1)
+NC14 a failed later write rolls back earlier roots: CAUGHT (exit 1, pass 0, fail 1)
+NC15 an amendment re-admits an idle checkpoint: CAUGHT (exit 1, pass 0, fail 1)
+NC16 an open attempt refuses the amendment: CAUGHT (exit 1, pass 0, fail 1)
+NC17 a failed re-admission undoes the amendment commit: CAUGHT (exit 1, pass 0, fail 1)
+NC18 re-admissions carried across epochs: CAUGHT (exit 1, pass 0, fail 1)
+NC19 codex-exec honours a contract-amendment re-admission: CAUGHT (exit 1, pass 0, fail 1)
 worktree restored byte-for-byte
 ```
 
-NC6 first reported "MUTATION NOT APPLICABLE (matches=2)": its search text occurred twice, so the harness refused to guess. It was made specific and rerun alone, with the result above.
+In the full run, NC4 reported "MUTATION NOT APPLICABLE (matches=0)": its search text named the pre-review restore call, which the rollback replaced. It was retargeted to the rollback's file restore and rerun alone, with the result above. (In the earlier round NC6 needed the same treatment for a double match.)
 
 ```text
-# CI run 49070291695, head 8ddc33d65d0d9e9461d11a052ca1a471fe15505f, event pull_request, attempt 1
-# job verify (150942899798): SUCCESS
+# CI run 49072136984, head d3671c70fbff750899761b5c0d2aacede03109a0, event pull_request, attempt 3
+# job verify (150952202488): SUCCESS
 ok 995 - WORK-2026121255 AC7: rework from a reconstructed epoch is validated against authority at the reconstruction head
-ok 996 - WORK-2026121255: originalAdmissionBaseline keeps the first fresh epoch unless an orchestrator reconstruction re-admitted
-ok 1232 - WORK-2026121255 AC5: reconstruct writes one sealed, valid rejected epoch with its provenance
-ok 1233 - WORK-2026121255 AC7: a rework from the reconstructed epoch carries every finding verbatim and archives the provenance
-ok 1234 - WORK-2026121255: a rework brief from an ordinary rejected epoch now renders its findings too
-ok 1235 - WORK-2026121255 AC6: every reconstruct refusal writes nothing
-ok 1236 - WORK-2026121255 AC6: reconstruct never replaces existing state, valid, corrupt or a lone sidecar
-ok 1237 - WORK-2026121255: a reconstructed rejected epoch can be reworked but never resumed
-ok 1238 - WORK-2026121255: parseReconstructFindings accepts the wrapped and bare forms and rejects malformed input
-ok 1239 - WORK-2026121255: resolveReconstructionHeads proves the rejected head is on the lane branch (real git)
-ok 1350 - WORK-2026121255 AC1/AC2/AC4: an amendment recaptures from the committed work order, records itself, and resolves
-ok 1351 - WORK-2026121255 AC3: every refusal writes nothing to either root and commits nothing
-ok 1352 - WORK-2026121255 AC3: a failed commit restores both roots
+ok 996 - WORK-2026121255: originalAdmissionBaseline keeps the first fresh epoch unless an orchestrator re-admitted
+ok 997 - WORK-2026121255: a contract-amendment re-admission on an existing checkpoint moves validation authority
+ok 1233 - WORK-2026121255 AC5: reconstruct writes one sealed, valid rejected epoch with its provenance
+ok 1234 - WORK-2026121255 AC7: a rework from the reconstructed epoch carries every finding verbatim and archives the provenance
+ok 1235 - WORK-2026121255: a rework brief from an ordinary rejected epoch now renders its findings too
+ok 1236 - WORK-2026121255 AC6: every reconstruct refusal writes nothing
+ok 1237 - WORK-2026121255 AC6: reconstruct never replaces existing state, valid, corrupt or a lone sidecar
+ok 1238 - WORK-2026121255: a reconstructed rejected epoch can be reworked but never resumed
+ok 1239 - WORK-2026121255: parseReconstructFindings accepts the wrapped and bare forms and rejects malformed input
+ok 1240 - WORK-2026121255: resolveReconstructionHeads proves the rejected head is on the lane branch (real git)
+ok 1241 - WORK-2026121255: reconstruct records the reconstruction head as the first authority re-admission
+ok 1242 - WORK-2026121255: authority re-admissions are carried across rework and resume epochs
+ok 1243 - WORK-2026121255: recordAuthorityReadmission refuses without state, during an attempt, or on bad input
+ok 1354 - WORK-2026121255 AC1/AC2/AC4: an amendment recaptures from the committed work order, records itself, and resolves
+ok 1355 - WORK-2026121255 AC3: every refusal writes nothing to either root and commits nothing
+ok 1356 - WORK-2026121255 AC3: a commit rejected by a real pre-commit hook restores the files AND the index
+ok 1357 - WORK-2026121255 AC3: a failed write of a later root rolls back the earlier one
+ok 1358 - WORK-2026121255 AC4: an amendment on a lane with an idle checkpoint re-admits validation authority at the amendment commit
+ok 1359 - WORK-2026121255 AC3: an open attempt, an unreadable checkpoint or a failed re-admission refuses with nothing kept
 # pnpm test:ops suite (contains all three test files), inside pnpm verify:static
-# tests 3980
-# pass 3966
+# tests 3987
+# suites 21
+# pass 3973
 # fail 0
 # cancelled 0
 # skipped 14
 # todo 0
-[ephemeral-proof] verify-receipt fresh: PASS: ephemeral fresh proof verified: run 49070291695 attempt 1 @ 31665db572f37c53dc2ac02b8819f88ee7394e49, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes
-[ephemeral-proof] verify-receipt upgrade: PASS: ephemeral upgrade proof verified: run 49070291695 attempt 1 @ 31665db572f37c53dc2ac02b8819f88ee7394e49, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes
-# ephemeral-db-proof jobs, same run, all SUCCESS:
-#   Fresh install + live suites (150942168373)
-#   Upgrade from production schema + live suites (150942168339)
-#   Upgrade leg catches a breaking migration (mutation) (150942168224)
-#   Cancellation-recovery drill (150942168463)
+[ephemeral-proof] verify-receipt fresh: PASS: ephemeral fresh proof verified: run 49072136984 attempt 3 @ 117077d7e4a06e5d64802fe9c9d88eb30077c330, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes
+[ephemeral-proof] verify-receipt upgrade: PASS: ephemeral upgrade proof verified: run 49072136984 attempt 3 @ 117077d7e4a06e5d64802fe9c9d88eb30077c330, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes
+# ephemeral-db-proof jobs, attempt 3, all SUCCESS:
+#   Fresh install + live suites (150951523925)
+#   Upgrade from production schema + live suites (150951523707)
+#   Upgrade leg catches a breaking migration (mutation) (150951523872)
+#   Cancellation-recovery drill (150951523966)
 ```
+
+Attempts 1 and 2 of this run did not pass, for reasons outside this lane. Attempt 1: the upgrade leg's population step failed `apps/api/src/t1-proof-atomicity.test.ts` on production code (`tests 16, pass 15, fail 1`). That code is the deployed production version, not this branch, and this lane changes only `scripts/ops/**`. Attempt 2 re-ran only the failed jobs: the upgrade leg passed, but `verify` failed with "Artifact not found for name: ephemeral-db-proof-fresh-49072136984-2", because the fresh leg had not re-run. Attempt 3 re-ran every job and passed.
 
 ## Verification
 
-Verification commands for SHA `8ddc33d65d0d9e9461d11a052ca1a471fe15505f`:
+Verification commands for SHA `d3671c70fbff750899761b5c0d2aacede03109a0`:
 
 - **`pnpm verify`:** not run locally. `ops:lane-start` linked `local.env` (live credentials) into this worktree, and the standing rule forbids running `pnpm verify` or the full `pnpm test` there. Before every push, `local.env` was confirmed gitignored, absent from `git ls-files`, and absent from the PR diff.
-- **The full suite comes from CI `verify`** on the exact SHA, run 49070291695 (above). Its `pnpm verify:static` includes `pnpm test:ops`.
-- **Ran locally:** the three suites above, `pnpm type-check`, eslint on the six changed files, and NC1 to NC12.
-- **Commits after `8ddc33d65`** touch only `docs/06_status/proof/WORK-2026121255/**`.
+- **The full suite comes from CI `verify`** on the exact SHA, run 49072136984 attempt 3 (above). Its `pnpm verify:static` includes `pnpm test:ops`.
+- **Ran locally:** the three suites above, `pnpm type-check`, eslint on the six changed files, and NC1 to NC19.
+- **Commits after `d3671c70f`** touch only `docs/06_status/proof/WORK-2026121255/**`.
 
 ## Runtime Verification
 
-This lane changes lane tooling only: how a task contract is amended, how a lost execution checkpoint is reconstructed, and which commit `codex-exec` reads frozen authority from. It has no database, worker, API or delivery surface. The required DB proof for pull requests is CI's per-runner loopback ephemeral database (`ci-ephemeral-db`), and both receipts for run 49070291695 pass (above). No hosted database was reached, and no `pnpm test:db` or live-DB command was run for this lane.
+This lane changes lane tooling only: how a task contract is amended, how a lost execution checkpoint is reconstructed, and which commit `codex-exec` reads frozen authority from. It has no database, worker, API or delivery surface. The required DB proof for pull requests is CI's per-runner loopback ephemeral database (`ci-ephemeral-db`), and both receipts for run 49072136984 attempt 3 pass (above). No hosted database was reached, and no `pnpm test:db` or live-DB command was run for this lane.
 
 ## Known gaps and follow-ups
 
 - **Not yet used live.** After merge, its first use is PR #1899's rework: amend that lane's work order with the PM ruling, `--amend-contract`, `reconstruct` with the rejected head, then `codex-exec --rework`. That is a separate, PM-authorized step.
-- **Amendment on a lane with an intact checkpoint:** the amended contract reaches the packet and prompt immediately, but `codex-exec` result validation keeps reading frozen authority at the original admission until a re-admission point exists. Today the only re-admission point is a reconstruction. Whether an amendment should itself become one is a separate decision.
-- **Checkpoint location:** checkpoints default to `<checkout running the command>/.out/ops/execution-checkpoints/`, so `reconstruct` must run from the same checkout that will run `codex-exec`.
+- **Checkpoint location:** checkpoints default to `<checkout running the command>/.out/ops/execution-checkpoints/`, so `--amend-contract` and `reconstruct` must run from the same checkout that will run `codex-exec`. An amendment run from another checkout finds no checkpoint there and reports `authority_readmission: no_checkpoint`.
 
 ## Merge SHA Binding
 

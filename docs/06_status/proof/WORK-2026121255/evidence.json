@@ -7,11 +7,11 @@
   "status": "ready_for_review",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "8ddc33d65d0d9e9461d11a052ca1a471fe15505f",
+    "verified_source_sha": "d3671c70fbff750899761b5c0d2aacede03109a0",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "source_sha",
-    "bound_at": "2026-12-13T08:30:00.000Z"
+    "bound_at": "2026-12-13T06:20:00.000Z"
   },
   "static_proof": {
     "status": "PASS",
@@ -24,36 +24,36 @@
       "status": "PASS"
     },
     "focused_tests": [
-      { "command": "npx tsx --test scripts/ops/execution-packet.test.ts", "status": "PASS", "tests": 113, "pass": 113, "failures": 0 },
-      { "command": "npx tsx --test scripts/ops/execution-checkpoint.test.ts", "status": "PASS", "tests": 54, "pass": 54, "failures": 0 },
-      { "command": "npx tsx --test scripts/ops/codex-exec.test.ts", "status": "PASS", "tests": 56, "pass": 56, "failures": 0 }
+      { "command": "npx tsx --test scripts/ops/execution-packet.test.ts", "status": "PASS", "tests": 116, "pass": 116, "failures": 0 },
+      { "command": "npx tsx --test scripts/ops/execution-checkpoint.test.ts", "status": "PASS", "tests": 57, "pass": 57, "failures": 0 },
+      { "command": "npx tsx --test scripts/ops/codex-exec.test.ts", "status": "PASS", "tests": 57, "pass": 57, "failures": 0 }
     ],
     "ci_suite": {
-      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150942899798, run 49070291695)",
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150952202488, run 49072136984 attempt 3)",
       "status": "PASS",
-      "tests": 3980,
-      "pass": 3966,
+      "tests": 3987,
+      "pass": 3973,
       "failures": 0,
       "skipped": 14
     },
     "mutation": {
       "status": "PASS",
-      "killed": 12,
+      "killed": 19,
       "survived": 0,
-      "note": "NC1-NC5 amendment guards (executor refusal, origin mismatch, no-op, restore on failed commit, history append); NC6-NC11 checkpoint guards (existing state, executor refusal, findings rendering, never resumed, provenance archived, ancestor check); NC12 codex-exec re-admission baseline. Each target test failed under its mutation; files restored, worktree diff hash unchanged."
+      "note": "NC1-NC5 amendment guards (executor refusal, origin mismatch, no-op, restore on failed commit, history append); NC6-NC11 checkpoint guards (existing state, executor refusal, findings rendering, never resumed, provenance archived, ancestor check); NC12 codex-exec reconstruction baseline; NC13-NC19 review fixes (index reset, write rollback, amendment re-admission, open-attempt refusal, undo on failed re-admission, carry across epochs, codex-exec amendment baseline). Each target test failed under its mutation; files restored, worktree diff hash unchanged."
     },
     "not_run_locally": "pnpm verify and full pnpm test: the worktree holds local.env (live credentials), so the full suite is taken from CI verify on the exact SHA."
   },
   "runtime_proof": {
     "kind": "ci-ephemeral-db",
     "claimed": false,
-    "note": "Lane tooling only (task-contract amendment, checkpoint reconstruction, codex-exec authority baseline); no database, worker, API or delivery surface. No hosted database was reached.",
+    "note": "Lane tooling only (task-contract amendment and authority re-admission, checkpoint reconstruction, codex-exec authority baseline); no database, worker, API or delivery surface. No hosted database was reached.",
     "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is reached",
-    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49070291695",
-    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49070291695/job/150942899798",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49072136984",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49072136984/job/150952202488",
     "receipts": [
-      "verify-receipt fresh: PASS, run 49070291695 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes",
-      "verify-receipt upgrade: PASS, run 49070291695 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes"
+      "verify-receipt fresh: PASS, run 49072136984 attempt 3, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes",
+      "verify-receipt upgrade: PASS, run 49072136984 attempt 3, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes"
     ]
   }
 }
