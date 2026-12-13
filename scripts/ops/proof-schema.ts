@@ -14,6 +14,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { classifyPrivilegeOnlyViewMigration } from '../ci/privilege-only-view-drill.js';
 
 export const PROOF_SCHEMA_VERSION = 2 as const;
 
@@ -120,6 +121,9 @@ export interface EvidenceContractFailure extends ValidationFailure {
     | 'migration_receipt_merge_attestation_mismatch'
     | 'migration_refusal_drill_missing'
     | 'migration_empty_scratch_missing'
+    | 'migration_privilege_only_drill_invalid'
+    | 'migration_privilege_only_drill_case_missing'
+    | 'migration_privilege_only_drill_migration_mismatch'
     | 'migration_roundtrip_missing'
     | 'migration_schema_parity_missing'
     | 'migration_schema_parity_pending_invalid'
@@ -1477,6 +1481,204 @@ function validateV2Binding(
   }
 }
 
+/**
+ * WORK-2026121302: the cases `scripts/ci/privilege-only-view-drill.ts` reports for a
+ * migration it accepts. A privilege-only migration creates nothing, so it cannot show
+ * "applies on an empty scratch target"; this drill proves it instead.
+ */
+export const PRIVILEGE_ONLY_DRILL_CASES = [
+  'classification',
+  'down script',
+  'target resolves to a view',
+  'permissive pre-state',
+  'declared post-state',
+  'rollback exact restoration',
+  'up/down/up parity',
+] as const;
+
+const MIGRATION_PATH_PREFIX = 'supabase/migrations/';
+const PULL_FILES_PAGE_SIZE = 100;
+const PULL_FILES_MAX_PAGES = 30;
+
+type LaneMigrationClassification =
+  | { kind: 'privilege-only'; migrations: string[] }
+  | { kind: 'not-privilege-only'; detail: string };
+
+interface GithubPullRecord {
+  head?: { sha?: unknown } | null;
+}
+
+interface GithubPullFileRecord {
+  filename?: unknown;
+  status?: unknown;
+}
+
+interface GithubContentRecord {
+  type?: unknown;
+  encoding?: unknown;
+  content?: unknown;
+}
+
+/**
+ * The authoritative pull request whose migrations are classified: the open PR at
+ * pre-merge (the same identity the pending-parity receipt uses), or the PR GitHub
+ * recorded as merged at post-merge read. Nothing is taken from the evidence file.
+ */
+function resolveClassifiedPullRequest(
+  repository: string,
+  context: EvidenceContractContext,
+): { number: number; headSha: string | null } | null {
+  if (context.gate === 'pre-merge') {
+    const identity = resolveAuthoritativePendingParityPrIdentity(repository, context);
+    return identity ? { number: identity.number, headSha: null } : null;
+  }
+  const attestation = context.mergedPrAttestation;
+  if (
+    attestation &&
+    attestation.source === 'github-api' &&
+    Number.isSafeInteger(attestation.pr_number) &&
+    attestation.pr_number > 0 &&
+    SHA_RE.test(attestation.head_sha)
+  ) {
+    return { number: attestation.pr_number, headSha: attestation.head_sha };
+  }
+  return null;
+}
+
+/**
+ * Decides from GitHub's records -- the pull request's changed files and their contents
+ * at the PR head -- whether every migration the lane adds is privilege-only. Any
+ * changed migration that is not an added `.sql` file, any file the classifier does
+ * not accept as `valid`, and any record that cannot be read make the lane NOT
+ * privilege-only, so the ordinary empty-scratch requirement applies (fail closed).
+ */
+function classifyLaneMigrations(context: EvidenceContractContext): LaneMigrationClassification {
+  const notPrivilegeOnly = (detail: string): LaneMigrationClassification => ({ kind: 'not-privilege-only', detail });
+  const repository = resolveGithubRepository(context);
+  if (!repository) return notPrivilegeOnly('could not resolve the authoritative GitHub repository');
+  const pull = resolveClassifiedPullRequest(repository, context);
+  if (!pull) return notPrivilegeOnly('could not resolve the authoritative pull request');
+
+  let headSha = pull.headSha;
+  if (!headSha) {
+    const record = parseGithubApiRecord<GithubPullRecord>(
+      `repos/${repository}/pulls/${pull.number}`,
+      context.githubApiRunner,
+    );
+    const sha = record.value?.head?.sha;
+    if (typeof sha !== 'string' || !SHA_RE.test(sha)) {
+      return notPrivilegeOnly(record.detail ?? 'the pull request record has no head SHA');
+    }
+    headSha = sha;
+  }
+
+  const changed: GithubPullFileRecord[] = [];
+  for (let page = 1; ; page += 1) {
+    if (page > PULL_FILES_MAX_PAGES) return notPrivilegeOnly('the pull request changes too many files to classify');
+    const list = parseGithubApiRecord<unknown>(
+      `repos/${repository}/pulls/${pull.number}/files?per_page=${PULL_FILES_PAGE_SIZE}&page=${page}`,
+      context.githubApiRunner,
+    );
+    if (!Array.isArray(list.value)) {
+      return notPrivilegeOnly(list.detail ?? 'the pull request file list is not an array');
+    }
+    changed.push(...(list.value as GithubPullFileRecord[]));
+    if (list.value.length < PULL_FILES_PAGE_SIZE) break;
+  }
+
+  const migrations = changed.filter(
+    (entry) => typeof entry.filename === 'string' && entry.filename.startsWith(MIGRATION_PATH_PREFIX),
+  );
+  if (migrations.length === 0) return notPrivilegeOnly('the pull request changes no migration');
+  for (const entry of migrations) {
+    if (entry.status !== 'added' || !String(entry.filename).endsWith('.sql')) {
+      return notPrivilegeOnly(`${String(entry.filename)} is ${String(entry.status)}, not an added .sql migration`);
+    }
+  }
+
+  const paths = migrations.map((entry) => String(entry.filename));
+  for (const filePath of paths) {
+    const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+    const record = parseGithubApiRecord<GithubContentRecord>(
+      `repos/${repository}/contents/${encodedPath}?ref=${headSha}`,
+      context.githubApiRunner,
+    );
+    const content = record.value;
+    if (!content || content.type !== 'file' || content.encoding !== 'base64' || typeof content.content !== 'string') {
+      return notPrivilegeOnly(record.detail ?? `${filePath} content is unavailable at ${headSha}`);
+    }
+    const sql = Buffer.from(content.content, 'base64').toString('utf8');
+    const classification = classifyPrivilegeOnlyViewMigration(sql);
+    if (classification.kind !== 'valid') {
+      return notPrivilegeOnly(`${filePath} classifies as ${classification.kind}`);
+    }
+  }
+  return { kind: 'privilege-only', migrations: paths };
+}
+
+/**
+ * The privilege-only drill receipt that stands in for the empty-scratch case: result
+ * PASS with exact run and job ids, every one of the drill's named cases present and
+ * `pass` (no case of any name failing), and the receipt naming every classified
+ * migration.
+ */
+function validatePrivilegeOnlyDrillReceipt(
+  receipt: unknown,
+  migrations: readonly string[],
+  failures: EvidenceContractFailure[],
+): void {
+  const field = 'runtime_proof.privilege_only_drill';
+  if (!migrationReceiptPass(receipt)) {
+    failures.push({
+      code: 'migration_privilege_only_drill_invalid',
+      field,
+      message: 'a privilege-only migration requires a privilege-only drill receipt with result PASS and exact run and job ids',
+    });
+    return;
+  }
+
+  const cases = Array.isArray(receipt['cases']) ? receipt['cases'] : [];
+  const statusByName = new Map<string, string[]>();
+  for (const entry of cases) {
+    if (!isPopulatedRecord(entry) || typeof entry['name'] !== 'string') continue;
+    const statuses = statusByName.get(entry['name']) ?? [];
+    statuses.push(String(entry['status'] ?? ''));
+    statusByName.set(entry['name'], statuses);
+  }
+  const missing = PRIVILEGE_ONLY_DRILL_CASES.filter((name) => {
+    const statuses = statusByName.get(name);
+    return !statuses || statuses.length === 0 || statuses.some((status) => status !== 'pass');
+  });
+  const failing = [...statusByName.entries()]
+    .filter(([, statuses]) => statuses.some((status) => status !== 'pass'))
+    .map(([name]) => name);
+  const malformed = cases.length !== [...statusByName.values()].reduce((sum, statuses) => sum + statuses.length, 0);
+  if (missing.length > 0 || failing.length > 0 || malformed) {
+    const problems = [
+      ...(missing.length > 0 ? [`missing or not pass: ${missing.join(', ')}`] : []),
+      ...(failing.length > 0 ? [`not pass: ${failing.join(', ')}`] : []),
+      ...(malformed ? ['a case is not a {name, status} record'] : []),
+    ];
+    failures.push({
+      code: 'migration_privilege_only_drill_case_missing',
+      field: `${field}.cases`,
+      message: `the privilege-only drill must pass every case (${PRIVILEGE_ONLY_DRILL_CASES.join(', ')}); ${problems.join('; ')}`,
+    });
+  }
+
+  const named = new Set(
+    Array.isArray(receipt['migrations']) ? receipt['migrations'].filter((entry) => typeof entry === 'string') : [],
+  );
+  const unnamed = migrations.filter((migration) => !named.has(migration));
+  if (unnamed.length > 0) {
+    failures.push({
+      code: 'migration_privilege_only_drill_migration_mismatch',
+      field: `${field}.migrations`,
+      message: `the privilege-only drill receipt must name every migration the pull request adds; missing: ${unnamed.join(', ')}`,
+    });
+  }
+}
+
 function validateProfileEvidence(
   profile: EvidenceProofProfile,
   bundle: Record<string, unknown>,
@@ -1616,11 +1818,29 @@ function validateProfileEvidence(
   } else {
     const cases = Array.isArray(refusal['cases']) ? refusal['cases'].map(String) : [];
     if (!cases.some((entry) => /empty\s+(scratch|database|schema)|appl(?:y|ies|ied).*empty/i.test(entry))) {
-      failures.push({
-        code: 'migration_empty_scratch_missing',
-        field: 'runtime_proof.precondition_drill.cases',
-        message: 'migration refusal proof must also show successful application on an empty scratch target',
-      });
+      const emptyScratchMessage = 'migration refusal proof must also show successful application on an empty scratch target';
+      const privilegeOnlyDrill = runtimeProof['privilege_only_drill'];
+      if (privilegeOnlyDrill === undefined) {
+        failures.push({
+          code: 'migration_empty_scratch_missing',
+          field: 'runtime_proof.precondition_drill.cases',
+          message: emptyScratchMessage,
+        });
+      } else {
+        // WORK-2026121302: the drill receipt replaces the empty-scratch case only when
+        // the classifier, reading GitHub's own record of the migrations this pull
+        // request adds, accepts every one of them. Offering the receipt decides nothing.
+        const lane = classifyLaneMigrations(context);
+        if (lane.kind === 'privilege-only') {
+          validatePrivilegeOnlyDrillReceipt(privilegeOnlyDrill, lane.migrations, failures);
+        } else {
+          failures.push({
+            code: 'migration_empty_scratch_missing',
+            field: 'runtime_proof.precondition_drill.cases',
+            message: `${emptyScratchMessage}; the privilege-only drill receipt cannot replace it: ${lane.detail}`,
+          });
+        }
+      }
     }
   }
 

@@ -2977,3 +2977,295 @@ describe('UTV2-1826 post-merge migration merge authority', () => {
     }
   });
 });
+
+// ── WORK-2026121302: a privilege-only drill receipt replaces the empty-scratch case ──
+
+const PRIV_VIEW = 'public.test_privilege_view';
+const PRIV_MIGRATION = 'supabase/migrations/202612130001_revoke_test_view.sql';
+const PRIV_MIGRATION_SQL = `-- PRIVILEGE-ONLY-VIEW: ${PRIV_VIEW} security_invoker=true anon=none authenticated=none service_role=select
+BEGIN;
+ALTER VIEW ${PRIV_VIEW} SET (security_invoker = true);
+REVOKE ALL PRIVILEGES ON TABLE ${PRIV_VIEW} FROM PUBLIC;
+REVOKE ALL PRIVILEGES ON TABLE ${PRIV_VIEW} FROM anon;
+REVOKE ALL PRIVILEGES ON TABLE ${PRIV_VIEW} FROM authenticated;
+REVOKE ALL PRIVILEGES ON TABLE ${PRIV_VIEW} FROM service_role;
+GRANT SELECT ON TABLE ${PRIV_VIEW} TO service_role;
+COMMIT;`;
+const CREATE_MIGRATION = 'supabase/migrations/202612130002_create_table.sql';
+const CREATE_MIGRATION_SQL = 'CREATE TABLE public.work_2026121302_fixture (id bigint primary key);';
+const PR_HEAD = OTHER_SHA;
+const INVALID_MARKER_SQL = PRIV_MIGRATION_SQL.replace('anon=none', 'anon=select');
+const MIXED_CREATE_SQL = PRIV_MIGRATION_SQL.replace('COMMIT;', `${CREATE_MIGRATION_SQL}\nCOMMIT;`);
+
+interface PrivFixtureFile { filename: string; status: string; sql?: string }
+
+function privilegeOnlyDrillReceipt(): Record<string, unknown> {
+  return {
+    result: 'PASS',
+    run: 200,
+    job: 201,
+    migrations: [PRIV_MIGRATION],
+    cases: [
+      'classification',
+      'down script',
+      'target resolves to a view',
+      'permissive pre-state',
+      'declared post-state',
+      'rollback exact restoration',
+      'up/down/up parity',
+    ].map((name) => ({ name, status: 'pass', detail: 'ok' })),
+  };
+}
+
+const OMIT_RECEIPT = Symbol("omit privilege-only drill receipt");
+
+function privilegeOnlyEvidence(receipt: unknown = privilegeOnlyDrillReceipt()) {
+  const evidence = migrationEvidence() as ReturnType<typeof migrationEvidence> & {
+    runtime_proof: Record<string, unknown>;
+  };
+  evidence.runtime_proof.precondition_drill = {
+    result: 'PASS',
+    run: 100,
+    job: 101,
+    cases: ['refuses when a declared relation exists'],
+  };
+  if (receipt !== OMIT_RECEIPT) evidence.runtime_proof['privilege_only_drill'] = receipt;
+  return evidence;
+}
+
+function privilegePrApi(
+  files: PrivFixtureFile[],
+  options: { failEndpoint?: RegExp; calls?: string[] } = {},
+): EvidenceGithubApiRunner {
+  return (endpoint) => {
+    options.calls?.push(endpoint);
+    if (options.failEndpoint?.test(endpoint)) return { status: 22, stdout: '', stderr: 'HTTP 404' };
+    if (/\/pulls\/1678$/u.test(endpoint)) {
+      return { status: 0, stdout: JSON.stringify({ head: { sha: PR_HEAD } }), stderr: '' };
+    }
+    if (/\/pulls\/1678\/files\?/u.test(endpoint)) {
+      const page = Number(/[?&]page=(\d+)/u.exec(endpoint)?.[1] ?? '1');
+      const listed = page === 1
+        ? [
+          { filename: '.ops/work/UTV2-9000.md', status: 'added' },
+          ...files.map(({ filename, status }) => ({ filename, status })),
+        ]
+        : [];
+      return { status: 0, stdout: JSON.stringify(listed), stderr: '' };
+    }
+    const content = /\/contents\/(.+)\?ref=([0-9a-f]{40})$/u.exec(endpoint);
+    if (content) {
+      const file = files.find((entry) => entry.filename === decodeURIComponent(content[1]!));
+      if (!file?.sql || content[2] !== PR_HEAD) return { status: 22, stdout: '', stderr: 'HTTP 404' };
+      return {
+        status: 0,
+        stdout: JSON.stringify({ type: 'file', encoding: 'base64', content: Buffer.from(file.sql).toString('base64') }),
+        stderr: '',
+      };
+    }
+    return { status: 22, stdout: '', stderr: `unexpected endpoint ${endpoint}` };
+  };
+}
+
+function privilegeContext(files: PrivFixtureFile[], options: Parameters<typeof privilegePrApi>[1] = {}) {
+  return {
+    gate: 'pre-merge' as const,
+    laneType: 'migration',
+    tier: 'T1',
+    repository: 'griff843/Unit-Talk-v2',
+    pullRequest: { repository: 'griff843/Unit-Talk-v2', number: 1678 },
+    githubApiRunner: privilegePrApi(files, options),
+  };
+}
+
+const PRIV_ONLY_FILES: PrivFixtureFile[] = [{ filename: PRIV_MIGRATION, status: 'added', sql: PRIV_MIGRATION_SQL }];
+
+function failureCodes(result: { failures: Array<{ code: string }> }): string[] {
+  return result.failures.map((failure) => failure.code);
+}
+
+test('WORK-2026121302: the fixture migration is one the privilege-only classifier accepts', async () => {
+  const { classifyPrivilegeOnlyViewMigration } = await import('../ci/privilege-only-view-drill.js');
+  assert.equal(classifyPrivilegeOnlyViewMigration(PRIV_MIGRATION_SQL).kind, 'valid');
+  assert.equal(classifyPrivilegeOnlyViewMigration(CREATE_MIGRATION_SQL).kind, 'ordinary');
+  assert.equal(classifyPrivilegeOnlyViewMigration(INVALID_MARKER_SQL).kind, 'invalid');
+  assert.equal(classifyPrivilegeOnlyViewMigration(MIXED_CREATE_SQL).kind, 'invalid');
+});
+
+test('WORK-2026121302 AC7: a privilege-only migration with the drill PASS shape needs no empty-scratch case', () => {
+  const result = validateEvidenceBundleContract(privilegeOnlyEvidence(), privilegeContext(PRIV_ONLY_FILES));
+  assert.equal(result.valid, true, JSON.stringify(result.failures));
+});
+
+test('WORK-2026121302 AC7: the same receipt is decided post-merge from the merged PR GitHub attested', () => {
+  const calls: string[] = [];
+  const result = validateEvidenceBundleContract(privilegeOnlyEvidence(), {
+    gate: 'post-merge-read',
+    laneType: 'migration',
+    tier: 'T1',
+    repository: 'griff843/Unit-Talk-v2',
+    mergedPrAttestation: { merge_sha: VALID_SHA, head_sha: PR_HEAD, pr_number: 1678, source: 'github-api' },
+    githubApiRunner: privilegePrApi(PRIV_ONLY_FILES, { calls }),
+  });
+  assert.equal(failureCodes(result).includes('migration_empty_scratch_missing'), false, JSON.stringify(result.failures));
+  assert.ok(calls.some((endpoint) => endpoint.includes(`?ref=${PR_HEAD}`)), 'contents are read at the attested PR head');
+  assert.equal(calls.some((endpoint) => /\/pulls\/1678$/u.test(endpoint)), false, 'the attested head is used, not re-fetched');
+});
+
+test('WORK-2026121302 AC6/AC8: a receipt never satisfies the requirement unless EVERY added migration classifies valid', () => {
+  const cases: Array<[string, PrivFixtureFile[]]> = [
+    ['a CREATE migration alongside the privilege-only one', [
+      ...PRIV_ONLY_FILES,
+      { filename: CREATE_MIGRATION, status: 'added', sql: CREATE_MIGRATION_SQL },
+    ]],
+    ['only a CREATE migration', [{ filename: CREATE_MIGRATION, status: 'added', sql: CREATE_MIGRATION_SQL }]],
+    ['a marker with disallowed postures (classifies invalid)', [{
+      filename: PRIV_MIGRATION,
+      status: 'added',
+      sql: INVALID_MARKER_SQL,
+    }]],
+    ['a CREATE mixed into a privilege-only file (classifies invalid)', [{
+      filename: PRIV_MIGRATION,
+      status: 'added',
+      sql: MIXED_CREATE_SQL,
+    }]],
+    ['a modified existing migration', [{ filename: PRIV_MIGRATION, status: 'modified', sql: PRIV_MIGRATION_SQL }]],
+    ['a removed migration', [...PRIV_ONLY_FILES, { filename: CREATE_MIGRATION, status: 'removed' }]],
+    ['a non-.sql file under migrations', [...PRIV_ONLY_FILES, {
+      filename: 'supabase/migrations/notes.md',
+      status: 'added',
+      sql: PRIV_MIGRATION_SQL,
+    }]],
+    ['no migration at all', []],
+  ];
+  for (const [label, files] of cases) {
+    const result = validateEvidenceBundleContract(privilegeOnlyEvidence(), privilegeContext(files));
+    assert.equal(result.valid, false, label);
+    assert.ok(failureCodes(result).includes('migration_empty_scratch_missing'), `${label}: ${JSON.stringify(result.failures)}`);
+  }
+});
+
+test('WORK-2026121302 AC6: classification fails closed when GitHub records cannot be read', () => {
+  for (const failEndpoint of [/\/pulls\/1678$/u, /\/files\?/u, /\/contents\//u]) {
+    const result = validateEvidenceBundleContract(
+      privilegeOnlyEvidence(),
+      privilegeContext(PRIV_ONLY_FILES, { failEndpoint }),
+    );
+    assert.ok(failureCodes(result).includes('migration_empty_scratch_missing'), `${String(failEndpoint)}: ${JSON.stringify(result.failures)}`);
+  }
+  const noPr = validateEvidenceBundleContract(privilegeOnlyEvidence(), {
+    gate: 'pre-merge',
+    laneType: 'migration',
+    tier: 'T1',
+    repository: 'griff843/Unit-Talk-v2',
+    githubApiRunner: privilegePrApi(PRIV_ONLY_FILES),
+  });
+  // Locally no PR resolves; under a CI pull_request event the real PR resolves and its
+  // records are not the fixture's. Either way the receipt cannot stand in.
+  assert.ok(failureCodes(noPr).includes('migration_empty_scratch_missing'), JSON.stringify(noPr.failures));
+});
+
+test('WORK-2026121302 AC7: the receipt needs result PASS and exact run and job ids', () => {
+  const variants: Array<[string, Record<string, unknown>]> = [
+    ['FAIL result', { ...privilegeOnlyDrillReceipt(), result: 'FAIL' }],
+    ['missing run', { ...privilegeOnlyDrillReceipt(), run: undefined }],
+    ['missing job', { ...privilegeOnlyDrillReceipt(), job: undefined }],
+    ['non-numeric run', { ...privilegeOnlyDrillReceipt(), run: 'latest' }],
+    ['zero job', { ...privilegeOnlyDrillReceipt(), job: 0 }],
+  ];
+  for (const [label, receipt] of variants) {
+    const result = validateEvidenceBundleContract(privilegeOnlyEvidence(receipt), privilegeContext(PRIV_ONLY_FILES));
+    assert.ok(failureCodes(result).includes('migration_privilege_only_drill_invalid'), `${label}: ${JSON.stringify(result.failures)}`);
+  }
+  const absent = validateEvidenceBundleContract(privilegeOnlyEvidence(null), privilegeContext(PRIV_ONLY_FILES));
+  assert.ok(failureCodes(absent).includes('migration_privilege_only_drill_invalid'), JSON.stringify(absent.failures));
+});
+
+test('WORK-2026121302 AC7/AC9: each of the seven drill cases is required and must pass', () => {
+  const names = (privilegeOnlyDrillReceipt()['cases'] as Array<{ name: string }>).map((entry) => entry.name);
+  assert.equal(names.length, 7);
+  for (const name of names) {
+    const base = privilegeOnlyDrillReceipt();
+    const baseCases = base['cases'] as Array<Record<string, unknown>>;
+    const variants: Array<[string, unknown[]]> = [
+      ['missing', baseCases.filter((entry) => entry['name'] !== name)],
+      ['failed', baseCases.map((entry) => (entry['name'] === name ? { ...entry, status: 'fail' } : entry))],
+      ['renamed', baseCases.map((entry) => (entry['name'] === name ? { ...entry, name: `${name} (other)` } : entry))],
+      ['duplicated with a failure', [...baseCases, { name, status: 'fail', detail: 'second run' }]],
+    ];
+    for (const [label, cases] of variants) {
+      const result = validateEvidenceBundleContract(
+        privilegeOnlyEvidence({ ...base, cases }),
+        privilegeContext(PRIV_ONLY_FILES),
+      );
+      assert.ok(
+        failureCodes(result).includes('migration_privilege_only_drill_case_missing'),
+        `${name} ${label}: ${JSON.stringify(result.failures)}`,
+      );
+    }
+  }
+});
+
+test('WORK-2026121302 AC7: any failing or malformed case refuses, whatever its name', () => {
+  const base = privilegeOnlyDrillReceipt();
+  const baseCases = base['cases'] as unknown[];
+  for (const extra of [{ name: 'first apply', status: 'fail' }, 'classification', { status: 'pass' }]) {
+    const result = validateEvidenceBundleContract(
+      privilegeOnlyEvidence({ ...base, cases: [...baseCases, extra] }),
+      privilegeContext(PRIV_ONLY_FILES),
+    );
+    assert.ok(failureCodes(result).includes('migration_privilege_only_drill_case_missing'), JSON.stringify(extra));
+  }
+});
+
+test('WORK-2026121302: the receipt must name every migration the pull request adds', () => {
+  const second = 'supabase/migrations/202612130003_revoke_other_view.sql';
+  const files = [...PRIV_ONLY_FILES, {
+    filename: second,
+    status: 'added',
+    sql: PRIV_MIGRATION_SQL.replaceAll(PRIV_VIEW, 'public.other_privilege_view'),
+  }];
+  const result = validateEvidenceBundleContract(privilegeOnlyEvidence(), privilegeContext(files));
+  assert.ok(failureCodes(result).includes('migration_privilege_only_drill_migration_mismatch'), JSON.stringify(result.failures));
+  const named = validateEvidenceBundleContract(
+    privilegeOnlyEvidence({ ...privilegeOnlyDrillReceipt(), migrations: [PRIV_MIGRATION, second] }),
+    privilegeContext(files),
+  );
+  assert.equal(named.valid, true, JSON.stringify(named.failures));
+});
+
+test('WORK-2026121302 AC8/AC13: without a drill receipt the empty-scratch rule is exactly as before, with no GitHub call', () => {
+  const calls: string[] = [];
+  const result = validateEvidenceBundleContract(
+    privilegeOnlyEvidence(OMIT_RECEIPT),
+    privilegeContext(PRIV_ONLY_FILES, { calls }),
+  );
+  const failure = result.failures.find((entry) => entry.code === 'migration_empty_scratch_missing');
+  assert.ok(failure, JSON.stringify(result.failures));
+  assert.equal(failure.message, 'migration refusal proof must also show successful application on an empty scratch target');
+  assert.deepEqual(calls, []);
+  const ordinary = validateEvidenceBundleContract(migrationEvidence(), privilegeContext(PRIV_ONLY_FILES, { calls }));
+  assert.equal(ordinary.valid, true, JSON.stringify(ordinary.failures));
+  assert.deepEqual(calls, [], 'an empty-scratch case present means no classification is attempted');
+});
+
+test('WORK-2026121302 AC6: a contents record that is not a base64 file never classifies', () => {
+  const encoded = Buffer.from(PRIV_MIGRATION_SQL).toString('base64');
+  for (const record of [
+    { type: 'dir', encoding: 'base64', content: encoded },
+    { type: 'symlink', encoding: 'base64', content: encoded },
+    { type: 'file', encoding: 'none', content: encoded },
+    { type: 'file', encoding: 'utf-8', content: PRIV_MIGRATION_SQL },
+  ]) {
+    const files = PRIV_ONLY_FILES;
+    const inner = privilegePrApi(files);
+    const runner: EvidenceGithubApiRunner = (endpoint) => (endpoint.includes('/contents/')
+      ? { status: 0, stdout: JSON.stringify(record), stderr: '' }
+      : inner(endpoint));
+    const result = validateEvidenceBundleContract(privilegeOnlyEvidence(), {
+      ...privilegeContext(files),
+      githubApiRunner: runner,
+    });
+    assert.ok(failureCodes(result).includes('migration_empty_scratch_missing'), JSON.stringify(record));
+  }
+});
