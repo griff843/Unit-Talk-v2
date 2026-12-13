@@ -7,11 +7,11 @@
   "status": "ready_for_review",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "d3671c70fbff750899761b5c0d2aacede03109a0",
+    "verified_source_sha": "1775b1d8ec3e870037b44d7cd287cc3b6a792e2b",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "source_sha",
-    "bound_at": "2026-12-13T06:20:00.000Z"
+    "bound_at": "2026-12-13T07:10:00.000Z"
   },
   "static_proof": {
     "status": "PASS",
@@ -29,7 +29,7 @@
       { "command": "npx tsx --test scripts/ops/codex-exec.test.ts", "status": "PASS", "tests": 57, "pass": 57, "failures": 0 }
     ],
     "ci_suite": {
-      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150952202488, run 49072136984 attempt 3)",
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150957150788, run 49074667289 attempt 1)",
       "status": "PASS",
       "tests": 3987,
       "pass": 3973,
@@ -38,9 +38,9 @@
     },
     "mutation": {
       "status": "PASS",
-      "killed": 19,
+      "killed": 21,
       "survived": 0,
-      "note": "NC1-NC5 amendment guards (executor refusal, origin mismatch, no-op, restore on failed commit, history append); NC6-NC11 checkpoint guards (existing state, executor refusal, findings rendering, never resumed, provenance archived, ancestor check); NC12 codex-exec reconstruction baseline; NC13-NC19 review fixes (index reset, write rollback, amendment re-admission, open-attempt refusal, undo on failed re-admission, carry across epochs, codex-exec amendment baseline). Each target test failed under its mutation; files restored, worktree diff hash unchanged."
+      "note": "NC1-NC5 amendment guards (executor refusal, origin mismatch, no-op, restore on failed commit, history append); NC6-NC11 checkpoint guards (existing state, executor refusal, findings rendering, never resumed, provenance archived, ancestor check); NC12 codex-exec reconstruction baseline; NC13-NC19 review fixes (index reset, write rollback, amendment re-admission, open-attempt refusal, undo on failed re-admission, carry across epochs, codex-exec amendment baseline); NC20-NC21 thrown re-admission caught and partial checkpoint restored. Each target test failed under its mutation; files restored, worktree diff hash unchanged."
     },
     "not_run_locally": "pnpm verify and full pnpm test: the worktree holds local.env (live credentials), so the full suite is taken from CI verify on the exact SHA."
   },
@@ -49,11 +49,11 @@
     "claimed": false,
     "note": "Lane tooling only (task-contract amendment and authority re-admission, checkpoint reconstruction, codex-exec authority baseline); no database, worker, API or delivery surface. No hosted database was reached.",
     "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is reached",
-    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49072136984",
-    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49072136984/job/150952202488",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49074667289",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49074667289/job/150957150788",
     "receipts": [
-      "verify-receipt fresh: PASS, run 49072136984 attempt 3, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes",
-      "verify-receipt upgrade: PASS, run 49072136984 attempt 3, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes"
+      "verify-receipt fresh: PASS, run 49074667289 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes",
+      "verify-receipt upgrade: PASS, run 49074667289 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes"
     ]
   }
 }
