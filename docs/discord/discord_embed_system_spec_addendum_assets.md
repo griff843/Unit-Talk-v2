@@ -259,3 +259,5 @@ Headshots and logos are a premium enrichment layer governed by these rules:
 - never block posting because of a missing asset
 - never let assets override text truth
 - text-first readability is the core standard
+
+Premium Presentation V2 renderer: [catalogue and rights policy](premium_presentation_v2.md) (WORK-2026121252; delivery integration is separate).

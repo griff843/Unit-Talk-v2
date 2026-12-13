@@ -9,6 +9,7 @@
     { "path": "./packages/domain" },
 { "path": "./packages/observability" },
     { "path": "./packages/verification" },
+    { "path": "./packages/presentation-cards" },
     { "path": "./apps/alert-agent" },
     { "path": "./apps/api" },
     { "path": "./apps/ingestor" },
