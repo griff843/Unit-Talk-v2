@@ -210,7 +210,7 @@ function panel(c: Canvas, p: PickView): { body: string; hasArt: boolean } {
       body += c.text(
         `side-${i}`,
         1030,
-        y - 44,
+        y - 66,
         i ? 'HOME' : 'AWAY',
         86,
         15,

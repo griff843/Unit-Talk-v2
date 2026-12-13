@@ -495,3 +495,15 @@ test('MATCHUP replaces a colour block with an admitted canonical team logo under
     );
   }
 });
+
+test('long unpicked team abbreviations stay below HOME and AWAY labels', () => {
+  const card = pickCard(
+    {
+      ...basePick,
+      away: { ...basePick.away, abbreviation: 'LONGTEAMNAME' },
+      pickedSide: 'home',
+    },
+    { rightsPolicy: 'documented-only' },
+  );
+  checkLayout(card);
+});
