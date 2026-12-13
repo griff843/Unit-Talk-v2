@@ -95,7 +95,8 @@ export function resolveParticipantArt(
     else if (row.participantType === 'team' && ESPN_LEAGUES[league])
       url = `https://a.espncdn.com/i/teamlogos/${ESPN_LEAGUES[league]}/500/${providerId}.png`;
     else if (
-      (row.participantType === 'player' && ['NFL', 'WNBA'].includes(league)) ||
+      (row.participantType === 'player' &&
+        ['NFL', 'WNBA', 'MMA'].includes(league)) ||
       (row.participantType === 'fighter' && league === 'MMA')
     )
       url = `https://a.espncdn.com/i/headshots/${league.toLowerCase()}/players/full/${providerId}.png`;

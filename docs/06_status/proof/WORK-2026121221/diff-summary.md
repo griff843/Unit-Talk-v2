@@ -28,7 +28,7 @@ The input is an array of canonical rows, with provider IDs encoded as strings:
 ]
 ```
 
-`participantType` is `team`, `player` or `fighter`. Optional values must be omitted rather than null. `providerIds` may contain `nhl` and/or `espn`, copied only from stored mappings on the same canonical row. `league` overrides sport for URL routing. NCAAF/NCAAB use ESPN's `ncaa` team-logo path. Optional `artParticipantId`, when supplied by an art projection, must match `canonicalId`. A supplied `nameOnlyCandidate: {provider, providerId, name}` can only appear in the report's review list, never as bound art.
+`participantType` is `team`, `player` or `fighter`. Canonical MMA rows use `player` (the baseline schema permits player/team/league/event); the resolver supports both `player` and an explicit `fighter` projection for MMA headshots. Optional values must be omitted rather than null. `providerIds` may contain `nhl` and/or `espn`, copied only from stored mappings on the same canonical row. `league` overrides sport for URL routing. NCAAF/NCAAB use ESPN's `ncaa` team-logo path. Optional `artParticipantId`, when supplied by an art projection, must match `canonicalId`. A supplied `nameOnlyCandidate: {provider, providerId, name}` can only appear in the report's review list, never as bound art.
 
 ```sh
 pnpm exec tsx scripts/presentation/art-coverage-dry-run.ts --input rows.json --rights-policy owner-accepted --out report.json

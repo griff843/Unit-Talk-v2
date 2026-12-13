@@ -79,6 +79,7 @@ test('ESPN team and headshot URL rules use stored ids and normalized league', ()
     ['NFL', 'player', 'headshots/nfl/players/full'],
     ['WNBA', 'player', 'headshots/wnba/players/full'],
     ['MMA', 'fighter', 'headshots/mma/players/full'],
+    ['MMA', 'player', 'headshots/mma/players/full'],
   ] as const) {
     const result = resolveParticipantArt(
       {
