@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +31,10 @@ import {
   isLaneRegistryPath,
   isRepoOwnedWorkId,
   readCommittedWorkOrder,
+  readmissionWorkOrderReader,
+  workOrderReaderFor,
+  type RevisionFileReader,
+  type WorkOrderReader,
   runLinearChecks,
   runT1Checks,
   runBaselineChecks,
@@ -524,6 +529,8 @@ const runWorkChecks = async (
     files?: string[];
     credential?: string | null;
     issueId?: string;
+    reader?: WorkOrderReader;
+    readmit?: boolean;
   } = {},
 ): Promise<{ sink: ReturnType<typeof collectChecks>; trackerCalls: number }> => {
   const sink = collectChecks();
@@ -545,9 +552,9 @@ const runWorkChecks = async (
       options.files ?? ['README.md'],
       false,
       sink.addCheck,
-      false,
-      '',
-      (id) => (id === issueId ? workOrder : null),
+      options.readmit ?? false,
+      options.readmit ? 'codex/work-2026099901-fixture' : '',
+      options.reader ?? ((id) => (id === issueId ? workOrder : null)),
     );
   } finally {
     globalThis.fetch = previousFetch;
@@ -689,6 +696,135 @@ test('WORK-2026092622: readCommittedWorkOrder reads HEAD, never an absent file',
   }
 });
 
+
+// ---------------------------------------------------------------------------
+// WORK-2026121253: on existing-branch readmission of a WORK- lane, PL1 reads the
+// work order from the readmitted branch head. Measured: #1776 (WORK-2026102205)
+// failed PL1 at control main 2bf7188d0 because its work order existed only on its
+// branch, and PRA7 forbids registering it on control main first.
+// ---------------------------------------------------------------------------
+
+const READMIT_BRANCH_SHA = 'b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1';
+const READMIT_ORIGIN_SHA = '0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a';
+const FIXTURE_WORK_PATH = '.ops/work/WORK-2026099901.md';
+
+/** An in-memory revision store: rev -> path -> text. The blob id is derived from the text. */
+const revisionStore = (copies: Record<string, string | null>): RevisionFileReader & { calls: string[] } => {
+  const calls: string[] = [];
+  const reader = ((rev: string, filePath: string) => {
+    calls.push(`${rev}:${filePath}`);
+    const text = filePath === FIXTURE_WORK_PATH ? (copies[rev] ?? null) : null;
+    if (text === null) return null;
+    let hash = 0;
+    for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    return { blob: hash.toString(16).padStart(12, '0'), text };
+  }) as RevisionFileReader & { calls: string[] };
+  reader.calls = calls;
+  return reader;
+};
+
+test('WORK-2026121253 AC: a readmitted WORK- lane whose work order is only at its branch head passes PL1', async () => {
+  const store = revisionStore({ [READMIT_BRANCH_SHA]: VALID_WORK_ORDER, [READMIT_ORIGIN_SHA]: null });
+  const { sink, trackerCalls } = await runWorkChecks({
+    credential: 'lin_api_present',
+    readmit: true,
+    reader: readmissionWorkOrderReader(READMIT_BRANCH_SHA, READMIT_ORIGIN_SHA, store),
+  });
+  assert.equal(trackerCalls, 0);
+  assert.equal(sink.byId('PL1')?.status, 'pass', sink.byId('PL1')?.detail);
+  assert.match(sink.byId('PL1')?.detail ?? '', /committed at the readmitted branch head b1b1b1b1b/u);
+  assert.equal(sink.byId('PL2')?.status, 'pass', 'PL2 reads the text PL1 resolved');
+  assert.equal(sink.byId('PL4')?.status, 'pass', 'PL4 reads the text PL1 resolved');
+  assert.deepEqual(store.calls, [`${READMIT_BRANCH_SHA}:${FIXTURE_WORK_PATH}`, `${READMIT_ORIGIN_SHA}:${FIXTURE_WORK_PATH}`]);
+
+  // An identical copy on origin/main is the same contract, not a conflict.
+  const identical = await runWorkChecks({
+    readmit: true,
+    reader: readmissionWorkOrderReader(
+      READMIT_BRANCH_SHA,
+      READMIT_ORIGIN_SHA,
+      revisionStore({ [READMIT_BRANCH_SHA]: VALID_WORK_ORDER, [READMIT_ORIGIN_SHA]: VALID_WORK_ORDER }),
+    ),
+  });
+  assert.equal(identical.sink.byId('PL1')?.status, 'pass', identical.sink.byId('PL1')?.detail);
+});
+
+test('WORK-2026121253 AC: a readmitted WORK- lane whose branch head lacks the work order FAILS PL1', async () => {
+  // origin/main holding a copy does not rescue a branch that has none: the branch
+  // is what is being readmitted.
+  const { sink } = await runWorkChecks({
+    readmit: true,
+    reader: readmissionWorkOrderReader(
+      READMIT_BRANCH_SHA,
+      READMIT_ORIGIN_SHA,
+      revisionStore({ [READMIT_BRANCH_SHA]: null, [READMIT_ORIGIN_SHA]: VALID_WORK_ORDER }),
+    ),
+  });
+  assert.equal(sink.byId('PL1')?.status, 'fail');
+  assert.match(sink.byId('PL1')?.detail ?? '', /not committed at the readmitted branch head b1b1b1b1b/u);
+  assert.equal(sink.byId('PL2')?.status, 'skip');
+  assert.equal(resolveVerdict(sink.checks), 'FAIL');
+});
+
+test('WORK-2026121253 AC: a readmitted WORK- lane whose origin/main copy differs from its branch copy FAILS PL1', async () => {
+  const { sink } = await runWorkChecks({
+    readmit: true,
+    reader: readmissionWorkOrderReader(
+      READMIT_BRANCH_SHA,
+      READMIT_ORIGIN_SHA,
+      revisionStore({
+        [READMIT_BRANCH_SHA]: VALID_WORK_ORDER,
+        [READMIT_ORIGIN_SHA]: VALID_WORK_ORDER.replace('- the thing is done', '- a different thing is done'),
+      }),
+    ),
+  });
+  assert.equal(sink.byId('PL1')?.status, 'fail');
+  assert.match(
+    sink.byId('PL1')?.detail ?? '',
+    /at the readmitted branch head b1b1b1b1b \(blob [0-9a-f]{12}\) differs from origin\/main 0a0a0a0a0 \(blob [0-9a-f]{12}\)/u,
+  );
+  assert.equal(resolveVerdict(sink.checks), 'FAIL');
+});
+
+test('WORK-2026121253 AC: only a WORK- readmission with a resolved context reads from the branch', async () => {
+  const context = { branch_head_sha: READMIT_BRANCH_SHA, origin_main_sha: READMIT_ORIGIN_SHA };
+  const store = revisionStore({ [READMIT_BRANCH_SHA]: VALID_WORK_ORDER });
+
+  // A fresh lane-start (no readmission context) keeps reading control-main HEAD.
+  assert.equal(workOrderReaderFor('WORK-2026099901', null, store), readCommittedWorkOrder);
+  // A tracker identity on readmission is unchanged too.
+  assert.equal(workOrderReaderFor('UTV2-999973', context, store), readCommittedWorkOrder);
+  assert.equal(store.calls.length, 0, 'neither path consulted the branch');
+
+  // A fresh WORK- lane whose work order exists only on some branch still fails
+  // PL1: the HEAD reader cannot see it.
+  const fresh = await runWorkChecks({ reader: workOrderReaderFor('WORK-2026099901', null, store) });
+  assert.equal(fresh.sink.byId('PL1')?.status, 'fail');
+  assert.match(fresh.sink.byId('PL1')?.detail ?? '', /not committed at HEAD/u);
+
+  const readmitted = await runWorkChecks({ readmit: true, reader: workOrderReaderFor('WORK-2026099901', context, store) });
+  assert.equal(readmitted.sink.byId('PL1')?.status, 'pass', readmitted.sink.byId('PL1')?.detail);
+});
+
+test('WORK-2026121253: the default reader resolves work orders and blobs from real git revisions', () => {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
+  assert.match(head, /^[0-9a-f]{40}$/u);
+  const read = readmissionWorkOrderReader(head, head)('WORK-2026092621');
+  assert.ok(read !== null && typeof read === 'object' && 'text' in read, JSON.stringify(read));
+  assert.match(read.text, /^# WORK-2026092621\b/u);
+  assert.equal(read.source, `the readmitted branch head ${head.slice(0, 9)}`);
+  const absent = readmissionWorkOrderReader(head, head)('WORK-1');
+  assert.ok(absent !== null && typeof absent === 'object' && 'refused' in absent, JSON.stringify(absent));
+});
+
+test('WORK-2026121253: preflight main() hands PL1 the readmission-aware reader', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'scripts', 'ops', 'preflight.ts'), 'utf8');
+  const call = source.indexOf('const linearState = await runLinearChecks(');
+  assert.ok(call > 0, 'main() must call runLinearChecks');
+  const args = source.slice(call, source.indexOf(');', call));
+  assert.match(args, /workOrderReaderFor\(issueId, readmissionContext\)/u);
+  assert.doesNotMatch(args, /^\s*readCommittedWorkOrder,\s*$/mu);
+});
 
 // UTV2-1845: PT1 pinged live Supabase and could only answer `pass` or `infra_error`. Under
 // containment the ping is *designed* to fail -- `local.env` declares itself a containment
