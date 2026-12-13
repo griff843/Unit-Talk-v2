@@ -1,45 +1,50 @@
-# Unit Talk Canonical Logo Assets
+# Unit Talk Logo Assets
 
-The current canonical Unit Talk identity is the **Concept 06 soft-geometry UT
-monogram** with the **Custom Geometric C wordmark**, finalized on 2026-10-02.
-The black and white SVG masters and PNG/icon exports are in [assets/](assets/),
-imported unchanged from the prepared `unit-talk-production-assets.zip` package.
+The approved Unit Talk identity is the **two-path UT emblem** used by Smart Form
+(`apps/smart-form/app/submit/components/BrandLogo.tsx`, viewBox `0 0 740 500`),
+with **"UNIT TALK" set in type** beside it (weight 600, tracking .19em).
 
-## SVG Masters
+Approved by Griff (owner) on 2026-12-12: "the correct one is the one being used for
+the smart form". The earlier Concept 06 monogram, its outlined wordmark, its
+horizontal and stacked lockups, and the older logo reference and concept images
+were removed from the repository at the same time (WORK-2026121204) so the
+unapproved mark cannot be reused.
 
-- [Black monogram](assets/unit-talk-mark.svg) and [white monogram](assets/unit-talk-mark-white.svg).
-- [Black wordmark](assets/unit-talk-wordmark.svg) and [white wordmark](assets/unit-talk-wordmark-white.svg).
-- [Black horizontal lockup](assets/unit-talk-horizontal.svg) and [white horizontal lockup](assets/unit-talk-horizontal-white.svg).
-- [Black stacked lockup](assets/unit-talk-stacked.svg) and [white stacked lockup](assets/unit-talk-stacked-white.svg).
-- [Dark app icon](assets/unit-talk-icon-dark.svg) and [Discord icon](assets/unit-talk-discord.svg).
+## Generated assets
 
-The wordmark uses vector outlines and has no runtime font dependency. Its open
-geometric A is intentional. [brand-assets.json](assets/brand-assets.json) records
-the canonical master filenames and identity version.
+Every file in [assets/](assets/) is generated from the emblem paths in the Smart
+Form source. Never edit the files by hand:
 
-## PNG Exports
+```bash
+npx tsx scripts/brand/generate-brand-assets.ts          # regenerate assets/ and brand-assets.json
+npx tsx scripts/brand/generate-brand-assets.ts --check  # exit 1 if a committed SVG has drifted
+```
 
-- Transparent monograms: `unit-talk-mark-2048.png`, `unit-talk-mark-white-2048.png`.
-- Transparent horizontal lockups: `unit-talk-horizontal-2400.png`, `unit-talk-horizontal-white-2400.png`.
-- Transparent stacked lockups: `unit-talk-stacked-1600.png`, `unit-talk-stacked-white-1600.png`.
+- Emblem SVGs: [black](assets/unit-talk-mark.svg), [white](assets/unit-talk-mark-white.svg).
+- Icon SVGs: [dark app icon](assets/unit-talk-icon-dark.svg) (rounded) and [Discord icon](assets/unit-talk-discord.svg) (square; Discord crops it).
+- Transparent emblem PNGs: `unit-talk-mark-2048.png`, `unit-talk-mark-white-2048.png`.
 - App icons: `unit-talk-icon-{1024,512,256,128,64,32}.png`.
 - Discord server icon: `unit-talk-discord-1024.png`.
 - Favicons: `favicon-32.png`, `favicon-64.png`.
 
-## Reuse Rules
+[brand-assets.json](assets/brand-assets.json) records the emblem source, the
+geometry SHA-256, the approval and a SHA-256 for every generated file.
 
-Future product and marketing work must reuse the **exact master geometry**.
-Do not redraw, regenerate, reinterpret, or replace the monogram or wordmark with
-typed lettering. Use the SVG masters directly, or embed their exact paths when
-static SVG assets are unsuitable.
+The public website serves byte-identical copies of the files it needs from
+`apps/web/public/brand/`, which `apps/web/src/lib/site-config.test.ts` checks.
 
-Preserve aspect ratio and internal proportions. Use white artwork on dark
-backgrounds and black artwork on light backgrounds. Prefer the horizontal lockup
-where space permits and the monogram alone for compact navigation, icons, and
-avatars. Keep clear space approximately equal to the monogram's vertical stroke
-width. Supporting taglines and visual treatments must not alter master geometry
-or become part of the canonical artwork.
+## Reuse rules
 
-The older `unit-talk-original-logo-reference.png` and
-`unit-talk-flat-logo-concepts.png` are historical references, superseded by these
-canonical assets.
+- Use the emblem geometry exactly. Do not redraw, reinterpret or replace it.
+  Products embed the exact paths, as Smart Form and the website do, or use the
+  generated SVGs.
+- The wordmark is live type ("UNIT TALK", weight 600, tracking .19em) beside the
+  emblem, not an outlined master.
+- Use white on dark backgrounds and black on light ones. Preserve the aspect ratio.
+- Use the emblem alone for compact navigation, icons and avatars.
+
+## Not yet changed (reported only)
+
+- The Discord bot avatar is set in Discord, not in this repository.
+- `apps/smart-form/app/icon.svg` and `apps/command-center/src/app/icon.svg` are
+  generic placeholders, not the emblem.
