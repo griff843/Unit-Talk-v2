@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121207",
+  "lane_type": "hygiene",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121207-delivery-ui-presentation-cards",
+  "branch": "claude/work-2026121207-delivery-ui-presentation-cards",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1926",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".lane/lanes/delivery-ui.yml",
+    ".ops/work/WORK-2026121207.md",
+    "docs/governance/LANE_TAXONOMY.md",
+    "scripts/ops/lane-start.test.ts",
+    "scripts/ops/lane-start.ts",
+    "scripts/ops/shared.test.ts",
+    "scripts/ops/shared.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121207/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121207/evidence.json",
+    "docs/06_status/proof/WORK-2026121207/verification.md"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-12T23:06:06.137Z",
+  "heartbeat_at": "2026-12-12T23:11:17.142Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121207-delivery-ui-presentation-cards.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121207-delivery-ui-presentation-cards",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
