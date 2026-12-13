@@ -1486,9 +1486,13 @@ function validateV2Binding(
  * migration it accepts. A privilege-only migration creates nothing, so it cannot show
  * "applies on an empty scratch target"; this drill proves it instead.
  */
+// The cases a passing runPrivilegeOnlyViewDrill run emits, all with status 'pass'
+// (scripts/ci/privilege-only-view-drill.ts). That producer records 'down script' only
+// as a failure: a passing run reaches 'target resolves to a view' only after the down
+// script exists and classifies, and both rollback cases apply it. A test derives this
+// list from the producer's source, so the two cannot drift apart.
 export const PRIVILEGE_ONLY_DRILL_CASES = [
   'classification',
-  'down script',
   'target resolves to a view',
   'permissive pre-state',
   'declared post-state',

@@ -14,6 +14,7 @@ import {
   validateProofMergeShaIdentity,
   type EvidenceGithubApiRunner,
   type ProofSchemaV2,
+  PRIVILEGE_ONLY_DRILL_CASES,
 } from './proof-schema.js';
 import {
   validateBindingEvidenceContract,
@@ -2999,21 +3000,23 @@ const MIXED_CREATE_SQL = PRIV_MIGRATION_SQL.replace('COMMIT;', `${CREATE_MIGRATI
 
 interface PrivFixtureFile { filename: string; status: string; sql?: string }
 
+// The case names a passing drill run emits, read from the producer's own source:
+// the initial pass case plus every cases.push entry.
+function producerPassCaseNames(): string[] {
+  const source = fs.readFileSync(path.join(process.cwd(), 'scripts', 'ci', 'privilege-only-view-drill.ts'), 'utf8');
+  const names = new Set<string>();
+  for (const match of source.matchAll(/name: '([^']+)',\s*status: 'pass'/gu)) names.add(match[1]!);
+  for (const match of source.matchAll(/cases\.push\(\{\s*name: '([^']+)'/gu)) names.add(match[1]!);
+  return [...names];
+}
+
 function privilegeOnlyDrillReceipt(): Record<string, unknown> {
   return {
     result: 'PASS',
     run: 200,
     job: 201,
     migrations: [PRIV_MIGRATION],
-    cases: [
-      'classification',
-      'down script',
-      'target resolves to a view',
-      'permissive pre-state',
-      'declared post-state',
-      'rollback exact restoration',
-      'up/down/up parity',
-    ].map((name) => ({ name, status: 'pass', detail: 'ok' })),
+    cases: producerPassCaseNames().map((name) => ({ name, status: 'pass', detail: 'ok' })),
   };
 }
 
@@ -3181,9 +3184,23 @@ test('WORK-2026121302 AC7: the receipt needs result PASS and exact run and job i
   assert.ok(failureCodes(absent).includes('migration_privilege_only_drill_invalid'), JSON.stringify(absent.failures));
 });
 
-test('WORK-2026121302 AC7/AC9: each of the seven drill cases is required and must pass', () => {
+test('WORK-2026121302 AC7: the required cases are exactly the pass cases the drill producer emits', () => {
+  assert.deepEqual([...producerPassCaseNames()].sort(), [...PRIVILEGE_ONLY_DRILL_CASES].sort());
+  assert.ok(!PRIVILEGE_ONLY_DRILL_CASES.includes('down script' as never), 'the producer emits down script only as a failure');
+  const downFailure = privilegeOnlyDrillReceipt();
+  const result = validateEvidenceBundleContract(
+    privilegeOnlyEvidence({
+      ...downFailure,
+      cases: [...(downFailure['cases'] as unknown[]), { name: 'down script', status: 'fail', detail: 'missing down script' }],
+    }),
+    privilegeContext(PRIV_ONLY_FILES),
+  );
+  assert.ok(failureCodes(result).includes('migration_privilege_only_drill_case_missing'), JSON.stringify(result.failures));
+});
+
+test('WORK-2026121302 AC7/AC9: each of the six drill cases is required and must pass', () => {
   const names = (privilegeOnlyDrillReceipt()['cases'] as Array<{ name: string }>).map((entry) => entry.name);
-  assert.equal(names.length, 7);
+  assert.equal(names.length, 6);
   for (const name of names) {
     const base = privilegeOnlyDrillReceipt();
     const baseCases = base['cases'] as Array<Record<string, unknown>>;
