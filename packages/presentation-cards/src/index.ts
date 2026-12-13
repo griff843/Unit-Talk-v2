@@ -7,3 +7,5 @@ export * from './asset.js';
 export * from './templates.js';
 export * from './render.js';
 export * from './alt-text.js';
+export * from './resolvers.js';
+export * from './art-coverage.js';
