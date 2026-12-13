@@ -6,12 +6,12 @@
   "proof_profile": "static",
   "status": "ready_for_review",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "50f02daf57a58312af80fdefede80c6573b1ce2d",
     "verified_source_sha": "48ba87a452706ac5636b96d2bd68f31e76969917",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
-    "sha_type": "source_sha",
-    "bound_at": "2026-12-12T23:40:00.000Z"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-13T01:08:12.185Z"
   },
   "static_proof": {
     "status": "PASS",
@@ -20,10 +20,34 @@
       "status": "PASS"
     },
     "focused_tests": [
-      { "command": "npx tsx --test scripts/ops/shared.test.ts", "status": "PASS", "tests": 147, "pass": 147, "failures": 0 },
-      { "command": "npx tsx --test scripts/ops/lane-start.test.ts", "status": "PASS", "tests": 80, "pass": 80, "failures": 0 },
-      { "command": "npx tsx --test scripts/ops/concurrency-simulation.test.ts", "status": "PASS", "tests": 39, "pass": 39, "failures": 0 },
-      { "command": "npx tsx --test scripts/ops/lane-maximizer.test.ts", "status": "PASS", "tests": 94, "pass": 94, "failures": 0 }
+      {
+        "command": "npx tsx --test scripts/ops/shared.test.ts",
+        "status": "PASS",
+        "tests": 147,
+        "pass": 147,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/lane-start.test.ts",
+        "status": "PASS",
+        "tests": 80,
+        "pass": 80,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/concurrency-simulation.test.ts",
+        "status": "PASS",
+        "tests": 39,
+        "pass": 39,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/lane-maximizer.test.ts",
+        "status": "PASS",
+        "tests": 94,
+        "pass": 94,
+        "failures": 0
+      }
     ],
     "ci_suite": {
       "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150840745430, run 49038664092)",

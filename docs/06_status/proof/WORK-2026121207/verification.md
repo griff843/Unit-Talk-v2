@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121207
 
-MERGE_SHA: pending merge
+MERGE_SHA: 50f02daf57a58312af80fdefede80c6573b1ce2d
 
 Issue: WORK-2026121207
 Tier: T1
@@ -115,5 +115,5 @@ This lane changes lane-admission policy and ops tooling only: one map entry, one
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `50f02daf57a58312af80fdefede80c6573b1ce2d`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1926

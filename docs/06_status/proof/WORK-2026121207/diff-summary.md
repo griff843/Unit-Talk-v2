@@ -28,5 +28,5 @@ Not changed: any other lane type's yml, the singleton path list, concurrency cap
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 50f02daf57a58312af80fdefede80c6573b1ce2d
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1926
