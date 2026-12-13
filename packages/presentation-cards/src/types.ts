@@ -28,8 +28,8 @@ export interface PickView {
   odds: number;
   stakeUnits: number | null;
   capper: string;
-  away: Team;
-  home: Team;
+  away?: Team;
+  home?: Team;
   pickedSide?: 'away' | 'home';
   startsAt?: string;
   individual?: boolean;
@@ -50,7 +50,7 @@ export interface RecapPickLine {
   stakeUnits?: number | null;
   odds?: number | null;
   selection: string;
-  market: string;
+  market?: string;
   result: 'win' | 'loss' | 'push';
   profitLossUnits: number | null;
   sport: string | null;

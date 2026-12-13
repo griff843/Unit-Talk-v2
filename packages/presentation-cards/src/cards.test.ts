@@ -484,7 +484,7 @@ test('MATCHUP replaces a colour block with an admitted canonical team logo under
   assert.ok(art);
   for (const rightsPolicy of ['owner-accepted', 'documented-only'] as const) {
     const card = pickCard(
-      { ...basePick, away: { ...basePick.away, art } },
+      { ...basePick, away: { ...basePick.away!, art } },
       { rightsPolicy },
     );
     checkLayout(card);
@@ -500,7 +500,7 @@ test('long unpicked team abbreviations stay below HOME and AWAY labels', () => {
   const card = pickCard(
     {
       ...basePick,
-      away: { ...basePick.away, abbreviation: 'LONGTEAMNAME' },
+      away: { ...basePick.away!, abbreviation: 'LONGTEAMNAME' },
       pickedSide: 'home',
     },
     { rightsPolicy: 'documented-only' },
@@ -543,4 +543,103 @@ test('changing the deployment constant to public fails closed under both policie
     },
   );
   assert.equal(result.status, 0, result.stderr);
+});
+
+test('parlay SVG and alt text contain no team name or abbreviation absent from the legs', async () => {
+  const leagueLogos = await loadLeagueLogos();
+  const art = await validatedArt(basePick.participantId, url, bytes);
+  assert.ok(art);
+  for (const rightsPolicy of ['owner-accepted', 'documented-only'] as const) {
+    for (const fixture of pickFixtures.filter((p) => p.market === 'parlay')) {
+      // Even stale event/art fields supplied by a caller must not invent an association.
+      const card = pickCard(
+        {
+          ...fixture,
+          sport: 'NBA',
+          league: 'NBA',
+          participantId: basePick.participantId,
+          away: basePick.away!,
+          home: basePick.home!,
+          art,
+        },
+        {
+          rightsPolicy,
+          leagueLogos,
+        },
+      );
+      checkLayout(card);
+      assert.match(card.svg, new RegExp(`${fixture.legs!.length} LEGS`));
+      assert.doesNotMatch(
+        card.svg + card.altText,
+        /Boston Celtics|Detroit Pistons|\bBOS\b|\bDET\b|\bNBA\b|MATCHUP/,
+      );
+      assert.equal(card.assets.length, 0);
+      assert.doesNotMatch(card.svg, /data:image/);
+      for (const leg of fixture.legs!) assert.ok(card.altText.includes(leg));
+    }
+  }
+});
+
+test('daily recap uses source market labels and omits an absent market segment', () => {
+  const daily = recapFixtures[0]!;
+  assert.deepEqual(
+    daily.picks.map((p) => p.market),
+    [
+      'Spread',
+      'Spread',
+      'Player prop',
+      'Total',
+      'Team total',
+      'Total',
+      'Team total',
+      'Team total',
+      'Team total',
+    ],
+  );
+  for (const card of recapCard(daily)!)
+    assert.doesNotMatch(card.svg + card.altText, /Settled selection/i);
+  const { market: _market, ...pick } = daily.picks[0]!;
+  const card = recapCard({ ...daily, picks: [pick] })![0]!;
+  assert.ok(card.svg.includes(`1. ${pick.selection}</text>`));
+  assert.ok(card.altText.includes(`${pick.selection}; ${pick.result};`));
+  assert.doesNotMatch(
+    card.svg + card.altText,
+    /undefined|null|Settled selection/,
+  );
+});
+
+test('long NCAAF and individual synthetic opponents match their sport', () => {
+  const long = pickFixtures.find((p) => p.id === 'long-team-synthetic')!;
+  assert.equal(long.sport, 'NCAAF');
+  assert.equal(long.away!.name, 'Synthetic State University');
+  const individual = pickFixtures.find((p) => p.id === 'individual-synthetic')!;
+  assert.equal(individual.sport, 'TENNIS');
+  assert.equal(individual.home!.name, 'Synthetic tennis opponent');
+  for (const pick of [long, individual])
+    assert.doesNotMatch(
+      pickCard(pick).svg + pickCard(pick).altText,
+      /Boston|Detroit|Celtics|Pistons/,
+    );
+});
+
+test('MATCHUP header and league badge share a baseline; side labels align above abbreviations; accent stays gold', () => {
+  const pick = pickFixtures.find((p) => p.id === '8a095b43')!;
+  const card = pickCard(pick, { rightsPolicy: 'documented-only' });
+  checkLayout(card);
+  const box = (id: string) => card.boxes.find((b) => b.id === id)!;
+  assert.equal(box('matchup-label').x, 812);
+  assert.equal(
+    box('matchup-label').y + box('matchup-label').height / 1.2,
+    box('league-badge').y + box('league-badge').height / 1.2,
+  );
+  for (const i of [0, 1]) {
+    assert.equal(box(`side-${i}`).x, box(`abbr-${i}`).x);
+    assert.ok(
+      box(`side-${i}`).y + box(`side-${i}`).height < box(`abbr-${i}`).y,
+    );
+  }
+  assert.match(
+    card.svg,
+    /<rect x="784" y="176" width="360" height="5" fill="#C7A34B"/,
+  );
 });

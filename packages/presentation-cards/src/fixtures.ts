@@ -78,6 +78,11 @@ export const pickFixtures: readonly PickView[] = [
     headline: 'A'.repeat(40),
     market: 'spread',
     marketLine: 'Spread −2.5',
+    away: {
+      id: 'synthetic-ncaaf',
+      abbreviation: 'SYN',
+      name: 'Synthetic State University',
+    },
     home: { id: 'long', abbreviation: 'LONGTEAMNAME', name: 'A'.repeat(40) },
     pickedSide: 'home',
     synthetic: true,
@@ -106,12 +111,25 @@ export const pickFixtures: readonly PickView[] = [
     individual: true,
     market: 'individual-moneyline',
     headline: 'Individual athlete',
+    away: {
+      id: 'individual-synthetic',
+      abbreviation: 'ATHLETE',
+      name: 'Individual athlete',
+    },
+    home: {
+      id: 'tennis-opponent',
+      abbreviation: 'OPPONENT',
+      name: 'Synthetic tennis opponent',
+    },
     marketLine: 'Moneyline',
     synthetic: true,
   },
   ...[3, 8].map((count) => ({
-    ...basePick,
+    odds: basePick.odds,
+    stakeUnits: basePick.stakeUnits,
+    capper: basePick.capper,
     id: `parlay-${count}-synthetic`,
+    sport: 'PARLAY',
     participantId: `parlay-${count}-synthetic`,
     headline: `${count}-leg parlay`,
     market: 'parlay' as const,
@@ -227,15 +245,15 @@ export function recapFixture(
 }
 // Real Track Only layout rows from the supplied prototype; these are never a member recap.
 const dailyRows = [
-  ['NFL', 'Lions −3', -210, 3, 'win', 1.43],
-  ['NFL', 'Rams −2.5', -175, 3, 'win', 1.71],
-  ['NBA', 'Jayson Tatum Assists O 6.5', -125, 3, 'loss', -3],
-  ['NHL', 'Senators @ Sabres O 6.5', -125, 1, 'loss', -1],
-  ['NHL', 'Oilers Over 4.5 (team total)', 102, 1, 'loss', -1],
-  ['NCAAF', 'Oregon @ Michigan State O 30.5', -115, 1, 'win', 0.87],
-  ['NHL', 'Devils Over 3.5 (team total)', 105, 1, 'win', 1.05],
-  ['NFL', 'Giants Under 19.5 (team total)', 105, 1, 'loss', -1],
-  ['NHL', 'Canadiens Over 3.5 (team total)', 105, 1, 'loss', -1],
+  ['NFL', 'Lions −3', -210, 3, 'win', 1.43, 'Spread'],
+  ['NFL', 'Rams −2.5', -175, 3, 'win', 1.71, 'Spread'],
+  ['NBA', 'Jayson Tatum Assists O 6.5', -125, 3, 'loss', -3, 'Player prop'],
+  ['NHL', 'Senators @ Sabres O 6.5', -125, 1, 'loss', -1, 'Total'],
+  ['NHL', 'Oilers Over 4.5 (team total)', 102, 1, 'loss', -1, 'Team total'],
+  ['NCAAF', 'Oregon @ Michigan State O 30.5', -115, 1, 'win', 0.87, 'Total'],
+  ['NHL', 'Devils Over 3.5 (team total)', 105, 1, 'win', 1.05, 'Team total'],
+  ['NFL', 'Giants Under 19.5 (team total)', 105, 1, 'loss', -1, 'Team total'],
+  ['NHL', 'Canadiens Over 3.5 (team total)', 105, 1, 'loss', -1, 'Team total'],
 ] as const;
 const weekly = recapFixture('weekly', 43),
   monthly = recapFixture('monthly', 47);
@@ -243,14 +261,22 @@ export const recapFixtures: readonly RecapSummary[] = [
   {
     ...recapFixture('daily', 9),
     picks: dailyRows.map(
-      ([sport, selection, odds, stakeUnits, result, profitLossUnits]) => ({
+      ([
         sport,
         selection,
         odds,
         stakeUnits,
         result,
         profitLossUnits,
-        market: 'Settled selection',
+        market,
+      ]) => ({
+        sport,
+        selection,
+        odds,
+        stakeUnits,
+        result,
+        profitLossUnits,
+        market,
         submittedBy: 'Griff843',
       }),
     ),

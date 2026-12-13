@@ -21,7 +21,7 @@ export const recapMetrics = (s: RecapSummary): string[] => [
   String(s.totalPicks),
 ];
 export function pickAlt(p: PickView): string {
-  return `${p.synthetic ? 'SYNTHETIC. ' : ''}${p.sport}${p.promotion ? ' ' + p.promotion : ''}: ${p.headline}. ${p.marketLine}. Odds ${odds(p.odds)}. Stake ${p.stakeUnits === null ? 'unknown' : decimal(p.stakeUnits) + 'u'}. ${p.away.name} vs ${p.home.name}.${p.startsAt ? ' ' + p.startsAt + '.' : ''} Capper ${p.capper}.${p.legs ? ' Legs: ' + p.legs.join('; ') + '.' : ''}`;
+  return `${p.synthetic ? 'SYNTHETIC. ' : ''}${p.market === 'parlay' ? 'PARLAY' : p.sport}${p.market !== 'parlay' && p.promotion ? ' ' + p.promotion : ''}: ${p.headline}. ${p.marketLine}. Odds ${odds(p.odds)}. Stake ${p.stakeUnits === null ? 'unknown' : decimal(p.stakeUnits) + 'u'}. ${p.market !== 'parlay' && p.away && p.home ? p.away.name + ' vs ' + p.home.name + '.' : ''}${p.market !== 'parlay' && p.startsAt ? ' ' + p.startsAt + '.' : ''} Capper ${p.capper}.${p.legs ? ' Legs: ' + p.legs.join('; ') + '.' : ''}`;
 }
 export function settlementAlt(s: SettlementView): string {
   return `${s.result.toUpperCase()}. ${units(s.profitLossUnits)}.${s.result === 'correction' ? ` Prior ${s.priorResult}; corrected ${s.correctedResult}.` : ''} ${pickAlt(s.pick)}`;
@@ -40,7 +40,7 @@ export function recapAlt(
       .slice(start, end)
       .map(
         (p, i) =>
-          `${start + i + 1}. ${p.selection}; ${p.market}; ${p.result}; ${p.profitLossUnits === null ? 'units unknown' : units(p.profitLossUnits)}.`,
+          `${start + i + 1}. ${p.selection}${p.market ? '; ' + p.market : ''}; ${p.result}; ${p.profitLossUnits === null ? 'units unknown' : units(p.profitLossUnits)}.`,
       )
       .join(' ')
   );

@@ -122,6 +122,7 @@ const rect = (
 ): string =>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
 export function leagueKey(p: PickView): string | undefined {
+  if (p.market === 'parlay') return undefined;
   const key = (
     p.sport.toUpperCase() === 'MMA' ? p.promotion : (p.league ?? p.sport)
   )?.toLowerCase();
@@ -164,9 +165,22 @@ function leagueMark(c: Canvas, p: PickView, x: number, y: number): string {
   );
 }
 function panel(c: Canvas, p: PickView): { body: string; hasArt: boolean } {
-  let body =
-    rect(784, 176, 360, 400, C.panel) +
-    rect(784, 176, 360, 5, TEAM_COLORS[p.participantId] ?? C.gold);
+  let body = rect(784, 176, 360, 400, C.panel) + rect(784, 176, 360, 5, C.gold);
+  if (p.market === 'parlay')
+    return {
+      body:
+        body +
+        c.text(
+          'leg-count',
+          812,
+          390,
+          `${p.legs?.length ?? 0} LEGS`,
+          304,
+          76,
+          40,
+        ),
+      hasArt: false,
+    };
   const art = c.image(
     'participant-art',
     p.art,
@@ -176,10 +190,11 @@ function panel(c: Canvas, p: PickView): { body: string; hasArt: boolean } {
     308,
     260,
   );
-  body += leagueMark(c, p, 812, 207);
+  body += leagueMark(c, p, art ? 812 : 1028, 208);
   if (art) return { body: body + art, hasArt: true };
-  body += c.text('matchup-label', 914, 230, 'MATCHUP', 202, 18, 16, C.mute);
+  body += c.text('matchup-label', 812, 230, 'MATCHUP', 190, 18, 16, C.mute);
   [p.away, p.home].forEach((t, i) => {
+    if (!t) return;
     const y = 318 + i * 140,
       picked =
         p.pickedSide === (i === 0 ? 'away' : 'home') &&
@@ -209,7 +224,7 @@ function panel(c: Canvas, p: PickView): { body: string; hasArt: boolean } {
     if (!p.individual && p.sport !== 'MMA')
       body += c.text(
         `side-${i}`,
-        1030,
+        862,
         y - 66,
         i ? 'HOME' : 'AWAY',
         86,
@@ -246,7 +261,7 @@ export function pickCard(
     'eyebrow',
     56,
     150,
-    `${p.sport.toUpperCase()} · ${p.market.toUpperCase()}${p.synthetic ? ' · SYNTHETIC' : ''}`,
+    `${p.market === 'parlay' ? 'PARLAY' : p.sport.toUpperCase() + ' · ' + p.market.toUpperCase()}${p.synthetic ? ' · SYNTHETIC' : ''}`,
     688,
     22,
     16,
@@ -254,7 +269,7 @@ export function pickCard(
   );
   body += c.text('headline', 56, 246, p.headline, 688, 76, 40);
   body += c.text('market', 56, 306, p.marketLine, 688, 40, 24, C.mute);
-  if (art.hasArt && !p.legs)
+  if (art.hasArt && p.away && p.home && p.market !== 'parlay')
     body += c.text(
       'event',
       56,
@@ -327,7 +342,7 @@ export function settlementCard(
       22,
       18,
       C.gold,
-    ) + leagueMark(c, p, 1084, 125);
+    ) + (p.market === 'parlay' ? '' : leagueMark(c, p, 1084, 125));
   body +=
     rect(56, 190, 8, 120, C[s.result]) +
     c.text('result', 84, 290, s.result.toUpperCase(), 650, 108, 50);
@@ -337,17 +352,18 @@ export function settlementCard(
   body +=
     c.text('headline', 56, 390, p.headline, 850, 60, 32) +
     c.text('market', 56, 444, p.marketLine, 850, 34, 22, C.mute);
-  body += c.text(
-    'event',
-    56,
-    488,
-    `${p.away.name} vs ${p.home.name}`,
-    850,
-    22,
-    16,
-    C.mute,
-    BODY,
-  );
+  if (p.market !== 'parlay' && p.away && p.home)
+    body += c.text(
+      'event',
+      56,
+      488,
+      `${p.away.name} vs ${p.home.name}`,
+      850,
+      22,
+      16,
+      C.mute,
+      BODY,
+    );
   if (s.result === 'correction')
     body += c.text(
       'correction',
@@ -359,7 +375,16 @@ export function settlementCard(
       18,
       C.correction,
     );
-  body += c.image('settlement-art', p.art, p.participantId, 960, 350, 156, 156);
+  if (p.market !== 'parlay')
+    body += c.image(
+      'settlement-art',
+      p.art,
+      p.participantId,
+      960,
+      350,
+      156,
+      156,
+    );
   body +=
     rect(56, 570, 1088, 1, C.rule) +
     c.text(
@@ -436,7 +461,7 @@ export function recapCard(
         `pick-${start + i}`,
         56,
         y,
-        `${start + i + 1}. ${p.selection} · ${p.market}`,
+        `${start + i + 1}. ${p.selection}${p.market ? ` · ${p.market}` : ''}`,
         800,
         23,
         16,
