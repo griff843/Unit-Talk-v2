@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121303",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121303-register-work-orders",
+  "branch": "claude/work-2026121303-register-work-orders",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1931",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121221.md",
+    ".ops/work/WORK-2026121254.md",
+    ".ops/work/WORK-2026121301.md",
+    ".ops/work/WORK-2026121302.md",
+    ".ops/work/WORK-2026121303.md"
+  ],
+  "expected_proof_paths": [],
+  "status": "in_review",
+  "started_at": "2026-12-13T07:52:14.144Z",
+  "heartbeat_at": "2026-12-13T07:55:44.579Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121303-register-work-orders.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121303-register-work-orders",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
