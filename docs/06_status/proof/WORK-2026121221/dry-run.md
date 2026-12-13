@@ -1,5 +1,7 @@
 # WORK-2026121221 production art-coverage dry-run (read-only)
 
+MERGE_SHA: pending merge
+
 Run 2026-12-13 by Claude (orchestrator), not by the Codex executor. It used the Supabase connector against the **production** project `zfzdnfwdarxucxtaojxm`, under the PM limits of 2026-12-13:
 - SELECT-only;
 - public team and player participant rows only, with no user, capper, pick or submission data;
