@@ -47,7 +47,7 @@ export function admits(
     status === 'documented' ||
     (status === 'owner-accepted' &&
       policy === 'owner-accepted' &&
-      scope === ART_DEPLOYMENT_SCOPE)
+      scope === 'private-server')
   );
 }
 export function admittedUrl(

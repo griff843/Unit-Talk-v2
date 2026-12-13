@@ -507,3 +507,40 @@ test('long unpicked team abbreviations stay below HOME and AWAY labels', () => {
   );
   checkLayout(card);
 });
+
+test('changing the deployment constant to public fails closed under both policies', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'ut-deployment-scope-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = await readFile(
+    new URL('./art-rights.ts', import.meta.url),
+    'utf8',
+  );
+  const mutated = source
+    .replace(
+      "ART_DEPLOYMENT_SCOPE = 'private-server'",
+      "ART_DEPLOYMENT_SCOPE = 'public'",
+    )
+    .replace(
+      "from '@unit-talk/domain'",
+      `from '${new URL('../domain/src/index.ts', root).href}'`,
+    );
+  assert.notEqual(mutated, source);
+  const file = join(directory, 'scope.mts');
+  await writeFile(file, mutated);
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      `const { admittedUrl } = await import(${JSON.stringify('file://' + file)}); for (const policy of ['owner-accepted','documented-only']) { if (admittedUrl('https://cdn.nba.com/a.png',policy) !== null) process.exit(2); }`,
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 10000,
+      env: { ...process.env, PRESENTATION_ART_RIGHTS_POLICY: 'owner-accepted' },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
