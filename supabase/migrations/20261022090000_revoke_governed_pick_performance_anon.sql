@@ -1,3 +1,4 @@
+-- PRIVILEGE-ONLY-VIEW: public.v_governed_pick_performance security_invoker=true anon=none authenticated=none service_role=select
 -- UTV2-1980: make governed pick performance service-role-only.
 --
 -- Role-guarded: each role-specific REVOKE/GRANT runs only when that role exists
