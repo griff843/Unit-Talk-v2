@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121302
 
-MERGE_SHA: N/A
+MERGE_SHA: pending merge
 
 Issue: WORK-2026121302
 Tier: T1
@@ -147,3 +147,8 @@ Not done here:
 - There is no live-database proof. This lane changes CI and proof tooling and touches no database, worker, API or delivery surface.
 - The one live read is the AC5 Live Schema Parity dispatch above, which only reads production schema metadata through the existing workflow.
 - No production data was written, and no DDL was run.
+
+## Merge SHA Binding
+
+Merge SHA: pending merge
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1933
