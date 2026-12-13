@@ -1,11 +1,12 @@
 # PROOF: WORK-2026121252
 
 MERGE_SHA: pending merge
-source_sha: ca41f5bb3f8a27e3e6f73a5da869b735de3b8ff8
+source_sha: c6477a2bde6f7924b09c090ec852a412b39ac263
 
 Issue: WORK-2026121252
 Tier: T2
-result: static_pass_full_gate_pending
+pr_number: 1929
+result: rework_static_pass_acceptance_pending
 
 ## Assertions
 
@@ -14,7 +15,9 @@ result: static_pass_full_gate_pending
 - Magic/decode/dimension/size/timeout validation, TTL refresh, last-good fallback and 300-insert byte-capped LRU behavior are covered by `asset.test.ts`.
 - Forced rasterizer errors and slow builds return null within the deadline; renderer and cache scenarios are registered in root tests.
 
-## Measured verification
+## Previous epoch verification (historical; not current-head proof)
+
+Historical source: `ca41f5bb3f8a27e3e6f73a5da869b735de3b8ff8`. No phase validity is inherited.
 
 - `pnpm exec tsx --test packages/presentation-cards/src/cards.test.ts packages/presentation-cards/src/asset.test.ts`: **39/39 passed**, no skips or failures.
 - `pnpm verify`: **exit 143**. Its entire `verify:static` stage passed, including lint, type-check, build, root tests (39 presentation tests), production-post-migration, Smart Form verification and command checks. Optional Smart Form browser E2E was not enabled.
@@ -25,6 +28,25 @@ result: static_pass_full_gate_pending
 - Spot inspection of long-name/PICK and weekly recap images completed; independent exact-head visual/functional acceptance is still pending.
 
 Logs and metrics are under `.out/`; their hashes and metric values are recorded in `evidence.json`. Preview metrics: `.out/presentation-v2/2026-12-13/metrics.json`.
+
+## Verification incident
+
+An unplanned full `pnpm verify` in attempt 3 ran `test:db` (apps/api/src/database-smoke.test.ts) against the staging project xskgrzbteyqdufktjrjx through the worktree's hard-linked local.env. Tests 1–8 completed and the run was terminated during test 9. No proof is claimed from it; staging is being checked read-only under PM direction.
+
+## Rework verification
+
+R1–R4 correct the parlay event association, recap market labels, synthetic opponent consistency, and matchup alignment/accent. Four named regression tests cover these findings. `pr_number` is 1929 in `evidence.json`; routing provenance remains wrapper-owned.
+
+The binding R6 ruling permits only `pnpm verify:static`, `pnpm test:presentation-cards` and `pnpm presentation:preview`. No full verification, live DB suite or coverage command is run in this epoch. The standalone R-level check is deferred under the same command allowlist; its prior-epoch PASS does not prove this head.
+
+Verified source: `c6477a2bde6f7924b09c090ec852a412b39ac263`. The subsequent evidence commit changes only the named proof files.
+
+- `pnpm verify:static`: **PASS (exit 0)**; lint, type-check, build, root tests (43 presentation tests), Smart Form and command checks passed. Optional Smart Form browser E2E was not enabled.
+- `pnpm test:presentation-cards`: **43/43 passed**, zero failures or skips.
+- `pnpm presentation:preview`: **PASS**, 84 cards under both policies, with master PNG/SVG/native text and desktop/mobile mocks. Maximum warm p95 **25.66 ms** (budget 500 ms); largest pick/settlement PNG **133,456 bytes** (budget 256,000 bytes); cached art **102,133 bytes**.
+- Executor spot inspection: 8-leg parlay mobile, long-team/PICK fallback, and daily recap master images. Parlay has a leg-count panel without inherited NBA/teams/art; recap rows have source market labels; matchup labels and gold accent are aligned. This does not replace Claude's independent exact-head acceptance.
+
+Fresh logs and metrics are hashed in `evidence.json`. The full gate and standalone R-level check remain unverified on this head under R6; no full-green-gate claim is made.
 
 ## Pending authority
 

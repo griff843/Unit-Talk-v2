@@ -1,132 +1,125 @@
 {
   "schema_version": 2,
   "issue_id": "WORK-2026121252",
+  "pr_number": 1929,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1929",
   "tier": "T2",
   "lane_type": "delivery-ui",
   "proof_profile": "app-runtime",
-  "status": "draft_review_candidate_gates_pending",
-  "pr_number": 1929,
-  "source_sha": "ca41f5bb3f8a27e3e6f73a5da869b735de3b8ff8",
-  "reviewed_head_sha": "ca41f5bb3f8a27e3e6f73a5da869b735de3b8ff8",
+  "status": "draft_review_candidate_acceptance_pending",
+  "source_sha": "c6477a2bde6f7924b09c090ec852a412b39ac263",
+  "reviewed_head_sha": "c6477a2bde6f7924b09c090ec852a412b39ac263",
   "evidence_commit_sha": null,
   "current_head_sha": null,
   "gate_results": [
     {
       "gate": "verify:static",
       "verdict": "PASS",
-      "detail": "Completed within pnpm verify on source commit; root lint/type-check/build/test, production-post-migration checks, Smart Form verification and command checks passed."
+      "detail": "Standalone R6-authorized command exited 0: lint, type-check, build, root tests (43 presentation tests), post-migration static checks, Smart Form verification and command checks. Optional browser E2E not enabled."
     },
     {
       "gate": "focused renderer tests",
       "verdict": "PASS",
-      "detail": "39/39; direct tsx --test cards.test.ts asset.test.ts and root registration."
+      "detail": "pnpm test:presentation-cards exited 0; 43 passed, zero failures/skips. Four new named R1-R4 regressions."
     },
     {
       "gate": "preview matrix",
       "verdict": "PASS",
-      "detail": "84 cards, both policies, desktop/mobile; isolated rerun passed after concurrent run exceeded recap warm budget."
+      "detail": "84 cards, both policies, desktop/mobile; maximum warm p95 25.66 ms, largest pick/settlement PNG 133456 bytes."
     },
     {
       "gate": "r-level-check",
-      "verdict": "PASS",
-      "detail": "55 changed files; no R-level rules matched on source commit."
+      "verdict": "SKIP",
+      "detail": "Deferred: R6 permits only verify:static, test:presentation-cards and presentation:preview. Prior-epoch PASS is not current-head evidence."
     },
     {
       "gate": "verify",
-      "verdict": "FAIL",
-      "detail": "Exit 143: live DB phase stopped to retain staging-ci-only writable proof boundary; no full green gate claimed."
+      "verdict": "SKIP",
+      "detail": "Prohibited by binding R6 interim rule; no full-green-gate claim."
     },
     {
       "gate": "authorized writable DB proof",
       "verdict": "SKIP",
-      "detail": "Deferred to staging-ci environment using CI_SUPABASE_* and project xskgrzbteyqdufktjrjx."
+      "detail": "Blocked/deferred to staging-ci with CI_SUPABASE_* for xskgrzbteyqdufktjrjx. No DB suite or coverage command run in this rework epoch."
     }
   ],
   "reviewer_verdict": null,
   "pm_verdict": null,
-  "generated_at": "2026-12-13T05:04:32.489630+00:00",
+  "generated_at": "2026-12-13T05:23:44.594288+00:00",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "ca41f5bb3f8a27e3e6f73a5da869b735de3b8ff8",
+    "verified_source_sha": "c6477a2bde6f7924b09c090ec852a412b39ac263",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
   "static_proof": {
     "status": "pass",
-    "command": "pnpm verify:static (within pnpm verify)",
+    "command": "pnpm verify:static",
     "focused_tests": {
-      "pass": 39,
-      "fail": 0
+      "command": "pnpm test:presentation-cards",
+      "pass": 43,
+      "fail": 0,
+      "skipped": 0
     },
     "preview": {
       "cards": 84,
       "art_cache_bytes": 102133,
-      "maximum_warm_p95_ms": 17.94694399999935,
-      "maximum_pick_settlement_png_bytes": 133464,
+      "maximum_warm_p95_ms": 25.65505400000029,
+      "maximum_pick_settlement_png_bytes": 133456,
       "path": ".out/presentation-v2/2026-12-13/metrics.json"
     },
-    "coverage": {
-      "policies": ["owner-accepted", "documented-only"],
-      "exit_code": 0,
-      "visible_rows": 0,
-      "limitation": "Empty reader-visible dataset provides no live coverage measurement."
-    },
     "logs": {
-      ".out/presentation-verify-attempt3.log": {
-        "sha256": "2a4008e988898974112500b0b2f198f2d0e18fe95deaede3d8f8011000193899"
+      ".out/presentation-static-rework.log": {
+        "sha256": "53b98ac07337f1057d3b5918644e1d4001f19778a91b9849482023d308446650"
       },
-      ".out/presentation-focused-attempt3.log": {
-        "sha256": "07da1aa3f664b5493f7fa71e3c81f8bd8876dccb6e273e3a9e2b4cead47bc92d"
+      ".out/presentation-focused-rework.log": {
+        "sha256": "0b424bca2f19188e45b51e098c876d9b29175d4dd6ad15e7aa4b0beca6708efa"
       },
-      ".out/presentation-preview-attempt3.log": {
-        "sha256": "fcb5c87bb4a7acd82d8aad88b51679fc621a0378f4cfdb1606b2560b2ad3db3a"
-      },
-      ".out/presentation-preview-isolated-attempt3.log": {
+      ".out/presentation-preview-rework.log": {
         "sha256": "ae8ea9025ea6762ca4aa25f3f734378848d42e51c214f31eb8da0868d3d2988c"
       },
-      ".out/presentation-coverage-attempt3.log": {
-        "sha256": "2e40fc22eb94312256a83308f5fcea44ad5d89d8c3c1f47e71eeedada03e9a7b"
-      },
-      ".out/presentation-coverage-documented-attempt3.log": {
-        "sha256": "3e653217af2c02c13f478c7e827ef13aadae2606bf605709dc772369e849d1e7"
+      ".out/presentation-v2/2026-12-13/metrics.json": {
+        "sha256": "4610565f3492f862f29c6bc757509f0955b4b2ad550408850dfd72ddc274bb76"
       }
-    }
+    },
+    "spot_inspection": [
+      "owner-accepted 8-leg parlay mobile",
+      "documented-only long-team/PICK master",
+      "owner-accepted daily recap master"
+    ]
   },
-  "full_verify": {
-    "exit_code": 143,
-    "status": "stopped_in_live_db_phase",
-    "detail": "Packet described unresolved URL and deferred writable DB proof. Actual environment resolved approved staging; eight smoke tests passed including submission/settlement persistence and correction tests before process termination. This local run is not accepted as staging-ci proof. No production target was used."
+  "rework": {
+    "baseline_sha": "05c254b42e884fa680a778759c103c7952ee36cf",
+    "addressed": ["R1", "R2", "R3", "R4", "R5"],
+    "verification_constraint": "R6",
+    "pr_number_schema_check": "positive integer 1929"
   },
-  "pending": [
-    "Outer executor execution-truth/provenance and executor-result receipt",
-    "staging-ci writable DB proof",
-    "Claude independent exact-head visual and functional acceptance",
-    "Codex exact-head review after Claude acceptance",
-    "PM approval and governed merge; lane finalization and orchestration reconciliation"
-  ],
-  "model_routing": "Wrapper-owned model-routing.json retained; latest attempt provenance is persisted by the outer wrapper.",
+  "previous_epoch": {
+    "source_sha": "ca41f5bb3f8a27e3e6f73a5da869b735de3b8ff8",
+    "full_verify": {
+      "exit_code": 143,
+      "status": "stopped_in_live_db_phase",
+      "detail": "Packet described unresolved URL and deferred writable DB proof. Actual environment resolved approved staging; eight smoke tests passed including submission/settlement persistence and correction tests before process termination. This local run is not accepted as staging-ci proof. No production target was used."
+    },
+    "note": "Historical incident only; no verification validity inherited. See Verification incident in verification.md."
+  },
   "runtime_proof": {
     "status": "writable_proof_deferred_to_staging_ci",
-    "queries": [
-      {
-        "command": "pnpm presentation:coverage",
-        "query": "participants SELECT id,sport,participant_type,metadata ORDER BY id LIMIT 1000",
-        "mode": "read-only",
-        "policies": ["owner-accepted", "documented-only"]
-      }
-    ],
-    "row_counts": [
-      {
-        "scope": "reader-visible participants",
-        "count": 0,
-        "limitation": "Empty dataset; no production coverage claim."
-      }
-    ],
+    "queries": [],
+    "row_counts": [],
     "writable_db_proof": {
       "status": "deferred",
       "environment": "staging-ci",
       "project": "xskgrzbteyqdufktjrjx"
     }
   },
-  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1929"
+  "model_routing": "Wrapper-owned model-routing.json retained; latest attempt provenance is persisted by the outer wrapper.",
+  "pending": [
+    "Outer executor execution-truth/provenance and executor-result receipt",
+    "staging-ci writable DB proof",
+    "Claude independent exact-head visual and functional acceptance",
+    "Codex exact-head review after Claude acceptance",
+    "PM approval and governed merge; lane finalization and orchestration reconciliation",
+    "Current-head standalone R-level check deferred under R6"
+  ]
 }
