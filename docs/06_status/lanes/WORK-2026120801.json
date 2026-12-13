@@ -15,9 +15,9 @@
     "docs/06_status/proof/WORK-2026120801/**"
   ],
   "expected_proof_paths": [],
-  "status": "started",
+  "status": "parked",
   "started_at": "2026-12-09T02:38:49.996Z",
-  "heartbeat_at": "2026-12-09T02:38:49.996Z",
+  "heartbeat_at": "2026-12-13T07:38:30.558Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026120801-provider-prerequisites.json",
