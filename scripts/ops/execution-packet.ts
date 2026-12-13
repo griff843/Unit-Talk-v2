@@ -13,7 +13,9 @@ import { assertStagingTarget } from '../ci/assert-staging-target.js';
 import { validateExecutionCwd } from './lane-execution.js';
 import {
   EXECUTION_CHECKPOINT_DIR,
+  checkpointPath,
   checkpointPresence,
+  checkpointRecoveryPath,
   recordAuthorityReadmission,
 } from './execution-checkpoint.js';
 import {
@@ -1986,22 +1988,49 @@ export function amendTaskContract(
 
   let authorityReadmission: 'recorded' | 'no_checkpoint' = 'no_checkpoint';
   if (presence.kind === 'idle') {
-    const readmitted = (input.recordReadmission ?? recordAuthorityReadmission)(
-      issueId,
-      {
-        authority_baseline_sha: commitSha,
-        reason: amendment.reason,
-        authority: amendment.authority,
-        actor: amendment.actor,
-        contract_hash: contract.contract_hash,
-      },
-      { dir: checkpointDir, now: input.now },
-    );
-    if (!readmitted.ok) {
+    // Snapshot both checkpoint files so a persistence failure that throws
+    // part-way through writeCheckpoint can be reconciled byte-for-byte.
+    const checkpointFiles = [checkpointPath(issueId, checkpointDir), checkpointRecoveryPath(issueId, checkpointDir)];
+    const checkpointBefore = checkpointFiles.map((file) => (fs.existsSync(file) ? fs.readFileSync(file) : null));
+    let failure: string | null = null;
+    try {
+      const readmitted = (input.recordReadmission ?? recordAuthorityReadmission)(
+        issueId,
+        {
+          authority_baseline_sha: commitSha,
+          reason: amendment.reason,
+          authority: amendment.authority,
+          actor: amendment.actor,
+          contract_hash: contract.contract_hash,
+        },
+        { dir: checkpointDir, now: input.now },
+      );
+      if (!readmitted.ok) failure = readmitted.reason;
+    } catch (error) {
+      failure = `threw: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (failure !== null) {
+      const unrestored: string[] = [];
+      checkpointFiles.forEach((file, index) => {
+        try {
+          const before = checkpointBefore[index];
+          if (before === null || before === undefined) fs.rmSync(file, { force: true });
+          else fs.writeFileSync(file, before);
+          fs.rmSync(`${file}.tmp-${process.pid}`, { force: true });
+        } catch {
+          unrestored.push(file);
+        }
+      });
       // Undo the amendment commit: an amended contract that validation would
       // not use is exactly the silent divergence this command exists to end.
       git(laneRoot, ['reset', '-q', '--soft', 'HEAD~1']);
-      return rollback(`recording the authority re-admission failed (${readmitted.reason}); the amendment commit was undone`);
+      const checkpointNote =
+        unrestored.length === 0
+          ? 'the checkpoint was restored'
+          : `could NOT restore checkpoint files ${unrestored.join(', ')}`;
+      return rollback(
+        `recording the authority re-admission failed (${failure}); ${checkpointNote}; the amendment commit was undone`,
+      );
     }
     authorityReadmission = 'recorded';
   }

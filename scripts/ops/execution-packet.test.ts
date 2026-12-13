@@ -3508,8 +3508,19 @@ test('WORK-2026121255 AC3: an open attempt, an unreadable checkpoint or a failed
     [
       'failed re-admission after the commit',
       (dir) => seedCheckpoint(dir, false),
-      /recording the authority re-admission failed \(simulated\); the amendment commit was undone; nothing kept/u,
+      /recording the authority re-admission failed \(simulated\); the checkpoint was restored; the amendment commit was undone; nothing kept/u,
       () => ({ ok: false, code: 'execution_checkpoint_readmission_refused', reason: 'simulated' }),
+    ],
+    [
+      're-admission persistence throws after a partial write',
+      (dir) => seedCheckpoint(dir, false),
+      /recording the authority re-admission failed \(threw: EIO: simulated\); the checkpoint was restored; the amendment commit was undone; nothing kept/u,
+      (_issueId: string, _entry: unknown, options: { dir: string }) => {
+        // Mimic writeCheckpoint failing between its sidecar and primary writes.
+        fs.writeFileSync(path.join(options.dir, `${AMEND_ID}.json.bak`), 'partial');
+        fs.writeFileSync(path.join(options.dir, `${AMEND_ID}.json.tmp-${process.pid}`), 'partial');
+        throw new Error('EIO: simulated');
+      },
     ],
   ];
   for (const [name, arrange, pattern, recordReadmission] of arrangements) {
