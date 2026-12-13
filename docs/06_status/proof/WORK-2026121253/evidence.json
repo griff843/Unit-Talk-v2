@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121253",
+  "tier": "T1",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "ca10de798312a2a882dc3f4184f74ddce71e26ac",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "source_sha",
+    "bound_at": "2026-12-13T02:40:00.000Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS"
+    },
+    "focused_tests": [
+      { "command": "npx tsx --test scripts/ops/preflight.test.ts", "status": "PASS", "tests": 92, "pass": 92, "failures": 0 },
+      { "command": "npx tsx --test scripts/ops/lane-start.test.ts", "status": "PASS", "tests": 80, "pass": 80, "failures": 0 }
+    ],
+    "ci_suite": {
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150893156688, run 49054244997)",
+      "status": "PASS",
+      "tests": 3967,
+      "pass": 3953,
+      "failures": 0,
+      "skipped": 14
+    },
+    "mutation": {
+      "status": "PASS",
+      "killed": 4,
+      "survived": 0,
+      "note": "NC1 main() wiring reverted -> wiring test fails. NC2 selector never reads the branch -> scope test fails. NC3 absent guard falls back to origin -> absent test fails. NC4 origin-mismatch guard removed -> mismatch test fails. Restored -> 6/6 pass."
+    },
+    "not_run_locally": "pnpm verify and full pnpm test: the worktree holds local.env (live credentials), so the full suite is taken from CI verify on the exact SHA."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Preflight admission logic only; no database, worker, API or delivery surface. No hosted database was reached.",
+    "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is reached",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49054244997",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49054244997/job/150893156688",
+    "receipts": [
+      "verify-receipt fresh: PASS, run 49054244997 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes",
+      "verify-receipt upgrade: PASS, run 49054244997 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes"
+    ]
+  }
+}
