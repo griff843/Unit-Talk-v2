@@ -375,6 +375,11 @@
       "execution": ["pnpm test:t1-proof:live"]
     },
     {
+      "path": "apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts",
+      "owner": "worker",
+      "execution": ["pnpm test:t1-proof:live"]
+    },
+    {
       "path": "apps/worker/src/t1-proof-utv2-993-worker-restart.test.ts",
       "owner": "worker",
       "execution": [

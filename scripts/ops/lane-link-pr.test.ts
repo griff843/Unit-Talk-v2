@@ -1206,7 +1206,10 @@ test('pull request workflow binds and revalidates lane PRs automatically', () =>
 // execute it: a WORK-### lane used to fall through `utv2-[0-9]+`, so its PR was
 // never bound and its post-merge closeout failed on a missing pr_url.
 function runResolveLaneStep(branch: string, manifests: Record<string, { branch: string }>) {
-  const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'lane-pr-binding.yml'), 'utf8');
+  // Normalize CRLF: a Windows checkout must not hand bash a script with trailing \r.
+  const workflow = fs
+    .readFileSync(path.join(ROOT, '.github', 'workflows', 'lane-pr-binding.yml'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const step = workflow.slice(
     workflow.indexOf('- name: Resolve lane from branch'),
     workflow.indexOf('- name: Setup pnpm'),

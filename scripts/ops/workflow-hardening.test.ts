@@ -2865,10 +2865,10 @@ test('UTV2-1684: post-merge proof binding uses resolved merge authority on every
 });
 
 test('UTV2-1722: proof binding is persisted only after the closeout gate passes', () => {
-  const workflow = fs.readFileSync(
-    path.join(ROOT, '.github/workflows/post-merge-lane-close.yml'),
-    'utf8',
-  );
+  // The checkout may carry CRLF (core.autocrlf on Windows); the committed file is LF.
+  const workflow = fs
+    .readFileSync(path.join(ROOT, '.github/workflows/post-merge-lane-close.yml'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const persistStart = workflow.indexOf('- name: Commit and push gate-evaluated closeout state');
   const closeStart = workflow.indexOf('- name: Run lane closeout (hard-gate)');
   const failStart = workflow.indexOf('- name: Fail on lane closeout failure');
@@ -2900,6 +2900,18 @@ function utv21684PostMergeStep(name: string): Record<string, unknown> {
   return step;
 }
 
+// The PATH list separator is ';' on Windows (Git Bash converts a ';'-separated Windows
+// PATH to POSIX form) and ':' elsewhere. Windows env keys are case-insensitive and
+// process.env carries 'Path' there, so drop every case variant before setting PATH,
+// or the child may see the unprefixed one.
+function prependPath(dir: string): string {
+  return [dir, process.env.PATH ?? ''].join(path.delimiter);
+}
+
+function envWithoutPath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+}
+
 function utv21684ExecutableMock(binDir: string, name: string, body: string): void {
   const target = path.join(binDir, name);
   fs.writeFileSync(target, `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n`);
@@ -2923,8 +2935,8 @@ function runUtv21684PostMergeStep(
     cwd: root,
     encoding: 'utf8',
     env: {
-      ...process.env,
-      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      ...envWithoutPath(process.env),
+      PATH: prependPath(binDir),
       GITHUB_OUTPUT: outputPath,
       ...options.env,
     },
@@ -3355,18 +3367,31 @@ function runCloseoutWait(
       ].join('\n'),
       { mode: 0o755 },
     );
+    const stepEnv = {
+      PATH: prependPath(bin),
+      // No credentials reach the step: if the fake gh were ever shadowed, a real gh
+      // would find an empty config and no token rather than the operator's login.
+      GH_CONFIG_DIR: path.join(dir, 'gh-config'),
+      REPO: 'o/r',
+      MERGE_SHA: 'abc',
+      WAIT_MINUTES: '50',
+      ABSENT_GRACE_SECONDS: '300',
+      POLL_SECONDS: '0',
+      ...env,
+    };
+    // Fail fast rather than poll a real or broken gh for WAIT_MINUTES: the step must
+    // resolve the fake gh above, and the fake needs jq to apply the step's --jq expression.
+    const probe = spawnSync(
+      'bash',
+      ['-c', '[ "$(command -v gh)" -ef "$FAKE_GH" ] || { echo "gh resolves to $(command -v gh)"; exit 1; }; command -v jq >/dev/null || { echo "jq is not on PATH"; exit 1; }'],
+      { cwd: dir, encoding: 'utf8', env: { ...stepEnv, FAKE_GH: path.join(bin, 'gh') } },
+    );
+    assert.equal(probe.status, 0, `closeout-wait harness is not isolated: ${probe.stdout}${probe.stderr}`);
     const result = spawnSync('bash', ['-e', '-c', closeoutWaitStep()], {
       cwd: dir,
       encoding: 'utf8',
-      env: {
-        PATH: `${bin}:${process.env.PATH ?? ''}`,
-        REPO: 'o/r',
-        MERGE_SHA: 'abc',
-        WAIT_MINUTES: '50',
-        ABSENT_GRACE_SECONDS: '300',
-        POLL_SECONDS: '0',
-        ...env,
-      },
+      timeout: 120_000,
+      env: stepEnv,
     });
     const calls = Number(fs.readFileSync(path.join(dir, 'calls'), 'utf8'));
     return { status: result.status, stdout: result.stdout, calls };
@@ -3565,4 +3590,323 @@ test('DB tripwire: --assert-healthy names unobserved checks beside a healthy ver
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121101 — the guard hooks fail CLOSED.
+//
+// bash-safety-guard.sh, pre-proof-validator.sh and tier-c-path-guard.sh used to
+// parse their payload with `python3 ... || echo ""` and treat an empty result
+// as "allow". On Windows `python3` can be the Microsoft Store alias stub (it is
+// on PATH but exits 49), so every guard allowed every call. These tests run
+// each hook for real (bash, node, git) and check that:
+//   - a normal deny still denies and a normal allow still allows;
+//   - a broken interpreter denies: python3, py and python all stubbed to exit
+//     49, and separately node stubbed to exit 49;
+//   - a malformed payload denies;
+//   - drive-letter paths (C:\..., c:/...) are classified, not waved through.
+// ---------------------------------------------------------------------------
+
+const HOOKS_DIR = path.join(ROOT, '.claude', 'hooks');
+// Forward slashes: the hooks locate their helpers with `dirname "${BASH_SOURCE[0]}"`.
+const hookPath = (name: string) => path.join(HOOKS_DIR, name).split(path.sep).join('/');
+const posix = (p: string) => p.split(path.sep).join('/');
+
+const DENY = 2;
+const ALLOW = 0;
+
+function stubDir(names: string[]): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-stub-'));
+  for (const name of names) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, '#!/bin/sh\necho "Python was not found" >&2\nexit 49\n');
+    fs.chmodSync(file, 0o755);
+  }
+  return dir;
+}
+
+const PYTHON_STUBS = stubDir(['python3', 'py', 'python']);
+const NODE_STUB = stubDir(['node']);
+
+function envWithPathPrefix(prefix: string | null): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  let current = '';
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.toUpperCase() === 'PATH') current = value ?? '';
+    else env[key] = value;
+  }
+  env.PATH = prefix ? `${prefix}${path.delimiter}${current}` : current;
+  return env;
+}
+
+function runHook(
+  name: string,
+  payload: string,
+  opts: { cwd?: string; pathPrefix?: string | null } = {},
+): { status: number | null; stderr: string } {
+  const result = spawnSync('bash', [hookPath(name)], {
+    cwd: opts.cwd ?? process.cwd(),
+    input: payload,
+    encoding: 'utf8',
+    env: envWithPathPrefix(opts.pathPrefix ?? null),
+    timeout: 60_000,
+  });
+  assert.equal(result.error, undefined, `spawning bash failed: ${String(result.error)}`);
+  return { status: result.status, stderr: result.stderr };
+}
+
+const bashPayload = (command: string) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
+const editPayload = (filePath: string) => JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: filePath } });
+
+function makeRepo(): string {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-repo-')));
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
+  };
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  fs.mkdirSync(path.join(dir, 'supabase', 'migrations'), { recursive: true });
+  return dir;
+}
+
+function stage(repo: string, rel: string, content: string): void {
+  const file = path.join(repo, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  const r = spawnSync('git', ['add', '--', rel], { cwd: repo, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+// ── bash-safety-guard.sh ────────────────────────────────────────────────────
+
+test('bash-safety-guard: normal deny and normal allow', () => {
+  assert.equal(runHook('bash-safety-guard.sh', bashPayload('git reset --hard HEAD')).status, DENY);
+  assert.equal(runHook('bash-safety-guard.sh', bashPayload('ls -la')).status, ALLOW);
+});
+
+test('bash-safety-guard: python3/py/python stubbed to exit 49 still denies a destructive command', () => {
+  const deny = runHook('bash-safety-guard.sh', bashPayload('git reset --hard HEAD'), { pathPrefix: PYTHON_STUBS });
+  assert.equal(deny.status, DENY, deny.stderr);
+  assert.equal(runHook('bash-safety-guard.sh', bashPayload('ls -la'), { pathPrefix: PYTHON_STUBS }).status, ALLOW);
+});
+
+test('bash-safety-guard: a broken node or a malformed payload denies', () => {
+  const broken = runHook('bash-safety-guard.sh', bashPayload('ls -la'), { pathPrefix: NODE_STUB });
+  assert.equal(broken.status, DENY, 'node exiting 49 must deny, not allow');
+  assert.match(broken.stderr, /fail-closed/);
+  assert.equal(runHook('bash-safety-guard.sh', '{not json').status, DENY);
+  assert.equal(runHook('bash-safety-guard.sh', JSON.stringify({ tool_name: 'Bash' })).status, DENY);
+});
+
+// ── pre-proof-validator.sh ──────────────────────────────────────────────────
+
+test('pre-proof-validator: normal allow (non-git, and a commit with no proof staged)', () => {
+  assert.equal(runHook('pre-proof-validator.sh', bashPayload('ls -la')).status, ALLOW);
+  const repo = makeRepo();
+  try {
+    stage(repo, 'notes.txt', 'hello\n');
+    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`));
+    assert.equal(r.status, ALLOW, r.stderr);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('pre-proof-validator: normal deny (a staged proof file that fails validation)', () => {
+  const repo = makeRepo();
+  try {
+    stage(repo, 'docs/06_status/proof/WORK-2099010101/verification.md', 'too small\n');
+    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`));
+    assert.equal(r.status, DENY, r.stderr);
+    assert.match(r.stderr, /Verification|too small/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('pre-proof-validator: python3/py/python stubbed to exit 49 denies a commit', () => {
+  const repo = makeRepo();
+  try {
+    stage(repo, 'notes.txt', 'hello\n');
+    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`), {
+      pathPrefix: PYTHON_STUBS,
+    });
+    assert.equal(r.status, DENY, 'with no working Python the commit cannot be checked, so it must be denied');
+    assert.match(r.stderr, /no working Python 3/);
+    // A command that is not git never needed Python, so it stays allowed.
+    assert.equal(runHook('pre-proof-validator.sh', bashPayload('ls -la'), { pathPrefix: PYTHON_STUBS }).status, ALLOW);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('pre-proof-validator: a broken node or a malformed payload denies', () => {
+  assert.equal(runHook('pre-proof-validator.sh', bashPayload('git commit -m x'), { pathPrefix: NODE_STUB }).status, DENY);
+  assert.equal(runHook('pre-proof-validator.sh', '{not json').status, DENY);
+});
+
+test('pre-proof-validator: a wrapped commit on a drive-colon path is detected (and denied as unresolvable)', () => {
+  // `:` was missing from the wrapper-descent token class, so this was read as
+  // "not a commit" and allowed.
+  const r = runHook('pre-proof-validator.sh', bashPayload('bash -c "git -C C:/guard-test-no-such-dir commit -m x"'));
+  assert.equal(r.status, DENY, r.stderr);
+  assert.match(r.stderr, /cannot safely resolve/);
+});
+
+// ── tier-c-path-guard.sh ────────────────────────────────────────────────────
+
+test('tier-c-path-guard: normal deny and normal allow (relative paths)', () => {
+  const repo = makeRepo();
+  try {
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload('supabase/migrations/001_x.sql'), { cwd: repo }).status, DENY);
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload('README.md'), { cwd: repo }).status, ALLOW);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('tier-c-path-guard: drive-letter paths are classified, not waved through', () => {
+  if (process.platform === 'win32') {
+    const repo = makeRepo();
+    try {
+      const native = path.join(repo, 'supabase', 'migrations', '001_x.sql'); // C:\...\001_x.sql
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(native)).status, DENY, 'backslash drive path');
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(posix(native))).status, DENY, 'forward-slash drive path');
+      const lower = native[0].toLowerCase() + native.slice(1).toLowerCase();
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(lower)).status, DENY, 'lower-case drive path');
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'README.md'))).status, ALLOW);
+      // Non-canonical spellings of Tier C files (review finding B1). Windows
+      // resolves each of these to a Tier C file, so each must deny.
+      const root = posix(repo);
+      for (const variant of [
+        `${root}/./supabase/migrations/001_x.sql`,
+        `${root}/docs/../supabase/migrations/001_x.sql`,
+        `${root}//supabase/migrations/001_x.sql`,
+        `${root}/SUPABASE/Migrations/001_x.sql`,
+        `${root}/PACKAGES/DOMAIN/SRC/x.ts`,
+        `${root}/docs/05_operations/DELEGATION_POLICY.MD`,
+        // Review finding B2: device namespace, root-relative, NTFS streams.
+        `\\\\.\\${native}`,
+        `//./${posix(native)}`,
+        posix(native).slice(2), // /Users/.../supabase/migrations/001_x.sql (no drive)
+        `${root}/apps/api/src/auth.ts::$DATA`,
+        `${root}/packages/db/src/database.types.ts::$DATA`,
+      ]) {
+        assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant)).status, DENY, variant);
+      }
+      // Drive-relative: C:supabase/... is relative to that drive's cwd.
+      const driveRelative = `${native[0]}:supabase/migrations/001_x.sql`;
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(driveRelative), { cwd: repo }).status, DENY);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  } else {
+    // No C: drive here, so the path has no existing ancestor and cannot be
+    // placed in or out of a repository: deny rather than guess.
+    const r = runHook('tier-c-path-guard.sh', editPayload('C:\\Dev\\repo\\supabase\\migrations\\001_x.sql'));
+    assert.equal(r.status, DENY, r.stderr);
+  }
+});
+
+test('tier-c-path-guard: dot segments and repeated slashes in relative paths are collapsed', () => {
+  const repo = makeRepo();
+  try {
+    for (const variant of [
+      './supabase/migrations/001_x.sql',
+      'x/../supabase/migrations/001_x.sql',
+      'supabase//migrations/001_x.sql',
+      'supabase/./migrations/001_x.sql',
+      'docs/../packages/domain/src/x.ts',
+    ]) {
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant), { cwd: repo }).status, DENY, variant);
+    }
+    // Relative paths resolve against the working directory, including from a
+    // subdirectory (review finding B2).
+    fs.mkdirSync(path.join(repo, 'packages'), { recursive: true });
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('domain/src/x.ts'), { cwd: path.join(repo, 'packages') }).status,
+      DENY,
+      'relative path from a subdirectory',
+    );
+    // A link into a Tier C directory (a pnpm workspace link) is matched as its target.
+    fs.mkdirSync(path.join(repo, 'packages', 'domain', 'src'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'node_modules', '@unit-talk'), { recursive: true });
+    fs.symlinkSync(path.join(repo, 'packages', 'domain'), path.join(repo, 'node_modules', '@unit-talk', 'domain'), 'junction');
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('node_modules/@unit-talk/domain/src/x.ts'), { cwd: repo }).status,
+      DENY,
+      'workspace link into packages/domain',
+    );
+    // Climbing out of the repository lands outside any repository: allowed.
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload('../elsewhere/x.sql'), { cwd: repo }).status, ALLOW);
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('docs/./notes/../README.md'), { cwd: repo }).status,
+      ALLOW,
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('tier-c-path-guard: a planted or nested .git cannot hide a Tier C path of the outer repository', () => {
+  const repo = makeRepo();
+  try {
+    // A .git file whose gitdir does not exist: git fails below it (review finding B3).
+    fs.mkdirSync(path.join(repo, 'apps', 'api', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'apps', '.git'), 'gitdir: nonexistent-dir\n');
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'apps', 'api', 'src', 'auth.ts'))).status, DENY);
+    fs.writeFileSync(path.join(repo, 'supabase', '.git'), 'gitdir: nonexistent-dir\n');
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'supabase', 'migrations', '001_x.sql'))).status,
+      DENY,
+    );
+    // A valid nested repository: git reports the inner root, but the path is
+    // still Tier C relative to the outer one.
+    const inner = path.join(repo, 'packages', 'domain');
+    fs.mkdirSync(path.join(inner, 'src'), { recursive: true });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: inner }).status, 0);
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(inner, 'src', 'x.ts'))).status, DENY);
+    // Control: an ordinary file in a nested repository (a worktree under the
+    // checkout) is not Tier C relative to either root.
+    const nested = path.join(repo, '.out', 'worktrees', 'w');
+    fs.mkdirSync(path.join(nested, 'docs'), { recursive: true });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: nested }).status, 0);
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(nested, 'docs', 'README.md'))).status, ALLOW);
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload(path.join(nested, 'supabase', 'migrations', '001_x.sql'))).status,
+      DENY,
+      'Tier C relative to the nested repository itself',
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('tier-c-path-guard: python3/py/python stubbed to exit 49 still denies a Tier C write', () => {
+  const repo = makeRepo();
+  try {
+    const r = runHook('tier-c-path-guard.sh', editPayload('supabase/migrations/001_x.sql'), {
+      cwd: repo,
+      pathPrefix: PYTHON_STUBS,
+    });
+    assert.equal(r.status, DENY, 'without Python the manifest check cannot authorise, so the write is denied');
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('README.md'), { cwd: repo, pathPrefix: PYTHON_STUBS }).status,
+      ALLOW,
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('tier-c-path-guard: a broken node or a malformed payload denies', () => {
+  assert.equal(runHook('tier-c-path-guard.sh', editPayload('README.md'), { pathPrefix: NODE_STUB }).status, DENY);
+  assert.equal(runHook('tier-c-path-guard.sh', '{not json').status, DENY);
+  assert.equal(runHook('tier-c-path-guard.sh', JSON.stringify({ tool_input: [] })).status, DENY, 'array tool_input');
+});
+
+test.after(() => {
+  fs.rmSync(PYTHON_STUBS, { recursive: true, force: true });
+  fs.rmSync(NODE_STUB, { recursive: true, force: true });
 });

@@ -14,6 +14,7 @@ import {
   findCodexRollouts,
   observeModelRouting,
   observePullRequest,
+  originalAdmissionBaseline,
   resolveCodexExecutionPacket,
   resolveExecModelRouting,
 } from './codex-exec.js';
@@ -24,6 +25,8 @@ import {
   finishAttempt,
   recordPhaseComplete,
   readCheckpoint,
+  reconstructRejectedEpoch,
+  recordAuthorityReadmission,
   resolveExecutionTimeout,
   type ExecutionStateIdentity,
 } from './execution-checkpoint.js';
@@ -1279,7 +1282,10 @@ test('operator cancellation is honoured before any codex process is spawned', ()
 // active lane -- and no production code carries a test-only root parameter.
 // ---------------------------------------------------------------------------
 
-const TSX_BIN = path.join(ROOT, 'node_modules', '.bin', 'tsx');
+// tsx's CLI, run under this node: node_modules/.bin/tsx is a POSIX shell shim
+// that Windows cannot spawn without a shell.
+const TSX_CLI = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+const TSC_CLI = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
 interface LaneRoot {
   tempRoot: string;
@@ -1308,6 +1314,20 @@ function stubExecutorClis(dir: string): string {
     '#!/bin/sh\n[ "$1" = "--version" ] && echo "claude-stub 1.0.0" && exit 0\nexit 0\n',
     { mode: 0o755 },
   );
+  if (process.platform === 'win32') {
+    // On Windows the entrypoints spawn through cmd.exe (shell: true), which
+    // resolves `codex`/`claude` via PATHEXT and never runs an extensionless
+    // script; without these the real installed CLIs would answer instead.
+    fs.writeFileSync(
+      path.join(bin, 'codex.cmd'),
+      '@echo off\r\nif "%~1"=="--version" (echo codex-stub 1.0.0& exit /b 0)\r\n' +
+        'if "%~1"=="exec" (echo usage: codex exec& exit /b 0)\r\nexit /b 0\r\n',
+    );
+    fs.writeFileSync(
+      path.join(bin, 'claude.cmd'),
+      '@echo off\r\nif "%~1"=="--version" (echo claude-stub 1.0.0& exit /b 0)\r\nexit /b 0\r\n',
+    );
+  }
   return bin;
 }
 
@@ -1419,7 +1439,7 @@ function runExecutor(
   lane: LaneRoot,
   args: string[],
 ): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(TSX_BIN, [path.join(ROOT, 'scripts', 'ops', script), ...args], {
+  const result = spawnSync(process.execPath, [TSX_CLI, path.join(ROOT, 'scripts', 'ops', script), ...args], {
     cwd: lane.root,
     encoding: 'utf8',
     timeout: 180_000,
@@ -1546,8 +1566,10 @@ test('executor modules resolve every imported symbol (narrow compile smoke)', ()
   // find name", TS2305 "has no exported member"), so pre-existing module-format
   // noise in the wider tree cannot make it flap.
   const result = spawnSync(
-    'npx',
-    ['tsc', '--noEmit', '--module', 'nodenext', '--moduleResolution', 'nodenext',
+    // The repo's own tsc under this node (what `npx tsc` resolves to): `npx` is a
+    // .cmd shim on Windows and cannot be spawned without a shell.
+    process.execPath,
+    [TSC_CLI, '--noEmit', '--module', 'nodenext', '--moduleResolution', 'nodenext',
      '--target', 'es2022', '--skipLibCheck',
      path.join(ROOT, 'scripts', 'ops', 'claude-exec.ts'),
      path.join(ROOT, 'scripts', 'ops', 'codex-exec.ts'),
@@ -1568,7 +1590,7 @@ test('executor modules resolve every imported symbol (narrow compile smoke)', ()
     `compile smoke could not spawn tsc: ${String(result.error)}`);
   assert.notEqual(result.status, null,
     'compile smoke was killed or timed out; its silence proves nothing');
-  const probe = spawnSync('npx', ['--no-install', 'tsc', '--version'], {
+  const probe = spawnSync(process.execPath, [TSC_CLI, '--version'], {
     cwd: ROOT, encoding: 'utf8', timeout: 120_000,
   });
   assert.equal(probe.error, undefined,
@@ -1781,7 +1803,7 @@ test('phase-complete from a separate lane repository writes into the launch chec
       dir: checkpointDir,
     });
     const env = buildCodexChildEnv(laneRoot, started.identity, checkpointDir);
-    const run = spawnSync(TSX_BIN, [path.join(ROOT, 'scripts', 'ops', 'execution-checkpoint.ts'),
+    const run = spawnSync(process.execPath, [TSX_CLI, path.join(ROOT, 'scripts', 'ops', 'execution-checkpoint.ts'),
       'phase-complete', '--issue', issueId, '--phase', 'orient', '--summary', 'cross repository phase',
     ], { cwd: laneRoot, env, encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
@@ -1789,5 +1811,139 @@ test('phase-complete from a separate lane repository writes into the launch chec
     assert.equal(fs.existsSync(path.join(laneRoot, '.out', 'ops', 'execution-checkpoints', `${issueId}.json`)), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121255: a reconstructed rejected epoch is a re-admission point.
+// ---------------------------------------------------------------------------
+
+function reconstructInto(
+  repo: { dir: string; checkpointDir: string },
+  issueId: string,
+  rejected: string,
+  authorityBaseline: string,
+): void {
+  const result = reconstructRejectedEpoch({
+    issueId,
+    branch: 'main',
+    worktree: repo.dir,
+    rejectedHeadSha: rejected,
+    authorityBaselineSha: authorityBaseline,
+    headsVerifiedOnLaneBranch: true,
+    findings: [{ id: 'pm-1', phase: 'verify', summary: 'widen the scope to scripts/' }],
+    findingsFileSha256: 'd'.repeat(64),
+    reason: 'checkpoint lost',
+    authority: 'PM ruling',
+    actor: 'orchestrator-test',
+    executorEpochId: null,
+    dir: repo.checkpointDir,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+}
+
+function reworkAndChangeScripts(repo: { dir: string; checkpointDir: string }, issueId: string) {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo.dir, encoding: 'utf8' }).stdout.trim();
+  const rework = beginAttempt({
+    kind: 'rework', issueId, rejectedHeadSha: head,
+    objectiveIdentity: `${issueId}:main`, findingsIdentity: 'pm-1', authority: 'codex-exec',
+    timeoutPolicy: resolveExecutionTimeout({ tier: 'T1', reasoningEffort: 'high', phase: 'implement' }),
+    dir: repo.checkpointDir,
+  });
+  completeSuccessPhases(issueId, repo.checkpointDir, rework.identity);
+  commitTruthFile(repo.dir, 'scripts/source-change.ts', 'export const changed = true;\n');
+  return evaluateExecutionTruth({
+    issueId, cwd: repo.dir, checkpointDir: repo.checkpointDir, stateIdentity: rework.identity,
+  });
+}
+
+test('WORK-2026121255 AC7: rework from a reconstructed epoch is validated against authority at the reconstruction head', () => {
+  const issueId = 'UTV2-1711';
+  for (const baselineAt of ['reconstruction-head', 'rejected-head'] as const) {
+    // The rejected head admits only docs/**; the orchestrator's amendment at H widens scope to scripts/**.
+    const repo = initTruthRepo({ scope: ['docs/**'] });
+    try {
+      const amendedHead = commitTruthFile(
+        repo.dir,
+        `docs/06_status/lanes/${issueId}.json`,
+        `${JSON.stringify({ issue_id: issueId, file_scope_lock: ['scripts/**'], expected_proof_paths: [] }, null, 2)}\n`,
+      );
+      reconstructInto(repo, issueId, repo.baseline, baselineAt === 'reconstruction-head' ? amendedHead : repo.baseline);
+      const verdict = reworkAndChangeScripts(repo, issueId);
+      if (baselineAt === 'reconstruction-head') {
+        assert.equal(verdict.code, 'SUCCESS', 'the amended authority at the reconstruction head admits scripts/');
+        assert.equal(verdict.source_files_changed, 1);
+      } else {
+        // Negative control: reading authority at the rejected head would reject the same work.
+        assert.equal(verdict.code, 'REWORK_NO_SOURCE_CHANGE');
+        assert.equal(verdict.source_files_changed, 0);
+      }
+    } finally {
+      fs.rmSync(repo.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('WORK-2026121255: originalAdmissionBaseline keeps the first fresh epoch unless an orchestrator re-admitted', () => {
+  const sha = (c: string) => c.repeat(40);
+  const epoch = (mode: 'fresh' | 'rework', base: string) => ({ mode, implementation_baseline_sha: base });
+  const readmit = (base: string) => ({ authority_baseline_sha: base });
+  const plain = { prior_epochs: [{ epoch: epoch('fresh', sha('1')) }], epoch: epoch('rework', sha('2')) };
+  assert.equal(originalAdmissionBaseline(plain as never), sha('1'));
+  const one = { prior_epochs: [], epoch: epoch('fresh', sha('3')), authority_readmissions: [readmit(sha('4'))] };
+  assert.equal(originalAdmissionBaseline(one as never), sha('4'));
+  const latestWins = {
+    prior_epochs: [{ epoch: epoch('fresh', sha('3')) }],
+    epoch: epoch('rework', sha('5')),
+    authority_readmissions: [readmit(sha('4')), readmit(sha('6'))],
+  };
+  assert.equal(originalAdmissionBaseline(latestWins as never), sha('6'));
+  assert.throws(
+    () =>
+      originalAdmissionBaseline({
+        prior_epochs: [],
+        epoch: epoch('fresh', sha('3')),
+        authority_readmissions: [readmit('short')],
+      } as never),
+    /valid authority baseline/u,
+  );
+  assert.throws(() => originalAdmissionBaseline({ prior_epochs: [], epoch: epoch('rework', sha('3')) } as never), /original admission epoch/u);
+});
+
+test('WORK-2026121255: a contract-amendment re-admission on an existing checkpoint moves validation authority', () => {
+  const issueId = 'UTV2-1711';
+  for (const readmitted of [true, false]) {
+    // The original admission allows only docs/**; the orchestrator's amendment commit widens it to scripts/**.
+    const repo = initTruthRepo({ scope: ['docs/**'] });
+    try {
+      const timeoutPolicy = resolveExecutionTimeout({ tier: 'T1', reasoningEffort: 'high', phase: 'implement' });
+      const first = beginAttempt({
+        kind: 'fresh', issueId, currentHeadSha: repo.baseline,
+        objectiveIdentity: `issue:${issueId}`, authority: 'codex-exec', timeoutPolicy, dir: repo.checkpointDir,
+      });
+      finishAttempt({ issueId, outcome: 'failed', reason: 'review rejected', dir: repo.checkpointDir, identity: first.identity });
+      const amendedHead = commitTruthFile(
+        repo.dir,
+        `docs/06_status/lanes/${issueId}.json`,
+        `${JSON.stringify({ issue_id: issueId, file_scope_lock: ['scripts/**'], expected_proof_paths: [] }, null, 2)}\n`,
+      );
+      if (readmitted) {
+        const result = recordAuthorityReadmission(
+          issueId,
+          { authority_baseline_sha: amendedHead, reason: 'PM ruling', authority: 'pm-verdict', actor: 'orchestrator-test' },
+          { dir: repo.checkpointDir },
+        );
+        assert.equal(result.ok, true, JSON.stringify(result));
+      }
+      const verdict = reworkAndChangeScripts(repo, issueId);
+      if (readmitted) {
+        assert.equal(verdict.code, 'SUCCESS');
+      } else {
+        // Without the re-admission the original admission still governs: the finding Codex raised.
+        assert.equal(verdict.code, 'REWORK_NO_SOURCE_CHANGE');
+      }
+    } finally {
+      fs.rmSync(repo.dir, { recursive: true, force: true });
+    }
   }
 });

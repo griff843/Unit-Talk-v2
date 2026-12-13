@@ -1,3 +1,7 @@
+---
+description: "Use when about to change pick lifecycle transitions (red-flag card); /verify-pick checks what already happened."
+---
+
 # /pick-lifecycle
 
 Red-flag card for pick lifecycle transitions. `/verify-pick` checks what happened; this checks what you are about to do.

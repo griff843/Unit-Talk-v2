@@ -901,7 +901,8 @@ export function selectEffectiveSettlementRows(rows: Row[]): { rows: Row[]; unres
   return { rows: effective.map((e) => e.row), unresolvedPickCount };
 }
 
-const SCORE_BANDS = [
+/** Promotion-score bands shared by every Command Center score-band view. */
+export const SCORE_BANDS = [
   { range: '0–40', min: 0, max: 40 },
   { range: '40–60', min: 40, max: 60 },
   { range: '60–70', min: 60, max: 70 },
@@ -1070,7 +1071,8 @@ export async function getIntelligenceData(): Promise<IntelligenceData | null> {
     const scoreBands: ScoreBand[] = SCORE_BANDS.map(({ range, min, max }) => {
       const bandRows = publishedIntel.filter((r) => {
         const score = r._score;
-        return score !== null && score >= min && score < max;
+        // The top band includes 100, matching scoreBandFor on /performance.
+        return score !== null && score >= min && (score < max || (max === 100 && score === 100));
       });
       const stats = computeStats(bandRows);
       return {

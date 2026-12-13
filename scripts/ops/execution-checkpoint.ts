@@ -24,6 +24,7 @@
  * the resources the attempt owned are released. It never reads as completion.
  */
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -215,8 +216,51 @@ export interface ExecutionEpoch {
   authority: string;
 }
 
+/**
+ * WORK-2026121255: provenance of an epoch the orchestrator rebuilt after the
+ * original checkpoint was lost. Present only on a reconstructed epoch, and
+ * kept on it when a rework epoch archives it, so an audit can always tell a
+ * recorded rejection from a reconstructed one.
+ */
+export interface EpochReconstruction {
+  reason: string;
+  authority: string;
+  actor: string;
+  rejected_head_sha: string;
+  /**
+   * The lane branch head when the orchestrator reconstructed the epoch. It is
+   * a re-admission point: `codex-exec` reads frozen execution authority (scope
+   * and acceptance criteria) here instead of at the lost original admission,
+   * so an orchestrator-recorded contract amendment committed before
+   * reconstruction is what the rework is validated against.
+   */
+  authority_baseline_sha: string;
+  findings_file_sha256: string;
+  reconstructed_at: string;
+}
+
+/**
+ * WORK-2026121255: an orchestrator-recorded point from which `codex-exec`
+ * reads frozen execution authority (scope and acceptance criteria), replacing
+ * the original admission. Written only by `reconstruct` and by a recorded
+ * task-contract amendment, never by an executor and never while an attempt is
+ * open. Not epoch-bound: the list is carried across every later epoch.
+ */
+export interface AuthorityReadmission {
+  source: 'reconstruction' | 'contract-amendment';
+  authority_baseline_sha: string;
+  reason: string;
+  authority: string;
+  actor: string;
+  recorded_at: string;
+  /** For a contract amendment: the amended contract's hash. */
+  contract_hash?: string;
+}
+
 export interface ArchivedExecutionEpoch {
   epoch: ExecutionEpoch;
+  /** Only on an archived reconstructed epoch. */
+  reconstruction?: EpochReconstruction;
   archived_at: string;
   completed_phases: CompletedPhase[];
   findings: ExecutionFinding[];
@@ -253,6 +297,10 @@ export interface ExecutionCheckpoint {
   attempts: ExecutionAttempt[];
   /** Optional so checkpoints written before rulings existed still validate. */
   orchestrator_rulings?: OrchestratorRuling[];
+  /** Optional: only a reconstructed rejected epoch carries it (WORK-2026121255). */
+  reconstruction?: EpochReconstruction;
+  /** Optional, carried across epochs; the latest entry is the authority baseline (WORK-2026121255). */
+  authority_readmissions?: AuthorityReadmission[];
   cancel_requested: boolean;
   cancel_reason: string | null;
   owner: { pid: number; host: string } | null;
@@ -275,7 +323,7 @@ export function checkpointMutationLockPath(issueId: string, dir: string = EXECUT
   return `${checkpointPath(issueId, dir)}.lock`;
 }
 
-class CheckpointMutationLockedError extends Error {
+export class CheckpointMutationLockedError extends Error {
   constructor(issueId: string) {
     super(`EXECUTION_STATE_LOCKED: another checkpoint transition is active for ${issueId}`);
     this.name = 'CheckpointMutationLockedError';
@@ -314,7 +362,7 @@ function readCheckpointLockOwner(lockPath: string): CheckpointMutationLockOwner 
  * share this lock, so clear can never delete an attempt created between its
  * active-state check and file removal.
  */
-function withCheckpointMutationLock<T>(issueId: string, dir: string, action: () => T): T {
+export function withCheckpointMutationLock<T>(issueId: string, dir: string, action: () => T): T {
   fs.mkdirSync(dir, { recursive: true });
   const lockPath = checkpointMutationLockPath(issueId, dir);
   const owner: CheckpointMutationLockOwner = {
@@ -417,6 +465,13 @@ function isCheckpoint(value: unknown, issueId: string): value is ExecutionCheckp
       (Array.isArray(checkpoint.orchestrator_rulings) &&
         checkpoint.orchestrator_rulings.every(
           (ruling) => ruling.epoch_id === currentEpochId && ruling.author === 'orchestrator',
+        ))) &&
+    (checkpoint.authority_readmissions === undefined ||
+      (Array.isArray(checkpoint.authority_readmissions) &&
+        checkpoint.authority_readmissions.every(
+          (entry) =>
+            (entry.source === 'reconstruction' || entry.source === 'contract-amendment') &&
+            isSha(entry.authority_baseline_sha),
         ))) &&
     checkpoint.integrity?.algorithm === 'sha256' &&
     /^[0-9a-f]{64}$/i.test(checkpoint.integrity.checksum) &&
@@ -750,6 +805,26 @@ export function buildReworkBrief(checkpoint: ExecutionCheckpoint | null): string
   if (rulings.length > 0) {
     lines.push('', '### Orchestrator rulings — authoritative', '', ...renderRulings(rulings));
   }
+  // WORK-2026121255: the findings are the reason the rework exists. They were
+  // carried into the new epoch's state but never rendered, so the executor of a
+  // rework never saw what it was asked to fix.
+  const findings = checkpoint?.findings ?? [];
+  lines.push('', '### Review findings to address in this rework (verbatim)', '');
+  if (findings.length === 0) {
+    lines.push('- (none recorded)');
+  } else {
+    for (const finding of findings) {
+      lines.push(`- \`${finding.id}\` [${finding.phase}] ${finding.summary}`);
+    }
+  }
+  if (checkpoint?.reconstruction) {
+    const r = checkpoint.reconstruction;
+    lines.push(
+      '',
+      `The rejected epoch was reconstructed by ${r.actor} at ${r.reconstructed_at} because its original ` +
+        `checkpoint was lost (authority: ${r.authority}; reason: ${r.reason}).`,
+    );
+  }
   return lines.join('\n');
 }
 
@@ -827,6 +902,11 @@ export function beginAttempt(input: BeginAttemptInput): BeginAttemptResult {
   if ((input.kind === 'resume' || input.kind === 'rework') && !existing) {
     throw new Error(`EXECUTION_STATE_UNAVAILABLE: cannot ${input.kind} ${input.issueId}: ${existingState.reason}`);
   }
+  if (input.kind === 'resume' && existing?.reconstruction) {
+    throw new Error(
+      `cannot resume ${input.issueId}: its current epoch is a reconstructed rejected epoch; start a rework epoch instead`,
+    );
+  }
 
   const epoch: ExecutionEpoch =
     input.kind === 'resume'
@@ -869,6 +949,7 @@ export function beginAttempt(input: BeginAttemptInput): BeginAttemptResult {
           ...existing!.prior_epochs,
           {
             epoch: existing!.epoch,
+            ...(existing!.reconstruction ? { reconstruction: existing!.reconstruction } : {}),
             archived_at: now,
             completed_phases: existing!.completed_phases,
             findings: existing!.findings,
@@ -943,6 +1024,11 @@ export function beginAttempt(input: BeginAttemptInput): BeginAttemptResult {
     pending_actions: pendingActions,
     attempts: [...priorAttempts, attemptRecord],
     orchestrator_rulings: rulings,
+    // Not epoch-bound: an orchestrator re-admission stays the authority
+    // baseline for every later epoch until a newer one is recorded.
+    ...(existing?.authority_readmissions?.length
+      ? { authority_readmissions: existing.authority_readmissions }
+      : {}),
     cancel_requested: false,
     cancel_reason: null,
     owner: { pid: process.pid, host: os.hostname() || 'unknown' },
@@ -1402,6 +1488,370 @@ export function failVisiblyAndRelease(input: {
   return { checkpoint, released };
 }
 
+// ── reconstruction (WORK-2026121255) ────────────────────────────────────────
+//
+// A rework epoch needs the rejected epoch's validated state, and that state
+// lives in an untracked directory. A lane whose epoch ran in a since-retired
+// checkout therefore had no way to receive its review findings through a
+// rework at all. This rebuilds exactly one rejected epoch -- baseline, findings
+// and provenance -- and nothing else: it refuses whenever any state exists,
+// and the reconstructed epoch can only be reworked, never resumed.
+
+export interface ReconstructFindingInput {
+  id?: string;
+  phase?: string;
+  summary: string;
+}
+
+export interface ReconstructRejectedEpochInput {
+  issueId: string;
+  branch: string | null;
+  worktree: string | null;
+  rejectedHeadSha: string;
+  /** The lane branch head now; becomes the re-admission authority baseline. */
+  authorityBaselineSha: string;
+  /**
+   * Established by the caller (see `resolveReconstructionHeads`): the rejected
+   * head is an ancestor of `authorityBaselineSha`, which is the lane branch head.
+   */
+  headsVerifiedOnLaneBranch: boolean;
+  findings: ReconstructFindingInput[];
+  findingsFileSha256: string;
+  reason: string;
+  authority: string;
+  actor: string;
+  /** The caller's executor attempt identity, if any. Reconstruction is orchestrator-only. */
+  executorEpochId?: string | null;
+  dir?: string;
+  now?: Date;
+}
+
+export type ReconstructRejectedEpochResult =
+  | { ok: true; code: 'execution_checkpoint_reconstructed'; checkpoint: ExecutionCheckpoint; path: string }
+  | { ok: false; code: 'execution_checkpoint_reconstruct_refused'; reason: string };
+
+/** Parse a findings file: `{ "findings": [...] }` or a bare array of `{ id?, phase?, summary }`. */
+export function parseReconstructFindings(text: string): ReconstructFindingInput[] {
+  const parsed = JSON.parse(text) as unknown;
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { findings?: unknown }).findings)
+      ? (parsed as { findings: unknown[] }).findings
+      : null;
+  if (!list) throw new Error('findings file must be an array or an object with a "findings" array');
+  return list.map((entry, index) => {
+    if (!entry || typeof entry !== 'object' || typeof (entry as { summary?: unknown }).summary !== 'string') {
+      throw new Error(`finding ${index + 1} must be an object with a string "summary"`);
+    }
+    const value = entry as { id?: unknown; phase?: unknown; summary: string };
+    return {
+      ...(typeof value.id === 'string' ? { id: value.id } : {}),
+      ...(typeof value.phase === 'string' ? { phase: value.phase } : {}),
+      summary: value.summary,
+    };
+  });
+}
+
+/**
+ * Resolve the lane branch head in its worktree and prove `rejectedSha` is an
+ * ancestor of it. The head is returned as the re-admission authority baseline.
+ */
+export function resolveReconstructionHeads(
+  worktree: string,
+  branch: string,
+  rejectedSha: string,
+): { ok: true; head: string } | { ok: false; reason: string } {
+  if (!isSha(rejectedSha)) return { ok: false, reason: '--rejected-head must be a full 40-character Git SHA' };
+  if (!worktree || !fs.existsSync(worktree)) return { ok: false, reason: `lane worktree ${worktree || '(none)'} does not exist` };
+  const git = (args: string[]) => spawnSync('git', ['-C', worktree, ...args], { encoding: 'utf8' });
+  const current = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (current.status !== 0 || (current.stdout ?? '').trim() !== branch) {
+    return { ok: false, reason: `lane worktree is not on the lane branch ${branch}` };
+  }
+  const head = (git(['rev-parse', 'HEAD']).stdout ?? '').trim();
+  if (!isSha(head)) return { ok: false, reason: 'cannot resolve the lane branch head' };
+  if (git(['merge-base', '--is-ancestor', rejectedSha, head]).status !== 0) {
+    return { ok: false, reason: `rejected head ${rejectedSha} is not reachable from the lane branch ${branch}` };
+  }
+  return { ok: true, head };
+}
+
+export function reconstructRejectedEpoch(input: ReconstructRejectedEpochInput): ReconstructRejectedEpochResult {
+  const refuse = (reason: string): ReconstructRejectedEpochResult => ({
+    ok: false,
+    code: 'execution_checkpoint_reconstruct_refused',
+    reason,
+  });
+  if (input.executorEpochId) {
+    return refuse('reconstruction is orchestrator-only; refused under an executor attempt identity');
+  }
+  if (!input.reason.trim()) return refuse('--reason is required and must be non-empty');
+  if (!input.authority.trim()) return refuse('--authority is required and must be non-empty');
+  if (!input.actor.trim()) return refuse('an actor is required and must be non-empty');
+  if (!isSha(input.rejectedHeadSha)) return refuse('--rejected-head must be a full 40-character Git SHA');
+  if (!isSha(input.authorityBaselineSha)) return refuse('the lane branch head (authority baseline) must be a full Git SHA');
+  if (!input.headsVerifiedOnLaneBranch) {
+    return refuse(`rejected head ${input.rejectedHeadSha} is not verified reachable from the lane branch ${input.branch ?? '(none)'}`);
+  }
+  if (!/^[0-9a-f]{64}$/iu.test(input.findingsFileSha256)) return refuse('findings file digest is invalid');
+  if (input.findings.length === 0) return refuse('the findings file holds no findings');
+
+  const normalized: Array<{ id: string; phase: ExecutionPhase; summary: string }> = [];
+  for (const [index, finding] of input.findings.entries()) {
+    const summary = finding.summary.trim();
+    if (!summary) return refuse(`finding ${index + 1} has an empty summary`);
+    const phase = finding.phase ?? 'verify';
+    if (!(EXECUTION_PHASES as readonly string[]).includes(phase)) {
+      return refuse(`finding ${index + 1} has phase "${phase}"; must be one of ${EXECUTION_PHASES.join(', ')}`);
+    }
+    const id = (finding.id ?? `review-${index + 1}`).trim();
+    if (!id || normalized.some((entry) => entry.id === id)) {
+      return refuse(`finding ${index + 1} has an empty or duplicate id "${id}"`);
+    }
+    normalized.push({ id, phase: phase as ExecutionPhase, summary });
+  }
+
+  const dir = input.dir ?? EXECUTION_CHECKPOINT_DIR;
+  return withCheckpointMutationLock(input.issueId, dir, () => {
+    // Any file at all -- valid, corrupt or a lone sidecar -- is state this
+    // command must not replace.
+    for (const candidate of [checkpointPath(input.issueId, dir), checkpointRecoveryPath(input.issueId, dir)]) {
+      if (fs.existsSync(candidate)) {
+        return refuse(`execution state already exists for ${input.issueId} (${candidate}); reconstruction only fills a lost checkpoint`);
+      }
+    }
+    const now = (input.now ?? new Date()).toISOString();
+    const epochId = randomUUID();
+    const reconstruction: EpochReconstruction = {
+      reason: input.reason.trim(),
+      authority: input.authority.trim(),
+      actor: input.actor.trim(),
+      rejected_head_sha: input.rejectedHeadSha,
+      authority_baseline_sha: input.authorityBaselineSha,
+      findings_file_sha256: input.findingsFileSha256.toLowerCase(),
+      reconstructed_at: now,
+    };
+    const checkpoint = sealCheckpoint({
+      schema_version: EXECUTION_CHECKPOINT_SCHEMA_VERSION,
+      issue_id: input.issueId,
+      branch: input.branch,
+      worktree: input.worktree,
+      state_revision: 1,
+      epoch: {
+        epoch_id: epochId,
+        mode: 'fresh',
+        implementation_baseline_sha: input.rejectedHeadSha,
+        objective_identity: `${input.issueId}:${input.branch ?? ''}`,
+        findings_identity: createHash('sha256').update(JSON.stringify(normalized)).digest('hex'),
+        created_at: now,
+        authority: `reconstructed:${reconstruction.authority}`,
+      },
+      prior_epochs: [],
+      status: 'completed',
+      phase: 'closeout',
+      attempt: 1,
+      created_at: now,
+      updated_at: now,
+      last_activity_at: now,
+      heartbeat_at: now,
+      heartbeat_interval_ms: DEFAULT_CHECKPOINT_HEARTBEAT_INTERVAL_MS,
+      timeout_policy: null,
+      completed_phases: [],
+      findings: normalized.map((finding) => ({
+        id: finding.id,
+        epoch_id: epochId,
+        source_epoch_id: null,
+        phase: finding.phase,
+        summary: finding.summary,
+        recorded_at: now,
+        attempt: 1,
+      })),
+      pending_actions: [],
+      attempts: [
+        {
+          epoch_id: epochId,
+          attempt: 1,
+          started_at: now,
+          ended_at: now,
+          outcome: 'completed',
+          reason: `reconstructed rejected epoch: ${reconstruction.reason}`,
+          phase_at_start: 'orient',
+          phase_at_end: 'closeout',
+          timeout_ms: 0,
+          attempt_start_sha: input.rejectedHeadSha,
+          released_resources: [],
+        },
+      ],
+      orchestrator_rulings: [],
+      reconstruction,
+      authority_readmissions: [
+        {
+          source: 'reconstruction',
+          authority_baseline_sha: input.authorityBaselineSha,
+          reason: reconstruction.reason,
+          authority: reconstruction.authority,
+          actor: reconstruction.actor,
+          recorded_at: now,
+        },
+      ],
+      cancel_requested: false,
+      cancel_reason: null,
+      owner: null,
+      integrity: { algorithm: 'sha256', checksum: '' },
+    });
+    const filePath = writeCheckpoint(checkpoint, dir);
+    return { ok: true, code: 'execution_checkpoint_reconstructed', checkpoint, path: filePath };
+  });
+}
+
+// ── authority re-admission (WORK-2026121255) ────────────────────────────────
+
+export type CheckpointPresence =
+  | { kind: 'none' }
+  | { kind: 'unreadable'; reason: string }
+  | { kind: 'active'; reason: string }
+  | { kind: 'idle'; checkpoint: ExecutionCheckpoint };
+
+/** Classify a lane's execution state for an orchestrator write that must not race an executor. */
+export function checkpointPresence(issueId: string, dir: string = EXECUTION_CHECKPOINT_DIR): CheckpointPresence {
+  const anyFile = [checkpointPath(issueId, dir), checkpointRecoveryPath(issueId, dir)].some((candidate) =>
+    fs.existsSync(candidate),
+  );
+  if (!anyFile) return { kind: 'none' };
+  const state = readCheckpointState(issueId, dir);
+  if (!state.checkpoint) return { kind: 'unreadable', reason: state.reason };
+  const checkpoint = state.checkpoint;
+  if (checkpoint.status === 'in_progress' || checkpoint.attempts.some((attempt) => attempt.ended_at === null)) {
+    return {
+      kind: 'active',
+      reason: `epoch ${checkpoint.epoch.epoch_id} attempt ${checkpoint.attempt} is in progress`,
+    };
+  }
+  return { kind: 'idle', checkpoint };
+}
+
+export type RecordAuthorityReadmissionResult =
+  | { ok: true; code: 'execution_checkpoint_readmitted'; checkpoint: ExecutionCheckpoint }
+  | { ok: false; code: 'execution_checkpoint_readmission_refused'; reason: string };
+
+export interface RecordAuthorityReadmissionOptions {
+  dir?: string;
+  now?: Date;
+  executorEpochId?: string | null;
+  /** Injectable for the test that must fail the write part-way. */
+  write?: (checkpoint: ExecutionCheckpoint, dir: string) => void;
+}
+
+function refuseReadmission(reason: string): RecordAuthorityReadmissionResult {
+  return { ok: false, code: 'execution_checkpoint_readmission_refused', reason };
+}
+
+function readmissionInputError(
+  entry: Omit<AuthorityReadmission, 'recorded_at' | 'source'>,
+  options: RecordAuthorityReadmissionOptions,
+): string | null {
+  if (options.executorEpochId) return 're-admission is orchestrator-only; refused under an executor attempt identity';
+  if (!isSha(entry.authority_baseline_sha)) return 'the authority baseline must be a full 40-character Git SHA';
+  if (!entry.reason.trim() || !entry.authority.trim() || !entry.actor.trim()) {
+    return 're-admission requires a non-empty reason, authority and actor';
+  }
+  return null;
+}
+
+/**
+ * The re-admission body, for a caller that ALREADY holds the checkpoint
+ * mutation lock for this issue (the amendment command holds it across its
+ * whole commit-and-re-admit sequence). Never call it without the lock.
+ */
+export function recordAuthorityReadmissionUnderLock(
+  issueId: string,
+  entry: Omit<AuthorityReadmission, 'recorded_at' | 'source'>,
+  options: RecordAuthorityReadmissionOptions = {},
+): RecordAuthorityReadmissionResult {
+  const refuse = refuseReadmission;
+  const inputError = readmissionInputError(entry, options);
+  if (inputError) return refuse(inputError);
+  const dir = options.dir ?? EXECUTION_CHECKPOINT_DIR;
+  try {
+    const presence = checkpointPresence(issueId, dir);
+    if (presence.kind !== 'idle') {
+      return refuse(
+        presence.kind === 'none'
+          ? `no execution state exists for ${issueId}`
+          : `execution state for ${issueId} is ${presence.kind}: ${presence.reason}`,
+      );
+    }
+    const nowIso = (options.now ?? new Date()).toISOString();
+    const recorded: AuthorityReadmission = {
+      source: 'contract-amendment',
+      authority_baseline_sha: entry.authority_baseline_sha,
+      reason: entry.reason.trim(),
+      authority: entry.authority.trim(),
+      actor: entry.actor.trim(),
+      recorded_at: nowIso,
+      ...(entry.contract_hash ? { contract_hash: entry.contract_hash } : {}),
+    };
+    const next = touch(
+      {
+        ...presence.checkpoint,
+        authority_readmissions: [...(presence.checkpoint.authority_readmissions ?? []), recorded],
+      },
+      nowIso,
+    );
+    // Snapshot and restore happen HERE, inside the mutation lock: only this
+    // call's own failed write is ever undone, so a restore can never erase
+    // another writer's state.
+    const files = [checkpointPath(issueId, dir), checkpointRecoveryPath(issueId, dir)];
+    const before = files.map((file) => (fs.existsSync(file) ? fs.readFileSync(file) : null));
+    try {
+      (options.write ?? writeCheckpoint)(next, dir);
+    } catch (error) {
+      const unrestored: string[] = [];
+      files.forEach((file, index) => {
+        try {
+          const bytes = before[index];
+          if (bytes === null || bytes === undefined) fs.rmSync(file, { force: true });
+          else fs.writeFileSync(file, bytes);
+          fs.rmSync(`${file}.tmp-${process.pid}`, { force: true });
+        } catch {
+          unrestored.push(file);
+        }
+      });
+      const message = error instanceof Error ? error.message : String(error);
+      return refuse(
+        unrestored.length === 0
+          ? `persisting the re-admission failed (${message}); the checkpoint was restored`
+          : `persisting the re-admission failed (${message}); could NOT restore ${unrestored.join(', ')}`,
+      );
+    }
+    return { ok: true, code: 'execution_checkpoint_readmitted', checkpoint: next };
+  } catch (error) {
+    return refuse(`re-admission failed before writing: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * Append a contract-amendment re-admission to an existing, idle checkpoint,
+ * taking the checkpoint mutation lock. Exported for orchestrator use;
+ * deliberately NOT a CLI command, so authority can move only together with a
+ * recorded, committed amendment.
+ */
+export function recordAuthorityReadmission(
+  issueId: string,
+  entry: Omit<AuthorityReadmission, 'recorded_at' | 'source'>,
+  options: RecordAuthorityReadmissionOptions = {},
+): RecordAuthorityReadmissionResult {
+  const inputError = readmissionInputError(entry, options);
+  if (inputError) return refuseReadmission(inputError);
+  const dir = options.dir ?? EXECUTION_CHECKPOINT_DIR;
+  try {
+    return withCheckpointMutationLock(issueId, dir, () => recordAuthorityReadmissionUnderLock(issueId, entry, options));
+  } catch (error) {
+    if (error instanceof CheckpointMutationLockedError) return refuseReadmission(error.message);
+    return refuseReadmission(`re-admission failed before writing: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 // ── CLI ─────────────────────────────────────────────────────────────────────
 
 function parsePhase(value: string | undefined): ExecutionPhase {
@@ -1534,6 +1984,62 @@ function runCli(): void {
           ruling: result.ruling,
           message: result.reason,
         });
+        process.exitCode = result.ok ? 0 : 1;
+        return;
+      }
+      case 'reconstruct': {
+        const findingsFile = getFlag(flags, 'findings-file') ?? '';
+        if (!findingsFile || !fs.existsSync(findingsFile)) {
+          throw new Error(`--findings-file is required and must exist: ${findingsFile || '(none)'}`);
+        }
+        const findingsText = fs.readFileSync(findingsFile, 'utf8');
+        const manifestPath = path.join(ROOT, 'docs', '06_status', 'lanes', `${issueId}.json`);
+        if (!fs.existsSync(manifestPath)) {
+          throw new Error(`no lane manifest for ${issueId}; reconstruction needs the lane's branch and worktree`);
+        }
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+          branch?: string;
+          worktree_path?: string;
+          execution_location?: { cwd?: string };
+        };
+        const branch = manifest.branch ?? '';
+        const laneCwd = manifest.execution_location?.cwd ?? manifest.worktree_path ?? '';
+        const worktree = laneCwd && !path.isAbsolute(laneCwd) ? path.join(ROOT, laneCwd) : laneCwd;
+        const rejectedHead = getFlag(flags, 'rejected-head') ?? '';
+        const heads = resolveReconstructionHeads(worktree, branch, rejectedHead);
+        if (!heads.ok) {
+          emitJson({ ok: false, code: 'execution_checkpoint_reconstruct_refused', issue_id: issueId, message: heads.reason });
+          process.exitCode = 1;
+          return;
+        }
+        const result = reconstructRejectedEpoch({
+          issueId,
+          branch: branch || null,
+          worktree: worktree || null,
+          rejectedHeadSha: rejectedHead,
+          authorityBaselineSha: heads.head,
+          headsVerifiedOnLaneBranch: true,
+          findings: parseReconstructFindings(findingsText),
+          findingsFileSha256: createHash('sha256').update(findingsText).digest('hex'),
+          reason: getFlag(flags, 'reason') ?? '',
+          authority: getFlag(flags, 'authority') ?? '',
+          actor: getFlag(flags, 'actor') ?? `operator@${os.hostname() || 'unknown'}`,
+          executorEpochId: process.env.UNIT_TALK_EXECUTION_EPOCH_ID ?? null,
+          dir,
+        });
+        emitJson(
+          result.ok
+            ? {
+                ok: true,
+                code: result.code,
+                issue_id: issueId,
+                path: result.path,
+                epoch_id: result.checkpoint.epoch.epoch_id,
+                findings: result.checkpoint.findings.length,
+                findings_identity: result.checkpoint.epoch.findings_identity,
+              }
+            : { ok: false, code: result.code, issue_id: issueId, message: result.reason },
+        );
         process.exitCode = result.ok ? 0 : 1;
         return;
       }

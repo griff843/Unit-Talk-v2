@@ -543,7 +543,19 @@ export interface LokiLogWriterOptions {
   fetchImpl?: typeof fetch;
 }
 
-export function createLokiLogWriter(options: LokiLogWriterOptions): LogWriter & { flush(): Promise<void>; stop(): void } {
+export interface LokiLogWriter extends LogWriter {
+  flush(): Promise<void>;
+  /** Stop the flush timer and start one final flush without waiting for it. */
+  stop(): void;
+  /**
+   * Stop the flush timer and flush once, resolving when the flush settles or
+   * after `deadlineMs` (default 2000), whichever comes first. A log transport
+   * that never answers cannot hold a shutting-down process open (WORK-2026121113).
+   */
+  close(deadlineMs?: number): Promise<void>;
+}
+
+export function createLokiLogWriter(options: LokiLogWriterOptions): LokiLogWriter {
   const batchSize = options.batchSize ?? 10;
   const flushIntervalMs = options.flushIntervalMs ?? 5000;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -586,15 +598,34 @@ export function createLokiLogWriter(options: LokiLogWriterOptions): LogWriter & 
     }
   }
 
+  const inflight = new Set<Promise<void>>();
+
   async function flush() {
     if (buffer.length === 0) return;
     const batch = buffer.splice(0);
-    await pushToLoki(batch);
+    const push = pushToLoki(batch);
+    inflight.add(push);
+    try {
+      await push;
+    } finally {
+      inflight.delete(push);
+    }
   }
 
   flushTimer = setInterval(() => {
     flush().catch(() => {});
   }, flushIntervalMs);
+  // WORK-2026121113: a log flush timer must never keep a process alive on its own.
+  // Without this, a worker whose loop had ended stayed up for days, reported
+  // "healthy", and was never restarted.
+  flushTimer.unref?.();
+
+  function stopTimer() {
+    if (flushTimer) {
+      clearInterval(flushTimer);
+      flushTimer = null;
+    }
+  }
 
   return {
     write(level: LogLevel, entry: StructuredLogEntry) {
@@ -607,11 +638,22 @@ export function createLokiLogWriter(options: LokiLogWriterOptions): LogWriter & 
       await flush();
     },
     stop() {
-      if (flushTimer) {
-        clearInterval(flushTimer);
-        flushTimer = null;
-      }
+      stopTimer();
       flush().catch(() => {});
+    },
+    close(deadlineMs = 2000) {
+      stopTimer();
+      return new Promise<void>((resolve) => {
+        const deadline = setTimeout(resolve, deadlineMs);
+        deadline.unref?.();
+        // Wait for this final flush and for any batch- or interval-triggered
+        // push that is already in flight, so exiting cannot drop them.
+        const final = flush();
+        Promise.allSettled([final, ...inflight]).then(() => {
+          clearTimeout(deadline);
+          resolve();
+        });
+      });
     },
   };
 }

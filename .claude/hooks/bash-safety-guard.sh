@@ -7,14 +7,14 @@
 # the same block. The sanctioned exits are named in the stderr message.
 
 input=$(cat)
-command=$(echo "$input" | python3 -c "
-import json, sys
-try:
-    d = json.load(sys.stdin)
-    print(d.get('tool_input', {}).get('command', ''))
-except Exception:
-    print('')
-" 2>/dev/null || echo "")
+# Fail closed (WORK-2026121101): an unreadable payload, or a missing or broken
+# node, denies the call. It used to be parsed with `python3 ... || echo ""`,
+# and the Windows Store python3 stub (exit 49) made every command read as
+# empty, which allowed everything.
+command=$(printf '%s' "$input" | node "$(dirname "${BASH_SOURCE[0]}")/hook-input.mjs" command) || {
+  echo "SAFETY BLOCK: cannot read the hook payload (node missing, or the payload is malformed) — denying (fail-closed). Hook: bash-safety-guard." >&2
+  exit 2
+}
 
 [ -z "$command" ] && exit 0
 

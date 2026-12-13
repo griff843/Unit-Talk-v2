@@ -537,14 +537,6 @@
         "note": "Red without live database credentials; needs the staging-isolated proof path, not the static verify floor."
       },
       {
-        "path": "apps/worker/src/worker-automated-recovery.test.ts",
-        "disposition": "phase-b-wiring",
-        "owner": "codex-implementation",
-        "issue": "UTV2-1636",
-        "expiry": "2026-10-31",
-        "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
-      },
-      {
         "path": "packages/alert-runtime/src/injury-cooldown.test.ts",
         "disposition": "phase-b-wiring",
         "owner": "codex-implementation",

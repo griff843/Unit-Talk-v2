@@ -937,6 +937,10 @@ export const DELIVERY_UI_APP_ROOTS: Readonly<Record<string, string>> = {
   'smart-form': 'apps/smart-form/',
   'qa-agent': 'apps/qa-agent/',
   web: 'apps/web/',
+  // WORK-2026121207: the member-facing Discord presentation card renderer is a
+  // workspace package, not an app, but it is a delivery surface (LANE_TAXONOMY §7).
+  // Admission correction only -- `max_per_app` still caps it at one lane.
+  'presentation-cards': 'packages/presentation-cards/',
 };
 
 /**

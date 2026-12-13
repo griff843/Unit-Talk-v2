@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -547,14 +548,35 @@ test('release marks an active lease released without requiring stale reclaim', (
 });
 
 test('linked worktrees resolve the lease registry through the control checkout git directory', () => {
+  // A platform-absolute root: on Windows a bare /repo resolves to \repo or C:\repo (WORK-2026121103).
+  const repo = path.resolve('/repo');
   assert.strictEqual(
     resolveControlCheckoutRoot(
-      '/repo/.out/worktrees/codex__utv2-1690-terminal-release',
-      '/repo/.git',
+      path.join(repo, '.out', 'worktrees', 'codex__utv2-1690-terminal-release'),
+      path.join(repo, '.git'),
     ),
-    '/repo',
+    repo,
   );
-  assert.strictEqual(resolveControlCheckoutRoot('/repo', '.git'), '/repo');
+  assert.strictEqual(resolveControlCheckoutRoot(repo, '.git'), repo);
+});
+
+test('a real linked worktree resolves to its control checkout', () => {
+  // The real git path, not fixture strings: on Windows git prints C:/... with forward slashes.
+  const control = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'lease-control-')));
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  };
+  try {
+    git(control, 'init', '-q', '-b', 'main');
+    git(control, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+    const worktree = path.join(control, '.out', 'worktrees', 'codex__utv2-1690-terminal-release');
+    git(control, 'worktree', 'add', '-q', '-b', 'lane', worktree);
+    assert.strictEqual(path.normalize(resolveControlCheckoutRoot(worktree)), path.normalize(control));
+    assert.strictEqual(path.normalize(resolveControlCheckoutRoot(control)), path.normalize(control));
+  } finally {
+    fs.rmSync(control, { recursive: true, force: true });
+  }
 });
 
 test('terminal lease release rolls back exactly when the manifest transition fails', () => {

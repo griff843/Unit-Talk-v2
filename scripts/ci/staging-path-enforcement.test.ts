@@ -276,7 +276,10 @@ test('the required verify job depends on the staging DB proof producer', () => {
   assert.match(CI_YML, /^\s+verify:/mu, 'the required context job must be named verify');
   assert.match(
     CI_YML,
-    /needs:\s*staging-db-proof/,
+    // WORK-2026121111: verify also needs the per-PR ephemeral producer, so the
+    // list form is accepted. ephemeral-proof.test.ts asserts the per-event
+    // bindings structurally, with mutation controls.
+    /needs:\s*(?:staging-db-proof\s*$|\[[^\]\n]*\bstaging-db-proof\b[^\]\n]*\])/mu,
     'verify must depend on the producer, so a failed DB proof fails the required context',
   );
 });
@@ -413,7 +416,10 @@ test('operator browser writes stay in the staging-only job before credential scr
 // substitution yields empty there and every existing test stayed green. Nothing
 // mechanical asked the question this test asks.
 test('the rollback remote heredoc performs no command substitution while it is assembled', () => {
-  const source = readRepo('deploy/rollback.sh');
+  // A checkout with core.autocrlf=true (Git for Windows default) stores the
+  // script as CRLF; bash reads it from the LF blob on the host. Normalise so the
+  // text scanned is the text git ships.
+  const source = readRepo('deploy/rollback.sh').replace(/\r\n/g, '\n');
   const open = source.indexOf('REMOTE_COMMAND=$(cat <<EOF\n');
   assert.ok(open >= 0, 'rollback.sh must still assemble its remote script from a heredoc');
 

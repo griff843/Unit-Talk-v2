@@ -2667,7 +2667,7 @@ async function withHealthGuardRemoved<T>(
   const source = await readFile(sourcePath, 'utf8');
   const mutantSource = source.replace(
     new RegExp(
-      `[ ]*// [A-Z0-9-]+ ${guardName}_START[\\s\\S]*?// [A-Z0-9-]+ ${guardName}_END\\n`,
+      `[ ]*// [A-Z0-9-]+ ${guardName}_START[\\s\\S]*?// [A-Z0-9-]+ ${guardName}_END\\r?\\n`,
       'gu',
     ),
     '',
@@ -2696,7 +2696,7 @@ async function withZombieFailureGuardReverted<T>(
   );
   const source = await readFile(sourcePath, 'utf8');
   const mutantSource = source.replace(
-    /[ ]*\/\/ WORK-2026100901 ZOMBIE_HEALTH_FAILURE_UNKNOWN_GUARD_START[\s\S]*?\/\/ WORK-2026100901 ZOMBIE_HEALTH_FAILURE_UNKNOWN_GUARD_END\n/u,
+    /[ ]*\/\/ WORK-2026100901 ZOMBIE_HEALTH_FAILURE_UNKNOWN_GUARD_START[\s\S]*?\/\/ WORK-2026100901 ZOMBIE_HEALTH_FAILURE_UNKNOWN_GUARD_END\r?\n/u,
     `  const zombiePicks: ZombiePickHealth = dbReachable
     ? await checkZombiePickHealth(runtime).catch(() => ({
         status: 'healthy' as const,
