@@ -547,7 +547,7 @@ export function runMergeWrapper(
 
   if (input.dry_run) {
     const release = releaseMergeLock(
-      { issue_id: issueId, branch: input.branch },
+      { issue_id: issueId, branch: input.branch, expected: lock.lock },
       { lockPath: options.lockPath, now },
     );
     return {
@@ -636,7 +636,7 @@ export function runMergeWrapper(
     const preflight = measureResidue(input.branch);
     if (!preflight.clean) {
       const release = releaseMergeLock(
-        { issue_id: issueId, branch: input.branch },
+        { issue_id: issueId, branch: input.branch, expected: lock.lock },
         { lockPath: options.lockPath, now: new Date(now.getTime() + 1) },
       );
       return {
@@ -696,7 +696,7 @@ export function runMergeWrapper(
       const residue = measureResidue();
       const release = residue.clean
         ? releaseMergeLock(
-            { issue_id: issueId, branch: input.branch },
+            { issue_id: issueId, branch: input.branch, expected: lock.lock },
             { lockPath: options.lockPath, now: new Date(now.getTime() + 1) },
           )
         : undefined;
@@ -750,7 +750,7 @@ export function runMergeWrapper(
       const release = popFailed
         ? undefined
         : releaseMergeLock(
-            { issue_id: issueId, branch: input.branch },
+            { issue_id: issueId, branch: input.branch, expected: lock.lock },
             { lockPath: options.lockPath, now: new Date(now.getTime() + 1) },
           );
       return {
@@ -810,7 +810,7 @@ export function runMergeWrapper(
     );
     if (!authorizedMerge.authorized || !authorizedMerge.run) {
       const release = releaseMergeLock(
-        { issue_id: issueId, branch: input.branch },
+        { issue_id: issueId, branch: input.branch, expected: lock.lock },
         { lockPath: options.lockPath, now: new Date(now.getTime() + 1) },
       );
       return {
@@ -934,7 +934,7 @@ export function runMergeWrapper(
     const residue = measureResidue();
     const release = residue.clean
       ? releaseMergeLock(
-          { issue_id: issueId, branch: input.branch },
+          { issue_id: issueId, branch: input.branch, expected: lock.lock },
           { lockPath: options.lockPath, now: new Date(now.getTime() + 1) },
         )
       : undefined;
@@ -965,7 +965,7 @@ export function runMergeWrapper(
   }
 
   const release = releaseMergeLock(
-    { issue_id: issueId, branch: input.branch },
+    { issue_id: issueId, branch: input.branch, expected: lock.lock },
     { lockPath: options.lockPath, now: new Date(now.getTime() + 1) },
   );
 

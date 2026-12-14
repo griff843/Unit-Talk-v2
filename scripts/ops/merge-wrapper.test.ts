@@ -13,7 +13,7 @@ import {
   MAIN_SYNC_STASH_PATHS,
   type CommandRunner,
 } from './merge-wrapper.js';
-import { acquireMergeLock, readMergeLock } from './merge-mutex.js';
+import { acquireMergeLock, readMergeLock, releaseMergeLock } from './merge-mutex.js';
 
 function withTempOps(
   run: (paths: { lockPath: string; deferredDir: string }) => void,
@@ -641,4 +641,26 @@ test('UTV2-1592: buildMergeCommand({ operation: "pr-merge" }) is never executed 
     2,
     `expected exactly 2 occurrences of "runAuthorizedPrMerge(" (1 declaration + 1 call site), found ${occurrences.length}`,
   );
+});
+
+
+test('wrapper cleanup proves its own acquisition when the same lane acquires a replacement', () => {
+  withTempOps(({ lockPath, deferredDir }) => {
+    let replacement: ReturnType<typeof acquireMergeLock> | undefined;
+    const result = runMergeWrapper({
+      issue_id: 'UTV2-1055', branch: 'codex/utv2-1055', operation: 'pr-update-branch', pr: '1055',
+    }, {
+      lockPath, deferredDir,
+      runner: () => {
+        const held = readMergeLock(lockPath);
+        assert(held.ok);
+        assert(releaseMergeLock({ issue_id: held.lock.issue_id, expected: held.lock }, { lockPath }).ok);
+        replacement = acquireMergeLock({ ...held.lock, owner: { ...held.lock.owner, session_id: 'replacement' } }, { lockPath });
+        assert(replacement.ok);
+        return { status: 0, stdout: Buffer.from('ok'), stderr: Buffer.from('') };
+      },
+    });
+    assert.equal(result.release?.code, 'merge_lock_owner_mismatch');
+    assert.deepEqual(readMergeLock(lockPath).lock, replacement?.lock);
+  });
 });

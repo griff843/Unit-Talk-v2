@@ -150,7 +150,7 @@ test('release fails when the holder does not match', () => {
   withTempLock((lockPath) => {
     acquire(lockPath, 'UTV2-1055');
     const result = releaseMergeLock(
-      { issue_id: 'UTV2-1056', branch: 'codex/utv2-1056-merge-lock' },
+      { issue_id: 'UTV2-1056', branch: 'codex/utv2-1056-merge-lock', expected: readMergeLock(lockPath).lock },
       { lockPath },
     );
 
@@ -163,7 +163,7 @@ test('release marks the lock released for the owning issue and branch', () => {
   withTempLock((lockPath) => {
     acquire(lockPath, 'UTV2-1055');
     const result = releaseMergeLock(
-      { issue_id: 'UTV2-1055', branch: 'codex/utv2-1055-merge-lock' },
+      { issue_id: 'UTV2-1055', branch: 'codex/utv2-1055-merge-lock', expected: readMergeLock(lockPath).lock },
       { lockPath, now: new Date('2026-05-18T12:30:00.000Z') },
     );
     const loaded = readMergeLock(lockPath);
@@ -178,7 +178,7 @@ test('acquire can reuse a released lock file without manual deletion', () => {
   withTempLock((lockPath) => {
     acquire(lockPath, 'UTV2-1055');
     releaseMergeLock(
-      { issue_id: 'UTV2-1055', branch: 'codex/utv2-1055-merge-lock' },
+      { issue_id: 'UTV2-1055', branch: 'codex/utv2-1055-merge-lock', expected: readMergeLock(lockPath).lock },
       { lockPath, now: new Date('2026-05-18T12:30:00.000Z') },
     );
     const result = acquire(lockPath, 'UTV2-1056');
@@ -464,7 +464,7 @@ test('a fenced mutex refuses acquisition, reclaim and held checks while owner re
     assert.equal(reclaimMergeLock({ issue_id }, later).code, 'merge_lock_admission_closed');
     assert.equal(requireMergeLockHeld({ issue_id }, later).code, 'merge_lock_admission_closed');
     assert.deepEqual(readMergeLock(lockPath).lock, held.lock);
-    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1056' }, later).code, 'merge_lock_owner_mismatch');
+    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1056', expected: held.lock }, later).code, 'merge_lock_owner_mismatch');
     assert.equal(releaseMergeLock({ issue_id, expected: held.lock }, later).code, 'merge_lock_released');
     assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_admission_closed');
     fs.unlinkSync(fence);
@@ -488,7 +488,7 @@ test('registry binding follows the authority and malformed or missing bindings f
     }
     fs.writeFileSync(binding, JSON.stringify([alternate]));
     assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_acquired');
-    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1055' }, { lockPath }).code, 'merge_lock_released');
+    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1055', expected: readMergeLock(lockPath).lock }, { lockPath }).code, 'merge_lock_released');
     placeFence(alternate);
     assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_admission_closed');
   });
@@ -559,4 +559,33 @@ test('a contender sees the fence written while the writer holds the same process
     await result;
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test('non-force release refuses missing acquisition identity and force remains explicit', () => {
+  withTempLock(lockPath => {
+    const held = acquire(lockPath, 'UTV2-1055');
+    assert(held.ok);
+    const result = releaseMergeLock({ issue_id: held.lock.issue_id, branch: held.lock.branch }, { lockPath });
+    assert.equal(result.code, 'merge_lock_identity_required');
+    assert.deepEqual(readMergeLock(lockPath).lock, held.lock);
+    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1056', force: true }, { lockPath }).code, 'merge_lock_released');
+  });
+});
+
+test('release compares every acquisition identity field independently', () => {
+  withTempLock(lockPath => {
+    const held = acquire(lockPath, 'UTV2-1055');
+    assert(held.ok);
+    const identities = [
+      { ...held.lock, acquired_at: '2026-05-18T12:00:01.000Z' },
+      ...[{ host: 'other-host' }, { pid: OWNER.pid + 1 }, { session_id: 'other-session' }].map(
+        owner => ({ ...held.lock, owner: { ...held.lock.owner, ...owner } }),
+      ),
+    ];
+    for (const expected of identities) {
+      assert.equal(releaseMergeLock({ issue_id: held.lock.issue_id, branch: held.lock.branch, expected }, { lockPath }).code, 'merge_lock_owner_mismatch');
+      assert.deepEqual(readMergeLock(lockPath).lock, held.lock);
+    }
+  });
 });
