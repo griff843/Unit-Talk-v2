@@ -4,7 +4,7 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026120601
 Tier: T1
-Verified source: 76b4b667aa07f161118d8836323bbc445f8f2aa4
+Verified source: d3ab7b31386369c006d83fa2db2b428af9b94621
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1899 (draft)
 
 ## ASSERTIONS:
@@ -20,19 +20,19 @@ PR: https://github.com/griff843/Unit-Talk-v2/pull/1899 (draft)
 
 ```text
 pnpm exec tsx --test scripts/ops/lane-close.test.ts scripts/ops/merge-mutex.test.ts scripts/ops/merge-wrapper.test.ts scripts/ops/ops-merge-wrapper.test.ts
-# tests 329
-# pass 329
+# tests 331
+# pass 331
 # fail 0
 # skipped 0
 
-pnpm verify:static: exit 0; 8888 passed, 0 failed, 17 skipped, 1 todo across 8906 tests
+pnpm verify:static: exit 0; 8890 passed, 0 failed, 17 skipped, 1 todo across 8908 tests
 pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
 Verdict: PASS
-Changed files: 35
+Changed files: 36
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
-The rework adds eight tests to the initial 321-test focused baseline. Tests verify each identity field separately, CLI receipt scope and immutability, retained release, failed-closeout cleanup and wrapper replacement protection. Existing fence, crash-recovery and protocol coverage remains.
+The rework adds ten tests to the initial 321-test focused baseline. Tests verify each identity field separately, CLI receipt scope and immutability, retained release, failed-closeout cleanup and wrapper replacement protection. Existing fence, crash-recovery and protocol coverage remains.
 
 ## Verification
 
@@ -40,8 +40,10 @@ Writable live-DB proof is blocked/deferred: target identity could not be resolve
 
 No pnpm verify, test:db or live-DB suite was run locally in this rework epoch, per the PM interim rule. Hosted exact-head CI, PM approval, Griff final approval and the first post-merge writer smoke are pending. Shared admission and handover are not activated.
 
-Logs: /tmp/work-2026120601-focused.log and /tmp/work-2026120601-static.log.
+Logs: /tmp/WORK-2026120601-focused.log and /tmp/WORK-2026120601-verify-static.log.
 
 The existing model-routing.json describes a prior outer-wrapper run. Current provenance and any executor-result/v1 publication remain the outer wrapper's responsibility. The schema-v2 pre-merge evidence contract validation passes. The known ops:proof-check diagnostic was reproduced: pr_number, source_sha, reviewed_head_sha and gate_results are expected as flat fields instead of the existing sha_binding contract; no truth-check success or lane finalization is claimed.
 
-Exact-head CI at 228778ba7 also reports CEP-M3: manifest.pr_url is missing or unparseable. Lane metadata is outside this rework scope. PM verdict/label and the outer executor attestation remain absent as expected. The proof auditor heading finding was corrected in this artifact.
+Historical CI at 228778ba7 reported CEP-M3: manifest.pr_url was missing or unparseable. Existing commit d3ab7b313 restores that binding; the hosted exact-head gate must confirm it. PM verdict/label and the outer executor attestation remain absent as expected. The proof auditor heading finding was corrected in this artifact.
+
+Current epoch: no runtime edits. The inherited held-lock receipt refusal and explicit local original-acquisition recovery passed the focused suite, including stale local recovery against a replacement. Native proof-check was reproduced at the current local source and still exits 1 with the four recorded schema diagnostics.
