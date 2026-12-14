@@ -84,5 +84,10 @@
       "gate_results must be an array"
     ],
     "log": "/tmp/work-2026120601-proof-check.log"
+  },
+  "review_blockers": {
+    "close_eligibility": "CEP-M3: manifest.pr_url missing or unparseable; manifest repair is outside this rework file scope",
+    "merge_gate": "PM pm-verdict/v1 and t1-approved label required",
+    "executor_result": "Outer wrapper must persist provenance and publish attestation after execution truth"
   }
 }

@@ -34,6 +34,8 @@ Rules matched: (none) — no R-level artifacts required for this diff
 
 The rework adds eight tests to the initial 321-test focused baseline. Tests verify each identity field separately, CLI receipt scope and immutability, retained release, failed-closeout cleanup and wrapper replacement protection. Existing fence, crash-recovery and protocol coverage remains.
 
+## Verification
+
 Writable live-DB proof is blocked/deferred: target identity could not be resolved from its URL (host=unparseable). Writable DB verification requires xskgrzbteyqdufktjrjx. Run it through the staging-ci GitHub environment with CI_SUPABASE_* credentials.
 
 No pnpm verify, test:db or live-DB suite was run locally in this rework epoch, per the PM interim rule. Hosted exact-head CI, PM approval, Griff final approval and the first post-merge writer smoke are pending. Shared admission and handover are not activated.
@@ -41,3 +43,5 @@ No pnpm verify, test:db or live-DB suite was run locally in this rework epoch, p
 Logs: /tmp/work-2026120601-focused.log and /tmp/work-2026120601-static.log.
 
 The existing model-routing.json describes a prior outer-wrapper run. Current provenance and any executor-result/v1 publication remain the outer wrapper's responsibility. The schema-v2 pre-merge evidence contract validation passes. The known ops:proof-check diagnostic was reproduced: pr_number, source_sha, reviewed_head_sha and gate_results are expected as flat fields instead of the existing sha_binding contract; no truth-check success or lane finalization is claimed.
+
+Exact-head CI at 228778ba7 also reports CEP-M3: manifest.pr_url is missing or unparseable. Lane metadata is outside this rework scope. PM verdict/label and the outer executor attestation remain absent as expected. The proof auditor heading finding was corrected in this artifact.
