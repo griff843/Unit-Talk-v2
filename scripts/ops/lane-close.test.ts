@@ -4825,14 +4825,24 @@ function withCloseoutWorkflowRun(run: () => void): void {
   }
 }
 
-function releaseThroughCli(mergeLockPath: string, manifest: LaneManifest, attempt = '1', force = false) {
+function releaseThroughCli(
+  mergeLockPath: string, manifest: LaneManifest, attempt = '1', force = false,
+  recovery?: { local: boolean; original?: string },
+) {
   const tsxImport = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
   const moduleUrl = new URL('./merge-mutex.ts', import.meta.url).href;
   const args = ['release', '--issue', manifest.issue_id, '--branch', manifest.branch];
   if (force) args.push('--force');
+  if (recovery?.original) args.push('--expected-lock-json', recovery.original);
+  const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_RUN_ATTEMPT: attempt };
+  if (recovery?.local) {
+    delete env.GITHUB_ACTIONS;
+    delete env.GITHUB_RUN_ID;
+    delete env.GITHUB_RUN_ATTEMPT;
+  }
   const child = spawnSync(process.execPath, ['--import', tsxImport, '--input-type=module', '-e',
     `const module = await import(${JSON.stringify(moduleUrl)}); (module.runCli ?? module.default.runCli)(${JSON.stringify(args)}, ${JSON.stringify({ lockPath: mergeLockPath })});`,
-  ], { encoding: 'utf8', env: { ...process.env, GITHUB_RUN_ATTEMPT: attempt } });
+  ], { encoding: 'utf8', env });
   assert.equal(child.error, undefined);
   assert(child.stdout.trim(), child.stderr);
   return { status: child.status, result: JSON.parse(child.stdout) };
@@ -4857,9 +4867,8 @@ test('retained closeout acquisition releases end to end through the workflow CLI
 test('CLI refuses missing receipt, a different workflow attempt and a replacement acquisition', () => {
   withCloseoutWorkflowRun(() => withTempCloseoutState(({ mergeLockPath }) => {
     const manifest = createManifest();
-    const held = ensureCloseoutMergeLock(manifest, { acquireLock: true, mergeLockPath });
+    const held = ensureCloseoutMergeLock(manifest, { acquireLock: true, mergeLockPath, recordReleaseIdentity: true });
     assert(held.ok);
-    assert.equal(releaseThroughCli(mergeLockPath, manifest).result.code, 'merge_lock_identity_required');
     const recorded = ensureCloseoutMergeLock(manifest, { mergeLockPath, recordReleaseIdentity: true });
     assert(recorded.ok);
     assert.equal(releaseThroughCli(mergeLockPath, manifest, '2').result.code, 'merge_lock_identity_required');
@@ -4870,7 +4879,8 @@ test('CLI refuses missing receipt, a different workflow attempt and a replacemen
     assert.equal(stale.status, 1);
     assert.equal(stale.result.code, 'merge_lock_owner_mismatch');
     assert.deepEqual(readMergeLock(mergeLockPath).lock, replacement.lock);
-    assert.throws(() => ensureCloseoutMergeLock(manifest, { mergeLockPath, recordReleaseIdentity: true }), /EEXIST/);
+    assert.equal(ensureCloseoutMergeLock(manifest, { mergeLockPath, recordReleaseIdentity: true }).code, 'merge_lock_owner_mismatch');
+    assert.deepEqual(readMergeLock(mergeLockPath).lock, replacement.lock);
     assert.equal(releaseThroughCli(mergeLockPath, manifest, '1', true).result.code, 'merge_lock_released');
   }));
 });
@@ -4899,5 +4909,46 @@ test('closeout cleanup without acquisition identity leaves the held mutex untouc
     const cleanup = releaseCloseoutLocks(manifest.issue_id, manifest.branch, { leaseRegistryDir, mergeLockPath });
     assert(cleanup.warnings.some(warning => warning.includes('identity missing')));
     assert.deepEqual(readMergeLock(mergeLockPath).lock, held.lock);
+  });
+});
+
+test('a fresh workflow attempt cannot mint a receipt for a live lock held by a different session', () => {
+  withCloseoutWorkflowRun(() => withTempCloseoutState(({ mergeLockPath }) => {
+    const manifest = createManifest();
+    const other = acquireMergeLock({
+      issue_id: manifest.issue_id, branch: manifest.branch, cwd: process.cwd(), reason: 'other attempt',
+      owner: { user: 'test', pid: process.pid, host: os.hostname(), session_id: 'different-live-session' },
+    }, { lockPath: mergeLockPath });
+    assert(other.ok);
+    const attempted = ensureCloseoutMergeLock(manifest, { acquireLock: true, mergeLockPath, recordReleaseIdentity: true });
+    assert.equal(attempted.ok, false);
+    assert.equal(attempted.code, 'merge_lock_identity_required');
+    assert.equal(releaseThroughCli(mergeLockPath, manifest).result.code, 'merge_lock_identity_required');
+    const supplied = releaseThroughCli(mergeLockPath, manifest, '1', false, {
+      local: false, original: JSON.stringify(other.lock),
+    });
+    assert.equal(supplied.status, 1);
+    assert.deepEqual(readMergeLock(mergeLockPath).lock, other.lock);
+  }));
+});
+
+test('local recovery requires the original acquisition and a stale recovery cannot release a replacement', () => {
+  withTempCloseoutState(({ mergeLockPath }) => {
+    const manifest = createManifest();
+    const held = ensureCloseoutMergeLock(manifest, { acquireLock: true, mergeLockPath });
+    assert(held.ok);
+    const recover = (original?: string) => releaseThroughCli(mergeLockPath, manifest, '1', false, { local: true, original });
+    const missing = recover();
+    assert.equal(missing.status, 1);
+    assert.match(missing.result.message, /--expected-lock-json/);
+    assert.equal(recover('{}').status, 1);
+    assert.equal(recover(JSON.stringify({ ...held.lock, branch: 'different' })).status, 1);
+    assert.deepEqual(readMergeLock(mergeLockPath).lock, held.lock);
+    const original = JSON.stringify(held.lock);
+    assert.equal(recover(original).result.code, 'merge_lock_released');
+    const replacement = acquireMergeLock({ ...held.lock, owner: { ...held.lock.owner, session_id: 'replacement' } }, { lockPath: mergeLockPath });
+    assert(replacement.ok);
+    assert.equal(recover(original).result.code, 'merge_lock_owner_mismatch');
+    assert.deepEqual(readMergeLock(mergeLockPath).lock, replacement.lock);
   });
 });

@@ -39,6 +39,7 @@ import {
   MERGE_LOCK_PATH,
   reclaimMergeLock,
   releaseMergeLock,
+  matchesMergeAcquisition,
   recordMergeLockReleaseIdentity,
   readMergeLockReleaseIdentity,
   type MergeLock,
@@ -1736,9 +1737,20 @@ export function ensureCloseoutMergeLock(
     },
     { lockPath: mergeLockPath, now: options.now },
   );
-  if (held.ok || !options.acquireLock) {
-    return record(held);
+  if (held.ok && options.recordReleaseIdentity) {
+    // A matching issue and branch alone never authorize a new workflow attempt
+    // to adopt a mutex. Only the attempt that recorded this acquisition can resume.
+    const receipt = readMergeLockReleaseIdentity(manifest.issue_id, manifest.branch, { lockPath: mergeLockPath });
+    if (!receipt || !matchesMergeAcquisition(held.lock, receipt)) {
+      return {
+        ok: false,
+        code: receipt ? 'merge_lock_owner_mismatch' : 'merge_lock_identity_required',
+        message: 'Existing merge lock does not belong to this workflow attempt',
+        lock_path: held.lock_path,
+      };
+    }
   }
+  if (held.ok || !options.acquireLock) return held;
 
   const lockInput = {
     issue_id: manifest.issue_id,
@@ -2581,7 +2593,7 @@ async function main(): Promise<void> {
         if (validatedPr) {
           cleanup = completeAlreadyClosedLaneCleanup(manifest, {
             preserveMergeLock: retainMergeLock,
-            expectedMergeLock: lock.lock,
+            expectedMergeLock: lock.code === 'merge_lock_held' ? undefined : lock.lock,
           });
         }
         transaction?.commit();
@@ -2735,7 +2747,7 @@ async function main(): Promise<void> {
         trustedBindingRepair: Boolean(validatedPr),
         trustedPostMergeCloseout: trustedPostMerge,
         preserveMergeLock: retainMergeLock,
-        expectedMergeLock: lock.lock,
+        expectedMergeLock: lock.code === 'merge_lock_held' ? undefined : lock.lock,
       },
     );
     manifest = completion.manifest;

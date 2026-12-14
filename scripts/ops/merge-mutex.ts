@@ -282,15 +282,12 @@ function releaseMergeLockUnlocked(
       code: 'merge_lock_identity_required',
       lock,
       lock_path: relativePathOrAbsolute(lockPath),
-      message: 'Non-force release requires the acquisition timestamp and owner identity',
+      message: 'Non-force release requires the acquisition timestamp and owner identity. ' +
+        'For local recovery, pass --expected-lock-json with the original acquisition JSON ' +
+        '(acquire output .lock or wrapper output .lock.lock). Do not use the current status output.',
     };
   }
-  const sameAcquisition = !expected || (
-    lock.acquired_at === expected.acquired_at &&
-    lock.owner.host === expected.owner.host &&
-    lock.owner.pid === expected.owner.pid &&
-    lock.owner.session_id === expected.owner.session_id
-  );
+  const sameAcquisition = !expected || matchesMergeAcquisition(lock, expected);
   if (!sameAcquisition || (!input.force && (lock.issue_id !== issueId || (input.branch && lock.branch !== input.branch)))) {
     return {
       ok: false,
@@ -311,6 +308,15 @@ function releaseMergeLockUnlocked(
     lock_path: relativePathOrAbsolute(lockPath),
     message: `Merge lock released for ${issueId}`,
   };
+}
+
+export function matchesMergeAcquisition(lock: MergeLock, expected: MergeLock): boolean {
+  return lock.issue_id === expected.issue_id &&
+    lock.branch === expected.branch &&
+    lock.acquired_at === expected.acquired_at &&
+    lock.owner.host === expected.owner.host &&
+    lock.owner.pid === expected.owner.pid &&
+    lock.owner.session_id === expected.owner.session_id;
 }
 
 /** A receipt belongs to one workflow attempt, never just an issue/branch. */
@@ -688,6 +694,24 @@ function cliInput(flags: Map<string, string[]>): MergeLockInput {
   };
 }
 
+// A local operator must supply the original acquisition from the acquire or
+// wrapper output. Never derive release authority by rereading the current lock.
+function releaseIdentityForCli(
+  issueId: string, branch: string, supplied: string | undefined, options: { lockPath?: string },
+): MergeLock | undefined {
+  if (supplied === undefined) return readMergeLockReleaseIdentity(issueId, branch, options);
+  if (process.env.GITHUB_ACTIONS || process.env.GITHUB_RUN_ID || process.env.GITHUB_RUN_ATTEMPT) {
+    throw new Error('Workflow releases require their recorded acquisition receipt');
+  }
+  const parsed: unknown = JSON.parse(supplied);
+  if (validateMergeLock(parsed).length) throw new Error('Invalid original acquisition in --expected-lock-json');
+  const lock = parsed as MergeLock;
+  if (lock.status !== 'held' || lock.issue_id !== issueId || lock.branch !== branch) {
+    throw new Error('Expected the original held acquisition for this issue and branch');
+  }
+  return lock;
+}
+
 export function runCli(argv = process.argv.slice(2), options: { lockPath?: string } = {}): void {
   const { positionals, flags, bools } = parseArgs(argv);
   const command = positionals[0] ?? '';
@@ -703,7 +727,9 @@ export function runCli(argv = process.argv.slice(2), options: { lockPath?: strin
           issue_id: getFlag(flags, 'issue') ?? '',
           branch: getFlag(flags, 'branch'),
           force: bools.has('force'),
-          expected: bools.has('force') ? undefined : readMergeLockReleaseIdentity(getFlag(flags, 'issue') ?? '', getFlag(flags, 'branch') ?? '', options),
+          expected: bools.has('force') ? undefined : releaseIdentityForCli(
+            getFlag(flags, 'issue') ?? '', getFlag(flags, 'branch') ?? '', getFlag(flags, 'expected-lock-json'), options,
+          ),
         }, options);
         break;
       case 'reclaim':
