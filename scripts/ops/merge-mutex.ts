@@ -703,7 +703,7 @@ export function runCli(argv = process.argv.slice(2), options: { lockPath?: strin
           issue_id: getFlag(flags, 'issue') ?? '',
           branch: getFlag(flags, 'branch'),
           force: bools.has('force'),
-          expected: readMergeLockReleaseIdentity(getFlag(flags, 'issue') ?? '', getFlag(flags, 'branch') ?? '', options),
+          expected: bools.has('force') ? undefined : readMergeLockReleaseIdentity(getFlag(flags, 'issue') ?? '', getFlag(flags, 'branch') ?? '', options),
         }, options);
         break;
       case 'reclaim':

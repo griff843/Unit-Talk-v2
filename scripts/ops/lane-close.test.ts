@@ -4825,10 +4825,11 @@ function withCloseoutWorkflowRun(run: () => void): void {
   }
 }
 
-function releaseThroughCli(mergeLockPath: string, manifest: LaneManifest, attempt = '1') {
+function releaseThroughCli(mergeLockPath: string, manifest: LaneManifest, attempt = '1', force = false) {
   const tsxImport = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
   const moduleUrl = new URL('./merge-mutex.ts', import.meta.url).href;
   const args = ['release', '--issue', manifest.issue_id, '--branch', manifest.branch];
+  if (force) args.push('--force');
   const child = spawnSync(process.execPath, ['--import', tsxImport, '--input-type=module', '-e',
     `const module = await import(${JSON.stringify(moduleUrl)}); (module.runCli ?? module.default.runCli)(${JSON.stringify(args)}, ${JSON.stringify({ lockPath: mergeLockPath })});`,
   ], { encoding: 'utf8', env: { ...process.env, GITHUB_RUN_ATTEMPT: attempt } });
@@ -4870,6 +4871,7 @@ test('CLI refuses missing receipt, a different workflow attempt and a replacemen
     assert.equal(stale.result.code, 'merge_lock_owner_mismatch');
     assert.deepEqual(readMergeLock(mergeLockPath).lock, replacement.lock);
     assert.throws(() => ensureCloseoutMergeLock(manifest, { mergeLockPath, recordReleaseIdentity: true }), /EEXIST/);
+    assert.equal(releaseThroughCli(mergeLockPath, manifest, '1', true).result.code, 'merge_lock_released');
   }));
 });
 
