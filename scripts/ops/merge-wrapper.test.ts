@@ -275,6 +275,30 @@ const CLEAN_WORKTREE_PROBE = (): { clean: boolean; detail: string } => ({
   detail: 'test fixture posits a clean worktree',
 });
 
+test('main-sync: a failed stash over a clean tree releases its own acquisition', () => {
+  withTempOps(({ lockPath, deferredDir }) => {
+    const calls: string[][] = [];
+    let probes = 0;
+    const result = runMergeWrapper(MAIN_SYNC_INPUT, {
+      lockPath,
+      deferredDir,
+      runner: failRunner(calls),
+      residueProbe: () => {
+        probes += 1;
+        return CLEAN_WORKTREE_PROBE();
+      },
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'merge_wrapper_stash_failed');
+    assert.equal(probes, 2, 'measure before stashing and again after the failure');
+    assert.equal(calls.length, 1, 'do not pull after stash failure');
+    assert.deepEqual(calls[0].slice(0, 3), ['git', 'stash', 'push']);
+    assert.equal(result.release?.code, 'merge_lock_released');
+    assert.equal(readMergeLock(lockPath).lock?.status, 'released');
+  });
+});
+
 test('main-sync: nothing to stash runs the pull with no pop', () => {
   withTempOps(({ lockPath, deferredDir }) => {
     const { runner, calls } = mainSyncRunner({ stashed: false, pullOk: true });

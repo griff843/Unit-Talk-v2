@@ -123,6 +123,7 @@ export interface RepairMergedPrInfo {
 
 export interface RepairMergedManifestResult {
   ok: boolean;
+  warnings?: string[];
   code: CloseoutFailureCode | 'already_closed' | 'already_repaired' | 'repaired';
   outcome: CloseoutOutcome | 'already_repaired' | 'repaired';
   manifest: LaneManifest;
@@ -668,6 +669,8 @@ export function repairMergedLaneManifest(
     leaseRegistryDir?: string;
     mergeLockPath?: string;
     releaseLocksIfAlreadyDone?: boolean;
+    expectedMergeLock?: MergeLock;
+    preserveMergeLock?: boolean;
     verifyHistoricalPreflight?: boolean;
   } = {},
 ): RepairMergedManifestResult {
@@ -681,16 +684,19 @@ export function repairMergedLaneManifest(
     // cleanup (a test, a future helper, a status check) must never touch the
     // real `.ops/leases`/`.ops/merge-lock.json` state or throw on an
     // unrelated live lock.
-    if (options.releaseLocksIfAlreadyDone) {
-      releaseCloseoutLocks(manifest.issue_id, manifest.branch, {
+    const cleanup = options.releaseLocksIfAlreadyDone
+      ? releaseCloseoutLocks(manifest.issue_id, manifest.branch, {
         leaseRegistryDir: options.leaseRegistryDir,
         mergeLockPath: options.mergeLockPath,
-      });
-    }
+        expectedMergeLock: options.expectedMergeLock,
+        preserveMergeLock: options.preserveMergeLock,
+      })
+      : { warnings: [] };
 
     return {
       ok: true,
       code: 'already_closed',
+      warnings: cleanup.warnings,
       outcome: 'already_closed',
       manifest,
       artifact_path: null,
@@ -2554,6 +2560,8 @@ async function main(): Promise<void> {
     if (repairMerged) {
       const repair = repairMergedLaneManifest(manifest, {
         releaseLocksIfAlreadyDone: !validatedPr,
+        expectedMergeLock: lock.code === 'merge_lock_held' ? undefined : lock.lock,
+        preserveMergeLock: retainMergeLock,
         validatedPr,
         verifyHistoricalPreflight: true,
       });
@@ -2574,7 +2582,7 @@ async function main(): Promise<void> {
       if (repair.code === 'already_closed') {
         let cleanup: SuccessfulLaneCloseResult = {
           manifest,
-          warnings: [],
+          warnings: repair.warnings ?? [],
           sync_removed: false,
           worktree_cleanup: 'not_requested',
           issue_completed: false,

@@ -4901,6 +4901,80 @@ test('failed closeout releases its own acquisition; workflow cleanup stays safe 
   }));
 });
 
+test('already-done repair releases the acquisition obtained by ensureCloseoutMergeLock', () => {
+  withTempCloseoutState(({ leaseRegistryDir, mergeLockPath }) => {
+    const manifest = createManifest({ status: 'done' });
+    const held = ensureCloseoutMergeLock(manifest, { acquireLock: true, mergeLockPath });
+    assert(held.ok);
+    const repair = repairMergedLaneManifest(manifest, {
+      releaseLocksIfAlreadyDone: true,
+      expectedMergeLock: held.lock,
+      leaseRegistryDir,
+      mergeLockPath,
+    });
+    assert.equal(repair.code, 'already_closed');
+    assert.equal(readMergeLock(mergeLockPath).lock?.status, 'released');
+    assert(!repair.warnings?.some(warning => warning.includes('left untouched')));
+  });
+});
+
+test('already-done repair CLI releases its own lock and reports refusal for a pre-held lock', () => {
+  for (const preHeld of [false, true]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'done-repair-cli-'));
+    try {
+      const manifest = createManifest({ status: 'done' });
+      execFileSync('git', ['init', '-b', manifest.branch], { cwd: root, stdio: 'pipe' });
+      const manifestPath = path.join(root, 'docs/06_status/lanes', `${manifest.issue_id}.json`);
+      fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      const mergeLockPath = path.join(root, '.ops/merge-lock.json');
+      const held = preHeld
+        ? ensureCloseoutMergeLock(manifest, { acquireLock: true, mergeLockPath })
+        : null;
+      if (held) assert(held.ok);
+      const tsxImport = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+      const cliPath = path.join(ROOT, 'scripts/ops/lane-close.ts');
+      const child = spawnSync(process.execPath, [
+        '--import', tsxImport, '--input-type=module', '-e',
+        `process.argv = [process.execPath, ${JSON.stringify(cliPath)}, ${JSON.stringify(manifest.issue_id)}, '--repair-merged']; await import(${JSON.stringify(pathToFileURL(cliPath).href)});`,
+      ], {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, GITHUB_ACTIONS: 'false', GITHUB_RUN_ID: '', GITHUB_RUN_ATTEMPT: '' },
+        timeout: 30_000,
+      });
+      assert.equal(child.status, 0, `${child.stdout}\n${child.stderr}`);
+      const result = JSON.parse(child.stdout) as { outcome: string; warnings: string[] };
+      assert.equal(result.outcome, 'already_closed');
+      if (held) {
+        assert(result.warnings.some(warning => warning.includes('identity missing')));
+        assert.deepEqual(readMergeLock(mergeLockPath).lock, held.lock);
+      } else {
+        assert.equal(readMergeLock(mergeLockPath).lock?.status, 'released');
+        assert(!result.warnings.some(warning => warning.includes('left untouched')));
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('already-done repair reports a refused release and preserves the held acquisition', () => {
+  withTempCloseoutState(({ leaseRegistryDir, mergeLockPath }) => {
+    const manifest = createManifest({ status: 'done' });
+    const held = ensureCloseoutMergeLock(manifest, { acquireLock: true, mergeLockPath });
+    assert(held.ok);
+    const repair = repairMergedLaneManifest(manifest, {
+      releaseLocksIfAlreadyDone: true,
+      leaseRegistryDir,
+      mergeLockPath,
+    });
+    assert.equal(repair.code, 'already_closed');
+    assert(repair.warnings?.some(warning => warning.includes('identity missing')));
+    assert.deepEqual(readMergeLock(mergeLockPath).lock, held.lock);
+  });
+});
+
 test('closeout cleanup without acquisition identity leaves the held mutex untouched', () => {
   withTempCloseoutState(({ leaseRegistryDir, mergeLockPath }) => {
     const manifest = createManifest();
