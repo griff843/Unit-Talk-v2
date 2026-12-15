@@ -38,6 +38,38 @@ Hosted staging was expected before merge, and earlier versions of this proof sai
 
 ## EVIDENCE:
 
+Recorded output of `pnpm verify:static`, run on commit 77e9824e75b59510ea2d3a63a77e76c406ecf8da: start time, commit, exit code, end time, then totals summed over all test runs.
+
+```text
+2026-12-15T18:15:45Z
+77e9824e75b59510ea2d3a63a77e76c406ecf8da
+exit=0
+2026-12-15T19:35:01Z
+tests 9061
+pass 9043
+fail 0
+skipped 17
+todo 1
+```
+
+Recorded output of the mutation checks, run on commit 77e9824e75b59510ea2d3a63a77e76c406ecf8da (the first line is the checked-out commit; pairs are fail and pass counts):
+
+```text
+77e9824e75b59510ea2d3a63a77e76c406ecf8da
+baseline (0, 121)
+CAUGHT fail=10 pass=111 weekly posts at 11:00 not 18:00
+CAUGHT fail=44 pass=77 time zone UTC instead of Eastern
+CAUGHT fail=31 pass=90 window closes at midnight ET
+CAUGHT fail=1 pass=120 stop-skipped window not recorded
+CAUGHT fail=5 pass=116 stop exclusions not counted
+CAUGHT fail=1 pass=120 bot token not redacted
+CAUGHT fail=1 pass=120 HTTP status not logged
+CAUGHT fail=8 pass=113 Monday daily dropped
+CAUGHT fail=2 pass=119 old outbox evidence ignored
+CAUGHT fail=4 pass=117 changeover leftover not recorded as skipped
+restored (0, 121)
+```
+
 **Focused tests:** `tsx --test` on `recap-service.test.ts`, `t1-proof-utv2-1923-human-capper-delivery.test.ts` and `server.test.ts`: 188 tests, 188 pass, 0 fail.
 
 **Codex finding, fixed:** at 5e91ffd11 Codex found that a changeover with the switches off could let the next recap reach back and post picks that were already due. It was reproduced and fixed in 678201ba8; 77e9824e7 corrects one log message. Without the fix, exactly the 4 tests covering it fail.
