@@ -27,7 +27,8 @@
       "tests": 8999,
       "pass": 8981,
       "fail": 0,
-      "skipped": 17
+      "skipped": 17,
+      "todo": 1
     },
     "focused_tests": {
       "files": [
@@ -61,23 +62,31 @@
       "ruling": "PM, 2026-12-15: criterion moves to the deploy step as a go/no-go check",
       "when": "After deploy with both delivery switches off, before any switch is turned on"
     },
+    "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+    "queries": [
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "query": "runs.listByType('recap.post', 50)"
+      },
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "query": "resolveRecapPostPlan and computeRecapSummary for daily, weekly and monthly"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "table": "system_runs",
+        "filter": "run_type = recap.post (all three are per-pick settlement recaps)",
+        "count": 3
+      }
+    ],
     "staging_read_only": {
       "status": "PASS",
       "target": "hosted staging xskgrzbteyqdufktjrjx (asserted by scripts/ci/assert-staging-target.ts)",
       "observed_at": "2026-12-15T15:48:36.237Z",
       "writes": 0,
       "discord_posts": 0,
-      "queries": [
-        "runs.listByType('recap.post', 50)",
-        "resolveRecapPostPlan and computeRecapSummary for daily, weekly and monthly"
-      ],
-      "row_counts": [
-        {
-          "table": "system_runs",
-          "filter": "run_type = recap.post (all three are per-pick settlement recaps)",
-          "count": 3
-        }
-      ],
       "plans": {
         "daily": {
           "latest_slot": "2026-12-14T16:00:00.000Z",

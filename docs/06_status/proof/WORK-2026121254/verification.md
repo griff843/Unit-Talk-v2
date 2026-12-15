@@ -25,6 +25,8 @@ The work order originally asked for production `recap.post` rows to be run throu
 
 PM ruling, 2026-12-15: this criterion moves to the deploy step as a go/no-go check. After deploying with both delivery switches off, confirm the recorded weekly skip in production before anything is turned on. The results below come from tests, an offline run and hosted staging. None of them is production proof.
 
+**A green proof gate does not mean the production read was done.** The gate checks only that `runtime_proof.queries` and `runtime_proof.row_counts` are filled in. Here they hold hosted staging results, labelled as such.
+
 ## EVIDENCE:
 
 **Focused tests:** `tsx --test apps/api/src/recap-service.test.ts apps/api/src/t1-proof-utv2-1923-human-capper-delivery.test.ts`: 114 tests, 114 pass, 0 fail.
@@ -47,7 +49,7 @@ Staging holds no scheduled recap records, so this does not exercise the UTC-to-E
 
 | Command | Result |
 |---|---|
-| `pnpm verify:static` on 42dce12adca41235f666f2b0bda3d396a3363aac | exit 0; 8999 tests, 8981 pass, 0 fail, 17 skipped |
+| `pnpm verify:static` on 42dce12adca41235f666f2b0bda3d396a3363aac | exit 0; 8999 tests, 8981 pass, 0 fail, 17 skipped, 1 todo (existing test 14c in `apps/ingestor/src/odds-api-scores-resolver.test.ts`, not touched here) |
 | `tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` | PASS, no R-level artifacts required |
 | `pnpm verify` | Runs in PR CI. Locally only its static part was run |
 | `pnpm test:db` | Runs in PR CI on hosted staging. Not run locally |
