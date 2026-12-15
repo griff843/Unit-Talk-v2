@@ -2,48 +2,77 @@
 
 MERGE_SHA: pending merge
 
-Issue: WORK-2026120601
-Tier: T1
-Verified source: d3ab7b31386369c006d83fa2db2b428af9b94621
+Issue: WORK-2026120601 · Tier: T1 · Profile: static governance
+Verified source: 4dbd2105b6239f5f4649fa83ec903c37764fec66
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1899 (draft)
+Rework baseline: e9d4cdd9123ffa134b39abddb8103ac4fe46f57d
 
 ## ASSERTIONS:
 
-- [x] Non-force release without acquisition identity is refused with merge_lock_identity_required.
-- [x] Acquired timestamp, owner host, pid and session each independently fence stale cleanup; explicit force retains its existing meaning.
-- [x] Closeout records an immutable receipt scoped to workflow run, attempt, issue and branch. A separate CLI process releases the retained acquisition and refuses absent or stale receipts.
-- [x] Failed-closeout cleanup releases its own acquisition and cannot release a replacement; both wrappers pass their own acquisition at all nine release sites.
-- [x] Native and pinned Agent-OS protocol tests cover persisted fence refusal, drain, crash recovery and cross-process serialization.
-- [x] Vendor bundle SHA256 and registry-lock Git blob match the packet pins. Authority configuration and workflow files are unchanged by this rework.
+- [x] Already-done repair receives the acquisition obtained by ensureCloseoutMergeLock and releases that acquisition.
+- [x] Refused repair releases preserve the held mutex and return warnings through CLI JSON output.
+- [x] CLI tests exercise --repair-merged without --pr in isolated Git repositories, both with a fresh acquisition and with a pre-held acquisition.
+- [x] A failed stash over a measured clean tree releases its own mutex without pulling.
+- [x] Every wrapper release identity argument has a test that fails when removed: seven merge-wrapper sites and two merge-train sites.
+- [x] Helper and CLI acquisition/warning forwarding each have a mutation-sensitive regression.
+- [x] No mutations remain. Implementation changes are limited to lane-close.ts, lane-close.test.ts and merge-wrapper.test.ts.
+- [x] Vendor SHA256 and Git blob still match the packet pins. No authority, workflow or required-check changes in this epoch.
 
 ## EVIDENCE:
 
 ```text
 pnpm exec tsx --test scripts/ops/lane-close.test.ts scripts/ops/merge-mutex.test.ts scripts/ops/merge-wrapper.test.ts scripts/ops/ops-merge-wrapper.test.ts
-# tests 331
-# pass 331
-# fail 0
-# skipped 0
+exit 0; tests 335; pass 335; fail 0; skipped 0
 
-pnpm verify:static: exit 0; 8890 passed, 0 failed, 17 skipped, 1 todo across 8908 tests
+pnpm verify:static
+exit 0; tests 8912; pass 8894; fail 0; skipped 17; todo 1
+
 pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
 Verdict: PASS
-Changed files: 36
+Changed files: 47
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
-The rework adds ten tests to the initial 321-test focused baseline. Tests verify each identity field separately, CLI receipt scope and immutability, retained release, failed-closeout cleanup and wrapper replacement protection. Existing fence, crash-recovery and protocol coverage remains.
+Four tests were added to the 331-test focused baseline; no tests were removed. The static gate includes lint, type-check, build and test. Existing focused coverage includes persisted fence refusal, legitimate drain, crash recovery, cross-process serialization, original acquisition refusal and pinned Agent-OS guard protocol checks.
 
-## Verification
+## Mutation verification
+
+Each mutation removes only one `expected: lock.lock` argument, runs this exact command, then restores original bytes:
+
+```text
+pnpm exec tsx --test scripts/ops/merge-wrapper.test.ts scripts/ops/ops-merge-wrapper.test.ts
+```
+
+| Source site | Exit | Regression detecting removal |
+|---|---|---|
+| merge-wrapper.ts:550 | 1 | dry-run for git-merge-main releases the lock |
+| merge-wrapper.ts:639 | 1 | in-progress merge refusal releases the mutex (plus 12 others) |
+| merge-wrapper.ts:699 | 1 | failed stash over a clean tree releases its own acquisition (new) |
+| merge-wrapper.ts:753 | 1 | tree changes between pre-flight and merge (TOCTOU) |
+| merge-wrapper.ts:813 | 1 | pre-merge authorization failure releases the lock |
+| merge-wrapper.ts:937 | 1 | non-conflicting autostash pop failure releases the mutex (plus one other) |
+| merge-wrapper.ts:968 | 1 | ordinary wrapper completion/release assertions |
+| ops-merge-wrapper.ts:1462 | 1 | merge-train dry-run releases the lock |
+| ops-merge-wrapper.ts:1538 | 1 | merge-train happy path releases the lock (plus six others) |
+
+The following command also exits 1 for each independent removal of helper acquisition forwarding, helper warning forwarding, CLI acquisition forwarding and CLI warning forwarding:
+
+```text
+pnpm exec tsx --test --test-name-pattern='already-done repair' scripts/ops/lane-close.test.ts
+```
+
+All 13 mutations were detected by named failing tests. [mutation-results.json](mutation-results.json) records every result, failing test and local log path.
+
+## Limits and pending verification
+
+The persisted workflow receipt and --expected-lock-json remain unchanged. **--expected-lock-json guards against mistakes, not misuse**, because an operator could paste current status output instead of the original acquisition. Stale operator messages in merge-wrapper.ts suggesting release by issue/branch remain outside this epoch's scope.
 
 Writable live-DB proof is blocked/deferred: target identity could not be resolved from its URL (host=unparseable). Writable DB verification requires xskgrzbteyqdufktjrjx. Run it through the staging-ci GitHub environment with CI_SUPABASE_* credentials.
 
-No pnpm verify, test:db or live-DB suite was run locally in this rework epoch, per the PM interim rule. Hosted exact-head CI, PM approval, Griff final approval and the first post-merge writer smoke are pending. Shared admission and handover are not activated.
+No pnpm verify, test:db or live-DB suite was run locally, per the PM ruling. Exact-head hosted CI, PM approval, Griff final approval, post-merge writer smoke and first-request local-authority confirmation remain pending. Shared admission and handover are not activated.
 
-Logs: /tmp/WORK-2026120601-focused.log and /tmp/WORK-2026120601-verify-static.log.
+File Scope Lock, Executor Result Validation and Merge Gate are expected external failures under this epoch's ruling. PM coordinates the scope override and review at the final head. Historical branch-discipline and native proof-schema diagnostics remain recorded; no history rewrite, validator or workflow changes are authorized. The native proof-schema failure was not re-run this epoch and is not claimed as a passing gate.
 
-The existing model-routing.json describes a prior outer-wrapper run. Current provenance and any executor-result/v1 publication remain the outer wrapper's responsibility. The schema-v2 pre-merge evidence contract validation passes. The known ops:proof-check diagnostic was reproduced: pr_number, source_sha, reviewed_head_sha and gate_results are expected as flat fields instead of the existing sha_binding contract; no truth-check success or lane finalization is claimed.
+Model-routing.json describes a prior outer-wrapper run. Current provenance and executor-result/v1 publication remain the outer wrapper's responsibility. No PM approval, READY_FOR_REVIEW attestation, truth-check success, lane finalization, reconciliation or post-merge closeout is claimed.
 
-Historical CI at 228778ba7 reported CEP-M3: manifest.pr_url was missing or unparseable. Existing commit d3ab7b313 restores that binding; the hosted exact-head gate must confirm it. PM verdict/label and the outer executor attestation remain absent as expected. The proof auditor heading finding was corrected in this artifact.
-
-Current epoch: no runtime edits. The inherited held-lock receipt refusal and explicit local original-acquisition recovery passed the focused suite, including stale local recovery against a replacement. Native proof-check was reproduced at the current local source and still exits 1 with the four recorded schema diagnostics.
+Logs: /tmp/WORK-2026120601-focused-rework.log, /tmp/WORK-2026120601-verify-static-rework.log and /tmp/WORK-2026120601-r-level-rework.log.
