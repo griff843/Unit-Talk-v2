@@ -8,10 +8,12 @@
   "pr_number": 1935,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1935",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "cc9f05c49491b92863b56428053398a7eb058080",
     "verified_source_sha": "77e9824e75b59510ea2d3a63a77e76c406ecf8da",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-15T21:20:27.133Z"
   },
   "source_sha256": {
     "apps/api/src/recap-scheduler.ts": "1cf2bfb34d43c13c3f16e9a48a10c495b354d9313f0a0a69ffed778688fd2e32",

@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121254
 
-MERGE_SHA: pending merge
+MERGE_SHA: cc9f05c49491b92863b56428053398a7eb058080
 
 Issue: WORK-2026121254
 Tier: T1
@@ -117,5 +117,5 @@ The first `verify:static` run failed because the new test file was not wired int
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `cc9f05c49491b92863b56428053398a7eb058080`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1935
