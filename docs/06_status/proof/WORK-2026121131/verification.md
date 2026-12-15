@@ -56,4 +56,4 @@ No runtime surface. Only tests, a test-script line and the wiring ledger changed
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1938
