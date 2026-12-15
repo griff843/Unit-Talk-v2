@@ -473,18 +473,35 @@ export async function ingestLeague(
         ).filter(
           (offer): offer is NonNullable<typeof offer> => offer !== null,
         );
+        const combinationKeyOf = (offer: (typeof normalizedCandidates)[number]) =>
+          buildSgoCombinationKey({
+            providerKey: offer.providerKey,
+            providerEventId: offer.providerEventId,
+            providerMarketKey: offer.providerMarketKey,
+            providerParticipantId: offer.providerParticipantId,
+            bookmakerKey: offer.bookmakerKey,
+          });
+        // Combinations for which the provider sent an explicit open price in
+        // this batch. The explicit open is the opener; no other row of the
+        // same combination may be inferred as one. (Issue #1936)
+        const explicitOpenCombinations = new Set<string>();
+        for (const offer of normalizedCandidates) {
+          if (offer.isOpening) {
+            explicitOpenCombinations.add(combinationKeyOf(offer));
+          }
+        }
         return mapCooperatively(
           normalizedCandidates,
           (offer) => {
-            const combinationKey = buildSgoCombinationKey({
-              providerKey: offer.providerKey,
-              providerEventId: offer.providerEventId,
-              providerMarketKey: offer.providerMarketKey,
-              providerParticipantId: offer.providerParticipantId,
-              bookmakerKey: offer.bookmakerKey,
+            const combinationKey = combinationKeyOf(offer);
+            const isOpening = resolveSgoOpeningFlag({
+              explicitOpening: offer.isOpening,
+              isClosing: offer.isClosing,
+              historical: options.historical ?? false,
+              hasExplicitOpenInBatch:
+                explicitOpenCombinations.has(combinationKey),
+              alreadySeen: seenCombinations.has(combinationKey),
             });
-            const isOpening =
-              offer.isOpening || !seenCombinations.has(combinationKey);
             seenCombinations.add(combinationKey);
             return {
               ...offer,
@@ -1059,4 +1076,34 @@ function summarizeReplayMarkets(
     }
   }
   return Array.from(coverage.values());
+}
+
+/**
+ * Decides whether an SGO offer row is persisted with `is_opening = true`.
+ *
+ * - A provider-sent open price (`priceSource: 'open'`, idempotency key ending
+ *   in `:open`) is always the opener. It is the verified provider open.
+ * - First-seen inference is a live-ingest fallback only. It applies when the
+ *   combination has no explicit open in this batch, was not seen in the dedup
+ *   window, and the row is not a close price. Such a row is distinguishable
+ *   from a verified open because its idempotency key carries no `:open` suffix.
+ * - Historical backfill never infers an opener: the first row a backfill sees
+ *   is not the market's opening price. Only the provider's explicit open counts.
+ *
+ * (Issue #1936)
+ */
+export function resolveSgoOpeningFlag(input: {
+  explicitOpening: boolean;
+  isClosing: boolean;
+  historical: boolean;
+  hasExplicitOpenInBatch: boolean;
+  alreadySeen: boolean;
+}): boolean {
+  if (input.explicitOpening) {
+    return true;
+  }
+  if (input.historical || input.isClosing || input.hasExplicitOpenInBatch) {
+    return false;
+  }
+  return !input.alreadySeen;
 }

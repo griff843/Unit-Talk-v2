@@ -2,298 +2,258 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import { computeClvTrustAdjustment } from './clv-feedback.js';
+import { UNATTRIBUTED_CAPPER } from './capper-identity.js';
+
+type Repositories = ReturnType<typeof createInMemoryRepositoryBundle>;
+
+/** A real capper id. Attribution is matched on `picks.capper_id` (UTV2-1907). */
+const CAPPER = 'capper-alpha';
+const OTHER_CAPPER = 'capper-beta';
+/** The intake channel. It is never a capper identity. */
+const CHANNEL = 'smart-form';
+
+let pickCounter = 0;
+
+async function seedPick(
+  repositories: Repositories,
+  input: {
+    capperId: string | null;
+    clvPercent: number;
+    settlementSource?: 'grading' | 'operator';
+    settledAt?: string;
+  },
+) {
+  pickCounter += 1;
+  const pickId = `pick-clv-${pickCounter}`;
+  await repositories.picks.savePick({
+    id: pickId,
+    submissionId: `sub-${pickId}`,
+    market: 'NBA points',
+    selection: 'Player Over 18.5',
+    line: 18.5,
+    odds: -110,
+    stakeUnits: 1,
+    confidence: 0.7,
+    source: CHANNEL,
+    approvalStatus: 'approved',
+    promotionStatus: 'qualified',
+    promotionTarget: 'best-bets',
+    promotionScore: 80,
+    promotionReason: 'qualified',
+    promotionVersion: '1.0',
+    promotionDecidedAt: new Date().toISOString(),
+    promotionDecidedBy: 'system',
+    lifecycleState: 'posted',
+    // The in-memory repository derives `capper_id` from `metadata.capper`, the
+    // same candidate the database write path resolves to `picks.capper_id`.
+    metadata: input.capperId === null ? {} : { capper: input.capperId },
+    createdAt: new Date().toISOString(),
+  });
+
+  await repositories.settlements.record({
+    pickId,
+    status: 'settled',
+    result: 'win',
+    source: input.settlementSource ?? 'grading',
+    confidence: 'confirmed',
+    evidenceRef: `grade-${pickId}`,
+    settledBy: 'system',
+    settledAt: input.settledAt ?? new Date().toISOString(),
+    payload: {
+      clvRaw: input.clvPercent / 100,
+      clvPercent: input.clvPercent,
+      beatsClosingLine: input.clvPercent > 0,
+    },
+  });
+}
 
 async function seedSettlements(
-  repositories: ReturnType<typeof createInMemoryRepositoryBundle> extends Promise<infer T> ? T : ReturnType<typeof createInMemoryRepositoryBundle>,
-  source: import('@unit-talk/contracts').PickSource,
+  repositories: Repositories,
+  capperId: string | null,
   count: number,
   avgClvPercent: number,
 ) {
   for (let i = 0; i < count; i++) {
-    const pickId = `pick-${source}-${i}`;
-    // Save the pick so it can be found by findPickById
-    await repositories.picks.savePick({
-      id: pickId,
-      submissionId: `sub-${pickId}`,
-      market: 'NBA points',
-      selection: 'Player Over 18.5',
-      line: 18.5,
-      odds: -110,
-      stakeUnits: 1,
-      confidence: 0.7,
-      source,
-      approvalStatus: 'approved',
-      promotionStatus: 'qualified',
-      promotionTarget: 'best-bets',
-      promotionScore: 80,
-      promotionReason: 'qualified',
-      promotionVersion: '1.0',
-      promotionDecidedAt: new Date().toISOString(),
-      promotionDecidedBy: 'system',
-      lifecycleState: 'posted',
-      metadata: {},
-      createdAt: new Date().toISOString(),
-    });
-
-    // Add some variance around the target average
-    const variance = (i % 3 - 1) * 0.5; // -0.5, 0, +0.5
-    const clvPercent = avgClvPercent + variance;
-
-    await repositories.settlements.record({
-      pickId,
-      status: 'settled',
-      result: 'win',
-      source: 'grading',
-      confidence: 'confirmed',
-      evidenceRef: `grade-${i}`,
-      settledBy: 'system',
-      settledAt: new Date().toISOString(),
-      payload: {
-        clvRaw: clvPercent / 100,
-        clvPercent,
-        beatsClosingLine: clvPercent > 0,
-      },
-    });
+    // Symmetric variance around the target average: -0.5, 0, +0.5.
+    const variance = ((i % 3) - 1) * 0.5;
+    await seedPick(repositories, { capperId, clvPercent: avgClvPercent + variance });
   }
 }
 
 test('computeClvTrustAdjustment returns null when insufficient data (< minSampleSize)', async () => {
   const repositories = createInMemoryRepositoryBundle();
+  await seedSettlements(repositories, CAPPER, 5, 3.0);
 
-  // Seed only 5 settlements — below default minSampleSize of 10
-  await seedSettlements(repositories, 'smart-form', 5, 3.0);
-
-  const result = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
 
   assert.equal(result, null);
 });
 
 test('computeClvTrustAdjustment returns +10 for strong positive CLV (> 2%)', async () => {
   const repositories = createInMemoryRepositoryBundle();
+  await seedSettlements(repositories, CAPPER, 15, 4.0);
 
-  await seedSettlements(repositories, 'smart-form', 15, 4.0);
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
 
-  const result = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
-
-  assert.notEqual(result, null);
-  assert.equal(result!.adjustment, 10);
-  assert.equal(result!.sampleSize, 15);
-  assert.ok(result!.avgClvPercent > 2);
-  assert.ok(result!.reason.includes('Strong positive CLV'));
+  assert.ok(result);
+  assert.equal(result.adjustment, 10);
+  assert.equal(result.sampleSize, 15);
+  assert.ok(result.avgClvPercent > 2);
+  assert.ok(result.reason.includes('Strong positive CLV'));
 });
 
 test('computeClvTrustAdjustment returns +5 for marginally positive CLV (0-2%)', async () => {
   const repositories = createInMemoryRepositoryBundle();
+  await seedSettlements(repositories, CAPPER, 12, 1.0);
 
-  await seedSettlements(repositories, 'smart-form', 12, 1.0);
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
 
-  const result = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
+  assert.ok(result);
+  assert.equal(result.adjustment, 5);
+  assert.equal(result.sampleSize, 12);
+  assert.ok(result.avgClvPercent > 0 && result.avgClvPercent <= 2);
+  assert.ok(result.reason.includes('Marginally positive CLV'));
+});
 
-  assert.notEqual(result, null);
-  assert.equal(result!.adjustment, 5);
-  assert.equal(result!.sampleSize, 12);
-  assert.ok(result!.avgClvPercent > 0);
-  assert.ok(result!.avgClvPercent <= 2);
-  assert.ok(result!.reason.includes('Marginally positive CLV'));
+test('computeClvTrustAdjustment treats an average of exactly 2% as marginal, not strong', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  for (let i = 0; i < 10; i++) {
+    await seedPick(repositories, { capperId: CAPPER, clvPercent: 2 });
+  }
+
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
+
+  assert.ok(result);
+  assert.equal(result.avgClvPercent, 2);
+  assert.equal(result.adjustment, 5);
 });
 
 test('computeClvTrustAdjustment returns -10 for strong negative CLV (< -2%)', async () => {
   const repositories = createInMemoryRepositoryBundle();
+  await seedSettlements(repositories, CAPPER, 12, -4.0);
 
-  await seedSettlements(repositories, 'smart-form', 12, -4.0);
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
 
-  const result = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
-
-  assert.notEqual(result, null);
-  assert.equal(result!.adjustment, -10);
-  assert.equal(result!.sampleSize, 12);
-  assert.ok(result!.avgClvPercent < -2);
-  assert.ok(result!.reason.includes('Strong negative CLV'));
+  assert.ok(result);
+  assert.equal(result.adjustment, -10);
+  assert.equal(result.sampleSize, 12);
+  assert.ok(result.avgClvPercent < -2);
+  assert.ok(result.reason.includes('Strong negative CLV'));
 });
 
 test('computeClvTrustAdjustment returns -5 for marginally negative CLV (-2% to 0%)', async () => {
   const repositories = createInMemoryRepositoryBundle();
+  await seedSettlements(repositories, CAPPER, 12, -1.0);
 
-  await seedSettlements(repositories, 'smart-form', 12, -1.0);
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
 
-  const result = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
-
-  assert.notEqual(result, null);
-  assert.equal(result!.adjustment, -5);
-  assert.equal(result!.sampleSize, 12);
-  assert.ok(result!.avgClvPercent < 0);
-  assert.ok(result!.avgClvPercent >= -2);
-  assert.ok(result!.reason.includes('Marginally negative CLV'));
+  assert.ok(result);
+  assert.equal(result.adjustment, -5);
+  assert.equal(result.sampleSize, 12);
+  assert.ok(result.avgClvPercent < 0 && result.avgClvPercent >= -2);
+  assert.ok(result.reason.includes('Marginally negative CLV'));
 });
 
 test('computeClvTrustAdjustment returns 0 adjustment for exactly neutral CLV', async () => {
   const repositories = createInMemoryRepositoryBundle();
-
-  // Seed 12 settlements all with exactly 0 clvPercent
   for (let i = 0; i < 12; i++) {
-    const pickId = `pick-neutral-${i}`;
-    await repositories.picks.savePick({
-      id: pickId,
-      submissionId: `sub-${pickId}`,
-      market: 'NBA points',
-      selection: 'Player Over 18.5',
-      line: 18.5,
-      odds: -110,
-      stakeUnits: 1,
-      confidence: 0.7,
-      source: 'smart-form',
-      approvalStatus: 'approved',
-      promotionStatus: 'qualified',
-      promotionTarget: 'best-bets',
-      promotionScore: 80,
-      promotionReason: 'qualified',
-      promotionVersion: '1.0',
-      promotionDecidedAt: new Date().toISOString(),
-      promotionDecidedBy: 'system',
-      lifecycleState: 'posted',
-      metadata: {},
-      createdAt: new Date().toISOString(),
-    });
-
-    await repositories.settlements.record({
-      pickId,
-      status: 'settled',
-      result: 'win',
-      source: 'grading',
-      confidence: 'confirmed',
-      evidenceRef: `grade-${i}`,
-      settledBy: 'system',
-      settledAt: new Date().toISOString(),
-      payload: {
-        clvRaw: 0,
-        clvPercent: 0,
-        beatsClosingLine: false,
-      },
-    });
+    await seedPick(repositories, { capperId: CAPPER, clvPercent: 0 });
   }
 
-  const result = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
 
-  assert.notEqual(result, null);
-  assert.equal(result!.adjustment, 0);
-  assert.ok(result!.reason.includes('Neutral CLV'));
+  assert.ok(result);
+  assert.equal(result.adjustment, 0);
+  assert.ok(result.reason.includes('Neutral CLV'));
 });
 
-test('computeClvTrustAdjustment filters by source (submittedBy)', async () => {
+test('computeClvTrustAdjustment matches on capper_id, not on another capper', async () => {
   const repositories = createInMemoryRepositoryBundle();
+  await seedSettlements(repositories, OTHER_CAPPER, 15, 5.0);
 
-  // Seed 15 settlements for 'discord' source with strong positive CLV
-  await seedSettlements(repositories, 'api', 15, 5.0);
-
-  // Query for a different source — should have no matching settlements
-  const result = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
 
   assert.equal(result, null);
 });
 
 test('computeClvTrustAdjustment ignores non-grading settlements', async () => {
   const repositories = createInMemoryRepositoryBundle();
-
-  // Seed picks and settlements with source !== 'grading'
   for (let i = 0; i < 15; i++) {
-    const pickId = `pick-manual-${i}`;
-    await repositories.picks.savePick({
-      id: pickId,
-      submissionId: `sub-${pickId}`,
-      market: 'NBA points',
-      selection: 'Player Over 18.5',
-      line: 18.5,
-      odds: -110,
-      stakeUnits: 1,
-      confidence: 0.7,
-      source: 'smart-form',
-      approvalStatus: 'approved',
-      promotionStatus: 'qualified',
-      promotionTarget: 'best-bets',
-      promotionScore: 80,
-      promotionReason: 'qualified',
-      promotionVersion: '1.0',
-      promotionDecidedAt: new Date().toISOString(),
-      promotionDecidedBy: 'system',
-      lifecycleState: 'posted',
-      metadata: {},
-      createdAt: new Date().toISOString(),
-    });
-
-    await repositories.settlements.record({
-      pickId,
-      status: 'settled',
-      result: 'win',
-      source: 'operator',  // not 'grading'
-      confidence: 'confirmed',
-      evidenceRef: `manual-${i}`,
-      settledBy: 'operator',
-      settledAt: new Date().toISOString(),
-      payload: {
-        clvRaw: 0.05,
-        clvPercent: 5.0,
-        beatsClosingLine: true,
-      },
-    });
+    await seedPick(repositories, { capperId: CAPPER, clvPercent: 5, settlementSource: 'operator' });
   }
 
-  const result = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
 
   assert.equal(result, null);
 });
 
 test('computeClvTrustAdjustment respects custom minSampleSize option', async () => {
   const repositories = createInMemoryRepositoryBundle();
+  await seedSettlements(repositories, CAPPER, 5, 4.0);
 
-  await seedSettlements(repositories, 'smart-form', 5, 4.0);
-
-  // With default minSampleSize (10), would return null
-  const defaultResult = await computeClvTrustAdjustment(
-    'smart-form',
-    repositories.settlements,
-    repositories.picks,
-  );
+  const defaultResult = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
   assert.equal(defaultResult, null);
 
-  // With custom minSampleSize of 3, should return a result
-  const customResult = await computeClvTrustAdjustment(
-    'smart-form',
+  const customResult = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks, {
+    minSampleSize: 3,
+  });
+  assert.ok(customResult);
+  assert.equal(customResult.adjustment, 10);
+});
+
+test('computeClvTrustAdjustment excludes settlements older than the lookback window', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString();
+  for (let i = 0; i < 12; i++) {
+    await seedPick(repositories, { capperId: CAPPER, clvPercent: 5, settledAt: old });
+  }
+
+  const defaultLookback = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
+  assert.equal(defaultLookback, null, 'a 40-day-old sample is outside the default 30-day lookback');
+
+  const wideLookback = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks, {
+    lookbackDays: 60,
+  });
+  assert.ok(wideLookback);
+  assert.equal(wideLookback.sampleSize, 12);
+});
+
+// --- UTV2-1907 guards ---
+
+test('computeClvTrustAdjustment refuses an unattributed caller even with a full sample', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  // Unattributed picks: no capper_id, so they resolve to the sentinel.
+  await seedSettlements(repositories, null, 15, 5.0);
+
+  const result = await computeClvTrustAdjustment(
+    UNATTRIBUTED_CAPPER,
     repositories.settlements,
     repositories.picks,
-    { minSampleSize: 3 },
+    { minSampleSize: 0 },
   );
-  assert.notEqual(customResult, null);
-  assert.equal(customResult!.adjustment, 10);
+
+  assert.equal(result, null, 'only the caller refusal can return null when minSampleSize is 0');
+});
+
+test('picks without capper_id never contribute to a real capper', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await seedSettlements(repositories, CAPPER, 10, -4.0);
+  await seedSettlements(repositories, null, 30, 8.0);
+
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
+
+  assert.ok(result);
+  assert.equal(result.sampleSize, 10);
+  assert.equal(result.adjustment, -10);
+});
+
+test('a caller id equal to the intake channel matches nothing', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  // Every pick carries source 'smart-form'; that is a channel, not a capper.
+  await seedSettlements(repositories, CAPPER, 15, 5.0);
+  await seedSettlements(repositories, null, 15, 5.0);
+
+  const result = await computeClvTrustAdjustment(CHANNEL, repositories.settlements, repositories.picks);
+
+  assert.equal(result, null);
 });

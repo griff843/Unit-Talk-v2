@@ -12,7 +12,7 @@ import {
   ingestOddsApiLeague,
   mapOddsApiOfferToProviderOfferInsert,
 } from './ingest-odds-api.js';
-import { ingestLeague } from './ingest-league.js';
+import { ingestLeague, resolveSgoOpeningFlag } from './ingest-league.js';
 import { runIngestorCycles } from './ingestor-runner.js';
 import {
   buildProviderOfferIdentityKey,
@@ -30,6 +30,7 @@ import {
   fetchAndPairSGOProps,
   fetchSGOResults,
   fetchSGOResultsWithTelemetry,
+  resolveHistoricalLine,
   type SGOEventResult,
   type SGOMarketScore,
   type SGOResolvedEvent,
@@ -4365,4 +4366,315 @@ test('a dry run intercepts a provider-offer write instead of performing it', asy
     dryRun.report().byTable,
     [{ table: 'provider_offers', count: 1 }],
   );
+});
+
+// --- Issue #1936: historical open/close lines and opener inference ---
+
+type Issue1936Book = Record<string, string | undefined>;
+
+function issue1936Event(input: {
+  eventId?: string;
+  finalized?: boolean;
+  markets: Record<
+    string,
+    { line?: string; spread?: string; odds: string; pinnacle?: Issue1936Book }
+  >;
+}) {
+  const odds: Record<string, unknown> = {};
+  for (const [oddId, market] of Object.entries(input.markets)) {
+    odds[oddId] = {
+      oddID: oddId,
+      ...(market.line !== undefined ? { bookOverUnder: market.line } : {}),
+      ...(market.spread !== undefined ? { line: market.spread } : {}),
+      bookOdds: market.odds,
+      ...(market.pinnacle ? { byBookmaker: { pinnacle: market.pinnacle } } : {}),
+    };
+  }
+  return {
+    ...createSgoApiEvent(),
+    eventID: input.eventId ?? 'evt-1936',
+    status: {
+      ...createSgoApiEvent().status,
+      startsAt: '2026-04-19T23:00:00.000Z',
+      started: input.finalized ?? false,
+      completed: input.finalized ?? false,
+      ended: input.finalized ?? false,
+      finalized: input.finalized ?? false,
+      oddsAvailable: !(input.finalized ?? false),
+    },
+    odds,
+  };
+}
+
+function issue1936Fetch(events: unknown[]) {
+  return async () =>
+    new Response(JSON.stringify({ data: events }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+}
+
+/** Game total: current 212.5, explicit open 210.5, explicit close 213.5. */
+function issue1936GameTotal(overrides: { over?: Issue1936Book; under?: Issue1936Book } = {}) {
+  return {
+    'points-all-game-ou-over': {
+      line: '212.5',
+      odds: '-110',
+      pinnacle: {
+        odds: '-112',
+        openOdds: '-105',
+        closeOdds: '-118',
+        openOverUnder: '210.5',
+        closeOverUnder: '213.5',
+        ...overrides.over,
+      },
+    },
+    'points-all-game-ou-under': {
+      line: '212.5',
+      odds: '-110',
+      pinnacle: {
+        odds: '-108',
+        openOdds: '-115',
+        closeOdds: '-102',
+        openOverUnder: '210.5',
+        closeOverUnder: '213.5',
+        ...overrides.under,
+      },
+    },
+  };
+}
+
+async function issue1936Pair(markets: Parameters<typeof issue1936Event>[0]['markets']) {
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-04-20T02:00:00.000Z',
+    historical: true,
+    fetchImpl: issue1936Fetch([issue1936Event({ finalized: true, markets })]),
+  });
+  return result.pairedProps.filter((prop) => prop.bookmakerKey === 'pinnacle');
+}
+
+test('#1936 resolveHistoricalLine requires the matching historical line for totals and spreads only', () => {
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-all-game-ou', currentLine: 212.5, historicalOverUnder: '210.5', historicalSpread: undefined }),
+    { ok: true, line: 210.5 },
+  );
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-all-game-ou', currentLine: 212.5, historicalOverUnder: undefined, historicalSpread: undefined }),
+    { ok: false },
+  );
+  // A total must not borrow the spread field, nor a spread the total field.
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-all-game-ou', currentLine: 212.5, historicalOverUnder: undefined, historicalSpread: '-3.5' }),
+    { ok: false },
+  );
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-home-game-sp', currentLine: -4.5, historicalOverUnder: '210.5', historicalSpread: undefined }),
+    { ok: false },
+  );
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-home-game-sp', currentLine: -4.5, historicalOverUnder: undefined, historicalSpread: '-3.5' }),
+    { ok: true, line: -3.5 },
+  );
+  // Moneylines carry no line and keep working.
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-home-game-ml', currentLine: null, historicalOverUnder: undefined, historicalSpread: undefined }),
+    { ok: true, line: null },
+  );
+});
+
+test('#1936 historical totals keep their own open and close lines, never the current line', async () => {
+  const props = await issue1936Pair(issue1936GameTotal());
+  const current = props.find((prop) => prop.priceSource === 'current');
+  const open = props.find((prop) => prop.priceSource === 'open');
+  const close = props.find((prop) => prop.priceSource === 'close');
+  assert.equal(current?.line, 212.5);
+  assert.equal(open?.line, 210.5);
+  assert.equal(open?.isOpening, true);
+  assert.equal(close?.line, 213.5);
+  assert.equal(close?.isClosing, true);
+});
+
+test('#1936 a total without its historical line is not written as open or close', async () => {
+  const props = await issue1936Pair(
+    issue1936GameTotal({
+      over: { openOverUnder: undefined, closeOverUnder: undefined },
+      under: { openOverUnder: undefined, closeOverUnder: undefined },
+    }),
+  );
+  assert.deepEqual(
+    props.map((prop) => prop.priceSource),
+    ['current'],
+    'only the current price survives; open/close are dropped, not paired with 212.5',
+  );
+  assert.equal(props.some((prop) => prop.isOpening || prop.isClosing), false);
+  assert.equal(props.some((prop) => prop.line === 212.5 && prop.priceSource !== 'current'), false);
+});
+
+test('#1936 a missing open line drops only the open row; the close row with its own line survives', async () => {
+  const props = await issue1936Pair(
+    issue1936GameTotal({
+      over: { openOverUnder: undefined },
+      under: { openOverUnder: undefined },
+    }),
+  );
+  assert.equal(props.find((prop) => prop.priceSource === 'open'), undefined);
+  assert.equal(props.find((prop) => prop.priceSource === 'close')?.line, 213.5);
+});
+
+test('#1936 spreads require openSpread/closeSpread and ignore the over/under fields', async () => {
+  const props = await issue1936Pair({
+    'points-home-game-sp-home': {
+      spread: '-4.5',
+      odds: '-110',
+      pinnacle: { odds: '-110', openOdds: '-105', closeOdds: '-115', openSpread: '-3.5', closeOverUnder: '213.5' },
+    },
+    'points-away-game-sp-away': {
+      spread: '4.5',
+      odds: '-110',
+      pinnacle: { odds: '-110', openOdds: '-115', closeOdds: '-105', openSpread: '3.5', closeOverUnder: '213.5' },
+    },
+  });
+  const opens = props.filter((prop) => prop.priceSource === 'open');
+  assert.ok(opens.length > 0, 'spread open rows with openSpread are kept');
+  for (const open of opens) {
+    assert.ok(open.line === -3.5 || open.line === 3.5, `open line ${String(open.line)} must be the historical spread`);
+  }
+  assert.equal(
+    props.filter((prop) => prop.priceSource === 'close').length,
+    0,
+    'closeSpread absent: no close row, and closeOverUnder is never borrowed for a spread',
+  );
+});
+
+test('#1936 moneylines keep explicit open and close prices with a null line', async () => {
+  const props = await issue1936Pair({
+    'points-home-game-ml-home': {
+      odds: '-150',
+      pinnacle: { odds: '-152', openOdds: '-140', closeOdds: '-160' },
+    },
+    'points-away-game-ml-away': {
+      odds: '+130',
+      pinnacle: { odds: '+132', openOdds: '+120', closeOdds: '+140' },
+    },
+  });
+  const open = props.filter((prop) => prop.priceSource === 'open');
+  const close = props.filter((prop) => prop.priceSource === 'close');
+  assert.ok(open.length > 0);
+  assert.ok(close.length > 0);
+  assert.ok(open.every((prop) => prop.line === null && prop.isOpening));
+  assert.ok(close.every((prop) => prop.line === null && prop.isClosing));
+});
+
+async function issue1936HistoricalIngest(
+  repositories: ReturnType<typeof createInMemoryIngestorRepositoryBundle>,
+  markets: Parameters<typeof issue1936Event>[0]['markets'] = issue1936GameTotal(),
+) {
+  return ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-04-20T02:00:00.000Z',
+    skipResults: true,
+    historical: true,
+    fetchImpl: issue1936Fetch([issue1936Event({ finalized: true, markets })]),
+  });
+}
+
+function issue1936TotalRows(rows: Awaited<ReturnType<ReturnType<typeof createInMemoryIngestorRepositoryBundle>['providerOffers']['listByProvider']>>) {
+  return rows.filter(
+    (row) => row.provider_event_id === 'evt-1936' && row.provider_market_key === 'points-all-game-ou',
+  );
+}
+
+test('#1936 historical backfill marks exactly one opener per market: the explicit provider open', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const summary = await issue1936HistoricalIngest(repositories);
+  assert.equal(summary.status, 'succeeded');
+
+  const rows = issue1936TotalRows(await repositories.providerOffers.listByProvider('sgo'));
+  // consensus current, pinnacle current, pinnacle open, pinnacle close
+  assert.equal(rows.length, 4);
+  const openers = rows.filter((row) => row.is_opening);
+  assert.equal(openers.length, 1, `expected 1 opener, saw ${openers.length}: ${openers.map((row) => row.idempotency_key).join(', ')}`);
+  assert.equal(openers[0]?.bookmaker_key, 'pinnacle');
+  assert.equal(openers[0]?.line, 210.5);
+  assert.ok(openers[0]?.idempotency_key?.endsWith(':pinnacle:open'));
+
+  const closers = rows.filter((row) => row.is_closing);
+  assert.equal(closers.length, 1);
+  assert.equal(closers[0]?.line, 213.5);
+  assert.equal(closers[0]?.is_opening, false);
+});
+
+test('#1936 historical backfill without any explicit open infers no opener', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await issue1936HistoricalIngest(
+    repositories,
+    issue1936GameTotal({
+      over: { openOdds: undefined },
+      under: { openOdds: undefined },
+    }),
+  );
+  const rows = issue1936TotalRows(await repositories.providerOffers.listByProvider('sgo'));
+  assert.ok(rows.length > 0);
+  assert.equal(rows.filter((row) => row.is_opening).length, 0);
+});
+
+test('#1936 replaying the same historical backfill keeps exactly one opener', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await issue1936HistoricalIngest(repositories);
+  await issue1936HistoricalIngest(repositories);
+  const rows = issue1936TotalRows(await repositories.providerOffers.listByProvider('sgo'));
+  assert.equal(rows.length, 4);
+  assert.equal(rows.filter((row) => row.is_opening).length, 1);
+  assert.equal(rows.filter((row) => row.is_closing).length, 1);
+});
+
+test('#1936 the opening-line lookup (CLV fallback input) returns the provider open line', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await issue1936HistoricalIngest(repositories);
+  const criteria = {
+    providerEventId: 'evt-1936',
+    providerMarketKey: 'points-all-game-ou',
+    providerParticipantId: null,
+    before: '2026-04-21T00:00:00.000Z',
+  };
+  const opening = await repositories.providerOffers.findOpeningLine(criteria);
+  assert.equal(opening?.line, 210.5, 'opening-line CLV fallback reads the provider open, not the current 212.5');
+  assert.equal(opening?.over_odds, -105);
+  const pinnacleOpening = await repositories.providerOffers.findOpeningLine({ ...criteria, bookmakerKey: 'pinnacle' });
+  assert.equal(pinnacleOpening?.line, 210.5);
+  const consensusOpening = await repositories.providerOffers.findOpeningLine({ ...criteria, bookmakerKey: null });
+  assert.equal(consensusOpening, null, 'the consensus current row is not a backfill opener');
+});
+
+test('#1936 live ingest keeps first-seen opening only where no explicit open exists', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-04-19T12:00:00.000Z',
+    skipResults: true,
+    fetchImpl: issue1936Fetch([issue1936Event({ markets: issue1936GameTotal() })]),
+  });
+  const rows = issue1936TotalRows(await repositories.providerOffers.listByProvider('sgo'));
+  const openers = rows.filter((row) => row.is_opening);
+  // Pinnacle: the explicit open wins and its first-seen current row is not an opener.
+  const pinnacleOpeners = openers.filter((row) => row.bookmaker_key === 'pinnacle');
+  assert.equal(pinnacleOpeners.length, 1);
+  assert.ok(pinnacleOpeners[0]?.idempotency_key?.endsWith(':pinnacle:open'));
+  // Consensus has no explicit open, so live first-seen inference still applies,
+  // and it is distinguishable from a verified open by its idempotency key.
+  const consensusOpeners = openers.filter((row) => row.bookmaker_key === null);
+  assert.equal(consensusOpeners.length, 1);
+  assert.equal(consensusOpeners[0]?.idempotency_key?.endsWith(':open'), false);
+  // A close price is never an inferred opener.
+  assert.equal(rows.filter((row) => row.is_closing && row.is_opening).length, 0);
+});
+
+test('#1936 resolveSgoOpeningFlag decision table', () => {
+  const base = { explicitOpening: false, isClosing: false, historical: false, hasExplicitOpenInBatch: false, alreadySeen: false };
+  assert.equal(resolveSgoOpeningFlag({ ...base, explicitOpening: true, historical: true }), true);
+  assert.equal(resolveSgoOpeningFlag(base), true, 'live first-seen');
+  assert.equal(resolveSgoOpeningFlag({ ...base, alreadySeen: true }), false);
+  assert.equal(resolveSgoOpeningFlag({ ...base, historical: true }), false);
+  assert.equal(resolveSgoOpeningFlag({ ...base, isClosing: true }), false);
+  assert.equal(resolveSgoOpeningFlag({ ...base, hasExplicitOpenInBatch: true }), false);
 });

@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121221-art-resolvers",
   "branch": "codex/work-2026121221-art-resolvers",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "8647d11ee5b6f9f8d651aeba6e375e4984302bb8",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1932",
   "files_changed": [],
   "file_scope_lock": [
@@ -26,14 +26,22 @@
     "docs/06_status/proof/WORK-2026121221/verification.md",
     "docs/06_status/proof/WORK-2026121221/model-routing.json"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-13T12:02:27.339Z",
-  "heartbeat_at": "2026-12-13T13:08:03.355Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-15T16:01:12.035Z",
+  "closed_at": "2026-12-15T16:01:12.035Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026121221-art-resolvers.json",
   "created_by": "codex-cli",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-15T16:01:08.881Z",
+      "verdict": "pass",
+      "merge_sha": "8647d11ee5b6f9f8d651aeba6e375e4984302bb8",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "model_routing": {
     "profile": "codex-sol-medium",

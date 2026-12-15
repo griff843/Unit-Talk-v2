@@ -82,12 +82,15 @@ jobs:
         continue-on-error: true
         env:
           LANE_TYPE: ${{ steps.lane_type.outputs.lane_type }}
+          ISSUE_ID: ${{ steps.lane_type.outputs.issue_id }}
           BASE_REF: ${{ github.event.pull_request.base.sha }}
           HEAD_REF: ${{ github.sha }}
         run: |
           set +e
+          # --issue admits exactly the lane's own .ops/work/<ISSUE_ID>.md (WORK-2026121302).
           pnpm lane:check \
             --lane "$LANE_TYPE" \
+            --issue "$ISSUE_ID" \
             --base "$BASE_REF" \
             --head "$HEAD_REF" 2>&1 | tee lane-check-output.txt
           status=${PIPESTATUS[0]}
@@ -134,7 +137,21 @@ jobs:
           EOF
           )
 
-          npx tsx scripts/ci/post-linear-comment.ts --issue-id "$ISSUE_ID" --body "$COMMENT_BODY"
+          # WORK-2026121302: an id Linear does not know is skipped and logged, so the lane
+          # authority failure is reported by the step below instead of this one. Any other
+          # Linear error still fails this step; the job fails either way.
+          set +e
+          linear_output="$(npx tsx scripts/ci/post-linear-comment.ts --issue-id "$ISSUE_ID" --body "$COMMENT_BODY" 2>&1)"
+          linear_status=$?
+          set -e
+          if [ "$linear_status" -ne 0 ]; then
+            if printf '%s' "$linear_output" | grep -q "Issue not found: ${ISSUE_ID}"; then
+              echo "::warning title=lane-check::${ISSUE_ID} is not in Linear; skipping Linear triage comment."
+              exit 0
+            fi
+            printf '%s\n' "$linear_output"
+            exit "$linear_status"
+          fi
 
       - name: Fail on lane authority check failure
         if: steps.lane_authority.outcome == 'failure'

@@ -3,7 +3,7 @@
 Issue: WORK-2026121221
 Tier: T2
 Implementation SHA: 9ef618952f5dc5b8c89ff8d295087d18564cad2c
-MERGE_SHA: pending merge
+MERGE_SHA: 8647d11ee5b6f9f8d651aeba6e375e4984302bb8
 result: ready_for_review (Claude exact-head acceptance; see EVIDENCE:)
 
 ## Verification
@@ -78,9 +78,8 @@ PM approval, governed merge, lane finalization and post-merge orchestration reco
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: https://github.com/griff843/Unit-Talk-v2/pull/1932 (branch codex/work-2026121221-art-resolvers)
-
+Merge SHA: `8647d11ee5b6f9f8d651aeba6e375e4984302bb8`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1932
 ## Executor's static gate failure (2026-12-13, superseded by the final acceptance above)
 
 ```text

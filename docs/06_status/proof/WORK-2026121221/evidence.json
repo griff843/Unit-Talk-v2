@@ -82,10 +82,12 @@
   "merge_sha_status": "pending merge",
   "generated_at": "2026-12-15T14:43:32.254631+00:00",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "8647d11ee5b6f9f8d651aeba6e375e4984302bb8",
     "verified_source_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-15T16:01:07.086Z"
   },
   "static_proof": {
     "status": "pass",
