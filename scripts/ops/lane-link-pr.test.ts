@@ -1297,7 +1297,7 @@ test('GitHub event binding links a WORK-### lane named by --issue', () => {
 });
 
 // Each scenario commits real manifest blobs. No trust is inferred from the caller's copy.
-function readmissionRepo(t: import('node:test').TestContext, deferred = false) {
+function readmissionRepo(t: import('node:test').TestContext, deferred = false, commitDate = '2001-01-01T00:00:00Z') {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'lane-identity-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const run = (...args: string[]) => {
@@ -1306,8 +1306,8 @@ function readmissionRepo(t: import('node:test').TestContext, deferred = false) {
       encoding: 'utf8',
       env: {
         ...process.env,
-        GIT_AUTHOR_DATE: '2001-01-01T00:00:00Z',
-        GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z',
+        GIT_AUTHOR_DATE: commitDate,
+        GIT_COMMITTER_DATE: commitDate,
       },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -1403,6 +1403,13 @@ test('readmission accepts only the exact pinned legacy commit even with a backda
   assert.throws(() => r.read(legacy, head), /worktree_path|started_at/u);
 });
 
+test('readmission refuses an unlisted exact legacy shape created after the frozen cutoff', t => {
+  const r = readmissionRepo(t, false, '2026-12-16T00:00:00Z');
+  const legacy = r.next(r.initial, r.sourceCommit, false);
+  const head = r.commit(legacy, r.subject);
+  assert.throws(() => r.read(legacy, head), /started_at.*unrecorded readmission/u);
+});
+
 test('readmission a later pinned lookalike cannot legitimize an earlier unpinned change', t => {
   const r = readmissionRepo(t);
   const legacy = r.next(r.initial, r.sourceCommit, false);
@@ -1445,19 +1452,24 @@ for (const mode of ['other lane', 'wrong parent', 'duplicate parent', 'fake pref
 }
 
 for (const key of ['issue_id', 'lane_type', 'executor', 'tier', 'branch', 'base_branch', 'preflight_token', 'created_by'] as const) {
-  test('readmission cannot change ' + key + ' even with a valid record or pin', t => {
-    const r = readmissionRepo(t);
-    const m = r.next(r.initial, r.sourceCommit);
-    const head = r.commit(m, r.subject);
-    const changed = { ...m, [key]: key === 'issue_id' ? 'WORK-2026120602' : 'different' };
-    if (key === 'issue_id') {
-      // A different caller ID selects a different manifest path. Instead change the blob under the original path.
-      const drift = r.commit(changed);
-      assert.throws(() => r.read(m, drift, [head]), /issue_id/u);
-    } else {
-      assert.throws(() => r.read(changed, head, [head]), new RegExp(key, 'u'));
-    }
-  });
+  for (const recorded of [true, false]) {
+    test('readmission cannot change ' + key + ' even with a valid ' + (recorded ? 'record' : 'legacy pin'), t => {
+      const r = readmissionRepo(t);
+      const m = r.next(r.initial, r.sourceCommit, recorded);
+      const head = r.commit(m, r.subject);
+      const changed = { ...m, [key]: key === 'issue_id' ? 'WORK-2026120602' : 'different' };
+      if (key === 'issue_id') {
+        // A different caller ID selects a different manifest path. Instead change the blob under the original path.
+        const drift = r.commit(changed);
+        assert.throws(() => r.read(m, drift, [head]), /issue_id/u);
+      } else {
+        assert.throws(() => r.read(changed, head, [head]), new RegExp(key, 'u'));
+        r.commit(changed);
+      }
+      const restored = r.commit(m);
+      assert.throws(() => r.read(m, restored, [head]), new RegExp(key, 'u'));
+    });
+  }
 }
 
 for (const mode of ['first path', 'first time', 'gap', 'lost prefix', 'altered prefix', 'last path', 'last time', 'wrong head', 'wrong PR', 'wrong readmission time'] as const) {
