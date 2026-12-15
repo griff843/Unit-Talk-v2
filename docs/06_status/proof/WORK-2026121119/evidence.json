@@ -1,0 +1,129 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121119",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1940,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1940",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "9906d0007e49d42ab2cbc844e0249966b0c6264c",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "source_sha256": {
+    "apps/ingestor/src/circuit-breaker.ts": "a882829f9bc49d94059f2c9d72d1ea743d03921f73bb56c3b4967c330794a20f",
+    "apps/ingestor/src/history-retention-step.ts": "bea97f0236723d6889a3c12c6454880d0a306a40cbd45d50a5b9bab400f6c712",
+    "apps/ingestor/src/index.ts": "1ce026e807b723da98459b2ddccf41fb323532cacc3c1d76314ad9afc17ac78a",
+    "apps/ingestor/src/ingest-league.ts": "3baf47478da65f2369bfa6e430d9a7dee4a15c6f759ef8f7db8bff054f3e28c7",
+    "apps/ingestor/src/ingestor-exit-retention.test.ts": "1d06dc3a804310dce69550e9f7a807871bef3ded050068826a2ede4436aa1061",
+    "apps/ingestor/src/ingestor-runner.ts": "5ac098b479f716d6d04384598fd441f7eb224ce29ee7ff62d5ec116ad792fd03",
+    "apps/ingestor/src/provider-ingestion-policy.ts": "190a2cf802bf155688be97edf87bd20d8459882672813572af14ba18d1fb49c7",
+    "apps/ingestor/src/sgo-budget-store.ts": "3f8b291045a63927e2cc7115b312cfe11ae4af3655575e67d6a20339328fa648",
+    "apps/ingestor/src/sgo-fetcher.ts": "af16d12e14c475f8cf23e2d5e5a7c8921bae006c3120c68a7333c824b80f1967",
+    "apps/ingestor/src/sgo-key-manager.ts": "3a7b918b7fc6e8fac02f7afdd4b7f9e89a5a9a194d26c1da63517be65dd60bbb",
+    "apps/ingestor/src/sgo-usage-budget.test.ts": "e355fd463322b601102d124899002cad2935b08b82341cd9acb4c330e7c4a5c8",
+    "apps/ingestor/src/sgo-usage-budget.ts": "cf7dc848634389c41547a7a2eba887d91c6108b15a0e1e0272b3f6b182167519",
+    "package.json": "35124578d9e2d6013cf1d47510a1a93e933b148c4467adab1bf0b794fce0ee7e",
+    "packages/config/src/env.ts": "aca5bcd0fb5e8185a350f5f93087504e89878a216d6aaa5083fb0e9e9d662999",
+    "scripts/ci/ephemeral-db/baseline.json": "e9c5886b885bf1c4d642a7d16a4ecc65719e0fc6cf5a71ed561c8463873be020",
+    "scripts/ci/ephemeral-db/ephemeral-proof.test.ts": "a2c5a35be30af05ccca117cfaa68005eda0958b55c2184acbea686c257b1a391"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "9906d0007e49d42ab2cbc844e0249966b0c6264c",
+    "command": "pnpm verify:static, run stage by stage",
+    "note": "pnpm test stopped at one unrelated timing test (scripts/ops/preflight.test.ts). That command and everything after it passed on a rerun with no code change. See verification.md.",
+    "first_run": {
+      "tests": 8604,
+      "pass": 8585,
+      "fail": 1,
+      "skipped": 17
+    },
+    "rerun": {
+      "pnpm test:ops": {
+        "tests": 4090,
+        "pass": 4076,
+        "fail": 0,
+        "skipped": 14
+      },
+      "pnpm test:t1-proof:local": {
+        "tests": 177,
+        "pass": 177,
+        "fail": 0,
+        "skipped": 0
+      },
+      "warehouse retention": {
+        "tests": 8,
+        "pass": 7,
+        "fail": 0,
+        "skipped": 1
+      },
+      "pnpm test:presentation-cards": {
+        "tests": 59,
+        "pass": 59,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    "mutation": {
+      "caught": 40,
+      "survived": 0,
+      "note": "Same product code, before the real-database test was added. Not repeated."
+    }
+  },
+  "runtime_proof": {
+    "target": "CI temporary database (loopback, run 49670276291), not staging or production",
+    "queries": [
+      {
+        "target": "CI temporary database (loopback, run 49670276291), not staging or production",
+        "query": "createDatabaseSgoBudgetStore: insert of the budget row raced by two clients (unique idempotency_key)"
+      },
+      {
+        "target": "CI temporary database (loopback, run 49670276291), not staging or production",
+        "query": "createDatabaseSgoBudgetStore: update where details->>revision equals the revision read, raced by two clients"
+      },
+      {
+        "target": "CI temporary database (loopback, run 49670276291), not staging or production",
+        "query": "the same raced update without the revision filter (negative control): both succeed"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI temporary database (loopback, run 49670276291), not staging or production",
+        "table": "system_runs",
+        "filter": "this run's own stop audit row, before cleanup",
+        "count": 1
+      },
+      {
+        "target": "CI temporary database (loopback, run 49670276291), not staging or production",
+        "table": "system_runs",
+        "filter": "all rows this run inserted, after cleanup",
+        "count": 0
+      }
+    ],
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49670276291",
+      "job": [
+        "ephemeral-db-proof / Fresh install + live suites",
+        "ephemeral-db-proof / Upgrade from production schema + live suites"
+      ],
+      "head_sha": "9906d0007e49d42ab2cbc844e0249966b0c6264c",
+      "suite": "apps/ingestor/src/sgo-usage-budget.test.ts",
+      "tests": 59,
+      "pass": 59,
+      "fail": 0,
+      "skipped": 0,
+      "note": "The counts are the same in each job."
+    },
+    "hosted_staging": "NOT RUN. Runs on main after the merge.",
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "RUNS_IN_PR_CI",
+      "target": "temporary database"
+    }
+  },
+  "generated_at": "2026-12-15T23:09:53.098244+00:00"
+}
