@@ -13,7 +13,7 @@ import {
   TaskContractConflictError,
   type TaskContract,
 } from './execution-packet.js';
-import { ROOT, parseArgs, type LaneManifest } from './shared.js';
+import { ROOT, parseArgs, isReadmissionHistory, validateManifest, type LaneManifest } from './shared.js';
 import { assertSingleIssueArgs } from './cli-args-guard.js';
 import {
   advanceTrackerIssueOnStart,
@@ -1561,6 +1561,7 @@ function seedReadmissionFixture(
      * reporting a hardcoded source and fetched flag.
      */
     branchDescription: string | null;
+    priorManifest?: Partial<LaneManifest>;
   },
 ): ReadmissionFixture {
   const dir = createTempWorkspace('utv2-1752-readmit-e2e-');
@@ -1635,6 +1636,11 @@ function seedReadmissionFixture(
   const removedInheritedRecord =
     opts.branchDescription === null && fs.existsSync(branchSyncPath);
   if (removedInheritedRecord) git(['rm', '-q', '--', `.ops/sync/${issueId}.yml`]);
+  if (opts.priorManifest) {
+    const filename = `docs/06_status/lanes/${issueId}.json`;
+    fs.writeFileSync(path.join(root, filename), JSON.stringify({ issue_id: issueId, branch, ...opts.priorManifest }));
+    git(['add', '--', filename]);
+  }
   // The branch also carries real work, so its commit is non-empty even when the
   // two roots hold an identical contract (G21). A fixture that commits nothing
   // is not a readmittable branch.
@@ -1647,6 +1653,8 @@ function seedReadmissionFixture(
   git(['push', '-q', 'origin', branch]);
   const branchSha = git(['rev-parse', 'HEAD']);
   git(['checkout', '-q', 'main']);
+  // Git removes the empty registry directory when switching away from a branch-only manifest.
+  fs.mkdirSync(path.join(root, 'docs', '06_status', 'lanes'), { recursive: true });
   const mainSha = git(['rev-parse', 'HEAD']);
 
   const bin = path.join(dir, 'bin');
@@ -1852,6 +1860,8 @@ test('G20: readmission reuses a branch-carried work order offline and propagates
   const out = laneJson(run.stdout);
   assert.equal(out['code'], 'lane_readmitted_existing_branch');
   assert.equal(out['open_pr_number'], 4242);
+  const fresh = JSON.parse(fs.readFileSync(path.join(f.worktree, 'docs/06_status/lanes', f.issueId + '.json'), 'utf8'));
+  assert.equal(Object.hasOwn(fresh, 'readmission_history'), false);
   assert.equal(out['contract_fetched'], false, 'readmission must reuse the branch copy without a capture');
   assert.equal(out['contract_source'], 'lane-worktree');
 
@@ -2666,4 +2676,60 @@ test('assertSingleIssueArgs accepts one positional and a repeated --files', () =
 test('assertSingleIssueArgs leaves an absent --files to the existing checks', () => {
   const { positionals, flags } = parseArgs(['WORK-1', '--tier', 'T2']);
   assert.doesNotThrow(() => assertSingleIssueArgs(positionals, flags));
+});
+
+const initialReadmission = {
+  previous_worktree_path: '/first/checkout', previous_started_at: '2026-10-01T00:00:00Z',
+  worktree_path: '/second/checkout', started_at: '2026-10-02T00:00:00Z',
+  readmitted_at: '2026-10-02T00:00:00Z', preserved_head: 'a'.repeat(40), open_pr: 4242,
+};
+
+for (const priorHistory of [undefined, [initialReadmission]]) {
+  test(`readmission appends to preserved branch history (prior count ${priorHistory?.length ?? 0})`,
+    { skip: PATH_STUB_SKIP }, () => {
+      const f = seedReadmissionFixture('UTV2-999971', {
+        controlDescription: null, branchDescription: '## Objective\nRecord identity.\n## Acceptance criteria\n- retain history',
+        priorManifest: {
+          worktree_path: initialReadmission.worktree_path, started_at: initialReadmission.started_at,
+          ...(priorHistory ? { readmission_history: priorHistory } : {}),
+        },
+      });
+      const run = runReadmission(f);
+      assert.equal(run.status, 0, run.stdout + run.stderr);
+      const manifest = JSON.parse(fs.readFileSync(path.join(f.worktree, 'docs/06_status/lanes', f.issueId + '.json'), 'utf8')) as LaneManifest;
+      assert.deepEqual(manifest.readmission_history, [...(priorHistory ?? []), {
+        previous_worktree_path: initialReadmission.worktree_path, previous_started_at: initialReadmission.started_at,
+        readmitted_at: manifest.started_at, started_at: manifest.started_at, worktree_path: f.worktree,
+        open_pr: 4242, preserved_head: f.branchSha,
+      }]);
+      assert.ok(isReadmissionHistory(manifest.readmission_history));
+      const broken = { ...manifest, readmission_history: [{ ...initialReadmission, preserved_head: 'abcdef' }] };
+      assert.ok(validateManifest(broken).some((error) => error.includes('readmission_history')));
+    });
+}
+
+test('readmission refuses malformed prior history instead of silently restarting it', { skip: PATH_STUB_SKIP }, () => {
+  const f = seedReadmissionFixture('UTV2-999972', {
+    controlDescription: null, branchDescription: '## Objective\nRecord identity.\n## Acceptance criteria\n- retain history',
+    priorManifest: {
+      worktree_path: initialReadmission.worktree_path, started_at: initialReadmission.started_at,
+      readmission_history: [{ ...initialReadmission, preserved_head: 'abc' }],
+    },
+  });
+  const run = runReadmission(f);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stdout + run.stderr, /Invalid preserved readmission_history/u);
+  assert.equal(fs.existsSync(f.worktree), false);
+});
+
+test('readmission schema requires each identity field, full SHA and positive integer PR', () => {
+  assert.equal(isReadmissionHistory([initialReadmission]), true);
+  for (const key of Object.keys(initialReadmission)) {
+    assert.equal(isReadmissionHistory([{ ...initialReadmission, [key]: undefined }]), false, key);
+  }
+  for (const bad of [null, {}, [null], [{ ...initialReadmission, open_pr: -1 }],
+    [{ ...initialReadmission, open_pr: '4242' }], [{ ...initialReadmission, preserved_head: 'g'.repeat(40) }],
+    [{ ...initialReadmission, previous_started_at: 'invalid' }], [{ ...initialReadmission, worktree_path: 'relative' }]]) {
+    assert.equal(isReadmissionHistory(bad), false);
+  }
 });
