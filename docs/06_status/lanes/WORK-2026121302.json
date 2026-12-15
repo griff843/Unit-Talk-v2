@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121302-schema-parity-evidence-unblock",
   "branch": "claude/work-2026121302-schema-parity-evidence-unblock",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "b293f3a666f749e46e7fd24713722e81cfa97d27",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1933",
   "files_changed": [],
   "file_scope_lock": [
@@ -26,7 +26,7 @@
     "docs/06_status/proof/WORK-2026121302/evidence.json",
     "docs/06_status/proof/WORK-2026121302/verification.md"
   ],
-  "status": "blocked",
+  "status": "merged",
   "started_at": "2026-12-13T12:08:52.157Z",
   "heartbeat_at": "2026-12-13T12:50:12.029Z",
   "closed_at": null,
@@ -40,6 +40,15 @@
       "merge_sha": null,
       "failures": [
         "heartbeat_at 52.4h old — exceeded 24h stranded threshold"
+      ],
+      "runner": "ops:reconcile"
+    },
+    {
+      "checked_at": "2026-12-15T17:59:03.018Z",
+      "verdict": "fail",
+      "merge_sha": "b293f3a666f749e46e7fd24713722e81cfa97d27",
+      "failures": [
+        "ghost lane: PR https://github.com/griff843/Unit-Talk-v2/pull/1933 merged while manifest status was \"blocked\"; merge binding reconciled from GitHub and locks released. NOT closed — closing still requires a passing ops:truth-check."
       ],
       "runner": "ops:reconcile"
     }
