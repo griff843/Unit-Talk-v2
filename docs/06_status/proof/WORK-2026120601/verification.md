@@ -29,7 +29,7 @@ exit 0; tests 8912; pass 8894; fail 0; skipped 17; todo 1
 
 pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
 Verdict: PASS
-Changed files: 47
+Changed files: 48 (review head 4c76cbd92; implementation source had 47)
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
@@ -63,7 +63,7 @@ pnpm exec tsx --test --test-name-pattern='already-done repair' scripts/ops/lane-
 
 All 13 mutations were detected by named failing tests. [mutation-results.json](mutation-results.json) records every result, failing test and local log path.
 
-## Limits and pending verification
+## Verification
 
 The persisted workflow receipt and --expected-lock-json remain unchanged. **--expected-lock-json guards against mistakes, not misuse**, because an operator could paste current status output instead of the original acquisition. Stale operator messages in merge-wrapper.ts suggesting release by issue/branch remain outside this epoch's scope.
 
@@ -76,3 +76,14 @@ File Scope Lock, Executor Result Validation and Merge Gate are expected external
 Model-routing.json describes a prior outer-wrapper run. Current provenance and executor-result/v1 publication remain the outer wrapper's responsibility. No PM approval, READY_FOR_REVIEW attestation, truth-check success, lane finalization, reconciliation or post-merge closeout is claimed.
 
 Logs: /tmp/WORK-2026120601-focused-rework.log, /tmp/WORK-2026120601-verify-static-rework.log and /tmp/WORK-2026120601-r-level-rework.log.
+
+Hosted proof checks at 4c76cbd92 caught a required-heading regression in this proof refresh. Restoring the exact `## Verification` heading resolves both local validators:
+
+```text
+pnpm exec tsx scripts/ops/proof-auditor-gate.ts --proof-dir docs/06_status/proof/WORK-2026120601 --sha 4c76cbd929874f5f191226ecf6284b7ca527476d --json
+PASS; no failures
+pnpm exec tsx scripts/ops/runtime-verifier-gate.ts --proof-dir docs/06_status/proof/WORK-2026120601 --sha 4c76cbd929874f5f191226ecf6284b7ca527476d --json
+PASS; no failures
+```
+
+Both retain advisory exact-SHA embedding warnings. Final-head hosted confirmation remains pending.

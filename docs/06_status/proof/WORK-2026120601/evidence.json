@@ -19,7 +19,7 @@
       "skipped": 0
     },
     "verify_static": "PASS; pnpm verify:static exited 0",
-    "r_level": "PASS; no matching rules; 47 changed files at 4dbd2105b",
+    "r_level": "PASS at source 4dbd2105b (47 changed files) and review head 4c76cbd92 (48 changed files); no matching rules",
     "lane_state_sha256": "8afa22dfee942f1e5de5777cb4fad2ef3ef69473599ca4257c26453c3c25ca57",
     "registry_lock_git_blob": "13e3a50a174f12e5d76cd8b42c9702f30bcd6c32",
     "logs": [
@@ -102,5 +102,14 @@
     "--expected-lock-json guards against mistakes, not misuse: an operator can paste current status output instead of the original acquisition.",
     "Persisted workflow receipt and --expected-lock-json are retained unchanged.",
     "Stale operator release suggestions in merge-wrapper.ts remain outside this epoch scope."
-  ]
+  ],
+  "proof_gate_validation": {
+    "source_head": "4c76cbd929874f5f191226ecf6284b7ca527476d",
+    "proof_auditor": "PASS after restoring required Verification heading",
+    "runtime_verifier": "PASS after restoring required Verification heading",
+    "logs": [
+      "/tmp/WORK-2026120601-proof-auditor-rework.log",
+      "/tmp/WORK-2026120601-runtime-verifier-rework.log"
+    ]
+  }
 }
