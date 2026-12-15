@@ -47,16 +47,26 @@ not ok 4 - #1936 spreads require openSpread/closeSpread and ignore the over/unde
 
 ## Verification
 
-Run as a non-root user in the lane worktree on the source SHA (Linux, cloud):
+Run as a non-root user in the lane worktree on the source SHA (Linux, cloud), with no database credentials in the environment:
 
 ```text
-pnpm type-check   exit 0
-pnpm lint         exit 0
-pnpm test         exit 0   126 suites: pass 8694, fail 0, skipped 17, todo 1
+pnpm verify        verify:static exit 0 (env:check, lint, type-check, build, all unit suites:
+                   pass 8957, fail 0, skipped 17; migration checks clean)
+                   test:live-db: 6 t1-proof-atomicity steps fail with "SUPABASE_SERVICE_ROLE_KEY required".
+                   Live-DB suites run only in CI against the per-PR ephemeral DB / staging-ci
+                   environment; this lane changes no DB code path.
+pnpm type-check    exit 0
+pnpm lint          exit 0
+pnpm test          exit 0   126 suites: pass 8694, fail 0, skipped 17, todo 1
 (apps/ingestor package suite: 187 pass, 4 skipped)
+
+$ tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
+Verdict: PASS
+Changed files: 9
+Rules matched: ingestor-provider
 ```
 
-Full required CI, including the writable DB proof, runs on the PR head.
+The PR's required CI (including the ephemeral DB proof) runs on the PR head.
 
 ## Runtime Verification
 
@@ -65,4 +75,4 @@ Read-only query on hosted staging `xskgrzbteyqdufktjrjx` (not production), 2026-
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1937

@@ -5,8 +5,8 @@
   "lane_type": "data-canonical",
   "proof_profile": "app-runtime",
   "status": "ready_for_review",
-  "pr_number": null,
-  "pr_url": null,
+  "pr_number": 1937,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1937",
   "sha_binding": {
     "merge_sha": null,
     "verified_source_sha": "36dad3895b4aedd0cdc19ebd54de766f99c1e007",
@@ -21,14 +21,21 @@
   "static_proof": {
     "status": "PASS",
     "head_sha": "36dad3895b4aedd0cdc19ebd54de766f99c1e007",
-    "command": "pnpm type-check && pnpm lint && pnpm test",
+    "command": "pnpm verify:static (inside pnpm verify); pnpm type-check; pnpm lint; pnpm test",
     "exit_code": 0,
     "test_totals": {
-      "suites": 126,
-      "pass": 8694,
-      "fail": 0,
-      "skipped": 17,
-      "todo": 1
+      "verify_static": {
+        "pass": 8957,
+        "fail": 0,
+        "skipped": 17
+      },
+      "pnpm_test": {
+        "suites": 126,
+        "pass": 8694,
+        "fail": 0,
+        "skipped": 17,
+        "todo": 1
+      }
     },
     "focused_tests": {
       "files": [
@@ -51,6 +58,13 @@
         "sgo-fetcher.ts reverted to main: total without historical line written as open/close at 212.5",
         "sgo-fetcher.ts reverted: missing open line still writes an open row",
         "sgo-fetcher.ts reverted: spread borrows closeOverUnder for its close row"
+      ]
+    },
+    "r_level_check": {
+      "command": "tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "verdict": "PASS",
+      "rules_matched": [
+        "ingestor-provider"
       ]
     }
   },
@@ -93,5 +107,5 @@
       "note": "Enforced by the CI-produced DB proof receipt. Not run locally."
     }
   },
-  "generated_at": "2026-12-15T16:30:00Z"
+  "generated_at": "2026-12-15T17:00:00Z"
 }
