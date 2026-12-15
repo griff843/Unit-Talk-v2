@@ -13,6 +13,8 @@ import {
   type EasternCalendarDate,
   type RecapPeriod,
   type RecapWindow,
+  computeRecapSummary,
+  type RecapExclusions,
 } from './recap-service.js';
 
 const RECAP_INTERVAL_MS = 60_000;
@@ -232,6 +234,9 @@ async function postScheduledRecap(
   try {
     const plan = await resolveRecapPostPlan(repositories, period, triggerTime);
     if (plan.kind === 'skip') {
+      if (plan.reason === 'overlaps_utc_era_post') {
+        await closeStoppedTransitionTail(repositories, logger, period, window, plan, source);
+      }
       // Sync the in-memory guard so later ticks skip the DB query.
       markPosted(period, triggerTime);
       logger.info?.(
@@ -350,6 +355,63 @@ async function postScheduledRecap(
       }),
     );
   }
+}
+
+/**
+ * When a UTC-era post covers the first part of an ET window, the rest [L, E) is
+ * normally carried by the next window. If the delivery stop is on when the
+ * window comes due, its picks must not surface later, so the window is recorded
+ * as skipped and the next one starts at E instead of bridging back to L.
+ * Picks the stop does not cover are dropped with it: the window is all or
+ * nothing, so the log counts them too.
+ */
+async function closeStoppedTransitionTail(
+  repositories: RecapRepositories,
+  logger: RecapSchedulerLogger,
+  period: RecapPeriod,
+  window: RecapWindow,
+  plan: { postedWindowEndsAt?: string },
+  source: 'tick' | 'catchup',
+) {
+  if (!plan.postedWindowEndsAt || readRecapDryRun()) {
+    return;
+  }
+  const tail = describeRecapWindow(
+    period,
+    new Date(plan.postedWindowEndsAt),
+    new Date(window.endsAt),
+  );
+  const exclusions: RecapExclusions = { deliveryStop: 0 };
+  const eligible = await computeRecapSummary(
+    period,
+    repositories,
+    new Date(tail.endsAt),
+    tail,
+    exclusions,
+  );
+  if (exclusions.deliveryStop === 0) {
+    return;
+  }
+  await recordRecapRun(
+    repositories,
+    period,
+    tail,
+    'skipped_delivery_stop',
+    exclusions.deliveryStop,
+  );
+  logger.info?.(
+    JSON.stringify({
+      service: 'recap-scheduler',
+      event: `${source}.changeover_window_dropped`,
+      period,
+      windowStartsAt: tail.startsAt,
+      windowEndsAt: tail.endsAt,
+      excludedByDeliveryStop: exclusions.deliveryStop,
+      droppedPicks: exclusions.deliveryStop + (eligible?.totalPicks ?? 0),
+      message:
+        'The delivery stop was on when this changeover window came due. Its settled picks were dropped and will not be posted later.',
+    }),
+  );
 }
 
 export type RecapPostPlan =

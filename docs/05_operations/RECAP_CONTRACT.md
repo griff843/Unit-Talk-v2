@@ -151,9 +151,10 @@ If a row exists in `pending` or `processing`, it is reused rather than creating 
   | Case | Action |
   |---|---|
   | L ≥ E | Skip: already covered. |
-  | S < L < E | Skip. This only happens across the cutover, and it prevents double counting. The remainder [L, E) is carried by the next window. |
+  | S < L < E | Skip. This only happens across the cutover, and it prevents double counting. The remainder [L, E) is carried by the next window, unless the delivery stop applies (see below). |
   | L < S, L is a UTC-midnight key, and S − L ≤ one window length | Post [L, E) instead of [S, E), so the UTC-era tail is not dropped. This is a one-time bridged window, and its label names the extra day. |
   | Otherwise | Post the nominal window. |
+- **Delivery stop at the changeover.** If S < L < E and the stop holds back any settled pick in [L, E) when the window comes due, [L, E) is recorded as `skipped_delivery_stop` and the next window starts at E. Every pick in [L, E) is dropped, including any the stop does not cover. The scheduler logs `changeover_window_dropped` with the window and the number of picks, without pick contents.
 - **Outbox evidence.** The scheduler posts first and writes `system_runs` afterwards, so a crash in between leaves a published recap with no run row. A UTC-era outbox row for the window's start or end date therefore also counts towards L, unless it is a known failure (`dead_letter`, or `pending` with a recorded error).
 - **When it stops.** Once one ET window is recorded for a period, L equals S and the transition cases cannot fire again.
 

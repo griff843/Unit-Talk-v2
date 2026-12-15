@@ -2202,3 +2202,113 @@ test('every recap failure logs the period, the window and the cause', async () =
     });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Changeover with the delivery stop on (Codex review of PR #1935): the part of
+// an ET window that the UTC-era post did not cover must not surface later.
+// ---------------------------------------------------------------------------
+
+async function changeoverDaily(lastWeekly = '2026-12-14T16:00:00.000Z') {
+  const repositories = createInMemoryRepositoryBundle();
+  await seedRun(repositories, 'daily', '2026-12-16T00:00:00.000Z');
+  await seedRun(repositories, 'weekly', lastWeekly);
+  await seedRun(repositories, 'monthly', '2026-12-01T16:00:00.000Z');
+  await settle(repositories, 'TAIL-PICK', '2026-12-16T02:00:00.000Z', HUMAN_CAPPER_METADATA);
+  await settle(repositories, 'NEW-PICK', '2026-12-17T02:00:00.000Z', HUMAN_CAPPER_METADATA);
+  return repositories;
+}
+
+for (const stopOnAtDeploy of [true, false]) {
+  test(`changeover daily, stop ${stopOnAtDeploy ? 'on' : 'off'} at deploy: picks already due are ${stopOnAtDeploy ? 'skipped for good' : 'carried by the next daily'}`, async () => {
+    const repositories = await changeoverDaily();
+    await setSwitches(repositories, stopOnAtDeploy);
+    await withRecordedDiscord(async (posts) => {
+      await checkForMissedRecapsForTests(repositories, quietLogger(), () => DEPLOY);
+      assert.equal(posts.length, 0);
+      const skipped = (await repositories.runs.listByType('recap.post', 100))
+        .map((run) => run.details as Record<string, unknown>)
+        .filter((details) => details['outcome'] === 'skipped_delivery_stop');
+      assert.deepEqual(
+        skipped.map((d) => [d['period'], d['windowStartsAt'], d['windowEndsAt'], d['excludedByDeliveryStop']]),
+        stopOnAtDeploy
+          ? [['daily', '2026-12-16T00:00:00.000Z', '2026-12-16T16:00:00.000Z', 1]]
+          : [],
+      );
+
+      await setSwitches(repositories, false);
+      resetRecapSchedulerStateForTests();
+      await checkForMissedRecapsForTests(repositories, quietLogger(), () => at('2026-12-16T21:00:00.000Z'));
+      await runTicks(repositories, '2026-12-17T15:58:00.000Z', '2026-12-17T16:02:00.000Z');
+      assert.equal(posts.length, 1);
+      assert.ok(posts[0]!.text.includes('NEW-PICK'));
+      assert.equal(posts[0]!.text.includes('TAIL-PICK'), !stopOnAtDeploy);
+    });
+  });
+}
+
+test('changeover weekly, UTC weekly recorded and stop on at deploy: the next weekly does not reach back', async () => {
+  const repositories = await changeoverDaily('2026-12-14T00:00:00.000Z');
+  await settle(repositories, 'WEEKLY-TAIL', '2026-12-14T02:00:00.000Z', HUMAN_CAPPER_METADATA);
+  await setSwitches(repositories, true);
+  await withRecordedDiscord(async (posts) => {
+    await checkForMissedRecapsForTests(repositories, quietLogger(), () => DEPLOY);
+    await setSwitches(repositories, false);
+    await runTicks(repositories, '2026-12-21T22:58:00.000Z', '2026-12-21T23:02:00.000Z');
+    assert.equal(posts.length, 1);
+    assert.ok(posts[0]!.title.startsWith('Weekly Recap'));
+    assert.ok(!posts[0]!.text.includes('WEEKLY-TAIL'));
+  });
+});
+
+test('changeover in dry-run records nothing', async () => {
+  const repositories = await changeoverDaily();
+  await setSwitches(repositories, true);
+  await withRecordedDiscord(async () => {
+    process.env.RECAP_DRY_RUN = 'true';
+    const before = (await repositories.runs.listByType('recap.post', 100)).length;
+    await checkForMissedRecapsForTests(repositories, quietLogger(), () => DEPLOY);
+    assert.equal((await repositories.runs.listByType('recap.post', 100)).length, before);
+  });
+});
+
+// Old production schedule: the daily fires at 16:00Z (11:00 EST), so before
+// 11:00 ET on Wednesday the newest daily record is Tuesday's run.
+for (const stopOnAtDeploy of [true, false]) {
+  test(`deploy before 11:00 ET, stop ${stopOnAtDeploy ? 'on' : 'off'} at deploy: the first daily posts the same day`, async () => {
+    const repositories = createInMemoryRepositoryBundle();
+    await seedRun(repositories, 'daily', '2026-12-15T00:00:00.000Z');
+    await seedRun(repositories, 'weekly', '2026-12-14T16:00:00.000Z');
+    await seedRun(repositories, 'monthly', '2026-12-01T16:00:00.000Z');
+    await settle(repositories, 'TAIL-PICK', '2026-12-15T02:00:00.000Z', HUMAN_CAPPER_METADATA);
+    await settle(repositories, 'NEW-PICK', '2026-12-16T02:00:00.000Z', HUMAN_CAPPER_METADATA);
+    await setSwitches(repositories, stopOnAtDeploy);
+    await withRecordedDiscord(async (posts) => {
+      await checkForMissedRecapsForTests(repositories, quietLogger(), () => at('2026-12-16T14:00:00.000Z'));
+      assert.equal(posts.length, 0);
+      await setSwitches(repositories, false);
+      await runTicks(repositories, '2026-12-16T15:58:00.000Z', '2026-12-16T16:02:00.000Z');
+      assert.equal(posts.length, 1);
+      assert.ok(posts[0]!.text.includes('NEW-PICK'));
+      assert.equal(posts[0]!.text.includes('TAIL-PICK'), !stopOnAtDeploy);
+    });
+  });
+}
+
+test('a dropped changeover window logs its pick count and times, including picks the stop does not cover, without pick contents', async () => {
+  const repositories = await changeoverDaily();
+  await settle(repositories, 'UNCOVERED-PICK', '2026-12-16T03:00:00.000Z');
+  await setSwitches(repositories, true);
+  await withRecordedDiscord(async (posts) => {
+    const lines: Array<Record<string, unknown>> = [];
+    await checkForMissedRecapsForTests(repositories, quietLogger(lines), () => DEPLOY);
+    assert.equal(posts.length, 0);
+    const dropped = lines.filter((line) => line['event'] === 'catchup.changeover_window_dropped');
+    assert.equal(dropped.length, 1);
+    assert.equal(dropped[0]!['period'], 'daily');
+    assert.equal(dropped[0]!['windowStartsAt'], '2026-12-16T00:00:00.000Z');
+    assert.equal(dropped[0]!['windowEndsAt'], '2026-12-16T16:00:00.000Z');
+    assert.equal(dropped[0]!['excludedByDeliveryStop'], 1);
+    assert.equal(dropped[0]!['droppedPicks'], 2);
+    assert.ok(!/TAIL-PICK|UNCOVERED-PICK/.test(JSON.stringify(dropped)));
+  });
+});
