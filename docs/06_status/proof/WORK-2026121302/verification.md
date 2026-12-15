@@ -31,6 +31,15 @@ EVIDENCE: verification.md, evidence.json, diff-summary.md
   - Passes `--issue "$ISSUE_ID"`.
   - The Linear triage step now skips and logs an id Linear does not know. Any other Linear error still fails the step, and the job still fails on any lane-authority failure.
 
+## Assertions
+
+- [x] AC1-AC4: `live-schema-parity.yml` pins `supabase/setup-cli` to 3.1.0 with the reason, evidence runs and revisit conditions in a comment; no extension allowlist was added; a test fails if the version is `latest`, missing or not exact (NC1-NC2).
+- [x] AC5: the `workflow_dispatch` run on this branch passed the comparison against production with CLI 3.1.0 (run 49111410295).
+- [x] AC6-AC8: privilege-only status comes from classifying the added migration files, never from a claim in the evidence. The drill receipt replaces the empty-scratch case only for those migrations, and the old requirement stays for every other one. One deviation from AC7's wording: `down script` is not a required case, because the drill records it only when it fails. Any `down script` failure still refuses the receipt (NC14).
+- [x] AC9: each listed check has a negative control that fails when the check is removed (NC3-NC17).
+- [x] AC10-AC11: the lane-authority check admits exactly the lane's own work order, refuses any other, and behaves as before without `--issue` (NC18-NC24).
+- [x] AC12-AC13: the Linear triage step skips only an id Linear does not know (NC25-NC26), and no other workflow, threshold or required context changed.
+
 ## Evidence
 
 AC5: Live Schema Parity `workflow_dispatch` on the lane branch.
