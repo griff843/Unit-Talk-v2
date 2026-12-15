@@ -33,6 +33,16 @@ An earlier presentation run passed 58/59: the pre-existing source scanner matche
 - [x] `pnpm type-check` and `pnpm test` pass at the verified head (inside `pnpm verify:static`, second run, exit 0).
 ## EVIDENCE:
 
+Final acceptance (Claude, 2026-12-15) at `b2faa07d0d26737f4bc457083415fef0699a4469`, the PR head after refreshing over main. This is the commit `evidence.json` binds to.
+
+```text
+head=b2faa07d0d26737f4bc457083415fef0699a4469 behind-main=0 dirty=0
+pnpm test:presentation-cards  exit=0  # tests 59  # pass 59  # fail 0  # skipped 0
+pnpm verify:static            exit=0
+```
+
+Earlier acceptance (2026-12-13), kept as history:
+
 Claude independent exact-head acceptance in the lane worktree at `4bc64eb6199c52f5780f1a2e09bd6a9992de4ba1` (origin branch head identical, clean tree). Static only, per the PM interim rule: no `pnpm verify`, `test:db` or live-DB suite. `pnpm verify:static` runs `pnpm lint`, `pnpm type-check`, `pnpm build` and `pnpm test`.
 
 ```text
@@ -44,7 +54,7 @@ pnpm verify:static (run 2)                exit=0  all suites pass (lint, type-ch
 PR #1932 CI `verify`                      pass
 ```
 
-The run-1 failure is in an unchanged operations test outside this lane's file scope. It reproduced once under full-suite load, passed in isolation, and passed on the full static re-run at the same head, so it is load-sensitive and not caused by this change. It is recorded as a flaky follow-up, not relabelled.
+The run-1 failure is in an unchanged operations test outside this lane's file scope. It failed in the executor's full run and in Claude's run 1, then passed in isolation, in run 2 at the same head, and in the final run above. That pattern suggests load sensitivity; the root cause was not established. It is recorded as a flaky follow-up, not relabelled.
 
 Production dry-run (Claude, SELECT-only via the Supabase connector, PM limits of 2026-12-13): see `dry-run.md` for the verbatim queries, the one documented URL normalization, the input (`dry-run-input.json`, 1,928 rows) and both reports. Resolution only: no image was fetched or validated. Under owner-accepted: 1,299 stored URL candidates on admitted hosts (status `valid-stored`; not validated image coverage), 0 resolved, 629 unresolvable, 0 proposed-for-review; 318 NHL headshots dead-host. Under documented-only: 1,928 unresolvable. The resolvers resolve 0 production rows today because production stores no provider-id mapping; persisting mappings is a separate data-canonical decision (Griff).
 
@@ -67,7 +77,7 @@ PM approval, governed merge, lane finalization and post-merge orchestration reco
 Merge SHA: pending merge
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1932 (branch codex/work-2026121221-art-resolvers)
 
-## Static gate failure: outside this lane
+## Executor's static gate failure (2026-12-13, superseded by the final acceptance above)
 
 ```text
 not ok 2517 - WORK-2026121006: on a PB2 timeout the REAL verify slot is released and its live heartbeat stops writing
@@ -83,4 +93,4 @@ stack: scripts/ops/preflight.test.ts:1736:12
 
 The existing test samples the heartbeat before and after a 400ms timer. The expected advancement was not observed. `git diff origin/main -- scripts/ops/preflight.test.ts scripts/ops/preflight.ts scripts/ops/verify-semaphore.ts` is empty. None of those files imports the new presentation resolver. Root cause and baseline reproducibility were not independently established; this executor does not relabel this failure as a pass or assume it is flaky. Its source and dependencies are outside the allowed file scope and remain untouched. No isolated operations test was run under the binding two-suite restriction.
 
-This is a blocked draft, not a verified review candidate. The final green static gate and verify/closeout executor phases remain incomplete. No merge or lane-finalization authority is claimed.
+At the time, the executor recorded this as a blocked draft with its verify and closeout phases incomplete. The green static gate is now recorded under EVIDENCE:. No merge or lane-finalization authority is claimed.
