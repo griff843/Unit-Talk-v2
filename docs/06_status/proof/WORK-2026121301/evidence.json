@@ -12,7 +12,7 @@
     "current_pr_head_sha": "set-by-ci"
   },
   "static_proof": {
-    "status": "pending_final_ci",
+    "status": "passed_local_static_pending_ci",
     "type_check": "passed",
     "eslint_changed_files": "passed",
     "focused_tests": {
@@ -21,11 +21,18 @@
       "skipped": 0
     },
     "r_level_check": "PASS",
-    "local_verify": "running; writable DB proof is deferred",
+    "local_verify": "exit 1 after verify:static completed successfully; ci:assert-staging refused before DB access",
     "ci_verify": {
       "status": "not_run",
       "run_url": null
-    }
+    },
+    "test_totals": {
+      "passed": 8932,
+      "failed": 0,
+      "skipped": 17,
+      "todo": 1
+    },
+    "verify_static": "passed"
   },
   "readmission_proof": {
     "reader_negative_controls": 52,

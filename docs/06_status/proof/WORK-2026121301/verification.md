@@ -153,7 +153,7 @@ Expanded four-suite result (Linux snapshot and admitted checkout):
 # skipped 0
 ```
 
-Type-check and changed-file ESLint exited 0. Final source tests passed 360/360 with no skips after the intervening-field assertions were added. All 81 mutations were caught. Full static verification and final-head CI remain pending.
+Type-check and changed-file ESLint exited 0. Final source tests passed 360/360 with no skips after the intervening-field assertions were added. All 81 mutations were caught. Full static verification passed; final-head CI remains pending.
 
 Writable DB guard output, exit 1 before database access:
 
@@ -266,6 +266,35 @@ intermediate preflight_token legacy pin: exit=1 CAUGHT; not ok 1 - readmission c
 intermediate created_by record: exit=1 CAUGHT; not ok 1 - readmission cannot change created_by even with a valid record
 intermediate created_by legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change created_by even with a valid legacy pin
 production pin: exit=1 CAUGHT; not ok 1 - readmission production cutoff includes the known full immutable receipts
+```
+
+### Final static gate on review source
+
+`pnpm verify` on the Linux snapshot completed every `verify:static` stage successfully and then exited 1 at `ci:assert-staging`. No static failure occurred. The five changed TypeScript files were compared byte-for-byte against the admitted checkout after verification. The snapshot's only tracked source difference from implementation commit 28846175d was the final lane-link-pr.test.ts in review-test commit 8f5e8389ca1cf57e1e201d543428fabeb9d95692. Proof-only edits do not change the tested runtime or test source.
+
+```text
+TAP totals across static suites
+pass 8932
+fail 0
+skipped 17
+todo 1
+14 command definitions verified
+139 migration files verified with no duplicate versions
+138 forward migration files checked with no findings
+[assert-staging] host=unparseable ref=unidentified expected=xskgrzbteyqdufktjrjx
+[assert-staging] REFUSED: target identity could not be resolved from its URL (host=unparseable). Writable DB verification requires xskgrzbteyqdufktjrjx. Run it through the staging-ci GitHub environment with CI_SUPABASE_* credentials.
+```
+
+The redundant mounted-checkout verify invocation was stopped after the identical-source Linux run completed, because filesystem traversal on the Windows mount was still in early static checks. The mounted focused four-suite run independently passed 360/360. This is a local static pass with live DB deferred, not a green full `pnpm verify`.
+
+Evidence contract: `{"valid":true,"profile":"static","failures":[]}`.
+
+Final R-level result before review publication:
+
+```text
+Verdict: PASS
+Changed files: 10
+Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
 ### Final review handoff
