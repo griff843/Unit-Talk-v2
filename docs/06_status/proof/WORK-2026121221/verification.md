@@ -46,7 +46,7 @@ PR #1932 CI `verify`                      pass
 
 The run-1 failure is in an unchanged operations test outside this lane's file scope. It reproduced once under full-suite load, passed in isolation, and passed on the full static re-run at the same head, so it is load-sensitive and not caused by this change. It is recorded as a flaky follow-up, not relabelled.
 
-Production dry-run (Claude, SELECT-only via the Supabase connector, PM limits of 2026-12-13): see `dry-run.md` for the verbatim queries, the one documented URL normalization, the input (`dry-run-input.json`, 1,928 rows) and both reports. Under owner-accepted: 1,299 valid-stored, 0 resolved, 629 unresolvable, 0 proposed-for-review; 318 NHL headshots dead-host. Under documented-only: 1,928 unresolvable. The resolvers resolve 0 production rows today because production stores no provider-id mapping; persisting mappings is a separate data-canonical decision (Griff).
+Production dry-run (Claude, SELECT-only via the Supabase connector, PM limits of 2026-12-13): see `dry-run.md` for the verbatim queries, the one documented URL normalization, the input (`dry-run-input.json`, 1,928 rows) and both reports. Resolution only: no image was fetched or validated. Under owner-accepted: 1,299 stored URL candidates on admitted hosts (status `valid-stored`; not validated image coverage), 0 resolved, 629 unresolvable, 0 proposed-for-review; 318 NHL headshots dead-host. Under documented-only: 1,928 unresolvable. The resolvers resolve 0 production rows today because production stores no provider-id mapping; persisting mappings is a separate data-canonical decision (Griff).
 
 ## Work-order correction
 

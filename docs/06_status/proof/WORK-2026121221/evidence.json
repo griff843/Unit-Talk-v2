@@ -109,6 +109,7 @@
       "unresolvable": 1928,
       "proposed-for-review": 0,
       "deadHostAbsent": 318
-    }
+    },
+    "interpretation": "Resolution only, using one representative URL per class. valid-stored counts stored URL candidates on admitted hosts; no image was fetched or validated, so this is not validated image coverage."
   }
 }

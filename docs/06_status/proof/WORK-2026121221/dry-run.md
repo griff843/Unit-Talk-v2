@@ -79,6 +79,8 @@ Every row in a class shares that origin, so per-row outcomes are identical to us
 
 ## Result (resolution only; no image fetch or validation was run)
 
+**`valid-stored` is the resolver's status name, not an image check.** It means the row stores a URL on an admitted host: a stored URL *candidate*. No image was fetched, decoded or validated in this dry-run, and the input uses one representative URL per class. The 1,299 is therefore not validated image coverage; some of those URLs may be dead, generic or undersized, and would fall back to the no-art layout at render time.
+
 | Sport | Type | Rows | owner-accepted | documented-only |
 |---|---|---|---|---|
 | MLB | player | 951 | 949 valid-stored, 2 unresolvable | 951 unresolvable |
@@ -96,8 +98,15 @@ Every row in a class shares that origin, so per-row outcomes are identical to us
 
 The resolvers resolve **0** production rows today. This is not a resolver defect. Production stores no provider-id mapping, and the work order forbids deriving one from names, selection text or anything other than a stored mapping.
 
-The 629 rows with no art (318 NHL players, 266 NCAAF teams, 15 WNBA teams, 30 others) gain art only once provider ids are persisted on canonical rows. That persistence is out of scope here. It is a data-canonical change, and production participant writes and backfill are Griff's call.
+The 629 rows with no usable stored URL candidate (318 NHL players, 266 NCAAF teams, 15 WNBA teams, 30 others) can gain an official URL candidate only once provider ids or admitted URLs are persisted on canonical rows. That persistence is out of scope here. It is a data-canonical change, and production participant writes and backfill are Griff's call.
 
 There are no MMA participants in production.
 
-26 of the NBA player rows carry `proofIssue` metadata (proof fixtures). They are counted as stored, because they are canonical rows.
+26 of the NBA player rows carry `proofIssue` metadata (proof fixtures). None stores a headshot URL, so they account for 26 of the 27 unresolvable NBA players. (Corrected 2026-12-15: this line previously said they were counted as stored. The totals are unchanged.) Query, SELECT-only:
+
+```sql
+SELECT (metadata ? 'proofIssue') AS proof_row, (nullif(metadata->>'headshot_url','') IS NOT NULL) AS has_headshot, count(*) n
+FROM participants WHERE participant_type='player' AND upper(coalesce(league,sport))='NBA' GROUP BY 1,2 ORDER BY 1,2;
+```
+
+Result: proof rows 26 without a headshot; other rows 227 with and 1 without.
