@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121519-card-test-deadline",
   "branch": "claude/work-2026121519-card-test-deadline",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "f93394e1e3e40a9671aa1e47e49ba44cef470422",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1939",
   "files_changed": [],
   "file_scope_lock": [
@@ -17,14 +17,22 @@
     "packages/presentation-cards/src/cards.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-15T20:48:59.739Z",
-  "heartbeat_at": "2026-12-15T20:57:45.957Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-15T22:25:22.291Z",
+  "closed_at": "2026-12-15T22:25:22.291Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121519-card-test-deadline.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-15T22:25:19.775Z",
+      "verdict": "pass",
+      "merge_sha": "f93394e1e3e40a9671aa1e47e49ba44cef470422",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
