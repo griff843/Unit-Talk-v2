@@ -148,7 +148,14 @@ jobs:
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned (WORK-2026121302, 2026-12-13): each CLI release boots its own local Postgres
+          # image, and from CLI 3.2.0 that image ships supabase_vault 0.3.2 while production runs
+          # 0.3.1, so every comparison failed with "extensions changed vault.supabase_vault".
+          # Last green: run 43735117728 (CLI 3.1.0, postgres:17.11.0.018); first red: run
+          # 43941254389 (CLI 3.2.0, postgres:17.12.0.000). No extension allowlist: it would also
+          # hide a real vault drift. Revisit when production's supabase_vault changes or 3.1.0
+          # is retired.
+          version: 3.1.0
 
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client

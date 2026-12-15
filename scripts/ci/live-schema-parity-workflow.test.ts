@@ -69,3 +69,41 @@ test('live-schema-parity is non-skippable when required (D-CONST-7 fail-closed g
   );
   assert.ok(failStep, 'enforce-parity-required must contain an `exit 1` fail-closed step');
 });
+
+/**
+ * WORK-2026121302: the Supabase CLI decides which local Postgres image builds the
+ * comparison schema, so an unpinned CLI silently changes what parity compares against.
+ * Returns the problem with a setup-cli version, or null when it is an exact release.
+ */
+function setupCliVersionProblem(version: unknown): string | null {
+  if (version === undefined || version === null || String(version).trim() === '') {
+    return 'supabase/setup-cli has no version';
+  }
+  const value = String(version).trim();
+  if (value === 'latest') return 'supabase/setup-cli version is "latest"';
+  if (!/^\d+\.\d+\.\d+$/u.test(value)) return `supabase/setup-cli version "${value}" is not an exact MAJOR.MINOR.PATCH`;
+  return null;
+}
+
+test('WORK-2026121302: live-schema-parity pins the Supabase CLI to an exact release', () => {
+  const workflow = YAML.parse(fs.readFileSync(workflowPath, 'utf8')) as {
+    jobs?: Record<string, { steps?: Array<Record<string, unknown>> }>;
+  };
+  const setupSteps = Object.values(workflow.jobs ?? {})
+    .flatMap((job) => job.steps ?? [])
+    .filter((step) => String(step.uses ?? '').startsWith('supabase/setup-cli@'));
+  assert.ok(setupSteps.length > 0, 'the workflow installs the Supabase CLI');
+  for (const step of setupSteps) {
+    const version = (step.with as Record<string, unknown> | undefined)?.version;
+    assert.equal(setupCliVersionProblem(version), null, `pinned version required, got ${JSON.stringify(version)}`);
+  }
+});
+
+test('WORK-2026121302: the pin check refuses latest, a missing version and anything but an exact release', () => {
+  for (const bad of [undefined, null, '', '  ', 'latest', '3', '3.1', 'v3.1.0', '3.1.x', '^3.1.0', '3.1.0-beta.1', '>=3.1.0']) {
+    assert.notEqual(setupCliVersionProblem(bad), null, `must refuse ${JSON.stringify(bad)}`);
+  }
+  for (const good of ['3.1.0', '3.5.0', '10.22.333']) {
+    assert.equal(setupCliVersionProblem(good), null, `must accept ${good}`);
+  }
+});

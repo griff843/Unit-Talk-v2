@@ -41,7 +41,14 @@ function main(): void {
             headRef: getFlag(flags, 'head') ?? process.env.HEAD_REF,
           });
     const manifest = loadLaneManifest(lane);
-    const result = validateLaneAuthority({ manifest, changedFiles });
+    // WORK-2026121302: the lane's own work order is admitted only when its issue id is
+    // passed explicitly; without --issue the check is exactly as before.
+    const issueFlag = getFlag(flags, 'issue');
+    const result = validateLaneAuthority({
+      manifest,
+      changedFiles,
+      ...(issueFlag !== undefined ? { issueId: issueFlag } : {}),
+    });
 
     if (json) {
       emitJson({
