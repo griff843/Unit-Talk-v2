@@ -2,64 +2,70 @@
 
 **Status:** RATIFIED  
 **Authority:** Runtime (`apps/api/src/recap-service.ts`)  
-**Updated:** 2026-04-03
+**Updated:** 2026-12-12 (WORK-2026121254: US Eastern schedule)
 
 ---
 
 ## 1. Timezone Authority
 
-All recap window computation is in **UTC**. There is no ET offset in the runtime.
+All recap triggers and window boundaries are evaluated in **US Eastern time** (`America/New_York`). DST is handled: Eastern is UTC-5 under EST and UTC-4 under EDT. This was set by WORK-2026121254 (owner intent, 2026-12-12) and replaces the earlier fixed-UTC schedule.
 
-- Window boundaries: `Date.UTC(...)` — pure UTC midnight anchors
-- Trigger detection: `now.getUTCHours()`, `now.getUTCDay()`, `now.getUTCDate()`
-- Labels: formatted with `timeZone: 'UTC'`
+- **Trigger detection:** `detectDueRecapPeriods(now)` in `recap-scheduler.ts`. It reads the ET wall clock through `Intl` (`getEasternParts`).
+- **Window boundaries:** `getRecapWindow(period, now)` in `recap-service.ts`. Every boundary falls at **11:00 ET** (`RECAP_WINDOW_BOUNDARY_HOUR_ET`). That is 16:00Z under EST and 15:00Z under EDT.
+- **Labels:** ET calendar dates.
 
-**Implication:** A "daily" recap triggered at 11:00 UTC covers UTC midnight-to-midnight, which is 7:00 AM ET / 6:00 AM CT the prior day to the same time today. Do not document this as an ET-anchored window.
+**Why 11:00 ET and not midnight:**
+- The boundary matches the daily post time, so a daily recap covers exactly the settlements recorded since the previous daily post.
+- A late game settled in the evening, say at 23:30 ET, lands in the next morning's daily recap. A UTC-midnight boundary (7 PM ET under EST) used to push evening settlements one day late.
 
 ---
 
 ## 2. Cadence and Trigger Schedule
 
-The recap scheduler calls `detectRecapCollision(now)` every minute. It fires a recap when:
+The scheduler ticks every minute. Each period posts at its own slot, as its own recap. No period replaces another, and there is no `combined` recap.
 
-| UTC time | UTC day / date | Recap type |
-|----------|---------------|-----------|
-| 11:00 UTC | Any weekday except Mon | `daily` |
-| 11:00 UTC | Monday (not 1st Mon of month) | `weekly` |
-| 11:00 UTC | 1st of month (not a Monday) | `monthly` |
-| 11:00 UTC | 1st Monday of month (date ≤ 7) | `combined` (weekly + monthly) |
+| Recap | Posts at (ET) | Constant |
+|-------|---------------|----------|
+| `daily` | 11:00 every day, Mondays and the 1st included | `RECAP_DAILY_POST_HOUR_ET` |
+| `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (owner: tentative, change here only) |
+| `monthly` | 11:00 on the 1st of the month | `RECAP_MONTHLY_POST_HOUR_ET` |
 
-Outside of 11:00 UTC exactly, `detectRecapCollision` returns `'none'` — no recap fires.
+- A Monday has two posts: the daily at 11:00 and the weekly at 18:00.
+- The 1st of a month has the daily and the monthly at 11:00, posted separately.
+- Outside these minutes nothing fires.
+- On a DST change day the slot is still the ET wall-clock hour. DST changes at 02:00 ET, never at a recap hour.
+
+**Startup catch-up:**
+- `checkForMissedRecaps` finds the latest ET slot at or before now for each period (`findLatestTriggerForPeriod`).
+- It posts that window if it has not been posted yet.
+- Only the latest window per period is caught up.
 
 ---
 
 ## 3. Window Definitions
 
+Every window is `[startsAt, endsAt)` on settlement `created_at`, with both bounds at 11:00 ET. `getRecapWindow(period, now)` returns the window that closed most recently at or before `now`.
+
 ### Daily
 
-- `startsAt`: current UTC midnight − 24 hours
-- `endsAt`: current UTC midnight
-- Covers: the prior calendar day in UTC
-- Label: `Daily Recap - <Month Day>`
+- `startsAt`: the previous day at 11:00 ET
+- `endsAt`: today at 11:00 ET
+- Length: 24h. It is 23h on the spring-forward day and 25h on the fall-back day.
+- Label: `Daily Recap - <Month Day>`, where the day is the ET date of `startsAt`.
 
 ### Weekly
 
-- Week start: Monday UTC midnight (Sunday = day 0 → offset 6; Monday = day 1 → offset 0)
-- `startsAt`: the Monday one week before current week's Monday
-- `endsAt`: current week's Monday UTC midnight
-- Covers: Mon–Sun of the prior full week (inclusive start, exclusive end)
+- `startsAt`: the previous Monday at 11:00 ET
+- `endsAt`: this Monday at 11:00 ET. The weekly posts at 18:00 the same Monday.
+- The window is exactly the union of that week's seven daily windows: no gap, no overlap.
 - Label: `Weekly Recap - <Mon Day>-<Sun Day>`
 
 ### Monthly
 
-- `startsAt`: first day of the prior calendar month (UTC)
-- `endsAt`: first day of the current calendar month (UTC)
-- Covers: the entire prior calendar month
+- `startsAt`: the 1st of the previous ET month at 11:00 ET
+- `endsAt`: the 1st of this ET month at 11:00 ET
+- The window is exactly the union of that month's daily windows.
 - Label: `Monthly Recap - <Month Year>`
-
-### Combined (weekly + monthly collision)
-
-When the first Monday of a month falls exactly on the 1st, `detectRecapCollision` returns `'combined'`. The caller must post both a weekly and a monthly recap. Each recap uses its own idempotency key and is posted independently.
 
 ---
 
@@ -70,6 +76,8 @@ A settlement record is included in a recap window if and only if:
 1. `status = 'settled'`
 2. `result IN ('win', 'loss', 'push')` — voids and other statuses are excluded
 3. `created_at >= startsAt AND created_at < endsAt`
+
+Recap eligibility guards (Track Only, member-visible audience, human-capper recap gate, stake required) are applied after this window filter; see `computeRecapSummary`.
 
 Up to 5,000 most recent settlement records are scanned per recap computation (`RECENT_SETTLEMENT_LIMIT = 5_000`). If the window has 0 qualifying settlements, the recap is skipped (`ok: false, reason: 'no settled picks in window'`).
 
@@ -128,6 +136,27 @@ recap:<period>:<channel>:<windowEndsAt>
 If an outbox row already exists with `status = 'sent'` for this key, the recap service returns `ok: true, postsCount: 0` without re-posting.
 
 If a row exists in `pending` or `processing`, it is reused rather than creating a duplicate.
+
+### Scheduler dedup (`system_runs`)
+
+- **What is recorded.** Each scheduled post records a `system_runs` row: `run_type = 'recap.post'`, `details {period, windowEndsAt, windowStartsAt, outcome}`. `outcome` is `posted`, `no_settled_picks` or `skipped_delivery_stop`; the last also records `excludedByDeliveryStop`, the number of picks left out.
+- **Where the decision is made.** Before posting, the tick and the startup catch-up both call `resolveRecapPostPlan` in `recap-scheduler.ts`.
+- **Delivery stop.** A window that comes due while the stop is on is recorded as finished. Releasing the stop later never publishes that window. Each period decides separately: a pick left out of a daily can still appear in the weekly or monthly, if the stop is off when that recap comes due. The scheduler logs `picks_excluded_by_delivery_stop` so that it does not read as a quiet day.
+- **Steady state.** A window is skipped when a succeeded run with the same `period` and `windowEndsAt` exists.
+
+**UTC-to-ET transition (WORK-2026121254).**
+- **The problem.** Under the UTC schedule, windows ended at UTC midnight. Those keys never equal an ET key, because 11:00 ET is 15:00Z or 16:00Z. Exact-key dedup alone would therefore re-post settlements a UTC-era recap had already published.
+- **The rule.** Let L be the latest recorded `windowEndsAt` for the period, and [S, E) the nominal ET window.
+
+  | Case | Action |
+  |---|---|
+  | L ≥ E | Skip: already covered. |
+  | S < L < E | Skip. This only happens across the cutover, and it prevents double counting. The remainder [L, E) is carried by the next window, unless the delivery stop applies (see below). |
+  | L < S, L is a UTC-midnight key, and S − L ≤ one window length | Post [L, E) instead of [S, E), so the UTC-era tail is not dropped. This is a one-time bridged window, and its label names the extra day. |
+  | Otherwise | Post the nominal window. |
+- **Delivery stop at the changeover.** If S < L < E and the stop holds back any settled pick in [L, E) when the window comes due, [L, E) is recorded as `skipped_delivery_stop` and the next window starts at E. Every pick in [L, E) is dropped, including any the stop does not cover. The scheduler logs `changeover_window_dropped` with the window and the number of picks, without pick contents.
+- **Outbox evidence.** The scheduler posts first and writes `system_runs` afterwards, so a crash in between leaves a published recap with no run row. A UTC-era outbox row for the window's start or end date therefore also counts towards L, unless it is a known failure (`dead_letter`, or `pending` with a recorded error).
+- **When it stops.** Once one ET window is recorded for a period, L equals S and the transition cases cannot fire again.
 
 ---
 
