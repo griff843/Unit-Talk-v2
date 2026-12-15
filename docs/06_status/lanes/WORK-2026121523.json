@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121523",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121523-register-work-orders",
+  "branch": "claude/work-2026121523-register-work-orders",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121511.md",
+    ".ops/work/WORK-2026121512.md",
+    ".ops/work/WORK-2026121515.md",
+    ".ops/work/WORK-2026121516.md",
+    ".ops/work/WORK-2026121520.md",
+    ".ops/work/WORK-2026121523.md",
+    "docs/06_status/proof/WORK-2026121523/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121523/verification.md"
+  ],
+  "expected_proof_paths": [],
+  "status": "started",
+  "started_at": "2026-12-15T22:33:58.546Z",
+  "heartbeat_at": "2026-12-15T22:33:58.546Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121523-register-work-orders.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121523-register-work-orders",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
