@@ -62,4 +62,4 @@ The first `verify:static` run failed because the new test file was not wired int
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1935

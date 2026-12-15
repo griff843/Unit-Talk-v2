@@ -5,6 +5,8 @@
   "lane_type": "runtime",
   "proof_profile": "app-runtime",
   "status": "ready_for_review",
+  "pr_number": 1935,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1935",
   "sha_binding": {
     "merge_sha": null,
     "verified_source_sha": "42dce12adca41235f666f2b0bda3d396a3363aac",
@@ -153,5 +155,5 @@
       "note": "Enforced by the CI-produced ci-db-proof-receipt/v2. Not run locally."
     }
   },
-  "generated_at": "2026-12-15T15:52:26.219920+00:00"
+  "generated_at": "2026-12-15T15:54:02.717279+00:00"
 }

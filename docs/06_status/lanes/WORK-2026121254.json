@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121254-recap-eastern-time",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1935",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026121254.md",
@@ -27,9 +27,9 @@
     "docs/06_status/proof/WORK-2026121254/evidence.json",
     "docs/06_status/proof/WORK-2026121254/verification.md"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-15T15:44:04.404Z",
-  "heartbeat_at": "2026-12-15T15:44:04.404Z",
+  "heartbeat_at": "2026-12-15T15:53:45.182Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121254-recap-eastern-time.json",
