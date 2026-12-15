@@ -1,0 +1,91 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121302",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "6311b256e526e7030e664362bf863334b98fe420",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "source_sha",
+    "bound_at": "2026-12-15T16:13:22.472Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS"
+    },
+    "lint": {
+      "command": "pnpm exec eslint (the six changed TypeScript files)",
+      "status": "PASS"
+    },
+    "focused_tests": [
+      {
+        "command": "npx tsx --test scripts/ci/live-schema-parity-workflow.test.ts",
+        "status": "PASS",
+        "tests": 4,
+        "pass": 4,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/proof-schema.test.ts",
+        "status": "PASS",
+        "tests": 120,
+        "pass": 120,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/lane-contract.test.ts",
+        "status": "PASS",
+        "tests": 21,
+        "pass": 21,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ci/temp-workspace-cleanup-guard.test.ts",
+        "status": "PASS",
+        "tests": 8,
+        "pass": 8,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/lane-start.test.ts",
+        "status": "PASS",
+        "tests": 84,
+        "pass": 84,
+        "failures": 0
+      }
+    ],
+    "ci_suite": {
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 152684606593, run 49583875439 attempt 1)",
+      "status": "PASS",
+      "tests": 4071,
+      "pass": 4057,
+      "failures": 0,
+      "skipped": 14
+    },
+    "mutation": {
+      "status": "PASS",
+      "killed": 26,
+      "survived": 0,
+      "note": "NC1-NC2 CLI pin and pin check; NC3-NC5 classifier gate (every added migration valid, added .sql only, non-file contents records fail closed); NC6 and NC8-NC12 each of the six drill cases required, NC7 required cases match the producer's pass cases; NC13-NC15 receipt PASS and ids, any failing case, every migration named; NC16-NC17 empty-scratch kept otherwise and unchanged without a receipt; NC18-NC24 own work order (admitted, exact path only, unchanged without --issue, forbidden wins, malformed id, workflow and CLI forward --issue); NC25-NC26 Linear triage skip only for an unknown id. Each target test failed under its mutation; files restored, worktree diff hash unchanged."
+    },
+    "not_run_locally": "pnpm verify and full pnpm test: the worktree holds local.env (live credentials), so the full suite is taken from CI verify on the exact head."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "CI and proof tooling only (workflow CLI pin, proof-schema validation profile, lane authority, Linear triage step); no database, worker, API or delivery surface. The AC5 Live Schema Parity dispatch (run 49111410295, CLI 3.1.0, drift gate PASS) read production schema metadata through the existing workflow; nothing was written.",
+    "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is written",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49583875439",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49583875439/job/152684606593",
+    "receipts": [
+      "verify-receipt fresh: PASS, run 49583875439 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs",
+      "verify-receipt upgrade: PASS, run 49583875439 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs"
+    ]
+  }
+}
