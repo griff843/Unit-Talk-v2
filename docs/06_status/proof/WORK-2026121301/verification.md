@@ -128,7 +128,7 @@ Live DB testing remains deferred to an authorized isolated target. No staging or
 
 ## Resumed executor verification (2026-12-15)
 
-Review-test commit: 8f5e8389ca1cf57e1e201d543428fabeb9d95692. Runtime implementation remains 28846175d9d78120a79b9abc83c2ee9563d6ea5c. Added a dated post-cutoff forgery and exercised all eight fixed fields through both recorded and pinned paths, including intervening edits that are restored later. No manifest was edited.
+Review-test commit: 8f5e8389ca1cf57e1e201d543428fabeb9d95692. Runtime implementation remains 28846175d9d78120a79b9abc83c2ee9563d6ea5c. Added a dated post-cutoff forgery and exercised all eight fixed fields through both recorded and pinned paths, including intervening edits that are restored later. No historical manifest was edited by hand.
 
 The Linux snapshot has exactly one tracked difference from implementation commit 28846175d: lane-link-pr.test.ts, byte-for-byte the admitted checkout's test file. All five runtime and test files are checked against the admitted checkout.
 
@@ -296,6 +296,16 @@ Verdict: PASS
 Changed files: 10
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
+
+### Native draft binding
+
+The automatic Lane PR Binding workflow failed at startup: https://github.com/griff843/Unit-Talk-v2/actions/runs/49444384491 . Its four preceding runs also report startup_failure; no workflow change is in this issue's scope. The existing validated admission token was absent in this reconstructed worktree. `mirrorPreflightTokenToWorktree` copied the original token from the control checkout without changing it; `pnpm ops:lane-link-pr -- --issue WORK-2026121301 --branch codex/work-2026121301-readmission-closeout --base main --pr https://github.com/griff843/Unit-Talk-v2/pull/1934` then emitted:
+
+```json
+{"ok":true,"code":"lane_linked","issue_id":"WORK-2026121301","pr_url":"https://github.com/griff843/Unit-Talk-v2/pull/1934","status":"in_review","preflight_recovered":false}
+```
+
+Only native `pr_url`, `status` and `heartbeat_at` changed. Immutable identity fields and historical manifests were not edited. The PR is a draft; `in_review` records its binding, not PM approval. CI's Executor Result Validator correctly refuses the absent wrapper-owned attestation while this child is running, and close eligibility correctly refuses the not-yet-written model-routing sidecar. Neither gate is bypassed.
 
 ### Final review handoff
 

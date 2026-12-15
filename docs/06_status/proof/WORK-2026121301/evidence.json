@@ -69,5 +69,12 @@
   },
   "generated_at": "2026-12-15T02:05:43.270510+00:00",
   "pr_number": 1934,
-  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1934"
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1934",
+  "native_pr_binding": {
+    "status": "linked_by_ops_lane_link_pr",
+    "preflight_recovered": false,
+    "automatic_workflow": "startup_failure",
+    "automatic_workflow_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49444384491",
+    "token_mirror": "original control-checkout admission token copied by mirrorPreflightTokenToWorktree, unchanged"
+  }
 }
