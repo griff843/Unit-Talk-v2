@@ -4,12 +4,14 @@
   "tier": "T1",
   "lane_type": "governance",
   "proof_profile": "static",
-  "status": "pre_merge",
+  "status": "merged",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "a7f776b7441fdb0d8e9f9cc94419cd09e81293d7",
     "verified_source_sha": "8f5e8389ca1cf57e1e201d543428fabeb9d95692",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-15T14:59:13.092Z"
   },
   "static_proof": {
     "status": "passed_local_static_pending_ci",

@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026121301
 
-MERGE_SHA: pending merge
+MERGE_SHA: a7f776b7441fdb0d8e9f9cc94419cd09e81293d7
 
 | File | Change |
 |---|---|
@@ -14,5 +14,5 @@ The native lane manifest, sync record and proof files are control metadata. Thei
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `a7f776b7441fdb0d8e9f9cc94419cd09e81293d7`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1934

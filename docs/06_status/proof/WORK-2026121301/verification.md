@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121301
 
-MERGE_SHA: pending merge
+MERGE_SHA: a7f776b7441fdb0d8e9f9cc94419cd09e81293d7
 
 Issue: WORK-2026121301
 Tier: T1
@@ -313,5 +313,5 @@ Only native `pr_url`, `status` and `heartbeat_at` changed. Immutable identity fi
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `a7f776b7441fdb0d8e9f9cc94419cd09e81293d7`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1934
