@@ -26,14 +26,24 @@
     "docs/06_status/proof/WORK-2026121302/evidence.json",
     "docs/06_status/proof/WORK-2026121302/verification.md"
   ],
-  "status": "in_review",
+  "status": "blocked",
   "started_at": "2026-12-13T12:08:52.157Z",
   "heartbeat_at": "2026-12-13T12:50:12.029Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121302-schema-parity-evidence-unblock.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-15T17:13:00.100Z",
+      "verdict": "fail",
+      "merge_sha": null,
+      "failures": [
+        "heartbeat_at 52.4h old — exceeded 24h stranded threshold"
+      ],
+      "runner": "ops:reconcile"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
