@@ -7,7 +7,7 @@
   "worktree_path": "/home/user/Unit-Talk-v2/.out/worktrees/claude__work-2026121501-sgo-historical-lines",
   "branch": "claude/work-2026121501-sgo-historical-lines",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "bcaeede71d124cc06d95e02b39397a35bf22c23a",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1937",
   "files_changed": [],
   "file_scope_lock": [
@@ -22,14 +22,22 @@
     "docs/06_status/proof/WORK-2026121501/evidence.json",
     "docs/06_status/proof/WORK-2026121501/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-15T16:18:10.384Z",
-  "heartbeat_at": "2026-12-15T16:35:39.464Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-15T17:50:28.961Z",
+  "closed_at": "2026-12-15T17:50:28.961Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121501-sgo-historical-lines.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-15T17:50:27.021Z",
+      "verdict": "pass",
+      "merge_sha": "bcaeede71d124cc06d95e02b39397a35bf22c23a",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

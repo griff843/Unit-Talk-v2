@@ -8,10 +8,12 @@
   "pr_number": 1937,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1937",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "bcaeede71d124cc06d95e02b39397a35bf22c23a",
     "verified_source_sha": "36dad3895b4aedd0cdc19ebd54de766f99c1e007",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-15T17:50:25.116Z"
   },
   "source_sha256": {
     "apps/ingestor/src/sgo-fetcher.ts": "30045cc18852bab00e90bafe6c4a84d1f20ce6c8a1e5900a9b0db4000905f67f",

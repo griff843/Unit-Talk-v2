@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121501
 
-MERGE_SHA: pending merge
+MERGE_SHA: bcaeede71d124cc06d95e02b39397a35bf22c23a
 
 Issue: WORK-2026121501
 Tier: T2
@@ -74,5 +74,5 @@ Read-only query on hosted staging `xskgrzbteyqdufktjrjx` (not production), 2026-
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `bcaeede71d124cc06d95e02b39397a35bf22c23a`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1937
