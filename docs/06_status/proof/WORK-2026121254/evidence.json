@@ -9,18 +9,19 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1935",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "42dce12adca41235f666f2b0bda3d396a3363aac",
+    "verified_source_sha": "e1fc4660440b738474053c263b6527b084536dcd",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
   "source_sha256": {
     "apps/api/src/recap-scheduler.ts": "9aa7c2dfd3ef886c75ffe0ced82229848f6c0c5a6c6fda6fbd7f2af18bf04919",
     "apps/api/src/recap-service.ts": "b5c83440bafc5fb6bfb8633938033e1b6c9647e7182802706373ce6b02b886cd",
-    "apps/api/src/recap-service.test.ts": "77f3c866dc1de73e1b02fa3a10c01db10ac7edb93539c60859eace85d9eb1595"
+    "apps/api/src/recap-service.test.ts": "77f3c866dc1de73e1b02fa3a10c01db10ac7edb93539c60859eace85d9eb1595",
+    "apps/api/src/server.test.ts": "0eaa2f35299929ddc4f790091764e93c13b79eeff92acd3fd476eebd3849c6fa"
   },
   "static_proof": {
     "status": "PASS",
-    "head_sha": "42dce12adca41235f666f2b0bda3d396a3363aac",
+    "head_sha": "e1fc4660440b738474053c263b6527b084536dcd",
     "command": "pnpm verify:static",
     "exit_code": 0,
     "test_totals": {
@@ -53,6 +54,35 @@
         "Monday daily dropped",
         "old outbox evidence ignored"
       ]
+    },
+    "time_of_day": {
+      "status": "PASS",
+      "files": 38,
+      "clock_times": [
+        "2026-12-15T05:30:00Z",
+        "2026-12-15T15:55:00Z",
+        "2026-12-15T15:59:55Z",
+        "2026-12-15T16:05:00Z",
+        "2026-12-15T23:59:50Z",
+        "2026-12-16T04:59:50Z",
+        "2026-12-21T16:05:00Z",
+        "2026-12-21T23:05:00Z",
+        "2027-01-01T15:55:00Z",
+        "2027-01-01T16:05:00Z",
+        "2027-03-14T06:59:55Z",
+        "2027-03-14T14:55:00Z",
+        "2027-03-14T15:05:00Z",
+        "2027-07-06T15:05:00Z",
+        "2026-11-01T15:55:00Z",
+        "2026-11-01T16:05:00Z"
+      ],
+      "each_run": {
+        "tests": 909,
+        "pass": 907,
+        "fail": 0,
+        "skipped": 2
+      },
+      "reproduced_before_fix": "server.test.ts recap-route tests: 3 of 3 pass at 10:55 ET, 2 of 3 fail at 11:05 ET"
     }
   },
   "runtime_proof": {
