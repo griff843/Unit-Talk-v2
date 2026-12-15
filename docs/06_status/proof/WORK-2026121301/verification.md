@@ -4,7 +4,7 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026121301
 Tier: T1
-result: not_run
+result: pending_final_ci
 
 Implementation commit: 28846175d9d78120a79b9abc83c2ee9563d6ea5c
 
@@ -126,7 +126,153 @@ todo 1
 
 Live DB testing remains deferred to an authorized isolated target. No staging or production write was attempted. This is evidence of the static pass only. The final PR head requires independent CI.
 
+## Resumed executor verification (2026-12-15)
+
+Review-test commit: 8f5e8389ca1cf57e1e201d543428fabeb9d95692. Runtime implementation remains 28846175d9d78120a79b9abc83c2ee9563d6ea5c. Added a dated post-cutoff forgery and exercised all eight fixed fields through both recorded and pinned paths, including intervening edits that are restored later. No manifest was edited.
+
+The Linux snapshot has exactly one tracked difference from implementation commit 28846175d: lane-link-pr.test.ts, byte-for-byte the admitted checkout's test file. All five runtime and test files are checked against the admitted checkout.
+
+Commands:
+
+```bash
+pnpm exec tsx --test scripts/ops/lane-link-pr.test.ts scripts/ops/lane-start.test.ts scripts/ops/historical-closeout.test.ts scripts/ops/lane-close.test.ts
+pnpm type-check
+pnpm exec eslint scripts/ops/lane-link-pr.ts scripts/ops/lane-link-pr.test.ts scripts/ops/lane-start.ts scripts/ops/lane-start.test.ts scripts/ops/shared.ts
+pnpm verify
+pnpm test:db
+pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
+```
+
+Expanded four-suite result (Linux snapshot and admitted checkout):
+
+```text
+1..360
+# tests 360
+# pass 360
+# fail 0
+# skipped 0
+```
+
+Type-check and changed-file ESLint exited 0. Final source tests passed 360/360 with no skips after the intervening-field assertions were added. All 81 mutations were caught. Full static verification and final-head CI remain pending.
+
+Writable DB guard output, exit 1 before database access:
+
+```text
+[assert-staging] host=unparseable ref=unidentified expected=xskgrzbteyqdufktjrjx
+[assert-staging] REFUSED: target identity could not be resolved from its URL (host=unparseable). Writable DB verification requires xskgrzbteyqdufktjrjx. Run it through the staging-ci GitHub environment with CI_SUPABASE_* credentials.
+```
+
+### Historical branch-head dry check
+
+The immutable branch head itself lacks the original deferral. The unchanged historical-closeout reader restores that obligation in memory from the introduction blob, after independent GitHub merged-PR identity checks; then the immutable-evidence reader verifies it. Running the low-level reader on the unhydrated blob correctly still refuses the missing deferral. No file write, token recreation, close, dispatch or finalization occurred.
+
+```text
+WORK-2026102205 branch head: 44cf6556772b179cd361548659ce1291f10ccbb6
+WITHOUT FIX: Error: Immutable preflight evidence does not match current lane identity at worktree_path
+HISTORICAL RECOVERY: {"source_commit":"0d805919fa3916a6a98e49796786cc8a770d0a46","head_sha":"44cf6556772b179cd361548659ce1291f10ccbb6","merge_sha":"7b287649dc97cf1c480740b091071358a8fe8864","token_recreated":false}
+RESTORED OBLIGATION: deferred_to_ci
+WITH FIX: {"sourceCommit":"0d805919fa3916a6a98e49796786cc8a770d0a46","t1LiveDbPrecondition":"deferred_to_ci"}
+WITHOUT LEGACY PINS: Error: Immutable preflight evidence does not match current lane identity at started_at / readmission_history (worktree_path, started_at): unrecorded readmission
+```
+
+### Expanded mutation receipts
+
+Each control writes a disposable source copy, runs `tsx --test --test-name-pattern=<target>`, and requires exit 1 plus a named `not ok` result. The reader controls disable one predicate (or the proof invocation for an entire traversal path); fixed-field controls remove the field from the identity list. The writer controls disable append/carry-forward or substitute previous identity values. Schema controls remove each required-value predicate. The admitted source is untouched.
+
+```text
+accepts two continuous: exit=1 CAUGHT; not ok 1 - readmission accepts two continuous recorded transitions followed by ordinary PR binding
+accepts recorded drift limited to started_at: exit=1 CAUGHT; not ok 1 - readmission accepts recorded drift limited to started_at
+accepts recorded drift limited to worktree_path: exit=1 CAUGHT; not ok 1 - readmission accepts recorded drift limited to worktree_path
+legacy acceptance: exit=1 CAUGHT; not ok 1 - readmission accepts only the exact pinned legacy commit even with a backdated commit time
+unpinned backdated: exit=1 CAUGHT; not ok 1 - readmission accepts only the exact pinned legacy commit even with a backdated commit time
+unpinned after cutoff: exit=1 CAUGHT; not ok 1 - readmission refuses an unlisted exact legacy shape created after the frozen cutoff
+issue_id record: exit=1 CAUGHT; not ok 1 - readmission cannot change issue_id even with a valid record
+issue_id legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change issue_id even with a valid legacy pin
+lane_type record: exit=1 CAUGHT; not ok 1 - readmission cannot change lane_type even with a valid record
+lane_type legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change lane_type even with a valid legacy pin
+executor record: exit=1 CAUGHT; not ok 1 - readmission cannot change executor even with a valid record
+executor legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change executor even with a valid legacy pin
+tier record: exit=1 CAUGHT; not ok 1 - readmission cannot change tier even with a valid record
+tier legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change tier even with a valid legacy pin
+branch record: exit=1 CAUGHT; not ok 1 - readmission cannot change branch even with a valid record
+branch legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change branch even with a valid legacy pin
+base_branch record: exit=1 CAUGHT; not ok 1 - readmission cannot change base_branch even with a valid record
+base_branch legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change base_branch even with a valid legacy pin
+preflight_token record: exit=1 CAUGHT; not ok 1 - readmission cannot change preflight_token even with a valid record
+preflight_token legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change preflight_token even with a valid legacy pin
+created_by record: exit=1 CAUGHT; not ok 1 - readmission cannot change created_by even with a valid record
+created_by legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change created_by even with a valid legacy pin
+chain first path: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: first path
+chain first time: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: first time
+chain gap: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: gap
+chain lost prefix: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: lost prefix
+chain altered prefix: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: altered prefix
+chain last path: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: last path
+chain last time: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: last time
+chain wrong head: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: wrong head
+chain wrong PR: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: wrong PR
+chain wrong readmission time: exit=1 CAUGHT; not ok 1 - readmission refuses broken recorded chain: wrong readmission time
+other lane: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with other lane
+wrong parent: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with wrong parent
+duplicate parent: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with duplicate parent
+fake prefix: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with fake prefix
+missing PR: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with missing PR
+zero PR: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with zero PR
+wrong status: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with wrong status
+bound PR: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with bound PR
+nonempty commit: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with nonempty commit
+stale heartbeat: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with stale heartbeat
+changed files: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with changed files
+active blocker: exit=1 CAUGHT; not ok 1 - readmission rejects pinned metadata with active blocker
+pin changed a different commit: exit=1 CAUGHT; not ok 1 - readmission a later pinned lookalike cannot legitimize an earlier unpinned change
+retroactive history: exit=1 CAUGHT; not ok 1 - readmission rejects a retroactive history change without an identity transition
+unexplained started_at: exit=1 CAUGHT; not ok 1 - readmission refuses unexplained started_at
+unexplained worktree_path: exit=1 CAUGHT; not ok 1 - readmission refuses unexplained worktree_path
+later edit or reversion: exit=1 CAUGHT; not ok 1 - readmission rejects later edits even when a subsequent commit reverses them
+reset recorded: exit=1 CAUGHT; not ok 1 - readmission refuses a complete identity reset after recorded drift
+reset unpinned: exit=1 CAUGHT; not ok 1 - readmission refuses a complete identity reset after unpinned drift
+unparsable post-image: exit=1 CAUGHT; not ok 1 - readmission refuses an unreadable intermediate manifest even if the final blob parses
+writer append: exit=1 CAUGHT; not ok 1 - readmission appends to preserved branch history (prior count 0)
+writer carry-forward: exit=1 CAUGHT; not ok 1 - readmission appends to preserved branch history (prior count 1)
+writer prior path: exit=1 CAUGHT; not ok 1 - readmission appends to preserved branch history (prior count 0)
+writer prior time: exit=1 CAUGHT; not ok 1 - readmission appends to preserved branch history (prior count 0)
+validator hook: exit=1 CAUGHT; not ok 1 - readmission appends to preserved branch history (prior count 0)
+schema readmitted timestamp: exit=1 CAUGHT; not ok 1 - readmission schema requires each identity field, full SHA and positive integer PR
+schema previous timestamp: exit=1 CAUGHT; not ok 1 - readmission schema requires each identity field, full SHA and positive integer PR
+schema new timestamp: exit=1 CAUGHT; not ok 1 - readmission schema requires each identity field, full SHA and positive integer PR
+schema previous path: exit=1 CAUGHT; not ok 1 - readmission schema requires each identity field, full SHA and positive integer PR
+schema new path: exit=1 CAUGHT; not ok 1 - readmission schema requires each identity field, full SHA and positive integer PR
+schema SHA: exit=1 CAUGHT; not ok 1 - readmission schema requires each identity field, full SHA and positive integer PR
+schema PR: exit=1 CAUGHT; not ok 1 - readmission schema requires each identity field, full SHA and positive integer PR
+```
+
+Additional controls selectively remove only the intervening-commit fixed-field check (the endpoint check stays enabled), and remove one known production pin:
+
+```text
+intermediate issue_id record: exit=1 CAUGHT; not ok 1 - readmission cannot change issue_id even with a valid record
+intermediate issue_id legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change issue_id even with a valid legacy pin
+intermediate lane_type record: exit=1 CAUGHT; not ok 1 - readmission cannot change lane_type even with a valid record
+intermediate lane_type legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change lane_type even with a valid legacy pin
+intermediate executor record: exit=1 CAUGHT; not ok 1 - readmission cannot change executor even with a valid record
+intermediate executor legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change executor even with a valid legacy pin
+intermediate tier record: exit=1 CAUGHT; not ok 1 - readmission cannot change tier even with a valid record
+intermediate tier legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change tier even with a valid legacy pin
+intermediate branch record: exit=1 CAUGHT; not ok 1 - readmission cannot change branch even with a valid record
+intermediate branch legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change branch even with a valid legacy pin
+intermediate base_branch record: exit=1 CAUGHT; not ok 1 - readmission cannot change base_branch even with a valid record
+intermediate base_branch legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change base_branch even with a valid legacy pin
+intermediate preflight_token record: exit=1 CAUGHT; not ok 1 - readmission cannot change preflight_token even with a valid record
+intermediate preflight_token legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change preflight_token even with a valid legacy pin
+intermediate created_by record: exit=1 CAUGHT; not ok 1 - readmission cannot change created_by even with a valid record
+intermediate created_by legacy pin: exit=1 CAUGHT; not ok 1 - readmission cannot change created_by even with a valid legacy pin
+production pin: exit=1 CAUGHT; not ok 1 - readmission production cutoff includes the known full immutable receipts
+```
+
+### Final review handoff
+
+`model-routing.json` is written, committed and pushed by the outer codex-exec wrapper after this child returns (scripts/ops/codex-exec.ts:1395). The child does not manufacture telemetry or publish a READY_FOR_REVIEW attestation. The wrapper must preserve its measured provenance and rerun/confirm final-head CI. PM approval, merge, lane finalization, orchestration reconciliation, and the #1776 post-merge dispatch remain pending.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: pending creation
