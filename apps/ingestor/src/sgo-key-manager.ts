@@ -1,5 +1,6 @@
 import type { AppEnv } from '@unit-talk/config';
 import { fetchSGOAccountUsage, type SGOAccountUsage } from './sgo-fetcher.js';
+import { trackSent, type SgoUsageBudget } from './sgo-usage-budget.js';
 
 export interface SgoApiKeyCandidate {
   apiKey: string;
@@ -12,6 +13,8 @@ export interface SgoApiKeyProbe {
   tag: string;
   status: 'active' | 'invalid' | 'error';
   reason?: string;
+  /** True when our own budget refused or delayed the probe, so SGO never saw it. */
+  notSent?: boolean;
   usage?: {
     plan: string | null;
     objectsUsed: number | null;
@@ -27,6 +30,8 @@ export async function resolveActiveSgoApiKey(
   options: {
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
+    /** Each probe is a charged request. Required when probing the live API. */
+    budget?: SgoUsageBudget;
   } = {},
 ): Promise<{
   active: SgoApiKeyCandidate | null;
@@ -35,9 +40,14 @@ export async function resolveActiveSgoApiKey(
   const probes: SgoApiKeyProbe[] = [];
 
   for (const candidate of candidates) {
+    const tracked = options.budget ? trackSent(options.fetchImpl ?? fetch) : null;
     try {
       const usage = await fetchWithTimeout(
-        fetchSGOAccountUsage(candidate.apiKey, options.fetchImpl ?? fetch),
+        fetchSGOAccountUsage(
+          candidate.apiKey,
+          tracked?.fetchImpl ?? options.fetchImpl ?? fetch,
+          options.budget,
+        ),
         options.timeoutMs ?? 5_000,
         'SGO account usage probe timed out',
       );
@@ -58,6 +68,7 @@ export async function resolveActiveSgoApiKey(
         tag: candidate.tag,
         status: classifyProbeFailure(reason),
         reason,
+        ...(tracked && !tracked.sent() ? { notSent: true } : {}),
       });
     }
   }

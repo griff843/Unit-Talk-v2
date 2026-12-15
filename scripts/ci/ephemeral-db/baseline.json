@@ -14,6 +14,7 @@
     "apps/api/src/t1-proof-utv2-1136-settlement-records-immutability.test.ts",
     "apps/api/src/t1-proof-utv2-1137-settlement-corrections.test.ts",
     "apps/ingestor/src/t1-proof-utv2-1282-bounded-dedup.test.ts",
+    "apps/ingestor/src/sgo-usage-budget.test.ts",
     "apps/api/src/t1-proof-utv2-1327-promotion-enrichment.test.ts",
     "apps/worker/src/t1-proof-utv2-1497-outbox-concurrent-claim.test.ts",
     "apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts",

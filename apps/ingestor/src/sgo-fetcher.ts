@@ -7,6 +7,12 @@ import {
   parseSgoOddId,
 } from './sgo-request-contract.js';
 import { flatMapCooperatively, mapCooperatively } from './cooperative.js';
+import {
+  authorizeSgoRequest,
+  SgoBudgetError,
+  SGO_EVENTS_PAGE_OBJECTS,
+  type SgoUsageBudget,
+} from './sgo-usage-budget.js';
 
 const SGO_USAGE_ENDPOINT = 'https://api.sportsgameodds.com/v2/account/usage';
 const MAX_SGO_PAGINATION_PAGES = 100;
@@ -44,6 +50,8 @@ export interface SGOFetchOptions {
    * abort to the caller so the cycle fails closed rather than hanging. (UTV2-1280)
    */
   signal?: AbortSignal;
+  /** Required for live requests: every request is charged to it first. (WORK-2026121119) */
+  budget?: SgoUsageBudget;
 }
 
 export interface SGOFetchResult {
@@ -70,6 +78,8 @@ export interface SGOResultsFetchOptions {
   requestObserver?: SGORequestObserver;
   /** External abort signal — cancels in-flight result fetches on per-league timeout. (UTV2-1280) */
   signal?: AbortSignal;
+  /** Required for live requests: every request is charged to it first. (WORK-2026121119) */
+  budget?: SgoUsageBudget;
 }
 
 export interface SGORequestTelemetry {
@@ -225,6 +235,7 @@ export async function fetchAndPairSGOProps(
     endpoint: 'odds',
     url,
     fetchImpl: options.fetchImpl ?? fetch,
+    ...(options.budget ? { budget: options.budget } : {}),
     ...(options.sleep ? { sleep: options.sleep } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.requestObserver
@@ -321,6 +332,7 @@ export async function fetchSGOResultsWithTelemetry(
     endpoint: 'results',
     url,
     fetchImpl: options.fetchImpl ?? fetch,
+    ...(options.budget ? { budget: options.budget } : {}),
     ...(options.sleep ? { sleep: options.sleep } : {}),
     ...(options.maxFetchMs !== undefined ? { maxFetchMs: options.maxFetchMs } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
@@ -355,6 +367,7 @@ async function fetchSgoPages(input: {
   maxFetchMs?: number;
   requestObserver?: SGORequestObserver;
   signal?: AbortSignal;
+  budget?: SgoUsageBudget;
 }) {
   const telemetry = createEmptyTelemetry(input.endpoint);
   const payloads: unknown[] = [];
@@ -420,12 +433,21 @@ async function fetchSgoJson(input: {
   pageIndex: number;
   cursor: string | null;
   signal?: AbortSignal;
+  budget?: SgoUsageBudget;
 }) {
   const telemetry = createEmptyTelemetry(input.endpoint);
   let lastStatusText = 'unknown';
 
   for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt += 1) {
     input.signal?.throwIfAborted();
+    // Charged per attempt, so retries count. A thrown fetch or an unparseable body
+    // leaves the full page charged, because the real object count is unknown.
+    const settleObjects = await authorizeSgoRequest({
+      budget: input.budget,
+      fetchImpl: input.fetchImpl,
+      objects: SGO_EVENTS_PAGE_OBJECTS,
+      pace: { signal: input.signal },
+    });
     const startedAtMs = Date.now();
     // Combine the per-request 30s timeout with the caller's external deadline so
     // a hung page aborts on whichever fires first. (UTV2-1280)
@@ -446,6 +468,9 @@ async function fetchSgoJson(input: {
     lastStatusText = response.statusText;
     applyTelemetryHeaders(telemetry, response.headers);
 
+    if (!response.ok) {
+      settleObjects(0);
+    }
     if (response.ok) {
       telemetry.successfulRequests += 1;
       const rawBody = await response.text();
@@ -462,6 +487,7 @@ async function fetchSgoJson(input: {
           `SGO ${input.endpoint} returned non-JSON body (status ${response.status}, page ${input.pageIndex})`,
         );
       }
+      settleObjects(extractEvents(payload).length);
       const completedAtMs = Date.now();
       await input.requestObserver?.({
         provider: 'sgo',
@@ -509,6 +535,15 @@ async function fetchSgoJson(input: {
         telemetry,
         endOfResults: true,
       };
+    }
+
+    if (response.status === 429 && input.budget) {
+      // No retry here: the budget blocks every SGO request until the wait is over.
+      await input.budget.backOff(resolveRetryAfterMs(response.headers));
+      throw new SgoBudgetError(
+        'provider_throttled',
+        `SGO ${input.endpoint} fetch failed: 429 ${response.statusText}`,
+      );
     }
 
     if (response.status === 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
@@ -1337,7 +1372,9 @@ export interface SGOAccountUsage {
 export async function fetchSGOAccountUsage(
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
+  budget?: SgoUsageBudget,
 ): Promise<SGOAccountUsage> {
+  await authorizeSgoRequest({ budget, fetchImpl, objects: 0 });
   const url = new URL(SGO_USAGE_ENDPOINT);
   url.searchParams.set('apiKey', apiKey);
 
@@ -1346,6 +1383,9 @@ export async function fetchSGOAccountUsage(
     headers: { accept: 'application/json' },
   });
 
+  if (response.status === 429) {
+    await budget?.backOff(resolveRetryAfterMs(response.headers));
+  }
   if (!response.ok) {
     throw new Error(
       `SGO account/usage fetch failed: ${response.status} ${response.statusText}`,

@@ -320,6 +320,16 @@
       ]
     },
     {
+      "path": "apps/ingestor/src/sgo-usage-budget.test.ts",
+      "owner": "ingestor",
+      "execution": ["pnpm test:apps-rest", "pnpm test:t1-proof:live"]
+    },
+    {
+      "path": "apps/ingestor/src/ingestor-exit-retention.test.ts",
+      "owner": "ingestor",
+      "execution": ["pnpm test:apps-rest"]
+    },
+    {
       "path": "apps/ingestor/src/t1-proof-utv2-1084-raw-payload-archive.test.ts",
       "owner": "ingestor",
       "execution": ["pnpm test:t1-proof:live"]
