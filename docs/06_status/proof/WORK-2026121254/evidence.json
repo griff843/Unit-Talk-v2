@@ -1,0 +1,157 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121254",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "42dce12adca41235f666f2b0bda3d396a3363aac",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "source_sha256": {
+    "apps/api/src/recap-scheduler.ts": "9aa7c2dfd3ef886c75ffe0ced82229848f6c0c5a6c6fda6fbd7f2af18bf04919",
+    "apps/api/src/recap-service.ts": "b5c83440bafc5fb6bfb8633938033e1b6c9647e7182802706373ce6b02b886cd",
+    "apps/api/src/recap-service.test.ts": "77f3c866dc1de73e1b02fa3a10c01db10ac7edb93539c60859eace85d9eb1595"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "42dce12adca41235f666f2b0bda3d396a3363aac",
+    "command": "pnpm verify:static",
+    "exit_code": 0,
+    "test_totals": {
+      "tests": 8999,
+      "pass": 8981,
+      "fail": 0,
+      "skipped": 17
+    },
+    "focused_tests": {
+      "files": [
+        "apps/api/src/recap-service.test.ts",
+        "apps/api/src/t1-proof-utv2-1923-human-capper-delivery.test.ts"
+      ],
+      "tests": 114,
+      "pass": 114,
+      "fail": 0
+    },
+    "mutation": {
+      "caught": 9,
+      "survived": 0,
+      "cases": [
+        "weekly posts at 11:00, not 18:00",
+        "UTC instead of Eastern time",
+        "window closes at midnight",
+        "stop-skipped window not recorded",
+        "stop exclusions not counted",
+        "bot token not removed from the cause",
+        "HTTP status not logged",
+        "Monday daily dropped",
+        "old outbox evidence ignored"
+      ]
+    }
+  },
+  "runtime_proof": {
+    "production_read": {
+      "status": "NOT_DONE",
+      "reason": "The lane session's permission check refused the read-only production query on 2026-12-12. It was not retried, worked around or handed to another session.",
+      "ruling": "PM, 2026-12-15: criterion moves to the deploy step as a go/no-go check",
+      "when": "After deploy with both delivery switches off, before any switch is turned on"
+    },
+    "staging_read_only": {
+      "status": "PASS",
+      "target": "hosted staging xskgrzbteyqdufktjrjx (asserted by scripts/ci/assert-staging-target.ts)",
+      "observed_at": "2026-12-15T15:48:36.237Z",
+      "writes": 0,
+      "discord_posts": 0,
+      "queries": [
+        "runs.listByType('recap.post', 50)",
+        "resolveRecapPostPlan and computeRecapSummary for daily, weekly and monthly"
+      ],
+      "row_counts": [
+        {
+          "table": "system_runs",
+          "filter": "run_type = recap.post (all three are per-pick settlement recaps)",
+          "count": 3
+        }
+      ],
+      "plans": {
+        "daily": {
+          "latest_slot": "2026-12-14T16:00:00.000Z",
+          "nominal_window": {
+            "startsAt": "2026-12-13T16:00:00.000Z",
+            "endsAt": "2026-12-14T16:00:00.000Z",
+            "label": "Daily Recap - Dec 13"
+          },
+          "plan": {
+            "kind": "post",
+            "window": {
+              "startsAt": "2026-12-13T16:00:00.000Z",
+              "endsAt": "2026-12-14T16:00:00.000Z",
+              "label": "Daily Recap - Dec 13"
+            }
+          },
+          "dry_summary": "no settled picks in window"
+        },
+        "weekly": {
+          "latest_slot": "2026-12-14T23:00:00.000Z",
+          "nominal_window": {
+            "startsAt": "2026-12-07T16:00:00.000Z",
+            "endsAt": "2026-12-14T16:00:00.000Z",
+            "label": "Weekly Recap - Dec 7-Dec 13"
+          },
+          "plan": {
+            "kind": "post",
+            "window": {
+              "startsAt": "2026-12-07T16:00:00.000Z",
+              "endsAt": "2026-12-14T16:00:00.000Z",
+              "label": "Weekly Recap - Dec 7-Dec 13"
+            }
+          },
+          "dry_summary": {
+            "settledCount": 505,
+            "record": "334-161-10",
+            "label": "Weekly Recap - Dec 7-Dec 13"
+          }
+        },
+        "monthly": {
+          "latest_slot": "2026-12-01T16:00:00.000Z",
+          "nominal_window": {
+            "startsAt": "2026-11-01T16:00:00.000Z",
+            "endsAt": "2026-12-01T16:00:00.000Z",
+            "label": "Monthly Recap - Nov 2026"
+          },
+          "plan": {
+            "kind": "post",
+            "window": {
+              "startsAt": "2026-11-01T16:00:00.000Z",
+              "endsAt": "2026-12-01T16:00:00.000Z",
+              "label": "Monthly Recap - Nov 2026"
+            }
+          },
+          "dry_summary": "no settled picks in window"
+        }
+      },
+      "limits": "Staging holds no scheduled recap records, so this shows the queries and windows work on real Postgres. It does not exercise the UTC-to-ET transition and is not production evidence."
+    },
+    "offline_practice_run": {
+      "status": "PASS",
+      "passed": 28,
+      "total": 28,
+      "run_by": "ut-capper-acceptance session, 2026-12-15",
+      "note": "Real submission, worker, settlement and scheduler code with an in-memory store and captured Discord calls. Not production evidence."
+    },
+    "reported_production_dates": {
+      "status": "TESTED_OFFLINE",
+      "note": "The transition tests use old-schedule record dates reported by the acceptance session. This lane did not read them from production."
+    },
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "RUNS_IN_PR_CI",
+      "target": "hosted staging",
+      "note": "Enforced by the CI-produced ci-db-proof-receipt/v2. Not run locally."
+    }
+  },
+  "generated_at": "2026-12-15T15:52:26.219920+00:00"
+}
