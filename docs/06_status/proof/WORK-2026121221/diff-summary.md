@@ -42,5 +42,5 @@ Claude must commit exact production SELECT query text, public participant input 
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 8647d11ee5b6f9f8d651aeba6e375e4984302bb8
 PR: pending draft creation
