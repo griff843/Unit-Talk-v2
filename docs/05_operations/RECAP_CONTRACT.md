@@ -141,7 +141,7 @@ If a row exists in `pending` or `processing`, it is reused rather than creating 
 
 - **What is recorded.** Each scheduled post records a `system_runs` row: `run_type = 'recap.post'`, `details {period, windowEndsAt, windowStartsAt, outcome}`. `outcome` is `posted`, `no_settled_picks` or `skipped_delivery_stop`; the last also records `excludedByDeliveryStop`, the number of picks left out.
 - **Where the decision is made.** Before posting, the tick and the startup catch-up both call `resolveRecapPostPlan` in `recap-scheduler.ts`.
-- **Delivery stop.** A window that comes due while the stop is on is recorded as finished. Releasing the stop later never publishes it. The scheduler logs `picks_excluded_by_delivery_stop` so that it does not read as a quiet day.
+- **Delivery stop.** A window that comes due while the stop is on is recorded as finished. Releasing the stop later never publishes that window. Each period decides separately: a pick left out of a daily can still appear in the weekly or monthly, if the stop is off when that recap comes due. The scheduler logs `picks_excluded_by_delivery_stop` so that it does not read as a quiet day.
 - **Steady state.** A window is skipped when a succeeded run with the same `period` and `windowEndsAt` exists.
 
 **UTC-to-ET transition (WORK-2026121254).**

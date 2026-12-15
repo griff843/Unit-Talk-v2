@@ -409,7 +409,7 @@ async function closeStoppedTransitionTail(
       excludedByDeliveryStop: exclusions.deliveryStop,
       droppedPicks: exclusions.deliveryStop + (eligible?.totalPicks ?? 0),
       message:
-        'The delivery stop was on when this changeover window came due. Its settled picks were dropped and will not be posted later.',
+        'The delivery stop was on when this changeover window came due, so later recaps for this period leave its settled picks out. A recap for another period can still include them.',
     }),
   );
 }
