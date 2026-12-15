@@ -1,3 +1,4 @@
+import type { SgoUsageBudget } from './sgo-usage-budget.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
 import {
   CircuitBreaker,
@@ -122,6 +123,8 @@ export interface IngestLeagueOptions {
    * hanging. (UTV2-1280)
    */
   signal?: AbortSignal;
+  /** Required for live SGO requests. (WORK-2026121119) */
+  sgoBudget?: SgoUsageBudget;
 }
 
 export interface IngestQuotaSummary {
@@ -264,6 +267,7 @@ export async function ingestLeague(
         ...(options.providerEventIds
           ? { providerEventIds: options.providerEventIds }
           : {}),
+        ...(options.sgoBudget ? { budget: options.sgoBudget } : {}),
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         ...(options.sleep ? { sleep: options.sleep } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
@@ -694,6 +698,7 @@ export async function ingestLeague(
           ...(options.resultsMaxFetchMs !== undefined
             ? { maxFetchMs: options.resultsMaxFetchMs }
             : {}),
+          ...(options.sgoBudget ? { budget: options.sgoBudget } : {}),
           ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
           ...(options.sleep ? { sleep: options.sleep } : {}),
           ...(options.signal ? { signal: options.signal } : {}),

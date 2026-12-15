@@ -10,6 +10,8 @@
  * Fail-closed (failClosed: true): when open, throws CircuitOpenError instead of degrading.
  */
 
+import { SgoBudgetError } from './sgo-usage-budget.js';
+
 export type CircuitBreakerState = 'closed' | 'open' | 'half-open';
 
 export class CircuitOpenError extends Error {
@@ -113,6 +115,12 @@ export class CircuitBreaker<T> {
       this.onSuccess();
       return result;
     } catch (error: unknown) {
+      // Our own budget refused, or is waiting out a 429. The budget already holds the
+      // requests back and frees itself; counting it here would quarantine SGO until a
+      // restart. (WORK-2026121119)
+      if (error instanceof SgoBudgetError) {
+        throw error;
+      }
       this.onFailure();
       // In half-open, the probe failed — circuit stays open
       if (currentState === 'half-open') {
