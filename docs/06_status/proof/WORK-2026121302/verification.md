@@ -20,7 +20,7 @@ EVIDENCE: verification.md, evidence.json, diff-summary.md
   - **When the new path applies:** the precondition drill has no empty-scratch case and the evidence carries `runtime_proof.privilege_only_drill`.
   - **Which migrations the PR adds:** read from GitHub's PR file list, not from the evidence file. Pre-merge it uses the open PR; post-merge, the merged-PR attestation.
   - **Classification:** each added file's contents are read at the PR head and passed to `classifyPrivilegeOnlyViewMigration`.
-  - **When the receipt replaces the empty-scratch case:** only if every changed migration is an added `.sql` that classifies `valid`, and the receipt is `PASS` with exact run and job ids, all seven named cases `pass`, no failing case of any name, and every added migration named.
+  - **When the receipt replaces the empty-scratch case:** only if every changed migration is an added `.sql` that classifies `valid`, and the receipt is `PASS` with exact run and job ids, all six named cases `pass`, no failing case of any name, and every added migration named.
   - **Otherwise:** `migration_empty_scratch_missing` stands, with the reason appended.
   - **Without a receipt:** the message is unchanged and no GitHub call is made.
 - **`scripts/lane-contract.ts` and `scripts/lane-check.ts`:**
@@ -35,7 +35,7 @@ EVIDENCE: verification.md, evidence.json, diff-summary.md
 
 AC5: Live Schema Parity `workflow_dispatch` on the lane branch.
 - Run: https://github.com/griff843/Unit-Talk-v2/actions/runs/49111410295
-- Head: c0d9648373bb30b3a8d80a45e57e7f8c2a3a4bbb
+- Head: c0d9648373bb30b3a8d80a45e57e7f8c2a3a4bbb. `live-schema-parity.yml` is unchanged between that commit and a340995877341a5129a70b39284cab2229158be3, and the pull-request run at a340995877341a5129a70b39284cab2229158be3 (49113938724) also passed.
 - Event and conclusion: `workflow_dispatch success`
 - Pasted from the job log (job 151071840253):
 
@@ -66,20 +66,20 @@ AC12: #1775's lane-check run 49081095085 failed in its Linear triage step with `
 
 ## Verification
 
-Local, in the WSL lane worktree at c0d9648373bb30b3a8d80a45e57e7f8c2a3a4bbb:
+Local, in the WSL lane worktree at a340995877341a5129a70b39284cab2229158be3:
 
 ```
 type-check rc=0
 scripts/ci/live-schema-parity-workflow.test.ts rc=0
 # tests 4 # pass 4 # fail 0 # skipped 0
 scripts/ops/proof-schema.test.ts rc=0
-# tests 119 # pass 119 # fail 0 # skipped 0
+# tests 120 # pass 120 # fail 0 # skipped 0
 scripts/lane-contract.test.ts rc=0
 # tests 21 # pass 21 # fail 0 # skipped 0
 eslint rc=0
 ```
 
-Further suites that import the changed modules:
+Further suites that import the changed modules, run at c0d964837 and not repeated locally after the a34099587 fix (CI at a34099587 covers them):
 
 ```
 scripts/ci/temp-workspace-cleanup-guard.test.ts rc=0 # pass 8 # fail 0
@@ -96,7 +96,8 @@ NC2 the pin check requires MAJOR.MINOR.PATCH: CAUGHT
 NC3 classifier gate: every added migration must classify valid: CAUGHT
 NC4 classifier gate: only added .sql migrations: CAUGHT
 NC5 classifier gate: unreadable records fail closed: CAUGHT
-NC6-NC12 drill case required (each of the seven names): CAUGHT
+NC6, NC8-NC12 drill case required (each of the six names): CAUGHT
+NC7 required cases match the producer's pass cases: CAUGHT
 NC13 drill receipt needs PASS and exact run and job ids: CAUGHT
 NC14 any failing case refuses whatever its name: CAUGHT
 NC15 the receipt names every added migration: CAUGHT
@@ -115,18 +116,20 @@ ALL NEGATIVE CONTROLS CAUGHT
 worktree restored byte-for-byte
 ```
 
+Review fix: Codex reviewed 4df7dedea and found (P2, comment 4904162893) that the profile required a `down script` pass case that `runPrivilegeOnlyViewDrill` emits only as a failure, so a genuine passing receipt was refused. Fixed in a340995877341a5129a70b39284cab2229158be3: the required list is the six cases a passing run emits, and a test derives them from the producer's source.
+
 A known limit, stated rather than fixed: the static classifier accepts a migration whose marker contradicts its grants (marker `anon=none` together with `GRANT SELECT ... TO anon` classified PASS when checked locally). That is why the profile requires the drill receipt as well. The drill's `declared post-state` case checks the real privilege state on Postgres.
 
 ## Runtime Verification
 
-CI run https://github.com/griff843/Unit-Talk-v2/actions/runs/49111677699, attempt 1, at PR head a688b01e3d21c8f9f0314fc4ad383c7aa44a4bb6. That head contains implementation commit c0d9648373bb30b3a8d80a45e57e7f8c2a3a4bbb plus a commit that changes only the lane manifest. The `verify` job is 151073885235, conclusion `success`.
+CI run https://github.com/griff843/Unit-Talk-v2/actions/runs/49113938720, attempt 1, at PR head a340995877341a5129a70b39284cab2229158be3, the verified source commit. The `verify` job is 151080685740, conclusion `success`.
 
 `pnpm test:ops` (inside `pnpm verify:static`), pasted from the job log:
 
 ```
-# tests 4013
+# tests 4014
 # suites 21
-# pass 3999
+# pass 4000
 # fail 0
 # cancelled 0
 # skipped 14
@@ -135,13 +138,13 @@ CI run https://github.com/griff843/Unit-Talk-v2/actions/runs/49111677699, attemp
 The receipts, from the same job:
 
 ```
-[ephemeral-proof] verify-receipt fresh: PASS: ephemeral fresh proof verified: run 49111677699 attempt 1 @ 176d18a46bb01b914d2eb58836a17dfce0604247, loopback 127.0.0.1, 35 suites re-derived from their logs
-[ephemeral-proof] verify-receipt upgrade: PASS: ephemeral upgrade proof verified: run 49111677699 attempt 1 @ 176d18a46bb01b914d2eb58836a17dfce0604247, loopback 127.0.0.1, 35 suites re-derived from their logs
+[ephemeral-proof] verify-receipt fresh: PASS: ephemeral fresh proof verified: run 49113938720 attempt 1 @ 08722b0735402bb79967ca5fa56acd0c3c3d5885, loopback 127.0.0.1, 35 suites re-derived from their logs
+[ephemeral-proof] verify-receipt upgrade: PASS: ephemeral upgrade proof verified: run 49113938720 attempt 1 @ 08722b0735402bb79967ca5fa56acd0c3c3d5885, loopback 127.0.0.1, 35 suites re-derived from their logs
 ```
 
-176d18a46bb01b914d2eb58836a17dfce0604247 is the merge commit GitHub built for that run.
+08722b0735402bb79967ca5fa56acd0c3c3d5885 is the merge commit GitHub built for that run.
 
-On the same head, the Lane Authority Check (run 49111677657) passed, and so did the pull-request Live Schema Parity run (49111677771).
+On the same head, the Lane Authority Check (run 49113938744) passed, and so did the pull-request Live Schema Parity run (49113938724).
 
 Not done here:
 - There is no live-database proof. This lane changes CI and proof tooling and touches no database, worker, API or delivery surface.

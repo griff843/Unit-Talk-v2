@@ -7,11 +7,11 @@
   "status": "ready_for_review",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "c0d9648373bb30b3a8d80a45e57e7f8c2a3a4bbb",
+    "verified_source_sha": "a340995877341a5129a70b39284cab2229158be3",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "source_sha",
-    "bound_at": "2026-12-13T13:40:00.000Z"
+    "bound_at": "2026-12-15T14:29:19.443Z"
   },
   "static_proof": {
     "status": "PASS",
@@ -34,8 +34,8 @@
       {
         "command": "npx tsx --test scripts/ops/proof-schema.test.ts",
         "status": "PASS",
-        "tests": 119,
-        "pass": 119,
+        "tests": 120,
+        "pass": 120,
         "failures": 0
       },
       {
@@ -47,10 +47,10 @@
       }
     ],
     "ci_suite": {
-      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 151073885235, run 49111677699 attempt 1)",
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 151080685740, run 49113938720 attempt 1)",
       "status": "PASS",
-      "tests": 4013,
-      "pass": 3999,
+      "tests": 4014,
+      "pass": 4000,
       "failures": 0,
       "skipped": 14
     },
@@ -58,7 +58,7 @@
       "status": "PASS",
       "killed": 26,
       "survived": 0,
-      "note": "NC1-NC2 CLI pin and pin check; NC3-NC5 classifier gate (every added migration valid, added .sql only, non-file contents records fail closed); NC6-NC12 each of the seven drill cases required; NC13-NC15 receipt PASS and ids, any failing case, every migration named; NC16-NC17 empty-scratch kept otherwise and unchanged without a receipt; NC18-NC24 own work order (admitted, exact path only, unchanged without --issue, forbidden wins, malformed id, workflow and CLI forward --issue); NC25-NC26 Linear triage skip only for an unknown id. Each target test failed under its mutation; files restored, worktree diff hash unchanged."
+      "note": "NC1-NC2 CLI pin and pin check; NC3-NC5 classifier gate (every added migration valid, added .sql only, non-file contents records fail closed); NC6 and NC8-NC12 each of the six drill cases required, NC7 required cases match the producer's pass cases; NC13-NC15 receipt PASS and ids, any failing case, every migration named; NC16-NC17 empty-scratch kept otherwise and unchanged without a receipt; NC18-NC24 own work order (admitted, exact path only, unchanged without --issue, forbidden wins, malformed id, workflow and CLI forward --issue); NC25-NC26 Linear triage skip only for an unknown id. Each target test failed under its mutation; files restored, worktree diff hash unchanged."
     },
     "not_run_locally": "pnpm verify and full pnpm test: the worktree holds local.env (live credentials), so the full suite is taken from CI verify on the exact head."
   },
@@ -67,11 +67,11 @@
     "claimed": false,
     "note": "CI and proof tooling only (workflow CLI pin, proof-schema validation profile, lane authority, Linear triage step); no database, worker, API or delivery surface. The AC5 Live Schema Parity dispatch (run 49111410295, CLI 3.1.0, drift gate PASS) read production schema metadata through the existing workflow; nothing was written.",
     "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is written",
-    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49111677699",
-    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49111677699/job/151073885235",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49113938720",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49113938720/job/151080685740",
     "receipts": [
-      "verify-receipt fresh: PASS, run 49111677699 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs",
-      "verify-receipt upgrade: PASS, run 49111677699 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs"
+      "verify-receipt fresh: PASS, run 49113938720 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs",
+      "verify-receipt upgrade: PASS, run 49113938720 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs"
     ]
   }
 }
