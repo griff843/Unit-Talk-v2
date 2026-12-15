@@ -20,11 +20,14 @@
     "docs/06_status/proof/UTV2-1980/evidence.json",
     "docs/06_status/proof/UTV2-1980/verification.md"
   ],
-  "status": "started",
+  "status": "parked",
   "started_at": "2026-12-12T23:16:56.551Z",
-  "heartbeat_at": "2026-12-12T23:16:56.551Z",
+  "heartbeat_at": "2026-12-15T15:20:27.656Z",
   "closed_at": null,
-  "blocked_by": [],
+  "blocked_by": [
+    "WORK-2026121254",
+    "WORK-2026121302"
+  ],
   "preflight_token": ".out/ops/preflight/codex/utv2-1980-governed-view-revoke.json",
   "created_by": "claude",
   "truth_check_history": [],
