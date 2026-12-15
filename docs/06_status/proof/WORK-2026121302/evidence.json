@@ -6,12 +6,12 @@
   "proof_profile": "static",
   "status": "ready_for_review",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "b293f3a666f749e46e7fd24713722e81cfa97d27",
     "verified_source_sha": "6311b256e526e7030e664362bf863334b98fe420",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
-    "sha_type": "source_sha",
-    "bound_at": "2026-12-15T16:13:22.472Z"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-15T18:00:05.900Z"
   },
   "static_proof": {
     "status": "PASS",

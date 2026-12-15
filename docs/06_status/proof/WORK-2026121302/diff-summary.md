@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026121302
 
-MERGE_SHA: pending merge
+MERGE_SHA: b293f3a666f749e46e7fd24713722e81cfa97d27
 
 ## Summary
 
