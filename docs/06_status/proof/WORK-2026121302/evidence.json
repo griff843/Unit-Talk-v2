@@ -7,11 +7,11 @@
   "status": "ready_for_review",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "a340995877341a5129a70b39284cab2229158be3",
+    "verified_source_sha": "6311b256e526e7030e664362bf863334b98fe420",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "sha_type": "source_sha",
-    "bound_at": "2026-12-15T14:29:19.443Z"
+    "bound_at": "2026-12-15T16:13:22.472Z"
   },
   "static_proof": {
     "status": "PASS",
@@ -44,13 +44,27 @@
         "tests": 21,
         "pass": 21,
         "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ci/temp-workspace-cleanup-guard.test.ts",
+        "status": "PASS",
+        "tests": 8,
+        "pass": 8,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/lane-start.test.ts",
+        "status": "PASS",
+        "tests": 84,
+        "pass": 84,
+        "failures": 0
       }
     ],
     "ci_suite": {
-      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 151080685740, run 49113938720 attempt 1)",
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 152684606593, run 49583875439 attempt 1)",
       "status": "PASS",
-      "tests": 4014,
-      "pass": 4000,
+      "tests": 4071,
+      "pass": 4057,
       "failures": 0,
       "skipped": 14
     },
@@ -67,11 +81,11 @@
     "claimed": false,
     "note": "CI and proof tooling only (workflow CLI pin, proof-schema validation profile, lane authority, Linear triage step); no database, worker, API or delivery surface. The AC5 Live Schema Parity dispatch (run 49111410295, CLI 3.1.0, drift gate PASS) read production schema metadata through the existing workflow; nothing was written.",
     "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is written",
-    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49113938720",
-    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49113938720/job/151080685740",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49583875439",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49583875439/job/152684606593",
     "receipts": [
-      "verify-receipt fresh: PASS, run 49113938720 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs",
-      "verify-receipt upgrade: PASS, run 49113938720 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs"
+      "verify-receipt fresh: PASS, run 49583875439 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs",
+      "verify-receipt upgrade: PASS, run 49583875439 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs"
     ]
   }
 }

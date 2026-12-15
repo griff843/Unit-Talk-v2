@@ -4,7 +4,7 @@ MERGE_SHA: pending merge
 
 ## Summary
 
-Verified source commit a340995877341a5129a70b39284cab2229158be3 (implementation c0d964837 plus the review fix). Later commits touch only `docs/06_status/lanes/**` and `docs/06_status/proof/**`.
+Verified source commit 6311b256e526e7030e664362bf863334b98fe420 (implementation c0d964837, the review fix a34099587, and main c45596135 merged in with no change to this lane's files). Later commits touch only `docs/06_status/lanes/**` and `docs/06_status/proof/**`.
 
 Scope of this figure: the implementation files only (`.github/` and `scripts/`), excluding `docs/06_status/**`. Command: `git diff --stat origin/main...HEAD -- .github/ scripts/`
 

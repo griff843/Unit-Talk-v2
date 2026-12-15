@@ -35,7 +35,7 @@ EVIDENCE: verification.md, evidence.json, diff-summary.md
 
 AC5: Live Schema Parity `workflow_dispatch` on the lane branch.
 - Run: https://github.com/griff843/Unit-Talk-v2/actions/runs/49111410295
-- Head: c0d9648373bb30b3a8d80a45e57e7f8c2a3a4bbb. `live-schema-parity.yml` is unchanged between that commit and a340995877341a5129a70b39284cab2229158be3, and the pull-request run at a340995877341a5129a70b39284cab2229158be3 (49113938724) also passed.
+- Head: c0d9648373bb30b3a8d80a45e57e7f8c2a3a4bbb. `live-schema-parity.yml` is unchanged between that commit and 6311b256e526e7030e664362bf863334b98fe420, and the pull-request run at 6311b256e526e7030e664362bf863334b98fe420 (49583875425) also passed.
 - Event and conclusion: `workflow_dispatch success`
 - Pasted from the job log (job 151071840253):
 
@@ -66,7 +66,9 @@ AC12: #1775's lane-check run 49081095085 failed in its Linear triage step with `
 
 ## Verification
 
-Local, in the WSL lane worktree at a340995877341a5129a70b39284cab2229158be3:
+Verified source commit: 6311b256e526e7030e664362bf863334b98fe420. It is the branch after main `c45596135` was merged in on 2026-12-15 (parents c86285937 and c45596135). The merge changed no file of this lane: the PR diff against main hashes identically before and after it.
+
+Local, in the WSL lane worktree at 6311b256e526e7030e664362bf863334b98fe420:
 
 ```
 type-check rc=0
@@ -76,15 +78,14 @@ scripts/ops/proof-schema.test.ts rc=0
 # tests 120 # pass 120 # fail 0 # skipped 0
 scripts/lane-contract.test.ts rc=0
 # tests 21 # pass 21 # fail 0 # skipped 0
+scripts/ci/temp-workspace-cleanup-guard.test.ts rc=0
+# tests 8 # pass 8 # fail 0 # skipped 0
+scripts/ops/lane-start.test.ts rc=0
+# tests 84 # pass 84 # fail 0 # skipped 0
 eslint rc=0
 ```
 
-Further suites that import the changed modules, run at c0d964837 and not repeated locally after the a34099587 fix (CI at a34099587 covers them):
-
-```
-scripts/ci/temp-workspace-cleanup-guard.test.ts rc=0 # pass 8 # fail 0
-scripts/ops/lane-start.test.ts rc=0 # pass 80 # fail 0
-```
+The last two suites import the changed modules.
 
 `pnpm verify` and the full `pnpm test` were **not** run locally, because the worktree holds `local.env` (live credentials). The full suite comes from CI `verify` on the exact SHA; see `## Runtime Verification`.
 
@@ -122,14 +123,14 @@ A known limit, stated rather than fixed: the static classifier accepts a migrati
 
 ## Runtime Verification
 
-CI run https://github.com/griff843/Unit-Talk-v2/actions/runs/49113938720, attempt 1, at PR head a340995877341a5129a70b39284cab2229158be3, the verified source commit. The `verify` job is 151080685740, conclusion `success`.
+CI run https://github.com/griff843/Unit-Talk-v2/actions/runs/49583875439, attempt 1, at PR head 6311b256e526e7030e664362bf863334b98fe420, the verified source commit. The `verify` job is 152684606593, conclusion `success`.
 
 `pnpm test:ops` (inside `pnpm verify:static`), pasted from the job log:
 
 ```
-# tests 4014
+# tests 4071
 # suites 21
-# pass 4000
+# pass 4057
 # fail 0
 # cancelled 0
 # skipped 14
@@ -138,13 +139,15 @@ CI run https://github.com/griff843/Unit-Talk-v2/actions/runs/49113938720, attemp
 The receipts, from the same job:
 
 ```
-[ephemeral-proof] verify-receipt fresh: PASS: ephemeral fresh proof verified: run 49113938720 attempt 1 @ 08722b0735402bb79967ca5fa56acd0c3c3d5885, loopback 127.0.0.1, 35 suites re-derived from their logs
-[ephemeral-proof] verify-receipt upgrade: PASS: ephemeral upgrade proof verified: run 49113938720 attempt 1 @ 08722b0735402bb79967ca5fa56acd0c3c3d5885, loopback 127.0.0.1, 35 suites re-derived from their logs
+[ephemeral-proof] verify-receipt fresh: PASS: ephemeral fresh proof verified: run 49583875439 attempt 1 @ 0cae44cc25e727c0383ceb0031bad1ae7a2a5cc2, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes
+[ephemeral-proof] verify-receipt upgrade: PASS: ephemeral upgrade proof verified: run 49583875439 attempt 1 @ 0cae44cc25e727c0383ceb0031bad1ae7a2a5cc2, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes
 ```
 
-08722b0735402bb79967ca5fa56acd0c3c3d5885 is the merge commit GitHub built for that run.
+0cae44cc25e727c0383ceb0031bad1ae7a2a5cc2 is the merge commit GitHub built for that run.
 
-On the same head, the Lane Authority Check (run 49113938744) passed, and so did the pull-request Live Schema Parity run (49113938724).
+On the same head, the Lane Authority Check (run 49583875522) passed, and so did the pull-request Live Schema Parity run (49583875425).
+
+Lane state, disclosed: commit c86285937202c83c8e2653ecf63302ced1612b80 (proof files only) was pushed on 2026-12-15 while the control manifest still had this lane `parked` (since 2026-12-14 22:05Z), and before its lease was renewed. The PM then directed the resume. The manifest went `parked`, `in_progress`, `in_review` through `ops:lane-manifest update`, and the lease was reclaimed and reserved again. Everything that commit claimed is superseded by this verification at 6311b256e526e7030e664362bf863334b98fe420.
 
 Not done here:
 - There is no live-database proof. This lane changes CI and proof tooling and touches no database, worker, API or delivery surface.
