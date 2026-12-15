@@ -33,5 +33,11 @@
       "token_usage"
     ],
     "mismatched_fields": []
+  },
+  "closeout_binding": {
+    "sha_type": "merge_sha",
+    "merge_sha": "a7f776b7441fdb0d8e9f9cc94419cd09e81293d7",
+    "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1934",
+    "bound_at": "2026-12-15T14:59:14.891Z"
   }
 }
