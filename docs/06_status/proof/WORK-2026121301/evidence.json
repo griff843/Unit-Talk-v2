@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121301",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "8f5e8389ca1cf57e1e201d543428fabeb9d95692",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "passed_local_static_pending_ci",
+    "type_check": "passed",
+    "eslint_changed_files": "passed",
+    "focused_tests": {
+      "passed": 360,
+      "failed": 0,
+      "skipped": 0
+    },
+    "r_level_check": "PASS",
+    "local_verify": "exit 1 after verify:static completed successfully; ci:assert-staging refused before DB access",
+    "ci_verify": {
+      "status": "pending",
+      "run_url": null,
+      "checks_url": "https://github.com/griff843/Unit-Talk-v2/pull/1934/checks"
+    },
+    "test_totals": {
+      "passed": 8932,
+      "failed": 0,
+      "skipped": 17,
+      "todo": 1
+    },
+    "verify_static": "passed"
+  },
+  "readmission_proof": {
+    "reader_negative_controls": 52,
+    "writer_and_schema_negative_controls": 12,
+    "additional_negative_controls": 17,
+    "all_completed_mutations_caught": true,
+    "legacy_inventory_count": 11,
+    "history_replay": {
+      "issue_id": "WORK-2026102205",
+      "head_sha": "44cf6556772b179cd361548659ce1291f10ccbb6",
+      "source_commit": "0d805919fa3916a6a98e49796786cc8a770d0a46",
+      "baseline": "refused at worktree_path",
+      "candidate": "passed via unchanged historical-closeout recovery; obligation restored in memory only",
+      "empty_allowlist": "refused unrecorded readmission",
+      "token_recreated": false,
+      "manifests_edited": false
+    },
+    "negative_controls_total": 81
+  },
+  "live_db_proof": {
+    "status": "blocked_deferred",
+    "exit_code": 1,
+    "reason": "Writable live-DB proof is blocked/deferred: target identity could not be resolved from its URL (host=unparseable). Writable DB verification requires xskgrzbteyqdufktjrjx. Run it through the staging-ci GitHub environment with CI_SUPABASE_* credentials."
+  },
+  "model_routing_provenance": {
+    "status": "pending_outer_executor",
+    "writer": "scripts/ops/codex-exec.ts after child return",
+    "note": "Child does not fabricate execution telemetry or publish executor-result/v1 READY_FOR_REVIEW."
+  },
+  "post_merge_closeout": {
+    "status": "pending_pm_authorized_post_merge_dispatch",
+    "note": "#1776 dispatch is outside this PR; no lane finalization or reconciliation performed."
+  },
+  "generated_at": "2026-12-15T02:05:43.270510+00:00",
+  "pr_number": 1934,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1934",
+  "native_pr_binding": {
+    "status": "linked_by_ops_lane_link_pr",
+    "preflight_recovered": false,
+    "automatic_workflow": "startup_failure",
+    "automatic_workflow_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49444384491",
+    "token_mirror": "original control-checkout admission token copied by mirrorPreflightTokenToWorktree, unchanged"
+  }
+}

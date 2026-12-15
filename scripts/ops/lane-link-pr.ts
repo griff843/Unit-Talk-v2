@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -5,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import {
   type LaneManifest,
+  isReadmissionHistory,
   type PreflightToken,
   ROOT,
   TERMINAL_STATUSES,
@@ -128,6 +130,108 @@ function gitOutput(
   return result.stdout.trim();
 }
 
+// Frozen 2026-12-14 from origin. Only pre-history native readmissions
+// may lack a recorded entry. A matching SHA never replaces the shape checks.
+export const LEGACY_READMISSION_COMMITS: ReadonlySet<string> = new Set([
+  'baa8b224751a474328bdef192ba4c749b46e2e0c', // WORK-2026120601
+  'ea19378c21b61e3500b5eda0248cc8542334ee37', // WORK-2026120601
+  '8abdcef59426de1370e6f473e90e775a9ff8c39d', // WORK-2026102205
+  '6439ba8941d3d909fe84f4d1036044a5152bc5d0', // UTV2-1980
+  '1a8d841fc0e7fa13ef59eeec8f56317bb76b9061', // WORK-2026102501
+  'aadec694df03e85e60d5341a4c5f9a7e5feabcd3', // WORK-2026102506
+  'c390204d687eb30f99ca5f0d0d905b7b4067b586', // WORK-20260929
+  '28c0ed7196a34e8e436af9a83e09216bf9259e56', // WORK-2026092302
+  '05342081ee838b696ff2947232b648b9ac21e0a1', // UTV2-1892
+  '522ef1cc14e94ff282ab1297679483eaf789ac7e', // UTV2-1950
+  '04c45f5cfb520660b7283b53b9f1b243db020a8f', // UTV2-1684
+]);
+
+const fixedIdentity = [
+  'issue_id', 'lane_type', 'executor', 'tier', 'branch', 'base_branch',
+  'preflight_token', 'created_by',
+] as const;
+
+function pristineStart(evidence: Record<string, unknown>): boolean {
+  return evidence['status'] === 'started' &&
+    evidence['pr_url'] === null &&
+    evidence['commit_sha'] === null &&
+    Array.isArray(evidence['files_changed']) &&
+    evidence['files_changed'].length === 0 &&
+    Array.isArray(evidence['blocked_by']) &&
+    evidence['blocked_by'].length === 0 &&
+    Array.isArray(evidence['truth_check_history']) &&
+    evidence['truth_check_history'].length === 0 &&
+    Array.isArray(evidence['reopen_history']) &&
+    evidence['reopen_history'].length === 0 &&
+    evidence['heartbeat_at'] === evidence['started_at'];
+}
+
+function proveReadmissions(
+  manifest: LaneManifest, evidence: Record<string, unknown>, source: string, head: string,
+  file: string, cwd: string, runner: typeof git, legacy: ReadonlySet<string>,
+): void {
+  const field = evidence['started_at'] !== manifest.started_at ? 'started_at' : 'worktree_path';
+  const fail = (why: string): never => {
+    throw new Error('Immutable preflight evidence does not match current lane identity at ' +
+      field + ' / readmission_history (worktree_path, started_at): ' + why);
+  };
+  const inspect = (...args: string[]) =>
+    gitOutput(runner, args, cwd, 'Unable to verify readmission_history at ' + field);
+  const history = manifest.readmission_history;
+  if (history !== undefined && !isReadmissionHistory(history)) fail('invalid entries');
+  if (evidence['readmission_history'] !== undefined) fail('nonempty introduction');
+  // Follow changes on the lane itself. A merge bringing a changed manifest
+  // from a side branch is not a native single-parent readmission.
+  const changes = inspect('log', '--first-parent', '--reverse', '--format=%H',
+    source + '..' + head, '--', file).split(/\r?\n/u).filter(Boolean);
+  let prior = evidence;
+  for (const sha of changes) {
+    const next = JSON.parse(inspect('show', sha + ':' + file)) as Record<string, unknown>;
+    if (!next || typeof next !== 'object' || Array.isArray(next)) fail('invalid post-image');
+    for (const key of fixedIdentity) {
+      if (next[key] !== evidence[key]) fail('changed ' + key);
+    }
+    const moved = next['worktree_path'] !== prior['worktree_path'] ||
+      next['started_at'] !== prior['started_at'];
+    const entries = next['readmission_history'];
+    const previous = prior['readmission_history'];
+    if (!moved) {
+      if (!isDeepStrictEqual(entries, previous)) fail('history changed outside readmission');
+      prior = next;
+      continue;
+    }
+    const [parent, subject] = inspect('show', '-s', '--format=%P%n%s', sha).split(/\r?\n/u);
+    const notes = String(next['notes']).split(/;\s*/u);
+    const preserved = notes.filter(token => token.startsWith('preserved_head='));
+    const urls = notes.filter(token => token.startsWith('open_pr='));
+    if (!parent || !/^[a-f0-9]{40}$/u.test(parent) ||
+        subject !== 'chore(lanes): ' + manifest.issue_id + ' existing branch readmission metadata' ||
+        !pristineStart(next) || typeof next['notes'] !== 'string' ||
+        notes[0] !== 'existing-branch readmission' || preserved.length !== 1 ||
+        preserved[0] !== 'preserved_head=' + parent || urls.length !== 1 ||
+        !/^open_pr=[1-9][0-9]*$/u.test(urls[0] ?? '')) {
+      fail('invalid subject, parent or lane-start shape');
+    }
+    if (entries === undefined) {
+      if (previous !== undefined || !legacy.has(sha)) fail('unrecorded readmission');
+    } else {
+      if (!isReadmissionHistory(entries)) return fail('invalid recorded readmission');
+      const entry = entries.at(-1);
+      if (!entry || !isDeepStrictEqual(entries.slice(0, -1), previous ?? []) ||
+          entry.preserved_head !== parent || entry.previous_worktree_path !== prior['worktree_path'] ||
+          entry.previous_started_at !== prior['started_at'] || entry.worktree_path !== next['worktree_path'] ||
+          entry.started_at !== next['started_at'] || entry.readmitted_at !== entry.started_at ||
+          !String(next['notes']).split(/;\s*/u).includes('open_pr=' + entry.open_pr)) {
+        fail('broken recorded readmission chain');
+      }
+    }
+    prior = next;
+  }
+  if (prior['started_at'] !== manifest.started_at || prior['worktree_path'] !== manifest.worktree_path ||
+      !isDeepStrictEqual(prior['readmission_history'], history)) fail('unexplained final drift');
+}
+
+
 /**
  * Resolve the T1 deferral only from the immutable manifest blob introduced by
  * the lane-start commit. The working-tree manifest is deliberately not an
@@ -139,6 +243,7 @@ export function readImmutablePreflightEvidence(
   headSha: string,
   cwd: string,
   runner: typeof git = git,
+  legacy: ReadonlySet<string> = LEGACY_READMISSION_COMMITS,
 ): ImmutablePreflightEvidence {
   const manifestPath = relativeToRoot(issueToManifestPath(manifest.issue_id));
   const listIntroductions = () =>
@@ -236,19 +341,7 @@ export function readImmutablePreflightEvidence(
   }
   const evidence = candidate as Record<string, unknown>;
 
-  const immutableFields = [
-    'issue_id',
-    'lane_type',
-    'executor',
-    'tier',
-    'worktree_path',
-    'branch',
-    'base_branch',
-    'started_at',
-    'preflight_token',
-    'created_by',
-  ] as const;
-  for (const field of immutableFields) {
+  for (const field of fixedIdentity) {
     if (evidence[field] !== manifest[field]) {
       throw new Error(
         `Immutable preflight evidence does not match current lane identity at ${field}`,
@@ -256,19 +349,10 @@ export function readImmutablePreflightEvidence(
     }
   }
 
-  const hasLaneStartShape =
-    evidence['status'] === 'started' &&
-    evidence['pr_url'] === null &&
-    evidence['commit_sha'] === null &&
-    Array.isArray(evidence['files_changed']) &&
-    evidence['files_changed'].length === 0 &&
-    Array.isArray(evidence['blocked_by']) &&
-    evidence['blocked_by'].length === 0 &&
-    Array.isArray(evidence['truth_check_history']) &&
-    evidence['truth_check_history'].length === 0 &&
-    Array.isArray(evidence['reopen_history']) &&
-    evidence['reopen_history'].length === 0 &&
-    evidence['heartbeat_at'] === evidence['started_at'];
+  // Identical endpoints cannot establish that an intervening change was legitimate.
+  proveReadmissions(manifest, evidence, sourceCommit, headSha, manifestPath, cwd, runner, legacy);
+
+  const hasLaneStartShape = pristineStart(evidence);
   if (!hasLaneStartShape) {
     throw new Error('Immutable preflight evidence is incomplete: manifest introduction is not a pristine lane-start record');
   }
