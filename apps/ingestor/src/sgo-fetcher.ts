@@ -796,17 +796,19 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
           bookData.openBookOdds,
           bookData.openFairOdds,
         );
-        if (openOdds !== null) {
+        const openLine = resolveHistoricalLine({
+          marketKey: baseMarketKey,
+          currentLine: row.line,
+          historicalOverUnder: bookData.openOverUnder,
+          historicalSpread: bookData.openSpread,
+        });
+        if (openOdds !== null && openLine.ok) {
           addBookmakerPairedProp(bookmakerProps, {
             providerEventId,
             marketKey: baseMarketKey,
             providerParticipantId: row.providerParticipantId,
             sportKey,
-            line: firstNumber(
-              bookData.openOverUnder,
-              bookData.openSpread,
-              row.line,
-            ),
+            line: openLine.line,
             side: row.side,
             odds: openOdds,
             snapshotAt,
@@ -821,17 +823,19 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
           bookData.closeBookOdds,
           bookData.closeFairOdds,
         );
-        if (closeOdds !== null) {
+        const closeLine = resolveHistoricalLine({
+          marketKey: baseMarketKey,
+          currentLine: row.line,
+          historicalOverUnder: bookData.closeOverUnder,
+          historicalSpread: bookData.closeSpread,
+        });
+        if (closeOdds !== null && closeLine.ok) {
           addBookmakerPairedProp(bookmakerProps, {
             providerEventId,
             marketKey: baseMarketKey,
             providerParticipantId: row.providerParticipantId,
             sportKey,
-            line: firstNumber(
-              bookData.closeOverUnder,
-              bookData.closeSpread,
-              row.line,
-            ),
+            line: closeLine.line,
             side: row.side,
             odds: closeOdds,
             snapshotAt,
@@ -849,6 +853,36 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
   result.push(...bookmakerProps.values());
 
   return result;
+}
+
+/**
+ * Resolves the line for an explicit historical (open/close) bookmaker price.
+ *
+ * Totals (`-ou`) and spreads (`-sp`) must be paired with the line the book
+ * actually offered at that time: `openOverUnder`/`closeOverUnder` for totals,
+ * `openSpread`/`closeSpread` for spreads. If the book omits that historical
+ * line, the price is dropped (`ok: false`) instead of being paired with the
+ * current line. Persisting it as an open or close row would attach the price
+ * to a line it was never offered at, and CLV and opening-line features would
+ * inherit that line. Markets that carry no line (moneylines and other
+ * non-line bet types) keep their current behaviour. (Issue #1936)
+ */
+export function resolveHistoricalLine(input: {
+  marketKey: string;
+  currentLine: number | string | null;
+  historicalOverUnder: unknown;
+  historicalSpread: unknown;
+}): { ok: true; line: number | string | null } | { ok: false } {
+  const betTypeId = input.marketKey.split('-').at(-1);
+  if (betTypeId === 'ou') {
+    const line = firstNumber(input.historicalOverUnder);
+    return line === null ? { ok: false } : { ok: true, line };
+  }
+  if (betTypeId === 'sp') {
+    const line = firstNumber(input.historicalSpread);
+    return line === null ? { ok: false } : { ok: true, line };
+  }
+  return { ok: true, line: input.currentLine };
 }
 
 function addBookmakerPairedProp(
