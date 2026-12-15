@@ -75,21 +75,21 @@
   "schema_version": 2,
   "lane_type": "delivery-ui",
   "proof_profile": "app-runtime",
-  "source_sha": "b2faa07d0d26737f4bc457083415fef0699a4469",
-  "reviewed_head_sha": "b2faa07d0d26737f4bc457083415fef0699a4469",
+  "source_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
+  "reviewed_head_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
   "evidence_commit_sha": null,
   "current_head_sha": null,
   "merge_sha_status": "pending merge",
   "generated_at": "2026-12-15T14:43:32.254631+00:00",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "b2faa07d0d26737f4bc457083415fef0699a4469",
+    "verified_source_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
   "static_proof": {
     "status": "pass",
-    "head_sha": "b2faa07d0d26737f4bc457083415fef0699a4469",
+    "head_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
     "run_by": "claude",
     "command": "pnpm verify:static",
     "exit_code": 0,
@@ -155,12 +155,12 @@
     {
       "gate": "verify:static",
       "verdict": "PASS",
-      "detail": "Claude run at b2faa07d0d26737f4bc457083415fef0699a4469: exit 0. Earlier runs at 4bc64eb61 and on the executor's head failed on scripts/ops/preflight.test.ts:1736, an unchanged file."
+      "detail": "Claude run at ddd4ad3a55045c4082f7258acfb617602b5e3193: exit 0. Earlier runs at 4bc64eb61 and on the executor's head failed on scripts/ops/preflight.test.ts:1736, an unchanged file."
     },
     {
       "gate": "test:presentation-cards",
       "verdict": "PASS",
-      "detail": "Claude run at b2faa07d0d26737f4bc457083415fef0699a4469: 59 passed, 0 failed, 0 skipped."
+      "detail": "Claude run at ddd4ad3a55045c4082f7258acfb617602b5e3193: 59 passed, 0 failed, 0 skipped."
     },
     {
       "gate": "codex exact-head review",

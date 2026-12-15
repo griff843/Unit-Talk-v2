@@ -33,13 +33,17 @@ An earlier presentation run passed 58/59: the pre-existing source scanner matche
 - [x] `pnpm type-check` and `pnpm test` pass at the verified head (inside `pnpm verify:static`, second run, exit 0).
 ## EVIDENCE:
 
-Final acceptance (Claude, 2026-12-15) at `b2faa07d0d26737f4bc457083415fef0699a4469`, the PR head after refreshing over main. This is the commit `evidence.json` binds to.
+Final acceptance (Claude, 2026-12-15) at `ddd4ad3a55045c4082f7258acfb617602b5e3193`, the PR head after refreshing over main. This is the commit `evidence.json` binds to.
 
 ```text
-head=b2faa07d0d26737f4bc457083415fef0699a4469 behind-main=0 dirty=0
+head=ddd4ad3a55045c4082f7258acfb617602b5e3193 behind-main=0 dirty=0
 pnpm test:presentation-cards  exit=0  # tests 59  # pass 59  # fail 0  # skipped 0
 pnpm verify:static            exit=0
 ```
+
+The same two commands also passed at `b2faa07d0d26737f4bc457083415fef0699a4469` before the last refresh over main.
+
+CI `verify` then failed once at `4f6bce34d` (a proof-only commit) in `cards.test.ts`, "rendering and template construction perform no network I/O": `renderCard` returned null and the test took 2,030 ms. `renderCard` returns null by design after its 2,000 ms deadline, so a slow render on the runner is the likely cause. This PR changes neither file.
 
 Earlier acceptance (2026-12-13), kept as history:
 
