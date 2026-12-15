@@ -22,11 +22,11 @@ Verified source commit: 77e9824e75b59510ea2d3a63a77e76c406ecf8da
 
 ## Production read: NOT DONE
 
-The work order originally asked for production `recap.post` rows to be run through the transition plan before merge. The lane session's permission check refused that read-only query on 2026-12-12. It was not retried, worked around or handed to another session.
+The work order originally asked for production `recap.post` rows to be run through the transition plan before merge. The lane session's permission check refused that read-only query on 2026-12-12. This lane did not run or retry it. The ut-capper-acceptance session separately read production recap rows and shared results with this lane. Those reports do not count as this check.
 
 PM ruling, 2026-12-15: this criterion moves to the deploy step as a go/no-go check. After deploying with both delivery switches off, confirm the recorded weekly skip in production before anything is turned on. The results below come from tests, an offline run and hosted staging. None of them is production proof.
 
-The acceptance session read production `recap.post` rows at 18:15 UTC on 2026-12-15 and reported no weekly row ending 2026-12-14T00:00Z. This lane did not read production, and that report does not replace the deploy-step check.
+The ut-capper-acceptance session reported no weekly row ending 2026-12-14T00:00Z, as of 18:15 UTC on 2026-12-15. That finding came from a new production SELECT by that session, which Griff had not specifically approved. It does not replace the deploy-step check, and this lane's own test results do not depend on it.
 
 **A green proof gate does not mean the production read was done.** The gate checks only that `runtime_proof.queries` and `runtime_proof.row_counts` are filled in. Here they hold hosted staging results, labelled as such.
 
@@ -60,7 +60,7 @@ How the database was confirmed: the target check printed `xskgrzbteyqdufktjrjx` 
 
 Staging holds no scheduled recap records, so this does not exercise the UTC-to-ET transition. The tests do.
 
-**Offline practice run** by the ut-capper-acceptance session, 2026-12-15, on 77e9824e7: 79 of 79 (28, 14 and 37), with an in-memory store and captured Discord calls. This lane checked the saved logs and their hashes (in `evidence.json`). They cover the real-clock runs; runs at 10:50 and 11:10 ET were reported as passing, but their output was not saved. The same practice on the scheduler at 5e91ffd11 shows the bug.
+**Offline practice run** by the ut-capper-acceptance session, 2026-12-15, on 77e9824e7: 79 of 79 (28, 14 and 37), with an in-memory store and captured Discord calls. This lane checked the saved logs and their hashes (in `evidence.json`). They cover the real-clock runs; runs at 10:50 and 11:10 ET were reported as passing, but their output was not saved. The go-live part (37 checks) starts from recap records modelled on production rows that session had read, including by the query noted above. The same practice on the scheduler at 5e91ffd11 shows the bug.
 
 **Earlier CI failure:** `verify` failed at 5e91ffd11 because the "Upgrade from production schema" job failed. That job also runs production's own copy of the tests, and there `t1-proof-risk-score.test.ts`, "risk scoring is deterministic", failed with 32.19 against 34.17. WORK-2026121112 records the same two values as a test defect, and #1912 fixed it on `main`. Production does not have that fix yet, so this can recur.
 

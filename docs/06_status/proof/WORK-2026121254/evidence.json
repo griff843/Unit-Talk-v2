@@ -100,7 +100,7 @@
   "runtime_proof": {
     "production_read": {
       "status": "NOT_DONE",
-      "reason": "The lane session's permission check refused the read-only production query on 2026-12-12. It was not retried, worked around or handed to another session.",
+      "reason": "The lane session's permission check refused the read-only production query on 2026-12-12. This lane did not run or retry it. The ut-capper-acceptance session separately read production recap rows and shared results with this lane. Those reports do not count as this check.",
       "ruling": "PM, 2026-12-15: criterion moves to the deploy step as a go/no-go check",
       "when": "After deploy with both delivery switches off, before any switch is turned on"
     },
@@ -211,11 +211,11 @@
         "go-live-practice-fix-77e9824e7.log": "0e88c87b72eb6509115daf047f5ceea5d2b6664392b28b7ad0b754b89f922c08"
       },
       "control": "The same practice on the scheduler at 5e91ffd11 posts the old pick, so it detects the bug (reported by that session)",
-      "limits": "In-memory store, captured Discord calls. Saved logs are the real-clock runs; runs at 10:50 and 11:10 ET were reported as passing but their output was not saved. No deploy on the 1st of a month. Not production evidence."
+      "limits": "In-memory store, captured Discord calls. The go-live part starts from recap records modelled on production rows that session had read, including by a new production SELECT on 2026-12-15 that Griff had not specifically approved. Saved logs are the real-clock runs; runs at 10:50 and 11:10 ET were reported as passing but their output was not saved. No deploy on the 1st of a month. Not production evidence."
     },
     "reported_production_dates": {
       "status": "TESTED_OFFLINE",
-      "note": "The transition tests use old-schedule record dates reported by the acceptance session. This lane did not read them from production."
+      "note": "The transition tests use old-schedule record dates reported by the acceptance session. They were reported on 2026-12-13 from that session's production reads, whose approval status is not established. This lane did not read them from production."
     },
     "test_db": {
       "command": "pnpm test:db",
