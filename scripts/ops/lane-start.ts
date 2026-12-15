@@ -30,6 +30,8 @@ import {
   emitJson,
   git,
   issueToManifestPath,
+  isReadmissionHistory,
+  type LaneManifest,
   manifestExists,
   normalizeFileScope,
   normalizeRepoRelativePath,
@@ -813,6 +815,41 @@ export function isPermittedControlRegistryPath(filePath: string): boolean {
     /^\.ops\/sync\/(?:UTV2|WORK)-\d+\.yml$/.test(normalized) ||
     /^docs\/06_status\/lanes\/(?:UTV2|WORK)-\d+\.json$/.test(normalized)
   );
+}
+
+// Only the preserved branch is authoritative for prior identity. A missing
+// path is legitimate, but an unreadable or ambiguous prior is not absence.
+function appendReadmissionHistory(manifest: LaneManifest, head: string, openPr: number): void {
+  const root = 'docs/06_status/lanes';
+  const file = `${manifest.issue_id}.json`;
+  const tree = git(['ls-tree', head, '--', `${root}/${file}`, `${root}/parked/${file}`]);
+  if (!tree.ok) throw new Error(`Cannot inspect preserved manifest: ${tree.stderr}`);
+  if (!tree.stdout) return;
+  const blob = /^100(?:644|755) blob ([0-9a-f]{40})\t[^\n]+$/u.exec(tree.stdout);
+  if (!blob) throw new Error('Ambiguous or invalid preserved lane manifest');
+  const raw = git(['cat-file', 'blob', blob[1]!]);
+  if (!raw.ok) throw new Error(`Cannot read preserved lane manifest: ${raw.stderr}`);
+  const prior = JSON.parse(raw.stdout) as Partial<LaneManifest> | null;
+  if (prior?.issue_id !== manifest.issue_id || prior.branch !== manifest.branch) {
+    throw new Error('Preserved lane manifest belongs to another issue or branch');
+  }
+  const history = prior.readmission_history === undefined ? [] : prior.readmission_history;
+  if (!isReadmissionHistory(history)) throw new Error('Invalid preserved readmission_history');
+  const previous = history.at(-1);
+  if (previous && (previous.worktree_path !== prior.worktree_path || previous.started_at !== prior.started_at)) {
+    throw new Error('Preserved readmission_history does not match lane identity');
+  }
+  const next = [...history, {
+    previous_worktree_path: prior.worktree_path,
+    previous_started_at: prior.started_at,
+    readmitted_at: manifest.started_at,
+    worktree_path: manifest.worktree_path,
+    started_at: manifest.started_at,
+    preserved_head: head,
+    open_pr: openPr,
+  }];
+  if (!isReadmissionHistory(next)) throw new Error('Invalid readmission identity on preserved branch');
+  manifest.readmission_history = next;
 }
 
 function assertCleanMainControlCheckout(): string {
@@ -1629,6 +1666,7 @@ function main(): void {
           ...(verificationTargetFlag ? { verification_target: verificationTargetFlag } : {}),
         });
         manifest.execution_location = setup.execution_location;
+        appendReadmissionHistory(manifest, branchState.sha, pullRequest.number);
         manifest.notes =
           `existing-branch readmission; previous_lane_type=${token.previous_lane_type ?? 'unknown'}; ` +
           `new_lane_type=${canonicalLaneType}; preserved_head=${branchState.sha}; open_pr=${pullRequest.number}`;

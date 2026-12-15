@@ -1,0 +1,215 @@
+{
+  "issue_id": "WORK-2026121221",
+  "tier": "T2",
+  "status": "READY_FOR_REVIEW",
+  "implementation_sha": "9ef618952f5dc5b8c89ff8d295087d18564cad2c",
+  "source_sha256": {
+    "packages/presentation-cards/src/resolvers.ts": "47cdad0f0f4d8885b20192311c4b563175bfab4644a38edb1317207fa8b53ab6",
+    "packages/presentation-cards/src/resolvers.test.ts": "85ab12b840c2844af530e8c8a481a40091d45098542b493a85331071e1390646",
+    "packages/presentation-cards/src/art-coverage.ts": "78221ed70398cc2caacf6be777f3ea34518fcdb858d9b246c6ed91c3073ff7f8",
+    "packages/presentation-cards/src/art-coverage.test.ts": "f9997619e3cead85e1f3ad3ac1dafc655ea806f48a319e2908ac522468933160",
+    "packages/presentation-cards/src/index.ts": "364480ad7471d8a7e71bf0c84510373b1c3e70533629588621ad224296cc7c35",
+    "scripts/presentation/art-coverage-dry-run.ts": "17abd5ca50daa92be98a38248cfdc4d10e086373a821bdf94d2e39a5b8454024"
+  },
+  "work_order_correction": {
+    "authority": "PM ruling 2026-12-13, session local_0f8e6ca3",
+    "contract": "Existing fetchAndCacheArt unchanged: any 2xx, minimum decoded dimension 64px, PNG/JPEG/WebP magic, size cap, sha256"
+  },
+  "database_access_performed": "Read-only SELECTs on production participants by Claude. None by the Codex executor. No writes.",
+  "writable_db_proof": "not applicable: no database client or write in this lane; not run under the PM interim rule",
+  "pending": [
+    "Governed merge",
+    "Post-merge lane close"
+  ],
+  "model_routing_note": "Wrapper-produced existing sidecar retained; outer wrapper owns current execution observation after child returns.",
+  "pr_number": 1932,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1932",
+  "claude_exact_head_acceptance": {
+    "head_sha": "4bc64eb6199c52f5780f1a2e09bd6a9992de4ba1",
+    "pnpm test:presentation-cards": {
+      "status": "PASS",
+      "tests": 59,
+      "passed": 59,
+      "failed": 0
+    },
+    "pnpm verify:static": [
+      {
+        "run": 1,
+        "status": "FAIL",
+        "exit_code": 1,
+        "failure": "scripts/ops/preflight.test.ts:1736 PB2 heartbeat (unchanged, out of scope)"
+      },
+      {
+        "run": 2,
+        "status": "PASS",
+        "exit_code": 0
+      }
+    ],
+    "scripts/ops/preflight.test.ts isolated": {
+      "status": "PASS",
+      "passed": 92,
+      "failed": 0
+    }
+  },
+  "production_dry_run": {
+    "run_by": "claude",
+    "project": "production (read-only, SELECT-only)",
+    "doc": "docs/06_status/proof/WORK-2026121221/dry-run.md",
+    "rows": 1928,
+    "owner-accepted": {
+      "valid-stored": 1299,
+      "resolved": 0,
+      "unresolvable": 629,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 318
+    },
+    "documented-only": {
+      "valid-stored": 0,
+      "resolved": 0,
+      "unresolvable": 1928,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 318
+    },
+    "interpretation": "Resolution only, using one representative URL per class. valid-stored counts stored URL candidates on admitted hosts; no image was fetched or validated, so this is not validated image coverage."
+  },
+  "schema_version": 2,
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "source_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
+  "reviewed_head_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
+  "evidence_commit_sha": null,
+  "current_head_sha": null,
+  "merge_sha_status": "pending merge",
+  "generated_at": "2026-12-15T14:43:32.254631+00:00",
+  "sha_binding": {
+    "merge_sha": "8647d11ee5b6f9f8d651aeba6e375e4984302bb8",
+    "verified_source_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-15T16:01:07.086Z"
+  },
+  "static_proof": {
+    "status": "pass",
+    "head_sha": "ddd4ad3a55045c4082f7258acfb617602b5e3193",
+    "run_by": "claude",
+    "command": "pnpm verify:static",
+    "exit_code": 0,
+    "focused_tests": {
+      "command": "pnpm test:presentation-cards",
+      "pass": 59,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "runtime_proof": {
+    "status": "read_only_production_select",
+    "project": "zfzdnfwdarxucxtaojxm",
+    "run_by": "claude via Supabase connector",
+    "writes": 0,
+    "queries": [
+      {
+        "name": "metadata_keys",
+        "sql": "SELECT participant_type, coalesce(league, sport) AS lg, k AS metadata_key, count(*) AS n\nFROM participants p, LATERAL jsonb_object_keys(p.metadata) AS k\nWHERE participant_type IN ('team','player','fighter')\nGROUP BY 1,2,3 ORDER BY 1,2,4 DESC;"
+      },
+      {
+        "name": "url_classes",
+        "sql": "WITH r AS (\n  SELECT p.id, upper(coalesce(p.league, p.sport)) sport, p.participant_type t,\n    nullif(CASE WHEN p.participant_type='team' THEN p.metadata->>'logo_url' ELSE p.metadata->>'headshot_url' END,'') url\n  FROM participants p WHERE p.participant_type IN ('team','player','fighter') AND coalesce(p.league,p.sport) IS NOT NULL)\nSELECT sport, t, substring(url from '^([a-z]+://[^/]*)') origin, count(*) n, min(url) sample_url\nFROM r GROUP BY 1,2,3 ORDER BY 1,2,3;"
+      },
+      {
+        "name": "ids_per_class",
+        "sql": "WITH r AS (\n  SELECT p.id, upper(coalesce(p.league, p.sport)) sport, p.participant_type t,\n    nullif(CASE WHEN p.participant_type='team' THEN p.metadata->>'logo_url' ELSE p.metadata->>'headshot_url' END,'') url\n  FROM participants p WHERE p.participant_type IN ('team','player','fighter') AND coalesce(p.league,p.sport) IS NOT NULL)\nSELECT sport||'|'||t||'|'||coalesce(substring(url from '^([a-z]+://[^/]*)'),'') k, string_agg(replace(id::text,'-',''), ',' ORDER BY id) ids\nFROM r GROUP BY 1 ORDER BY 1;"
+      },
+      {
+        "name": "nba_proof_fixture_headshots",
+        "sql": "SELECT (metadata ? 'proofIssue') AS proof_row, (nullif(metadata->>'headshot_url','') IS NOT NULL) AS has_headshot, count(*) n\nFROM participants WHERE participant_type='player' AND upper(coalesce(league,sport))='NBA' GROUP BY 1,2 ORDER BY 1,2;"
+      }
+    ],
+    "row_counts": [
+      {
+        "name": "participant rows in dry-run input",
+        "count": 1928
+      },
+      {
+        "name": "stored URL candidates on admitted hosts (not validated images)",
+        "count": 1299
+      },
+      {
+        "name": "resolved from a stored provider id",
+        "count": 0
+      },
+      {
+        "name": "unresolvable",
+        "count": 629
+      },
+      {
+        "name": "dead-host NHL player URLs",
+        "count": 318
+      },
+      {
+        "name": "NBA proof-fixture rows without a headshot URL",
+        "count": 26
+      }
+    ],
+    "limits": "Resolution only. The resolvers are not wired into any service, so no live service path was exercised."
+  },
+  "gate_results": [
+    {
+      "gate": "verify:static",
+      "verdict": "PASS",
+      "detail": "Claude run at ddd4ad3a55045c4082f7258acfb617602b5e3193: exit 0. Earlier runs at 4bc64eb61 and on the executor's head failed on scripts/ops/preflight.test.ts:1736, an unchanged file."
+    },
+    {
+      "gate": "test:presentation-cards",
+      "verdict": "PASS",
+      "detail": "Claude run at ddd4ad3a55045c4082f7258acfb617602b5e3193: 59 passed, 0 failed, 0 skipped."
+    },
+    {
+      "gate": "codex exact-head review",
+      "verdict": "PASS",
+      "detail": "Codex reviewed b2faa07d0d26737f4bc457083415fef0699a4469: no major issues."
+    },
+    {
+      "gate": "writable DB proof",
+      "verdict": "SKIP",
+      "detail": "Not applicable: the lane contains no database client and writes nothing. Not run under the PM interim rule."
+    }
+  ],
+  "reviewer_verdict": null,
+  "pm_verdict": null,
+  "executor_verification": {
+    "pnpm test:presentation-cards": {
+      "status": "PASS",
+      "tests": 59,
+      "passed": 59,
+      "failed": 0,
+      "skipped": 0
+    },
+    "pnpm verify:static": {
+      "status": "FAIL",
+      "exit_code": 1,
+      "passed_stages": [
+        "db-client-boundary",
+        "sync-check",
+        "system-alignment-check",
+        "automation-coverage-check",
+        "env-check",
+        "lint",
+        "type-check",
+        "build"
+      ],
+      "failed_stage": "pnpm test / test:ops",
+      "operations_tests": 3990,
+      "operations_passed": 3975,
+      "operations_failed": 1,
+      "operations_skipped": 14,
+      "failure": "scripts/ops/preflight.test.ts:1736: heartbeat did not advance during 400ms timer"
+    },
+    "r_level": {
+      "status": "PASS",
+      "rules_matched": [],
+      "note": "Will be repeated on evidence commit; see PR verification for final head."
+    },
+    "note": "Recorded by the Codex executor on its own head. Superseded by static_proof; kept as history."
+  }
+}
