@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121131
 
-MERGE_SHA: pending merge
+MERGE_SHA: 559d08848004629f642f0c653a3e7c9eb0d61192
 
 Issue: WORK-2026121131
 Tier: T3
@@ -55,5 +55,5 @@ No runtime surface. Only tests, a test-script line and the wiring ledger changed
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `559d08848004629f642f0c653a3e7c9eb0d61192`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1938
