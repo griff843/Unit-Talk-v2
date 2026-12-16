@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121518
 
-MERGE_SHA: pending merge
+MERGE_SHA: 0251d397071d6f5b327c355525ddca16c962609a
 
 Issue: WORK-2026121518
 Tier: T1
@@ -115,5 +115,5 @@ Run on bda33ad1ff41bce113f80afecadff8812b0d9586: the temporary-database run abov
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `0251d397071d6f5b327c355525ddca16c962609a`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1948

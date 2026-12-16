@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121518-safe-sgo-collection",
   "branch": "claude/work-2026121518-safe-sgo-collection",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "0251d397071d6f5b327c355525ddca16c962609a",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1948",
   "files_changed": [],
   "file_scope_lock": [
@@ -61,14 +61,22 @@
     "docs/06_status/proof/WORK-2026121518/evidence.json",
     "docs/06_status/proof/WORK-2026121518/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-16T14:54:45.463Z",
-  "heartbeat_at": "2026-12-16T14:58:51.377Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-16T16:24:31.310Z",
+  "closed_at": "2026-12-16T16:24:31.310Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121518-safe-sgo-collection.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-16T16:24:29.141Z",
+      "verdict": "pass",
+      "merge_sha": "0251d397071d6f5b327c355525ddca16c962609a",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

@@ -22,5 +22,5 @@ No schema change. Each fix is its own commit.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 0251d397071d6f5b327c355525ddca16c962609a
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1948
