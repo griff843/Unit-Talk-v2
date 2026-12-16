@@ -4017,6 +4017,7 @@ export type Database = {
           partition_name: string
         }[]
       }
+      ingest_database_bytes: { Args: never; Returns: number }
       list_provider_offer_current_opening: {
         Args: { p_limit: number; p_provider_key: string; p_since: string }
         Returns: {
