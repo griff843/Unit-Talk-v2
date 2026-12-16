@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { EventBrowseResult, ReferenceDataRepository } from '@unit-talk/db';
+import {
+  expandTeamSideOffers,
+  type CurrentOfferRow,
+  type EventBrowseResult,
+  type ReferenceDataRepository,
+} from '@unit-talk/db';
 import type { SubmissionPayload } from '@unit-talk/contracts';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import {
@@ -4464,5 +4469,80 @@ test('PM ruling: neither the current nor the legacy stamp lets a manual player r
     assert.ok(!refused.body.ok);
     if (!refused.body.ok) assert.equal(refused.body.error.code, 'SMART_FORM_MANUAL_PLAYER_TRACK_ONLY_REQUIRED');
     assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], `${playerProvenance}: no pick written`);
+  }
+});
+
+// --- WORK-2026121522: an SGO offer becomes a pick with exactly its team, line and price ---
+
+test('WORK-2026121522: team and total offers submitted as the form sends them keep team, line and price', async () => {
+  const { buildSubmissionPayload } = (await import(
+    new URL('../../smart-form/lib/form-utils.ts', import.meta.url).href
+  )) as { buildSubmissionPayload: (values: unknown, context: unknown) => SubmissionPayload };
+  // TCU is away, UNC is home (see `event`). One stored row per market, home side first.
+  const stored = (provider_market_key: string, line: number | null, over_odds: number, under_odds: number) =>
+    ({
+      provider_key: 'sgo',
+      provider_market_key,
+      provider_participant_id: null,
+      bookmaker_key: 'draftkings',
+      line,
+      over_odds,
+      under_odds,
+      snapshot_at: '2026-08-30T20:00:00.000Z',
+    }) as CurrentOfferRow;
+  const offers = expandTeamSideOffers(
+    [
+      stored('points-all-game-sp', -2.5, -112, -108),
+      stored('points-all-game-ml', null, -140, 120),
+      stored('points-all-game-ou', 213.5, -115, -105),
+    ],
+    event.participants,
+  );
+  const teamOffer = (marketKey: string, teamId: string) =>
+    offers.find((offer) => offer.provider_market_key === marketKey && offer.teamSideParticipantId === teamId);
+
+  const cases = [
+    { offer: teamOffer('points-all-game-sp', 'team-tcu'), marketType: 'spread', team: 'TCU', expected: ['TCU +2.5', 2.5, -108] },
+    { offer: teamOffer('points-all-game-sp', 'team-unc'), marketType: 'spread', team: 'UNC', expected: ['UNC -2.5', -2.5, -112] },
+    { offer: teamOffer('points-all-game-ml', 'team-tcu'), marketType: 'moneyline', team: 'TCU', expected: ['TCU', null, 120] },
+    { offer: offers.find((offer) => offer.provider_market_key === 'points-all-game-ou'), marketType: 'total', team: undefined, expected: ['O 213.5', 213.5, -115] },
+  ];
+  for (const { offer, marketType, team, expected } of cases) {
+    assert.ok(offer, `an offer exists for ${marketType} ${team ?? ''}`);
+    // The fields applyLiveOfferSelection copies from a tapped offer (BetForm.tsx).
+    const body = buildSubmissionPayload(
+      {
+        sport: 'NCAAF',
+        marketType,
+        eventName: event.eventName,
+        team,
+        line: offer.line ?? undefined,
+        odds: offer.over_odds,
+        direction: marketType === 'total' ? 'over' : undefined,
+        units: 1,
+        capperConviction: 7,
+        capper: 'griff843',
+        gameDate: '2026-08-30',
+        sportsbook: 'draftkings',
+        trackOnly: true,
+      },
+      {
+        submissionMode: 'live-offer',
+        eventId: event.eventId,
+        teamId: offer.teamSideParticipantId ?? null,
+        participantResolution: {
+          ...(payload().metadata?.['participantResolution'] as Record<string, unknown>),
+          team: team
+            ? { participantId: offer.teamSideParticipantId, displayName: team, participantType: 'team' }
+            : undefined,
+        },
+      },
+    );
+    const repositories = { ...createInMemoryRepositoryBundle(), referenceData: referenceData() };
+    const response = await handleSubmitPick({ body }, repositories);
+    assert.ok(response.body.ok, JSON.stringify(response.body));
+    if (!response.body.ok) return;
+    const pick = await repositories.picks.findPickById(response.body.data.pickId);
+    assert.deepEqual([pick?.selection, pick?.line, pick?.odds], expected);
   }
 });

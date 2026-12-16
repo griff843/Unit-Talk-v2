@@ -359,6 +359,17 @@ In our ingestor (`apps/ingestor/src/`):
 
 **Known gap (2026-04-04):** `results-resolver.ts` still uses `results.game` stat accumulation — needs rewrite to use `odds.<oddID>.score`. Tracked as next auto-settle work.
 
+**Lines, prices and teams (WORK-2026121522):**
+
+- A spread, total or prop price is saved only with the line from the same source: `byBookmaker.<book>.spread` or `.overUnder` for a book, `bookSpread`/`bookOverUnder` with `bookOdds`, or `fairSpread`/`fairOverUnder` with `fairOdds`. A price without its own line is dropped.
+- A spread is one row from the home team's side: `line` is the home line, `over_odds` the home price, `under_odds` the away price. If the two lines are not exact opposites, both are dropped. Moneylines use the same two price columns and no line.
+- Open and close prices go to `provider_offer_history` only. `provider_offer_current` holds live prices.
+- Team totals (`points-home-game-ou-*`) are skipped until they have a market key of their own.
+- The cycle log line `price-lines` counts drops per book and market kind. If one kind loses more than 5% of a book's prices (at least 4), or all of them, the cycle records `partial_market_failure` and the ingestor sends one message to the ops webhook, then one more when the book recovers (2.5% or less). The state is in `system_runs` (`ingestor.line_drop_alert`), so a restart does not repeat it.
+- The alert agent compares each book only with itself, because every book now carries its own line.
+- `UNIT_TALK_PROVIDER_OFFER_STAGING_MODE` must stay `off`. The merge database function can save an opening price as the live one, so the daemon refuses to start with any other value.
+- These field names come from SGO's documentation. They are not yet confirmed by a live capture.
+
 ---
 
 ## 2. The Odds API

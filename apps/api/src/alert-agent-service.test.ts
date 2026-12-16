@@ -510,6 +510,104 @@ test('runAlertDetectionPass persists separate signals for distinct bookmaker tup
   assert.equal(rows.find((row) => row.bookmaker_key === 'fanduel')?.first_mover_book, 'draftkings');
 });
 
+async function detectSgoMoves(offers: Array<{ book: string | null; line: number; at: string; suffix?: string; market?: string; odds?: number }>) {
+  const repositories = createInMemoryRepositoryBundle();
+  await repositories.events.upsertByExternalId({
+    externalId: 'evt-1522',
+    sportId: 'NBA',
+    eventName: 'Spurs vs Knicks',
+    eventDate: '2026-03-28',
+    status: 'scheduled',
+    metadata: {},
+  });
+  await repositories.providerOffers.upsertBatch(
+    offers.map(({ book, line, at, suffix = '', market = 'points-all-game-ou', odds }) => makeOfferInsert({
+      providerEventId: 'evt-1522',
+      providerMarketKey: market,
+      providerParticipantId: null,
+      line,
+      ...(odds === undefined ? {} : { overOdds: odds, underOdds: -odds }),
+      bookmakerKey: book,
+      snapshotAt: `2026-03-28T${at}:00.000Z`,
+      idempotencyKey: `evt-1522:${market}:sgo:${book}:${line}:${odds}:${at}${suffix}`,
+    })),
+  );
+  return runAlertDetectionPass(repositories, {
+    enabled: true,
+    lookbackMinutes: 60,
+    minTier: 'watch',
+    now: '2026-03-28T10:30:00.000Z',
+  });
+}
+
+test('WORK-2026121522: books with different lines are not a line movement', async () => {
+  // Both orders, because which row the pass picks first depends on the read order.
+  for (const books of [['draftkings', 'fanduel'], ['fanduel', 'draftkings']]) {
+    const line = (book: string) => (book === 'draftkings' ? 213.5 : 210.5);
+    const result = await detectSgoMoves(
+      ['09:30', '10:00'].flatMap((at) =>
+        [...books.map((book) => ({ book, line: line(book), at })), { book: null, line: 212, at }]),
+    );
+    assert.equal(result.evaluatedGroups, 3);
+    assert.equal(result.detections, 0);
+  }
+});
+
+test('WORK-2026121522: one book that really moves is detected, with the book in its details', async () => {
+  const result = await detectSgoMoves([
+    { book: 'draftkings', line: 213.5, at: '09:30' },
+    { book: 'draftkings', line: 216.5, at: '10:00' },
+    { book: 'fanduel', line: 210.5, at: '09:30' },
+    { book: 'fanduel', line: 210.5, at: '10:00' },
+  ]);
+  assert.equal(result.detections, 1);
+  const [signal] = result.persistedSignals;
+  assert.equal(signal?.old_line, 213.5);
+  assert.equal(signal?.new_line, 216.5);
+  // Saved under the feed's name, as before, so one market move stays one alert.
+  assert.equal(signal?.bookmaker_key, 'sgo');
+  assert.equal((signal?.metadata as Record<string, unknown>)['bookmaker'], 'draftkings');
+});
+
+test('WORK-2026121522: two books moving together still raise one alert', async () => {
+  const result = await detectSgoMoves(['draftkings', 'fanduel'].flatMap((book) => [
+    { book, line: 213.5, at: '09:30' },
+    { book, line: 216.5, at: '10:00' },
+  ]));
+  assert.equal(result.detections, 2);
+  assert.equal(result.persisted, 1);
+  assert.equal(result.duplicateSignals, 1);
+});
+
+test('WORK-2026121522: a moneyline move names its book too', async () => {
+  const result = await detectSgoMoves([
+    { book: 'draftkings', line: 0, at: '09:30', market: 'moneyline', odds: -110 },
+    { book: 'draftkings', line: 0, at: '10:00', market: 'moneyline', odds: -150 },
+  ]);
+  assert.equal(result.detections, 1);
+  assert.equal((result.persistedSignals[0]?.metadata as Record<string, unknown>)['bookmaker'], 'draftkings');
+});
+
+test('WORK-2026121522: an opening or closing price is not compared with a live one', async () => {
+  for (const suffix of [':open', ':close']) {
+    const result = await detectSgoMoves([
+      { book: 'draftkings', line: 209.5, at: '09:30', suffix },
+      { book: 'draftkings', line: 213.5, at: '10:00' },
+    ]);
+    assert.equal(result.detections, 0, suffix);
+  }
+});
+
+test('WORK-2026121522: detectLineMovement refuses to compare two books', () => {
+  const offer = makeOfferRecord({ line: 213.5 });
+  const other = makeOfferRecord({ line: 210.5, snapshotAt: '2026-03-28T09:30:00.000Z' });
+  assert.ok(detectLineMovement(offer, other));
+  assert.equal(
+    detectLineMovement({ ...offer, bookmaker_key: 'draftkings' }, { ...other, bookmaker_key: 'fanduel' }),
+    null,
+  );
+});
+
 test('runAlertDetectionPass records the earliest prior book as first mover for later detections', async () => {
   const repositories = createInMemoryRepositoryBundle();
   await repositories.events.upsertByExternalId({
@@ -859,6 +957,7 @@ function makeOfferInsert(
     underOdds: number | null;
     snapshotAt: string;
     idempotencyKey: string;
+    bookmakerKey: string | null;
   }> = {},
 ) {
   return {
@@ -887,6 +986,6 @@ function makeOfferInsert(
         String(overrides.line ?? 4.5),
         overrides.snapshotAt ?? '2026-03-28T10:00:00.000Z',
       ].join(':'),
-    bookmakerKey: null,
+    bookmakerKey: overrides.bookmakerKey ?? null,
   };
 }

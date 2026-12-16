@@ -22,6 +22,7 @@ import {
   type RuntimeTruthReport,
 } from '@unit-talk/observability';
 import { parseConfiguredLeagues, runIngestorCycles } from './ingestor-runner.js';
+import { LineDropAlerter } from './line-drop-alerter.js';
 import {
   resolveHeartbeatFile,
   resolveHeartbeatMaxAgeMs,
@@ -35,7 +36,10 @@ import {
   resolveActiveSgoApiKey,
   buildSgoKeyResolutionDiagnostic,
 } from './sgo-key-manager.js';
-import { parseProviderOfferStagingMode } from './provider-offer-staging.js';
+import {
+  assertProviderOfferStagingModeAllowed,
+  parseProviderOfferStagingMode,
+} from './provider-offer-staging.js';
 import { runStartupStepWithRetry } from './startup-resilience.js';
 import {
   resolveProviderIngestionDbWritePolicy,
@@ -122,6 +126,7 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
   const providerOfferStagingMode = parseProviderOfferStagingMode(
     env.UNIT_TALK_PROVIDER_OFFER_STAGING_MODE,
   );
+  assertProviderOfferStagingModeAllowed(providerOfferStagingMode);
   const providerDbWritePolicy = resolveProviderIngestionDbWritePolicy(env);
   const providerPayloadArchivePolicy = resolveProviderPayloadArchivePolicy(env);
   const sgoUsagePolicy = resolveSgoUsagePolicy(env);
@@ -333,7 +338,8 @@ function keysExceedMinuteLimit(
   return limit !== null && keys > limit;
 }
 
-async function postOpsAlert(webhookUrl: string, message: string): Promise<void> {
+/** Resolves true only when the webhook accepted the message. Never throws. */
+async function postOpsAlert(webhookUrl: string, message: string): Promise<boolean> {
   try {
     const response = await fetch(webhookUrl, {
       method: 'POST',
@@ -344,9 +350,11 @@ async function postOpsAlert(webhookUrl: string, message: string): Promise<void> 
     if (!response.ok) {
       console.error(`[ops-alert] not delivered: the webhook answered ${response.status}`);
     }
+    return response.ok;
   } catch (error) {
     // Best-effort. The URL is a secret, so only the error's name is logged.
     console.error(`[ops-alert] not delivered: ${error instanceof Error ? error.name : 'unknown error'}`);
+    return false;
   }
 }
 
@@ -490,7 +498,7 @@ if (runtime.autorun) {
           store: createDatabaseSgoBudgetStore(databaseConnection),
           logger: console,
           ...(opsAlertWebhookUrl
-            ? { alert: (message: string) => postOpsAlert(opsAlertWebhookUrl, message) }
+            ? { alert: async (message: string) => void (await postOpsAlert(opsAlertWebhookUrl, message)) }
             : {}),
         });
         const budget = sgoBudget;
@@ -649,7 +657,14 @@ if (runtime.autorun) {
         logger: console,
         ...(sgoBudget ? { sgoBudget } : {}),
         ...(opsAlertWebhookUrl
-          ? { onStalenessAlert: (msg: string) => postOpsAlert(opsAlertWebhookUrl, msg) }
+          ? {
+              onStalenessAlert: async (msg: string) => void (await postOpsAlert(opsAlertWebhookUrl, msg)),
+              lineDropAlerter: new LineDropAlerter({
+                runs: runtime.repositories.runs,
+                send: (message) => postOpsAlert(opsAlertWebhookUrl, message),
+                logger: console,
+              }),
+            }
           : {}),
       });
 

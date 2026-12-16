@@ -2152,6 +2152,9 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
   }
 
   private upsertCurrentOffer(offer: ProviderOfferRecord) {
+    if (isHistoricalPriceOffer(offer)) {
+      return;
+    }
     const identityKey = buildProviderOfferCurrentIdentityKey({
       providerKey: offer.provider_key ?? '',
       providerEventId: offer.provider_event_id ?? '',
@@ -8050,7 +8053,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       recentSince,
     );
     const state = current.state;
-    const offers = current.rows;
+    const offers = expandTeamSideOffers(current.rows, participants);
 
     if (offers.length === 0) {
       return { offers: [], state };
@@ -8226,7 +8229,10 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
       const participantId =
-        entityAlias?.player_id ?? entityAlias?.team_id ?? null;
+        offer.teamSideParticipantId ??
+        entityAlias?.player_id ??
+        entityAlias?.team_id ??
+        null;
       const key = [
         sportsbookId ?? providerKey,
         marketAlias?.market_type_id ?? providerMarketKey,
@@ -8288,6 +8294,61 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
 }
 
 export type CurrentOfferRow = Database['public']['Tables']['provider_offer_current']['Row'];
+
+/**
+ * SGO spreads and moneylines are stored as one row per book from the home team's
+ * side: home price as `over`, away price as `under`, and for a spread the home line.
+ * A capper picks a team, so each row becomes one offer per team, each with its own
+ * line and its price in `over_odds`. If home and away cannot be told apart, or a
+ * spread has no line, nothing is offered. (WORK-2026121522)
+ */
+export function expandTeamSideOffers(
+  rows: CurrentOfferRow[],
+  participants: EventParticipantBrowseResult[],
+): Array<CurrentOfferRow & { teamSideParticipantId?: string }> {
+  const teamFor = (role: 'home' | 'away') => {
+    const matches = participants.filter(
+      (participant) =>
+        participant.participantType === 'team' &&
+        participant.role.trim().toLowerCase() === role,
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const home = teamFor('home');
+  const away = teamFor('away');
+
+  return rows.flatMap((row) => {
+    const betType = row.provider_market_key.split('-').at(-1);
+    if (
+      row.provider_key !== 'sgo' ||
+      row.provider_participant_id !== null ||
+      (betType !== 'sp' && betType !== 'ml')
+    ) {
+      return [row];
+    }
+    if (!home || !away || (betType === 'sp' && row.line === null)) {
+      return [];
+    }
+    const homeLine = betType === 'sp' ? row.line : null;
+    const awayLine = homeLine === null ? null : homeLine === 0 ? 0 : -homeLine;
+    return [
+      { team: home, line: homeLine, odds: row.over_odds },
+      { team: away, line: awayLine, odds: row.under_odds },
+    ].flatMap(({ team, line, odds }) =>
+      odds === null
+        ? []
+        : [
+            {
+              ...row,
+              line,
+              over_odds: odds,
+              under_odds: null,
+              teamSideParticipantId: team.canonicalId ?? team.participantId,
+            },
+          ],
+    );
+  });
+}
 
 /**
  * Reads CURRENT offers for one provider event from `provider_offer_current`
@@ -10742,6 +10803,23 @@ function buildProviderOfferCurrentIdentityKey(offer: {
   ].join(':');
 }
 
+/**
+ * True for SGO's explicit open and close prices. They belong in history only: the
+ * current projection holds one row per game, market, participant and book, and they
+ * carry the same snapshot time as the live price they would replace. The price type
+ * is the last part of the idempotency key; `is_opening` cannot be used because a
+ * first-seen live price carries it too. (WORK-2026121522)
+ */
+function isHistoricalPriceOffer(offer: {
+  provider_key: string | null;
+  idempotency_key: string | null;
+}) {
+  return (
+    offer.provider_key === 'sgo' &&
+    /:(open|close)$/.test(offer.idempotency_key ?? '')
+  );
+}
+
 function compareProviderOfferRecords(
   left: Pick<ProviderOfferRecord, 'snapshot_at' | 'created_at'>,
   right: Pick<ProviderOfferRecord, 'snapshot_at' | 'created_at'>,
@@ -10786,6 +10864,9 @@ function buildProviderOfferCurrentRows(
   >();
 
   for (const row of rows) {
+    if (isHistoricalPriceOffer(row)) {
+      continue;
+    }
     const now = new Date().toISOString();
     const currentRow = {
       identity_key: buildProviderOfferCurrentIdentityKey({
