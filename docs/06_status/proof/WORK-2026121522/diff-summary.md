@@ -19,5 +19,5 @@ No schema change. `package.json` is unchanged.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: dcbf09bf44a91380261dbea4c81361a637a5b027
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1943
