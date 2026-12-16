@@ -489,10 +489,18 @@ test('warns that a subsequent deploy reverts the containment', () => {
   assert.match(text, /deploy\.yml rewrites \.env\.production/);
 
   // The warning must stay true against the real deploy workflow: it restores
-  // SYNDICATE_MACHINE_ENABLED from a secret and does not carry the board flag.
+  // SYNDICATE_MACHINE_ENABLED from a secret and never turns the board flag on.
+  // Only the data-only mode (WORK-2026121520) names the flag, and only as false:
+  // once in each env writer and once in production readiness.
   const deploy = fs.readFileSync(path.join(process.cwd(), '.github', 'workflows', 'deploy.yml'), 'utf8');
   assert.match(deploy, /"SYNDICATE_MACHINE_ENABLED=\$SYNDICATE_MACHINE_ENABLED"/);
-  assert.doesNotMatch(deploy, /BOARD_PICK_WRITER_ENABLED/);
+  const boardFlagLines = deploy.split('\n').filter((line) => line.includes('BOARD_PICK_WRITER_ENABLED'));
+  assert.deepEqual(
+    boardFlagLines.map((line) => line.trim()),
+    ['"BOARD_PICK_WRITER_ENABLED=false"', '"BOARD_PICK_WRITER_ENABLED=false"', '"api:BOARD_PICK_WRITER_ENABLED:false"'],
+  );
+  const dataOnlyBlocks = deploy.match(/_data_env\+=\(\n(?: +"[^"\n]*"\n)*? +"BOARD_PICK_WRITER_ENABLED=false"\n +\)/g) ?? [];
+  assert.equal(dataOnlyBlocks.length, 2, 'both env writers set the flag only inside the data-only block');
 });
 
 test('every run block is valid shell', () => {
