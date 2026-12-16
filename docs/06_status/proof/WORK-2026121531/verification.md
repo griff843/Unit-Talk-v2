@@ -7,7 +7,7 @@ Tier: T2
 Lane type: verification
 Branch: claude/work-2026121531-sgo-journey-proof
 Verified source SHA: f8639b184054bf56c612d1534134515ce90440fa (later commits touch only this proof directory and the lane manifest)
-Disposable database: 22 of 22 on both legs (fresh install and upgrade) at 5bcf920d01887eccec038660abfcfb6343d98263, CI jobs 153798773557 and 153798773787. The first run, at 8ffa230341c308d6e4639f3e50e4f2fa5adf71d0, passed 21 of 22: one test trusted a count that is wrong on a repeat (`validation-report.md`, finding 5). The CLV test has changed since, and its rerun is in this pull request's CI.
+Disposable database: 22 of 22 on both legs (fresh install and upgrade) at ad16ddb922146838f8e1aa0ff60bfd5f83a68616, CI jobs 153808404177 and 153808404195. `verify` (153811278835) and the check that a breaking migration is caught (153808404305) also passed there. The first run, at 8ffa230341c308d6e4639f3e50e4f2fa5adf71d0, passed 21 of 22: one test trusted a count that is wrong on a repeat (`validation-report.md`, finding 5).
 Hosted staging: NOT RUN (runs on `main` after the merge)
 Status: **not complete.** Objectives 4 and 9 are on hold.
 

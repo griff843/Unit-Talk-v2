@@ -24,7 +24,7 @@ Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 a
 
 ## Findings
 
-1. **Moneyline and spread picks settle without CLV, even when their closing price is stored.** The status saved is `missing_selection_side`. `buildCLVContextFromGradingEvent` in `apps/api/src/settlement-service.ts` does not pass the pick's side, and `clv-service.ts` needs it. This needs its own product order. Nothing here hides it: the CLV test uses a total and says so.
+1. **Moneyline and spread picks settle without CLV, even when their closing price is stored.** Run in memory, this suite shows it for a moneyline pick: it saves `missing_closing_line`, because there is no SGO name for `moneyline`, though the price is there as `points-all-game-ml`. With that name it would stop at the next step, `missing_selection_side`: `buildCLVContextFromGradingEvent` in `apps/api/src/settlement-service.ts` does not pass the pick's side, and `clv-service.ts` needs it. That second step, and spreads, were read in the code and not run. The status on the two CI databases was not read back. This needs its own order.
 2. **Neither test database has the SGO name for `game_total_ou`.** Without it a total gets no CLV. The test supplies the name and prints that it did. This does not show whether production has it.
 
 3. **The sign of CLV is reversed.** A pick that beat the close is saved as having lost to it. In this suite a pick at +120, closing at -112, is saved with a negative CLV. The formula is in `computeClvFromClosingLine` (`apps/api/src/clv-service.ts`). The wiring contract asks for both directions at once: its formula gives this sign, and its AC-6 asks for the opposite. The number also moves a capper's trust score by up to 10 points.
