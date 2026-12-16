@@ -8,10 +8,12 @@
   "pr_number": 1945,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1945",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "7d143d4e2deaf492f516cd3cb7bcc5635abffa0b",
     "verified_source_sha": "d0263a0d35f0a150229fa2390c03155dd465d822",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-16T05:04:57.636Z"
   },
   "source_sha256": {
     "apps/api/src/grading-service.test.ts": "473d6ef1faafc647af24f952d7e752a9e45c3f446c5148eb537512072e4b239b",
@@ -173,8 +175,8 @@
         }
       ],
       "all_suites": {
-        "fresh": "Tests: 256 \u00b7 pass 256 \u00b7 fail 0 \u00b7 skipped 0",
-        "upgrade": "Tests: 256 \u00b7 pass 256 \u00b7 fail 0 \u00b7 skipped 0"
+        "fresh": "Tests: 256 · pass 256 · fail 0 · skipped 0",
+        "upgrade": "Tests: 256 · pass 256 · fail 0 · skipped 0"
       },
       "note": "The two suites have the same counts in each job."
     },

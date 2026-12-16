@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121511
 
-MERGE_SHA: pending merge
+MERGE_SHA: 7d143d4e2deaf492f516cd3cb7bcc5635abffa0b
 
 Issue: WORK-2026121511
 Tier: T1
@@ -149,5 +149,5 @@ These ran on copies without credentials. Except for the last two rows, they ran 
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `7d143d4e2deaf492f516cd3cb7bcc5635abffa0b`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1945
