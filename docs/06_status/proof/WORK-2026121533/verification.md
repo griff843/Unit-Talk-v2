@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121533
 Tier: T1
 result: pass
-Verified source commit: 7a8f4ca194900b854f324d23e7ad002cd4daef00
+Verified source commit: f82c64daec92574bdc5c63e9916064d87cb8f469
 Applied to hosted staging: NO. Applied to production: NO. Merging this PR applies neither migration.
 
 ## ASSERTIONS:
@@ -13,10 +13,11 @@ Applied to hosted staging: NO. Applied to production: NO. Merging this PR applie
 - [x] **Both migrations apply, roll back to an identical schema and apply again,** on plain Postgres 16, in PR CI.
 - [x] **AC6:** both apply in version order, both roll back in reverse order, and both apply again with the same result.
 - [x] **AC7:** either one can be rolled back on its own while the other stays.
+- [x] **1536-AC7:** its rollback keeps a partition that holds rows, even when the row is committed while the rollback runs.
 - [x] **Each migration refuses to replace a function that is already there,** and changes nothing when it refuses.
 - [x] **Only `service_role` can read the size function,** and no API role can run the partition function.
 - [x] **Inserts for today and the next 60 days are stored.** Day 61 is still refused.
-- [x] The code is exactly the independently reviewed combined patch.
+- [x] The code is the independently reviewed combined patch, plus one reviewed fix to 1536's rollback.
 - [ ] **Not proven here:** anything on hosted staging or production. Neither has these migrations yet.
 
 ## This PR has no live-DB test
@@ -34,9 +35,9 @@ Applied to hosted staging: NO. Applied to production: NO. Merging this PR applie
 
 ### Drills on real Postgres, in this PR
 
-Run https://github.com/griff843/Unit-Talk-v2/actions/runs/49787441661 on 7a8f4ca194900b854f324d23e7ad002cd4daef00. Both drill jobs passed.
+Run https://github.com/griff843/Unit-Talk-v2/actions/runs/49796717535 on f82c64daec92574bdc5c63e9916064d87cb8f469. Both drill jobs passed.
 
-Round-trip drill, job 153386037421:
+Round-trip drill, job 153417991751:
 
 ```text
 === Drilling: 20261021090000_work_2026121533_ingest_database_bytes ===
@@ -52,7 +53,7 @@ Round-trip drill, job 153386037421:
 PASS: All new migrations passed the schema round-trip drill.
 ```
 
-Refusal drill, job 153386037634:
+Refusal drill, job 153417991757:
 
 ```text
   [PASS] refuses when public.ingest_database_bytes() pre-exists — raised SQLSTATE 42723
@@ -64,7 +65,7 @@ Refusal drill, job 153386037634:
 drilled 2 migration(s)
 ```
 
-The same run's "Down-script presence check" job failed on that commit, only because `evidence.json` did not exist yet. Its down-script check and its own tests passed:
+The same run's "Down-script presence check" job failed on that commit, only because the evidence file still named the commit before the rollback fix. Its down-script check and its own tests passed:
 
 ```text
 npx tsx --test scripts/ci/migration-reversibility-gate.test.ts
@@ -76,10 +77,10 @@ npx tsx --test scripts/ci/migration-reversibility-gate.test.ts
 
 ### AC6 and AC7, on a throwaway Postgres 16
 
-Run by the lane on a local container with no network, on the files of 7a8f4ca194900b854f324d23e7ad002cd4daef00. The other 139 migrations ran first, the way the CI drill does it: errors from missing Supabase extensions are ignored.
+Run by the lane on a local container with no network, on the files of f82c64daec92574bdc5c63e9916064d87cb8f469. The other 139 migrations ran first, the way the CI drill does it: errors from missing Supabase extensions are ignored.
 
 ```text
-server: 16.16 (Debian 16.16-1.pgdg13+1)  files: 51378668c73f 6d30656991c5 cb17679adfdf b637d0c2920f 
+server: 16.16 (Debian 16.16-1.pgdg13+1)  files: 51378668c73f 6d30656991c5 cb17679adfdf 4ec55dfebdad 
 baseline migrations: 139
 start 21b7c85d53de28bb size_fn=false provisioner=false partitions=0
 == AC6: both, in version order, back in reverse order, and again
@@ -162,9 +163,62 @@ result: PASS
 
 `anon` and `authenticated` hold table rights on the new partitions, so row security is what keeps them out. The control shows this: with it switched off on one partition, `anon` reads that partition's rows. The trigger was recreated from its function in the baseline migration, so this is not a reading of production.
 
+### The rollback while odds are being written
+
+The first version of 1536's rollback counted a partition's rows before it locked the table. If an insert was committed in between, the rollback dropped the partition with that row in it. The automated review on this PR found it, and the independent reviewer confirmed it. f82c64daec92574bdc5c63e9916064d87cb8f469 locks the table first.
+
+This two-session test ran the old script, then the fixed one, on a throwaway Supabase Postgres 17.11 with no network. `/old.sql` is the earlier rollback and `/new.sql` is the one at f82c64daec92574bdc5c63e9916064d87cb8f469:
+
+```text
+server 17.11
+cb17679adfdf0c25068accae836ef905576b86e7b0f133f8586c9d0e5ccbfd60  /m/20261021100000_work_2026121536_offer_history_forward_provisioner.sql
+b637d0c2920f61e434a2a41f437bfefa7cadd3754ad2a453ecbde2f40471679b  /old.sql
+4ec55dfebdad4e0edc43adc79723cfdc89d10258fb4e29684ac0e4d2870a1227  /new.sql
+== CURRENT SCRIPT, insert commits during the rollback
+PASS  migration applies: 0
+PASS  partitions: 121
+info  rollback exit 0 after 4504 ms, insert exit 0; rollback: dropped=61 refused=0
+PASS  insert was committed: 0
+info  row afterwards: partition gone
+PASS  the fault is reproduced: a committed row was dropped
+== FIXED SCRIPT, the insert outlasts the 5-second limit
+PASS  migration applies: 0
+PASS  partitions: 121
+info  rollback exit 3 after 5880 ms, insert exit 0; ERROR:  canceling statement due to lock timeout
+PASS  it gives up on the lock
+PASS  nothing changed: partitions: 121
+PASS  nothing changed: new function still there: t
+PASS  row kept: 1
+== FIXED SCRIPT, insert commits during the rollback
+info  rollback exit 0 after 4712 ms, insert exit 0; rollback: dropped=60 refused=1
+PASS  rollback exit: 0
+PASS  insert was committed: 0
+PASS  row kept: 1
+PASS  still attached, the other 60 dropped: 61
+== FIXED SCRIPT, insert made straight into a partition
+PASS  migration applies: 0
+PASS  partitions: 121
+info  rollback exit 0 after 4409 ms, insert exit 0; rollback: dropped=59 refused=2
+PASS  rollback exit: 0
+PASS  row kept: 1
+PASS  both partitions with rows stay attached: 62
+== FIXED SCRIPT, nothing else running
+PASS  migration applies: 0
+PASS  partitions: 121
+PASS  rollback exit: 0
+info  rollback: dropped=61 refused=0
+PASS  back to the 60 older partitions: 60
+PASS  new function gone: f
+PASS  old functions restored exactly: e00b86854d4bae774fb9aecb9808f9ad,13d2def07e97b9239c7bc0b3b4d76905
+PASS  daily job gone: 0
+result: PASS
+```
+
+The first case shows the fault: the old script dropped a committed row. The fixed script kept the row every time. When it couldn't get the lock within 5 seconds, it gave up and changed nothing.
+
 ### On Supabase's own Postgres, before this lane opened
 
-These ran on the same two migrations and two rollbacks, with the same file hashes, on local throwaway Supabase databases.
+These ran on the same two migrations and the same 1533 rollback, with the same file hashes, on local throwaway Supabase databases. For 1536's rollback they used the version before the lock was added.
 
 | Check | Result |
 |---|---|
@@ -179,29 +233,29 @@ These ran on the same two migrations and two rollbacks, with the same file hashe
 
 ### Independent review
 
-The aos-workforce session approved the combined patch, sha256 `fc2965d310a77917f87f7228405361d1e8f27d7708bd23ef090cb0e12a965d78`, with no required finding. It had earlier run each half on Supabase Postgres 17.11 and plain Postgres 16.16. The files at 7a8f4ca194900b854f324d23e7ad002cd4daef00 give the same git tree as that patch on the lane's base. It did not check staging, production or PR CI.
+The aos-workforce session approved the combined patch, sha256 `fc2965d310a77917f87f7228405361d1e8f27d7708bd23ef090cb0e12a965d78`, with no required finding. Codex then found the rollback fault above on the PR. aos-workforce had missed it, and confirmed it by reading the script. It approved the fix, sha256 `0e4ad7471e2526d078cb4e024dba22aa92865bc09fd408f39db19ab2b5cb594f`, from the code and the raw test output above; it did not run that test itself. It also approved the two together, sha256 `9050567c2e6e92dd90e53ac8f099438eed0291233f539e594d50a4aaab4672a8`. It had earlier run each half on Supabase Postgres 17.11 and plain Postgres 16.16. Apart from that fix, the files at f82c64daec92574bdc5c63e9916064d87cb8f469 give the same git tree as the combined patch on the lane's base. It did not check staging, production or PR CI.
 
 ### Staging suites, without these migrations
 
-Staging DB Proof, run https://github.com/griff843/Unit-Talk-v2/actions/runs/49787436497, job 153386033628, started by hand on 7a8f4ca19 because PRs don't run it: pass. The job passed on its first attempt. The database smoke test passed 9 of 9. The live suites, `pnpm test:t1-proof:live`, ran 35 test files: 247 tests, 247 passed, 0 failed, 0 skipped. The whole job, which also runs the ordinary tests, counted 9486 tests: 9468 passed, 0 failed, 17 skipped, 1 marked todo. None of the 17 skipped ones is in that live list.
+Staging DB Proof, run https://github.com/griff843/Unit-Talk-v2/actions/runs/49796716904, job 153417998650, started by hand on f82c64dae because PRs don't run it: pass. The job passed on its first attempt. The database smoke test passed 9 of 9. The live suites, `pnpm test:t1-proof:live`, ran 35 test files: 247 tests, 247 passed, 0 failed, 0 skipped. The whole job, which also runs the ordinary tests, counted 9486 tests: 9468 passed, 0 failed, 17 skipped, 1 marked todo. None of the 17 skipped ones is in that live list.
 
 It runs the existing suites against hosted staging, project `xskgrzbteyqdufktjrjx`. Staging does not have these migrations, and the run does not apply them.
 
-### CI on 7a8f4ca19
+### CI on f82c64dae
 
-Run https://github.com/griff843/Unit-Talk-v2/actions/runs/49787441796, first attempt: success. `verify` passed. So did all four temporary-database jobs, with both migrations applied: fresh install (job 153386039468) and upgrade from production's schema (job 153386039349) each report:
+Run https://github.com/griff843/Unit-Talk-v2/actions/runs/49796717617, first attempt: success. `verify` passed. So did all four temporary-database jobs, with both migrations applied: fresh install (job 153418742954) and upgrade from production's schema (job 153418743000) each report:
 
 ```text
 PASS: all 36 gated baseline suites pass on the disposable database.
 ```
 
-Live Schema Parity passed: run https://github.com/griff843/Unit-Talk-v2/actions/runs/49787441693, job 153386083272. It compares tables and columns. It doesn't compare functions, and it leaves out the daily partitions, so it stays green whether or not a database has these migrations.
+Live Schema Parity passed: run https://github.com/griff843/Unit-Talk-v2/actions/runs/49796717548, job 153418047465. It compares tables and columns. It doesn't compare functions, and it leaves out the daily partitions, so it stays green whether or not a database has these migrations.
 
 ## Verification
 
 | Check | Result |
 |---|---|
-| `pnpm verify` in PR CI on 7a8f4ca19 | pass, run 49787441796, job 153388247807, first attempt |
+| `pnpm verify` in PR CI on f82c64dae | pass, run 49796717617, job 153420522259, first attempt |
 | `pnpm test:db` | pass on hosted staging without these migrations, in the Staging DB Proof job above |
 | Round-trip and refusal drills, PR CI | pass |
 | AC6 and AC7, local Postgres 16 | pass |
