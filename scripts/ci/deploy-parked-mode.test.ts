@@ -994,7 +994,7 @@ test('UTV2-1923: human-capper mode names its one target literally, not from a se
   // `UNIT_TALK_ENABLED_TARGETS` is overridden rather than read, so a stale or
   // wrong secret cannot widen what this mode delivers to.
   const occurrences = deployWorkflowSource.match(
-    /elif \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \]; then\n(?:.*\n)*?\s*_enabled_targets="official-picks"\n\s*_dist_targets="discord:official-picks"\n\s*_human_capper_delivery=true/gu,
+    /elif \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \] \|\| \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper-data" \]; then\n(?:.*\n)*?\s*_enabled_targets="official-picks"\n\s*_dist_targets="discord:official-picks"\n\s*_human_capper_delivery=true/gu,
   );
   assert.equal(occurrences?.length, 2, 'canary and production must both pin the target');
 });
@@ -1018,7 +1018,7 @@ test('UTV2-1923: human-capper mode refuses to deploy with a SHARED official-pick
   // `discord:official-picks` is no longer the prerequisite -- it is the defect,
   // because it is the only way every capper's picks could reach one channel.
   const guards = deployWorkflowSource.match(
-    /if \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \]; then\n\s*_official_channel=/gu,
+    /if \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \] \|\| \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper-data" \]; then\n\s*_official_channel=/gu,
   );
   assert.equal(guards?.length, 2, 'canary and production must both assert the mapping');
 
@@ -1072,4 +1072,576 @@ test('UTV2-1923: production readiness asserts the human-capper posture as tightl
     /if \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \] && \[ "\$ENABLED_TARGETS_VALUE" != "official-picks" \]; then/u,
     'the production container must be confirmed to carry exactly the one target',
   );
+});
+
+// ── WORK-2026121520: human-capper-data ──────────────────────────────────────
+//
+// Human-capper plus bounded SGO ingestion. Two properties matter most: the
+// ingestor cannot be switched on without a complete, valid budget, and turning
+// it on changes nothing about delivery. Both are proven by running the real
+// step scripts, not by matching their text.
+
+const DATA_VARS: Record<string, string> = {
+  UNIT_TALK_INGESTOR_LEAGUES: 'NBA',
+  UNIT_TALK_INGESTOR_POLL_MS: '600000',
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '50',
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: '1000',
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: '7000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '300000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: '3000000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '100000',
+};
+const DATA_LINES = [
+  ...Object.entries(DATA_VARS).map(([name, value]) => `${name}=${value}`),
+  'UNIT_TALK_SGO_BUDGET_HEADROOM=0.7',
+  'UNIT_TALK_SGO_STOP_FRACTION=0.8',
+];
+// WORK-2026121518's two storage limits: optional, and written only when set.
+const STORAGE_LINES = [
+  'UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES=40000000000',
+  'UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES=6000000000',
+];
+const FLAG_LINES = [
+  'UNIT_TALK_INGESTOR_SKIP_RESULTS=true',
+  'UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED=false',
+  'SYSTEM_PICK_SCANNER_ENABLED=false',
+  'BOARD_PICK_WRITER_ENABLED=false',
+];
+const WEBHOOK = 'https://hooks.example.test/not-a-real-hook';
+const WORKFLOW_SHA = 'a'.repeat(40);
+
+/** Runs the real verify step in human-capper-data mode, with `overrides` applied. */
+function validateDataMode(overrides: Record<string, string> = {}, options: { realPnpm?: boolean } = {}) {
+  const script = runScript(
+    workflowStep(
+      workflowJob(parseYaml(deployWorkflowSource) as WorkflowRecord, 'verify'),
+      'Validate production secret inventory',
+    ),
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'work-1520-verify-'));
+  const outputPath = join(dir, 'output.txt');
+  writeFileSync(outputPath, '');
+  writeFileSync(join(dir, 'step.sh'), script);
+  // `pnpm exec` costs about a second a call; most cases use tsx directly.
+  writeFileSync(join(dir, 'pnpm'), '#!/usr/bin/env bash\nshift\nexec "./node_modules/.bin/$1" "${@:2}"\n');
+  chmodSync(join(dir, 'pnpm'), 0o755);
+  const secrets = Object.fromEntries(
+    ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'DISCORD_BOT_TOKEN',
+      'DISCORD_CLIENT_ID', 'UNIT_TALK_BOT_API_KEY', 'UNIT_TALK_INGESTOR_API_KEY', 'SGO_API_KEY',
+      'UNIT_TALK_DEPLOY_HOST', 'UNIT_TALK_DEPLOY_SSH_KEY', 'CADDY_DOMAIN', 'UNIT_TALK_WEB_DOMAIN',
+      'UNIT_TALK_SMART_FORM_DOMAIN', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'NEXTAUTH_SECRET',
+      'ALLOWED_CAPPER_EMAILS'].map((name) => [`SECRET_${name}`, `fixture-${name}`]),
+  );
+  try {
+    const result = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
+      cwd: process.cwd(),
+      env: {
+        HOME: process.env['HOME'] ?? dir,
+        PATH: options.realPnpm ? process.env['PATH'] : `${dir}${delimiter}${process.env['PATH']}`,
+        ...secrets,
+        SECRET_SYNDICATE_MACHINE_ENABLED: 'false',
+        SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL: WEBHOOK,
+        VAR_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
+        VAR_SGO_INGESTION_ENABLED: 'true',
+        GITHUB_SHA: WORKFLOW_SHA,
+        GITHUB_OUTPUT: outputPath,
+        ...DATA_VARS,
+        ...overrides,
+      },
+      encoding: 'utf8',
+    });
+    return { status: result.status, log: `${result.stdout}${result.stderr}`, output: readFileSync(outputPath, 'utf8') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function assertRefused(overrides: Record<string, string>, reason: RegExp) {
+  const result = validateDataMode(overrides);
+  const label = JSON.stringify(overrides);
+  assert.notEqual(result.status, 0, `${label} must fail the deploy`);
+  assert.match(result.log, reason, `${label} must say why`);
+  assert.doesNotMatch(result.output, /^mode=/mu, `${label} must not emit any mode`);
+  assert.doesNotMatch(result.output, /UNIT_TALK_SGO/u, `${label} must not emit any setting`);
+}
+
+test('WORK-2026121520: the verify step resolves human-capper-data and logs the settings', () => {
+  const result = validateDataMode({}, { realPnpm: true });
+  assert.equal(result.status, 0, result.log);
+  assert.match(result.output, /^mode=human-capper-data$/mu);
+  const emitted = result.output.match(/^sgo_data_env<<SGO_DATA_ENV_END\n([\s\S]*?)\nSGO_DATA_ENV_END$/mu)?.[1];
+  assert.deepEqual(emitted?.split('\n'), DATA_LINES);
+  for (const line of DATA_LINES) assert.ok(result.log.includes(line), `${line} must be in the deploy log`);
+  assert.ok(!`${result.log}${result.output}`.includes(WEBHOOK), 'the webhook value must never be printed');
+  assert.ok(!`${result.log}${result.output}`.includes('fixture-SGO_API_KEY'), 'no key may be printed');
+});
+
+test('WORK-2026121520: the mode is off unless the variable is exactly true, and only on top of human-capper', () => {
+  for (const value of ['', 'false']) {
+    const result = validateDataMode({ VAR_SGO_INGESTION_ENABLED: value });
+    assert.equal(result.status, 0, result.log);
+    assert.match(result.output, /^mode=human-capper$/mu);
+    assert.doesNotMatch(result.output, /sgo_data_env/u);
+  }
+  for (const value of ['TRUE', 'yes', '1', ' true']) {
+    assertRefused({ VAR_SGO_INGESTION_ENABLED: value }, /must be exactly 'true', 'false' or unset/u);
+  }
+  assertRefused({ VAR_HUMAN_CAPPER_DELIVERY_ENABLED: '' }, /the base mode is 'parked'/u);
+  assertRefused(
+    { SECRET_SYNDICATE_MACHINE_ENABLED: 'true', VAR_HUMAN_CAPPER_DELIVERY_ENABLED: '' },
+    /the base mode is 'active'/u,
+  );
+  assertRefused({ VAR_PROVIDER_INGESTION_POSTURE: 'parked' }, /PROVIDER_INGESTION_POSTURE is 'parked'/u);
+});
+
+test('WORK-2026121520: results stay off unless their own variable is exactly true', () => {
+  for (const value of ['', 'false', 'TRUE', 'True', '1', 'yes', ' true', 'true ', 'collect']) {
+    const result = validateDataMode({ VAR_SGO_RESULTS_ENABLED: value });
+    assert.equal(result.status, 0, result.log);
+    assert.match(result.output, /^sgo_results=skip$/mu, JSON.stringify(value));
+    assert.equal(/::warning::UNIT_TALK_SGO_RESULTS_ENABLED/u.test(result.log), !['', 'false'].includes(value), JSON.stringify(value));
+  }
+  const on = validateDataMode({ VAR_SGO_RESULTS_ENABLED: 'true' });
+  assert.equal(on.status, 0, on.log);
+  assert.match(on.output, /^sgo_results=collect$/mu);
+  // GitHub blanks an output that contains a secret's value. SYNDICATE_MACHINE_ENABLED
+  // is such a secret, so neither word may appear in what one job hands to the next.
+  assert.doesNotMatch(on.output, /true|false/u);
+  // Outside this mode the variable does nothing at all.
+  const off = validateDataMode({ VAR_SGO_RESULTS_ENABLED: 'true', VAR_SGO_INGESTION_ENABLED: '' });
+  assert.equal(off.status, 0, off.log);
+  assert.doesNotMatch(off.output, /sgo_results/u);
+});
+
+test('WORK-2026121520: the results choice is handed from verify to canary to promote', () => {
+  const workflow = parseYaml(deployWorkflowSource) as WorkflowRecord;
+  const job = (id: string) => workflowJob(workflow, id) as { outputs?: Record<string, string>; env?: Record<string, string> };
+  assert.equal(job('verify').outputs?.['sgo_results'], '${{ steps.syndicate-mode.outputs.sgo_results }}');
+  assert.equal(job('canary').outputs?.['sgo_results'], '${{ needs.verify.outputs.sgo_results }}');
+  assert.equal(job('canary').env?.['SGO_RESULTS'], '${{ needs.verify.outputs.sgo_results }}');
+  assert.equal(job('promote').env?.['SGO_RESULTS'], '${{ needs.canary.outputs.sgo_results }}');
+});
+
+test('WORK-2026121520: every missing or invalid setting refuses the deploy', () => {
+  for (const name of Object.keys(DATA_VARS)) {
+    assertRefused({ [name]: '' }, new RegExp(name, 'u'));
+    assertRefused({ [name]: 'junk' }, new RegExp(name, 'u'));
+  }
+  for (const leagues of ['nba', 'NBA,WNBA', 'NBA,', 'NBA,NBA']) {
+    assertRefused({ UNIT_TALK_INGESTOR_LEAGUES: leagues }, /UNIT_TALK_INGESTOR_LEAGUES/u);
+  }
+  const cases: Array<[Record<string, string>, RegExp]> = [
+    [{ UNIT_TALK_INGESTOR_POLL_MS: '0' }, /UNIT_TALK_INGESTOR_POLL_MS/u],
+    [{ UNIT_TALK_INGESTOR_POLL_MS: '1.5' }, /UNIT_TALK_INGESTOR_POLL_MS/u],
+    [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: 'unlimited' }, /PER_HOUR must be a positive whole number/u],
+    [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '1001' }, /PER_MINUTE must not exceed the hourly/u],
+    [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: '7001' }, /REQUESTS_PER_HOUR must not exceed the daily/u],
+    [{ UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '3000001' }, /OBJECTS_PER_HOUR must not exceed the daily/u],
+    [{ UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '142' }, /monthly object limit times the headroom/u],
+    [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '2' }, /request limit times the headroom/u],
+    [{ UNIT_TALK_SGO_BUDGET_HEADROOM: '0.8' }, /must be below UNIT_TALK_SGO_STOP_FRACTION \(0\.8\)/u],
+    [{ UNIT_TALK_SGO_STOP_FRACTION: '0.7' }, /\(0\.7\) must be below/u],
+    [{ UNIT_TALK_SGO_BUDGET_HEADROOM: '0' }, /UNIT_TALK_SGO_BUDGET_HEADROOM must be above 0/u],
+    [{ UNIT_TALK_SGO_STOP_FRACTION: '0.81' }, /UNIT_TALK_SGO_STOP_FRACTION must be above 0/u],
+    [{ UNIT_TALK_SGO_STOP_CLEAR_ID: 'a b' }, /UNIT_TALK_SGO_STOP_CLEAR_ID/u],
+    [{ UNIT_TALK_SGO_STOP_CLEAR_ID: 'a\nUNIT_TALK_ENABLED_TARGETS=best-bets' }, /UNIT_TALK_SGO_STOP_CLEAR_ID/u],
+    [{ SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ' ' }, /UNIT_TALK_OPS_ALERT_WEBHOOK_URL is missing/u],
+  ];
+  for (const [overrides, reason] of cases) assertRefused(overrides, reason);
+});
+
+test('WORK-2026121520: unlimited windows, set shares and a clear id are passed through', () => {
+  const result = validateDataMode({
+    UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: 'unlimited',
+    UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: 'unlimited',
+    UNIT_TALK_SGO_BUDGET_HEADROOM: '0.5',
+    UNIT_TALK_SGO_STOP_FRACTION: '0.6',
+    UNIT_TALK_SGO_STOP_CLEAR_ID: '11111111-2222-3333-4444-555555555555',
+    UNIT_TALK_INGESTOR_LEAGUES: 'NBA, NHL',
+  });
+  assert.equal(result.status, 0, result.log);
+  for (const line of [
+    'UNIT_TALK_INGESTOR_LEAGUES=NBA,NHL',
+    'UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE=unlimited',
+    'UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH=unlimited',
+    'UNIT_TALK_SGO_BUDGET_HEADROOM=0.5',
+    'UNIT_TALK_SGO_STOP_FRACTION=0.6',
+    'UNIT_TALK_SGO_STOP_CLEAR_ID=11111111-2222-3333-4444-555555555555',
+  ]) assert.ok(result.output.split('\n').includes(line), line);
+});
+
+test('WORK-2026121520: each storage limit is optional, passed through when valid, and refuses the deploy when not', () => {
+  const [total, daily] = STORAGE_LINES.map((line) => line.split('=')) as [[string, string], [string, string]];
+  const settings = (result: ReturnType<typeof validateDataMode>) =>
+    result.output.split('\n').filter((line) => line.includes('_BYTES='));
+  assert.deepEqual(settings(validateDataMode({ [total[0]]: '', [daily[0]]: ' ' })), [], 'unset keeps the ingestor defaults');
+  assert.deepEqual(settings(validateDataMode({ [daily[0]]: daily[1] })), [STORAGE_LINES[1]]);
+  const both = validateDataMode(Object.fromEntries([total, daily]));
+  assert.equal(both.status, 0, both.log);
+  assert.deepEqual(settings(both), STORAGE_LINES);
+  for (const [name, ceiling] of [[total[0], '45000000000'], [daily[0], '6000000000']] as const) {
+    assert.equal(validateDataMode({ [name]: ceiling }).status, 0, `${name} accepts its maximum`);
+    for (const bad of [String(Number(ceiling) + 1), '0', '-1', '1.5', '1e9', '01', '4,000', '4_000', '4GB', `1\nUNIT_TALK_ENABLED_TARGETS=best-bets`]) {
+      assertRefused({ [name]: bad }, new RegExp(`${name} must be`, 'u'));
+    }
+  }
+});
+
+test('WORK-2026121520: an image tag that is not the workflow commit is refused', () => {
+  for (const tag of ['b'.repeat(40), 'v1.2.3', 'latest', 'aaaaaaa']) {
+    assertRefused({ REQUESTED_IMAGE_TAG: tag }, /image_tag must be empty or this workflow's own commit/u);
+  }
+  assert.equal(validateDataMode({ REQUESTED_IMAGE_TAG: WORKFLOW_SHA }).status, 0);
+  // Images are built from the workflow commit, so an old commit can only arrive
+  // by running an old checkout. This proves the guard each such checkout lacks.
+  const dir = mkdtempSync(join(tmpdir(), 'work-1520-old-'));
+  try {
+    const guard = deployWorkflowSource.match(/if ! (grep -q 'env\\\.UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED' (\S+)); then/u);
+    assert.ok(guard, 'the retention guard check must exist');
+    assert.equal(spawnSync('bash', ['-c', guard[1]!], { cwd: process.cwd() }).status, 0);
+    writeFileSync(join(dir, 'old.ts'), 'runHistoryRetention();\n');
+    assert.equal(spawnSync('bash', ['-c', guard[1]!.replace(guard[2]!, 'old.ts')], { cwd: dir }).status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Runs a job's real env writer and returns the .env.production it would send. */
+function writeProductionEnv(jobId: string, mode: string, overrides: Record<string, string> = {}) {
+  const script = runScript(
+    workflowStep(workflowJob(parseYaml(deployWorkflowSource) as WorkflowRecord, jobId), 'Write .env.production to server'),
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'work-1520-env-'));
+  try {
+    writeFileSync(join(dir, 'ssh'), `#!/usr/bin/env bash\ncat > ${shQuote(join(dir, 'sent'))}\n`);
+    chmodSync(join(dir, 'ssh'), 0o755);
+    writeFileSync(join(dir, 'sent'), '');
+    writeFileSync(join(dir, 'step.sh'), script);
+    const result = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
+      cwd: process.cwd(),
+      env: {
+        PATH: `${dir}${delimiter}${process.env['PATH']}`,
+        ...BASE_ENV,
+        NEXTAUTH_SECRET: 'nextauth',
+        // Hostile on purpose: neither delivery mode may read these two.
+        UNIT_TALK_ENABLED_TARGETS: 'best-bets,trader-insights,exclusive-insights',
+        UNIT_TALK_DISTRIBUTION_TARGETS: 'discord:123456789012345678',
+        UNIT_TALK_OPS_ALERT_WEBHOOK_URL: WEBHOOK,
+        SYNDICATE_MACHINE_MODE: mode,
+        ...overrides,
+      },
+      encoding: 'utf8',
+    });
+    return {
+      status: result.status,
+      log: `${result.stdout}${result.stderr}`,
+      lines: readFileSync(join(dir, 'sent'), 'utf8').split('\n').filter(Boolean),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const SGO_DATA_ENV = DATA_LINES.join('\n');
+
+for (const jobId of ['canary', 'promote']) {
+  test(`WORK-2026121520 ${jobId}: data mode differs from human-capper only by ingestion settings, so delivery is identical`, () => {
+    const humanCapper = writeProductionEnv(jobId, 'human-capper');
+    const data = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV });
+    assert.equal(humanCapper.status, 0, humanCapper.log);
+    assert.equal(data.status, 0, data.log);
+
+    // Exact on purpose: any other changed or added line, such as a target, a
+    // channel map or a delivery flag, fails here.
+    assert.deepEqual(data.lines.filter((line) => !humanCapper.lines.includes(line)), [
+      'UNIT_TALK_INGESTOR_AUTORUN=true', ...DATA_LINES, ...FLAG_LINES,
+    ]);
+    assert.deepEqual(humanCapper.lines.filter((line) => !data.lines.includes(line)), [
+      'UNIT_TALK_INGESTOR_AUTORUN=false',
+    ]);
+    const names = data.lines.map((line) => line.split('=')[0]);
+    assert.equal(new Set(names).size, names.length, 'no variable may be written twice');
+    for (const line of [
+      'SYNDICATE_MACHINE_ENABLED=false',
+      'UNIT_TALK_INGESTOR_SCHEDULING_ENABLED=false',
+      'UNIT_TALK_ENABLED_TARGETS=official-picks',
+      'UNIT_TALK_DISTRIBUTION_TARGETS=discord:official-picks',
+    ]) assert.ok(data.lines.includes(line), line);
+    assert.ok(!names.includes('UNIT_TALK_SGO_INGESTION_ENABLED'), 'the deploy switch must not reach a container');
+    assert.ok(!names.includes('UNIT_TALK_PROVIDER_OFFER_STAGING_MODE'));
+  });
+
+  test(`WORK-2026121520 ${jobId}: storage limits reach the file when set, and nothing else changes`, () => {
+    const without = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV });
+    const withLimits = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV: [...DATA_LINES, ...STORAGE_LINES].join('\n') });
+    assert.equal(withLimits.status, 0, withLimits.log);
+    assert.deepEqual(withLimits.lines.filter((line) => !without.lines.includes(line)), STORAGE_LINES);
+    assert.deepEqual(without.lines.filter((line) => !withLimits.lines.includes(line)), []);
+  });
+
+  test(`WORK-2026121520 ${jobId}: only the exact word collect turns results on, and turning them off again leaves nothing behind`, () => {
+    const off = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV });
+    for (const value of ['', 'skip', 'true', 'COLLECT', ' collect', 'junk']) {
+      const result = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV, SGO_RESULTS: value });
+      assert.equal(result.status, 0, result.log);
+      assert.deepEqual(result.lines, off.lines, JSON.stringify(value));
+    }
+    assert.ok(off.lines.includes('UNIT_TALK_INGESTOR_SKIP_RESULTS=true'));
+    const on = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV, SGO_RESULTS: 'collect' });
+    assert.deepEqual(on.lines.filter((line) => !off.lines.includes(line)), ['UNIT_TALK_INGESTOR_SKIP_RESULTS=false']);
+    assert.deepEqual(off.lines.filter((line) => !on.lines.includes(line)), ['UNIT_TALK_INGESTOR_SKIP_RESULTS=true']);
+  });
+
+  test(`WORK-2026121520 ${jobId}: the other three modes ignore the data settings completely`, () => {
+    for (const mode of ['parked', 'human-capper', 'active']) {
+      const plain = writeProductionEnv(jobId, mode);
+      const withData = writeProductionEnv(jobId, mode, { SGO_DATA_ENV, SGO_RESULTS: 'collect' });
+      assert.equal(plain.status, 0, plain.log);
+      assert.deepEqual(withData.lines, plain.lines);
+      assert.equal(plain.lines.some((line) => /SGO_MAX|INGESTOR_LEAGUES|SKIP_RESULTS|RETENTION|SCANNER|PICK_WRITER/u.test(line)), false);
+    }
+  });
+
+  test(`WORK-2026121520 ${jobId}: data mode refuses a smuggled, missing or unmapped setting`, () => {
+    const refusals: Array<[Record<string, string>, RegExp]> = [
+      [{}, /UNIT_TALK_INGESTOR_LEAGUES is missing/u],
+      [{ SGO_DATA_ENV: `${SGO_DATA_ENV}\nUNIT_TALK_ENABLED_TARGETS=best-bets` }, /Unexpected line/u],
+      [{ SGO_DATA_ENV: `${SGO_DATA_ENV}\nUNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED=true` }, /Unexpected line/u],
+      [{ SGO_DATA_ENV, UNIT_TALK_OPS_ALERT_WEBHOOK_URL: '' }, /UNIT_TALK_OPS_ALERT_WEBHOOK_URL is empty/u],
+      [{ SGO_DATA_ENV, UNIT_TALK_DISCORD_TARGET_MAP: '{"discord:official-picks":"1"}' }, /must not be shared-mapped/u],
+    ];
+    for (const line of DATA_LINES) {
+      const name = line.split('=')[0]!;
+      refusals.push([{ SGO_DATA_ENV: DATA_LINES.filter((other) => other !== line).join('\n') }, new RegExp(`${name} is missing`, 'u')]);
+    }
+    for (const [overrides, reason] of refusals) {
+      const result = writeProductionEnv(jobId, 'human-capper-data', overrides);
+      assert.notEqual(result.status, 0, `${reason} must refuse`);
+      assert.match(result.log, reason);
+      assert.deepEqual(result.lines, [], 'nothing may reach the server');
+    }
+    assert.notEqual(writeProductionEnv(jobId, 'human-capper-dat', { SGO_DATA_ENV }).status, 0, 'an unknown mode must fail');
+  });
+}
+
+const DATA_CONTAINER_ENV: Record<'api' | 'ingestor' | 'worker', Record<string, string>> = {
+  api: {
+    SYNDICATE_MACHINE_ENABLED: 'false',
+    SYSTEM_PICK_SCANNER_ENABLED: 'false',
+    BOARD_PICK_WRITER_ENABLED: 'false',
+    UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
+  },
+  ingestor: {
+    UNIT_TALK_INGESTOR_AUTORUN: 'true',
+    UNIT_TALK_INGESTOR_SCHEDULING_ENABLED: 'false',
+    UNIT_TALK_INGESTOR_SKIP_RESULTS: 'true',
+    UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED: 'false',
+    ...Object.fromEntries([...DATA_LINES, ...STORAGE_LINES].map((line) => line.split('=') as [string, string])),
+  },
+  worker: {
+    UNIT_TALK_WORKER_AUTORUN: 'true',
+    UNIT_TALK_ENABLED_TARGETS: 'official-picks',
+    UNIT_TALK_DISTRIBUTION_TARGETS: 'discord:official-picks',
+  },
+};
+
+function confirmDataMode(wrong?: { service: string; name: string; value: string; via: 'exec' | 'inspect' | 'both' }, results = 'skip') {
+  const value = (service: string, name: string, right: string, via: string) =>
+    wrong && wrong.service === service && wrong.name === name && (wrong.via === via || wrong.via === 'both') ? wrong.value : right;
+  const rules: Array<[string, string, number, string?]> = [];
+  for (const [service, env] of Object.entries(DATA_CONTAINER_ENV)) {
+    for (const [name, right] of Object.entries(env)) {
+      rules.push([`docker compose exec -T ${service} printenv ${name}`, value(service, name, right, 'exec'), 0]);
+    }
+    rules.push([
+      `docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-${service}'`,
+      Object.entries(env).map(([name, right]) => `${name}=${value(service, name, right, 'inspect')}`).join('\\n'),
+      0,
+    ]);
+  }
+  return runScriptWithMocks(productionConfirmScript, [...rules, ...HAPPY_PATH_SSH_RULES], {
+    SYNDICATE_MACHINE_MODE: 'human-capper-data',
+    SGO_DATA_ENV: [...DATA_LINES, ...STORAGE_LINES].join('\n'),
+    SGO_RESULTS: results,
+  });
+}
+
+test('EXECUTABLE WORK-2026121520: production readiness passes on the exact data-mode settings', () => {
+  const result = confirmDataMode();
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /"mode":"human-capper-data"/u);
+});
+
+test('EXECUTABLE WORK-2026121520: production readiness requires results off, or on only when asked for', () => {
+  const on = { service: 'ingestor', name: 'UNIT_TALK_INGESTOR_SKIP_RESULTS', value: 'false', via: 'both' } as const;
+  assert.equal(confirmDataMode(on, 'collect').status, 0, 'results on, as asked');
+  for (const results of ['skip', '', 'junk']) {
+    assert.equal(confirmDataMode(undefined, results).status, 0, `${JSON.stringify(results)} means off`);
+    assert.notEqual(confirmDataMode(on, results).status, 0, `${JSON.stringify(results)} must refuse a container with results on`);
+  }
+  assert.notEqual(confirmDataMode(undefined, 'collect').status, 0, 'a container still off is not what was asked for');
+});
+
+test('EXECUTABLE WORK-2026121520: production readiness fails on every single wrong value, by either reading', () => {
+  for (const [service, env] of Object.entries(DATA_CONTAINER_ENV)) {
+    for (const [name, right] of Object.entries(env)) {
+      const value = right === 'true' ? 'false' : right === 'false' ? 'true' : `${right}9`;
+      for (const via of ['exec', 'inspect'] as const) {
+        const result = confirmDataMode({ service, name, value, via });
+        assert.notEqual(result.status, 0, `${service} ${name}=${value} seen by ${via} must fail readiness`);
+        assert.match(`${result.stdout}${result.stderr}`, new RegExp(name, 'u'));
+      }
+    }
+  }
+});
+
+test('WORK-2026121520: with data-mode settings loaded, the ingestor asks for no results and starts no grading, but keeps SGO team ids', () => {
+  for (const [results, skips] of [['skip', true], ['collect', false]] as const) {
+    const { lines } = writeProductionEnv('promote', 'human-capper-data', { SGO_DATA_ENV, SGO_RESULTS: results });
+    const child = spawnSync('node', ['--import', 'tsx', '--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { mkdtempSync, rmSync } from 'node:fs';
+      import { tmpdir } from 'node:os';
+      import { join } from 'node:path';
+      import { createInMemoryIngestorRepositoryBundle } from './packages/db/src/index.ts';
+      import { runIngestorCycles } from './apps/ingestor/src/ingestor-runner.ts';
+      const skipResults = process.env.UNIT_TALK_INGESTOR_SKIP_RESULTS === 'true';
+      const repositories = createInMemoryIngestorRepositoryBundle();
+      const startsAt = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+      const team = (id, long) => ({ teamID: id, names: { long } });
+      const event = {
+        eventID: 'evt-1520', leagueID: 'NBA', sportID: 'BASKETBALL', status: { startsAt, started: true, live: true },
+        teams: { home: team('HOME_NBA', 'Hosts'), away: team('AWAY_NBA', 'Visitors') },
+        players: {}, odds: {},
+      };
+      const urls = [];
+      let gradingRuns = 0;
+      const spoolDir = mkdtempSync(join(tmpdir(), 'work-1520-spool-'));
+      const [cycle] = await runIngestorCycles({
+        repositories, leagues: ['NBA'], apiKey: 'test-key', apiUrl: 'http://127.0.0.1:9', ingestorApiKey: 'k',
+        maxCycles: 1, sleep: async () => {}, skipResults,
+        providerPayloadArchivePolicy: { mode: 'fail_closed', spoolDir },
+        triggerGradingRun: async () => { gradingRuns += 1; },
+        fetchImpl: async (input) => {
+          urls.push(String(input));
+          return new Response(JSON.stringify({ data: [event] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        },
+      });
+      rmSync(spoolDir, { recursive: true, force: true });
+      assert.equal(cycle.results[0]?.status, 'succeeded');
+      const askedForResults = urls.some((url) => new URL(url).searchParams.get('finalized') === 'true');
+      const stored = await repositories.events.findByExternalId('evt-1520');
+      assert.equal(stored?.metadata?.home_team_external_id, 'HOME_NBA');
+      assert.equal(stored?.metadata?.away_team_external_id, 'AWAY_NBA');
+      process.stdout.write('RESULT ' + JSON.stringify({ requests: urls.length > 0, askedForResults, gradingRuns }));
+    `], {
+      cwd: process.cwd(),
+      env: {
+        PATH: process.env['PATH'],
+        HOME: process.env['HOME'],
+        ...Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])),
+        // Never a real host, whatever the fixture says.
+        SUPABASE_URL: 'http://127.0.0.1:9',
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(child.status, 0, `${child.stdout}${child.stderr}`);
+    assert.deepEqual(JSON.parse(child.stdout.split('RESULT ')[1] ?? 'null'), {
+      requests: true, askedForResults: !skips, gradingRuns: skips ? 0 : 1,
+    }, results);
+  }
+  // The setting above is read the same way by the real entry point.
+  assert.match(
+    readFileSync(resolve(process.cwd(), 'apps/ingestor/src/index.ts'), 'utf8'),
+    /const skipResults = env\.UNIT_TALK_INGESTOR_SKIP_RESULTS === 'true';/u,
+  );
+});
+
+// ── Neither delivery switch can be turned on by this mode ───────────────────
+//
+// The two live switches are rows in `delivery_kill_switch`: `official-picks`
+// (member posts) and `human-capper-recaps` (recaps). An environment file cannot
+// change a row, so what must hold is that (a) nothing the deploy runs writes to
+// that table, and (b) with this mode's exact environment loaded, the real worker
+// and the real recap gate still stop unless the rows themselves say released.
+
+test('WORK-2026121520: no deploy, rollback or alert command writes a delivery switch', () => {
+  for (const file of ['.github/workflows/deploy.yml', 'deploy/rollback.sh', '.github/workflows/ingestor-staleness-alert.yml']) {
+    const commands = readFileSync(resolve(process.cwd(), file), 'utf8')
+      .replace(/\\\r?\n\s*/gu, ' ')
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'));
+    assert.equal(commands.some((line) => /kill-switch\b.*(curl|fetch)|\/api\/kill-switch|setKilled/u.test(line)), false, file);
+    const touching = commands.filter((line) => line.includes('delivery_kill_switch') && !line.includes('echo '));
+    assert.equal(touching.length, file.endsWith('deploy.yml') ? 1 : 0, `${file}: ${touching.join('\n')}`);
+    for (const line of touching) {
+      assert.match(line, /\$\(curl -sS --max-time 15 /u);
+      assert.doesNotMatch(line, /(^|\s)(-X|--request|-d|--data\S*|--json|-T|-F|--upload-file)(\s|=|$)/u, 'the only access must be a plain read');
+    }
+  }
+});
+
+test('WORK-2026121520: with data-mode settings loaded, both delivery switches still decide, and default to stopped', async () => {
+  const { lines } = writeProductionEnv('promote', 'human-capper-data', { SGO_DATA_ENV });
+  const child = spawnSync('node', ['--import', 'tsx', '--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { createInMemoryRepositoryBundle, DatabaseDeliveryKillSwitchRepository } from './packages/db/src/index.ts';
+    import { runWorkerCycles } from './apps/worker/src/runner.ts';
+    import { isHumanCapperRecapStopped } from './apps/api/src/human-capper-recap-gate.ts';
+    const RECAPS = 'human-capper-recaps', POSTS = 'official-picks';
+    let sends = 0;
+    const post = async (repositories) => (await runWorkerCycles({
+      repositories, workerId: 'w', targets: process.env.UNIT_TALK_DISTRIBUTION_TARGETS.split(','), maxCycles: 1,
+      persistenceMode: 'in_memory', workerHeartbeatIntervalMs: 0, autoRecoveryEnabled: false, sleep: async () => {},
+      deliver: async () => { sends += 1; throw new Error('must not send'); },
+    }))[0].results[0].status;
+    const set = (repositories, target, killed) => repositories.killSwitch.setKilled({ target, killed, actor: 't', reason: 't' });
+
+    const fresh = createInMemoryRepositoryBundle();
+    assert.equal(await post(fresh), 'kill-switch-engaged', 'no row: posts stopped');
+    assert.equal(await isHumanCapperRecapStopped(fresh), true, 'no row: recaps stopped');
+    await set(fresh, POSTS, true); await set(fresh, RECAPS, true);
+    assert.equal(await post(fresh), 'kill-switch-engaged');
+    assert.equal(await isHumanCapperRecapStopped(fresh), true);
+    // Each switch alone releases nothing about the other.
+    await set(fresh, RECAPS, false);
+    assert.equal(await post(fresh), 'kill-switch-engaged');
+    assert.equal(await isHumanCapperRecapStopped(fresh), true);
+    await set(fresh, RECAPS, true); await set(fresh, POSTS, false);
+    assert.notEqual(await post(fresh), 'kill-switch-engaged', 'control: only the row releases posts');
+    assert.equal(await isHumanCapperRecapStopped(fresh), true);
+    await set(fresh, RECAPS, false);
+    assert.equal(await isHumanCapperRecapStopped(fresh), false, 'control: only the rows release recaps');
+    assert.equal(sends, 0);
+
+    // The production repository, against a fake server: anything but an explicit
+    // released row is stopped, and the only request it makes is a read.
+    const methods = new Set();
+    let reply;
+    globalThis.fetch = async (_url, init) => { methods.add(init?.method ?? 'GET'); return reply(); };
+    const json = (status, body) => () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const live = new DatabaseDeliveryKillSwitchRepository({ url: 'http://127.0.0.1:9', key: 'k', role: 'service_role' });
+    for (const target of [POSTS, RECAPS]) {
+      for (const stopped of [json(200, []), json(200, [{ killed: true }]), json(500, { message: 'down' })]) {
+        reply = stopped;
+        assert.equal(await live.isKilled(target), true, target);
+      }
+      reply = json(200, [{ killed: false }]);
+      assert.equal(await live.isKilled(target), false, 'control: the row is what decides');
+    }
+    assert.deepEqual([...methods], ['GET']);
+    process.stdout.write('SWITCHES HOLD');
+  `], {
+    cwd: process.cwd(),
+    env: {
+      PATH: process.env['PATH'],
+      HOME: process.env['HOME'],
+      ...Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])),
+      // Never a real host, whatever the fixture says.
+      SUPABASE_URL: 'http://127.0.0.1:9',
+    },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, `${child.stdout}${child.stderr}`);
+  assert.match(child.stdout, /SWITCHES HOLD$/u);
 });
