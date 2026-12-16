@@ -1114,7 +1114,6 @@ export interface SgoOddsJourneyReport {
   /** Prices read back after the first run, then after an identical second run. */
   offers: ProviderOfferRecord[];
   offersAfterRepeat: ProviderOfferRecord[];
-  repeatInserted: number;
   /** Result rows for the three games while results were off. */
   resultsWhileOff: number;
   requestsWhileOff: string[];
@@ -1186,7 +1185,7 @@ export async function runSgoOddsJourney(input: {
     ).flat();
   await ingestPrices();
   const offers = await readAll();
-  const repeat = await ingestPrices();
+  await ingestPrices();
   const offersAfterRepeat = await readAll();
 
   let resultsWhileOff = 0;
@@ -1275,7 +1274,6 @@ export async function runSgoOddsJourney(input: {
     snapshotAt,
     offers,
     offersAfterRepeat,
-    repeatInserted: repeat.insertedCount,
     resultsWhileOff,
     requestsWhileOff: before.requests,
     grading: { attempted: grading.attempted, graded: grading.graded, errors: grading.errors },

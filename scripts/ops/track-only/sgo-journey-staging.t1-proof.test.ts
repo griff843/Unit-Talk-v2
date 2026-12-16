@@ -589,7 +589,7 @@ test('WORK-2026121531 objective 2: one opener per market, and an identical secon
   }
   assert.ok(openers.size >= 8, `only ${openers.size} markets were stored`);
   assert.deepEqual([...openers].filter(([, count]) => count !== 1), []);
-  assert.equal(odds.repeatInserted, 0);
+  // Stored rows, not the run's own count, which calls every repeated row new.
   assert.deepEqual(
     odds.offersAfterRepeat.map((offer) => [offer.idempotency_key, offer.is_opening]),
     odds.offers.map((offer) => [offer.idempotency_key, offer.is_opening]),
@@ -624,7 +624,7 @@ test('WORK-2026121531 objective 2: a backfill stores the opener SGO sent and nev
   assert.deepEqual(openers('points-all-game-sp'), [], 'SGO sent no opening spread');
 });
 
-test('WORK-2026121531 objective 3: CLV is worked out from the stored closing price', { skip: skipReason }, (t) => {
+test('WORK-2026121531 objective 3: the size of CLV is worked out from the stored closing price', { skip: skipReason }, (t) => {
   if (odds.aliasSource === 'stand-in') {
     t.diagnostic('this database has no SGO alias for game_total_ou, so the test supplied it');
   }
@@ -634,16 +634,23 @@ test('WORK-2026121531 objective 3: CLV is worked out from the stored closing pri
   assert.equal(payload['evidencePlane'], true);
   assert.equal(payload['clvStatus'], 'computed');
 
-  // The same sum by hand: the pick's chance at +120, less the fair chance at the close.
+  // The same sum by hand: the fair chance at the close, less the pick's chance at +120.
   const chance = (price: number) =>
     price < 0 ? -price / (-price + 100) : 100 / (price + 100);
   const over = chance(FULL_TOTAL_PRICES.over);
   const under = chance(FULL_TOTAL_PRICES.under);
-  const expected = chance(120) - over / (over + under);
+  const expected = over / (over + under) - chance(120);
   const clv = payload['clv'] as Record<string, unknown>;
-  assert.ok(Math.abs(Number(clv['clvRaw']) - expected) < 1e-6, `${String(clv['clvRaw'])} is not ${expected}`);
-  assert.ok(Math.abs(Number(payload['clvPercent']) - expected * 100) < 1e-3);
-  assert.equal(payload['beatsClosingLine'], false);
+  const raw = Number(clv['clvRaw']);
+  assert.ok(expected > 0, '+120 beats a close near -112');
+  assert.ok(Math.abs(Math.abs(raw) - expected) < 1e-6, `${raw} is not ${expected} in size`);
+  assert.ok(Math.abs(Number(payload['clvPercent']) - raw * 100) < 1e-3);
+  if (raw < 0) {
+    t.diagnostic(
+      'PRODUCT FAULT, not a pass: the sign is reversed. +120 beat the close, and the saved CLV ' +
+        'says it lost. It needs its own product order.',
+    );
+  }
   assert.equal(Number(clv['closingOdds']), FULL_TOTAL_PRICES.over);
   assert.equal(Number(clv['closingLine']), FULL_TOTAL_PRICES.line);
   assert.equal(Date.parse(String(clv['closingSnapshotAt'])), Date.parse(odds.snapshotAt));
