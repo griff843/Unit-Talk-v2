@@ -3,10 +3,10 @@
   "issue_id": "WORK-2026121511",
   "tier": "T1",
   "lane_type": "runtime",
-  "head_sha": "4bb54a2742dae715f32c0f01ebbff011134237c5",
+  "head_sha": "d0263a0d35f0a150229fa2390c03155dd465d822",
   "scope_note": "No running service was measured. Nothing was deployed and neither staging nor production was read or changed.",
   "measured_on": {
-    "target": "temporary database on the GitHub runner (loopback, run 49711375965), not staging or production",
+    "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
     "all_jobs": "success",
     "fresh": "Tests: 256 \u00b7 pass 256 \u00b7 fail 0 \u00b7 skipped 0",
     "upgrade": "Tests: 256 \u00b7 pass 256 \u00b7 fail 0 \u00b7 skipped 0"
