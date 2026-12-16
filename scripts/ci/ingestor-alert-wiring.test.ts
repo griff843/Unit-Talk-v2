@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import YAML from 'yaml';
 
@@ -14,6 +16,7 @@ const WORKFLOW_PATH = path.join(
 interface WorkflowStep {
   name?: string;
   env?: Record<string, string>;
+  run?: string;
 }
 
 interface WorkflowJob {
@@ -78,4 +81,42 @@ test('scheduled alert workflow remains parked and canary-only', () => {
 
   assert.strictEqual(alertingEnv.ALERT_MEMBER_CHANNELS_ENABLED, 'false');
   assert.strictEqual(alertingEnv.SYSTEM_PICKS_ENABLED, 'false');
+});
+
+test('WORK-2026121520: line-movement posts are live only when the variable is exactly true', () => {
+  const workflow = loadWorkflow();
+  const env = runtimeEnv(workflow, 'alerting-pass', 'Run one alerting pass');
+  assert.strictEqual(env.LINE_ALERTS_LIVE, '${{ vars.UNIT_TALK_LINE_ALERTS_LIVE }}');
+  assert.strictEqual(env.ALERT_DRY_RUN, undefined, 'a fixed value would bypass the decision');
+  const run = workflow.jobs?.['alerting-pass']?.steps?.find((step) => step.name === 'Run one alerting pass')?.run;
+  assert.ok(run);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'work-1520-alert-'));
+  try {
+    writeFileSync(path.join(dir, 'pnpm'), '#!/usr/bin/env bash\necho "ran $* dry=$ALERT_DRY_RUN"\n');
+    chmodSync(path.join(dir, 'pnpm'), 0o755);
+    for (const [value, dry] of [
+      [undefined, 'true'], ['', 'true'], ['false', 'true'], ['TRUE', 'true'], ['True', 'true'],
+      ['1', 'true'], [' true', 'true'], ['true', 'false'],
+    ] as const) {
+      const result: SpawnSyncReturns<string> = spawnSync('bash', ['-e', '-c', run], {
+        env: {
+          PATH: `${dir}${path.delimiter}${process.env['PATH']}`,
+          ...(value === undefined ? {} : { LINE_ALERTS_LIVE: value }),
+        },
+        encoding: 'utf8',
+      });
+      assert.strictEqual(result.status, 0, result.stderr);
+      assert.ok(
+        result.stdout.includes(`ran ingestor:alert-check -- --run-alerting-pass dry=${dry}`),
+        `${JSON.stringify(value)} must give ALERT_DRY_RUN=${dry}: ${result.stdout}`,
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // The freshness alarms are a separate job and must not depend on the switch.
+  const monitor = runtimeEnv(workflow, 'monitor', 'Check ingestion and alert-system freshness');
+  assert.ok(!JSON.stringify(monitor).includes('LINE_ALERTS'));
 });

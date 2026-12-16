@@ -11,12 +11,14 @@ import {
   evaluateAgeFinding,
   evaluateAlertRunFinding,
   evaluateMonitoringSnapshot,
+  sgoResultsAreOff,
   notifyCriticalFindings,
   parseThreshold,
   resolveIngestorAlertThresholds,
   runScheduledAlertPass,
   buildChannelGuardedFetch,
   mergeUndeliveredDetections,
+  withoutSavingMoves,
   MEMBER_CHANNELS_ENABLED_ENV,
   applyMemberChannelPolicy,
   unknownMonitorFinding,
@@ -228,7 +230,8 @@ test('workflow schedules alerting and always runs its independent self-monitor',
   assert.match(workflow, /cron: '\*\/5 \* \* \* \*'/);
   assert.match(workflow, /--run-alerting-pass/);
   assert.match(workflow, /needs: alerting-pass[\s\S]*if: \$\{\{ always\(\) \}\}/);
-  assert.match(workflow, /ALERT_DRY_RUN: 'false'/);
+  // WORK-2026121520: decided in the step; ingestor-alert-wiring.test.ts runs it.
+  assert.match(workflow, /LINE_ALERTS_LIVE: \$\{\{ vars\.UNIT_TALK_LINE_ALERTS_LIVE \}\}/);
   assert.match(workflow, /SYSTEM_PICKS_ENABLED: 'false'/);
   assert.match(source, /provider_cycle_status[\s\S]{0,160}updated_at/);
 });
@@ -952,4 +955,249 @@ test('provider result sources are pinned to what provider ingestion writes', () 
   );
   const monitor = readFileSync('scripts/ingestor-alert-check.ts', 'utf8');
   assert.match(monitor, /\.from\('game_results'\)\s*\.select\('created_at'\)\s*\.in\('source', \[\.\.\.PROVIDER_RESULT_SOURCES\]\)/);
+});
+
+// WORK-2026121520: results are off on purpose in data-only mode, so old results there are not a fault.
+test('results count as off only in data-only mode without its results switch', () => {
+  const off = (ingestion?: string, results?: string) =>
+    sgoResultsAreOff({ UNIT_TALK_SGO_INGESTION_ENABLED: ingestion, UNIT_TALK_SGO_RESULTS_ENABLED: results });
+  for (const results of [undefined, '', 'false', 'TRUE', ' true', '1']) {
+    assert.equal(off('true', results), true, JSON.stringify(results));
+  }
+  assert.equal(off('true', 'true'), false);
+  // Any other mode: the check stays, whatever the results variable says.
+  for (const ingestion of [undefined, '', 'false', 'TRUE']) {
+    assert.equal(off(ingestion), false, JSON.stringify(ingestion));
+  }
+});
+
+test('results off skips only the results check: everything else still pages', () => {
+  const now = new Date('2026-12-18T10:55:00.000Z');
+  const old = '2026-06-30T07:27:28.000Z';
+  const critical = (snapshot: AlertMonitoringSnapshot, resultsOff?: boolean) =>
+    evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'active', resultsOff)
+      .filter((finding) => finding.level === 'CRITICAL')
+      .map((finding) => finding.check);
+
+  for (const resultCreatedAt of [old, null]) {
+    const snapshot = { ...healthySnapshot(now), resultCreatedAt, providerResultCreatedAt: resultCreatedAt };
+    assert.deepEqual(critical(snapshot, true), []);
+    assert.deepEqual(critical(snapshot, false), ['results']);
+    assert.deepEqual(critical(snapshot), ['results'], 'the check is on unless told otherwise');
+  }
+  assert.deepEqual(
+    critical(
+      {
+        ...parkedSnapshot(now),
+        alertDetectionRun: null,
+        alertNotificationRun: null,
+      },
+      true,
+    ),
+    ['cycle', 'offers', 'alert.detection', 'alert.notification', 'cycle'],
+  );
+
+  const skipped = evaluateMonitoringSnapshot(healthySnapshot(now), defaultThresholds(), now, 'active', true)
+    .filter((finding) => finding.check === 'results');
+  assert.equal(skipped.length, 1, 'the skip is reported, not silent');
+  assert.match(skipped[0]!.message, /^Results check skipped/);
+});
+
+test('results off never changes a verdict under the parked posture', () => {
+  const now = new Date('2026-12-18T10:55:00.000Z');
+  for (const snapshot of [parkedSnapshot(now), healthySnapshot(now)]) {
+    assert.deepEqual(
+      evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked', true),
+      evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked', false),
+    );
+  }
+});
+
+test('the freshness monitor reads the same two variables as the deploy, and uses them', () => {
+  const monitor = readFileSync('.github/workflows/ingestor-staleness-alert.yml', 'utf8');
+  const deploy = readFileSync('.github/workflows/deploy.yml', 'utf8');
+  for (const name of ['UNIT_TALK_SGO_INGESTION_ENABLED', 'UNIT_TALK_SGO_RESULTS_ENABLED']) {
+    assert.equal(monitor.split(`${name}: \${{ vars.${name} }}`).length, 2, name);
+    assert.ok(deploy.includes(`\${{ vars.${name} }}`), name);
+  }
+  assert.match(
+    readFileSync('scripts/ingestor-alert-check.ts', 'utf8'),
+    /evaluateMonitoringSnapshot\([^;]*posture,\s*sgoResultsAreOff\(process\.env\),\s*\);/u,
+  );
+});
+
+// WORK-2026121520: while line alerts are off, the pass runs but saves no move and posts none.
+// Not seedMovement: its event id differs from makeOffer's, so its move can never be saved.
+async function seedAlertMove(repositories: ReturnType<typeof createInMemoryRepositoryBundle>, suffix: string) {
+  await repositories.events.upsertByExternalId({
+    externalId: 'utv2-1735-induced-event',
+    sportId: 'NBA',
+    eventName: 'WORK-2026121520 alerts off',
+    eventDate: '2026-08-23',
+    status: 'scheduled',
+    metadata: { proofIssue: 'WORK-2026121520' },
+  });
+  await repositories.providerOffers.upsertBatch([
+    makeOffer('4.5', '2026-08-23T10:00:00.000Z', `${suffix}-baseline`),
+    makeOffer('9.0', '2026-08-23T10:30:00.000Z', `${suffix}-current`),
+  ]);
+}
+
+async function passWithAlerts(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  dryRun: string | undefined,
+  now = new Date('2026-08-23T10:35:00.000Z'),
+) {
+  const requests: string[] = [];
+  const restoreDiscord = installDiscordTestEnvironment();
+  try {
+    const result = await runScheduledAlertPass(repositories, {
+      environment: {
+        ALERT_AGENT_ENABLED: 'true',
+        ALERT_MIN_TIER: 'notable',
+        ...(dryRun === undefined ? {} : { ALERT_DRY_RUN: dryRun }),
+      } as NodeJS.ProcessEnv,
+      now,
+      fetchImpl: (async (input) => {
+        requests.push(String(input));
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch,
+      sleepImpl: async () => {},
+    });
+    return { result, requests };
+  } finally {
+    restoreDiscord();
+  }
+}
+
+test('alerts off: a real move is found but not saved or posted, and both runs are recorded', async () => {
+  // The workflow sends 'true' for a missing, empty, false or misspelled variable. Anything but
+  // an exact 'false' here must behave the same way.
+  for (const dryRun of [undefined, '', 'true', 'TRUE', 'False', 'no']) {
+    const { repositories, writes } = countingRepositories();
+    await seedAlertMove(repositories, 'alerts-off');
+    const { result, requests } = await passWithAlerts(repositories, dryRun);
+
+    const label = JSON.stringify(dryRun);
+    assert.equal(result.detection.detections, 1, `${label}: the move must be there to be found`);
+    assert.equal(result.detection.persisted, 0, label);
+    assert.equal(result.notification.notified, 0, label);
+    assert.deepEqual(requests, [], label);
+    assert.deepEqual(writes, { detections: 0, runsStarted: 2, runsCompleted: 2, notified: 0 }, label);
+    assert.equal((await repositories.alertDetections.listRecent()).length, 0, label);
+    for (const type of ['alert.detection', 'alert.notification']) {
+      assert.equal((await repositories.runs.listByType(type, 5))[0]?.status, 'succeeded', label);
+    }
+  }
+});
+
+test('alerts on: the same move is saved and posted once, as before', async () => {
+  const { repositories, writes } = countingRepositories();
+  await seedAlertMove(repositories, 'alerts-on');
+  const { result, requests } = await passWithAlerts(repositories, 'false');
+  assert.equal(result.detection.persisted, 1);
+  assert.equal(result.notification.notified, 1);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(writes, { detections: 1, runsStarted: 2, runsCompleted: 2, notified: 1 });
+});
+
+test('alerts off or on: the freshness monitor sees two fresh runs and pages nobody', async () => {
+  for (const dryRun of ['true', 'false']) {
+    const repositories = createInMemoryRepositoryBundle();
+    await seedAlertMove(repositories, 'monitor');
+    await passWithAlerts(repositories, dryRun);
+
+    const now = new Date();
+    const findings = evaluateMonitoringSnapshot(
+      {
+        ...healthySnapshot(now),
+        alertDetectionRun: (await repositories.runs.listByType('alert.detection', 1))[0] ?? null,
+        alertNotificationRun: (await repositories.runs.listByType('alert.notification', 1))[0] ?? null,
+      },
+      defaultThresholds(),
+      now,
+    );
+    assert.equal(await notifyCriticalFindings(findings, async () => undefined), 0, dryRun);
+  }
+});
+
+test('switching alerts on posts no backlog from the time they were off', async () => {
+  const { repositories, writes } = countingRepositories();
+  await seedAlertMove(repositories, 'backlog');
+  await passWithAlerts(repositories, 'true');
+
+  // Two hours and a half later the price has not moved again. An undelivered move saved at
+  // 10:30 would still be inside the 240-minute retry window.
+  const { result, requests } = await passWithAlerts(
+    repositories,
+    'false',
+    new Date('2026-08-23T13:05:00.000Z'),
+  );
+  assert.equal(result.detection.detections, 0);
+  assert.deepEqual(requests, []);
+  assert.equal(writes.detections, 0);
+});
+
+test('alerts off: an undelivered move saved earlier is not retried, and stays for a live pass', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await seedAlertMove(repositories, 'older');
+  // A live pass whose delivery fails leaves one undelivered move behind.
+  const restoreDiscord = installDiscordTestEnvironment();
+  try {
+    await assert.rejects(
+      runScheduledAlertPass(repositories, {
+        environment: { ALERT_AGENT_ENABLED: 'true', ALERT_DRY_RUN: 'false', ALERT_MIN_TIER: 'notable' } as NodeJS.ProcessEnv,
+        now: new Date('2026-08-23T10:35:00.000Z'),
+        fetchImpl: (async () => new Response('{}', { status: 500 })) as typeof fetch,
+        sleepImpl: async () => {},
+      }),
+      /failed delivery/u,
+    );
+  } finally {
+    restoreDiscord();
+  }
+
+  const later = new Date('2026-08-23T10:40:00.000Z');
+  const off = await passWithAlerts(repositories, 'true', later);
+  assert.equal(off.result.notification.notified, 0);
+  assert.deepEqual(off.requests, []);
+  assert.equal((await repositories.alertDetections.listRecent())[0]?.notified, false);
+
+  const live = await passWithAlerts(repositories, 'false', later);
+  assert.equal(live.result.notification.notified, 1);
+  assert.equal(live.requests.length, 1);
+});
+
+test('the read-only alert table saves nothing, refuses the two other writes and passes every read through', async () => {
+  const calls: unknown[][] = [];
+  const reads = [
+    'findActiveCooldown',
+    'findByIds',
+    'findFirstMoverBook',
+    'findRecentByEventMarketDirection',
+    'listRecent',
+    'getStatusSummary',
+  ];
+  const record = (method: string) => async (...args: unknown[]) => {
+    calls.push([method, ...args]);
+    return `${method} answer`;
+  };
+  const real = Object.fromEntries(
+    [...reads, 'saveDetection', 'markSteamDetected', 'updateNotified'].map((method) => [method, record(method)]),
+  );
+  const view = withoutSavingMoves(real as never) as unknown as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+
+  assert.equal(await view['saveDetection']!({ any: 'move' }), null);
+  await assert.rejects(view['markSteamDetected']!(['id'], 2, 10), /markSteamDetected must not run/u);
+  await assert.rejects(view['updateNotified']!({ id: 'id' }), /updateNotified must not run/u);
+  assert.deepEqual(calls, [], 'no write reached the real table');
+
+  for (const method of reads) {
+    const args = ['a', 'b', 'c', 'd'].slice(0, createInMemoryRepositoryBundle().alertDetections[method as 'findByIds'].length || 2);
+    assert.equal(await view[method]!(...args), `${method} answer`);
+    assert.deepEqual(calls.pop(), [method, ...args], `${method} must pass every argument on`);
+  }
 });
