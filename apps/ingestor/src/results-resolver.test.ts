@@ -27,6 +27,22 @@ interface FakeEvent {
   status: string;
 }
 
+// WORK-2026121511: team and game results are saved only when both linked teams carry the
+// feed's own ids, so every fixture names them.
+const TEAM_IDS = { home_team_external_id: 'HOSTS_NBA', away_team_external_id: 'VISITORS_NBA' };
+const HOME_AWAY_SIDES = [
+  { participant_id: 'p-home', role: 'home' },
+  { participant_id: 'p-away', role: 'away' },
+];
+const findFakeEvent = (events: Record<string, FakeEvent | null>, externalId: string) => {
+  const event = events[externalId];
+  return event ? { ...event, metadata: TEAM_IDS } : null;
+};
+const catalogOf = (home: string, away: string) => async (externalId: string) => {
+  const id = { HOSTS_NBA: home, VISITORS_NBA: away }[externalId];
+  return id ? ({ id, participant_type: 'team' } as never) : null;
+};
+
 function makeResult(
   providerEventId: string,
   markets = 1,
@@ -51,12 +67,10 @@ function makeRepositories(eventsByExternalId: Record<string, FakeEvent | null>) 
   const inserts: Array<{ eventId: string; marketKey: string }> = [];
   const repositories = {
     events: {
-      findByExternalId: async (externalId: string) =>
-        eventsByExternalId[externalId] ?? null,
+      findByExternalId: async (externalId: string) => findFakeEvent(eventsByExternalId, externalId),
     },
-    participants: {
-      findByExternalId: async () => null,
-    },
+    participants: { findByExternalId: catalogOf('p-home', 'p-away') },
+    eventParticipants: { listByEvent: async () => HOME_AWAY_SIDES },
     gradeResults: {
       insert: async (row: { eventId: string; marketKey: string }) => {
         inserts.push({ eventId: row.eventId, marketKey: row.marketKey });
@@ -192,10 +206,9 @@ function makeSidedRepositories(
   }> = [];
   const repositories = {
     events: {
-      findByExternalId: async (externalId: string) =>
-        eventsByExternalId[externalId] ?? null,
+      findByExternalId: async (externalId: string) => findFakeEvent(eventsByExternalId, externalId),
     },
-    participants: { findByExternalId: async () => null },
+    participants: { findByExternalId: catalogOf('p-home', 'p-away') },
     eventParticipants: { listByEvent: async () => sides },
     gradeResults: {
       insert: async (row: {
@@ -211,11 +224,6 @@ function makeSidedRepositories(
   } as unknown as Parameters<typeof resolveAndInsertResults>[1];
   return { repositories, inserts };
 }
-
-const HOME_AWAY_SIDES = [
-  { participant_id: 'p-home', role: 'home' },
-  { participant_id: 'p-away', role: 'away' },
-];
 
 test('UTV2-1889 (gaps A+B+D): a moneyline writes an outcome per side, attributed to the team', async () => {
   const { repositories, inserts: allInserts } = makeSidedRepositories(
@@ -362,8 +370,9 @@ async function storedGame(sportId = 'NBA') {
     eventName: 'Visitors vs. Hosts',
     eventDate: '2026-12-20',
     status: 'completed',
-    metadata: {},
+    metadata: TEAM_IDS,
   });
+  repositories.participants.findByExternalId = catalogOf('team-home', 'team-away');
   for (const role of ['home', 'away'] as const) {
     await repositories.eventParticipants.upsert({
       eventId: event.id,
@@ -529,7 +538,7 @@ test('WORK-2026121512: a side linked to two teams, or one team on both sides, ge
         assert.equal(await value(key, team), undefined, `${role}: ${team} ${key}`);
       }
     }
-    assert.equal(await value('game_total_ou', null), 213, 'the total belongs to no team');
+    assert.equal(await value('game_total_ou', null), undefined, 'a total settles through the same links');
   }
 });
 
@@ -580,4 +589,55 @@ test('WORK-2026121512: a result from another source is not reported as a changed
   repositories.gradeResults.insert = async () => otherSource;
   await resolveAndInsertResults([finalResult([totalScore(213)])], repositories);
   assert.equal((await changeRecords()).length, 0);
+});
+
+test('WORK-2026121511: no team or game result is saved unless both links carry the feed ids', async () => {
+  const PLAYER = 'SOME_PLAYER_1_NBA';
+  const markets: Market[] = [
+    ...fullGame(107, 106),
+    { ...totalScore(51), baseMarketKey: 'points-all-1q-ou' },
+    { ...totalScore(30), providerParticipantId: PLAYER },
+  ];
+  const feed = (home: string | null, away: string | null) =>
+    ({ teams: { home: { teamId: home, displayName: 'H' }, away: { teamId: away, displayName: 'A' } } }) as never;
+  const cases: [name: string, held: string | undefined, resolvedEvent: SGOEventResult['resolvedEvent'], metadata: object][] = [
+    ['both ids match', undefined, feed(' HOSTS_NBA ', 'VISITORS_NBA'), {}],
+    ['only the stored ids are known', undefined, null, TEAM_IDS],
+    ['the home id is not in the catalog', 'unknown_team', feed('RENAMED_NBA', 'VISITORS_NBA'), TEAM_IDS],
+    ['the away id is not in the catalog', 'unknown_team', feed('HOSTS_NBA', 'RENAMED_NBA'), TEAM_IDS],
+    ['the id belongs to a player', 'unknown_team', feed(PLAYER, 'VISITORS_NBA'), TEAM_IDS],
+    ['the linked teams are the wrong way round', 'wrong_link', feed('VISITORS_NBA', 'HOSTS_NBA'), TEAM_IDS],
+    ['the game carries no ids', 'wrong_link', null, {}],
+  ];
+  for (const [name, held, resolvedEvent, metadata] of cases) {
+    const { repositories, event } = await storedGame();
+    const teams = repositories.participants.findByExternalId;
+    repositories.participants.findByExternalId = async (id) =>
+      id === PLAYER ? ({ id: 'player', participant_type: 'player' } as never) : teams(id);
+    repositories.events.findByExternalId = async () => ({ ...event, metadata }) as never;
+    const summary = await resolveAndInsertResults([{ ...finalResult(markets), resolvedEvent }], repositories);
+    const saved = await repositories.gradeResults.listByEvent(event.id);
+    assert.equal(summary.errors, 0, name);
+    assert.deepEqual(summary.eventsHeldForTeams.map((game) => game.reason), held ? [held] : [], name);
+    assert.equal(saved.filter((row) => row.participant_id === 'player').length, 1, `${name}: the player result is saved`);
+    assert.equal(saved.length, held ? 1 : 9, name);
+  }
+});
+
+test('WORK-2026121511: a held game saves its results once the link is right, and a changed score is still noticed', async () => {
+  const { repositories, value, changeRecords } = await storedGame();
+  const right = repositories.participants.findByExternalId;
+  repositories.participants.findByExternalId = async () => null;
+  await resolveAndInsertResults([finalResult(fullGame(107, 106))], repositories);
+  assert.equal(await value('game_total_ou', null), undefined);
+
+  repositories.participants.findByExternalId = right;
+  await resolveAndInsertResults([finalResult(fullGame(107, 106))], repositories);
+  assert.equal(await value('game_total_ou', null), 213);
+
+  repositories.participants.findByExternalId = async () => null;
+  await resolveAndInsertResults([finalResult(fullGame(107, 110))], repositories);
+  assert.equal(await value('game_total_ou', null), 213, 'the stored result is kept');
+  const [record] = await changeRecords();
+  assert.equal((record!.details as Record<string, unknown>)['heldBecause'], 'teams_not_confirmed');
 });

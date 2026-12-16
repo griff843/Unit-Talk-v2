@@ -341,7 +341,7 @@ test('WORK-2026121512 live: each team gets a signed margin, and a changed score 
     eventName: `Visitors vs. Hosts ${RUN_NAMESPACE}`,
     eventDate: '2026-12-20',
     status: 'completed',
-    metadata: {},
+    metadata: { home_team_external_id: `${providerEventId}-home`, away_team_external_id: `${providerEventId}-away` },
   });
   const teams: Record<string, string> = {};
   for (const role of ['home', 'away'] as const) {
@@ -356,14 +356,14 @@ test('WORK-2026121512 live: each team gets a signed margin, and a changed score 
     teams[role] = team.id;
     await repositories.eventParticipants.upsert({ eventId: event.id, participantId: team.id, role });
   }
-  const poll = (home: number, away: number) =>
+  const poll = (home: number, away: number, homeId?: string) =>
     resolveAndInsertResults(
       [
         {
           providerEventId,
           status: { finalized: true },
           playerStats: [],
-          resolvedEvent: null,
+          resolvedEvent: homeId ? { teams: { home: { teamId: homeId } } } : null,
           scoredMarkets: (['sp', 'ml'] as const).flatMap((bet) =>
             ([['home', home], ['away', away]] as const).map(([side, score]) => ({
               oddId: `points-${side}-game-${bet}-${side}`,
@@ -389,6 +389,11 @@ test('WORK-2026121512 live: each team gets a signed margin, and a changed score 
       (run) => (run.details as Record<string, unknown>)['providerEventId'] === providerEventId,
     );
   const expected = { [teams['home']!]: 1, [teams['away']!]: -1 };
+
+  // WORK-2026121511: an id the catalog does not have holds every team and game result.
+  const held = await poll(107, 106, `${providerEventId}-renamed`);
+  assert.deepEqual(held.eventsHeldForTeams.map((game) => game.reason), ['unknown_team']);
+  assert.equal((await repositories.gradeResults.listByEvent(event.id)).length, 0);
 
   await poll(107, 106);
   await poll(107, 106);

@@ -23,7 +23,7 @@ import {
   PROVISIONAL_PROVIDER_OFFER_IDENTITY_STRATEGY,
   stageProviderOfferCycle,
 } from './provider-offer-staging.js';
-import { LINE_DROP_ALERT_RUN_TYPE, LineDropAlerter } from './line-drop-alerter.js';
+import { LINE_DROP_ALERT_RUN_TYPE, LineDropAlerter, type TeamReport } from './line-drop-alerter.js';
 import {
   normalizeOddsApiToOffers,
   type NormalizedOddsOffer,
@@ -2672,7 +2672,7 @@ test('resolveAndInsertResults warns and skips malformed scored markets', async (
 });
 
 test('resolveAndInsertResults inserts game-line result with null participant_id', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({
     status: {
       started: true,
@@ -2937,7 +2937,7 @@ test('UTV2-1868: the fetcher carries the home/away stat entity as providerSide',
 });
 
 test('resolveAndInsertResults deduplicates game-line results (idempotent for null participant)', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({
     status: {
       started: true,
@@ -5083,6 +5083,20 @@ test('WORK-2026121522 rule 7: a restart does not send again, and leagues are kep
   assert.equal((await runs.listByType(LINE_DROP_ALERT_RUN_TYPE)).length, 3, 'one row per message');
 });
 
+test('WORK-2026121511: a restart still knows which market kinds a losing book has to recover', async () => {
+  const { sent, make, pass, runs } = work1522Alerter();
+  const first = make();
+  await pass(first, { 'draftkings/spread': [20, 20] });
+  await pass(first, { 'draftkings/spread': [20, 0], 'draftkings/total': [20, 20] });
+  await pass(first, { 'draftkings/spread': [20, 0], 'draftkings/total': [20, 20] });
+  assert.equal(sent.length, 1, 'a change of kind at a losing book sends nothing');
+  assert.equal((await runs.listByType(LINE_DROP_ALERT_RUN_TYPE)).length, 2, 'the change is saved once');
+  // The spreads are absent from this poll, so only the saved state says they recovered.
+  await pass(make(), { 'draftkings/total': [20, 0] });
+  assert.equal(sent.length, 2);
+  assert.match(sent[1] ?? '', /recovered: draftkings\./);
+});
+
 test('WORK-2026121522 rule 7: a refused or failed webhook is tried again next cycle, then sent once', async () => {
   const { sent, webhook, make, pass } = work1522Alerter();
   const alerter = make();
@@ -5127,4 +5141,94 @@ test('WORK-2026121522 rule 7: ingestion neither waits for the alert nor fails wi
   await alerter.settled();
   const source = await readFile(new URL('./index.ts', import.meta.url), 'utf8');
   assert.match(source, /lineDropAlerter: new LineDropAlerter\(/, 'the daemon must wire the alerter to the webhook');
+});
+
+test('WORK-2026121511: a catalog with none of the feed ids sends one message with the count', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const sent: string[] = [];
+  const game = (index: number, over = {}) => {
+    const event = work1522Event(work1522Spread(), `game-${index}`);
+    const team = (side: 'home' | 'away') => ({ ...event.teams[side], teamID: `${side.toUpperCase()}_${index}_NBA` });
+    return { ...event, teams: { home: team('home'), away: team('away') }, ...over };
+  };
+  const base = game(0);
+  const score = (side: 'home' | 'away', points: number) => ({
+    [`points-${side}-game-ml-${side}`]: { oddID: `points-${side}-game-ml-${side}`, statEntityID: side, score: points },
+  });
+  const finished = {
+    ...base,
+    status: { ...base.status, started: true, completed: true, ended: true, finalized: true },
+    odds: { ...score('home', 107), ...score('away', 106) },
+  };
+  const cycle = async () => {
+    // A new alerter each time, as after a restart.
+    const alerter = new LineDropAlerter({ runs: repositories.runs, send: async (message) => sent.push(message) > 0 });
+    const summary = await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-26T20:00:00.000Z',
+      lineDropAlerter: alerter,
+      fetchImpl: async (input) =>
+        work1522Fetch(String(input).includes('finalized=true') ? [finished] : Array.from({ length: 15 }, (_, i) => game(i)))(),
+    });
+    await alerter.settled();
+    await new Promise((done) => setTimeout(done, 2));
+    return summary;
+  };
+  const summary = await cycle();
+  assert.equal(summary.resultsEventsCount, 1);
+  assert.equal(summary.insertedResultsCount, 0, 'nothing is saved for the finished game');
+  assert.equal(sent.length, 1, sent.join('\n'));
+  assert.match(sent[0] ?? '', /SGO NBA: NONE of the 30 teams in this poll are in our catalog: .*; and 20 more\./);
+  assert.match(sent[0] ?? '', /settle by hand any result still held 48 hours after its game/);
+  assert.ok((sent[0] ?? '').length < 1_500);
+  await cycle();
+  assert.equal(sent.length, 1, 'neither the next cycle nor a restart sends it again');
+
+  // The catalog gains the finished game's two teams, but an old wrong link is still on it.
+  const add = (externalId: string) =>
+    repositories.participants.upsertByExternalId({
+      externalId, displayName: externalId, participantType: 'team', sport: 'NBA', league: 'NBA', metadata: {},
+    });
+  await add('HOME_0_NBA');
+  await add('AWAY_0_NBA');
+  const wrong = await add('OTHER_TEAM_NBA');
+  const stored = await repositories.events.findByExternalId('game-0');
+  await repositories.eventParticipants.upsert({ eventId: stored!.id, participantId: wrong.id, role: 'home' });
+  assert.equal((await cycle()).insertedResultsCount, 0);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1] ?? '', /^\[ingestor\] SGO NBA: finished games held because .* \(game-0\)\./);
+});
+
+test('WORK-2026121511: team alerts count the unmatched, name held games, and repeat only for news', async () => {
+  const { runs, sent, webhook, make } = work1522Alerter();
+  let alerter = make();
+  const pass = async (teams: TeamReport, league = 'NBA') => {
+    alerter.observe(league, createEmptyLineDrops(), teams);
+    await alerter.settled();
+    await new Promise((done) => setTimeout(done, 2));
+  };
+  await pass({ matched: ['A', 'B'], unmatched: {} });
+  assert.equal(sent.length, 0);
+  assert.equal((await runs.listByType(LINE_DROP_ALERT_RUN_TYPE)).length, 0);
+
+  webhook.accept = false;
+  await pass({ matched: ['A', 'B', 'C'], unmatched: { X: 'Team X' } });
+  webhook.accept = true;
+  await pass({ matched: ['A', 'B', 'C'], unmatched: { X: 'Team X' } });
+  assert.equal(sent.length, 2, 'a refused message is tried again');
+  assert.match(sent[1] ?? '', /1 of the 4 teams in this poll are missing from our catalog: X \(Team X\)\./);
+
+  await pass({ matched: ['A'], unmatched: {}, heldGames: { g1: 'Visitors vs. Hosts' } });
+  assert.match(sent[2] ?? '', /finished games held because their team links do not match SGO's team ids: Visitors vs\. Hosts \(g1\)\./);
+  alerter = make();
+  await pass({ matched: ['A'], unmatched: { X: 'Team X' }, heldGames: { g1: 'Visitors vs. Hosts' } });
+  assert.equal(sent.length, 3, 'a restart repeats nothing');
+
+  // Fixed in the catalog, then missing again: that is news, also after a restart.
+  await pass({ matched: ['A', 'X'], unmatched: {} });
+  assert.equal(sent.length, 3);
+  alerter = make();
+  await pass({ matched: ['A'], unmatched: { X: 'Team X' } });
+  assert.equal(sent.length, 4);
+  await pass({ matched: [], unmatched: { X: 'Team X' } }, 'MLB');
+  assert.equal(sent.length, 5, 'leagues are kept apart');
 });

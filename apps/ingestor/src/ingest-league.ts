@@ -534,7 +534,7 @@ export async function ingestLeague(
       if (lineDropWarning) {
         options.logger?.warn?.(`[ingestor] sgo/${league}: ${lineDropWarning}`);
       }
-      options.lineDropAlerter?.observe(league, fetched.lineDrops);
+      options.lineDropAlerter?.observe(league, fetched.lineDrops, resolved.teams);
       if (normalized.length === 0) {
         const zeroOffersFailure = createZeroOffersFailure('sgo', league);
         await repositories.providerOffers.upsertCycleStatus({
@@ -768,7 +768,7 @@ export async function ingestLeague(
         > => event !== null,
       );
 
-    const resultResolved =
+    const resultResolved: EntityResolutionSummary =
       completedResultEvents.length > 0
         ? await resolveSgoEntities(completedResultEvents, repositories, {
             ...(options.logger ? { logger: options.logger } : {}),
@@ -793,6 +793,7 @@ export async function ingestLeague(
           skippedResults: 0,
           skippedEventNotFound: 0,
           skippedEventNotCompleted: 0,
+          eventsHeldForTeams: [],
           errors: 0,
           phaseTimings: {
             resultsEventLookup: 0,
@@ -808,6 +809,17 @@ export async function ingestLeague(
             options.logger,
           ),
         );
+
+    // An unknown team id is reported with the teams. Any other held game is named. (WORK-2026121511)
+    options.lineDropAlerter?.observe(league, createEmptyLineDrops(), {
+      matched: resultResolved.teams?.matched ?? [],
+      unmatched: resultResolved.teams?.unmatched ?? {},
+      heldGames: Object.fromEntries(
+        resolvedResults.eventsHeldForTeams
+          .filter((game) => game.reason === 'wrong_link')
+          .map((game) => [game.providerEventId, game.eventName]),
+      ),
+    });
 
     // UTV2-1297: merge per-step results-path timings into the cycle-level
     // phaseTimings so they appear in the `phase timings(ms)` log line and in

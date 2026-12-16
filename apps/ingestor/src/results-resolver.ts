@@ -314,6 +314,11 @@ export interface ResultsResolutionSummary {
   eventsWithConflictingScores: number;
   /** NHL games held for hand settlement because they could have ended in a shootout. */
   eventsHeldForShootout: number;
+  /**
+   * WORK-2026121511: finalized games whose linked teams are not the two the feed names.
+   * Only player results are saved for them.
+   */
+  eventsHeldForTeams: { providerEventId: string; eventName: string; reason: 'unknown_team' | 'wrong_link' }[];
   /** Stored results the feed now reports with a different value. The stored one is kept. */
   changedResults: number;
   /** New `results.score_changed` records written; a repeat of the same change adds none. */
@@ -365,6 +370,7 @@ export async function resolveAndInsertResults(
     skippedMoneylineOutcomeUnresolved: 0,
     eventsWithConflictingScores: 0,
     eventsHeldForShootout: 0,
+    eventsHeldForTeams: [],
     changedResults: 0,
     scoreChangeRecords: 0,
     errors: 0,
@@ -407,6 +413,30 @@ export async function resolveAndInsertResults(
     return sides[side];
   };
 
+  // WORK-2026121511: an old wrong link would receive this game's result, and a total
+  // settles through the same links. So each side's one linked team must be the catalog
+  // team that carries the feed's own id.
+  const checkTeams = async (
+    event: { id: string; metadata: unknown },
+    eventResult: SGOEventResult,
+  ): Promise<'confirmed' | 'unknown_team' | 'wrong_link'> => {
+    const metadata = event.metadata as Record<string, unknown> | null | undefined;
+    let outcome: 'confirmed' | 'wrong_link' = 'confirmed';
+    for (const side of ['home', 'away'] as const) {
+      const reported =
+        eventResult.resolvedEvent?.teams[side]?.teamId ?? metadata?.[`${side}_team_external_id`];
+      const teamId = typeof reported === 'string' ? reported.trim() : '';
+      const team = teamId ? await repositories.participants.findByExternalId(teamId) : null;
+      if (teamId && team?.participant_type !== 'team') {
+        return 'unknown_team';
+      }
+      if (!team || team.id !== (await resolveSideParticipantId(event.id, side))) {
+        outcome = 'wrong_link';
+      }
+    }
+    return outcome;
+  };
+
   // WORK-2026121512: a corrected score never rewrites the stored result and never
   // resettles a pick. It leaves one record naming the game, for a person to act on.
   // Each change is recorded once, however often it is polled. A record whose run never
@@ -416,7 +446,7 @@ export async function resolveAndInsertResults(
     event: { id: string; event_name: string },
     providerEventId: string,
     changes: ResultScoreChange[],
-    heldBecause: 'conflicting_scores' | 'possible_shootout' | null,
+    heldBecause: 'teams_not_confirmed' | 'conflicting_scores' | 'possible_shootout' | null,
   ): Promise<boolean> => {
     if (!repositories.runs) {
       logger?.warn?.(
@@ -533,10 +563,27 @@ export async function resolveAndInsertResults(
         summary.eventsHeldForShootout += 1;
       }
 
+      const teamCheck = await checkTeams(event, eventResult);
+      if (teamCheck !== 'confirmed') {
+        summary.eventsHeldForTeams.push({
+          providerEventId: eventResult.providerEventId,
+          eventName: event.event_name,
+          reason: teamCheck,
+        });
+        logger?.warn?.(
+          `[results-resolver] teams not confirmed (${teamCheck}) for event ` +
+            `${eventResult.providerEventId}; writing player results only`,
+        );
+      }
+
       const changes: ResultScoreChange[] = [];
-      const storeResult = async (row: GradeResultInsertInput) => {
+      const storeResult = async (row: GradeResultInsertInput, isPlayerResult = false) => {
         let stored;
-        if (holdTeamResults && FULL_GAME_TEAM_RESULT_KEYS.has(row.marketKey)) {
+        if (
+          !isPlayerResult &&
+          (teamCheck !== 'confirmed' ||
+            (holdTeamResults && FULL_GAME_TEAM_RESULT_KEYS.has(row.marketKey)))
+        ) {
           // Held: write nothing, but still notice that a stored result has changed.
           stored = await repositories.gradeResults.findResult({
             eventId: row.eventId,
@@ -682,7 +729,7 @@ export async function resolveAndInsertResults(
           actualValue: scoredMarket.score,
           source: 'sgo',
           sourcedAt: now,
-        });
+        }, true);
       }
 
       if (teamScores.status === 'ok') {
@@ -715,11 +762,13 @@ export async function resolveAndInsertResults(
             event,
             eventResult.providerEventId,
             changes,
-            teamScores.status === 'conflict'
-              ? 'conflicting_scores'
-              : heldForShootout
-                ? 'possible_shootout'
-                : null,
+            teamCheck !== 'confirmed'
+              ? 'teams_not_confirmed'
+              : teamScores.status === 'conflict'
+                ? 'conflicting_scores'
+                : heldForShootout
+                  ? 'possible_shootout'
+                  : null,
           )
         ) {
           summary.scoreChangeRecords += 1;
@@ -756,6 +805,7 @@ export async function resolveAndInsertResults(
       `skipped_moneyline_outcome_unresolved=${summary.skippedMoneylineOutcomeUnresolved} ` +
       `events_conflicting_scores=${summary.eventsWithConflictingScores} ` +
       `events_held_for_shootout=${summary.eventsHeldForShootout} ` +
+      `events_held_for_teams=${summary.eventsHeldForTeams.length} ` +
       `changed_results=${summary.changedResults} ` +
       `errors=${summary.errors} ` +
       `phase_timings_ms=${JSON.stringify(innerTimings)}`,

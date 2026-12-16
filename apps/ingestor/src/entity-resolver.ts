@@ -96,11 +96,20 @@ export interface EntityResolutionTimings {
   transientRetryCount: number;
 }
 
+/** What a poll showed about the feed's team ids and our catalog. (WORK-2026121511) */
+export interface TeamIdReport {
+  /** Feed team ids our catalog has. */
+  matched: string[];
+  /** Feed team ids our catalog does not have, with the feed's name for each. */
+  unmatched: Record<string, string>;
+}
+
 export interface EntityResolutionSummary {
   resolvedEventsCount: number;
   resolvedParticipantsCount: number;
   /** Present when entity resolution actually ran; omitted on skip/default paths. */
   timings?: EntityResolutionTimings;
+  teams?: TeamIdReport;
 }
 
 export async function resolveSgoEntities(
@@ -114,6 +123,7 @@ export async function resolveSgoEntities(
   const resolvedEventIds = new Set<string>();
   const resolvedParticipantIds = new Set<string>();
   const teamCache = new Map<string, ParticipantRow[]>();
+  const teams: TeamIdReport = { matched: [], unmatched: {} };
   const concurrency = resolveEntityConcurrency(options);
   const upsertAttempts = resolveEntityUpsertAttempts(options);
 
@@ -192,6 +202,9 @@ export async function resolveSgoEntities(
       t.eventParticipants += linkedEventParticipants;
       if (team && linkedEventParticipants === 0) {
         t.teamLinksUnmatched += 1;
+        teams.unmatched[team.teamId?.trim() || `no id for ${team.displayName}`] = team.displayName;
+      } else if (team?.teamId) {
+        teams.matched.push(team.teamId.trim());
       }
     }
     t.teamLinkMs += performance.now() - teamLinkStart;
@@ -275,6 +288,7 @@ export async function resolveSgoEntities(
   return {
     resolvedEventsCount: resolvedEventIds.size,
     resolvedParticipantsCount: resolvedParticipantIds.size,
+    teams,
     timings: {
       totalMs: Math.round(performance.now() - startedAt),
       eventUpsertMs: Math.round(t.eventUpsertMs),
