@@ -862,6 +862,8 @@ export async function ingestLeague(
         provider: 'sgo',
         league,
         snapshotAt,
+        // The ingestion monitor must not take a repoll as proof that odds work.
+        ...(options.resultsOnly ? { resultsOnly: true } : {}),
         eventsCount: fetched.eventsCount,
         pairedCount: fetched.pairedProps.length,
         normalizedCount,
