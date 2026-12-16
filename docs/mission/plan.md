@@ -26,7 +26,8 @@ The full text is in [`intent.md`](intent.md), "Founder direction".
 4. **Still true from 2026-10-13:** real Track Only picks are judged by quantity and truthful
    reconciliation, not by a calendar. A labelled manual fallback is valid and claims no provider
    verification and no CLV. Provider evidence is never made up.
-5. **Unchanged:** the readiness contract, the launch gate and every reserved decision. Conflicts are in §7.
+5. **Unchanged:** every number in the readiness contract, every requirement for system picks and edge claims, and
+   every reserved decision. Human picks have their own launch gate.
 
 ---
 
@@ -190,7 +191,7 @@ repeatedly strands lanes or threatens data truth. Record other findings in `plan
 
 | # | Decision | Recommendation | Blocks |
 |---|---|---|---|
-| 1 | Human-led launch without a certified prediction model | **Approved by Griff 2026-12-16; text follows in its own PR.** A separate gate: a reliable system, correct settling, working operator screens and 100 automatically graded picks. Every current requirement stays for system picks and any edge claim. **Until that PR merges, both documents apply as written** | Public launch, payments, any claim of readiness |
+| 1 | Human-led launch without a certified prediction model | **Decided by Griff 2026-12-16.** The gate is in `docs/05_operations/LAUNCH_GATE_DEFINITION.md`. It authorizes no deploy, spending or sales | Nothing. The launch itself still needs the gate to pass and Griff's approval |
 | 2 | Unit rule | **Decided by Griff 2026-12-16:** 1 to 5 in half steps, everywhere. Code still to fix: the 0.5 minimum in the form and server, and 0.01 to 1,000 in Discord `/pick` | Nothing |
 | 3 | Refunds and trial rules | **Decided by Griff 2026-12-16:** [Whop contract](../03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md) section 6. One trial per person, within what Whop can enforce. Buying VIP early starts it right away, and leftover trial days aren't added | Nothing. The sale still waits for the Whop setup work and the launch gate |
 | 4 | How much personal access to cappers does each tier get? Also, which area of Discord is the VIP+ lounge, who may host live sessions, and are full podcast episodes public? | Promise no personal access until Griff decides. Decide the lounge and hosts when VIP+ is designed, and the podcast when its format is chosen | Any promise of personal access; VIP+ |

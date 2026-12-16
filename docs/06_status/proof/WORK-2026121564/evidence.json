@@ -1,0 +1,81 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121564",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1952,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1952",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "77850866bb4669f0cd224b2cc6ffe669dfecdd1b",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    }
+  },
+  "source_sha256": {
+    "docs/00_constitution/CANONICAL_PROGRAM_STATE.md": "57d21ecc04df234f994bc3a02dd2b135380fd1667dc2807d8b140e447992e42f",
+    "docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md": "6e1ca45295425818bffcb7bc195a027fac698e340819e92e6fbf488d3a424ab1",
+    "docs/05_operations/LAUNCH_GATE_DEFINITION.md": "b42637290e0d4dd736487f406fb94c47c6f7df226366f5209c3c22aa08203848",
+    "docs/05_operations/MODELING_SEQUENCE.md": "bdc74b7e97bb1f0938da1a660ee1c8ec166a22a2bd5239019ae4abebe10618f7",
+    "docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md": "c589df66f59a3bdd4c4211beb0cbb63d89918c7115048d09dcf5fa3c7ff787af",
+    "docs/05_operations/docs_authority_map.md": "7bdbc0d6330154bc42a451333c1d22657385ba9ac612704660fa4cb87a962596",
+    "docs/06_status/CURRENT_STATE.md": "7495843b8aa93728ecd9b7370bb11c0af9cb098dbe87e0417f021984e796ff2e",
+    "docs/mission/plan.md": "e2cc07bc32d721df9210b28396207fa1a5e3b3631852117d26cf6d0469fc40c1"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "files": 8,
+    "links_checked": 21,
+    "broken_links": 0,
+    "focused_tests": [
+      {
+        "suite": "apps/discord-bot/src/discord-bot-foundation.test.ts",
+        "tests": 115,
+        "pass": 115,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ci/staging-path-enforcement.test.ts",
+        "tests": 65,
+        "pass": 65,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ops/carry-forward-collect.test.ts",
+        "tests": 29,
+        "pass": 29,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ops/preflight.test.ts",
+        "tests": 92,
+        "pass": 92,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ops/shared.test.ts",
+        "tests": 147,
+        "pass": 147,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ci/file-scope-guard.test.ts",
+        "tests": 54,
+        "pass": 54,
+        "fail": 0
+      }
+    ],
+    "local_note": "pnpm verify and the full suites were not run locally. PR CI runs them."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Documents only. Nothing was deployed."
+  },
+  "generated_at": "2026-12-16T21:52:45.688Z"
+}

@@ -34,7 +34,7 @@ While P5 is `FROZEN_NOT_CERTIFIED`:
 2. **No capital scaling.**
 3. **No live capital deployment.**
 4. **No burn-in-derived capital claims without a burn-in PASS report.**
-5. **No customer-money readiness claim.**
+5. **No customer-money readiness claim.** This means holding, betting or investing a customer's money. Charging for a membership is not P5 scope: it needs the human-led launch gate in `docs/05_operations/LAUNCH_GATE_DEFINITION.md` and Griff's separate approval. This takes effect when Griff approves the merge. P5 stays frozen.
 
 P5-A adversarial detector code (UTV2-1147–1149) is already merged — that is **historical code**, not an unfreeze of the capital layer. P5 stays frozen until burn-in PASS + certification (§4.17, §20.6).
 
@@ -57,7 +57,7 @@ P5-A adversarial detector code (UTV2-1147–1149) is already merged — that is 
 
 ## P4 forbidden claims (binding)
 - **No proven economic edge.**
-- **No verified ROI claim.**
+- **No verified ROI claim.** Past results may be published as facts, under the rules in `docs/05_operations/LAUNCH_GATE_DEFINITION.md`.
 - **No CLV certification claim until live data proves it.**
 
 ## Cross-references

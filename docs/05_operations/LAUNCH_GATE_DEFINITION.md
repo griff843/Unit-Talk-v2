@@ -3,16 +3,14 @@
 **Version:** 1.0  
 **Authority:** PM-ratified (UTV2-1318)  
 **Status:** ACTIVE — Controlled Launch Gate Preparation phase  
-**Last updated:** 2026-06-25. Status note added 2026-12-16; no condition was changed.
+**Last updated:** 2026-06-25. Human-led launch gate added on Griff's approval of 2026-12-16. Tiers A to C keep every condition for system picks and edge claims.
 
 > **Status note, 2026-12-16.** Every "current", "met" and "GREEN" below is a reading from 2026-06-25. Don't
 > use it as today's status. Today's plan is `docs/mission/plan.md`.
 >
-> **Human-led launch gate: approved by Griff 2026-12-16, text follows in its own PR.** Tier C needs the model work to pass (P3), P4 certified or waived, and P5
-> unfrozen before a full public launch, and ties customer payments to P5. The founder direction of 2026-12-16
-> says that full model certification isn't needed for a human-led commercial launch. **This gate stays in
-> force exactly as written until that PR merges.** Constitution documents carry the same P5 limit, so a change
-> must cover both.
+> **Human-led launch gate.** Griff approved it on 2026-12-16, in the PM session: human picks may launch without the
+> prediction model being certified. It is separate from Tiers A to C, which still govern system picks and every claim
+> of an edge. It authorizes no deploy, spending or sales by itself.
 
 ---
 
@@ -117,6 +115,32 @@ Launch steps are grouped into three tiers. Each tier requires explicit PM approv
 
 ---
 
+### Human-led launch gate
+
+**What it is:** a public, paid launch in which people choose every pick. It claims no edge, certifies nothing and
+unfreezes no program. **System picks stay off** until their own gates pass and Griff approves each pick.
+
+**Can proceed when:**
+- [ ] Every Tier A condition is met
+- [ ] Every Tier B condition is met **except** the P3 data-gate verdict. That keeps the canary period with no incidents, the defined canary audience, live monitoring, support cover, the queue classification and the Discord audit
+- [ ] **Reliable system:** readiness dimension 1 passes
+- [ ] **Correct settling:** readiness dimension 3 passes, closing prices included
+- [ ] **Working operator screens:** readiness dimension 5 passes
+- [ ] **100 picks graded automatically** within 30 days (from readiness dimension 6)
+- [ ] **Injury and lineup updates:** every league offered has a proven injury and lineup source, and at least one league has one. Without one, the launch waits
+- [ ] Every other launch item in `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` section 6.1 is proved
+- [ ] `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` section 7 is complete
+- [ ] The legal and compliance review of paid memberships is done
+- [ ] Griff approves the launch
+
+**Passing this gate switches nothing on.** Each deploy, any spending, member delivery and taking payments still needs
+Griff's own approval.
+
+**Not required here, still required for system picks and edge claims:** the P3 verdict and PASS, burn-in, P4,
+P5, and readiness dimensions 2, 4 and the rest of 6.
+
+---
+
 ## Evidence Requirements by Launch Step
 
 | Evidence Type | Tier A | Tier B | Tier C |
@@ -146,11 +170,24 @@ Regardless of which launch tier is active, the following claims are **always for
 | P3 certification | UTV2-1042 empirical gate PASS verdict |
 | Proven economic edge / ROI | P4 certification |
 | CLV attribution | Realized settled pick corpus + P4 cert |
-| Win-rate / edge strength | P3 cert |
+| Win rate offered as proof of an edge, or any edge strength | P3 cert |
 | P5 unfreeze | Burn-in PASS + P1–P4 certs + M10 Path A |
-| Public Discord enablement | Tier B gate complete + PM approval |
-| Customer-money readiness | P5 unfreeze + Tier C gate + PM approval |
-| Subscription/payment flow | P5 scope + separate PM approval |
+| Public Discord enablement, human picks | Tier B gate complete + PM approval, **or** the human-led launch gate complete + Griff's approval |
+| Public Discord enablement, system picks | Tier B gate complete + PM approval |
+| Customer-money readiness: holding, betting or investing a customer's money | P5 unfreeze + Tier C gate + PM approval |
+| Membership payments | Human-led launch gate + Griff's separate approval. No longer P5 scope |
+
+**Past results are facts, not claims of an edge.** Win rate, units, ROI and CLV of settled picks may be published when
+they show the dates, the number of picks and every loss, keep each record group separate, and mark CLV "unavailable"
+where no closing price is stored. Past results may not be used to promise or suggest future results.
+
+**No CLV figure may be published until WORK-2026121554 and WORK-2026121563 are both live, and after that only figures
+worked out by the corrected code.** A check on 2026-12-16 found that the code gives CLV the wrong sign, and can use an
+old closing price or one for a different line. CLV saved before the correction is never published.
+
+**Small records:** the rules against a win rate from fewer than 50 picks, in
+`docs/02_architecture/PICK_LIFECYCLE_AND_EVIDENCE_MODES.md` and `docs/05_operations/MODEL_EDGE_ACCEPTANCE_STANDARD.md`,
+cover claims of an edge only. A dated record that shows its number of picks and every loss may be published at any size.
 
 Any agent, document, or external communication making these claims without the gate being met is a **P0 protocol violation**.
 

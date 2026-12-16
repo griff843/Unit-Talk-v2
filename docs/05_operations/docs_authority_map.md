@@ -49,7 +49,7 @@ If a status doc says something is green but a live command fails, the live comma
 | ------------------------------------------------- | --------------------------------------------- | ------------ |
 | `docs/03_product/PLATFORM_SURFACES_AUTHORITY.md`  | Platform surface registry. Partly superseded: its LIVE labels are from March 2026 | Product      |
 | `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` | What is built, tested, deployed and accepted, with evidence; the competitor matrix | Product |
-| `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` | Purchase, trial, expiry, roles, refunds, referrals and reconciliation | Griff / Product |
+| `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` | Purchase, trial, expiry, roles, refunds and referrals | Griff / Product |
 | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` | Canonical membership destination: tier entitlements, pricing authority, public settled transparency and activation rules; supersedes older conflicting tier promises | Griff / Product |
 | `docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md` | Canonical final Discord server architecture submitted under UTV2-1945: exact PM blueprint, channel jobs, permissions, capper forums and publishing boundaries. Target design, not proof of activation | Griff / Product |
 | `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md`  | **Sole product authority for Command Center** — purpose, users, launch scope and non-goals, information architecture, page catalog, data-truth rules, read/write boundaries, auth expectations, operator workflows, state terminology, UX behaviour, launch acceptance. No other Command Center document is product or operations authority. | Product      |

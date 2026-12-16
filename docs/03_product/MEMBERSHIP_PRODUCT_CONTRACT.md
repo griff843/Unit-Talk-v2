@@ -344,7 +344,7 @@ There is no fixed launch date. The first launch needs all of these working and p
 8. the full membership lifecycle
 9. essential support
 
-VIP+, Black Label and full research or model certification are not needed first. Proposed, not yet decided by Griff: if data covers fewer leagues, offer fewer and say so. This list changes no formal threshold: [the launch gate](../05_operations/LAUNCH_GATE_DEFINITION.md) and [the readiness contract](../05_operations/T1_PRODUCTION_READINESS_CONTRACT.md) still apply as written. Griff approved a separate human-led launch gate on 2026-12-16; its text follows in its own PR.
+VIP+, Black Label and full research or model certification are not needed first. Proposed, not yet decided by Griff: if data covers fewer leagues, offer fewer and say so. This list is part of the human-led launch gate in [the launch gate](../05_operations/LAUNCH_GATE_DEFINITION.md), which also uses parts of [the readiness contract](../05_operations/T1_PRODUCTION_READINESS_CONTRACT.md).
 
 ## 7. Truthful Analytics and Responsible Use
 
