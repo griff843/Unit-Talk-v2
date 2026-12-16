@@ -605,9 +605,24 @@ export type ProviderOfferUpsertInput = ProviderOfferInsert;
 
 export interface ProviderOfferUpsertResult {
   insertedCount: number;
+  /** Includes rows that only refreshed the current offers. */
   updatedCount: number;
   totalProcessed: number;
+  /** Rows sent to history. Equal to totalProcessed unless `saveToHistory` left some out. */
+  historyCount: number;
 }
+
+export interface ProviderOfferUpsertOptions {
+  /** Return false to update the current offer without writing a history row. */
+  saveToHistory?: ((offer: ProviderOfferUpsertInput) => boolean) | undefined;
+}
+
+/** The parts of a history row that identify its line. */
+export type SavedOfferLine = Pick<
+  ProviderOfferInsert,
+  | 'providerEventId' | 'providerMarketKey' | 'providerParticipantId' | 'bookmakerKey'
+  | 'line' | 'overOdds' | 'underOdds' | 'idempotencyKey'
+>;
 
 export interface ProviderOfferStageInput extends ProviderOfferInsert {
   runId: string;
@@ -692,7 +707,29 @@ export interface ScopedProviderOfferLookup {
 }
 
 export interface ProviderOfferRepository {
-  upsertBatch(offers: ProviderOfferUpsertInput[]): Promise<ProviderOfferUpsertResult>;
+  upsertBatch(
+    offers: ProviderOfferUpsertInput[],
+    options?: ProviderOfferUpsertOptions,
+  ): Promise<ProviderOfferUpsertResult>;
+  /** The newest cycle whose offers were all stored. */
+  getLatestMergedCycleStatus(
+    providerKey: string,
+    league: string,
+  ): Promise<ProviderCycleStatusRow | null>;
+  /** Every history row of these events from `snapshotAtOrAfter` on, however many there are. */
+  listSavedOffers(input: {
+    providerKey: string;
+    providerEventIds: string[];
+    snapshotAtOrAfter: string;
+  }): Promise<SavedOfferLine[]>;
+  /**
+   * Copies one event's current offers from this inclusive snapshot window into history,
+   * keeping their snapshot time. Rows already in history are left as they are. `tooOld`
+   * counts rows left out because history no longer keeps their day.
+   */
+  saveSkippedOffers(
+    input: ProviderOfferEventScope & { providerKey: string },
+  ): Promise<{ saved: number; tooOld: number }>;
   stageBatch(offers: ProviderOfferStageInput[]): Promise<ProviderOfferStageResult>;
   mergeStagedCycle(input: ProviderOfferMergeInput): Promise<ProviderOfferMergeResult>;
   upsertCycleStatus(input: ProviderCycleStatusUpsertInput): Promise<ProviderCycleStatusRow>;
