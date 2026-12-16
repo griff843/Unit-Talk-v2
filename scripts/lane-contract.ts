@@ -152,16 +152,32 @@ export function getChangedFiles(input: {
   throw new Error(`Unable to read git diff for ${baseRef}..${headRef}`);
 }
 
+const LANE_ISSUE_ID_RE = /^(?:UTV2|UNI|WORK)-\d+$/u;
+
+/**
+ * WORK-2026121302: the one work-order path a lane may always change, its own.
+ * Refuses a malformed id rather than widening the check.
+ */
+export function ownWorkOrderPath(issueId: string): string {
+  if (!LANE_ISSUE_ID_RE.test(issueId)) {
+    throw new Error(`Invalid lane issue id "${issueId}"; expected UTV2-<n>, UNI-<n> or WORK-<n>`);
+  }
+  return `.ops/work/${issueId}.md`;
+}
+
 export function validateLaneAuthority(input: {
   manifest: LaneManifestContract;
   changedFiles: string[];
   repoRoot?: string;
   migrationLockPath?: string;
+  /** The lane's own issue id; admits exactly `.ops/work/<issueId>.md` for every lane type. */
+  issueId?: string;
 }): LaneCheckResult {
   const repoRoot = input.repoRoot ?? process.cwd();
   const changedFiles = input.changedFiles.map(normalizeRepoPath).filter(Boolean);
   const violations: LaneViolation[] = [];
   const migrationFiles = changedFiles.filter((file) => matchesAny(file, MIGRATION_SENSITIVE_GLOBS));
+  const ownWorkOrder = input.issueId === undefined ? null : ownWorkOrderPath(input.issueId);
 
   for (const file of changedFiles) {
     if (matchesAny(file, input.manifest.forbidden_path_globs)) {
@@ -172,6 +188,8 @@ export function validateLaneAuthority(input: {
       });
       continue;
     }
+
+    if (file === ownWorkOrder) continue;
 
     if (!matchesAny(file, input.manifest.allowed_path_globs)) {
       violations.push({

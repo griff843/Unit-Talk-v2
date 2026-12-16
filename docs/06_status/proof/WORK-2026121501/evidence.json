@@ -1,0 +1,113 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121501",
+  "tier": "T2",
+  "lane_type": "data-canonical",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1937,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1937",
+  "sha_binding": {
+    "merge_sha": "bcaeede71d124cc06d95e02b39397a35bf22c23a",
+    "verified_source_sha": "36dad3895b4aedd0cdc19ebd54de766f99c1e007",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-15T17:50:25.116Z"
+  },
+  "source_sha256": {
+    "apps/ingestor/src/sgo-fetcher.ts": "30045cc18852bab00e90bafe6c4a84d1f20ce6c8a1e5900a9b0db4000905f67f",
+    "apps/ingestor/src/ingest-league.ts": "80604598bf1dd4872b482f3d0d356b702a758d165d7eddf028db236e9e6a6257",
+    "apps/ingestor/src/ingestor.test.ts": "32f6503c42018300b079326bbffe973f495b0f6bf81529903c904ef9edc52e35"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "36dad3895b4aedd0cdc19ebd54de766f99c1e007",
+    "command": "pnpm verify:static (inside pnpm verify); pnpm type-check; pnpm lint; pnpm test",
+    "exit_code": 0,
+    "test_totals": {
+      "verify_static": {
+        "pass": 8957,
+        "fail": 0,
+        "skipped": 17
+      },
+      "pnpm_test": {
+        "suites": 126,
+        "pass": 8694,
+        "fail": 0,
+        "skipped": 17,
+        "todo": 1
+      }
+    },
+    "focused_tests": {
+      "files": [
+        "apps/ingestor/src/ingestor.test.ts"
+      ],
+      "name_pattern": "#1936",
+      "tests": 12,
+      "pass": 12,
+      "fail": 0
+    },
+    "mutation": {
+      "caught": 8,
+      "survived": 0,
+      "cases": [
+        "ingest-league.ts reverted to main: historical backfill shows 3 openers (consensus 212.5, pinnacle current 212.5, pinnacle open 210.5)",
+        "ingest-league.ts reverted: backfill without explicit open infers openers",
+        "ingest-league.ts reverted: replay keeps more than one opener",
+        "ingest-league.ts reverted: consensus backfill opener returned by findOpeningLine",
+        "ingest-league.ts reverted: live pinnacle current row marked opener beside explicit open",
+        "sgo-fetcher.ts reverted to main: total without historical line written as open/close at 212.5",
+        "sgo-fetcher.ts reverted: missing open line still writes an open row",
+        "sgo-fetcher.ts reverted: spread borrows closeOverUnder for its close row"
+      ]
+    },
+    "r_level_check": {
+      "command": "tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "verdict": "PASS",
+      "rules_matched": [
+        "ingestor-provider"
+      ]
+    }
+  },
+  "runtime_proof": {
+    "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+    "queries": [
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "query": "provider_offer_history, provider_key='sgo', snapshot_at > now()-60d: total rows, is_opening rows, ':open' idempotency rows, inferred openers, combinations with >1 opener, rows both opening and closing (read-only, Supabase MCP execute_sql, statement_timeout 20s)"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "table": "provider_offer_history",
+        "filter": "provider_key='sgo' and snapshot_at > now()-60d",
+        "count": 6263
+      },
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "table": "provider_offer_history",
+        "filter": "same, is_opening",
+        "count": 0
+      },
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "table": "provider_offer_history",
+        "filter": "same, combinations with more than one opener",
+        "count": 0
+      }
+    ],
+    "observed_at": "2026-12-15T16:26:54Z",
+    "writes": 0,
+    "discord_posts": 0,
+    "limits": "Staging holds no SGO opening rows in the last 60 days, so there is no affected staging data to repair and this read proves the query surface only. The behaviour change is proven by the in-memory ingest tests and the CI writable DB proof. Production was not read; whether production rows written before this fix need a bounded repair is a separate owner-gated data decision.",
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "RUNS_IN_PR_CI",
+      "target": "hosted staging / per-PR ephemeral DB",
+      "note": "Enforced by the CI-produced DB proof receipt. Not run locally."
+    }
+  },
+  "generated_at": "2026-12-15T17:00:00Z"
+}

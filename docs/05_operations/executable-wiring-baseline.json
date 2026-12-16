@@ -57,22 +57,6 @@
         "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
       },
       {
-        "path": "apps/api/src/closing-line-recovery-service.test.ts",
-        "disposition": "phase-b-wiring",
-        "owner": "codex-implementation",
-        "issue": "UTV2-1636",
-        "expiry": "2026-10-31",
-        "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
-      },
-      {
-        "path": "apps/api/src/clv-feedback.test.ts",
-        "disposition": "phase-b-wiring",
-        "owner": "codex-implementation",
-        "issue": "UTV2-1636",
-        "expiry": "2026-10-31",
-        "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
-      },
-      {
         "path": "apps/api/src/controllers/review-pick-controller.test.ts",
         "disposition": "phase-b-wiring",
         "owner": "codex-implementation",

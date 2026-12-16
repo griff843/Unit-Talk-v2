@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121131",
+  "lane_type": "hygiene",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/user/Unit-Talk-v2/.out/worktrees/claude__work-2026121131-clv-feedback-tests",
+  "branch": "claude/work-2026121131-clv-feedback-tests",
+  "base_branch": "main",
+  "commit_sha": "559d08848004629f642f0c653a3e7c9eb0d61192",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1938",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121131.md",
+    "apps/api/src/clv-feedback.test.ts",
+    "docs/05_operations/executable-wiring-baseline.json",
+    "docs/06_status/proof/WORK-2026121131/**",
+    "package.json"
+  ],
+  "expected_proof_paths": [],
+  "status": "done",
+  "started_at": "2026-12-15T16:45:41.700Z",
+  "heartbeat_at": "2026-12-15T17:51:24.625Z",
+  "closed_at": "2026-12-15T17:51:24.625Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121131-clv-feedback-tests.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-15T17:51:22.857Z",
+      "verdict": "pass",
+      "merge_sha": "559d08848004629f642f0c653a3e7c9eb0d61192",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/user/Unit-Talk-v2/.out/worktrees/claude__work-2026121131-clv-feedback-tests",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}

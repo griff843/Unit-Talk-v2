@@ -1164,8 +1164,9 @@ test('UTV2-1923: no model/board delivery target changed its shipped posture', ()
 // scheduler tick that calls it -- not a re-implementation of it.
 // ---------------------------------------------------------------------------
 
-const RECAP_NOW = new Date('2026-03-28T16:00:00.000Z');
-const RECAP_SETTLED_AT = '2026-03-27T10:00:00.000Z';
+// 11:00 EDT on Mar 28: the daily recap slot (WORK-2026121254), window [Mar 27 15:00Z, Mar 28 15:00Z).
+const RECAP_NOW = new Date('2026-03-28T15:00:00.000Z');
+const RECAP_SETTLED_AT = '2026-03-27T19:00:00.000Z';
 
 async function settleIntoRecapWindow(
   repositories: ReturnType<typeof createInMemoryRepositoryBundle>,

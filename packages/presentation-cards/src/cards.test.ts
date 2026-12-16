@@ -295,7 +295,9 @@ test('rendering and template construction perform no network I/O', async (t) => 
           card.templateVersion,
           f.input,
           () => card,
-          { rightsPolicy: 'owner-accepted' },
+          // This test is about network access, not speed. Real rasterizing passes the
+          // default 2 s limit on a busy CI runner, and a null result looked like a failure.
+          { rightsPolicy: 'owner-accepted', deadlineMs: 30_000 },
         ),
       );
 });

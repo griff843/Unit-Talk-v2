@@ -112,14 +112,18 @@ Returns current usage across all rate limit windows. Shape:
 ```json
 {
   "rateLimits": {
-    "perSecond": { "maxRequests": ..., "maxEntities": ..., "currentRequests": ..., "currentEntities": ... },
-    "perMinute": { ... },
-    "perHour": { ... },
-    "perDay": { ... },
-    "perMonth": { ... }
+    "per-second": { "maxRequestsPerInterval": ..., "maxEntitiesPerInterval": ..., "currentIntervalRequests": ..., "currentIntervalEntities": ... },
+    "per-minute": { ... },
+    "per-hour": { ... },
+    "per-day": { ... },
+    "per-month": { ... }
   }
 }
 ```
+
+**Unit Talk usage budget (WORK-2026121119).** The ingestor charges every SGO request to a durable budget before sending it, and reads this endpoint at the start of each cycle. If the reading is empty, incomplete or unreadable, that cycle sends no events request, and a second one in a row stops ingestion until an operator clears the recorded stop with `UNIT_TALK_SGO_STOP_CLEAR_ID`. SGO's docs show two spellings under `rateLimits.per-hour` and its siblings: `maxRequestsPerInterval` / `currentIntervalRequests` on the rate-limiting page, and `max-requests` / `current-requests` on the endpoint page. The parser reads both; neither has been checked against a live response. `unlimited` means no account limit for that window, and our own limit still applies. A 429 blocks every request for the `Retry-After` time, at least 60 seconds. We use at most the headroom share of each limit (default 0.7), and it must be below the stop fraction (default 0.8), or startup refuses. Startup also refuses without `UNIT_TALK_OPS_ALERT_WEBHOOK_URL`. A recorded stop also pauses the Odds API fetch and the grading trigger, because all three share one cycle; settling a pick by hand still works. Separate them before a second provider goes live. Settings are listed in `.env.example`. Code that calls the live API without a budget is refused, including the operator scripts.
+
+**Published limits (read 2026-12-15; the account's own numbers replace them).** Requests per minute: Amateur 10, Rookie 50, Pro 300, All-Star unlimited. Objects per month: 2,500, 100,000, unlimited, unlimited. Every plan: 50,000 requests an hour, 500,000 requests a day, 3M objects a day, and objects per hour of 250,000 (pricing page) or 300,000 (docs page); use 250,000.
 
 ### 1.6 Odds Object — Key Fields
 

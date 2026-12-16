@@ -1,0 +1,71 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121302",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121302-schema-parity-evidence-unblock",
+  "branch": "claude/work-2026121302-schema-parity-evidence-unblock",
+  "base_branch": "main",
+  "commit_sha": "b293f3a666f749e46e7fd24713722e81cfa97d27",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1933",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/lane-check.yml",
+    ".github/workflows/live-schema-parity.yml",
+    ".ops/work/WORK-2026121302.md",
+    "scripts/ci/live-schema-parity-workflow.test.ts",
+    "scripts/lane-check.ts",
+    "scripts/lane-contract.test.ts",
+    "scripts/lane-contract.ts",
+    "scripts/ops/proof-schema.test.ts",
+    "scripts/ops/proof-schema.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121302/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121302/evidence.json",
+    "docs/06_status/proof/WORK-2026121302/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-13T12:08:52.157Z",
+  "heartbeat_at": "2026-12-15T18:00:08.305Z",
+  "closed_at": "2026-12-15T18:00:08.305Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121302-schema-parity-evidence-unblock.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-15T17:13:00.100Z",
+      "verdict": "fail",
+      "merge_sha": null,
+      "failures": [
+        "heartbeat_at 52.4h old — exceeded 24h stranded threshold"
+      ],
+      "runner": "ops:reconcile"
+    },
+    {
+      "checked_at": "2026-12-15T17:59:03.018Z",
+      "verdict": "fail",
+      "merge_sha": "b293f3a666f749e46e7fd24713722e81cfa97d27",
+      "failures": [
+        "ghost lane: PR https://github.com/griff843/Unit-Talk-v2/pull/1933 merged while manifest status was \"blocked\"; merge binding reconciled from GitHub and locks released. NOT closed — closing still requires a passing ops:truth-check."
+      ],
+      "runner": "ops:reconcile"
+    },
+    {
+      "checked_at": "2026-12-15T18:00:05.942Z",
+      "verdict": "pass",
+      "merge_sha": "b293f3a666f749e46e7fd24713722e81cfa97d27",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121302-schema-parity-evidence-unblock",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

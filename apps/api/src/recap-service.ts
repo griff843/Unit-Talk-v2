@@ -67,6 +67,12 @@ export interface RecapSummary {
 export interface PostRecapOptions {
   channel?: string;
   now?: Date;
+  /**
+   * Window to summarize. Defaults to `getRecapWindow(period, now)`. The
+   * scheduler passes one only for the UTC-to-ET transition window
+   * (WORK-2026121254); its `endsAt` is always the nominal ET window end.
+   */
+  window?: RecapWindow;
   fetchImpl?: typeof fetch;
   dryRun?: boolean;
 }
@@ -95,9 +101,16 @@ async function isHumanDeliveryStopped(
   return isHumanCapperRecapStopped(repositories);
 }
 
+/** Settled picks left out of a recap because the delivery stop was engaged. */
+export interface RecapExclusions {
+  deliveryStop: number;
+}
+
 export type PostRecapResult =
   | {
       ok: true;
+      /** Picks left out because the delivery stop was on; absent when none. */
+      excludedByDeliveryStop?: number;
       postsCount: number;
       channel: string;
       summary: RecapSummary;
@@ -105,6 +118,10 @@ export type PostRecapResult =
     }
   | {
       ok: false;
+      /** What went wrong, for logs: HTTP status or network error. Never the bot token. */
+      cause?: string;
+      /** Picks left out because the delivery stop was on; absent when none. */
+      excludedByDeliveryStop?: number;
       reason:
         | 'no settled picks in window'
         | 'DISCORD_BOT_TOKEN not configured'
@@ -115,80 +132,213 @@ export type PostRecapResult =
 const UTC_DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_SETTLEMENT_LIMIT = 5_000;
 
+/** Default recap delivery target; also part of every recap outbox key. */
+export const DEFAULT_RECAP_CHANNEL = 'discord:recaps';
+
+/**
+ * Recap time zone. Every recap trigger and window boundary is evaluated in US
+ * Eastern time, DST-aware (WORK-2026121254, owner intent 2026-12-12). A fixed
+ * UTC hour drifts by an hour across DST, and a UTC-midnight boundary (7 PM ET)
+ * pushed evening settlements into the next day's recap.
+ */
+export const RECAP_TIME_ZONE = 'America/New_York';
+
+/**
+ * Hour (ET) at which every recap window opens and closes. It equals the daily
+ * post time, so a daily recap covers exactly the settlements recorded since the
+ * previous daily post, and weekly / monthly windows are exact unions of dailies.
+ */
+export const RECAP_WINDOW_BOUNDARY_HOUR_ET = 11;
+
+export interface EasternCalendarDate {
+  year: number;
+  /** 1-12 */
+  month: number;
+  day: number;
+}
+
+export interface EasternDateTimeParts extends EasternCalendarDate {
+  hour: number;
+  minute: number;
+  /** 0 = Sunday ... 6 = Saturday */
+  weekday: number;
+}
+
+const EASTERN_PARTS_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: RECAP_TIME_ZONE,
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+  hourCycle: 'h23',
+});
+
+/** Wall-clock parts of `instant` in America/New_York. */
+export function getEasternParts(instant: Date): EasternDateTimeParts {
+  const parts: Record<string, number> = {};
+  for (const part of EASTERN_PARTS_FORMAT.formatToParts(instant)) {
+    if (part.type !== 'literal') {
+      parts[part.type] = Number(part.value);
+    }
+  }
+  const year = parts['year']!;
+  const month = parts['month']!;
+  const day = parts['day']!;
+  return {
+    year,
+    month,
+    day,
+    hour: parts['hour']! % 24,
+    minute: parts['minute']!,
+    weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
+  };
+}
+
+/** Calendar arithmetic on an ET date (no time zone involved). */
+export function addEasternDays(date: EasternCalendarDate, days: number): EasternCalendarDate {
+  const shifted = new Date(Date.UTC(date.year, date.month - 1, date.day + days));
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+  };
+}
+
+/**
+ * The UTC instant at which America/New_York reads `hour:minute` on `date`.
+ * Exact for every hour this module uses (DST changes happen at 02:00 ET, never
+ * at a recap hour).
+ */
+export function easternWallTimeToUtc(
+  date: EasternCalendarDate,
+  hour: number,
+  minute = 0,
+): Date {
+  const wallAsUtc = Date.UTC(date.year, date.month - 1, date.day, hour, minute, 0, 0);
+  let instant = wallAsUtc - easternOffsetMs(new Date(wallAsUtc));
+  // Re-evaluate the offset at the candidate instant: on a DST change day the
+  // offset at the naive guess can differ from the offset at the real instant.
+  instant = wallAsUtc - easternOffsetMs(new Date(instant));
+  return new Date(instant);
+}
+
+/** ET wall clock minus UTC, in ms (-5h under EST, -4h under EDT). */
+function easternOffsetMs(instant: Date): number {
+  const p = getEasternParts(instant);
+  const wallAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, 0, 0);
+  const instantToMinute = Math.floor(instant.getTime() / 60_000) * 60_000;
+  return wallAsUtc - instantToMinute;
+}
+
+/**
+ * The recap window that closed most recently at or before `now`, in ET.
+ *
+ *   daily:   [previous day 11:00 ET, today 11:00 ET)
+ *   weekly:  [previous Monday 11:00 ET, this Monday 11:00 ET), exactly the
+ *            union of that week's seven daily windows
+ *   monthly: [1st of the previous ET month 11:00 ET, 1st of this month 11:00 ET)
+ *
+ * Settlements are included by `created_at` in [startsAt, endsAt). A game that
+ * settles at 23:30 ET lands in the next morning's daily recap.
+ */
 export function getRecapWindow(
   period: RecapPeriod,
   now: Date = new Date(),
 ): RecapWindow {
-  const currentUtcMidnight = createUtcDate(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate(),
-  );
-
+  const endDate = latestWindowBoundaryDate(period, now);
+  let startDate: EasternCalendarDate;
   if (period === 'daily') {
-    const startsAt = new Date(currentUtcMidnight.getTime() - UTC_DAY_MS);
-    return {
-      startsAt: startsAt.toISOString(),
-      endsAt: currentUtcMidnight.toISOString(),
-      label: `Daily Recap - ${formatMonthDay(startsAt)}`,
-    };
+    startDate = addEasternDays(endDate, -1);
+  } else if (period === 'weekly') {
+    startDate = addEasternDays(endDate, -7);
+  } else {
+    startDate = previousMonthFirst(endDate);
   }
 
-  if (period === 'weekly') {
-    const currentWeekStart = getUtcWeekStart(currentUtcMidnight);
-    const startsAt = new Date(currentWeekStart.getTime() - 7 * UTC_DAY_MS);
-    const endsAt = currentWeekStart;
-    const lastIncludedDay = new Date(endsAt.getTime() - UTC_DAY_MS);
-
-    return {
-      startsAt: startsAt.toISOString(),
-      endsAt: endsAt.toISOString(),
-      label: `Weekly Recap - ${formatWeekRange(startsAt, lastIncludedDay)}`,
-    };
-  }
-
-  const startsAt = createUtcDate(
-    now.getUTCFullYear(),
-    now.getUTCMonth() - 1,
-    1,
+  return describeRecapWindow(
+    period,
+    easternWallTimeToUtc(startDate, RECAP_WINDOW_BOUNDARY_HOUR_ET),
+    easternWallTimeToUtc(endDate, RECAP_WINDOW_BOUNDARY_HOUR_ET),
   );
-  const endsAt = createUtcDate(now.getUTCFullYear(), now.getUTCMonth(), 1);
+}
+
+/**
+ * Builds a RecapWindow for explicit bounds, labelled with ET dates. A nominal
+ * window's label names the day (daily), the Monday-Sunday range (weekly) or
+ * the month (monthly) it covers. A transition-bridged window, whose start is
+ * pulled earlier, also names the extra day.
+ */
+export function describeRecapWindow(
+  period: RecapPeriod,
+  startsAt: Date,
+  endsAt: Date,
+): RecapWindow {
+  const firstDay = easternCalendarDateAsUtc(startsAt);
+  const lastDay = easternCalendarDateAsUtc(new Date(endsAt.getTime() - UTC_DAY_MS));
+
+  let label: string;
+  if (period === 'daily') {
+    label =
+      firstDay.getTime() === lastDay.getTime()
+        ? `Daily Recap - ${formatMonthDay(firstDay)}`
+        : `Daily Recap - ${formatWeekRange(firstDay, lastDay)}`;
+  } else if (period === 'weekly') {
+    label = `Weekly Recap - ${formatWeekRange(firstDay, lastDay)}`;
+  } else {
+    label = `Monthly Recap - ${formatMonthYear(lastDay)}`;
+  }
 
   return {
     startsAt: startsAt.toISOString(),
     endsAt: endsAt.toISOString(),
-    label: `Monthly Recap - ${formatMonthYear(startsAt)}`,
+    label,
   };
 }
 
-export function detectRecapCollision(
-  now: Date,
-): 'weekly' | 'monthly' | 'combined' | 'daily' | 'none' {
-  if (now.getUTCHours() !== 16 || now.getUTCMinutes() !== 0) {
-    return 'none';
+function latestWindowBoundaryDate(period: RecapPeriod, now: Date): EasternCalendarDate {
+  const et = getEasternParts(now);
+  const today: EasternCalendarDate = { year: et.year, month: et.month, day: et.day };
+  const boundaryReachedToday = et.hour >= RECAP_WINDOW_BOUNDARY_HOUR_ET;
+
+  if (period === 'daily') {
+    return boundaryReachedToday ? today : addEasternDays(today, -1);
   }
 
-  if (isFirstMondayOfMonth(now)) {
-    return 'combined';
+  if (period === 'weekly') {
+    const daysSinceMonday = (et.weekday + 6) % 7;
+    const monday = addEasternDays(today, -daysSinceMonday);
+    return daysSinceMonday === 0 && !boundaryReachedToday
+      ? addEasternDays(monday, -7)
+      : monday;
   }
 
-  if (now.getUTCDay() === 1) {
-    return 'weekly';
-  }
+  const firstOfMonth: EasternCalendarDate = { year: et.year, month: et.month, day: 1 };
+  return et.day === 1 && !boundaryReachedToday
+    ? previousMonthFirst(firstOfMonth)
+    : firstOfMonth;
+}
 
-  if (now.getUTCDate() === 1) {
-    return 'monthly';
-  }
+function previousMonthFirst(date: EasternCalendarDate): EasternCalendarDate {
+  return date.month === 1
+    ? { year: date.year - 1, month: 12, day: 1 }
+    : { year: date.year, month: date.month - 1, day: 1 };
+}
 
-  return 'daily';
+/** The ET calendar date of `instant`, as a UTC-midnight Date for formatting. */
+function easternCalendarDateAsUtc(instant: Date) {
+  const et = getEasternParts(instant);
+  return createUtcDate(et.year, et.month - 1, et.day);
 }
 
 export async function computeRecapSummary(
   period: RecapPeriod,
   repositories: RecapComputeRepositories,
   now: Date = new Date(),
+  window: RecapWindow = getRecapWindow(period, now),
+  exclusions?: RecapExclusions,
 ): Promise<RecapSummary | null> {
-  const window = getRecapWindow(period, now);
   // UTV2-1923: resolved once per recap rather than per row. One answer for the
   // whole window is also the honest one -- a recap is a single publication, and
   // a stop that took effect halfway through building it would otherwise produce
@@ -276,6 +426,7 @@ export async function computeRecapSummary(
         humanDeliveryStopped &&
         isHumanCapperDeliveryAuthorized(pickMetadata)
       ) {
+        if (exclusions) exclusions.deliveryStop += 1;
         return null;
       }
       // UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_END
@@ -397,9 +548,20 @@ export async function postRecapSummary(
   repositories: RecapDeliveryRepositories,
   options: PostRecapOptions = {},
 ): Promise<PostRecapResult> {
-  const summary = await computeRecapSummary(period, repositories, options.now);
+  const exclusions: RecapExclusions = { deliveryStop: 0 };
+  const summary = await computeRecapSummary(
+    period,
+    repositories,
+    options.now,
+    options.window,
+    exclusions,
+  );
+  const excluded =
+    exclusions.deliveryStop > 0
+      ? { excludedByDeliveryStop: exclusions.deliveryStop }
+      : {};
   if (!summary) {
-    return { ok: false, reason: 'no settled picks in window' };
+    return { ok: false, reason: 'no settled picks in window', ...excluded };
   }
 
   const dryRun = options.dryRun ?? readRecapDryRun();
@@ -412,15 +574,16 @@ export async function postRecapSummary(
       embed,
       pageIndex,
     );
-    if (!result.ok) return result;
+    if (!result.ok) return { ...result, ...excluded };
     postsCount += result.postsCount;
   }
   return {
     ok: true,
     postsCount,
-    channel: options.channel?.trim() || 'discord:recaps',
+    channel: options.channel?.trim() || DEFAULT_RECAP_CHANNEL,
     summary,
     dryRun,
+    ...excluded,
   };
 }
 
@@ -433,7 +596,7 @@ async function postRecapPage(
 ): Promise<PostRecapResult> {
   const period = summary.period;
   const dryRun = options.dryRun ?? readRecapDryRun();
-  const channel = options.channel?.trim() || 'discord:recaps';
+  const channel = options.channel?.trim() || DEFAULT_RECAP_CHANNEL;
   const channelId = resolveDiscordChannelId(channel);
   if (!channelId) {
     return { ok: false, reason: 'channel target could not be resolved' };
@@ -514,11 +677,10 @@ async function postRecapPage(
         errorMessage: `HTTP ${response.status}`,
         terminalFailure,
       });
-      return { ok: false, reason: 'discord post failed' };
+      return { ok: false, reason: 'discord post failed', cause: `HTTP ${response.status}` };
     }
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : 'unknown delivery error';
+    const errorMessage = describeDeliveryError(error, botToken);
     await recordRecapDeliveryFailure({
       repositories,
       outbox,
@@ -528,7 +690,7 @@ async function postRecapPage(
       errorMessage,
       terminalFailure: false,
     });
-    return { ok: false, reason: 'discord post failed' };
+    return { ok: false, reason: 'discord post failed', cause: errorMessage };
   }
 
   const body = (await response.json().catch(() => null)) as {
@@ -572,6 +734,15 @@ async function postRecapPage(
     summary,
     dryRun: false,
   };
+}
+
+/** fetch reports network faults as "fetch failed" with the real code on `cause`. */
+function describeDeliveryError(error: unknown, botToken: string): string {
+  if (!(error instanceof Error)) return 'unknown delivery error';
+  const code = (error.cause as { code?: unknown } | undefined)?.code;
+  const message = typeof code === 'string' ? `${error.message} (${code})` : error.message;
+  // An invalid-header error quotes the Authorization value.
+  return message.replaceAll(botToken, '[redacted]');
 }
 
 /** Compatibility accessor for a single page. Runtime always delivers buildRecapEmbeds. */
@@ -661,20 +832,21 @@ function buildWindowDescription(
   period: RecapPeriod,
   window: RecapWindow,
 ): string {
-  const startsAt = new Date(window.startsAt);
-  const endsAt = new Date(window.endsAt);
-
   if (period === 'daily') {
     return `Daily (last 24h)`;
   }
 
+  // ET calendar dates, matching the window label (WORK-2026121254).
+  const firstDay = easternCalendarDateAsUtc(new Date(window.startsAt));
+  const lastDay = easternCalendarDateAsUtc(
+    new Date(Date.parse(window.endsAt) - UTC_DAY_MS),
+  );
+
   if (period === 'weekly') {
-    const startStr = formatMonthDay(startsAt);
-    const endStr = formatMonthDay(new Date(endsAt.getTime() - UTC_DAY_MS));
-    return `Weekly (${startStr}-${endStr})`;
+    return `Weekly (${formatMonthDay(firstDay)}-${formatMonthDay(lastDay)})`;
   }
 
-  return `Monthly (${formatMonthYear(startsAt)})`;
+  return `Monthly (${formatMonthYear(lastDay)})`;
 }
 
 function buildSampleContext(
@@ -694,16 +866,6 @@ function buildSampleContext(
 
 function createUtcDate(year: number, month: number, date: number) {
   return new Date(Date.UTC(year, month, date, 0, 0, 0, 0));
-}
-
-function getUtcWeekStart(date: Date) {
-  const day = date.getUTCDay();
-  const offset = day === 0 ? 6 : day - 1;
-  return new Date(date.getTime() - offset * UTC_DAY_MS);
-}
-
-function isFirstMondayOfMonth(now: Date) {
-  return now.getUTCDay() === 1 && now.getUTCDate() <= 7;
 }
 
 function formatMonthDay(date: Date) {
@@ -831,7 +993,7 @@ function roundToTwoDecimals(value: number) {
   return Math.round(value * 100) / 100;
 }
 
-function buildRecapIdempotencyKey(
+export function buildRecapIdempotencyKey(
   period: RecapPeriod,
   channel: string,
   windowEndsAt: string,

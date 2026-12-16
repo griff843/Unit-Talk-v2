@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121255
 
-MERGE_SHA: pending merge
+MERGE_SHA: b1d22aced9b0f625d935881e84e42cd032f8fdaa
 
 Issue: WORK-2026121255
 Tier: T1
@@ -156,5 +156,5 @@ This lane changes lane tooling only: how a task contract is amended, how a lost 
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `b1d22aced9b0f625d935881e84e42cd032f8fdaa`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1930

@@ -1,0 +1,234 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121254",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1935,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1935",
+  "sha_binding": {
+    "merge_sha": "cc9f05c49491b92863b56428053398a7eb058080",
+    "verified_source_sha": "77e9824e75b59510ea2d3a63a77e76c406ecf8da",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-15T21:20:27.133Z"
+  },
+  "source_sha256": {
+    "apps/api/src/recap-scheduler.ts": "1cf2bfb34d43c13c3f16e9a48a10c495b354d9313f0a0a69ffed778688fd2e32",
+    "apps/api/src/recap-service.ts": "b5c83440bafc5fb6bfb8633938033e1b6c9647e7182802706373ce6b02b886cd",
+    "apps/api/src/recap-service.test.ts": "1e21d3a7f8834ec3006104476d6c8d04e86fd2ed507775a912e1696e3ee6aa54",
+    "apps/api/src/server.test.ts": "0eaa2f35299929ddc4f790091764e93c13b79eeff92acd3fd476eebd3849c6fa"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "77e9824e75b59510ea2d3a63a77e76c406ecf8da",
+    "command": "pnpm verify:static",
+    "exit_code": 0,
+    "test_totals": {
+      "tests": 9061,
+      "pass": 9043,
+      "fail": 0,
+      "skipped": 17,
+      "todo": 1
+    },
+    "focused_tests": {
+      "files": [
+        "apps/api/src/recap-service.test.ts",
+        "apps/api/src/t1-proof-utv2-1923-human-capper-delivery.test.ts",
+        "apps/api/src/server.test.ts"
+      ],
+      "tests": 188,
+      "pass": 188,
+      "fail": 0
+    },
+    "mutation": {
+      "caught": 10,
+      "survived": 0,
+      "source": "77e9824e75b59510ea2d3a63a77e76c406ecf8da",
+      "cases": [
+        "weekly posts at 11:00 not 18:00",
+        "time zone UTC instead of Eastern",
+        "window closes at midnight ET",
+        "stop-skipped window not recorded",
+        "stop exclusions not counted",
+        "bot token not redacted",
+        "HTTP status not logged",
+        "Monday daily dropped",
+        "old outbox evidence ignored",
+        "changeover leftover not recorded as skipped"
+      ]
+    },
+    "time_of_day": {
+      "status": "PASS",
+      "files": 37,
+      "clock_times": [
+        "2026-12-15T05:30:00Z",
+        "2026-12-15T15:55:00Z",
+        "2026-12-15T15:59:55Z",
+        "2026-12-15T16:05:00Z",
+        "2026-12-15T23:59:50Z",
+        "2026-12-16T04:59:50Z",
+        "2026-12-21T16:05:00Z",
+        "2026-12-21T23:05:00Z",
+        "2027-01-01T15:55:00Z",
+        "2027-01-01T16:05:00Z",
+        "2027-03-14T06:59:55Z",
+        "2027-03-14T14:55:00Z",
+        "2027-03-14T15:05:00Z",
+        "2027-07-06T15:05:00Z",
+        "2026-11-01T15:55:00Z",
+        "2026-11-01T16:05:00Z"
+      ],
+      "each_run": {
+        "tests": 916,
+        "pass": 914,
+        "fail": 0,
+        "skipped": 2
+      },
+      "reproduced_before_fix": "server.test.ts recap-route tests: 3 of 3 pass at 10:55 ET, 2 of 3 fail at 11:05 ET",
+      "source": "77e9824e75b59510ea2d3a63a77e76c406ecf8da"
+    },
+    "ci_history": [
+      {
+        "head": "5e91ffd11323108513fd9e8c82a2ccd830ff0dd8",
+        "check": "verify",
+        "conclusion": "failure",
+        "cause": "ephemeral-db-proof / Upgrade from production schema + live suites: in /tmp/release (production code a6c561b5a), t1-proof-risk-score.test.ts 'risk scoring is deterministic' failed with ERR_ASSERTION, 32.19 vs 34.17. WORK-2026121112 documents this test defect with the same two values and fixed it on main."
+      }
+    ]
+  },
+  "runtime_proof": {
+    "production_read": {
+      "status": "NOT_DONE",
+      "reason": "The lane session's permission check refused the read-only production query on 2026-12-12. This lane did not run or retry it. The ut-capper-acceptance session separately read production recap rows and shared results with this lane. Those reports do not count as this check.",
+      "ruling": "PM, 2026-12-15: criterion moves to the deploy step as a go/no-go check",
+      "when": "After deploy with both delivery switches off, before any switch is turned on"
+    },
+    "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+    "queries": [
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "query": "runs.listByType('recap.post', 50)"
+      },
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "query": "resolveRecapPostPlan and computeRecapSummary for daily, weekly and monthly"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "hosted staging xskgrzbteyqdufktjrjx, not production",
+        "table": "system_runs",
+        "filter": "run_type = recap.post (all three are per-pick settlement recaps)",
+        "count": 3
+      }
+    ],
+    "staging_read_only": {
+      "status": "PASS",
+      "target": "hosted staging xskgrzbteyqdufktjrjx",
+      "observed_at": "2026-12-15T18:10:56.320Z",
+      "writes": 0,
+      "discord_posts": 0,
+      "plans": {
+        "daily": {
+          "latest_slot": "2026-12-15T16:00:00.000Z",
+          "nominal_window": {
+            "startsAt": "2026-12-14T16:00:00.000Z",
+            "endsAt": "2026-12-15T16:00:00.000Z",
+            "label": "Daily Recap - Dec 14"
+          },
+          "plan": {
+            "kind": "post",
+            "window": {
+              "startsAt": "2026-12-14T16:00:00.000Z",
+              "endsAt": "2026-12-15T16:00:00.000Z",
+              "label": "Daily Recap - Dec 14"
+            }
+          },
+          "dry_summary": {
+            "settledCount": 195,
+            "record": "135-57-3",
+            "label": "Daily Recap - Dec 14"
+          }
+        },
+        "weekly": {
+          "latest_slot": "2026-12-14T23:00:00.000Z",
+          "nominal_window": {
+            "startsAt": "2026-12-07T16:00:00.000Z",
+            "endsAt": "2026-12-14T16:00:00.000Z",
+            "label": "Weekly Recap - Dec 7-Dec 13"
+          },
+          "plan": {
+            "kind": "post",
+            "window": {
+              "startsAt": "2026-12-07T16:00:00.000Z",
+              "endsAt": "2026-12-14T16:00:00.000Z",
+              "label": "Weekly Recap - Dec 7-Dec 13"
+            }
+          },
+          "dry_summary": {
+            "settledCount": 321,
+            "record": "207-107-7",
+            "label": "Weekly Recap - Dec 7-Dec 13"
+          }
+        },
+        "monthly": {
+          "latest_slot": "2026-12-01T16:00:00.000Z",
+          "nominal_window": {
+            "startsAt": "2026-11-01T16:00:00.000Z",
+            "endsAt": "2026-12-01T16:00:00.000Z",
+            "label": "Monthly Recap - Nov 2026"
+          },
+          "plan": {
+            "kind": "post",
+            "window": {
+              "startsAt": "2026-11-01T16:00:00.000Z",
+              "endsAt": "2026-12-01T16:00:00.000Z",
+              "label": "Monthly Recap - Nov 2026"
+            }
+          },
+          "dry_summary": "no settled picks in window"
+        }
+      },
+      "limits": "Staging holds no scheduled recap records, so this shows the queries and windows work on real Postgres. It does not exercise the UTC-to-ET transition and is not production evidence.",
+      "source": "678201ba898e48b8ecfd45455f907313a3342ff6 (the final source differs only in one log message)",
+      "target_basis": "scripts/ci/assert-staging-target.ts printed this project just before the run, and the saved output names host xskgrzbteyqdufktjrjx.supabase.co. The earlier run at 2026-12-15T15:48:36.237Z saved no database name; it rested on the same check plus a later confirmation that the same configuration resolves to this project."
+    },
+    "offline_practice_run": {
+      "status": "PASS",
+      "passed": 79,
+      "total": 79,
+      "source": "77e9824e75b59510ea2d3a63a77e76c406ecf8da",
+      "run_by": "ut-capper-acceptance session, 2026-12-15",
+      "scripts": {
+        "stage1": "28/28",
+        "around_11am": "14/14",
+        "go_live": "37/37"
+      },
+      "log_sha256": {
+        "stage1-practice-fix-77e9824e7.log": "fc6e91ed5c747216e09093c863baa7b3f0e2ff4a7ee7c389c929d1fd7d0f5ac9",
+        "around-11am-practice-fix-77e9824e7.log": "f0dc0044e506804b7ab2d9cf6b8e5033220e46d90a98a0ac132767d6c0d4233c",
+        "go-live-practice-fix-77e9824e7.log": "0e88c87b72eb6509115daf047f5ceea5d2b6664392b28b7ad0b754b89f922c08"
+      },
+      "control": "The same practice on the scheduler at 5e91ffd11 posts the old pick, so it detects the bug (reported by that session)",
+      "limits": "In-memory store, captured Discord calls. The go-live part starts from recap records modelled on production rows that session had read, including by a new production SELECT on 2026-12-15 that Griff had not specifically approved. Saved logs are the real-clock runs; runs at 10:50 and 11:10 ET were reported as passing but their output was not saved. No deploy on the 1st of a month. Not production evidence."
+    },
+    "reported_production_dates": {
+      "status": "TESTED_OFFLINE",
+      "note": "The transition tests use old-schedule record dates reported by the acceptance session. They were reported on 2026-12-13 from that session's production reads, whose approval status is not established. This lane did not read them from production."
+    },
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "RUNS_IN_PR_CI",
+      "target": "temporary database created by PR CI for each run, not hosted staging",
+      "result_at_fd3bf2f60": "apps/api/src/database-smoke.test.ts 9/9 pass on the temporary database",
+      "hosted_staging": "NOT RUN for this PR before merge. Hosted staging runs test:db on main after merge.",
+      "ruling": "PM, 2026-12-15: temporary-database result accepted before merge under WORK-2026121111",
+      "deploy_condition": "staging-db-proof green on the merge commit, or on a later main commit that contains it and is the one being deployed",
+      "note": "Enforced by PR CI at the final head. Not run locally."
+    }
+  },
+  "generated_at": "2026-12-15T15:54:02.717279+00:00"
+}
