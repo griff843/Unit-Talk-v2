@@ -1,3 +1,4 @@
+import { OddsHistorySchedule } from './odds-history-schedule.js';
 import type { EventRow, IngestorRepositoryBundle } from '@unit-talk/db';
 import { CircuitBreaker, type CircuitBreakerOptions } from './circuit-breaker.js';
 import {
@@ -247,6 +248,14 @@ export async function runIngestorCycles(
   // truly settles) so the next cycle skips the league instead of overlapping it.
   // Finalized repolls hold it too: they write the same games. (WORK-2026121527)
   const leagueInFlight: LeagueInFlight = new Map();
+  const historySchedules = new Map(
+    options.leagues.map((league) => [
+      league,
+      new OddsHistorySchedule(options.repositories.providerOffers, 'sgo', league, (message) =>
+        options.logger?.warn?.(`[ingestor] ${message}`),
+      ),
+    ]),
+  );
   // Loop-progress emitter (UTV2-1286). Stamps a heartbeat at every phase boundary
   // (poll start, league start/end, finalized-repoll start/end) so the watchdog can
   // distinguish a slow-but-advancing cycle from a true no-progress wedge. Best-effort:
@@ -368,6 +377,7 @@ export async function runIngestorCycles(
         results.push(
           await ingestLeagueWithTimeout(league, options.apiKey, options.repositories, {
             snapshotAt: cycleSnapshotAt,
+            historySchedule: historySchedules.get(league)!,
             ...(options.sgoBudget ? { sgoBudget: options.sgoBudget } : {}),
             ...(options.lineDropAlerter ? { lineDropAlerter: options.lineDropAlerter } : {}),
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),

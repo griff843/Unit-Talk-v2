@@ -638,11 +638,13 @@ test('InMemoryProviderOfferRepository.upsertBatch is idempotent on idempotency_k
     insertedCount: 1,
     updatedCount: 0,
     totalProcessed: 1,
+    historyCount: 1,
   });
   assert.deepEqual(second, {
     insertedCount: 0,
     updatedCount: 1,
     totalProcessed: 1,
+    historyCount: 1,
   });
   assert.equal(rows.length, 1);
   assert.equal(rows[0]?.snapshot_at, '2026-03-25T12:05:00.000Z');
