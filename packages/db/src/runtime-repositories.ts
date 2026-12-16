@@ -5537,7 +5537,7 @@ export class DatabaseGradeResultRepository implements GradeResultRepository {
       }
       // Class 23: one row broke a constraint, so Postgres refused the whole chunk.
       // Insert them one at a time, so only that row is refused.
-      if (!error.code?.startsWith('23')) {
+      if (error) {
         throw new Error(`Failed to insert game results: ${error.message}`);
       }
       for (const input of chunk) {
