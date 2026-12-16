@@ -140,6 +140,9 @@ DECLARE
   v_dropped integer := 0;
   v_refused integer := 0;
 BEGIN
+  -- An insert that has not committed yet is not counted below. Wait for it first, and hold
+  -- off new ones until this commits. The lock covers every partition as well.
+  LOCK TABLE public.provider_offer_history IN ACCESS EXCLUSIVE MODE;
   FOR r IN
     SELECT c.relname
     FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
