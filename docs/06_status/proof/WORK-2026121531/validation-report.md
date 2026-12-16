@@ -8,7 +8,7 @@ Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 a
 |---|---|---|
 | 1 Fixture odds through the real path, no network call | Tested | Both databases |
 | 2 Open and close prices read back | Tested | Both databases |
-| 3 CLV through settlement | Size tested with a total only (see findings 1, 3 and 4) | Both databases |
+| 3 CLV through settlement | **NOT PASSED. Moved to its own product order** (findings 3 and 4). Tested here: a CLV is saved for the right pick, against the right closing price, book and time, and an opening price alone gives none. With a total only (finding 1) | Both databases |
 | 4 Closing recovery | **ON HOLD, not tested** | none |
 | 5 Usage limit, abort | Tested | Both databases. The recorded stop runs on the disposable database only. |
 | 6 Team and date | Tested | Both databases |
@@ -31,7 +31,7 @@ Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 a
 4. **CLV ignores the line.** Over 7.5 and over 8.5 get the same CLV against the same close, because only prices are compared.
 5. **The count of new prices is wrong on a repeat.** On a real database, `upsertBatch` counts every repeated row as new, because it compares two spellings of the same time. No row is added twice; the test reads the rows back.
 
-The CLV test checks the size and prints finding 3. It does not approve the sign. Findings 3 and 4 are wrong numbers, not missing ones.
+**The size is wrong too.** The close has the book's margin taken out and the pick's price does not. No test here requires today's value, its sign or its size; the test prints that they are not passed. The fix and its acceptance check, through this same staging path, belong to the product order. Findings 3 and 4 are wrong numbers, not missing ones.
 
 ## Open limits, not passes
 

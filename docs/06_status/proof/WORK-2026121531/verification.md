@@ -6,8 +6,8 @@ Issue: WORK-2026121531
 Tier: T2
 Lane type: verification
 Branch: claude/work-2026121531-sgo-journey-proof
-Verified source SHA: 7b741592f2e7164bcaf7b79a57bc8bf180b464a6 (later commits touch only this proof directory and the lane manifest)
-Disposable database: first run on 945550b6fdfdb68c38594ad639b775459cb2c707, 21 of 22 passed on both legs. The failing test trusted a count that is wrong on a repeat (`validation-report.md`, finding 5). Fixed in the verified source SHA. The rerun is in this pull request's CI.
+Verified source SHA: f8639b184054bf56c612d1534134515ce90440fa (later commits touch only this proof directory and the lane manifest)
+Disposable database: 22 of 22 on both legs (fresh install and upgrade) at 5bcf920d01887eccec038660abfcfb6343d98263, CI jobs 153798773557 and 153798773787. The first run, at 8ffa230341c308d6e4639f3e50e4f2fa5adf71d0, passed 21 of 22: one test trusted a count that is wrong on a repeat (`validation-report.md`, finding 5). The CLV test has changed since, and its rerun is in this pull request's CI.
 Hosted staging: NOT RUN (runs on `main` after the merge)
 Status: **not complete.** Objectives 4 and 9 are on hold.
 
@@ -19,8 +19,8 @@ Fixture odds now go through the real ingestion code, are read back from the data
 
 - [x] Open and close prices are stored with their own lines. A total without its historical line stores neither, and moneylines store no line.
 - [x] Each market has one opener, and an identical second run adds nothing. A backfill never invents an opener.
-- [x] The size of CLV matches a sum done by hand from the stored closing price. An opening price alone gives no CLV.
-- [ ] **PRODUCT FAULT: the sign of CLV is reversed, and the line is ignored.** See `validation-report.md`, findings 3 and 4.
+- [x] A CLV is saved for the right pick, against the right closing price, book and time. An opening price alone gives no CLV.
+- [ ] **Objective 3, the value of CLV: NOT PASSED, moved to its own product order.** The sign is reversed, the size is wrong, and the line is ignored. See `validation-report.md`, findings 3 and 4.
 - [x] A page over our own limit is never requested, and the next cycle waits.
 - [x] An abort part-way leaves no event and no price.
 - [x] A pick for another date does not settle.
@@ -95,7 +95,7 @@ No pg_cron on staging, so no daily job was created there.
 
 ## Verification
 
-Run on 7b741592f2e7164bcaf7b79a57bc8bf180b464a6, in a separate clone with no `local.env`.
+Run on 504f77492fd113be4aa7ea22ab7221412df4f0e9, in a separate clone with no `local.env`. The two commits after it, up to the verified source SHA, change only the work order's text and the lane's record of it.
 
 ```text
 every step of pnpm verify:static except env:check   exit 0
@@ -110,4 +110,4 @@ The live suite was not run from the laptop.
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1951
