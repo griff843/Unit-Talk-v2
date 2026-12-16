@@ -894,7 +894,7 @@ describe('proof-binding-validator', () => {
   });
 });
 
-function createReceiptBindingRepo(): {
+function createReceiptBindingRepo(issueId = 'UTV2-9000'): {
   repoRoot: string;
   receiptHead: string;
   proofOnlyHead: string;
@@ -920,9 +920,9 @@ function createReceiptBindingRepo(): {
   git('commit', '-m', 'receipt source');
   const receiptHead = git('rev-parse', 'HEAD');
 
-  write('docs/06_status/proof/UTV2-9000/evidence.json', '{"proof":true}\n');
-  write('docs/06_status/lanes/UTV2-9000.json', '{}\n');
-  write('.ops/sync/UTV2-9000.yml', 'version: 1\n');
+  write(`docs/06_status/proof/${issueId}/evidence.json`, '{"proof":true}\n');
+  write(`docs/06_status/lanes/${issueId}.json`, '{}\n');
+  write(`.ops/sync/${issueId}.yml`, 'version: 1\n');
   git('add', '.');
   git('commit', '-m', 'proof-only rebind');
   const proofOnlyHead = git('rev-parse', 'HEAD');
@@ -1269,6 +1269,45 @@ test('post-merge migration receipt binding accepts only proof-only Git ancestry'
     assert.ok(noGitContext.failures.some((failure) => failure.code === 'migration_receipt_ancestry_unverified'));
   } finally {
     fs.rmSync(repo.repoRoot, { recursive: true, force: true });
+  }
+});
+
+// WORK-2026121546: repo-owned ids reach the same post-merge checks as tracker ids.
+test('WORK-2026121546: a WORK- migration lane passes the post-merge ancestry check, and only with its own proof files', () => {
+  const check = (issueId: string, verifiedSha: (repo: ReturnType<typeof createReceiptBindingRepo>) => [string, string], evidenceId = issueId) => {
+    const repo = createReceiptBindingRepo(issueId);
+    try {
+      const [mergeSha, headSha] = verifiedSha(repo);
+      return validateEvidenceBundleContract(
+        { ...migrationEvidenceAt(repo.receiptHead, mergeSha), issue_id: evidenceId },
+        {
+          gate: 'post-merge-read',
+          laneType: 'migration',
+          tier: 'T1',
+          repoRoot: repo.repoRoot,
+          mergedPrAttestation: mergedPrAttestation(mergeSha, headSha),
+        },
+      );
+    } finally {
+      fs.rmSync(repo.repoRoot, { recursive: true, force: true });
+    }
+  };
+
+  const accepted = check('WORK-2026129000', (repo) => [repo.proofOnlyMergeSha, repo.proofOnlyHead]);
+  assert.equal(accepted.valid, true, JSON.stringify(accepted.failures));
+
+  const changedCode = check('WORK-2026129000', (repo) => [repo.nonProofSquashSha, repo.nonProofHead]);
+  assert.ok(changedCode.failures.some((failure) => failure.code === 'migration_receipt_non_proof_delta'));
+
+  const otherLanesProof = check('WORK-2026129001', (repo) => [repo.proofOnlyMergeSha, repo.proofOnlyHead], 'WORK-2026129000');
+  assert.ok(otherLanesProof.failures.some((failure) => failure.code === 'migration_receipt_non_proof_delta'));
+
+  for (const malformed of ['LANE-9000', 'WORK-', 'WORK-12x', 'XWORK-9000']) {
+    const refused = check(malformed, (repo) => [repo.proofOnlyMergeSha, repo.proofOnlyHead]);
+    assert.ok(
+      refused.failures.some((failure) => failure.code === 'migration_receipt_ancestry_unverified'),
+      `${malformed} must stay refused`,
+    );
   }
 });
 

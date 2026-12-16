@@ -1,0 +1,222 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121546
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121546
+  objective: "Accept `WORK-` followed by digits in that one check. Everything the
+    check does afterwards stays the same: the receipt must be an ancestor of the
+    merged PR's head, and only the lane's own proof, manifest and sync files may
+    differ."
+  acceptance_criteria:
+    - AC1. With a real git repository in the test, a `WORK-` migration lane
+      whose later commits changed only its own proof files passes the check
+      after the merge.
+    - AC2. A `WORK-` lane that changed code after its receipts is refused, and
+      so is one whose later commits changed another lane's proof files.
+    - "AC3. Other ids stay refused: another prefix, no digits, letters after the
+      digits, and extra text before the prefix."
+    - AC4. The existing tests for `UTV2-` ids pass unchanged.
+    - AC5. Putting the old pattern back, allowing any prefix, and removing
+      either end of the pattern each make a named test fail.
+    - AC6. After the merge, the normal close workflow closes WORK-2026121533
+      with no edit to its manifest or proof by hand.
+    - "`verify:static` and focused tests green."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121546 — the closing check accepts WORK- ids for migration lanes
+
+      Tier: T1 (decides whether a lane may close) · Lane type: governance ·
+      Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      **Identity:** checked on 2026-12-16 against remote branches, PRs and the
+      shared notes. Unused.
+
+
+      ## Authority
+
+
+      - It changes a lane-system tool, which is the PM's decision. The PM
+      approved opening this T1 governance lane on 2026-12-16, limited to the one
+      pattern, its test and the lane's own records.
+
+      - The merge needs `t1-approved` and a `pm-verdict/v1` on the exact head.
+      The PM posts both only with Griff's explicit yes.
+
+      - It changes no merge rule, branch protection, approval, deploy, secret or
+      environment.
+
+
+      ## Problem
+
+
+      WORK-2026121533 (PR 1946) merged on 2026-12-16 as
+      `e3037a00844c0859895a0e24b99826aad73452f2`. Its automatic close failed
+      (run 49805266850) with five failures, all from one refusal: "post-merge
+      migration receipt ancestry requires a valid issue_id".
+
+
+      `verifyProofOnlyMigrationAncestry` in `scripts/ops/proof-schema.ts`
+      accepts only `UTV2-` and `UNI-` ids. The matching check for receipts
+      before a merge, in the same file, already accepts `WORK-`. This was the
+      first migration lane with a `WORK-` id to reach the step. Until it closes,
+      no runtime lane can start, because the concurrency policy forbids a
+      runtime lane beside a migration lane.
+
+
+      ## Rollback
+
+
+      Revert the PR. `WORK-` migration lanes then can't close again.
+
+
+      ## Not in this order
+
+
+      Other tools also leave out `WORK-`: `scripts/ops/proof-rebind.ts:1713`,
+      `scripts/ci/proof-binding-validator.ts:150`,
+      `scripts/ops/truth-check-lib.ts:2366`,
+      `scripts/ops/orchestration-reconciler.ts`, `scripts/ops/lane-maximizer.ts`
+      and `.github/workflows/p0-protocol.yml:53`. None of them blocked this
+      close. Whether each one should accept `WORK-` hasn't been checked.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121546.md`
+
+      - `scripts/ops/proof-schema.ts`
+
+      - `scripts/ops/proof-schema.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121546/**`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121546.md
+    title: WORK-2026121546 — the closing check accepts WORK- ids for migration lanes
+    description: >-
+      # WORK-2026121546 — the closing check accepts WORK- ids for migration
+      lanes
+
+
+      Tier: T1 (decides whether a lane may close) · Lane type: governance ·
+      Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      **Identity:** checked on 2026-12-16 against remote branches, PRs and the
+      shared notes. Unused.
+
+
+      ## Authority
+
+
+      - It changes a lane-system tool, which is the PM's decision. The PM
+      approved opening this T1 governance lane on 2026-12-16, limited to the one
+      pattern, its test and the lane's own records.
+
+      - The merge needs `t1-approved` and a `pm-verdict/v1` on the exact head.
+      The PM posts both only with Griff's explicit yes.
+
+      - It changes no merge rule, branch protection, approval, deploy, secret or
+      environment.
+
+
+      ## Problem
+
+
+      WORK-2026121533 (PR 1946) merged on 2026-12-16 as
+      `e3037a00844c0859895a0e24b99826aad73452f2`. Its automatic close failed
+      (run 49805266850) with five failures, all from one refusal: "post-merge
+      migration receipt ancestry requires a valid issue_id".
+
+
+      `verifyProofOnlyMigrationAncestry` in `scripts/ops/proof-schema.ts`
+      accepts only `UTV2-` and `UNI-` ids. The matching check for receipts
+      before a merge, in the same file, already accepts `WORK-`. This was the
+      first migration lane with a `WORK-` id to reach the step. Until it closes,
+      no runtime lane can start, because the concurrency policy forbids a
+      runtime lane beside a migration lane.
+
+
+      ## Objective
+
+
+      Accept `WORK-` followed by digits in that one check. Everything the check
+      does afterwards stays the same: the receipt must be an ancestor of the
+      merged PR's head, and only the lane's own proof, manifest and sync files
+      may differ.
+
+
+      ## Acceptance Criteria
+
+
+      - AC1. With a real git repository in the test, a `WORK-` migration lane
+      whose later commits changed only its own proof files passes the check
+      after the merge.
+
+      - AC2. A `WORK-` lane that changed code after its receipts is refused, and
+      so is one whose later commits changed another lane's proof files.
+
+      - AC3. Other ids stay refused: another prefix, no digits, letters after
+      the digits, and extra text before the prefix.
+
+      - AC4. The existing tests for `UTV2-` ids pass unchanged.
+
+      - AC5. Putting the old pattern back, allowing any prefix, and removing
+      either end of the pattern each make a named test fail.
+
+      - AC6. After the merge, the normal close workflow closes WORK-2026121533
+      with no edit to its manifest or proof by hand.
+
+      - `verify:static` and focused tests green.
+
+
+      ## Rollback
+
+
+      Revert the PR. `WORK-` migration lanes then can't close again.
+
+
+      ## Not in this order
+
+
+      Other tools also leave out `WORK-`: `scripts/ops/proof-rebind.ts:1713`,
+      `scripts/ci/proof-binding-validator.ts:150`,
+      `scripts/ops/truth-check-lib.ts:2366`,
+      `scripts/ops/orchestration-reconciler.ts`, `scripts/ops/lane-maximizer.ts`
+      and `.github/workflows/p0-protocol.yml:53`. None of them blocked this
+      close. Whether each one should accept `WORK-` hasn't been checked.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121546.md`
+
+      - `scripts/ops/proof-schema.ts`
+
+      - `scripts/ops/proof-schema.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121546/**`
+    captured_at: 2026-12-16T14:20:25.620Z
+    description_sha256: 233bd8db352a6583724d940acb88d640d8194d03825cae9c05dd369d626b4433
+  contract_hash: 67b0bfde3205cfab8337c7b857f205f784fed159c5688e154efbed88b3495984
