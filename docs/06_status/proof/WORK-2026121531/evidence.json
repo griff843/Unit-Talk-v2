@@ -1,0 +1,25 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121531",
+  "tier": "T2",
+  "lane_type": "verification",
+  "proof_profile": "static",
+  "status": "in_progress",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "945550b6fdfdb68c38594ad639b775459cb2c707",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "held_objectives": [4, 9],
+  "static_proof": {
+    "status": "PASS",
+    "in_memory_run": { "tests": 22, "pass": 22, "failures": 0 },
+    "mutation": { "caught": 8, "missed": 1, "missed_note": "One of nine abort checks removed. Removing all nine is caught." }
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Objectives 4 and 9 are on hold, so no complete journey is claimed. Shared staging runs only on main."
+  }
+}
