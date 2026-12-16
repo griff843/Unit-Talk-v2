@@ -1,0 +1,1432 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121520
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121520
+  objective: >-
+    `deploy.yml` verify job: derive the mode as above. In the new mode, refuse
+    unless leagues are a non-empty subset of NBA, NFL, MLB, NHL, the poll
+    interval is a positive integer, and every required WORK-2026121119 variable
+    is present and valid, including the cross-checks in the variable table, and
+    the alert webhook secret is non-empty. Log the resolved values, except the
+    webhook, which is logged only as present or missing.
+
+    Canary and production env writers: add the case arm and write the settings
+    in the table. Every `= "human-capper"` branch covers both modes: target
+    pinning, shared-mapping refusal and delivery posture.
+
+    Canary and production readiness: add the case arms. Production also asserts,
+    by `printenv` and by `docker inspect`, the leagues, poll interval, limits
+    and the three explicit `false` flags (system-pick scanner, board-pick
+    writer, history retention). In every other mode it still asserts ingestion
+    off or on exactly as today. A healthy ingestor container does not prove that
+    data is flowing, because a budget-stopped one stays alive and healthy.
+    Readiness therefore claims configuration only, and the docs name the checks
+    for real flow: new `ingestor.cycle` runs, and no `ingestor.budget_stop` row.
+    After a hard kill, a redeployed ingestor can wait up to 5 minutes for the
+    old process's lease, healthy but making no SGO requests, so the docs say to
+    wait that long before judging.
+
+    Refuse the new mode unless the image carries WORK-2026121119's limits and
+    retention guard. Every image is built from the workflow's own commit,
+    whatever `image_tag` says, so: refuse an `image_tag` that is not empty and
+    not that commit, refuse a commit without the retention guard, and check the
+    limits by running that commit's own validator (`resolveSgoUsagePolicy`), so
+    the gate cannot drift from what the container enforces.
+
+    Every unknown mode still hits `*)` and fails.
+
+    **Line-movement alerts stay off during the trial.** In
+    `ingestor-staleness-alert.yml`, `ALERT_DRY_RUN` is fixed to `'false'` today.
+    Make it `'true'` unless a new variable, `UNIT_TALK_LINE_ALERTS_LIVE`, is
+    exactly `true`. Until then the pass runs and records its run, but saves no
+    line move and posts none (PM, 2026-12-16). Saved moves could be wrong,
+    because the pass reads only the newest 10,000 prices and one full NBA round
+    saves more. This changes today's default, so the merge summary for Griff
+    must say so. It takes effect when this order merges, not at a deploy,
+    because the workflow runs from `main`. The freshness alarms are a separate
+    job and stay live. Member channels stay off as now.
+
+    **A rollback leaves SGO ingestion off.** `deploy/rollback.sh` can restore an
+    environment file with ingestion on, or keep the current one when no snapshot
+    exists. After that step, and before containers start, set
+    `UNIT_TALK_INGESTOR_AUTORUN=false`, whatever mode the restored file says.
+    There is no exception for active mode, because a restored active-mode file
+    could pair with an image that has no limits. The rest of the file is
+    restored as today. The script prints clearly that ingestion was turned off,
+    and that the GitHub variable must be set to `false` or the next deploy turns
+    it back on. It must never block the API or worker: if the edit fails, the
+    rollback starts every other service, leaves the ingestor stopped, and says
+    so.
+
+    **Document the emergency stop** (next section) in
+    `INGESTOR_RUNTIME_SUPERVISION.md`. Documentation only, no workflow.
+
+    **Results stay off** unless `UNIT_TALK_SGO_RESULTS_ENABLED` is exactly
+    `true`. Both env writers write the setting, production readiness proves it
+    in the container both ways, and no other mode writes it. The choice passes
+    between jobs as `skip` or `collect`, never `true` or `false`, because GitHub
+    blanks a job output that contains a secret's value.
+
+    **Moved to WORK-2026121518 (PM, 2026-12-15, later): the limit on saved SGO
+    reply files.** A governance lane may not change `apps/`. This order keeps
+    only the sentence about it in `INGESTOR_RUNTIME_SUPERVISION.md`, which is
+    true because 1518 merges first.
+
+    **No false alarm while results are off (PM, 2026-12-15).** The ingestor
+    monitor alerts when results are over an hour old. While
+    `UNIT_TALK_SGO_INGESTION_ENABLED` is exactly `true` and
+    `UNIT_TALK_SGO_RESULTS_ENABLED` is not, it skips that one check and says so
+    in its log. Odds, cycle and alert-system checks stay as strict as now, and
+    so does every check in any other mode or under the `parked` posture.
+
+    **The deploy prints the server's size (PM, 2026-12-16).** No doc or deploy
+    log has the server's memory or CPU count, and container limits are set
+    against them. The last promote step already prints disk space. Right after
+    that line it also prints total and available memory and the CPU count. Print
+    only: nothing reads the values, and a missing or failing command can't fail
+    the deploy.
+  acceptance_criteria:
+    - The generated env for `parked`, `human-capper` and `active` is
+      byte-identical to before, shown by running the real writer script against
+      fixtures.
+    - "Executed tests of the real verify script cover: variable unset, `false`,
+      `true` and junk; `true` with `parked` and with `active`; each required
+      value missing or invalid; each share blank, invalid, and equal to or above
+      the other, including against a default; every boundary in the variable
+      table, and both cross-checks; the alert webhook missing, with its value
+      never in the output; the optional clear id absent and present; the on/off
+      variable absent from every container env; unknown, empty and lowercase
+      leagues."
+    - "Executed tests of the real production readiness script fail on each
+      single wrong value: leagues, poll interval, each limit, scheduling on,
+      system-pick flag on, board-pick flag on, history retention on, worker off,
+      extra target."
+    - "Results: executed tests show that nine other values, including unset,
+      `TRUE` and ` true`, leave results off in the verify step, and that only
+      `collect` turns them on in both writers. Turning them off again restores
+      the same file, and the other three modes never write the setting.
+      Readiness fails when the container disagrees with what was asked. With
+      this mode's exact settings, the real ingestor loop requests no results and
+      starts no grading, but stores SGO's team ids; with results on, it does
+      both."
+    - "Ingestor monitor: tests show that only data-only mode without results
+      skips the results check, and that missing or old odds, cycles and alert
+      runs still page."
+    - The image check refuses any tag other than the workflow's own commit,
+      including an older commit and an unresolvable tag, and refuses a commit
+      without the retention guard.
+    - "`deploy-parked-mode.test.ts` learns the fourth mode. Its three-mode
+      assertions stay as strict as they are now."
+    - With line alerts off, a test with a real line move shows that the pass
+      finds it, saves nothing, posts nothing and records both runs. With alerts
+      on, the same move is saved and posted once. The freshness monitor is quiet
+      in both cases. Switching alerts on afterwards sends no backlog, and a move
+      left undelivered before they were switched off is not retried while they
+      are off.
+    - The alert workflow runs dry when the new variable is unset, `false` or
+      junk, and live only on exactly `true`. `ingestor-alert-wiring.test.ts`
+      pins this, and that the member-channel and system-pick flags stay `false`.
+    - "Rollback tests run the real script: ingestion is off after a rollback
+      with a snapshot that had it on, and with no snapshot; the same holds for a
+      restored active-mode file; every other line of the file is unchanged; the
+      message is printed; a failed edit still starts the API and worker and
+      leaves the ingestor stopped."
+    - The emergency stop is exercised on a disposable compose project, including
+      a daemon restart, a later `up -d`, and the key repair workflow's restart
+      commands run after the last step. They must not bring the container back,
+      and the final check must prove that no ingestor container or process is
+      running.
+    - "Server size: the real script, run against fake `free` and `nproc`
+      commands, prints total and available memory and the CPU count. When both
+      commands fail, it still ends normally."
+    - "Negative controls: removing each new guard makes a named test fail."
+    - "`verify:static` and focused tests green. No deploy, variable, secret,
+      provider call or production access."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121520 — `human-capper-data` deploy mode, human-capper plus
+      bounded SGO ingestion
+
+      Tier: T1 · Lane type: governance (runtime deploy config) · Executor:
+      claude
+
+
+      Status: APPROVED TO REGISTER by the PM on 2026-12-15, amended the same day
+      with the PM's changes. Registering it admits nothing: the lane still needs
+      Griff's own singleton approval. Nothing was deployed, and no secret or
+      variable was changed.
+
+      Read against `origin/main` `8647d11ee`. Line numbers are from that commit.
+
+      The id was free on 2026-12-15 in fetched `origin` branches, the last 100
+      PR titles and WSL control. Re-check at registration.
+
+
+      ## Griff decisions this order needs
+
+
+      1. **Merging it.** It adds a deploy mode that can start ingestion while
+      containment is mandated (CLAUDE.md reserved item 6). The mode is off when
+      merged, but the capability is new.
+
+      2. **Turning it on.** Takes two deploys with a read-only production check
+      between them; each of the three needs its own approval (see the activation
+      steps). It also needs the SGO plan (item 3), the limit values that follow
+      from it, lifting the "no provider unparking" hold, and a `deploy.yml`
+      dispatch (item 8). None of these are part of this lane.
+
+      3. **Turning results on.** A separate decision, after the first day's
+      checks pass. Also not part of this lane.
+
+
+      ## Depends on
+
+
+      - **WORK-2026121119 merged, with final variable names.** It supplies the
+      limits, and the guard that a budget stop never runs history retention. On
+      2026-12-15 it was a prepared order on its own branch, with no lane or PR
+      found.
+
+      - The `.github/workflows/` singleton, which #1933 holds until it merges
+      and closes. Griff must approve the singleton for this lane himself.
+
+
+      ## What the mode is
+
+
+      | Setting | parked | human-capper | **human-capper-data** | active |
+
+      |---|---|---|---|---|
+
+      | `SYNDICATE_MACHINE_ENABLED` | false | false | **false** | true |
+
+      | `UNIT_TALK_INGESTOR_AUTORUN` | false | false | **true** | true |
+
+      | `UNIT_TALK_INGESTOR_SCHEDULING_ENABLED` | false | false | **false** |
+      true |
+
+      | `UNIT_TALK_INGESTOR_LEAGUES` | not written | not written | **required,
+      explicit** | not written |
+
+      | `UNIT_TALK_INGESTOR_POLL_MS` | not written | not written | **required,
+      explicit** | not written |
+
+      | WORK-2026121119 limits | not written | not written | **required** | not
+      written, so it refuses to start |
+
+      | `UNIT_TALK_INGESTOR_SKIP_RESULTS` | not written | not written |
+      **true**, unless results are turned on | not written |
+
+      | `UNIT_TALK_WORKER_AUTORUN` | false | true | **true** | true |
+
+      | `UNIT_TALK_ENABLED_TARGETS` | none | official-picks | **official-picks**
+      | secret |
+
+      | Human-capper delivery posture | false | true | **true** | false |
+
+
+      Delivery is identical to human-capper: same single target, same refusal of
+      a shared `discord:official-picks` mapping, and the same database kill
+      switches, which this order does not touch.
+
+
+      ## Turning it on and off
+
+
+      The mode has one on/off repository variable:
+      `UNIT_TALK_SGO_INGESTION_ENABLED` (no clash, confirmed by
+      ut-presentation). It stays in the deploy logic and is not written to any
+      container, where it would look like a live switch.
+
+
+      - Unset, empty or `false`: today's behaviour, unchanged. Any value other
+      than `true`, `false` or empty fails the deploy.
+
+      - `true` while the base mode is `human-capper`: the mode becomes
+      `human-capper-data`.
+
+      - `true` while the base mode is `parked` or `active`: the deploy fails. It
+      never picks a mode silently.
+
+      - Off again: set that one variable to `false` and deploy. Start a new
+      Deploy run: "Re-run failed jobs" on an old one can reuse the old choice.
+      The docs say so next to the turn-off steps and the emergency stop. **The
+      variable only takes effect on a deploy.** Between deploys, the automatic
+      stop is WORK-2026121119's budget stop. The P0 containment workflow
+      restarts only the API and does not stop the ingestor. For anything urgent,
+      use the emergency stop below.
+
+
+      **Results are off until a second decision (PM, 2026-12-15).** The
+      free-plan capture was dropped, so the first real SGO data arrives in this
+      mode, and every NBA, NHL and NFL team must match SGO's ids before anything
+      settles from it (Griff chose those three leagues, 2026-12-16). The mode
+      writes `UNIT_TALK_INGESTOR_SKIP_RESULTS=true`: the ingestor then requests
+      and saves no results and starts no grading. Only the repository variable
+      `UNIT_TALK_SGO_RESULTS_ENABLED`, when it is exactly `true`, writes
+      `false`. A missing or odd value means no results. SGO's team ids are still
+      collected, because they come with the odds.
+
+
+      **Third variable, for alarms only.** `PROVIDER_INGESTION_POSTURE` tells
+      the freshness monitors what to expect. If it is `parked` while ingestion
+      runs, fresh data is reported as CRITICAL. If it is `active` or unset after
+      ingestion stops, stale data is. It never starts or stops ingestion. The
+      verify job refuses the new mode while it is `parked`.
+
+
+      Leagues and limits come from repository variables, not secrets, so they
+      show in the deploy log: `UNIT_TALK_INGESTOR_LEAGUES`,
+      `UNIT_TALK_INGESTOR_POLL_MS`, and the WORK-2026121119 contract below
+      (ut-presentation, 2026-12-15; final unless the PM changes that order, see
+      `WORK-2026121119-recheck-2026-12-15.md`).
+
+
+      | Variable | Valid value |
+
+      |---|---|
+
+      | `UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE` | positive whole number not
+      above the hourly value, or `unlimited` |
+
+      | `UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR` | positive whole number, not above
+      the daily value |
+
+      | `UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY` | positive whole number |
+
+      | `UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR` | positive whole number, not above
+      the daily value |
+
+      | `UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY` | positive whole number |
+
+      | `UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH` | positive whole number, or
+      `unlimited` |
+
+      | `UNIT_TALK_SGO_BUDGET_HEADROOM` (optional, default 0.7) | above 0 and
+      below the stop fraction |
+
+      | `UNIT_TALK_SGO_STOP_FRACTION` (optional, default 0.8) | above 0, up to
+      0.8 |
+
+      | `UNIT_TALK_SGO_STOP_CLEAR_ID` (optional) | id of the one recorded stop
+      to clear; passed through when set |
+
+
+      The six MAX values are required. A blank share means its default, and the
+      two shares are compared after defaults apply, so setting only the stop
+      fraction to 0.7 or less is refused. A share that is set but invalid is
+      refused, never replaced by the default. Startup also refuses more SGO keys
+      than the reduced requests per minute. The verify job does not repeat that
+      check, because it could never fire: the deploy passes at most two keys,
+      and the validator already requires at least 2 requests a minute. The MAX
+      values are the account's real limits, because the ingestor applies the
+      headroom itself. Each object limit times the headroom must be at least 100
+      (one full page), and the minute and hour request limits times the headroom
+      at least 2. The daily object limit is not compared with the monthly one:
+      small SGO plans really have a monthly limit below the daily ceiling, so
+      that check would refuse real numbers.
+
+
+      This mode never sets `UNIT_TALK_PROVIDER_OFFER_STAGING_MODE`. After
+      WORK-2026121522 the ingestor refuses to start when it is set to anything
+      but `off`. On `main` at `e6d75d552`, nothing in `deploy.yml` or `deploy/`
+      sets it.
+
+
+      **Storage limits (PM, 2026-12-15).**
+      `UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES` (default 45000000000, which is
+      also the maximum) and `UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES` (default
+      4000000000, maximum 6000000000) are optional whole numbers of bytes. Unset
+      writes nothing, so the ingestor's defaults apply. An invalid value refuses
+      the deploy. They are checked by WORK-2026121518's `resolveStorageLimits`,
+      so this lane merges after 1518.
+
+
+      **Alert webhook.** The mode also requires the existing secret
+      `UNIT_TALK_OPS_ALERT_WEBHOOK_URL` to be non-empty. `deploy.yml` already
+      writes it to the container, but falls back to an empty value.
+      WORK-2026121119, in the version now being prepared, refuses to start SGO
+      ingestion without it (ut-presentation, 2026-12-15). The check reports only
+      present or missing and never prints the value. The secret itself is
+      Griff's; this order does not read or change it.
+
+
+      ## What reads the mode at runtime
+
+
+      The API knows only `SYNDICATE_MACHINE_ENABLED`, so this mode looks
+      `parked` to it. No API change is needed.
+
+
+      **Stays off** (`apps/api/src/scheduler-policy.ts`, `parked-disabled`):
+      board-scan, candidate-scoring, ranked-selection, board-construction,
+      board-pick-writer, candidate-pick-scanner. `system-pick-scanner` is
+      eligible in every mode and is off only because `deploy.yml` never writes
+      `SYSTEM_PICK_SCANNER_ENABLED`. The new mode writes `false` explicitly for
+      it and for `BOARD_PICK_WRITER_ENABLED`, and production readiness asserts
+      both.
+
+
+      **Already runs in every mode, so nothing for grading needs active mode:**
+      grading cron (`UNIT_TALK_GRADING_CRON_AUTORUN=true` always),
+      closing-line-recovery, market-universe-materializer,
+      line-movement-detector, participant-enrichment, recap, trial-expiry,
+      model-health-scanner.
+
+
+      **Behaviour that changes once data flows:**
+
+
+      1. **Only once results are turned on:** the ingestor triggers `POST
+      /api/grading/run` after each cycle, on top of the cron, and picks can then
+      settle from new provider results. With results off it does neither, but
+      the cron still runs, as in every mode, and can settle an open pick from a
+      result stored earlier. The stored-results check in the activation steps
+      looks for that. Recaps stay stopped by the kill switches (`official-picks`
+      and `human-capper-recaps`).
+
+      2. `UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK=true` has no effect with
+      scheduling off: the runner applies it only in `peak`
+      (`ingestor-runner.ts:293`). Game-line requests then cover all books, so
+      the limits must be sized for all books.
+
+      3. With scheduling off the cadence is `UNIT_TALK_INGESTOR_POLL_MS`, which
+      `deploy.yml` does not write today (code default 300 s).
+
+      4. Unset leagues means **all four** supported leagues
+      (`parseConfiguredLeagues`), so an empty value must fail the deploy. After
+      WORK-2026121119 the ingestor also refuses to start on an empty value when
+      SGO is configured and autorun is on.
+
+      5. `ingestor-staleness-alert.yml` already runs live every 5 minutes with
+      `SYSTEM_PICKS_ENABLED=false` and member channels off. Fresh odds would
+      start real line-movement posts in the canary channel. Objective 6 keeps
+      them off.
+
+
+      ## Hazards to settle before activation
+
+
+      - **Retention can drop unarchived history.** `runIngestorCycles` runs the
+      history retention job (7 days) whenever its loop ends
+      (`ingestor-runner.ts:494`). Today the loop never ends in production. A
+      budget stop that returned from it would trigger the job, and one that
+      threw would restart the container. WORK-2026121119 (amended order
+      `006777518`, registration pending a recheck) closes this: retention will
+      run only when `UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED` is exactly
+      `true`, and is off by default. This mode writes it as `false`, and no mode
+      ever writes `true`. Nobody should enable it yet: ut-presentation reports
+      that the job calls `list_provider_offer_history_partition_dates`, which is
+      missing from the baseline schema, and would then drop partitions without
+      summarising them.
+
+      - **An older image would ingest without the limits or that guard.**
+      `deploy.yml` accepts any `image_tag`. The mode must refuse an image
+      without both (objective 4), and a rollback to one must leave ingestion off
+      (objective 7).
+
+      - **`docs/05_operations/SGO_REACTIVATION_GATE.md`** lists storage,
+      retention and archive conditions (A to D) for heavy ingestion. Which of
+      them block a bounded seven-day NBA trial is Griff's decision;
+      ut-db-remediation is preparing that list. This order changes none of the
+      gate's requirements, and I did not re-measure any of them.
+
+
+      ## Emergency stop (to be documented)
+
+
+      Run on the production host by Griff, after checking that no Deploy run is
+      in progress:
+
+
+      ```bash
+
+      cd <deploy path>
+
+      export UNIT_TALK_IMAGE_TAG="$(cat .unit-talk-release)"
+
+      docker compose stop ingestor
+
+      sed -i
+      's/^UNIT_TALK_INGESTOR_AUTORUN=.*/UNIT_TALK_INGESTOR_AUTORUN=false/'
+      .env.production
+
+      docker compose rm -f ingestor
+
+      ```
+
+
+      Then set the repository variable `UNIT_TALK_SGO_INGESTION_ENABLED` to
+      `false`.
+
+
+      Why each part is needed:
+
+
+      - `stop` ends provider calls at once.
+
+      - The file edit means anything that recreates the container starts it with
+      ingestion off.
+
+      - `rm` matters because `ops-fix-ingestor-api-key.yml` runs `docker compose
+      restart ingestor`, which would start the old container with its old
+      settings.
+
+      - The variable matters because every deploy rewrites `.env.production`
+      from it.
+
+
+      Confirm it stopped: `docker ps -a --filter
+      label=com.docker.compose.service=ingestor` lists nothing, and `grep
+      'UNIT_TALK_INGESTOR_AUTORUN=' .env.production` prints exactly one line,
+      ending in `false`.
+
+
+      Confirm it stays stopped: repeat both after a host restart. After a deploy
+      the container exists again, so check that `docker compose exec -T ingestor
+      printenv UNIT_TALK_INGESTOR_AUTORUN` prints `false`, and that no new
+      `ingestor.cycle` run appears in `system_runs`.
+
+
+      ut-db-remediation ran these commands on a disposable compose project on
+      2026-12-15 and they worked.
+
+
+      ## Activation and shutdown steps (to be documented)
+
+
+      Nothing here is authorized by this order.
+
+
+      **Going live takes two deploys of the same commit (PM, 2026-12-15).** The
+      check in step 2 is only reliable once WORK-2026121511 is running, and it
+      must come before SGO is turned on. Griff approves steps 1, 2 and 3
+      separately.
+
+
+      **Once, just before deploy A: look for picks the new code could settle on
+      an old game.** The grading timer runs every 5 minutes, so it can settle a
+      pick right after the deploy, before step 2. This is a production read, and
+      Griff approves it separately from step 2. Run these three exact texts in
+      one sitting, in this order:
+
+
+      - `WORK-2026121520-stored-results-check-v3.sql` (checksum in step 2). Here
+      it shows that the read worked: `open_picks` and `games_with_results` say
+      what it saw. Its counts may be above 0 at this point.
+
+      - `WORK-2026121520-stored-results-list.sql` (checksum in step 2). Before
+      deploy A it shows what WORK-2026121511 could settle from results already
+      stored. This is an extra use that its header does not mention.
+
+      - `WORK-2026121511-undated-picks-list.sql`, sha256
+      `b9c964affc5fd7b29d495470a8d146b19d6b568426991d436ed871e25269c2bc`. It
+      lists open picks that carry a game id but no date of their own.
+
+
+      An error or a timeout is never a 0. The check and the undated list always
+      return a row, so no row from either is a failed read. The stored-results
+      list returns no rows when it finds nothing, which counts only if the check
+      before it returned its row. If the check shows 0 for `open_picks` or
+      `games_with_results`, treat all three as failed reads until someone has
+      explained why. Griff sees the lists before deploy A. Picks without a date
+      that are tied to an older game are settled by hand first, as
+      WORK-2026121511 requires. Nobody runs
+      `scripts/ops/odds-api-scores-sync.ts` between this and step 2, because it
+      can also store results. It sees one moment. If deploy A is delayed or new
+      picks come in, run all three again; Griff's approval should cover a
+      repeat. This does not replace step 2.
+
+
+      1. **Deploy A, with SGO off.** Deploy all the merged fixes from the
+      release tag, in today's `human-capper` mode, with
+      `UNIT_TALK_SGO_INGESTION_ENABLED` unset or `false`. Verify it. Read the
+      server's memory and CPU count from the end of the "Reclaim superseded
+      release images" log, and check the ingestor's memory limit against them
+      before deploy B.
+
+      2. **Stored-results check.** Run
+      `WORK-2026121520-stored-results-check-v3.sql`, sha256
+      `2bbc99a42292d073ee846fa8dcc8eb09fd2fe2c858d03fe024518dbb1fa80814`, right
+      before step 3. It must be that exact text.
+         - `picks_that_could_settle` and `open_picks_with_no_link` must both be 0. No row, an error or a timeout is not a 0.
+         - If either is above 0, stop. List the picks with `WORK-2026121520-stored-results-list.sql`, sha256 `7f3bf0301cbe711a210e6df2364c47e890876fc8e6ececce163ca11715236013`, once Griff has approved it. Treat a pick with `no_link = true` as one that could settle, even when `could_settle` is false. WORK-2026121526 then goes live before SGO does: merge it, then repeat steps 1 and 2 on the new commit. If a count is still above 0 after that, step 3 waits until Griff has seen the list and decided.
+         - It sees one moment. If step 3 is delayed or new picks come in, run it again.
+      3. **Deploy B, data-only mode on.** Save the new SGO key over the old one
+      (every deploy, A included, stops if no key is saved). Save the leagues
+      (`NBA,NHL,NFL`, Griff, 2026-12-16), poll interval and limits; set
+      `PROVIDER_INGESTION_POSTURE` to `active`; leave
+      `UNIT_TALK_LINE_ALERTS_LIVE` and `UNIT_TALK_SGO_RESULTS_ENABLED` unset;
+      set `UNIT_TALK_SGO_INGESTION_ENABLED` to `true`. Start a new Deploy run
+      from the same tag as step 1.
+         - **Line alerts, before this deploy:** confirm that this order is on `main`, that `UNIT_TALK_LINE_ALERTS_LIVE` is unset, and that the latest "Run one alerting pass" log says `line-movement alerts: ALERT_DRY_RUN=true`.
+         - **Line alerts, after it:** in the first scheduled pass after odds arrive, the log must show `"persisted":0` and `"notified":0`, with `"evaluatedGroups"` above 0. If it saved or posted anything, treat it as a fault and tell the PM.
+         - **No odds may be collected before this order has merged,** not even for a test of one cycle (PM, 2026-12-16).
+      4. **Day-one checks,** for each league that is on, including that all its
+      teams match SGO's ids: 30 NBA, 32 NHL, 32 NFL.
+
+
+      What changes between A and B: only settings, with the same commit and the
+      same image tag. The images themselves are built again, because the
+      workflow always builds. The code and locked packages are the same, but the
+      base image (`node:22-alpine`) is not pinned, so it could have had an
+      update in between.
+
+
+      **Between A and B nothing starts SGO by itself.** Ingestion is off in
+      `human-capper` mode, and no scheduled job calls SGO. By hand, people must
+      not:
+
+
+      - set `UNIT_TALK_SGO_INGESTION_ENABLED` to `true` before the check passes,
+      because any deploy after that turns SGO on;
+
+      - run the "Ingestor Scheduled Run" workflow, which runs two cycles outside
+      the production server. Today's code refuses it, because it passes no
+      leagues or limits, but a run from an older branch would not;
+
+      - run any script that calls SGO, such as the historical backfill, the
+      replay scripts or `pnpm ingestor:sgo-status`, or start the ingestor
+      anywhere else.
+
+
+      **Until WORK-2026121526 is live,** nobody runs `pnpm
+      results:odds-api-scores`, `scripts/seed-game-result.ts` or any results
+      backfill, because those can store new results.
+
+
+      **Expected during the trial:** about one ops message a day, from the
+      Grading Staleness Check (scheduled for 06:00 UTC, 1 AM ET), titled
+      "Service Alert". Only the two run counts, the minutes and the status may
+      differ: `[grading-alert] 2 of 2 grading.run(s) in the last 24h completed
+      with 0 picks graded. Last run was 5m ago (status: failed). Possible cause:
+      no settled game results, no eligible picks, or upstream blockage.` Any
+      other `[grading-alert]` text is not expected and needs a look. This text
+      does not say why nothing was graded, so a run that failed with errors
+      reads the same.
+
+
+      **Turning results on (its own decision by Griff):** after the day-one
+      checks pass, raise `INGESTOR_ALERT_RESULTS_THRESHOLD_MINUTES` from its
+      default of 60 (1440 is suggested, because results arrive only when games
+      finish), set `UNIT_TALK_SGO_RESULTS_ENABLED` to `true` and deploy **within
+      about 40 hours of the first game's start**. The ingestor only asks for
+      results of games that started in the last 48 hours, and its first request
+      comes after the deploy. Older ones are never collected, so settle those
+      picks by hand.
+
+
+      **After the trial:** set `UNIT_TALK_SGO_INGESTION_ENABLED` to `false` and
+      deploy; confirm ingestion stopped; then return
+      `PROVIDER_INGESTION_POSTURE` to `parked`. Fresh rows are reported as
+      CRITICAL under `parked`, so expect that until the last ones age past the
+      threshold.
+
+
+      **Turning line-movement alerts on later** is its own decision for Griff,
+      and the alert fixes in `BEFORE-SCANNING-AND-ALERTS.md` must be done first.
+      There is no backlog, because nothing is saved while alerts are off. The
+      first live pass still posts the moves it finds at that moment, as any live
+      pass does.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121520.md`
+
+      - `.github/workflows/deploy.yml` (singleton)
+
+      - `.github/workflows/ingestor-staleness-alert.yml` (same singleton)
+
+      - `deploy/rollback.sh`
+
+      - `scripts/ci/deploy-parked-mode.test.ts`
+
+      - `scripts/ci/deploy-config-rollback.test.ts`
+
+      - `scripts/ci/ingestor-alert-wiring.test.ts`
+
+      - `scripts/ingestor-alert-check.ts` (objectives 6 and 11)
+
+      - `scripts/ingestor-alert-check.test.ts` (objectives 6 and 11, and one
+      assertion pins the old fixed `ALERT_DRY_RUN`)
+
+      - `docs/05_operations/RUNTIME_MODE_REF.md`
+
+      - `docs/05_operations/INGESTOR_RUNTIME_SUPERVISION.md` (emergency stop)
+
+      - `docs/05_operations/SGO_REACTIVATION_GATE.md` (pointer only, no
+      requirement changes)
+
+      - `docs/06_status/proof/WORK-2026121520/**`
+
+
+      Checked, no change expected: `scripts/deploy-check.ts` and its test (they
+      check that autorun is present and not single-cycle, not the mode),
+      `staging-deploy.yml`, `ingestor-scheduled-run.yml` (dispatch only, but it
+      runs two cycles on production credentials and can then reach the retention
+      job today; ut-presentation is raising that with the PM separately), the
+      API scheduler policy.
+
+
+      ## Not in scope
+
+
+      Ingestor code (WORK-2026121119 and WORK-2026121518, which now carries the
+      limit on saved reply files), choosing limits or a plan, kill switches,
+      containment values, `active` mode, the P0 containment workflow.
+
+
+      ## Settled by the PM, 2026-12-15
+
+
+      1. `active` mode keeps failing closed without limits, and after
+      WORK-2026121119 without leagues too. This order does not change it.
+
+      2. The rollback guard is in scope (objective 7).
+
+      3. Every rollback turns ingestion off, with no exception for active mode.
+
+      4. Line-movement alerts are dry-run by default, and save nothing while off
+      (2026-12-16), and the posture variable is part of the activation and
+      shutdown steps.
+
+      5. "Set one variable, then deploy" is accepted as the off switch for the
+      trial, with the documented emergency stop.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121520.md
+    title: WORK-2026121520 — `human-capper-data` deploy mode, human-capper plus
+      bounded SGO ingestion
+    description: >-
+      # WORK-2026121520 — `human-capper-data` deploy mode, human-capper plus
+      bounded SGO ingestion
+
+
+      Tier: T1 · Lane type: governance (runtime deploy config) · Executor:
+      claude
+
+
+      Status: APPROVED TO REGISTER by the PM on 2026-12-15, amended the same day
+      with the PM's changes. Registering it admits nothing: the lane still needs
+      Griff's own singleton approval. Nothing was deployed, and no secret or
+      variable was changed.
+
+      Read against `origin/main` `8647d11ee`. Line numbers are from that commit.
+
+      The id was free on 2026-12-15 in fetched `origin` branches, the last 100
+      PR titles and WSL control. Re-check at registration.
+
+
+      ## Griff decisions this order needs
+
+
+      1. **Merging it.** It adds a deploy mode that can start ingestion while
+      containment is mandated (CLAUDE.md reserved item 6). The mode is off when
+      merged, but the capability is new.
+
+      2. **Turning it on.** Takes two deploys with a read-only production check
+      between them; each of the three needs its own approval (see the activation
+      steps). It also needs the SGO plan (item 3), the limit values that follow
+      from it, lifting the "no provider unparking" hold, and a `deploy.yml`
+      dispatch (item 8). None of these are part of this lane.
+
+      3. **Turning results on.** A separate decision, after the first day's
+      checks pass. Also not part of this lane.
+
+
+      ## Depends on
+
+
+      - **WORK-2026121119 merged, with final variable names.** It supplies the
+      limits, and the guard that a budget stop never runs history retention. On
+      2026-12-15 it was a prepared order on its own branch, with no lane or PR
+      found.
+
+      - The `.github/workflows/` singleton, which #1933 holds until it merges
+      and closes. Griff must approve the singleton for this lane himself.
+
+
+      ## What the mode is
+
+
+      | Setting | parked | human-capper | **human-capper-data** | active |
+
+      |---|---|---|---|---|
+
+      | `SYNDICATE_MACHINE_ENABLED` | false | false | **false** | true |
+
+      | `UNIT_TALK_INGESTOR_AUTORUN` | false | false | **true** | true |
+
+      | `UNIT_TALK_INGESTOR_SCHEDULING_ENABLED` | false | false | **false** |
+      true |
+
+      | `UNIT_TALK_INGESTOR_LEAGUES` | not written | not written | **required,
+      explicit** | not written |
+
+      | `UNIT_TALK_INGESTOR_POLL_MS` | not written | not written | **required,
+      explicit** | not written |
+
+      | WORK-2026121119 limits | not written | not written | **required** | not
+      written, so it refuses to start |
+
+      | `UNIT_TALK_INGESTOR_SKIP_RESULTS` | not written | not written |
+      **true**, unless results are turned on | not written |
+
+      | `UNIT_TALK_WORKER_AUTORUN` | false | true | **true** | true |
+
+      | `UNIT_TALK_ENABLED_TARGETS` | none | official-picks | **official-picks**
+      | secret |
+
+      | Human-capper delivery posture | false | true | **true** | false |
+
+
+      Delivery is identical to human-capper: same single target, same refusal of
+      a shared `discord:official-picks` mapping, and the same database kill
+      switches, which this order does not touch.
+
+
+      ## Turning it on and off
+
+
+      The mode has one on/off repository variable:
+      `UNIT_TALK_SGO_INGESTION_ENABLED` (no clash, confirmed by
+      ut-presentation). It stays in the deploy logic and is not written to any
+      container, where it would look like a live switch.
+
+
+      - Unset, empty or `false`: today's behaviour, unchanged. Any value other
+      than `true`, `false` or empty fails the deploy.
+
+      - `true` while the base mode is `human-capper`: the mode becomes
+      `human-capper-data`.
+
+      - `true` while the base mode is `parked` or `active`: the deploy fails. It
+      never picks a mode silently.
+
+      - Off again: set that one variable to `false` and deploy. Start a new
+      Deploy run: "Re-run failed jobs" on an old one can reuse the old choice.
+      The docs say so next to the turn-off steps and the emergency stop. **The
+      variable only takes effect on a deploy.** Between deploys, the automatic
+      stop is WORK-2026121119's budget stop. The P0 containment workflow
+      restarts only the API and does not stop the ingestor. For anything urgent,
+      use the emergency stop below.
+
+
+      **Results are off until a second decision (PM, 2026-12-15).** The
+      free-plan capture was dropped, so the first real SGO data arrives in this
+      mode, and every NBA, NHL and NFL team must match SGO's ids before anything
+      settles from it (Griff chose those three leagues, 2026-12-16). The mode
+      writes `UNIT_TALK_INGESTOR_SKIP_RESULTS=true`: the ingestor then requests
+      and saves no results and starts no grading. Only the repository variable
+      `UNIT_TALK_SGO_RESULTS_ENABLED`, when it is exactly `true`, writes
+      `false`. A missing or odd value means no results. SGO's team ids are still
+      collected, because they come with the odds.
+
+
+      **Third variable, for alarms only.** `PROVIDER_INGESTION_POSTURE` tells
+      the freshness monitors what to expect. If it is `parked` while ingestion
+      runs, fresh data is reported as CRITICAL. If it is `active` or unset after
+      ingestion stops, stale data is. It never starts or stops ingestion. The
+      verify job refuses the new mode while it is `parked`.
+
+
+      Leagues and limits come from repository variables, not secrets, so they
+      show in the deploy log: `UNIT_TALK_INGESTOR_LEAGUES`,
+      `UNIT_TALK_INGESTOR_POLL_MS`, and the WORK-2026121119 contract below
+      (ut-presentation, 2026-12-15; final unless the PM changes that order, see
+      `WORK-2026121119-recheck-2026-12-15.md`).
+
+
+      | Variable | Valid value |
+
+      |---|---|
+
+      | `UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE` | positive whole number not
+      above the hourly value, or `unlimited` |
+
+      | `UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR` | positive whole number, not above
+      the daily value |
+
+      | `UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY` | positive whole number |
+
+      | `UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR` | positive whole number, not above
+      the daily value |
+
+      | `UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY` | positive whole number |
+
+      | `UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH` | positive whole number, or
+      `unlimited` |
+
+      | `UNIT_TALK_SGO_BUDGET_HEADROOM` (optional, default 0.7) | above 0 and
+      below the stop fraction |
+
+      | `UNIT_TALK_SGO_STOP_FRACTION` (optional, default 0.8) | above 0, up to
+      0.8 |
+
+      | `UNIT_TALK_SGO_STOP_CLEAR_ID` (optional) | id of the one recorded stop
+      to clear; passed through when set |
+
+
+      The six MAX values are required. A blank share means its default, and the
+      two shares are compared after defaults apply, so setting only the stop
+      fraction to 0.7 or less is refused. A share that is set but invalid is
+      refused, never replaced by the default. Startup also refuses more SGO keys
+      than the reduced requests per minute. The verify job does not repeat that
+      check, because it could never fire: the deploy passes at most two keys,
+      and the validator already requires at least 2 requests a minute. The MAX
+      values are the account's real limits, because the ingestor applies the
+      headroom itself. Each object limit times the headroom must be at least 100
+      (one full page), and the minute and hour request limits times the headroom
+      at least 2. The daily object limit is not compared with the monthly one:
+      small SGO plans really have a monthly limit below the daily ceiling, so
+      that check would refuse real numbers.
+
+
+      This mode never sets `UNIT_TALK_PROVIDER_OFFER_STAGING_MODE`. After
+      WORK-2026121522 the ingestor refuses to start when it is set to anything
+      but `off`. On `main` at `e6d75d552`, nothing in `deploy.yml` or `deploy/`
+      sets it.
+
+
+      **Storage limits (PM, 2026-12-15).**
+      `UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES` (default 45000000000, which is
+      also the maximum) and `UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES` (default
+      4000000000, maximum 6000000000) are optional whole numbers of bytes. Unset
+      writes nothing, so the ingestor's defaults apply. An invalid value refuses
+      the deploy. They are checked by WORK-2026121518's `resolveStorageLimits`,
+      so this lane merges after 1518.
+
+
+      **Alert webhook.** The mode also requires the existing secret
+      `UNIT_TALK_OPS_ALERT_WEBHOOK_URL` to be non-empty. `deploy.yml` already
+      writes it to the container, but falls back to an empty value.
+      WORK-2026121119, in the version now being prepared, refuses to start SGO
+      ingestion without it (ut-presentation, 2026-12-15). The check reports only
+      present or missing and never prints the value. The secret itself is
+      Griff's; this order does not read or change it.
+
+
+      ## What reads the mode at runtime
+
+
+      The API knows only `SYNDICATE_MACHINE_ENABLED`, so this mode looks
+      `parked` to it. No API change is needed.
+
+
+      **Stays off** (`apps/api/src/scheduler-policy.ts`, `parked-disabled`):
+      board-scan, candidate-scoring, ranked-selection, board-construction,
+      board-pick-writer, candidate-pick-scanner. `system-pick-scanner` is
+      eligible in every mode and is off only because `deploy.yml` never writes
+      `SYSTEM_PICK_SCANNER_ENABLED`. The new mode writes `false` explicitly for
+      it and for `BOARD_PICK_WRITER_ENABLED`, and production readiness asserts
+      both.
+
+
+      **Already runs in every mode, so nothing for grading needs active mode:**
+      grading cron (`UNIT_TALK_GRADING_CRON_AUTORUN=true` always),
+      closing-line-recovery, market-universe-materializer,
+      line-movement-detector, participant-enrichment, recap, trial-expiry,
+      model-health-scanner.
+
+
+      **Behaviour that changes once data flows:**
+
+
+      1. **Only once results are turned on:** the ingestor triggers `POST
+      /api/grading/run` after each cycle, on top of the cron, and picks can then
+      settle from new provider results. With results off it does neither, but
+      the cron still runs, as in every mode, and can settle an open pick from a
+      result stored earlier. The stored-results check in the activation steps
+      looks for that. Recaps stay stopped by the kill switches (`official-picks`
+      and `human-capper-recaps`).
+
+      2. `UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK=true` has no effect with
+      scheduling off: the runner applies it only in `peak`
+      (`ingestor-runner.ts:293`). Game-line requests then cover all books, so
+      the limits must be sized for all books.
+
+      3. With scheduling off the cadence is `UNIT_TALK_INGESTOR_POLL_MS`, which
+      `deploy.yml` does not write today (code default 300 s).
+
+      4. Unset leagues means **all four** supported leagues
+      (`parseConfiguredLeagues`), so an empty value must fail the deploy. After
+      WORK-2026121119 the ingestor also refuses to start on an empty value when
+      SGO is configured and autorun is on.
+
+      5. `ingestor-staleness-alert.yml` already runs live every 5 minutes with
+      `SYSTEM_PICKS_ENABLED=false` and member channels off. Fresh odds would
+      start real line-movement posts in the canary channel. Objective 6 keeps
+      them off.
+
+
+      ## Hazards to settle before activation
+
+
+      - **Retention can drop unarchived history.** `runIngestorCycles` runs the
+      history retention job (7 days) whenever its loop ends
+      (`ingestor-runner.ts:494`). Today the loop never ends in production. A
+      budget stop that returned from it would trigger the job, and one that
+      threw would restart the container. WORK-2026121119 (amended order
+      `006777518`, registration pending a recheck) closes this: retention will
+      run only when `UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED` is exactly
+      `true`, and is off by default. This mode writes it as `false`, and no mode
+      ever writes `true`. Nobody should enable it yet: ut-presentation reports
+      that the job calls `list_provider_offer_history_partition_dates`, which is
+      missing from the baseline schema, and would then drop partitions without
+      summarising them.
+
+      - **An older image would ingest without the limits or that guard.**
+      `deploy.yml` accepts any `image_tag`. The mode must refuse an image
+      without both (objective 4), and a rollback to one must leave ingestion off
+      (objective 7).
+
+      - **`docs/05_operations/SGO_REACTIVATION_GATE.md`** lists storage,
+      retention and archive conditions (A to D) for heavy ingestion. Which of
+      them block a bounded seven-day NBA trial is Griff's decision;
+      ut-db-remediation is preparing that list. This order changes none of the
+      gate's requirements, and I did not re-measure any of them.
+
+
+      ## Objective
+
+
+      1. `deploy.yml` verify job: derive the mode as above. In the new mode,
+      refuse unless leagues are a non-empty subset of NBA, NFL, MLB, NHL, the
+      poll interval is a positive integer, and every required WORK-2026121119
+      variable is present and valid, including the cross-checks in the variable
+      table, and the alert webhook secret is non-empty. Log the resolved values,
+      except the webhook, which is logged only as present or missing.
+
+      2. Canary and production env writers: add the case arm and write the
+      settings in the table. Every `= "human-capper"` branch covers both modes:
+      target pinning, shared-mapping refusal and delivery posture.
+
+      3. Canary and production readiness: add the case arms. Production also
+      asserts, by `printenv` and by `docker inspect`, the leagues, poll
+      interval, limits and the three explicit `false` flags (system-pick
+      scanner, board-pick writer, history retention). In every other mode it
+      still asserts ingestion off or on exactly as today. A healthy ingestor
+      container does not prove that data is flowing, because a budget-stopped
+      one stays alive and healthy. Readiness therefore claims configuration
+      only, and the docs name the checks for real flow: new `ingestor.cycle`
+      runs, and no `ingestor.budget_stop` row. After a hard kill, a redeployed
+      ingestor can wait up to 5 minutes for the old process's lease, healthy but
+      making no SGO requests, so the docs say to wait that long before judging.
+
+      4. Refuse the new mode unless the image carries WORK-2026121119's limits
+      and retention guard. Every image is built from the workflow's own commit,
+      whatever `image_tag` says, so: refuse an `image_tag` that is not empty and
+      not that commit, refuse a commit without the retention guard, and check
+      the limits by running that commit's own validator
+      (`resolveSgoUsagePolicy`), so the gate cannot drift from what the
+      container enforces.
+
+      5. Every unknown mode still hits `*)` and fails.
+
+      6. **Line-movement alerts stay off during the trial.** In
+      `ingestor-staleness-alert.yml`, `ALERT_DRY_RUN` is fixed to `'false'`
+      today. Make it `'true'` unless a new variable,
+      `UNIT_TALK_LINE_ALERTS_LIVE`, is exactly `true`. Until then the pass runs
+      and records its run, but saves no line move and posts none (PM,
+      2026-12-16). Saved moves could be wrong, because the pass reads only the
+      newest 10,000 prices and one full NBA round saves more. This changes
+      today's default, so the merge summary for Griff must say so. It takes
+      effect when this order merges, not at a deploy, because the workflow runs
+      from `main`. The freshness alarms are a separate job and stay live. Member
+      channels stay off as now.
+
+      7. **A rollback leaves SGO ingestion off.** `deploy/rollback.sh` can
+      restore an environment file with ingestion on, or keep the current one
+      when no snapshot exists. After that step, and before containers start, set
+      `UNIT_TALK_INGESTOR_AUTORUN=false`, whatever mode the restored file says.
+      There is no exception for active mode, because a restored active-mode file
+      could pair with an image that has no limits. The rest of the file is
+      restored as today. The script prints clearly that ingestion was turned
+      off, and that the GitHub variable must be set to `false` or the next
+      deploy turns it back on. It must never block the API or worker: if the
+      edit fails, the rollback starts every other service, leaves the ingestor
+      stopped, and says so.
+
+      8. **Document the emergency stop** (next section) in
+      `INGESTOR_RUNTIME_SUPERVISION.md`. Documentation only, no workflow.
+
+      9. **Results stay off** unless `UNIT_TALK_SGO_RESULTS_ENABLED` is exactly
+      `true`. Both env writers write the setting, production readiness proves it
+      in the container both ways, and no other mode writes it. The choice passes
+      between jobs as `skip` or `collect`, never `true` or `false`, because
+      GitHub blanks a job output that contains a secret's value.
+
+      10. **Moved to WORK-2026121518 (PM, 2026-12-15, later): the limit on saved
+      SGO reply files.** A governance lane may not change `apps/`. This order
+      keeps only the sentence about it in `INGESTOR_RUNTIME_SUPERVISION.md`,
+      which is true because 1518 merges first.
+
+      11. **No false alarm while results are off (PM, 2026-12-15).** The
+      ingestor monitor alerts when results are over an hour old. While
+      `UNIT_TALK_SGO_INGESTION_ENABLED` is exactly `true` and
+      `UNIT_TALK_SGO_RESULTS_ENABLED` is not, it skips that one check and says
+      so in its log. Odds, cycle and alert-system checks stay as strict as now,
+      and so does every check in any other mode or under the `parked` posture.
+
+      12. **The deploy prints the server's size (PM, 2026-12-16).** No doc or
+      deploy log has the server's memory or CPU count, and container limits are
+      set against them. The last promote step already prints disk space. Right
+      after that line it also prints total and available memory and the CPU
+      count. Print only: nothing reads the values, and a missing or failing
+      command can't fail the deploy.
+
+
+      ## Emergency stop (to be documented)
+
+
+      Run on the production host by Griff, after checking that no Deploy run is
+      in progress:
+
+
+      ```bash
+
+      cd <deploy path>
+
+      export UNIT_TALK_IMAGE_TAG="$(cat .unit-talk-release)"
+
+      docker compose stop ingestor
+
+      sed -i
+      's/^UNIT_TALK_INGESTOR_AUTORUN=.*/UNIT_TALK_INGESTOR_AUTORUN=false/'
+      .env.production
+
+      docker compose rm -f ingestor
+
+      ```
+
+
+      Then set the repository variable `UNIT_TALK_SGO_INGESTION_ENABLED` to
+      `false`.
+
+
+      Why each part is needed:
+
+
+      - `stop` ends provider calls at once.
+
+      - The file edit means anything that recreates the container starts it with
+      ingestion off.
+
+      - `rm` matters because `ops-fix-ingestor-api-key.yml` runs `docker compose
+      restart ingestor`, which would start the old container with its old
+      settings.
+
+      - The variable matters because every deploy rewrites `.env.production`
+      from it.
+
+
+      Confirm it stopped: `docker ps -a --filter
+      label=com.docker.compose.service=ingestor` lists nothing, and `grep
+      'UNIT_TALK_INGESTOR_AUTORUN=' .env.production` prints exactly one line,
+      ending in `false`.
+
+
+      Confirm it stays stopped: repeat both after a host restart. After a deploy
+      the container exists again, so check that `docker compose exec -T ingestor
+      printenv UNIT_TALK_INGESTOR_AUTORUN` prints `false`, and that no new
+      `ingestor.cycle` run appears in `system_runs`.
+
+
+      ut-db-remediation ran these commands on a disposable compose project on
+      2026-12-15 and they worked.
+
+
+      ## Activation and shutdown steps (to be documented)
+
+
+      Nothing here is authorized by this order.
+
+
+      **Going live takes two deploys of the same commit (PM, 2026-12-15).** The
+      check in step 2 is only reliable once WORK-2026121511 is running, and it
+      must come before SGO is turned on. Griff approves steps 1, 2 and 3
+      separately.
+
+
+      **Once, just before deploy A: look for picks the new code could settle on
+      an old game.** The grading timer runs every 5 minutes, so it can settle a
+      pick right after the deploy, before step 2. This is a production read, and
+      Griff approves it separately from step 2. Run these three exact texts in
+      one sitting, in this order:
+
+
+      - `WORK-2026121520-stored-results-check-v3.sql` (checksum in step 2). Here
+      it shows that the read worked: `open_picks` and `games_with_results` say
+      what it saw. Its counts may be above 0 at this point.
+
+      - `WORK-2026121520-stored-results-list.sql` (checksum in step 2). Before
+      deploy A it shows what WORK-2026121511 could settle from results already
+      stored. This is an extra use that its header does not mention.
+
+      - `WORK-2026121511-undated-picks-list.sql`, sha256
+      `b9c964affc5fd7b29d495470a8d146b19d6b568426991d436ed871e25269c2bc`. It
+      lists open picks that carry a game id but no date of their own.
+
+
+      An error or a timeout is never a 0. The check and the undated list always
+      return a row, so no row from either is a failed read. The stored-results
+      list returns no rows when it finds nothing, which counts only if the check
+      before it returned its row. If the check shows 0 for `open_picks` or
+      `games_with_results`, treat all three as failed reads until someone has
+      explained why. Griff sees the lists before deploy A. Picks without a date
+      that are tied to an older game are settled by hand first, as
+      WORK-2026121511 requires. Nobody runs
+      `scripts/ops/odds-api-scores-sync.ts` between this and step 2, because it
+      can also store results. It sees one moment. If deploy A is delayed or new
+      picks come in, run all three again; Griff's approval should cover a
+      repeat. This does not replace step 2.
+
+
+      1. **Deploy A, with SGO off.** Deploy all the merged fixes from the
+      release tag, in today's `human-capper` mode, with
+      `UNIT_TALK_SGO_INGESTION_ENABLED` unset or `false`. Verify it. Read the
+      server's memory and CPU count from the end of the "Reclaim superseded
+      release images" log, and check the ingestor's memory limit against them
+      before deploy B.
+
+      2. **Stored-results check.** Run
+      `WORK-2026121520-stored-results-check-v3.sql`, sha256
+      `2bbc99a42292d073ee846fa8dcc8eb09fd2fe2c858d03fe024518dbb1fa80814`, right
+      before step 3. It must be that exact text.
+         - `picks_that_could_settle` and `open_picks_with_no_link` must both be 0. No row, an error or a timeout is not a 0.
+         - If either is above 0, stop. List the picks with `WORK-2026121520-stored-results-list.sql`, sha256 `7f3bf0301cbe711a210e6df2364c47e890876fc8e6ececce163ca11715236013`, once Griff has approved it. Treat a pick with `no_link = true` as one that could settle, even when `could_settle` is false. WORK-2026121526 then goes live before SGO does: merge it, then repeat steps 1 and 2 on the new commit. If a count is still above 0 after that, step 3 waits until Griff has seen the list and decided.
+         - It sees one moment. If step 3 is delayed or new picks come in, run it again.
+      3. **Deploy B, data-only mode on.** Save the new SGO key over the old one
+      (every deploy, A included, stops if no key is saved). Save the leagues
+      (`NBA,NHL,NFL`, Griff, 2026-12-16), poll interval and limits; set
+      `PROVIDER_INGESTION_POSTURE` to `active`; leave
+      `UNIT_TALK_LINE_ALERTS_LIVE` and `UNIT_TALK_SGO_RESULTS_ENABLED` unset;
+      set `UNIT_TALK_SGO_INGESTION_ENABLED` to `true`. Start a new Deploy run
+      from the same tag as step 1.
+         - **Line alerts, before this deploy:** confirm that this order is on `main`, that `UNIT_TALK_LINE_ALERTS_LIVE` is unset, and that the latest "Run one alerting pass" log says `line-movement alerts: ALERT_DRY_RUN=true`.
+         - **Line alerts, after it:** in the first scheduled pass after odds arrive, the log must show `"persisted":0` and `"notified":0`, with `"evaluatedGroups"` above 0. If it saved or posted anything, treat it as a fault and tell the PM.
+         - **No odds may be collected before this order has merged,** not even for a test of one cycle (PM, 2026-12-16).
+      4. **Day-one checks,** for each league that is on, including that all its
+      teams match SGO's ids: 30 NBA, 32 NHL, 32 NFL.
+
+
+      What changes between A and B: only settings, with the same commit and the
+      same image tag. The images themselves are built again, because the
+      workflow always builds. The code and locked packages are the same, but the
+      base image (`node:22-alpine`) is not pinned, so it could have had an
+      update in between.
+
+
+      **Between A and B nothing starts SGO by itself.** Ingestion is off in
+      `human-capper` mode, and no scheduled job calls SGO. By hand, people must
+      not:
+
+
+      - set `UNIT_TALK_SGO_INGESTION_ENABLED` to `true` before the check passes,
+      because any deploy after that turns SGO on;
+
+      - run the "Ingestor Scheduled Run" workflow, which runs two cycles outside
+      the production server. Today's code refuses it, because it passes no
+      leagues or limits, but a run from an older branch would not;
+
+      - run any script that calls SGO, such as the historical backfill, the
+      replay scripts or `pnpm ingestor:sgo-status`, or start the ingestor
+      anywhere else.
+
+
+      **Until WORK-2026121526 is live,** nobody runs `pnpm
+      results:odds-api-scores`, `scripts/seed-game-result.ts` or any results
+      backfill, because those can store new results.
+
+
+      **Expected during the trial:** about one ops message a day, from the
+      Grading Staleness Check (scheduled for 06:00 UTC, 1 AM ET), titled
+      "Service Alert". Only the two run counts, the minutes and the status may
+      differ: `[grading-alert] 2 of 2 grading.run(s) in the last 24h completed
+      with 0 picks graded. Last run was 5m ago (status: failed). Possible cause:
+      no settled game results, no eligible picks, or upstream blockage.` Any
+      other `[grading-alert]` text is not expected and needs a look. This text
+      does not say why nothing was graded, so a run that failed with errors
+      reads the same.
+
+
+      **Turning results on (its own decision by Griff):** after the day-one
+      checks pass, raise `INGESTOR_ALERT_RESULTS_THRESHOLD_MINUTES` from its
+      default of 60 (1440 is suggested, because results arrive only when games
+      finish), set `UNIT_TALK_SGO_RESULTS_ENABLED` to `true` and deploy **within
+      about 40 hours of the first game's start**. The ingestor only asks for
+      results of games that started in the last 48 hours, and its first request
+      comes after the deploy. Older ones are never collected, so settle those
+      picks by hand.
+
+
+      **After the trial:** set `UNIT_TALK_SGO_INGESTION_ENABLED` to `false` and
+      deploy; confirm ingestion stopped; then return
+      `PROVIDER_INGESTION_POSTURE` to `parked`. Fresh rows are reported as
+      CRITICAL under `parked`, so expect that until the last ones age past the
+      threshold.
+
+
+      **Turning line-movement alerts on later** is its own decision for Griff,
+      and the alert fixes in `BEFORE-SCANNING-AND-ALERTS.md` must be done first.
+      There is no backlog, because nothing is saved while alerts are off. The
+      first live pass still posts the moves it finds at that moment, as any live
+      pass does.
+
+
+      ## Acceptance Criteria
+
+
+      - The generated env for `parked`, `human-capper` and `active` is
+      byte-identical to before, shown by running the real writer script against
+      fixtures.
+
+      - Executed tests of the real verify script cover: variable unset, `false`,
+      `true` and junk; `true` with `parked` and with `active`; each required
+      value missing or invalid; each share blank, invalid, and equal to or above
+      the other, including against a default; every boundary in the variable
+      table, and both cross-checks; the alert webhook missing, with its value
+      never in the output; the optional clear id absent and present; the on/off
+      variable absent from every container env; unknown, empty and lowercase
+      leagues.
+
+      - Executed tests of the real production readiness script fail on each
+      single wrong value: leagues, poll interval, each limit, scheduling on,
+      system-pick flag on, board-pick flag on, history retention on, worker off,
+      extra target.
+
+      - Results: executed tests show that nine other values, including unset,
+      `TRUE` and ` true`, leave results off in the verify step, and that only
+      `collect` turns them on in both writers. Turning them off again restores
+      the same file, and the other three modes never write the setting.
+      Readiness fails when the container disagrees with what was asked. With
+      this mode's exact settings, the real ingestor loop requests no results and
+      starts no grading, but stores SGO's team ids; with results on, it does
+      both.
+
+      - Ingestor monitor: tests show that only data-only mode without results
+      skips the results check, and that missing or old odds, cycles and alert
+      runs still page.
+
+      - The image check refuses any tag other than the workflow's own commit,
+      including an older commit and an unresolvable tag, and refuses a commit
+      without the retention guard.
+
+      - `deploy-parked-mode.test.ts` learns the fourth mode. Its three-mode
+      assertions stay as strict as they are now.
+
+      - With line alerts off, a test with a real line move shows that the pass
+      finds it, saves nothing, posts nothing and records both runs. With alerts
+      on, the same move is saved and posted once. The freshness monitor is quiet
+      in both cases. Switching alerts on afterwards sends no backlog, and a move
+      left undelivered before they were switched off is not retried while they
+      are off.
+
+      - The alert workflow runs dry when the new variable is unset, `false` or
+      junk, and live only on exactly `true`. `ingestor-alert-wiring.test.ts`
+      pins this, and that the member-channel and system-pick flags stay `false`.
+
+      - Rollback tests run the real script: ingestion is off after a rollback
+      with a snapshot that had it on, and with no snapshot; the same holds for a
+      restored active-mode file; every other line of the file is unchanged; the
+      message is printed; a failed edit still starts the API and worker and
+      leaves the ingestor stopped.
+
+      - The emergency stop is exercised on a disposable compose project,
+      including a daemon restart, a later `up -d`, and the key repair workflow's
+      restart commands run after the last step. They must not bring the
+      container back, and the final check must prove that no ingestor container
+      or process is running.
+
+      - Server size: the real script, run against fake `free` and `nproc`
+      commands, prints total and available memory and the CPU count. When both
+      commands fail, it still ends normally.
+
+      - Negative controls: removing each new guard makes a named test fail.
+
+      - `verify:static` and focused tests green. No deploy, variable, secret,
+      provider call or production access.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121520.md`
+
+      - `.github/workflows/deploy.yml` (singleton)
+
+      - `.github/workflows/ingestor-staleness-alert.yml` (same singleton)
+
+      - `deploy/rollback.sh`
+
+      - `scripts/ci/deploy-parked-mode.test.ts`
+
+      - `scripts/ci/deploy-config-rollback.test.ts`
+
+      - `scripts/ci/ingestor-alert-wiring.test.ts`
+
+      - `scripts/ingestor-alert-check.ts` (objectives 6 and 11)
+
+      - `scripts/ingestor-alert-check.test.ts` (objectives 6 and 11, and one
+      assertion pins the old fixed `ALERT_DRY_RUN`)
+
+      - `docs/05_operations/RUNTIME_MODE_REF.md`
+
+      - `docs/05_operations/INGESTOR_RUNTIME_SUPERVISION.md` (emergency stop)
+
+      - `docs/05_operations/SGO_REACTIVATION_GATE.md` (pointer only, no
+      requirement changes)
+
+      - `docs/06_status/proof/WORK-2026121520/**`
+
+
+      Checked, no change expected: `scripts/deploy-check.ts` and its test (they
+      check that autorun is present and not single-cycle, not the mode),
+      `staging-deploy.yml`, `ingestor-scheduled-run.yml` (dispatch only, but it
+      runs two cycles on production credentials and can then reach the retention
+      job today; ut-presentation is raising that with the PM separately), the
+      API scheduler policy.
+
+
+      ## Not in scope
+
+
+      Ingestor code (WORK-2026121119 and WORK-2026121518, which now carries the
+      limit on saved reply files), choosing limits or a plan, kill switches,
+      containment values, `active` mode, the P0 containment workflow.
+
+
+      ## Settled by the PM, 2026-12-15
+
+
+      1. `active` mode keeps failing closed without limits, and after
+      WORK-2026121119 without leagues too. This order does not change it.
+
+      2. The rollback guard is in scope (objective 7).
+
+      3. Every rollback turns ingestion off, with no exception for active mode.
+
+      4. Line-movement alerts are dry-run by default, and save nothing while off
+      (2026-12-16), and the posture variable is part of the activation and
+      shutdown steps.
+
+      5. "Set one variable, then deploy" is accepted as the off switch for the
+      trial, with the documented emergency stop.
+    captured_at: 2026-12-16T17:18:53.183Z
+    description_sha256: f901d4591ce6b42cb3ddce780c2e968024c8981387fa3ce80afe00e9de087dfd
+  contract_hash: 0975c12ac3ae1362fa9a8e823a686e0b2a757caf0cb77fa4e9516cb02041d28b

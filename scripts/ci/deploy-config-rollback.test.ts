@@ -9,9 +9,18 @@
 // real against a temp directory and asserts the round trip.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
@@ -197,7 +206,8 @@ test('snapshot then rollback restores the exact bytes and mode that were overwri
     for (const name of CONFIG_FILES) {
       assert.equal(
         readFileSync(join(dir, name), 'utf8'),
-        original[name],
+        // WORK-2026121520: ingestion is always off after a rollback.
+        name === '.env.production' ? `${original[name]}\nUNIT_TALK_INGESTOR_AUTORUN=false\n` : original[name],
         `${name} must be restored to the configuration that ran with ${outgoingTag}`,
       );
       if (POSIX_MODES) {
@@ -480,6 +490,46 @@ test('promote reclaims images only after every production check, and cannot fail
   assert.doesNotMatch(reclaimRemoteBody(), /--force|\s-f\s|prune -a|system prune/, 'the reclaim must never force-remove');
 });
 
+// WORK-2026121520: container limits are chosen against the server's real size,
+// so the deploy prints it. A host where either command fails must still pass.
+test('reclaim prints the server memory and CPU count, and neither can fail it', () => {
+  const stub = (dir: string, name: string, lines: string[]) => {
+    const bin = join(dir, 'bin');
+    spawnSync('mkdir', ['-p', bin]);
+    writeFileSync(join(bin, name), ['#!/usr/bin/env bash', ...lines, ''].join('\n'));
+    chmodSync(join(bin, name), 0o755);
+  };
+  const run = (free: string[], nproc: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), 'work-2026121520-size-'));
+    try {
+      writeFileSync(join(dir, '.unit-talk-release'), `${'a'.repeat(40)}\n`);
+      stub(dir, 'free', free);
+      stub(dir, 'nproc', nproc);
+      return runReclaim(dir, [], []).result;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  const ok = run(
+    [
+      '[ "$*" = "-m" ] || exit 1',
+      'echo "               total        used        free      shared  buff/cache   available"',
+      'echo "Mem:            7751        2210         512          40        5029        5241"',
+      'echo "Swap:           2047           3        2044"',
+    ],
+    ['echo 4'],
+  );
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /^memory: 7751 MB total, 5241 MB available$/m);
+  assert.match(ok.stdout, /^cpu count: 4$/m);
+
+  const broken = run(['exit 1'], ['exit 1']);
+  assert.equal(broken.status, 0, 'a host without these commands must not fail the step');
+  assert.doesNotMatch(broken.stdout, /^memory:/m);
+  assert.match(broken.stdout, /^cpu count: unknown$/m);
+});
+
 test('reclaim keeps the running release, the previous one and every snapshotted release', () => {
   const dir = mkdtempSync(join(tmpdir(), 'work-2026092403-'));
   const current = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -550,3 +600,113 @@ test('monitoring cron jobs log where the deploy user can write', () => {
   assert.match(source, /LOG_PATH="\$\{DEPLOY_PATH\}\/logs"/, 'LOG_PATH must live under DEPLOY_PATH');
   assert.match(source, /mkdir -p '\$\{LOG_PATH\}'/, 'the log directory must be created before cron uses it');
 });
+
+// WORK-2026121520 — every rollback leaves provider ingestion off, without ever
+// holding back the API or worker.
+function emittedRollback(dir: string, tag: string): string {
+  const dryRun = spawnSync('bash', [ROLLBACK_SCRIPT_PATH, '--dry-run', '--tag', tag, '--path', dir], {
+    encoding: 'utf8',
+    cwd: REPO_ROOT,
+  });
+  assert.equal(dryRun.status, 0, dryRun.stderr);
+  return dryRun.stdout.split('\n').filter((line) => !line.startsWith('Rollback dry run passed')).join('\n');
+}
+
+function runRollback(prepare: (dir: string, tag: string) => void, services = 'api\nworker\ningestor\ncaddy') {
+  const dir = mkdtempSync(join(tmpdir(), 'work-1520-rollback-'));
+  const tag = '2222222222333333333344444444445555555555';
+  try {
+    prepare(dir, tag);
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'docker'),
+      `#!/usr/bin/env bash\necho "$*" >> '${join(dir, 'docker.log')}'\n` +
+        `case "$*" in 'compose config --services') printf '%s' '${services}';; esac\n`,
+    );
+    chmodSync(join(bin, 'docker'), 0o755);
+    const result = spawnSync('bash', ['-s'], {
+      input: emittedRollback(dir, tag),
+      encoding: 'utf8',
+      cwd: dir,
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env['PATH']}` },
+    });
+    const envPath = join(dir, '.env.production');
+    return {
+      status: result.status,
+      log: `${result.stdout}${result.stderr}`,
+      env: existsSync(envPath) ? readFileSync(envPath, 'utf8') : null,
+      mode: existsSync(envPath) ? statSync(envPath).mode & 0o777 : null,
+      docker: readFileSync(join(dir, 'docker.log'), 'utf8').trim().split('\n'),
+      released: existsSync(join(dir, '.unit-talk-release')),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const ENV_WITH_INGESTION = [
+  'SYNDICATE_MACHINE_ENABLED=true',
+  'UNIT_TALK_INGESTOR_AUTORUN=true',
+  'UNIT_TALK_INGESTOR_SCHEDULING_ENABLED=true',
+  'UNIT_TALK_WORKER_AUTORUN=true',
+  'UNIT_TALK_DISCORD_TARGET_MAP={"a":"1"}',
+  '',
+].join('\n');
+
+for (const [name, prepare] of [
+  ['a snapshot that had it on, including an active-mode one', (dir: string, tag: string) => {
+    writeFileSync(join(dir, '.env.production'), 'CURRENT=1\n');
+    writeFileSync(join(dir, `.env.production.${tag}`), ENV_WITH_INGESTION);
+  }],
+  ['no snapshot and a current file that had it on', (dir: string) => {
+    writeFileSync(join(dir, '.env.production'), ENV_WITH_INGESTION);
+  }],
+] as const) {
+  test(`WORK-2026121520: rollback turns ingestion off with ${name}`, () => {
+    const result = runRollback(prepare);
+    assert.equal(result.status, 0, result.log);
+    assert.equal(
+      result.env,
+      ENV_WITH_INGESTION.replace('UNIT_TALK_INGESTOR_AUTORUN=true', 'UNIT_TALK_INGESTOR_AUTORUN=false'),
+      'only the one line may change',
+    );
+    if (POSIX_MODES) assert.equal(result.mode, 0o600);
+    assert.match(result.log, /provider ingestion is OFF after this rollback.*set the GitHub variable UNIT_TALK_SGO_INGESTION_ENABLED to false/u);
+    assert.ok(result.docker.includes('compose up -d --remove-orphans'), 'every service starts as before');
+    assert.ok(!result.docker.some((call) => /stop|rm -f/u.test(call)));
+    assert.ok(result.released);
+  });
+}
+
+test('WORK-2026121520: every duplicate or exported autorun line is turned off, and an absent one is added', () => {
+  const mixed = runRollback((dir) => {
+    writeFileSync(join(dir, '.env.production'), 'UNIT_TALK_INGESTOR_AUTORUN=false\nexport UNIT_TALK_INGESTOR_AUTORUN = true\n');
+  });
+  assert.equal(mixed.env, 'UNIT_TALK_INGESTOR_AUTORUN=false\nexport UNIT_TALK_INGESTOR_AUTORUN=false\n');
+  const absent = runRollback((dir) => writeFileSync(join(dir, '.env.production'), 'A=1'));
+  assert.equal(absent.env, 'A=1\nUNIT_TALK_INGESTOR_AUTORUN=false\n');
+});
+
+for (const [name, services, activation] of [
+  ['names every other service', 'api\nworker\ningestor\ncaddy', 'compose up -d --remove-orphans api worker caddy'],
+  ['scales the ingestor to zero if the list cannot be read', '', 'compose up -d --remove-orphans --scale ingestor=0'],
+] as const) {
+  test(`WORK-2026121520: when the edit fails, rollback ${name} and never starts the ingestor`, () => {
+    const result = runRollback((dir) => {
+      writeFileSync(join(dir, '.env.production'), ENV_WITH_INGESTION);
+      // A directory where the temporary file goes makes the edit fail.
+      mkdirSync(join(dir, '.env.production.ingestion-off'));
+    }, services);
+    assert.equal(result.status, 0, result.log);
+    assert.equal(result.env, ENV_WITH_INGESTION, 'a failed edit must leave the file whole');
+    assert.match(result.log, /WARNING: could not set UNIT_TALK_INGESTOR_AUTORUN=false - the ingestor is stopped.*set the GitHub variable UNIT_TALK_SGO_INGESTION_ENABLED to false/u);
+    assert.doesNotMatch(result.log, /provider ingestion is OFF/u);
+    const up = result.docker.filter((call) => call.startsWith('compose up'));
+    assert.deepEqual(up.map((call) => call.trim()), [activation]);
+    assert.ok(result.docker.includes('compose stop ingestor'));
+    assert.ok(result.docker.indexOf('compose stop ingestor') < result.docker.indexOf(up[0]!));
+    assert.ok(result.docker.includes('compose rm -f ingestor'));
+    assert.ok(result.released, 'the rest of the rollback must complete');
+  });
+}

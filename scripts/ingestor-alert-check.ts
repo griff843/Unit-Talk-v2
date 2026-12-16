@@ -8,6 +8,7 @@ import {
   type SystemRunRecord,
   type SystemRunRepository,
   type AlertDetectionRecord,
+  type AlertDetectionRepository,
 } from '@unit-talk/db';
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
 import {
@@ -438,13 +439,23 @@ export function applyIngestionPosture(
   };
 }
 
+/**
+ * WORK-2026121520: data-only mode collects odds but no results until a second switch is on. These are
+ * the two repository variables deploy.yml reads, by the same rule, so only that mode skips the
+ * results check. Every other mode keeps it.
+ */
+export function sgoResultsAreOff(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env.UNIT_TALK_SGO_INGESTION_ENABLED === 'true' && env.UNIT_TALK_SGO_RESULTS_ENABLED !== 'true';
+}
+
 export function evaluateMonitoringSnapshot(
   snapshot: AlertMonitoringSnapshot,
   thresholds: AlertMonitorThresholds,
   now = new Date(),
   posture: ProviderIngestionPosture = 'active',
+  resultsOff = false,
 ): AlertFinding[] {
-  const findings = [
+  const findings: AlertFinding[] = [
     applyIngestionPosture(
       evaluateAgeFinding('cycle', snapshot.cycleStartedAt, thresholds.cycle, snapshot.cycleStatus, now),
       thresholds.cycle,
@@ -466,7 +477,15 @@ export function evaluateMonitoringSnapshot(
           posture,
           `provider-sourced results (source in ${PROVIDER_RESULT_SOURCES.join(', ')})`,
         )
-      : evaluateAgeFinding('results', snapshot.resultCreatedAt, thresholds.results, null, now),
+      : resultsOff
+        ? {
+            level: 'OK',
+            check: 'results',
+            ageMinutes: null,
+            message:
+              'Results check skipped: UNIT_TALK_SGO_RESULTS_ENABLED is not true, so data-only mode collects no results.',
+          }
+        : evaluateAgeFinding('results', snapshot.resultCreatedAt, thresholds.results, null, now),
     evaluateAlertRunFinding('alert.detection', snapshot.alertDetectionRun, thresholds.alertSystem, now),
     evaluateAlertRunFinding('alert.notification', snapshot.alertNotificationRun, thresholds.alertSystem, now),
   ];
@@ -535,6 +554,33 @@ export async function notifyCriticalFindings(
   return criticalFindings.length;
 }
 
+/**
+ * WORK-2026121520: the alert table as the pass sees it while line alerts are off.
+ *
+ * Reads work. A move is not saved: `null` is what saveDetection already returns when it
+ * stores nothing. Every method is listed, so a new one does not compile until someone
+ * decides whether it may write. The two other writes throw, because nothing that was not
+ * saved can reach them.
+ */
+export function withoutSavingMoves(repository: AlertDetectionRepository): AlertDetectionRepository {
+  const refuse = (method: string) => async (): Promise<never> => {
+    throw new Error(`${method} must not run while line alerts are off.`);
+  };
+  return {
+    saveDetection: async () => null,
+    markSteamDetected: refuse('markSteamDetected'),
+    updateNotified: refuse('updateNotified'),
+    findActiveCooldown: (input) => repository.findActiveCooldown(input),
+    findByIds: (ids) => repository.findByIds(ids),
+    findFirstMoverBook: (eventId, marketKey, since) =>
+      repository.findFirstMoverBook(eventId, marketKey, since),
+    findRecentByEventMarketDirection: (eventId, marketKey, direction, since) =>
+      repository.findRecentByEventMarketDirection(eventId, marketKey, direction, since),
+    listRecent: (limit, options) => repository.listRecent(limit, options),
+    getStatusSummary: (windowStart) => repository.getStatusSummary(windowStart),
+  };
+}
+
 export async function runScheduledAlertPass(
   repositories: AlertPassRepositories,
   options: ScheduledAlertPassOptions = {},
@@ -550,15 +596,29 @@ export async function runScheduledAlertPass(
     notification: runAlertNotificationPass,
   };
   const now = options.now ?? new Date();
-  const detection = await runners.detection(repositories, {
-    ...config,
-    enabled: true,
-    now: now.toISOString(),
-  });
+  // While line alerts are off, the pass runs and records its two runs, so the freshness monitor
+  // stays quiet. It saves no move and posts none, so switching alerts on later has no backlog.
+  const alertsLive = !config.dryRun;
+  const alertDetections = alertsLive
+    ? repositories.alertDetections
+    : withoutSavingMoves(repositories.alertDetections);
+  const detection = await runners.detection(
+    {
+      alertDetections,
+      events: repositories.events,
+      providerOffers: repositories.providerOffers,
+      runs: repositories.runs,
+    },
+    {
+      ...config,
+      enabled: true,
+      now: now.toISOString(),
+    },
+  );
   // Retry anything persisted but never delivered, then gate delivery to canary.
   let submittedSignals = detection.persistedSignals;
   let retriedCount = 0;
-  try {
+  if (alertsLive) try {
     // listRecent orders by current_snapshot_at DESC with no `notified` filter, so
     // the limit truncates BEFORE the age cutoff is applied. Too small a limit
     // would silently drop an undelivered alert behind newer delivered ones --
@@ -614,6 +674,7 @@ export async function runScheduledAlertPass(
   const notificationRun = await repositories.runs.startRun({
     runType: 'alert.notification',
     details: {
+      lineAlertsLive: alertsLive,
       signalCount: submittedSignals.length,
       freshCount: detection.persistedSignals.length,
       retriedUndelivered: retriedCount,
@@ -623,7 +684,7 @@ export async function runScheduledAlertPass(
   try {
     notification = await runners.notification(
       submittedSignals,
-      repositories.alertDetections,
+      alertDetections,
       {
         dryRun: config.dryRun,
         now,
@@ -829,7 +890,13 @@ async function runMonitor(environment: AppEnv, repositories: AlertPassRepositori
     { productionCadence },
   );
   const posture = resolveProviderIngestionPosture(process.env);
-  const findings = evaluateMonitoringSnapshot(snapshot, thresholds, new Date(), posture);
+  const findings = evaluateMonitoringSnapshot(
+    snapshot,
+    thresholds,
+    new Date(),
+    posture,
+    sgoResultsAreOff(process.env),
+  );
   for (const finding of findings) emit(finding);
   const parked = findings.filter((finding) => finding.level === 'PARKED');
   if (parked.length > 0 && process.env.GITHUB_ACTIONS === 'true') {
