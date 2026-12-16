@@ -1,0 +1,139 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121534
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121534
+  objective: "WORK-2026121534 — Provider Authority Lock amendment A2: one bounded
+    SGO free-plan capture"
+  acceptance_criteria:
+    - The amendment holds the marker `SGO-FREE-PLAN-CAPTURE-2026-12`, which the
+      capture script requires before any live call.
+    - "Its limits match the script's fixed caps: 1,000 objects and 500 requests
+      in total, 420 objects and 170 requests a night, three NBA nights, Griff's
+      computer only."
+    - It allows no production, staging, Discord, purchase or settlement use, and
+      it expires.
+    - "`scripts/audit-provider-scope.ts` reports no more findings than main
+      does."
+    - Merging it runs nothing. A live run also needs the merged script, Griff's
+      saved key and a suitable night.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121534 — Provider Authority Lock amendment A2: one bounded SGO
+      free-plan capture
+
+      Tier: T1 (the document is T1 authority) · Lane type: governance ·
+      Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-15: separate from WORK-2026121516, because the lane taxonomy
+      limits governance lanes to documents and requires mixed work to be split.
+
+      - Only Griff can ratify this. The lane does not start until Griff types
+      the approval sentence from the free-plan test plan in the session that
+      runs it. Griff typed it in the control steward's session on 2026-12-15,
+      and the PR quotes it:
+        > I approve the SGO free-plan test. Claude may run the capture script on my computer for three NBA nights, with a hard cap of 1,000 objects and 500 requests in total. SGO's free plan is allowed for this test only, as an amendment to the Provider Authority Lock. No production, no Discord, no public sharing. This does not approve SGO Pro or any charge.
+
+      ## Change
+
+
+      `docs/05_operations/PROVIDER_AUTHORITY_LOCK.md` gains amendment A2 and one
+      sentence that points to it. SGO Pro stays the active provider. Amendment
+      A1 and the fail-closed rule do not change.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121534.md`
+
+      - `docs/05_operations/PROVIDER_AUTHORITY_LOCK.md`
+
+      - `docs/06_status/proof/WORK-2026121534/**`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121534.md
+    title: "WORK-2026121534 — Provider Authority Lock amendment A2: one bounded SGO
+      free-plan capture"
+    description: >-
+      # WORK-2026121534 — Provider Authority Lock amendment A2: one bounded SGO
+      free-plan capture
+
+
+      Tier: T1 (the document is T1 authority) · Lane type: governance ·
+      Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-15: separate from WORK-2026121516, because the lane taxonomy
+      limits governance lanes to documents and requires mixed work to be split.
+
+      - Only Griff can ratify this. The lane does not start until Griff types
+      the approval sentence from the free-plan test plan in the session that
+      runs it. Griff typed it in the control steward's session on 2026-12-15,
+      and the PR quotes it:
+        > I approve the SGO free-plan test. Claude may run the capture script on my computer for three NBA nights, with a hard cap of 1,000 objects and 500 requests in total. SGO's free plan is allowed for this test only, as an amendment to the Provider Authority Lock. No production, no Discord, no public sharing. This does not approve SGO Pro or any charge.
+
+      ## Change
+
+
+      `docs/05_operations/PROVIDER_AUTHORITY_LOCK.md` gains amendment A2 and one
+      sentence that points to it. SGO Pro stays the active provider. Amendment
+      A1 and the fail-closed rule do not change.
+
+
+      ## Acceptance Criteria
+
+
+      - The amendment holds the marker `SGO-FREE-PLAN-CAPTURE-2026-12`, which
+      the capture script requires before any live call.
+
+      - Its limits match the script's fixed caps: 1,000 objects and 500 requests
+      in total, 420 objects and 170 requests a night, three NBA nights, Griff's
+      computer only.
+
+      - It allows no production, staging, Discord, purchase or settlement use,
+      and it expires.
+
+      - `scripts/audit-provider-scope.ts` reports no more findings than main
+      does.
+
+      - Merging it runs nothing. A live run also needs the merged script,
+      Griff's saved key and a suitable night.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121534.md`
+
+      - `docs/05_operations/PROVIDER_AUTHORITY_LOCK.md`
+
+      - `docs/06_status/proof/WORK-2026121534/**`
+    captured_at: 2026-12-16T01:33:57.363Z
+    description_sha256: c3a6f2335f35b4f61dabeb496686eb0dbd1dd35f0452de32e5bf9554dd55be46
+  contract_hash: a36c1879069e5c3c5885ebe63f13f4f9923169daffd61eac8fc86ffee3b8b314
