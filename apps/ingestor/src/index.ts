@@ -739,6 +739,16 @@ if (runtime.autorun) {
   })();
 } else {
   console.log(JSON.stringify(createIngestorRuntimeSummary(), null, 2));
+  // Switched off on purpose: stay up and idle (WORK-2026121551). Nothing else holds
+  // this process open, and if it ends, `restart: unless-stopped` restarts it forever.
+  // The heartbeat keeps the container healthcheck truthful: it goes stale if this
+  // process hangs. No provider call and no database call is made here.
+  const heartbeatFile = resolveHeartbeatFile(process.env);
+  const beat = () =>
+    writeHeartbeat(heartbeatFile, { ts: Date.now(), cycle: 0, pid: process.pid, phase: 'parked' });
+  beat();
+  logger.info('ingestor is switched off; staying up idle', { event: 'ingestor.parked' });
+  setInterval(beat, Math.min(15_000, Math.ceil(resolveHeartbeatMaxAgeMs(process.env) / 3)));
 }
 
 type _IngestorRuntimeMode = RuntimeMode;
