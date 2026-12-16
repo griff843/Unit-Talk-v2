@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121534
 
-MERGE_SHA: N/A
+MERGE_SHA: pending merge
 
 Issue: WORK-2026121534
 Tier: T1
@@ -65,3 +65,8 @@ Rules matched: (none)
 ## Runtime Verification
 
 None applies. SHA 3702a37e55aef469823c88589e68880d2d7c45ed changes one governance document and its work order. No SGO call was made. A live capture also needs the merged script, Griff's saved key and a suitable night.
+
+## Merge SHA Binding
+
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1944
+Merge SHA: pending merge
