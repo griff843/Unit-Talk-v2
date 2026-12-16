@@ -44,10 +44,14 @@ import type {
 } from './provider-offer-replay.js';
 import { resolveAndInsertResults } from './results-resolver.js';
 import {
+  createEmptyLineDrops,
+  describeExcessiveLineDrops,
   fetchAndPairSGOProps,
+  mergeLineDrops,
   type SGOFetchOptions,
   type SGOFetchResult,
 } from './sgo-fetcher.js';
+import type { LineDropAlerter } from './line-drop-alerter.js';
 import { normalizeSGOPairedProp } from './sgo-normalizer.js';
 import {
   chunkEventIds,
@@ -125,6 +129,8 @@ export interface IngestLeagueOptions {
   signal?: AbortSignal;
   /** Required for live SGO requests. (WORK-2026121119) */
   sgoBudget?: SgoUsageBudget;
+  /** Tells a person when a book starts or stops losing prices. Never awaited. (WORK-2026121522) */
+  lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
 }
 
 export interface IngestQuotaSummary {
@@ -521,6 +527,14 @@ export async function ingestLeague(
           summarizeReplayMarkets(normalized),
         );
       }
+      const lineDropWarning = describeExcessiveLineDrops(fetched.lineDrops);
+      options.logger?.info?.(
+        `[ingestor] price-lines sgo/${league}: ${JSON.stringify(fetched.lineDrops)}`,
+      );
+      if (lineDropWarning) {
+        options.logger?.warn?.(`[ingestor] sgo/${league}: ${lineDropWarning}`);
+      }
+      options.lineDropAlerter?.observe(league, fetched.lineDrops);
       if (normalized.length === 0) {
         const zeroOffersFailure = createZeroOffersFailure('sgo', league);
         await repositories.providerOffers.upsertCycleStatus({
@@ -535,8 +549,11 @@ export async function ingestLeague(
           failureScope: zeroOffersFailure.scope,
           affectedProviderKey: zeroOffersFailure.affectedProviderKey,
           affectedSportKey: zeroOffersFailure.affectedSportKey,
-          lastError: zeroOffersFailure.message,
+          lastError: lineDropWarning
+            ? `${zeroOffersFailure.message}. ${lineDropWarning}`
+            : zeroOffersFailure.message,
           metadata: {
+            lineDrops: fetched.lineDrops,
             providerOfferStagingMode,
             pairedCount: fetched.pairedProps.length,
             normalizedCount,
@@ -560,15 +577,15 @@ export async function ingestLeague(
           snapshotAt,
           maxAgeMs: providerOfferFreshnessMaxAgeMs,
         });
-        const partialFailure =
-          fetched.pairedProps.length !== normalized.length
-            ? createPartialMarketFailure(
-                'sgo',
-                league,
-                null,
-                `Normalization skipped ${fetched.pairedProps.length - normalized.length} provider offer row(s)`,
-              )
-            : null;
+        // Also recorded as a cycle failure, which the scheduled ingestor alert check raises.
+        const partialFailureMessage =
+          lineDropWarning ??
+          (fetched.pairedProps.length !== normalized.length
+            ? `Normalization skipped ${fetched.pairedProps.length - normalized.length} provider offer row(s)`
+            : null);
+        const partialFailure = partialFailureMessage
+          ? createPartialMarketFailure('sgo', league, null, partialFailureMessage)
+          : null;
         const staleFailure =
           freshness.status !== 'fresh'
             ? createStaleAfterCycleFailure(
@@ -606,6 +623,7 @@ export async function ingestLeague(
             null,
           metadata: {
             directWrite: true,
+            lineDrops: fetched.lineDrops,
             providerOfferStagingMode,
             dbPolicy: providerDbWritePolicy,
             archivePolicy: providerPayloadArchivePolicy,
@@ -979,6 +997,7 @@ function createEmptyFetchResult(_snapshotAt: string): SGOFetchResult {
     rawPayloads: [],
     rawBodies: [],
     requestTelemetry: createEmptyRequestTelemetry('odds'),
+    lineDrops: createEmptyLineDrops(),
   };
 }
 
@@ -1012,6 +1031,7 @@ function mergeSgoFetchResults(
       gameLine.requestTelemetry,
       prop.requestTelemetry,
     ),
+    lineDrops: mergeLineDrops(gameLine.lineDrops, prop.lineDrops),
   };
 }
 

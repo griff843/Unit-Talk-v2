@@ -13,6 +13,7 @@ import type {
   ProviderPayloadArchivePolicy,
 } from './provider-ingestion-policy.js';
 import {
+  createEmptyLineDrops,
   fetchSGOAccountUsage,
   fetchSGOResultsWithTelemetry,
   type SGOAccountUsage,
@@ -24,6 +25,7 @@ import {
   type SchedulerConfig,
 } from './scheduler.js';
 import type { IngestorLoopProgress } from './heartbeat.js';
+import type { LineDropAlerter } from './line-drop-alerter.js';
 import { trackSent, type SgoBudgetGate, type SgoUsageBudget } from './sgo-usage-budget.js';
 
 export const SUPPORTED_SGO_LEAGUES = ['NBA', 'NFL', 'MLB', 'NHL'] as const;
@@ -74,6 +76,8 @@ export interface IngestorRunnerOptions {
   sgoBudget?: SgoUsageBudget;
   /** Longest wait for the account-usage read, our own budget write included. Default 10 s. */
   sgoUsageTimeoutMs?: number;
+  /** Tells a person when a book starts or stops losing prices. (WORK-2026121522) */
+  lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
   /**
    * Loop-progress hook (UTV2-1284, refined UTV2-1286). Called at EVERY phase
    * boundary — poll start, each league start/end, finalized-repoll start/end — not
@@ -351,6 +355,7 @@ export async function runIngestorCycles(
           await ingestLeagueWithTimeout(league, options.apiKey, options.repositories, {
             snapshotAt: cycleSnapshotAt,
             ...(options.sgoBudget ? { sgoBudget: options.sgoBudget } : {}),
+            ...(options.lineDropAlerter ? { lineDropAlerter: options.lineDropAlerter } : {}),
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
             ...(options.skipResults !== undefined ? { skipResults: options.skipResults } : {}),
             ...(options.resultsLookbackHours !== undefined
@@ -679,6 +684,7 @@ function createEmptySgoFetchResult(): SGOFetchResult {
     rawPayloads: [],
     rawBodies: [],
     requestTelemetry: createEmptySgoRequestTelemetry('odds'),
+    lineDrops: createEmptyLineDrops(),
   };
 }
 
