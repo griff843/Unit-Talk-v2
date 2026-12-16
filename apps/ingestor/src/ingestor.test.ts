@@ -1780,8 +1780,28 @@ test('mapSGOStatus marks completed and in-progress events from SGO booleans', ()
   );
 });
 
-test('resolveSgoEntities upserts events and players idempotently', async () => {
+// WORK-2026121512: teams link by the feed's own id. The seeded in-memory catalog carries
+// made-up ids, so the two fixture teams are added with the ids the fixture games use.
+async function createBundleWithFeedTeams() {
   const repositories = createInMemoryIngestorRepositoryBundle();
+  for (const [externalId, displayName] of [
+    ['BOSTON_CELTICS_NBA', 'Celtics'],
+    ['NEW_YORK_KNICKS_NBA', 'Knicks'],
+  ] as const) {
+    await repositories.participants.upsertByExternalId({
+      externalId,
+      displayName,
+      participantType: 'team',
+      sport: 'NBA',
+      league: 'NBA',
+      metadata: {},
+    });
+  }
+  return repositories;
+}
+
+test('resolveSgoEntities upserts events and players idempotently', async () => {
+  const repositories = await createBundleWithFeedTeams();
   const events = [createResolvedEvent({ startsAt: '2026-05-01T23:30:00.000Z' })];
 
   const first = await resolveSgoEntities(events, repositories);
@@ -1801,7 +1821,7 @@ test('resolveSgoEntities upserts events and players idempotently', async () => {
 });
 
 test('resolveSgoEntities creates fallback player participants from provider offer ids', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({
     players: [],
     providerParticipantIds: ['JALEN_BRUNSON_1_NBA'],
@@ -1819,7 +1839,7 @@ test('resolveSgoEntities creates fallback player participants from provider offe
 });
 
 test('resolveSgoEntities ignores reserved home away fallback participant ids', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({
     players: [],
     providerParticipantIds: ['home', 'away', 'JALEN_BRUNSON_1_NBA'],
@@ -1837,7 +1857,7 @@ test('resolveSgoEntities ignores reserved home away fallback participant ids', a
 });
 
 test('resolveSgoEntities links home away and competitor participants to events', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent();
 
   await resolveSgoEntities([event], repositories);
@@ -1877,7 +1897,7 @@ test('resolveSgoEntities stores starts_at in event metadata', async () => {
 });
 
 test('ingestLeague includes resolved entity counts in cycle summary', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const summary = await ingestLeague('NBA', 'test-key', repositories, {
     snapshotAt: '2026-03-25T12:00:00.000Z',
     fetchImpl: async () =>
@@ -2735,7 +2755,7 @@ const COMPLETED_SGO_STATUS = {
  * every game-line family holds exactly one row per event and zero with a participant.
  */
 test('UTV2-1868: home and away game-line scores land on distinct participants', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({ status: { ...COMPLETED_SGO_STATUS } });
   await resolveSgoEntities([event], repositories);
 
