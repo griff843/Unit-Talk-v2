@@ -93,14 +93,11 @@ export interface IngestorRunnerOptions {
    */
   recordHeartbeat?: (progress: IngestorLoopProgress) => void;
   /**
-   * Bounded singleton re-admission (UTV2-1284). A league whose prior cycle timed
-   * out holds its per-league singleton until the orphaned work settles; if that
-   * work never settles the league would be skipped forever (MLB dropped out of
-   * rotation). After this many ms held, the singleton is force-released and the
-   * league re-admitted on the next cycle with telemetry. <= 0 disables.
-   * Defaults to 2 × leagueTimeoutMs.
+   * A timed-out league is skipped until its work really stops. After this many ms a
+   * person is alerted, and again after each further wait of the same length. The league
+   * is never released early. Defaults to 2 × leagueTimeoutMs. (WORK-2026121527)
    */
-  leagueReadmitMs?: number;
+  leagueStuckAlertMs?: number;
   /** Injectable clock (ms) for deterministic tests. Defaults to Date.now. */
   now?: () => number;
 }
@@ -231,11 +228,12 @@ export async function runIngestorCycles(
     options.leagueTimeoutMs ?? DEFAULT_LEAGUE_TIMEOUT_MS;
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => Date.now());
-  // Bounded singleton re-admission (UTV2-1284): a league held in-flight longer
-  // than this is force-released so a never-settling orphan can't drop it from the
-  // rotation forever. Defaults to 2× the per-league bound; <= 0 disables.
-  const leagueReadmitMs =
-    options.leagueReadmitMs ?? (leagueTimeoutMs > 0 ? leagueTimeoutMs * 2 : 0);
+  // A timed-out cycle that has not stopped after this long is reported to a person, and
+  // again after each further wait of the same length. It is never overlapped.
+  // Defaults to 2× the per-league bound. (WORK-2026121527, replaces UTV2-1284 re-admission)
+  const leagueStuckAlertMs =
+    options.leagueStuckAlertMs ??
+    (leagueTimeoutMs > 0 ? leagueTimeoutMs : DEFAULT_LEAGUE_TIMEOUT_MS) * 2;
   const summaries: IngestorCycleSummary[] = [];
   let lastCycleEndMs: number | null = null;
   const quarantineRegistry = new ProviderQuarantineRegistry({
@@ -247,9 +245,8 @@ export async function runIngestorCycles(
   // went in-flight, or absent when idle. A league that times out leaves its work
   // running in the background; the entry stays set (released only when that work
   // truly settles) so the next cycle skips the league instead of overlapping it.
-  // UTV2-1284 adds a bounded force-release (leagueReadmitMs) so a never-settling
-  // orphan can't exclude the league (e.g. MLB) from the rotation permanently.
-  const leagueInFlight = new Map<string, number>();
+  // Finalized repolls hold it too: they write the same games. (WORK-2026121527)
+  const leagueInFlight: LeagueInFlight = new Map();
   // Loop-progress emitter (UTV2-1286). Stamps a heartbeat at every phase boundary
   // (poll start, league start/end, finalized-repoll start/end) so the watchdog can
   // distinguish a slow-but-advancing cycle from a true no-progress wedge. Best-effort:
@@ -329,31 +326,30 @@ export async function runIngestorCycles(
       // Singleton guard (UTV2-1282): never start a new cycle for a league whose
       // prior cycle's work is still in flight (e.g. it timed out and the orphaned
       // work has not settled). Skip with clear telemetry rather than overlap.
-      // FIX #3 (UTV2-1284): bounded re-admission — once the singleton has been
-      // held longer than leagueReadmitMs, force-release and re-admit so a
-      // never-settling orphan can't drop the league (e.g. MLB) from the rotation
-      // permanently. A league skipped is always logged with the reason.
-      const inFlightSince = leagueInFlight.get(league);
-      if (inFlightSince !== undefined) {
-        const heldMs = now() - inFlightSince;
-        if (leagueReadmitMs <= 0 || heldMs < leagueReadmitMs) {
-          options.logger?.warn?.(
-            `[ingestor] cycle=${cycle} league=${league} SKIP — prior cycle still in-flight ${Math.round(heldMs / 1000)}s; refusing overlapping cycle (singleton guard, UTV2-1282)`,
-          );
-          // A skip is still loop progress — keep the watchdog signal fresh so a
-          // run of skipped leagues never reads as a wedge. (UTV2-1286)
-          recordProgress(cycle, 'league-skip', league);
-          continue;
+      // WORK-2026121527: the league is never released early. Two cycles writing the
+      // same league is what ran the process out of memory, so a cycle that does not
+      // stop is reported to a person instead.
+      const inFlight = leagueInFlight.get(league);
+      if (inFlight) {
+        const heldMs = now() - inFlight.since;
+        options.logger?.warn?.(
+          `[ingestor] cycle=${cycle} league=${league} SKIP — prior cycle still in-flight ${Math.round(heldMs / 1000)}s; refusing overlapping cycle (singleton guard, UTV2-1282)`,
+        );
+        if (heldMs >= inFlight.nextAlertAfterMs) {
+          inFlight.nextAlertAfterMs = heldMs + leagueStuckAlertMs;
+          const stuckMsg = `[ingestor] cycle=${cycle} league=${league} STUCK — a timed-out cycle has not stopped after ${Math.round(heldMs / 60_000)} min. No ${league} odds or results are being collected. Restart the ingestor to clear it (WORK-2026121527)`;
+          options.logger?.warn?.(stuckMsg);
+          if (options.onStalenessAlert) {
+            void options.onStalenessAlert(stuckMsg).catch(() => {/* fire-and-forget */});
+          }
         }
-        const readmitMsg = `[ingestor] cycle=${cycle} league=${league} RE-ADMIT — singleton held ${Math.round(heldMs / 1000)}s > ${Math.round(leagueReadmitMs / 1000)}s bound; forcing release and re-admitting to rotation (UTV2-1284)`;
-        options.logger?.warn?.(readmitMsg);
-        if (options.onStalenessAlert) {
-          void options.onStalenessAlert(readmitMsg).catch(() => {/* fire-and-forget */});
-        }
+        // A skip is still loop progress — keep the watchdog signal fresh so a
+        // run of skipped leagues never reads as a wedge. (UTV2-1286)
+        recordProgress(cycle, 'league-skip', league);
+        continue;
       }
       const playerPropPatterns = leaguePlayerPropPatterns(league);
-      const markedAt = now();
-      leagueInFlight.set(league, markedAt);
+      const release = holdLeague(leagueInFlight, league, now(), leagueStuckAlertMs);
       // Progress before the league's (potentially minutes-long) ingest begins, so
       // the watchdog signal advances as the loop enters each league. (UTV2-1286)
       recordProgress(cycle, 'league-start', league);
@@ -393,17 +389,13 @@ export async function runIngestorCycles(
             circuitBreakers: sgoCircuitBreakers,
             quarantineRegistry,
           }, leagueTimeoutMs, {
-            // Release the singleton only when the underlying work truly settles —
-            // and only if it still owns the slot (a bounded re-admission may have
-            // replaced it). (UTV2-1282 / UTV2-1284)
-            onWorkSettled: () => {
-              if (leagueInFlight.get(league) === markedAt) leagueInFlight.delete(league);
-            },
+            // Release the singleton only when the underlying work truly settles. (UTV2-1282)
+            onWorkSettled: release,
           }),
         );
         // Success: work settled. Clear immediately (belt-and-suspenders alongside
         // onWorkSettled) so the next league/cycle is never blocked by a stale flag.
-        if (leagueInFlight.get(league) === markedAt) leagueInFlight.delete(league);
+        release();
       } catch (leagueError: unknown) {
         if (leagueError instanceof LeagueIngestTimeoutError) {
           // Fail closed and proceed: a single league can never hang the cycle.
@@ -417,7 +409,7 @@ export async function runIngestorCycles(
           }
         } else {
           // Non-timeout error: the underlying work threw, so it has settled — release.
-          if (leagueInFlight.get(league) === markedAt) leagueInFlight.delete(league);
+          release();
           options.logger?.warn?.(
             `[ingestor] league=${league} failed, skipping to next: ${leagueError instanceof Error ? leagueError.message : String(leagueError)}`,
           );
@@ -441,6 +433,9 @@ export async function runIngestorCycles(
         circuitBreakers: sgoCircuitBreakers,
         quarantineRegistry,
         leagueTimeoutMs,
+        leagueInFlight,
+        leagueStuckAlertMs,
+        now,
       },
     );
     recordProgress(cycle, 'finalized-repoll-end');
@@ -564,6 +559,23 @@ async function checkSgoBudget(
   }
 }
 
+/** Leagues with work running, since when, and when a person is next told about it. */
+type LeagueInFlight = Map<string, { since: number; nextAlertAfterMs: number }>;
+
+/** Marks a league as running and returns the call that releases it. */
+function holdLeague(
+  leagueInFlight: LeagueInFlight,
+  league: string,
+  since: number,
+  stuckAlertMs: number,
+): () => void {
+  const hold = { since, nextAlertAfterMs: stuckAlertMs };
+  leagueInFlight.set(league, hold);
+  return () => {
+    if (leagueInFlight.get(league) === hold) leagueInFlight.delete(league);
+  };
+}
+
 async function runFinalizedRepollsForCycle(
   snapshotAt: string,
   options: IngestorRunnerOptions,
@@ -575,6 +587,9 @@ async function runFinalizedRepollsForCycle(
     circuitBreakers: SgoCircuitBreakers;
     quarantineRegistry: ProviderQuarantineRegistry;
     leagueTimeoutMs: number;
+    leagueInFlight: LeagueInFlight;
+    leagueStuckAlertMs: number;
+    now: () => number;
   },
 ): Promise<IngestLeagueSummary[]> {
   if (!options.apiKey || options.skipResults) {
@@ -620,6 +635,13 @@ async function runFinalizedRepollsForCycle(
       if (batch.length === 0) {
         continue;
       }
+      // The league's own cycle, or an earlier batch, has timed out and not stopped yet.
+      if (runtime.leagueInFlight.has(league)) {
+        options.logger?.warn?.(
+          `[ingestor] finalized-repoll league=${league} SKIP — prior work still in-flight; will retry next cycle (WORK-2026121527)`,
+        );
+        break;
+      }
 
       options.logger?.info?.(
         `[ingestor] finalized-repoll league=${league} candidates=${batch.length}`,
@@ -627,6 +649,12 @@ async function runFinalizedRepollsForCycle(
       // Each repoll batch can itself run up to the per-league bound; emit progress
       // per batch so this cycle-level phase keeps the watchdog signal fresh. (UTV2-1286)
       runtime.recordProgress(runtime.cycle, 'finalized-repoll-batch', league);
+      const release = holdLeague(
+        runtime.leagueInFlight,
+        league,
+        runtime.now(),
+        runtime.leagueStuckAlertMs,
+      );
       try {
         repolls.push(
           await ingestLeagueWithTimeout(league, options.apiKey, options.repositories, {
@@ -652,9 +680,11 @@ async function runFinalizedRepollsForCycle(
             },
             circuitBreakers: runtime.circuitBreakers,
             quarantineRegistry: runtime.quarantineRegistry,
-          }, runtime.leagueTimeoutMs),
+          }, runtime.leagueTimeoutMs, { onWorkSettled: release }),
         );
+        release();
       } catch (repollError: unknown) {
+        if (!(repollError instanceof LeagueIngestTimeoutError)) release();
         // A hung/failed finalized-repoll batch must not block the remaining
         // batches or the cycle. Fail closed and continue. (UTV2-1280)
         options.logger?.warn?.(
