@@ -8,10 +8,12 @@
   "pr_number": 1940,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1940",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "525e6474d5b3e49a652100b58782e6c89f094b70",
     "verified_source_sha": "9906d0007e49d42ab2cbc844e0249966b0c6264c",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-16T00:07:59.512Z"
   },
   "source_sha256": {
     "apps/ingestor/src/circuit-breaker.ts": "a882829f9bc49d94059f2c9d72d1ea743d03921f73bb56c3b4967c330794a20f",

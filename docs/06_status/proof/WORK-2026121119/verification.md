@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121119
 
-MERGE_SHA: pending merge
+MERGE_SHA: 525e6474d5b3e49a652100b58782e6c89f094b70
 
 Issue: WORK-2026121119
 Tier: T1
@@ -100,5 +100,5 @@ Lint, env:check and the three `ops:` checks ran before the two approved gate lin
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `525e6474d5b3e49a652100b58782e6c89f094b70`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1940

@@ -20,5 +20,5 @@ A hard SGO usage limit that stops ingestion when usage cannot be trusted.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 525e6474d5b3e49a652100b58782e6c89f094b70
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1940
