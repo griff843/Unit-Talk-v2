@@ -1,7 +1,7 @@
 # Mission Plan — live
 
 **Owner:** Claude. Rebuilt 2026-12-16 from the founder decisions on issue #1747 and from current evidence. This is the only roadmap. It is not a log or a ticket list.
-**Read against:** `origin/main` `7e18cef6f` (2026-12-16), GitHub pull requests and workflow runs, and existing records. Production was not read for this edition.
+**Read against:** `origin/main` `75c14313e` (2026-12-16), GitHub pull requests and workflow runs, and existing records. Production was not read for this edition.
 **Archives, read on demand, never at session start:**
 [`plan-readings.md`](plan-readings.md) (dated readings to 2026-11-04) ·
 [`plan-lessons.md`](plan-lessons.md) (operating lessons) ·
@@ -53,7 +53,7 @@ In force until Griff changes them:
 | Containment | `human-capper`; odds collection off |
 | Real deliveries | Two real picks reached the correct private channel on 2026-12-12 and were settled on 2026-12-13. Griff accepted the delivery. This is not acceptance of the full lifecycle |
 | Recaps | US Eastern times are on `main` (PR #1935), not live. The weekly recap of 2026-12-14 was not posted; that week was let go on 2026-12-15 |
-| Safe odds collection | Merged: PRs #1940, #1943, #1945, #1946, #1948. Not deployed. The two new migrations have not been approved for staging or production |
+| Safe odds collection | Merged: PRs #1940, #1943, #1945, #1946, #1948, #1949. Not deployed. Line-alert posting is off since #1949 merged. The two new migrations have not been approved for staging or production |
 | Every other capability | [Commercial Feature Ledger](../03_product/COMMERCIAL_FEATURE_LEDGER.md) |
 
 ---
@@ -67,7 +67,7 @@ assignments and can change; the area stays.
 |---|---|---|
 | Alerts | Updates on published picks (line, injury, lineup, hedge); recaps; alert runtime | `recap-windows` |
 | Game day | Game-day threads; pick, result and recap graphics; website records and capper profiles | `ut-presentation` |
-| Commerce and cappers | Whop purchase, $1 trial, expiry, upgrade, removal, refunds, referrals; access checks with real accounts; support; capper program; Smart Form rules | `ut-capper-acceptance` |
+| Commerce and cappers | Whop setup: products, $1 trial, roles, refund settings and referrals; access checks with real accounts; support; capper program; Smart Form rules | `ut-capper-acceptance` |
 | Data capacity | Storage, archive, capacity for six leagues | `ut-db-remediation` |
 | Research | Player history, the owner's research page, the prop model | `ut-presentation`, after game-day threads |
 | Release | Deploy path, WORK-2026121520, WORK-2026121526, WORK-2026121527 with 1528, merge queue | `ut-harness-trim` |
@@ -80,7 +80,7 @@ open work goes to these owners, after checking each item against current code:
 
 | Leftover | Owner |
 |---|---|
-| Wave 1 access checks with real Free, Trial, VIP, VIP+ and Capper accounts; issues #1751, #1752 | Commerce and cappers |
+| Wave 1 access checks with real Free, Trial, VIP, VIP+ and Capper accounts; issue #1751. Issue #1752 repairs our own trial records: recommended to close, because Whop does this | Commerce and cappers |
 | Retired onboarding buttons, issue #1750; slow performance reads, issue #1823 | Commerce and cappers |
 | `/stats` identity, issue #1761 | Game day |
 | Server layout, issue #1756 | Game day proposes. **Griff approves any change to the live server** |
@@ -96,7 +96,7 @@ the limits, not this page.
 
 | Work | State | Owner |
 |---|---|---|
-| Deploy mode that only collects data, with line alerts off (WORK-2026121520) | PR #1949 open | Release |
+| Deploy mode that only collects data, with line alerts off (WORK-2026121520) | Merged 2026-12-16 (#1949). Off until Griff approves the two deploys that start it | Release |
 | A full slate can't crash the collector; far-off games are saved less often (WORK-2026121527, with 1528) | Built, not merged | Release |
 | Nothing posts with its switch off, and no result is lost (WORK-2026121526) | Built, waits for the two above and for Griff | Release |
 | Recap test in the private channel, for this week's test only | Waits for the deploy | Alerts |
@@ -110,15 +110,16 @@ Then, with Griff's approval at each step: start NBA, measure the first day, deci
 | Work | First step | Owner |
 |---|---|---|
 | Updates on published picks | Link saved changes to delivered picks and prove it with fixtures. Injury status needs WORK-2026121543; the lineup source is unknown | Alerts |
-| Game-day threads, basic version | Build thread creation, access, closing and duplicate protection against the [acceptance list](../03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md) | Game day |
+| Game-day threads, basic version | Port and adapt the previous platform's thread code ([ledger](../03_product/COMMERCIAL_FEATURE_LEDGER.md) section 2.7) to meet the [acceptance list](../03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md). Don't rebuild it | Game day |
 | Graphics on picks, results and recaps | Connect the tested cards, with text as the fallback | Game day |
-| Whop lifecycle | Read-only check of what is set up in Whop, with Griff | Commerce and cappers |
-| Trial end | Find out whether Whop removes the role (unverified), then fix our own expiry job | Commerce and cappers |
+| Whop setup | Read-only check of what is set up in Whop, with Griff. Whop handles billing, trial end and roles | Commerce and cappers |
+| Trial check | Before launch, follow one real trial to the end and confirm that Whop removes its role | Commerce and cappers |
+| Retire our own trial clock and hourly expiry job | A small change of its own. Whop already does this | Commerce and cappers |
 | Broken `/recap` command | Add the missing route or change the call | Alerts |
 | Monthly recap at 8 PM | Change 11 AM to 8 PM with its tests | Alerts |
 | Website records and capper profiles | Settled records with losses and corrections | Game day |
 | Website tier list | Match the membership contract | Commerce and cappers |
-| Analysis checked by the capper; 1–5 units everywhere | Design, after Griff answers §7 #2 | Commerce and cappers |
+| Analysis checked by the capper; 1 to 5 units in half steps everywhere | Design the first. The unit rule is decided and can be built | Commerce and cappers |
 
 ### Step 3 — launch check
 
@@ -140,11 +141,11 @@ Carried forward from the October list and updated. A parked or stale reading isn
 | Area | State |
 |---|---|
 | Usage limit with a hard stop | Merged (#1940) |
-| True closing prices, and an alert when odds stop | Merged (#1948) |
+| True closing prices, and an alert from the server when odds stop | Merged (#1948). Not deployed. The GitHub check runs only about every 10 hours |
 | A finished game settles the right pick, for every bet type | Merged (#1945) |
 | Right line, price and team on each offer | Merged (#1943) |
 | Database size check and future partitions | Merged (#1946). **Applying them needs Griff** |
-| Data-only deploy mode | Open (#1949) |
+| Data-only deploy mode | Merged (#1949). Not deployed |
 | Full-slate memory and storage | WORK-2026121527 with 1528 |
 | NCAAB team catalog | **Missing.** 0 teams in October, and no later change on `main` adds them. Needed before NCAAB picks can be matched to teams. Owner: Data capacity |
 | Plan, spending and the key | **Griff** |
@@ -170,10 +171,10 @@ repeatedly strands lanes or threatens data truth. Record other findings in `plan
 
 | # | Decision | Recommendation | Blocks |
 |---|---|---|---|
-| 1 | **Asked 2026-12-16.** The launch gate and the readiness contract both need model work that a human-led launch might not have. The founder direction says that isn't needed first | A separate human-led launch gate: readiness parts 1 (runtime), 3 (settlement and closing prices) and 5 (operator screens), plus part 6's 100 automatically graded picks. Parts 2, 4 and the rest of 6 stay required for system picks and any edge claim. No number changes. **Until Griff answers, both documents apply as written** | Public launch, payments, any claim of readiness |
-| 2 | **Asked 2026-12-16.** Stakes are 1 to 5 units. Are half steps allowed, and may the form keep accepting 0.5? | 1 to 5 in half steps. Discord `/pick`, which accepts 0.01 to 1,000, gets fixed either way | The unit rule |
-| 3 | **Asked 2026-12-16.** Refund terms, second trials, and the rest of a trial when someone buys VIP early | Required before the trial goes on sale | Selling the trial |
-| 4 | Which area of Discord is the VIP+ lounge, and who may host live sessions | Decide when VIP+ is designed | VIP+ only |
+| 1 | Human-led launch without a certified prediction model | **Approved by Griff 2026-12-16; text follows in its own PR.** A separate gate: a reliable system, correct settling, working operator screens and 100 automatically graded picks. Every current requirement stays for system picks and any edge claim. **Until that PR merges, both documents apply as written** | Public launch, payments, any claim of readiness |
+| 2 | Unit rule | **Decided by Griff 2026-12-16:** 1 to 5 in half steps, everywhere. Code still to fix: the 0.5 minimum in the form and server, and 0.01 to 1,000 in Discord `/pick` | Nothing |
+| 3 | Refunds are **decided by Griff 2026-12-16**: [Whop contract](../03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md) section 6. Still open: may someone buy a second trial, and what happens to the rest of a trial when someone buys VIP early? | Answer both before the trial goes on sale | Selling the trial |
+| 4 | How much personal access to cappers does each tier get? Also, which area of Discord is the VIP+ lounge, and who may host live sessions? | Promise no personal access until Griff decides. Decide the other two when VIP+ is designed | Any promise of personal access; VIP+ |
 | 5 | Odds plan, spending and key; applying the two migrations; each deploy | Handled one at a time, as each is ready | Live data |
 | 6 | Member delivery | After Step 3 | Launch |
 | 7 | A second capper identity | Before launch | More than one capper |
@@ -191,8 +192,10 @@ Settled by the PM on 2026-12-16, with no change to a reserved decision:
 ## 8. Containment and production safety
 
 - **`deploy.yml` accepts three containment modes:** `active`, `parked` and `human-capper`. Anything else
-  stops the deploy. PR #1949 proposes another. `human-capper` runs the worker with the collector and the
-  system-pick machine off, and allows one target, `official-picks`.
+  stops the deploy. Setting `UNIT_TALK_SGO_INGESTION_ENABLED` to `true` turns `human-capper` into
+  `human-capper-data`, with limited odds collection, at the next deploy (#1949).
+  `human-capper` runs the worker with the collector and the system-pick machine off, and allows one target,
+  `official-picks`.
 - **Read the mode from the newest successful `Deploy` run's**
   `{"event":"syndicate_machine_mode.validated","mode":…}` line, never from memory.
 - **`human-capper` cannot deliver on its own.** Its target has its own live switch, and `isKilled()` fails

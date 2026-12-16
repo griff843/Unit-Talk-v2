@@ -33,6 +33,9 @@ published: Unit Talk keeps watching the pick and tells members when something im
 buys research done on their behalf, picks chosen by people, updates on those picks, open results and real
 contact with cappers.
 
+How much personal access each tier gets to cappers is Griff's decision and is still open
+([plan](../mission/plan.md) section 7, item 4). Promise no personal access until Griff decides.
+
 Relevant, verified information matters more than volume. We don't claim that this is unique, or that it
 gives better results, without evidence.
 
@@ -175,7 +178,7 @@ Entitlements while active:
 Restrictions:
 
 - Trial does not include VIP+ or Black Label entitlements
-- expiry must fail closed and remove paid access through the intended commerce-to-role lifecycle
+- Whop must end the trial and remove its Discord role. One real trial is checked before launch. An expired or unclear membership gets no paid access
 - trial expiration must not erase the member's historical identity or settled activity
 
 ### 4.3 VIP
@@ -340,7 +343,7 @@ There is no fixed launch date. The first launch needs all of these working and p
 8. the full membership lifecycle
 9. essential support
 
-VIP+, Black Label and full research or model certification are not needed first. Proposed, not yet decided by Griff: if data covers fewer leagues, offer fewer and say so. This list changes no formal threshold: [the launch gate](../05_operations/LAUNCH_GATE_DEFINITION.md) and [the readiness contract](../05_operations/T1_PRODUCTION_READINESS_CONTRACT.md) still apply until Griff decides otherwise.
+VIP+, Black Label and full research or model certification are not needed first. Proposed, not yet decided by Griff: if data covers fewer leagues, offer fewer and say so. This list changes no formal threshold: [the launch gate](../05_operations/LAUNCH_GATE_DEFINITION.md) and [the readiness contract](../05_operations/T1_PRODUCTION_READINESS_CONTRACT.md) still apply as written. Griff approved a separate human-led launch gate on 2026-12-16; its text follows in its own PR.
 
 ## 7. Truthful Analytics and Responsible Use
 

@@ -184,8 +184,10 @@ never labels it as official. A capper who wants to make a live pick official sub
 **Not needed for launch:** a thread for every game, a capper in every thread, or constant live commentary.
 Don't promise any of them.
 
-**Build on what exists:** the delivery code can already post into an existing thread, and two database
-tables were made for this and never used. Check them before adding anything. The `discord:game-threads`
+**Port and adapt, don't rebuild** (PM decision, 2026-12-16). The previous platform already has thread code. The
+[feature ledger](COMMERCIAL_FEATURE_LEDGER.md) section 2.7 lists what to reuse and what must change. In v2, the
+delivery code can already post into an existing thread, and two database tables were made for this and never
+used. The `discord:game-threads`
 target stays blocked until Griff approves member delivery.
 
 ### Suggestions

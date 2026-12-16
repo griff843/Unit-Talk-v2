@@ -79,7 +79,8 @@ and availability. Review is independent and matches the risk, and unchanged work
 that is ready moves on without waiting. There is one roadmap, `plan.md`. Reports are for milestones and
 exceptions. Agent-OS is a strategic priority while Unit Talk and Auren continue.
 
-This direction authorizes no spending, provider, deploy, delivery or change to who approves what.
+This direction authorizes no spending, provider, deploy or delivery. Its only change to who approves what is
+stricter: no agent may approve a system pick.
 
 ## Mission
 

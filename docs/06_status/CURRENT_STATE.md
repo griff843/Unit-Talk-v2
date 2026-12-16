@@ -1,6 +1,6 @@
 # Current State — Unit Talk V2
 
-> **Last verified:** 2026-12-16, from GitHub (`main` at `7e18cef6f`, pull requests, workflow runs) and existing
+> **Last verified:** 2026-12-16, from GitHub (`main` at `75c14313e`, pull requests, workflow runs) and existing
 > records. Production was not read for this edition.
 >
 > This is a dated snapshot. Live evidence overrides it. For what happens next, read `docs/mission/plan.md`.
@@ -38,17 +38,19 @@ changes none.
 | P2 Governance Convergence | `ACTIVE_CERTIFIED` | |
 | P3 Decision Integrity Convergence | `ACTIVE_NOT_CERTIFIED` | No edge, CLV or ROI claim is allowed |
 | P4 Execution & Economic Truth Convergence | `CONDITIONAL_NOT_CERTIFIED` | |
-| P5 Institutional Runtime Convergence | `FROZEN_NOT_CERTIFIED` | The launch gate ties customer payments to this. That conflict is with Griff |
+| P5 Institutional Runtime Convergence | `FROZEN_NOT_CERTIFIED` | The launch gate ties customer payments to this. Griff approved a human-led launch gate on 2026-12-16; its text follows in its own PR |
 
 ---
 
 ## Main blockers to a commercial launch
 
 1. No live data: the safe collection work isn't fully merged or deployed, and the plan and key need Griff.
-2. No updates on published picks, no proven injury or lineup source, and no game-day threads.
-3. The membership lifecycle isn't proved. Our own trial-expiry job doesn't end access, and whether Whop removes the role is unverified.
+2. No updates on published picks, no proven injury or lineup source. Game-day thread code exists in the
+   previous platform and still has to be ported.
+3. Whop handles member access, but its setup hasn't been checked, and no real trial has been followed to the end.
 4. No public results or capper profiles on the website.
-5. The launch gate and the founder direction disagree about model certification.
+5. The human-led launch gate is approved by Griff (2026-12-16). Its text follows in its own PR. Until then, the
+   old gate applies.
 
 Owners and order: `docs/mission/plan.md` sections 3, 4 and 7.
 

@@ -46,7 +46,7 @@ launch. `Future` has no schedule.
 | Official pick posted to the capper's Discord thread, with a receipt | Trial, VIP, VIP+ | **Accepted** for two picks in one private channel, 2026-12-12 | `apps/worker/src/runner.ts`, `delivery-adapters.ts`; `official-picks-exactly-once.test.ts`; issue #1747 comments 7654600935 and 7655677716 | Not acceptance of the full lifecycle. The switch is off again, and one capper is on the delivery list | Launch | Release |
 | Pick submission on a phone | Cappers | Deployed | `apps/smart-form/e2e/phase-one.spec.ts`, `multi-leg-slip.spec.ts` | Two props could not be entered on 2026-12-12 because the players were missing from the catalog | Launch | Release |
 | Capper sign-in with an allow-list | Cappers | Deployed | `apps/smart-form/auth.ts`, `lib/auth-allowlist.ts`, `test/allowlist.test.ts` | Each added capper needs Griff | Launch | Release |
-| Unit size, 1 to 5 | Cappers | Deployed as 0.5 to 5 in half steps | `apps/smart-form/lib/form-schema.ts`, `apps/api/src/smart-form-validation.ts` | The minimum and half steps are with Griff. Discord `/pick` accepts 0.01 to 1,000 and must be fixed either way | Launch | Commerce and cappers |
+| Unit size, 1 to 5 in half steps | Cappers | Deployed as 0.5 to 5 in half steps | `apps/smart-form/lib/form-schema.ts`, `apps/api/src/smart-form-validation.ts` | Decided by Griff, 2026-12-16. To fix in code: the form and server minimum must be 1, not 0.5, and Discord `/pick` accepts 0.01 to 1,000 | Launch | Commerce and cappers |
 | AI-assisted analysis checked by the capper | Trial, VIP, VIP+ | Not built | No analysis field in the form | Field, draft step, capper confirmation and a record of both | Launch | Commerce and cappers |
 | Automated grading | All | Deployed, **old version: don't rely on it** until PR #1945 is deployed. Nothing new to grade while odds collection is off | `apps/api/src/grading-service.ts`, `grading-service.test.ts` | #1945 makes a finished game settle the right pick for every bet type. It is merged, not in the live release. Then needs live results | Launch | Release |
 | Manual settlement and corrections | Operators | Deployed. Two real settlements recorded 2026-12-13 | `apps/api/src/settlement-service.ts`, `settlement-service.test.ts` | A corrected result isn't labelled as corrected for members | Launch | Release |
@@ -71,9 +71,9 @@ published pick**.
 | Update on a published pick: injury or status | Trial, VIP, VIP+ | Not built. Parts are tested | `packages/alert-runtime/src/injury-notification-pass.ts:50` filters to players on open picks, but nothing calls it. Its source, `injury-placeholder-source.ts:8`, returns an empty list | A live source and something that runs it. Which leagues our provider covers is unknown. **Open launch blocker:** a league launches only when its source is proven, and at least one is needed | Launch | Alerts |
 | Update on a published pick: lineup | Trial, VIP, VIP+ | Not built | No collector, table or alert | Source unknown. **Open launch blocker**, same rule | Launch | Alerts |
 | Hedge on a published pick | Trial, VIP, VIP+ | Not built for picks | Whole-market detector only, below | Link to a pick, and validation before any member sees one | Launch, if validated | Alerts |
-| General line-movement alerts | Free gets general ones; VIP+ customizes | Tested. Runs as a scheduled GitHub job to a private channel, never to members | `packages/alert-runtime/src/alert-agent-service.ts`; `.github/workflows/ingestor-staleness-alert.yml` | NBA, NHL and MLB only. Reads at most 10,000 rows, less than one full NBA save. Compares with the oldest price inside the hour, so a move can look small | Later | Alerts |
+| General line-movement alerts | Free gets general ones; VIP+ customizes | Tested. A scheduled GitHub job looks for moves. Since PR #1949 (2026-12-16) it saves and posts nothing unless `UNIT_TALK_LINE_ALERTS_LIVE` is `true`, and that isn't set | `packages/alert-runtime/src/alert-agent-service.ts`; `.github/workflows/ingestor-staleness-alert.yml` | Scheduled every 5 minutes, but the last 60 runs were about 10 hours apart on average. NBA, NHL and MLB only. Reads at most 10,000 rows, less than one full NBA save. Compares with the oldest price inside the hour, so a move can look small | Later | Alerts |
 | Hedge, middle and arbitrage detection | VIP+ | Tested, not running | `packages/domain/src/hedge-detection.ts`, `hedge-detection-service.test.ts` | Looks back 15 minutes and compares providers, so one provider can't produce a match | Later | Alerts |
-| Steam moves | VIP+ | Tested, same job as line movement | `alert-agent-service.ts` | Same limits | Later | Alerts |
+| Steam moves | VIP+ | Tested, same job as line movement, also switched off | `alert-agent-service.ts` | Same limits | Later | Alerts |
 | Customizable alerts and filters | VIP+ | Not built | The builder in Command Center saves in the browser and sends nothing | Preferences, entitlement check, delivery | Later | Alerts |
 | Email, SMS or other external alerts | VIP+ | Not built | Code search | Everything | Future | Alerts |
 
@@ -81,7 +81,7 @@ published pick**.
 
 | Capability | Tier | State | Evidence | Gap | Priority | Workstream |
 | --- | --- | --- | --- | --- | --- | --- |
-| Game-day threads, basic version | Trial, VIP, VIP+ | Not built | `delivery-adapters.ts` can post to a thread that already exists, and its target is blocked. Two thread tables exist and no code uses them | Creation, access, pinned context, updates, moderation and closing. Acceptance: [Discord contract](DISCORD_SERVER_ARCHITECTURE_CONTRACT.md) section 5 | Launch | Game day |
+| Game-day threads, basic version | Trial, VIP, VIP+ | **Built in the previous platform, not yet in v2.** Nothing there starts a thread today. Port and adapt, don't rebuild | Section 2.7. In v2, `delivery-adapters.ts` can post to a thread that already exists, and its target is blocked. Two thread tables exist and no code uses them | What to reuse and what to change is in section 2.7. Acceptance: [Discord contract](DISCORD_SERVER_ARCHITECTURE_CONTRACT.md) section 5 | Launch | Game day |
 | Community chat and moderation | By area | Unknown | Discord settings, not code | Check with real member accounts | Launch | Commerce and cappers |
 | Capper discussion and Q&A | Trial, VIP, VIP+ | Unknown | Discord settings | Same check | Launch | Commerce and cappers |
 | Capper-hosted live sessions | VIP+ | Not built | No code or schedule | Hosts, format, frequency, access check | Later | Game day |
@@ -96,17 +96,17 @@ All rows belong to `Commerce and cappers`, and all are `Launch`.
 
 | Capability | State | Evidence | Gap |
 | --- | --- | --- | --- |
-| Whop products, prices and roles | Unknown | Set up in Whop, outside the repository | Read-only check with Griff |
+| Whop products, prices and roles | Unknown | Set up in Whop, outside the repository. **Whop owns** checkout, billing, renewal, cancellation, trial end, and adding and removing the Discord role | Read-only check of the setup, with Griff |
 | Checkout link on the website | Tested, off by default | `apps/web/src/lib/site-config.ts`, `site-config.test.ts`; PR #1772 | Turn on only after the purchase path is proved |
-| $1 seven-day trial with no renewal | Unknown in Whop | No Whop integration exists in the repository | Prove a purchase, seven days of full VIP, then removal and no second charge |
-| Trial end removes access | Deployed, but it **doesn't work** | `deactivateTier`, `packages/db/src/runtime-repositories.ts:11248` and `:11258`, only changes records with no end date, and a trial has one. `apps/api/src/trial-expiry-service.ts:39-43` then finds the same records every hour. No code removes a Discord role. Issue #1752 covers part of it | Whether Whop removes the role itself is **unverified**. Check that first. If it does, our job only has to report correctly |
-| Role changes copied to our records | Deployed | `member-tier-sync-handler.ts`, `discord-bot-foundation.test.ts` | Missed events are never caught up |
+| $1 seven-day trial with no renewal | Unknown in Whop | Whop's job. No Whop code exists here, and none is needed | One end-to-end check before launch: a real trial gets its role, loses it after seven days and isn't charged again |
+| Role changes copied to our records | Deployed | `member-tier-sync-handler.ts`, `discord-bot-foundation.test.ts` | None for access: our commands read the Discord role, not this copy |
+| Our own trial clock and hourly expiry job | Deployed, **candidate to retire** | `apps/api/src/trial-expiry-service.ts`; `computeTrialEffectiveUntil` in `apps/api/src/routes/member-tiers.ts:107`; the `trial-expiry` job in `apps/api/src/index.ts:61` | It repeats Whop's job. Retire it in its own change, so that two systems never manage one membership |
 | Access checks on Discord commands | Deployed | `apps/discord-bot/src/role-guard.ts` | Channel access needs a check with real accounts |
-| Upgrade, cancellation, refund, failed payment | Unknown | Whop | Prove each one |
+| Upgrade, cancellation, refund, failed payment | Unknown | Whop's job | Confirm the settings in Whop. Build nothing |
 | Referrals | Unknown in Whop; no code here | Code search | Use Whop's own if it is enough |
 | Member support | Unknown | The Discord migration plan names an outside ticket tool | A named person and a fallback contact |
 | Website tier list | Deployed, out of date | `site-config.ts` lists injury, line and hedge alerts under VIP+ only | Match the membership contract |
-| Terms: renewal, refund, privacy | Built as drafts | `apps/web/src/app/terms/page.tsx` says they are pending | Griff's refund rule, then review |
+| Terms: renewal, refund, privacy | Built as drafts | `apps/web/src/app/terms/page.tsx` says they are pending | Write in the refund rule Griff decided on 2026-12-16, then review |
 
 ### 2.5 Cappers
 
@@ -135,6 +135,36 @@ These serve Griff, not members. None is a promise to customers.
 | Archive of old odds data | Deployed as a daily GitHub job. The newest run on 2026-12-16 succeeded | `.github/workflows/warehouse-archive-conveyor.yml`, `conveyor.test.ts`; [`WAREHOUSE_ARCHIVE_CONTRACT.md`](../05_operations/WAREHOUSE_ARCHIVE_CONTRACT.md) | Completeness and restore are not proved yet (WORK-2026121547) | Launch | Data capacity |
 | Capacity for six leagues | Unknown | No measurement on live data | Measure one league first | Launch, for the leagues offered | Data capacity |
 
+### 2.7 What the previous platform already has
+
+Griff said on 2026-12-16 that Game Day Live was already built. **PM decision from that:** port and adapt the older
+platform's code instead of rebuilding it.
+
+Read on 2026-12-16 in `griff843/unit-talk-production` at `fb153d31b`. This is a code reading:
+nothing was run. **Whether any of it ever ran for members is unknown.** Its own documents claim much more than
+the code shows. The repository is [reference only](../05_operations/legacy_repo_reference_boundary.md).
+
+| Capability | What the code has | What stops it from being used as it is | Decision |
+| --- | --- | --- | --- |
+| Game-day threads | `threadService.ts` and `automatedThreadService.ts` (`apps/discord-bot/src/services`): one thread per game, a check for an existing one, a pinned opening message, buttons, posts for picks, live updates and results, archiving, records in `game_threads`. `liveSportsChecker.js`: an older version that opens a thread 15 minutes before the game | Nothing in the current bot starts a thread: the calls in `eventHandler.ts` are commented out, and `SmartFormBridge.ts` has a placeholder where the thread should be created. After a restart, the check for an existing thread fails, so duplicates are possible | **Port and adapt** |
+| Pick alerts | `AlertAgent` sends an alert with AI-written advice for each pending pick. `vipNotificationService.ts` sends new picks by direct message | Both announce a pick. Nothing found watches a published pick for line, injury or lineup changes | Reuse ideas only |
+| Line, steam, hedge and injury alerts | Detector files for lines and hedges, and message layouts for injuries and others | That repository's own audit of 2026-03-06 lists the scheduled detectors as "RUNTIME BROKEN". No injury source was found | Don't port. v2 has its own line and hedge detectors |
+| Recaps | Daily, weekly and monthly recaps with capper breakdowns, on a schedule that is off by default | v2 already has tested recaps | Don't port |
+| Graphics | Scripts that try out player pictures side by side. No pick, result or recap cards were found | v2 already has tested cards | Don't port |
+
+**Reuse for threads:** the order of steps (check, post, open the thread, pin, save), the opening message and
+buttons, the result post, and closing after the game.
+
+**Change for threads:**
+
+- Use v2's events, picks and delivery, with one saved thread per event that survives restarts and retries.
+- Give Trial, VIP and VIP+ the same access. The old text and buttons keep some updates for VIP+.
+- Drop the Odds API and MySQL, which the older version needs.
+- Close after the last pick on the game is settled. The older version also locks the chat for three hours when
+  the game starts, which is the opposite of what Griff wants.
+- **Never port placeholder content.** Parts of the old code fill posts with random numbers and placeholder names
+  instead of real data.
+
 ## 3. Competitive capability matrix
 
 ### 3.1 Who we compare with
@@ -157,13 +187,13 @@ How this was gathered, on 2026-12-16:
 | GoldBoys | [goldboys.com](https://goldboys.com/), [Whop](https://whop.com/goldboys/goldboys/) | Confirmed |
 | House of Stimms | [Whop](https://whop.com/house-of-stimms/) | Confirmed |
 | ToTheMoon | [DubClub](https://dubclub.win/ToTheMoon/) | **Probable**, not confirmed |
-| GameScript | [gamescript.ai](https://gamescript.ai/), [App Store](https://apps.apple.com/us/app/gamescript/id6756134775) | Confirmed. An app first, with a community |
-| Right Angle Sports (RAS) | [raspicks.com](https://raspicks.com/), [archive](https://raspicks.com/archive), [terms](https://raspicks.com/terms) | Confirmed. A release service with an app |
+| GameScript | [gamescript.ai](https://gamescript.ai/), [App Store](https://apps.apple.com/us/app/gamescript/id6756134775), [articles](https://sports.gamescript.ai/), [capper 1](https://sports.gamescript.ai/dan-gamble.html), [capper 2](https://sports.gamescript.ai/parlay-chef.html) | Confirmed. An app first, with a community |
+| Right Angle Sports (RAS) | [raspicks.com](https://raspicks.com/), [archive](https://raspicks.com/archive), [terms](https://raspicks.com/terms), [newsletter](https://raspicks.substack.com/archive), [show](https://raspicks.substack.com/p/ras-college-football-show-week-0), [App Store](https://apps.apple.com/us/app/ras-picks/id6818250815) | Confirmed. A release service with an app |
 | Pick City | [Whop](https://whop.com/pickcity), [Discord listing](https://discord.com/servers/pick-city-1054238990460534834) | Confirmed |
 | Cook The Books | [cookthebooksvip.com](https://cookthebooksvip.com/), [Whop](https://whop.com/cook-the-books) | Confirmed |
 | ParlayScience | [parlayscience.com](https://parlayscience.com/), [Whop](https://whop.com/parlayscience) | Confirmed |
 | Official Picks | [Whop](https://whop.com/officialpicks) | Confirmed. Added as a large Whop community |
-| PromoGuy | [Whop](https://whop.com/promoguy) | Confirmed. Adjacent: promotions and value bets |
+| PromoGuy | [Whop](https://whop.com/promoguy), [2023 sheet](https://docs.google.com/spreadsheets/d/1GroTno0bDRouPmnPYWMCrsUE54je-zezoSlyYaxqbTk/edit) | Confirmed. Adjacent: promotions and value bets |
 
 ### 3.2 Matrix
 
@@ -174,8 +204,8 @@ proposed for PM review. They are product measures, not new gates.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Updates on a pick after it is posted | RAS warns **before** a release. GoldBoys and GameScript alert when a pick is posted. Updates afterwards: unknown for all | Unknown | Learns when something important changes | Not built | Exceed | Launch | Alerts | Section 4 |
 | Injury and line-movement alerts | Unknown for all ten. Outlier, a research tool, advertises injury reports and line movement | Unknown | Saves watching the market | Not built for picks | Exceed, for published picks | Launch | Alerts | Section 4 |
-| Interactive game-day threads | Cook The Books: members follow bets live together. GameScript: a game center. Threads by game: unknown for all | Unknown | Shares the game with cappers and members | Not built | Exceed | Launch, basic version | Game day | [Discord contract](DISCORD_SERVER_ARCHITECTURE_CONTRACT.md) section 5 |
-| Public results that include losses | Cook The Books says every bet is tracked. Pick City and House of Stimms stress transparency | RAS: a searchable archive with losses, units, closing line and CLV. PromoGuy: a 2023 sheet, its link to the group inferred. Others: wins or totals only, or unknown | Can check the record before paying | Discord only | Match RAS | Launch | Game day | Every settled official pick is public, losses and corrections included, and totals equal our records |
+| Interactive game-day threads | Cook The Books: members follow bets live together. GameScript: a game center. Threads by game: unknown for all | Unknown | Shares the game with cappers and members | Built in the previous platform, not yet in v2 | Exceed | Launch, basic version | Game day | [Discord contract](DISCORD_SERVER_ARCHITECTURE_CONTRACT.md) section 5 |
+| Public results that include losses | Cook The Books says every bet is tracked. Pick City and House of Stimms stress transparency | RAS: a searchable archive with losses, units, closing line and CLV. PromoGuy: a 2023 sheet that names the group. Its Whop page doesn't link to it. Others: wins or totals only, or unknown | Can check the record before paying | Discord only | Match RAS | Launch | Game day | Every settled official pick is public, losses and corrections included, and totals equal our records |
 | Closing line value | RAS | RAS, per play | Shows whether the price was good | Built, no data | Match RAS | Launch, for new picks | Release | Shown only with a stored closing price; otherwise "unavailable" |
 | Independent verification of results | RAS names an outside tracker | Not confirmed: the tracker page showed no data | Trust | Not built | Defer | Later | Game day | Decide once there is a public record to verify |
 | Capper profiles | GoldBoys, GameScript, RAS, Cook The Books and ParlayScience describe a team | GameScript: articles on two cappers. ParlayScience: seven names, no records | Chooses whom to follow | Not built for members | Exceed, with full records | Launch | Game day | Each active capper has a profile that matches the settled data |
@@ -186,10 +216,10 @@ proposed for PM review. They are product measures, not new gates.
 | Live audio or video sessions | RAS announced a live YouTube show | Announcement only | Hears cappers think aloud | Not built | Exceed | Later | Game day | The agreed schedule is kept |
 | Education | GameScript articles, RAS guide, Cook The Books library | The RAS guide and GameScript index are public. Cook The Books' "University" is marked as coming soon | Bets more sensibly | Not built | Match the basics | Later | Game day | A short public starter guide |
 | Graphics | Cook The Books cheat sheets | Win images at GoldBoys and ToTheMoon | Easy to read and share | Tested, not connected | Exceed, with losses shown too | Launch | Game day | Every supported pick, result and recap renders; text still posts if a card fails |
-| Recaps | GameScript weekly. Cook The Books posts its record in Discord. RAS grades plays automatically in its app | RAS record updates that include losses | Sees results without searching | Deployed on the old schedule | Exceed | Launch | Alerts | Each recap posts once, at its time, with totals that match our records |
+| Recaps | GameScript: a weekly email with its results. Cook The Books posts its record in Discord. RAS grades plays automatically in its app | RAS record updates that include losses | Sees results without searching | Deployed on the old schedule | Exceed | Launch | Alerts | Each recap posts once, at its time, with totals that match our records |
 | Trial and price | GameScript: $1, shown as 3 days on its site and 7 in the App Store. GoldBoys' terms say no trial | GoldBoys $60 a month, House of Stimms $49.99, GameScript $100, ParlayScience $30 for two weeks. RAS sells by season | Low-risk start | $1 for seven days, unproved | Match, with no automatic renewal | Launch | Commerce and cappers | [Whop contract](WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md) section 7 |
-| Refund terms | RAS: the undelivered part is refundable at any time. GoldBoys, GameScript and ToTheMoon's platform: mostly non-refundable | Public terms for those four; unknown for the rest | Knows the risk | Not decided | Match RAS for clarity | Launch | Commerce and cappers | Plain terms shown before payment |
-| Support | Contact route at all but PromoGuy, where it is unknown | Links visible, not used | Problems get fixed | Unknown | Match | Launch | Commerce and cappers | A test request is answered by a named person |
+| Refund terms | RAS: the undelivered part is refundable at any time. GoldBoys, GameScript and ToTheMoon's platform: mostly non-refundable | Public terms for those four; unknown for the rest | Knows the risk | Decided 2026-12-16, not yet published | Match RAS for clarity | Launch | Commerce and cappers | Plain terms shown before payment |
+| Support | Contact route at all ten | Links visible, not used | Problems get fixed | Unknown | Match | Launch | Commerce and cappers | A test request is answered by a named person |
 | Referrals | Cook The Books runs an affiliate program. Others unknown | Outside review pages use affiliate links for several groups | Rewarded for sharing | Unknown in Whop | Match, through Whop | Launch | Commerce and cappers | One referral followed from link to payment |
 | Personal tracking and filters | RAS app records a user's own bets. GameScript filters by sport and capper. GoldBoys alerts by capper | Store descriptions only | Sees their own results | Not built | Match | Later, VIP+ | Commerce and cappers | Uses the member's own saved bets |
 | Models and data tools | GoldBoys, GameScript and Cook The Books for members; RAS uses models internally | Descriptions only | Better picks | Internal only | Alternative: we do the research for the member and keep the tools private | Later | Research | No model claim without the existing acceptance standard |

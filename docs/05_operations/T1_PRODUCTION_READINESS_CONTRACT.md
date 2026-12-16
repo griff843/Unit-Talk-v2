@@ -12,9 +12,9 @@
 > **Status note, 2026-12-16. No threshold was changed.** The "Current status" lines below are readings from
 > April 2026. Don't use them as today's status.
 >
-> **Open question, with Griff.** Some conditions here need market-backed scores and the system-pick machine
+> **Human-led launch gate: approved by Griff 2026-12-16, text follows in its own PR.** Some conditions here need market-backed scores and the system-pick machine
 > switched on. A human-led launch, as set by the founder direction of 2026-12-16, might not have either. Until
-> Griff says which parts apply to that launch, **all six dimensions apply** and nobody may claim readiness.
+> that PR merges, **all six dimensions apply** and nobody may claim readiness.
 
 ## 1. Purpose
 

@@ -47,7 +47,7 @@ From GitHub issue #1747. It takes effect when Griff approves this merge. The gap
 |---|---|
 | Trusted cappers publish directly, with the standard checks. No extra approval step for each pick | The path exists and is deployed. Delivery stays switched off until Griff approves it |
 | Smart Form stays its own app and must be excellent on a phone | Deployed, separate from Command Center |
-| Stakes are 1 to 5 units | The form and server accept 0.5 to 5 in half steps. Discord `/pick` accepts 0.01 to 1,000. **Whether half steps and 0.5 stay is with Griff**; don't change the form until he answers. The Discord limit is a defect to fix either way |
+| Stakes are 1 to 5 units in half steps, everywhere (decided by Griff, 2026-12-16) | Two defects to fix in code: the form and server still accept 0.5, and Discord `/pick` accepts 0.01 to 1,000 |
 | AI helps draft the supporting analysis, and **the capper checks it** before it goes out | Not built. The pick must record that the capper approved the text. The draft uses only stored data and invents nothing |
 | A live (in-game) pick that counts as official goes through this form like any other | The form accepts started games but stores no live label |
 

@@ -38,8 +38,8 @@ any acceptance standard.
   direction overrides it: **do not build that path.**
 - **No pick quota.** A day with no good pick has no pick.
 - Models help the owner find ideas. Griff's direction is that they don't have to be certified before a
-  human-led launch. `LAUNCH_GATE_DEFINITION.md` still applies as written until Griff decides that conflict. No
-  claim about a model's edge is allowed before certification.
+  human-led launch. Griff approved a separate gate for that on 2026-12-16; its text follows in its own
+  PR. Until then, `LAUNCH_GATE_DEFINITION.md` applies as written. No claim about a model's edge is allowed before certification.
 
 ---
 

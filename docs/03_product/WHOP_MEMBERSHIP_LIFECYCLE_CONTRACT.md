@@ -4,7 +4,7 @@
 | --- | --- |
 | Owner | Griff for prices, terms and refunds; the Commerce and cappers workstream for proof |
 | Status | Takes effect when Griff approves the merge. Founder decisions of 2026-12-16, GitHub issue #1747 |
-| Scope | Purchase, trial, renewal, upgrade, cancellation, refund, role removal, referrals and reconciliation |
+| Scope | Purchase, trial, renewal, upgrade, cancellation, refund, role removal and referrals |
 | Tiers and promises | [`MEMBERSHIP_PRODUCT_CONTRACT.md`](MEMBERSHIP_PRODUCT_CONTRACT.md), whose section 9 item 4 requires this contract |
 | What is proved today | [`COMMERCIAL_FEATURE_LEDGER.md`](COMMERCIAL_FEATURE_LEDGER.md) section 2.4 |
 
@@ -17,10 +17,12 @@ live purchases stay with Griff.
 | --- | --- |
 | **Whop** | Payment, trial end, renewal, cancellation, failed payment, refund, paid Discord role and referral tracking |
 | **Discord** | What a role can see and do |
-| **Unit Talk** | Copies the result for records, checks it, and reports a mismatch |
+| **Unit Talk** | Sets the products up in Whop, and reads the Discord role where our own features need it |
 
 Use Whop's own feature wherever it is enough. Build something only after a check shows that Whop can't do
-it. Unit Talk must not run a competing trial timer or grant paid roles on its own.
+it. **Whop handles ending member access, and we don't repeat what Whop already does** (Griff, 2026-12-16, in the
+PM session). So Unit Talk must not run its own trial timer, or add or remove a paid role. Two systems must never
+manage the same role.
 
 One workstream owns this whole lifecycle: Commerce and cappers, in
 [`docs/mission/plan.md`](../mission/plan.md) section 3.
@@ -39,6 +41,8 @@ it. If Whop can't sell a non-renewing $1 trial, stop and take the options to Gri
 
 ## 3. What must happen
 
+Whop and its Discord connection do all of this. Our part is to set it up correctly.
+
 | Event | Required result |
 | --- | --- |
 | Trial bought | Trial role and full VIP access. No VIP+ access |
@@ -55,19 +59,23 @@ it. If Whop can't sell a non-renewing $1 trial, stop and take the options to Gri
 An expired or unclear membership gets no paid access. Support must stay reachable for someone who has lost
 access by mistake.
 
-Commitments already made to existing members are kept. Changing one needs Griff.
+Changing a published commitment to members needs Griff.
 
-## 4. Records and reconciliation
+## 4. Our part
 
-- Compare Whop's active memberships with Discord roles and our `member_tiers` records. A change made while
-  the bot was offline must be found, not lost.
-- A mismatch goes to an operator with the reason. Don't quietly grant access to fix it.
-- Keep payment amounts and statuses in Whop. Copy only what access and support need. No card data, ever.
-- Customer data never goes into this repository, logs or proof files.
+- **Set up** the products, prices, roles and referral settings in Whop.
+- **Read the Discord role** where our own features need it, such as commands. An unclear role gets no paid
+  access.
+- **Test once, before launch,** that a test trial gets its role, then loses it when the trial ends (section 7). Whop
+  must keep access and payment in step. We don't build or run our own reconciliation.
+- When a member reports wrong access, support looks in Whop. Whop's record decides.
+- Keep payment amounts and statuses in Whop. No card data, ever. Customer data never goes into this repository,
+  logs or proof files.
 
-**Known defect:** our hourly trial job doesn't end access today. It can't change a record that already has an
-end date, and it doesn't remove the Discord role. Issue #1752 covers early removal only. **Whether Whop
-removes the role itself is unverified.** Check that first, then fix what is left.
+**Candidates to retire.** Our trial clock, `computeTrialEffectiveUntil`, and the hourly `trial-expiry` job in
+`apps/api/src/trial-expiry-service.ts` repeat Whop's work. Neither adds or removes a Discord role. Remove them in
+their own change. Until then, don't extend or repair them. The `member_tiers` table is a copy for records, not a
+source of access.
 
 ## 5. Referrals and capper attribution
 
@@ -81,23 +89,27 @@ removes the role itself is unverified.** Check that first, then fix what is left
 Before payment, the buyer must see the price, length, renewal, cancellation, refund terms and support
 contact in plain words. The website, Whop and Discord must say the same thing.
 
-**Open, for Griff:** the refund rule, whether someone can buy a second trial, and what happens to the rest
-of a trial when someone buys VIP early. The trial doesn't go on sale until
-these are answered, and nothing is promised about them before then.
+**Refunds** (decided by Griff, 2026-12-16):
+
+- No refund on the $1 trial.
+- No refund for part of a month.
+- Billing mistakes and double charges are refunded.
+
+**Open, for Griff:** whether someone can buy a second trial, and what happens to the rest of a trial when
+someone buys VIP early. The trial doesn't go on sale until these are answered, and nothing is promised about
+them before then.
 
 ## 7. Acceptance
 
 Prove each of these with a real account and Whop's own record. Griff approves any real purchase first.
 
 - [ ] Existing Whop products, prices, roles and referral settings are listed and compared with section 2.
-- [ ] A $1 trial opens every VIP area and no VIP+ area.
-- [ ] After seven days, access is gone in channels, commands and direct messages, and there is no second
-      charge.
-- [ ] A trial member who buys VIP keeps access without a gap.
-- [ ] Cancelling, a failed payment and a refund each end access when the terms say.
-- [ ] Someone who leaves and rejoins gets only what they paid for.
-- [ ] An old or extra role gives no paid access.
-- [ ] A mismatch between Whop, Discord and our records is found within a day (proposed) and shown to an
-      operator.
+- [ ] One $1 test trial, from start to finish: it gives the trial role and full VIP access, with no VIP+ area. After
+      seven days Whop removes the role, channels and commands are closed, and there is no second charge.
+- [ ] Buying VIP during a trial leaves no gap in access.
+- [ ] Someone who leaves Discord and rejoins gets only what they paid for.
+- [ ] An old or extra role gives no paid access. This depends on our Discord setup, not on Whop.
+- [ ] Whop's settings for upgrades, cancellation, failed payments and refunds match sections 3 and 6.
+- [ ] Our trial clock and hourly job are retired, or confirmed not to touch any role.
 - [ ] One referral is followed from link to payment.
 - [ ] A support request from someone without access is answered.
