@@ -108,7 +108,10 @@ Run on bda33ad1ff41bce113f80afecadff8812b0d9586: the temporary-database run abov
 - **If the host or the grading container dies,** nobody is told on time.
 - **If SGO answers normally but sends no events on a game day,** there is no alert.
 - **Picks already graded are not changed.** Closing marks and market values saved before this change are not corrected.
-- **Production does not have `ingest_database_bytes()` yet.** Until it is applied there, ingestion would skip its first cycle and then stop, because it can't read the size. That needs Griff's approval.
+- **Production does not have `ingest_database_bytes()` yet.** Until it is applied there, ingestion would skip its first cycle and then stop, because it can't read the size. That needs Griff's approval. Applying it later doesn't clear a stop already recorded: a person must also set `UNIT_TALK_SGO_STOP_CLEAR_ID`.
+- **The closing price is the last saved price at or before the start, however old.** If collection had stopped, a day-old price would count.
+- **The limit on saved replies (Part 2) was not broken on purpose.** The 137 breakages cover the other parts.
+- **No test fails if the line that starts the alert monitor is removed.** The line is there at this head.
 
 ## Merge SHA Binding
 
