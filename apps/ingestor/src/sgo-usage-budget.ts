@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { SgoUsagePolicy } from './provider-ingestion-policy.js';
+import type { SgoUsagePolicy, StorageLimits } from './provider-ingestion-policy.js';
+import { RECOVERY_WAITS_MS } from './provider-quarantine.js';
 
 /**
  * Hard SGO usage budget (WORK-2026121119).
@@ -23,6 +24,17 @@ export const SGO_MINUTE_CLEAR_MS = 70_000;
 export const SGO_DEFER_SHARE = 0.8;
 /** Consecutive unreadable account-usage checks that become a recorded stop. */
 export const SGO_UNREADABLE_USAGE_STOP_COUNT = 2;
+/** Consecutive unreadable database-size checks that become a recorded stop. */
+export const STORAGE_UNREADABLE_STOP_COUNT = 2;
+export const STORAGE_READ_TIMEOUT_MS = 10_000;
+/** The failed usage read that ends the first 60-minute wait. It alerts a person once. */
+export const SGO_OUTAGE_ALERT_COUNT = RECOVERY_WAITS_MS.length + 1;
+
+const BLOCK_CAUSES: Record<SgoBlockCause, string> = {
+  throttled: 'SGO returned 429',
+  refused: 'SGO refused access (401 or 403)',
+  outage: 'SGO account usage failed (SGO error, timeout or network fault)',
+};
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -47,7 +59,11 @@ const SERIES_NAMES = Object.keys(SERIES) as SeriesName[];
 export type SgoBudgetStopReason =
   | 'usage_fraction'
   | 'limit_mismatch'
-  | 'usage_unreadable';
+  | 'usage_unreadable'
+  | 'provider_refused'
+  | 'storage_total'
+  | 'storage_growth'
+  | 'storage_unreadable';
 
 export interface SgoBudgetStop {
   id: string;
@@ -63,9 +79,25 @@ export interface SgoBudgetState {
   leaseExpiresAt: number;
   usage: Record<SeriesName, SgoUsageBucket[]>;
   unreadableUsageCount: number;
-  /** After a 429, no request of any kind before this time (epoch ms). */
+  /** After a 429, a refusal or an outage, no request of any kind before this time (epoch ms). */
   blockedUntil: number;
   stop: SgoBudgetStop | null;
+  // Added by WORK-2026121518. Optional, so a row written before it still loads.
+  /** What set `blockedUntil`. Absent means a 429. */
+  blockedBy?: SgoBlockCause;
+  /** Refusals (401 or 403) since the last successful events page. */
+  refusalCount?: number;
+  /** Usage reads lost to an SGO outage since the last good one. Separate from refusals. */
+  outageCount?: number;
+  storage?: StorageHistory;
+}
+
+export type SgoBlockCause = 'throttled' | 'refused' | 'outage';
+
+export interface StorageHistory {
+  /** [hour start (epoch ms), lowest size read in that hour (bytes)] */
+  readings: Array<[number, number]>;
+  unreadableCount: number;
 }
 
 export interface SgoBudgetStore {
@@ -86,11 +118,20 @@ export class SgoBudgetError extends Error {
       | 'budget_stopped'
       | 'single_instance_refused'
       | 'ledger_unavailable'
-      | 'provider_throttled',
+      | 'provider_throttled'
+      | 'provider_refused',
     message: string,
   ) {
     super(`ingestor.${code}: ${message}`);
     this.name = 'SgoBudgetError';
+  }
+}
+
+/** The usage read reached SGO and got no answer to judge: a 5xx, a timeout or a network fault. */
+export class SgoUsageOutageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SgoUsageOutageError';
   }
 }
 
@@ -112,6 +153,13 @@ export interface SgoUsageBudgetOptions {
   owner?: string;
   alert?: (message: string) => Promise<void>;
   logger?: Pick<Console, 'warn' | 'info'>;
+  /** The automatic storage stop. The production entrypoint always sets it. */
+  storage?: {
+    limits: StorageLimits;
+    /** Anything but a whole number of bytes above zero counts as unreadable. */
+    readBytes: () => Promise<unknown>;
+    timeoutMs?: number;
+  };
 }
 
 export class SgoUsageBudget {
@@ -126,6 +174,15 @@ export class SgoUsageBudget {
   /** Set even when the stop could not be stored, so this process still halts. */
   private localStop: SgoBudgetStop | null = null;
   private localBlockedUntil = 0;
+  private localBlockedBy: SgoBlockCause = 'throttled';
+  private localRefusals = 0;
+  private localOutages = 0;
+  /** What this cycle has shown about access so far. See endCycle(). */
+  private pageWorked = false;
+  private refusedThisCycle = false;
+  /** End of the wait set by this process's last refusal. */
+  private refusalUntil = 0;
+  private readonly storage: SgoUsageBudgetOptions['storage'];
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(options: SgoUsageBudgetOptions) {
@@ -136,6 +193,7 @@ export class SgoUsageBudget {
     this.owner = options.owner ?? randomUUID();
     this.alert = options.alert;
     this.logger = options.logger;
+    this.storage = options.storage;
   }
 
   get stopped(): SgoBudgetStop | null {
@@ -190,14 +248,202 @@ export class SgoUsageBudget {
   async backOff(retryAfterMs: number | null): Promise<void> {
     const wait = Math.min(Math.max(retryAfterMs ?? 0, SGO_MIN_BACKOFF_MS), SERIES.day.window);
     const until = this.now() + wait;
-    this.localBlockedUntil = Math.max(this.localBlockedUntil, until);
+    this.blockLocally(until, 'throttled');
     this.logger?.warn?.(`[sgo-budget] SGO returned 429; no request before ${new Date(until).toISOString()}`);
     await this.serialize(async () => {
-      const state = this.requireState();
-      await this.commit({ ...state, blockedUntil: Math.max(state.blockedUntil, until) });
+      // The commit carries the local block.
+      await this.commit({ ...this.requireState() });
     }).catch((error: unknown) => {
       this.logger?.warn?.(`[sgo-budget] back-off could not be stored: ${describe(error)}`);
     });
+  }
+
+  /**
+   * SGO refused access (401 or 403). Every request waits 15, then 30, then 60 minutes;
+   * a refusal after the last wait is a recorded stop. (WORK-2026121518)
+   */
+  async refused(detail: string): Promise<void> {
+    const at = this.now();
+    this.refusedThisCycle = true;
+    if (at < this.refusalUntil) {
+      // A request already in flight when the wait began. One refusal, one wait.
+      return;
+    }
+    // Held even if the lease is gone and nothing can be stored.
+    this.refusalUntil = at + RECOVERY_WAITS_MS[0];
+    this.blockLocally(this.refusalUntil, 'refused');
+    await this.serialize(async () => {
+      if (this.stopped) {
+        return;
+      }
+      const count = this.refusals(this.state) + 1;
+      this.localRefusals = count;
+      const wait = RECOVERY_WAITS_MS[count - 1];
+      if (wait === undefined) {
+        await this.latchStop(
+          'provider_refused',
+          `SGO still refuses access after every wait (${detail}). All SGO odds and results collection has stopped`,
+        );
+        return;
+      }
+      this.refusalUntil = at + wait;
+      this.blockLocally(this.refusalUntil, 'refused');
+      this.logger?.warn?.(
+        `[sgo-budget] SGO refused access (${detail}), refusal ${count}; no request before ${new Date(this.refusalUntil).toISOString()}`,
+      );
+      await this.commit({ ...this.requireState() });
+    }).catch((error: unknown) => {
+      this.logger?.warn?.(`[sgo-budget] refusal could not be stored: ${describe(error)}`);
+    });
+  }
+
+  /**
+   * The account-usage read failed because SGO or the network is down. Every request
+   * waits 15, then 30, then 60 minutes, then 60 each time. Never a recorded stop; a
+   * person is alerted once. (WORK-2026121518; PM, 2026-12-15)
+   */
+  async usageOutage(detail: string): Promise<void> {
+    const at = this.now();
+    const unstored = { blockedUntil: 0 };
+    if (this.blockReason(this.state ?? unstored, at)) {
+      // SGO did answer this read, with a 429 or a refusal, and storing that was slow.
+      return;
+    }
+    this.blockLocally(at + RECOVERY_WAITS_MS[0], 'outage');
+    await this.serialize(async () => {
+      if (this.stopped) {
+        return;
+      }
+      const count = this.outages(this.state) + 1;
+      this.localOutages = count;
+      const wait = RECOVERY_WAITS_MS[Math.min(count, RECOVERY_WAITS_MS.length) - 1] ?? 0;
+      this.blockLocally(at + wait, 'outage');
+      const message = `SGO account usage is unavailable (${detail}), failure ${count} in a row; no request before ${new Date(at + wait).toISOString()}`;
+      this.logger?.warn?.(`[sgo-budget] ${message}`);
+      if (count === SGO_OUTAGE_ALERT_COUNT) {
+        this.notify(`ingestor.sgo_outage: ${message}. SGO ingestion is paused and retries every 60 minutes.`);
+      }
+      await this.commit({ ...this.requireState() });
+    }).catch((error: unknown) => {
+      this.logger?.warn?.(`[sgo-budget] outage could not be stored: ${describe(error)}`);
+    });
+  }
+
+  startCycle(): void {
+    this.pageWorked = false;
+    this.refusedThisCycle = false;
+  }
+
+  /** An events page worked. One arriving during a wait was sent before the refusal. */
+  accessConfirmed(): void {
+    this.pageWorked ||= this.now() >= this.refusalUntil;
+  }
+
+  /**
+   * Reset the refusal count if a page worked and nothing was refused, so the next refusal
+   * starts at the first wait. Judged per cycle: SGO can serve game lines and still refuse
+   * player props or results. (WORK-2026121518; PM, 2026-12-15)
+   */
+  async endCycle(): Promise<void> {
+    if (!this.pageWorked || this.refusedThisCycle || this.refusals(this.state) === 0) {
+      return;
+    }
+    await this.serialize(async () => {
+      this.localRefusals = 0;
+      await this.commit({ ...this.requireState(), refusalCount: 0 });
+    }).catch((error: unknown) => {
+      // The count is still stored, so the next clean cycle retries.
+      this.logger?.warn?.(`[sgo-budget] refusal count could not be reset: ${describe(error)}`);
+    });
+  }
+
+  /**
+   * Read the database size and judge it against the storage limits. Call it before a
+   * cycle and before any SGO request. (WORK-2026121518)
+   */
+  async checkStorage(): Promise<SgoBudgetGate> {
+    const { storage } = this;
+    if (!storage) {
+      return { action: 'run' };
+    }
+    let bytes: unknown;
+    let failure = '';
+    try {
+      bytes = await withTimeout(storage.readBytes(), storage.timeoutMs ?? STORAGE_READ_TIMEOUT_MS);
+    } catch (error) {
+      failure = describe(error);
+    }
+    return this.serialize(async (): Promise<SgoBudgetGate> => {
+      const state = this.requireState();
+      const at = this.now();
+      const history = state.storage ?? { readings: [], unreadableCount: 0 };
+      if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes <= 0) {
+        const detail = `the database size could not be read: ${failure || `unexpected answer ${JSON.stringify(bytes)?.slice(0, 80)}`}`;
+        const unreadableCount = history.unreadableCount + 1;
+        if (unreadableCount < STORAGE_UNREADABLE_STOP_COUNT) {
+          await this.commit({ ...state, storage: { ...history, unreadableCount } });
+          return { action: 'pause', reason: detail };
+        }
+        return this.latchStop('storage_unreadable', detail);
+      }
+      const { limits } = storage;
+      if (bytes > limits.totalBytes) {
+        return this.latchStop(
+          'storage_total',
+          `the database is ${bytes} bytes, over the limit of ${limits.totalBytes}`,
+        );
+      }
+      const readings = history.readings.filter((reading) => storageReadingLive(reading, at));
+      const lowest = Math.min(bytes, ...readings.map((reading) => reading[1]));
+      if (bytes - lowest > limits.dailyGrowthBytes) {
+        return this.latchStop(
+          'storage_growth',
+          `the database grew ${bytes - lowest} bytes in 24 hours (${lowest} to ${bytes}), over the limit of ${limits.dailyGrowthBytes}`,
+        );
+      }
+      const hour = Math.floor(at / HOUR) * HOUR;
+      const current = readings.find((reading) => reading[0] === hour);
+      if (!current || bytes < current[1] || history.unreadableCount !== 0) {
+        await this.commit({
+          ...state,
+          storage: {
+            readings: [
+              ...readings.filter((reading) => reading !== current),
+              [hour, Math.min(bytes, current?.[1] ?? bytes)],
+            ],
+            unreadableCount: 0,
+          },
+        });
+      }
+      return { action: 'run' };
+    });
+  }
+
+  private blockLocally(until: number, by: SgoBlockCause): void {
+    if (until > this.localBlockedUntil) {
+      this.localBlockedUntil = until;
+      this.localBlockedBy = by;
+    }
+  }
+
+  private refusals(state: SgoBudgetState | null): number {
+    return Math.max(state?.refusalCount ?? 0, this.localRefusals);
+  }
+
+  private outages(state: SgoBudgetState | null): number {
+    return Math.max(state?.outageCount ?? 0, this.localOutages);
+  }
+
+  /** Not awaited: callers hold the budget lock, and a slow alert must not block it. */
+  private notify(message: string): void {
+    void this.alert?.(message).catch(() => {/* best-effort */});
+  }
+
+  private stoppedGate(stop: SgoBudgetStop): SgoBudgetGate {
+    return {
+      action: 'stopped',
+      reason: `ingestor.budget_stop: ${stop.reason} (stop id ${stop.id}): ${stop.detail}`,
+    };
   }
 
   /** The reservation, or the milliseconds to wait for the minute to free. */
@@ -273,10 +519,7 @@ export class SgoUsageBudget {
           () => {/* still halted by localStop */},
         );
       }
-      return {
-        action: 'stopped',
-        reason: `ingestor.budget_stop: ${stop.reason} (stop id ${stop.id}): ${stop.detail}`,
-      };
+      return this.stoppedGate(stop);
     }
     const state = this.requireState();
     const at = this.now();
@@ -304,23 +547,29 @@ export class SgoUsageBudget {
    */
   recordAccountUsage(raw: unknown): Promise<SgoBudgetGate> {
     return this.serialize(async () => {
+      if (this.stopped) {
+        // The read itself was the refusal that ended the waits. One stop, not two.
+        return this.stoppedGate(this.stopped);
+      }
       const verdict = evaluateSgoAccountUsage(raw, this.policy);
       const state = this.requireState();
       if (verdict.status === 'ok') {
-        if (state.unreadableUsageCount !== 0) {
-          await this.commit({ ...state, unreadableUsageCount: 0 });
+        const outages = this.outages(state);
+        if (state.unreadableUsageCount !== 0 || outages !== 0) {
+          this.localOutages = 0;
+          await this.commit({ ...state, unreadableUsageCount: 0, outageCount: 0 });
+        }
+        if (outages >= SGO_OUTAGE_ALERT_COUNT) {
+          this.notify(`ingestor.sgo_outage_over: SGO account usage works again after ${outages} failed reads. SGO ingestion resumes.`);
         }
         return { action: 'run' };
       }
       if (verdict.status === 'unreadable') {
-        const blockedUntil = this.blockedUntil(state);
-        if (this.now() < blockedUntil) {
-          // The read itself got a 429. Every request already waits, so a temporary
-          // rate limit must not become a stop that needs an operator.
-          return {
-            action: 'defer',
-            reason: `SGO returned 429: no request before ${new Date(blockedUntil).toISOString()}`,
-          };
+        const blocked = this.blockReason(state, this.now());
+        if (blocked) {
+          // The read itself got a 429, a refusal or no answer. Every request already waits, so a
+          // temporary limit must not become a stop that needs an operator.
+          return { action: 'defer', reason: blocked };
         }
         const count = state.unreadableUsageCount + 1;
         if (count < SGO_UNREADABLE_USAGE_STOP_COUNT) {
@@ -352,8 +601,7 @@ export class SgoUsageBudget {
       this.logger?.warn?.(`[sgo-budget] stop could not be fully recorded: ${describe(error)}`);
     }
     this.logger?.warn?.(message);
-    // Not awaited: this holds the budget lock, and a slow alert must not block it.
-    void this.alert?.(message).catch(() => {/* best-effort */});
+    this.notify(message);
     return { action: 'stopped', reason: message };
   }
 
@@ -393,7 +641,7 @@ export class SgoUsageBudget {
     }
     const next = this.stamp({
       ...stored,
-      ...(cleared ? { stop: null, unreadableUsageCount: 0 } : {}),
+      ...(cleared ? clearedStop(stored) : {}),
     });
     if (!(await this.fromStore(() => this.store.compareAndSwap(stored.revision, next)))) {
       return false;
@@ -404,8 +652,17 @@ export class SgoUsageBudget {
 
   private stamp(state: SgoBudgetState): SgoBudgetState {
     const now = this.now();
+    const blockedLocally = this.localBlockedUntil > state.blockedUntil;
     return {
       ...state,
+      // Carried on every write, so a block or refusal that could not be stored is kept.
+      ...(blockedLocally
+        ? { blockedUntil: this.localBlockedUntil, blockedBy: this.localBlockedBy }
+        : {}),
+      ...(this.localRefusals > (state.refusalCount ?? 0)
+        ? { refusalCount: this.localRefusals }
+        : {}),
+      ...(this.localOutages > (state.outageCount ?? 0) ? { outageCount: this.localOutages } : {}),
       revision: state.revision + 1,
       owner: this.owner,
       leaseExpiresAt: now + SGO_LEASE_TTL_MS,
@@ -447,9 +704,9 @@ export class SgoUsageBudget {
     objects: number,
     at: number,
   ): string | null {
-    const blockedUntil = this.blockedUntil(state);
-    if (at < blockedUntil) {
-      return `SGO returned 429: no request before ${new Date(blockedUntil).toISOString()}`;
+    const blocked = this.blockReason(state, at);
+    if (blocked) {
+      return blocked;
     }
     const { enforced } = this.policy;
     const hour = total(state.usage.fiveMinute, SERIES.fiveMinute, at);
@@ -470,8 +727,18 @@ export class SgoUsageBudget {
     return null;
   }
 
-  private blockedUntil(state: SgoBudgetState): number {
-    return Math.max(state.blockedUntil, this.localBlockedUntil);
+  /** Why no request may be sent yet, or null. */
+  private blockReason(
+    state: Pick<SgoBudgetState, 'blockedUntil' | 'blockedBy'>,
+    at: number,
+  ): string | null {
+    const local = this.localBlockedUntil > state.blockedUntil;
+    const until = local ? this.localBlockedUntil : state.blockedUntil;
+    if (at >= until) {
+      return null;
+    }
+    const by = local ? this.localBlockedBy : state.blockedBy;
+    return `${BLOCK_CAUSES[by ?? 'throttled']}: no request before ${new Date(until).toISOString()}`;
   }
 
   private minuteIsFull(state: SgoBudgetState, at: number): boolean {
@@ -491,6 +758,32 @@ export class SgoUsageBudget {
     this.tail = run.catch(() => undefined);
     return run;
   }
+}
+
+/** What an operator's clear resets, besides the stop itself. */
+function clearedStop(stored: SgoBudgetState): Partial<SgoBudgetState> {
+  return {
+    stop: null,
+    unreadableUsageCount: 0,
+    ...(stored.storage ? { storage: { ...stored.storage, unreadableCount: 0 } } : {}),
+    // Otherwise the next refusal would stop again at once.
+    ...(stored.stop?.reason === 'provider_refused' ? { refusalCount: 0, blockedUntil: 0 } : {}),
+  };
+}
+
+/** Counted until its hour has fully left the 24-hour window, so 25 hours are kept. */
+function storageReadingLive(reading: [number, number], at: number): boolean {
+  return live([reading[0], 0, 0], { size: HOUR, window: DAY }, at);
+}
+
+function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer in ${timeoutMs} ms`)), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 /**

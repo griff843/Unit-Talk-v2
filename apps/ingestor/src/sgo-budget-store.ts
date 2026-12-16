@@ -95,6 +95,26 @@ export function createDatabaseSgoBudgetStore(
   };
 }
 
+/**
+ * Reads the database size through `public.ingest_database_bytes()`. Until the migration
+ * that adds the function is applied, every read fails and the storage stop holds.
+ */
+export function createDatabaseSizeReader(
+  connection: DatabaseConnectionConfig,
+): () => Promise<unknown> {
+  // The generated types gain the function with its migration.
+  const client = createDatabaseClientFromConnection(connection) as unknown as {
+    rpc(name: string): PromiseLike<{ data: unknown; error: { message: string } | null }>;
+  };
+  return async () => {
+    const { data, error } = await client.rpc('ingest_database_bytes');
+    if (error) {
+      throw new Error(error.message);
+    }
+    return data;
+  };
+}
+
 /** A row we cannot understand is an error, never an empty budget. */
 export function parseState(value: unknown): SgoBudgetState {
   const state = value as Partial<SgoBudgetState> | null;
@@ -107,8 +127,26 @@ export function parseState(value: unknown): SgoBudgetState {
         bucket.length === 3 &&
         bucket.every((entry) => typeof entry === 'number' && Number.isFinite(entry)),
     );
+  const isCount = (entry: unknown) => Number.isSafeInteger(entry) && (entry as number) >= 0;
+  // Absent in rows written before WORK-2026121518. Present but wrong is still an error.
+  const addedFieldsOk = () => {
+    const storage = state?.storage;
+    return (
+      [undefined, 'throttled', 'refused', 'outage'].includes(state?.blockedBy) &&
+      (state?.refusalCount === undefined || isCount(state.refusalCount)) &&
+      (state?.outageCount === undefined || isCount(state.outageCount)) &&
+      (storage === undefined ||
+        (storage !== null &&
+          isCount(storage.unreadableCount) &&
+          Array.isArray(storage.readings) &&
+          storage.readings.every(
+            (reading) => Array.isArray(reading) && reading.length === 2 && reading.every(isCount),
+          )))
+    );
+  };
   if (
     !state ||
+    !addedFieldsOk() ||
     state.version !== 1 ||
     !Number.isSafeInteger(state.revision) ||
     typeof state.owner !== 'string' ||

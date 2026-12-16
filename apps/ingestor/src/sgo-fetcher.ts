@@ -11,6 +11,7 @@ import { flatMapCooperatively, mapCooperatively } from './cooperative.js';
 import {
   authorizeSgoRequest,
   SgoBudgetError,
+  SgoUsageOutageError,
   SGO_EVENTS_PAGE_OBJECTS,
   type SgoUsageBudget,
 } from './sgo-usage-budget.js';
@@ -570,6 +571,7 @@ async function fetchSgoJson(input: {
         );
       }
       settleObjects(extractEvents(payload).length);
+      input.budget?.accessConfirmed();
       const completedAtMs = Date.now();
       await input.requestObserver?.({
         provider: 'sgo',
@@ -626,6 +628,13 @@ async function fetchSgoJson(input: {
         'provider_throttled',
         `SGO ${input.endpoint} fetch failed: 429 ${response.statusText}`,
       );
+    }
+
+    if (isAccessRefusal(response.status) && input.budget) {
+      // Never retried here. The budget holds every SGO request and paces recovery.
+      const detail = `SGO ${describeRequest(input.url)} refused: ${response.status} ${response.statusText}`;
+      await input.budget.refused(detail);
+      throw new SgoBudgetError('provider_refused', detail);
     }
 
     if (response.status === 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
@@ -827,6 +836,16 @@ function defaultSleep(ms: number) {
   return new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+/** Names the kind of request for a person. Never includes the URL, which holds the key. */
+function describeRequest(url: URL): string {
+  const kind = url.searchParams.get('oddID')?.includes('PLAYER_ID')
+    ? 'player props'
+    : url.searchParams.has('finalized')
+      ? 'results'
+      : 'game lines';
+  return `${kind} for ${url.searchParams.get('leagueID') ?? 'unknown league'}`;
 }
 
 function headersToObject(headers: Headers) {
@@ -1595,6 +1614,10 @@ function buildDisplayName(firstName: string | null, lastName: string | null) {
   return fullName.length > 0 ? fullName : undefined;
 }
 
+function isAccessRefusal(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
 export interface SGOAccountUsage {
   plan: string | null;
   objectsUsed: number | null;
@@ -1609,26 +1632,47 @@ export async function fetchSGOAccountUsage(
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
   budget?: SgoUsageBudget,
+  options: {
+    /** Set when trying several keys: the caller reports the refusal once none works. */
+    deferRefusal?: boolean;
+  } = {},
 ): Promise<SGOAccountUsage> {
   await authorizeSgoRequest({ budget, fetchImpl, objects: 0 });
   const url = new URL(SGO_USAGE_ENDPOINT);
   url.searchParams.set('apiKey', apiKey);
 
+  // A fetch that throws never got an answer. The URL holds the key, so only the error's
+  // own message is kept.
+  const unanswered = (error: unknown) =>
+    new SgoUsageOutageError(
+      `SGO account/usage fetch failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
   const response = await fetchImpl(url.toString(), {
     method: 'GET',
     headers: { accept: 'application/json' },
+  }).catch((error: unknown) => {
+    throw unanswered(error);
   });
 
   if (response.status === 429) {
     await budget?.backOff(resolveRetryAfterMs(response.headers));
   }
   if (!response.ok) {
-    throw new Error(
-      `SGO account/usage fetch failed: ${response.status} ${response.statusText}`,
-    );
+    const detail = `SGO account/usage fetch failed: ${response.status} ${response.statusText}`;
+    if (budget && isAccessRefusal(response.status)) {
+      if (!options.deferRefusal) {
+        await budget.refused(detail);
+      }
+      throw new SgoBudgetError('provider_refused', detail);
+    }
+    throw response.status >= 500 ? new SgoUsageOutageError(detail) : new Error(detail);
   }
 
-  const raw = (await response.json()) as unknown;
+  // A connection lost mid-answer is an outage. A complete answer that is not JSON is not.
+  const body = await response.text().catch((error: unknown) => {
+    throw unanswered(error);
+  });
+  const raw = JSON.parse(body) as unknown;
   const data = isRecord(raw) ? raw : {};
 
   return {
