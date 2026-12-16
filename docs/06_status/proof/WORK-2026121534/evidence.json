@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121534",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "3702a37e55aef469823c88589e68880d2d7c45ed",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "verify_static": {
+      "command": "pnpm verify:static",
+      "status": "PASS",
+      "tests": 9130,
+      "pass": 9111,
+      "failures": 0,
+      "skipped": 18
+    },
+    "provider_scope_audit": {
+      "command": "npx tsx scripts/audit-provider-scope.ts",
+      "status": "NO_NEW_FINDINGS",
+      "exit_code_on_main": 1,
+      "exit_code_on_this_change": 1,
+      "drift_references": 116
+    }
+  },
+  "runtime_proof": {
+    "kind": "none",
+    "claimed": false,
+    "note": "One governance document. No code, database, worker, API or delivery surface. No SGO call was made."
+  }
+}
