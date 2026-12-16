@@ -1,12 +1,14 @@
 # Diff summary: WORK-2026121570
 
-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
-> and why. Until then this file records nothing.
+MERGE_SHA: pending merge
+
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1954
+Verified source commit: 2d129054d4e8e36622623e61edeea77681af5cad
+
+One file, 9 insertions(+), 6 deletions(-).
 
 | File | Change |
 |---|---|
+| `scripts/ops/lane-maximizer.test.ts` | Test 21 keeps its changed lane limits in its own process. It no longer writes the real file |
 
-## SHA Binding
-
-Merge SHA: pending merge
-PR: pending
+No lane limit, script, workflow or product code changes.
