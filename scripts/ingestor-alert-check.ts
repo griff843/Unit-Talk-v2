@@ -438,13 +438,23 @@ export function applyIngestionPosture(
   };
 }
 
+/**
+ * WORK-2026121520: data-only mode collects odds but no results until a second switch is on. These are
+ * the two repository variables deploy.yml reads, by the same rule, so only that mode skips the
+ * results check. Every other mode keeps it.
+ */
+export function sgoResultsAreOff(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env.UNIT_TALK_SGO_INGESTION_ENABLED === 'true' && env.UNIT_TALK_SGO_RESULTS_ENABLED !== 'true';
+}
+
 export function evaluateMonitoringSnapshot(
   snapshot: AlertMonitoringSnapshot,
   thresholds: AlertMonitorThresholds,
   now = new Date(),
   posture: ProviderIngestionPosture = 'active',
+  resultsOff = false,
 ): AlertFinding[] {
-  const findings = [
+  const findings: AlertFinding[] = [
     applyIngestionPosture(
       evaluateAgeFinding('cycle', snapshot.cycleStartedAt, thresholds.cycle, snapshot.cycleStatus, now),
       thresholds.cycle,
@@ -466,7 +476,15 @@ export function evaluateMonitoringSnapshot(
           posture,
           `provider-sourced results (source in ${PROVIDER_RESULT_SOURCES.join(', ')})`,
         )
-      : evaluateAgeFinding('results', snapshot.resultCreatedAt, thresholds.results, null, now),
+      : resultsOff
+        ? {
+            level: 'OK',
+            check: 'results',
+            ageMinutes: null,
+            message:
+              'Results check skipped: UNIT_TALK_SGO_RESULTS_ENABLED is not true, so data-only mode collects no results.',
+          }
+        : evaluateAgeFinding('results', snapshot.resultCreatedAt, thresholds.results, null, now),
     evaluateAlertRunFinding('alert.detection', snapshot.alertDetectionRun, thresholds.alertSystem, now),
     evaluateAlertRunFinding('alert.notification', snapshot.alertNotificationRun, thresholds.alertSystem, now),
   ];
@@ -829,7 +847,13 @@ async function runMonitor(environment: AppEnv, repositories: AlertPassRepositori
     { productionCadence },
   );
   const posture = resolveProviderIngestionPosture(process.env);
-  const findings = evaluateMonitoringSnapshot(snapshot, thresholds, new Date(), posture);
+  const findings = evaluateMonitoringSnapshot(
+    snapshot,
+    thresholds,
+    new Date(),
+    posture,
+    sgoResultsAreOff(process.env),
+  );
   for (const finding of findings) emit(finding);
   const parked = findings.filter((finding) => finding.level === 'PARKED');
   if (parked.length > 0 && process.env.GITHUB_ACTIONS === 'true') {

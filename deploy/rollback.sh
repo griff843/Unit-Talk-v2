@@ -108,6 +108,30 @@ for f in .env.production .env.web .env.smart-form .env.edge; do
     echo "WARNING: no configuration snapshot for $TAG at \$f.$TAG - code rolled back, configuration did not" >&2
   fi
 done
+# WORK-2026121520: a rollback always leaves provider ingestion off. The restored
+# file may have it on, and the target image may predate the SGO usage limits. No
+# exception for active mode. Every other line is kept as restored. If the edit
+# cannot be proven, the API and worker must still come back, so the ingestor
+# alone is left out of the activation below.
+INGESTION_OFF=false
+if [ -f .env.production ]; then
+  if cp -p .env.production .env.production.ingestion-off \\
+     && sed -E 's/^([[:space:]]*(export[[:space:]]+)?)UNIT_TALK_INGESTOR_AUTORUN[[:space:]]*=.*\$/\1UNIT_TALK_INGESTOR_AUTORUN=false/' .env.production > .env.production.ingestion-off \\
+     && { grep -Eq '^[[:space:]]*(export[[:space:]]+)?UNIT_TALK_INGESTOR_AUTORUN=false\$' .env.production.ingestion-off \\
+          || printf '\nUNIT_TALK_INGESTOR_AUTORUN=false\n' >> .env.production.ingestion-off; } \\
+     && chmod 600 .env.production.ingestion-off \\
+     && mv -f .env.production.ingestion-off .env.production \\
+     && grep -Eq '^[[:space:]]*(export[[:space:]]+)?UNIT_TALK_INGESTOR_AUTORUN=false\$' .env.production; then
+    INGESTION_OFF=true
+  else
+    rm -f .env.production.ingestion-off || true
+  fi
+fi
+if [ "\$INGESTION_OFF" = true ]; then
+  echo 'provider ingestion is OFF after this rollback (UNIT_TALK_INGESTOR_AUTORUN=false). Now set the GitHub variable UNIT_TALK_SGO_INGESTION_ENABLED to false, or the next deploy turns ingestion back on.'
+else
+  echo 'WARNING: could not set UNIT_TALK_INGESTOR_AUTORUN=false - the ingestor is stopped and will NOT be started by this rollback. Every other service starts. Now set the GitHub variable UNIT_TALK_SGO_INGESTION_ENABLED to false, or the next deploy turns ingestion back on.' >&2
+fi
 # UTV2-1922: .env.command-center is restored the same way, but its ABSENCE
 # means something the other files' absence does not. Rolling back to a release
 # that did not run the Command Center must leave no Command Center
@@ -165,7 +189,16 @@ if [ "\$ROLLBACK_PROFILES" = 'command-center' ] && [ -f .env.command-center-auth
   echo 'command-center-public profile selected: $TAG ran the public Command Center edge'
 fi
 COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose pull
-COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose up -d --remove-orphans
+ROLLBACK_SERVICES=''
+if [ "\$INGESTION_OFF" != true ]; then
+  # Naming the services starts all of them except the ingestor. If the list cannot
+  # be read, scale it to zero instead; never hold back the API or worker.
+  COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose stop ingestor || true
+  COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose rm -f ingestor || true
+  ROLLBACK_SERVICES=\$(COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose config --services | grep -vx ingestor | tr '\n' ' ') || ROLLBACK_SERVICES=''
+  [ -n "\$ROLLBACK_SERVICES" ] || ROLLBACK_SERVICES='--scale ingestor=0'
+fi
+COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose up -d --remove-orphans \$ROLLBACK_SERVICES
 # Caddy reads its configuration only at start; pick up the site set above.
 # A failed reload is a failed rollback, not a warning: \`caddy reload\` is atomic,
 # so on failure Caddy keeps serving the PREVIOUS release's hostname and access

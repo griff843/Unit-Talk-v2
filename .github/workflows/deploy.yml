@@ -33,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       syndicate_machine_mode: ${{ steps.syndicate-mode.outputs.mode }}
+      sgo_data_env: ${{ steps.syndicate-mode.outputs.sgo_data_env }}
+      sgo_results: ${{ steps.syndicate-mode.outputs.sgo_results }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -62,12 +64,33 @@ jobs:
           SECRET_UNIT_TALK_BOT_API_KEY: ${{ secrets.UNIT_TALK_BOT_API_KEY }}
           SECRET_UNIT_TALK_INGESTOR_API_KEY: ${{ secrets.UNIT_TALK_INGESTOR_API_KEY }}
           SECRET_SGO_API_KEY: ${{ secrets.SGO_API_KEY }}
+          SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           SECRET_UNIT_TALK_DEPLOY_HOST: ${{ secrets.UNIT_TALK_DEPLOY_HOST }}
           SECRET_UNIT_TALK_DEPLOY_SSH_KEY: ${{ secrets.UNIT_TALK_DEPLOY_SSH_KEY }}
           SECRET_SYNDICATE_MACHINE_ENABLED: ${{ secrets.SYNDICATE_MACHINE_ENABLED }}
           # UTV2-1923: a repository VARIABLE, not a secret -- this is a posture,
           # and it must stay readable in the deploy log.
           VAR_HUMAN_CAPPER_DELIVERY_ENABLED: ${{ vars.UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED }}
+          # WORK-2026121520: repository VARIABLES, so they stay readable in the
+          # deploy log. The first one turns on human-capper-data mode; the rest
+          # are read only in that mode.
+          VAR_SGO_INGESTION_ENABLED: ${{ vars.UNIT_TALK_SGO_INGESTION_ENABLED }}
+          VAR_SGO_RESULTS_ENABLED: ${{ vars.UNIT_TALK_SGO_RESULTS_ENABLED }}
+          VAR_PROVIDER_INGESTION_POSTURE: ${{ vars.PROVIDER_INGESTION_POSTURE }}
+          REQUESTED_IMAGE_TAG: ${{ inputs.image_tag }}
+          UNIT_TALK_INGESTOR_LEAGUES: ${{ vars.UNIT_TALK_INGESTOR_LEAGUES }}
+          UNIT_TALK_INGESTOR_POLL_MS: ${{ vars.UNIT_TALK_INGESTOR_POLL_MS }}
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE }}
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR }}
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY }}
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: ${{ vars.UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR }}
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: ${{ vars.UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY }}
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: ${{ vars.UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH }}
+          UNIT_TALK_SGO_BUDGET_HEADROOM: ${{ vars.UNIT_TALK_SGO_BUDGET_HEADROOM }}
+          UNIT_TALK_SGO_STOP_FRACTION: ${{ vars.UNIT_TALK_SGO_STOP_FRACTION }}
+          UNIT_TALK_SGO_STOP_CLEAR_ID: ${{ vars.UNIT_TALK_SGO_STOP_CLEAR_ID }}
+          UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES: ${{ vars.UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES }}
+          UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES: ${{ vars.UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES }}
           SECRET_CADDY_DOMAIN: ${{ secrets.CADDY_DOMAIN }}
           SECRET_UNIT_TALK_WEB_DOMAIN: ${{ secrets.UNIT_TALK_WEB_DOMAIN }}
           SECRET_UNIT_TALK_SMART_FORM_DOMAIN: ${{ secrets.UNIT_TALK_SMART_FORM_DOMAIN }}
@@ -214,6 +237,112 @@ jobs:
             echo "::error::UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED is only meaningful while the syndicate machine is parked; active mode already releases delivery."
             exit 1
           fi
+          # WORK-2026121520: a FOURTH mode, human-capper plus bounded SGO
+          # ingestion. Delivery is identical to human-capper, and system picks stay
+          # off. It is reachable only from human-capper, never from parked or
+          # active, so this variable can never be what turns delivery on.
+          sgo_data_env=''
+          case "${VAR_SGO_INGESTION_ENABLED:-}" in
+            ''|false) ;;
+            true)
+              if [ "$syndicate_machine_mode" != "human-capper" ]; then
+                echo "::error::UNIT_TALK_SGO_INGESTION_ENABLED is 'true' but the base mode is '$syndicate_machine_mode'. Bounded SGO ingestion is only available on top of human-capper mode."
+                exit 1
+              fi
+              if [ "${VAR_PROVIDER_INGESTION_POSTURE:-}" = "parked" ]; then
+                echo "::error::PROVIDER_INGESTION_POSTURE is 'parked', so the freshness monitor would report new data as CRITICAL and stay silent about old data. Set it to 'active' before enabling SGO ingestion."
+                exit 1
+              fi
+              # Every image is built from this workflow's own commit, whatever the
+              # tag says. Refuse a tag that names another commit, so the release
+              # record cannot claim code that is not running.
+              if [ -n "${REQUESTED_IMAGE_TAG:-}" ] && [ "$REQUESTED_IMAGE_TAG" != "${GITHUB_SHA:-}" ]; then
+                echo "::error::image_tag must be empty or this workflow's own commit in human-capper-data mode; images are always built from the workflow commit."
+                exit 1
+              fi
+              # The same commit must carry the retention guard (WORK-2026121119). Its
+              # budget validator is proven present by running it below.
+              if ! grep -q 'env\.UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED' apps/ingestor/src/index.ts; then
+                echo "::error::This commit has no history-retention guard (WORK-2026121119). Refusing to enable SGO ingestion."
+                exit 1
+              fi
+              # The limits are checked by the ingestor's own validator, so this gate
+              # cannot drift from what the container enforces at startup. Prints only
+              # NAME=value lines; the webhook is only checked for presence.
+              if ! sgo_data_env=$(pnpm exec tsx -e '
+                import { resolveSgoUsagePolicy, resolveStorageLimits } from "./apps/ingestor/src/provider-ingestion-policy.ts";
+                const env = process.env;
+                const text = (name: string) => env[name]?.trim() ?? "";
+                const { errors } = resolveSgoUsagePolicy(env);
+                const problems: string[] = [...errors, ...resolveStorageLimits(env).errors];
+                const leagues = text("UNIT_TALK_INGESTOR_LEAGUES").split(",").map((league) => league.trim());
+                if (leagues.some((league) => !["NBA", "NFL", "MLB", "NHL"].includes(league))) {
+                  problems.push("UNIT_TALK_INGESTOR_LEAGUES must be a comma-separated list of NBA, NFL, MLB, NHL");
+                }
+                if (new Set(leagues).size !== leagues.length) {
+                  problems.push("UNIT_TALK_INGESTOR_LEAGUES must not repeat a league");
+                }
+                const poll = text("UNIT_TALK_INGESTOR_POLL_MS");
+                if (!/^[1-9][0-9]*$/.test(poll) || !Number.isSafeInteger(Number(poll))) {
+                  problems.push("UNIT_TALK_INGESTOR_POLL_MS must be a positive whole number");
+                }
+                if (!text("SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL")) {
+                  problems.push("the secret UNIT_TALK_OPS_ALERT_WEBHOOK_URL is missing, so a recorded stop could not alert a person");
+                }
+                const clearId = text("UNIT_TALK_SGO_STOP_CLEAR_ID");
+                if (clearId && !/^[A-Za-z0-9._:-]+$/.test(clearId)) {
+                  problems.push("UNIT_TALK_SGO_STOP_CLEAR_ID has characters that a stop id never contains");
+                }
+                if (problems.length > 0) {
+                  for (const problem of problems) console.error("::error::SGO data mode: " + problem);
+                  process.exit(1);
+                }
+                const limits = ["REQUESTS_PER_MINUTE", "REQUESTS_PER_HOUR", "REQUESTS_PER_DAY", "OBJECTS_PER_HOUR", "OBJECTS_PER_DAY", "OBJECTS_PER_MONTH"];
+                const lines = [
+                  "UNIT_TALK_INGESTOR_LEAGUES=" + leagues.join(","),
+                  "UNIT_TALK_INGESTOR_POLL_MS=" + poll,
+                  ...limits.map((limit) => "UNIT_TALK_SGO_MAX_" + limit + "=" + text("UNIT_TALK_SGO_MAX_" + limit)),
+                  "UNIT_TALK_SGO_BUDGET_HEADROOM=" + (text("UNIT_TALK_SGO_BUDGET_HEADROOM") || "0.7"),
+                  "UNIT_TALK_SGO_STOP_FRACTION=" + (text("UNIT_TALK_SGO_STOP_FRACTION") || "0.8"),
+                  ...(clearId ? ["UNIT_TALK_SGO_STOP_CLEAR_ID=" + clearId] : []),
+                  ...["UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES", "UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES"].filter((name) => text(name)).map((name) => name + "=" + text(name)),
+                ];
+                console.log(lines.join("\n"));
+              '); then
+                echo "::error::SGO data mode settings were refused; nothing was deployed."
+                exit 1
+              fi
+              if [ -z "$sgo_data_env" ]; then
+                echo "::error::SGO data mode settings resolved to nothing; nothing was deployed."
+                exit 1
+              fi
+              # Results are a second decision. Without them nothing new can settle,
+              # and the team id check can run on real data first. Only the exact
+              # word 'true' turns them on; a missing or odd value leaves them off.
+              # The words sent on are never 'true' or 'false': GitHub blanks a job
+              # output that contains a secret's value, and a secret here is one.
+              sgo_results=skip
+              case "${VAR_SGO_RESULTS_ENABLED:-}" in
+                true) sgo_results=collect ;;
+                ''|false) ;;
+                *) echo "::warning::UNIT_TALK_SGO_RESULTS_ENABLED is not exactly 'true', so SGO results stay off." ;;
+              esac
+              echo "sgo_results=$sgo_results" >> "$GITHUB_OUTPUT"
+              echo "SGO results: $sgo_results"
+              syndicate_machine_mode=human-capper-data
+              {
+                echo 'sgo_data_env<<SGO_DATA_ENV_END'
+                printf '%s\n' "$sgo_data_env"
+                echo 'SGO_DATA_ENV_END'
+              } >> "$GITHUB_OUTPUT"
+              echo "SGO data mode settings (alert webhook: present):"
+              printf '%s\n' "$sgo_data_env"
+              ;;
+            *)
+              echo "::error::UNIT_TALK_SGO_INGESTION_ENABLED must be exactly 'true', 'false' or unset."
+              exit 1
+              ;;
+          esac
           echo "mode=$syndicate_machine_mode" >> "$GITHUB_OUTPUT"
           echo "{\"service\":\"deploy\",\"event\":\"syndicate_machine_mode.validated\",\"mode\":\"$syndicate_machine_mode\"}"
           echo "All required production secrets are present."
@@ -425,8 +554,12 @@ jobs:
       packages: read
     outputs:
       syndicate_machine_mode: ${{ needs.verify.outputs.syndicate_machine_mode }}
+      sgo_data_env: ${{ needs.verify.outputs.sgo_data_env }}
+      sgo_results: ${{ needs.verify.outputs.sgo_results }}
     env:
       SYNDICATE_MACHINE_MODE: ${{ needs.verify.outputs.syndicate_machine_mode }}
+      SGO_DATA_ENV: ${{ needs.verify.outputs.sgo_data_env }}
+      SGO_RESULTS: ${{ needs.verify.outputs.sgo_results }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -639,6 +772,14 @@ jobs:
               _ingestor_scheduling_enabled=false
               _worker_autorun=true
               ;;
+            # WORK-2026121520: human-capper in every respect except that the
+            # ingestor runs, on a fixed interval and inside the SGO budget.
+            human-capper-data)
+              SYNDICATE_MACHINE_ENABLED=false
+              _ingestor_autorun=true
+              _ingestor_scheduling_enabled=false
+              _worker_autorun=true
+              ;;
             *)
               echo "::error::Validated syndicate-machine mode is missing or invalid for canary deploy."
               exit 1
@@ -670,7 +811,7 @@ jobs:
           # Active mode keeps its prior fallback semantics unchanged (best-bets when unset).
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
             _enabled_targets="none"
-          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             # UTV2-1923: exactly one target, named literally, regardless of what
             # UNIT_TALK_ENABLED_TARGETS holds -- the same refusal-to-trust-the-
             # secret that parked mode makes above, for the same reason. The
@@ -692,7 +833,7 @@ jobs:
           # way every capper's picks could converge on one channel. The worker
           # refuses to use it, and the deploy refuses to carry it, so the
           # misconfiguration cannot exist in a running system at all.
-          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             _official_channel=$(printf '%s' "$_target_map" | jq -r '."discord:official-picks" // empty')
             if [ -n "$_official_channel" ]; then
               echo "::error title=Human capper target must not be shared-mapped::UNIT_TALK_DISCORD_TARGET_MAP maps \"discord:official-picks\" to a single channel. Official picks route per capper from cappers.metadata.discord.picksChannelId; remove this entry." >&2
@@ -716,6 +857,42 @@ jobs:
           _vip_role="${DISCORD_VIP_ROLE_ID:-0}"
           _vip_plus_role="${DISCORD_VIP_PLUS_ROLE_ID:-0}"
           _capper_channel="${DISCORD_CAPPER_CHANNEL_ID:-0}"
+          # WORK-2026121520: settings only human-capper-data writes. In every other
+          # mode this list stays empty and the file is byte-identical to before.
+          # Only these names are accepted, so nothing here can reach a delivery
+          # setting, and a missing one refuses the deploy. (GitHub blanks a job
+          # output that contains a secret's value; that lands here too.)
+          _data_env=()
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
+            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
+            while IFS= read -r _line; do
+              [ -n "$_line" ] || continue
+              if ! [[ "$_line" =~ ^($_data_names)=[A-Za-z0-9.,_:-]+$ ]]; then
+                echo "::error::Unexpected line in the SGO data mode settings; refusing to write .env.production." >&2
+                exit 1
+              fi
+              _data_env+=("$_line")
+            done <<< "${SGO_DATA_ENV:-}"
+            for _name in UNIT_TALK_INGESTOR_LEAGUES UNIT_TALK_INGESTOR_POLL_MS UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH UNIT_TALK_SGO_BUDGET_HEADROOM UNIT_TALK_SGO_STOP_FRACTION; do
+              if [[ $'\n'"${SGO_DATA_ENV:-}" != *$'\n'"$_name="* ]]; then
+                echo "::error::$_name is missing from the validated SGO data mode settings; refusing to write .env.production." >&2
+                exit 1
+              fi
+            done
+            if [ -z "${UNIT_TALK_OPS_ALERT_WEBHOOK_URL:-}" ]; then
+              echo "::error::UNIT_TALK_OPS_ALERT_WEBHOOK_URL is empty in this job; a recorded SGO stop could not alert a person." >&2
+              exit 1
+            fi
+            # No results unless the verify job said exactly 'collect'.
+            _skip_results=true
+            if [ "${SGO_RESULTS:-}" = "collect" ]; then _skip_results=false; fi
+            _data_env+=(
+              "UNIT_TALK_INGESTOR_SKIP_RESULTS=$_skip_results"
+              "UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED=false"
+              "SYSTEM_PICK_SCANNER_ENABLED=false"
+              "BOARD_PICK_WRITER_ENABLED=false"
+            )
+          fi
           printf '%s\n' \
             "NODE_ENV=production" \
             "UNIT_TALK_APP_ENV=production" \
@@ -768,6 +945,7 @@ jobs:
             "UNIT_TALK_JWT_SECRET=$NEXTAUTH_SECRET" \
             "UNIT_TALK_BUILD_TIMESTAMP=${BUILD_TIMESTAMP:-}" \
             "UNIT_TALK_DEPLOYMENT_ID=${IMAGE_TAG:-}" \
+            "${_data_env[@]}" \
             | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
                 "cat > '$DEPLOY_PATH/.env.production' && chmod 600 '$DEPLOY_PATH/.env.production' && echo 'env.production written'"
 
@@ -1121,6 +1299,7 @@ jobs:
             active) REQUESTED_VALUE=true ;;
             parked) REQUESTED_VALUE=false ;;
             human-capper) REQUESTED_VALUE=false ;;
+            human-capper-data) REQUESTED_VALUE=false ;;
             *)
               echo "::error::Validated syndicate-machine mode is missing or invalid for canary readiness."
               exit 1
@@ -1286,6 +1465,8 @@ jobs:
       packages: read
     env:
       SYNDICATE_MACHINE_MODE: ${{ needs.canary.outputs.syndicate_machine_mode }}
+      SGO_DATA_ENV: ${{ needs.canary.outputs.sgo_data_env }}
+      SGO_RESULTS: ${{ needs.canary.outputs.sgo_results }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -1498,6 +1679,14 @@ jobs:
               _ingestor_scheduling_enabled=false
               _worker_autorun=true
               ;;
+            # WORK-2026121520: human-capper in every respect except that the
+            # ingestor runs, on a fixed interval and inside the SGO budget.
+            human-capper-data)
+              SYNDICATE_MACHINE_ENABLED=false
+              _ingestor_autorun=true
+              _ingestor_scheduling_enabled=false
+              _worker_autorun=true
+              ;;
             *)
               echo "::error::Validated syndicate-machine mode is missing or invalid for production deploy."
               exit 1
@@ -1529,7 +1718,7 @@ jobs:
           # Active mode keeps its prior fallback semantics unchanged (best-bets when unset).
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
             _enabled_targets="none"
-          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             # UTV2-1923: exactly one target, named literally, regardless of what
             # UNIT_TALK_ENABLED_TARGETS holds -- the same refusal-to-trust-the-
             # secret that parked mode makes above, for the same reason. The
@@ -1551,7 +1740,7 @@ jobs:
           # way every capper's picks could converge on one channel. The worker
           # refuses to use it, and the deploy refuses to carry it, so the
           # misconfiguration cannot exist in a running system at all.
-          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             _official_channel=$(printf '%s' "$_target_map" | jq -r '."discord:official-picks" // empty')
             if [ -n "$_official_channel" ]; then
               echo "::error title=Human capper target must not be shared-mapped::UNIT_TALK_DISCORD_TARGET_MAP maps \"discord:official-picks\" to a single channel. Official picks route per capper from cappers.metadata.discord.picksChannelId; remove this entry." >&2
@@ -1575,6 +1764,42 @@ jobs:
           _vip_role="${DISCORD_VIP_ROLE_ID:-0}"
           _vip_plus_role="${DISCORD_VIP_PLUS_ROLE_ID:-0}"
           _capper_channel="${DISCORD_CAPPER_CHANNEL_ID:-0}"
+          # WORK-2026121520: settings only human-capper-data writes. In every other
+          # mode this list stays empty and the file is byte-identical to before.
+          # Only these names are accepted, so nothing here can reach a delivery
+          # setting, and a missing one refuses the deploy. (GitHub blanks a job
+          # output that contains a secret's value; that lands here too.)
+          _data_env=()
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
+            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
+            while IFS= read -r _line; do
+              [ -n "$_line" ] || continue
+              if ! [[ "$_line" =~ ^($_data_names)=[A-Za-z0-9.,_:-]+$ ]]; then
+                echo "::error::Unexpected line in the SGO data mode settings; refusing to write .env.production." >&2
+                exit 1
+              fi
+              _data_env+=("$_line")
+            done <<< "${SGO_DATA_ENV:-}"
+            for _name in UNIT_TALK_INGESTOR_LEAGUES UNIT_TALK_INGESTOR_POLL_MS UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH UNIT_TALK_SGO_BUDGET_HEADROOM UNIT_TALK_SGO_STOP_FRACTION; do
+              if [[ $'\n'"${SGO_DATA_ENV:-}" != *$'\n'"$_name="* ]]; then
+                echo "::error::$_name is missing from the validated SGO data mode settings; refusing to write .env.production." >&2
+                exit 1
+              fi
+            done
+            if [ -z "${UNIT_TALK_OPS_ALERT_WEBHOOK_URL:-}" ]; then
+              echo "::error::UNIT_TALK_OPS_ALERT_WEBHOOK_URL is empty in this job; a recorded SGO stop could not alert a person." >&2
+              exit 1
+            fi
+            # No results unless the verify job said exactly 'collect'.
+            _skip_results=true
+            if [ "${SGO_RESULTS:-}" = "collect" ]; then _skip_results=false; fi
+            _data_env+=(
+              "UNIT_TALK_INGESTOR_SKIP_RESULTS=$_skip_results"
+              "UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED=false"
+              "SYSTEM_PICK_SCANNER_ENABLED=false"
+              "BOARD_PICK_WRITER_ENABLED=false"
+            )
+          fi
           printf '%s\n' \
             "NODE_ENV=production" \
             "UNIT_TALK_APP_ENV=production" \
@@ -1627,6 +1852,7 @@ jobs:
             "UNIT_TALK_JWT_SECRET=$NEXTAUTH_SECRET" \
             "UNIT_TALK_BUILD_TIMESTAMP=${BUILD_TIMESTAMP:-}" \
             "UNIT_TALK_DEPLOYMENT_ID=${IMAGE_TAG:-}" \
+            "${_data_env[@]}" \
             | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
                 "cat > '$DEPLOY_PATH/.env.production' && chmod 600 '$DEPLOY_PATH/.env.production' && echo 'env.production written'"
 
@@ -2194,6 +2420,14 @@ jobs:
               REQUESTED_INGESTOR_SCHEDULING=false
               REQUESTED_WORKER_AUTORUN=true
               ;;
+            # WORK-2026121520: human-capper, plus the ingestor on a fixed
+            # interval. Its settings are asserted one by one below.
+            human-capper-data)
+              REQUESTED_VALUE=false
+              REQUESTED_INGESTOR_AUTORUN=true
+              REQUESTED_INGESTOR_SCHEDULING=false
+              REQUESTED_WORKER_AUTORUN=true
+              ;;
             *)
               echo "::error::Validated syndicate-machine mode is missing or invalid for production readiness."
               exit 1
@@ -2343,16 +2577,69 @@ jobs:
             echo "::error::UNIT_TALK_ENABLED_TARGETS readiness RED in production container: human-capper mode requires 'official-picks', runtime='${ENABLED_TARGETS_VALUE:-missing}'"
             exit 1
           fi
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ] && [ "$ENABLED_TARGETS_VALUE" != "official-picks" ]; then
+            echo "::error::UNIT_TALK_ENABLED_TARGETS readiness RED in production container: human-capper-data mode requires 'official-picks', runtime='${ENABLED_TARGETS_VALUE:-missing}'"
+            exit 1
+          fi
           # In parked mode the contract is exactly "none"; in active mode there
           # is no fixed expected string (it legitimately varies with the
           # UNIT_TALK_ENABLED_TARGETS secret), so the docker-inspect step below
           # cross-checks against whichever value compose-exec already proved.
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
             REQUESTED_ENABLED_TARGETS="none"
-          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             REQUESTED_ENABLED_TARGETS="official-picks"
           else
             REQUESTED_ENABLED_TARGETS="$ENABLED_TARGETS_VALUE"
+          fi
+
+          # WORK-2026121520: every human-capper-data setting is proven twice, like
+          # the five above: here through compose-exec, and again through docker
+          # inspect below. This proves configuration only. A budget-stopped
+          # ingestor stays healthy, so data flow is checked separately (see
+          # docs/05_operations/INGESTOR_RUNTIME_SUPERVISION.md).
+          DATA_PAIRS=()
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
+            for _name in UNIT_TALK_INGESTOR_LEAGUES UNIT_TALK_INGESTOR_POLL_MS UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH UNIT_TALK_SGO_BUDGET_HEADROOM UNIT_TALK_SGO_STOP_FRACTION; do
+              if [[ $'\n'"${SGO_DATA_ENV:-}" != *$'\n'"$_name="* ]]; then
+                echo "::error::$_name is missing from the validated SGO data mode settings; readiness cannot be proven."
+                exit 1
+              fi
+            done
+            while IFS= read -r _line; do
+              [ -n "$_line" ] || continue
+              DATA_PAIRS+=("ingestor:${_line%%=*}:${_line#*=}")
+            done <<< "$SGO_DATA_ENV"
+            REQUESTED_SKIP_RESULTS=true
+            if [ "${SGO_RESULTS:-}" = "collect" ]; then REQUESTED_SKIP_RESULTS=false; fi
+            DATA_PAIRS+=(
+              "ingestor:UNIT_TALK_INGESTOR_SKIP_RESULTS:$REQUESTED_SKIP_RESULTS"
+              "ingestor:UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED:false"
+              "api:SYSTEM_PICK_SCANNER_ENABLED:false"
+              "api:BOARD_PICK_WRITER_ENABLED:false"
+              "api:UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED:true"
+              "worker:UNIT_TALK_DISTRIBUTION_TARGETS:discord:official-picks"
+            )
+            for _pair in "${DATA_PAIRS[@]}"; do
+              _svc="${_pair%%:*}"
+              _rest="${_pair#*:}"
+              _var="${_rest%%:*}"
+              _want="${_rest#*:}"
+                        if DATA_EXEC_OUTPUT=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+                "cd '$DEPLOY_PATH' && UNIT_TALK_IMAGE_TAG='$IMAGE_TAG' docker compose exec -T $_svc printenv $_var" 2>&1 </dev/null); then
+                DATA_EXEC_STATUS=0
+              else
+                DATA_EXEC_STATUS=$?
+              fi
+              if [ "$DATA_EXEC_STATUS" -ne 0 ]; then
+                echo "::error::$_var could not be read from the production $_svc container: $DATA_EXEC_OUTPUT"
+                exit 1
+              fi
+              if [ "$DATA_EXEC_OUTPUT" != "$_want" ]; then
+                echo "::error::$_var readiness RED in production $_svc container: requested='$_want' runtime='${DATA_EXEC_OUTPUT:-missing}'"
+                exit 1
+              fi
+            done
           fi
 
           # 5. Independent docker-inspect + compose-labels cross-check across
@@ -2397,7 +2684,8 @@ jobs:
                       "ingestor:UNIT_TALK_INGESTOR_AUTORUN:$REQUESTED_INGESTOR_AUTORUN" \
                       "ingestor:UNIT_TALK_INGESTOR_SCHEDULING_ENABLED:$REQUESTED_INGESTOR_SCHEDULING" \
                       "worker:UNIT_TALK_WORKER_AUTORUN:$REQUESTED_WORKER_AUTORUN" \
-                      "worker:UNIT_TALK_ENABLED_TARGETS:$REQUESTED_ENABLED_TARGETS"; do
+                      "worker:UNIT_TALK_ENABLED_TARGETS:$REQUESTED_ENABLED_TARGETS" \
+                      "${DATA_PAIRS[@]}"; do
             svc="${pair%%:*}"
             rest="${pair#*:}"
             var="${rest%%:*}"
