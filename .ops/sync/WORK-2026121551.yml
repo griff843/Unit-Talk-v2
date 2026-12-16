@@ -1,0 +1,556 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121551
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121551
+  objective: >-
+    A switched-off ingestor or worker stays up and idle on purpose, reports
+    healthy, and does nothing else.
+
+    The deploy's settings check rides out one restart, and still fails on a
+    crash loop.
+  acceptance_criteria:
+    - AC1. The real ingestor and worker images, switched off, run for 10 minutes
+      with the production compose limits and healthchecks. Restart count 0, and
+      Docker reports healthy. Both freshness windows are set to 60 seconds for
+      this run (`UNIT_TALK_WORKER_LOOP_WATCHDOG_MS` and
+      `UNIT_TALK_INGESTOR_HEARTBEAT_MAX_AGE_MS`), and the worker's kill setting
+      is on, as in production.
+    - AC2. During AC1, a recording stand-in for the database and the providers
+      receives no request at all.
+    - AC3. The same run with images built from main shows restarts. This proves
+      that the test can fail.
+    - AC4. Switched on, both services start and report as before. A dead worker
+      loop still ends the process, as PR 1920 intended.
+    - AC5. A parked ingestor that hangs turns unhealthy. A parked worker that
+      hangs is killed by its probe and restarted.
+    - "AC6. The deploy step, run against a stand-in for the server: one restart
+      passes. A container restarting every few seconds fails, and so does one
+      restarting every 40 seconds. A wrong value fails at once. A container that
+      never comes up fails within the 3 minutes."
+    - AC7. AC6 holds in `human-capper`, `human-capper-data` and `parked` modes,
+      including a restart during the data-only reads.
+    - "AC8. Each of these makes a named test fail: removing the hold from either
+      service; removing the parked liveness write; removing the wait; removing
+      the repeat write; removing the second look at IDs and start times;
+      allowing two restarts; reading a wrong value again."
+    - "`pnpm verify`, and the PR's full CI."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121551 — a switched-off service stays up, and the deploy check
+      survives one restart
+
+      Tier: T1 · Lane type: runtime with governance · Executor: claude
+
+
+      **Status: draft. No lane, no code.** A repo-owned work order. No Linear
+      issue exists for this ID by design.
+
+
+      ## Authority
+
+
+      - The PM asked for this order on 2026-12-16, after the recap deploy
+      failed.
+
+      - T1 because `.github/workflows/deploy.yml` and `apps/worker/` are
+      tier-sensitive paths. Both are also singleton paths, so starting the lane
+      needs Griff's own approval naming `.github/workflows/deploy.yml` and
+      `apps/worker/src/index.ts`.
+
+      - It approves no deploy, no containment change and no change to any
+      setting.
+
+      - **Amended 2026-12-16, with the PM's OK:** three files added to the
+      scope. The version Griff approved for the start has sha256
+      `187011c06def59bd88199aebae13241a8b32e7bf6175457b313de3ff019201cd`. No
+      product code changes.
+        - `docs/05_operations/db-writer-classification.json`: CI stopped PR 1953 because the two service tests mention a database key and weren't registered there. They use made-up keys against a local stand-in. The registration is two entries.
+        - `apps/ingestor/src/ingest-fail-closed.test.ts`: its last test started the ingestor switched off and waited for it to exit, which is the fault this order fixes. It now requires the ingestor to stay up, without a fatal error.
+        - `apps/ingestor/src/ingestor-exit-retention.test.ts`: one line of its startup test waited for the same exit. It now requires the ingestor to stay up, and still requires that SGO was sent nothing.
+
+      ## Problem
+
+
+      Deploy run 49841615876 failed at "Confirm syndicate machine gate in
+      production container". The ingestor was restarting when the check read its
+      settings.
+
+
+      **Cause, confirmed by running it.** With its switch off, a service prints
+      a summary and has nothing left to do. Until PR 1920, the Loki log timer
+      kept the process alive by accident. PR 1920 stopped the timer from doing
+      that, for a good reason: it had hidden a dead worker loop. Since then the
+      process ends, and Docker restarts it without end.
+
+
+      Run on 2026-12-16 with each switch off and `LOKI_URL` set. "Before" is the
+      same code with the logging file from PR 1920's parent commit.
+
+
+      | Service | Main | Before PR 1920 |
+
+      |---|---|---|
+
+      | Ingestor | exits with code 0 in 1.5 s | still running when stopped at 12
+      s |
+
+      | Worker | exits with code 0 in 0.7 s | still running when stopped at 12 s
+      |
+
+      | Grading-cron | exits with code 0 in 1.1 s | still running when stopped
+      at 12 s |
+
+
+      Without `LOKI_URL`, the ingestor exits both before and after PR 1920, so
+      nothing but the log timer held it up.
+
+
+      **Where it matters:**
+
+      - **Ingestor:** off in `human-capper` mode, which is today's mode and
+      deploy A's. Also off after a rollback that turns provider collection off.
+
+      - **Worker:** off in `parked` mode, our fallback if everything must stop.
+      That deploy would fail the same way.
+
+      - **Grading-cron:** every deploy turns it on, so this can't happen in
+      production today.
+
+      - **Discord bot:** it has no off switch. Its Discord connection keeps it
+      running.
+
+      - **API and websites:** they are servers and stay up on purpose.
+
+
+      ## Design
+
+
+      **Services.** In the switched-off branch only, the process keeps a timer
+      that holds it open and writes the service's existing liveness file once at
+      startup and then every 15 seconds, or sooner if the ingestor's window is
+      set below 45 seconds. The existing healthchecks already accept a fresh
+      file, so they don't change. If the process hangs, the file goes stale and
+      the check fails.
+
+      - PR 1920's change stays. The log timer must not hold a process open
+      again.
+
+      - The parked worker uses the existing `createWorkerLivenessMonitor` with
+      its watchdog off, and calls `cycleStarted(0)` at each write. That keeps
+      the process ID, start time and uptime fields, the safe file replacement,
+      and the removal of a file it can no longer update.
+
+      - The ingestor's file uses phase `parked`. The worker's file format
+      doesn't change. Both services log one line at startup saying they are
+      parked.
+
+
+      **Deploy check.**
+
+      - When the step starts, it records each container's ID, restart count and
+      start time.
+
+      - A container is settled when it is running, has the same ID, and started
+      at least 60 seconds ago by the server's clock.
+
+      - Once all three are settled, the step does every read. Then it checks the
+      IDs and start times again.
+
+      - If one changed or a container stopped during the reads, the step waits
+      for all three to settle and does every read again, once.
+
+      - It fails at once if a container's ID changes, if a restart count has
+      risen by two or more since the step began, or if the second pass isn't
+      clean.
+
+      - Each wait ends after 3 minutes and names the service and its restart
+      count.
+
+      - A wrong or missing value from a running container fails at once, as
+      today.
+
+      - This covers the five settings, every data-only setting from 1520, and
+      the second check through `docker inspect`.
+
+      - Known limit: a service that runs well over a minute between crashes can
+      still pass.
+
+
+      ## Build notes
+
+
+      - The real-image tests run on a standard GitHub runner, which is free for
+      this repo, or on the laptop once nothing heavy is barred. They use made-up
+      settings only, never real credentials.
+
+      - Two existing tests start the switched-off ingestor and wait for it to
+      end, so they would fail or hang. Both are changed here. The new tests
+      start each service as its own process and stop it.
+
+      - WORK-2026121527's frozen patch also changes
+      `apps/ingestor/src/index.ts`. Keep this change inside the final "switched
+      off" branch, and prove that the patch still applies.
+
+      - The new tests go into files that the test scripts already run, so the
+      root `package.json` doesn't change.
+
+      - The canary step reads only the API, so it stays as it is.
+
+      - `INGESTOR_RUNTIME_SUPERVISION.md` is in part A. If it needs a line about
+      the parked state, add it after part A merges.
+
+
+      ## Rollback
+
+
+      Revert the PR and deploy again. No data needs repair. Until this is live,
+      any deploy or rollback that leaves the ingestor off has the restart loop.
+
+
+      ## Order of work
+
+
+      After part A (PR 1950), unless part A stalls. Ahead of WORK-2026121549 and
+      WORK-2026121550. It must be in the release for deploy A.
+
+
+      ## Not in this order
+
+
+      - Grading-cron's off state, because no deploy uses it.
+
+      - The deploy's other checks, its modes, and what each mode turns on.
+
+      - Any change to production before deploy A.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121551.md`
+
+      - `.github/workflows/deploy.yml`
+
+      - `apps/ingestor/src/index.ts`
+
+      - `apps/ingestor/src/heartbeat.test.ts`
+
+      - `apps/worker/src/index.ts`
+
+      - `apps/worker/src/healthcheck.test.ts`
+
+      - `scripts/ci/deploy-parked-mode.test.ts`
+
+      - `docs/05_operations/db-writer-classification.json`, two entries:
+      `heartbeat.test.ts` and `healthcheck.test.ts`, each with its owner and
+      `pnpm test:apps-rest`
+
+      - `apps/ingestor/src/ingest-fail-closed.test.ts`, its last test only
+
+      - `apps/ingestor/src/ingestor-exit-retention.test.ts`, the switched-off
+      check in its startup test, and a time limit on that test
+
+      - `docs/06_status/proof/WORK-2026121551/**`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121551.md
+    title: WORK-2026121551 — a switched-off service stays up, and the deploy check
+      survives one restart
+    description: >-
+      # WORK-2026121551 — a switched-off service stays up, and the deploy check
+      survives one restart
+
+
+      Tier: T1 · Lane type: runtime with governance · Executor: claude
+
+
+      **Status: draft. No lane, no code.** A repo-owned work order. No Linear
+      issue exists for this ID by design.
+
+
+      ## Authority
+
+
+      - The PM asked for this order on 2026-12-16, after the recap deploy
+      failed.
+
+      - T1 because `.github/workflows/deploy.yml` and `apps/worker/` are
+      tier-sensitive paths. Both are also singleton paths, so starting the lane
+      needs Griff's own approval naming `.github/workflows/deploy.yml` and
+      `apps/worker/src/index.ts`.
+
+      - It approves no deploy, no containment change and no change to any
+      setting.
+
+      - **Amended 2026-12-16, with the PM's OK:** three files added to the
+      scope. The version Griff approved for the start has sha256
+      `187011c06def59bd88199aebae13241a8b32e7bf6175457b313de3ff019201cd`. No
+      product code changes.
+        - `docs/05_operations/db-writer-classification.json`: CI stopped PR 1953 because the two service tests mention a database key and weren't registered there. They use made-up keys against a local stand-in. The registration is two entries.
+        - `apps/ingestor/src/ingest-fail-closed.test.ts`: its last test started the ingestor switched off and waited for it to exit, which is the fault this order fixes. It now requires the ingestor to stay up, without a fatal error.
+        - `apps/ingestor/src/ingestor-exit-retention.test.ts`: one line of its startup test waited for the same exit. It now requires the ingestor to stay up, and still requires that SGO was sent nothing.
+
+      ## Problem
+
+
+      Deploy run 49841615876 failed at "Confirm syndicate machine gate in
+      production container". The ingestor was restarting when the check read its
+      settings.
+
+
+      **Cause, confirmed by running it.** With its switch off, a service prints
+      a summary and has nothing left to do. Until PR 1920, the Loki log timer
+      kept the process alive by accident. PR 1920 stopped the timer from doing
+      that, for a good reason: it had hidden a dead worker loop. Since then the
+      process ends, and Docker restarts it without end.
+
+
+      Run on 2026-12-16 with each switch off and `LOKI_URL` set. "Before" is the
+      same code with the logging file from PR 1920's parent commit.
+
+
+      | Service | Main | Before PR 1920 |
+
+      |---|---|---|
+
+      | Ingestor | exits with code 0 in 1.5 s | still running when stopped at 12
+      s |
+
+      | Worker | exits with code 0 in 0.7 s | still running when stopped at 12 s
+      |
+
+      | Grading-cron | exits with code 0 in 1.1 s | still running when stopped
+      at 12 s |
+
+
+      Without `LOKI_URL`, the ingestor exits both before and after PR 1920, so
+      nothing but the log timer held it up.
+
+
+      **Where it matters:**
+
+      - **Ingestor:** off in `human-capper` mode, which is today's mode and
+      deploy A's. Also off after a rollback that turns provider collection off.
+
+      - **Worker:** off in `parked` mode, our fallback if everything must stop.
+      That deploy would fail the same way.
+
+      - **Grading-cron:** every deploy turns it on, so this can't happen in
+      production today.
+
+      - **Discord bot:** it has no off switch. Its Discord connection keeps it
+      running.
+
+      - **API and websites:** they are servers and stay up on purpose.
+
+
+      ## Objective
+
+
+      1. A switched-off ingestor or worker stays up and idle on purpose, reports
+      healthy, and does nothing else.
+
+      2. The deploy's settings check rides out one restart, and still fails on a
+      crash loop.
+
+
+      ## Design
+
+
+      **Services.** In the switched-off branch only, the process keeps a timer
+      that holds it open and writes the service's existing liveness file once at
+      startup and then every 15 seconds, or sooner if the ingestor's window is
+      set below 45 seconds. The existing healthchecks already accept a fresh
+      file, so they don't change. If the process hangs, the file goes stale and
+      the check fails.
+
+      - PR 1920's change stays. The log timer must not hold a process open
+      again.
+
+      - The parked worker uses the existing `createWorkerLivenessMonitor` with
+      its watchdog off, and calls `cycleStarted(0)` at each write. That keeps
+      the process ID, start time and uptime fields, the safe file replacement,
+      and the removal of a file it can no longer update.
+
+      - The ingestor's file uses phase `parked`. The worker's file format
+      doesn't change. Both services log one line at startup saying they are
+      parked.
+
+
+      **Deploy check.**
+
+      - When the step starts, it records each container's ID, restart count and
+      start time.
+
+      - A container is settled when it is running, has the same ID, and started
+      at least 60 seconds ago by the server's clock.
+
+      - Once all three are settled, the step does every read. Then it checks the
+      IDs and start times again.
+
+      - If one changed or a container stopped during the reads, the step waits
+      for all three to settle and does every read again, once.
+
+      - It fails at once if a container's ID changes, if a restart count has
+      risen by two or more since the step began, or if the second pass isn't
+      clean.
+
+      - Each wait ends after 3 minutes and names the service and its restart
+      count.
+
+      - A wrong or missing value from a running container fails at once, as
+      today.
+
+      - This covers the five settings, every data-only setting from 1520, and
+      the second check through `docker inspect`.
+
+      - Known limit: a service that runs well over a minute between crashes can
+      still pass.
+
+
+      ## Acceptance Criteria
+
+
+      - AC1. The real ingestor and worker images, switched off, run for 10
+      minutes with the production compose limits and healthchecks. Restart count
+      0, and Docker reports healthy. Both freshness windows are set to 60
+      seconds for this run (`UNIT_TALK_WORKER_LOOP_WATCHDOG_MS` and
+      `UNIT_TALK_INGESTOR_HEARTBEAT_MAX_AGE_MS`), and the worker's kill setting
+      is on, as in production.
+
+      - AC2. During AC1, a recording stand-in for the database and the providers
+      receives no request at all.
+
+      - AC3. The same run with images built from main shows restarts. This
+      proves that the test can fail.
+
+      - AC4. Switched on, both services start and report as before. A dead
+      worker loop still ends the process, as PR 1920 intended.
+
+      - AC5. A parked ingestor that hangs turns unhealthy. A parked worker that
+      hangs is killed by its probe and restarted.
+
+      - AC6. The deploy step, run against a stand-in for the server: one restart
+      passes. A container restarting every few seconds fails, and so does one
+      restarting every 40 seconds. A wrong value fails at once. A container that
+      never comes up fails within the 3 minutes.
+
+      - AC7. AC6 holds in `human-capper`, `human-capper-data` and `parked`
+      modes, including a restart during the data-only reads.
+
+      - AC8. Each of these makes a named test fail: removing the hold from
+      either service; removing the parked liveness write; removing the wait;
+      removing the repeat write; removing the second look at IDs and start
+      times; allowing two restarts; reading a wrong value again.
+
+      - `pnpm verify`, and the PR's full CI.
+
+
+      ## Build notes
+
+
+      - The real-image tests run on a standard GitHub runner, which is free for
+      this repo, or on the laptop once nothing heavy is barred. They use made-up
+      settings only, never real credentials.
+
+      - Two existing tests start the switched-off ingestor and wait for it to
+      end, so they would fail or hang. Both are changed here. The new tests
+      start each service as its own process and stop it.
+
+      - WORK-2026121527's frozen patch also changes
+      `apps/ingestor/src/index.ts`. Keep this change inside the final "switched
+      off" branch, and prove that the patch still applies.
+
+      - The new tests go into files that the test scripts already run, so the
+      root `package.json` doesn't change.
+
+      - The canary step reads only the API, so it stays as it is.
+
+      - `INGESTOR_RUNTIME_SUPERVISION.md` is in part A. If it needs a line about
+      the parked state, add it after part A merges.
+
+
+      ## Rollback
+
+
+      Revert the PR and deploy again. No data needs repair. Until this is live,
+      any deploy or rollback that leaves the ingestor off has the restart loop.
+
+
+      ## Order of work
+
+
+      After part A (PR 1950), unless part A stalls. Ahead of WORK-2026121549 and
+      WORK-2026121550. It must be in the release for deploy A.
+
+
+      ## Not in this order
+
+
+      - Grading-cron's off state, because no deploy uses it.
+
+      - The deploy's other checks, its modes, and what each mode turns on.
+
+      - Any change to production before deploy A.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121551.md`
+
+      - `.github/workflows/deploy.yml`
+
+      - `apps/ingestor/src/index.ts`
+
+      - `apps/ingestor/src/heartbeat.test.ts`
+
+      - `apps/worker/src/index.ts`
+
+      - `apps/worker/src/healthcheck.test.ts`
+
+      - `scripts/ci/deploy-parked-mode.test.ts`
+
+      - `docs/05_operations/db-writer-classification.json`, two entries:
+      `heartbeat.test.ts` and `healthcheck.test.ts`, each with its owner and
+      `pnpm test:apps-rest`
+
+      - `apps/ingestor/src/ingest-fail-closed.test.ts`, its last test only
+
+      - `apps/ingestor/src/ingestor-exit-retention.test.ts`, the switched-off
+      check in its startup test, and a time limit on that test
+
+      - `docs/06_status/proof/WORK-2026121551/**`
+    captured_at: 2026-12-16T23:06:30.964Z
+    description_sha256: ef1254dcc12a1ee253a1e9718b9af504ffcb6fa3925aa22503f612f96cb43815
+  contract_hash: 3a3292d2026ba5a340411a3f3a249d2c4c5e0481f8b0cb6c6d2785c0dd589a34
+task_contract_amendments:
+  - amended_at: 2026-12-16T23:06:30.964Z
+    previous_contract_hash: 530fee2de73c57309e75614a26895b289c97eb7553f2d25b4018b898467868be
+    contract_hash: 3a3292d2026ba5a340411a3f3a249d2c4c5e0481f8b0cb6c6d2785c0dd589a34
+    previous_description_sha256: 9c90ad5ef36b2985f5da07ebd6b4021c0b8324fb44ffb380ae0d6bbb31d6c75c
+    description_sha256: ef1254dcc12a1ee253a1e9718b9af504ffcb6fa3925aa22503f612f96cb43815
+    source_ref:
+      branch: claude/work-2026121551-parked-services-stay-up
+      commit_sha: 70ccc63860ebf689a66534c2433ca7c464fea541
+      path: .ops/work/WORK-2026121551.md
+    reason: "CI and the full static check need three more files: the register
+      entries for two service tests, and two old tests that waited for the exit
+      this order fixes"
+    authority: PM approval 2026-12-16 of the three added files; order sha256
+      6b59376efae74354a314cabc363e3e2c04c745d0068161ab7f843ed8c4691f39 confirmed
+      by the independent reviewer
+    actor: lane-steward

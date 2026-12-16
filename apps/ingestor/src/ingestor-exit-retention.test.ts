@@ -256,7 +256,7 @@ test('retention step: anything but exactly true, or a stop, or no database, does
   assert.equal(runs, 1);
 });
 
-test('startup refuses without limits, leagues or a database, and sends SGO nothing', async (t) => {
+test('startup refuses without limits, leagues or a database, and sends SGO nothing', { timeout: 120_000 }, async (t) => {
   const fakes = await startFakes(t);
   const cases: Array<[Record<string, string | undefined>, RegExp]> = [
     [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: undefined }, /UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE must be/],
@@ -281,7 +281,9 @@ test('startup refuses without limits, leagues or a database, and sends SGO nothi
   const parked = launch(t, fakes, {
     UNIT_TALK_INGESTOR_AUTORUN: 'false', UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: undefined, UNIT_TALK_INGESTOR_LEAGUES: undefined,
   });
-  assert.equal((await parked.exited).code, 0, parked.output());
+  await until('the switched-off line', () => parked.output().includes('ingestor.parked'), parked.output);
+  await pause(500);
+  assert.equal(parked.child.exitCode, null, `a switched-off ingestor must stay up\n${parked.output()}`);
   assert.deepEqual(fakes.sgo(), []);
 });
 

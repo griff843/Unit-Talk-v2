@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { runHealthcheck } from './healthcheck.js';
-import { readProcStartTime, readUptimeMs } from './worker-liveness.js';
+import { readLiveness, readProcStartTime, readUptimeMs } from './worker-liveness.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const COMPOSE_FILES = ['deploy/production/docker-compose.yml', 'docker-compose.prod.yml'];
@@ -317,3 +320,81 @@ for (const composeFile of COMPOSE_FILES) {
   });
 
 }
+
+// WORK-2026121551: switched off, the process used to end at once and Docker
+// restarted it forever. It now stays up, idle, and the deployed probe says so.
+test('a switched-off worker stays up, stays healthy under the deployed probes and calls nothing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-parked-'));
+  const calls: string[] = [];
+  const server = http.createServer((req, res) => {
+    calls.push(`${req.method} ${req.url}`);
+    res.writeHead(500).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const file = path.join(dir, 'liveness.json');
+  const env = {
+    PATH: process.env['PATH'],
+    HOME: process.env['HOME'],
+    UNIT_TALK_APP_ENV: 'local',
+    UNIT_TALK_WORKER_AUTORUN: 'false',
+    UNIT_TALK_WORKER_LIVENESS_FILE: file,
+    UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE: 'true',
+    SUPABASE_URL: base,
+    SUPABASE_ANON_KEY: 'test-anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+  } as NodeJS.ProcessEnv;
+  // Every timer runs 25 times faster, so the 15-second write shows within a second.
+  const preload = path.join(dir, 'fast.mjs');
+  fs.writeFileSync(
+    preload,
+    "const real = globalThis.setInterval; globalThis.setInterval = (fn, ms, ...a) => { process.stderr.write('interval ' + ms + '\\n'); return real(fn, ms / 25, ...a); };",
+  );
+  const child = spawn(
+    process.execPath,
+    ['--import', 'tsx', '--import', preload, path.join(repoRoot, 'apps/worker/src/index.ts')],
+    { cwd: repoRoot, env, stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += String(chunk)));
+  try {
+    const deadline = Date.now() + 30_000;
+    while (readLiveness(file) === null && child.exitCode === null && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const first = readLiveness(file);
+    assert.equal(first?.pid, child.pid, `no liveness file; exit=${child.exitCode} ${stderr.slice(-400)}`);
+    await new Promise((done) => setTimeout(done, 2500));
+    assert.equal(child.exitCode, null, 'the switched-off worker ended by itself');
+    const later = readLiveness(file)!;
+    assert.ok(later.ts > first!.ts, 'the liveness file was written once and never again');
+    assert.match(stderr, /interval 15000/);
+    if (process.platform === 'linux') {
+      assert.equal(typeof later.procStart, 'string');
+      assert.equal(typeof later.up, 'number');
+    }
+    assert.equal(runHealthcheck(env).code, 0);
+    for (const composeFile of COMPOSE_FILES) assert.equal(runProbe(workerProbe(composeFile), env), 0, composeFile);
+    assert.equal(child.exitCode, null, 'the probe killed a healthy parked worker');
+    assert.deepEqual(calls, [], 'a switched-off worker must call nothing');
+
+    // Hung: freeze the process and age its file. The deployed probe must end it,
+    // so that Docker starts a new one.
+    if (process.platform === 'linux') {
+      child.kill('SIGSTOP');
+      const frozen = JSON.parse(fs.readFileSync(file, 'utf8')) as { ts: number; up: number };
+      fs.writeFileSync(file, JSON.stringify({ ...frozen, ts: frozen.ts - 11 * 60_000, up: frozen.up - 11 * 60_000 }));
+      const ended = once(child, 'exit');
+      assert.equal(runProbe(workerProbe('deploy/production/docker-compose.yml'), env), 1);
+      assert.equal((await ended)[1], 'SIGKILL');
+    }
+  } finally {
+    const gone = child.exitCode === null && child.signalCode === null ? once(child, 'exit') : null;
+    child.kill('SIGKILL');
+    await gone;
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
