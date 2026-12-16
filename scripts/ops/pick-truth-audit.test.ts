@@ -528,7 +528,7 @@ test('P1-A: pick-side identity never reads the referenced game_results row', () 
 //     .eq('provider_event_id') .eq('provider_market_key')
 //     .lte('snapshot_at', before)   participant: eq / is null
 //     bookmaker_key filtered only when declared
-//     .order('snapshot_at', desc).limit(1)
+//     read newest first by readClosingOffer (packages/db/src/closing-price.ts)
 //   apps/api/src/clv-service.ts: pinnacle pass, then consensus pass.
 // ---------------------------------------------------------------------------
 
@@ -549,6 +549,7 @@ const HISTORY_COLUMNS = [
   'over_odds',
   'under_odds',
   'snapshot_at',
+  'idempotency_key',
 ] as const;
 
 function historyRow(overrides: Partial<ClosingOfferRow> & { id: string }): ClosingOfferRow {
@@ -563,6 +564,7 @@ function historyRow(overrides: Partial<ClosingOfferRow> & { id: string }): Closi
     over_odds: -105,
     under_odds: -115,
     snapshot_at: '2026-06-30T22:00:00Z',
+    idempotency_key: overrides.id,
     ...overrides,
   };
 }
@@ -596,13 +598,14 @@ function fakePostgrest(
     }
 
     const order = url.searchParams.get('order');
-    if (order === 'snapshot_at.desc') {
+    if (order?.startsWith('snapshot_at.desc')) {
       rows.sort((left, right) =>
         (right.snapshot_at ?? '').localeCompare(left.snapshot_at ?? ''),
       );
     }
+    const offset = Number(url.searchParams.get('offset') ?? 0);
     const limit = url.searchParams.get('limit');
-    if (limit) rows = rows.slice(0, Number(limit));
+    if (limit) rows = rows.slice(offset, offset + Number(limit));
 
     return new Response(JSON.stringify(rows), {
       status: 200,
@@ -682,6 +685,22 @@ test('P1-B: the audit reads provider_offer_history, never legacy provider_offers
   }
 });
 
+test('the audit skips the opening price, as production does', async () => {
+  const opening = historyRow({ id: 'x', idempotency_key: 'x:open', snapshot_at: '2026-06-30T22:50:00Z' });
+  const live = historyRow({ id: 'live', snapshot_at: '2026-06-30T22:50:00Z', over_odds: -105 });
+  const criteria = {
+    providerEventId: 'provider-event-1', providerMarketKey: 'points-all-game-ou',
+    providerParticipantId: 'PROVIDER_PLAYER_1', before: '2026-06-30T23:00:00Z',
+  };
+  const found = async (rows: ClosingOfferRow[]) =>
+    (await createClosingOfferLookup(historyClient(rows, []))(criteria)).map((row) => row.id);
+  assert.deepEqual(await found([opening, live]), ['live']);
+  assert.deepEqual(await found([opening]), []);
+  // More opening prices than one page holds.
+  const run = Array.from({ length: 450 }, (_, index) => ({ ...opening, id: `x${index}` }));
+  assert.deepEqual(await found([...run, { ...live, snapshot_at: '2026-06-30T20:00:00Z' }]), ['live']);
+});
+
 test('P1-B: snapshots after the closing cutoff are excluded', async () => {
   // Asserted against production's rule (metadata.starts_at, else the event date
   // at 23:59:59Z) rather than against resolveEventStartTime itself, which would
@@ -726,8 +745,7 @@ test('P1-B: the latest eligible pre-cutoff snapshot is the one selected', async 
   );
   const report = await clvReport(clvDataset(), createClosingOfferLookup(client));
 
-  assert.equal(captured[0]!.params.get('order'), 'snapshot_at.desc');
-  assert.equal(captured[0]!.params.get('limit'), '1');
+  assert.equal(captured[0]!.params.get('order'), 'snapshot_at.desc,idempotency_key.asc');
   // 'latest' is the newest pre-cutoff row and is the only one with a priced
   // over side, so CLV resolves exactly when that row is the one chosen.
   assert.equal(report.clv.resolvable, 1);

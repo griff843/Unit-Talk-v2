@@ -1367,6 +1367,13 @@ async function writeClosingClvSnapshot(
   } catch (err: unknown) {
     // Fail-open: log the failure but never propagate — settlement is already committed.
     const message = err instanceof Error ? err.message : String(err);
+    console.error(JSON.stringify({
+      service: 'settlement-service',
+      event: 'closing_evidence_save_failed',
+      pickId,
+      settlementRecordId,
+      error: message,
+    }));
     await audit.record({
       entityType: 'pick_offer_snapshot_write_failure',
       entityId: pickId,
