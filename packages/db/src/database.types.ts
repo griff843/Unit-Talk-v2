@@ -4072,6 +4072,13 @@ export type Database = {
         }
         Returns: Json
       }
+      provision_provider_offer_history_forward: {
+        Args: { p_days: number; p_from: string }
+        Returns: {
+          outcome: string
+          partition_day: string
+        }[]
+      }
       prune_provider_offers_bounded: {
         Args: {
           p_batch_size?: number
