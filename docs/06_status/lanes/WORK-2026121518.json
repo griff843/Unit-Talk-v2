@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121518-safe-sgo-collection",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1948",
   "files_changed": [],
   "file_scope_lock": [
     ".env.example",
@@ -61,9 +61,9 @@
     "docs/06_status/proof/WORK-2026121518/evidence.json",
     "docs/06_status/proof/WORK-2026121518/verification.md"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-16T14:54:45.463Z",
-  "heartbeat_at": "2026-12-16T14:54:45.463Z",
+  "heartbeat_at": "2026-12-16T14:58:51.377Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121518-safe-sgo-collection.json",
