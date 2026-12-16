@@ -3982,3 +3982,22 @@ test('WORK-2026121511: a name ties a pick to a game only on the date it gives; n
     if (!eventId) assert.equal(saved['eventStartTime'], undefined, label);
   }
 });
+
+test('WORK-2026121511: a shadow submission keeps the name of a moneyline on part of a game', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  for (const market of ['1h_moneyline', 'moneyline']) {
+    const { pick } = await processShadowSubmission(
+      {
+        source: 'model-driven',
+        market,
+        selection: 'Lakers',
+        confidence: 0.7,
+        eventName: 'Lakers vs Celtics',
+        metadata: { sport: 'NBA' },
+      },
+      repositories,
+    );
+    const saved = await repositories.picks.findPickById(pick.id);
+    assert.equal(saved?.market, market);
+  }
+});

@@ -5703,10 +5703,13 @@ test('WORK-2026121511: the two-team check refuses a game with one other team', a
       'event_link_not_found',
     );
   }
-  await assertTeamsRefusal(
-    { listed: true, games: [{ id: 'nets', teams: ['home', 'other'] }] },
-    'event_teams_mismatch',
-  );
+  // For a listed game, this check is all that ties the game to the pick's two teams.
+  for (const teams of [['home', 'other'], ['other', 'away']] as const) {
+    await assertTeamsRefusal(
+      { listed: true, games: [{ id: 'nets', teams: [...teams] }] },
+      'event_teams_mismatch',
+    );
+  }
 });
 
 test('WORK-2026121511: a game with a leftover third team is never chosen', async () => {
