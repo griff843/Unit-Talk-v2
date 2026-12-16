@@ -3158,6 +3158,20 @@ test('ingestLeague resultsOnly skips offer ingest while resolving finalized SGO 
   assert.ok(results.some((row) => row.market_key === 'player_points_ou'));
 });
 
+test('only a results-only repoll is marked as one in its run record', async () => {
+  for (const resultsOnly of [true, false]) {
+    const repositories = createInMemoryIngestorRepositoryBundle();
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-25T12:00:00.000Z',
+      resultsOnly,
+      fetchImpl: async () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
+    });
+    const [run] = await repositories.runs.listByType('ingestor.cycle', 1);
+    assert.equal(run?.status, 'succeeded');
+    assert.equal((run?.details as Record<string, unknown>)['resultsOnly'], resultsOnly ? true : undefined);
+  }
+});
+
 test('ingestLeague does not create player participants for home away market keys', async () => {
   const repositories = createInMemoryIngestorRepositoryBundle();
   await ingestLeague('NBA', 'test-key', repositories, {
