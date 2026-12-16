@@ -8,14 +8,16 @@
   "pr_number": 1952,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1952",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "a3f921fcd236c18d961bf8d9e653f5d9284625e5",
     "verified_source_sha": "77850866bb4669f0cd224b2cc6ffe669dfecdd1b",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
-    }
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-16T23:05:24.428Z"
   },
   "source_sha256": {
     "docs/00_constitution/CANONICAL_PROGRAM_STATE.md": "57d21ecc04df234f994bc3a02dd2b135380fd1667dc2807d8b140e447992e42f",
