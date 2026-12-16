@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121564-human-led-launch-gate",
   "branch": "claude/work-2026121564-human-led-launch-gate",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "a3f921fcd236c18d961bf8d9e653f5d9284625e5",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1952",
   "files_changed": [],
   "file_scope_lock": [
@@ -29,14 +29,22 @@
     "docs/06_status/proof/WORK-2026121564/evidence.json",
     "docs/06_status/proof/WORK-2026121564/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-16T21:46:56.046Z",
-  "heartbeat_at": "2026-12-16T21:49:56.867Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-16T23:05:28.799Z",
+  "closed_at": "2026-12-16T23:05:28.799Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121564-human-led-launch-gate.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-16T23:05:26.605Z",
+      "verdict": "pass",
+      "merge_sha": "a3f921fcd236c18d961bf8d9e653f5d9284625e5",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
