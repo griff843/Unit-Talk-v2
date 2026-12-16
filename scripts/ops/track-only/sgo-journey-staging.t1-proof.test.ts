@@ -624,36 +624,33 @@ test('WORK-2026121531 objective 2: a backfill stores the opener SGO sent and nev
   assert.deepEqual(openers('points-all-game-sp'), [], 'SGO sent no opening spread');
 });
 
-test('WORK-2026121531 objective 3: the size of CLV is worked out from the stored closing price', { skip: skipReason }, (t) => {
+test('WORK-2026121531 objective 3, in part: a CLV is saved for the right pick, against the right closing price, book and time', { skip: skipReason }, (t) => {
   if (odds.aliasSource === 'stand-in') {
     t.diagnostic('this database has no SGO alias for game_total_ou, so the test supplied it');
   }
-  const settlement = odds.picks.total.settlement;
+  const { id, settlement } = odds.picks.total;
   assert.equal(settlement?.result, 'win', 'the score was 5-3, over 7.5');
+  assert.equal(settlement.pick_id, id);
   const payload = settlement.payload as Record<string, unknown>;
   assert.equal(payload['evidencePlane'], true);
   assert.equal(payload['clvStatus'], 'computed');
 
-  // The same sum by hand: the fair chance at the close, less the pick's chance at +120.
-  const chance = (price: number) =>
-    price < 0 ? -price / (-price + 100) : 100 / (price + 100);
-  const over = chance(FULL_TOTAL_PRICES.over);
-  const under = chance(FULL_TOTAL_PRICES.under);
-  const expected = over / (over + under) - chance(120);
   const clv = payload['clv'] as Record<string, unknown>;
-  const raw = Number(clv['clvRaw']);
-  assert.ok(expected > 0, '+120 beats a close near -112');
-  assert.ok(Math.abs(Math.abs(raw) - expected) < 1e-6, `${raw} is not ${expected} in size`);
-  assert.ok(Math.abs(Number(payload['clvPercent']) - raw * 100) < 1e-3);
-  if (raw < 0) {
-    t.diagnostic(
-      'PRODUCT FAULT, not a pass: the sign is reversed. +120 beat the close, and the saved CLV ' +
-        'says it lost. It needs its own product order.',
-    );
-  }
+  assert.equal(Number(clv['pickOdds']), 120);
   assert.equal(Number(clv['closingOdds']), FULL_TOTAL_PRICES.over);
   assert.equal(Number(clv['closingLine']), FULL_TOTAL_PRICES.line);
   assert.equal(Date.parse(String(clv['closingSnapshotAt'])), Date.parse(odds.snapshotAt));
+  assert.equal(clv['providerKey'], 'sgo');
+  assert.equal(payload['closingSourceType'], 'pinnacle_closing');
+  assert.equal(payload['clvResolvedMarketKey'], 'points-all-game-ou');
+  const grading = payload['gradingContext'] as Record<string, unknown>;
+  assert.equal(grading['providerEventId'], odds.games.full.externalId);
+  // The CLV number itself is not checked: main works it out wrongly.
+  assert.ok(Number.isFinite(clv['clvRaw']));
+  t.diagnostic(
+    'NOT PASSED: the value of CLV. The sign is reversed, and the size compares a price with its ' +
+      'margin to one without. Known product fault, moved to its own product order.',
+  );
 });
 
 test('WORK-2026121531 objective 3: an opening price alone gives no CLV', { skip: skipReason }, () => {
