@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DatabaseProviderOfferRepository } from './runtime-repositories.js';
+import { pickClosingOffer } from './closing-price.js';
+import { DatabaseProviderOfferRepository, InMemoryProviderOfferRepository } from './runtime-repositories.js';
 import type {
   ProviderCycleStatusUpsertInput,
   ProviderOfferMergeResult,
@@ -679,4 +680,170 @@ test('DatabaseProviderOfferRepository.upsertCycleStatus persists freshness and p
   });
   assert.equal(result.run_id, 'run-status-1');
   assert.equal(result.stage_status, 'merge_blocked');
+});
+
+// ── Closing price: never SGO's opening price, and one fixed order for ties ──────────────
+
+const START = '2026-12-15T23:00:00.000Z';
+const CLOSE_CRITERIA = { providerEventId: 'evt', providerMarketKey: 'points', providerParticipantId: 'p1', before: START };
+
+interface StoredPrice { key: string; at?: string; over?: number | null; book?: string | null; provider?: string; opening?: boolean }
+
+function priceRow({ key, at = '22:55', over = -110, book = 'pinnacle', provider = 'sgo', opening = false }: StoredPrice) {
+  return {
+    providerKey: provider, providerEventId: 'evt', providerMarketKey: 'points', providerParticipantId: 'p1', sportKey: 'NBA',
+    line: 20.5, overOdds: over, underOdds: -110, devigMode: 'PAIRED' as const, isOpening: opening, isClosing: false,
+    snapshotAt: `2026-12-15T${at}:00.000Z`, idempotencyKey: key, bookmakerKey: book,
+  };
+}
+
+/** Asks both repositories, with the rows stored in both orders, and expects one answer. */
+async function closingKey(prices: StoredPrice[], bookmakerKey?: string | null): Promise<string | null> {
+  const criteria = { ...CLOSE_CRITERIA, ...(bookmakerKey === undefined ? {} : { bookmakerKey }) };
+  const answers = new Set<string | null>();
+  for (const order of [prices, [...prices].reverse()]) {
+    const memory = new InMemoryProviderOfferRepository();
+    for (const price of order) await memory.upsertBatch([priceRow(price)]);
+    answers.add((await memory.findClosingLine(criteria))?.idempotency_key ?? null);
+    const stored = order.map(priceRow).map((row) => ({
+      provider_key: row.providerKey, idempotency_key: row.idempotencyKey, snapshot_at: row.snapshotAt,
+      bookmaker_key: row.bookmakerKey, over_odds: row.overOdds, under_odds: row.underOdds,
+    }));
+    answers.add((await closingFromDatabase(stored, bookmakerKey)).row?.idempotency_key ?? null);
+  }
+  assert.equal(answers.size, 1, `the answer depended on the repository or the row order: ${[...answers].join(', ')}`);
+  return [...answers][0]!;
+}
+
+type ClosingRow = { provider_key: string; idempotency_key: string; snapshot_at: string; bookmaker_key: string | null; over_odds: number | null; under_odds: number | null };
+
+/** A stand-in for PostgREST that filters by book, sorts by time only, and serves one range at a time. */
+async function closingFromDatabase(rows: ClosingRow[], bookmakerKey?: string | null, error: { message: string } | null = null) {
+  const calls: string[] = [];
+  const filters: string[] = [];
+  let seen = rows;
+  const query = {
+    select: () => query,
+    eq: (column: string, value: string) => {
+      filters.push(`${column}=${value}`);
+      if (column === 'bookmaker_key') seen = seen.filter((row) => row.bookmaker_key === value);
+      return query;
+    },
+    is: (column: string) => {
+      filters.push(`${column} is null`);
+      if (column === 'bookmaker_key') seen = seen.filter((row) => row.bookmaker_key === null);
+      return query;
+    },
+    lte: (column: string, value: string) => {
+      filters.push(`${column}<=${value}`);
+      seen = seen.filter((row) => row.snapshot_at <= value);
+      return query;
+    },
+    order: () => query,
+    range: async (from: number, to: number) => {
+      calls.push(`${from}-${to}`);
+      const sorted = [...seen].sort((a, b) => (a.snapshot_at < b.snapshot_at ? 1 : a.snapshot_at > b.snapshot_at ? -1 : 0));
+      return { data: error ? null : sorted.slice(from, to + 1), error };
+    },
+  };
+  const client = { from: (table: string) => { filters.push(table); seen = rows; return query; } };
+  const repository = Object.assign(Object.create(DatabaseProviderOfferRepository.prototype), { client }) as DatabaseProviderOfferRepository;
+  const row = await repository.findClosingLine({ ...CLOSE_CRITERIA, ...(bookmakerKey === undefined ? {} : { bookmakerKey }) });
+  return { row, calls, filters };
+}
+
+test('the closing price is the live price, never the opening price sent at the same time', async () => {
+  assert.equal(await closingKey([{ key: 'a:open', over: 150, opening: true }, { key: 'z' }], 'pinnacle'), 'z');
+  assert.equal(await closingKey([{ key: 'a:open', over: 150, opening: true }, { key: 'z' }]), 'z');
+});
+
+test('an opening price that is newer than the last live price is still not the closing price', async () => {
+  assert.equal(await closingKey([{ key: 'live', at: '20:00' }, { key: 'x:open', at: '22:55', opening: true }]), 'live');
+});
+
+test('there is no closing price when only opening prices exist', async () => {
+  assert.equal(await closingKey([{ key: 'x:open', at: '20:00', opening: true }, { key: 'y:open', opening: true }]), null);
+});
+
+test('a live price that is also the first one seen can be the closing price', async () => {
+  assert.equal(await closingKey([{ key: 'first', opening: true }]), 'first');
+});
+
+test('the opening rule is for SGO only: other providers are chosen as before', async () => {
+  assert.equal(await closingKey([{ key: 'odds-api:evt:open', provider: 'odds-api', opening: true }]), 'odds-api:evt:open');
+});
+
+test('prices at the same time are chosen by the written order', async () => {
+  // Each winner's key sorts last, so only the named rule can choose it.
+  assert.equal(await closingKey([{ key: 'a', at: '22:50' }, { key: 'z', at: '22:55' }]), 'z', 'the latest time');
+  for (const over of [null, 0, 50]) {
+    assert.equal(await closingKey([{ key: 'a', over, book: null }, { key: 'z' }]), 'z', 'both sides priced');
+  }
+  assert.equal(await closingKey([{ key: 'a:close', book: null }, { key: 'z' }]), 'z', 'a live price');
+  assert.equal(await closingKey([{ key: 'a' }, { key: 'z', book: null }]), 'z', 'the consensus price');
+  assert.equal(await closingKey([{ key: 'b' }, { key: 'a' }, { key: 'c' }]), 'a', 'the key');
+  assert.equal(pickClosingOffer([]), null);
+});
+
+test('the database lookup reads on until the closing price is certain, and no further', async () => {
+  const row = (key: string, minute: number): ClosingRow => ({
+    provider_key: 'sgo', idempotency_key: key, snapshot_at: new Date(Date.parse(START) - minute * 60_000).toISOString(),
+    bookmaker_key: 'pinnacle', over_odds: -110, under_odds: -110,
+  });
+  const openings = Array.from({ length: 450 }, (_, index) => row(`${index}:open`, 5 + index));
+  const deep = await closingFromDatabase([...openings, row('live', 600), row('older', 700)]);
+  assert.equal(deep.row?.idempotency_key, 'live');
+  assert.deepEqual(deep.calls, ['0-199', '200-399', '400-599']);
+
+  // 250 prices at one time: the winner by key is on the second page.
+  const tie = [...Array.from({ length: 249 }, (_, index) => row(`b${index}`, 5)), row('a', 5), ...Array.from({ length: 300 }, (_, index) => row(`old${index}`, 9))];
+  const tied = await closingFromDatabase(tie);
+  assert.equal(tied.row?.idempotency_key, 'a');
+  assert.deepEqual(tied.calls, ['0-199', '200-399']);
+
+  const quick = await closingFromDatabase([row('now', 5), ...Array.from({ length: 900 }, (_, index) => row(`old${index}`, 9))], 'pinnacle');
+  assert.deepEqual(quick.calls, ['0-199']);
+  assert.deepEqual(quick.filters, [
+    'provider_offer_history', 'provider_event_id=evt', 'provider_market_key=points', `snapshot_at<=${START}`,
+    'provider_participant_id=p1', 'bookmaker_key=pinnacle',
+  ]);
+  assert.ok((await closingFromDatabase([], null)).filters.includes('bookmaker_key is null'));
+  await assert.rejects(closingFromDatabase([], undefined, { message: 'timeout' }), /Failed to find closing line: timeout/);
+});
+
+test('the closing marker never marks an opening price', async () => {
+  const marked = async (prices: StoredPrice[]) => {
+    const memory = new InMemoryProviderOfferRepository();
+    for (const price of prices) await memory.upsertBatch([priceRow(price)]);
+    await memory.markClosingLines([{ providerEventId: 'evt', commenceTime: START }], START, { includeBookmakerKey: true });
+    const inMemory = (await memory.listAll()).filter((row) => row.is_closing).map((row) => row.idempotency_key);
+
+    const updates: string[] = [];
+    const rows = prices.map(priceRow).map((row) => ({
+      snapshot_id: row.idempotencyKey, provider_key: row.providerKey, provider_market_key: 'points', provider_participant_id: 'p1',
+      bookmaker_key: row.bookmakerKey, snapshot_at: row.snapshotAt, is_closing: false, identity_key: 'id', idempotency_key: row.idempotencyKey,
+    }));
+    const client = {
+      from: (table: string) => {
+        const query: Record<string, unknown> = {};
+        const chain = (column?: string, value?: unknown) => {
+          if (table === 'provider_offer_history' && updating && /idempotency_key/.test(String(column))) updates.push(...[value].flat().map(String));
+          return query;
+        };
+        let updating = false;
+        for (const name of ['select', 'eq', 'in', 'gte', 'lt', 'lte', 'order', 'limit']) query[name] = chain;
+        query['update'] = () => { updating = true; return query; };
+        query['then'] = (resolve: (value: unknown) => unknown) => resolve({ data: updating ? [] : rows, error: null, count: 1 });
+        return query;
+      },
+    };
+    const repository = Object.assign(Object.create(DatabaseProviderOfferRepository.prototype), { client }) as DatabaseProviderOfferRepository;
+    await repository.markClosingLines([{ providerEventId: 'evt', commenceTime: START }], START, { includeBookmakerKey: true });
+    assert.deepEqual([...new Set(updates)].sort(), [...inMemory].sort(), 'both repositories mark the same rows');
+    return inMemory;
+  };
+  assert.deepEqual(await marked([{ key: 'a:open', opening: true }, { key: 'z' }]), ['z']);
+  assert.deepEqual(await marked([{ key: 'z' }, { key: 'a:open', opening: true }]), ['z']);
+  assert.deepEqual(await marked([{ key: 'b' }, { key: 'a' }]), ['a']);
+  assert.deepEqual(await marked([{ key: 'a:open', opening: true }]), []);
 });
