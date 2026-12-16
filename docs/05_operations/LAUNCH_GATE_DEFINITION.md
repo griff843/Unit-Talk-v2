@@ -3,7 +3,16 @@
 **Version:** 1.0  
 **Authority:** PM-ratified (UTV2-1318)  
 **Status:** ACTIVE — Controlled Launch Gate Preparation phase  
-**Last updated:** 2026-06-25
+**Last updated:** 2026-06-25. Status note added 2026-12-16; no condition was changed.
+
+> **Status note, 2026-12-16.** Every "current", "met" and "GREEN" below is a reading from 2026-06-25. Don't
+> use it as today's status. Today's plan is `docs/mission/plan.md`.
+>
+> **Human-led launch gate: approved by Griff 2026-12-16, text follows in its own PR.** Tier C needs the model work to pass (P3), P4 certified or waived, and P5
+> unfrozen before a full public launch, and ties customer payments to P5. The founder direction of 2026-12-16
+> says that full model certification isn't needed for a human-led commercial launch. **This gate stays in
+> force exactly as written until that PR merges.** Constitution documents carry the same P5 limit, so a change
+> must cover both.
 
 ---
 

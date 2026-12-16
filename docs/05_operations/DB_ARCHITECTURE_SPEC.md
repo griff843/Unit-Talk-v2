@@ -277,7 +277,7 @@ This document is the architecture boundary. It is not approval to execute any it
 ## Cross-References
 
 - `docs/05_operations/DB_MAINTENANCE_RETENTION_SPEC.md`
-- `docs/05_operations/DB_SCALING_STRATEGY.md`
+- `docs/05_operations/DB_SCALING_STRATEGY.md` (archived 2026-12-16, history only)
 - `docs/05_operations/DB_MIGRATION_WORKFLOW.md`
 - `docs/05_operations/DB_ROLLBACK_RUNBOOK.md`
 - `docs/05_operations/LIVE_DB_VERIFY_ISOLATION_BRANCH_PROTECTION.md`

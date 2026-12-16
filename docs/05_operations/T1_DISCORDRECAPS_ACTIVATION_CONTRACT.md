@@ -86,7 +86,7 @@ Consistent with all V2 channel activations:
 |--------|---------|----------|-------|
 | `daily` | Every day, Mondays and the 1st included | 11:00 AM | Previous day 11:00 AM ET to today 11:00 AM ET |
 | `weekly` | Every Monday | 6:00 PM | Previous Monday 11:00 AM ET to this Monday 11:00 AM ET |
-| `monthly` | 1st of month | 11:00 AM | Previous 1st 11:00 AM ET to this 1st 11:00 AM ET; its own post |
+| `monthly` | 1st of month | 11:00 AM in code. **Decided 2026-12-16: 8:00 PM**, not yet built | Previous 1st 11:00 AM ET to this 1st 11:00 AM ET; its own post |
 
 **Implementation truth:** `detectDueRecapPeriods` in `recap-scheduler.ts` governs trigger detection. There is no `combined` recap. Do not change schedule without updating this contract.
 

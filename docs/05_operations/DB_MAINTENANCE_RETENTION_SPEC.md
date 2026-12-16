@@ -621,7 +621,7 @@ The following tables were analyzed and determined to not require action in this 
 | `picks` | Core business truth — permanent retention, no DELETE |
 | `pick_lifecycle` | Core business truth — permanent retention, no DELETE |
 | `game_results` | In-season: ~100–200 rows/day; settlement truth — permanent retention, no DELETE |
-| `distribution_outbox` | Covered by existing retention policy in `DB_SCALING_STRATEGY.md` (7 days post-delivery) |
+| `distribution_outbox` | **No approved retention rule.** Delete nothing until Griff approves one. Don't run `pnpm db:prune`: it has no approved rule and can delete old odds rows. Database job 5 stays off unless Griff decides otherwise. |
 
 ---
 
@@ -629,7 +629,7 @@ The following tables were analyzed and determined to not require action in this 
 
 | Document | Relevance |
 |---|---|
-| `docs/05_operations/DB_SCALING_STRATEGY.md` | Earlier retention policy; this spec supersedes it for the tables covered here |
+| `docs/05_operations/DB_SCALING_STRATEGY.md` | Archived 2026-12-16. Earlier retention proposal, not authority |
 | `docs/06_status/proof/UTV2-1276/MONITOR_SPEC.md` | Track A monitor spec; §5.6 references it |
 | `docs/05_operations/EVIDENCE_BUNDLE_TEMPLATE.md` | Proof bundle format |
 | `docs/05_operations/EXECUTION_TRUTH_MODEL.md` | Truth hierarchy; §6.2 SHA binding |

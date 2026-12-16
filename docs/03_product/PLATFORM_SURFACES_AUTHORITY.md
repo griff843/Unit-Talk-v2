@@ -1,5 +1,9 @@
 # Platform Surfaces Authority
 
+> **PARTLY SUPERSEDED, 2026-12-16.** The "LIVE" labels are from March 2026. What is deployed today is in
+> `COMMERCIAL_FEATURE_LEDGER.md`. Tiers and access are in `MEMBERSHIP_PRODUCT_CONTRACT.md`, and Discord areas are
+> in `DISCORD_SERVER_ARCHITECTURE_CONTRACT.md`. The rule that only the API writes picks still holds.
+
 ## Metadata
 
 | Field | Value |

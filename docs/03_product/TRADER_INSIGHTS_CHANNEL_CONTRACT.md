@@ -1,5 +1,12 @@
 # Trader Insights Channel Contract
 
+> **PARTLY SUPERSEDED, 2026-12-16.** Delivery to this channel is kill-switched. Who can see it is decided by
+> `MEMBERSHIP_PRODUCT_CONTRACT.md`: VIP+ only.
+>
+> **Conflict to fix before this channel is switched on.** "Priority Routing" below sends a pick that qualifies
+> for both boards *only* here. VIP and Trial members would then miss an official pick that they were promised.
+> A baseline delivery that they can see is required first. The same applies to updates on a published pick.
+
 ## Metadata
 
 | Field | Value |
