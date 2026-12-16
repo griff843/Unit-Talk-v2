@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121532",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "24dafa7956f38cd057dd2277b6287cf792978deb",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS"
+    },
+    "focused_test": {
+      "command": "npx tsx --test scripts/ci/staging-path-enforcement.test.ts",
+      "status": "PASS",
+      "tests": 65,
+      "pass": 65,
+      "failures": 0
+    },
+    "mutation": {
+      "status": "PASS",
+      "killed": 30,
+      "survived": 0
+    },
+    "replay": {
+      "commits": 600,
+      "closes_that_qualify": 165,
+      "other_commits_that_qualify": 0,
+      "newest_30_closes_skipping_now": 26
+    },
+    "local_note": "pnpm verify:static exited 1 on one timing test in scripts/ops/preflight.test.ts, which this change does not touch. That command and every step after it were run again and passed. CI verify runs the whole command on the PR."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "CI configuration only; no database, worker, API or delivery surface. The skip takes effect on pushes to main and is checked after the merge."
+  }
+}

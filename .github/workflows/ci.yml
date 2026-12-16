@@ -8,6 +8,8 @@ on:
     # proof contexts. In particular, a squash merge whose diff contains only
     # lane/proof metadata still carries a T1 deferred_to_ci obligation; path
     # filters would strand that exact merge SHA without either G6 receipt.
+    # The one exception is decided per push, not by a path filter: the automatic
+    # commit that closes a finished lane (job lane-record-push, WORK-2026121532).
   pull_request:
 
 concurrency:
@@ -31,6 +33,36 @@ jobs:
       actions: read
     uses: ./.github/workflows/ephemeral-db-proof.yml
 
+  # WORK-2026121532: is this push only the automatic close of a finished lane?
+  # If so, and that lane's product commit passed its own staging proof and
+  # `verify`, the shared staging proof is skipped. If this job fails or gives any
+  # other answer, the proof runs. `verify` works out
+  # the answer again and does not trust this job.
+  lane-record-push:
+    name: Lane-record push check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check whether the push closes one finished lane
+        id: check
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          PUSH_FORCED: ${{ github.event.forced }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/lane-record-push.mjs
+
   # UTV2-1630 — the writable DB proof PRODUCER.
   #
   # Split out of `verify` so the required context can depend on it. `verify` is
@@ -51,8 +83,10 @@ jobs:
     # their own ephemeral database above and no longer queue on staging-ci-db.
     # Every merge SHA on main still gets this shared staging proof, which also
     # covers what a loopback stack cannot: the hosted platform and its
-    # long-lived data.
-    if: github.event_name == 'push'
+    # long-lived data. Only a lane-close commit skips it (WORK-2026121532);
+    # `!cancelled()` keeps the proof running when the check above failed.
+    needs: [lane-record-push]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.lane-record-push.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     # Binding the environment is what releases CI_SUPABASE_*. This is the ONLY
     # job in this workflow with any database credential.
@@ -202,10 +236,15 @@ jobs:
     # succeed (all four of its jobs); on push the staging proof must. The other
     # producer is skipped by its own `if:`, and that is the only result accepted
     # for it, so neither binding can be dropped by making a producer not run.
+    #
+    # WORK-2026121532: on push, a skipped staging proof is provisional. It is
+    # accepted only when this job, at its own checkout, finds that the push closes
+    # one finished lane and changes nothing else.
     needs: [staging-db-proof, ephemeral-db-proof]
     if: always()
     steps:
       - name: Assert the DB proof producer succeeded
+        id: producer
         env:
           EVENT: ${{ github.event_name }}
           STAGING: ${{ needs.staging-db-proof.result }}
@@ -218,7 +257,10 @@ jobs:
             push)         required="$STAGING";   name=staging-db-proof;   other="$EPHEMERAL" ;;
             *) echo "::error::verify has no DB proof binding for event $EVENT; failing closed."; exit 1 ;;
           esac
-          if [ "$required" != "success" ]; then
+          if [ "$EVENT" = "push" ] && [ "$required" = "skipped" ]; then
+            echo "staging-db-proof was skipped; this job must confirm the reason itself."
+            echo "staging_skipped=true" >> "$GITHUB_OUTPUT"
+          elif [ "$required" != "success" ]; then
             echo "::error::$name did not succeed ($required). The required verify context fails closed."
             exit 1
           fi
@@ -229,6 +271,18 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ steps.producer.outputs.staging_skipped == 'true' && '0' || '1' }}
+
+      - name: Confirm the skipped staging proof is a lane-record push
+        id: lane_records
+        if: steps.producer.outputs.staging_skipped == 'true'
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          PUSH_FORCED: ${{ github.event.forced }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/lane-record-push.mjs --require
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -322,7 +376,7 @@ jobs:
       # receipt cannot be substituted, and `if-no-files-found: error` means a
       # deleted upload fails the required context rather than skipping it.
       - name: Download staging DB proof receipt (this run)
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.lane_records.outputs.skip != 'true'
         uses: actions/download-artifact@v4
         with:
           name: utv2-1630-db-proof-receipt-${{ github.run_id }}-${{ github.run_attempt }}
@@ -330,7 +384,7 @@ jobs:
           if-no-files-found: error
 
       - name: Verify staging DB proof receipt
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.lane_records.outputs.skip != 'true'
         id: live_db
         run: |
           set -euo pipefail
