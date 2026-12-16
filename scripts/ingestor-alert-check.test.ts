@@ -11,6 +11,7 @@ import {
   evaluateAgeFinding,
   evaluateAlertRunFinding,
   evaluateMonitoringSnapshot,
+  sgoResultsAreOff,
   notifyCriticalFindings,
   parseThreshold,
   resolveIngestorAlertThresholds,
@@ -228,7 +229,8 @@ test('workflow schedules alerting and always runs its independent self-monitor',
   assert.match(workflow, /cron: '\*\/5 \* \* \* \*'/);
   assert.match(workflow, /--run-alerting-pass/);
   assert.match(workflow, /needs: alerting-pass[\s\S]*if: \$\{\{ always\(\) \}\}/);
-  assert.match(workflow, /ALERT_DRY_RUN: 'false'/);
+  // WORK-2026121520: decided in the step; ingestor-alert-wiring.test.ts runs it.
+  assert.match(workflow, /LINE_ALERTS_LIVE: \$\{\{ vars\.UNIT_TALK_LINE_ALERTS_LIVE \}\}/);
   assert.match(workflow, /SYSTEM_PICKS_ENABLED: 'false'/);
   assert.match(source, /provider_cycle_status[\s\S]{0,160}updated_at/);
 });
@@ -952,4 +954,73 @@ test('provider result sources are pinned to what provider ingestion writes', () 
   );
   const monitor = readFileSync('scripts/ingestor-alert-check.ts', 'utf8');
   assert.match(monitor, /\.from\('game_results'\)\s*\.select\('created_at'\)\s*\.in\('source', \[\.\.\.PROVIDER_RESULT_SOURCES\]\)/);
+});
+
+// WORK-2026121520: results are off on purpose in data-only mode, so old results there are not a fault.
+test('results count as off only in data-only mode without its results switch', () => {
+  const off = (ingestion?: string, results?: string) =>
+    sgoResultsAreOff({ UNIT_TALK_SGO_INGESTION_ENABLED: ingestion, UNIT_TALK_SGO_RESULTS_ENABLED: results });
+  for (const results of [undefined, '', 'false', 'TRUE', ' true', '1']) {
+    assert.equal(off('true', results), true, JSON.stringify(results));
+  }
+  assert.equal(off('true', 'true'), false);
+  // Any other mode: the check stays, whatever the results variable says.
+  for (const ingestion of [undefined, '', 'false', 'TRUE']) {
+    assert.equal(off(ingestion), false, JSON.stringify(ingestion));
+  }
+});
+
+test('results off skips only the results check: everything else still pages', () => {
+  const now = new Date('2026-12-18T10:55:00.000Z');
+  const old = '2026-06-30T07:27:28.000Z';
+  const critical = (snapshot: AlertMonitoringSnapshot, resultsOff?: boolean) =>
+    evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'active', resultsOff)
+      .filter((finding) => finding.level === 'CRITICAL')
+      .map((finding) => finding.check);
+
+  for (const resultCreatedAt of [old, null]) {
+    const snapshot = { ...healthySnapshot(now), resultCreatedAt, providerResultCreatedAt: resultCreatedAt };
+    assert.deepEqual(critical(snapshot, true), []);
+    assert.deepEqual(critical(snapshot, false), ['results']);
+    assert.deepEqual(critical(snapshot), ['results'], 'the check is on unless told otherwise');
+  }
+  assert.deepEqual(
+    critical(
+      {
+        ...parkedSnapshot(now),
+        alertDetectionRun: null,
+        alertNotificationRun: null,
+      },
+      true,
+    ),
+    ['cycle', 'offers', 'alert.detection', 'alert.notification', 'cycle'],
+  );
+
+  const skipped = evaluateMonitoringSnapshot(healthySnapshot(now), defaultThresholds(), now, 'active', true)
+    .filter((finding) => finding.check === 'results');
+  assert.equal(skipped.length, 1, 'the skip is reported, not silent');
+  assert.match(skipped[0]!.message, /^Results check skipped/);
+});
+
+test('results off never changes a verdict under the parked posture', () => {
+  const now = new Date('2026-12-18T10:55:00.000Z');
+  for (const snapshot of [parkedSnapshot(now), healthySnapshot(now)]) {
+    assert.deepEqual(
+      evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked', true),
+      evaluateMonitoringSnapshot(snapshot, defaultThresholds(), now, 'parked', false),
+    );
+  }
+});
+
+test('the freshness monitor reads the same two variables as the deploy, and uses them', () => {
+  const monitor = readFileSync('.github/workflows/ingestor-staleness-alert.yml', 'utf8');
+  const deploy = readFileSync('.github/workflows/deploy.yml', 'utf8');
+  for (const name of ['UNIT_TALK_SGO_INGESTION_ENABLED', 'UNIT_TALK_SGO_RESULTS_ENABLED']) {
+    assert.equal(monitor.split(`${name}: \${{ vars.${name} }}`).length, 2, name);
+    assert.ok(deploy.includes(`\${{ vars.${name} }}`), name);
+  }
+  assert.match(
+    readFileSync('scripts/ingestor-alert-check.ts', 'utf8'),
+    /evaluateMonitoringSnapshot\([^;]*posture,\s*sgoResultsAreOff\(process\.env\),\s*\);/u,
+  );
 });

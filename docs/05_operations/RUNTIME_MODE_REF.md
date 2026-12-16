@@ -125,3 +125,35 @@ Omitting any of these on a `staging`/`production` host will cause that service t
 - Enforcement implementation: `packages/config/src/env.ts` — `assertProductionRuntimeConfig()`
 - Contract: `docs/05_operations/RUNTIME_MODE_CONTRACT.md` (UTV2-147)
 - Environment contract: `docs/02_architecture/contracts/environment_contract.md`
+
+---
+
+## Production deploy modes
+
+`deploy.yml` resolves one of four modes and writes these values. An unknown mode fails the deploy.
+
+| Setting | `parked` | `human-capper` | `human-capper-data` | `active` |
+|---|---|---|---|---|
+| `SYNDICATE_MACHINE_ENABLED` | false | false | false | true |
+| `UNIT_TALK_INGESTOR_AUTORUN` | false | false | **true** | true |
+| `UNIT_TALK_INGESTOR_SCHEDULING_ENABLED` | false | false | false | true |
+| `UNIT_TALK_WORKER_AUTORUN` | false | true | true | true |
+| `UNIT_TALK_ENABLED_TARGETS` | none | official-picks | official-picks | from the secret |
+| `UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED` | false | true | true | false |
+| Leagues, poll interval, SGO limits | not written | not written | required | not written |
+| Retention, system-pick scanner, board-pick writer flags | not written | not written | false | not written |
+| `UNIT_TALK_INGESTOR_SKIP_RESULTS` | not written | not written | true; false only when the variable `UNIT_TALK_SGO_RESULTS_ENABLED` is exactly `true` | not written |
+
+How a mode is chosen:
+
+- `active` or `parked` comes from the secret `SYNDICATE_MACHINE_ENABLED`.
+- `parked` becomes `human-capper` when the variable `UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED` is `true`.
+- `human-capper` becomes `human-capper-data` when the variable `UNIT_TALK_SGO_INGESTION_ENABLED` is
+  `true` (WORK-2026121520). From any other base mode, that variable fails the deploy.
+
+No mode releases delivery by itself. The `delivery_kill_switch` rows decide that, and no deploy
+changes them. The API sees `human-capper-data` as parked, because it reads only
+`SYNDICATE_MACHINE_ENABLED`.
+
+Steps for turning bounded ingestion on and off are in
+[INGESTOR_RUNTIME_SUPERVISION.md](INGESTOR_RUNTIME_SUPERVISION.md).
