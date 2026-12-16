@@ -3,14 +3,14 @@
   "issue_id": "WORK-2026121551",
   "tier": "T1",
   "lane_type": "runtime",
-  "head_sha": "aef5ac8c41efc5f3551d15db7afed368afef99ee",
+  "head_sha": "00ed770b63fb5e8cc30a3fe236c8f956401ff089",
   "scope_note": "No running production or staging service was measured. Nothing was deployed.",
   "measured_on": {
     "target": "real service images on a GitHub runner with made-up settings (run 49889423395), not staging or production",
     "fixed_images": "10 minutes, 0 restarts, healthy throughout, 60 to 62 MB of 256 MB",
     "images_from_main": "3 minutes, 11 restarts each",
     "temporary_database": {
-      "target": "temporary database on the GitHub runner (loopback, run 49923251623), not staging or production",
+      "target": "temporary database on the GitHub runner (loopback, run 49928892224), not staging or production",
       "fresh": "37 suites, 305 tests, all pass, none skipped",
       "upgrade": "37 suites, 305 tests, all pass, none skipped"
     }
