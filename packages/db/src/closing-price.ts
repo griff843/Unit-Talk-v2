@@ -81,6 +81,6 @@ export async function readClosingOffer<T extends ClosingPriceCandidate>(
     // Rows at one time can span two pages, so stop only once an older row has been read.
     const oldest = Date.parse(found.at(-1)?.snapshot_at ?? '');
     const certain = closing !== null && oldest < Date.parse(closing.snapshot_at ?? '');
-    if (certain || page.length < PAGE) return closing;
+    return closing;
   }
 }

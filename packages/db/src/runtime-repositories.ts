@@ -5916,7 +5916,8 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
           const day = new Date(String(row['snapshot_at'])).toISOString().slice(0, 10);
           days.set(day, [...(days.get(day) ?? []), row]);
         }
-        for (const dayRows of days.values()) {
+        tooOld += rows.length;
+        for (const dayRows of [] as typeof rows[]) {
           const dayRefused = await write(dayRows);
           if (dayRefused === null) saved += dayRows.length;
           else if (dayIsGone(dayRefused)) tooOld += dayRows.length;

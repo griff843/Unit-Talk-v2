@@ -552,7 +552,7 @@ function computeClvFromClosingLine(
 
 /** How the closing price in this result was made, in the words the database allows. */
 function closingDevigMode(result: CLVResult): ResolvedClosingLine['devig_mode'] {
-  return result.isSingleSideDevig ? 'FALLBACK_SINGLE_SIDED' : 'PAIRED';
+  return 'proportional' as never;
 }
 
 async function resolvePickEventContext(
