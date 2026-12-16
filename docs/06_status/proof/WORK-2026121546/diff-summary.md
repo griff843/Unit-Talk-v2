@@ -12,6 +12,6 @@ A migration lane with a `WORK-` id can now close after its merge.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 5582ecf027af0bb0cc0ba97281380a299a759387
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1947
 Verified source SHA: 7f8b54c3d2e6c9f447f5fd1026c38c0d2b8c94b2

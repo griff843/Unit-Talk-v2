@@ -6,14 +6,16 @@
   "proof_profile": "static",
   "status": "ready_for_review",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "5582ecf027af0bb0cc0ba97281380a299a759387",
     "verified_source_sha": "7f8b54c3d2e6c9f447f5fd1026c38c0d2b8c94b2",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
-    }
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-16T15:22:09.893Z"
   },
   "static_proof": {
     "status": "PASS",
