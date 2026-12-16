@@ -73,6 +73,13 @@ task_contract:
       - It approves no deploy, no containment change and no change to any
       setting.
 
+      - **Amended 2026-12-16, with the PM's OK:** three files added to the
+      scope. The version Griff approved for the start has sha256
+      `187011c06def59bd88199aebae13241a8b32e7bf6175457b313de3ff019201cd`. No
+      product code changes.
+        - `docs/05_operations/db-writer-classification.json`: CI stopped PR 1953 because the two service tests mention a database key and weren't registered there. They use made-up keys against a local stand-in. The registration is two entries.
+        - `apps/ingestor/src/ingest-fail-closed.test.ts`: its last test started the ingestor switched off and waited for it to exit, which is the fault this order fixes. It now requires the ingestor to stay up, without a fatal error.
+        - `apps/ingestor/src/ingestor-exit-retention.test.ts`: one line of its startup test waited for the same exit. It now requires the ingestor to stay up, and still requires that SGO was sent nothing.
 
       ## Problem
 
@@ -189,9 +196,9 @@ task_contract:
       this repo, or on the laptop once nothing heavy is barred. They use made-up
       settings only, never real credentials.
 
-      - Neither startup file is imported by a test, so holding the process open
-      can't hang the test suite. The new tests start each service as its own
-      process and stop it.
+      - Two existing tests start the switched-off ingestor and wait for it to
+      end, so they would fail or hang. Both are changed here. The new tests
+      start each service as its own process and stop it.
 
       - WORK-2026121527's frozen patch also changes
       `apps/ingestor/src/index.ts`. Keep this change inside the final "switched
@@ -247,6 +254,15 @@ task_contract:
 
       - `scripts/ci/deploy-parked-mode.test.ts`
 
+      - `docs/05_operations/db-writer-classification.json`, two entries:
+      `heartbeat.test.ts` and `healthcheck.test.ts`, each with its owner and
+      `pnpm test:apps-rest`
+
+      - `apps/ingestor/src/ingest-fail-closed.test.ts`, its last test only
+
+      - `apps/ingestor/src/ingestor-exit-retention.test.ts`, the switched-off
+      check in its startup test, and a time limit on that test
+
       - `docs/06_status/proof/WORK-2026121551/**`
   source:
     kind: local-description
@@ -279,6 +295,13 @@ task_contract:
       - It approves no deploy, no containment change and no change to any
       setting.
 
+      - **Amended 2026-12-16, with the PM's OK:** three files added to the
+      scope. The version Griff approved for the start has sha256
+      `187011c06def59bd88199aebae13241a8b32e7bf6175457b313de3ff019201cd`. No
+      product code changes.
+        - `docs/05_operations/db-writer-classification.json`: CI stopped PR 1953 because the two service tests mention a database key and weren't registered there. They use made-up keys against a local stand-in. The registration is two entries.
+        - `apps/ingestor/src/ingest-fail-closed.test.ts`: its last test started the ingestor switched off and waited for it to exit, which is the fault this order fixes. It now requires the ingestor to stay up, without a fatal error.
+        - `apps/ingestor/src/ingestor-exit-retention.test.ts`: one line of its startup test waited for the same exit. It now requires the ingestor to stay up, and still requires that SGO was sent nothing.
 
       ## Problem
 
@@ -443,9 +466,9 @@ task_contract:
       this repo, or on the laptop once nothing heavy is barred. They use made-up
       settings only, never real credentials.
 
-      - Neither startup file is imported by a test, so holding the process open
-      can't hang the test suite. The new tests start each service as its own
-      process and stop it.
+      - Two existing tests start the switched-off ingestor and wait for it to
+      end, so they would fail or hang. Both are changed here. The new tests
+      start each service as its own process and stop it.
 
       - WORK-2026121527's frozen patch also changes
       `apps/ingestor/src/index.ts`. Keep this change inside the final "switched
@@ -501,7 +524,33 @@ task_contract:
 
       - `scripts/ci/deploy-parked-mode.test.ts`
 
+      - `docs/05_operations/db-writer-classification.json`, two entries:
+      `heartbeat.test.ts` and `healthcheck.test.ts`, each with its owner and
+      `pnpm test:apps-rest`
+
+      - `apps/ingestor/src/ingest-fail-closed.test.ts`, its last test only
+
+      - `apps/ingestor/src/ingestor-exit-retention.test.ts`, the switched-off
+      check in its startup test, and a time limit on that test
+
       - `docs/06_status/proof/WORK-2026121551/**`
-    captured_at: 2026-12-16T22:26:47.012Z
-    description_sha256: 9c90ad5ef36b2985f5da07ebd6b4021c0b8324fb44ffb380ae0d6bbb31d6c75c
-  contract_hash: 530fee2de73c57309e75614a26895b289c97eb7553f2d25b4018b898467868be
+    captured_at: 2026-12-16T23:06:30.964Z
+    description_sha256: ef1254dcc12a1ee253a1e9718b9af504ffcb6fa3925aa22503f612f96cb43815
+  contract_hash: 3a3292d2026ba5a340411a3f3a249d2c4c5e0481f8b0cb6c6d2785c0dd589a34
+task_contract_amendments:
+  - amended_at: 2026-12-16T23:06:30.964Z
+    previous_contract_hash: 530fee2de73c57309e75614a26895b289c97eb7553f2d25b4018b898467868be
+    contract_hash: 3a3292d2026ba5a340411a3f3a249d2c4c5e0481f8b0cb6c6d2785c0dd589a34
+    previous_description_sha256: 9c90ad5ef36b2985f5da07ebd6b4021c0b8324fb44ffb380ae0d6bbb31d6c75c
+    description_sha256: ef1254dcc12a1ee253a1e9718b9af504ffcb6fa3925aa22503f612f96cb43815
+    source_ref:
+      branch: claude/work-2026121551-parked-services-stay-up
+      commit_sha: 70ccc63860ebf689a66534c2433ca7c464fea541
+      path: .ops/work/WORK-2026121551.md
+    reason: "CI and the full static check need three more files: the register
+      entries for two service tests, and two old tests that waited for the exit
+      this order fixes"
+    authority: PM approval 2026-12-16 of the three added files; order sha256
+      6b59376efae74354a314cabc363e3e2c04c745d0068161ab7f843ed8c4691f39 confirmed
+      by the independent reviewer
+    actor: lane-steward
