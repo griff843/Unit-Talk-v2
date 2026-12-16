@@ -15,24 +15,11 @@ import type {
 type ProviderOfferRepositoryHarness = {
   client: {
     from(table: string): {
-      select(columns: string): {
-        in(
-          snapshotColumn: string,
-          snapshotValues: string[],
-        ): {
-          in(
-            column: string,
-            values: string[],
-          ): Promise<{
-            data: Array<{ snapshot_at: string; idempotency_key: string }>;
-            error: null;
-          }>;
-        };
-      };
+      select(): never;
       upsert(
         rows: Array<Record<string, unknown>>,
         options: Record<string, unknown>,
-      ): Promise<{ error: null }>;
+      ): Promise<{ error: null; count?: number | null }>;
     };
   };
   upsertBatch(offers: ProviderOfferUpsertInput[]): Promise<ProviderOfferUpsertResult>;
@@ -119,8 +106,6 @@ type CycleStatusHarness = {
 };
 
 test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to preserve first-write flags', async () => {
-  const selectCalls: string[][] = [];
-  const snapshotFilters: string[][] = [];
   const historyUpsertCalls: Array<{
     rows: Array<Record<string, unknown>>;
     options: Record<string, unknown>;
@@ -134,36 +119,14 @@ test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to prese
     from(table: string) {
       if (table === 'provider_offer_history') {
         return {
-          select(columns: string) {
-            // UTV2-1296: dedup pre-load must filter snapshot_at (partition pruning) and
-            // select the composite (snapshot_at, idempotency_key) pair.
-            assert.equal(columns, 'snapshot_at,idempotency_key');
-            return {
-              in(snapshotColumn: string, snapshotValues: string[]) {
-                assert.equal(snapshotColumn, 'snapshot_at');
-                snapshotFilters.push(snapshotValues);
-                return {
-                  async in(column: string, values: string[]) {
-                    assert.equal(column, 'idempotency_key');
-                    selectCalls.push(values);
-                    return {
-                      data: [
-                        {
-                          snapshot_at: '2026-04-06T17:15:06.008Z',
-                          idempotency_key: 'dup-key',
-                        },
-                      ],
-                      error: null,
-                    };
-                  },
-                };
-              },
-            };
+          select() {
+            throw new Error('provider_offer_history select should not be called in upsertBatch');
           },
           async upsert(rows: Array<Record<string, unknown>>, options: Record<string, unknown>) {
             historyUpsertCalls.push({ rows, options });
             return {
               error: null,
+              count: 0,
             };
           },
         };
@@ -226,14 +189,11 @@ test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to prese
 
   const result = await repository.upsertBatch(offers);
 
-  assert.deepEqual(selectCalls, [['dup-key']]);
-  // UTV2-1296: the dedup pre-load is scoped to the batch's distinct snapshot_at so the query
-  // prunes provider_offer_history's RANGE(snapshot_at) partitions and seeks the composite index.
-  assert.deepEqual(snapshotFilters, [['2026-04-06T17:15:06.008Z']]);
   assert.equal(historyUpsertCalls.length, 1);
   assert.deepEqual(historyUpsertCalls[0]?.options, {
     onConflict: 'snapshot_at,idempotency_key',
     ignoreDuplicates: true,
+    count: 'exact',
   });
   assert.equal(historyUpsertCalls[0]?.rows.length, 1);
   assert.equal(historyUpsertCalls[0]?.rows[0]?.idempotency_key, 'dup-key');
@@ -254,95 +214,52 @@ test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to prese
   });
 });
 
-test('DatabaseProviderOfferRepository.upsertBatch scopes dedup pre-load to all distinct batch snapshot_ats (UTV2-1296 partition pruning)', async () => {
-  const snapshotFilters: string[][] = [];
-  const idempotencyFilters: string[][] = [];
-
-  const fakeClient = {
-    from(table: string) {
-      if (table === 'provider_offer_history') {
+test('WORK-2026121527: the counts come from the history save, 500 rows at a time', async () => {
+  const save = async (counts: Array<number | null>) => {
+    const sizes: number[] = [];
+    const repository = Object.create(
+      DatabaseProviderOfferRepository.prototype,
+    ) as unknown as ProviderOfferRepositoryHarness;
+    repository.client = {
+      from(table: string) {
         return {
-          select(columns: string) {
-            assert.equal(columns, 'snapshot_at,idempotency_key');
-            return {
-              in(snapshotColumn: string, snapshotValues: string[]) {
-                assert.equal(snapshotColumn, 'snapshot_at');
-                snapshotFilters.push(snapshotValues);
-                return {
-                  async in(column: string, values: string[]) {
-                    assert.equal(column, 'idempotency_key');
-                    idempotencyFilters.push(values);
-                    // No existing rows: every offer is a fresh insert.
-                    return { data: [], error: null };
-                  },
-                };
-              },
-            };
+          select() {
+            throw new Error('no row is read before it is saved');
           },
-          async upsert() {
-            return { error: null };
+          async upsert(rows: Array<Record<string, unknown>>) {
+            if (table !== 'provider_offer_history') return { error: null, count: null };
+            sizes.push(rows.length);
+            return { error: null, count: counts[sizes.length - 1] ?? null };
           },
         };
-      }
-
-      assert.equal(table, 'provider_offer_current');
-      return {
-        select() {
-          throw new Error('provider_offer_current select should not be called in upsertBatch');
-        },
-        async upsert() {
-          return { error: null };
-        },
-      };
-    },
+      },
+    };
+    const result = await repository.upsertBatch(
+      Array.from({ length: 600 }, (_, i) => ({
+        providerKey: 'sgo',
+        providerEventId: 'evt-1',
+        providerMarketKey: `market-${i}`,
+        providerParticipantId: null,
+        sportKey: 'NBA',
+        line: 220.5,
+        overOdds: -110,
+        underOdds: -110,
+        devigMode: 'PAIRED' as const,
+        isOpening: false,
+        isClosing: false,
+        snapshotAt: '2026-04-06T17:15:06.008Z',
+        idempotencyKey: `key-${i}`,
+        bookmakerKey: 'pinnacle',
+      })),
+    );
+    return { sizes, result };
   };
 
-  const repository = Object.create(
-    DatabaseProviderOfferRepository.prototype,
-  ) as unknown as ProviderOfferRepositoryHarness;
-  repository.client = fakeClient;
-
-  const baseOffer = {
-    providerKey: 'sgo',
-    providerEventId: 'evt-1',
-    providerMarketKey: 'points-all-game-ou',
-    providerParticipantId: null,
-    sportKey: 'NBA',
-    line: 220.5,
-    overOdds: -110,
-    underOdds: -110,
-    devigMode: 'PAIRED' as const,
-    isOpening: true,
-    isClosing: false,
-    bookmakerKey: 'pinnacle',
-  };
-  const offers: ProviderOfferUpsertInput[] = [
-    {
-      ...baseOffer,
-      snapshotAt: '2026-04-06T17:15:06.008Z',
-      idempotencyKey: 'key-a',
-    },
-    {
-      ...baseOffer,
-      snapshotAt: '2026-04-06T17:30:06.008Z',
-      idempotencyKey: 'key-b',
-    },
-  ];
-
-  const result = await repository.upsertBatch(offers);
-
-  // Both distinct snapshot_ats are passed so Postgres can prune to exactly those partitions.
-  assert.equal(snapshotFilters.length, 1);
-  assert.deepEqual(
-    [...(snapshotFilters[0] ?? [])].sort(),
-    ['2026-04-06T17:15:06.008Z', '2026-04-06T17:30:06.008Z'],
-  );
-  assert.deepEqual(idempotencyFilters, [['key-a', 'key-b']]);
-  assert.deepEqual(result, {
-    insertedCount: 2,
-    updatedCount: 0,
-    totalProcessed: 2,
-  });
+  const { sizes, result } = await save([480, 100]);
+  assert.deepEqual(sizes, [500, 100]);
+  assert.deepEqual(result, { insertedCount: 580, updatedCount: 20, totalProcessed: 600 });
+  // A count that is missing is an error, never a guess.
+  await assert.rejects(save([500, null]), /returned no row count/);
 });
 
 test('DatabaseProviderOfferRepository.listClosingOffers paginates windowed results', async () => {

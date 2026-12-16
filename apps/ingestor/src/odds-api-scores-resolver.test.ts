@@ -1011,6 +1011,7 @@ function interruptAfter(h: Harness, successfulInserts: number): Harness {
     repositories: {
       ...h.repositories,
       gradeResults: {
+        insertMany: (inputs) => h.repositories.gradeResults.insertMany(inputs),
         listByEvent: (id) => h.repositories.gradeResults.listByEvent(id),
         findResult: (criteria) =>
           h.repositories.gradeResults.findResult(criteria),
@@ -1354,6 +1355,9 @@ test('step 13: a mismatched insert return never publishes completion proof', asy
     const bundle = {
       ...h.repositories,
       gradeResults: {
+        insertMany: (
+          inputs: Parameters<typeof h.repositories.gradeResults.insertMany>[0],
+        ) => h.repositories.gradeResults.insertMany(inputs),
         listByEvent: (id: string) =>
           h.repositories.gradeResults.listByEvent(id),
         findResult: (

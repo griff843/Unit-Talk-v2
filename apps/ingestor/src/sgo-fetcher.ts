@@ -7,7 +7,7 @@ import {
   parseSgoOddId,
   stripSgoSideSuffix,
 } from './sgo-request-contract.js';
-import { flatMapCooperatively, mapCooperatively } from './cooperative.js';
+import { mapCooperatively } from './cooperative.js';
 import {
   authorizeSgoRequest,
   SgoBudgetError,
@@ -54,7 +54,14 @@ export interface SGOFetchOptions {
   signal?: AbortSignal;
   /** Required for live requests: every request is charged to it first. (WORK-2026121119) */
   budget?: SgoUsageBudget;
+  /**
+   * Receives each raw page as it arrives. When set, the pages are released after they
+   * are read, and `rawPayloads` and `rawBodies` come back empty. (WORK-2026121527)
+   */
+  onRawPage?: SGORawPageSink;
 }
+
+export type SGORawPageSink = (payload: unknown, rawBody: string) => Promise<void>;
 
 export interface SGOFetchResult {
   eventsCount: number;
@@ -159,6 +166,8 @@ export interface SGOResultsFetchOptions {
   signal?: AbortSignal;
   /** Required for live requests: every request is charged to it first. (WORK-2026121119) */
   budget?: SgoUsageBudget;
+  /** See {@link SGOFetchOptions.onRawPage}. */
+  onRawPage?: SGORawPageSink;
 }
 
 export interface SGORequestTelemetry {
@@ -312,7 +321,30 @@ export async function fetchAndPairSGOProps(
 ): Promise<SGOFetchResult> {
   const url = buildSgoOddsRequestUrl(options);
 
+  let eventsCount = 0;
+  const events: SGOResolvedEvent[] = [];
+  const pairedProps: SGOPairedProp[] = [];
+  const lineDrops = createEmptyLineDrops();
+  // One page at a time: each is read and paired, then released. (WORK-2026121527)
+  // Yield after every event, so the per-league timeout can fire mid-page. (UTV2-1283)
+  const readPage = async (payload: unknown) => {
+    const rawEvents = extractEvents(payload);
+    eventsCount += rawEvents.length;
+    await mapCooperatively(
+      rawEvents,
+      (event) => {
+        const paired = pairEventOdds(event, options.snapshotAt, lineDrops);
+        const resolved = extractResolvedEvent(event, paired);
+        if (resolved) events.push(resolved);
+        for (const prop of paired) pairedProps.push(prop);
+      },
+      { chunkSize: 1, signal: options.signal },
+    );
+  };
+
   const { payloads, rawBodies, telemetry } = await fetchSgoPages({
+    readPage,
+    ...(options.onRawPage ? { onRawPage: options.onRawPage } : {}),
     endpoint: 'odds',
     url,
     fetchImpl: options.fetchImpl ?? fetch,
@@ -323,28 +355,9 @@ export async function fetchAndPairSGOProps(
       ? { requestObserver: options.requestObserver }
       : {}),
   });
-  const rawEvents = payloads.flatMap(extractEvents);
-  // Resolve + pair cooperatively: on a full slate these synchronous transforms run
-  // over tens of thousands of markets and would block the event loop, defeating the
-  // per-league timeout (the cycle wedges instead of failing closed). Yield between
-  // chunks and observe the abort signal mid-transform. (UTV2-1283)
-  const resolvedEvents = await mapCooperatively(
-    rawEvents,
-    (event) => extractResolvedEvent(event),
-    { signal: options.signal },
-  );
-  const events = resolvedEvents.filter(
-    (event): event is SGOResolvedEvent => event !== null,
-  );
-  const lineDrops = createEmptyLineDrops();
-  const pairedProps = await flatMapCooperatively(
-    rawEvents,
-    (event) => pairEventOdds(event, options.snapshotAt, lineDrops),
-    { signal: options.signal },
-  );
 
   return {
-    eventsCount: rawEvents.length,
+    eventsCount,
     events,
     pairedProps,
     rawPayloads: payloads,
@@ -356,6 +369,7 @@ export async function fetchAndPairSGOProps(
 
 function extractResolvedEvent(
   event: Record<string, unknown>,
+  pairedProps: SGOPairedProp[] = pairEventOdds(event, new Date().toISOString()),
 ): SGOResolvedEvent | null {
   const providerEventId = firstString(event.eventID, event.eventId, event.id);
   if (!providerEventId) {
@@ -372,7 +386,6 @@ function extractResolvedEvent(
   const providerParticipantIds = new Set<string>(
     players.map((player) => player.playerId),
   );
-  const pairedProps = pairEventOdds(event, new Date().toISOString());
   for (const prop of pairedProps) {
     if (prop.providerParticipantId) {
       providerParticipantIds.add(prop.providerParticipantId);
@@ -411,7 +424,21 @@ export async function fetchSGOResultsWithTelemetry(
 }> {
   const url = buildSgoResultsRequestUrl(options);
 
+  const results: SGOEventResult[] = [];
+  const readPage = async (payload: unknown) => {
+    await mapCooperatively(
+      extractEvents(payload),
+      (event) => {
+        const result = extractEventResult(event);
+        if (result) results.push(result);
+      },
+      { chunkSize: 1, signal: options.signal },
+    );
+  };
+
   const { payloads, rawBodies, telemetry } = await fetchSgoPages({
+    readPage,
+    ...(options.onRawPage ? { onRawPage: options.onRawPage } : {}),
     endpoint: 'results',
     url,
     fetchImpl: options.fetchImpl ?? fetch,
@@ -423,12 +450,9 @@ export async function fetchSGOResultsWithTelemetry(
       ? { requestObserver: options.requestObserver }
       : {}),
   });
-  const rawEvents = payloads.flatMap(extractEvents);
 
   return {
-    results: rawEvents
-      .map(extractEventResult)
-      .filter((event): event is SGOEventResult => event !== null),
+    results,
     rawPayloads: payloads,
     rawBodies,
     requestTelemetry: telemetry,
@@ -451,6 +475,8 @@ async function fetchSgoPages(input: {
   requestObserver?: SGORequestObserver;
   signal?: AbortSignal;
   budget?: SgoUsageBudget;
+  readPage: (payload: unknown) => Promise<void>;
+  onRawPage?: SGORawPageSink;
 }) {
   const telemetry = createEmptyTelemetry(input.endpoint);
   const payloads: unknown[] = [];
@@ -467,7 +493,7 @@ async function fetchSgoPages(input: {
     const elapsedMs = Date.now() - startMs;
     if (elapsedMs >= maxFetchMs) {
       console.warn(
-        `[sgo-fetcher] ${input.endpoint} fetch budget exhausted after ${Math.round(elapsedMs / 1000)}s — returning ${payloads.length} pages (page ${page}/${MAX_SGO_PAGINATION_PAGES})`,
+        `[sgo-fetcher] ${input.endpoint} fetch budget exhausted after ${Math.round(elapsedMs / 1000)}s — returning ${page} pages (page ${page}/${MAX_SGO_PAGINATION_PAGES})`,
       );
       return { payloads, rawBodies, telemetry };
     }
@@ -487,8 +513,13 @@ async function fetchSgoPages(input: {
     if (result.endOfResults) {
       return { payloads, rawBodies, telemetry };
     }
-    payloads.push(result.payload);
-    rawBodies.push(result.rawBody ?? '');
+    if (input.onRawPage) {
+      await input.onRawPage(result.payload, result.rawBody ?? '');
+    } else {
+      payloads.push(result.payload);
+      rawBodies.push(result.rawBody ?? '');
+    }
+    await input.readPage(result.payload);
 
     nextCursor = extractNextCursor(result.payload);
     if (!nextCursor) {

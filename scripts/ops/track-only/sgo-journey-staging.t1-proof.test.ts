@@ -405,3 +405,44 @@ test('WORK-2026121512 live: each team gets a signed margin, and a changed score 
   assert.deepEqual(await margins(), expected, 'the stored result is kept');
   assert.equal((await changes()).length, 1, 'the change is recorded once, not once per poll');
 });
+
+test('WORK-2026121527: one duplicate or refused result does not cost the rest of its game', { skip: skipReason }, async () => {
+  const eventRow = await repositories.events.findByExternalId(report.fixtureEventId);
+  assert.ok(eventRow);
+  const result = (marketKey: string, actualValue: number) => ({
+    eventId: eventRow.id,
+    participantId: null,
+    marketKey,
+    actualValue,
+    source: 'sgo',
+    sourcedAt: new Date().toISOString(),
+  });
+  // The resolver stored this game's total of 8. Nothing may change it.
+  const already = await repositories.gradeResults.insertMany([
+    result('work-1527-first', 1),
+    result('game_total_ou', 9),
+    result('work-1527-last', 2),
+  ]);
+  assert.deepEqual(already.map((row) => Number(row.actual_value)), [8]);
+
+  // The table refuses a value this large.
+  await assert.rejects(
+    repositories.gradeResults.insertMany([
+      result('work-1527-before-refused', 3),
+      result('work-1527-refused', 1_000_000),
+      result('work-1527-after-refused', 4),
+    ]),
+  );
+  const stored = new Map(
+    (await repositories.gradeResults.listByEvent(eventRow.id)).map((row) => [
+      row.market_key,
+      Number(row.actual_value),
+    ]),
+  );
+  assert.equal(stored.get('work-1527-first'), 1);
+  assert.equal(stored.get('work-1527-last'), 2);
+  assert.equal(stored.get('work-1527-before-refused'), 3);
+  assert.equal(stored.get('work-1527-after-refused'), 4);
+  assert.equal(stored.get('game_total_ou'), 8, 'a stored result was rewritten');
+  assert.equal(stored.has('work-1527-refused'), false);
+});
