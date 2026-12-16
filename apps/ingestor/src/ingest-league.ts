@@ -1,3 +1,4 @@
+import { HISTORY_STATE_KEY, type OddsHistorySchedule } from './odds-history-schedule.js';
 import { SgoBudgetError, type SgoUsageBudget } from './sgo-usage-budget.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
 import {
@@ -138,6 +139,8 @@ export interface IngestLeagueOptions {
   sgoBudget?: SgoUsageBudget;
   /** Tells a person when a book starts or stops losing prices. Never awaited. (WORK-2026121522) */
   lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
+  /** Saves history less often for far-off games. Without it every row is saved. (WORK-2026121528) */
+  historySchedule?: OddsHistorySchedule;
 }
 
 export interface IngestQuotaSummary {
@@ -589,7 +592,12 @@ export async function ingestLeague(
         options.logger?.warn?.(`[ingestor] sgo/${league}: ${lineDropWarning}`);
       }
       options.lineDropAlerter?.observe(league, fetched.lineDrops, resolved.teams);
+      // The staged path writes history and current in one database function, so the
+      // schedule applies to direct writes only.
+      const historySchedule =
+        options.historical || providerOfferStagingMode !== 'off' ? undefined : options.historySchedule;
       if (normalized.length === 0) {
+        await historySchedule?.noOffers(snapshotAt, fetched.events, options.signal);
         const zeroOffersFailure = createZeroOffersFailure('sgo', league);
         await repositories.providerOffers.upsertCycleStatus({
           runId: run.id,
@@ -614,6 +622,12 @@ export async function ingestLeague(
           },
         });
       } else if (providerOfferStagingMode === 'off') {
+        let historyCount = 0;
+        await withProviderDbRetry(
+          async () => historySchedule?.startCycle(snapshotAt, fetched.events, options.signal),
+          providerDbWritePolicy,
+          { providerKey: 'sgo', sportKey: league },
+        );
         for (const chunk of chunkByPolicy(
           normalized,
           providerDbWritePolicy.maxBatchSize,
@@ -621,12 +635,16 @@ export async function ingestLeague(
           // A timed-out cycle must stop saving, not finish in the background.
           options.signal?.throwIfAborted();
           const result = await withProviderDbRetry(
-            () => repositories.providerOffers.upsertBatch(chunk),
+            () =>
+              repositories.providerOffers.upsertBatch(chunk, {
+                saveToHistory: historySchedule && ((offer) => historySchedule.shouldSave(offer)),
+              }),
             providerDbWritePolicy,
             { providerKey: 'sgo', sportKey: league },
           );
           upsert.insertedCount += result.insertedCount;
           upsert.updatedCount += result.updatedCount;
+          historyCount += result.historyCount;
         }
 
         const freshness = evaluateProviderOfferFreshnessGate({
@@ -679,12 +697,15 @@ export async function ingestLeague(
             null,
           metadata: {
             directWrite: true,
+            historyCount,
+            ...(historySchedule ? { [HISTORY_STATE_KEY]: historySchedule.state() } : {}),
             lineDrops: fetched.lineDrops,
             providerOfferStagingMode,
             dbPolicy: providerDbWritePolicy,
             archivePolicy: providerPayloadArchivePolicy,
           },
         });
+        historySchedule?.cycleStored();
       } else {
         const stagingResult = await stageProviderOfferCycle({
           repositories,
