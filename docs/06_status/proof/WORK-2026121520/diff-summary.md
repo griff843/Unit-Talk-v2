@@ -11,6 +11,7 @@ A deploy mode that collects SGO odds with limits while everything else stays in 
 | `docs/05_operations/INGESTOR_RUNTIME_SUPERVISION.md` | Emergency stop, start and shutdown steps. |
 | `docs/05_operations/RUNTIME_MODE_REF.md`, `SGO_REACTIVATION_GATE.md` | Describe the mode, and point to the steps. No gate requirement changes. |
 | Four test files | Tests for each rule. |
+| `scripts/ci/ops-p0-containment-workflow.test.ts` | One assertion narrowed: `deploy.yml` may set the board flag only to `false`, only in the data-only mode. |
 | `.ops/work/WORK-2026121520.md` | The work order. |
 
 No application code and no schema change.

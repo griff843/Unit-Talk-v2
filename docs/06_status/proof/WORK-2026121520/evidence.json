@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1949",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "16863a905cd418d88120223b29f06b5a76e8b506",
+    "verified_source_sha": "90ff789ebe9fe199b74ebc6a57e72733bab92349",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -28,7 +28,8 @@
     "scripts/ci/deploy-parked-mode.test.ts": "4b7ff6a6dd7eac23484f4b4c788d6e0c7075b8ac17c93042277a6e3917d45d9d",
     "scripts/ci/ingestor-alert-wiring.test.ts": "c94870f778b4d58ffc5dea463094ebcab002235f4db0f1a8e1e0b6704886c7e7",
     "scripts/ingestor-alert-check.test.ts": "b8d3710f8888cfdedf2014a11b33a2540e8db50732563d41270e54c50973a585",
-    "scripts/ingestor-alert-check.ts": "13a5032d0251f925fbc2d03ffa843303633936bf6a3c29de70c6ef06e7bae5c8"
+    "scripts/ingestor-alert-check.ts": "13a5032d0251f925fbc2d03ffa843303633936bf6a3c29de70c6ef06e7bae5c8",
+    "scripts/ci/ops-p0-containment-workflow.test.ts": "f4669cbc9f965f7474276e30ed3673d644b5dc386986088ee5235da1970e55bf"
   },
   "static_proof": {
     "status": "PASS",
@@ -110,12 +111,20 @@
         }
       ]
     },
-    "local_note": "pnpm verify and the full suites were not run locally. PR CI runs them."
+    "local_note": "pnpm verify and the full suites were not run locally. PR CI runs them.",
+    "corrected_test": {
+      "file": "scripts/ci/ops-p0-containment-workflow.test.ts",
+      "tests": 21,
+      "pass": 21,
+      "fail": 0,
+      "breaks": 5,
+      "caught": 5
+    }
   },
   "runtime_proof": {
     "kind": "ci-ephemeral-db",
     "claimed": false,
     "note": "Deploy configuration and one scheduled script. No database, worker, API or ingestor code changes. Nothing was deployed."
   },
-  "generated_at": "2026-12-16T17:20:00.496Z"
+  "generated_at": "2026-12-16T17:45:35.480Z"
 }

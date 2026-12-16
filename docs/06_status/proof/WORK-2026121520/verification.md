@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121520
 Tier: T1
 result: pass
-Verified source commit: 16863a905cd418d88120223b29f06b5a76e8b506
+Verified source commit: 90ff789ebe9fe199b74ebc6a57e72733bab92349
 Full test suite: NOT RUN on this commit before the PR (runs in PR CI)
 Deploy: NOT RUN
 
@@ -23,7 +23,7 @@ Deploy: NOT RUN
 
 ### What was tested
 
-The 11 changed files on this branch have the same sha256 as the files in the tested copy, tree 4f9d06af15e617c026156ad783f06b920f0d0669. That copy was PR 1948's head 48fd790d06a888c5d0a37bf781d711367869c978 with this patch. It had no credentials. Compared with that copy, this branch differs only in lane records, the work order and proof notes (`git diff --stat` between the two trees: 15 files under `.ops/`, `docs/06_status/lanes/` and `docs/06_status/proof/`).
+The 11 changed files on this branch have the same sha256 as the files in the tested copy, tree 4f9d06af15e617c026156ad783f06b920f0d0669. That copy was PR 1948's head 48fd790d06a888c5d0a37bf781d711367869c978 with this patch. It had no credentials. Compared with that copy, this branch differs only in lane records, the work order, proof notes and the one test file below.
 
 ### Focused tests, 2026-12-16T15:07:20Z to 2026-12-16T15:08:28Z
 
@@ -154,9 +154,29 @@ The number after each name is how many named tests failed.
 
 Run on 2026-12-15 by another session, on a throwaway compose project with the production compose file from main at that time. After the full procedure, the real ingestor image made no provider request in the next 25 seconds, in 3 of 3 runs. With a stand-in image, nothing came back after a Docker restart or the key repair workflow's restart commands. A later `up -d` created the container again with ingestion off. Not tested: a full host reboot, the production host, or the usage-limit code, which was not in that image.
 
+### One older test corrected after the first CI run
+
+CI run 49857798058 on head 981c94b4e59d2772ccd8420743a752c0e5f8f608 failed in `verify` on one test, "warns that a subsequent deploy reverts the containment" in `scripts/ci/ops-p0-containment-workflow.test.ts`. It required that `deploy.yml` never mention `BOARD_PICK_WRITER_ENABLED`. The order requires the data-only mode to write that setting as `false` and to check it in production.
+
+Only that test changed, in its own commit. It now allows exactly three lines: `false` once in each settings writer, inside the data-only block, and once in production readiness. The file is outside this lane's list, so it needs a `scope-override/v1` comment on the PR head.
+
+```text
+eslint ok
+containment: # pass 21 # fail 0
+BREAK flag on in one writer -> # pass 20 # fail 1
+BREAK flag from a setting -> # pass 20 # fail 1
+BREAK also written for every mode -> # pass 20 # fail 1
+BREAK one writer sets it outside the block, same text -> # pass 20 # fail 1
+BREAK readiness no longer checks -> # pass 20 # fail 1
+```
+
+53 test files that mention the changed files or the workflows were then run on the copy without credentials. 51 passed. This test failed, before its correction. `deploy-parked-mode.test.ts` failed because the copy still held an earlier deliberate breakage. With that removed and a first version of the correction in place, all 10 files that mention `deploy.yml` passed.
+
 ### Independent review
 
 The aos-workforce session approved patch sha256 `4a4a0dca02c5417e9966d4a2608c9978d06eb4079e2754e98b44e11d11b2f279` and order sha256 `668f14c257da853fa6a725a9e09b0b734c9611174ea5fe5658e8bb9aed2a2ae1`, with no required changes. It ran the three server-size lines itself. It did not rerun the tests or the breakages.
+
+The same session approved the one-test correction, patch sha256 `023de67299ddc3a6d7b8d22346f58ddd41b5eb6c31539c0309b8845e149cbc52`, with no changes. It reported running the corrected test file, 21 of 21 passing, and three breakages of its own, each caught.
 
 ## Verification
 
@@ -164,7 +184,7 @@ The commands and their output are above. **Not run locally:** `pnpm verify`, `pn
 
 ## Runtime Verification
 
-None before the merge, on 16863a905cd418d88120223b29f06b5a76e8b506. This change has no database or service code. Nothing was deployed, and no staging or production system was read or changed.
+None before the merge, on 90ff789ebe9fe199b74ebc6a57e72733bab92349. This change has no database or service code. Nothing was deployed, and no staging or production system was read or changed.
 
 ## Known limits
 
