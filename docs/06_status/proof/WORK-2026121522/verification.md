@@ -88,6 +88,8 @@ exit 0 | pnpm verify:commands
 | `pnpm verify` | Runs in PR CI. Only `verify:static` was run locally |
 | `pnpm test:db` | Runs in PR CI on the temporary database. Not run locally |
 
+**CI reruns:** [run 49693437952](https://github.com/griff843/Unit-Talk-v2/actions/runs/49693437952), on head `f31e4b42e60ae8cdfd8837e753d71c61d8011bd6`, needed three full attempts with no change between them. Attempt 1 failed in "Cancellation-recovery drill" because port 54322 was already in use. Attempt 2 failed in "Upgrade from production schema + live suites" because `apps/api/src/t1-proof-risk-score.test.ts` did not pass on the production code (2 tests, 1 pass, 1 fail). That suite is the known flaky test; this is the most likely cause, not confirmed. Attempt 3 passed in full.
+
 ## Known limits
 
 - SGO's field names come from our docs, not a live reply. A different name makes offers go missing and sends the warning.
