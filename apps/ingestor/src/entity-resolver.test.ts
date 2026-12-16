@@ -314,3 +314,56 @@ test('upsertAttempts=1 disables retry (matches today behavior)', async () => {
   );
   assert.equal(recorder.callCountByPlayer.get('p1'), 1, 'no retry when attempts=1');
 });
+
+/*
+ * WORK-2026121512: teams are linked by the feed's own id, never by how a name ends.
+ */
+
+async function linkedTeams(
+  catalog: Array<{ id: string; display_name: string; external_id: string | null }>,
+  home: { teamId: string | null; displayName: string },
+) {
+  const links: string[] = [];
+  const repositories = {
+    events: { upsertByExternalId: async () => ({ id: 'event-1' }) },
+    participants: { listByType: async () => catalog },
+    eventParticipants: {
+      upsert: async (input: { participantId: string }) => links.push(input.participantId),
+    },
+  } as unknown as Parameters<typeof resolveSgoEntities>[1];
+  const event = makeEvent('e1', []);
+  event.teams.home = { abbreviation: null, city: null, ...home };
+  const summary = await resolveSgoEntities([event], repositories);
+  return { links, unmatched: summary.timings?.teamLinksUnmatched };
+}
+
+const NETS = { id: 'nets', display_name: 'Nets', external_id: 'BROOKLYN_NETS_NBA' };
+const HORNETS = { id: 'hornets', display_name: 'Hornets', external_id: 'CHARLOTTE_HORNETS_NBA' };
+const SIXERS = { id: 'sixers', display_name: 'Sixers', external_id: 'PHILADELPHIA_76ERS_NBA' };
+
+test('WORK-2026121512: a team links by feed id although the names share nothing', async () => {
+  const result = await linkedTeams([NETS, HORNETS, SIXERS], {
+    teamId: 'PHILADELPHIA_76ERS_NBA',
+    displayName: 'Philadelphia 76ers',
+  });
+  assert.deepEqual(result, { links: ['sixers'], unmatched: 0 });
+});
+
+test('WORK-2026121512: the Hornets link correctly in either load order', async () => {
+  const feedTeam = { teamId: 'CHARLOTTE_HORNETS_NBA', displayName: 'Charlotte Hornets' };
+  for (const catalog of [[HORNETS, NETS], [NETS, HORNETS]]) {
+    assert.deepEqual((await linkedTeams(catalog, feedTeam)).links, ['hornets']);
+  }
+});
+
+test('WORK-2026121512: no single id match means no link, and it is counted', async () => {
+  for (const [catalog, teamId] of [
+    [[NETS], 'CHARLOTTE_HORNETS_NBA'],
+    [[HORNETS], null],
+    [[{ ...HORNETS, external_id: null }], null],
+    [[HORNETS, { ...HORNETS, id: 'copy' }], 'CHARLOTTE_HORNETS_NBA'],
+  ] as const) {
+    const result = await linkedTeams([...catalog], { teamId, displayName: 'Hornets' });
+    assert.deepEqual(result, { links: [], unmatched: 1 });
+  }
+});

@@ -1,0 +1,189 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121511",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1945,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1945",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "d0263a0d35f0a150229fa2390c03155dd465d822",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "source_sha256": {
+    "apps/api/src/grading-service.test.ts": "473d6ef1faafc647af24f952d7e752a9e45c3f446c5148eb537512072e4b239b",
+    "apps/api/src/grading-service.ts": "deb5b4eca5c87049dca1d8c1c791d675d358e526b0f8db5a8bbcf8c304ec5f1e",
+    "apps/api/src/pick-market-key.ts": "e87b6c4ad9a02101ef17a7eba1f1480393afbce78964a187f034a00732704e6e",
+    "apps/api/src/smart-form-validation.test.ts": "cfd3503616a6239aaf7aeb6b1dfb9c6f0077c356114a7752f27f9846651ddb80",
+    "apps/api/src/smart-form-validation.ts": "e3a45a2866f7bc400775f953e8531bdc3f7b5c0d059ad95c864bc922439044ab",
+    "apps/api/src/submission-service.test.ts": "29d4c8a156f3aedec710414c4a4fb7d1742b6ef22b88812711c1f0bb4f1ef4c5",
+    "apps/api/src/submission-service.ts": "138a4d0a91aaa9b4baa93776095cef0a8488169a2700232133c79b2c67fb4845",
+    "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts": "68c9a7267ea695dc93fb40795eb1c489fb2776dcad42b49dd072721455a1da22",
+    "apps/ingestor/src/entity-resolver.test.ts": "1a67d043db4fd4b145a2d317a647d5a417eea4dae82b233480e97c52ec3c8f44",
+    "apps/ingestor/src/entity-resolver.ts": "9ddbb7fac2882d85eca6475d4c50c92d4864e52482b86258a797d79c5fb8ef64",
+    "apps/ingestor/src/ingest-league.ts": "b823c7cbafaa6895ff2ccc62d479dd74d03e35ee066cdc1d7a950029d722d823",
+    "apps/ingestor/src/ingestor.test.ts": "7d4a60f24d9992447a2ceb366df5a32cb24f09edf3dd547e12d41c641051fa2c",
+    "apps/ingestor/src/line-drop-alerter.ts": "429dc0a6a57572191bb3caea5a049c06f21eef80854bcf340a9cb3df3e59d85c",
+    "apps/ingestor/src/results-resolver.test.ts": "9d787b40e938656567b509e4477995fd7e09c2954e0aeacd04543de5965e1588",
+    "apps/ingestor/src/results-resolver.ts": "95f8a0e5a0ed93b644de1709e94430ebe20ef3f7be7c1ad604de8eb0664f5edd",
+    "scripts/ops/track-only/sgo-journey-proof.ts": "27357ac113cb8b1539bad951e7d0cfd3b5663a076a8a73934445032ca09ffeb6",
+    "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts": "14d9a14e190d1c2c195d3e1051627cdae1b153019066e4c122604b5a712da0de"
+  },
+  "static_proof": {
+    "status": "RUNS_IN_PR_CI",
+    "head_sha": "d0263a0d35f0a150229fa2390c03155dd465d822",
+    "command": "pnpm verify",
+    "note": "Not run locally. Focused tests, type-check and ESLint passed on the same code. See verification.md.",
+    "focused_tests": [
+      {
+        "version": "Parts 1 and 2",
+        "by": "aos-workforce",
+        "pass": [
+          159,
+          183,
+          113,
+          11,
+          22,
+          124
+        ]
+      },
+      {
+        "version": "all three parts",
+        "suite": "apps/ingestor/src/ingestor.test.ts",
+        "tests": 127,
+        "pass": 127
+      },
+      {
+        "version": "all three parts",
+        "suite": "apps/ingestor/src/results-resolver.test.ts",
+        "tests": 24,
+        "pass": 24
+      },
+      {
+        "version": "the verified source commit",
+        "suites": [
+          "apps/api/src/grading-service.test.ts",
+          "apps/api/src/submission-service.test.ts"
+        ],
+        "tests": 293,
+        "pass": 293
+      }
+    ],
+    "mutation": {
+      "part_3_final_patch": {
+        "caught": 20,
+        "survived": 0
+      },
+      "parts_1_and_2_final_code": {
+        "breaks": 69,
+        "caught_first_run": 59,
+        "caught_after_two_tests_added": 61,
+        "survived": 8,
+        "survivors": "ruled harmless by aos-workforce",
+        "first_run_code": "0b7d986468c3238aa11d9fe8f293bfb548d613cc"
+      }
+    }
+  },
+  "runtime_proof": {
+    "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+    "queries": [
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "query": "runGradingPass on a posted pick with two verified teams and two stored games, then settlements.findLatestForPick"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "query": "runGradingPass on a posted pick with two games that day, then settlements.findLatestForPick and picks.findPickById"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "query": "runGradingPass on a threes prop and on a first-half moneyline, then settlements.findLatestForPick"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "query": "resolveAndInsertResults with an unknown home team id, then gradeResults.listByEvent"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "query": "resolveAndInsertResults twice with 107-106 and twice with 107-109, then gradeResults.listByEvent and runs.listByType"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "table": "settlement_records",
+        "filter": "the pick with two games that day",
+        "count": 0,
+        "source": "asserted by the passing test"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "table": "settlement_records",
+        "filter": "the first-half moneyline pick",
+        "count": 0,
+        "source": "asserted by the passing test"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "table": "game_results",
+        "filter": "the game, while its home team id is unknown",
+        "count": 0,
+        "source": "asserted by the passing test"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "table": "game_results",
+        "filter": "game_spread_margin for the game once its ids match, one per team (+1 and -1)",
+        "count": 2,
+        "source": "asserted by the passing test"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+        "table": "system_runs",
+        "filter": "changed-score records for the game after two polls with the new score",
+        "count": 1,
+        "source": "asserted by the passing test"
+      }
+    ],
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49715259720",
+      "event": "workflow_dispatch",
+      "job": [
+        "Fresh install + live suites",
+        "Upgrade from production schema + live suites"
+      ],
+      "head_sha": "d0263a0d35f0a150229fa2390c03155dd465d822",
+      "suites": [
+        {
+          "suite": "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        {
+          "suite": "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        }
+      ],
+      "all_suites": {
+        "fresh": "Tests: 256 \u00b7 pass 256 \u00b7 fail 0 \u00b7 skipped 0",
+        "upgrade": "Tests: 256 \u00b7 pass 256 \u00b7 fail 0 \u00b7 skipped 0"
+      },
+      "note": "The two suites have the same counts in each job."
+    },
+    "hosted_staging": "NOT RUN. Runs on main after the merge.",
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "RUNS_IN_PR_CI",
+      "target": "temporary database"
+    }
+  },
+  "generated_at": "2026-12-16T04:09:13.087129+00:00"
+}

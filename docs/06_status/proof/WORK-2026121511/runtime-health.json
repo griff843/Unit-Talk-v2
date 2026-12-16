@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121511",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "d0263a0d35f0a150229fa2390c03155dd465d822",
+  "scope_note": "No running service was measured. Nothing was deployed and neither staging nor production was read or changed.",
+  "measured_on": {
+    "target": "temporary database on the GitHub runner (loopback, run 49715259720), not staging or production",
+    "all_jobs": "success",
+    "fresh": "Tests: 256 \u00b7 pass 256 \u00b7 fail 0 \u00b7 skipped 0",
+    "upgrade": "Tests: 256 \u00b7 pass 256 \u00b7 fail 0 \u00b7 skipped 0"
+  },
+  "containment": {
+    "migrations_added": 0,
+    "deploy_dispatched": false,
+    "sgo_calls_made": 0,
+    "delivery_settings_changed": false,
+    "secrets_read_or_set": 0
+  },
+  "not_measured": [
+    "hosted staging",
+    "production",
+    "real SGO replies"
+  ],
+  "before_deploy": [
+    "List open picks with no date that carry a game id, and settle them by hand. Needs Griff's approval."
+  ],
+  "before_settlement_is_turned_on": [
+    "All 30 NBA team ids match SGO's first real data."
+  ]
+}
