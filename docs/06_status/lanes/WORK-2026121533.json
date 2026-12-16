@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121533",
+  "lane_type": "migration",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121533-ingest-database-bytes",
+  "branch": "claude/work-2026121533-ingest-database-bytes",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1946",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121533.md",
+    "db/migrations-rollback/20261021090000_work_2026121533_ingest_database_bytes.down.sql",
+    "db/migrations-rollback/20261021100000_work_2026121536_offer_history_forward_provisioner.down.sql",
+    "docs/06_status/proof/WORK-2026121533/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121533/evidence.json",
+    "docs/06_status/proof/WORK-2026121533/verification.md",
+    "packages/db/src/database.types.ts",
+    "supabase/migrations/20261021090000_work_2026121533_ingest_database_bytes.sql",
+    "supabase/migrations/20261021100000_work_2026121536_offer_history_forward_provisioner.sql"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121533/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121533/evidence.json",
+    "docs/06_status/proof/WORK-2026121533/verification.md"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-16T11:34:58.031Z",
+  "heartbeat_at": "2026-12-16T11:37:02.724Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121533-ingest-database-bytes.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121533-ingest-database-bytes",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}

@@ -4017,6 +4017,7 @@ export type Database = {
           partition_name: string
         }[]
       }
+      ingest_database_bytes: { Args: never; Returns: number }
       list_provider_offer_current_opening: {
         Args: { p_limit: number; p_provider_key: string; p_since: string }
         Returns: {
@@ -4070,6 +4071,13 @@ export type Database = {
           p_submission: Json
         }
         Returns: Json
+      }
+      provision_provider_offer_history_forward: {
+        Args: { p_days: number; p_from: string }
+        Returns: {
+          outcome: string
+          partition_day: string
+        }[]
       }
       prune_provider_offers_bounded: {
         Args: {
