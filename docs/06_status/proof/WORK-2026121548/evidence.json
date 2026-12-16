@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1950",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "ad6849e9281769cc6041f13ec4663414ec7a63f8",
+    "verified_source_sha": "6e6a76e671df3b41e6a721bc93deb4b439d59f3b",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -20,16 +20,16 @@
   "source_sha256": {
     "docs/02_architecture/DISTRIBUTION_TARGETS.md": "b0bf391d1e55c167967a3199b4de31d323f1fe6687fee326af0bfd3920b48547",
     "docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md": "9c9e94fa630d2e3d2c66f070bbffcfb13e9df2999d1b6df9530862678b3d8ab3",
-    "docs/03_product/COMMERCIAL_FEATURE_LEDGER.md": "426311d95c44cab242b21b38e87ab2ea14e092d19ae6ce7aad4e8d089b07f943",
+    "docs/03_product/COMMERCIAL_FEATURE_LEDGER.md": "ef6e12e6ca00386bc352d1aede5ddd821b4c5cb16e7a793d2832a1d621808303",
     "docs/03_product/DISCORD_COMMAND_CATALOG.md": "4950e6899b76af86e8097ce4091ac87a2cdaa94ad8d5ee66e6d416fc03c59b80",
     "docs/03_product/DISCORD_RECAPS_CHANNEL_CONTRACT.md": "a697feda66dea27df3510040e595b68113767735b2683fbaed6cabe1682993fc",
     "docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md": "38a63205b040283ffd856d36aed9302b3bc4491f8762dd711a52b5907f79b73f",
-    "docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md": "691d9b34e928e6a3dc53ca0a7d2df8dbbd433da4da332232d163dbdf8bad6ff6",
+    "docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md": "185f4eb2be2eb060536d2412a0b50ced166679f0c448449edabd1cbaaa3895b5",
     "docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md": "310efc928ef1df0f73c6f048b9a30ae6ad4fbe6bb7ee952c2fb29ce4c8342534",
     "docs/03_product/MEMBER_ROLE_ACCESS_READINESS_AUDIT.md": "ec5f7e61ed4497efd2a43245e633f981aeeede73b6ce1a59cefb8514c02e53cc",
     "docs/03_product/PLATFORM_SURFACES_AUTHORITY.md": "b0fd4766f77d52810ffcd384cf9be0f375fc2efa55052a80963bc1898f1f0fc3",
     "docs/03_product/TRADER_INSIGHTS_CHANNEL_CONTRACT.md": "142c9da024180356ec80b803bc2c07b827d18042ed7f712d5d453fd85d892a62",
-    "docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md": "770f36c935dd74cf7dfe679aacf6293cae0987e29460c66ef8687725992c952d",
+    "docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md": "d847ef3995d1e2fa69405766962a8f330be1495dbff7dbd0fa4f83f8f121a4c9",
     "docs/03_product/smart-form/intent.md": "02726a84e953671270426bc8b16bc8523010e1ea090858c565b05fc06ff3edad",
     "docs/05_operations/DB_ARCHITECTURE_DECISION_PACKET.md": "4a505e4a1bc05f18b59b700bae5bd798a71303ff32aa6cdd37c09ddc3d998110",
     "docs/05_operations/DB_ARCHITECTURE_SPEC.md": "85935174a42339ec598b341fb76299281203b55a2fdf117c39ec062db43bd376",
@@ -48,17 +48,17 @@
     "docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md": "1da9b81577b4ac64bb27a05a37eea46bd62a1c6fb5f1baa2f00270ba902bd2a2",
     "docs/05_operations/discord_routing.md": "5010f4759220489aefa8b0f782382d8a7ed70f335994ee7ae73431df0d1665c4",
     "docs/05_operations/docs_authority_map.md": "35f4178eefd68a96d414a120afe5868eadf69c9cac2b52b7cb27dde4a76b9dce",
-    "docs/06_status/CURRENT_STATE.md": "c9e36d83f7e3e02fea899440055298b4a9cd72d02559c5c38a1fe20e97d2ecd0",
+    "docs/06_status/CURRENT_STATE.md": "2044b1bc70b3f5f41e91e2ea45940b92fba286a2a7d42ba5f74e86db7cb0e4ce",
     "docs/CODEBASE_GUIDE.md": "13873c14c7e560e8bbc55c5c5ff360e52b29df9a673e7386efe4bd9a54fb3619",
     "docs/START_HERE.md": "a96816629d158d779397e48758ac61904c020d6d0a3566d72daa33286e3edfc9",
-    "docs/mission/intent.md": "afdc3e9570da0ab3f5f1159420c0003a420e33fe8e2e7bb2ca8fd0dfcfab92f3",
-    "docs/mission/plan.md": "766f244be6b2b7a5f04fda932f79bc5e831bfab87888f8282097549d17aa85d9",
+    "docs/mission/intent.md": "ac5d3fd60a51944fc6c80be1f260e5fb23196462ba5161253c87222f36fdfe6d",
+    "docs/mission/plan.md": "cb3f2907a89e3f5b208b50034145f40f8899e3a90d3f08df0dea505cfbf9983e",
     "docs/mission/spec.md": "9d0098e6870d06b77b534c96a1ab10add31f3d7a2a113d4e415740c202e3fdfd"
   },
   "static_proof": {
     "status": "PASS",
     "files": 36,
-    "links_checked": 112,
+    "links_checked": 114,
     "broken_links": 0,
     "pointer_files": 5,
     "focused_tests": [
@@ -121,5 +121,5 @@
     "claimed": false,
     "note": "Documents only. Nothing was deployed."
   },
-  "generated_at": "2026-12-16T19:32:16.208Z"
+  "generated_at": "2026-12-16T20:12:19.623Z"
 }

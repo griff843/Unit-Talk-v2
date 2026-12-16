@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121548
 Tier: T1
 result: pass
-Verified source commit: ad6849e9281769cc6041f13ec4663414ec7a63f8
+Verified source commit: 6e6a76e671df3b41e6a721bc93deb4b439d59f3b
 Full test suite: NOT RUN on this commit before the PR (runs in PR CI)
 Deploy: NOT RUN
 
@@ -25,10 +25,10 @@ Deploy: NOT RUN
 ### Files
 
 ```text
-ad6849e9281769cc6041f13ec4663414ec7a63f8
+6e6a76e671df3b41e6a721bc93deb4b439d59f3b
 files: 36   2 A, 34 M
-36 files changed, 1162 insertions(+), 1581 deletions(-)   (against main at b1f13967076e373de3ffc1761613748821d03201)
-hashes ok   (36 files against the author's list, sha256 155dc89ecf3639930091b9332e9ce5be3e3546695d6958bc91d84bf6b62e498d)
+36 files changed, 1196 insertions(+), 1582 deletions(-)   (against main at b1f13967076e373de3ffc1761613748821d03201)
+hashes ok   (36 files against the author's list, sha256 2fc372542ce07457bfdbd511043fd8d461d5bb028f975b87e73203ba3e22acae)
 list ok     (the same 36 paths as the order's file scope)
 ```
 
@@ -37,7 +37,7 @@ No file has Windows line endings.
 ### Links and pointer files
 
 ```text
-{ files: 36, links: 112, perm: 14, bad: [], anch: [] }
+{ files: 36, links: 114, perm: 14, bad: [], anch: [] }
 own original linked docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md 312 -> 21
 own original linked docs/03_product/MEMBER_ROLE_ACCESS_READINESS_AUDIT.md 284 -> 18
 own original linked docs/05_operations/DB_SCALING_STRATEGY.md 187 -> 20
@@ -45,7 +45,7 @@ own original linked docs/05_operations/EXECUTION_MAP.md 251 -> 21
 own original linked docs/05_operations/PS_M1_COMMERCIAL_FOUNDATION_CONTRACT.md 139 -> 19
 ```
 
-78 of the 112 links point inside this repository, and all 78 resolve. The other 34 are outside web links, which this check did not open. "perm" counts links to a fixed commit of this repository. Each was checked in Git. "anch" lists links to a heading that doesn't exist. The last two numbers are lines before and after.
+80 of the 114 links point inside this repository, and all 80 resolve. The other 34 are outside web links, which this check did not open. "perm" counts links to a fixed commit of this repository. Each was checked in Git. "anch" lists links to a heading that doesn't exist. The last two numbers are lines before and after.
 
 ### Provider audit
 
@@ -70,7 +70,7 @@ The one failure, "rolled-back exception: throws and emits governance-exception-e
 
 ### Independent review
 
-An independent review of the draft asked for four more files, and they are included. It then reviewed the first version of this PR and asked for three small text fixes, and they are included too. The documents changed twice after that version. Eleven were updated for rulings the owner made later the same day. Six were then updated for the release that went live that afternoon, two trial rules and a few more founder points. The reviewer checked each change before this push. The review of this exact head follows on the PR.
+An independent review of the draft asked for four more files, and they are included. It then reviewed the first version of this PR and asked for three small text fixes, and they are included too. The documents changed three times after that version. Eleven were updated for rulings the owner made later the same day. Six were then updated for the release that went live that afternoon, two trial rules and a few more founder points. The same six were updated once more for the VIP+ price, what is set up in Whop, and the staging test of the odds path. The reviewer checked each change before this push. The review of this exact head follows on the PR.
 
 ## Verification
 
@@ -78,7 +78,7 @@ The commands and their output are above. **Not run locally:** `pnpm verify`, `pn
 
 ## Runtime Verification
 
-None before the merge, on ad6849e9281769cc6041f13ec4663414ec7a63f8. This change is documents only. Nothing was deployed, and no staging or production system was read or changed.
+None before the merge, on 6e6a76e671df3b41e6a721bc93deb4b439d59f3b. This change is documents only. Nothing was deployed, and no staging or production system was read or changed.
 
 ## Known limits
 
