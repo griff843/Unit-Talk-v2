@@ -698,6 +698,11 @@ export interface ProviderOfferRepository {
   upsertCycleStatus(input: ProviderCycleStatusUpsertInput): Promise<ProviderCycleStatusRow>;
   getCycleStatus(runId: string): Promise<ProviderCycleStatusRow | null>;
   listStagedOffers(runId: string): Promise<ProviderOfferStagingRow[]>;
+  /**
+   * The last price at or before `before`. Never SGO's opening price, which carries the time
+   * of the poll that re-sent it: with nothing else there is no closing line. Rows at the
+   * same time are chosen by a fixed rule, see compareClosingOffers.
+   */
   findClosingLine(criteria: ClosingLineLookupCriteria): Promise<ProviderOfferRecord | null>;
   /**
    * Returns the earliest is_opening=true snapshot for the given market criteria.
@@ -1310,7 +1315,8 @@ export interface PickOfferSnapshotInsertInput {
   under_odds: number | null;
   captured_at: string;
   identity_key: string;
-  devig_mode: string;
+  /** The database rejects any other value. */
+  devig_mode: 'PAIRED' | 'FALLBACK_SINGLE_SIDED';
   payload: Record<string, unknown>;
 }
 

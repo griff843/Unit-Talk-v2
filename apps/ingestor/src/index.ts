@@ -45,9 +45,10 @@ import {
   resolveProviderIngestionDbWritePolicy,
   resolveProviderPayloadArchivePolicy,
   resolveSgoUsagePolicy,
+  resolveStorageLimits,
 } from './provider-ingestion-policy.js';
 import { runHistoryRetentionStep } from './history-retention-step.js';
-import { createDatabaseSgoBudgetStore } from './sgo-budget-store.js';
+import { createDatabaseSgoBudgetStore, createDatabaseSizeReader } from './sgo-budget-store.js';
 import { openSgoSession, SgoUsageBudget } from './sgo-usage-budget.js';
 
 const lokiUrl = process.env.LOKI_URL?.trim();
@@ -130,6 +131,7 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
   const providerDbWritePolicy = resolveProviderIngestionDbWritePolicy(env);
   const providerPayloadArchivePolicy = resolveProviderPayloadArchivePolicy(env);
   const sgoUsagePolicy = resolveSgoUsagePolicy(env);
+  const storageLimits = resolveStorageLimits(env);
   const leaguesConfigured = Boolean(env.UNIT_TALK_INGESTOR_LEAGUES) && leagues.length > 0;
   const historyRetentionSetting = env.UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED;
 
@@ -142,6 +144,7 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
       repositories: createDatabaseIngestorRepositoryBundle(connection),
       databaseConnection: connection,
       sgoUsagePolicy,
+      storageLimits,
       leaguesConfigured,
       historyRetentionSetting,
       leagues,
@@ -181,6 +184,7 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
       appVersion: startupConfig.appVersion,
       repositories: createInMemoryIngestorRepositoryBundle(),
       sgoUsagePolicy,
+      storageLimits,
       leaguesConfigured,
       historyRetentionSetting,
       leagues,
@@ -385,6 +389,7 @@ if (runtime.autorun && runtime.sgoApiKeys.length === 0 && !runtime.oddsApiKey) {
 if (runtime.autorun && runtime.sgoApiKeys.length > 0) {
   const problems = [
     ...runtime.sgoUsagePolicy.errors,
+    ...runtime.storageLimits.errors,
     ...(runtime.leaguesConfigured
       ? []
       : ['UNIT_TALK_INGESTOR_LEAGUES must be set explicitly; unset would mean every league']),
@@ -492,10 +497,19 @@ if (runtime.autorun) {
       const databaseConnection =
         'databaseConnection' in runtime ? runtime.databaseConnection : undefined;
       let sgoBudget: SgoUsageBudget | undefined;
-      if (runtime.sgoApiKeys.length > 0 && runtime.sgoUsagePolicy.policy && databaseConnection) {
+      if (
+        runtime.sgoApiKeys.length > 0 &&
+        runtime.sgoUsagePolicy.policy &&
+        runtime.storageLimits.limits &&
+        databaseConnection
+      ) {
         sgoBudget = new SgoUsageBudget({
           policy: runtime.sgoUsagePolicy.policy,
           store: createDatabaseSgoBudgetStore(databaseConnection),
+          storage: {
+            limits: runtime.storageLimits.limits,
+            readBytes: createDatabaseSizeReader(databaseConnection),
+          },
           logger: console,
           ...(opsAlertWebhookUrl
             ? { alert: async (message: string) => void (await postOpsAlert(opsAlertWebhookUrl, message)) }

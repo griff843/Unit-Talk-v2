@@ -1,3 +1,9 @@
+import {
+  compareClosingOffers,
+  isProviderOpeningPrice,
+  pickClosingOffer,
+  readClosingOffer,
+} from './closing-price.js';
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadEnvironment } from '@unit-talk/config';
@@ -1937,7 +1943,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
         ? null
         : criteria.providerParticipantId;
 
-    return (
+    return pickClosingOffer(
       Array.from(this.offers.values())
         .filter(
           (offer) =>
@@ -1947,10 +1953,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
             offer.provider_participant_id === providerParticipantId &&
             (criteria.bookmakerKey === undefined ||
               offer.bookmaker_key === criteria.bookmakerKey),
-        )
-        .sort((left, right) =>
-          compareProviderOfferRecordsDescending(left, right),
-        )[0] ?? null
+        ),
     );
   }
 
@@ -2025,7 +2028,8 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       const candidates = Array.from(this.offers.values()).filter(
         (o) =>
           o.provider_event_id === providerEventId &&
-          (o.snapshot_at ?? '') < commenceTime,
+          (o.snapshot_at ?? '') < commenceTime &&
+          !isProviderOpeningPrice(o),
       );
 
       // Group by combination key, keep latest per group
@@ -2041,7 +2045,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
         const existing = latestByKey.get(key);
         if (
           !existing ||
-          compareProviderOfferRecordsDescending(offer, existing) < 0
+          compareClosingOffers(offer, existing) < 0
         ) {
           latestByKey.set(key, offer);
         }
@@ -6030,45 +6034,46 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
   async findClosingLine(
     criteria: ClosingLineLookupCriteria,
   ): Promise<ProviderOfferRecord | null> {
-    let query = fromUntyped(this.client, 'provider_offer_history')
-      .select('*')
-      .eq('provider_event_id', criteria.providerEventId)
-      .eq('provider_market_key', criteria.providerMarketKey)
-      .lte('snapshot_at', criteria.before);
+    return readClosingOffer(async (from, to) => {
+      let query = fromUntyped(this.client, 'provider_offer_history')
+        .select('*')
+        .eq('provider_event_id', criteria.providerEventId)
+        .eq('provider_market_key', criteria.providerMarketKey)
+        .lte('snapshot_at', criteria.before);
 
-    if (
-      criteria.providerParticipantId === undefined ||
-      criteria.providerParticipantId === null
-    ) {
-      query = query.is('provider_participant_id', null);
-    } else {
-      query = query.eq(
-        'provider_participant_id',
-        criteria.providerParticipantId,
-      );
-    }
-
-    if (criteria.bookmakerKey !== undefined) {
-      if (criteria.bookmakerKey === null) {
-        query = query.is('bookmaker_key', null);
+      if (
+        criteria.providerParticipantId === undefined ||
+        criteria.providerParticipantId === null
+      ) {
+        query = query.is('provider_participant_id', null);
       } else {
-        query = query.eq('bookmaker_key', criteria.bookmakerKey);
+        query = query.eq(
+          'provider_participant_id',
+          criteria.providerParticipantId,
+        );
       }
-    }
 
-    const { data, error } = await (query
-      .order('snapshot_at', { ascending: false })
-      .limit(1)
-      .maybeSingle() as unknown as Promise<{
-      data: ProviderOfferRecord | null;
-      error: { message: string } | null;
-    }>);
+      if (criteria.bookmakerKey !== undefined) {
+        if (criteria.bookmakerKey === null) {
+          query = query.is('bookmaker_key', null);
+        } else {
+          query = query.eq('bookmaker_key', criteria.bookmakerKey);
+        }
+      }
 
-    if (error) {
-      throw new Error(`Failed to find closing line: ${error.message}`);
-    }
+      const { data, error } = await (query
+        .order('snapshot_at', { ascending: false })
+        .order('idempotency_key', { ascending: true })
+        .range(from, to) as unknown as Promise<{
+        data: ProviderOfferRecord[] | null;
+        error: { message: string } | null;
+      }>);
 
-    return data;
+      if (error) {
+        throw new Error(`Failed to find closing line: ${error.message}`);
+      }
+      return data ?? [];
+    });
   }
 
   async findOpeningLine(
@@ -6241,7 +6246,9 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
         );
       }
 
-      const rows = data ?? [];
+      const rows = (data ?? [])
+        .filter((row) => !isProviderOpeningPrice(row))
+        .sort(compareClosingOffers);
       if (rows.length === 0) continue;
 
       // Find the latest snapshot per combination key
@@ -6263,7 +6270,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
           ? `${row.provider_key}:${row.provider_market_key}:${participantKey}:${bookmakerKey}`
           : `${row.provider_key}:${row.provider_market_key}:${participantKey}`;
         if (!latestByKey.has(key)) {
-          // rows are ordered descending — first seen is latest
+          // rows are in closing order — first seen is the closing price
           latestByKey.set(key, {
             snapshotId: row.snapshot_id,
             idempotencyKey: row.idempotency_key,

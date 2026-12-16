@@ -2858,3 +2858,103 @@ test('WORK-2026110802 P3: the participant name fallback itself never resolves a 
     assert.equal(await resolveParticipantId(nameMatchedPick(metadata), repositories.participants), null);
   }
 });
+
+test('an opening price sent with the last poll is never graded as the closing price', async () => {
+  const start = '2026-06-20T23:30:00.000Z';
+  const grade = async (prices: Array<{ book: string | null; over: number; type?: 'open'; provider?: string }>) => {
+    const repositories = createInMemoryRepositoryBundle();
+    repositories.providerOffers.resolveProviderMarketKey = async () => 'points-all-game-ou';
+    for (const { book, over, type, provider = 'sgo' } of prices) {
+      await repositories.providerOffers.upsertBatch([{
+        providerKey: provider, providerEventId: 'evt', providerMarketKey: 'points-all-game-ou', providerParticipantId: null,
+        sportKey: 'NBA', line: 220.5, overOdds: over, underOdds: -110, devigMode: 'PAIRED', isOpening: type === 'open', isClosing: false,
+        snapshotAt: '2026-06-20T23:25:00.000Z', bookmakerKey: book,
+        idempotencyKey: [provider, 'evt', 'points', book ?? 'consensus', ...(type ? [type] : [])].join(':'),
+      }]);
+    }
+    await repositories.providerOffers.markClosingLines([{ providerEventId: 'evt', commenceTime: start }], start, { includeBookmakerKey: true });
+    const outcome = await computeCLVOutcome(makeGameTotalPick(), repositories, {
+      preResolvedContext: { providerEventId: 'evt', eventStartTime: start, participantExternalId: null },
+    });
+    return [outcome.status, outcome.result?.closingOdds ?? null, outcome.closingSourceVerification?.sourceType ?? null];
+  };
+  const opening = { over: 200, type: 'open' as const };
+
+  for (const order of [[0, 1], [1, 0]]) {
+    const prices = [{ book: 'pinnacle', ...opening }, { book: 'pinnacle', over: -120 }];
+    assert.deepEqual(await grade(order.map((index) => prices[index]!)), ['computed', -120, 'pinnacle_closing']);
+  }
+  // Pinnacle has only an opening price: the fallback book's live price is used.
+  assert.deepEqual(
+    await grade([{ book: 'pinnacle', ...opening }, { book: 'fanduel', ...opening }, { book: 'fanduel', over: -130 }]),
+    ['computed', -130, 'consensus_closing'],
+  );
+  // Only opening prices anywhere: unavailable, with no result.
+  assert.deepEqual(await grade([{ book: 'pinnacle', ...opening }, { book: 'fanduel', ...opening }]), ['missing_closing_line', null, null]);
+  // Another provider's rows are untouched by the rule.
+  assert.deepEqual(await grade([{ book: 'pinnacle', ...opening, provider: 'odds-api' }]), ['computed', 200, 'pinnacle_closing']);
+});
+
+/** Grades one pick against one closing price, through the stored market line and through the offer lookup. */
+async function gradeBothWays(pickOdds: number, side: 'Over' | 'Under', over: unknown, under: unknown) {
+  const start = '2026-06-20T23:30:00.000Z';
+  const direct = createInMemoryRepositoryBundle();
+  direct.marketUniverse.findByIds = async () => [{
+    closing_line: 8.5, closing_over_odds: over, closing_under_odds: under, last_offer_snapshot_at: start, provider_key: 'sgo',
+    provider_market_key: 'points-all-game-ou', provider_event_id: 'evt', provider_participant_id: null,
+  } as never];
+  const lookup = createInMemoryRepositoryBundle();
+  lookup.providerOffers.findClosingLine = async () => ({
+    line: 8.5, over_odds: over, under_odds: under, snapshot_at: start, provider_key: 'sgo',
+  } as never);
+  const pick = { odds: pickOdds, selection: `${side} 8.5` };
+  const context = { preResolvedContext: { providerEventId: 'evt', eventStartTime: start, participantExternalId: null } };
+  return [
+    await computeCLVOutcome(makeGameTotalPick({ ...pick, metadata: { marketUniverseId: 'mu' } }), direct),
+    await computeCLVOutcome(makeGameTotalPick(pick), lookup, context),
+  ];
+}
+
+const MISSING_PRICES = [null, undefined, 0, 50, -99, Number.NaN, Number.POSITIVE_INFINITY];
+
+test('a one-sided closing price is compared with the margin left in both prices, and says so', async () => {
+  for (const missing of MISSING_PRICES) {
+    for (const [side, over, under] of [['Over', -120, missing], ['Under', missing, -120]] as const) {
+      for (const outcome of await gradeBothWays(-120, side, over, under)) {
+        assert.equal(outcome.status, 'computed');
+        assert.equal(outcome.result?.clvRaw, 0, `${side}, missing side ${String(missing)}`);
+        assert.equal(outcome.result?.clvPercent, 0);
+        assert.equal(outcome.result?.beatsClosingLine, false);
+        assert.equal(outcome.result?.isSingleSideDevig, true);
+        assert.equal(outcome.resolvedClosingLine?.devig_mode, 'FALLBACK_SINGLE_SIDED');
+      }
+      // -110 against -120: 0.523810 - 0.545455.
+      for (const outcome of await gradeBothWays(-110, side, over, under)) assert.equal(outcome.result?.clvRaw, -0.021645);
+    }
+  }
+});
+
+test('a closing line with no real price on the side of the pick gives no CLV', async () => {
+  for (const missing of MISSING_PRICES) {
+    for (const [side, over, under] of [['Over', missing, -120], ['Under', -120, missing]] as const) {
+      for (const outcome of await gradeBothWays(-120, side, over, under)) {
+        assert.equal(outcome.status, 'missing_priced_side');
+        assert.equal(outcome.result, null);
+        assert.equal(outcome.resolvedClosingLine, undefined);
+      }
+    }
+  }
+});
+
+test('a two-sided closing price still has its margin removed, and is not marked as one-sided', async () => {
+  // Values from the calculation before one-sided prices were handled.
+  for (const [pickOdds, side, over, under, expected] of [
+    [-120, 'Over', -120, 100, 0.023716], [-120, 'Under', -120, 100, 0.067194], [-110, 'Over', -110, -110, 0.02381], [150, 'Over', -100, 100, -0.1],
+  ] as const) {
+    for (const outcome of await gradeBothWays(pickOdds, side, over, under)) {
+      assert.equal(outcome.result?.clvRaw, expected);
+      assert.equal(outcome.result && 'isSingleSideDevig' in outcome.result, false);
+      assert.equal(outcome.resolvedClosingLine?.devig_mode, 'PAIRED');
+    }
+  }
+});

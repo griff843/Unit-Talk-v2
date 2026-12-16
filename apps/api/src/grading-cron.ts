@@ -1,6 +1,7 @@
 import { buildServicePresentation } from '@unit-talk/domain';
 import { fileURLToPath } from 'node:url';
 import { refreshGradingCronLiveness } from './grading-cron-health.js';
+import { startIngestionMonitor } from './ingestion-monitor.js';
 import type { RepositoryBundle, SystemRunRecord } from '@unit-talk/db';
 import { createApiRuntimeDependencies } from './server.js';
 import {
@@ -469,6 +470,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     process.env['UNIT_TALK_OPS_ALERT_WEBHOOK_URL']?.trim() || undefined;
 
   if (runtime.autorun) {
+    // On its own timer: a slow or failing grading pass cannot delay it. (WORK-2026121524)
+    void startIngestionMonitor({ runs: runtime.repositories.runs, env: process.env });
     void runGradingCronEntrypoint(() =>
       startGradingCronLoop({
         repositories: runtime.repositories,
