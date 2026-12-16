@@ -7,10 +7,13 @@
 | Owner | Griff |
 | Status | RATIFIED |
 | Ratified | 2026-09-10 |
+| Amended | 2026-12-16 founder decisions (GitHub issue #1747). They take effect when Griff approves this merge |
 | Type | Product authority |
 | Scope | Final membership product, tier entitlements, public promises, and activation rules |
 | Readiness authority | docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md |
-| Runtime access authority | docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md |
+| Role and tier mechanics | docs/05_operations/MEMBER_TIER_MODEL_CONTRACT.md |
+| Purchase, trial end and role removal | docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md |
+| What is built today, and competitors | docs/03_product/COMMERCIAL_FEATURE_LEDGER.md |
 | Surface registry | docs/03_product/PLATFORM_SURFACES_AUTHORITY.md |
 
 ## 1. Purpose
@@ -25,14 +28,23 @@ This contract defines customer promises. It does not claim that every promise is
 
 Unit Talk is a trustworthy sports-betting intelligence and pick-tracking platform delivered primarily through Discord and supported by web and operator surfaces.
 
+It is a human-led sports intelligence business. What sets it apart is what happens **after** a pick is
+published: Unit Talk keeps watching the pick and tells members when something important changes. The member
+buys research done on their behalf, picks chosen by people, updates on those picks, open results and real
+contact with cappers.
+
+Relevant, verified information matters more than volume. We don't claim that this is unique, or that it
+gives better results, without evidence.
+
 Its core customer value is:
 
 1. Fast and dependable access to official capper picks.
 2. Complete and transparent settled results.
 3. Traceable capper performance and honest statistics.
-4. Actionable market, line-movement, injury, hedge, and middle intelligence.
+4. Updates on published picks when the line, an injury, a lineup or another material fact changes, and
+   wider market intelligence at higher tiers.
 5. Personalized decision-support and bankroll tools at higher tiers.
-6. A coherent community, education, and support experience.
+6. A coherent community, education, and support experience, including interactive game-day threads.
 
 Unit Talk does not ship decorative features merely to expand a feature list. Every activated feature must be useful, understandable, reliable, supported by truthful data, and observable by operators.
 
@@ -66,13 +78,14 @@ Current activation state must come from live runtime, database, deployment, Disc
 
 For final membership entitlements and customer-facing promises, this contract supersedes conflicting entitlement descriptions in older product or operational documents, including:
 
-- docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md
-- docs/05_operations/PS_M1_COMMERCIAL_FOUNDATION_CONTRACT.md
 - docs/03_product/PLATFORM_SURFACES_AUTHORITY.md
 - docs/03_product/DISCORD_COMMAND_CATALOG.md
 - docs/discord/*.md
 
 Those documents remain authoritative within their proper scope for implemented runtime behavior, surface mechanics, message contracts, or current access until reconciled. When present runtime differs from this contract, agents must report a product gap; they must not rewrite this contract to match incomplete implementation.
+
+The March 2026 access rules (`MEMBER_ROLE_ACCESS_AUTHORITY.md`, `PS_M1_COMMERCIAL_FOUNDATION_CONTRACT.md`)
+were archived on 2026-12-16 and have no authority.
 
 ### 3.3 Public transparency rule
 
@@ -96,6 +109,16 @@ Free access to settled results never grants access to an active paid pick before
 
 No losing pick may be hidden, deleted, relabeled, or omitted to improve perceived performance. Corrections must preserve the original record and disclose the correction.
 
+Historical, official, free, Track Only, test and model-shadow records are all kept, and each stays in its own labelled group. They are never mixed to change a result.
+
+### 3.4 No withholding of material information
+
+Important information about a published pick is never held back to sell an upgrade. Everyone who can see the active pick gets the same material facts at the same time: Trial, VIP and VIP+ for every official pick, and Free for each free pick.
+
+- VIP+ adds choice, personalization and depth. It never buys an earlier or fuller version of a warning about a published pick.
+- An update describes **the pick we published**. It never assumes that a member placed the bet. Personal position advice needs that member's own saved bets.
+- Updates come only from fresh, verified sources. Unit Talk doesn't invent causes or effects.
+
 ## 4. Membership Model
 
 The customer membership progression is:
@@ -112,7 +135,9 @@ Entitlements:
 
 - general chat and community threads
 - public announcements and major service alerts
-- free picks or parlay previews when explicitly enabled
+- general relevant alerts that don't reveal an active paid pick
+- selected free picks and parlay previews, clearly labelled as free, when explicitly enabled
+- updates on those free picks, under section 3.4
 - educational samples, server rules, FAQs, guides, and public resources
 - basic onboarding, auto-welcome, server map, and information center
 - suggestions and feedback
@@ -135,6 +160,7 @@ Commercial policy:
 
 - seven consecutive days
 - introductory price: $1
+- **no automatic renewal**: the trial ends by itself and never charges again
 - exact billing, renewal, cancellation, eligibility, and abuse-prevention mechanics are implemented through the approved commerce system and must be disclosed clearly
 - repeat-trial eligibility is not promised and must be governed by an approved policy
 
@@ -143,7 +169,7 @@ Entitlements while active:
 - every Free entitlement
 - full VIP access
 - all official capper picks in real time
-- all VIP alerts, channels, commands, capper surfaces, education, events, and support
+- all VIP alerts, pick updates, channels, commands, capper surfaces, education, events, and support
 - all settled recaps and results
 
 Restrictions:
@@ -162,6 +188,11 @@ Entitlements:
 
 - every Free entitlement
 - every official capper pick across supported sports
+- official system picks, each one approved by Griff before it is published
+- supporting analysis for official picks, checked by the capper
+- updates on published picks: significant line moves, relevant injuries and lineup changes, other material changes, and settlement
+- hedge information tied to a published pick, once that hedge method has been validated
+- interactive game-day threads for games with a published pick
 - real-time Discord alerts for official picks
 - Capper Corner and capper-specific pick, discussion, or Q&A surfaces
 - complete daily, weekly, and monthly recaps
@@ -179,21 +210,26 @@ VIP delivery must be complete and timely. “All official picks” means every p
 
 Price: reserved for Griff's approval; no agent may invent or publish a price.
 
-Purpose: add actionable market intelligence, deeper analytics, expanded personalization, and premium access on top of VIP.
+Purpose: add personal and customizable alerts, deeper analytics, personalized research, and premium access on top of VIP. Griff sets the price once the value has been proved.
+
+VIP already includes updates on published picks (section 3.4). VIP+ goes beyond them.
 
 Final entitlements:
 
 - every VIP entitlement
-- real-time steam and material line-movement alerts
-- trustworthy injury alerts tied to affected events, players, markets, or active picks
-- hedge alerts and middle opportunities
+- customizable and personal alerts: the member chooses sports, cappers, markets, sizes and delivery
+- real-time, market-wide steam and material line-movement alerts beyond published picks
+- trustworthy market-wide injury alerts beyond published picks
+- market-wide hedge alerts and middle opportunities
 - personalized hedge or profit-protection triggers when member ticket data supports them
 - personal bet tracking and ROI analytics by sport, market, capper, and time period
 - AI-assisted ticket analysis and actionable decision support
 - advanced analytics, trends, probabilities, and market context
 - hot/cold streak tracking with sample-size and recency context
 - AI-powered streak and fade signals with transparent basis and limitations
-- VIP+ giveaways and contests
+- VIP+ giveaways, contests and exclusive experiences, subject to the rules that apply to them
+- a dedicated VIP+ lounge
+- live podcast-style sessions hosted by selected cappers. VIP keeps its own live-event surfaces and early podcast access
 - Strategy Lab or Syndicate Room access, including live calls, roundtables, and recorded workshops
 - early beta access to new tools
 - personalized recaps and capper comparisons
@@ -207,6 +243,8 @@ A VIP+ capability must not be advertised merely because detection logic exists. 
 ### 4.5 Black Label
 
 Status: committed future tier; PARKED FOR SALE AND ACTIVATION.
+
+Scope: deferred. The list below is a direction, not a commitment to each item. Griff decides the final scope.
 
 Price: reserved. Griff may later choose a price within or outside the previously considered range. No price is authoritative until ratified.
 
@@ -247,10 +285,17 @@ Black Label may not be sold, advertised as available, assigned as a live role, o
 | All recaps and corrections | Yes | Yes | Yes | Yes | Yes |
 | Active official picks before settlement | No | Yes | Yes | Yes | Yes |
 | Real-time official pick alerts | No | Yes | Yes | Yes | Yes |
-| VIP private community and education | No | Yes | Yes | Yes | Yes |
-| Steam and advanced market alerts | No | No | No | Yes | Yes |
-| Injury intelligence | No | No | No | Yes | Yes |
-| Hedge and middle intelligence | No | No | No | Yes | Yes |
+| General relevant alerts | Yes | Yes | Yes | Yes | Yes |
+| Updates on published picks: line, injury, lineup, material change | Free picks only | Yes | Yes | Yes | Yes |
+| Validated hedge information on a published pick | Free picks only | Yes | Yes | Yes | Yes |
+| Capper-checked analysis with official picks | No | Yes | Yes | Yes | Yes |
+| Interactive game-day threads | No | Yes | Yes | Yes | Yes |
+| VIP private community, live-event surfaces and education | No | Yes | Yes | Yes | Yes |
+| Customizable and personal alerts | No | No | No | Yes | Yes |
+| Market-wide steam and line-movement alerts | No | No | No | Yes | Yes |
+| Market-wide injury alerts | No | No | No | Yes | Yes |
+| Market-wide hedge and middle alerts | No | No | No | Yes | Yes |
+| Capper-hosted live sessions and dedicated lounge | No | No | No | Yes | Yes |
 | Personal bet tracking and analytics | No | No | No | Yes | Yes |
 | AI ticket assistance | No | No | No | Yes | Yes |
 | External notification methods | No | No | No | Yes | Yes |
@@ -280,6 +325,22 @@ Every customer-facing feature must satisfy all applicable requirements below bef
 13. Compliance with the production-readiness contract where applicable.
 
 Features that cannot meet these conditions remain Future, Foundation, Implemented, Pilot, or Parked.
+
+### 6.1 What the first commercial launch needs
+
+There is no fixed launch date. The first launch needs all of these working and proved:
+
+1. live sports data for every league we offer
+2. automated grading
+3. reliable pick delivery
+4. updates on published picks. A league launches only when its injury and lineup source is proven, and at least one such league is needed to launch at all
+5. interactive game-day threads, basic version (added by the PM on 2026-12-16)
+6. transparent performance
+7. professional graphics and recaps
+8. the full membership lifecycle
+9. essential support
+
+VIP+, Black Label and full research or model certification are not needed first. Proposed, not yet decided by Griff: if data covers fewer leagues, offer fewer and say so. This list changes no formal threshold: [the launch gate](../05_operations/LAUNCH_GATE_DEFINITION.md) and [the readiness contract](../05_operations/T1_PRODUCTION_READINESS_CONTRACT.md) still apply until Griff decides otherwise.
 
 ## 7. Truthful Analytics and Responsible Use
 
@@ -316,14 +377,16 @@ Discord is the primary delivery surface, not the source of product truth. Manual
 
 This contract requires, but does not itself contain:
 
-1. A Discord information-architecture and permissions contract.
-2. A live Discord configuration audit against that contract.
-3. A website information architecture, pricing, and claims contract.
-4. A Whop billing, trial, role-sync, cancellation, and entitlement contract.
-5. A canonical feature capability ledger mapping each entitlement to code, schema, runtime, proof, owner, and activation state.
-6. A member identity, ticket, notification-preference, and analytics data contract.
-7. Individual activation contracts for high-risk or advanced features.
-8. Reconciliation updates to older tier, command, channel, and surface documents that conflict with this contract.
+| # | Required | Where it is |
+| --- | --- | --- |
+| 1 | A Discord information-architecture and permissions contract | [DISCORD_SERVER_ARCHITECTURE_CONTRACT.md](DISCORD_SERVER_ARCHITECTURE_CONTRACT.md) |
+| 2 | A live Discord configuration audit against that contract | September 2026 audit, used by the [migration plan](../05_operations/DISCORD_SERVER_MIGRATION_PLAN.md). Live access still needs checking |
+| 3 | A website information architecture, pricing, and claims contract | Not written |
+| 4 | A Whop billing, trial, role-sync, cancellation, and entitlement contract | [WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md](WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md) |
+| 5 | A canonical feature capability ledger mapping each entitlement to code, schema, runtime, proof, owner, and activation state | [COMMERCIAL_FEATURE_LEDGER.md](COMMERCIAL_FEATURE_LEDGER.md) |
+| 6 | A member identity, ticket, notification-preference, and analytics data contract | Not written |
+| 7 | Individual activation contracts for high-risk or advanced features | Written as each one is ready |
+| 8 | Reconciliation updates to older tier, command, channel, and surface documents that conflict with this contract | Done 2026-12-16 for the documents listed in the [authority map](../05_operations/docs_authority_map.md) |
 
 ## 10. Change Control
 
@@ -351,6 +414,8 @@ A website, Discord design, feature specification, or implementation plan aligns 
 - Free cannot access active paid picks before settlement
 - Trial receives the complete VIP experience and no automatic VIP+ entitlement
 - VIP remains the complete official-pick membership
+- nothing material about a published pick is held back from Trial or VIP
+- the $1 trial is described as ending by itself, with no second charge
 - VIP+ capabilities are not described as personalized without member-specific data
 - Black Label is shown only as future or unavailable until separately activated
 - unproven capabilities are not marketed as live

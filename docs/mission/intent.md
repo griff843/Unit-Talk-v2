@@ -15,6 +15,72 @@ governed exclusively by `docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md`
 
 ---
 
+## Founder direction — 2026-12-16
+
+Griff's decisions, recorded in GitHub issue #1747 (comments 7778656018, 7778728486, 7778790021, 7778848931
+and 7778896269). They take effect here when Griff approves this merge. **Where this section is more
+specific about what we are building or the current goal, it governs.** The 2026-10-13 "Current
+intent" below no longer sets the current goal, and the Codex Discord program in its item 7 is replaced by
+`plan.md` section 3. **Everything else below stays in force**, including:
+
+- Buying and activating SGO is a separate Griff gate (October item 6).
+- Whop decides payment, trial end and paid roles (October item 8).
+- The private-canary rules: broad delivery stays off, each release needs Griff's approval of one named packet,
+  and a canary pick stays out of everything members can read.
+- Real Track Only picks are judged by quantity and truthful reconciliation, never by a calendar.
+- Reserved decisions, the operating model and stop conditions.
+
+**The business.** Unit Talk is a human-led sports intelligence business. The path is: discover, validate,
+deliver, monitor, inform, settle, learn. Its main commercial difference is that it keeps watching a pick
+after publication and tells members what changed. Relevant and verified beats more. No invented causes, no
+made-up insight, no guaranteed outcome, no edge claim without proof.
+
+**The first commercial launch** needs live sports data, automated grading, reliable delivery, updates on
+published picks, transparent performance, professional graphics and recaps, the membership lifecycle and
+essential support. The PM added basic interactive game-day threads on 2026-12-16, because Griff had named
+them a launch candidate for the PM to accept. Everything advertised must work
+consistently and be verified. Future tiers and full research or model certification are not needed first.
+There is no fixed launch date. Proposed, not decided by Griff: if data covers fewer leagues, offer fewer and
+say so.
+
+Formal standards stay as written: the readiness contract, the launch gate and model certification. Where
+this direction conflicts with one of them, the conflict goes to Griff. It is never relaxed quietly. The open
+ones are in `plan.md` section 7.
+
+| Area | Direction | Held in |
+| --- | --- | --- |
+| Tiers, trial, entitlements, no withholding | Trial is $1 for seven days with no renewal. VIP is $49.99. Nothing material about a published pick is held back to sell an upgrade | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` |
+| Payment, expiry, roles, referrals | Whop's own features first; one owner | `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` |
+| What exists, and competitors | One ledger with evidence. We compete with human-led picks communities, handicapping groups and syndicate-style services | `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` |
+| Discord and game-day threads | Discord is the main community and delivery surface | `docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md` |
+| Website | Brand, offers, verified records, capper profiles, education | Membership contract, section 8 |
+| Cappers submitting picks | Trusted cappers publish directly through a standalone mobile Smart Form | `docs/03_product/smart-form/intent.md` |
+| Capper program | Application, verified performance, probation. Pay is never based only on volume or short-term wins | `docs/05_operations/T1_CAPPER_ONBOARDING_CONTRACT.md` section 8 |
+| Recaps | Daily 11 AM, weekly Monday 6 PM, monthly on the 1st at 8 PM, US Eastern | `docs/05_operations/RECAP_CONTRACT.md` |
+| Command Center and research | Private and owner-only at first. Separate from the Agent-OS dashboard | `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` |
+| Models | Improve today's models and test challengers. Griff approves each official model pick. **Only Griff** may ever allow limited autonomous publication. No pick quota | `docs/05_operations/MODELING_SEQUENCE.md` |
+
+**Data and architecture.** One canonical data foundation. One primary provider, with supplements only where
+they are justified and approved. Start from NBA, NFL, NHL, MLB, NCAAB and NCAAF, then add WNBA, UFC/MMA and
+other sports that make commercial sense, as coverage and capacity allow. Keep valuable history, store fewer
+repeated observations, and use cheaper archive storage for old data. Improve what we have before adding
+more. When something is degraded, say so, stop the automation it affects and keep the rest running. Scale in
+steps. Choose providers and models by demonstrated quality, cost and capability.
+
+**Growth.** Organic first: content, capper audiences, referrals, Whop and the community. Use selected picks,
+education, analysis, transparent results and live-show highlights. Cappers keep strong identities under the
+Unit Talk name. Reinvest in what has been proved to work. Success is judged by
+sustainable margins, revenue, retention, customer satisfaction, credible performance, capper earnings and how
+little daily operation needs people. Budgets and targets are kept privately, and nothing
+here authorizes spending. Our own customer app comes later, when demand justifies it.
+
+**How the work runs.** The PM sets goals; engineering leads and Agent-OS coordinate. Roles follow capability
+and availability. Review is independent and matches the risk, and unchanged work isn't reviewed twice. Work
+that is ready moves on without waiting. There is one roadmap, `plan.md`. Reports are for milestones and
+exceptions. Agent-OS is a strategic priority while Unit Talk and Auren continue.
+
+This direction authorizes no spending, provider, deploy, delivery or change to who approves what.
+
 ## Mission
 
 Recover Unit Talk from a partially complete, operationally fragmented state into a finished,
@@ -45,6 +111,9 @@ to containment or to member-delivery activation — both remain reserved.
 Ratified by Griff on 2026-10-13 (bounded correction; recorded here at his direction, issue #1747).
 The September 2026 ratifications above and below are preserved as historical decisions; where this
 section is more specific about the *current* goal, it governs.
+
+> **Since 2026-12-16** the founder direction above sets the current goal. The items below still bind where that
+> section says so.
 
 1. **Milestone 1 is historically complete** (2026-09-09; repeated 2026-09-28). It proved the path
    works for a single pick. It is evidence, not the remaining finish line.
@@ -78,7 +147,7 @@ section is more specific about the *current* goal, it governs.
 7. **Claude coordinates the cross-product program** with parallel admitted Codex worktrees, within
    the concurrency configuration, singleton file ownership, staging capacity, exact-HEAD review and
    the reserved decisions above. The separate browser-capable Codex Discord Waves 0–6 program remains
-   independent and is not duplicated. No worktree count is authority.
+   independent and is not duplicated. *(Replaced 2026-12-16: its open work is reassigned in `plan.md` section 3.)* No worktree count is authority.
 8. **Whop is the commercial authority** (Griff, 2026-10-13/14). Whop decides payment, Trial end,
    cancellation/nonpayment and paid-role lifecycle. Unit Talk's bot and API may verify and mirror
    entitlements, and must not build a competing commercial expiry or role-grant timer without a

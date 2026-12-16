@@ -1279,5 +1279,30 @@ Record, units and ROI over the governed cohort remain part of launch because Uni
 
 **Owner decision: keep basic per-capper and aggregate performance in band 1.** Deeper segmentation, calibration, comparison and market-relative intelligence remain later bands (§14, §15).
 
-Neither decision is an open implementation question. Changing either requires an owner amendment to this contract.
+### D3 — Who it is for, and what the research side must become (Griff, 2026-12-16)
+
+Recorded from GitHub issue #1747. It takes effect when Griff approves this merge.
+
+**Use**
+
+- Command Center is private and **owner-only at first**. Giving a capper or member access to its research is a separate owner decision.
+- It covers research, intelligence, operations and business management. It looks and works like a professional financial terminal for sports: desktop first, with the essential operations on a phone.
+- Smart Form stays a separate app. So does the Agent-OS executive dashboard. A customer app comes later, when demand justifies it.
+
+**Research destination.** This says what the mature product contains. It moves nothing into band 1 and changes no band in §4.
+
+| Area | Contents |
+|---|---|
+| Player and team history | Game logs over several seasons; last 5, 10, 20 and season; matchups; situational splits; injuries, lineups and minutes; advanced stats; correlations |
+| Prices | Sportsbook comparison; verified opening, current and closing lines; movement history; consensus and no-vig prices; freshness; CLV |
+| Shortlist | A small ranked list beside the wider board of everything that qualifies. Each entry shows estimated value, confidence, uncertainty, the evidence **for and against**, and risk and correlation flags |
+| Working tools | Watchlists, filters, favorites, private notes, a daily briefing |
+| From idea to pick | Send a candidate to Smart Form, which stays the only place a pick is submitted (§1.4) |
+| Assistant | Answers plain-language questions from stored data and **prepares** actions for a person to confirm |
+
+Any item that isn't in §4 yet is **band 3**, or band 4 while its data doesn't exist. Reuse what is already built before adding anything.
+
+**Limits on the assistant.** It can't publish, settle, approve, release or change anything by itself. §20 still applies: it never produces a number, and it explains only data that the system holds. Anything beyond the uses permitted in §20.2 needs an amendment to §20 before it is built.
+
+Neither D1 nor D2 is an open implementation question. Changing either requires an owner amendment to this contract.
 

@@ -10,8 +10,9 @@
 | Authority | Canonical destination for Discord server architecture when this PR is ratified; not proof of current availability |
 | Ratification dependency | Griff's supplied September 19, 2026 blueprint and locked decisions; governed review of this contract. Production migration and delivery activation require separate authorized execution |
 | Membership authority | [Membership Product Contract](MEMBERSHIP_PRODUCT_CONTRACT.md) remains authoritative for tier promises, prices, transparency and activation |
-| Implementation authority | Current code and exact-SHA evidence, [role/access mechanics](MEMBER_ROLE_ACCESS_AUTHORITY.md), [routing](../05_operations/discord_routing.md), [command catalog](DISCORD_COMMAND_CATALOG.md), and [embed contract](../discord/DISCORD_EMBED_CONTRACT.md) describe their bounded implementation domains |
+| Implementation authority | Current code and exact-SHA evidence, [role/tier mechanics](../05_operations/MEMBER_TIER_MODEL_CONTRACT.md), [routing](../05_operations/discord_routing.md), [command catalog](DISCORD_COMMAND_CATALOG.md), and [embed contract](../discord/DISCORD_EMBED_CONTRACT.md) describe their bounded implementation domains |
 | Operations companion | [Discord Server Migration Plan](../05_operations/DISCORD_SERVER_MIGRATION_PLAN.md) — complete channel accounting, roles, dependencies, waves and tests |
+| Founder amendment | 2026-12-16, GitHub issue #1747: interactive game-day threads and updates on published picks. Takes effect when Griff approves the merge. No channel, role or target is created by it |
 | Readiness | [Production Readiness Contract](../05_operations/T1_PRODUCTION_READINESS_CONTRACT.md) remains the only overall readiness authority |
 
 This contract adds no deployment, purchase, role grant, runtime target, or kill-switch permission. It does not modify the membership contract. The target is derived from the completed **Unit-Talk-Discord-Audit-2026-09-19.md**, not another discovery exercise. The migration plan records the evidence boundary and conflicts with older documents.
@@ -22,7 +23,7 @@ Use a short, predictable navigation path from orientation to proof, membership, 
 
 Preserve capper identity and fast access to all paid official picks. Publish a complete settled record, including losses, pushes, voids and disclosed corrections. Give operators traceable automation and actionable failures. Premium presentation means concise, consistent and supported content, not fabricated precision, engagement filler, false urgency or guaranteed outcomes.
 
-The truthful value progression is Free proof after settlement; Trial complete VIP for its valid duration; VIP all official picks, core community and education; VIP+ additional actionable intelligence around those bets; Black Label future personalized portfolio and risk services. A higher tier is never a reason to withhold an official pick promised to VIP.
+The truthful value progression is Free proof after settlement; Trial complete VIP for its valid duration; VIP all official picks, core community and education; VIP+ customizable and personal alerts, market-wide intelligence and live sessions; Black Label future personalized portfolio and risk services. A higher tier is never a reason to withhold an official pick promised to VIP, or important information about a published pick. Trial, VIP and VIP+ get the same material facts about a published pick at the same time.
 
 ## 2. Exact PM target tree
 
@@ -130,9 +131,9 @@ All target states below are **Future target / migration required**, except Black
 | 🎯・official-picks | 👑 VIP • OFFICIAL PICKS | Text | V / FEED | Consolidated team-wide view of every official paid pick, with capper/source links | Delivery owner; future team-board projection. Independently track delivery or explicit exception for every pick; never replace capper destination |
 | 🔥・best-bets | 👑 VIP • OFFICIAL PICKS | Text | V / FEED | Scarce, traceable promoted subset of official plays deserving extra attention | Promotion/delivery owner; governed qualification and canonical publisher. Qualification missing/failed means no Best Bet; approval alone is insufficient |
 | 💬・vip-lounge | 👑 VIP • OFFICIAL PICKS | Text | V / CHAT | Paid community conversation beyond individual live games | Community owner; human-led. Keep event traffic in game-day-live and confidential support out of chat |
-| 📺・game-day-live | 👑 VIP • OFFICIAL PICKS | Text with event threads | V / CHAT | Live-event discussion/reactions grouped by event, distinct from general lounge | Community owner creates/moderates event threads; automated event provisioning requires separate proven mapping. Human discussion can operate without claiming live-feed automation |
+| 📺・game-day-live | 👑 VIP • OFFICIAL PICKS | Text with event threads | V / CHAT | One interactive thread per game that has a published pick: chat, reactions, pinned pick and relevant updates. Distinct from general lounge | Rules and acceptance are in §5, Game-day threads. Community owner moderates. Automated creation needs its own proved event mapping; until then nothing claims to be automatic |
 | 📚・education-vault | 👑 VIP • OFFICIAL PICKS | Text | V / REF | Maintained paid curriculum, recorded teaching and approved reference tools | Education owner reviews/indexes lessons; no personalized staking/portfolio service implied by generic education. Remove stale claims while preserving historical references |
-| 💡・trader-insights | ⚡ VIP+ / VIP EDGE | Text | E / FEED | Actionable, sourced market/line/injury/hedge/middle context around bets, each capability activated separately | Intelligence owner; approved provider-to-alert producer. Stale/untrusted/missing inputs suppress actionable output and alert operator; no “sharp money” or personalized claim without evidence |
+| 💡・trader-insights | ⚡ VIP+ / VIP EDGE | Text | E / FEED | Market-wide line, injury, hedge and middle intelligence beyond published picks, each capability activated separately. Updates on a published pick never appear only here: they reach Trial and VIP too | Intelligence owner; approved provider-to-alert producer. Stale/untrusted/missing inputs suppress actionable output and alert operator; no “sharp money” or personalized claim without evidence |
 | 🧠・strategy-lab | ⚡ VIP+ / VIP EDGE | Text | E / CHAT | Deeper analytical discussion, methods, case studies and supported workshops | Research/community owner; human-led, activated tools only. Label experiments; personalized outputs private and authorized; no unproven AI coach or automatic wagering promise |
 | ⬛・black-label-desk | ⬛ BLACK LABEL | Text reservation | None / PARKED | Future individual portfolio/risk/concierge service; no recurring output promised now | Griff future product ownership; no producer, sale, role or channel activation |
 | 🏛・syndicate-room | ⬛ BLACK LABEL | Text reservation | None / PARKED | Future private portfolio/risk collaboration and high-touch sessions | Griff future product ownership; no producer, sale, role or channel activation |
@@ -157,6 +158,36 @@ Inactive cappers are removed from the active roster, retained as historical, and
 
 Retain one public forum. Use one consistent sport taxonomy with optional league tags, avoiding duplicate sport/league aliases presented as equivalent choices. Members may create appropriately tagged posts and reply. News/polls become posts here, not new sidebar channels. Moderators merge by linking and locking redundant discussions without destroying history. No active paid official-feed syndication; member opinions must not be branded official picks.
 
+### Game-day threads
+
+Founder decision, 2026-12-16; accepted by the PM as launch scope in a basic version. These are **places to
+talk, not bot feeds.** Members chat, share memes and banter about one game, under normal moderation. Cappers
+join when they can, talk about their published picks and say what has changed their mind.
+
+**Basic version, needed for launch:**
+
+| Rule | How we know it works |
+| --- | --- |
+| One thread for each game with a published pick, in game-day-live | Publishing a second pick on the same game, retrying and restarting all leave exactly one thread. Threads are tied to the canonical event, never to a team name |
+| Created in time | The thread exists within two minutes of the first pick's delivery (proposed). If creation fails, the pick is still delivered and an operator sees the failure |
+| Right access | Trial, VIP and VIP+ can read and write. Free can't see it. Checked with real accounts, including an expired trial |
+| Useful first message | A pinned message shows the game, start time and the published picks, with links to the official posts. It changes when a pick is added, corrected or settled |
+| Only relevant updates | Only verified updates about that game's published picks, and results. Each change appears once. Nothing is sent when the source is stale |
+| Conversation comes first | Updates are grouped or limited so that they don't bury the chat. Review weekly while the feature is new |
+| Normal moderation | Moderators can delete, time out and lock. Slow mode is available. A report reaches a moderator |
+| Closes cleanly | The thread stays open through the game, gets the results, then closes or archives within 24 hours of the last pick's settlement (proposed). A postponed or canceled game is handled. Nothing is deleted |
+
+**Official or informal.** Only a pick submitted through the approved form and publication path is official.
+Something a capper says in a thread is an opinion. It never enters a record, a result or a recap, and a bot
+never labels it as official. A capper who wants to make a live pick official submits it in the normal way.
+
+**Not needed for launch:** a thread for every game, a capper in every thread, or constant live commentary.
+Don't promise any of them.
+
+**Build on what exists:** the delivery code can already post into an existing thread, and two database
+tables were made for this and never used. Check them before adding anything. The `discord:game-threads`
+target stays blocked until Griff approves member delivery.
+
 ### Suggestions
 
 One suggestion or non-sensitive product issue per post, tagged by kind and triage state. Members create/reply; moderators route; Product operations owns acknowledgement and disposition. State labels communicate received/under review/planned/closed without fabricated delivery dates. Account, billing, abuse details and private logs go to support. Closing an idea preserves the discussion and reason.
@@ -170,7 +201,8 @@ One suggestion or non-sensitive product issue per post, tagged by kind and triag
 5. Public fields include supported capper identity, event/market/selection, recorded odds, stake units, outcome, units won/lost, record and ROI with denominators/window. CLV requires canonical closing evidence; no data means unavailable, not zero. No internal diagnostic IDs/state dumps in member embeds; traceability stays behind safe links and receipts.
 6. Corrections retain original history and disclose corrected values/reason/version, updating affected aggregates idempotently. Never delete a losing or inaccurate record merely to improve performance presentation. Privacy/legal removals require their own policy and preserved audit, not a statistics cleanup shortcut.
 7. No unsettled paid picks, open-position details or paid intelligence reach Free through result pages, previews, search, attachments, buttons, command responses, DMs, social cross-posts or notification excerpts.
-8. Every expected publication has success evidence or an operator-visible pending/failure exception. No empty channel or clean screenshot proves completeness.
+8. **Updates on a published pick** follow the pick: they go where the pick's own readers can see them, name the pick, show the original and current line and price with source and time, and are sent once. They say what changed about the pick we published, never that the reader placed the bet. Acceptance: [feature ledger](COMMERCIAL_FEATURE_LEDGER.md) section 4.
+9. Every expected publication has success evidence or an operator-visible pending/failure exception. No empty channel or clean screenshot proves completeness.
 
 ## 7. Commands and notifications
 

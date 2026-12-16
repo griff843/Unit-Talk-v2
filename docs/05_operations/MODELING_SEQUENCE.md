@@ -22,6 +22,27 @@
 
 ---
 
+## Founder direction, 2026-12-16
+
+From GitHub issue #1747. It takes effect when Griff approves this merge. It doesn't change the sequence below or
+any acceptance standard.
+
+- **Improve what we have and test challengers.** Use a shared base, with specialized models where evidence
+  supports them.
+- **Numbers must be reproducible.** A language model may explain evidence. It never produces a probability.
+- **Test before trust:** out-of-sample results, then a shadow period. Keep every prediction, and report
+  calibration, ROI, CLV, sample size and risk. Evaluation and retraining may be automated; someone
+  independent verifies a model before it is promoted.
+- **Griff approves each official model pick.** Only Griff may ever allow limited publication without that.
+  `INTERNAL_PICK_APPROVAL_PROTOCOL.md` describes a future automatic approval by the orchestrator. This
+  direction overrides it: **do not build that path.**
+- **No pick quota.** A day with no good pick has no pick.
+- Models help the owner find ideas. Griff's direction is that they don't have to be certified before a
+  human-led launch. `LAUNCH_GATE_DEFINITION.md` still applies as written until Griff decides that conflict. No
+  claim about a model's edge is allowed before certification.
+
+---
+
 ## Elite-core sequence (items 1–10, strict order)
 
 | # | Issue | Title | Lane |
@@ -84,6 +105,6 @@ Claude must define the operating standard **first or alongside** implementation 
 
 ## Canonical references
 
-- Master execution map (all phases): `docs/05_operations/EXECUTION_MAP.md`
+- The one roadmap: `docs/mission/plan.md`
 - Workflow spec: `docs/05_operations/WORKFLOW_SPEC.md`
 - Delegation policy: `docs/05_operations/DELEGATION_POLICY.md`

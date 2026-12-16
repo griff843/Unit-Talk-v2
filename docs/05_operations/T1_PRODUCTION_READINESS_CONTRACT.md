@@ -5,9 +5,16 @@
 **Linear:** UTV2-800  
 **Tier:** T1 — Readiness Gate Contract  
 **Authority:** Supersedes the stale `production_readiness_checklist.md` for gate-closure purposes. That file is preserved as historical template only.  
-**Depends on:** `SYNDICATE_PROOF_STANDARD.md` (threshold authority), `EXECUTION_MAP.md` (phase sequencing), `PRODUCTION_READINESS_CANARY_PLAN.md` (canary mechanics)
+**Depends on:** `SYNDICATE_PROOF_STANDARD.md` (threshold authority), `docs/mission/plan.md` (sequencing; it replaced the archived `EXECUTION_MAP.md`), `PRODUCTION_READINESS_CANARY_PLAN.md` (canary mechanics)
 
 ---
+
+> **Status note, 2026-12-16. No threshold was changed.** The "Current status" lines below are readings from
+> April 2026. Don't use them as today's status.
+>
+> **Open question, with Griff.** Some conditions here need market-backed scores and the system-pick machine
+> switched on. A human-led launch, as set by the founder direction of 2026-12-16, might not have either. Until
+> Griff says which parts apply to that launch, **all six dimensions apply** and nobody may claim readiness.
 
 ## 1. Purpose
 

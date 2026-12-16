@@ -2,7 +2,12 @@
 
 **Status:** RATIFIED  
 **Authority:** Runtime (`apps/api/src/recap-service.ts`)  
-**Updated:** 2026-12-12 (WORK-2026121254: US Eastern schedule)
+**Updated:** 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
+
+> **Decision not yet in code, 2026-12-16.** Griff moved the **monthly** recap to **8:00 PM ET** on the 1st
+> (GitHub issue #1747). The code on `main` still posts it at 11:00 AM. The tables below describe the code. The
+> change is listed in `docs/mission/plan.md`. The reporting window doesn't move: it still ends at 11:00 AM ET on
+> the 1st. Daily (11:00 AM) and weekly (Monday 6:00 PM) are confirmed.
 
 ---
 
@@ -27,8 +32,8 @@ The scheduler ticks every minute. Each period posts at its own slot, as its own 
 | Recap | Posts at (ET) | Constant |
 |-------|---------------|----------|
 | `daily` | 11:00 every day, Mondays and the 1st included | `RECAP_DAILY_POST_HOUR_ET` |
-| `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (owner: tentative, change here only) |
-| `monthly` | 11:00 on the 1st of the month | `RECAP_MONTHLY_POST_HOUR_ET` |
+| `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
+| `monthly` | 11:00 on the 1st of the month. **Decided: 20:00**, not yet in code | `RECAP_MONTHLY_POST_HOUR_ET` |
 
 - A Monday has two posts: the daily at 11:00 and the weekly at 18:00.
 - The 1st of a month has the daily and the monthly at 11:00, posted separately.
@@ -163,6 +168,10 @@ If a row exists in `pending` or `processing`, it is reused rather than creating 
 ## 9. Delivery Channel
 
 Default channel: `discord:recaps` (channel ID `1300411261854547968`).
+
+**Temporary exception, this week's test only.** Griff approved a private channel for the recap test on
+2026-12-16 (02:07Z). It doesn't change the members' destination. Scheduled recaps for members stay off until
+WORK-2026121526 is live in production; after that, the members' recap channel is the destination.
 
 Channel may be overridden via `options.channel` (manual trigger) or `UNIT_TALK_DISCORD_TARGET_MAP` env variable for named target resolution.
 

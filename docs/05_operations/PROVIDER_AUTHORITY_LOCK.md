@@ -10,6 +10,12 @@
 
 **Active provider: SGO Pro. Odds API: suspended, except for Amendment A1 (game-score evaluation, engineering and staging only).**
 
+> **Status note, 2026-12-16. The authority below is unchanged.** The April 2026 trial window has ended, and odds
+> collection is switched off in production. Buying a plan, adding the key and switching it on each need Griff.
+>
+> The founder direction of 2026-12-16 allows one primary provider **plus justified supplements**. It names no
+> supplement and activates none. Each one still needs its own amendment here, approved by Griff.
+
 SGO Pro is the sole live data provider for Unit Talk V2 during the active trial window (started 2026-04-04). The Odds API is suspended for this period and must not be used in active-work reasoning, analysis, or implementation, except as Amendment A1 permits.
 
 ---
