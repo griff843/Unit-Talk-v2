@@ -25,8 +25,14 @@ jobs:
         with: { version: 3.5.0 }
       - name: Build both collectors
         run: |
-          docker pull -q node:22-alpine
-          for b in b1527 b1528; do docker build -q --target ingestor -t pf1517-ingestor:$b $b; done
+          M=public.ecr.aws/docker/library/node:22-alpine
+          for i in 1 2 3 4 5; do docker pull -q $M && break; [ $i = 5 ] && exit 1; sleep $((i*20)); done
+          docker tag $M node:22-alpine
+          for b in b1527 b1528; do
+            sed -i -e '/^# *syntax=/d' -e "s#node:22-alpine#$M#" $b/Dockerfile
+            grep -nE '^FROM|syntax=' $b/Dockerfile
+            docker build -q --target ingestor -t pf1517-ingestor:$b $b
+          done
       - name: Start the throwaway database
         env: { SUPABASE_START_EXCLUDE: 'studio,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,storage-api,mailpit,postgres-meta' }
         run: |
