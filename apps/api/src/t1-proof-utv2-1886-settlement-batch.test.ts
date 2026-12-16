@@ -400,3 +400,173 @@ test('UTV2-1605: real grading run persists the live input-freshness read', { ski
   assert.equal(details['newest_game_result_sourced_at'], observedTimestamp);
   assert.equal(details['freshness_threshold_ms'], 6 * 60 * 60 * 1000);
 });
+
+// WORK-2026121511: grading finds the right game and the right market, on real Postgres.
+
+async function saveProofPick(input: {
+  market: string;
+  selection: string;
+  line: number | null;
+  lifecycleState: CanonicalPick['lifecycleState'];
+  metadata: Record<string, unknown>;
+}): Promise<string> {
+  const now = new Date().toISOString();
+  const submissionId = randomUUID();
+  const shared = {
+    source: 'smart-form' as const,
+    market: input.market,
+    selection: input.selection,
+    ...(input.line === null ? {} : { line: input.line }),
+    odds: -110,
+    stakeUnits: 1,
+    confidence: 60,
+    metadata: { proofRun: RUN_ID, ...input.metadata },
+  };
+  await repositories.submissions.saveSubmission({ id: submissionId, payload: shared, receivedAt: now });
+  const pick: CanonicalPick = {
+    ...shared,
+    id: randomUUID(),
+    submissionId,
+    submittedBy: `grading-proof-${RUN_ID}`,
+    approvalStatus: 'approved',
+    promotionStatus: 'not_eligible',
+    lifecycleState: input.lifecycleState,
+    createdAt: now,
+  };
+  await repositories.picks.savePick(pick);
+  return pick.id;
+}
+
+/** Two invented teams and a player, a finished 107-106 game per date, and one posted pick. */
+async function seedPostedPick(input: {
+  label: string;
+  dates: string[];
+  bet?: { market: string; selection: string; line: number | null; onPlayer?: boolean };
+  metadata?: Record<string, unknown>;
+}) {
+  const key = `${input.label}-${RUN_ID}`;
+  const add = async (name: string, participantType: 'team' | 'player') =>
+    (
+      await repositories.participants.upsertByExternalId({
+        externalId: `GRADING-PROOF-${name}-${key}`,
+        displayName: `Proof ${name} ${key}`,
+        participantType,
+        sport: 'NBA',
+        league: 'NBA',
+        metadata: {},
+      })
+    ).id;
+  const home = await add('HOME', 'team');
+  const away = await add('AWAY', 'team');
+  const player = await add('PLAYER', 'player');
+  const eventIds: string[] = [];
+  for (const [index, date] of input.dates.entries()) {
+    const event = await repositories.events.upsertByExternalId({
+      externalId: `GRADING-PROOF-${index}-${key}`,
+      sportId: 'NBA',
+      eventName: `Proof City Away ${key} vs. Proof City Home ${key}`,
+      eventDate: date,
+      status: 'completed',
+      metadata: {
+        starts_at: `${date}T23:30:00.000Z`,
+        source: 'sgo',
+        providerKey: 'sgo',
+        ingestionSource: 'ingestor.cycle',
+        ingestionCycleRunId: `grading-proof-${RUN_ID}`,
+      },
+    });
+    eventIds.push(event.id);
+    for (const [participantId, role] of [
+      [home, 'home'],
+      [away, 'away'],
+      [player, 'competitor'],
+    ] as const) {
+      await repositories.eventParticipants.upsert({ eventId: event.id, participantId, role });
+    }
+    for (const [participantId, marketKey, actualValue] of [
+      [null, 'game_total_ou', 213],
+      [home, 'game_moneyline_win', 1],
+      [away, 'game_moneyline_win', 0],
+      [player, 'player_3pm_ou', 4],
+    ] as const) {
+      await repositories.gradeResults.insert({
+        eventId: event.id,
+        participantId,
+        marketKey,
+        actualValue,
+        source: 'sgo',
+        sourcedAt: `${date}T23:59:00.000Z`,
+      });
+    }
+  }
+  const bet = input.bet ?? { market: 'game_total_ou', selection: 'Over 212.5', line: 212.5 };
+  const pickId = await saveProofPick({
+    ...bet,
+    lifecycleState: 'posted',
+    metadata: {
+      sport: 'NBA',
+      date: input.dates[0],
+      eventName: `Away ${key} @ Home ${key}`,
+      ...(bet.market.includes('moneyline') ? { teamId: home } : {}),
+      ...(bet.onPlayer ? { playerId: player } : {}),
+      participantResolution: {
+        resolution: 'canonical',
+        sportId: 'NBA',
+        eventId: null,
+        home: { participantId: home, displayName: `Home ${key}` },
+        away: { participantId: away, displayName: `Away ${key}` },
+      },
+      ...input.metadata,
+    },
+  });
+  return { pickId, eventIds };
+}
+
+async function gradeOnly(pickId: string, bundle: RepositoryBundle = repositories) {
+  const { runGradingPass } = await import('./grading-service.js');
+  const result = await runGradingPass(bundle, { restrictToPickIds: new Set([pickId]) });
+  return { result, detail: result.details.find((entry) => entry.pickId === pickId) };
+}
+
+test('WORK-2026121511 live: a pick built from two teams settles on their game that day', { skip: skipReason }, async () => {
+  const { pickId, eventIds } = await seedPostedPick({
+    label: 'teams',
+    dates: ['2026-12-20', '2026-12-22'],
+  });
+  const { result } = await gradeOnly(pickId);
+  assert.equal(result.graded, 1);
+  const settlement = await repositories.settlements.findLatestForPick(pickId);
+  assert.equal(settlement?.result, 'win');
+  const context = (settlement?.payload as { gradingContext?: Record<string, unknown> }).gradingContext;
+  assert.equal(context?.['eventId'], eventIds[0]);
+  assert.equal(context?.['eventMatchedBy'], 'teams_and_date');
+  assert.equal((await repositories.picks.findPickById(pickId))?.status, 'settled');
+});
+
+test('WORK-2026121511 live: two games that day settle nothing', { skip: skipReason }, async () => {
+  const { pickId } = await seedPostedPick({ label: 'double', dates: ['2026-12-20', '2026-12-20'] });
+  const { detail } = await gradeOnly(pickId);
+  assert.equal(detail?.reason, 'event_match_ambiguous');
+  assert.equal(await repositories.settlements.findLatestForPick(pickId), null);
+  assert.equal((await repositories.picks.findPickById(pickId))?.status, 'posted');
+});
+
+test('WORK-2026121511 live: a threes prop settles, and a first-half moneyline is held', { skip: skipReason }, async () => {
+  const threes = await seedPostedPick({
+    label: 'threes',
+    dates: ['2026-12-20'],
+    bet: { market: 'threes-all-game-ou', selection: 'Over 3.5', line: 3.5, onPlayer: true },
+  });
+  const graded = await gradeOnly(threes.pickId);
+  assert.equal(graded.detail?.outcome, 'graded', JSON.stringify(graded.detail));
+  assert.equal((await repositories.settlements.findLatestForPick(threes.pickId))?.result, 'win');
+
+  const half = await seedPostedPick({
+    label: 'half',
+    dates: ['2026-12-20'],
+    bet: { market: '1h_moneyline', selection: 'Home', line: null },
+  });
+  const held = await gradeOnly(half.pickId);
+  assert.equal(held.detail?.outcome, 'skipped');
+  assert.equal(await repositories.settlements.findLatestForPick(half.pickId), null);
+});

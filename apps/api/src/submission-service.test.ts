@@ -345,6 +345,7 @@ test('UTV2-1902: handleSubmitPick smart-form pick below promotion threshold is n
         submittedBy: 'griff843',
         market: 'NBA total',
         selection: 'Over 224.5',
+        line: 224.5,
         odds: -110,
         stakeUnits: 1.5,
         confidence: 0.4,
@@ -3930,4 +3931,54 @@ test('WORK-2026110302: shadow submissions strip caller artwork and use the same 
   const verifiedMetadata = verified.pick.metadata as Record<string, unknown>;
   assert.equal(verifiedMetadata['thumbnailUrl'], ARTWORK_LEBRON_URL);
   assert.equal(verifiedMetadata['thumbnailVerified'], true);
+});
+
+test('WORK-2026121511: a name ties a pick to a game only on the date it gives; nothing else changes', async () => {
+  const name = 'San Antonio Spurs vs. New York Knicks';
+  const repositories = createInMemoryRepositoryBundle();
+  const game = await repositories.events.upsertByExternalId({
+    externalId: 'november',
+    sportId: 'NBA',
+    eventName: name,
+    eventDate: '2026-11-03',
+    status: 'completed',
+    metadata: { starts_at: '2026-11-04T00:30:00.000Z' },
+  });
+  const other = await repositories.events.upsertByExternalId({
+    externalId: 'listed',
+    sportId: 'NBA',
+    eventName: 'Listed game',
+    eventDate: '2026-12-20',
+    status: 'scheduled',
+    metadata: { starts_at: '2026-12-21T01:30:00.000Z' },
+  });
+  // Each case has its own odds: bets that differ only in date count as one.
+  let odds = -110;
+  for (const [label, metadata, eventId] of [
+    // Accepted and saved, with no game chosen.
+    ['no date', {}, undefined],
+    ['another date', { date: '2026-12-20' }, undefined],
+    // As before: a date that agrees, or a game the caller named.
+    ['the same date', { date: '2026-11-03' }, game.id],
+    ['the same start', { eventTime: '2026-11-04T00:30:00.000Z' }, game.id],
+    ['a listed game', { eventId: other.id }, other.id],
+    ["the feed's id", { providerEventId: 'listed' }, other.id],
+  ] as const) {
+    const { pickRecord } = await processSubmission(
+      {
+        source: 'api',
+        market: 'game_total',
+        selection: 'Over 212.5',
+        line: 212.5,
+        odds: (odds -= 1),
+        stakeUnits: 1,
+        eventName: name,
+        metadata: { distributionMode: 'track-only', sport: 'NBA', ...metadata },
+      },
+      repositories,
+    );
+    const saved = (await repositories.picks.findPickById(pickRecord.id))?.metadata as Record<string, unknown>;
+    assert.equal(saved['eventId'], eventId, label);
+    if (!eventId) assert.equal(saved['eventStartTime'], undefined, label);
+  }
 });

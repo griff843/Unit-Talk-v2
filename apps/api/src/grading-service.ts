@@ -2,9 +2,9 @@ import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-
 import {
   resolveOutcome,
   buildRecapEmbedData,
-  normalizeMarketKey,
   resolveStakeUnits,
 } from '@unit-talk/domain';
+import { normalizePickMarketKey } from './pick-market-key.js';
 import type { StakeUnitsResolution } from '@unit-talk/domain';
 import {
   isHumanCapperDeliveryAuthorized,
@@ -152,8 +152,18 @@ export const GRADING_INPUT_FRESHNESS_THRESHOLD_MS = 6 * 60 * 60 * 1000;
 export const MANUAL_PLAYER_UNVERIFIED_IDENTITY_SKIP_REASON =
   'manual_player_unverified_identity';
 
+// WORK-2026121511: a pick whose teams were typed names a game nobody verified, so it is
+// never matched automatically, whatever its text happens to equal. Permanent policy like
+// the reason above, and in neither set below for the same reason.
+export const MANUAL_EVENT_IDENTITY_UNVERIFIED_SKIP_REASON =
+  'manual_event_identity_unverified';
+
 const IDENTITY_SKIP_REASONS = new Set([
   'event_id_mismatch',
+  'event_teams_mismatch',
+  'event_date_mismatch',
+  'event_date_missing',
+  'event_rescheduled',
   'event_name_mismatch',
   'event_match_ambiguous',
 ]);
@@ -482,8 +492,19 @@ async function executeGradingPass(
         continue;
       }
 
-      const normalizedMarketKey = normalizeMarketKey(pick.market);
-      const marketRule = classifyMarketFamilyForGrading(normalizedMarketKey);
+      if (readParticipantResolution(pick)?.resolution === 'manual') {
+        details.push({
+          pickId: pick.id,
+          outcome: 'skipped',
+          reason: MANUAL_EVENT_IDENTITY_UNVERIFIED_SKIP_REASON,
+        });
+        continue;
+      }
+
+      const normalizedMarketKey = normalizePickMarketKey(pick.market);
+      const marketRule = classifyMarketFamilyForGrading(
+        declaresPartialGameMoneyline(pick) ? 'partial_game_moneyline' : normalizedMarketKey,
+      );
       if (!marketRule.gradeable) {
         details.push({
           pickId: pick.id,
@@ -527,14 +548,12 @@ async function executeGradingPass(
         continue;
       }
 
-      const eventResolution =
-        marketRule.participantRequirement === 'forbidden'
-          ? await resolvePickEventByName(pick, repositories)
-          : await resolvePickEvent(
-              pick,
-              resolvedParticipantId as string,
-              repositories,
-            );
+      const eventResolution = await resolveGradingEvent(
+        pick,
+        resolvedParticipantId,
+        marketRule,
+        repositories,
+      );
 
       if (!eventResolution.event) {
         details.push({
@@ -721,6 +740,9 @@ async function executeGradingPass(
         marketKey: gameResult.market_key,
         eventId: gameResult.event_id,
         gameResultId: gameResult.id,
+        // WORK-2026121511: which rule chose the game, and the feed's id for it.
+        eventMatchedBy: eventResolution.matchedBy,
+        providerEventId: event.external_id,
       };
       gradeableRows += 1;
 
@@ -968,6 +990,24 @@ function buildGradingRunDetails(input: {
   };
 }
 
+/**
+ * Submission used to save a first-half moneyline as `moneyline`. A pick saved that way
+ * can still say what it was in `marketType` or `marketTypeId`, and must not settle on
+ * the full game.
+ */
+function declaresPartialGameMoneyline(pick: PickRecord): boolean {
+  if (normalizePickMarketKey(pick.market) !== 'moneyline') return false;
+  const metadata = asRecord(pick.metadata);
+  const declared = readNonEmptyString(metadata?.marketType);
+  const typeId = readNonEmptyString(metadata?.marketTypeId);
+  return (
+    (declared !== null &&
+      /moneyline/i.test(declared) &&
+      normalizePickMarketKey(declared) !== 'moneyline') ||
+    (typeId !== null && normalizePickMarketKey(typeId) !== 'moneyline')
+  );
+}
+
 export function classifyMarketFamilyForGrading(
   marketKey: string,
 ): MarketFamilyRule {
@@ -1106,6 +1146,13 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   player_rebounds_ou: 'rebounds-all-game-ou',
   'assists-all-game-ou': 'player_assists_ou',
   player_assists_ou: 'assists-all-game-ou',
+  // The Smart Form's short keys. The alias table spells these `threePointersMade`,
+  // `pts-rebs`, `pts-asts` and `rebs-asts`, so it cannot join them.
+  'threes-all-game-ou': 'player_3pm_ou',
+  'pra-all-game-ou': 'player_pra_ou',
+  'pr-all-game-ou': 'player_pts_rebs_ou',
+  'pa-all-game-ou': 'player_pts_asts_ou',
+  'ra-all-game-ou': 'player_rebs_asts_ou',
   // SGO batting/pitching underscore keys → player_ prefixed game_results keys
   batting_hits_ou: 'player_batting_hits_ou',
   batting_total_bases_ou: 'player_batting_total_bases_ou',
@@ -1459,11 +1506,234 @@ async function resolveRecapChannel(
   };
 }
 
+/** Which rule chose the game a pick was settled against. Stored with the settlement. */
+export type EventMatchRule =
+  | 'event_id'
+  | 'teams_and_date'
+  | 'name_and_date'
+  | 'linked_participant_and_date';
+
+type GradingEventResolution =
+  | { event: EventRow; matchedBy: EventMatchRule; reason?: never }
+  | { event: null; reason: string };
+
+interface VerifiedMatchup {
+  homeId: string;
+  awayId: string;
+}
+
+/**
+ * Find the one game a pick is about, or say why not (WORK-2026121511).
+ *
+ * 1. A pick that names a game id uses that game. It is refused if the game's teams are
+ *    not the pick's, or if the game has moved to another day.
+ * 2. A pick built from two verified teams matches the game between those teams on the
+ *    pick's date. Names are not compared: the form writes "Spurs @ Knicks" where the feed
+ *    writes "San Antonio Spurs vs. New York Knicks".
+ * 3. Otherwise a name, or a linked player, selects a game only on the pick's date. Feed
+ *    names repeat every time two teams meet.
+ *
+ * Two games that both fit are never chosen between.
+ */
+/** `metadata.eventIdSource` when submission chose the game from its name and date. */
+export const EVENT_ID_FROM_NAME = 'event_name';
+
+async function resolveGradingEvent(
+  submittedPick: PickRecord,
+  participantId: string | null,
+  marketRule: MarketFamilyRule,
+  repositories: Pick<RepositoryBundle, 'events' | 'eventParticipants'>,
+): Promise<GradingEventResolution> {
+  // An id filled from a name is a guess made with the games known at submission. A
+  // doubleheader's second game may have arrived since, so match again by name and date.
+  const metadata = asRecord(submittedPick.metadata);
+  const pick =
+    metadata?.eventIdSource === EVENT_ID_FROM_NAME
+      ? ({ ...submittedPick, metadata: { ...metadata, eventId: null } } as PickRecord)
+      : submittedPick;
+  const matchup = readVerifiedMatchup(pick);
+  if (
+    matchup &&
+    marketRule.participantType === 'team' &&
+    participantId !== matchup.homeId &&
+    participantId !== matchup.awayId
+  ) {
+    return { event: null, reason: 'event_teams_mismatch' };
+  }
+
+  // Submission fills a missing metadata.eventId from any game with the same name, whatever
+  // its date. For a verified matchup, only the id the form itself chose counts.
+  const explicitEventId = readNonEmptyString(
+    (matchup ? readParticipantResolution(pick) : asRecord(pick.metadata))
+      ?.eventId,
+  );
+  if (matchup && !explicitEventId) {
+    return resolvePickEventByTeams(pick, matchup, repositories);
+  }
+
+  const resolution =
+    participantId === null
+      ? await resolvePickEventByName(pick, repositories)
+      : await resolvePickEvent(pick, participantId, repositories);
+  if (!resolution.event || !explicitEventId) {
+    return resolution;
+  }
+
+  if (matchup) {
+    const links = await repositories.eventParticipants.listByEvent(
+      resolution.event.id,
+    );
+    if (!linksAreMatchup(links, matchup)) {
+      return { event: null, reason: 'event_teams_mismatch' };
+    }
+  }
+  // A pick with no date of its own cannot show that the game moved; its id still stands.
+  return comparePickDate(pick, resolution.event) === 'different'
+    ? { event: null, reason: 'event_rescheduled' }
+    : resolution;
+}
+
+async function resolvePickEventByTeams(
+  pick: PickRecord,
+  matchup: VerifiedMatchup,
+  repositories: Pick<RepositoryBundle, 'events' | 'eventParticipants'>,
+): Promise<GradingEventResolution> {
+  const [homeLinks, awayLinks] = await Promise.all([
+    repositories.eventParticipants.listByParticipant(matchup.homeId),
+    repositories.eventParticipants.listByParticipant(matchup.awayId),
+  ]);
+  const isTeamLink = (link: { role: string }) =>
+    link.role === 'home' || link.role === 'away';
+  const awayEventIds = new Set(
+    awayLinks.filter(isTeamLink).map((link) => link.event_id),
+  );
+  const sharedEventIds = [
+    ...new Set(homeLinks.filter(isTeamLink).map((link) => link.event_id)),
+  ].filter((eventId) => awayEventIds.has(eventId));
+  const sharedEvents = (
+    await Promise.all(
+      sharedEventIds.map((eventId) => repositories.events.findById(eventId)),
+    )
+  ).filter(
+    (event): event is EventRow =>
+      event !== null && eventMatchesPickSport(pick, event),
+  );
+  const resolution = chooseEventOnPickDate(
+    pick,
+    sharedEvents,
+    'teams_and_date',
+    'event_link_not_found',
+  );
+  // Both teams are linked, but a game carrying a third one is not known to be theirs.
+  // Checked after choosing: dropping such a game first could leave a doubleheader's
+  // other game looking like the only match.
+  if (
+    resolution.event &&
+    !linksAreMatchup(
+      await repositories.eventParticipants.listByEvent(resolution.event.id),
+      matchup,
+    )
+  ) {
+    return { event: null, reason: 'event_teams_mismatch' };
+  }
+  return resolution;
+}
+
+function chooseEventOnPickDate(
+  pick: PickRecord,
+  events: EventRow[],
+  matchedBy: EventMatchRule,
+  noneReason: string,
+): GradingEventResolution {
+  if (events.length === 0) {
+    return { event: null, reason: noneReason };
+  }
+  const compared = events.map((event) => ({
+    event,
+    date: comparePickDate(pick, event),
+  }));
+  if (compared.some(({ date }) => date === 'unknown')) {
+    return { event: null, reason: 'event_date_missing' };
+  }
+  const onDate = compared.filter(({ date }) => date === 'same');
+  if (onDate.length === 0) {
+    return { event: null, reason: 'event_date_mismatch' };
+  }
+  return onDate.length === 1
+    ? { event: onDate[0]!.event, matchedBy }
+    : { event: null, reason: 'event_match_ambiguous' };
+}
+
+/**
+ * Whether a game is on the pick's date. Both sides are US Eastern calendar dates: the
+ * form sends one, and the feed's start time is stored as one in `event_date`.
+ */
+export function comparePickDate(
+  pick: Pick<PickRecord, 'metadata'>,
+  event: Pick<EventRow, 'event_date' | 'metadata'>,
+): 'same' | 'different' | 'unknown' {
+  const eventDate = event.event_date?.slice(0, 10);
+  const metadata = asRecord(pick.metadata);
+  const statedDate = readFirstString(metadata, ['date', 'gameDate', 'eventDate']);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(statedDate)) {
+    return statedDate === eventDate ? 'same' : 'different';
+  }
+
+  const startMs = Date.parse(
+    readFirstString(metadata, ['eventStartTime', 'eventTime']),
+  );
+  if (!Number.isFinite(startMs)) {
+    return 'unknown';
+  }
+  const eventStartsAt = readNonEmptyString(asRecord(event.metadata)?.starts_at);
+  if (eventStartsAt && Date.parse(eventStartsAt) === startMs) {
+    return 'same';
+  }
+  return easternDate(startMs) === eventDate ? 'same' : 'different';
+}
+
+function easternDate(epochMs: number): string {
+  return new Date(epochMs).toLocaleDateString('en-CA', {
+    timeZone: 'America/New_York',
+  });
+}
+
+function readParticipantResolution(
+  pick: PickRecord,
+): Record<string, unknown> | null {
+  return asRecord(asRecord(pick.metadata)?.participantResolution);
+}
+
+/** The two teams the API verified at submission. Null unless both are there and differ. */
+function readVerifiedMatchup(pick: PickRecord): VerifiedMatchup | null {
+  const resolution = readParticipantResolution(pick);
+  if (resolution?.resolution !== 'canonical') {
+    return null;
+  }
+  const homeId = readNonEmptyString(asRecord(resolution.home)?.participantId);
+  const awayId = readNonEmptyString(asRecord(resolution.away)?.participantId);
+  return homeId && awayId && homeId !== awayId ? { homeId, awayId } : null;
+}
+
+function linksAreMatchup(
+  links: ReadonlyArray<{ participant_id: string; role: string }>,
+  matchup: VerifiedMatchup,
+): boolean {
+  const teams = links
+    .filter((link) => link.role === 'home' || link.role === 'away')
+    .map((link) => link.participant_id);
+  return (
+    teams.length === 2 &&
+    teams.includes(matchup.homeId) &&
+    teams.includes(matchup.awayId)
+  );
+}
+
 async function resolvePickEvent(
   pick: PickRecord,
   participantId: string,
   repositories: Pick<RepositoryBundle, 'events' | 'eventParticipants'>,
-): Promise<PickEventResolution> {
+): Promise<GradingEventResolution> {
   const links =
     await repositories.eventParticipants.listByParticipant(participantId);
   if (links.length === 0) {
@@ -1552,7 +1822,7 @@ function readFirstString(
 function chooseEventForPick(
   pick: PickRecord,
   events: EventRow[],
-): PickEventResolution {
+): GradingEventResolution {
   const metadata = asRecord(pick.metadata);
   const explicitEventId = readNonEmptyString(metadata?.eventId);
   const candidates = [
@@ -1564,7 +1834,7 @@ function chooseEventForPick(
       (event) => event.id === explicitEventId,
     );
     return idMatches.length === 1
-      ? { event: idMatches[0]! }
+      ? { event: idMatches[0]!, matchedBy: 'event_id' }
       : { event: null, reason: 'event_id_mismatch' };
   }
 
@@ -1575,25 +1845,21 @@ function chooseEventForPick(
     const nameMatches = candidates.filter(
       (event) => normalizeEventName(event.event_name) === normalizedEventName,
     );
-    if (nameMatches.length === 1) {
-      return { event: nameMatches[0]! };
-    }
-    return nameMatches.length === 0
-      ? { event: null, reason: 'event_name_mismatch' }
-      : { event: null, reason: 'event_match_ambiguous' };
+    return chooseEventOnPickDate(
+      pick,
+      nameMatches,
+      'name_and_date',
+      'event_name_mismatch',
+    );
   }
 
-  if (candidates.length === 1) {
-    return { event: candidates[0]! };
-  }
-  return candidates.length === 0
-    ? { event: null, reason: 'event_link_not_found' }
-    : { event: null, reason: 'event_match_ambiguous' };
+  return chooseEventOnPickDate(
+    pick,
+    candidates,
+    'linked_participant_and_date',
+    'event_link_not_found',
+  );
 }
-
-type PickEventResolution =
-  | { event: EventRow; reason?: never }
-  | { event: null; reason: string };
 
 function readPickSport(pick: PickRecord): string | null {
   const metadata = asRecord(pick.metadata);
@@ -1630,7 +1896,7 @@ export function readEventStartTime(event: EventRow): string | null {
 async function resolvePickEventByName(
   pick: PickRecord,
   repositories: Pick<RepositoryBundle, 'events'>,
-): Promise<PickEventResolution> {
+): Promise<GradingEventResolution> {
   const metadata = asRecord(pick.metadata);
   const explicitEventId = readNonEmptyString(metadata?.eventId);
   const eventName = readPickEventName(pick);
@@ -1644,7 +1910,7 @@ async function resolvePickEventByName(
 
     const explicitEvent = await repositories.events.findById(explicitEventId);
     return explicitEvent && eventMatchesPickSport(pick, explicitEvent)
-      ? { event: explicitEvent }
+      ? { event: explicitEvent, matchedBy: 'event_id' }
       : { event: null, reason: 'event_id_mismatch' };
   }
 

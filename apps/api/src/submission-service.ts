@@ -29,14 +29,18 @@ import {
   computeKellySize,
   DEFAULT_BANKROLL_CONFIG,
   applyDevig as devig,
-  normalizeMarketKey,
 } from '@unit-talk/domain';
+import { normalizePickMarketKey } from './pick-market-key.js';
 import {
   computeSubmissionDomainAnalysis,
   enrichMetadataWithDomainAnalysis,
 } from './domain-analysis-service.js';
 import { resolvePickArtwork, type PickArtworkOptions } from './pick-asset-resolver.js';
-import { classifyMarketFamilyForGrading } from './grading-service.js';
+import {
+  classifyMarketFamilyForGrading,
+  comparePickDate,
+  EVENT_ID_FROM_NAME,
+} from './grading-service.js';
 import { PROVIDER_OFFER_MAX_AGE_MS } from './real-edge-service.js';
 import type { RealEdgeMarketScope } from './real-edge-service.js';
 import { waivesEventExistenceGate } from './smart-form-validation.js';
@@ -165,7 +169,7 @@ export async function processSubmission(
   payload = ensureMeasurableStakeUnits(payload);
   const automatedWrite = prepareAutomatedSubmission(payload);
   payload = automatedWrite.payload;
-  const normalizedMarketKey = normalizeMarketKey(payload.market);
+  const normalizedMarketKey = normalizePickMarketKey(payload.market);
 
   // Idempotency check: compute key from normalized payload and check for existing pick.
   const idempotencyKey = computeSubmissionIdempotencyKey({
@@ -580,7 +584,7 @@ export async function processShadowSubmission(
   // WORK-2026110302: optional test seam for the artwork deadline and matcher.
   artworkOptions?: PickArtworkOptions,
 ): Promise<ShadowSubmissionProcessingResult> {
-  const normalizedMarketKey = normalizeMarketKey(payload.market);
+  const normalizedMarketKey = normalizePickMarketKey(payload.market);
   const shadowRecordedAt = new Date().toISOString();
   const shadowPayload: SubmissionPayload = ensureMeasurableStakeUnits({
     ...payload,
@@ -768,6 +772,10 @@ async function resolveNormalizedPickIdentityMetadata(
   const eventContext = await resolveEventIdentityContext(payload, metadata, repositories.events);
   if (eventContext.eventId && !readMetadataString(metadata, 'eventId')) {
     normalized['eventId'] = eventContext.eventId;
+    if (eventContext.matchedByName) {
+      // Grading matches these again: another game with this name may be listed later.
+      normalized['eventIdSource'] = EVENT_ID_FROM_NAME;
+    }
   }
   if (eventContext.eventName && !readMetadataString(metadata, 'eventName')) {
     normalized['eventName'] = eventContext.eventName;
@@ -810,6 +818,7 @@ async function resolveEventIdentityContext(
   eventName: string | null;
   sport: string | null;
   eventStartTime: string | null;
+  matchedByName?: boolean;
 }> {
   if (!events) {
     return {
@@ -836,8 +845,18 @@ async function resolveEventIdentityContext(
       eventRow = await events.findByExternalId(providerEventId);
     }
 
+    const matchedByName = !eventRow && payloadEventName != null;
     if (!eventRow && payloadEventName != null) {
-      const matches = await events.listByName(payloadEventName);
+      // WORK-2026121511: the feed reuses a name every time two teams meet, so a name
+      // identifies a game only on the date the caller gave. Without one, saving the id
+      // (and its start time) would let the pick settle on an older game.
+      const matches = (await events.listByName(payloadEventName)).filter(
+        (event) =>
+          comparePickDate(
+            { metadata: metadata as PickRecord['metadata'] },
+            event,
+          ) === 'same',
+      );
       if (matches.length === 1) {
         eventRow = matches[0] ?? null;
       }
@@ -867,6 +886,7 @@ async function resolveEventIdentityContext(
       eventName: eventRow.event_name,
       sport: eventRow.sport_id,
       eventStartTime: startsAt,
+      matchedByName,
     };
   } catch {
     return {

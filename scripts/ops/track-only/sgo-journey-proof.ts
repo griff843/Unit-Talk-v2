@@ -504,6 +504,8 @@ export async function runSgoJourneyProof(
     distributionMode: 'track-only',
     sport: 'MLB',
     eventName: fixtureEventName(namespace),
+    // A name ties a pick to a game only on the date the pick gives (WORK-2026121511).
+    date: FIXTURE_EVENT_DATE,
   };
   if (pickParticipant) {
     submissionMetadata['teamId'] = pickParticipant.id;
