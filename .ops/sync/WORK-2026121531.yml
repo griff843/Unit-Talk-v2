@@ -30,9 +30,10 @@ task_contract:
     second opener.
 
     **CLV through settlement.** The Track Only fixture pick grades and settles.
-    `settlement_records.payload` carries CLV computed from the persisted close,
-    and the read-back matches the fixture arithmetic. When only an opening line
-    exists, CLV is quarantined rather than proxied.
+    The saved CLV is for the right pick, against the right closing price, book
+    and time. When only an opening line exists, CLV is quarantined rather than
+    proxied. The value of CLV is not passed here. It moved to WORK-2026121563,
+    AC12 (PM, 2026-12-16).
 
     **Closing recovery. HELD until the fix for defect B is on `main`.**
     `runClosingLineRecovery` marks the pre-commence offer `is_closing` in the
@@ -350,9 +351,10 @@ task_contract:
       no rows and no second opener.
 
       3. **CLV through settlement.** The Track Only fixture pick grades and
-      settles. `settlement_records.payload` carries CLV computed from the
-      persisted close, and the read-back matches the fixture arithmetic. When
-      only an opening line exists, CLV is quarantined rather than proxied.
+      settles. The saved CLV is for the right pick, against the right closing
+      price, book and time. When only an opening line exists, CLV is quarantined
+      rather than proxied. The value of CLV is not passed here. It moved to
+      WORK-2026121563, AC12 (PM, 2026-12-16).
 
       4. **Closing recovery. HELD until the fix for defect B is on `main`.**
       `runClosingLineRecovery` marks the pre-commence offer `is_closing` in the
@@ -497,6 +499,21 @@ task_contract:
       data and any delivery target. NBA team-id reconciliation against real data
       is a post-activation data-only check. The legacy undated-open-pick
       inventory is a separate production read that only the owner can authorize.
-    captured_at: 2026-12-16T20:20:35.043Z
-    description_sha256: 3b5602188b334213a342595cff6961b75beebd888a8e2890cbd541ce1438479f
-  contract_hash: 23a90f143caed10a1424cf0bccc7b15ca5a0fe2d58ec6408b79464dbd54eb94e
+    captured_at: 2026-12-16T21:10:26.343Z
+    description_sha256: 7c36b8b08dd5c0e4cf339c5b41290ed39295f03a8f4be9dbb9141180dd0c3958
+  contract_hash: e7755db19d3df02cec86e3d42664a1274226ac87f069ad1d656ddf7d615acba1
+task_contract_amendments:
+  - amended_at: 2026-12-16T21:10:26.343Z
+    previous_contract_hash: 23a90f143caed10a1424cf0bccc7b15ca5a0fe2d58ec6408b79464dbd54eb94e
+    contract_hash: e7755db19d3df02cec86e3d42664a1274226ac87f069ad1d656ddf7d615acba1
+    previous_description_sha256: 3b5602188b334213a342595cff6961b75beebd888a8e2890cbd541ce1438479f
+    description_sha256: 7c36b8b08dd5c0e4cf339c5b41290ed39295f03a8f4be9dbb9141180dd0c3958
+    source_ref:
+      branch: claude/work-2026121531-sgo-journey-proof
+      commit_sha: 842ed63110c57459832421ef3f7758091dc93e91
+      path: .ops/work/WORK-2026121531.md
+    reason: Goal 3 no longer covers the value of CLV, because main computes it
+      wrongly. The value is not passed here and moved to the CLV correction
+      order.
+    authority: PM decision, 2026-12-16
+    actor: lane-steward
