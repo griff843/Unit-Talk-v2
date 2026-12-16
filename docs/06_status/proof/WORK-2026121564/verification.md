@@ -46,7 +46,8 @@ Command: `git show d2343fb6d -- docs/05_operations/LAUNCH_GATE_DEFINITION.md`, t
 
 What replaces them:
 
-- **Win rate and edge strength:** still needs the model verdict, when offered as proof of an edge.
+- **Win rate and edge strength:** still need P3 certification when offered as proof of an edge. Past win rates may now be published as facts, under the rules in the gate.
+- **Full public launch (Tier C):** unchanged for system picks. A launch with human picks only uses the human-led gate instead. It doesn't need the P3 verdict or PASS, the burn-in, P4, P5, or readiness dimensions 2, 4 and the rest of 6.
 - **Public Discord:** unchanged for system picks. Human picks get a second route: the human-led launch gate and the owner's approval.
 - **Customer money:** unchanged for holding, betting or investing a customer's money.
 - **Membership payments:** now need the human-led launch gate and the owner's separate approval, and are no longer part of the frozen program.
