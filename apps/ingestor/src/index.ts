@@ -652,15 +652,13 @@ if (runtime.autorun) {
         // Per-phase loop-progress signal for the watchdog + healthcheck
         // (UTV2-1284, refined to per-phase granularity in UTV2-1286).
         recordHeartbeat: recordIngestorProgress,
-        // Bounded re-admission so a timed-out league (e.g. MLB) whose orphaned
-        // work never settles is re-admitted to the rotation instead of dropped
-        // forever. Omitted unless overridden → runner uses its 2× leagueTimeoutMs
-        // default. (UTV2-1284)
-        ...(process.env.UNIT_TALK_INGESTOR_LEAGUE_READMIT_MS
+        // How long a timed-out league may keep running before a person is alerted.
+        // Unset uses the runner's 2 × league-timeout default. (WORK-2026121527)
+        ...(process.env.UNIT_TALK_INGESTOR_LEAGUE_STUCK_ALERT_MS
           ? {
-              leagueReadmitMs: parsePositiveInt(
-                process.env.UNIT_TALK_INGESTOR_LEAGUE_READMIT_MS,
-                0,
+              leagueStuckAlertMs: parsePositiveInt(
+                process.env.UNIT_TALK_INGESTOR_LEAGUE_STUCK_ALERT_MS,
+                480_000,
               ),
             }
           : {}),
