@@ -1,0 +1,8 @@
+services:
+  api:
+    image: node:22-alpine
+    command: ["node", "/r/recorder.cjs"]
+    volumes: ["./recorder.cjs:/r/recorder.cjs:ro"]
+    networks:
+      unit-talk:
+        aliases: [loki, api.sportsgameodds.com, api.the-odds-api.com, discord.com, hooks.slack.com]

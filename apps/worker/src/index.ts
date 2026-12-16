@@ -250,4 +250,16 @@ if (runtime.autorun) {
     });
 } else {
   console.log(JSON.stringify(createWorkerRuntimeSummary(), null, 2));
+  // Switched off on purpose: stay up and idle (WORK-2026121551). Nothing else holds
+  // this process open, and if it ends, `restart: unless-stopped` restarts it forever.
+  // The liveness file is the one the healthcheck already reads, with the identity
+  // fields its stale-worker kill needs. No outbox read, delivery or heartbeat row.
+  const parked = createWorkerLivenessMonitor({
+    filePath: resolveLivenessFile(process.env),
+    loopWatchdogMs: 0,
+    onStall: () => {},
+  });
+  logger.info('worker is switched off; staying up idle', { event: 'worker.parked' });
+  // The probe's window can be set as low as 60 seconds, and it kills on a stale file.
+  setInterval(() => parked.cycleStarted(0), 15_000);
 }

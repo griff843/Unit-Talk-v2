@@ -1,0 +1,25 @@
+name: Parked image test (WORK-2026121551, throwaway)
+on:
+  push:
+    branches: ['test/parked-images*']
+permissions:
+  contents: read
+jobs:
+  parked:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: fixed, minutes: 10 }
+          - { variant: main, minutes: 3 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Use main's code for the control
+        if: matrix.variant == 'main'
+        run: git checkout b1f13967076e373de3ffc1761613748821d03201 -- apps packages && git diff --cached --stat
+      - run: |
+          for s in worker ingestor; do docker build -q --target "$s" -t "ghcr.io/griff843/unit-talk-v2/$s:parked-test" . || exit 1; done
+      - run: bash .github/parked/run.sh ${{ matrix.variant }} ${{ matrix.minutes }}
