@@ -26,7 +26,12 @@ import {
 } from './scheduler.js';
 import type { IngestorLoopProgress } from './heartbeat.js';
 import type { LineDropAlerter } from './line-drop-alerter.js';
-import { trackSent, type SgoBudgetGate, type SgoUsageBudget } from './sgo-usage-budget.js';
+import {
+  SgoUsageOutageError,
+  trackSent,
+  type SgoBudgetGate,
+  type SgoUsageBudget,
+} from './sgo-usage-budget.js';
 
 export const SUPPORTED_SGO_LEAGUES = ['NBA', 'NFL', 'MLB', 'NHL'] as const;
 
@@ -235,6 +240,7 @@ export async function runIngestorCycles(
   let lastCycleEndMs: number | null = null;
   const quarantineRegistry = new ProviderQuarantineRegistry({
     ...(options.logger ? { logger: options.logger } : {}),
+    now,
   });
   const sgoCircuitBreakers = createSgoCircuitBreakers(options.circuitBreaker);
   // Per-league singleton (UTV2-1282): records the epoch ms a league's ingest work
@@ -280,6 +286,7 @@ export async function runIngestorCycles(
 
     let sgoUsage: SGOAccountUsage | null = null;
     if (options.sgoBudget) {
+      options.sgoBudget.startCycle();
       const check = await checkSgoBudget(options.sgoBudget, options);
       sgoUsage = check.usage;
       if (check.gate.action !== 'run') {
@@ -437,6 +444,10 @@ export async function runIngestorCycles(
       },
     );
     recordProgress(cycle, 'finalized-repoll-end');
+    if (leagueInFlight.size === 0) {
+      // A league still running past its deadline could yet be refused.
+      await options.sgoBudget?.endCycle();
+    }
 
     // Odds API ingest (Pinnacle + multi-book consensus) — runs alongside SGO
     const oddsApiResults: OddsApiIngestSummary[] = [];
@@ -509,16 +520,23 @@ async function checkSgoBudget(
     if (gate.action !== 'run') {
       return { gate, usage: null };
     }
+    // Before any SGO request: a full database must not cost one.
+    const storage = await budget.checkStorage();
+    if (storage.action !== 'run') {
+      return { gate: storage, usage: null };
+    }
     let usage: SGOAccountUsage | null = null;
     if (options.apiKey) {
       const tracked = trackSent(options.fetchImpl ?? fetch);
       let failure = '';
+      let outage = false;
       usage = await fetchWithTimeout(
         fetchSGOAccountUsage(options.apiKey, tracked.fetchImpl, budget),
         options.sgoUsageTimeoutMs ?? 10_000,
         'SGO account usage fetch timed out',
       ).catch((error: unknown) => {
         failure = error instanceof Error ? error.message : String(error);
+        outage = error instanceof SgoUsageOutageError;
         options.logger?.warn?.(`Failed to fetch SGO account usage: ${failure}`);
         return null;
       });
@@ -529,6 +547,9 @@ async function checkSgoBudget(
           gate: { action: 'pause', reason: `the account-usage request was not sent: ${failure}` },
           usage: null,
         };
+      }
+      if (outage) {
+        await budget.usageOutage(failure);
       }
     }
     return { gate: await budget.recordAccountUsage(usage?.raw), usage };
@@ -572,7 +593,10 @@ async function runFinalizedRepollsForCycle(
 
   for (const event of startedEvents) {
     if (
-      (event.status !== 'scheduled' && event.status !== 'in_progress') ||
+      // A game delayed before its start stays 'postponed' until it is final.
+      (event.status !== 'scheduled' &&
+        event.status !== 'in_progress' &&
+        event.status !== 'postponed') ||
       !event.external_id ||
       !options.leagues.includes(event.sport_id)
     ) {
@@ -836,7 +860,7 @@ function fetchWithTimeout<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(timeoutMessage));
+      reject(new SgoUsageOutageError(timeoutMessage));
     }, timeoutMs);
 
     promise.then(
