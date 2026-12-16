@@ -6,6 +6,7 @@
   "proof_profile": "static",
   "status": "ready_for_review",
   "sha_binding": {
+    "merge_sha": null,
     "verified_source_sha": "24dafa7956f38cd057dd2277b6287cf792978deb",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
