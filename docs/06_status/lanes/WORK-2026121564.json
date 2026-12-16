@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121564",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121564-human-led-launch-gate",
+  "branch": "claude/work-2026121564-human-led-launch-gate",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121564.md",
+    "docs/00_constitution/CANONICAL_PROGRAM_STATE.md",
+    "docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md",
+    "docs/05_operations/docs_authority_map.md",
+    "docs/05_operations/LAUNCH_GATE_DEFINITION.md",
+    "docs/05_operations/MODELING_SEQUENCE.md",
+    "docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md",
+    "docs/06_status/CURRENT_STATE.md",
+    "docs/06_status/proof/WORK-2026121564/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121564/evidence.json",
+    "docs/06_status/proof/WORK-2026121564/verification.md",
+    "docs/mission/plan.md"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121564/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121564/evidence.json",
+    "docs/06_status/proof/WORK-2026121564/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-16T21:46:56.046Z",
+  "heartbeat_at": "2026-12-16T21:46:56.046Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121564-human-led-launch-gate.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121564-human-led-launch-gate",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
