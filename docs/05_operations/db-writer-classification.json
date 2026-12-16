@@ -335,6 +335,16 @@
       "execution": ["pnpm test:apps-rest"]
     },
     {
+      "path": "apps/ingestor/src/heartbeat.test.ts",
+      "owner": "ingestor",
+      "execution": ["pnpm test:apps-rest"]
+    },
+    {
+      "path": "apps/worker/src/healthcheck.test.ts",
+      "owner": "worker",
+      "execution": ["pnpm test:apps-rest"]
+    },
+    {
       "path": "apps/ingestor/src/t1-proof-utv2-1084-raw-payload-archive.test.ts",
       "owner": "ingestor",
       "execution": ["pnpm test:t1-proof:live"]

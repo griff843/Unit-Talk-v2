@@ -35,6 +35,10 @@ interface StartupProbeOptions {
   oddsApiKey?: string | undefined;
 }
 
+// The probe's own timer never holds the process open, so this exit code appears
+// only when the ingestor itself is still up.
+const STILL_UP = 42;
+
 function runStartupProbe(options: StartupProbeOptions) {
   const probeDir = mkdtempSync(join(tmpdir(), 'utv2-ingestor-startup-'));
   const runnerPath = join(probeDir, 'runner.mjs');
@@ -51,6 +55,7 @@ function runStartupProbe(options: StartupProbeOptions) {
         }
       });
       await import(${JSON.stringify(pathToFileURL(startupEntry).href)});
+      ${options.autorun ? '' : `setTimeout(() => process.exit(${STILL_UP}), 2_000).unref();`}
     `,
     'utf8',
   );
@@ -165,10 +170,10 @@ test('startup preserves Odds API-only autorun mode', () => {
   assert.match(result.stdout, /"oddsApi": "configured"/);
 });
 
-test('startup summary does not exit fatally when non-autorun has no SGO key', () => {
+test('startup stays up, without a fatal error, when non-autorun has no SGO key', () => {
   const result = runStartupProbe({ autorun: false });
 
-  assert.equal(result.status, 0, `stderr=${result.stderr}\nstdout=${result.stdout}`);
+  assert.equal(result.status, STILL_UP, `stderr=${result.stderr}\nstdout=${result.stdout}`);
   assert.doesNotMatch(result.stderr, /startup_provider_missing/);
   assert.doesNotMatch(result.stderr, /"status": "fatal"/);
   assert.match(result.stdout, /"autorun": false/);
