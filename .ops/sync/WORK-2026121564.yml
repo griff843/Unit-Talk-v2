@@ -92,16 +92,20 @@ task_contract:
       correction is never published.
 
 
-      **Griff's choice, as part of reading 4.** Two documents forbid a win rate
-      from fewer than 50 picks. Which rule applies to a published record?
+      **Decided: win rates before 50 settled picks.** Two documents forbid a win
+      rate from fewer than 50 picks. On 2026-12-16, Griff typed in the PM
+      session: "yes, show win rates before 50 settled picks". So a dated record
+      may be published at any size, on the conditions put to Griff:
 
 
-      - **A (recommended, and what the patch says):** the 50-pick rule covers
-      claims of an edge only. A dated record that shows its number of picks and
-      every loss may be published at any size.
+      - every published record shows its dates, its number of picks and every
+      loss
 
-      - **B:** below 50 picks, show wins, losses and units, but no win rate. If
-      Griff picks B, that one paragraph changes before the merge.
+      - it never claims an edge
+
+
+      The 50-pick rules still apply to judging an edge or promoting a model. The
+      patch already says this, so its text doesn't change.
 
 
       ## What stays required
@@ -220,16 +224,20 @@ task_contract:
       correction is never published.
 
 
-      **Griff's choice, as part of reading 4.** Two documents forbid a win rate
-      from fewer than 50 picks. Which rule applies to a published record?
+      **Decided: win rates before 50 settled picks.** Two documents forbid a win
+      rate from fewer than 50 picks. On 2026-12-16, Griff typed in the PM
+      session: "yes, show win rates before 50 settled picks". So a dated record
+      may be published at any size, on the conditions put to Griff:
 
 
-      - **A (recommended, and what the patch says):** the 50-pick rule covers
-      claims of an edge only. A dated record that shows its number of picks and
-      every loss may be published at any size.
+      - every published record shows its dates, its number of picks and every
+      loss
 
-      - **B:** below 50 picks, show wins, losses and units, but no win rate. If
-      Griff picks B, that one paragraph changes before the merge.
+      - it never claims an edge
+
+
+      The 50-pick rules still apply to judging an edge or promoting a model. The
+      patch already says this, so its text doesn't change.
 
 
       ## What stays required
@@ -300,6 +308,20 @@ task_contract:
 
       - The injury and lineup rule, prices, tiers, merge authority or agent
       instructions.
-    captured_at: 2026-12-16T21:46:29.495Z
-    description_sha256: d3f32641a65cd6ed26f7cfce8f4d212e3b281ba7a4247c6742e9c6571bf08e92
-  contract_hash: 01cbf0e8733786b4e947f0ef547c89796710e99b9a2bd10dda414ecd5f0010fa
+    captured_at: 2026-12-16T21:51:29.692Z
+    description_sha256: 365ece5cc26b4d192013d91fbaefb048a5771eb7940e282d824c95efc626a07e
+  contract_hash: 020b7373bbe49ef1051bb2a41981edf7d0c7f8801138867dd9b478c7294cf5b7
+task_contract_amendments:
+  - amended_at: 2026-12-16T21:51:29.692Z
+    previous_contract_hash: 01cbf0e8733786b4e947f0ef547c89796710e99b9a2bd10dda414ecd5f0010fa
+    contract_hash: 020b7373bbe49ef1051bb2a41981edf7d0c7f8801138867dd9b478c7294cf5b7
+    previous_description_sha256: d3f32641a65cd6ed26f7cfce8f4d212e3b281ba7a4247c6742e9c6571bf08e92
+    description_sha256: 365ece5cc26b4d192013d91fbaefb048a5771eb7940e282d824c95efc626a07e
+    source_ref:
+      branch: claude/work-2026121564-human-led-launch-gate
+      commit_sha: a92fba093c82e0ede7560ace61bc9a35d83a27e1
+      path: .ops/work/WORK-2026121564.md
+    reason: The order now records the owner's decision on win rates before 50
+      settled picks. Scope and documents are unchanged.
+    authority: Owner decision in the PM session, relayed by the PM, 2026-12-16
+    actor: lane-steward
