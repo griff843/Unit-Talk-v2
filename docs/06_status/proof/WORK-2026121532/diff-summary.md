@@ -15,5 +15,5 @@ The automatic commit that closes a lane skips the shared staging database proof.
 
 ## SHA Binding
 
-Merge SHA: N/A
+Merge SHA: dff13f59e664d860a4f50c7031a95549c727fe2d
 Verified source SHA: 24dafa7956f38cd057dd2277b6287cf792978deb

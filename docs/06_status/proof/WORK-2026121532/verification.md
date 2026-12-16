@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121532
 
-MERGE_SHA: pending merge
+MERGE_SHA: dff13f59e664d860a4f50c7031a95549c727fe2d
 
 Issue: WORK-2026121532
 Tier: T1
@@ -124,5 +124,5 @@ No application, worker, database schema or delivery code changed. SHA 24dafa7956
 
 ## Merge SHA Binding
 
+Merge SHA: `dff13f59e664d860a4f50c7031a95549c727fe2d`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1942
-Merge SHA: pending merge
