@@ -19,6 +19,7 @@
  * - shadow_mode is NOT set false in Phase 2
  */
 
+import { compareClosingOffers, isAmericanPrice } from '@unit-talk/db';
 import { americanToImplied, applyDevig } from '@unit-talk/domain';
 import type {
   EventRepository,
@@ -198,7 +199,7 @@ export class MarketUniverseMaterializer {
     type NaturalKey = string;
     interface GroupedOffers {
       opening: MaterializableOffer | null;  // earliest is_opening=true by snapshot_at ASC
-      closing: MaterializableOffer | null;  // earliest is_closing=true by snapshot_at ASC
+      closing: MaterializableOffer | null;  // earliest complete closing row, see isEarlierClosing
       latest: MaterializableOffer;          // most recent snapshot_at
     }
 
@@ -216,7 +217,7 @@ export class MarketUniverseMaterializer {
       if (!existing) {
         groups.set(k, {
           opening: offer.is_opening ? offer : null,
-          closing: offer.is_closing ? offer : null,
+          closing: isEarlierClosing(offer, null) ? offer : null,
           latest: offer,
         });
       } else {
@@ -226,11 +227,8 @@ export class MarketUniverseMaterializer {
             existing.opening = offer;
           }
         }
-        // Track closing: keep the earliest is_closing=true row
-        if (offer.is_closing) {
-          if (!existing.closing || offer.snapshot_at < existing.closing.snapshot_at) {
-            existing.closing = offer;
-          }
+        if (isEarlierClosing(offer, existing.closing)) {
+          existing.closing = offer;
         }
         // Track latest: most recent snapshot_at
         if (offer.snapshot_at > existing.latest.snapshot_at) {
@@ -315,7 +313,7 @@ export class MarketUniverseMaterializer {
           opening_over_odds: opening?.over_odds ?? null,
           opening_under_odds: opening?.under_odds ?? null,
 
-          // Closing values (from earliest is_closing=true snapshot)
+          // Closing values: all three from one row of one book, or none (WORK-2026121528)
           closing_line: closing?.line ?? null,
           closing_over_odds: closing?.over_odds ?? null,
           closing_under_odds: closing?.under_odds ?? null,
@@ -386,6 +384,28 @@ export class MarketUniverseMaterializer {
       durationMs,
     };
   }
+}
+
+/**
+ * Whether this row replaces the closing row found so far.
+ *
+ * Only a row with a line and both prices counts. `market_universe` keeps each closing value
+ * once it is set, so an incomplete row would be filled up later with another book's price.
+ * All books of one poll share a time: compareClosingOffers then picks the same row whatever
+ * order the database returns them in.
+ */
+function isEarlierClosing(offer: MaterializableOffer, best: MaterializableOffer | null): boolean {
+  if (
+    !offer.is_closing ||
+    offer.line === null ||
+    !isAmericanPrice(offer.over_odds) ||
+    !isAmericanPrice(offer.under_odds)
+  ) {
+    return false;
+  }
+  if (best === null) return true;
+  const earlier = Date.parse(offer.snapshot_at) - Date.parse(best.snapshot_at);
+  return earlier < 0 || (earlier === 0 && compareClosingOffers(offer, best) < 0);
 }
 
 /**
