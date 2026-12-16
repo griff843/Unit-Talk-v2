@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121551",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "aef5ac8c41efc5f3551d15db7afed368afef99ee",
+  "scope_note": "No running production or staging service was measured. Nothing was deployed.",
+  "measured_on": {
+    "target": "real service images on a GitHub runner with made-up settings (run 49889423395), not staging or production",
+    "fixed_images": "10 minutes, 0 restarts, healthy throughout, 60 to 62 MB of 256 MB",
+    "images_from_main": "3 minutes, 11 restarts each",
+    "temporary_database": {
+      "target": "temporary database on the GitHub runner (loopback, run 49923251623), not staging or production",
+      "fresh": "37 suites, 305 tests, all pass, none skipped",
+      "upgrade": "37 suites, 305 tests, all pass, none skipped"
+    }
+  },
+  "containment": {
+    "migrations_added": 0,
+    "deploy_dispatched": false,
+    "sgo_calls_made": 0,
+    "delivery_settings_changed": false,
+    "secrets_read_or_set": 0
+  },
+  "not_measured": [
+    "hosted staging",
+    "production",
+    "the deploy step against the real server",
+    "real images with a service switched on"
+  ]
+}
