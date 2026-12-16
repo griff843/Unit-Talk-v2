@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121522-sgo-offer-lines",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1943",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026121522.md",
@@ -36,9 +36,9 @@
     "docs/06_status/proof/WORK-2026121522/evidence.json",
     "docs/06_status/proof/WORK-2026121522/verification.md"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-16T00:37:12.841Z",
-  "heartbeat_at": "2026-12-16T00:37:12.841Z",
+  "heartbeat_at": "2026-12-16T01:27:12.279Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121522-sgo-offer-lines.json",

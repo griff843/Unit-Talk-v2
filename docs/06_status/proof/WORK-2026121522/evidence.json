@@ -1,0 +1,120 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121522",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1943,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1943",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "a6a683356c8c902d1f9e873768d89a57afe23d9b",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "source_sha256": {
+    "apps/api/src/alert-agent-service.test.ts": "129db56cef4992c9fe49a9ddcfdd7ea5aa5cdb19ad87dc1ba7980cc4132aa5d2",
+    "apps/api/src/smart-form-validation.test.ts": "1d5c00a8fe47e68f24603363ee337088683f8084ff167b66fe4ba079c610e0a3",
+    "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts": "bcea684287b05e86ed20150612a9e0baf01b5a73e4d1cf842cfff2315005281e",
+    "apps/ingestor/src/index.ts": "72aaecc3ad8d4c7452913c9c5c7ca10a885a9e98215fc8fb985151fdc06e15fc",
+    "apps/ingestor/src/ingest-league.ts": "c4caff67773d94b18a062b6c62935ece9c194b46d03b6e46b6622ee8d290cbb9",
+    "apps/ingestor/src/ingestor-runner.ts": "2110a8445272e2488867376a282cdf650ef4373f58f67f11d75164f3bf51185f",
+    "apps/ingestor/src/ingestor.test.ts": "891b80a99649d348cd8b852790a3a6f697a76f8ca955a700fb9dc890741f0280",
+    "apps/ingestor/src/line-drop-alerter.ts": "2210ae16086021d2cde1f721ecb29e10f0860eb40ff43b494919ee0f207e5bd1",
+    "apps/ingestor/src/provider-offer-staging.ts": "24b67f223fb00e3601d92cc96b84c90e6eb3f70c5394abb6f3f766b623a3b7ba",
+    "apps/ingestor/src/sgo-fetcher.ts": "e8b2729d47df95d03d9cb47fe47e278e122f58af40dea06db4f6db7be2adc4d6",
+    "packages/alert-runtime/src/alert-agent-service.ts": "cc310693be94fefa19cdc46d25246cc27c0e4ddf0e066044699d92931617e593",
+    "packages/db/src/provider-offer-readers.test.ts": "0699154667d736b40a7c2d39d1ab29324087586a4ed4434bc5f6a238dc327afc",
+    "packages/db/src/runtime-repositories.ts": "1984af8f368134ebe0a69c362aee56deead7c031f22d81dc61e6080837b75640"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "a6a683356c8c902d1f9e873768d89a57afe23d9b",
+    "command": "pnpm verify:static, in a copy of the same tree with no credentials",
+    "note": "pnpm test stopped at one unrelated test with a 500 ms limit (packages/presentation-cards/src/asset.test.ts). That command and everything after it passed on a rerun with no code change. See verification.md.",
+    "first_run": {
+      "tests": 8898,
+      "pass": 8878,
+      "fail": 1,
+      "skipped": 18
+    },
+    "rerun": {
+      "pnpm test:presentation-cards": {
+        "tests": 59,
+        "pass": 59,
+        "fail": 0,
+        "skipped": 0
+      },
+      "pnpm test:production-post-migration": {
+        "tests": 14,
+        "pass": 14,
+        "fail": 0,
+        "skipped": 0
+      },
+      "pnpm --filter @unit-talk/smart-form verify": {
+        "tests": 249,
+        "pass": 249,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    "mutation": {
+      "caught": 40,
+      "survived": 0,
+      "note": "22 on the final product code and 18 on the version before it, whose code has not changed since. Not repeated in this lane."
+    }
+  },
+  "runtime_proof": {
+    "target": "CI temporary database (loopback, run 49692738207), not staging or production",
+    "queries": [
+      {
+        "target": "CI temporary database (loopback, run 49692738207), not staging or production",
+        "query": "providerOffers.upsertBatch: two current, two open and one close price for one game"
+      },
+      {
+        "target": "CI temporary database (loopback, run 49692738207), not staging or production",
+        "query": "select line from provider_offer_history for that game"
+      },
+      {
+        "target": "CI temporary database (loopback, run 49692738207), not staging or production",
+        "query": "fetchCurrentEventOffers for that game, then expandTeamSideOffers"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI temporary database (loopback, run 49692738207), not staging or production",
+        "table": "provider_offer_history",
+        "filter": "this run's own game, before cleanup",
+        "count": 5
+      },
+      {
+        "target": "CI temporary database (loopback, run 49692738207), not staging or production",
+        "table": "provider_offer_current",
+        "filter": "this run's own game, before cleanup",
+        "count": 2
+      }
+    ],
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49692738207",
+      "job": [
+        "ephemeral-db-proof / Fresh install + live suites",
+        "ephemeral-db-proof / Upgrade from production schema + live suites"
+      ],
+      "head_sha": "a6a683356c8c902d1f9e873768d89a57afe23d9b",
+      "suite": "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts",
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0,
+      "note": "The counts are the same in each job."
+    },
+    "hosted_staging": "NOT RUN. Runs on main after the merge.",
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "RUNS_IN_PR_CI",
+      "target": "temporary database"
+    }
+  },
+  "generated_at": "2026-12-16T01:30:44.705626+00:00"
+}
