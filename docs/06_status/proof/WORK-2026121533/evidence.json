@@ -11,7 +11,11 @@
     "merge_sha": null,
     "verified_source_sha": "7a8f4ca194900b854f324d23e7ad002cd4daef00",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    }
   },
   "source_sha256": {
     "supabase/migrations/20261021090000_work_2026121533_ingest_database_bytes.sql": "51378668c73f6a1d5d29e7936406833f9fb0d08f922d6866c86c0560dc9c6b3b",
@@ -93,5 +97,5 @@
     "patch_sha256": "fc2965d310a77917f87f7228405361d1e8f27d7708bd23ef090cb0e12a965d78",
     "verdict": "approved"
   },
-  "generated_at": "2026-12-16T12:20:29.545Z"
+  "generated_at": "2026-12-16T12:21:03.760Z"
 }
