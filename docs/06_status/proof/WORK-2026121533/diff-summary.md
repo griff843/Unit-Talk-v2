@@ -14,5 +14,5 @@ Two migrations with their rollbacks, and their entries in the generated types. N
 ## SHA Binding
 
 Verified source commit: f82c64daec92574bdc5c63e9916064d87cb8f469
-Merge SHA: pending merge
+Merge SHA: e3037a00844c0859895a0e24b99826aad73452f2
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1946

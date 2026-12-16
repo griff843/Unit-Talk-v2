@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121533
 
-MERGE_SHA: pending merge
+MERGE_SHA: e3037a00844c0859895a0e24b99826aad73452f2
 
 Issue: WORK-2026121533
 Tier: T1
@@ -274,5 +274,5 @@ Live Schema Parity passed: run https://github.com/griff843/Unit-Talk-v2/actions/
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `e3037a00844c0859895a0e24b99826aad73452f2`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1946

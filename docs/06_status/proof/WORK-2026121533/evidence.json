@@ -8,14 +8,16 @@
   "pr_number": 1946,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1946",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "e3037a00844c0859895a0e24b99826aad73452f2",
     "verified_source_sha": "f82c64daec92574bdc5c63e9916064d87cb8f469",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
-    }
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-16T14:38:18.182Z"
   },
   "source_sha256": {
     "supabase/migrations/20261021090000_work_2026121533_ingest_database_bytes.sql": "51378668c73f6a1d5d29e7936406833f9fb0d08f922d6866c86c0560dc9c6b3b",
