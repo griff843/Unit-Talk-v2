@@ -107,7 +107,7 @@ export function createDatabaseSizeReader(
     rpc(name: string): PromiseLike<{ data: unknown; error: { message: string } | null }>;
   };
   return async () => {
-    const { data, error } = await client.rpc('ingest_database_bytes');
+    const { data, error } = await client.rpc('ingest_database_bytes_missing');
     if (error) {
       throw new Error(error.message);
     }
