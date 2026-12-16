@@ -12,6 +12,8 @@
 
 SGO Pro is the sole live data provider for Unit Talk V2 during the active trial window (started 2026-04-04). The Odds API is suspended for this period and must not be used in active-work reasoning, analysis, or implementation, except as Amendment A1 permits.
 
+Amendment A2 separately allows one bounded capture on SGO's free plan. It does not change the active provider.
+
 ---
 
 ## Amendment A1 — The Odds API: game-score evaluation (engineering and staging only)
@@ -43,6 +45,33 @@ That authority holds only within these limits:
 Anything outside this table still follows the fail-closed rule below: the answer is SGO Pro.
 Activation in production (a production key, a production apply, scheduled ingestion, or any
 non-Track-Only settlement) needs a separate amendment ratified by Griff.
+
+---
+
+## Amendment A2 — SGO free plan: one bounded capture (operator's computer only)
+
+**Marker:** SGO-FREE-PLAN-CAPTURE-2026-12
+**Ratified:** 2026-12-15 by Griff (reserved authority). **PM directive:** 2026-12-15.
+
+SGO Pro keeps its authority for every provider function. This amendment activates nothing in production.
+
+SGO's free "Amateur" plan is authorized for **one purpose only**: fetching real NBA game, odds and
+result responses to test pick matching, settlement and line handling (WORK-2026121511,
+WORK-2026121522) before any decision on buying SGO Pro.
+
+| Limit | Rule |
+|---|---|
+| Tool | `scripts/ops/acceptance/sgo-free-capture.ts` (WORK-2026121516) only, started by hand with `--live`, by Griff or by Claude on Griff's computer. No scheduler, daemon, cron, CI or deploy wiring. |
+| Size | Three NBA nights. At most 1,000 objects and 500 requests for the whole test, and 420 objects and 170 requests a night, retries included. |
+| Environments | Griff's computer only. No production or staging read path, write path, key or apply. No Discord. |
+| Account | Griff's one SGO account, on the free plan. No purchase, upgrade or charge. |
+| Key | Created and stored by Griff in a private file outside every repo. Never `SGO_API_KEY`, a GitHub secret, chat or a document. |
+| Data | Saved outside every repo and never published. Committed tests use invented games. |
+| Settlement use | None. A captured response never settles a real pick, writes a result or supports a CLV claim. |
+| End | Expires when the third night's correction checks (up to 24 hours after its games) are complete, or on 2027-03-31, whichever is first. |
+
+Anything outside this table follows the fail-closed rule below. Production use of any SGO key, the
+free plan included, needs a separate decision by Griff.
 
 ---
 
