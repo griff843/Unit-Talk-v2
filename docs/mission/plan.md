@@ -53,7 +53,7 @@ In force until Griff changes them:
 | Containment | `human-capper`; odds collection off |
 | Real deliveries | Two real picks reached the correct private channel on 2026-12-12 and were settled on 2026-12-13. Griff accepted the delivery. This is not acceptance of the full lifecycle |
 | Recaps | US Eastern times (PR #1935) are live. A Griff-approved test window in the private channel may be open until the Thursday 2026-12-17 11 AM ET recap is checked. The weekly recap of 2026-12-14 was not posted; that week was let go on 2026-12-15 |
-| Safe odds collection | Merged: PRs #1940, #1943, #1945, #1946, #1948, #1949. Not deployed. Line-alert posting is off since #1949 merged. The two new migrations (#1946) were applied to staging on 2026-12-16. Production waits for Griff |
+| Safe odds collection | Merged: PRs #1940, #1943, #1945, #1946, #1948, #1949. Not deployed. Line-alert posting is off since #1949 merged. The two new migrations (#1946) are on staging, and nothing remains to apply there. Not applied to production, which waits for Griff |
 | Every other capability | [Commercial Feature Ledger](../03_product/COMMERCIAL_FEATURE_LEDGER.md) |
 
 ---
@@ -100,9 +100,21 @@ the limits, not this page.
 | A full slate can't crash the collector; far-off games are saved less often (WORK-2026121527, with 1528) | Built, not merged | Release |
 | Nothing posts with its switch off, and no result is lost (WORK-2026121526) | Built, waits for the two above and for Griff | Release |
 | A switched-off service stays up, and the deploy check survives one restart (WORK-2026121551) | Order drafted. **Required before the next deploy** | Release |
+| Acceptance of the whole SGO path on staging, with fixtures only and zero delivery (WORK-2026121531) | Order prepared. Progress is in its lane record. Not proved until its staging test passes on `main`. **#1949 and the two deploys don't replace it.** Goals are below | Release |
 | Recap test in the private channel, for this week's test only | Under way. The window may be open until the Thursday 2026-12-17 11 AM ET recap is checked | Alerts |
 | Save a price only when it changes (WORK-2026121542) | Draft. Must be live before NHL and NFL start | Data capacity |
 | Prove the odds archive is complete and can be restored (WORK-2026121547) | Order written | Data capacity |
+| Two players could not be picked on 2026-12-12 because the catalog didn't have them | Find why, then add what's missing | Release |
+| A corrected result is labelled as corrected for members | Not started | Release |
+
+**What WORK-2026121531 must prove,** with no call to SGO:
+
+- Opening and closing prices are saved with their own source, and a stale or unproven close never counts as trusted.
+- CLV is worked out from the saved close, and closing-price recovery can run twice safely.
+- The right game and team settle each pick, and an unmatched result is held.
+- The storage limit and the stop both end a run before it writes more.
+- Nothing is delivered and no alert leaves the test.
+- The staging proof passes on `main`, on the merge commit.
 
 Then, with Griff's approval at each step: start NBA, measure the first day, decide on the next league.
 
@@ -110,14 +122,18 @@ Then, with Griff's approval at each step: start NBA, measure the first day, deci
 
 | Work | First step | Owner |
 |---|---|---|
-| Updates on published picks | Link saved changes to delivered picks and prove it with fixtures. Injury status needs WORK-2026121543; the lineup source is unknown | Alerts |
+| Updates on published picks, including a correction or withdrawal | Link saved changes to delivered picks and prove it with fixtures. Injury status needs WORK-2026121543; the lineup source is unknown | Alerts |
 | Game-day threads, basic version | Port and adapt the previous platform's thread code ([ledger](../03_product/COMMERCIAL_FEATURE_LEDGER.md) section 2.7) to meet the [acceptance list](../03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md). Don't rebuild it | Game day |
 | Graphics on picks, results and recaps | Connect the tested cards, with text as the fallback | Game day |
-| Whop setup | Read-only check of what is set up in Whop, with Griff, including how well it can limit people to one trial. Whop handles billing, trial end and roles | Commerce and cappers |
-| Trial check | Before launch, follow one real trial to the end and confirm that Whop removes its role | Commerce and cappers |
-| Retire our own trial clock and hourly expiry job | A small change of its own. Whop already does this | Commerce and cappers |
+| Selected free picks | A free label and its own destination. Nothing is sent while delivery is off | Game day |
+| Basic help for new members | One short public starter guide | Game day |
+| Whop setup | Products, prices and role removal were read on 2026-12-16 ([Whop contract](../03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md) section 2). After the existing test results are found: give Trial its own product and role | Commerce and cappers |
+| Match Whop's acceptance points to the tests already run | Griff reports that Codex has already tested Whop extensively (2026-12-16; results not located). Find them, then match trial end, buying VIP early and role removal. Don't repeat a test. Test only a point that has no result | Commerce and cappers |
+| Retire our own trial clock and hourly expiry job | Only after those points are matched. A small change of its own | Commerce and cappers |
+| Customer terms, support contact and referrals | Publish the refund and trial rules where people buy. Name who answers support. Follow one referral from link to payment | Commerce and cappers |
+| Community and capper Q&A areas | Check them with real member accounts | Commerce and cappers |
 | Broken `/recap` command | Add the missing route or change the call | Alerts |
-| Monthly recap at 8 PM | Change 11 AM to 8 PM with its tests | Alerts |
+| Monthly recap at 8 PM; voids counted in every recap | Change 11 AM to 8 PM, and count voids, with tests | Alerts |
 | Website records and capper profiles | Settled records with losses and corrections | Game day |
 | Website tier list | Match the membership contract | Commerce and cappers |
 | Analysis checked by the capper; 1 to 5 units in half steps everywhere | Design the first. The unit rule is decided and can be built | Commerce and cappers |
@@ -125,7 +141,7 @@ Then, with Griff's approval at each step: start NBA, measure the first day, deci
 ### Step 3 — launch check
 
 Every promised feature is proved with real member accounts, on the release that will serve them. Griff then
-decides on member delivery.
+decides on member delivery. Check too that no unlabelled live pick can go out.
 
 ### Later
 
@@ -147,8 +163,9 @@ Carried forward from the October list and updated. A parked or stale reading isn
 | True closing prices, and an alert from the server when odds stop | Merged (#1948). Not deployed. The GitHub check runs only about every 10 hours |
 | A finished game settles the right pick, for every bet type | Merged (#1945) |
 | Right line, price and team on each offer | Merged (#1943) |
-| Database size check and future partitions | Merged (#1946). On staging since 2026-12-16. **Production needs Griff** |
+| Database size check and future partitions | Merged (#1946). Both are in the staging catalog (#1897 comment 7777995908). The approval and apply record are in private working notes and aren't published, so they can't be checked from GitHub. No new staging apply is needed. **Not applied to production, which needs Griff** |
 | Data-only deploy mode | Merged (#1949). Not deployed |
+| The whole path proved on staging with fixtures | **Not proved yet:** WORK-2026121531, in Step 1 |
 | Full-slate memory and storage | WORK-2026121527 with 1528 |
 | NCAAB team catalog | **Missing.** 0 teams in October, and no later change on `main` adds them. Needed before NCAAB picks can be matched to teams. Owner: Data capacity |
 | Plan, spending and the key | **Griff** |
@@ -175,7 +192,7 @@ repeatedly strands lanes or threatens data truth. Record other findings in `plan
 |---|---|---|---|
 | 1 | Human-led launch without a certified prediction model | **Approved by Griff 2026-12-16; text follows in its own PR.** A separate gate: a reliable system, correct settling, working operator screens and 100 automatically graded picks. Every current requirement stays for system picks and any edge claim. **Until that PR merges, both documents apply as written** | Public launch, payments, any claim of readiness |
 | 2 | Unit rule | **Decided by Griff 2026-12-16:** 1 to 5 in half steps, everywhere. Code still to fix: the 0.5 minimum in the form and server, and 0.01 to 1,000 in Discord `/pick` | Nothing |
-| 3 | Refunds and trial rules | **Decided by Griff 2026-12-16:** [Whop contract](../03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md) section 6. One trial per person, within what Whop can enforce. Buying VIP early starts it right away, and leftover trial days aren't added | Nothing. The sale still waits for the Whop setup check and the launch gate |
+| 3 | Refunds and trial rules | **Decided by Griff 2026-12-16:** [Whop contract](../03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md) section 6. One trial per person, within what Whop can enforce. Buying VIP early starts it right away, and leftover trial days aren't added | Nothing. The sale still waits for the Whop setup work and the launch gate |
 | 4 | How much personal access to cappers does each tier get? Also, which area of Discord is the VIP+ lounge, who may host live sessions, and are full podcast episodes public? | Promise no personal access until Griff decides. Decide the lounge and hosts when VIP+ is designed, and the podcast when its format is chosen | Any promise of personal access; VIP+ |
 | 5 | Odds plan, spending and key; applying the two migrations to production; each deploy | Handled one at a time, as each is ready | Live data |
 | 6 | Member delivery | After Step 3 | Launch |
@@ -187,7 +204,7 @@ repeatedly strands lanes or threatens data truth. Record other findings in `plan
 | Fact | Why it matters | Owner |
 |---|---|---|
 | Which leagues have injury status, and where lineups can come from | **Open launch blocker.** A league launches only when its injury and lineup source is proven, and at least one such league is needed to launch at all. Check each league's first real reply before considering another source. No spending now | Alerts |
-| How Whop is set up: products, prices, roles, refunds, referrals and the one-trial limit | The trial doesn't go on sale until this is checked | Commerce and cappers |
+| Whether Whop can limit people to one trial, when it removes a role after a trial or refund, and whether VIP stays when a trial ends | The trial doesn't go on sale until this is checked | Commerce and cappers |
 | What each tier can really open in live Discord, and who moderates | Checked with real member accounts | Commerce and cappers |
 | How members get support, and who answers | A test request must be answered before launch | Commerce and cappers |
 | Whether storage and speed hold for six leagues on live data | Measure one league first | Data capacity |

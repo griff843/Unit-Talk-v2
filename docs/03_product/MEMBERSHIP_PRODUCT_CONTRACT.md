@@ -179,7 +179,7 @@ Entitlements while active:
 Restrictions:
 
 - Trial does not include VIP+ or Black Label entitlements
-- Whop must end the trial and remove its Discord role. One real trial is checked before launch. An expired or unclear membership gets no paid access
+- Whop must end the trial and remove its Discord role. This is confirmed before launch, as the Whop contract section 7 says. An expired or unclear membership gets no paid access
 - trial expiration must not erase the member's historical identity or settled activity
 
 ### 4.3 VIP
@@ -212,9 +212,9 @@ VIP delivery must be complete and timely. “All official picks” means every p
 
 ### 4.4 VIP+
 
-Price: reserved for Griff's approval; no agent may invent or publish a price.
+Price: $99.99 per month (decided by Griff, 2026-12-16), unless Griff ratifies a pricing change. Having a price doesn't mean these features are built.
 
-Purpose: add personal and customizable alerts, deeper analytics, personalized research, and premium access on top of VIP. Griff sets the price once the value has been proved.
+Purpose: add personal and customizable alerts, deeper analytics, personalized research, and premium access on top of VIP.
 
 VIP already includes updates on published picks (section 3.4). VIP+ goes beyond them.
 

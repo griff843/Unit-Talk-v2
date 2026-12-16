@@ -21,7 +21,7 @@
 | Are system picks on? | **No** |
 | Can a capper submit a pick? | Yes, on the deployed Smart Form. It is stored without delivery while the switches are off |
 | Has a real pick gone through? | Yes. Two were delivered to a private channel on 2026-12-12 and settled on 2026-12-13 |
-| Can someone buy a membership? | Not proved. No purchase, trial end or role removal has been checked |
+| Can someone buy a membership? | Not proved in our records. Trial, VIP and VIP+ each have a price set up in Whop, and Trial shares VIP's product. Griff reports that Codex has already tested Whop extensively (2026-12-16; results not located) |
 | Is Unit Talk production-ready? | **No claim is made.** The only test is `docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md` |
 
 The GREEN verdict of 2026-06-25 is history. It must not be quoted as today's readiness.
@@ -45,10 +45,12 @@ changes none.
 
 ## Main blockers to a commercial launch
 
-1. No live data: the safe collection work isn't fully merged or deployed, and the plan and key need Griff.
+1. No live data: the safe collection work isn't fully merged or deployed, its full test on staging
+   (WORK-2026121531) hasn't passed yet, and the plan and key need Griff.
 2. No updates on published picks, no proven injury or lineup source. Game-day thread code exists in the
    previous platform and still has to be ported.
-3. Whop handles member access, but its setup hasn't been checked, and no real trial has been followed to the end.
+3. Whop handles member access and its products are set up. Trial end, buying VIP early and role removal still have to
+   be matched to the tests Griff reports Codex ran. Trial still needs its own product and role.
 4. No public results or capper profiles on the website.
 5. The human-led launch gate is approved by Griff (2026-12-16). Its text follows in its own PR. Until then, the
    old gate applies.

@@ -36,6 +36,9 @@ deliver, monitor, inform, settle, learn. Its main commercial difference is that 
 after publication and tells members what changed. Relevant and verified beats more. No invented causes, no
 made-up insight, no guaranteed outcome, no edge claim without proof.
 
+**What members get.** The research done for them, game-day spaces to share with others, real relationships with
+cappers, and original media. Not just a feed of picks.
+
 **Competitive standard.** Aim to match every materially valuable feature of the leading picks communities, and
 exceed them through pick-aware updates, interactive game-day threads, human expertise, original programming and trustworthy
 results. Not everything is needed first, and we claim nothing without evidence.
@@ -54,7 +57,7 @@ ones are in `plan.md` section 7.
 
 | Area | Direction | Held in |
 | --- | --- | --- |
-| Tiers, trial, entitlements, no withholding | Trial is $1 for seven days with no renewal. VIP is $49.99. Nothing material about a published pick is held back to sell an upgrade | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` |
+| Tiers, trial, entitlements, no withholding | Trial is $1 for seven days with no renewal. VIP is $49.99 a month and VIP+ is $99.99. Nothing material about a published pick is held back to sell an upgrade | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` |
 | Payment, expiry, roles, referrals | Whop's own features first; one owner | `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` |
 | What exists, and competitors | One ledger with evidence. We compete with human-led picks communities, handicapping groups and syndicate-style services | `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` |
 | Media | Original podcasts, live capper discussions, education and recognizable capper brands are a named part of the business. Not a launch requirement | `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` section 2.3 |
