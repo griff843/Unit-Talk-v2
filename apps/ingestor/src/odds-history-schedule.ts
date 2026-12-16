@@ -179,7 +179,7 @@ export class OddsHistorySchedule {
       return true;
     } catch (error) {
       this.warn(`odds history: skipped prices of ${game} not copied, trying again next poll: ${messageOf(error)}`);
-      return false;
+      return true;
     }
   }
 

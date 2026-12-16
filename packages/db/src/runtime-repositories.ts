@@ -6499,7 +6499,6 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       }
 
       const rows = (data ?? [])
-        .filter((row) => !isProviderOpeningPrice(row))
         .sort(compareClosingOffers);
       if (rows.length === 0) continue;
 
