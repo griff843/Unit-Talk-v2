@@ -1,4 +1,4 @@
-import type { SgoUsageBudget } from './sgo-usage-budget.js';
+import { SgoBudgetError, type SgoUsageBudget } from './sgo-usage-budget.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
 import {
   CircuitBreaker,
@@ -240,6 +240,17 @@ export async function ingestLeague(
     }
   };
 
+  let sgoFailed = false;
+  const callSgo = async <R>(breaker: CircuitBreaker<R>, work: () => Promise<R>): Promise<R> => {
+    try {
+      return await breaker.call(work);
+    } catch (error) {
+      // Our own refusal says nothing about whether SGO has recovered.
+      sgoFailed ||= !(error instanceof SgoBudgetError);
+      throw error;
+    }
+  };
+
   try {
     options.quarantineRegistry?.assertAvailable('sgo');
 
@@ -297,7 +308,7 @@ export async function ingestLeague(
           createEmptyFetchResult(snapshotAt),
           options.circuitBreaker,
         );
-      const gameLineResult = await oddsCb.call(gameLineFetchFn);
+      const gameLineResult = await callSgo(oddsCb, gameLineFetchFn);
 
       // Player-prop fetch (UTV2-1275 Wave 1): a SEPARATE request using PLAYER_ID
       // oddID patterns, never Pinnacle-only (Pinnacle carries no player props),
@@ -335,7 +346,7 @@ export async function ingestLeague(
               playerPropOddIdPatterns: propPatterns,
               includeOpenCloseOdds: true,
             });
-          const batchResult = await oddsCb.call(propFetchFn);
+          const batchResult = await callSgo(oddsCb, propFetchFn);
           propResult = propResult
             ? mergeSgoFetchResults(propResult, batchResult)
             : batchResult;
@@ -732,7 +743,7 @@ export async function ingestLeague(
           emptyResults,
           options.circuitBreaker,
         );
-      fetchedResults = await timePhase('resultsFetch', () => resultsCb.call(resultsFetchFn));
+      fetchedResults = await timePhase('resultsFetch', () => callSgo(resultsCb, resultsFetchFn));
       try {
         await archiveRawProviderPayload({
           providerKey: 'sgo',
@@ -756,6 +767,11 @@ export async function ingestLeague(
           `[ingestor] archive fail-open for sgo/${league} results: ${message}`,
         );
       }
+    }
+
+    if (options.quarantineRegistry?.isRecovering('sgo')) {
+      // Every SGO fetch this league needed has worked.
+      options.quarantineRegistry.release('sgo', 'recovered');
     }
 
     const completedResultEvents = fetchedResults.results
@@ -881,12 +897,17 @@ export async function ingestLeague(
       quota,
     };
   } catch (error) {
-    if (error instanceof CircuitOpenError && options.quarantineRegistry) {
+    const circuitOpen = error instanceof CircuitOpenError;
+    // While recovering, one failure is enough to wait again. (WORK-2026121518)
+    if (
+      options.quarantineRegistry &&
+      (circuitOpen || (sgoFailed && options.quarantineRegistry.isRecovering('sgo')))
+    ) {
       const snap = selectCircuitOpenSnapshot(options.circuitBreakers);
-      options.quarantineRegistry.quarantine('sgo', 'circuit_open', {
+      options.quarantineRegistry.quarantine('sgo', circuitOpen ? 'circuit_open' : 'recovery_failed', {
         failureCount: snap?.totalFailures ?? 0,
         league,
-        openedAt: error.openedAt,
+        openedAt: circuitOpen ? error.openedAt : null,
       });
     }
     const failure = classifyProviderIngestionFailure(error, {
