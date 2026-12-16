@@ -79,13 +79,16 @@ function makeProviderOffersRepo(
       return offers;
     },
     // Satisfy interface — unused in these tests
-    upsertBatch: async () => ({ insertedCount: 0, updatedCount: 0, totalProcessed: 0 }),
+    upsertBatch: async () => ({ insertedCount: 0, updatedCount: 0, totalProcessed: 0, historyCount: 0 }),
     stageBatch: async () => ({ stagedCount: 0, duplicateCount: 0, totalProcessed: 0 }),
     mergeStagedCycle: async () => ({ processedCount: 0, mergedCount: 0, duplicateCount: 0 }),
     upsertCycleStatus: async () => cycleStatus,
     getCycleStatus: async () => null,
     listStagedOffers: async () => [],
     findClosingLine: async () => null,
+    getLatestMergedCycleStatus: async () => null,
+    listSavedOffers: async () => [],
+    saveSkippedOffers: async () => ({ saved: 0, tooOld: 0 }),
     findOpeningLine: async () => null,
     findLatestScopedOffer: async () => null,
     listAll: async () => [],
