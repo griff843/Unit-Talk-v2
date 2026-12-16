@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1952",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "d2343fb6d799295bff90e0d72fd58b90bc82eff0",
+    "verified_source_sha": "77850866bb4669f0cd224b2cc6ffe669dfecdd1b",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -77,5 +77,5 @@
     "claimed": false,
     "note": "Documents only. Nothing was deployed."
   },
-  "generated_at": "2026-12-16T21:50:03.542Z"
+  "generated_at": "2026-12-16T21:51:41.762Z"
 }

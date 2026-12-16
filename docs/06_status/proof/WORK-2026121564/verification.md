@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121564
 Tier: T1
 result: pass
-Verified source commit: d2343fb6d799295bff90e0d72fd58b90bc82eff0
+Verified source commit: 77850866bb4669f0cd224b2cc6ffe669dfecdd1b
 Full test suite: NOT RUN on this commit before the PR (runs in PR CI)
 Deploy: NOT RUN
 
@@ -28,7 +28,7 @@ Deploy: NOT RUN
 Command: `git diff --stat` against main at 1962ef07ca87bf4e68f984f5172c774f7214db6c, the eight files only.
 
 ```text
-d2343fb6d799295bff90e0d72fd58b90bc82eff0
+77850866bb4669f0cd224b2cc6ffe669dfecdd1b
 8 files changed, 69 insertions(+), 26 deletions(-)
 WORK-2026121564.patch: OK   (sha256 d641ada887b1451e9438b27695225b83a7dff7132772af549eabbaacdf272d35)
 ```
@@ -77,7 +77,7 @@ system-alignment: verdict=PASS fail=0 warn=0
 
 ### Independent review
 
-The reviewer asked for two changes to the first version: a wider CLV rule, and a statement on win rates from fewer than 50 picks. Both are in. The reviewer then approved the order and this exact patch.
+The reviewer asked for two changes to the first version: a wider CLV rule, and a statement on win rates from fewer than 50 picks. Both are in. The reviewer then approved the order and this exact patch. After that, only the order changed: it records the owner's decision on win rates before 50 settled picks. The eight documents are the same.
 
 ## Verification
 
@@ -85,11 +85,11 @@ The commands and their output are above. **Not run locally:** `pnpm verify`, `pn
 
 ## Runtime Verification
 
-None before the merge, on d2343fb6d799295bff90e0d72fd58b90bc82eff0. This change is documents only. Nothing was deployed, and no staging or production system was read or changed.
+None before the merge, on 77850866bb4669f0cd224b2cc6ffe669dfecdd1b. This change is documents only. Nothing was deployed, and no staging or production system was read or changed.
 
 ## Known limits
 
-- The owner still has to choose how win rates from fewer than 50 picks are shown. This text says they may be published at any size. If the owner chooses otherwise, the text changes before the merge.
+- A record with few picks may show a win rate. The owner decided this on 2026-12-16, in the PM session. The record must show its dates, its number of picks and every loss, and may not claim an edge.
 - The gate asks for a proven injury and lineup source. Public documents of the odds provider don't show confirmed lineups. That condition isn't changed here.
 - Two fixes to CLV are still to be built. Until both are live, no CLV figure may be published.
 
