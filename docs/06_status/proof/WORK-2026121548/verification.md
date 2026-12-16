@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121548
 
-MERGE_SHA: pending merge
+MERGE_SHA: 161045dd28a9d2501db3a70bf7fc2e923371d0d3
 
 Issue: WORK-2026121548
 Tier: T1
@@ -88,5 +88,5 @@ None before the merge, on 6e6a76e671df3b41e6a721bc93deb4b439d59f3b. This change 
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `161045dd28a9d2501db3a70bf7fc2e923371d0d3`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1950

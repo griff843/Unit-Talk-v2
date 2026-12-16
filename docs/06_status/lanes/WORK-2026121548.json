@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121548-founder-reconciliation",
   "branch": "claude/work-2026121548-founder-reconciliation",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "161045dd28a9d2501db3a70bf7fc2e923371d0d3",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1950",
   "files_changed": [],
   "file_scope_lock": [
@@ -57,14 +57,22 @@
     "docs/06_status/proof/WORK-2026121548/evidence.json",
     "docs/06_status/proof/WORK-2026121548/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-16T18:02:42.423Z",
-  "heartbeat_at": "2026-12-16T18:31:57.916Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-16T21:39:17.235Z",
+  "closed_at": "2026-12-16T21:39:17.235Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121548-founder-reconciliation.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-16T21:39:15.374Z",
+      "verdict": "pass",
+      "merge_sha": "161045dd28a9d2501db3a70bf7fc2e923371d0d3",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
