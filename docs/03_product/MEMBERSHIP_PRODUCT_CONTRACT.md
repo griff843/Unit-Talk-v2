@@ -165,7 +165,8 @@ Commercial policy:
 - introductory price: $1
 - **no automatic renewal**: the trial ends by itself and never charges again
 - exact billing, renewal, cancellation, eligibility, and abuse-prevention mechanics are implemented through the approved commerce system and must be disclosed clearly
-- repeat-trial eligibility is not promised and must be governed by an approved policy
+- one trial per person, using whatever limit Whop offers (decided by Griff, 2026-12-16)
+- buying VIP during a trial starts VIP right away, and leftover trial days aren't added (decided by Griff, 2026-12-16)
 
 Entitlements while active:
 

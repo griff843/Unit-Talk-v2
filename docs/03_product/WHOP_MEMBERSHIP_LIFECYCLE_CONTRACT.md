@@ -95,18 +95,23 @@ contact in plain words. The website, Whop and Discord must say the same thing.
 - No refund for part of a month.
 - Billing mistakes and double charges are refunded.
 
-**Open, for Griff:** whether someone can buy a second trial, and what happens to the rest of a trial when
-someone buys VIP early. The trial doesn't go on sale until these are answered, and nothing is promised about
-them before then.
+**Trial rules** (decided by Griff, 2026-12-16):
+
+- One $1 trial per person, using whatever limit Whop offers. We add no tracking code of our own. How well Whop
+  can enforce this is **unverified**, so the Whop setup check covers it (section 7).
+- Buying VIP during a trial starts VIP right away. Leftover trial days aren't added.
+
+The trial doesn't go on sale until the Whop setup check is done and the launch gate is passed.
 
 ## 7. Acceptance
 
 Prove each of these with a real account and Whop's own record. Griff approves any real purchase first.
 
 - [ ] Existing Whop products, prices, roles and referral settings are listed and compared with section 2.
+- [ ] Whop's limit of one trial per person is set, and how well it works is checked and written down.
 - [ ] One $1 test trial, from start to finish: it gives the trial role and full VIP access, with no VIP+ area. After
       seven days Whop removes the role, channels and commands are closed, and there is no second charge.
-- [ ] Buying VIP during a trial leaves no gap in access.
+- [ ] Buying VIP during a trial starts VIP right away and leaves no gap in access.
 - [ ] Someone who leaves Discord and rejoins gets only what they paid for.
 - [ ] An old or extra role gives no paid access. This depends on our Discord setup, not on Whop.
 - [ ] Whop's settings for upgrades, cancellation, failed payments and refunds match sections 3 and 6.

@@ -13,8 +13,9 @@
 
 | Question | Answer on 2026-12-16 |
 |---|---|
-| What is live? | Release `a6c561b5a`, deploy run 47457680698, 2026-12-05 |
-| What is waiting? | Deploy run 49841615876 for `f93394e1e` waits for approval. It isn't live |
+| What is live? | Release `f93394e1e`, promoted 2026-12-16 by deploy run 49841615876. The run then ended **failed** at a late settings check. Nothing was rolled back |
+| Is it healthy? | API, worker and Discord bot: yes, with 0 restarts. The switched-off ingestor keeps restarting (status run 49881659874, 2026-12-16 2:13 PM ET). The fix, WORK-2026121551, is required before the next deploy |
+| Are recaps on? | US Eastern times are live. A Griff-approved test window in the private channel may be open until the Thursday 2026-12-17 11 AM ET recap is checked |
 | Is member delivery on? | **No.** All four pick targets are kill-switched |
 | Is odds collection on? | **No.** New odds last arrived on 2026-06-30 |
 | Are system picks on? | **No** |
@@ -61,7 +62,7 @@ Owners and order: `docs/mission/plan.md` sections 3, 4 and 7.
 | Question | Source |
 |---|---|
 | Shipped code | GitHub `main` |
-| Running release | The newest successful `Deploy` run |
+| Running release | The `Ops — Supervisor Status` workflow. The newest `Deploy` run's job log shows what was promoted, even if the run failed later |
 | Active lanes | `docs/06_status/lanes/*.json`, active statuses only |
 | Readiness measurements | `docs/06_status/readiness/readiness-score.json`, with its own date |
 | Known debt | `docs/06_status/KNOWN_DEBT.md` |

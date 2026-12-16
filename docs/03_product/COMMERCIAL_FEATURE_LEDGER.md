@@ -25,7 +25,8 @@ This ledger grants nothing. It approves no deploy, delivery, provider, spending,
 
 Rules:
 
-- Code on `main` is not deployed. The live release is `a6c561b5a` (deploy run 47457680698, 2026-12-05).
+- Code on `main` is not deployed. The live release is `f93394e1e` (promoted 2026-12-16 by deploy run
+  49841615876, which failed afterwards; see `docs/06_status/CURRENT_STATE.md`).
 - "Deployed" is not "available to members". Only the membership contract's activation states, backed by
   live evidence, decide what may be advertised.
 - Production was not read for this edition. Facts about it come from existing records.
@@ -55,7 +56,7 @@ launch. `Future` has no schedule.
 | Live (in-game) official picks | Trial, VIP, VIP+ | Not built as a pick type | The form badges started games, `BetForm.tsx`. No live label, score or clock is stored, and no start-time check was found on submission | A live label and rule before any live pick is delivered | Later. Check at launch that no unlabelled live pick can go out | Release |
 | Selected free picks | Free | Not built | No Free destination exists in code | Free label and its own destination | Launch | Game day |
 | Complete public settled record | All | Discord `/results` deployed. Website not built | `settlements-query.ts`; `apps/web` pages are static | Settled records on the website, with losses and corrections | Launch | Game day |
-| Daily, weekly and monthly recaps | All | Deployed on the old UTC schedule. The US Eastern version is tested, not deployed | `recap-scheduler.ts`, `recap-service.ts`, `recap-service.test.ts`; PR #1935 | The monthly time in code is 11 AM; the decision is 8 PM ET. Voids aren't counted | Launch | Alerts |
+| Daily, weekly and monthly recaps | All | Deployed with US Eastern times since 2026-12-16. Result of the first live test: not recorded here | `recap-scheduler.ts`, `recap-service.ts`, `recap-service.test.ts`; PR #1935 | The monthly time in code is 11 AM; the decision is 8 PM ET. Voids aren't counted | Launch | Alerts |
 | Discord `/recap` | All | Deployed but **broken** | `apps/discord-bot/src/commands/recap.ts:120` calls `/api/operator/capper-recap`. No route in `apps/api` serves it | Add the route or change the call | Launch | Alerts |
 | Pick, result and recap graphics | All | Tested, and **not connected** to delivery | `packages/presentation-cards`, `cards.test.ts`; PRs #1929, #1932 | Connect them. Text must still post if a card fails | Launch | Game day |
 | Player or team picture on a pick | All | Deployed | `pick-asset-resolver.ts`, `pick-asset-resolver.test.ts`; PR #1848 | None known | Launch | Game day |
@@ -85,6 +86,7 @@ published pick**.
 | Community chat and moderation | By area | Unknown | Discord settings, not code | Check with real member accounts | Launch | Commerce and cappers |
 | Capper discussion and Q&A | Trial, VIP, VIP+ | Unknown | Discord settings | Same check | Launch | Commerce and cappers |
 | Capper-hosted live sessions | VIP+ | Not built | No code or schedule | Hosts, format, frequency, access check | Later | Game day |
+| Original programming: podcast or show, live sessions, highlights | Decided: VIP gets early podcast access and live-event areas; VIP+ gets capper-hosted sessions. Highlights are used for growth. Whether full episodes are public: not decided | Not built | No show, recording or schedule in code. RAS announced a public live YouTube show (section 3.2) | First step: one format, one host, one schedule we can keep | Later. Not a launch requirement | Game day |
 | Dedicated lounge | VIP+ | Not built as its own area | The server design has Strategy Lab | Decide whether Strategy Lab is the lounge | Later | Game day |
 | Contests and giveaways | VIP, and more at VIP+ | Not built | Code search | The applicable rules must be checked first | Later | Commerce and cappers |
 | Education | All; full library from Trial up | Not built in code. Discord content unknown | Website copy only | Owner and first lessons | Later. Basic help is Launch | Game day |
@@ -97,7 +99,7 @@ All rows belong to `Commerce and cappers`, and all are `Launch`.
 | Capability | State | Evidence | Gap |
 | --- | --- | --- | --- |
 | Whop products, prices and roles | Unknown | Set up in Whop, outside the repository. **Whop owns** checkout, billing, renewal, cancellation, trial end, and adding and removing the Discord role | Read-only check of the setup, with Griff |
-| Checkout link on the website | Tested, off by default | `apps/web/src/lib/site-config.ts`, `site-config.test.ts`; PR #1772 | Turn on only after the purchase path is proved |
+| Checkout link on the website | Deployed, off by default | `apps/web/src/lib/site-config.ts`, `site-config.test.ts`; PR #1772 | Turn on only after the purchase path is proved |
 | $1 seven-day trial with no renewal | Unknown in Whop | Whop's job. No Whop code exists here, and none is needed | One end-to-end check before launch: a real trial gets its role, loses it after seven days and isn't charged again |
 | Role changes copied to our records | Deployed | `member-tier-sync-handler.ts`, `discord-bot-foundation.test.ts` | None for access: our commands read the Discord role, not this copy |
 | Our own trial clock and hourly expiry job | Deployed, **candidate to retire** | `apps/api/src/trial-expiry-service.ts`; `computeTrialEffectiveUntil` in `apps/api/src/routes/member-tiers.ts:107`; the `trial-expiry` job in `apps/api/src/index.ts:61` | It repeats Whop's job. Retire it in its own change, so that two systems never manage one membership |
@@ -213,10 +215,10 @@ proposed for PM review. They are product measures, not new gates.
 | Written analysis | GameScript with every pick. ParlayScience, Cook The Books, Pick City and Official Picks in general; ToTheMoon on its top tier | RAS newsletter. Some Cook The Books buyers mention reasons with picks | Understands the pick | Not built | Match | Launch | Commerce and cappers | Every official pick has a reason its capper approved |
 | Live picks | Cook The Books, Official Picks | Unknown | Bets during games | Not built | Defer | Later | Release | Live label, time and price stored before any is sent |
 | Community and access to cappers | All but RAS describe a community | Member counts only | Belonging, and answers from cappers | Unknown until live Discord is checked | Match | Launch | Commerce and cappers | Real member accounts see the right areas, and questions reach the capper |
-| Live audio or video sessions | RAS announced a live YouTube show | Announcement only | Hears cappers think aloud | Not built | Exceed | Later | Game day | The agreed schedule is kept |
+| Original programming: podcast or show, live sessions | RAS announced a public live YouTube show | Announcement only | Hears cappers think aloud | Not built | Exceed | Later | Game day | The agreed schedule is kept |
 | Education | GameScript articles, RAS guide, Cook The Books library | The RAS guide and GameScript index are public. Cook The Books' "University" is marked as coming soon | Bets more sensibly | Not built | Match the basics | Later | Game day | A short public starter guide |
 | Graphics | Cook The Books cheat sheets | Win images at GoldBoys and ToTheMoon | Easy to read and share | Tested, not connected | Exceed, with losses shown too | Launch | Game day | Every supported pick, result and recap renders; text still posts if a card fails |
-| Recaps | GameScript: a weekly email with its results. Cook The Books posts its record in Discord. RAS grades plays automatically in its app | RAS record updates that include losses | Sees results without searching | Deployed on the old schedule | Exceed | Launch | Alerts | Each recap posts once, at its time, with totals that match our records |
+| Recaps | GameScript: a weekly email with its results. Cook The Books posts its record in Discord. RAS grades plays automatically in its app | RAS record updates that include losses | Sees results without searching | Deployed with US Eastern times | Exceed | Launch | Alerts | Each recap posts once, at its time, with totals that match our records |
 | Trial and price | GameScript: $1, shown as 3 days on its site and 7 in the App Store. GoldBoys' terms say no trial | GoldBoys $60 a month, House of Stimms $49.99, GameScript $100, ParlayScience $30 for two weeks. RAS sells by season | Low-risk start | $1 for seven days, unproved | Match, with no automatic renewal | Launch | Commerce and cappers | [Whop contract](WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md) section 7 |
 | Refund terms | RAS: the undelivered part is refundable at any time. GoldBoys, GameScript and ToTheMoon's platform: mostly non-refundable | Public terms for those four; unknown for the rest | Knows the risk | Decided 2026-12-16, not yet published | Match RAS for clarity | Launch | Commerce and cappers | Plain terms shown before payment |
 | Support | Contact route at all ten | Links visible, not used | Problems get fixed | Unknown | Match | Launch | Commerce and cappers | A test request is answered by a named person |

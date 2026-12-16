@@ -18,7 +18,7 @@ governed exclusively by `docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md`
 ## Founder direction — 2026-12-16
 
 Griff's decisions, recorded in GitHub issue #1747 (comments 7778656018, 7778728486, 7778790021, 7778848931
-and 7778896269). They take effect here when Griff approves this merge. **Where this section is more
+and 7778896269), and in the PM session the same day. They take effect here when Griff approves this merge. **Where this section is more
 specific about what we are building or the current goal, it governs.** The 2026-10-13 "Current
 intent" below no longer sets the current goal, and the Codex Discord program in its item 7 is replaced by
 `plan.md` section 3. **Everything else below stays in force**, including:
@@ -30,10 +30,15 @@ intent" below no longer sets the current goal, and the Codex Discord program in 
 - Real Track Only picks are judged by quantity and truthful reconciliation, never by a calendar.
 - Reserved decisions, the operating model and stop conditions.
 
-**The business.** Unit Talk is a human-led sports intelligence business. The path is: discover, validate,
+**The business.** Unit Talk is a premium, human-led sports intelligence **and media** company, not only a picks
+service. The path is: discover, validate,
 deliver, monitor, inform, settle, learn. Its main commercial difference is that it keeps watching a pick
 after publication and tells members what changed. Relevant and verified beats more. No invented causes, no
 made-up insight, no guaranteed outcome, no edge claim without proof.
+
+**Competitive standard.** Aim to match every materially valuable feature of the leading picks communities, and
+exceed them through pick-aware updates, interactive game-day threads, human expertise, original programming and trustworthy
+results. Not everything is needed first, and we claim nothing without evidence.
 
 **The first commercial launch** needs live sports data, automated grading, reliable delivery, updates on
 published picks, transparent performance, professional graphics and recaps, the membership lifecycle and
@@ -52,12 +57,13 @@ ones are in `plan.md` section 7.
 | Tiers, trial, entitlements, no withholding | Trial is $1 for seven days with no renewal. VIP is $49.99. Nothing material about a published pick is held back to sell an upgrade | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` |
 | Payment, expiry, roles, referrals | Whop's own features first; one owner | `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` |
 | What exists, and competitors | One ledger with evidence. We compete with human-led picks communities, handicapping groups and syndicate-style services | `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` |
+| Media | Original podcasts, live capper discussions, education and recognizable capper brands are a named part of the business. Not a launch requirement | `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` section 2.3 |
 | Discord and game-day threads | Discord is the main community and delivery surface | `docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md` |
 | Website | Brand, offers, verified records, capper profiles, education | Membership contract, section 8 |
 | Cappers submitting picks | Trusted cappers publish directly through a standalone mobile Smart Form | `docs/03_product/smart-form/intent.md` |
 | Capper program | Application, verified performance, probation. Pay is never based only on volume or short-term wins | `docs/05_operations/T1_CAPPER_ONBOARDING_CONTRACT.md` section 8 |
 | Recaps | Daily 11 AM, weekly Monday 6 PM, monthly on the 1st at 8 PM, US Eastern | `docs/05_operations/RECAP_CONTRACT.md` |
-| Command Center and research | Private and owner-only at first. Separate from the Agent-OS dashboard | `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` |
+| Command Center and research | Private and owner-only at first. For our own use, it aims to be comparable to Props.Cash and Outlier. Its models support human decisions and improve through verified results. Separate from the Agent-OS dashboard | `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` |
 | Models | Improve today's models and test challengers. Griff approves each official model pick. **Only Griff** may ever allow limited autonomous publication. No pick quota | `docs/05_operations/MODELING_SEQUENCE.md` |
 
 **Data and architecture.** One canonical data foundation. One primary provider, with supplements only where
