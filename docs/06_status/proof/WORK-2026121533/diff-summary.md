@@ -1,12 +1,18 @@
 # Diff summary: WORK-2026121533
 
-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
-> and why. Until then this file records nothing.
+Two migrations with their rollbacks, and their entries in the generated types. No application code changes.
 
 | File | Change |
 |---|---|
+| `supabase/migrations/20261021090000_work_2026121533_ingest_database_bytes.sql` | New read-only function that returns the database size. Only `service_role` can call it |
+| `db/migrations-rollback/20261021090000_work_2026121533_ingest_database_bytes.down.sql` | Drops that function, and refuses if this migration didn't create it |
+| `supabase/migrations/20261021100000_work_2026121536_offer_history_forward_provisioner.sql` | New function that creates missing daily odds-history partitions, the next 60 days of them, and a daily job. The two old drop functions now refuse |
+| `db/migrations-rollback/20261021100000_work_2026121536_offer_history_forward_provisioner.down.sql` | Removes the job and the new function, restores the two old ones, and drops only empty new partitions |
+| `packages/db/src/database.types.ts` | One entry for each new function |
+| `.ops/work/WORK-2026121533.md` | The work order |
 
 ## SHA Binding
 
+Verified source commit: 7a8f4ca194900b854f324d23e7ad002cd4daef00
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1946

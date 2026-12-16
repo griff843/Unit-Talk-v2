@@ -1,0 +1,97 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121533",
+  "tier": "T1",
+  "lane_type": "migration",
+  "proof_profile": "migration",
+  "status": "ready_for_review",
+  "pr_number": 1946,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1946",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "7a8f4ca194900b854f324d23e7ad002cd4daef00",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "source_sha256": {
+    "supabase/migrations/20261021090000_work_2026121533_ingest_database_bytes.sql": "51378668c73f6a1d5d29e7936406833f9fb0d08f922d6866c86c0560dc9c6b3b",
+    "supabase/migrations/20261021100000_work_2026121536_offer_history_forward_provisioner.sql": "cb17679adfdf0c25068accae836ef905576b86e7b0f133f8586c9d0e5ccbfd60",
+    "db/migrations-rollback/20261021090000_work_2026121533_ingest_database_bytes.down.sql": "6d30656991c5d022ba730778c37e4ea9a21713748e3f803078e9b92f5e9e0c0e",
+    "db/migrations-rollback/20261021100000_work_2026121536_offer_history_forward_provisioner.down.sql": "b637d0c2920f61e434a2a41f437bfefa7cadd3754ad2a453ecbde2f40471679b",
+    "packages/db/src/database.types.ts": "e8b8d862a186e1606ed036a936c7e19fbdf21aa1b0bc75fd5c25a28197962bd9"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "7a8f4ca194900b854f324d23e7ad002cd4daef00",
+    "command": "pnpm verify",
+    "run": 49787441796,
+    "job": 153388247807,
+    "note": "Ran in PR CI, not locally."
+  },
+  "runtime_proof": {
+    "status": "PASS",
+    "head": "7a8f4ca194900b854f324d23e7ad002cd4daef00",
+    "note": "Neither migration has been applied to hosted staging or production.",
+    "precondition_drill": {
+      "result": "PASS",
+      "run": 49787441661,
+      "job": 153386037634,
+      "workflow": "migration-reversibility-gate / Fail-closed precondition drill (scratch Postgres)",
+      "cases": [
+        "refuses when public.ingest_database_bytes() pre-exists (42723), with no DDL run",
+        "public.ingest_database_bytes(): applies on an empty scratch schema",
+        "refuses when public.provision_provider_offer_history_forward(date, integer) pre-exists (42723), with no DDL run",
+        "public.provision_provider_offer_history_forward(date, integer): applies on an empty scratch schema"
+      ]
+    },
+    "schema_roundtrip_drill": {
+      "result": "PASS",
+      "run": 49787441661,
+      "job": 153386037421,
+      "workflow": "migration-reversibility-gate / Schema round-trip drill (scratch Postgres — all new migrations)",
+      "detail": "apply, rollback and reapply converge for both migrations"
+    },
+    "writable_db_proof_staging": {
+      "result": "PASS",
+      "run": 49787436497,
+      "job": 153386033628,
+      "workflow": "Staging DB Proof / Writable DB proof (staging only)",
+      "event": "workflow_dispatch",
+      "target": "xskgrzbteyqdufktjrjx",
+      "detail": "The existing suites pass on hosted staging with this commit. Staging does not have these two migrations, and this run does not apply them."
+    },
+    "live_schema_parity": {
+      "result": "PASS",
+      "run": 49787441693,
+      "job": 153386083272,
+      "workflow": "Live Schema Parity / Live Schema Parity",
+      "detail": "Read-only comparison of tables and columns. Functions and daily partitions are not compared, so this says nothing about whether production has these migrations."
+    },
+    "both_migrations_together": {
+      "result": "PASS",
+      "where": "local throwaway postgres:16 container, no network",
+      "criteria": [
+        "AC6",
+        "AC7"
+      ],
+      "output": "verification.md"
+    },
+    "production_like_row_security": {
+      "result": "PASS",
+      "where": "local throwaway supabase/postgres 17.11.0.018 container, no network",
+      "output": "verification.md"
+    }
+  },
+  "not_covered": [
+    "No live-DB test in this PR: \"Require live-DB proof for runtime changes\" stays red by PM decision",
+    "Hosted staging and production: neither migration is applied",
+    "Catalog checks run after the staging apply",
+    "Hosted staging is not set up like production here, so it cannot show row security on new partitions or the daily job"
+  ],
+  "independent_review": {
+    "by": "aos-workforce",
+    "patch_sha256": "fc2965d310a77917f87f7228405361d1e8f27d7708bd23ef090cb0e12a965d78",
+    "verdict": "approved"
+  },
+  "generated_at": "2026-12-16T12:20:29.545Z"
+}
