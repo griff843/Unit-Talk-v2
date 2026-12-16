@@ -1881,3 +1881,21 @@ test('real database: one lock holder, a count and a stop that survive a restart'
   assert.equal(audit.error, null);
   assert.deepEqual(audit.data, [{ status: 'failed' }], 'one audit row for the stop');
 });
+
+test('real database: the ingestor reads the database size through the API', { skip: liveSkip, timeout: 30_000 }, async () => {
+  const realFetch = globalThis.fetch;
+  const answers: Array<[string, number, string]> = [];
+  globalThis.fetch = async (input, init) => {
+    const response = await realFetch(input, init);
+    answers.push([new URL(String(input)).pathname, response.status, await response.clone().text()]);
+    return response;
+  };
+  try {
+    const bytes = await createDatabaseSizeReader(createServiceRoleDatabaseConnectionConfig(loadEnvironment()))();
+    // An empty database already takes several million bytes.
+    assert.ok(Number.isSafeInteger(bytes) && (bytes as number) > 1_000_000, `not a size in bytes: ${String(bytes)}`);
+    assert.deepEqual(answers, [['/rest/v1/rpc/ingest_database_bytes', 200, String(bytes)]], 'the size is the answer of the database');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
