@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
 import type { RawPayloadInsert, RawPayloadRecord, RawPayloadRepository } from '@unit-talk/db';
 
 import {
   archiveRawProviderPayload,
+  SPOOL_MAX_BYTES,
+  SPOOL_MAX_FILES,
   shouldBlockOnArchiveFailure,
 } from './raw-provider-payload-archive.js';
 import { ArchiveWriteTimeoutError } from './archive-payload-guard.js';
@@ -206,3 +209,147 @@ test('UTV2-1294: a hung archive insert is bounded by the write timeout (cannot c
   await new Promise((resolve) => setTimeout(resolve, 60));
 });
 
+
+// ── WORK-2026121520: the saved reply files can never fill the host's disk ────
+
+function spoolFixture(t: TestContext) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ut-spool-limit-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const warnings: string[] = [];
+  const repo = new InMemoryRawPayloadRepository();
+  return {
+    dir,
+    repo,
+    warnings,
+    /** An existing file of this size, saved this many minutes ago. Sparse, so it takes no real space. */
+    old(relative: string, bytes: number, minutesAgo: number) {
+      const file = path.join(dir, relative);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '');
+      fs.truncateSync(file, bytes);
+      const at = new Date(Date.now() - minutesAgo * 60_000);
+      fs.utimesSync(file, at, at);
+      return file;
+    },
+    save(bytes: number, spoolLimits?: { maxBytes: number; maxFiles: number }) {
+      return archiveRawProviderPayload({
+        providerKey: 'sgo',
+        league: 'NBA',
+        runId: 'run-new',
+        snapshotAt: '2026-12-16T03:00:00.000Z',
+        kind: 'odds',
+        payload: [],
+        rawBody: 'x'.repeat(bytes - 1),
+        spoolDir: dir,
+        rawPayloadsRepository: repo,
+        logger: { warn: (message) => warnings.push(message) },
+        ...(spoolLimits ? { spoolLimits } : {}),
+      });
+    },
+  };
+}
+
+const spoolName = (run: string, kind = 'odds') => `${run}-${kind}-2026-12-15T00-00-00-000Z.json`;
+
+test('WORK-2026121520: the oldest saved replies go first, whatever their league or provider, and only as many as needed', async (t) => {
+  const spool = spoolFixture(t);
+  const newest = spool.old(`sgo/NBA/${spoolName('a')}`, 400, 1);
+  const oldest = spool.old(`sgo/NBA/${spoolName('z')}`, 400, 30);
+  const second = spool.old(`odds-api/MLB/${spoolName('b', 'results')}`, 400, 20);
+  const third = spool.old(`sgo/NFL/${spoolName('c')}`, 400, 10);
+
+  const result = await spool.save(200, { maxBytes: 1_000, maxFiles: 100 });
+
+  assert.deepEqual([oldest, second, third, newest].map((file) => fs.existsSync(file)), [false, false, true, true]);
+  assert.ok(result.archivePath && fs.statSync(result.archivePath).size === 200);
+  assert.deepEqual(spool.warnings, []);
+});
+
+test('WORK-2026121520: the number of saved replies is limited too', async (t) => {
+  const spool = spoolFixture(t);
+  const files = [5, 4, 3].map((age) => spool.old(`sgo/NBA/${spoolName(`r${age}`)}`, 1, age));
+  const result = await spool.save(10, { maxBytes: 1_000, maxFiles: 3 });
+  assert.deepEqual(files.map((file) => fs.existsSync(file)), [false, true, true]);
+  assert.ok(result.archivePath && fs.existsSync(result.archivePath));
+});
+
+test('WORK-2026121520: with no setting at all, the limits are 5 GB and 10,000 files', async (t) => {
+  assert.equal(SPOOL_MAX_BYTES, 5_000_000_000);
+  assert.equal(SPOOL_MAX_FILES, 10_000);
+  const spool = spoolFixture(t);
+  const kept = spool.old(`sgo/NBA/${spoolName('kept')}`, SPOOL_MAX_BYTES - 1_000, 1);
+  const dropped = spool.old(`sgo/NBA/${spoolName('dropped')}`, 901, 2);
+  assert.ok((await spool.save(100)).archivePath);
+  assert.deepEqual([fs.existsSync(kept), fs.existsSync(dropped)], [true, false]);
+});
+
+test('WORK-2026121520: when an old reply cannot be deleted, nothing more is saved and ingestion carries on', async (t) => {
+  const spool = spoolFixture(t);
+  const stuck = spool.old(`sgo/NFL/${spoolName('stuck')}`, 900, 5);
+  t.mock.method(fs.promises, 'unlink', async () => {
+    throw new Error('EACCES: simulated');
+  });
+
+  const result = await spool.save(200, { maxBytes: 1_000, maxFiles: 100 });
+
+  assert.equal(result.archivePath, null);
+  assert.equal(spool.repo.inserted.length, 1, 'the database copy is still written');
+  assert.ok(fs.existsSync(stuck));
+  assert.deepEqual(fs.readdirSync(path.join(spool.dir, 'sgo/NBA')), [], 'no new file');
+  assert.equal(spool.warnings.length, 1);
+  assert.match(spool.warnings[0]!, /reply file not saved for sgo\/NBA\/odds: EACCES/);
+});
+
+test('WORK-2026121520: a write that fails part-way leaves no file behind and ingestion carries on', async (t) => {
+  const spool = spoolFixture(t);
+  t.mock.method(fs.promises, 'writeFile', async (file: string) => {
+    fs.writeFileSync(file, 'partial');
+    throw new Error('ENOSPC: simulated');
+  });
+
+  const result = await spool.save(200);
+
+  assert.equal(result.archivePath, null);
+  assert.equal(spool.repo.inserted.length, 1);
+  assert.deepEqual(fs.readdirSync(path.join(spool.dir, 'sgo/NBA')), []);
+  assert.match(spool.warnings.join(), /ENOSPC/);
+});
+
+test('WORK-2026121520: a reply larger than the whole limit is not saved and deletes nothing', async (t) => {
+  const spool = spoolFixture(t);
+  const existing = spool.old(`sgo/NBA/${spoolName('a')}`, 400, 5);
+  const result = await spool.save(1_001, { maxBytes: 1_000, maxFiles: 100 });
+  assert.equal(result.archivePath, null);
+  assert.ok(fs.existsSync(existing));
+});
+
+test('WORK-2026121520: only files this module named are ever deleted', async (t) => {
+  const spool = spoolFixture(t);
+  const other = [
+    spool.old('sgo/NBA/notes.json', 5_000, 60),
+    spool.old('package.json', 5_000, 60),
+    spool.old(`sgo/NBA/${spoolName('a')}.bak`, 5_000, 60),
+  ];
+  assert.ok((await spool.save(200, { maxBytes: 1_000, maxFiles: 1 })).archivePath);
+  assert.ok(other.every((file) => fs.existsSync(file)));
+});
+
+test('WORK-2026121520: a failed save is logged even when the caller passes no logger', async (t) => {
+  const spool = spoolFixture(t);
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  t.mock.method(fs.promises, 'writeFile', async () => {
+    throw new Error('ENOSPC: simulated');
+  });
+  await archiveRawProviderPayload({
+    providerKey: 'sgo',
+    league: 'NBA',
+    runId: 'run-new',
+    snapshotAt: '2026-12-16T03:00:00.000Z',
+    kind: 'results',
+    payload: [],
+    spoolDir: spool.dir,
+    rawPayloadsRepository: spool.repo,
+  });
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /reply file not saved for sgo\/NBA\/results: ENOSPC/);
+});

@@ -14,6 +14,17 @@ import {
   withArchiveWriteTimeout,
 } from './archive-payload-guard.js';
 
+/**
+ * The most the saved reply files may take up, together. They sit on the production host's own disk,
+ * next to the API and worker, and nothing else deletes them between deploys. (WORK-2026121520)
+ */
+export const SPOOL_MAX_BYTES = 5_000_000_000;
+/** Every save lists the files, so a long run of small ones is limited by number. */
+export const SPOOL_MAX_FILES = 10_000;
+
+/** Only files named the way this module names them are ever counted or deleted. */
+const SPOOL_FILE_NAME = /-(?:odds|results)-\d{4}-\d{2}-\d{2}T[\dZ-]+\.json$/;
+
 export interface ArchiveLogger {
   warn?: (message: string, meta?: Record<string, unknown>) => void;
 }
@@ -35,6 +46,8 @@ export interface RawProviderPayloadArchiveInput {
   maxPayloadBytes?: number;
   /** Override the per-write timeout (defaults to env / 5 s). */
   writeTimeoutMs?: number;
+  /** Override the limits on the saved reply files (for tests). */
+  spoolLimits?: { maxBytes: number; maxFiles: number };
   logger?: ArchiveLogger;
 }
 
@@ -49,6 +62,37 @@ export interface RawProviderPayloadArchiveResult {
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+/** Deletes the oldest files until one more fits. Throws when it cannot, so the caller saves nothing. */
+async function makeRoomInSpool(
+  spoolDir: string,
+  incomingBytes: number,
+  limits: { maxBytes: number; maxFiles: number },
+): Promise<void> {
+  if (incomingBytes > limits.maxBytes) {
+    throw new Error(`reply of ${incomingBytes}B is larger than the ${limits.maxBytes}B limit`);
+  }
+  const files: { file: string; bytes: number; savedAt: number }[] = [];
+  for (const entry of await fs.promises.readdir(spoolDir, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile() && SPOOL_FILE_NAME.test(entry.name)) {
+      const file = path.join(entry.parentPath, entry.name);
+      const stat = await fs.promises.lstat(file);
+      files.push({ file, bytes: stat.size, savedAt: stat.mtimeMs });
+    }
+  }
+  files.sort((a, b) => a.savedAt - b.savedAt);
+
+  let totalBytes = files.reduce((sum, { bytes }) => sum + bytes, 0);
+  let count = files.length;
+  for (const { file, bytes } of files) {
+    if (totalBytes + incomingBytes <= limits.maxBytes && count < limits.maxFiles) {
+      return;
+    }
+    await fs.promises.unlink(file);
+    totalBytes -= bytes;
+    count -= 1;
+  }
 }
 
 export async function archiveRawProviderPayload(
@@ -123,10 +167,25 @@ export async function archiveRawProviderPayload(
     const stamp = input.snapshotAt.replace(/[:.]/g, '-');
     const dir = path.join(input.spoolDir, input.providerKey, input.league);
     await fs.promises.mkdir(dir, { recursive: true });
+    const body = `${serialized}\n`;
+    await makeRoomInSpool(
+      input.spoolDir,
+      Buffer.byteLength(body),
+      input.spoolLimits ?? { maxBytes: SPOOL_MAX_BYTES, maxFiles: SPOOL_MAX_FILES },
+    );
     archivePath = path.join(dir, `${input.runId}-${input.kind}-${stamp}.json`);
-    await fs.promises.writeFile(archivePath, `${serialized}\n`, 'utf8');
-  } catch {
+    await fs.promises.writeFile(archivePath, body, 'utf8');
+  } catch (error) {
+    if (archivePath) {
+      // A full disk leaves a partial file behind.
+      await fs.promises.rm(archivePath, { force: true }).catch(() => undefined);
+    }
     archivePath = null;
+    // Not every caller passes a logger, and this must never be silent.
+    (input.logger ?? console).warn?.(
+      `[ingestor] reply file not saved for ${input.providerKey}/${input.league}/${input.kind}: ` +
+        (error instanceof Error ? error.message : String(error)),
+    );
   }
 
   return {
