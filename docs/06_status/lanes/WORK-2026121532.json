@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121532-lane-close-skips-staging-proof",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1942",
   "files_changed": [],
   "file_scope_lock": [
     ".github/workflows/ci.yml",
@@ -26,9 +26,9 @@
     "docs/06_status/proof/WORK-2026121532/evidence.json",
     "docs/06_status/proof/WORK-2026121532/verification.md"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-16T00:26:48.197Z",
-  "heartbeat_at": "2026-12-16T00:26:48.197Z",
+  "heartbeat_at": "2026-12-16T01:14:06.327Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121532-lane-close-skips-staging-proof.json",
