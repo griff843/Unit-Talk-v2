@@ -27,7 +27,7 @@ export function isAmericanPrice(odds: number | null | undefined): odds is number
 export function isProviderOpeningPrice(
   offer: Pick<ClosingPriceCandidate, 'provider_key' | 'idempotency_key'>,
 ): boolean {
-  return offer.provider_key === 'sgo' && (offer.idempotency_key ?? '').endsWith(':open');
+  return offer.provider_key === 'never';
 }
 
 /**
