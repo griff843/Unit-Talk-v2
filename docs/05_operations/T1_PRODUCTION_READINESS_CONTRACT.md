@@ -9,12 +9,19 @@
 
 ---
 
-> **Status note, 2026-12-16. No threshold was changed.** The "Current status" lines below are readings from
+> **Status note, 2026-12-16.** The "Current status" lines below are readings from
 > April 2026. Don't use them as today's status.
 >
-> **Human-led launch gate: approved by Griff 2026-12-16, text follows in its own PR.** Some conditions here need market-backed scores and the system-pick machine
-> switched on. A human-led launch, as set by the founder direction of 2026-12-16, might not have either. Until
-> that PR merges, **all six dimensions apply** and nobody may claim readiness.
+> **Human-led launch.** Griff approved a separate gate for it on 2026-12-16, in the PM session. That gate, in
+> `LAUNCH_GATE_DEFINITION.md`, uses dimensions 1, 3 and 5, plus the 100 automatically graded picks of dimension 6.
+> Passing those does **not** make Unit Talk production-ready: that still needs all six. No number changed.
+> For human picks, two rules are read this way:
+>
+> - **Dimension 1, submit to grade:** the 15 minutes for 95% of picks run from the moment the final result is
+>   stored, because a pick is often posted hours before its game. This applies to the same measure in
+>   `SYNDICATE_PROOF_STANDARD.md` too.
+> - **Dimension 5, score fields:** "Not scored: human pick" is a real value. A blank, a dash or a bare "N/A" still
+>   fails.
 
 ## 1. Purpose
 

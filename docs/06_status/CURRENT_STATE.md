@@ -37,9 +37,9 @@ changes none.
 |---|---|---|
 | P1 Truth Convergence | `ACTIVE_CERTIFIED` | The re-certification date, 2026-08-25, has passed. No record of a re-certification was found for this edition |
 | P2 Governance Convergence | `ACTIVE_CERTIFIED` | |
-| P3 Decision Integrity Convergence | `ACTIVE_NOT_CERTIFIED` | No edge, CLV or ROI claim is allowed |
+| P3 Decision Integrity Convergence | `ACTIVE_NOT_CERTIFIED` | No edge claim is allowed. Past results may be published as facts, under the rules in the launch gate |
 | P4 Execution & Economic Truth Convergence | `CONDITIONAL_NOT_CERTIFIED` | |
-| P5 Institutional Runtime Convergence | `FROZEN_NOT_CERTIFIED` | The launch gate ties customer payments to this. Griff approved a human-led launch gate on 2026-12-16; its text follows in its own PR |
+| P5 Institutional Runtime Convergence | `FROZEN_NOT_CERTIFIED` | Covers holding, betting or investing a customer's money. Membership payments need the human-led launch gate and Griff's approval instead |
 
 ---
 
@@ -52,8 +52,7 @@ changes none.
 3. Whop handles member access and its products are set up. Trial end, buying VIP early and role removal still have to
    be matched to the tests Griff reports Codex ran. Trial still needs its own product and role.
 4. No public results or capper profiles on the website.
-5. The human-led launch gate is approved by Griff (2026-12-16). Its text follows in its own PR. Until then, the
-   old gate applies.
+5. The human-led launch gate hasn't been passed. It is in `docs/05_operations/LAUNCH_GATE_DEFINITION.md`.
 
 Owners and order: `docs/mission/plan.md` sections 3, 4 and 7.
 
