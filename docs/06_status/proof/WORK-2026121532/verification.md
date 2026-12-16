@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121532
 
-MERGE_SHA: N/A
+MERGE_SHA: pending merge
 
 Issue: WORK-2026121532
 Tier: T1
@@ -108,7 +108,9 @@ exit 0 | production-credential-guard.test.ts       (tests 37, pass 37, fail 0, s
 exit 0 | ephemeral-proof.test.ts, workflow.test.ts (tests 46, pass 46, fail 0, skipped 0)
 ```
 
-There was no single passing local run of the whole command. CI's `verify` job runs it in full on the pull request. `pnpm verify` and the live-database suites were not run locally.
+There was no single passing local run of the whole command. These runs were in the lane worktree, beside a `local.env` with staging credentials; they should have been in a copy without one. Every real-database test skipped, and the logs show no contact with a hosted service, but logs alone can't rule it out.
+
+CI's `verify` job ran the whole command on 927877e769c991278bc4e41ee412ffd9f7760525 and passed, with all four temporary-database jobs: https://github.com/griff843/Unit-Talk-v2/actions/runs/49690917323, attempt 3. Attempt 1 failed on `apps/api/src/t1-proof-risk-score.test.ts`, which that job runs from the live release's code. It is a known flaky test. The most likely cause, not confirmed, is the unordered score comparison since fixed on `main`. Attempt 2 reran only the failed jobs, and `verify` could not find the other jobs' files. `pnpm verify` and the live-database suites were not run locally.
 
 ```text
 $ npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
@@ -119,3 +121,8 @@ Rules matched: (none)
 ## Runtime Verification
 
 No application, worker, database schema or delivery code changed. SHA 24dafa7956f38cd057dd2277b6287cf792978deb. The workflow change only takes effect on pushes to `main`, so it is checked there after the merge: this lane's merge commit must run the full staging proof, and the first later close whose product proof has finished must skip it.
+
+## Merge SHA Binding
+
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1942
+Merge SHA: pending merge
