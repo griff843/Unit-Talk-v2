@@ -7,7 +7,7 @@
   "status": "in_progress",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "945550b6fdfdb68c38594ad639b775459cb2c707",
+    "verified_source_sha": "7b741592f2e7164bcaf7b79a57bc8bf180b464a6",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },

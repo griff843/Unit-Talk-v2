@@ -6,8 +6,8 @@ Issue: WORK-2026121531
 Tier: T2
 Lane type: verification
 Branch: claude/work-2026121531-sgo-journey-proof
-Verified source SHA: 945550b6fdfdb68c38594ad639b775459cb2c707 (later commits touch only this proof directory and the lane manifest)
-Disposable database: NOT RUN YET (runs in pull request CI)
+Verified source SHA: 7b741592f2e7164bcaf7b79a57bc8bf180b464a6 (later commits touch only this proof directory and the lane manifest)
+Disposable database: first run on 945550b6fdfdb68c38594ad639b775459cb2c707, 21 of 22 passed on both legs. The failing test trusted a count that is wrong on a repeat (`validation-report.md`, finding 5). Fixed in the verified source SHA. The rerun is in this pull request's CI.
 Hosted staging: NOT RUN (runs on `main` after the merge)
 Status: **not complete.** Objectives 4 and 9 are on hold.
 
@@ -19,7 +19,8 @@ Fixture odds now go through the real ingestion code, are read back from the data
 
 - [x] Open and close prices are stored with their own lines. A total without its historical line stores neither, and moneylines store no line.
 - [x] Each market has one opener, and an identical second run adds nothing. A backfill never invents an opener.
-- [x] CLV matches a sum done by hand from the stored closing price. An opening price alone gives no CLV.
+- [x] The size of CLV matches a sum done by hand from the stored closing price. An opening price alone gives no CLV.
+- [ ] **PRODUCT FAULT: the sign of CLV is reversed, and the line is ignored.** See `validation-report.md`, findings 3 and 4.
 - [x] A page over our own limit is never requested, and the next cycle waits.
 - [x] An abort part-way leaves no event and no price.
 - [x] A pick for another date does not settle.
@@ -94,10 +95,12 @@ No pg_cron on staging, so no daily job was created there.
 
 ## Verification
 
-Run on 945550b6fdfdb68c38594ad639b775459cb2c707, in a separate clone with no `local.env`.
+Run on 7b741592f2e7164bcaf7b79a57bc8bf180b464a6, in a separate clone with no `local.env`.
 
 ```text
 every step of pnpm verify:static except env:check   exit 0
+  (this includes pnpm type-check, pnpm build and pnpm test)
+npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD   PASS, rules matched: none
 ```
 
 `env:check` was left out because it fails without a `local.env`, and local test runs here must not have one. A first run of the whole command stopped at that step. CI `verify` runs it.

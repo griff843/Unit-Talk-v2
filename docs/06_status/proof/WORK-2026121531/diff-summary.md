@@ -15,5 +15,5 @@ No `apps/**` or `packages/**` source changed. No suite, migration or workflow wa
 ## SHA Binding
 
 Merge SHA: pending merge
-Verified source SHA: 945550b6fdfdb68c38594ad639b775459cb2c707
+Verified source SHA: 7b741592f2e7164bcaf7b79a57bc8bf180b464a6
 PR: pending

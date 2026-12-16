@@ -1,12 +1,14 @@
 # Validation report: WORK-2026121531
 
+MERGE_SHA: pending merge
+
 Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 and 9 are on hold.
 
 | Objective | State | Where it runs |
 |---|---|---|
 | 1 Fixture odds through the real path, no network call | Tested | Both databases |
 | 2 Open and close prices read back | Tested | Both databases |
-| 3 CLV through settlement | Tested with a total only (see finding 1) | Both databases |
+| 3 CLV through settlement | Size tested with a total only (see findings 1, 3 and 4) | Both databases |
 | 4 Closing recovery | **ON HOLD, not tested** | none |
 | 5 Usage limit, abort | Tested | Both databases. The recorded stop runs on the disposable database only. |
 | 6 Team and date | Tested | Both databases |
@@ -24,6 +26,12 @@ Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 a
 
 1. **Moneyline and spread picks settle without CLV, even when their closing price is stored.** The status saved is `missing_selection_side`. `buildCLVContextFromGradingEvent` in `apps/api/src/settlement-service.ts` does not pass the pick's side, and `clv-service.ts` needs it. This needs its own product order. Nothing here hides it: the CLV test uses a total and says so.
 2. **Neither test database has the SGO name for `game_total_ou`.** Without it a total gets no CLV. The test supplies the name and prints that it did. This does not show whether production has it.
+
+3. **The sign of CLV is reversed.** A pick that beat the close is saved as having lost to it. In this suite a pick at +120, closing at -112, is saved with a negative CLV. The formula is in `computeClvFromClosingLine` (`apps/api/src/clv-service.ts`). The wiring contract asks for both directions at once: its formula gives this sign, and its AC-6 asks for the opposite. The number also moves a capper's trust score by up to 10 points.
+4. **CLV ignores the line.** Over 7.5 and over 8.5 get the same CLV against the same close, because only prices are compared.
+5. **The count of new prices is wrong on a repeat.** On a real database, `upsertBatch` counts every repeated row as new, because it compares two spellings of the same time. No row is added twice; the test reads the rows back.
+
+The CLV test checks the size and prints finding 3. It does not approve the sign. Findings 3 and 4 are wrong numbers, not missing ones.
 
 ## Open limits, not passes
 
