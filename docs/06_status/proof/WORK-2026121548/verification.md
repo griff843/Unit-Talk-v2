@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121548
 Tier: T1
 result: pass
-Verified source commit: 6f560ef87ec17c4d9fc4999691d242456914a9d3
+Verified source commit: ad6849e9281769cc6041f13ec4663414ec7a63f8
 Full test suite: NOT RUN on this commit before the PR (runs in PR CI)
 Deploy: NOT RUN
 
@@ -25,10 +25,10 @@ Deploy: NOT RUN
 ### Files
 
 ```text
-6f560ef87ec17c4d9fc4999691d242456914a9d3
+ad6849e9281769cc6041f13ec4663414ec7a63f8
 files: 36   2 A, 34 M
-36 files changed, 1131 insertions(+), 1580 deletions(-)   (against main at b1f13967076e373de3ffc1761613748821d03201)
-hashes ok   (36 files against the author's list, sha256 388f7ae53f1dc4a0f5f66ad487ee94ffe593f2df971d60a26c6f234d1d5fad14)
+36 files changed, 1162 insertions(+), 1581 deletions(-)   (against main at b1f13967076e373de3ffc1761613748821d03201)
+hashes ok   (36 files against the author's list, sha256 155dc89ecf3639930091b9332e9ce5be3e3546695d6958bc91d84bf6b62e498d)
 list ok     (the same 36 paths as the order's file scope)
 ```
 
@@ -45,7 +45,7 @@ own original linked docs/05_operations/EXECUTION_MAP.md 251 -> 21
 own original linked docs/05_operations/PS_M1_COMMERCIAL_FOUNDATION_CONTRACT.md 139 -> 19
 ```
 
-"perm" counts links to a fixed commit of this repository. Each was checked in Git. "anch" lists links to a heading that doesn't exist. The last two numbers are lines before and after.
+78 of the 112 links point inside this repository, and all 78 resolve. The other 34 are outside web links, which this check did not open. "perm" counts links to a fixed commit of this repository. Each was checked in Git. "anch" lists links to a heading that doesn't exist. The last two numbers are lines before and after.
 
 ### Provider audit
 
@@ -70,7 +70,7 @@ The one failure, "rolled-back exception: throws and emits governance-exception-e
 
 ### Independent review
 
-An independent review of the draft asked for four more files, and they are included. It then reviewed the first version of this PR and asked for three small text fixes, and they are included too. Eleven documents changed after that version, to record rulings the owner made later the same day. The reviewer cleared that text before it was committed. The review of this exact head follows on the PR.
+An independent review of the draft asked for four more files, and they are included. It then reviewed the first version of this PR and asked for three small text fixes, and they are included too. The documents changed twice after that version. Eleven were updated for rulings the owner made later the same day. Six were then updated for the release that went live that afternoon, two trial rules and a few more founder points. The reviewer checked each change before this push. The review of this exact head follows on the PR.
 
 ## Verification
 
@@ -78,7 +78,7 @@ The commands and their output are above. **Not run locally:** `pnpm verify`, `pn
 
 ## Runtime Verification
 
-None before the merge, on 6f560ef87ec17c4d9fc4999691d242456914a9d3. This change is documents only. Nothing was deployed, and no staging or production system was read or changed.
+None before the merge, on ad6849e9281769cc6041f13ec4663414ec7a63f8. This change is documents only. Nothing was deployed, and no staging or production system was read or changed.
 
 ## Known limits
 
