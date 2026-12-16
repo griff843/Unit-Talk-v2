@@ -56,6 +56,14 @@ import {
   resolveAndInsertResults,
 } from '../../../apps/ingestor/src/results-resolver.js';
 import type { ResultsResolutionSummary } from '../../../apps/ingestor/src/results-resolver.js';
+import { ingestLeague } from '../../../apps/ingestor/src/ingest-league.js';
+import { resolveSgoUsagePolicy } from '../../../apps/ingestor/src/provider-ingestion-policy.js';
+import type { SgoUsagePolicy } from '../../../apps/ingestor/src/provider-ingestion-policy.js';
+import type {
+  SgoBudgetState,
+  SgoBudgetStop,
+  SgoBudgetStore,
+} from '../../../apps/ingestor/src/sgo-usage-budget.js';
 import {
   classifyMarketFamilyForGrading,
   COMMON_GRADING_MARKET_ALIASES,
@@ -66,7 +74,13 @@ import type { MarketFamilyRule } from '../../../apps/api/src/grading-service.js'
 import { processSubmission } from '../../../apps/api/src/submission-service.js';
 import { createInMemoryRepositoryBundle } from '../../../apps/api/src/persistence.js';
 import { outboxStatuses } from '@unit-talk/db';
-import type { RepositoryBundle } from '@unit-talk/db';
+import type {
+  IngestorRepositoryBundle,
+  ProviderOfferRecord,
+  ProviderOfferRepository,
+  RepositoryBundle,
+  SettlementRecord,
+} from '@unit-talk/db';
 import { computeTrackOnlyStats } from './stats.js';
 import type { StatsInputPick, TrackOnlyStats } from './stats.js';
 
@@ -733,4 +747,570 @@ function collectJourneyGaps(input: {
   }
 
   return gaps;
+}
+
+// ── WORK-2026121531: odds, CLV, limits and alerts ────────────────────────────
+//
+// The same journey from the other end: fixture odds go through the real
+// `ingestLeague` and `runIngestorCycles`, are read back from the repository, and
+// become CLV when the real grading pass settles a Track Only pick.
+//
+// Three things are stand-ins, and each is named in the output of the run:
+//   * SGO itself: `createFixtureSgo` answers from memory and records every request.
+//   * The "which games have started" list: `scopeIngestorToGames` limits it to this
+//     run's games, so ingestion on a shared database cannot mark anyone else's prices.
+//   * The total's market alias, only when the database has no row for it.
+
+const SGO_FIXTURE_ORIGIN = 'https://api.sportsgameodds.com';
+const FIXTURE_TOTAL_PROVIDER_KEY = 'points-all-game-ou';
+const FIXTURE_LEAGUE = 'MLB';
+
+/**
+ * full: total, spread and moneyline with current, open and close prices.
+ * noline: a total whose open and close prices arrive without their lines.
+ * openonly: a total with an opening price and nothing else.
+ */
+export type OddsGameKey =
+  | 'full'
+  | 'noline'
+  | 'openonly'
+  | 'backfill'
+  | 'abort'
+  | 'budget'
+  | 'storage'
+  | 'dataonly';
+
+export interface OddsFixtureGame {
+  key: OddsGameKey;
+  externalId: string;
+  eventName: string;
+  homeId: string;
+  awayId: string;
+  homeName: string;
+  awayName: string;
+}
+
+export function oddsFixtureGame(key: OddsGameKey, namespace?: string): OddsFixtureGame {
+  const suffix = fixtureNamespaceSuffix(namespace);
+  const externalId = `${STAGING_FIXTURE_PREFIX}${suffix}-ODDS-${key.toUpperCase()}`;
+  const homeName = `Fixture Home ${key}${suffix}`;
+  const awayName = `Fixture Away ${key}${suffix}`;
+  return {
+    key,
+    externalId,
+    // The name the real resolver builds from the feed's two team names.
+    eventName: `${awayName} vs. ${homeName}`,
+    homeId: `${externalId}-HOME`,
+    awayId: `${externalId}-AWAY`,
+    homeName,
+    awayName,
+  };
+}
+
+type BookPrice = Record<string, string>;
+
+function oddsMarket(
+  oddID: string,
+  statEntityID: string,
+  consensus: Record<string, string>,
+  pinnacle?: BookPrice,
+): Record<string, unknown> {
+  return {
+    oddID,
+    statEntityID,
+    ...consensus,
+    ...(pinnacle ? { byBookmaker: { pinnacle } } : {}),
+  };
+}
+
+/** The closing price of the `full` total. The CLV test works its answer out from these. */
+export const FULL_TOTAL_PRICES = { line: 7.5, over: -112, under: -108 } as const;
+
+function fixtureMarkets(key: OddsGameKey): Array<Record<string, unknown>> {
+  const total = (over: BookPrice, under: BookPrice, consensus: Record<string, string>) => [
+    oddsMarket('points-all-game-ou-over', 'all', consensus, over),
+    oddsMarket('points-all-game-ou-under', 'all', consensus, under),
+  ];
+  const live = { bookOdds: '-110', bookOverUnder: String(FULL_TOTAL_PRICES.line) };
+  const over = { odds: String(FULL_TOTAL_PRICES.over), overUnder: String(FULL_TOTAL_PRICES.line) };
+  const under = { odds: String(FULL_TOTAL_PRICES.under), overUnder: String(FULL_TOTAL_PRICES.line) };
+  if (key === 'noline') {
+    return total(
+      { ...over, openOdds: '-105', closeOdds: '-118' },
+      { ...under, openOdds: '-115', closeOdds: '-102' },
+      live,
+    );
+  }
+  if (key === 'openonly') {
+    return total(
+      { openOdds: '-105', openOverUnder: '7' },
+      { openOdds: '-115', openOverUnder: '7' },
+      {},
+    );
+  }
+  const spread = (withOpen: boolean) => [
+    oddsMarket('points-home-game-sp-home', 'home', { bookOdds: '-110', bookSpread: '-1.5' }, {
+      odds: '-114', spread: '-1.5', closeOdds: '-120', closeSpread: '-2.5',
+      ...(withOpen ? { openOdds: '-104', openSpread: '-1' } : {}),
+    }),
+    oddsMarket('points-away-game-sp-away', 'away', { bookOdds: '-110', bookSpread: '1.5' }, {
+      odds: '-106', spread: '1.5', closeOdds: '100', closeSpread: '2.5',
+      ...(withOpen ? { openOdds: '-116', openSpread: '1' } : {}),
+    }),
+  ];
+  return [
+    ...total(
+      { ...over, openOdds: '-105', openOverUnder: '7', closeOdds: '-118', closeOverUnder: '8' },
+      { ...under, openOdds: '-115', openOverUnder: '7', closeOdds: '-102', closeOverUnder: '8' },
+      live,
+    ),
+    // A backfill must not invent an opener, so its spread carries none.
+    ...spread(key !== 'backfill'),
+    oddsMarket('points-home-game-ml-home', 'home', { bookOdds: '-150' }, {
+      odds: '-152', openOdds: '-140', closeOdds: '-160',
+    }),
+    oddsMarket('points-away-game-ml-away', 'away', { bookOdds: '130' }, {
+      odds: '132', openOdds: '120', closeOdds: '140',
+    }),
+  ];
+}
+
+/** One SGO-shaped game. `scores` makes it the finished game the results request returns. */
+export function buildOddsEvent(
+  game: OddsFixtureGame,
+  startsAt: string,
+  scores?: { home: number; away: number },
+): Record<string, unknown> {
+  const final = scores !== undefined;
+  const scoreOf = (entity: unknown) =>
+    entity === 'home' ? scores!.home : entity === 'away' ? scores!.away : scores!.home + scores!.away;
+  return {
+    eventID: game.externalId,
+    leagueID: FIXTURE_LEAGUE,
+    sportID: 'BASEBALL',
+    status: {
+      startsAt, started: final, completed: final, ended: final, finalized: final,
+      cancelled: false, live: false, delayed: false, oddsAvailable: !final,
+    },
+    teams: {
+      home: { teamID: game.homeId, names: { long: game.homeName } },
+      away: { teamID: game.awayId, names: { long: game.awayName } },
+    },
+    players: {},
+    odds: Object.fromEntries(
+      fixtureMarkets(game.key).map((market) => [
+        market['oddID'] as string,
+        final
+          ? { ...market, scoringSupported: true, score: scoreOf(market['statEntityID']) }
+          : market,
+      ]),
+    ),
+  };
+}
+
+export interface FixtureSgo {
+  fetchImpl: typeof fetch;
+  /** Path and query of every request, with the key removed. */
+  requests: string[];
+}
+
+/** Answers the three SGO requests the ingestor makes. Any other address throws. */
+export function createFixtureSgo(answers: {
+  odds?: unknown[];
+  results?: unknown[];
+  /** Adds a cursor to the odds page, so the ingestor asks for a second one. */
+  morePages?: boolean;
+  usage?: unknown;
+  onOddsPage?: () => void;
+}): FixtureSgo {
+  const requests: string[] = [];
+  const reply = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  for (const events of [answers.odds, answers.results]) {
+    if (events && events.length > 0) assertFixtureIsIdentifiable({ data: events });
+  }
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    url.searchParams.delete('apiKey');
+    requests.push(`${url.pathname}${url.search}`);
+    if (url.origin !== SGO_FIXTURE_ORIGIN) {
+      throw new Error(`the fixture SGO was asked for ${url.origin}`);
+    }
+    if (url.pathname === '/v2/account/usage') return reply(answers.usage ?? fixtureUsage(0));
+    if (url.pathname !== '/v2/events') throw new Error(`unexpected SGO path ${url.pathname}`);
+    if (url.searchParams.get('finalized') === 'true' && answers.results) {
+      return reply({ data: answers.results });
+    }
+    // The separate player-prop request. The fixture has no players.
+    if (url.searchParams.has('oddID')) return reply({ data: [] });
+    answers.onOddsPage?.();
+    return reply({
+      data: answers.odds ?? [],
+      ...(answers.morePages ? { nextCursor: 'fixture-page-2' } : {}),
+    });
+  }) as typeof fetch;
+  return { fetchImpl, requests };
+}
+
+/** An account-usage reply with hourly and daily limits of 1,000 and `used` already spent. */
+export function fixtureUsage(used: number): unknown {
+  const window = {
+    maxRequestsPerInterval: 1_000,
+    maxEntitiesPerInterval: 1_000,
+    currentIntervalRequests: used,
+    currentIntervalEntities: used,
+  };
+  return {
+    success: true,
+    data: {
+      rateLimits: {
+        // `fixtureUsagePolicy` sets no limit for the minute or the month.
+        'per-minute': { ...window, maxRequestsPerInterval: 'unlimited' },
+        'per-hour': window,
+        'per-day': window,
+        'per-month': { ...window, maxEntitiesPerInterval: 'unlimited' },
+      },
+    },
+  };
+}
+
+/** Fixture-sized limits: one full events page is the whole hourly object budget. */
+export function fixtureUsagePolicy(): SgoUsagePolicy {
+  const resolved = resolveSgoUsagePolicy({
+    UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: 'unlimited',
+    UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: '20',
+    UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: '40',
+    UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '143',
+    UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: '143',
+    UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: 'unlimited',
+    UNIT_TALK_SGO_BUDGET_HEADROOM: '0.7',
+    UNIT_TALK_SGO_STOP_FRACTION: '0.8',
+  });
+  if (!resolved.policy) throw new Error(`fixture limits refused: ${resolved.errors.join('; ')}`);
+  return resolved.policy;
+}
+
+/** Keeps the budget in memory, for shared staging, where the real row belongs to everyone. */
+export function createMemoryBudgetStore(): SgoBudgetStore & { stops: SgoBudgetStop[] } {
+  let state: SgoBudgetState | null = null;
+  const stops: SgoBudgetStop[] = [];
+  return {
+    stops,
+    load: async () => structuredClone(state),
+    create: async (next) => {
+      if (state) return false;
+      state = structuredClone(next);
+      return true;
+    },
+    compareAndSwap: async (expectedRevision, next) => {
+      if (state?.revision !== expectedRevision) return false;
+      state = structuredClone(next);
+      return true;
+    },
+    recordStop: async (stop) => {
+      stops.push(stop);
+    },
+  };
+}
+
+/** `target` with some methods replaced. The original object is not changed. */
+function overlay<T extends object>(target: T, replacements: Partial<T>): T {
+  return new Proxy(target, {
+    get(original, property) {
+      if (Object.hasOwn(replacements, property)) {
+        return Reflect.get(replacements, property) as unknown;
+      }
+      const value: unknown = Reflect.get(original, property, original);
+      return typeof value === 'function' ? (value.bind(original) as unknown) : value;
+    },
+  });
+}
+
+export interface ScopedIngestor {
+  repositories: IngestorRepositoryBundle;
+  /** The `system_runs` ids this bundle started, so a test reads only its own cycles. */
+  runIds: string[];
+}
+
+/**
+ * Ingestion marks closing prices for every started game in the database. On a shared
+ * database that would change other people's rows, so it is shown only these games.
+ */
+export function scopeIngestorToGames(
+  repositories: IngestorRepositoryBundle,
+  games: readonly OddsFixtureGame[],
+): ScopedIngestor {
+  const runIds: string[] = [];
+  const { events, runs } = repositories;
+  return {
+    runIds,
+    repositories: {
+      ...repositories,
+      runs: overlay(runs, {
+        startRun: async (input) => {
+          const run = await runs.startRun(input);
+          runIds.push(run.id);
+          return run;
+        },
+      }),
+      events: overlay(events, {
+        listStartedBySnapshot: async (snapshotAt) => {
+          const rows = await Promise.all(
+            games.map((game) => events.findByExternalId(game.externalId)),
+          );
+          return rows.filter(
+            (row): row is NonNullable<typeof row> =>
+              row !== null && row.event_date <= snapshotAt.slice(0, 10),
+          );
+        },
+      }),
+    },
+  };
+}
+
+/** The catalog must hold a feed's team ids before ingestion will link or grade them. */
+export async function seedFixtureTeams(
+  participants: IngestorRepositoryBundle['participants'],
+  game: OddsFixtureGame,
+): Promise<{ homeId: string; awayId: string }> {
+  const seed = (externalId: string, displayName: string) =>
+    participants.upsertByExternalId({
+      externalId,
+      displayName,
+      participantType: 'team',
+      sport: FIXTURE_LEAGUE,
+      league: FIXTURE_LEAGUE,
+      metadata: {},
+    });
+  const home = await seed(game.homeId, game.homeName);
+  const away = await seed(game.awayId, game.awayName);
+  return { homeId: home.id, awayId: away.id };
+}
+
+const ignore = () => {};
+const quiet = { info: ignore, warn: ignore };
+
+/** Settings every fixture ingest shares. Raw payload copies go to a throwaway folder. */
+export function fixtureIngestOptions(spoolDir: string) {
+  return {
+    logger: quiet,
+    sleep: async () => {},
+    providerPayloadArchivePolicy: { mode: 'fail_closed' as const, spoolDir },
+  };
+}
+
+export interface OddsJourneyPick {
+  id: string;
+  settlement: SettlementRecord | null;
+  deliveryRows: number;
+}
+
+export interface SgoOddsJourneyReport {
+  games: Record<'full' | 'noline' | 'openonly', OddsFixtureGame>;
+  snapshotAt: string;
+  /** Prices read back after the first run, then after an identical second run. */
+  offers: ProviderOfferRecord[];
+  offersAfterRepeat: ProviderOfferRecord[];
+  repeatInserted: number;
+  /** Result rows for the three games while results were off. */
+  resultsWhileOff: number;
+  requestsWhileOff: string[];
+  grading: { attempted: number; graded: number; errors: number };
+  picks: Record<'total' | 'moneyline' | 'wrongDate' | 'openOnlyTotal', OddsJourneyPick>;
+  aliasSource: 'database' | 'stand-in';
+}
+
+/** Every stored price of one game, in a fixed order. */
+export async function readOffers(
+  providerOffers: ProviderOfferRepository,
+  game: OddsFixtureGame,
+  around: string,
+): Promise<ProviderOfferRecord[]> {
+  const at = Date.parse(around);
+  const rows = await providerOffers.listByProvider('sgo', {
+    providerEventId: game.externalId,
+    snapshotAtOrAfter: new Date(at - 60_000).toISOString(),
+    snapshotAtOrBefore: new Date(at + 60_000).toISOString(),
+  });
+  const key = (row: ProviderOfferRecord) => row.idempotency_key ?? '';
+  return rows
+    .filter((row) => row.provider_event_id === game.externalId)
+    .sort((left, right) => key(left).localeCompare(key(right)));
+}
+
+/**
+ * Three fixture games, from price to CLV. Results are off for the first phase, as in the
+ * data-only deploy, and on for the second.
+ */
+export async function runSgoOddsJourney(input: {
+  repositories: RepositoryBundle;
+  ingestor: IngestorRepositoryBundle;
+  spoolDir: string;
+  fixtureNamespace: string;
+  now?: number;
+}): Promise<SgoOddsJourneyReport> {
+  const namespace = input.fixtureNamespace;
+  const games = {
+    full: oddsFixtureGame('full', namespace),
+    noline: oddsFixtureGame('noline', namespace),
+    openonly: oddsFixtureGame('openonly', namespace),
+  };
+  const all = Object.values(games);
+  const startMs = (input.now ?? Date.now()) - 3 * 3_600_000;
+  const startsAt = new Date(startMs).toISOString();
+  const snapshotAt = new Date(startMs - 10 * 60_000).toISOString();
+  const easternDay = (ms: number) =>
+    new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+
+  const teams = await seedFixtureTeams(input.ingestor.participants, games.full);
+  await seedFixtureTeams(input.ingestor.participants, games.noline);
+  await seedFixtureTeams(input.ingestor.participants, games.openonly);
+  const { repositories: ingestor } = scopeIngestorToGames(input.ingestor, all);
+  const options = fixtureIngestOptions(input.spoolDir);
+
+  // Phase 1: prices only, twice with the same snapshot.
+  const before = createFixtureSgo({ odds: all.map((game) => buildOddsEvent(game, startsAt)) });
+  const ingestPrices = () =>
+    ingestLeague(FIXTURE_LEAGUE, 'fixture-key-not-a-credential', ingestor, {
+      ...options,
+      snapshotAt,
+      skipResults: true,
+      fetchImpl: before.fetchImpl,
+    });
+  const readAll = async () =>
+    (
+      await Promise.all(all.map((game) => readOffers(ingestor.providerOffers, game, snapshotAt)))
+    ).flat();
+  await ingestPrices();
+  const offers = await readAll();
+  const repeat = await ingestPrices();
+  const offersAfterRepeat = await readAll();
+
+  let resultsWhileOff = 0;
+  for (const game of all) {
+    const event = await ingestor.events.findByExternalId(game.externalId);
+    if (!event) throw new Error(`ingestion did not save the fixture game ${game.externalId}`);
+    resultsWhileOff += (await ingestor.gradeResults.listByEvent(event.id)).length;
+  }
+
+  // The picks, through the real submission path.
+  const { repositories } = input;
+  const submit = async (
+    game: OddsFixtureGame,
+    pick: { market: string; selection: string; line?: number; odds: number; teamId?: string; date?: string },
+  ) => {
+    const result = await processSubmission(
+      {
+        source: 'api',
+        market: pick.market,
+        selection: pick.selection,
+        ...(pick.line === undefined ? {} : { line: pick.line }),
+        odds: pick.odds,
+        stakeUnits: 1,
+        eventName: game.eventName,
+        metadata: {
+          distributionMode: 'track-only',
+          sport: FIXTURE_LEAGUE,
+          eventName: game.eventName,
+          date: pick.date ?? easternDay(startMs),
+          ...(pick.teamId ? { teamId: pick.teamId, team: game.awayName } : {}),
+        },
+      },
+      repositories,
+    );
+    return result.pick.id;
+  };
+  const overTotal = { market: 'game_total_ou', selection: 'Over 7.5', line: 7.5 };
+  const awayWin = { market: 'moneyline', selection: games.full.awayName, teamId: teams.awayId };
+  const pickIds = {
+    total: await submit(games.full, { ...overTotal, odds: 120 }),
+    moneyline: await submit(games.full, { ...awayWin, odds: 125 }),
+    wrongDate: await submit(games.full, {
+      ...awayWin,
+      odds: 130,
+      date: easternDay(startMs - 7 * 86_400_000),
+    }),
+    openOnlyTotal: await submit(games.openonly, { ...overTotal, odds: 120 }),
+  };
+
+  // Phase 2: results on. Away wins 5-3, so the total is 8.
+  const after = createFixtureSgo({
+    results: [games.full, games.openonly].map((game) =>
+      buildOddsEvent(game, startsAt, { home: 3, away: 5 }),
+    ),
+  });
+  await ingestLeague(FIXTURE_LEAGUE, 'fixture-key-not-a-credential', ingestor, {
+    ...options,
+    resultsOnly: true,
+    fetchImpl: after.fetchImpl,
+  });
+
+  // The alias table is reference data. Neither test database is seeded with it.
+  const stored = await repositories.providerOffers.resolveProviderMarketKey('game_total_ou', 'sgo');
+  const grading = await runGradingPass(
+    stored
+      ? repositories
+      : {
+          ...repositories,
+          providerOffers: overlay(repositories.providerOffers, {
+            resolveProviderMarketKey: async (key, provider) =>
+              key === 'game_total_ou' && provider === 'sgo'
+                ? FIXTURE_TOTAL_PROVIDER_KEY
+                : repositories.providerOffers.resolveProviderMarketKey(key, provider),
+          }),
+        },
+    { restrictToPickIds: new Set(Object.values(pickIds)) },
+  );
+
+  const readPick = async (id: string): Promise<OddsJourneyPick> => ({
+    id,
+    settlement: await repositories.settlements.findLatestForPick(id),
+    deliveryRows: (await repositories.outbox.findLatestByPick(id, [...outboxStatuses])) ? 1 : 0,
+  });
+  return {
+    games,
+    snapshotAt,
+    offers,
+    offersAfterRepeat,
+    repeatInserted: repeat.insertedCount,
+    resultsWhileOff,
+    requestsWhileOff: before.requests,
+    grading: { attempted: grading.attempted, graded: grading.graded, errors: grading.errors },
+    picks: {
+      total: await readPick(pickIds.total),
+      moneyline: await readPick(pickIds.moneyline),
+      wrongDate: await readPick(pickIds.wrongDate),
+      openOnlyTotal: await readPick(pickIds.openOnlyTotal),
+    },
+    aliasSource: stored ? 'database' : 'stand-in',
+  };
+}
+
+/**
+ * Blocks this process from calling any host but the test database. Every refused address
+ * is kept, so "no outside call" is a count and not an assumption.
+ */
+export function blockOutsideCalls(allowedOrigin: string | null): {
+  refused: string[];
+  restore: () => void;
+} {
+  const original = globalThis.fetch;
+  const refused: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const { origin } = new URL(input instanceof Request ? input.url : String(input));
+    if (origin !== allowedOrigin) {
+      refused.push(origin);
+      throw new Error(`the journey proof refused a call to ${origin}`);
+    }
+    return original(input, init);
+  }) as typeof fetch;
+  return {
+    refused,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
 }
