@@ -1,0 +1,55 @@
+name: Collector speed test (throwaway)
+# Synthetic data on a database that lives only on this runner. No secrets, no staging, no production, no provider calls.
+on:
+  push:
+    branches: ['test/collector-speed-*']
+permissions:
+  contents: read
+jobs:
+  speed:
+    name: ${{ matrix.kind }} on machine ${{ matrix.machine }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [compare, capacity]
+        machine: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: fd11cf7b7ef040012968065a3d2f9177f1335cf8, path: b1527 }
+      - uses: actions/checkout@v4
+        with: { ref: 294ded856ea77d88b12d5d4009efbfd6531d58c9, path: b1528 }
+      - uses: supabase/setup-cli@v1
+        with: { version: 3.5.0 }
+      - name: Build both collectors
+        run: |
+          docker pull -q node:22-alpine
+          for b in b1527 b1528; do docker build -q --target ingestor -t pf1517-ingestor:$b $b; done
+      - name: Start the throwaway database
+        env: { SUPABASE_START_EXCLUDE: 'studio,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,storage-api,mailpit,postgres-meta' }
+        run: |
+          cd b1528 && sed -i 's/^project_id = .*/project_id = "pf1518"/' supabase/config.toml
+          bash scripts/ci/ephemeral-db/start-stack.sh
+          supabase status -o env 2>/dev/null | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY)=' > ../reh/keys.env
+          test "$(wc -l < ../reh/keys.env)" = 2
+          docker ps --format '{{.Names}}'
+      - name: Make the test certificate and the saved replies
+        run: |
+          cd reh && mkdir certs && cd certs
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 2 -subj /CN=rehearsal-ca 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout srv.key -out srv.csr -subj /CN=api.sportsgameodds.com 2>/dev/null
+          echo 'subjectAltName=DNS:api.sportsgameodds.com' > ext
+          openssl x509 -req -in srv.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out srv.crt -days 2 -extfile ext 2>/dev/null
+          chmod 644 *; cd ..; d=fill/out/provider-payload-archive/sgo/NFL; mkdir -p $d
+          for i in $(seq 0 1989); do head -c 1000 /dev/zero | tr '\0' x > $d/old$i-odds-2026-12-15T00-00-00-000Z.json; done
+          tar --owner=0 --group=0 --mtime='2025-12-06 06:19Z' --mode=a+rwX -C fill -cf fill.tar out
+      - name: Run
+        run: bash reh/bench.sh ${{ matrix.kind }}
+      - name: Summary
+        if: always()
+        run: cat reh/out/machine.txt reh/out/results.txt | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'speed-${{ matrix.kind }}-${{ matrix.machine }}', path: reh/out, retention-days: 30 }
