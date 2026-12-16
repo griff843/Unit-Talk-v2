@@ -4,27 +4,56 @@ set -uo pipefail
 VARIANT=$1; MINUTES=$2; OUT=$PWD/out; mkdir -p "$OUT"; cd deploy/production
 cp ../../.github/parked/recorder.cjs ../../.github/parked/override.yml .
 export UNIT_TALK_IMAGE_TAG=parked-test
+# The list deploy.yml writes in parked mode, with made-up values.
 cat > .env.production <<X
 NODE_ENV=production
 UNIT_TALK_APP_ENV=production
-UNIT_TALK_ACTIVE_WORKSPACE=/repo
-UNIT_TALK_LEGACY_WORKSPACE=/repo
-LINEAR_TEAM_KEY=madeup
-LINEAR_TEAM_NAME=madeup
-NOTION_WORKSPACE_NAME=madeup
-SLACK_WORKSPACE_NAME=madeup
+UNIT_TALK_API_URL=http://api:4000
 SUPABASE_URL=http://api:4000
 SUPABASE_ANON_KEY=made-up
 SUPABASE_SERVICE_ROLE_KEY=made-up
-SUPABASE_PROJECT_REF=madeup
-SGO_API_KEY=made-up
-ODDS_API_KEY=made-up
-DISCORD_BOT_TOKEN=made-up
-SYNDICATE_MACHINE_ENABLED=false
+UNIT_TALK_API_RUNTIME_MODE=fail_closed
+UNIT_TALK_INGESTOR_RUNTIME_MODE=fail_closed
+UNIT_TALK_WORKER_RUNTIME_MODE=fail_closed
+UNIT_TALK_DISCORD_BOT_RUNTIME_MODE=fail_closed
+UNIT_TALK_API_RATE_LIMIT_STORE=supabase_rpc
+UNIT_TALK_API_RATE_LIMIT_KEY_STRATEGY=authenticated_identity
 UNIT_TALK_INGESTOR_AUTORUN=false
+UNIT_TALK_INGESTOR_MAX_CYCLES=0
 UNIT_TALK_INGESTOR_SCHEDULING_ENABLED=false
+UNIT_TALK_INGESTOR_PEAK_POLL_MS=30000
+UNIT_TALK_INGESTOR_OFFPEAK_POLL_MS=300000
+UNIT_TALK_INGESTOR_PEAK_START_HOUR_ET=12
+UNIT_TALK_INGESTOR_PEAK_END_HOUR_ET=24
+UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK=true
+UNIT_TALK_WORKER_ID=worker-prod
 UNIT_TALK_WORKER_AUTORUN=false
-UNIT_TALK_ENABLED_TARGETS=
+UNIT_TALK_WORKER_MAX_CYCLES=0
+UNIT_TALK_WORKER_ADAPTER=discord
+UNIT_TALK_WORKER_DRY_RUN=false
+UNIT_TALK_DISTRIBUTION_TARGETS=discord:0
+UNIT_TALK_DISCORD_TARGET_MAP={}
+UNIT_TALK_ENABLED_TARGETS=none
+UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED=false
+UNIT_TALK_HUMAN_CAPPER_DELIVERY_ALLOWLIST=
+DISCORD_BOT_TOKEN=made-up
+DISCORD_CLIENT_ID=0
+DISCORD_GUILD_ID=0
+DISCORD_CAPPER_ROLE_ID=0
+DISCORD_VIP_ROLE_ID=0
+DISCORD_VIP_PLUS_ROLE_ID=0
+DISCORD_CAPPER_CHANNEL_ID=0
+DISCORD_OPERATOR_ROLE_ID=0
+UNIT_TALK_BOT_API_KEY=made-up
+UNIT_TALK_INGESTOR_API_KEY=made-up
+UNIT_TALK_CC_API_KEY=made-up
+SGO_API_KEY=made-up
+SGO_API_KEY_FALLBACK=
+SYNDICATE_MACHINE_ENABLED=false
+UNIT_TALK_GRADING_CRON_AUTORUN=true
+UNIT_TALK_OPS_ALERT_WEBHOOK_URL=http://discord.com/made-up
+UNIT_TALK_JWT_SECRET=made-up
+UNIT_TALK_DEPLOYMENT_ID=parked-test
 UNIT_TALK_WORKER_LOOP_WATCHDOG_MS=60000
 UNIT_TALK_INGESTOR_HEARTBEAT_MAX_AGE_MS=60000
 X
@@ -37,6 +66,8 @@ W=$($DC ps -aq worker); I=$($DC ps -aq ingestor)
 look() { docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} restarts={{.RestartCount}} state={{.State.Status}} health={{.State.Health.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} started={{.State.StartedAt}}' "$W" "$I"; }
 docker inspect -f '{{.Name}} memory={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}} restart={{.HostConfig.RestartPolicy.Name}}' "$W" "$I"
 docker exec "$W" printenv UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE UNIT_TALK_WORKER_LOOP_WATCHDOG_MS LOKI_URL || true
+sleep 30
+if docker logs "$W" 2>&1 | grep -E "Error" || docker logs "$I" 2>&1 | grep -E "Error"; then echo "INVALID RUN: a service failed at startup"; exit 2; fi
 START=$(look | sed 's/.*started=//' | sort | tr '\n' ' ')
 END=$((SECONDS + MINUTES*60)); MAXR=0
 while [ $SECONDS -lt $END ]; do sleep 15; L=$(look); echo "$(date -u +%T) $(echo "$L" | sed 's/started=.*//' | tr '\n' '|') $(docker stats --no-stream --format '{{.MemUsage}}' "$W" "$I" | tr '\n' ' ')" | tee -a "$OUT/samples.txt"; done
@@ -45,6 +76,8 @@ echo "--- worker log"; docker logs "$W" 2>&1 | grep -E 'parked|Error|error' | cu
 echo "--- ingestor log"; docker logs "$I" 2>&1 | grep -E 'parked|Error|error' | cut -c1-300 | head -5
 if [ "$VARIANT" = main ]; then
   [ "$(echo "$L" | grep -cE 'restarts=0 ')" = 0 ] && echo "PASS control: both main images restart" || { echo "FAIL control: an image from main did not restart"; exit 1; }
+  if grep -qE 'exit=[1-9]' "$OUT/samples.txt"; then echo "FAIL control: an image from main ended with an error, not a clean exit"; exit 1; fi
+  echo "PASS control: every exit was clean (code 0)"
   echo "$L" | grep -q 'oom=true' && { echo "FAIL: out of memory, not a clean exit"; exit 1; }
   exit 0
 fi
@@ -67,6 +100,7 @@ ok "the network recording sees them" '[ -n "$(out)" ]'
 echo "== AC5: hang both services"
 hostpid(){ docker top "$1" -eo pid,args | grep -E "index\.ts" | sort -n | tail -1 | awk '{print $1}'; }
 WP=$(hostpid "$W"); IP=$(hostpid "$I"); docker top "$W" -eo pid,args; docker top "$I" -eo pid,args
+if [ $rc != 0 ] || [ -z "$WP" ] || [ -z "$IP" ]; then echo "FAIL: not hanging the services, because the checks above failed or a process was not found"; exit 1; fi
 sudo kill -STOP "$WP" "$IP"; T0=$SECONDS; WR=""; IU=""
 while [ $((SECONDS-T0)) -lt 480 ] && { [ -z "$WR" ] || [ -z "$IU" ]; }; do sleep 5; L=$(look)
   [ -z "$WR" ] && echo "$L" | grep -q '^worker restarts=1' && { WR=$((SECONDS-T0)); echo "worker killed and restarted after ${WR}s"; }
