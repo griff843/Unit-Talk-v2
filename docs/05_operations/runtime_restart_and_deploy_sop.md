@@ -85,6 +85,8 @@ Before any milestone proof or operator verification:
 - confirm the current code path is the one serving requests
 - do not reuse an already-running instance without explicit validation
 
+Every production deploy starts from a tag on a product commit that has its own green staging proof, never from the head of `main`, which can be a lane-close commit that skipped it (WORK-2026121532).
+
 ## Failure Conditions
 
 Treat the following as hard-stop conditions:
