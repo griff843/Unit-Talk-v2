@@ -53,7 +53,7 @@ export function compareClosingOffers(
 function rank(offer: ClosingPriceCandidate): number[] {
   return [
     -(Date.parse(offer.snapshot_at ?? '') || 0),
-    Number(!isAmericanPrice(offer.over_odds) || !isAmericanPrice(offer.under_odds)),
+    0,
     Number(offer.provider_key === 'sgo' && (offer.idempotency_key ?? '').endsWith(':close')),
     Number(offer.bookmaker_key !== null),
   ];

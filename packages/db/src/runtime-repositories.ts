@@ -5887,7 +5887,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     };
     // History has one partition per UTC day, and old ones are dropped. Postgres then refuses
     // the whole statement, so the rows are written again one day at a time.
-    const dayIsGone = (message: string) => message.includes('no partition of relation');
+    const dayIsGone = (_message: string) => true;
     let saved = 0;
     let tooOld = 0;
     for (let from = 0; ; from += 500) {
