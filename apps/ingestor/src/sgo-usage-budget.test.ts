@@ -1700,6 +1700,155 @@ test('the size reader calls the function by name and passes its answer or its er
   }
 });
 
+/**
+ * The budget's row behind HTTP, as the real store reaches it. `stall(call)` decides what a
+ * call that never answers did first: nothing, or the write.
+ */
+async function stallingDatabase() {
+  type Call = 'load' | 'create' | 'swap' | 'stop';
+  const db = {
+    row: null as SgoBudgetState | null,
+    stops: 0,
+    cancelled: [] as Call[],
+    stall: (_call: Call): 'unwritten' | 'written' | null => null,
+  };
+  const server = createServer((req, res) => {
+    let text = '';
+    req.on('data', (chunk) => { text += chunk; });
+    req.on('end', () => {
+      const body = text ? (JSON.parse(text) as { details: SgoBudgetState; idempotency_key?: string }) : null;
+      const call: Call = req.method === 'GET' ? 'load'
+        : req.method === 'PATCH' ? 'swap'
+        : body?.idempotency_key === SGO_BUDGET_ROW_KEY ? 'create' : 'stop';
+      const stalled = db.stall(call);
+      if (stalled) {
+        res.on('close', () => db.cancelled.push(call));
+        if (stalled === 'unwritten') return;
+      }
+      let answer: unknown = [];
+      if (call === 'load') answer = db.row ? [{ details: db.row }] : [];
+      if (call === 'create' && body) db.row = body.details;
+      if (call === 'stop') db.stops += 1;
+      if (call === 'swap' && body) {
+        const wanted = new URL(req.url ?? '', 'http://x').searchParams.get('details->>revision');
+        if (wanted === `eq.${db.row?.revision}`) {
+          db.row = body.details;
+          answer = [{ id: 'row' }];
+        }
+      }
+      if (stalled) return;
+      res.writeHead(req.method === 'POST' ? 201 : 200, { 'content-type': 'application/json' });
+      res.end(req.method === 'POST' ? '' : JSON.stringify(answer));
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const connection = {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, key: 'fake', role: 'service_role' as const,
+  };
+  const clock = { now: T0 };
+  const start = (owner: string) => new SgoUsageBudget({
+    policy: policyOf(), store: createDatabaseSgoBudgetStore(connection, 150), owner, now: () => clock.now,
+  });
+  const requests = () => (db.row?.usage.hour ?? []).reduce((sum, bucket) => sum + bucket[1], 0);
+  const close = () => { server.closeAllConnections(); server.close(); };
+  /** The server hears of a cancelled request a moment after the caller does. */
+  const cancelled = async () => {
+    for (let i = 0; i < 100 && db.cancelled.length === 0; i += 1) await new Promise((done) => setTimeout(done, 10));
+    return db.cancelled;
+  };
+  return { db, clock, start, requests, cancelled, close };
+}
+
+const runTwoCycles = async (budget: SgoUsageBudget, clock: { now: number }) => {
+  const phases: string[] = [];
+  const { impl, urls } = fakeFetch(() => ({ body: usageBody() }));
+  await runIngestorCycles({
+    repositories: createInMemoryIngestorRepositoryBundle(), leagues: [], apiKey: 'k', fetchImpl: impl,
+    sgoBudget: budget, maxCycles: 2, skipResults: true, sleep: async (ms: number) => { clock.now += ms; },
+    recordHeartbeat: ({ phase }) => { if (phase.startsWith('sgo-budget')) phases.push(phase); },
+  });
+  return { phases, urls };
+};
+
+test('gate(): a stalled database is cancelled and the cycle is skipped', { timeout: 20_000 }, async () => {
+  for (const call of ['load', 'create', 'swap'] as const) {
+    for (const outcome of ['unwritten', 'written'] as const) {
+      const { db, clock, start, requests, cancelled, close } = await stallingDatabase();
+      try {
+        if (call === 'swap') {
+          const before = start('before');
+          await before.acquire();
+          await before.reserve(100);
+          clock.now += SGO_LEASE_TTL_MS + 1;
+        }
+        const budget = start('a');
+        db.stall = (name) => (name === call ? outcome : null);
+        const { phases, urls } = await runTwoCycles(budget, clock);
+        const at = `${call} ${outcome}`;
+        // A create that landed is found by the next cycle, which then runs on it.
+        const runs = call === 'create' && outcome === 'written' ? 1 : 0;
+        assert.deepEqual(phases, Array(2 - runs).fill('sgo-budget-not-held'), at);
+        assert.equal(urls.length, runs, at);
+        assert.ok((await cancelled()).includes(call), `${at}: the request itself was cancelled`);
+        assert.equal(budget.stopped, null, at);
+        assert.ok(requests() >= (call === 'swap' ? 1 : 0), `${at}: usage never falls`);
+        if (db.row?.owner === 'a') {
+          db.stall = () => null;
+          assert.equal(await start('second').acquire(), false, `${at}: a second copy stays out`);
+        }
+      } finally {
+        close();
+      }
+    }
+  }
+});
+
+test('recordAccountUsage(): a stalled write is cancelled, skips the cycle and is not an unreadable answer', { timeout: 20_000 }, async () => {
+  for (const outcome of ['unwritten', 'written'] as const) {
+    const { db, start, requests, cancelled, close } = await stallingDatabase();
+    try {
+      const budget = start('a');
+      assert.equal(await budget.acquire(), true);
+      await budget.reserve(100);
+      assert.equal((await budget.recordAccountUsage({})).action, 'pause');
+      const before = db.row?.revision;
+
+      // A good reading clears the count, which is the write that stalls.
+      db.stall = (name) => (name === 'swap' ? outcome : null);
+      await assert.rejects(budget.recordAccountUsage(usageBody()), code('ledger_unavailable'), outcome);
+      assert.deepEqual(await cancelled(), ['swap'], outcome);
+      assert.equal(budget.stopped, null, outcome);
+      assert.equal(requests(), 1, outcome);
+      assert.equal(db.row?.unreadableUsageCount, outcome === 'written' ? 0 : 1, outcome);
+      assert.equal(db.row?.revision, (before ?? 0) + (outcome === 'written' ? 1 : 0), outcome);
+
+      db.stall = () => null;
+      assert.equal(await start('second').acquire(), false, `${outcome}: a second copy stays out`);
+      await budget.reserve(100);
+      assert.equal(requests(), 2, `${outcome}: counting goes on from the stored row`);
+      assert.equal((await budget.recordAccountUsage(usageBody())).action, 'run', outcome);
+      assert.equal(db.stops, 0, outcome);
+    } finally {
+      close();
+    }
+  }
+});
+
+test('recordAccountUsage(): a stop whose audit row stalls still stops, and ends', { timeout: 20_000 }, async () => {
+  const { db, start, cancelled, close } = await stallingDatabase();
+  try {
+    const budget = start('a');
+    assert.equal(await budget.acquire(), true);
+    db.stall = (name) => (name === 'stop' ? 'unwritten' : null);
+    const over = usageBody({ 'per-day': { currentIntervalEntities: 40_000 } });
+    assert.equal((await budget.recordAccountUsage(over)).action, 'stopped');
+    assert.deepEqual(await cancelled(), ['stop']);
+    assert.equal(db.row?.stop?.reason, 'usage_fraction');
+  } finally {
+    close();
+  }
+});
+
 // ── Real database ────────────────────────────────────────────────────────────
 //
 // Runs only in the live suite list, on CI's temporary database and on hosted

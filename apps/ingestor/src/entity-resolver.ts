@@ -20,6 +20,9 @@ function toEasternDate(utcIso: string): string {
  */
 export const DEFAULT_ENTITY_RESOLUTION_CONCURRENCY = 8;
 
+/** Players saved per request (WORK-2026121527). One at a time, a full slate ran out of time. */
+export const ENTITY_BATCH_SIZE = 50;
+
 /**
  * Default total attempt count per participant/event-participant upsert call (UTV2-1373).
  * 3 total = 1 initial attempt + 2 retries, per PM requirement.
@@ -71,8 +74,12 @@ export interface ResolveEntityOptions {
   ingestionCycleRunId?: string;
   snapshotAt?: string;
   historical?: boolean;
-  /** Bounded per-event player-upsert concurrency. Overrides env. 1 = sequential. */
+  /** Batches of players saved at once, per event. Overrides env. 1 = sequential. */
   concurrency?: number;
+  /** Checked before every game and batch of players, so a timed-out cycle really stops. (WORK-2026121527) */
+  signal?: AbortSignal | undefined;
+  /** Share between calls to load each sport's teams once. */
+  teamCache?: Map<string, ParticipantRow[]>;
   /** Total per-call attempt count for participant/event-participant upserts. Overrides env. 1 = no retry. */
   upsertAttempts?: number;
 }
@@ -122,7 +129,7 @@ export async function resolveSgoEntities(
 ): Promise<EntityResolutionSummary> {
   const resolvedEventIds = new Set<string>();
   const resolvedParticipantIds = new Set<string>();
-  const teamCache = new Map<string, ParticipantRow[]>();
+  const teamCache = options.teamCache ?? new Map<string, ParticipantRow[]>();
   const teams: TeamIdReport = { matched: [], unmatched: {} };
   const concurrency = resolveEntityConcurrency(options);
   const upsertAttempts = resolveEntityUpsertAttempts(options);
@@ -146,6 +153,7 @@ export async function resolveSgoEntities(
   const startedAt = performance.now();
 
   for (const event of events) {
+    options.signal?.throwIfAborted();
     const sportId = normalizeSportId(event.leagueKey ?? event.sportKey);
     const startsAt = event.startsAt;
     if (!sportId || !startsAt) {
@@ -228,60 +236,66 @@ export async function resolveSgoEntities(
       }
     }
 
-    // Players are independent within an event; resolve them with bounded concurrency.
-    // Each player's (participant upsert → eventParticipant link) stays ordered; the
-    // upserts are idempotent (onConflict) so concurrent distinct entities are safe.
+    // Players are independent within an event, so they are saved in batches with bounded
+    // concurrency. Each batch saves its players before it links them to the event.
     const players = [...playerMap.values()];
-    await mapWithConcurrency(players, concurrency, async (player) => {
+    const batches: SGOResolvedPlayer[][] = [];
+    for (let i = 0; i < players.length; i += ENTITY_BATCH_SIZE) {
+      batches.push(players.slice(i, i + ENTITY_BATCH_SIZE));
+    }
+    const retry = {
+      attempts: upsertAttempts,
+      baseDelayMs: 100,
+      maxDelayMs: 1500,
+      isRetryable: isTransientParticipantUpsertTimeout,
+      onRetry: () => { t.transientRetryCount += 1; },
+    };
+    await mapWithConcurrency(batches, concurrency, async (batch) => {
+      options.signal?.throwIfAborted();
       const participantStart = performance.now();
-      const participant = await withRetry(
+      const participants = await withRetry(
         () =>
-          repositories.participants.upsertByExternalId({
-            externalId: player.playerId,
-            displayName:
-              player.displayName.length > 0
-                ? player.displayName
-                : deriveDisplayNameFromProviderId(player.playerId),
-            participantType: 'player',
-            sport: sportId,
-            league: event.leagueKey ?? null,
-            metadata: {
-              headshot_url: null,
-              position: null,
-              jersey_number: null,
-              team_external_id: player.teamId ?? null,
-            },
-          }),
-        {
-          attempts: upsertAttempts,
-          baseDelayMs: 100,
-          maxDelayMs: 1500,
-          isRetryable: isTransientParticipantUpsertTimeout,
-          onRetry: () => { t.transientRetryCount += 1; },
-        },
+          repositories.participants.upsertManyByExternalId(
+            batch.map((player) => ({
+              externalId: player.playerId,
+              displayName:
+                player.displayName.length > 0
+                  ? player.displayName
+                  : deriveDisplayNameFromProviderId(player.playerId),
+              participantType: 'player' as const,
+              sport: sportId,
+              league: event.leagueKey ?? null,
+              metadata: {
+                headshot_url: null,
+                position: null,
+                jersey_number: null,
+                team_external_id: player.teamId ?? null,
+              },
+            })),
+          ),
+        retry,
       );
       t.playerUpsertMs += performance.now() - participantStart;
-      t.players += 1;
-      resolvedParticipantIds.add(participant.id);
+      t.players += participants.length;
+      for (const participant of participants) {
+        resolvedParticipantIds.add(participant.id);
+      }
 
+      options.signal?.throwIfAborted();
       const linkStart = performance.now();
       await withRetry(
         () =>
-          repositories.eventParticipants.upsert({
-            eventId: resolvedEvent.id,
-            participantId: participant.id,
-            role: 'competitor',
-          }),
-        {
-          attempts: upsertAttempts,
-          baseDelayMs: 100,
-          maxDelayMs: 1500,
-          isRetryable: isTransientParticipantUpsertTimeout,
-          onRetry: () => { t.transientRetryCount += 1; },
-        },
+          repositories.eventParticipants.upsertMany(
+            participants.map((participant) => ({
+              eventId: resolvedEvent.id,
+              participantId: participant.id,
+              role: 'competitor' as const,
+            })),
+          ),
+        retry,
       );
       t.eventParticipantMs += performance.now() - linkStart;
-      t.eventParticipants += 1;
+      t.eventParticipants += participants.length;
     });
   }
 
