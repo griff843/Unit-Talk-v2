@@ -2,7 +2,11 @@ import {
   buildPresentationPages,
   type PresentationEmbed,
 } from '@unit-talk/domain';
-import type { PickRecord, RepositoryBundle } from '@unit-talk/db';
+import type {
+  PickRecord,
+  RepositoryBundle,
+  SettlementRecord,
+} from '@unit-talk/db';
 import {
   isHumanCapperDeliveryAuthorized,
   isTrackOnlyPickMetadata,
@@ -339,6 +343,36 @@ export async function computeRecapSummary(
   window: RecapWindow = getRecapWindow(period, now),
   exclusions?: RecapExclusions,
 ): Promise<RecapSummary | null> {
+  return (
+    (await computeRecapDetail(period, repositories, now, window, exclusions))
+      ?.summary ?? null
+  );
+}
+
+/** WORK-2026121592: one shown pick, with its result in unrounded units. */
+export interface RecapDetailRow {
+  pick: PickRecord;
+  result: 'win' | 'loss' | 'push';
+  stakeUnits: number | null;
+  profitLossUnits: number | null;
+}
+/** The summary, plus what the recap cards need to check it and draw it. */
+export interface RecapDetail {
+  summary: RecapSummary;
+  rows: RecapDetailRow[];
+  /** Every settlement read for the window, so the cards can find what the text leaves out. */
+  windowSettlements: SettlementRecord[];
+  /** True when the read hit its limit, so a settlement may be missing. */
+  limitReached: boolean;
+}
+
+export async function computeRecapDetail(
+  period: RecapPeriod,
+  repositories: RecapComputeRepositories,
+  now: Date = new Date(),
+  window: RecapWindow = getRecapWindow(period, now),
+  exclusions?: RecapExclusions,
+): Promise<RecapDetail | null> {
   // UTV2-1923: resolved once per recap rather than per row. One answer for the
   // whole window is also the honest one -- a recap is a single publication, and
   // a stop that took effect halfway through building it would otherwise produce
@@ -465,15 +499,21 @@ export async function computeRecapSummary(
       row.stakeUnits !== null && row.profitLossUnits !== null,
   );
   const unknownStakeCount = joinedRows.length - knownStakeRows.length;
-  const netUnits = roundToTwoDecimals(
-    knownStakeRows.reduce((sum, row) => sum + row.profitLossUnits, 0),
+  // WORK-2026121592: added up unrounded and rounded once, so the text and the
+  // recap cards show the same ROI.
+  const exactNetUnits = knownStakeRows.reduce(
+    (sum, row) => sum + row.profitLossUnits,
+    0,
   );
-  const totalRiskedUnits = roundToTwoDecimals(
-    knownStakeRows.reduce((sum, row) => sum + row.stakeUnits, 0),
+  const exactRiskedUnits = knownStakeRows.reduce(
+    (sum, row) => sum + row.stakeUnits,
+    0,
   );
+  const netUnits = roundToTwoDecimals(exactNetUnits);
+  const totalRiskedUnits = roundToTwoDecimals(exactRiskedUnits);
   const roiPercent =
-    totalRiskedUnits > 0
-      ? roundToTwoDecimals((netUnits / totalRiskedUnits) * 100)
+    exactRiskedUnits > 0
+      ? roundToTwoDecimals((exactNetUnits / exactRiskedUnits) * 100)
       : 0;
   const topPlayRow =
     [...knownStakeRows].sort((left, right) => {
@@ -498,7 +538,7 @@ export async function computeRecapSummary(
   const windowDescription = buildWindowDescription(period, window);
   const sampleContext = buildSampleContext(totalPicks, period, window);
 
-  return {
+  const summary: RecapSummary = {
     period,
     window,
     settledCount: joinedRows.length,
@@ -541,6 +581,16 @@ export async function computeRecapSummary(
       submittedBy: readSubmittedBy(row.pick),
     })),
   };
+  return {
+    summary,
+    rows: joinedRows,
+    windowSettlements: settlements.filter(
+      (settlement) =>
+        settlement.created_at >= window.startsAt &&
+        settlement.created_at < window.endsAt,
+    ),
+    limitReached: settlements.length >= RECENT_SETTLEMENT_LIMIT,
+  };
 }
 
 export async function postRecapSummary(
@@ -549,13 +599,14 @@ export async function postRecapSummary(
   options: PostRecapOptions = {},
 ): Promise<PostRecapResult> {
   const exclusions: RecapExclusions = { deliveryStop: 0 };
-  const summary = await computeRecapSummary(
+  const detail = await computeRecapDetail(
     period,
     repositories,
     options.now,
     options.window,
     exclusions,
   );
+  const summary = detail?.summary ?? null;
   const excluded =
     exclusions.deliveryStop > 0
       ? { excludedByDeliveryStop: exclusions.deliveryStop }
@@ -566,16 +617,40 @@ export async function postRecapSummary(
 
   const dryRun = options.dryRun ?? readRecapDryRun();
   let postsCount = 0;
-  for (const [pageIndex, embed] of buildRecapEmbeds(summary).entries()) {
+  const pages = buildRecapEmbeds(summary);
+  const sent: SentRecapPage[] = [];
+  for (const [pageIndex, embed] of pages.entries()) {
     const result = await postRecapPage(
       summary,
       repositories,
       options,
       embed,
       pageIndex,
+      sent,
     );
     if (!result.ok) return { ...result, ...excluded };
     postsCount += result.postsCount;
+  }
+  // WORK-2026121592: cards only when this run posted the whole recap, after
+  // the text is recorded as sent, and never in the way of the text. Steps run
+  // one after another in this process. No card code loads while the switch is off.
+  const first = sent[0];
+  if (detail && first && sent.length === pages.length) {
+    const { fetchImpl } = options;
+    recapCardsQueue = recapCardsQueue
+      .then(async () => {
+        if (!(await recapCardsReleased(repositories))) return;
+        recapCardStepLoads += 1;
+        const { addRecapCards } = await import('./recap-card-step.js');
+        await addRecapCards({
+          detail,
+          message: first,
+          repositories,
+          ...(fetchImpl ? { fetchImpl } : {}),
+          ...recapCardsTestHooks,
+        });
+      })
+      .catch(() => undefined);
   }
   return {
     ok: true,
@@ -587,12 +662,52 @@ export async function postRecapSummary(
   };
 }
 
+/** WORK-2026121592: a recap message this run posted, for the card step's edit. */
+export interface SentRecapPage {
+  channelId: string;
+  messageId: string;
+  embed: PresentationEmbed;
+}
+
+/**
+ * WORK-2026121592: the recap cards switch, a row in the live switch table.
+ * Cards run only when the row exists and says not killed: a missing row, a
+ * failed read or no switch repository all mean text only.
+ */
+export const RECAP_CARDS_CONTROL = 'recap-cards' as const;
+
+export async function recapCardsReleased(
+  repositories: Partial<Pick<RepositoryBundle, 'killSwitch'>>,
+): Promise<boolean> {
+  try {
+    return (
+      (await repositories.killSwitch?.isKilled(RECAP_CARDS_CONTROL)) === false
+    );
+  } catch {
+    return false;
+  }
+}
+
+let recapCardsQueue: Promise<void> = Promise.resolve();
+/** Settles once every card step queued so far has finished. For tests. */
+export function recapCardsSettled(): Promise<void> {
+  return recapCardsQueue;
+}
+/** How often the card step was loaded. For tests: it stays 0 while the switch is off. */
+export let recapCardStepLoads = 0;
+/** For tests only: a card loader and time limits passed to the card step. */
+export const recapCardsTestHooks: {
+  loadCards?: () => Promise<typeof import('@unit-talk/presentation-cards')>;
+  limits?: Partial<Record<'makeMs' | 'editMs' | 'hangMs', number>>;
+} = {};
+
 async function postRecapPage(
   summary: RecapSummary,
   repositories: RecapDeliveryRepositories,
   options: PostRecapOptions,
   embed: PresentationEmbed,
   pageIndex: number,
+  sent: SentRecapPage[],
 ): Promise<PostRecapResult> {
   const period = summary.period;
   const dryRun = options.dryRun ?? readRecapDryRun();
@@ -726,6 +841,8 @@ async function postRecapPage(
     },
   });
   await repositories.outbox.markSent(outbox.id);
+  if (typeof body?.id === 'string' && /^\d+$/u.test(body.id))
+    sent.push({ channelId, messageId: body.id, embed });
 
   return {
     ok: true,

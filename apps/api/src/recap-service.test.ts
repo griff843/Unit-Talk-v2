@@ -84,6 +84,7 @@ test('recap pages retain every loss and retry only unsent pages after a delivery
   }
 });
 import test from 'node:test';
+import './recap-card-cases.js';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInMemoryRepositoryBundle } from './persistence.js';
