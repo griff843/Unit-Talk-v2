@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121590-cards-switch-config",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1964",
   "files_changed": [],
   "file_scope_lock": [
     ".env.example",
@@ -28,9 +28,9 @@
     "docs/06_status/proof/WORK-2026121590/evidence.json",
     "docs/06_status/proof/WORK-2026121590/verification.md"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-17T13:55:28.860Z",
-  "heartbeat_at": "2026-12-17T13:55:28.860Z",
+  "heartbeat_at": "2026-12-17T14:14:50.520Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121590-cards-switch-config.json",
