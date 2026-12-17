@@ -130,11 +130,11 @@
         "required": true
       },
       {
-        "max_value": 1000,
-        "min_value": 0.01,
+        "max_value": 5,
+        "min_value": 1,
         "type": 10,
         "name": "stake_units",
-        "description": "Stake in units",
+        "description": "Stake in units, between 1 and 5, in steps of 0.5",
         "required": true
       },
       {

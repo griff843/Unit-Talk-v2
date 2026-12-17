@@ -133,6 +133,21 @@ export function createDryRunIngestorRepositoryBundle(
         (await real.events.findByExternalId(externalId))
       );
     },
+    async listByIds(eventIds) {
+      const overlay = new Map(
+        [...eventOverlay.values()].map((row) => [row.id, row]),
+      );
+      const ids = [...new Set(eventIds)];
+      const persisted = new Map(
+        (await real.events.listByIds(ids.filter((id) => !overlay.has(id)))).map(
+          (row) => [row.id, row],
+        ),
+      );
+      return ids.flatMap((id) => {
+        const row = overlay.get(id) ?? persisted.get(id);
+        return row ? [row] : [];
+      });
+    },
     listUpcoming: (sportId, windowDays) =>
       real.events.listUpcoming(sportId, windowDays),
     listByName: (eventName) => real.events.listByName(eventName),

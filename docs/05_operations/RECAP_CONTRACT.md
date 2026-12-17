@@ -2,7 +2,7 @@
 
 **Status:** RATIFIED  
 **Authority:** Runtime (`apps/api/src/recap-service.ts`)  
-**Updated:** 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
+**Updated:** 2026-12-17 (WORK-2026121592: ROI from unrounded units, recap cards); 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
 
 > **Decision not yet in code, 2026-12-16.** Griff moved the **monthly** recap to **8:00 PM ET** on the 1st
 > (GitHub issue #1747). The code on `main` still posts it at 11:00 AM. The tables below describe the code. The
@@ -110,6 +110,11 @@ Top play = the settlement row with highest `profitLossUnits`. Tie-breaking:
 
 Stake defaults to 1u when `stake_units` is null or non-finite.
 
+**ROI** is net units divided by units risked, times 100, worked out from the unrounded sums and rounded once
+to two decimals (WORK-2026121592). Rounding the units first can move the figure: for the five picks of
+December 16, 2026 it gave −64.06% where the unrounded figure is −64.09%. Net units and units risked are
+still shown rounded to two decimals.
+
 ---
 
 ## 7. Embed Required Fields
@@ -198,7 +203,69 @@ No separate dev channel routing is implemented in the runtime. Dev isolation is 
 
 ---
 
-## 12. What This Contract Does Not Cover
+## 12. Recap Cards
+
+WORK-2026121592. Picture cards added to a recap that has already posted, in the look Griff approved on
+2026-12-16.
+
+**Switch.** A row named `recap-cards` in the live switch table (`delivery_kill_switch`), read through
+`isKilled`. Cards run only when that row exists and says not killed. A missing row, a failed read or no
+switch repository all mean text only, so cards are off until the row is released. The name is a constant
+in `recap-service.ts`. It is changed through `POST /api/discord/kill-switch` like `human-capper-recaps`,
+which records who changed it and needs a reason to release it. Turning it on is Griff's decision, and
+needs the production API's highest memory, plus the cards' extra from the WORK-2026121592 container
+check, to stay within 80% of 512 MB.
+
+**What is added.**
+
+| Recap | Cards |
+|-------|-------|
+| Daily, one capper | One card: name, record, units, ROI and each pick |
+| Daily, several cappers | A summary with one row per capper, best units first, then one card per capper in that order |
+| Weekly and monthly | The summary card only, also for one capper |
+
+Cappers are grouped by `picks.capper_id` and named by `cappers.display_name`. A card holds 10 picks;
+a capper with more gets further cards ("Picks 11-14 of 14"). Every figure comes from the same picks
+and results as the text.
+
+**Order, all or nothing.**
+
+1. The text posts and is recorded as sent exactly as without cards, page by page.
+2. Only when this run posted every page: the switch and both stops (`official-picks`,
+   `human-capper-recaps`) are read, then every settlement row of every pick in the recap.
+3. The cards are drawn one at a time. In one API process, card steps run one after another.
+4. The switch and stops are read again, then one edit adds every image to the recap's first message.
+   The text embed keeps its words; the first image goes in it, and each further image gets its own
+   embed, so there are at most 10.
+5. One try. A failure, a refusal or a timeout leaves the text as it is and is never retried. A later
+   run finds the recap already sent and posts and edits nothing.
+
+**Text only** when any of these holds, logged with a fixed word and no names or pick contents:
+
+- a pick in the recap has a settlement row with `corrects_id`, more than one row, or a newest row that
+  isn't a win, loss or push. All rows count, whenever saved, also after the window closed
+- a void or cancelled pick in the window, unless members never see that pick (Track Only)
+- a pick without a saved stake, odds or capper, or a capper without a saved name, or two cappers with
+  the same shown name
+- the 5,000 settlement read limit was reached
+- for a daily card, a pick whose bet, line or teams can't be read with certainty by the pick card's rules
+  (parlays among them)
+- more than 12 cappers on a summary, or more than 10 images
+- a name or bet that doesn't fit, or an image over 800 KB
+- part of the recap was posted by an earlier run
+- the switch is off or unreadable, or a stop is on
+- more than 45 seconds for the reads and drawing, or more than 20 seconds for the last checks and
+  the edit
+
+If image work is still running 90 seconds after a card step started, cards stay off until the API
+restarts.
+
+**Fonts.** The API image sets `FONTCONFIG_FILE` to the card package's `fonts.conf` before the process
+starts, as the worker image does.
+
+---
+
+## 13. What This Contract Does Not Cover
 
 - Manual recap triggers via API (`POST /api/recap/:period`) — covered in route-level docs
 - Recap content policy (what qualifies a pick for inclusion beyond settlement status) — governed by settlement-service

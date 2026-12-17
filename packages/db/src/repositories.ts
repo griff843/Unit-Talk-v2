@@ -852,6 +852,12 @@ export interface EventRepository {
   upsertByExternalId(input: EventUpsertInput): Promise<EventRow>;
   findById(eventId: string): Promise<EventRow | null>;
   findByExternalId(externalId: string): Promise<EventRow | null>;
+  /**
+   * The events with these ids, in the order given. Repeated ids come back once
+   * and unknown ids are left out. Use this, not findById in a loop: a team's
+   * games grow without limit.
+   */
+  listByIds(eventIds: readonly string[]): Promise<EventRow[]>;
   listUpcoming(sportId?: string, windowDays?: number): Promise<EventRow[]>;
   /** Returns all events whose event_name matches the given name (case-insensitive). */
   listByName(eventName: string): Promise<EventRow[]>;

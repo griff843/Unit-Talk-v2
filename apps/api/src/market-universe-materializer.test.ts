@@ -170,6 +170,9 @@ function makeEventRepo(events: EventRow[] = []): EventRepository {
     async findByExternalId(externalId: string) {
       return events.find((event) => event.external_id === externalId) ?? null;
     },
+    async listByIds(eventIds: readonly string[]) {
+      return events.filter((event) => eventIds.includes(event.id));
+    },
     async listUpcoming() {
       return events;
     },

@@ -173,12 +173,12 @@ The `confidence` field on `SubmissionPayload` remains available for programmatic
 
 | Rule | Value |
 |------|-------|
-| Min | 0.5 |
+| Min | 1 |
 | Max | 5.0 |
 | Step | 0.5 |
 | Default | 1.0 |
 | Input mode | `decimal` |
-| Validation | Must be a finite number, 0.5 ≤ x ≤ 5.0 |
+| Validation | Must be a finite number, 1 ≤ x ≤ 5, in steps of 0.5 |
 
 ### Odds — American Format
 
@@ -255,7 +255,7 @@ Sport + Market Type  →  filters  →  Stat Type options (player prop only)
 **Hard-block (prevent submit):**
 - Any universal required field missing or invalid
 - Any conditional required field missing for the selected market type
-- Units outside 0.5–5.0
+- Units outside 1–5, or not a half step
 - American odds: non-integer, zero, or outside ±100 to ±50000
 - Decimal odds: below 1.01 or above 501.00
 - Line outside ±999.5 where required
@@ -313,7 +313,7 @@ SubmissionPayload.metadata     = {
 6. No hard-coded option catalogs embedded in UI code for governed entities
 7. American odds validated as integer, non-zero, ±100 to ±50000
 8. Decimal odds validated as 1.01–501.00, converted to American before submission
-9. Units hard-enforced at 0.5–5.0
+9. Units hard-enforced at 1–5 in half steps
 10. Line validated as finite number within ±999.5
 11. A raw `confidence` float is never entered by the operator. The operator enters **capper
     conviction (1-10, required)**, and the form derives submission `confidence` from it, recording

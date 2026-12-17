@@ -55,6 +55,9 @@ ENV NODE_ENV=production
 ENV UNIT_TALK_GIT_SHA=${UNIT_TALK_GIT_SHA}
 ENV UNIT_TALK_BUILD_TIMESTAMP=${UNIT_TALK_BUILD_TIMESTAMP}
 ENV UNIT_TALK_SCORER_RUNTIME_VERSION=${UNIT_TALK_SCORER_RUNTIME_VERSION}
+# Recap cards (WORK-2026121592): as for the worker's pick cards, this must be set
+# before the process starts. Set later, the card silently uses another font.
+ENV FONTCONFIG_FILE=/repo/packages/presentation-cards/fonts/fonts.conf
 LABEL org.opencontainers.image.revision=${UNIT_TALK_GIT_SHA}
 LABEL org.opencontainers.image.created=${UNIT_TALK_BUILD_TIMESTAMP}
 EXPOSE 4000

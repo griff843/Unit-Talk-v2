@@ -63,7 +63,7 @@ function body(label: string, distributionMode: string) {
   const home = `WORK3007 Southport Ironworks ${namespace}`;
   const eventName = `${away} at ${home} (${label})`;
   return { source: 'smart-form', market: 'NFL moneyline', selection: `${away} ML ${label}`,
-    odds: -110, stakeUnits: 0.5, confidence: 0.7, eventName,
+    odds: -110, stakeUnits: 1, confidence: 0.7, eventName,
     metadata: { sport: 'NFL', capper: capperId, distributionMode,
       proof_issue: 'WORK-2026103007', proof_run: namespace, proof_role: label,
       participantResolution: { resolution: 'manual', sportId: 'NFL', eventId: null, manualOverride: true,
