@@ -44,6 +44,18 @@ function mlbHangsOthersEmpty(hang: typeof fetch): typeof fetch {
   }) as typeof fetch;
 }
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { after } from 'node:test';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
+
 test('FIX #1: a transient cycle-level DB failure does not kill the daemon loop (UTV2-1284)', async () => {
   const repositories = createInMemoryIngestorRepositoryBundle();
   // Simulate the 521 outage: the cycle-level "list started events" call throws.

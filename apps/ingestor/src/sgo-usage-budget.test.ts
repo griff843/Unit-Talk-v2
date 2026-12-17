@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import test, { after } from 'node:test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { loadEnvironment } from '@unit-talk/config';
@@ -28,6 +30,16 @@ import {
   type SgoBudgetStop,
   type SgoBudgetStore,
 } from './sgo-usage-budget.js';
+
+/** Where the live tests find their settings. */
+const startFolder = process.cwd();
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 const T0 = Date.parse('2026-12-15T18:00:00.000Z');
 const HOUR = 3_600_000;
@@ -1795,10 +1807,10 @@ function isolateBudgetRow(proofKey: string) {
   };
 }
 
-const liveSkip = liveBudgetProofSkip(process.env, () => loadEnvironment().SUPABASE_URL);
+const liveSkip = liveBudgetProofSkip(process.env, () => loadEnvironment(startFolder).SUPABASE_URL);
 
 test('real database: one lock holder, a count and a stop that survive a restart', { skip: liveSkip, timeout: 120_000 }, async (t) => {
-  const connection = createServiceRoleDatabaseConnectionConfig(loadEnvironment());
+  const connection = createServiceRoleDatabaseConnectionConfig(loadEnvironment(startFolder));
   const admin = createDatabaseClientFromConnection(connection);
   const proofKey = `proof.sgo_budget:${process.env['CI_FIXTURE_RUN_ID']}:${randomUUID()}`;
   const row = isolateBudgetRow(proofKey);
@@ -1891,7 +1903,7 @@ test('real database: the ingestor reads the database size through the API', { sk
     return response;
   };
   try {
-    const bytes = await createDatabaseSizeReader(createServiceRoleDatabaseConnectionConfig(loadEnvironment()))();
+    const bytes = await createDatabaseSizeReader(createServiceRoleDatabaseConnectionConfig(loadEnvironment(startFolder)))();
     // An empty database already takes several million bytes.
     assert.ok(Number.isSafeInteger(bytes) && (bytes as number) > 1_000_000, `not a size in bytes: ${String(bytes)}`);
     assert.deepEqual(answers, [['/rest/v1/rpc/ingest_database_bytes', 200, String(bytes)]], 'the size is the answer of the database');
