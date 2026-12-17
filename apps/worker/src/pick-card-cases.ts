@@ -401,8 +401,8 @@ test('pick cards: a refused, slow or dropped edit is tried once and leaves the t
 test('pick cards: a worker stopped while drawing or editing does not send the pick again', async () => {
   const never = new Promise<never>(() => {});
   const stopped: RigOptions[] = [
-    { step: { loadCards: cardsWith({ renderCard: (() => never) as Cards['renderCard'] }), limits: { makeMs: 60_000 } } },
-    { step: { loadCards: quickCards, limits: { editMs: 60_000 } }, edit: () => never },
+    { step: { loadCards: cardsWith({ renderCard: (() => never) as Cards['renderCard'] }), limits: { makeMs: 5_000 } } },
+    { step: { loadCards: quickCards, limits: { editMs: 5_000 } }, edit: () => never },
   ];
   for (const options of stopped) {
     const r = await rig(options);
