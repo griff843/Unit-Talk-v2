@@ -67,6 +67,9 @@ import {
 } from '@unit-talk/db';
 
 import { handleSubmitPick } from './handlers/submit-pick.js';
+import { transitionPickLifecycle } from './lifecycle-service.js';
+import { recordPickSettlement } from './settlement-service.js';
+import { processSubmission } from './submission-service.js';
 import { filterMemberVisibleDeliveryPicks } from './capper-delivery-authorization.js';
 
 function readEnv(): ReturnType<typeof loadEnvironment> | null {
@@ -202,7 +205,7 @@ function body(capperId: string, label: string, distributionMode: string) {
     market: 'NFL moneyline',
     selection: `Northgate Foundry ${RUN_NAMESPACE} ML ${label}`,
     odds: -110,
-    stakeUnits: 0.5,
+    stakeUnits: 1,
     confidence: 0.7,
     eventName: `${teams} (${label})`,
     metadata: {
@@ -469,5 +472,90 @@ test(
     assert.deepEqual(ledger, [], 'an entity with no ledger rows reads as an empty ledger, not an error');
     const unprefixed = await reader.call(repositories.audit, 'distribution_outbox', randomUUID());
     assert.deepEqual(unprefixed, []);
+  },
+);
+
+// WORK-2026121580: pick sizes are 1 to 5 units in half steps.
+test(
+  'WORK-2026121580 live: a 1.5 unit pick is saved, and other sizes are refused without a saved pick',
+  { skip: skipReason },
+  async () => {
+    const capperId = `t1-proof-1580-${RUN_NAMESPACE}`.toLowerCase();
+    await restUpsert('cappers', {
+      id: capperId,
+      display_name: 'WORK-2026121580 fixture',
+      active: true,
+      metadata: {},
+    });
+    const submit = (label: string, stakeUnits: number, source = 'smart-form') => {
+      const request = { ...body(capperId, `1580-${label}`, 'track-only'), source, stakeUnits };
+      request.metadata.proof_issue = 'WORK-2026121580';
+      return handleSubmitPick(
+        source === 'smart-form' ? { body: request, auth: auth(capperId) } : { body: request },
+        repositories,
+      );
+    };
+    const saved = () =>
+      restQuery<{ id: string; stake_units: number | string }>(
+        `picks?capper_id=eq.${encodeURIComponent(capperId)}&select=id,stake_units`,
+      );
+
+    const accepted = await submit('valid', 1.5);
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    for (const [source, units] of [
+      ['smart-form', 0.5],
+      ['smart-form', 5.5],
+      ['discord-bot', 0.5],
+      ['api', 1.25],
+      ['feed', 0.5],
+    ] as const) {
+      const refused = await submit(`${source}-${units}`, units, source);
+      assert.equal(refused.status, source === 'smart-form' ? 422 : 400, `${source} ${units}: ${JSON.stringify(refused.body)}`);
+    }
+    assert.deepEqual((await saved()).map((row) => Number(row.stake_units)), [1.5]);
+  },
+);
+
+test(
+  'WORK-2026121580 live: a saved 0.5 unit pick settles at its own size',
+  { skip: skipReason },
+  async () => {
+    // The service below the API's size check, which is how a pick saved before the rule looks.
+    const { pick } = await processSubmission(
+      {
+        source: 'api',
+        market: 'NBA points',
+        selection: `Northgate ${RUN_NAMESPACE} over 18.5`,
+        odds: 100,
+        stakeUnits: 0.5,
+        metadata: { proof_issue: 'WORK-2026121580', proof_run: RUN_NAMESPACE },
+      },
+      repositories,
+    );
+    await transitionPickLifecycle(repositories.picks, pick.id, 'queued', 'WORK-2026121580 proof');
+    await transitionPickLifecycle(repositories.picks, pick.id, 'posted', 'WORK-2026121580 proof', 'poster');
+    await recordPickSettlement(
+      pick.id,
+      {
+        status: 'settled',
+        result: 'win',
+        source: 'operator',
+        confidence: 'confirmed',
+        evidenceRef: 'ci-proof://WORK-2026121580',
+        settledBy: 'ci-proof',
+      },
+      repositories,
+    );
+    const [row] = await restQuery<{ status: string; stake_units: number | string }>(
+      `picks?id=eq.${pick.id}&select=status,stake_units`,
+    );
+    assert.deepEqual([row?.status, Number(row?.stake_units)], ['settled', 0.5]);
+    const settlements = await restQuery<{ result: string; stake_units: number | string }>(
+      `settlement_records?pick_id=eq.${pick.id}&select=result,stake_units`,
+    );
+    assert.deepEqual(
+      settlements.map((entry) => [entry.result, Number(entry.stake_units)]),
+      [['win', 0.5]],
+    );
   },
 );

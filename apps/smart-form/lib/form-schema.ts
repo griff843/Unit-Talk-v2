@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import {
+  isValidPickUnits,
+  PICK_UNITS_MAX,
+  PICK_UNITS_MIN,
+  PICK_UNITS_RULE,
+  PICK_UNITS_STEP,
+} from '@unit-talk/contracts';
+import {
   getMarketTypeFamily,
   MARKET_TYPE_IDS,
   MARKET_TYPE_LABELS,
@@ -14,15 +21,13 @@ export type { MarketTypeId };
  * stepper buttons in BetForm carried their own literals and the increment one was 10, which let
  * the operator reach a value the schema below rejects.
  */
-// The API keeps its own copy of these bounds (packages never import from apps and
-// apps never import from apps), and `apps/api/src/smart-form-validation.test.ts`
-// asserts the two still agree by scraping this file for the literal `min(...)` /
-// `max(...)` arguments below. Keep those numeric literals in the zod chain; these
-// constants restate them for the client-side clamp and stepper, and this app's own
-// test asserts the constants and the literals have not diverged.
-export const UNITS_MIN = 0.5;
-export const UNITS_MAX = 5.0;
-export const UNITS_STEP = 0.5;
+// The rule itself lives in @unit-talk/contracts, so the form, the API and Discord
+// `/pick` cannot disagree about it. Never restate the numbers here.
+export const UNITS_MIN = PICK_UNITS_MIN;
+export const UNITS_MAX = PICK_UNITS_MAX;
+export const UNITS_STEP = PICK_UNITS_STEP;
+/** One-tap sizes. A preset the rule refuses is never offered. */
+export const UNITS_PRESETS = [1, 1.5, 2, 3].filter(isValidPickUnits);
 
 /** Snap to the nearest step and clamp into [UNITS_MIN, UNITS_MAX]. */
 export function clampUnits(value: number): number {
@@ -57,8 +62,7 @@ export const betFormSchema = z
       }),
     units: z.coerce
       .number({ invalid_type_error: 'Units must be a number' })
-      .min(0.5, `Units must be at least ${UNITS_MIN}`)
-      .max(5.0, `Units cannot exceed ${UNITS_MAX.toFixed(1)}`),
+      .refine(isValidPickUnits, { message: `Units must be ${PICK_UNITS_RULE}` }),
     capperConviction: z.coerce
       .number({ invalid_type_error: 'Conviction must be a number' })
       .int('Conviction must be a whole number')
