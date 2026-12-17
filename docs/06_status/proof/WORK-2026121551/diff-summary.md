@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026121551
 
-MERGE_SHA: pending merge
+MERGE_SHA: 010c7ac0a726fbdf2584bf1a82ea34a0a496aa1e
 
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1953
 Verified source commit: 00ed770b63fb5e8cc30a3fe236c8f956401ff089
