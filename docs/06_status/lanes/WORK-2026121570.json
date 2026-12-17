@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121570-lane-limits-test-own-copy",
   "branch": "claude/work-2026121570-lane-limits-test-own-copy",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "ceb5cee2ee2160d5ffee0c34d4ee69bfb39c182c",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1954",
   "files_changed": [],
   "file_scope_lock": [
@@ -22,14 +22,22 @@
     "docs/06_status/proof/WORK-2026121570/evidence.json",
     "docs/06_status/proof/WORK-2026121570/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-16T23:57:35.947Z",
-  "heartbeat_at": "2026-12-16T23:58:57.993Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-17T01:09:49.474Z",
+  "closed_at": "2026-12-17T01:09:49.474Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121570-lane-limits-test-own-copy.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-17T01:09:47.213Z",
+      "verdict": "pass",
+      "merge_sha": "ceb5cee2ee2160d5ffee0c34d4ee69bfb39c182c",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
