@@ -157,6 +157,10 @@ async function rig(options: RigOptions = {}) {
           photoFetchImpl: fetchImpl,
           cacheDir: await mkdtemp(join(tmpdir(), 'pick-card-')),
           log: (line) => void logs.push(line),
+          // The first real drawing in a test process is cold: on a busy CI runner it
+          // can pass the 2 s drawing limit, and the card is then skipped with no edit.
+          // Tests about the time limits set their own, which replace these.
+          limits: { makeMs: 30_000, drawMs: 20_000 },
           ...options.step,
         });
   const run = (step = afterSent) =>
@@ -227,8 +231,8 @@ async function assertTextOnly(r: Awaited<ReturnType<typeof rig>>, reason: string
 
 test('pick cards: on only for exactly "true"', () => {
   for (const value of [undefined, 'false', 'TRUE', '1', ' true ', ''])
-    assert.equal(pickCardsEnabled({ UNIT_TALK_PICK_CARDS_ENABLED: value } as NodeJS.ProcessEnv), false);
-  assert.equal(pickCardsEnabled({ UNIT_TALK_PICK_CARDS_ENABLED: 'true' } as NodeJS.ProcessEnv), true);
+    assert.equal(pickCardsEnabled({ UNIT_TALK_PICK_CARDS_ENABLED: value }), false);
+  assert.equal(pickCardsEnabled({ UNIT_TALK_PICK_CARDS_ENABLED: 'true' }), true);
 });
 
 test('pick cards: the text post, receipt and row are the same with cards on and off', async () => {
@@ -237,7 +241,7 @@ test('pick cards: the text post, receipt and row are the same with cards on and 
     on = await rig({ payload });
   await off.run();
   await on.run();
-  assert.equal(edits(on.requests).length, 1);
+  assert.equal(edits(on.requests).length, 1, JSON.stringify(on.logs));
   assert.deepEqual(
     on.requests.slice(0, -1).map((q) => [q.method, q.url]),
     off.requests.map((q) => [q.method, q.url]),
@@ -280,7 +284,7 @@ test('pick cards: a worker with cards off never loads the card package or sharp'
   assert.match((await run('await step.loadCardPackage();')) ?? '', /cards/u, 'the check can see a load');
   const index = await readFile(join(here, 'index.ts'), 'utf8');
   assert.doesNotMatch(index, /^import [^;]*pick-card/mu, 'with cards off, the card step itself is not loaded either');
-  assert.match(index, /pickCardsEnabled\(process\.env\) &&[\s\S]{0,200}\? await import\('\.\/pick-card\.js'\)/u);
+  assert.match(index, /pickCardsEnabled\(loadEnvironment\(\)\) &&[\s\S]{0,200}\? await import\('\.\/pick-card\.js'\)/u);
 });
 
 test('pick cards: nothing is loaded, read or drawn before the receipt is saved', async () => {
