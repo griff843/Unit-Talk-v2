@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { tmpdir } from 'node:os';
+import test, { after } from 'node:test';
 import { V1_REFERENCE_DATA } from '@unit-talk/contracts';
 import {
   createInMemoryIngestorRepositoryBundle,
@@ -58,6 +60,14 @@ import {
   INGESTOR_WRITE_SURFACE,
 } from './write-surface.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 test('normalizeSGOPairedProp returns a PAIRED normalized offer with stripped market key and idempotency key', () => {
   const normalized = normalizeSGOPairedProp({
