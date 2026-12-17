@@ -213,7 +213,7 @@ export class OddsHistorySchedule {
       this.copied.add(game);
       return true;
     } catch (error) {
-      this.warn(`odds history: skipped prices of ${game} not copied, so its current offers are kept and it is tried again next poll: ${messageOf(error)}`);
+      this.warn(`odds history: skipped prices of ${game} not copied, trying again next poll: ${messageOf(error)}`);
       return false;
     }
   }
