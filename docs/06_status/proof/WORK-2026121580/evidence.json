@@ -1,0 +1,132 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121580",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1963,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1963",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "cdab973b6e2522e061383af2f3a09d2cc1d69d36",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    "apps/api/src/handlers/submit-pick.ts": "141b2a1817d6323bed1bf049e0cc64388df98a43872b353bed20ad6526af712f",
+    "apps/api/src/http-integration.test.ts": "651ede7f922adc5708f280c166a7f413b8b0ad26fca0df9f2688080911442205",
+    "apps/api/src/smart-form-validation.test.ts": "e7e7b4becfc6d2120589d0171d9dfeb23c9cfada8c73179fce1a2d9772b54e38",
+    "apps/api/src/smart-form-validation.ts": "90e7c90fecb12fc727aec6d4c89e38edd3faed72403f7194e868c5c50139bd7d",
+    "apps/api/src/submission-service.test.ts": "75381f7ecebfededd818ea28c56fbd961a6fd5a8543a7fa5007e7247894a64ad",
+    "apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts": "7177770061479b00634eab540b41e79cdfb414fb876d310102391b5a72bf3860",
+    "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts": "b7e27c81c55f8a3628acc61206851edf6b5f4525055920b1f05a3a09ffb96c2a",
+    "apps/discord-bot/command-manifest.json": "bbf8bfbe9aeb9c07ba6c4c57759c879bd7d86d7a62ab92e3b7954d93475b7ce1",
+    "apps/discord-bot/src/commands/pick.ts": "3f71c15452de31cd58700582f52b1d012bd112be3c37fb19cf36befb0e3f4ebb",
+    "apps/discord-bot/src/discord-bot-foundation.test.ts": "bf39fc2ccd1065e513bca86738a6ff7cab5695b6f7657696bfa502ef7fb677d5",
+    "apps/smart-form/app/submit/components/BetForm.tsx": "270c5d3e66d117320377d9b98480366a611febe215b1345434bc6e983fa74467",
+    "apps/smart-form/e2e/smart-form-submission.spec.ts": "7fb6beed1bf41626ca013c7dfa08def57c3d57d30b6c2524adfbe8eb407afcb3",
+    "apps/smart-form/lib/form-schema.ts": "a8096f5f05de9a182bc9453dd5e3a39116bacfd3998ca3c6ed7ff504016268e8",
+    "apps/smart-form/test/form-schema.test.ts": "3fd59d260f3f32cc14121f89de28bfa68dda456d3c0e82a9c1c1f180a331b87a",
+    "docs/05_operations/SMART_FORM_V1_OPERATOR_SUBMISSION_CONTRACT.md": "9c30dd3dbc014c97503799f8816bf31beab3c5c204220bb64053ce6edb7f8681",
+    "packages/contracts/src/submission.test.ts": "8a148db4aab3d66372ab846ad9f24562af7a455602ee88ca229e1810e8214419",
+    "packages/contracts/src/submission.ts": "8dfb64fc0dee3edea67905dfa3e6803f8595a00d3f5a4428a07b7420bbd440d6"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "cdab973b6e2522e061383af2f3a09d2cc1d69d36",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50055431028",
+    "note": "verify passed in PR CI on cdab973b6. Focused tests, type-check and ESLint also passed locally on Linux. See verification.md.",
+    "focused_tests": [
+      {
+        "suite": "packages/contracts/src/submission.test.ts",
+        "tests": 12,
+        "pass": 12,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/smart-form-validation.test.ts",
+        "tests": 183,
+        "pass": 183,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/submission-service.test.ts",
+        "tests": 115,
+        "pass": 115,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/http-integration.test.ts",
+        "tests": 28,
+        "pass": 28,
+        "fail": 0
+      },
+      {
+        "suite": "apps/discord-bot/src/discord-bot-foundation.test.ts",
+        "tests": 115,
+        "pass": 115,
+        "fail": 0
+      },
+      {
+        "suite": "apps/smart-form/test/form-schema.test.ts",
+        "tests": 74,
+        "pass": 74,
+        "fail": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50055431028",
+    "fresh": {
+      "suites": 37,
+      "tests": 307,
+      "pass": 307
+    },
+    "upgrade": {
+      "suites": 37,
+      "tests": 307,
+      "pass": 307
+    },
+    "target": "temporary database on the GitHub runner (loopback, run 50055431028), not staging or production",
+    "queries": [
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 50055431028), not staging or production",
+        "query": "POST /api/submissions with a 1.5 unit pick, then other sizes from several sources, then the saved picks' stake_units"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 50055431028), not staging or production",
+        "query": "settle a saved 0.5 unit pick, then read its status and stake_units"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 50055431028), not staging or production",
+        "table": "picks",
+        "filter": "picks saved by the size test: only the 1.5 unit pick",
+        "count": 1,
+        "status": "pass",
+        "source": "asserted by 'WORK-2026121580 live: a 1.5 unit pick is saved, and other sizes are refused without a saved pick' (suite 9/9 fresh and upgrade)"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 50055431028), not staging or production",
+        "table": "picks",
+        "filter": "the saved 0.5 unit pick after settling: status settled, stake_units 0.5",
+        "count": 1,
+        "status": "pass",
+        "source": "asserted by 'WORK-2026121580 live: a saved 0.5 unit pick settles at its own size' (suite 9/9 fresh and upgrade)"
+      }
+    ]
+  },
+  "generated_at": "2026-12-17T12:56:52.327332Z"
+}

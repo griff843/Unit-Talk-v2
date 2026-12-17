@@ -1,5 +1,7 @@
 import {
   humanCapperDeliveryAuthorizationKey,
+  isValidPickUnits,
+  PICK_UNITS_RULE,
   type SubmissionPayload,
 } from '@unit-talk/contracts';
 import {
@@ -100,6 +102,20 @@ function coerceSubmissionPayload(
   const stakeUnits = resolveStakeUnits(payload, source);
   if (stakeUnits.value === undefined || stakeUnits.value <= 0) {
     throw new ApiError(400, 'INVALID_SUBMISSION', 'stakeUnits must be a positive number.');
+  }
+  // Every source but the automated ones, so a source nobody listed is checked too.
+  // Smart Form applies the same rule in smart-form-validation.ts, with its own
+  // guardrail error code.
+  if (
+    source !== 'smart-form' &&
+    !SYSTEM_DEFAULT_STAKE_SOURCES.has(source) &&
+    !isValidPickUnits(stakeUnits.value)
+  ) {
+    throw new ApiError(
+      400,
+      'INVALID_SUBMISSION',
+      `stakeUnits must be ${PICK_UNITS_RULE} (received ${stakeUnits.value}).`,
+    );
   }
   const metadata = isRecord(payload.metadata) ? { ...payload.metadata } : {};
 
