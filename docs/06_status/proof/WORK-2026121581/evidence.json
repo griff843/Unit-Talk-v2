@@ -93,7 +93,52 @@
       "tests": 305,
       "pass": 305
     },
-    "note": "Temporary loopback database on the GitHub runner. Not staging or production."
+    "note": "Temporary loopback database on the GitHub runner. Not staging or production.",
+    "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+    "queries": [
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "query": "resolveOddsApiScores dry run on the NBA final fixture, then events.findByExternalId"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "query": "resolveOddsApiScores applied on the same fixture, then events.findByExternalId, eventParticipants.listByEvent and gradeResults.listByEvent"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "query": "the Track Only settlement scenarios after the applied run, then the settlements for each scenario's pick"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "table": "events",
+        "filter": "the fixture's game after the dry run",
+        "count": 0,
+        "source": "asserted by the passing test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts (10/10 fresh and upgrade)"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "table": "events",
+        "filter": "writes in the dry run's planned blast radius (one uncompleted write, then the completing write)",
+        "count": 2,
+        "source": "asserted by the passing test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts (10/10 fresh and upgrade)"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "table": "game_results",
+        "filter": "the fixture's game after the applied run, all with source odds-api",
+        "count": 7,
+        "source": "asserted by the passing test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts (10/10 fresh and upgrade)"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "table": "settlement_records",
+        "filter": "each settlement scenario's pick",
+        "count": 1,
+        "source": "asserted by the passing test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts (10/10 fresh and upgrade)"
+      }
+    ]
   },
-  "generated_at": "2026-12-17T06:02:03.602642Z"
+  "generated_at": "2026-12-17T06:04:04.310450Z"
 }
