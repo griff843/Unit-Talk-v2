@@ -6,8 +6,10 @@
  * in memory, and Discord and the photo server are stand-ins, so it says nothing
  * about the real database.
  *
- * Run from the repo root:
- *   npx tsx --test docs/06_status/proof/WORK-2026121553/submission-to-worker.test.ts
+ * One-time evidence for this order, not part of the regular test run: the API and
+ * the worker may not import each other, so no app's own tests can hold it. Run it
+ * from the repo root, and again if the submission, release or worker code changes:
+ *   npx tsx --test docs/06_status/proof/WORK-2026121553/submission-to-worker.proof.ts
  */
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile } from 'node:fs/promises';
