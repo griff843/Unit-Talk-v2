@@ -792,6 +792,20 @@ test('pick cards: a missing, unclear or contradicted value means no card', () =>
     ['market-unclear', { ...ml, market: 'spread' }],
     ['market-unclear', { ...half, market: 'spread' }],
     ['market-unclear', { ...spread, market: '1h_spread' }],
+    ...['h1_moneyline', 'firsthalf_moneyline', '1h-moneyline', 'NBA Moneyline'].map(
+      (market): [string, Json] => ['market-unclear', { ...ml, market }],
+    ),
+    ...['1i_spread', 'h1_spread', 'spread_1h', 'run_line'].map(
+      (market): [string, Json] => ['market-unclear', { ...spread, market }],
+    ),
+    ...['1i_total_ou', 'total_1h', 'game_total_1h_ou'].map(
+      (market): [string, Json] => ['market-unclear', { ...total, market }],
+    ),
+    ...['points-all-1h-ou', 'player_1h_points_ou', 'player.points_q1', 'player_first_half_points', 'first_basket', 'constructor'].map(
+      (market): [string, Json] => ['market-unclear', { ...prop, market }],
+    ),
+    ['market-unclear', withMeta(ml, { marketTypeId: '1h_moneyline' })],
+    ['market-unclear', withMeta(prop, { marketTypeId: 'points-all-1h-ou' })],
     ['selection-missing', { ...ml, selection: '' }],
     ['selection-disagrees', { ...ml, selection: 'Indiana Pacers' }],
     ['selection-disagrees', { ...spread, selection: 'Kansas City Chiefs +6.5' }],
@@ -808,6 +822,15 @@ test('pick cards: a missing, unclear or contradicted value means no card', () =>
   assert.equal(readPickFacts(outboxOf({ ...ml, selection: 'Golden State Warriors ML' })).odds, -167);
   assert.equal(readPickFacts(outboxOf({ ...ml, stakeUnits: '2.50' })).stakeUnits, 2.5);
   assert.equal(readPickFacts(outboxOf(half)).period, '1st half');
+  const whole: [Json, string[]][] = [
+    [ml, ['moneyline', 'game_moneyline']],
+    [spread, ['spread', 'game_spread']],
+    [total, ['total_ou', 'game_total_ou']],
+    [prop, ['player.points', 'player.3pm', 'player_shots_on_goal_ou', 'points-all-game-ou', 'pitching-innings-all-game-ou']],
+  ];
+  for (const [payload, names] of whole)
+    for (const market of names)
+      assert.equal(readPickFacts(outboxOf({ ...withMeta(payload, { marketTypeId: market }), market })).period, undefined, market);
 });
 
 // --- E. Teams ---------------------------------------------------------------

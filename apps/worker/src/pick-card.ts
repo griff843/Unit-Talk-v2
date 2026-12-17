@@ -104,20 +104,37 @@ function readMarketType(value: unknown): MarketType | null {
   return { market: MARKET_TYPES[key]!, period: match ? match[1]! : null };
 }
 
-/** The market the pick is graded on must be the market the card names. */
+/** The names a whole-game bet is saved under. Any other name, such as `h1_spread`, is not guessed at. */
+const GAME_KEYS: Readonly<Record<string, OfficialPickView['market']>> = {
+  moneyline: 'moneyline',
+  game_moneyline: 'moneyline',
+  spread: 'spread',
+  game_spread: 'spread',
+  total_ou: 'game-total',
+  game_total_ou: 'game-total',
+  team_total_ou: 'team-total',
+};
+/** A part of a player prop's name that can mean less than the whole game: `1h`, `q3`, `first`. */
+const PART_OF_GAME =
+  /^(?:[1-9](?:h|q|p|i|st|nd|rd|th)|[hqpif][1-9]|ot|(?:first|second|third|fourth|last)(?:half|quarter|period|inning)?|half|halves|quarter|period|inning)$/u;
+
+/**
+ * The market the pick is graded on must be the market the card names. Only known
+ * names pass: the text post shows the saved name, so a card must never turn a bet
+ * on part of a game into one on the whole game.
+ */
 function marketKeyAgrees(key: string, type: MarketType): boolean {
   const text = key.toLowerCase();
-  const family = /team[\s_-]?total/u.test(text)
-    ? 'team-total'
-    : /money[\s_-]?line/u.test(text)
-      ? 'moneyline'
-      : /spread|run[\s_-]?line|puck[\s_-]?line/u.test(text)
-        ? 'spread'
-        : /^(?:(?:[1-4][hqp]|f[357])_)?(?:game[\s_-]?)?total(?:[\s_-]?ou)?$/u.test(text)
-          ? 'game-total'
-          : 'player-prop';
-  const period = /^([1-4][hqp]|f[357])_/u.exec(text)?.[1] ?? null;
-  return family === type.market && period === type.period;
+  if (type.market === 'player-prop')
+    return (
+      /^(?:player[._][a-z0-9_]+|[a-z0-9_-]+-all-game-ou)$/u.test(text) &&
+      !text.split(/[._-]/u).some((part) => PART_OF_GAME.test(part))
+    );
+  const match = /^([1-4][hqp]|f[357])_(moneyline|spread|total_ou)$/u.exec(text);
+  const name = match ? match[2]! : text;
+  return (
+    Object.hasOwn(GAME_KEYS, name) && GAME_KEYS[name] === type.market && (match?.[1] ?? null) === type.period
+  );
 }
 
 /** Letters and digits only, without accents, and with plain numbers compared as numbers. */
@@ -158,8 +175,10 @@ export function readPickFacts(outbox: OutboxRecord): OfficialPickView {
   const ticket = knownText(metadata['ticketType']);
   if ((ticket && ticket !== 'single') || (metadata['legs'] ?? null) !== null) throw new NoCard('parlay');
   const type = readMarketType(metadata['marketType']),
-    key = knownText(payload['market']);
+    key = knownText(payload['market']),
+    typeId = metadata['marketTypeId'] ?? null;
   if (!type || !key || !marketKeyAgrees(key, type)) throw new NoCard('market-unclear');
+  if (typeId !== null && !marketKeyAgrees(String(typeId), type)) throw new NoCard('market-unclear');
   const { market } = type;
   const league = knownText(metadata['sport'])?.toUpperCase(),
     capper = knownText(metadata['capper']),
