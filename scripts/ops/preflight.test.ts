@@ -1689,6 +1689,8 @@ test('WORK-2026121006: the token is stamped at verdict time, not with the run-st
   assert.equal(token.expires_at, '2026-12-10T12:30:00.000Z');
 });
 
+const HEARTBEAT_ADVANCE_DEADLINE_MS = 10_000;
+
 test('WORK-2026121006: on a PB2 timeout the REAL verify slot is released and its live heartbeat stops writing', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-slot-'));
   let handle: ReturnType<typeof acquireVerifySlot> | null = null;
@@ -1723,10 +1725,19 @@ test('WORK-2026121006: on a PB2 timeout the REAL verify slot is released and its
             return boundedResult({ ok: true, exitCode: 0 });
           }
           const ownerPath = handle!.owner_path;
-          const before = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string };
-          await new Promise((resolve) => setTimeout(resolve, 400));
-          const after = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string };
-          heartbeatAdvanced = Date.parse(after.heartbeat_at) > Date.parse(before.heartbeat_at);
+          const readHeartbeatAt = () =>
+            Date.parse((JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { heartbeat_at: string }).heartbeat_at);
+          const before = readHeartbeatAt();
+          // WORK-2026121701: the first write comes from a real worker thread, whose
+          // start-up takes from under 100 ms to over a second when `pnpm test` runs
+          // test files in parallel. Wait until the heartbeat advances rather than for
+          // a fixed 400 ms; the deadline only bounds the failure case, in which the
+          // heartbeat never runs and the assertion below fails as before.
+          const deadline = Date.now() + HEARTBEAT_ADVANCE_DEADLINE_MS;
+          while (!heartbeatAdvanced && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            heartbeatAdvanced = readHeartbeatAt() > before;
+          }
           slotPresentDuringRun = fs.existsSync(handle!.slot_path);
           return boundedResult({ timedOut: true, detail: 'pnpm test timed out after 2700s; process tree killed' });
         },
