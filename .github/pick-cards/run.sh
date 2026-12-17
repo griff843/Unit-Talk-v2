@@ -16,6 +16,7 @@ drive(){ # name, overlap healthchecks?, extra docker args
   docker logs drv > "$W/log/cards.log" 2>&1; cp "$W/log/cards.log" "$W/log/$1.log"; echo "== $1"; grep -E '^(IDLE|DONE)|rror' "$W/log/$1.log" | cut -c1-400; grep '^CARD' "$W/log/$1.log" | (head -32; tail -3) ; docker inspect -f 'exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' drv; }
 drive plain no
 ok "every card was added" 'grep -q "^DONE.*\"failed\":0" "$W/log/plain.log"'
+grep -q "\"id\":\"first-big-photo\".*\"bytes\":231833" "$W/log/plain.log" && { echo "FAIL the biggest photo was not drawn"; rc=1; } || echo "PASS the biggest photo was drawn"
 node -e '
 const L=require("fs").readFileSync(process.argv[1],"utf8").split("\n").filter(l=>l.startsWith("CARD ")).map(l=>JSON.parse(l.slice(5)));
 const f=L[0],rest=L.slice(1),row=L.filter(x=>x.id.startsWith("row-")).map(x=>x.anon);const m=a=>a.reduce((x,y)=>x+y,0)/a.length;
@@ -36,12 +37,12 @@ start(){ # image, extra
   S0=$(date -d "$(docker inspect -f '{{.State.StartedAt}}' wk)" +%s%3N); F=null; for i in $(seq 120); do sleep 1; F=$(docker exec standin wget -qO- http://localhost:8080/first); [ "$F" != null ] && break; done; sleep 20
   ID=$(docker inspect -f '{{.Id}}' wk); CG=$(find /sys/fs/cgroup -type d -name "*$ID*" | head -1); [ "$F" = null ] && { echo "never claimed"; docker logs wk 2>&1 | tail -15 | cut -c1-600; return 1; }
   A=$(awk '/^anon /{print int($2/1048576*10)/10}' "$CG/memory.stat"); echo "$((F-S0)) $A $(($(cat "$CG/memory.current")/1048576))"; }
-for i in 1 2 3 4 5; do for v in main new; do L=$(start check/worker:$v ""); echo "$v start_ms/own_MB/total_MB: $L"; echo "$L" >> "$W/log/start-$v.txt"; done; done
-med(){ sort -n -k"$2","$2" "$W/log/start-$1.txt" | sed -n 3p | cut -d' ' -f"$2"; }
-echo "median start main $(med main 1) new $(med new 1) ms; own memory main $(med main 2) new $(med new 2) MB; total main $(med main 3) new $(med new 3)"
-ok "starts at most half a second later" '[ $(( $(med new 1) - $(med main 1) )) -le 500 ]'
-ok "at most 5 MB more own memory" 'awk "BEGIN{exit !($(med new 2) - $(med main 2) <= 5)}"'
-ok "at most 5 MB more in total" '[ $(( $(med new 3) - $(med main 3) )) -le 5 ]'
+for i in $(seq 25); do for v in main new; do L=$(start check/worker:$v ""); echo "$v start_ms/own_MB/total_MB: $L"; echo "$L" >> "$W/log/start-$v.txt"; done; done
+node -e '
+const rd=v=>require("fs").readFileSync(process.argv[1]+"/start-"+v+".txt","utf8").trim().split("\n").map(l=>l.split(" ").map(Number));const M=rd("main"),N=rd("new");
+const s=(R,c)=>{const a=R.map(r=>r[c]).sort((x,y)=>x-y),n=a.length,m=a.reduce((x,y)=>x+y,0)/n;return{n,min:a[0],med:a[n>>1],max:a[n-1],mean:m,se2:a.reduce((x,y)=>x+(y-m)**2,0)/(n-1)/n}};let bad=0;
+[["start ms",0,500],["own MB",1,5],["total MB",2,5]].forEach(([k,c,lim])=>{const a=s(M,c),b=s(N,c),d=b.mean-a.mean,e=2*Math.sqrt(a.se2+b.se2);const f=x=>"n="+x.n+" min "+x.min+" median "+x.med+" mean "+x.mean.toFixed(1)+" max "+x.max;
+console.log(k,"| main",f(a),"| new",f(b),"| mean difference",d.toFixed(1),"+/-",e.toFixed(1));const ok=d<=lim;if(!ok)bad=1;console.log(ok?"PASS":"FAIL",k,"mean difference at most",lim)});process.exit(bad)' "$W/log" || rc=1
 printf "import { writeFileSync } from 'node:fs';\nwriteFileSync('/tmp/card-package-loaded', '1');\nexport const limitImageMemory = () => {};\n" > "$W/marker.ts"; chmod 644 "$W/marker.ts"
 start check/worker:new "-v $W/marker.ts:$PC/src/index.ts:ro"; ok "switch off: the card package is not loaded" '! docker exec wk test -e /tmp/card-package-loaded'
 LIB=$(for p in $(docker top wk -eo pid | tail -n +2); do sudo cat /proc/$p/maps; done 2>/dev/null | grep -c "vips\|sharp"); docker top wk -eo pid,args | head -5 | cut -c1-200
