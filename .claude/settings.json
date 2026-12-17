@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/session-start.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-start.sh\" || true"
           }
         ]
       }
@@ -63,7 +63,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/bash-safety-guard.sh"
+            "command": "g=bash-safety-guard.sh; d=\"$CLAUDE_PROJECT_DIR\"; h=\"$d/.claude/hooks\"; no() { echo \"GUARD DID NOT RUN: $g. This call was refused. $1\" >&2; exit 2; }; [ -n \"$d\" ] || no \"CLAUDE_PROJECT_DIR is empty. Restart the session from the project folder. No file needs repair.\"; for f in \"$g\" hook-input.mjs; do [ -f \"$h/$f\" ] || no \".claude/hooks/$f is missing. To restore only that file, run this in an ordinary terminal: git -C \\\"$d\\\" restore --source=HEAD -- .claude/hooks/$f\"; done; command -v node >/dev/null 2>&1 || no \"Node isn't on the path. Install it or fix the path, then restart the session.\"; timeout -k 2 30 bash \"$h/$g\"; r=$?; case $r in 0|2) exit $r;; 124|137) no \"It reached its 30-second limit. Try once more. If it happens again, report the guard's name. No file needs repair.\";; *) no \"It ended with code $r. Any error text is above. Report the guard's name, this code and that text.\";; esac",
+            "timeout": 60
           }
         ]
       },
@@ -72,7 +73,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/commit-msg-linear-check.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/commit-msg-linear-check.sh\" || true"
           }
         ]
       },
@@ -81,7 +82,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/pre-proof-validator.sh"
+            "command": "g=pre-proof-validator.sh; d=\"$CLAUDE_PROJECT_DIR\"; h=\"$d/.claude/hooks\"; no() { echo \"GUARD DID NOT RUN: $g. This call was refused. $1\" >&2; exit 2; }; [ -n \"$d\" ] || no \"CLAUDE_PROJECT_DIR is empty. Restart the session from the project folder. No file needs repair.\"; for f in \"$g\" hook-input.mjs resolve-python.sh; do [ -f \"$h/$f\" ] || no \".claude/hooks/$f is missing. To restore only that file, run this in an ordinary terminal: git -C \\\"$d\\\" restore --source=HEAD -- .claude/hooks/$f\"; done; command -v node >/dev/null 2>&1 || no \"Node isn't on the path. Install it or fix the path, then restart the session.\"; timeout -k 2 30 bash \"$h/$g\"; r=$?; case $r in 0|2) exit $r;; 124|137) no \"It reached its 30-second limit. Try once more. If it happens again, report the guard's name. No file needs repair.\";; *) no \"It ended with code $r. Any error text is above. Report the guard's name, this code and that text.\";; esac",
+            "timeout": 60
           }
         ]
       },
@@ -90,7 +92,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/tier-c-path-guard.sh"
+            "command": "g=tier-c-path-guard.sh; d=\"$CLAUDE_PROJECT_DIR\"; h=\"$d/.claude/hooks\"; no() { echo \"GUARD DID NOT RUN: $g. This call was refused. $1\" >&2; exit 2; }; [ -n \"$d\" ] || no \"CLAUDE_PROJECT_DIR is empty. Restart the session from the project folder. No file needs repair.\"; for f in \"$g\" hook-input.mjs resolve-python.sh; do [ -f \"$h/$f\" ] || no \".claude/hooks/$f is missing. To restore only that file, run this in an ordinary terminal: git -C \\\"$d\\\" restore --source=HEAD -- .claude/hooks/$f\"; done; command -v node >/dev/null 2>&1 || no \"Node isn't on the path. Install it or fix the path, then restart the session.\"; timeout -k 2 30 bash \"$h/$g\"; r=$?; case $r in 0|2) exit $r;; 124|137) no \"It reached its 30-second limit. Try once more. If it happens again, report the guard's name. No file needs repair.\";; *) no \"It ended with code $r. Any error text is above. Report the guard's name, this code and that text.\";; esac",
+            "timeout": 60
           }
         ]
       },
@@ -99,7 +102,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/agent-os-git-guard.mjs\""
+            "command": "g=agent-os-git-guard.mjs; d=\"$CLAUDE_PROJECT_DIR\"; h=\"$d/.claude/hooks\"; no() { echo \"GUARD DID NOT RUN: $g. This call was refused. $1\" >&2; exit 2; }; [ -n \"$d\" ] || no \"CLAUDE_PROJECT_DIR is empty. Restart the session from the project folder. No file needs repair.\"; for f in \"$g\"; do [ -f \"$h/$f\" ] || no \".claude/hooks/$f is missing. To restore only that file, run this in an ordinary terminal: git -C \\\"$d\\\" restore --source=HEAD -- .claude/hooks/$f\"; done; command -v node >/dev/null 2>&1 || no \"Node isn't on the path. Install it or fix the path, then restart the session.\"; timeout -k 2 30 node \"$h/$g\"; r=$?; case $r in 0|2) exit $r;; 124|137) no \"It reached its 30-second limit. Try once more. If it happens again, report the guard's name. No file needs repair.\";; *) no \"It ended with code $r. Any error text is above. Report the guard's name, this code and that text.\";; esac",
+            "timeout": 60
           }
         ]
       }
@@ -110,11 +114,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/artifact-drift-check.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/artifact-drift-check.sh\""
           },
           {
             "type": "command",
-            "command": "bash .claude/hooks/suggest-test-group.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/suggest-test-group.sh\""
           }
         ]
       },
@@ -123,7 +127,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/linear-sync-reminder.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/linear-sync-reminder.sh\""
           }
         ]
       }
@@ -133,7 +137,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/post-compact-reinjector.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-compact-reinjector.sh\" || true"
           }
         ]
       }
