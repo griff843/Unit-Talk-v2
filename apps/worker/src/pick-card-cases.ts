@@ -279,7 +279,7 @@ test('pick cards: a worker with cards off never loads the card package or sharp'
   assert.equal(await run(''), '[]');
   assert.match((await run('await step.loadCardPackage();')) ?? '', /cards/u, 'the check can see a load');
   const index = await readFile(join(here, 'index.ts'), 'utf8');
-  assert.doesNotMatch(index, /from '\.\/pick-card/u, 'with cards off, the card step itself is not loaded either');
+  assert.doesNotMatch(index, /^import [^;]*pick-card/mu, 'with cards off, the card step itself is not loaded either');
   assert.match(index, /pickCardsEnabled\(process\.env\) &&[\s\S]{0,200}\? await import\('\.\/pick-card\.js'\)/u);
 });
 
