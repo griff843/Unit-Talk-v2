@@ -1,0 +1,788 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121592
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121592
+  objective: WORK-2026121592 — picture cards on recaps, switched off
+  acceptance_criteria:
+    - "Switch row missing, killed, unreadable, or no switch repository: the same
+      requests, receipts and rows as main, apart from the ROI figure, and the
+      card package isn't loaded."
+    - "Switch released: for one capper, several cappers, weekly and monthly, the
+      text posts first, then exactly one edit. It has one embed and one
+      attachment per image, in order, and keeps every word of the text embed."
+    - "Switch killed after the text but before the edit: no edit."
+    - "`POST /api/discord/kill-switch` accepts `recap-cards`, still refuses an
+      unknown name, and a release without a reason is refused as for the other
+      names."
+    - "Every line under \"When a recap stays text only\" has a test: the text
+      posts with today's outcome, and no edit is sent. One correction test saves
+      the correcting row after the window closed."
+    - "A stop turned on after the text: no edit. A failed, refused or slow edit:
+      the recap still counts as posted, and nothing is sent twice."
+    - "A second run posts and edits nothing. The API stopping in the middle of
+      drawing: the run after the restart posts and edits nothing."
+    - "A recap of two or more messages: all post, then the first one gets the
+      images."
+    - Two card steps started at once draw one after the other, never together.
+    - Tests start from the recap scheduler and from the API route, and find the
+      capper's saved name on the card.
+    - Cards match the text's record, units and ROI. Capper cards add up to the
+      summary, checked on unrounded numbers.
+    - "Tested: 1, 2, 9, 10, 12 and 13 cappers; 10, 11 and 21 picks for one
+      capper; the longest prop; two spellings of one capper; a Track Only void,
+      which doesn't stop the cards."
+    - No text overlaps anything, proved by the measured text boxes.
+    - The pick card is pixel for pixel unchanged.
+    - "The proof puts each final card beside its approved sample and lists every
+      difference. Expected: no SAMPLE words, and shifts of a few pixels from
+      drawing on Linux. Anything else goes to Griff before the merge."
+    - Breaking the rule behind each of these makes a named test fail.
+    - "`pnpm type-check`, `pnpm lint`, `pnpm test` and the PR's full CI pass."
+    - "**Container check,** in the built API image on a GitHub runner, at the
+      API's real limits (512 MB, half a core), with in-memory data and a
+      stand-in for Discord:"
+    - "| Limit | How it is measured | |---|---| | Switched off: at most 5 MB
+      more own memory and 500 ms later start than main | Middle of 20 starts
+      each, taken in turns | | Switched on: every image drawn and added, within
+      the time limits | 10 fresh starts, one 10-image recap each | | At least
+      20% of memory free at the peak | The highest of those 10 starts | | The
+      extra memory the cards use | Highest own memory of those 10 starts, minus
+      the middle of the switched-off starts. Stated in the proof for the 80%
+      rule | | No growth | 20 ten-image recaps in one process. The highest own
+      memory after recaps 16-20 is at most 10% above the highest after recaps
+      6-10 | | The API still answers while it draws | `/health` asked every 250
+      ms during those 20 recaps. No answer takes over 2 seconds, and none fails
+      | | Right fonts | Every card matches its stored image within 1% of pixels
+      |"
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121592 — picture cards on recaps, switched off
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      Status: DRAFT 2, 2026-12-17. Text approved by aos-workforce
+      (review-WORK-2026121592-draft2-text-2026-12-17.md), with the route path
+      corrected after review. Not started. Built straight on main `0b9c4269`,
+      not on 1526, 1579, 1585 or 1591. Replaces draft 1 (`df47c698…`).
+
+
+      Changes from draft 1:
+
+      - The switch is a row in the live switch table, not a deploy setting, so
+      `deploy.yml` and its test are out.
+
+      - Any row for a recap pick, whenever it was saved, can keep the recap text
+      only.
+
+      - A memory rule must be met before the switch is turned on.
+
+      - The canary post is gone.
+
+
+      ## Needs Griff by name
+
+
+      - `pnpm-lock.yaml`
+
+      - `Dockerfile`
+
+
+      No other file below is on the path guard's list or the list in
+      `lane-start.ts`. Nothing under `packages/contracts/src/`,
+      `packages/db/src/` or `.github/workflows/` changes, and neither does root
+      `package.json`. No database change, purchase or new secret.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-16: "goal should be to get the new art posted to recaps
+      so that i can see them in real world production setting", and "do not do
+      things on a scheduled time if they can be done sooner."
+
+      - Griff, 2026-12-16, on the look: "yes approved, use the one with the name
+      at the top", and after a real Discord test of three cards: "good to build
+      as they are. we can merge". This approves the look only.
+
+      - PM, 2026-12-16 and 17: recap cards only, in one small order, switched by
+      the live switch table under the name `recap-cards`.
+
+      - **It approves no merge, deploy or post. Turning the cards on is Griff's
+      decision.**
+
+
+      ## What it does
+
+
+      1. **Daily recap, one capper:** one card with the capper's name, record,
+      units, ROI and each pick.
+
+      2. **Daily recap, several cappers:** first a summary with one row per
+      capper, best units first, then one card per capper in the same order.
+
+      3. **Weekly and monthly:** the summary card only, also when there is one
+      capper. The weekly recap of Monday, December 21, covers Wednesday's five
+      picks.
+
+      4. **Text first, always.** The recap posts and is recorded as sent exactly
+      as today. After all of it has posted, one edit adds all the images to its
+      first message. One try, no retry. Any failure leaves the text alone.
+
+      5. **Where:** in `postRecapSummary`, where every recap is posted, so the
+      scheduler and the API route behave the same.
+
+      6. **The first message** is used because main still splits a long recap
+      into several messages. With more than about eight picks there are two or
+      more. Nothing about those messages or their keys changes, and the edit
+      needs no key.
+
+      7. **Stops** are read again just before the edit. A stop means no images.
+
+
+      The approved samples are in `recap-capper-samples-2026-12-16/`, files 1,
+      2a to 2d, 3, 4, 4b and 6. Their fingerprints are in `SHA256SUMS` there and
+      in `APPROVED-result-recap-look-RECORD.md`.
+
+
+      ## The switch
+
+
+      - **Name:** `recap-cards`, a row in the existing `delivery_kill_switch`
+      table, read through the existing `isKilled`.
+        - Cards run only when the row exists and says not killed.
+        - A missing row, a failed read or no switch repository means text only. So cards are off until someone releases the row, and turning them on or off needs no deploy.
+      - **When it's read:** after the text has posted, together with
+      `official-picks` and `human-capper-recaps`, and again just before the
+      edit. While it is off, the card package isn't loaded.
+
+      - **Where the name lives:** a constant in `apps/api/src/recap-service.ts`.
+      Nothing under `packages/contracts/src/` changes.
+
+      - **The switch route:** `POST /api/discord/kill-switch` accepts
+      `recap-cards` as well as its current names. It already records who changed
+      it, and releasing it needs a reason, as now.
+
+      - **Command Center** shows only the four delivery targets today, not
+      `human-capper-recaps` either. This order doesn't add `recap-cards` there:
+      the name would have to come from `packages/contracts/src/`, or be typed a
+      second time in Command Center. The route's list (`GET
+      /api/discord/kill-switch`) shows the row once it exists.
+
+      - **Before it is turned on:** the production API's highest memory use,
+      plus the extra the cards used in the container check below, must be at
+      most 80% of 512 MB (409.6 MB). Otherwise cards stay off. This order
+      measures and states only its own container figure. The production
+      measurement is a separate small order, through the existing supervisor
+      check.
+
+
+      ## Totals
+
+
+      - ROI is worked out from unrounded units and stakes, in the text and on
+      the cards, so both show the same figure. Main rounds both first. For the
+      five picks of December 16 the text changes from -64.06% to -64.09%. Units
+      stay -10.89.
+
+      - This is the only change to the text. It applies with the switch off too.
+
+      - **So this order isn't deployed before the recap test of Thursday,
+      December 17, 11 AM ET is over.**
+
+
+      ## Cappers
+
+
+      - Picks are grouped by `picks.capper_id`, never by a typed name. The card
+      shows `cappers.display_name`.
+
+      - The text keeps the name it shows today. If that was typed differently,
+      text and card can spell one person's name differently until 1591.
+
+      - Every figure on a card comes from the same picks and results as the
+      text.
+
+
+      ## When a recap stays text only
+
+
+      Main's text can't state these clearly yet, or there is no safe way to draw
+      them:
+
+
+      - **corrections:** for any pick in the recap, any of its rows, whenever it
+      was saved (also after the window closed), has `corrects_id`, the pick has
+      more than one row, or its newest row isn't a win, loss or push. All of a
+      pick's rows are read just before drawing.
+
+      - **voids:** a void or cancelled pick in the window
+
+      - **missing facts:** a pick without a saved stake, odds or capper, or a
+      capper without a name
+
+      - **the result limit:** the 5,000 result limit was reached
+
+      - **unclear daily picks:** for a daily card, a pick whose bet, line or
+      teams can't be read with certainty, by the pick card's own rules. Parlays
+      are among these
+
+      - **too many:** more than 12 cappers, or more than 10 images
+
+      - **doesn't fit:** a name or bet that doesn't fit, or an image over 800 KB
+
+      - **posted before:** part of the recap was already posted by an earlier
+      run
+
+      - **failures:** cards take too long, or any image fails. It is all or
+      nothing
+
+      - **switch or stop:** the switch is off or can't be read, or a stop is on
+
+
+      A pick that the recap leaves out for members, such as Track Only, doesn't
+      count here.
+
+
+      The log says which of these it was, with a fixed word and no names or pick
+      contents.
+
+
+      On main, a settled pick with no human-capper release still appears in the
+      text, and so on the card. This order adds no rule for it. 1526 and 1579
+      close it.
+
+
+      ## One cut dependency that is real
+
+
+      The rules that turn a saved pick into card facts and teams
+      (`readPickFacts`, `findTeams`) are in `apps/worker`. The API can't import
+      from another app, and changing that file needs its own approval. So this
+      order puts a copy in the card package. A later order can let the worker
+      use that copy.
+
+
+      ## Limits
+
+
+      - 10 picks per card. A capper with more gets a second card, marked "Picks
+      11-14 of 14".
+
+      - 10 images per post, the summary included. One embed per image. The first
+      image goes in the text's own embed, whose words stay as they are, so there
+      are at most 10 embeds in all.
+
+      - **One drawing at a time:** in the whole API process, also when the timer
+      and the API route overlap. The card steps queue behind each other.
+
+      - **Time limits:** 45 seconds for the reads and all drawing, and 20
+      seconds for the stop check and the edit.
+
+      - **Hangs:** if image work hangs for 90 seconds, cards stay off until the
+      API restarts. The next recap waits for nothing.
+
+
+      ## After this order
+
+
+      - 1526 and 1579 also change `recap-service.ts`. recap-windows refits them
+      on top of this. Both keep the text-only rules above.
+
+      - Once cards are on, a later correction notice for a recap's best pick
+      goes where it goes on main today. Nothing here changes that.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121592.md`
+
+      - `packages/presentation-cards/src/official-pick.ts` (shares its drawing
+      helpers, no visible change)
+
+      - `packages/presentation-cards/src/pick-facts.ts` (new)
+
+      - `packages/presentation-cards/src/pick-facts.test.ts` (new)
+
+      - `packages/presentation-cards/src/recap-cards.ts` (new)
+
+      - `packages/presentation-cards/src/recap-cards.test.ts` (new)
+
+      - `packages/presentation-cards/src/index.ts`
+
+      - `apps/api/src/recap-card-step.ts` (new)
+
+      - `apps/api/src/recap-card-cases.ts` (new tests, loaded by
+      `recap-service.test.ts`, which CI already runs)
+
+      - `apps/api/src/recap-service.ts`
+
+      - `apps/api/src/recap-service.test.ts`
+
+      - `apps/api/src/routes/kill-switch.ts`
+
+      - `apps/api/package.json`
+
+      - `apps/api/tsconfig.json`
+
+      - `pnpm-lock.yaml`
+
+      - `Dockerfile` (the font setting for the API, which only the worker stage
+      has today)
+
+      - `docs/05_operations/RECAP_CONTRACT.md`
+
+      - `docs/06_status/proof/WORK-2026121592/diff-summary.md`
+
+      - `docs/06_status/proof/WORK-2026121592/evidence.json`
+
+      - `docs/06_status/proof/WORK-2026121592/verification.md`
+
+      - `docs/06_status/proof/WORK-2026121592/runtime-health.json` (written by
+      the lane)
+
+
+      CI already runs every test file in the card package.
+
+
+      ## Before members see cards
+
+
+      Our own bot has not yet edited a post to add several images. The first
+      real recap after the switch is released is that check. A failure leaves
+      the text as it is.
+
+
+      ## Not in it
+
+
+      Result cards, `grading-cron`, the new text wording, pick cards, voids and
+      corrections on cards, `recap-cards` in Command Center, the production
+      memory measurement, and any deploy setting.
+
+
+      ## Undo
+
+
+      Set `recap-cards` back to killed, which takes effect at the next recap. Or
+      revert the PR. Posted recaps keep their images. No data needs repair.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121592.md
+    title: WORK-2026121592 — picture cards on recaps, switched off
+    description: >-
+      # WORK-2026121592 — picture cards on recaps, switched off
+
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      Status: DRAFT 2, 2026-12-17. Text approved by aos-workforce
+      (review-WORK-2026121592-draft2-text-2026-12-17.md), with the route path
+      corrected after review. Not started. Built straight on main `0b9c4269`,
+      not on 1526, 1579, 1585 or 1591. Replaces draft 1 (`df47c698…`).
+
+
+      Changes from draft 1:
+
+      - The switch is a row in the live switch table, not a deploy setting, so
+      `deploy.yml` and its test are out.
+
+      - Any row for a recap pick, whenever it was saved, can keep the recap text
+      only.
+
+      - A memory rule must be met before the switch is turned on.
+
+      - The canary post is gone.
+
+
+      ## Needs Griff by name
+
+
+      - `pnpm-lock.yaml`
+
+      - `Dockerfile`
+
+
+      No other file below is on the path guard's list or the list in
+      `lane-start.ts`. Nothing under `packages/contracts/src/`,
+      `packages/db/src/` or `.github/workflows/` changes, and neither does root
+      `package.json`. No database change, purchase or new secret.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-16: "goal should be to get the new art posted to recaps
+      so that i can see them in real world production setting", and "do not do
+      things on a scheduled time if they can be done sooner."
+
+      - Griff, 2026-12-16, on the look: "yes approved, use the one with the name
+      at the top", and after a real Discord test of three cards: "good to build
+      as they are. we can merge". This approves the look only.
+
+      - PM, 2026-12-16 and 17: recap cards only, in one small order, switched by
+      the live switch table under the name `recap-cards`.
+
+      - **It approves no merge, deploy or post. Turning the cards on is Griff's
+      decision.**
+
+
+      ## What it does
+
+
+      1. **Daily recap, one capper:** one card with the capper's name, record,
+      units, ROI and each pick.
+
+      2. **Daily recap, several cappers:** first a summary with one row per
+      capper, best units first, then one card per capper in the same order.
+
+      3. **Weekly and monthly:** the summary card only, also when there is one
+      capper. The weekly recap of Monday, December 21, covers Wednesday's five
+      picks.
+
+      4. **Text first, always.** The recap posts and is recorded as sent exactly
+      as today. After all of it has posted, one edit adds all the images to its
+      first message. One try, no retry. Any failure leaves the text alone.
+
+      5. **Where:** in `postRecapSummary`, where every recap is posted, so the
+      scheduler and the API route behave the same.
+
+      6. **The first message** is used because main still splits a long recap
+      into several messages. With more than about eight picks there are two or
+      more. Nothing about those messages or their keys changes, and the edit
+      needs no key.
+
+      7. **Stops** are read again just before the edit. A stop means no images.
+
+
+      The approved samples are in `recap-capper-samples-2026-12-16/`, files 1,
+      2a to 2d, 3, 4, 4b and 6. Their fingerprints are in `SHA256SUMS` there and
+      in `APPROVED-result-recap-look-RECORD.md`.
+
+
+      ## The switch
+
+
+      - **Name:** `recap-cards`, a row in the existing `delivery_kill_switch`
+      table, read through the existing `isKilled`.
+        - Cards run only when the row exists and says not killed.
+        - A missing row, a failed read or no switch repository means text only. So cards are off until someone releases the row, and turning them on or off needs no deploy.
+      - **When it's read:** after the text has posted, together with
+      `official-picks` and `human-capper-recaps`, and again just before the
+      edit. While it is off, the card package isn't loaded.
+
+      - **Where the name lives:** a constant in `apps/api/src/recap-service.ts`.
+      Nothing under `packages/contracts/src/` changes.
+
+      - **The switch route:** `POST /api/discord/kill-switch` accepts
+      `recap-cards` as well as its current names. It already records who changed
+      it, and releasing it needs a reason, as now.
+
+      - **Command Center** shows only the four delivery targets today, not
+      `human-capper-recaps` either. This order doesn't add `recap-cards` there:
+      the name would have to come from `packages/contracts/src/`, or be typed a
+      second time in Command Center. The route's list (`GET
+      /api/discord/kill-switch`) shows the row once it exists.
+
+      - **Before it is turned on:** the production API's highest memory use,
+      plus the extra the cards used in the container check below, must be at
+      most 80% of 512 MB (409.6 MB). Otherwise cards stay off. This order
+      measures and states only its own container figure. The production
+      measurement is a separate small order, through the existing supervisor
+      check.
+
+
+      ## Totals
+
+
+      - ROI is worked out from unrounded units and stakes, in the text and on
+      the cards, so both show the same figure. Main rounds both first. For the
+      five picks of December 16 the text changes from -64.06% to -64.09%. Units
+      stay -10.89.
+
+      - This is the only change to the text. It applies with the switch off too.
+
+      - **So this order isn't deployed before the recap test of Thursday,
+      December 17, 11 AM ET is over.**
+
+
+      ## Cappers
+
+
+      - Picks are grouped by `picks.capper_id`, never by a typed name. The card
+      shows `cappers.display_name`.
+
+      - The text keeps the name it shows today. If that was typed differently,
+      text and card can spell one person's name differently until 1591.
+
+      - Every figure on a card comes from the same picks and results as the
+      text.
+
+
+      ## When a recap stays text only
+
+
+      Main's text can't state these clearly yet, or there is no safe way to draw
+      them:
+
+
+      - **corrections:** for any pick in the recap, any of its rows, whenever it
+      was saved (also after the window closed), has `corrects_id`, the pick has
+      more than one row, or its newest row isn't a win, loss or push. All of a
+      pick's rows are read just before drawing.
+
+      - **voids:** a void or cancelled pick in the window
+
+      - **missing facts:** a pick without a saved stake, odds or capper, or a
+      capper without a name
+
+      - **the result limit:** the 5,000 result limit was reached
+
+      - **unclear daily picks:** for a daily card, a pick whose bet, line or
+      teams can't be read with certainty, by the pick card's own rules. Parlays
+      are among these
+
+      - **too many:** more than 12 cappers, or more than 10 images
+
+      - **doesn't fit:** a name or bet that doesn't fit, or an image over 800 KB
+
+      - **posted before:** part of the recap was already posted by an earlier
+      run
+
+      - **failures:** cards take too long, or any image fails. It is all or
+      nothing
+
+      - **switch or stop:** the switch is off or can't be read, or a stop is on
+
+
+      A pick that the recap leaves out for members, such as Track Only, doesn't
+      count here.
+
+
+      The log says which of these it was, with a fixed word and no names or pick
+      contents.
+
+
+      On main, a settled pick with no human-capper release still appears in the
+      text, and so on the card. This order adds no rule for it. 1526 and 1579
+      close it.
+
+
+      ## One cut dependency that is real
+
+
+      The rules that turn a saved pick into card facts and teams
+      (`readPickFacts`, `findTeams`) are in `apps/worker`. The API can't import
+      from another app, and changing that file needs its own approval. So this
+      order puts a copy in the card package. A later order can let the worker
+      use that copy.
+
+
+      ## Limits
+
+
+      - 10 picks per card. A capper with more gets a second card, marked "Picks
+      11-14 of 14".
+
+      - 10 images per post, the summary included. One embed per image. The first
+      image goes in the text's own embed, whose words stay as they are, so there
+      are at most 10 embeds in all.
+
+      - **One drawing at a time:** in the whole API process, also when the timer
+      and the API route overlap. The card steps queue behind each other.
+
+      - **Time limits:** 45 seconds for the reads and all drawing, and 20
+      seconds for the stop check and the edit.
+
+      - **Hangs:** if image work hangs for 90 seconds, cards stay off until the
+      API restarts. The next recap waits for nothing.
+
+
+      ## After this order
+
+
+      - 1526 and 1579 also change `recap-service.ts`. recap-windows refits them
+      on top of this. Both keep the text-only rules above.
+
+      - Once cards are on, a later correction notice for a recap's best pick
+      goes where it goes on main today. Nothing here changes that.
+
+
+      ## Acceptance Criteria
+
+
+      - Switch row missing, killed, unreadable, or no switch repository: the
+      same requests, receipts and rows as main, apart from the ROI figure, and
+      the card package isn't loaded.
+
+      - Switch released: for one capper, several cappers, weekly and monthly,
+      the text posts first, then exactly one edit. It has one embed and one
+      attachment per image, in order, and keeps every word of the text embed.
+
+      - Switch killed after the text but before the edit: no edit.
+
+      - `POST /api/discord/kill-switch` accepts `recap-cards`, still refuses an
+      unknown name, and a release without a reason is refused as for the other
+      names.
+
+      - Every line under "When a recap stays text only" has a test: the text
+      posts with today's outcome, and no edit is sent. One correction test saves
+      the correcting row after the window closed.
+
+      - A stop turned on after the text: no edit. A failed, refused or slow
+      edit: the recap still counts as posted, and nothing is sent twice.
+
+      - A second run posts and edits nothing. The API stopping in the middle of
+      drawing: the run after the restart posts and edits nothing.
+
+      - A recap of two or more messages: all post, then the first one gets the
+      images.
+
+      - Two card steps started at once draw one after the other, never together.
+
+      - Tests start from the recap scheduler and from the API route, and find
+      the capper's saved name on the card.
+
+      - Cards match the text's record, units and ROI. Capper cards add up to the
+      summary, checked on unrounded numbers.
+
+      - Tested: 1, 2, 9, 10, 12 and 13 cappers; 10, 11 and 21 picks for one
+      capper; the longest prop; two spellings of one capper; a Track Only void,
+      which doesn't stop the cards.
+
+      - No text overlaps anything, proved by the measured text boxes.
+
+      - The pick card is pixel for pixel unchanged.
+
+      - The proof puts each final card beside its approved sample and lists
+      every difference. Expected: no SAMPLE words, and shifts of a few pixels
+      from drawing on Linux. Anything else goes to Griff before the merge.
+
+      - Breaking the rule behind each of these makes a named test fail.
+
+      - `pnpm type-check`, `pnpm lint`, `pnpm test` and the PR's full CI pass.
+
+
+      **Container check,** in the built API image on a GitHub runner, at the
+      API's real limits (512 MB, half a core), with in-memory data and a
+      stand-in for Discord:
+
+
+      | Limit | How it is measured |
+
+      |---|---|
+
+      | Switched off: at most 5 MB more own memory and 500 ms later start than
+      main | Middle of 20 starts each, taken in turns |
+
+      | Switched on: every image drawn and added, within the time limits | 10
+      fresh starts, one 10-image recap each |
+
+      | At least 20% of memory free at the peak | The highest of those 10 starts
+      |
+
+      | The extra memory the cards use | Highest own memory of those 10 starts,
+      minus the middle of the switched-off starts. Stated in the proof for the
+      80% rule |
+
+      | No growth | 20 ten-image recaps in one process. The highest own memory
+      after recaps 16-20 is at most 10% above the highest after recaps 6-10 |
+
+      | The API still answers while it draws | `/health` asked every 250 ms
+      during those 20 recaps. No answer takes over 2 seconds, and none fails |
+
+      | Right fonts | Every card matches its stored image within 1% of pixels |
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121592.md`
+
+      - `packages/presentation-cards/src/official-pick.ts` (shares its drawing
+      helpers, no visible change)
+
+      - `packages/presentation-cards/src/pick-facts.ts` (new)
+
+      - `packages/presentation-cards/src/pick-facts.test.ts` (new)
+
+      - `packages/presentation-cards/src/recap-cards.ts` (new)
+
+      - `packages/presentation-cards/src/recap-cards.test.ts` (new)
+
+      - `packages/presentation-cards/src/index.ts`
+
+      - `apps/api/src/recap-card-step.ts` (new)
+
+      - `apps/api/src/recap-card-cases.ts` (new tests, loaded by
+      `recap-service.test.ts`, which CI already runs)
+
+      - `apps/api/src/recap-service.ts`
+
+      - `apps/api/src/recap-service.test.ts`
+
+      - `apps/api/src/routes/kill-switch.ts`
+
+      - `apps/api/package.json`
+
+      - `apps/api/tsconfig.json`
+
+      - `pnpm-lock.yaml`
+
+      - `Dockerfile` (the font setting for the API, which only the worker stage
+      has today)
+
+      - `docs/05_operations/RECAP_CONTRACT.md`
+
+      - `docs/06_status/proof/WORK-2026121592/diff-summary.md`
+
+      - `docs/06_status/proof/WORK-2026121592/evidence.json`
+
+      - `docs/06_status/proof/WORK-2026121592/verification.md`
+
+      - `docs/06_status/proof/WORK-2026121592/runtime-health.json` (written by
+      the lane)
+
+
+      CI already runs every test file in the card package.
+
+
+      ## Before members see cards
+
+
+      Our own bot has not yet edited a post to add several images. The first
+      real recap after the switch is released is that check. A failure leaves
+      the text as it is.
+
+
+      ## Not in it
+
+
+      Result cards, `grading-cron`, the new text wording, pick cards, voids and
+      corrections on cards, `recap-cards` in Command Center, the production
+      memory measurement, and any deploy setting.
+
+
+      ## Undo
+
+
+      Set `recap-cards` back to killed, which takes effect at the next recap. Or
+      revert the PR. Posted recaps keep their images. No data needs repair.
+    captured_at: 2026-12-17T06:47:37.395Z
+    description_sha256: ab6b4376ae6a38b03392864658e5b9253261d8ab1bf6cf0b889e4846230f1a2c
+  contract_hash: 160fd155faaea06d84938ebe5b9ce6dc524517d04c366871498533e247509f8a
