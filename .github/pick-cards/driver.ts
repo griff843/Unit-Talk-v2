@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createInMemoryRepositoryBundle } from '@unit-talk/db';
+import { humanCapperDeliveryAuthorizationVersion } from '@unit-talk/contracts';
 import '../src/runtime.js';
 import '../src/certification-runtime.js';
 import '@supabase/supabase-js';
@@ -40,7 +41,11 @@ for (const key of JSON.parse(await readFile('/in/team-keys.json', 'utf8')) as st
 let message = 1e6, failed = 0;
 for (const { id, payload } of ids) {
   line = null; loadMs = 0;
-  await base.outbox.enqueue({ pickId: randomUUID(), target: 'discord:official-picks', payload, idempotencyKey: randomUUID() } as any);
+  const pickId = randomUUID(), now = new Date().toISOString();
+  await base.picks.savePick({ ...payload, id: pickId, submissionId: randomUUID(), approvalStatus: 'approved', promotionStatus: 'not_eligible', lifecycleState: 'queued', createdAt: now,
+    metadata: { ...payload.metadata, distributionMode: 'delivery-eligible', deliveryAuthorization: { version: humanCapperDeliveryAuthorizationVersion, decision: 'authorized', capperId: 'griff843', authority: 'server-allowlist', allowlistSource: 'UNIT_TALK_HUMAN_CAPPER_DELIVERY_ALLOWLIST', decidedAt: now } } } as any);
+  payload.deliveryDestination = { version: 'capper-discord-routing/v1', guildId: '100000000000000001', channelId: '123456789012345678', capperId: 'griff843', source: 'cappers.metadata.discord.picksChannelId' };
+  await base.outbox.enqueue({ pickId, target: 'discord:official-picks', payload, idempotencyKey: randomUUID() } as any);
   const t = performance.now(); const [c]: any = await cycle();
   const ms = Math.round(performance.now() - t);
   const status = c?.results?.[0]?.status;

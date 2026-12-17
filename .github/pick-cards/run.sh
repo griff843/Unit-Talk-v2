@@ -7,7 +7,7 @@ docker network create chk >/dev/null
 docker run --rm $M -v $R/make-photos.mjs:$PC/zz1.mjs:ro -w $PC $IMG node zz1.mjs || exit 1
 docker run --rm $M $IMG $TSX apps/worker/zz/make-queue.ts || exit 1
 docker run -d --name standin --network chk $M $IMG node apps/worker/zz/standin.mjs >/dev/null
-E="-e UNIT_TALK_APP_ENV=local -e DISCORD_BOT_TOKEN=made-up -e UNIT_TALK_DISCORD_TARGET_MAP={\"discord:official-picks\":\"111\"}"
+E="-e UNIT_TALK_APP_ENV=local -e UNIT_TALK_ENABLED_TARGETS=official-picks -e DISCORD_BOT_TOKEN=made-up -e UNIT_TALK_DISCORD_TARGET_MAP={\"discord:official-picks\":\"111\"}"
 HC=$(node -e 'const t=require("fs").readFileSync("deploy/production/docker-compose.yml","utf8");const l=t.slice(t.indexOf("\n  worker:")).split("\n").find(x=>x.includes("test: [\"CMD\""));process.stdout.write(JSON.parse(l.slice(l.indexOf("[")))[3])')
 drive(){ # name, overlap healthchecks?, extra docker args
   rm -f "$W"/out/*; docker rm -f drv >/dev/null 2>&1
@@ -48,4 +48,13 @@ LIB=$(for p in $(docker top wk -eo pid | tail -n +2); do sudo cat /proc/$p/maps;
 ok "switch off: no image library in any worker process ($LIB lines)" '[ "$LIB" = 0 ]'
 docker run --rm $M -v $W/marker.ts:$PC/src/index.ts:ro -w /repo/apps/worker $IMG sh -c "../../node_modules/.bin/tsx -e \"import('./src/pick-card.ts').then(m=>m.loadCardPackage()).then(()=>console.log(require('fs').existsSync('/tmp/card-package-loaded')))\"" | tee /dev/stderr | grep -q true && echo "PASS control: the marker appears when the package loads" || { echo "FAIL control"; rc=1; }
 start check/worker:new "-e UNIT_TALK_PICK_CARDS_ENABLED=true"; docker logs wk 2>&1 | grep -E "pick-cards-on|Error" | head; ok "switch on: the real worker starts" 'docker logs wk 2>&1 | grep -q pick-cards-on'
+echo "== the preview command, in its own container beside the running worker"
+mkdir -p "$W/preview"; chmod 777 "$W/preview"
+docker run --name pick-card-preview --memory 256m --memory-swap 256m --cpus 0.25 -v "$W/preview":/p $IMG $TSX apps/worker/src/pick-card-preview.ts draw /p; PX=$?
+docker run --name pick-card-preview $IMG true 2>/dev/null && { echo "FAIL a second preview container with the same name started"; rc=1; } || echo "PASS a second container with the same name is refused"
+docker inspect -f 'preview exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' pick-card-preview
+ok "the preview draws five images at its limit" '[ $PX = 0 ] && [ "$(ls "$W/preview" | wc -l)" = 5 ]'
+ok "the worker beside it stays up" '[ "$(docker inspect -f "{{.State.Running}} {{.RestartCount}}" wk)" = "true 0" ]'
+docker rm pick-card-preview >/dev/null; mkdir -p "$W/preview2"; chmod 777 "$W/preview2"; docker run --rm -v "$W/preview2":/p $IMG $TSX apps/worker/src/pick-card-preview.ts draw /p >/dev/null
+ok "a second drawing gives the same files" 'diff -r "$W/preview" "$W/preview2"'
 exit $rc
