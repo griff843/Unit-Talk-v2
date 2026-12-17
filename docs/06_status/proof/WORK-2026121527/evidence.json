@@ -1,0 +1,186 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121527",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1966,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1966",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "f75cb083bda00be067cbc0e6e2854e67a219a9b6",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    "apps/api/src/market-universe-materializer.test.ts": "6f7f4fedf15acc6d55d247ece08b5803684abfd9be855b19f12f4c4cac6003e7",
+    "apps/api/src/pick-asset-resolver.test.ts": "5e8cd08b1bba38eed211693e3d62ecbfcb095c1f51f56104eaf1af9e269b4e90",
+    "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts": "9e09fcf8643e18cfe5495d2718dbb40367b6208effec6c116c7fbce4ff5d2696",
+    "apps/ingestor/src/dry-run-repositories.ts": "4d7d81c9e2ee7e2c9f031964da7706ed628a20d879194528e332351acf4389f5",
+    "apps/ingestor/src/entity-resolver.test.ts": "e7d85ad38f894480ef698d6317e5288e97e76588a0e3e71f57f82bccfbd65713",
+    "apps/ingestor/src/entity-resolver.ts": "d6329163db8035ac5e818f6704c51b8a7a2e93ff9728b8c199d5c50bbe7da58d",
+    "apps/ingestor/src/index.ts": "d8ca63c6d1ff78504091be8fa3b903cf17b316c3ab4df59af122c3f1a49249db",
+    "apps/ingestor/src/ingest-league.ts": "dd2617fdd18ac4504d9f241a464937313307c7e4192a9d36801e92f82f301292",
+    "apps/ingestor/src/ingestor-loop-resilience.test.ts": "9a5c11b2a757303cedd91aae1cfe3554d84ce4319ce9cc53203aae14f4731dbe",
+    "apps/ingestor/src/ingestor-runner.ts": "045990e8ecefad17736299b72a41f78df258773d9cde2ba1a89e62c1fbc46578",
+    "apps/ingestor/src/ingestor.test.ts": "be4e4c188481c0e3cf8a7ed30b369899ed8fdbc927e5249fc61884d472e2ddd2",
+    "apps/ingestor/src/odds-api-scores-resolver.test.ts": "3372df11c79a833eb083fb4f71a1a9dea5e3f107f8f81ed7186ea7bf6004a523",
+    "apps/ingestor/src/odds-history-schedule.test.ts": "468e716cc1403f13976ce60834b7b22c4b912bb7378430975b74019c8f029a84",
+    "apps/ingestor/src/odds-history-schedule.ts": "5f21d207cc923c8ec7ade199e3f05f1386307a3d99869034f714fd4375a1b801",
+    "apps/ingestor/src/raw-payload-collector.test.ts": "9c1848099dc36ea227397c7fbee1283d7478a911aceefa087f6590bb5890e602",
+    "apps/ingestor/src/raw-payload-collector.ts": "f0e414bba4928481b4b0a36103e32c61fa72432cbba716851e42b729d8caff43",
+    "apps/ingestor/src/raw-provider-payload-archive.ts": "0f1a2f23b20d7146a22c00c03091e68dcb8a138074995cfca929a164510a75db",
+    "apps/ingestor/src/results-resolver.test.ts": "b24a83ac5b67d1631265abecc7ac024e84c017f35fb3713f95093fb0ccf50078",
+    "apps/ingestor/src/results-resolver.ts": "2192b31fd9579ebd7fb8730ea664d36bd28e93c00b21ef96ce66054120a8b9fd",
+    "apps/ingestor/src/sgo-budget-store.ts": "1aaab7d427000e4bb36b76227be242faad7704e7c3564e5695aaa9c72d726be6",
+    "apps/ingestor/src/sgo-fetcher.ts": "60d2d9ad2800068059509aaa1957259086a6a3ad2726da8f2696646b8aeb9ba2",
+    "apps/ingestor/src/sgo-usage-budget.test.ts": "4080e122983691bc18991afe5ec5c57f5cc3ee90591d0dfb967e2124d654853e",
+    "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts": "8ee6b8afd1c8868ed8ec6df9b631b0b39114fadb124d278cf2ccecd8c5c3007d",
+    "apps/ingestor/src/write-surface.ts": "0265bd69c077fb953544b8d3c65d7cdb9a43843f400f48b4e7ea79fc90329f6c",
+    "deploy/production/docker-compose.yml": "bb1a4098041a444cc040d88391f5a551d879a5aa8561d317fa7c191ba16ba0db",
+    "deploy/production/topology-spec.yml": "d806d3c9fb47c73e10d4aa21382fca326ddb42d6da45975077525f6344740cab",
+    "docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md": "5d957c6fd582b4ff2b26b9b0d4c06a1346ec9356a4fb848968b2159c834d3a0f",
+    "docs/05_operations/db-writer-classification.json": "edd54d2fc275fe42c2436f20fbd6793c9a53ed6f45ed36451173b6d520d79243",
+    "package.json": "be47d25d413541ce1ba041d14349bf2af755d916b2c20815a7243dccb57ce81f",
+    "packages/db/src/grade-result-repository.test.ts": "75ab377865f39e3093fc2c569d0d4bb5a997a5c3164e5fdda87a094b1861135b",
+    "packages/db/src/provider-offer-repository.test.ts": "4d4fd149f0eb84c0979d7c97b36d920917159c03035e2ea1dd7c786d33ab5c6e",
+    "packages/db/src/repositories.ts": "6e65f2405994fa68f3086e95cea4ee17e59cdb551b0a3452dfe93a1cce6bb67d",
+    "packages/db/src/runtime-repositories.ts": "b03dad7ebeb56889f881a7f96973be11fd7c3d1b26ba850e3105af67bf6769c3",
+    "scripts/ci/ephemeral-db/baseline.json": "e565bc0e626b6ee5d7aa4af20745f41e37f04191a0838caf440c2de9b26297db",
+    "scripts/ci/ephemeral-db/ephemeral-proof.test.ts": "d2b74d17304ed6c2f7aee8df1d5907d858a10dab4abbcea3de790854660a52cb"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "f75cb083bda00be067cbc0e6e2854e67a219a9b6",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50136179855",
+    "note": "verify job 154598433705 passed on f75cb083b merged into a2e83080d: 10,427 tests in its groups, 10,407 pass, 0 fail, 19 skipped, 1 todo. Focused tests, type-check and ESLint also passed locally. See verification.md.",
+    "focused_tests": [
+      {
+        "suite": "apps/ingestor/src/odds-history-schedule.test.ts",
+        "tests": 40,
+        "pass": 40,
+        "fail": 0
+      },
+      {
+        "suite": "apps/ingestor/src/ingestor.test.ts",
+        "tests": 129,
+        "pass": 129,
+        "fail": 0
+      },
+      {
+        "suite": "apps/ingestor/src/results-resolver.test.ts",
+        "tests": 32,
+        "pass": 32,
+        "fail": 0
+      },
+      {
+        "suite": "apps/ingestor/src/ingestor-loop-resilience.test.ts",
+        "tests": 13,
+        "pass": 13,
+        "fail": 0
+      },
+      {
+        "suite": "apps/ingestor/src/raw-payload-collector.test.ts",
+        "tests": 12,
+        "pass": 12,
+        "fail": 0
+      },
+      {
+        "suite": "packages/db/src/grade-result-repository.test.ts",
+        "tests": 9,
+        "pass": 9,
+        "fail": 0
+      },
+      {
+        "suite": "packages/db/src/provider-offer-repository.test.ts",
+        "tests": 22,
+        "pass": 22,
+        "fail": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db plus local combined rehearsal",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50136179855",
+    "fresh": {
+      "suites": 38,
+      "pass": 38,
+      "job": 154596222914
+    },
+    "upgrade": {
+      "suites": 38,
+      "pass": 38,
+      "job": 154596222898
+    },
+    "target": "the temporary loopback database on the GitHub runner (run 50136179855), and a local Supabase stack with a stand-in SGO server on the steward's laptop; not staging or production",
+    "queries": [
+      {
+        "target": "CI disposable database, run 50136179855",
+        "query": "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts: skipped prices copied except from dropped days, refused copy retried; one duplicate or refused result does not cost the rest of its game"
+      },
+      {
+        "target": "local rehearsal, image sha256:d0779e00",
+        "query": "restart at 512 MB without swap, read known lines back, two polls of NBA, NHL and NFL (distant and normal cases)"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI disposable database, fresh install",
+        "table": "live suites",
+        "filter": "t1-proof-work-2026121528-skipped-prices-live.test.ts",
+        "count": 2,
+        "status": "pass",
+        "source": "fresh pass (2/2, 1s)"
+      },
+      {
+        "target": "CI disposable database, upgrade from production schema",
+        "table": "live suites",
+        "filter": "t1-proof-work-2026121528-skipped-prices-live.test.ts",
+        "count": 2,
+        "status": "pass",
+        "source": "upgrade pass (2/2, 1s)"
+      },
+      {
+        "target": "local rehearsal, distant case",
+        "table": "provider_offer_history",
+        "filter": "rows read back after the restart",
+        "count": 97024,
+        "status": "pass",
+        "source": "read back: requests=99 rows=97024"
+      },
+      {
+        "target": "local rehearsal, normal case",
+        "table": "provider_offer_history",
+        "filter": "rows read back after the restart",
+        "count": 97024,
+        "status": "pass",
+        "source": "read back: requests=100 rows=97024"
+      },
+      {
+        "target": "local rehearsal, both cases",
+        "table": "provider_offer_history",
+        "filter": "history rows written by the restarted polls",
+        "count": 0,
+        "status": "pass",
+        "source": "history rows per league (0 = every line recognised): NBA=0 NHL=0 NFL=0"
+      }
+    ]
+  },
+  "containment": {
+    "sgo_calls_made": 0,
+    "deploy_dispatched": false,
+    "migrations_added": 0,
+    "staging_or_production_touched": false
+  },
+  "generated_at": "2026-12-17T21:30:42.700053Z"
+}
