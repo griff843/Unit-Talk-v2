@@ -1599,6 +1599,20 @@ export class InMemoryGradeResultRepository implements GradeResultRepository {
     return record;
   }
 
+  async insertMany(
+    inputs: GradeResultInsertInput[],
+  ): Promise<GradeResultRecord[]> {
+    const alreadyStored: GradeResultRecord[] = [];
+    for (const input of inputs) {
+      const before = this.records.length;
+      const record = await this.insert(input);
+      if (this.records.length === before) {
+        alreadyStored.push(record);
+      }
+    }
+    return alreadyStored;
+  }
+
   async findResult(
     criteria: GradeResultLookupCriteria,
   ): Promise<GradeResultRecord | null> {
@@ -2219,11 +2233,28 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
     return record;
   }
 
+  async upsertManyByExternalId(
+    inputs: ParticipantUpsertInput[],
+  ): Promise<ParticipantRow[]> {
+    const rows: ParticipantRow[] = [];
+    for (const input of inputs) {
+      rows.push(await this.upsertByExternalId(input));
+    }
+    return rows;
+  }
+
   async findByExternalId(externalId: string): Promise<ParticipantRow | null> {
     return (
       Array.from(this.participants.values()).find(
         (row) => row.external_id === externalId,
       ) ?? null
+    );
+  }
+
+  async listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]> {
+    const wanted = new Set(externalIds);
+    return Array.from(this.participants.values()).filter(
+      (row) => row.external_id !== null && wanted.has(row.external_id),
     );
   }
 
@@ -2404,6 +2435,16 @@ export class InMemoryEventParticipantRepository implements EventParticipantRepos
 
     this.rows.set(key, row);
     return row;
+  }
+
+  async upsertMany(
+    inputs: EventParticipantUpsertInput[],
+  ): Promise<EventParticipantRow[]> {
+    const rows: EventParticipantRow[] = [];
+    for (const input of inputs) {
+      rows.push(await this.upsert(input));
+    }
+    return rows;
   }
 
   async listByEvent(eventId: string): Promise<EventParticipantRow[]> {
@@ -5408,10 +5449,65 @@ export class DatabaseGradeResultRepository implements GradeResultRepository {
     if (error || !data) {
       throw new Error(
         `Failed to insert game result: ${error?.message ?? 'unknown error'}`,
+        { cause: error },
       );
     }
 
     return data;
+  }
+
+  async insertMany(
+    inputs: GradeResultInsertInput[],
+    onRefused?: (input: GradeResultInsertInput, reason: string) => void,
+  ): Promise<GradeResultRecord[]> {
+    const alreadyStored: GradeResultRecord[] = [];
+    let unreported: unknown;
+    const INSERT_CHUNK_SIZE = 500;
+    for (let i = 0; i < inputs.length; i += INSERT_CHUNK_SIZE) {
+      const chunk = inputs.slice(i, i + INSERT_CHUNK_SIZE);
+      const { error } = await this.client.from('game_results').insert(
+        chunk.map((input) => ({
+          event_id: input.eventId,
+          participant_id: input.participantId,
+          market_key: input.marketKey,
+          actual_value: input.actualValue,
+          source: input.source,
+          sourced_at: input.sourcedAt,
+        })),
+      );
+      if (!error) {
+        continue;
+      }
+      // Class 23: one row broke a constraint, so Postgres refused the whole chunk.
+      // Insert them one at a time, so only that row is refused.
+      if (!error.code?.startsWith('23')) {
+        throw new Error(`Failed to insert game results: ${error.message}`);
+      }
+      for (const input of chunk) {
+        let record: GradeResultRecord;
+        try {
+          record = await this.insert(input);
+        } catch (refusal) {
+          const { message, cause } = refusal as Error & { cause?: { code?: string } };
+          if (!cause?.code?.startsWith('23')) {
+            throw refusal;
+          }
+          if (onRefused) {
+            onRefused(input, message);
+          } else {
+            unreported ??= refusal;
+          }
+          continue;
+        }
+        if (Date.parse(record.sourced_at) !== Date.parse(input.sourcedAt)) {
+          alreadyStored.push(record);
+        }
+      }
+    }
+    if (unreported) {
+      throw unreported;
+    }
+    return alreadyStored;
   }
 
   async findResult(
@@ -5443,17 +5539,28 @@ export class DatabaseGradeResultRepository implements GradeResultRepository {
   }
 
   async listByEvent(eventId: string): Promise<GradeResultRecord[]> {
-    const { data, error } = await this.client
-      .from('game_results')
-      .select('*')
-      .eq('event_id', eventId)
-      .order('sourced_at', { ascending: false });
+    // PostgREST returns at most 1000 rows, and a baseball game can have more results.
+    const PAGE_SIZE = 1000;
+    const rows: GradeResultRecord[] = [];
+    while (true) {
+      const { data, error } = await this.client
+        .from('game_results')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('sourced_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(rows.length, rows.length + PAGE_SIZE - 1);
 
-    if (error) {
-      throw new Error(`Failed to list game results: ${error.message}`);
+      if (error) {
+        throw new Error(`Failed to list game results: ${error.message}`);
+      }
+
+      const page = data ?? [];
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) {
+        return rows;
+      }
     }
-
-    return data ?? [];
   }
 
 }
@@ -5580,54 +5687,6 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       };
     }
 
-    // Dedup pre-load scoped to this batch's snapshot_at partition(s). provider_offer_history
-    // is RANGE(snapshot_at) partitioned and its only idempotency_key index is the composite
-    // unique (snapshot_at, idempotency_key). Filtering on snapshot_at lets Postgres prune
-    // partitions and seek that index; without it the idempotency_key-only lookup scans every
-    // partition (60+/1.39M rows) and trips the 120s statement_timeout on the hot MLB odds
-    // path (UTV2-1296). Existence is keyed on the composite (snapshot_at, idempotency_key)
-    // pair, which also fixes the inserted/updated counts — a key that exists only in a prior
-    // snapshot is no longer miscounted as an update of this snapshot. The upsert below is
-    // already idempotent via onConflict: 'snapshot_at,idempotency_key', so this changes only
-    // the existence probe, not write semantics.
-    const compositeExistenceKey = (
-      snapshotAt: string,
-      idempotencyKey: string,
-    ): string => `${snapshotAt} ${idempotencyKey}`;
-    const snapshotAts = [...new Set(offers.map((offer) => offer.snapshotAt))];
-    const batchExistenceKeys = new Set(
-      offers.map((offer) =>
-        compositeExistenceKey(offer.snapshotAt, offer.idempotencyKey),
-      ),
-    );
-    const idempotencyKeys = [
-      ...new Set(offers.map((offer) => offer.idempotencyKey)),
-    ];
-    const existingKeys = new Set<string>();
-    for (let i = 0; i < idempotencyKeys.length; i += 100) {
-      const chunk = idempotencyKeys.slice(i, i + 100);
-      const { data: chunkRows, error: existingError } = await fromUntyped(
-        this.client,
-        'provider_offer_history',
-      )
-        .select('snapshot_at,idempotency_key')
-        .in('snapshot_at', snapshotAts)
-        .in('idempotency_key', chunk);
-      if (existingError) {
-        throw new Error(
-          `Failed to load existing provider offer history: ${existingError.message}`,
-        );
-      }
-      for (const row of (chunkRows as Array<{
-        snapshot_at: string;
-        idempotency_key: string;
-      }> | null) ?? []) {
-        const key = compositeExistenceKey(row.snapshot_at, row.idempotency_key);
-        if (batchExistenceKeys.has(key)) {
-          existingKeys.add(key);
-        }
-      }
-    }
     // Deduplicate by idempotency_key before upsert — includeAltLine=true can produce
     // multiple entries with the same key in one batch, which Postgres rejects.
     const deduped = [
@@ -5638,17 +5697,21 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     );
     const currentRows = buildProviderOfferCurrentRows(historyRows);
 
+    // WORK-2026121527: the save itself reports how many rows were new. Reading the stored
+    // keys first cost one request per 100 rows, and a full slate ran out of time.
+    let insertedCount = 0;
     const UPSERT_CHUNK_SIZE = 500;
     for (let i = 0; i < historyRows.length; i += UPSERT_CHUNK_SIZE) {
       const chunk = historyRows.slice(i, i + UPSERT_CHUNK_SIZE);
-      const { error } = await (fromUntyped(
+      const { error, count } = await (fromUntyped(
         this.client,
         'provider_offer_history',
       ).upsert(chunk, {
         onConflict: 'snapshot_at,idempotency_key',
         ignoreDuplicates: true,
+        count: 'exact',
       }) as unknown as Promise<{
-        data: unknown;
+        count: number | null;
         error: { message: string } | null;
       }>);
       if (error) {
@@ -5656,6 +5719,10 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
           `Failed to upsert provider offer history: ${error.message}`,
         );
       }
+      if (count === null) {
+        throw new Error('Provider offer history upsert returned no row count');
+      }
+      insertedCount += count;
     }
 
     for (let i = 0; i < currentRows.length; i += UPSERT_CHUNK_SIZE) {
@@ -5678,8 +5745,8 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     }
 
     return {
-      insertedCount: historyRows.length - existingKeys.size,
-      updatedCount: existingKeys.size,
+      insertedCount,
+      updatedCount: historyRows.length - insertedCount,
       totalProcessed: historyRows.length,
     };
   }
@@ -6732,6 +6799,32 @@ export class DatabaseDeliveryKillSwitchRepository implements DeliveryKillSwitchR
   }
 }
 
+// Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
+// service. The ingestor passes null for these — do not overwrite a previously enriched
+// value with null.
+function participantUpsertRow(
+  input: ParticipantUpsertInput,
+  existing: ParticipantRow | null,
+) {
+  const incomingMeta = input.metadata as Record<string, unknown>;
+  const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
+  const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+  for (const field of ['headshot_url', 'logo_url']) {
+    if (mergedMeta[field] == null && existingMeta[field] != null) {
+      mergedMeta[field] = existingMeta[field];
+    }
+  }
+  return {
+    external_id: input.externalId,
+    display_name: input.displayName,
+    participant_type: input.participantType,
+    sport: input.sport ?? null,
+    league: input.league ?? null,
+    metadata: toJsonObject(mergedMeta),
+    updated_at: new Date().toISOString(),
+  };
+}
+
 export class DatabaseParticipantRepository implements ParticipantRepository {
   private readonly client: UnitTalkSupabaseClient;
 
@@ -6742,28 +6835,8 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   async upsertByExternalId(
     input: ParticipantUpsertInput,
   ): Promise<ParticipantRow> {
-    // Preserve enrichment-only fields (headshot_url, logo_url) managed by the
-    // enrichment service. The ingestor passes null for these — do not overwrite
-    // a previously enriched value with null.
     const existing = await this.findByExternalId(input.externalId);
-    const incomingMeta = input.metadata as Record<string, unknown>;
-    const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-    const mergedMeta: Record<string, unknown> = { ...incomingMeta };
-    for (const field of ['headshot_url', 'logo_url']) {
-      if (mergedMeta[field] == null && existingMeta[field] != null) {
-        mergedMeta[field] = existingMeta[field];
-      }
-    }
-
-    const row = {
-      external_id: input.externalId,
-      display_name: input.displayName,
-      participant_type: input.participantType,
-      sport: input.sport ?? null,
-      league: input.league ?? null,
-      metadata: toJsonObject(mergedMeta),
-      updated_at: new Date().toISOString(),
-    };
+    const row = participantUpsertRow(input, existing);
 
     const { data, error } = await this.client
       .from('participants')
@@ -6774,6 +6847,39 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     if (error || !data) {
       throw new Error(
         `Failed to upsert participant: ${error?.message ?? 'unknown error'}`,
+      );
+    }
+
+    return data;
+  }
+
+  async upsertManyByExternalId(
+    inputs: ParticipantUpsertInput[],
+  ): Promise<ParticipantRow[]> {
+    const unique = [
+      ...new Map(inputs.map((input) => [input.externalId, input])).values(),
+    ];
+    const existing = new Map(
+      (await this.listByExternalIds(unique.map((input) => input.externalId))).map(
+        (row) => [row.external_id, row],
+      ),
+    );
+    if (unique.length === 0) {
+      return [];
+    }
+    const { data, error } = await this.client
+      .from('participants')
+      .upsert(
+        unique.map((input) =>
+          participantUpsertRow(input, existing.get(input.externalId) ?? null),
+        ),
+        { onConflict: 'external_id' },
+      )
+      .select();
+
+    if (error || data?.length !== unique.length) {
+      throw new Error(
+        `Failed to upsert participants: ${error?.message ?? `${data?.length ?? 0} of ${unique.length} rows returned`}`,
       );
     }
 
@@ -6794,6 +6900,25 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     }
 
     return data;
+  }
+
+  async listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]> {
+    const ids = [...new Set(externalIds)];
+    const rows: ParticipantRow[] = [];
+    // `external_id` is unique, so a chunk can never reach PostgREST's 1000-row limit.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*')
+        .in('external_id', ids.slice(i, i + 100));
+      if (error) {
+        throw new Error(
+          `Failed to load participants by external_id: ${error.message}`,
+        );
+      }
+      rows.push(...(data ?? []));
+    }
+    return rows;
   }
 
   async findById(participantId: string): Promise<ParticipantRow | null> {
@@ -7057,6 +7182,33 @@ export class DatabaseEventParticipantRepository implements EventParticipantRepos
     if (error || !data) {
       throw new Error(
         `Failed to upsert event participant link: ${error?.message ?? 'unknown error'}`,
+      );
+    }
+
+    return data;
+  }
+
+  async upsertMany(
+    inputs: EventParticipantUpsertInput[],
+  ): Promise<EventParticipantRow[]> {
+    if (inputs.length === 0) {
+      return [];
+    }
+    const { data, error } = await this.client
+      .from('event_participants')
+      .upsert(
+        inputs.map((input) => ({
+          event_id: input.eventId,
+          participant_id: input.participantId,
+          role: input.role,
+        })),
+        { onConflict: 'event_id,participant_id', ignoreDuplicates: false },
+      )
+      .select();
+
+    if (error || data?.length !== inputs.length) {
+      throw new Error(
+        `Failed to upsert event participant links: ${error?.message ?? `${data?.length ?? 0} of ${inputs.length} rows returned`}`,
       );
     }
 

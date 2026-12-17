@@ -357,6 +357,7 @@ test('UTV2-1605: real grading run persists the live input-freshness read', { ski
     ...repositories,
     gradeResults: {
       insert: (input) => repositories.gradeResults.insert(input),
+      insertMany: (inputs) => repositories.gradeResults.insertMany(inputs),
       findResult: (criteria) => repositories.gradeResults.findResult(criteria),
       listByEvent: (eventId) => repositories.gradeResults.listByEvent(eventId),
       findLatestSourcedAt: async () => {

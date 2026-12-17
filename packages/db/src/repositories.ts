@@ -833,8 +833,11 @@ export interface ParticipantUpsertInput {
 
 export interface ParticipantRepository {
   upsertByExternalId(input: ParticipantUpsertInput): Promise<ParticipantRow>;
+  /** Same rules as `upsertByExternalId`, saved together: all of them or none. */
+  upsertManyByExternalId(inputs: ParticipantUpsertInput[]): Promise<ParticipantRow[]>;
   findById(participantId: string): Promise<ParticipantRow | null>;
   findByExternalId(externalId: string): Promise<ParticipantRow | null>;
+  listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]>;
   listByType(participantType: ParticipantType, sport?: string | undefined): Promise<ParticipantRow[]>;
   updateMetadata(participantId: string, metadata: Record<string, unknown>): Promise<ParticipantRow>;
 }
@@ -876,6 +879,8 @@ export interface EventParticipantUpsertInput {
 
 export interface EventParticipantRepository {
   upsert(input: EventParticipantUpsertInput): Promise<EventParticipantRow>;
+  /** Same rules as `upsert`, saved together: all of them or none. */
+  upsertMany(inputs: EventParticipantUpsertInput[]): Promise<EventParticipantRow[]>;
   listByEvent(eventId: string): Promise<EventParticipantRow[]>;
   listByParticipant(participantId: string): Promise<EventParticipantRow[]>;
 }
@@ -897,6 +902,16 @@ export interface GradeResultLookupCriteria {
 
 export interface GradeResultRepository {
   insert(input: GradeResultInsertInput): Promise<GradeResultRecord>;
+  /**
+   * Inserts many new results. Never changes a stored row. Returns the rows that another
+   * writer had already stored, so the caller can compare them.
+   * A row that breaks a constraint does not cost the others. It is passed to `onRefused`,
+   * or reported as an error after the others are saved when there is none.
+   */
+  insertMany(
+    inputs: GradeResultInsertInput[],
+    onRefused?: (input: GradeResultInsertInput, reason: string) => void,
+  ): Promise<GradeResultRecord[]>;
   findResult(criteria: GradeResultLookupCriteria): Promise<GradeResultRecord | null>;
   listByEvent(eventId: string): Promise<GradeResultRecord[]>;
 }
