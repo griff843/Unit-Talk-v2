@@ -685,3 +685,74 @@ test('recap cards: the API route path finds the saved capper name on the card', 
   assert.match(fake.sent[1]!.url, new RegExp(`/channels/${CHANNEL}/messages/`, 'u'));
   assert.match((fake.sent[1]!.payload['attachments'] as { description: string }[])[0]!.description, /Saved Name: 1-4/u);
 });
+
+type CardPackage = typeof import('@unit-talk/presentation-cards');
+/**
+ * Nine cappers, one pick each: a summary and nine capper cards, ten images. Image `at` goes
+ * wrong as `wrong` says; every other image is drawn for real. Counts the drawings started.
+ */
+async function oneImageGoesWrong(
+  wrong: (cards: CardPackage, args: Parameters<CardPackage['renderCard']>) => ReturnType<CardPackage['renderCard']>,
+  at = 3,
+) {
+  const cards = await import('@unit-talk/presentation-cards');
+  let started = 0;
+  recapCardsTestHooks.loadCards = async () => ({
+    ...cards,
+    renderCard: ((...args: Parameters<CardPackage['renderCard']>) =>
+      started++ === at ? wrong(cards, args) : cards.renderCard(...args)) as CardPackage['renderCard'],
+  });
+  try {
+    const cappers = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`c${i}`, `Capper ${i}`]));
+    const nine: PickInput[] = Array.from({ length: 9 }, (_, i) => ({ sample: DECEMBER_16[i % 5]!, result: 'win', capperId: `c${i}` }));
+    const out = await post(world(nine, { cappers }));
+    return { ...out, started, posts: out.sent.filter((s) => s.method === 'POST') };
+  } finally {
+    delete recapCardsTestHooks.loadCards;
+  }
+}
+
+test('recap cards: a card that does not fit keeps the recap text only, with no edit', async () => {
+  // A capper card is refused when any text would be cut short; the real renderCard then gives no image.
+  const out = await oneImageGoesWrong((cards, [id, version, input, , options]) =>
+    cards.renderCard(id, version, input, () => null, options),
+  );
+  assert.equal(skipped(out.lines), 'not-drawn');
+  assert.equal(out.result.ok, true);
+  assert.equal(out.posts.length, 1, 'the text is posted');
+  assert.equal(out.patches.length, 0, 'no edit');
+  assert.equal(out.started, 4, 'no image is drawn after the one that failed');
+});
+
+test('recap cards: an image over 800 KB keeps the recap text only, and exactly 800 KB is still sent', async () => {
+  const sized = (bytes: number) => async (cards: CardPackage, args: Parameters<CardPackage['renderCard']>) => {
+    const card = await cards.renderCard(...args);
+    return card && { ...card, png: Buffer.alloc(bytes) };
+  };
+  const over = await oneImageGoesWrong(sized(800 * 1024 + 1));
+  assert.equal(skipped(over.lines), 'image-too-large');
+  assert.equal(over.posts.length, 1, 'the text is posted');
+  assert.equal(over.patches.length, 0, 'no edit');
+  const limit = await oneImageGoesWrong(sized(800 * 1024));
+  assert.equal(limit.patches.length, 1, 'an image of exactly 800 KB is sent');
+  assert.equal(limit.lines.find((line) => line['event'] === 'recap-cards.added')?.['images'], 10);
+});
+
+test('recap cards: any one of the ten images failing keeps the recap text only, with no edit', async () => {
+  const cases: [string, Parameters<typeof oneImageGoesWrong>[0], number][] = [
+    ['the drawing throws', (cards, [id, version, input, , options]) =>
+      cards.renderCard(id, version, input, () => { throw new Error('drawing failed'); }, options), 3],
+    ['the PNG encoding fails', (cards, [id, version, input, build, options]) =>
+      cards.renderCard(id, version, input, build, { ...options, rasterize: () => Promise.reject(new Error('encoding failed')) }), 3],
+    ['the first image fails', (cards, [id, version, input, , options]) =>
+      cards.renderCard(id, version, input, () => { throw new Error('drawing failed'); }, options), 0],
+    ['the tenth image fails', (cards, [id, version, input, , options]) =>
+      cards.renderCard(id, version, input, () => { throw new Error('drawing failed'); }, options), 9],
+  ];
+  for (const [name, wrong, at] of cases) {
+    const out = await oneImageGoesWrong(wrong, at);
+    assert.equal(skipped(out.lines), 'not-drawn', name);
+    assert.equal(out.posts.length, 1, `${name}: the text is posted`);
+    assert.equal(out.patches.length, 0, `${name}: no edit`);
+  }
+});
