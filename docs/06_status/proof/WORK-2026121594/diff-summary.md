@@ -10,5 +10,5 @@ No workflow, `package.json` or runtime code changes. No deploy, workflow run or 
 
 ## SHA Binding
 
-Merge SHA: N/A
+Merge SHA: pending merge
 Verified source commit: 9be92b80ca93502b7e103f9350b1a6e4641da049

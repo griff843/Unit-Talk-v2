@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121594
 
-MERGE_SHA: N/A
+MERGE_SHA: pending merge
 
 Issue: WORK-2026121594
 Tier: T2
@@ -42,4 +42,5 @@ Command: pnpm verify. It runs in this PR's CI on Linux and is not run locally. T
 
 ## Merge SHA Binding
 
-Merge SHA: N/A. `post-merge-lane-close.yml` binds it after the merge.
+Merge SHA: pending merge
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1960
