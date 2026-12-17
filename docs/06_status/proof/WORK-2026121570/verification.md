@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121570
 
-MERGE_SHA: pending merge
+MERGE_SHA: ceb5cee2ee2160d5ffee0c34d4ee69bfb39c182c
 
 Issue: WORK-2026121570
 Tier: T2
@@ -96,5 +96,5 @@ None. One test file changes. Nothing was deployed, and no database was read or c
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `ceb5cee2ee2160d5ffee0c34d4ee69bfb39c182c`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1954

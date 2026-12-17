@@ -8,14 +8,16 @@
   "pr_number": 1954,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1954",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "ceb5cee2ee2160d5ffee0c34d4ee69bfb39c182c",
     "verified_source_sha": "2d129054d4e8e36622623e61edeea77681af5cad",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
-    }
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-17T01:09:45.506Z"
   },
   "source_sha256": {
     "scripts/ops/lane-maximizer.test.ts": "c36bb1864b8067a78f0c8639c0ea0e337f8e2d4d12fbfb692d311fef962de7cf"
