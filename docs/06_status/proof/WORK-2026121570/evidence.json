@@ -1,0 +1,51 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121570",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1954,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1954",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "2d129054d4e8e36622623e61edeea77681af5cad",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    }
+  },
+  "source_sha256": {
+    "scripts/ops/lane-maximizer.test.ts": "c36bb1864b8067a78f0c8639c0ea0e337f8e2d4d12fbfb692d311fef962de7cf"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "files": 1,
+    "focused_tests": [
+      {
+        "suite": "scripts/ops/lane-maximizer.test.ts",
+        "tests": 94,
+        "pass": 94,
+        "fail": 0
+      }
+    ],
+    "clash": {
+      "old_helper": {
+        "runs": 8,
+        "failed": 7
+      },
+      "new_helper": {
+        "runs": 8,
+        "failed": 0
+      }
+    }
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Test file only."
+  },
+  "generated_at": "2026-12-16T23:58:59.185Z"
+}

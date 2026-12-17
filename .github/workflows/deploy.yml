@@ -2434,6 +2434,60 @@ jobs:
               ;;
           esac
 
+          # WORK-2026121551: one restart must not fail this step, and a crash loop
+          # must. A container is settled when it is running, is the one this step
+          # first saw, and started at least 60 seconds ago by the server's clock.
+          BASE_LOOK=""; LOOK=""; SERVER_NOW=""; LOOK_RAW=""
+          look_at_services() {
+            LOOK_RAW=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+              "cd '$DEPLOY_PATH' && date -u +now=%s && ids=\$(UNIT_TALK_IMAGE_TAG='$IMAGE_TAG' docker compose ps -aq api ingestor worker) && docker inspect --format 'service={{index .Config.Labels \"com.docker.compose.service\"}} {{.Id}} {{.State.Status}} {{.RestartCount}} {{.State.StartedAt}}' \$ids" 2>&1 </dev/null) || true
+            SERVER_NOW=$(printf '%s\n' "$LOOK_RAW" | sed -n 's/^now=\([0-9][0-9]*\)$/\1/p')
+            LOOK=$(printf '%s\n' "$LOOK_RAW" | sed -n 's/^service=//p' | sort)
+            LOOK_RAW=$(printf '%s' "$LOOK_RAW" | tr '\n' ' ')
+            # Only a complete look counts: exactly these three services.
+            if [ -z "$SERVER_NOW" ] || [ "$(printf '%s\n' "$LOOK" | cut -d' ' -f1 | tr '\n' ' ')" != "api ingestor worker " ]; then
+              LOOK=""; return 1
+            fi
+            if [ -z "$BASE_LOOK" ]; then BASE_LOOK="$LOOK"; fi
+          }
+          # Ends the step on a replaced container or a second restart since it began.
+          reject_crash_loop() {
+            local svc id state count started base_id base_count
+            while read -r svc id state count started; do
+              read -r base_id base_count <<< "$(printf '%s\n' "$BASE_LOOK" | awk -v s="$svc" '$1 == s { print $2, $4 }')"
+              if [ "$id" != "$base_id" ]; then
+                echo "::error::The production $svc container was replaced while this step ran ($base_id, now $id)."
+                exit 1
+              fi
+              if [ "$((count - base_count))" -ge 2 ]; then
+                echo "::error::Production $svc is restarting repeatedly: $((count - base_count)) restarts since this step began (restart count $count)."
+                exit 1
+              fi
+            done <<< "$LOOK"
+          }
+          wait_until_settled() {
+            local try svc id state count started began waiting
+            for try in $(seq 1 37); do
+              waiting="the list of production containers is incomplete: $LOOK_RAW"
+              if look_at_services; then
+                reject_crash_loop
+                waiting=""
+                while read -r svc id state count started; do
+                  began=$(date -u -d "$started" +%s 2>/dev/null) || began="$SERVER_NOW"
+                  if [ "$state" != "running" ] || [ "$((SERVER_NOW - began))" -lt 60 ]; then
+                    waiting="$waiting $svc is $state, restart count $count, started $started;"
+                  fi
+                done <<< "$LOOK"
+                if [ -z "$waiting" ]; then return 0; fi
+              fi
+              if [ "$try" -lt 37 ]; then sleep 5; fi
+            done
+            echo "::error::Production services did not stay up for 60 seconds within 3 minutes:$waiting"
+            exit 1
+          }
+
+          # Runs in its own shell: every `exit 1` below ends this read, not the step.
+          confirm_settings() {
           # 1. Cross-check the resolved tag against the host's own release record.
           if RELEASE_TAG=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" "cat '$DEPLOY_PATH/.unit-talk-release'" 2>&1); then
             RELEASE_TAG_STATUS=0
@@ -2782,6 +2836,33 @@ jobs:
 
           printf '{"service":"deploy","event":"syndicate_machine_mode.confirmed","stage":"production","mode":"%s","requestedValue":"%s","runtimeValue":"%s","ingestorAutorun":"%s","ingestorScheduling":"%s","workerAutorun":"%s","enabledTargets":"%s","releaseTag":"%s","killSwitchEngaged":true}\n' \
             "$SYNDICATE_MACHINE_MODE" "$REQUESTED_VALUE" "$VALUE" "$INGESTOR_AUTORUN_VALUE" "$INGESTOR_SCHEDULING_VALUE" "$WORKER_AUTORUN_VALUE" "$ENABLED_TARGETS_VALUE" "$RELEASE_TAG"
+          }
+
+          # Runs every read once. Clean means no container restarted, stopped or
+          # changed in between, so the answer can be trusted.
+          READ_CLEAN=""
+          read_settings_once() {
+            local before
+            wait_until_settled
+            before="$LOOK"
+            set +e
+            ( set -e; confirm_settings )
+            CONFIRM_STATUS=$?
+            set -e
+            READ_CLEAN=no
+            if look_at_services && [ "$LOOK" = "$before" ]; then READ_CLEAN=yes; fi
+          }
+
+          read_settings_once
+          if [ "$READ_CLEAN" != "yes" ]; then
+            echo "A production container restarted while its settings were read. Reading them once more."
+            read_settings_once
+            if [ "$READ_CLEAN" != "yes" ]; then
+              echo "::error::A production container restarted again while its settings were read: $LOOK_RAW"
+              exit 1
+            fi
+          fi
+          exit "$CONFIRM_STATUS"
 
       # UTV2-1965/UTV2-1968: canary must not mutate the shared production guild
       # registry. Register only the promoted image's authoritative manifest,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -701,7 +701,7 @@ function shQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
-function writeFakeSsh(dir: string, rules: Array<[string, string, number, string?]>) {
+function writeFakeSsh(dir: string, rules: Array<[string, string, number, string?]>, snapshots = 'exit 99', before = '') {
   const arms = rules
     .map(
       ([match, stdout, exitCode, stderr]) => `
@@ -714,7 +714,11 @@ function writeFakeSsh(dir: string, rules: Array<[string, string, number, string?
     .join('');
   const script = `#!/usr/bin/env bash
 cmd="$2"
-case "$cmd" in${arms}
+${before}
+case "$cmd" in
+  *'docker compose ps -aq api ingestor worker'*)
+    ${snapshots}
+    ;;${arms}
   *)
     echo "UNMOCKED SSH CALL: $cmd" >&2
     exit 99
@@ -735,14 +739,52 @@ function writeFakeCurl(dir: string, body: string) {
 const KILL_SWITCH_BOTH_ENGAGED =
   '[{"target":"best-bets","killed":true},{"target":"trader-insights","killed":true}]';
 
+// WORK-2026121551: the step first looks at the three containers. `timeline`
+// gives Docker's view of the service under test for look 1, 2, 3...; the last
+// entry repeats. Looks are 5 seconds apart on a made-up server clock, `start`
+// is in the same seconds, and the fake sleep is instant.
+const SNAPSHOT_COMMAND = 'docker compose ps -aq api ingestor worker';
+const CLOCK_ZERO = 1_800_000_000;
+type Look = { state?: string; restarts?: number; id?: string; start?: number; only?: string };
+/** `down`: a command that fails, the way Docker words it, between that look and the next. */
+type Restarts = { service: string; timeline: Look[]; down?: { afterLook: number; command: string } };
+
+function downCheck(dir: string, down: Restarts['down']) {
+  if (!down) return '';
+  return `if [ "$(cat '${dir}/count')" = "${down.afterLook}" ] && [[ "$cmd" == *${shQuote(down.command)}* ]]; then
+  echo 'service is not running' >&2
+  exit 1
+fi`;
+}
+
+function writeFakeSnapshots(dir: string, service: string, timeline: Look[]) {
+  mkdirSync(join(dir, 'looks'));
+  timeline.forEach((look, index) => {
+    const lines = ['worker', 'api', 'ingestor'].map((svc) => {
+      const { state = 'running', restarts = 0, id = `cid-${svc}`, start = -600 } = svc === service ? look : {};
+      const started = new Date((CLOCK_ZERO + start) * 1000).toISOString().replace('Z', '123456Z');
+      return `service=${svc} ${id} ${state} ${restarts} ${started}`;
+    });
+    writeFileSync(join(dir, 'looks', String(index + 1)), [look.only ?? lines.join('\n'), 'level=warning msg="a compose warning"', ''].join('\n'));
+  });
+  writeFileSync(join(dir, 'count'), '0');
+  writeFileSync(join(dir, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+  chmodSync(join(dir, 'sleep'), 0o755);
+  return `n=$(( $(cat '${dir}/count') + 1 )); echo "$n" > '${dir}/count'
+    echo "now=$(( ${CLOCK_ZERO} + 5 * (n - 1) ))"
+    [ "$n" -le ${timeline.length} ] || n=${timeline.length}
+    cat '${dir}/looks/'"$n"; exit 0`;
+}
+
 function runScriptWithMocks(
   script: string,
   sshRules: Array<[string, string, number, string?]>,
   extraEnv: Record<string, string> = {},
+  restarts: Restarts = { service: 'ingestor', timeline: [{}] },
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'utv2-1618-fake-bin-'));
   try {
-    writeFakeSsh(dir, sshRules);
+    writeFakeSsh(dir, sshRules, writeFakeSnapshots(dir, restarts.service, restarts.timeline), downCheck(dir, restarts.down));
     writeFakeCurl(dir, KILL_SWITCH_BOTH_ENGAGED);
     // Run the step from a file, as Actions does (`bash -e {0}`). Passing the
     // ~13 KB script as a `-c` argument is truncated at ~8 KB by the Windows /
@@ -1445,7 +1487,7 @@ const DATA_CONTAINER_ENV: Record<'api' | 'ingestor' | 'worker', Record<string, s
   },
 };
 
-function confirmDataMode(wrong?: { service: string; name: string; value: string; via: 'exec' | 'inspect' | 'both' }, results = 'skip') {
+function confirmDataMode(wrong?: { service: string; name: string; value: string; via: 'exec' | 'inspect' | 'both' }, results = 'skip', restarts?: Restarts) {
   const value = (service: string, name: string, right: string, via: string) =>
     wrong && wrong.service === service && wrong.name === name && (wrong.via === via || wrong.via === 'both') ? wrong.value : right;
   const rules: Array<[string, string, number, string?]> = [];
@@ -1463,7 +1505,7 @@ function confirmDataMode(wrong?: { service: string; name: string; value: string;
     SYNDICATE_MACHINE_MODE: 'human-capper-data',
     SGO_DATA_ENV: [...DATA_LINES, ...STORAGE_LINES].join('\n'),
     SGO_RESULTS: results,
-  });
+  }, restarts);
 }
 
 test('EXECUTABLE WORK-2026121520: production readiness passes on the exact data-mode settings', () => {
@@ -1644,4 +1686,213 @@ test('WORK-2026121520: with data-mode settings loaded, both delivery switches st
   });
   assert.equal(child.status, 0, `${child.stdout}${child.stderr}`);
   assert.match(child.stdout, /SWITCHES HOLD$/u);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121551 — one restart passes, a crash loop fails
+// ---------------------------------------------------------------------------
+
+const gap = (restarts: number): Look => ({ state: 'restarting', restarts });
+const times = (n: number, look: Look): Look[] => Array.from({ length: n }, () => look);
+
+function confirmWith(service: string, timeline: Look[], rules = HAPPY_PATH_SSH_RULES, script = productionConfirmScript) {
+  return runScriptWithMocks(script, rules, {}, { service, timeline });
+}
+const CONFIRMED = /syndicate_machine_mode\.confirmed/g;
+const wrongValue = (name: string) =>
+  HAPPY_PATH_SSH_RULES.map((rule) =>
+    rule[0].includes('printenv ' + name) ? ([rule[0], 'true', 0] as [string, string, number]) : rule,
+  );
+
+test('WORK-2026121551: settled containers are read once, with no wait', () => {
+  const result = confirmWith('ingestor', [{}]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.stdout.match(CONFIRMED)?.length, 1);
+  assert.doesNotMatch(result.stdout, /once more/);
+});
+
+for (const service of ['api', 'ingestor', 'worker']) {
+  test('WORK-2026121551: one restart before the read passes: ' + service, () => {
+    const result = confirmWith(service, [gap(0), gap(0), { restarts: 1, start: 10 }]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(result.stdout.match(CONFIRMED)?.length, 1);
+  });
+
+  test('WORK-2026121551: a crash loop fails before any setting is read: ' + service, () => {
+    const fast = Array.from({ length: 60 }, (_, i) => (i % 2 ? gap(i) : { restarts: i, start: 5 * i - 1 }));
+    const slow = Array.from({ length: 60 }, (_, i) => ({ restarts: Math.floor(i / 8), start: 40 * Math.floor(i / 8) }));
+    for (const timeline of [fast, slow]) {
+      const result = confirmWith(service, timeline);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.ok(result.stdout.includes('::error::Production ' + service + ' is restarting repeatedly: 2 restarts'), result.stdout);
+      assert.doesNotMatch(result.stdout, CONFIRMED);
+    }
+  });
+}
+
+test('WORK-2026121551: a container is settled 60 seconds after its start, not before', () => {
+  // Started at second 5. Look 12 is at second 55 (50 seconds up), look 14 at 65 (60 up).
+  const young: Look = { restarts: 1, start: 5 };
+  assert.equal(confirmWith('ingestor', [...times(14, young), { state: 'exited' }]).status, 1, 'it stopped right after the read began');
+  const atSixty = confirmWith('ingestor', [...times(15, young), { state: 'exited' }]);
+  assert.equal(atSixty.status, 0, atSixty.stdout);
+  const early = confirmWith('ingestor', [...times(13, young), { state: 'exited' }]);
+  assert.equal(early.status, 1);
+  assert.doesNotMatch(early.stdout, CONFIRMED);
+});
+
+test('WORK-2026121551: a container that never runs fails within 3 minutes', () => {
+  for (const state of ['exited', 'created', 'restarting', 'paused']) {
+    const result = confirmWith('ingestor', [{ state }]);
+    assert.equal(result.status, 1, state);
+    assert.match(result.stdout, /::error::Production services did not stay up for 60 seconds within 3 minutes: ingestor is/);
+    assert.doesNotMatch(result.stdout, CONFIRMED);
+  }
+  // Look 37 is the last one, 3 minutes in.
+  assert.equal(confirmWith('ingestor', [...times(37, { state: 'created' }), {}]).status, 1);
+  assert.equal(confirmWith('ingestor', [...times(36, { state: 'created' }), {}]).status, 0);
+});
+
+test('WORK-2026121551: an unreadable or incomplete container list never counts as settled', () => {
+  for (const only of ['permission denied', 'service=api cid-api running 0 2020-01-01T00:00:00Z']) {
+    const result = confirmWith('ingestor', [{ only }]);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /list of production containers is incomplete/);
+  }
+  assert.equal(confirmWith('ingestor', [{ only: 'connection reset' }, {}]).status, 0, 'one failed look is only a hiccup');
+});
+
+test('WORK-2026121551: one restart during the read is read once more, and that answer is final', () => {
+  const restart = [{}, gap(0), { restarts: 1, start: 12 }];
+  const pass = confirmWith('ingestor', restart);
+  assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+  assert.equal(pass.stdout.match(CONFIRMED)?.length, 2);
+
+  const fail = confirmWith('ingestor', restart, wrongValue('UNIT_TALK_INGESTOR_AUTORUN'));
+  assert.equal(fail.status, 1);
+  assert.equal(fail.stdout.match(/UNIT_TALK_INGESTOR_AUTORUN readiness RED/g)?.length, 2);
+});
+
+test('WORK-2026121551: a restart that is over by the second look is still noticed', () => {
+  const result = confirmWith('worker', [{}, { restarts: 1, start: 3 }]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /once more/);
+  // Started again without Docker counting it: the start time alone must show it.
+  assert.match(confirmWith('worker', [{}, { start: 3 }]).stdout, /once more/);
+});
+
+test('WORK-2026121551: a second restart, during the second read, fails', () => {
+  const result = confirmWith('ingestor', [{}, ...times(13, { restarts: 1, start: 3 }), { restarts: 2, start: 66 }]);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /restarted again while its settings were read/);
+});
+
+test('WORK-2026121551: a replaced container fails', () => {
+  const result = confirmWith('worker', [{}, { id: 'cid-other', start: 3 }]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /::error::The production worker container was replaced while this step ran/);
+});
+
+test('WORK-2026121551: a wrong value from a running container fails at once', () => {
+  const result = confirmWith('ingestor', [{}], wrongValue('UNIT_TALK_WORKER_AUTORUN'));
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout.match(/UNIT_TALK_WORKER_AUTORUN readiness RED/g)?.length, 1);
+  assert.doesNotMatch(result.stdout, /once more/);
+});
+
+test('WORK-2026121551: the look covers exactly the containers this step reads', () => {
+  assert.ok(productionConfirmScript.includes(SNAPSHOT_COMMAND));
+});
+
+test('WORK-2026121551: a container that is down at the look after the reads gets one more pass', () => {
+  // Docker hasn't counted the restart yet: the count is still 0 while it is down.
+  for (const state of ['restarting', 'exited']) {
+    const back = confirmWith('ingestor', [{}, { state }, { restarts: 1, start: 8 }]);
+    assert.equal(back.status, 0, back.stdout + back.stderr);
+    assert.equal(back.stdout.match(CONFIRMED)?.length, 2);
+
+    const downTwice = confirmWith('ingestor', [{}, { state }, {}, { state }]);
+    assert.equal(downTwice.status, 1, 'down at the look after the second read');
+    assert.match(downTwice.stdout, /restarted again while its settings were read/);
+  }
+});
+
+test('WORK-2026121551: a read that fails because its container is down gets one more pass', () => {
+  for (const [service, command] of [
+    ['api', 'exec -T api printenv SYNDICATE_MACHINE_ENABLED'],
+    ['ingestor', 'exec -T ingestor printenv UNIT_TALK_INGESTOR_SCHEDULING_ENABLED'],
+    ['worker', 'exec -T worker printenv UNIT_TALK_ENABLED_TARGETS'],
+    ['ingestor', "docker inspect --format '{{.Config.Image}}' 'cid-ingestor'"],
+  ] as const) {
+    // Still down at the look after the failed read, with the old restart count.
+    const result = runScriptWithMocks(productionConfirmScript, HAPPY_PATH_SSH_RULES, {}, {
+      service,
+      timeline: [{}, gap(0), { restarts: 1, start: 8 }],
+      down: { afterLook: 1, command },
+    });
+    assert.equal(result.status, 0, command + result.stdout + result.stderr);
+    assert.equal(result.stdout.match(CONFIRMED)?.length, 1);
+    assert.match(result.stdout, /once more/);
+
+    // Down again in the second pass: final.
+    const again = runScriptWithMocks(productionConfirmScript, HAPPY_PATH_SSH_RULES, {}, {
+      service,
+      timeline: [{}, gap(0), {}, gap(0)],
+      down: { afterLook: 1, command },
+    });
+    assert.equal(again.status, 1, command);
+  }
+  // The container runs and never restarted, but the read fails: no second pass.
+  const missing = runScriptWithMocks(productionConfirmScript, HAPPY_PATH_SSH_RULES, {}, {
+    service: 'ingestor',
+    timeline: [{}],
+    down: { afterLook: 1, command: 'exec -T ingestor printenv UNIT_TALK_INGESTOR_AUTORUN' },
+  });
+  assert.equal(missing.status, 1);
+  assert.doesNotMatch(missing.stdout, /once more/);
+});
+
+const HUMAN_CAPPER_RULES = HAPPY_PATH_SSH_RULES.map(([match, stdout, code, stderr]) => {
+  if (match.includes('printenv UNIT_TALK_WORKER_AUTORUN')) return [match, 'true', 0];
+  if (match.includes('printenv UNIT_TALK_ENABLED_TARGETS')) return [match, 'official-picks', 0];
+  if (match.includes('.Config.Env') && match.includes("'cid-worker'"))
+    return [match, 'UNIT_TALK_WORKER_AUTORUN=true\\nUNIT_TALK_ENABLED_TARGETS=official-picks', 0];
+  return stderr === undefined ? [match, stdout, code] : [match, stdout, code, stderr];
+}) as Array<[string, string, number, string?]>;
+
+const confirmHumanCapper = (restarts: Restarts) =>
+  runScriptWithMocks(productionConfirmScript, HUMAN_CAPPER_RULES, { SYNDICATE_MACHINE_MODE: 'human-capper' }, restarts);
+const confirmData = (restarts: Restarts) => confirmDataMode(undefined, 'skip', restarts);
+
+for (const [mode, confirm, lastRead] of [
+  ['human-capper', confirmHumanCapper, 'exec -T worker printenv UNIT_TALK_ENABLED_TARGETS'],
+  ['human-capper-data', confirmData, 'exec -T ingestor printenv UNIT_TALK_INGESTOR_SKIP_RESULTS'],
+] as const) {
+  test('WORK-2026121551: one restart passes and a crash loop fails in mode ' + mode, () => {
+    const service = lastRead.includes('worker') ? 'worker' : 'ingestor';
+    const steady = confirm({ service, timeline: [{}] });
+    assert.equal(steady.status, 0, steady.stdout + steady.stderr);
+    assert.ok(steady.stdout.includes('"mode":"' + mode + '"'));
+
+    const back = { restarts: 1, start: 8 };
+    for (const restarts of [
+      { service, timeline: [gap(0), back] },
+      { service, timeline: [{}, gap(0), back] },
+      { service, timeline: [{}, gap(0), back], down: { afterLook: 1, command: lastRead } },
+    ]) {
+      const result = confirm(restarts);
+      assert.equal(result.status, 0, JSON.stringify(restarts) + result.stdout + result.stderr);
+    }
+    const loop = confirm({ service, timeline: [gap(0), { restarts: 1, start: 6 }, gap(1), { restarts: 2, start: 16 }] });
+    assert.equal(loop.status, 1);
+    assert.doesNotMatch(loop.stdout, CONFIRMED);
+  });
+}
+
+test('WORK-2026121551: a read that answers correctly but ends in an error still fails', () => {
+  const rules = HAPPY_PATH_SSH_RULES.map(([match, stdout, code, stderr]) =>
+    [match, stdout, match === '.unit-talk-release' ? 1 : code, ...(stderr === undefined ? [] : [stderr])]) as typeof HAPPY_PATH_SSH_RULES;
+  const result = runScriptWithMocks(productionConfirmScript, rules);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, CONFIRMED);
 });
