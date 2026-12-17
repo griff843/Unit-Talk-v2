@@ -20,6 +20,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const base = createInMemoryRepositoryBundle();
 const participants = new Map<string, any>();
 const repositories: any = { ...base, participants: { findById: async (id: string) => participants.get(id) ?? null } };
+await base.killSwitch!.setKilled({ target: 'official-picks', killed: false, actor: 'image-check' } as any);
 let line: any = null, loadMs = 0;
 const step = createPickCardStep({
   repositories, botToken: 'made-up', log: (l) => { line = l; },
