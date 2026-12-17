@@ -957,6 +957,44 @@ test('pick cards: a photo that is not confirmed for this player is never fetched
   assert.equal(confirmedPhoto(outboxOf(cases['another player']!)), null);
 });
 
+test('pick cards: only the confirmed address is fetched, and no drawn card is kept', async () => {
+  const OTHER = 'https://cdn.nba.com/headshots/nba/latest/1040x760/999.png';
+  let kept = -1;
+  const file = await photoFile();
+  const r = await rig({
+    payload: realCards.queuedSample(sample('prop-photo'), PHOTO_URL),
+    photo: image(file),
+    repositories: {
+      participants: {
+        // Every row carries an address of its own, as the real table does.
+        findById: async (id: string) =>
+          id.startsWith('team:')
+            ? {
+                id,
+                participant_type: 'team',
+                sport: id.split('_').at(-1),
+                external_id: id.slice(5),
+                metadata: { headshot_url: OTHER, logo_url: OTHER },
+              }
+            : { id, participant_type: 'player', sport: 'NBA', external_id: id, metadata: { headshot_url: OTHER } },
+      },
+    } as unknown as Partial<RepositoryBundle>,
+    step: {
+      loadCards: cardsWith({
+        renderCard: async (...args) => {
+          const card = await realCards.renderCard(...args);
+          kept = args[4]?.cache?.sizeBytes ?? -1;
+          return card;
+        },
+      }),
+    },
+  });
+  await r.run();
+  assert.deepEqual(photos(r.requests).map((q) => q.url), [PHOTO_URL]);
+  assert.equal(edits(r.requests).length, 1);
+  assert.equal(kept, 0, 'the worker keeps no drawn card in memory');
+});
+
 test('pick cards: an unusable photo gives the name card', async () => {
   const { default: sharp } = await import(
     /* The card package's own copy. */ new URL('../../../packages/presentation-cards/node_modules/sharp/dist/index.mjs', import.meta.url)

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import {
+  limitImageMemory,
   loadLeagueLogos,
   loadTeam,
   loadTeamList,
@@ -321,6 +322,19 @@ test('WORK-2026121553 the drawing hook settles only when the drawing has really 
     finish();
     await work;
     assert.equal(done, true);
+  }
+});
+test('WORK-2026121553 the memory limit switches the image library\u2019s own cache off', () => {
+  const threads = sharp.concurrency();
+  sharp.cache({ memory: 50, files: 20, items: 100 });
+  try {
+    limitImageMemory();
+    const { memory, files, items } = sharp.cache();
+    assert.deepEqual([memory.max, files.max, items.max], [0, 0, 0]);
+    assert.equal(sharp.concurrency(), 1);
+  } finally {
+    sharp.cache(true);
+    sharp.concurrency(threads);
   }
 });
 test('WORK-2026121553 an image cache of 0 keeps nothing', async () => {
