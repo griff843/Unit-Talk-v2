@@ -231,7 +231,7 @@ test('WORK-2026121527: a timed-out cycle stops saving, and the league runs again
       if (saves > 1) resolve();
     });
     running -= 1;
-    return { insertedCount: offers.length, updatedCount: 0, totalProcessed: offers.length };
+    return { insertedCount: offers.length, updatedCount: 0, totalProcessed: offers.length, historyCount: offers.length };
   };
   let cycles = 0;
   await runIngestorCycles({
@@ -457,6 +457,7 @@ test('WORK-2026121527: a finished cycle records its games and every price it bro
     insertedCount: 0,
     updatedCount: offers.length,
     totalProcessed: offers.length,
+    historyCount: offers.length,
   });
   await runIngestorCycles({
     repositories,
