@@ -194,7 +194,7 @@ const slowDrawing = (ms: number, done?: () => void) =>
     renderCard: (async (...args: Parameters<Cards['renderCard']>) => {
       const work = sleep(ms).then(() => done?.());
       args[4]?.onWork?.(work);
-      return Promise.race([work.then(() => null), sleep(args[4]?.deadlineMs ?? ms).then(() => null)]);
+      return Promise.race([work.then(() => SMALL_CARD), sleep(args[4]?.deadlineMs ?? ms).then(() => null)]);
     }) as Cards['renderCard'],
   });
 const SMALL_CARD = {
