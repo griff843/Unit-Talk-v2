@@ -1,0 +1,48 @@
+name: Pick card full static check (WORK-2026121553, throwaway)
+on:
+  push:
+    branches: ['test/pick-card-static*']
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.29.3 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Write CI local env
+        run: |
+          cat <<'EOF' > local.env
+          NODE_ENV=development
+          UNIT_TALK_APP_ENV=ci
+          COMMAND_CENTER_AUTH_TOKEN=ci-command-center-token
+          AUTH_SECRET=ci-auth-secret
+          NEXTAUTH_SECRET=ci-nextauth-secret
+          LINEAR_API_TOKEN=
+          LINEAR_TEAM_ID=
+          NOTION_TOKEN=
+          SLACK_BOT_TOKEN=
+          SLACK_SIGNING_SECRET=
+          UNIT_TALK_API_RUNTIME_MODE=fail_open
+          UNIT_TALK_JWT_SECRET=ci-static-not-a-real-secret
+          # No database credential of any kind. This job never touches a DB; it
+          # verifies the receipt produced by the staging-db-proof job. Any
+          # writable script would refuse here anyway — ci:assert-staging cannot
+          # resolve a staging target from these values.
+          SUPABASE_URL=
+          SUPABASE_ANON_KEY=
+          SUPABASE_SERVICE_ROLE_KEY=
+          DISCORD_BOT_TOKEN=
+          DISCORD_GUILD_ID=
+          DISCORD_ANNOUNCEMENT_CHANNEL_ID=
+          OPENAI_API_KEY=
+          EOF
+
+      - run: pnpm exec tsx scripts/ci/db-writer-inventory.ts
+      - run: pnpm verify:static
