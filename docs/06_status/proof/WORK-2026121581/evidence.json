@@ -8,7 +8,7 @@
   "pr_number": 1959,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1959",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "988e5d1a2f135f912e9094be01702f2bec6063cb",
     "verified_source_sha": "eda26e5e1e6fd2330121019ae8a93d2ffb25da53",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
@@ -16,7 +16,8 @@
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
     },
-    "sha_type": "merge_sha"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-17T06:39:48.184Z"
   },
   "source_sha256": {
     "apps/api/src/clv-service.test.ts": "1c2377a4b1a72a3ac73e72a8a92a79e6dab308090f014a50be934094c8f0fdc1",

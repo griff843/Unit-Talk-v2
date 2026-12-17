@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121581
 
-MERGE_SHA: pending merge
+MERGE_SHA: 988e5d1a2f135f912e9094be01702f2bec6063cb
 
 Issue: WORK-2026121581
 Tier: T1
@@ -74,5 +74,5 @@ Real-database evidence is the CI run above on eda26e5e1e6fd2330121019ae8a93d2ffb
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `988e5d1a2f135f912e9094be01702f2bec6063cb`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1959
