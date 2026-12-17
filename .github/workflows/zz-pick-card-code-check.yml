@@ -1,0 +1,37 @@
+name: Pick card code check (WORK-2026121553, throwaway)
+on:
+  push:
+    branches: ['test/pick-card-code*']
+permissions:
+  contents: read
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env: { FONTCONFIG_FILE: '${{ github.workspace }}/packages/presentation-cards/fonts/fonts.conf' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile | tail -3
+      - name: Submission followed to the card
+        run: npx tsx --test docs/06_status/proof/WORK-2026121553/submission-to-worker.test.ts | grep -v '^{'
+      - name: Worker and card tests
+        if: '!cancelled()'
+        run: |
+          r=0; npx tsx --test apps/worker/src/pick-card-cases.ts packages/presentation-cards/src/*.test.ts > t.log 2>&1 || r=$?
+          grep -E '^(✔|✖|ℹ)' t.log; exit $r
+      - name: Every old card is pixel for pixel the same as on main
+        if: '!cancelled()'
+        run: |
+          cp .github/pick-cards/old-cards.ts packages/presentation-cards/src/zz.ts
+          npx tsx packages/presentation-cards/src/zz.ts | sort > /tmp/new.txt; rm packages/presentation-cards/src/zz.ts
+          R=$PWD; git worktree add -q ../main d07c620c0; cd ../main; pnpm install --frozen-lockfile | tail -1
+          cp $R/.github/pick-cards/old-cards.ts packages/presentation-cards/src/zz.ts
+          FONTCONFIG_FILE=$PWD/packages/presentation-cards/fonts/fonts.conf npx tsx packages/presentation-cards/src/zz.ts | sort > /tmp/main.txt
+          wc -l < /tmp/main.txt; [ -s /tmp/main.txt ] && diff /tmp/main.txt /tmp/new.txt && echo "PASS identical"
+      - name: One protection removed at a time
+        if: '!cancelled()'
+        run: node .github/pick-cards/breaks.mjs
