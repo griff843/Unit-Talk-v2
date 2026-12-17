@@ -1,0 +1,99 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121566",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1965,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1965",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "99b6a6db14dae8fd3229de46fbb63ab17ec8e5d0",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    ".github/workflows/deploy.yml": "601196ecaa63fda9f21174aeaa74f443f8b3e6e1ee4808e80fae5b82ab132068",
+    "deploy/rollback.sh": "3c2b4258881d321a62750071d9b48337a3fbf675214029e8071640ce82396ba5",
+    "docs/05_operations/RUNTIME_MODE_REF.md": "6afda99536ac994b2d3dba701ad9a8ddab388c7f079f99345ad90f1fa1665663",
+    "scripts/ci/deploy-config-rollback.test.ts": "0be577d0ed2aa1706be2d0fb26cc1c94f9829291542dd1deced1259c6b7561d3",
+    "scripts/ci/deploy-parked-mode.test.ts": "ae8ee01c09050a1de58d70c273d6d5dd307a82dac921532286afb8a2e30ce022"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "99b6a6db14dae8fd3229de46fbb63ab17ec8e5d0",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50125373737",
+    "note": "verify and all four database jobs passed in PR CI on 99b6a6db1. Focused tests, type-check and ESLint passed locally on Linux. AC9 was compared once against main a93c23ace. 28 of 28 deliberate breakages made a named test fail. See verification.md.",
+    "focused_tests": [
+      {
+        "suite": "scripts/ci/deploy-parked-mode.test.ts",
+        "tests": 93,
+        "pass": 93,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "scripts/ci/deploy-config-rollback.test.ts",
+        "tests": 36,
+        "pass": 36,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "scripts/deploy-check.test.ts",
+        "tests": 8,
+        "pass": 8,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "scripts/ci/staging-path-enforcement.test.ts",
+        "tests": 65,
+        "pass": 65,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "scripts/ci/nextjs-deploy-wiring.test.ts",
+        "tests": 54,
+        "pass": 54,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "breakages": {
+      "made": 28,
+      "caught": 28
+    },
+    "ac9_against_main": {
+      "main": "a93c23acecdb323ca27ee903668e071de96358c1",
+      "jobs": [
+        "canary",
+        "promote"
+      ],
+      "modes": [
+        "parked",
+        "human-capper",
+        "human-capper-data",
+        "active"
+      ],
+      "result": "main's file plus exactly three lines, all off, in all eight cases"
+    },
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "containment": {
+    "deploy_dispatched": false,
+    "github_variables_or_secrets_created": 0,
+    "switches_turned_on": 0,
+    "staging_or_production_read": false
+  },
+  "generated_at": "2026-12-17T18:38:23.258527Z"
+}
