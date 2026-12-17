@@ -35,8 +35,7 @@
     "apps/smart-form/test/form-schema.test.ts": "3fd59d260f3f32cc14121f89de28bfa68dda456d3c0e82a9c1c1f180a331b87a",
     "docs/05_operations/SMART_FORM_V1_OPERATOR_SUBMISSION_CONTRACT.md": "9c30dd3dbc014c97503799f8816bf31beab3c5c204220bb64053ce6edb7f8681",
     "packages/contracts/src/submission.test.ts": "8a148db4aab3d66372ab846ad9f24562af7a455602ee88ca229e1810e8214419",
-    "packages/contracts/src/submission.ts": "8dfb64fc0dee3edea67905dfa3e6803f8595a00d3f5a4428a07b7420bbd440d6",
-    "scripts/ops/preflight.test.ts": "5727b28540b73ddaa75e816e6e9426e4fb21737feec0aea1c91988eef779e47f"
+    "packages/contracts/src/submission.ts": "8dfb64fc0dee3edea67905dfa3e6803f8595a00d3f5a4428a07b7420bbd440d6"
   },
   "static_proof": {
     "status": "PASS_IN_PR_CI",
@@ -129,5 +128,5 @@
       }
     ]
   },
-  "generated_at": "2026-12-17T12:56:15.837092Z"
+  "generated_at": "2026-12-17T12:56:52.327332Z"
 }
