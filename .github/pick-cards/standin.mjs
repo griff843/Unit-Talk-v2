@@ -11,7 +11,7 @@ http.createServer((q, s) => {
       const a = body.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47])), e = body.indexOf('IEND', a), id = q.url.split('/').pop();
       if (a > 0) fs.writeFileSync(`/out/${id}.png`, body.subarray(a, e + 8)); return json({ id });
     }
-    if (q.url.startsWith('/rest/')) { if (q.url.includes('/rpc/claim')) first ??= Date.now(); return json(q.url.includes('/rpc/') ? null : q.method === 'GET' ? [] : [{ id: '00000000-0000-4000-8000-000000000001' }]); }
+    if (q.url.startsWith('/rest/')) { if (q.url.includes('kill_switch')) first ??= Date.now(); return json(q.url.includes('/rpc/') ? null : q.method === 'GET' ? [] : [{ id: '00000000-0000-4000-8000-000000000001' }]); }
     if (q.method === 'GET' && /\/channels\/\d+$/.test(q.url)) return json({ id: '123456789012345678', guild_id: '100000000000000001', type: 11, thread_metadata: { archived: false, locked: true } });
     s.statusCode = 404; s.end();
   });

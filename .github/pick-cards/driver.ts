@@ -5,7 +5,6 @@ import { createInMemoryRepositoryBundle } from '@unit-talk/db';
 import { humanCapperDeliveryAuthorizationVersion } from '@unit-talk/contracts';
 import '../src/runtime.js';
 import '../src/certification-runtime.js';
-import '@supabase/supabase-js';
 import { createDeliveryAdapter } from '../src/delivery-adapters.js';
 import { runWorkerCycles } from '../src/runner.js';
 import { createPickCardStep, loadCardPackage } from '../src/pick-card.js';

@@ -3,7 +3,7 @@ set -uo pipefail; rc=0; R=$PWD/.github/pick-cards; W=$PWD/w; mkdir -p "$W/in" "$
 IMG=check/worker:new; TSX=node_modules/.bin/tsx; M="-v $R:/repo/apps/worker/zz:ro -v $W/in:/in -v $W/log:/log -v $W/out:/out -v $R/reference:/ref:ro"
 ok(){ if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; rc=1; fi; }
 PC=/repo/packages/presentation-cards
-docker network create chk >/dev/null
+docker network create chk >/dev/null; for v in main new; do echo "$v has sharp: $(docker run --rm check/worker:$v sh -c "ls node_modules/.pnpm | grep -i sharp | tr '\n' ' '; du -sm /repo | cut -f1") MB in /repo"; done
 docker run --rm $M -v $R/make-photos.mjs:$PC/zz1.mjs:ro -w $PC $IMG node zz1.mjs || exit 1
 docker run --rm $M $IMG $TSX apps/worker/zz/make-queue.ts || exit 1
 docker run -d --name standin --network chk $M $IMG node apps/worker/zz/standin.mjs >/dev/null
