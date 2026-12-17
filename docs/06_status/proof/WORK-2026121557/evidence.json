@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121557",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1956,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1956",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "850b635c974b2d1442d36daf4484720c17f7a9fd",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    }
+  },
+  "source_sha256": {
+    ".claude/hooks/bash-safety-guard.sh": "c04dcc932495078e2038ad880af5bb660d59d6af2f8155371cfc0f011ce43ad6",
+    ".claude/hooks/post-compact-reinjector.sh": "8231a22ecb14ef89c2b6116880cc5e045faaf363dcba337b81ac027d68dd8ecc",
+    ".claude/hooks/session-start.sh": "a0bdb7afd467dc4256ad1b0e5ccebc9755b774e5d68904ee0878bf3301e34697",
+    ".claude/hooks/tier-c-path-guard.sh": "ae6eb4c37f60dbfc8cf89b6c4af974a972f0b549c4ed5fe437778b12588ea98f",
+    ".claude/settings.json": "c3e54cf75f6993a4f40bba2f70d7268fbe2c1d3100e06611766bca5335ad300f",
+    "scripts/ops/proof-check.test.ts": "d6fa17c5144a971511f7267cc2bd902baed955226afe56f0dd26534965b68db0",
+    "scripts/ops/workflow-hardening.test.ts": "0d7413e5bfe5accd84a919424fdc05b3041e4b74cf29e1c6a3a70cb753d12afc"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "files": 7,
+    "focused_tests": [
+      {
+        "suite": "scripts/ops/workflow-hardening.test.ts",
+        "tests": 129,
+        "pass": 129,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ops/proof-check.test.ts",
+        "tests": 57,
+        "pass": 57,
+        "fail": 0
+      }
+    ],
+    "windows": {
+      "tests": 31,
+      "pass": 31,
+      "fail": 0
+    },
+    "mutation": {
+      "breaks": 19,
+      "caught": 19
+    },
+    "local_note": "pnpm verify:static passed in a clean copy on its second run. pnpm verify and the full suite run in PR CI."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Agent hooks only. Nothing was deployed."
+  },
+  "generated_at": "2026-12-17T00:42:35.180Z"
+}
