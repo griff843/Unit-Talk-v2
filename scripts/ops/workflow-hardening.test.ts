@@ -995,6 +995,11 @@ test('WORK-2026100801 rework: literal broker refuses every target and final-iden
     { name: 'wrong source repository', run: { ...baseRun, repository: { full_name: 'evil/fork' } } },
     { name: 'wrong source workflow', run: { ...baseRun, name: 'Untrusted Workflow' } },
     { name: 'wrong source event', run: { ...baseRun, event: 'workflow_dispatch' } },
+    { name: 'non-signal identity with wrong path', run: { ...baseRun, event: 'push', path: '.github/workflows/other.yml' } },
+    {
+      name: 'merge gate non-signal identity with wrong path',
+      run: { ...baseRun, name: 'Merge Gate', path: '.github/workflows/ci.yml' },
+    },
     { name: 'source head differs from live head', run: { ...baseRun, head_sha: '8'.repeat(40) } },
     { name: 'incomplete source workflow', run: { ...baseRun, status: 'in_progress' } },
     { name: 'wrong head repository', initialPull: { ...basePull, head: { ...basePull.head, repo: { full_name: 'evil/fork' } } } },
@@ -1050,6 +1055,66 @@ test('WORK-2026100801 rework: literal broker refuses every target and final-iden
       fixture.name,
     );
     assert.deepStrictEqual(reruns, [], fixture.name);
+  }
+});
+
+test('required check refresh: known non-signal completions end green without reads or mutation', async () => {
+  const selection = await import('./executor-result-check-selection.cjs');
+  const script = githubScriptStep(
+    'required-check-refresh.yml',
+    'refresh',
+    'Resolve trusted signal and retry exact-head native run',
+  );
+  const headSha = 'e'.repeat(40);
+  const repository = 'griff843/Unit-Talk-v2';
+  const source = {
+    id: 9101,
+    status: 'completed',
+    head_sha: headSha,
+    repository: { full_name: repository },
+    head_repository: { full_name: repository },
+    pull_requests: [],
+  };
+  const cases = [
+    { name: 'CI push on protected main', run: { ...source, name: 'CI', path: '.github/workflows/ci.yml', event: 'push', conclusion: 'success' } },
+    { name: 'Merge Gate pull_request (retry target)', run: { ...source, name: 'Merge Gate', path: '.github/workflows/merge-gate.yml', event: 'pull_request', conclusion: 'failure' } },
+    { name: 'CI pull_request failure', run: { ...source, name: 'CI', path: '.github/workflows/ci.yml', event: 'pull_request', conclusion: 'failure' } },
+    {
+      name: 'Executor Result Validator pull_request cancelled',
+      run: { ...source, name: 'Executor Result Validator', path: '.github/workflows/executor-result-validator.yml', event: 'pull_request', conclusion: 'cancelled' },
+    },
+  ];
+  for (const fixture of cases) {
+    let reads = 0;
+    const reruns: number[] = [];
+    const messages: string[] = [];
+    await executeGithubScript(script, {
+      github: {
+        rest: {
+          pulls: { get: async () => { reads += 1; return { data: {} }; } },
+          repos: { listPullRequestsAssociatedWithCommit: async () => undefined },
+          actions: {
+            getWorkflowRun: async () => ({ data: fixture.run }),
+            listWorkflowRuns: async () => undefined,
+            reRunWorkflow: async ({ run_id }: { run_id: number }) => { reruns.push(run_id); },
+          },
+        },
+        paginate: async () => { reads += 1; return []; },
+      },
+      context: {
+        repo: { owner: 'griff843', repo: 'Unit-Talk-v2' },
+        eventName: 'workflow_run',
+        payload: {
+          repository: { default_branch: 'main' },
+          workflow_run: { id: fixture.run.id, head_sha: headSha, path: fixture.run.path },
+        },
+      },
+      core: { info: (message: string) => { messages.push(message); } },
+      require: () => selection,
+    });
+    assert.strictEqual(reads, 0, fixture.name);
+    assert.deepStrictEqual(reruns, [], fixture.name);
+    assert.match(messages.join('\n'), /no retry requested/, fixture.name);
   }
 });
 
