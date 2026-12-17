@@ -1,0 +1,415 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121580
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121580
+  objective: WORK-2026121580 — pick sizes are 1 to 5 units in half steps, from one
+    shared rule
+  acceptance_criteria:
+    - The rule accepts exactly 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5 and 5. It refuses
+      0.5, 1.25, 5.5, 0, negative numbers, text, empty, NaN and infinity.
+    - The API refuses any other size from every source but those four, with a
+      message naming the range and the step, and saves nothing. `stake_units` is
+      treated like `stakeUnits`.
+    - Smart Form refuses the same sizes, and no default or quick choice is below
+      1.
+    - "`/pick` offers 1 to 5, and the bot refuses 1.25 itself before it calls
+      the API."
+    - A saved pick of 0.5 or 10 units settles at its own size. Nothing is
+      rounded or rewritten.
+    - Picks from the four automated sources are unaffected.
+    - The numbers appear once. A test fails if an app brings back a different
+      limit.
+    - "Runtime proof on the CI database: one valid pick saved, one 0.5 pick
+      refused, and one existing 0.5 pick settled. The two new tests in
+      `t1-proof-work-2026092802-track-only-intent-live.test.ts` do this."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121580 — pick sizes are 1 to 5 units in half steps, from one
+      shared rule
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT, 2026-12-16. Text and patch only. Not started. It replaces
+      WORK-2026121550, which had no patch.
+
+
+      Patch: `WORK-2026121580.patch`, sha256
+      `453965d9d4757c62fb5097062e97aa257821241a40cb4a38ac3fa2a65b574ceb`. It
+      applies on main `3346926c49b8acbc89edaf8a0ca0b84601af30e6`.
+
+
+      ## Needs Griff by name
+
+
+      These two files are protected, so the lane can't start until Griff
+      approves them by name:
+
+
+      - `packages/contracts/src/submission.ts`
+
+      - `packages/contracts/src/submission.test.ts`
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-16: units are 1 to 5 in half steps. Recorded in
+      `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md`, section 2.1.
+
+      - PM, 2026-12-16: units is its own small order, for the first free gap.
+
+      - It approves no deploy, schema change, data change or member delivery.
+
+
+      ## Problem
+
+
+      | Place | Accepts today |
+
+      |---|---|
+
+      | Smart Form | 0.5 to 5; the form's own check doesn't require a half step
+      |
+
+      | API, Smart Form picks | 0.5 to 5 in half steps |
+
+      | API, every other source | anything above 0 |
+
+      | Discord `/pick` | 0.01 to 1,000 |
+
+
+      ## What it does
+
+
+      - One rule in `packages/contracts`: 1, 1.5, 2 and so on up to 5. Smart
+      Form, the API and `/pick` all use it.
+
+      - The API checks every source except the four automated ones:
+      `alert-agent`, `board-construction`, `model-driven` and
+      `system-pick-scanner`. A source nobody listed is checked too.
+
+      - Smart Form's minus button stops at 1, and its quick choices are now 1,
+      1.5, 2 and 3.
+
+      - Picks already saved with another size still load, settle and show their
+      own size.
+
+
+      ## What to know
+
+
+      - **Sending an old 0.5 pick again is now refused.** Before, the API
+      returned the saved pick. The saved pick itself doesn't change.
+
+      - **Discord shows the new limits only after a deploy registers the
+      commands again.** Until then the new API refuses other sizes.
+
+
+      ## Checked so far
+
+
+      On Windows, in a scratch copy with no environment file:
+
+
+      - TypeScript build and lint pass.
+
+      - On main with this patch alone: the seven affected test files pass.
+
+      - Twelve deliberate breakages, each caught by a test.
+
+      - Not checked: the Smart Form browser tests (edited, not run), the live
+      database tests (their requests were tried in memory), CI on Linux, and
+      real Discord.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121580.md`
+
+      - `docs/06_status/proof/WORK-2026121580/**`
+
+      - `apps/api/src/handlers/submit-pick.ts`
+
+      - `apps/api/src/http-integration.test.ts`
+
+      - `apps/api/src/smart-form-validation.test.ts`
+
+      - `apps/api/src/smart-form-validation.ts`
+
+      - `apps/api/src/submission-service.test.ts`
+
+      - `apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts`
+
+      -
+      `apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts`
+
+      - `apps/discord-bot/command-manifest.json`
+
+      - `apps/discord-bot/src/commands/pick.ts`
+
+      - `apps/discord-bot/src/discord-bot-foundation.test.ts`
+
+      - `apps/smart-form/app/submit/components/BetForm.tsx`
+
+      - `apps/smart-form/e2e/smart-form-submission.spec.ts`
+
+      - `apps/smart-form/lib/form-schema.ts`
+
+      - `apps/smart-form/test/form-schema.test.ts`
+
+      - `docs/05_operations/SMART_FORM_V1_OPERATOR_SUBMISSION_CONTRACT.md`
+
+      - `packages/contracts/src/submission.test.ts`
+
+      - `packages/contracts/src/submission.ts`
+
+
+      ## Order of work
+
+
+      In the first free runtime gap, not before the recap test of 2026-12-16 has
+      ended. It shares no file with the WORK-2026121526, 1527 or 1528 patches.
+
+
+      ## Not in this order
+
+
+      - `/recap`. WORK-2026121526 changes the file that `/recap` reads picks
+      from, so it goes with WORK-2026121579.
+
+      - Refusing a source the API doesn't know. Today it accepts any text.
+
+      - A database rule, sizes for system picks, limits on odds or conviction,
+      and any deploy.
+
+
+      ## Undo
+
+
+      Revert the PR. No data needs repair.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121580.md
+    title: WORK-2026121580 — pick sizes are 1 to 5 units in half steps, from one
+      shared rule
+    description: >-
+      # WORK-2026121580 — pick sizes are 1 to 5 units in half steps, from one
+      shared rule
+
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT, 2026-12-16. Text and patch only. Not started. It replaces
+      WORK-2026121550, which had no patch.
+
+
+      Patch: `WORK-2026121580.patch`, sha256
+      `453965d9d4757c62fb5097062e97aa257821241a40cb4a38ac3fa2a65b574ceb`. It
+      applies on main `3346926c49b8acbc89edaf8a0ca0b84601af30e6`.
+
+
+      ## Needs Griff by name
+
+
+      These two files are protected, so the lane can't start until Griff
+      approves them by name:
+
+
+      - `packages/contracts/src/submission.ts`
+
+      - `packages/contracts/src/submission.test.ts`
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-16: units are 1 to 5 in half steps. Recorded in
+      `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md`, section 2.1.
+
+      - PM, 2026-12-16: units is its own small order, for the first free gap.
+
+      - It approves no deploy, schema change, data change or member delivery.
+
+
+      ## Problem
+
+
+      | Place | Accepts today |
+
+      |---|---|
+
+      | Smart Form | 0.5 to 5; the form's own check doesn't require a half step
+      |
+
+      | API, Smart Form picks | 0.5 to 5 in half steps |
+
+      | API, every other source | anything above 0 |
+
+      | Discord `/pick` | 0.01 to 1,000 |
+
+
+      ## What it does
+
+
+      - One rule in `packages/contracts`: 1, 1.5, 2 and so on up to 5. Smart
+      Form, the API and `/pick` all use it.
+
+      - The API checks every source except the four automated ones:
+      `alert-agent`, `board-construction`, `model-driven` and
+      `system-pick-scanner`. A source nobody listed is checked too.
+
+      - Smart Form's minus button stops at 1, and its quick choices are now 1,
+      1.5, 2 and 3.
+
+      - Picks already saved with another size still load, settle and show their
+      own size.
+
+
+      ## Acceptance Criteria
+
+
+      - The rule accepts exactly 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5 and 5. It
+      refuses 0.5, 1.25, 5.5, 0, negative numbers, text, empty, NaN and
+      infinity.
+
+      - The API refuses any other size from every source but those four, with a
+      message naming the range and the step, and saves nothing. `stake_units` is
+      treated like `stakeUnits`.
+
+      - Smart Form refuses the same sizes, and no default or quick choice is
+      below 1.
+
+      - `/pick` offers 1 to 5, and the bot refuses 1.25 itself before it calls
+      the API.
+
+      - A saved pick of 0.5 or 10 units settles at its own size. Nothing is
+      rounded or rewritten.
+
+      - Picks from the four automated sources are unaffected.
+
+      - The numbers appear once. A test fails if an app brings back a different
+      limit.
+
+      - Runtime proof on the CI database: one valid pick saved, one 0.5 pick
+      refused, and one existing 0.5 pick settled. The two new tests in
+      `t1-proof-work-2026092802-track-only-intent-live.test.ts` do this.
+
+
+      ## What to know
+
+
+      - **Sending an old 0.5 pick again is now refused.** Before, the API
+      returned the saved pick. The saved pick itself doesn't change.
+
+      - **Discord shows the new limits only after a deploy registers the
+      commands again.** Until then the new API refuses other sizes.
+
+
+      ## Checked so far
+
+
+      On Windows, in a scratch copy with no environment file:
+
+
+      - TypeScript build and lint pass.
+
+      - On main with this patch alone: the seven affected test files pass.
+
+      - Twelve deliberate breakages, each caught by a test.
+
+      - Not checked: the Smart Form browser tests (edited, not run), the live
+      database tests (their requests were tried in memory), CI on Linux, and
+      real Discord.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121580.md`
+
+      - `docs/06_status/proof/WORK-2026121580/**`
+
+      - `apps/api/src/handlers/submit-pick.ts`
+
+      - `apps/api/src/http-integration.test.ts`
+
+      - `apps/api/src/smart-form-validation.test.ts`
+
+      - `apps/api/src/smart-form-validation.ts`
+
+      - `apps/api/src/submission-service.test.ts`
+
+      - `apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts`
+
+      -
+      `apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts`
+
+      - `apps/discord-bot/command-manifest.json`
+
+      - `apps/discord-bot/src/commands/pick.ts`
+
+      - `apps/discord-bot/src/discord-bot-foundation.test.ts`
+
+      - `apps/smart-form/app/submit/components/BetForm.tsx`
+
+      - `apps/smart-form/e2e/smart-form-submission.spec.ts`
+
+      - `apps/smart-form/lib/form-schema.ts`
+
+      - `apps/smart-form/test/form-schema.test.ts`
+
+      - `docs/05_operations/SMART_FORM_V1_OPERATOR_SUBMISSION_CONTRACT.md`
+
+      - `packages/contracts/src/submission.test.ts`
+
+      - `packages/contracts/src/submission.ts`
+
+
+      ## Order of work
+
+
+      In the first free runtime gap, not before the recap test of 2026-12-16 has
+      ended. It shares no file with the WORK-2026121526, 1527 or 1528 patches.
+
+
+      ## Not in this order
+
+
+      - `/recap`. WORK-2026121526 changes the file that `/recap` reads picks
+      from, so it goes with WORK-2026121579.
+
+      - Refusing a source the API doesn't know. Today it accepts any text.
+
+      - A database rule, sizes for system picks, limits on odds or conviction,
+      and any deploy.
+
+
+      ## Undo
+
+
+      Revert the PR. No data needs repair.
+    captured_at: 2026-12-17T12:38:49.773Z
+    description_sha256: abd9f0ee5668732cbe1f1cab1214db6171947c22615be39608efac7d400465d4
+  contract_hash: adbe34a0e5ff1e55b188a39d474b3135a8eb5df4b77dfe050504b799bfaad572
