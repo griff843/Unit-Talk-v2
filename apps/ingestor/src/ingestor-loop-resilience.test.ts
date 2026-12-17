@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 import { runIngestorCycles } from './ingestor-runner.js';
@@ -26,10 +23,6 @@ import { shouldWatchdogForceExit, type IngestorLoopProgress } from './heartbeat.
  */
 
 const API_KEY = 'test-sgo-key';
-
-// Replies are saved under the working directory, and every save lists that folder. These tests
-// time whole cycles, so they must not depend on what earlier runs left there. (WORK-2026121527)
-process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), 'ingestor-loop-')));
 
 const emptyOdds = () =>
   new Response(JSON.stringify({ data: [] }), {
