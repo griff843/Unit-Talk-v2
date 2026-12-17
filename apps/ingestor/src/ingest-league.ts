@@ -628,8 +628,13 @@ export async function ingestLeague(
           providerDbWritePolicy,
           { providerKey: 'sgo', sportKey: league },
         );
+        // A game whose skipped prices could not be copied keeps its current offers: until a
+        // later poll copies them, they hold its only copy of the last price before the start.
+        const written = historySchedule
+          ? normalized.filter((offer) => !historySchedule.keepsCurrent(offer.providerEventId))
+          : normalized;
         for (const chunk of chunkByPolicy(
-          normalized,
+          written,
           providerDbWritePolicy.maxBatchSize,
         )) {
           // A timed-out cycle must stop saving, not finish in the background.
@@ -652,11 +657,20 @@ export async function ingestLeague(
           maxAgeMs: providerOfferFreshnessMaxAgeMs,
         });
         // Also recorded as a cycle failure, which the scheduled ingestor alert check raises.
+        // A held game is raised too: from 3 hours before its start it serves an old price as current.
+        const heldGames = historySchedule?.heldGames() ?? [];
         const partialFailureMessage =
-          lineDropWarning ??
-          (pairedCount !== normalized.length
-            ? `Normalization skipped ${pairedCount - normalized.length} provider offer row(s)`
-            : null);
+          [
+            lineDropWarning ??
+              (pairedCount !== normalized.length
+                ? `Normalization skipped ${pairedCount - normalized.length} provider offer row(s)`
+                : null),
+            heldGames.length > 0
+              ? `Odds history: ${heldGames.length} game(s) kept their current offers because their skipped prices could not be copied`
+              : null,
+          ]
+            .filter((message): message is string => message !== null)
+            .join('; ') || null;
         const partialFailure = partialFailureMessage
           ? createPartialMarketFailure('sgo', league, null, partialFailureMessage)
           : null;
@@ -698,7 +712,12 @@ export async function ingestLeague(
           metadata: {
             directWrite: true,
             historyCount,
-            ...(historySchedule ? { [HISTORY_STATE_KEY]: historySchedule.state() } : {}),
+            ...(historySchedule
+              ? {
+                  [HISTORY_STATE_KEY]: historySchedule.state(),
+                  heldGames: { count: heldGames.length, eventIds: heldGames },
+                }
+              : {}),
             lineDrops: fetched.lineDrops,
             providerOfferStagingMode,
             dbPolicy: providerDbWritePolicy,

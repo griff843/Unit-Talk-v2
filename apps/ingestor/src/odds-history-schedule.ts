@@ -9,7 +9,9 @@
  * - the first sighting of a line, and each new opening or closing price;
  * - the last price before the start. Skipped prices stay in the current offers until a
  *   later poll replaces them, so they are copied into history when a game leaves the
- *   thinned period or is about to be forgotten, before that poll is stored.
+ *   thinned period or is about to be forgotten, before that poll is stored. If that copy
+ *   fails, the poll leaves the game's current offers as they are, so a later poll can still
+ *   copy them. Every other game is saved as usual.
  *
  * The schedule is kept in the cycle status row, which is written only after the odds are
  * stored. A restart or a failed poll therefore continues from the last save that worked.
@@ -67,6 +69,8 @@ export class OddsHistorySchedule {
   private met = new Map<string, Set<number>>();
   /** Games copied since the last poll that stored offers. Nothing new can be missing. */
   private copied = new Set<string>();
+  /** Games whose skipped prices this poll could not copy. Their current offers are the only copy. */
+  private held = new Set<string>();
   private snapshotAt = '';
   /** The last cycle this process stored, in the form of its status row. Replaced each time. */
   private lastStored: { cycle_snapshot_at: string; metadata: Record<string, unknown> } | null = null;
@@ -97,6 +101,7 @@ export class OddsHistorySchedule {
   }
 
   private async planAndCopy(snapshotAt: string, events: ReadonlyArray<GameInFeed>, signal?: AbortSignal): Promise<void> {
+    this.held = new Set();
     const row = await this.repository.getLatestMergedCycleStatus(this.providerKey, this.league);
     const kept = this.lastStored;
     // The row wins unless it is missing or older.
@@ -130,6 +135,9 @@ export class OddsHistorySchedule {
       const isDue = !(elapsed >= 0 && elapsed < interval);
       if (isDue) this.due.add(event.providerEventId);
       if (interval > 0) this.thinned.add(event.providerEventId);
+      // A game held below moves its savedAt on although this poll writes nothing for it. That is
+      // harmless only because a hold happens at interval 0, where every poll is due anyway, and
+      // unsavedFrom, not savedAt, drives the retry.
       this.games.set(event.providerEventId, {
         startsAt: event.startsAt,
         savedAt: isDue ? snapshotAt : before!.savedAt,
@@ -145,6 +153,7 @@ export class OddsHistorySchedule {
       // A timed-out cycle stops between games. The next poll copies the rest. (WORK-2026121527)
       signal?.throwIfAborted();
       const complete = await this.copySkippedPrices(game, state.unsavedFrom, snapshotAt);
+      if (!complete) this.held.add(game);
       if (forget && (complete || goneFor >= GIVE_UP_AFTER_MS)) this.games.delete(game);
       else if (complete) this.games.set(game, { ...state, unsavedFrom: null });
     }
@@ -161,6 +170,19 @@ export class OddsHistorySchedule {
     return this.due.has(game) || !this.known.get(game)?.has(line);
   }
 
+  /**
+   * Whether this poll must leave the game's current offers as they are. Its skipped prices
+   * could not be copied, and the current offers hold the only copy of the last one.
+   */
+  keepsCurrent(game: string): boolean {
+    return this.held.has(game);
+  }
+
+  /** The games this poll holds. From 3 hours before the start, a held game serves an old price as current. */
+  heldGames(): string[] {
+    return [...this.held];
+  }
+
   /** Goes into the cycle status row, once the odds are stored. */
   state(): Record<string, GameHistoryState> {
     return Object.fromEntries(this.games);
@@ -174,7 +196,7 @@ export class OddsHistorySchedule {
   /**
    * Copies everything from `since` up to this poll, and says whether history is now complete.
    * A failure is tried again on the next poll. It never stops this one, which has the odds
-   * of every other game in the league.
+   * of every other game in the league, but this poll keeps the game's current offers for the retry.
    */
   private async copySkippedPrices(game: string, since: string | null, snapshotAt: string): Promise<boolean> {
     if (since === null || this.copied.has(game)) return true;
@@ -191,7 +213,7 @@ export class OddsHistorySchedule {
       this.copied.add(game);
       return true;
     } catch (error) {
-      this.warn(`odds history: skipped prices of ${game} not copied, trying again next poll: ${messageOf(error)}`);
+      this.warn(`odds history: skipped prices of ${game} not copied, so its current offers are kept and it is tried again next poll: ${messageOf(error)}`);
       return false;
     }
   }

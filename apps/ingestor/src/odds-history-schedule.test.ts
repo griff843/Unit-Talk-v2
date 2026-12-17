@@ -58,7 +58,9 @@ function league(start: string | null | ((minute: number) => string | null), repo
     async poll(minute: number, prices: Price[] = [{}], options: { fails?: boolean; failsLater?: boolean; signal?: AbortSignal; events?: string[]; metadata?: Record<string, unknown> } = {}) {
       const events = (options.events ?? [ownGame]).map((providerEventId) => ({ providerEventId, startsAt: startsAt(minute) }));
       await schedule.startCycle(at(minute), events, options.signal);
-      const result = await repository.upsertBatch(prices.map((price) => offer(minute, { game: ownGame, sport: name, ...price })), {
+      const rows = prices.map((price) => offer(minute, { game: ownGame, sport: name, ...price }));
+      // As the save step does: a game whose skipped prices were not copied keeps its current offers.
+      const result = await repository.upsertBatch(rows.filter((row) => !schedule.keepsCurrent(row.providerEventId)), {
         saveToHistory: (row) => schedule.shouldSave(row),
       });
       await repository.upsertCycleStatus({
@@ -380,6 +382,25 @@ test('one game whose skipped prices cannot be copied does not stop the poll, and
   assert.match(nba.warnings.join(), /3 skipped price\(s\) of g1 are older/);
 });
 
+test('a failed copy on the first poll after an outage keeps the last price before the start', async () => {
+  // No poll in the last 3 hours before the start, so the price from minute 10 is only in the current offers.
+  const nba = league(at(4 * 60));
+  await nba.poll(0);
+  await nba.poll(10, [{ over: -130 }]);
+  const real = nba.repository.saveSkippedOffers.bind(nba.repository);
+  let failures = 1;
+  nba.repository.saveSkippedOffers = async (input) => {
+    if (failures-- > 0) throw new Error('refused');
+    return real(input);
+  };
+  await nba.poll(241, [{ over: 400 }]);
+  assert.equal((await nba.current())?.over_odds, -130, 'the current offer is kept while its copy is pending');
+  await nba.poll(246, [{ over: 410 }]);
+  assert.deepEqual(await nba.saved(), [0, 10, 246]);
+  assert.equal(await nba.closing(4 * 60), at(10));
+  assert.equal((await nba.current())?.over_odds, 410, 'and moves on once the copy is done');
+});
+
 test('a timed-out cycle stops before the next copy, and the next poll copies the rest', async () => {
   const repository = new InMemoryProviderOfferRepository();
   const games = ['g1', 'g2', 'g3'].map((providerEventId) => ({ providerEventId, startsAt: at(5 * 60) }));
@@ -575,6 +596,47 @@ test('ingestLeague copies the skipped prices when a poll brings no offers', asyn
   assert.deepEqual(await times(), [at(0)], 'a historical load has no schedule');
   await run(37 * 60 + 5, { fetchImpl: reply(true) });
   assert.deepEqual(await times(), [at(0), at(5)]);
+});
+
+test('ingestLeague leaves a game\'s current offers alone while its skipped prices cannot be copied', async () => {
+  const { repositories, run, times } = ingestor();
+  const reply = (over: number) => async () => new Response(JSON.stringify(sgoReply(at(4 * 60), over, false)));
+  await run(0, { fetchImpl: reply(-110) });
+  await run(10, { fetchImpl: reply(-130) });
+  const real = repositories.providerOffers.saveSkippedOffers.bind(repositories.providerOffers);
+  let failures = 1;
+  repositories.providerOffers.saveSkippedOffers = async (input) => {
+    if (failures-- > 0) throw new Error('refused');
+    return real(input);
+  };
+  // The first poll after an outage comes after the start, and its copy fails once.
+  await run(241, { fetchImpl: reply(400) });
+  await run(246, { fetchImpl: reply(410) });
+  assert.deepEqual(await times(), [at(0), at(10), at(246)]);
+});
+
+test('ingestLeague raises a held game as a partial failure in the cycle status, and clears it once the copy works', async () => {
+  const { repositories, run, status } = ingestor();
+  const reply = (over: number) => async () => new Response(JSON.stringify(sgoReply(at(4 * 60), over, false)));
+  await run(0, { fetchImpl: reply(-110) });
+  await run(10, { fetchImpl: reply(-130) });
+  const real = repositories.providerOffers.saveSkippedOffers.bind(repositories.providerOffers);
+  let failures = 1;
+  repositories.providerOffers.saveSkippedOffers = async (input) => {
+    if (failures-- > 0) throw new Error('refused');
+    return real(input);
+  };
+  await run(181, { fetchImpl: reply(-140) }); // inside the last 3 hours, before the start
+  const held = await status();
+  assert.match(held.last_error ?? '', /Odds history: 1 game\(s\) kept their current offers/);
+  assert.equal(held.failure_category, 'partial_market_failure');
+  assert.deepEqual(held.metadata['heldGames'], { count: 1, eventIds: ['evt-1'] });
+  await run(186, { fetchImpl: reply(-150) });
+  const clear = await status();
+  // These polls are dated in the past, so the freshness check may still flag them, but not as a hold.
+  assert.doesNotMatch(clear.last_error ?? '', /kept their current offers/);
+  assert.notEqual(clear.failure_category, 'partial_market_failure');
+  assert.deepEqual(clear.metadata['heldGames'], { count: 0, eventIds: [] });
 });
 
 test('an ingest that fails while storing odds leaves the turn open', async () => {
