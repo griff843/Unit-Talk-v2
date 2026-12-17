@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { PickRecord } from '@unit-talk/db';
+import { InMemoryEventRepository, type PickRecord } from '@unit-talk/db';
+import { cappedEventLinks } from './fixture-capped-links.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import {
   computeAndAttachCLV,
@@ -2896,6 +2897,95 @@ test('an opening price sent with the last poll is never graded as the closing pr
 });
 
 /** Grades one pick against one closing price, through the stored market line and through the offer lookup. */
+test("WORK-2026121581: the event reads for one closing price stay the same as the player's older games grow", async (t) => {
+  const readsWith = async (olderGames: number) => {
+    const repositories = await seedNameMatchedPlayerProp();
+    const player = await repositories.participants.findByExternalId('PLAYER_TATUM');
+    assert.ok(player);
+    for (let index = 0; index < olderGames; index++) {
+      const older = await repositories.events.upsertByExternalId({
+        externalId: `older-${index}`,
+        sportId: 'NBA',
+        eventName: `Older game ${index}`,
+        eventDate: '2025-01-01',
+        status: 'completed',
+        metadata: {},
+      });
+      await repositories.eventParticipants.upsert({
+        eventId: older.id,
+        participantId: player.id,
+        role: 'competitor',
+      });
+    }
+    const one = t.mock.method(InMemoryEventRepository.prototype, 'findById');
+    const many = t.mock.method(InMemoryEventRepository.prototype, 'listByIds');
+    const outcome = await computeCLVOutcome(nameMatchedPick({}), repositories);
+    const counts = { one: one.mock.callCount(), many: many.mock.callCount() };
+    one.mock.restore();
+    many.mock.restore();
+    assert.equal(outcome.status, 'computed');
+    return counts;
+  };
+  const few = await readsWith(2);
+  assert.ok(few.many >= 1);
+  assert.deepEqual(await readsWith(150), few);
+});
+
+test('WORK-2026121581: past 1,000 older games, the closing price still comes from the game of the pick', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  repositories.eventParticipants = cappedEventLinks();
+  const player = await repositories.participants.upsertByExternalId({
+    externalId: 'PLAYER_TATUM',
+    displayName: 'Jayson Tatum',
+    participantType: 'player',
+    sport: 'NBA',
+    league: 'NBA',
+    metadata: {},
+  });
+  for (let index = 0; index <= 1000; index++) {
+    const startsAt = index === 1000 ? '2026-11-08T23:30:00.000Z' : '2026-11-06T23:30:00.000Z';
+    const event = await repositories.events.upsertByExternalId({
+      externalId: `evt-${index}`,
+      sportId: 'NBA',
+      eventName: `Game ${index}`,
+      eventDate: startsAt.slice(0, 10),
+      status: 'scheduled',
+      metadata: { starts_at: startsAt },
+    });
+    await repositories.eventParticipants.upsert({
+      eventId: event.id,
+      participantId: player.id,
+      role: 'competitor',
+    });
+  }
+  const closing = (event: string, snapshotAt: string) => ({
+    providerKey: 'sgo',
+    providerEventId: event,
+    providerMarketKey: 'points-all-game-ou',
+    providerParticipantId: 'PLAYER_TATUM',
+    sportKey: 'NBA',
+    line: 27.5,
+    overOdds: -110,
+    underOdds: -110,
+    devigMode: 'PAIRED' as const,
+    isOpening: false,
+    isClosing: false,
+    snapshotAt,
+    idempotencyKey: event,
+    bookmakerKey: null,
+  });
+  await repositories.providerOffers.upsertBatch([
+    closing('evt-0', '2026-11-06T23:00:00.000Z'),
+    closing('evt-1000', '2026-11-08T23:00:00.000Z'),
+  ]);
+
+  const outcome = await computeCLVOutcome(
+    { ...nameMatchedPick({ eventName: 'Not a stored name' }), created_at: '2026-11-08T20:00:00.000Z' },
+    repositories,
+  );
+  assert.equal(outcome.resolvedClosingLine?.provider_event_id, 'evt-1000');
+});
+
 async function gradeBothWays(pickOdds: number, side: 'Over' | 'Under', over: unknown, under: unknown) {
   const start = '2026-06-20T23:30:00.000Z';
   const direct = createInMemoryRepositoryBundle();

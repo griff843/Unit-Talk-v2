@@ -613,10 +613,8 @@ async function resolvePickEventContext(
   }
 
   const candidateEvents = (
-    await Promise.all(links.map((link) => repositories.events.findById(link.event_id)))
-  )
-    .filter((event): event is NonNullable<typeof event> => event !== null)
-    .filter((event) => typeof event.external_id === 'string' && event.external_id.length > 0);
+    await repositories.events.listByIds(links.map((link) => link.event_id))
+  ).filter((event) => typeof event.external_id === 'string' && event.external_id.length > 0);
 
   if (candidateEvents.length === 0) {
     return null;

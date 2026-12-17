@@ -2340,6 +2340,13 @@ export class InMemoryEventRepository implements EventRepository {
     return this.events.get(eventId) ?? null;
   }
 
+  async listByIds(eventIds: readonly string[]): Promise<EventRow[]> {
+    return [...new Set(eventIds)].flatMap((eventId) => {
+      const row = this.events.get(eventId);
+      return row ? [row] : [];
+    });
+  }
+
   async listUpcoming(sportId?: string, windowDays = 7): Promise<EventRow[]> {
     const now = new Date();
     const start = toIsoDate(addDays(now, -windowDays));
@@ -6953,6 +6960,26 @@ export class DatabaseEventRepository implements EventRepository {
     return data;
   }
 
+  async listByIds(eventIds: readonly string[]): Promise<EventRow[]> {
+    const ids = [...new Set(eventIds)];
+    const byId = new Map<string, EventRow>();
+    // 100 ids per request, as elsewhere in this file, so the URL stays short.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await this.client
+        .from('events')
+        .select('*')
+        .in('id', ids.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load events by id: ${error.message}`);
+      }
+      for (const row of data ?? []) byId.set(row.id, row);
+    }
+    return ids.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [row] : [];
+    });
+  }
+
   async listUpcoming(sportId?: string, windowDays = 7): Promise<EventRow[]> {
     const today = new Date();
     const start = toIsoDate(addDays(today, -windowDays));
@@ -7052,18 +7079,27 @@ export class DatabaseEventParticipantRepository implements EventParticipantRepos
   async listByParticipant(
     participantId: string,
   ): Promise<EventParticipantRow[]> {
-    const { data, error } = await this.client
-      .from('event_participants')
-      .select('*')
-      .eq('participant_id', participantId);
-
-    if (error) {
+    // Paged: one response stops at POSTGREST_MAX_ROWS without saying so, and a
+    // missing link would make a real game look as if it did not exist.
+    try {
+      return await readAllOrderedPages<EventParticipantRow>(
+        async (from, to, cursor) => {
+          let query = this.client
+            .from('event_participants')
+            .select('*')
+            .eq('participant_id', participantId)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(0, to - from);
+          if (cursor) query = applyOrderedPageCursor(query, cursor);
+          return query;
+        },
+      );
+    } catch (error) {
       throw new Error(
-        `Failed to list participant event links: ${error.message}`,
+        `Failed to list participant event links: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-
-    return data ?? [];
   }
 }
 

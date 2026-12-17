@@ -1611,13 +1611,8 @@ async function resolvePickEventByTeams(
     ...new Set(homeLinks.filter(isTeamLink).map((link) => link.event_id)),
   ].filter((eventId) => awayEventIds.has(eventId));
   const sharedEvents = (
-    await Promise.all(
-      sharedEventIds.map((eventId) => repositories.events.findById(eventId)),
-    )
-  ).filter(
-    (event): event is EventRow =>
-      event !== null && eventMatchesPickSport(pick, event),
-  );
+    await repositories.events.listByIds(sharedEventIds)
+  ).filter((event) => eventMatchesPickSport(pick, event));
   const resolution = chooseEventOnPickDate(
     pick,
     sharedEvents,
@@ -1741,13 +1736,8 @@ async function resolvePickEvent(
   }
 
   const candidateEvents = (
-    await Promise.all(
-      links.map((link) => repositories.events.findById(link.event_id)),
-    )
-  ).filter(
-    (event): event is EventRow =>
-      event !== null && eventMatchesPickSport(pick, event),
-  );
+    await repositories.events.listByIds(links.map((link) => link.event_id))
+  ).filter((event) => eventMatchesPickSport(pick, event));
 
   if (candidateEvents.length === 0) {
     return { event: null, reason: 'event_link_not_found' };
