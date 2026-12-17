@@ -34,7 +34,7 @@ export default async function DashboardPage({ searchParams }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const actor = await resolveActorOrRefusal();
-  if (!actor.ok) return <DegradedState severity="critical" title="Operations unavailable" causes={['Sign in to read operator data.']} />;
+  if (!actor.ok) return <DegradedState severity="critical" title="Overview truth unavailable" causes={['Sign in to read operator data.']} />;
 
   const params = await searchParams;
   const refresh = Number(params?.refresh);
