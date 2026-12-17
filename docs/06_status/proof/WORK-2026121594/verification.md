@@ -21,7 +21,7 @@ Full test suite: NOT RUN on this commit before the PR (`pnpm verify` runs in PR 
 - [x] If `docker ps` fails, the four existing services are still reported. Same file.
 - [ ] **Not proven here:** a run on the server or any real Linux host with Docker, and the workflow itself. Whether the server has `memory.peak` shows on the first approved run.
 
-## Evidence
+## EVIDENCE:
 
 Run in the lane's worktree on WSL Ubuntu 24.04, on commit 9be92b80ca93502b7e103f9350b1a6e4641da049, with a stand-in `docker` and cgroup folder from the tests. No server, staging or production was touched.
 
@@ -32,7 +32,15 @@ $ npx tsx --test scripts/ci/ops-api-diagnose-workflow.test.ts
 # tests 17 # pass 17 # fail 0 # skipped 0
 $ npx eslint scripts/ci/ops-api-diagnose-workflow.test.ts
 eslint ok
+$ pnpm type-check
+rc=0 (166 s, on 040e7b677, whose code matches 9be92b80c)
+$ npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
+Verdict: PASS
+Changed files: 8
+Rules matched: (none) — no R-level artifacts required for this diff
 ```
+
+`pnpm test` was not run locally: it runs in this PR's CI as part of `pnpm verify`.
 
 **Deliberate breakages: not rerun here.** The order's author, recap-windows, reports 7 deliberate breakages, each caught by a test, on Windows. aos-workforce reviewed the patch (`review-WORK-2026121594-2026-12-17.md`). That result is theirs, not measured in this lane.
 

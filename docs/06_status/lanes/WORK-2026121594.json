@@ -8,7 +8,7 @@
   "branch": "claude/work-2026121594-supervisor-memory",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1960",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026121594.md",
@@ -23,9 +23,9 @@
     "docs/06_status/proof/WORK-2026121594/evidence.json",
     "docs/06_status/proof/WORK-2026121594/verification.md"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-17T05:41:40.371Z",
-  "heartbeat_at": "2026-12-17T05:41:40.371Z",
+  "heartbeat_at": "2026-12-17T06:00:56.639Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121594-supervisor-memory.json",
