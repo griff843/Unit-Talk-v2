@@ -1,0 +1,51 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121594",
+  "tier": "T2",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1960,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1960",
+  "sha_binding": {
+    "merge_sha": "N/A",
+    "verified_source_sha": "9be92b80ca93502b7e103f9350b1a6e4641da049",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    "scripts/ci/ops-api-diagnose-workflow.test.ts": "5495e711d4ac3bb670a15b27da0912d95d84fb6fb815653e8e7507a2f81b54da",
+    "scripts/ops/verify-supervisor.sh": "272a2dce2bc15b56b91b569dd54bd3fd0da01bf12b929383f7d63ab5d3553c5a"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "9be92b80ca93502b7e103f9350b1a6e4641da049",
+    "command": "pnpm verify",
+    "note": "pnpm verify runs in PR CI, not locally. Focused tests, bash -n and ESLint passed locally on this commit.",
+    "focused_tests": [
+      {
+        "suite": "scripts/ci/ops-api-diagnose-workflow.test.ts",
+        "tests": 17,
+        "pass": 17,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "mutation": {
+      "by": "recap-windows (order author), not rerun in this lane",
+      "caught": 7,
+      "survived": 0
+    }
+  },
+  "runtime_proof": {
+    "kind": "none",
+    "claimed": false,
+    "note": "An ops script and its test. No server, workflow run, staging or production."
+  },
+  "generated_at": "2026-12-17T05:50:23.707132Z"
+}
