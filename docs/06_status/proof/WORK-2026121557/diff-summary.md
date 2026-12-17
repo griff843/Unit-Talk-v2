@@ -3,10 +3,10 @@
 MERGE_SHA: pending merge
 
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1956
-Verified source commit: 850b635c974b2d1442d36daf4484720c17f7a9fd
-The seven files were last changed in: 4dda00deaff828c515b19979124f0a1ad525bc54
+Verified source commit: bb1adc12e5ff228d3212672e1ec4867452e9fb82
+Six of the seven files were last changed in 4dda00deaff828c515b19979124f0a1ad525bc54. The seventh, `scripts/ops/workflow-hardening.test.ts`, was last changed in 9b9b108c3c51be92d3161db90eaaaad2d298c2c5.
 
-The safety hooks run from any folder, and refuse when they can't. Seven files, 372 insertions(+), 31 deletions(-).
+The safety hooks run from any folder, and refuse when they can't. Seven files, 376 insertions(+), 31 deletions(-).
 
 | File | Change |
 |---|---|

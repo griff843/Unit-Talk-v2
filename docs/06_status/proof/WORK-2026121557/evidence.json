@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1956",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "850b635c974b2d1442d36daf4484720c17f7a9fd",
+    "verified_source_sha": "bb1adc12e5ff228d3212672e1ec4867452e9fb82",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -24,7 +24,7 @@
     ".claude/hooks/tier-c-path-guard.sh": "ae6eb4c37f60dbfc8cf89b6c4af974a972f0b549c4ed5fe437778b12588ea98f",
     ".claude/settings.json": "c3e54cf75f6993a4f40bba2f70d7268fbe2c1d3100e06611766bca5335ad300f",
     "scripts/ops/proof-check.test.ts": "d6fa17c5144a971511f7267cc2bd902baed955226afe56f0dd26534965b68db0",
-    "scripts/ops/workflow-hardening.test.ts": "0d7413e5bfe5accd84a919424fdc05b3041e4b74cf29e1c6a3a70cb753d12afc"
+    "scripts/ops/workflow-hardening.test.ts": "3a7fcc1c45c2c7243d6faf3e13efbdefd9583e2a4d11a33ea1bc2ce084527107"
   },
   "static_proof": {
     "status": "PASS",
@@ -52,12 +52,12 @@
       "breaks": 19,
       "caught": 19
     },
-    "local_note": "pnpm verify:static passed in a clean copy on its second run. pnpm verify and the full suite run in PR CI."
+    "local_note": "pnpm verify:static passed in a clean copy, after two earlier runs that failed on the clash WORK-2026121570 removed. pnpm verify and the full suite run in PR CI."
   },
   "runtime_proof": {
     "kind": "ci-ephemeral-db",
     "claimed": false,
     "note": "Agent hooks only. Nothing was deployed."
   },
-  "generated_at": "2026-12-17T00:42:35.180Z"
+  "generated_at": "2026-12-17T01:26:28.759Z"
 }

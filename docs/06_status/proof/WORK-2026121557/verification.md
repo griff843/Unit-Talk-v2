@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121557
 Tier: T1
 result: pass
-Verified source commit: 850b635c974b2d1442d36daf4484720c17f7a9fd
+Verified source commit: bb1adc12e5ff228d3212672e1ec4867452e9fb82
 Full test suite: NOT RUN on this commit before the PR (runs in PR CI)
 Deploy: NOT RUN
 
@@ -25,7 +25,7 @@ Deploy: NOT RUN
 
 ## EVIDENCE:
 
-### Tests on Linux, on 850b635c974b2d1442d36daf4484720c17f7a9fd
+### Tests on Linux, on bb1adc12e5ff228d3212672e1ec4867452e9fb82
 
 ```text
 scripts/ops/workflow-hardening.test.ts # tests 129 # pass 129 # fail 0 # skipped 0 
@@ -36,7 +36,7 @@ type-check rc=0
 
 ### Tests on Windows
 
-The 31 hook tests, in a clone with the same seven files. The project folder has backslashes there.
+The 31 hook tests, in a clone with the same seven files. Three runs, all the same: The project folder has backslashes there.
 
 ```text
 # tests 31
@@ -44,9 +44,19 @@ The 31 hook tests, in a clone with the same seven files. The project folder has 
 # fail 0
 ```
 
+### A test that could fail at random, found in review
+
+The reviewer ran `workflow-hardening.test.ts` 13 times on the PR's first version, and 3 runs failed. The test was "hooks: a guard that cannot run refuses the call, names itself and says what to do". A guard can refuse before it has read its input. Node then reports EPIPE, or EOF on Windows, and the test counted that as a failure, although the guard's exit code and message were right. 9b9b108c3c51be92d3161db90eaaaad2d298c2c5 accepts those two codes when the guard did answer. A missing shell still fails the test.
+
+```text
+before the fix, this test alone:  1 of 10 runs failed
+with the fix, this test alone:    0 of 30 runs failed
+with the fix, the whole file:     0 of 10 runs failed
+```
+
 ### Broken on purpose
 
-Each line changes one rule in a copy of the same files, then runs the hook tests.
+Each line changes one rule in a copy of the same files, then runs the hook tests. These ran before 9b9b108c3c51be92d3161db90eaaaad2d298c2c5, which changes only how the test helper reads a spawn error.
 
 ```text
 unchanged: fail 0
@@ -75,7 +85,9 @@ The last two lines only matter for a Windows path, so Linux doesn't catch them. 
 
 ### Ordinary commands
 
-Each command went through all four Bash hooks, from the project folder. All except the commit also went through from an unrelated folder: the proof guard refuses a commit there, because that folder isn't a repository. Nothing was executed: the hooks only read the command.
+Each command went through all four Bash hooks, from the project folder. All except the commit also went through from an unrelated folder: the proof guard refuses a commit there, because that folder isn't a repository.
+
+**What this means for a session that works from such a folder:** commit with `git -C <lane> commit`. `cd <lane> && git commit` is refused, because the guard looks at the starting folder. The reviewer ran both. Nothing was executed: the hooks only read the command.
 
 ```text
 allowed 8 hook runs: ls -la
@@ -103,7 +115,7 @@ That is 175 ms in total if they run one after another.
 
 ### Full static check
 
-`pnpm verify:static` ran in a clean copy of 850b635c974b2d1442d36daf4484720c17f7a9fd, with made-up settings from the CI file. That commit is the reviewed code with main merged in, including WORK-2026121570.
+`pnpm verify:static` ran in a clean copy of bb1adc12e5ff228d3212672e1ec4867452e9fb82, with made-up settings from the CI file. That commit has the reviewed code, the test fix, and main with WORK-2026121570.
 
 ```text
 $ pnpm verify:static
@@ -121,13 +133,13 @@ rc=0
 
 npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
 Verdict: PASS
-Changed files: 12
+Changed files: 13
 Rules matched: (none) — no R-level artifacts required for this diff
 ```
 
 ### Independent review
 
-The reviewer approved 4dda00deaff828c515b19979124f0a1ad525bc54 as a patch, sha256 059e2f0213230d4f13d18b5745917c8f7dc33fe795488b5ce0a63e4ecdab5996, with no required changes. They ran both test files in a clean copy and tried six breakages of their own.
+The reviewer approved 4dda00deaff828c515b19979124f0a1ad525bc54 as a patch, sha256 059e2f0213230d4f13d18b5745917c8f7dc33fe795488b5ce0a63e4ecdab5996, with no required changes. They ran both test files in a clean copy and tried six breakages of their own. On the PR's first version they found the random failure above, and gave the fix.
 
 ## Verification
 
@@ -135,11 +147,12 @@ The commands and their output are above. **Not run locally:** `pnpm verify`, `pn
 
 ## Runtime Verification
 
-None before the merge, on 850b635c974b2d1442d36daf4484720c17f7a9fd. The change affects only agent sessions. Nothing was deployed, and no staging or production system was read or changed.
+None before the merge, on bb1adc12e5ff228d3212672e1ec4867452e9fb82. The change affects only agent sessions. Nothing was deployed, and no staging or production system was read or changed.
 
 ## Known limits
 
 - A session opened in another folder loads none of these hooks.
+- From a folder that isn't a repository, `cd <lane> && git commit` is refused. `git -C <lane> commit` works.
 - The safety guard covers the Bash tool only, not PowerShell.
 - A guard can't see inside a script that a command starts.
 - The push guard allows a call whose payload it can't read.
