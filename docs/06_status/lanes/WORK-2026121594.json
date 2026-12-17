@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121594-supervisor-memory",
   "branch": "claude/work-2026121594-supervisor-memory",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "a93c23acecdb323ca27ee903668e071de96358c1",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1960",
   "files_changed": [],
   "file_scope_lock": [
@@ -23,14 +23,22 @@
     "docs/06_status/proof/WORK-2026121594/evidence.json",
     "docs/06_status/proof/WORK-2026121594/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-17T05:41:40.371Z",
-  "heartbeat_at": "2026-12-17T06:00:56.639Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-17T18:02:24.564Z",
+  "closed_at": "2026-12-17T18:02:24.564Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121594-supervisor-memory.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-17T18:02:22.643Z",
+      "verdict": "pass",
+      "merge_sha": "a93c23acecdb323ca27ee903668e071de96358c1",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

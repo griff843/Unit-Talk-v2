@@ -8,7 +8,7 @@
   "pr_number": 1960,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1960",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "a93c23acecdb323ca27ee903668e071de96358c1",
     "verified_source_sha": "9be92b80ca93502b7e103f9350b1a6e4641da049",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
@@ -16,7 +16,8 @@
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
     },
-    "sha_type": "merge_sha"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-17T18:02:21.372Z"
   },
   "source_sha256": {
     "scripts/ci/ops-api-diagnose-workflow.test.ts": "5495e711d4ac3bb670a15b27da0912d95d84fb6fb815653e8e7507a2f81b54da",
