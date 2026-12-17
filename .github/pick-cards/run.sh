@@ -34,17 +34,19 @@ drive nofont no "-e FONTCONFIG_FILE="
 docker run --rm $M -v $R/compare.mjs:$PC/zz2.mjs:ro -w $PC $IMG node zz2.mjs different || rc=1
 echo "== switch off, against main (real entry file, stand-in database)"
 start(){ # image, extra
-  docker exec standin wget -qO- http://localhost:8080/reset >/dev/null; docker rm -f wk >/dev/null 2>&1
+  docker rm -f wk >/dev/null 2>&1; docker exec standin wget -qO- http://localhost:8080/reset >/dev/null
   docker run -d --name wk --network chk --memory 256m --memory-swap 256m --cpus 0.25 -e SUPABASE_URL=http://standin:8080 -e SUPABASE_ANON_KEY=x -e SUPABASE_SERVICE_ROLE_KEY=x -e UNIT_TALK_APP_ENV=production -e UNIT_TALK_WORKER_RUNTIME_MODE=fail_closed -e UNIT_TALK_WORKER_ID=w -e UNIT_TALK_WORKER_AUTORUN=true -e UNIT_TALK_WORKER_MAX_CYCLES=0 -e UNIT_TALK_WORKER_ADAPTER=discord -e UNIT_TALK_WORKER_DRY_RUN=false -e UNIT_TALK_DISTRIBUTION_TARGETS=discord:official-picks -e UNIT_TALK_ENABLED_TARGETS=official-picks $E -e UNIT_TALK_APP_ENV=production $2 $1 >/dev/null
   S0=$(date -d "$(docker inspect -f '{{.State.StartedAt}}' wk)" +%s%3N); F=null; for i in $(seq 120); do sleep 1; F=$(docker exec standin wget -qO- http://localhost:8080/first); [ "$F" != null ] && break; done; sleep 20
   ID=$(docker inspect -f '{{.Id}}' wk); CG=$(find /sys/fs/cgroup -type d -name "*$ID*" | head -1); [ "$F" = null ] && { echo "never claimed"; docker logs wk 2>&1 | tail -15 | cut -c1-600; return 1; }
   A=$(awk '/^anon /{print int($2/1048576*10)/10}' "$CG/memory.stat"); echo "$((F-S0)) $A $(($(cat "$CG/memory.current")/1048576))"; }
 for i in $(seq 20); do for v in main new again; do L=$(start check/worker:${v/again/main} ""); echo "$v start_ms/own_MB/total_MB: $L"; echo "$L" >> "$W/log/start-$v.txt"; done; done
 node -e '
-const rd=v=>require("fs").readFileSync(process.argv[1]+"/start-"+v+".txt","utf8").trim().split("\n").map(l=>l.split(" ").map(Number));const M=rd("main");
-const s=(R,c)=>{const a=R.map(r=>r[c]).sort((x,y)=>x-y),n=a.length,m=a.reduce((x,y)=>x+y,0)/n;return{n,min:a[0],med:a[n>>1],max:a[n-1],mean:m,se2:a.reduce((x,y)=>x+(y-m)**2,0)/(n-1)/n}};let bad=0;for(const w of ["new","again"]){const N=rd(w);console.log(w==="again"?"CONTROL main against itself":"THIS CHANGE against main");
-[["start ms",0,500],["own MB",1,5],["total MB",2,5]].forEach(([k,c,lim])=>{const a=s(M,c),b=s(N,c),d=b.mean-a.mean,e=2*Math.sqrt(a.se2+b.se2);const f=x=>"n="+x.n+" min "+x.min+" median "+x.med+" mean "+x.mean.toFixed(1)+" max "+x.max;
-console.log(k,"| main",f(a),"| "+w,f(b),"| mean difference",d.toFixed(1),"+/-",e.toFixed(1),"| middle difference",(b.med-a.med).toFixed(1));const ok=d<=lim;if(!ok&&w==="new")bad=1;console.log(ok?"PASS":"FAIL",k,"mean difference at most",lim)})}process.exit(bad)' "$W/log" || rc=1
+const rd=v=>require("fs").readFileSync(process.argv[1]+"/start-"+v+".txt","utf8").trim().split("\n").map(l=>l.split(" ").map(Number));
+const mid=(R,c)=>{const a=R.map(r=>r[c]).sort((x,y)=>x-y),n=a.length;return n%2?a[n>>1]:(a[n/2-1]+a[n/2])/2};const R={main:rd("main"),"this change":rd("new"),"main again":rd("again")};let bad=0;
+for(const r of Object.values(R))if(r.length!==20||r.some(x=>!(x[0]>3000)))throw new Error("a start was not measured");
+for(const n of [5,20])for(const w of ["this change","main again"])for(const [k,c,lim] of [["start, ms",0,500],["own memory, MB",1,5],["total memory, MB",2,5]]){
+const a=mid(R.main.slice(0,n),c),b=mid(R[w].slice(0,n),c),d=Math.round((b-a)*10)/10,ok=d<=lim;const gate=w==="this change"&&n===20;if(gate&&!ok)bad=1;
+console.log((gate?(ok?"PASS ":"FAIL "):"NOTE ")+"middle of "+n+" starts, "+k+": main "+a+", "+w+" "+b+", difference "+d+(gate?" (limit "+lim+")":""))}process.exit(bad)' "$W/log" || rc=1
 printf "import { writeFileSync } from 'node:fs';\nwriteFileSync('/tmp/card-package-loaded', '1');\nexport const limitImageMemory = () => {};\n" > "$W/marker.ts"; chmod 644 "$W/marker.ts"
 start check/worker:new "-v $W/marker.ts:$PC/src/index.ts:ro"; ok "switch off: the card package is not loaded" '! docker exec wk test -e /tmp/card-package-loaded'
 LIB=$(for p in $(docker top wk -eo pid | tail -n +2); do sudo cat /proc/$p/maps; done 2>/dev/null | grep -c "vips\|sharp"); docker top wk -eo pid,args | head -5 | cut -c1-200
