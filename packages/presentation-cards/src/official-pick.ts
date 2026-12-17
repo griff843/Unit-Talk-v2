@@ -76,7 +76,7 @@ interface TextStyle {
   tracking?: number;
   anchor?: 'middle' | 'end';
 }
-class Drawing {
+export class Drawing {
   readonly boxes: LayoutBox[] = [];
   /** Set when any text had to be cut short: the card is then refused. */
   cut = false;
@@ -139,7 +139,7 @@ class Drawing {
   }
 }
 const accented = (value: string): boolean => value.normalize('NFD') !== value;
-const picture = (
+export const picture = (
   href: string,
   x: number,
   y: number,
@@ -147,7 +147,7 @@ const picture = (
   opacity = 1,
 ): string =>
   `<image href="${href}" x="${x}" y="${y}" width="${side}" height="${side}"${opacity === 1 ? '' : ` opacity="${opacity}"`}/>`;
-const glow = (
+export const glow = (
   id: string,
   color: string,
   cx: number,
