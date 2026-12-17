@@ -3,7 +3,7 @@
 MERGE_SHA: pending merge
 
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1958
-Verified source commit: 0d23d1683ec6ff32cdcfc80184b251ba523e0b65
+Verified source commit: 39715bba83d92934a0c4fcd6f674ea22ac8bf52d
 
 Our own card on published picks, switched off. 145 files, 5502 insertions(+), 102 deletions(-), not counting anything under `docs/06_status`. 125 of those files are the 124 team logos and their list.
 
@@ -20,5 +20,7 @@ Our own card on published picks, switched off. 145 files, 5502 insertions(+), 10
 | `packages/presentation-cards/assets/teams/` | 124 team logos and the list with their checksums |
 | `Dockerfile`, `apps/worker/package.json`, `apps/worker/tsconfig.json`, `pnpm-lock.yaml` | The worker depends on the card package, and its image names the card fonts |
 | `docs/06_status/proof/WORK-2026121553/submission-to-worker.proof.ts` | One-time evidence: a real submission followed to the card |
+
+For PR 1958 only, the PM accepted the memory result over 20 starts (1 MB more than main) in place of the order's five-start rule, which the last run did not meet (12.5 MB). Decided 2026-12-16.
 
 No migration, permission, target, kill switch or text-post change.

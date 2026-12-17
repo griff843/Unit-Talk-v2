@@ -4,9 +4,10 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026121553
 Tier: T1
-result: pass, except the five-start memory rule, which needs the owner's decision before the merge
-Verified source commit: 0d23d1683ec6ff32cdcfc80184b251ba523e0b65
-Code reviewed at: 9195e3a36b0c1dec2807e4b1430fee5674072607 (the commit above only merges main into it)
+result: pass, with one exception. The five-start memory rule was not met, and the PM accepted the 20-start comparison in its place for this PR only
+Verified source commit: 39715bba83d92934a0c4fcd6f674ea22ac8bf52d
+Runs: The container, test and CI runs below were on 0d23d1683ec6ff32cdcfc80184b251ba523e0b65. The product code at 39715bba83d92934a0c4fcd6f674ea22ac8bf52d is identical: the commits after it add only main's lane records and proof files.
+Code reviewed at: 9195e3a36b0c1dec2807e4b1430fee5674072607 (the commits after it only merge main)
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1958
 Hosted staging: NOT RUN (runs on `main` after the merge)
 Deploy: NOT RUN
@@ -25,12 +26,12 @@ Cards switched on anywhere: NO
 - [x] In the built worker image at its real limits, every sample gets its card in time, and at least 20% of memory stays free.
 - [x] All four service images build and grow by far less than the agreed 40 MB.
 - [x] Switched off, the worker starts as fast as on main: 22 ms apart over 20 starts.
-- [ ] **The order's memory rule, five starts each, is not met in the last run.** See "Switched off, against main". It needs the owner's decision before the merge.
+- [ ] **The order's memory rule, five starts each, is not met in the last run.** See "Switched off, against main". For PR 1958 only, the PM accepted the memory result over 20 starts (1 MB more than main) in place of the order's five-start rule, which the last run did not meet (12.5 MB). Decided 2026-12-16.
 - [ ] **Not proven here:** that Discord accepts the edit and how it looks there, and anything against the real database.
 
 ## EVIDENCE:
 
-The container run and the test run were on throwaway branches that are not merged. Each held the verified commit plus only its check files.
+The container run and the test run were on throwaway branches that are not merged. Each held 0d23d1683ec6ff32cdcfc80184b251ba523e0b65 plus only its check files.
 
 ### Built images, at the worker's real limits
 
@@ -103,7 +104,9 @@ NOTE middle of 20 starts, own memory, MB: main 63.7, main again 66.65, differenc
 NOTE middle of 20 starts, total memory, MB: main 70.5, main again 73.5, difference 3
 ```
 
-Over 20 starts each, the middle results are 1 MB apart. Lines marked PASS use that 20-start comparison, which is wider than the order's. It does not replace the order's rule.
+Over 20 starts each, the middle results are 1 MB apart. Lines marked PASS use that 20-start comparison, which is wider than the order's.
+
+**Exception, not a pass.** For PR 1958 only, the PM accepted the memory result over 20 starts (1 MB more than main) in place of the order's five-start rule, which the last run did not meet (12.5 MB). Decided 2026-12-16.
 
 Every comparison made, middle of the first five starts, own memory in MB:
 
@@ -161,7 +164,7 @@ PASS participantResolution changed on the way: 2 test(s) fail
 
 ### Full static check
 
-PR CI, on the verified commit: https://github.com/griff843/Unit-Talk-v2/actions/runs/49959756932
+PR CI, on 0d23d1683ec6ff32cdcfc80184b251ba523e0b65: https://github.com/griff843/Unit-Talk-v2/actions/runs/49959756932
 
 ```text
 $ pnpm verify
@@ -194,7 +197,7 @@ Both refusals were test 3 in `apps/ingestor/src/ingest-league-timeout.test.ts`, 
 
 ## Verification
 
-The commands and their output are above. **Not run locally:** `pnpm verify`, `pnpm test` and `pnpm test:db`. PR CI ran `pnpm verify` and the temporary-database suites on the verified commit.
+The commands and their output are above. **Not run locally:** `pnpm verify`, `pnpm test` and `pnpm test:db`. PR CI ran `pnpm verify` and the temporary-database suites on 0d23d1683ec6ff32cdcfc80184b251ba523e0b65.
 
 ## Runtime Verification
 

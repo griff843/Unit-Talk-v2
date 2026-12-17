@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1958",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "0d23d1683ec6ff32cdcfc80184b251ba523e0b65",
+    "verified_source_sha": "39715bba83d92934a0c4fcd6f674ea22ac8bf52d",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -100,7 +100,8 @@
       "last_run_main_against_itself_mb": 11.4,
       "met": false,
       "middle_of_20_starts_difference_mb": 1,
-      "needs": "owner decision before merge"
+      "exception": "For PR 1958 only, the PM accepted the memory result over 20 starts (1 MB more than main) in place of the order's five-start rule, which the last run did not meet (12.5 MB). Decided 2026-12-16.",
+      "decided_by": "PM"
     },
     "ci_run": {
       "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49959756932",
@@ -118,5 +119,9 @@
     "hosted_staging": "NOT RUN. Runs on main after the merge.",
     "discord": "NOT RUN. Nothing was posted."
   },
-  "generated_at": "2026-12-17T03:49:56.202Z"
+  "generated_at": "2026-12-17T03:49:56.202Z",
+  "tested_commit": {
+    "sha": "0d23d1683ec6ff32cdcfc80184b251ba523e0b65",
+    "note": "The container, test and CI runs below were on 0d23d1683ec6ff32cdcfc80184b251ba523e0b65. The product code at 39715bba83d92934a0c4fcd6f674ea22ac8bf52d is identical: the commits after it add only main's lane records and proof files."
+  }
 }
