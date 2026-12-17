@@ -44,11 +44,6 @@ export const PICK_CARD_LIMITS = {
 /** The longest this step can hold a cycle, for the loop watchdog's startup check. */
 export const PICK_CARD_CYCLE_MS = 40_000;
 
-/** Off unless the value is exactly `true`. */
-export function pickCardsEnabled(env: NodeJS.ProcessEnv): boolean {
-  return env['UNIT_TALK_PICK_CARDS_ENABLED'] === 'true';
-}
-
 export interface PickCardOptions {
   repositories: Pick<RepositoryBundle, 'participants' | 'referenceData' | 'killSwitch'>;
   botToken: string;
