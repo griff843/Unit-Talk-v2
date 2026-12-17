@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121580
 
-MERGE_SHA: pending merge
+MERGE_SHA: a46be2f46b923d692118186f60d3ae84278e78e0
 ASSERTIONS: 10
 EVIDENCE: docs/06_status/proof/WORK-2026121580/verification.md, docs/06_status/proof/WORK-2026121580/diff-summary.md, docs/06_status/proof/WORK-2026121580/runtime-health.json, docs/06_status/proof/WORK-2026121580/evidence.json
 
@@ -75,5 +75,5 @@ Database evidence is the CI run above on cdab973b6e2522e061383af2f3a09d2cc1d69d3
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `a46be2f46b923d692118186f60d3ae84278e78e0`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1963

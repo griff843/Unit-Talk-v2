@@ -23,5 +23,5 @@ No migration, data change, deploy, or Discord command registration.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: a46be2f46b923d692118186f60d3ae84278e78e0
 Verified source commit: cdab973b6e2522e061383af2f3a09d2cc1d69d36
