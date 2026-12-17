@@ -1,0 +1,122 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121553",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1958,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1958",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "0d23d1683ec6ff32cdcfc80184b251ba523e0b65",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    }
+  },
+  "source_sha256": {
+    "Dockerfile": "35beb5efe058c29075980c22d7659c853b266f916eee2615861156ec3df7e52b",
+    "apps/worker/package.json": "7a7c91bff6e36297512b4b223a79b49a9e3981f947ee52035f671385929d8288",
+    "apps/worker/src/index.ts": "146651bd178a681f252f150d68f374ffbc53efae569927864047e6bf9e6c3513",
+    "apps/worker/src/pick-card-cases.ts": "0acbaa99e9fc503db63178a2971dac4c17ac8a9920bec307a89f3dc5bcccb7e2",
+    "apps/worker/src/pick-card-preview.ts": "232e4c8906badec0ade01aae0a7cbdc919b82953c7da5668f127bd1d2da2387d",
+    "apps/worker/src/pick-card.ts": "5284c10074dc5e31323830f8f9f0bea4a489256a4bbdf42ad40b86bab956d396",
+    "apps/worker/src/runner.ts": "5ba4cfc194d88e9500e93fbf8525357b6e86b2f9bbdb16f33cd4bad8d74c4b00",
+    "apps/worker/src/worker-runtime.test.ts": "010283b45b447e9fc3c9276174a7a7fb0ac97a28b2e3be6625795becb34977c0",
+    "apps/worker/tsconfig.json": "31ab91d2481957b6dffada0ae75911a26f07d525f9d4b38acae2d49948d8d9c2",
+    "docs/06_status/proof/WORK-2026121553/submission-to-worker.proof.ts": "7046027838862879905c305d503967edd09850c914489d98e6ba40250fb6af99",
+    "packages/presentation-cards/assets/teams/team-logos.json": "975a51192191de142084b40460820e772f05b011926c305356afef99778a12bd",
+    "packages/presentation-cards/src/asset.test.ts": "fed434b0957caed039f984ebaead1972e1ec5bb533bcd335603f2834dfa5a09d",
+    "packages/presentation-cards/src/asset.ts": "c85127d1a5002be7327542425dc61a642597be994b2ee2dc77412512dd885f3c",
+    "packages/presentation-cards/src/index.ts": "582725e4bc993f8992473075a40376c191f5082132843472f8bbae4b861a95b8",
+    "packages/presentation-cards/src/official-pick-samples.ts": "7d9f19440a7c6a127e052dbd87505d1087f15eff0cdf6d4a58b223078b6c81e3",
+    "packages/presentation-cards/src/official-pick.test.ts": "aedc2f02613c2cdc7129857b93a9d987f4979bab4669588601d4637c12081db7",
+    "packages/presentation-cards/src/official-pick.ts": "84fc9a05f2baf9c7eb10603782d0fd56a6ba90c790e521ecee81e284fe1be8f7",
+    "packages/presentation-cards/src/render.ts": "eef1598c98ddef1b664de6e3deb4258fb83e6d1cda40b9f5e28b8c386fe2eeb8",
+    "packages/presentation-cards/src/team-logos.test.ts": "a485b7b0ab2638ccd586129d71e28dc4e9e35f16374a02a1d3a5ff34166c89ad",
+    "packages/presentation-cards/src/team-logos.ts": "bca7a26447d5b58926ae299f1938340b6b33871576d8870be8c803486cd0af4d",
+    "packages/presentation-cards/src/types.ts": "6ab7df2c2bdec68088cacea96333b1bd33b5cbc4803112dc15385839d9f86555",
+    "pnpm-lock.yaml": "730794a27ef26ef6496f4ce4b2a73cf0d8268e6f4cbd7c031f443bf749be6888"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "0d23d1683ec6ff32cdcfc80184b251ba523e0b65",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49959756932",
+    "note": "Run by PR CI. Not run locally.",
+    "focused_tests": [
+      {
+        "suite": "submission-to-worker.proof.ts",
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/worker/src/pick-card-cases.ts and packages/presentation-cards/src tests",
+        "tests": 154,
+        "pass": 154,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "mutation": {
+      "breaks": 30,
+      "caught": 30,
+      "run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49965002785"
+    }
+  },
+  "runtime_proof": {
+    "target": "built worker image on a GitHub runner with stand-ins for Discord, photos and the database (run 49965002527), not staging or production",
+    "queries": [
+      {
+        "target": "built worker image on a GitHub runner with stand-ins for Discord, photos and the database (run 49965002527), not staging or production",
+        "query": "cards added, drawing times and peak memory for every sample at 256 MB and a quarter of a core"
+      },
+      {
+        "target": "built worker image on a GitHub runner with stand-ins for Discord, photos and the database (run 49965002527), not staging or production",
+        "query": "memory and start time of the switched-off worker against main, and main against itself"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49959756932), not staging or production",
+        "query": "every live suite in the fresh-install and upgrade jobs"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "built worker image on a GitHub runner with stand-ins for Discord, photos and the database (run 49965002527), not staging or production",
+        "table": "worker processes that loaded the image library (not a database table)",
+        "filter": "switch off",
+        "count": 0,
+        "source": "the job log"
+      }
+    ],
+    "switch_off_memory": {
+      "order_rule": "middle of five starts at most 5 MB above main",
+      "last_run_difference_mb": 12.5,
+      "last_run_main_against_itself_mb": 11.4,
+      "met": false,
+      "middle_of_20_starts_difference_mb": 1,
+      "needs": "owner decision before merge"
+    },
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49959756932",
+      "event": "pull_request",
+      "head_sha": "0d23d1683ec6ff32cdcfc80184b251ba523e0b65",
+      "job": [
+        "Fresh install + live suites",
+        "Upgrade from production schema + live suites"
+      ],
+      "all_suites": {
+        "fresh": "37 gated suites, all pass",
+        "upgrade": "37 gated suites, all pass"
+      }
+    },
+    "hosted_staging": "NOT RUN. Runs on main after the merge.",
+    "discord": "NOT RUN. Nothing was posted."
+  },
+  "generated_at": "2026-12-17T03:49:56.202Z"
+}
