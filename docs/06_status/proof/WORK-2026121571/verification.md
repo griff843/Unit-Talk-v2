@@ -5,8 +5,8 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121571
 Tier: T3
 result: pass
-Verified source commit: acb13dfaa763d3b90d8e6e05790c583d3abdff1c
-Full test suite: NOT RUN on this commit before the PR (runs in PR CI)
+Verified source commit: 807749ae2a4897cd5a455b61a9a4a75b97e8ebe6
+Full test suite: PASS in PR CI run 49954889484, on head 645dda1bfa4d6f3911726a0cd77e74bccefdad0e, before the branch was levelled with main. It runs again on this head.
 
 ## ASSERTIONS:
 
@@ -15,9 +15,9 @@ Full test suite: NOT RUN on this commit before the PR (runs in PR CI)
 - [x] 3. With the healthy league held up for 400 ms, the old test fails and the new one passes. Measured by the author.
 - [x] 4. Five faults put into the collector on purpose each make the file fail, not hang. Measured by the author.
 - [x] 5. The same tests run as before, and none is newly skipped. The two skips are the live database tests, which don't run locally.
-- [ ] 6. Both live database tests in `sgo-usage-budget.test.ts` run and pass in the PR's two database jobs.
+- [x] 6. Both live database tests in `sgo-usage-budget.test.ts` run and pass in the PR's two database jobs.
 - [x] 7. Only the seven test files change under `apps/`, and `lane:check` passes for hygiene.
-- [ ] 8. Type-check, eslint and `pnpm verify` pass in PR CI.
+- [x] 8. Type-check, eslint and `pnpm verify` pass in PR CI.
 
 ## EVIDENCE:
 
@@ -69,7 +69,13 @@ Without the patch, the same run left 299 files.
 
 ### The live database tests in CI
 
-To be added from this PR's CI before the merge.
+From CI run 49954889484 on head 645dda1bfa4d6f3911726a0cd77e74bccefdad0e. The branch was levelled with main afterwards, which brought in WORK-2026121557 and changed none of the seven files. CI runs again on the new head.
+
+```text
+[ephemeral-proof] fresh pass        apps/ingestor/src/sgo-usage-budget.test.ts (106/106, 3s)
+[ephemeral-proof] upgrade pass        apps/ingestor/src/sgo-usage-budget.test.ts (106/106, 4s)
+verify: success
+```
 
 ### Independent review
 
@@ -87,17 +93,17 @@ rc=0
 
 npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
 Verdict: PASS
-Changed files: 10
+Changed files: 13
 Rules matched: ingestor-provider
 ```
 
 ## Verification
 
-The commands and their output are above. **Not run locally:** `pnpm verify` and `pnpm test`. PR CI runs `pnpm verify` on the PR head.
+The commands and their output are above. **Not run locally on this commit:** `pnpm verify` and `pnpm test`. PR CI runs `pnpm verify` on the PR head.
 
 ## Runtime Verification
 
-None, on acb13dfaa763d3b90d8e6e05790c583d3abdff1c. Only tests change. Nothing was deployed, and no staging or production database was read or changed.
+None, on 807749ae2a4897cd5a455b61a9a4a75b97e8ebe6. Only tests change. Nothing was deployed, and no staging or production database was read or changed.
 
 ## Merge SHA Binding
 
