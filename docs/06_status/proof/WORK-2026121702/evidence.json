@@ -1,0 +1,97 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121702",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "3537fba7642739b40283f0c2dc3903e500a3ba00",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "pr_number": 1967,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1967",
+  "generated_at": "2026-12-17T20:58:00.595461+00:00",
+  "source_sha256": {
+    "apps/command-center/src/app/page.tsx": "35b37758a25e69b08ba42256b2ea971479b846a78dd6807dca45de82ff822718",
+    "apps/command-center/src/lib/data/operations-home.ts": "415442a2a8b23e048f0490a47f891efb78c4cfea691a863dd3ceb10f3df8ca0d",
+    "apps/command-center/src/lib/operations-home-model.ts": "965d8d4eb07b3bfd7ef4be3af6653f663ee19993209e2c9e023680781ef9133e",
+    "apps/command-center/src/lib/operations-home-model.test.ts": "03e9ea96044a4f287ec5d1dde061315f9623998a66253eb2edf26b96c0d530a2",
+    "apps/command-center/e2e/recovery/overview-truth.spec.ts": "3905a9db10a1e6dae6f49b95887fcf9e14cd48ee6cecef6867051a48ef96f43f"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "3537fba7642739b40283f0c2dc3903e500a3ba00",
+    "command": "pnpm verify:static",
+    "ci": {
+      "run_id": 50146000339,
+      "job_id": 154632689842,
+      "conclusion": "success"
+    },
+    "local_command_center_tests": {
+      "pass": 779,
+      "fail": 0,
+      "skipped": 0
+    },
+    "local_staging_smoke": {
+      "pass": 9,
+      "fail": 0,
+      "skipped": 0
+    },
+    "local_full_verify": {
+      "status": "stopped",
+      "reason": "The existing WORK-2026103007 cross-process staging fixture requires CI_FIXTURE_RUN_ID."
+    }
+  },
+  "runtime_proof": {
+    "kind": "authenticated-loopback-browser",
+    "environment": "disposable synthetic fixture",
+    "source_commit": "8b0492e2b",
+    "observed": "The later source change restored only the unauthenticated refusal title.",
+    "queries": [
+      {
+        "surface": "governed pick count",
+        "fixture": "HEAD /rest/v1/picks",
+        "result": "Exact count displayed."
+      },
+      {
+        "surface": "operator outbox",
+        "fixture": "GET /rest/v1/distribution_outbox",
+        "result": "No unsent operator delivery records displayed."
+      },
+      {
+        "surface": "runtime API",
+        "fixture": "GET /runtime-unavailable/health",
+        "result": "Unknown displayed while operator counts remained available."
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "Synthetic governed picks exposed by the count fixture",
+        "count": 31
+      },
+      {
+        "population": "Synthetic unsent operator delivery rows",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "pass": 1,
+      "fail": 0,
+      "viewports": [
+        "desktop",
+        "390x844"
+      ]
+    },
+    "ci_disposable_database": {
+      "run_id": 50146000339,
+      "upgrade_live_job": 154630670095,
+      "fresh_live_job": 154630670776,
+      "cancellation_job": 154630670672,
+      "migration_mutation_job": 154630670909,
+      "conclusion": "success"
+    }
+  }
+}

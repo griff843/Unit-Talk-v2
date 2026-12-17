@@ -4,8 +4,8 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026121702
 Tier: T2
-Execution SHA: 0a1f1e4cc5bd6ca01641b882b8d037c580b529ad
-result: fail
+Execution SHA: 3537fba7642739b40283f0c2dc3903e500a3ba00
+result: pass
 
 ## ASSERTIONS:
 
@@ -37,7 +37,21 @@ Local static verification passed, including 779 Command Center tests.
 Approved staging target confirmed. Database smoke: 9 passed, 0 failed, 0 skipped.
 Local full verification stopped in the unchanged WORK-2026103007 human-capper delivery proof.
 AssertionError: CI_FIXTURE_RUN_ID is required for cross-process fixture identity.
-The GitHub workflow supplies this identifier to the shared staging fixture chain.
+The GitHub workflow supplied a run-scoped fixture ID on its disposable databases.
+
+$ pnpm type-check
+PASS as part of local static verification on the application commit.
+
+$ pnpm test
+PASS as part of local static verification. Command Center reported 779 passed, 0 failed, 0 skipped.
+
+$ pnpm test:db
+Approved staging smoke ran as part of local verify. 9 passed, 0 failed, 0 skipped.
+
+GitHub CI run 50146000339 on 3537fba7642739b40283f0c2dc3903e500a3ba00:
+- Required verify job passed.
+- Fresh install and production-schema upgrade live suites passed on disposable databases.
+- Cancellation recovery and migration mutation passed.
 ```
 
 ## Verification
@@ -47,3 +61,4 @@ The first full attempt found a mismatch with the existing unauthenticated Home r
 ## Merge SHA Binding
 
 Merge SHA: pending merge
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1967

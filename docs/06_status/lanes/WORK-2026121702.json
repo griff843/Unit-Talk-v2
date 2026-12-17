@@ -8,7 +8,7 @@
   "branch": "codex/work-2026121702-operations-home",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1967",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026121702.md",
@@ -25,9 +25,9 @@
     "docs/06_status/proof/WORK-2026121702/verification.md",
     "docs/06_status/proof/WORK-2026121702/model-routing.json"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-17T19:29:47.967Z",
-  "heartbeat_at": "2026-12-17T19:29:47.967Z",
+  "heartbeat_at": "2026-12-17T20:07:17.972Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026121702-operations-home.json",
