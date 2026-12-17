@@ -5,7 +5,7 @@ import {
   PICK_UNITS_MIN,
   PICK_UNITS_RULE,
   PICK_UNITS_STEP,
-} from '@unit-talk/contracts';
+} from '@unit-talk/contracts/submission';
 import {
   getMarketTypeFamily,
   MARKET_TYPE_IDS,

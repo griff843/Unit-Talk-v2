@@ -3,7 +3,7 @@
  * This is the validation layer for the live browser submit surface.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test, { describe } from 'node:test';
 import { PICK_UNITS_MAX, PICK_UNITS_MIN, PICK_UNITS_STEP } from '@unit-talk/contracts';
@@ -672,5 +672,37 @@ describe('units bounds come from the shared rule', () => {
       'utf8',
     );
     assert.doesNotMatch(form, /const UNITS_PRESETS/u);
+  });
+});
+
+describe('next build can bundle what the app imports at runtime', () => {
+  // The @unit-talk/contracts barrel re-exports server code (node:crypto in picks.ts)
+  // and uses NodeNext `.js` specifiers, so a runtime import of it breaks `next build`
+  // (the deploy's build-nextjs job). Type-only imports are erased and are fine; runtime
+  // values come from a subpath export such as @unit-talk/contracts/submission.
+  test('no runtime import of the @unit-talk/contracts barrel in app code', () => {
+    const appRoot = fileURLToPath(new URL('..', import.meta.url));
+    const sources: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+        const full = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(?:ts|tsx)$/u.test(entry.name)) sources.push(full);
+      }
+    };
+    for (const dir of ['app', 'lib', 'components']) walk(`${appRoot}/${dir}`);
+    sources.push(`${appRoot}/auth.ts`);
+    assert.ok(sources.some((file) => file.endsWith('/lib/form-schema.ts')), 'form-schema.ts not scanned');
+
+    const offenders: string[] = [];
+    for (const file of sources) {
+      const source = readFileSync(file, 'utf8');
+      const imports = source.matchAll(/^import\s+([^;]*?)\s+from\s+['"]@unit-talk\/contracts['"]/gmu);
+      for (const match of imports) {
+        if (!/^type\s/u.test(match[1])) offenders.push(file.slice(appRoot.length));
+      }
+    }
+    assert.deepEqual(offenders, [], `runtime import of the @unit-talk/contracts barrel: ${offenders.join(', ')}`);
   });
 });
