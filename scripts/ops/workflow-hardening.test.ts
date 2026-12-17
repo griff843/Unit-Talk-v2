@@ -3948,7 +3948,11 @@ function runConfigured(
   const result = spawnSync(HOOK_SHELL, ['-c', command], {
     cwd: opts.cwd, env, input: opts.payload ?? '{}', encoding: 'utf8', timeout: 60_000,
   });
-  assert.equal(result.error, undefined, `spawning ${HOOK_SHELL} failed: ${String(result.error)}`);
+  // A guard may refuse before it has read its input. Writing the rest then ends in EPIPE,
+  // or EOF on Windows, but its answer stands.
+  const code = (result.error as NodeJS.ErrnoException | undefined)?.code ?? '';
+  const early = ['EPIPE', 'EOF'].includes(code) && result.status !== null;
+  if (!early) assert.equal(result.error, undefined, `spawning ${HOOK_SHELL} failed: ${String(result.error)}`);
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
