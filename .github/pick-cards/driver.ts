@@ -34,7 +34,7 @@ setInterval(() => {}, 1000);
 for (let i = 0; i < 3; i++) { await cycle(); await sleep(5000); }
 console.log('IDLE', JSON.stringify(mem()));
 const { readFile } = await import('node:fs/promises');
-const ids = JSON.parse(await readFile('/in/queue.json', 'utf8')) as { id: string; payload: any }[];
+const ids = (JSON.parse(await readFile('/in/queue.json', 'utf8')) as { id: string; payload: any }[]).filter((x) => !process.env.ONLY || x.id === process.env.ONLY);
 for (const key of JSON.parse(await readFile('/in/team-keys.json', 'utf8')) as string[])
   participants.set(`team:${key}`, { id: `team:${key}`, participant_type: 'team', sport: key.split('_').pop(), external_id: key });
 let message = 1e6, failed = 0;
