@@ -3910,3 +3910,330 @@ test.after(() => {
   fs.rmSync(PYTHON_STUBS, { recursive: true, force: true });
   fs.rmSync(NODE_STUB, { recursive: true, force: true });
 });
+
+// ---------------------------------------------------------------------------
+// WORK-2026121557 — the safety hooks always run, and refuse when they can't.
+//
+// Claude Code treats a hook command that exits with anything except 2 as a hook
+// that failed, and lets the call go ahead. A relative script path fails that way
+// (127) from any folder outside the repository root. These tests run the exact
+// commands in .claude/settings.json through a shell, as Claude Code does.
+// ---------------------------------------------------------------------------
+
+interface HookEntry { type: string; command: string; timeout?: number }
+const hookSettings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'settings.json'), 'utf8')) as {
+  hooks: Record<string, Array<{ matcher?: string; hooks: HookEntry[] }>>;
+};
+const hookEntries = Object.entries(hookSettings.hooks).flatMap(([event, groups]) =>
+  groups.flatMap((group) => group.hooks.map((hook) => ({ event, ...hook }))),
+);
+const GUARDS = ['bash-safety-guard.sh', 'pre-proof-validator.sh', 'tier-c-path-guard.sh', 'agent-os-git-guard.mjs'];
+const hookEntry = (name: string) => {
+  const found = hookEntries.filter((entry) => entry.command.includes(name));
+  assert.equal(found.length, 1, `${name} must be configured exactly once`);
+  return found[0]!;
+};
+
+// Claude Code runs a hook command with sh, or with Git Bash on Windows.
+const HOOK_SHELL = process.platform === 'win32' ? 'bash' : 'sh';
+
+function runConfigured(
+  command: string,
+  opts: { project: string | null; cwd: string; payload?: string; path?: string },
+): { status: number | null; stdout: string; stderr: string } {
+  const env = envWithPathPrefix(null);
+  if (opts.project === null) delete env['CLAUDE_PROJECT_DIR'];
+  else env['CLAUDE_PROJECT_DIR'] = opts.project;
+  if (opts.path !== undefined) env['PATH'] = opts.path;
+  const result = spawnSync(HOOK_SHELL, ['-c', command], {
+    cwd: opts.cwd, env, input: opts.payload ?? '{}', encoding: 'utf8', timeout: 60_000,
+  });
+  // A guard may refuse before it has read its input. Writing the rest then ends in EPIPE,
+  // or EOF on Windows, but its answer stands.
+  const code = (result.error as NodeJS.ErrnoException | undefined)?.code ?? '';
+  const early = ['EPIPE', 'EOF'].includes(code) && result.status !== null;
+  if (!early) assert.equal(result.error, undefined, `spawning ${HOOK_SHELL} failed: ${String(result.error)}`);
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+// A committed project with its own copy of .claude, in a folder with a space in its name.
+function makeHookProject(): string {
+  const repo = makeRepo();
+  const project = `${repo} project`;
+  fs.renameSync(repo, project);
+  fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+  fs.cpSync(HOOKS_DIR, path.join(project, '.claude', 'hooks'), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, '.claude', 'settings.json'), path.join(project, '.claude', 'settings.json'));
+  for (const args of [['add', '-A'], ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'hooks']]) {
+    const r = spawnSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: project, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  return project;
+}
+
+function withFolders(body: (folders: { project: string; unrelated: string }) => void): void {
+  const project = makeHookProject();
+  const unrelated = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-unrelated-'));
+  try {
+    body({ project, unrelated });
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(unrelated, { recursive: true, force: true });
+  }
+}
+
+test('hooks: every command starts its script by absolute path, and every guard keeps its time limit', () => {
+  for (const { event, command } of hookEntries) {
+    assert.match(command, /CLAUDE_PROJECT_DIR/, `${event}: ${command}`);
+    // The Stop hooks already enter the project folder themselves.
+    if (event === 'Stop') continue;
+    assert.doesNotMatch(command, /(^|\s)(bash|node) "?\.claude\//, `${event}: relative path in ${command}`);
+    assert.doesNotMatch(command, /\bcd\b/, `${event} must keep the current folder`);
+  }
+  for (const name of GUARDS) {
+    const entry = hookEntry(name);
+    const inner = Number(entry.command.match(/timeout -k 2 (\d+) /)?.[1]);
+    assert.ok(inner > 0 && entry.timeout !== undefined && inner + 10 <= entry.timeout, `${name}: ${inner} against ${entry.timeout}`);
+  }
+});
+
+test('hooks: each guard gives the same answer from any folder', () => {
+  withFolders(({ project, unrelated }) => {
+    const subfolder = path.join(project, 'docs');
+    fs.mkdirSync(subfolder);
+    const worktree = path.join(unrelated, 'lane');
+    const added = spawnSync('git', ['worktree', 'add', '-q', '-b', 'lane', worktree], { cwd: project, encoding: 'utf8' });
+    assert.equal(added.status, 0, added.stderr);
+    const cases: Record<string, { deny: string; allow: string }> = {
+      'bash-safety-guard.sh': { deny: bashPayload('git reset --hard HEAD'), allow: bashPayload('ls -la') },
+      'pre-proof-validator.sh': {
+        deny: bashPayload('git -C /hook-test-no-such-folder commit -m x'),
+        allow: bashPayload('ls -la'),
+      },
+      'agent-os-git-guard.mjs': { deny: bashPayload('git push --force origin topic'), allow: bashPayload('git status') },
+      'tier-c-path-guard.sh': {
+        deny: editPayload(path.join(project, 'supabase', 'migrations', 'x.sql')),
+        allow: editPayload(path.join(project, 'README.md')),
+      },
+    };
+    for (const cwd of [project, subfolder, worktree, unrelated]) {
+      for (const name of GUARDS) {
+        const { command } = hookEntry(name);
+        const denied = runConfigured(command, { project, cwd, payload: cases[name]!.deny });
+        assert.equal(denied.status, DENY, `${name} from ${cwd}: ${denied.stderr}`);
+        // An ordinary refusal shows the guard's own reason and nothing about repair.
+        assert.notEqual(denied.stderr.trim(), '');
+        assert.doesNotMatch(denied.stderr, /GUARD DID NOT RUN|restore --source/);
+        const allowed = runConfigured(command, { project, cwd, payload: cases[name]!.allow });
+        assert.equal(allowed.status, ALLOW, `${name} from ${cwd}: ${allowed.stderr}`);
+      }
+    }
+  });
+});
+
+test('hooks: the proof and push guards check the repository of the current folder, not the project', () => {
+  withFolders(({ project }) => {
+    const other = makeRepo();
+    try {
+      const proof = hookEntry('pre-proof-validator.sh').command;
+      const commit = bashPayload('git commit -m x');
+      stage(other, 'docs/06_status/proof/WORK-2099010101/verification.md', 'too small\n');
+      assert.equal(runConfigured(proof, { project, cwd: other, payload: commit }).status, DENY, 'bad proof in the current folder');
+      assert.equal(runConfigured(proof, { project, cwd: project, payload: commit }).status, ALLOW, 'the project itself has none');
+
+      const push = hookEntry('agent-os-git-guard.mjs').command;
+      const checkout = spawnSync('git', ['checkout', '-q', '-b', 'topic'], { cwd: other, encoding: 'utf8' });
+      assert.equal(checkout.status, 0, checkout.stderr);
+      // The payload names no folder, so the guard can only use the one it was started in.
+      const from = (cwd: string) => runConfigured(push, { project, cwd, payload: bashPayload('git push') }).status;
+      assert.equal(from(other), ALLOW, 'a topic branch in the current folder');
+      assert.equal(from(project), DENY, 'main in the current folder');
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+});
+
+// A PATH with the tools the hook command needs, and no node.
+function pathWithoutNode(dir: string): string {
+  if (process.platform === 'win32') {
+    return (envWithPathPrefix(null)['PATH'] ?? '').split(path.delimiter)
+      .filter((entry) => entry && !fs.existsSync(path.join(entry, 'node.exe')) && !fs.existsSync(path.join(entry, 'node')))
+      .join(path.delimiter);
+  }
+  for (const tool of ['sh', 'bash', 'timeout', 'cat', 'dirname', 'grep', 'git']) {
+    const real = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
+    assert.notEqual(real, '', `${tool} is needed for this test`);
+    fs.symlinkSync(real, path.join(dir, tool));
+  }
+  return dir;
+}
+
+test('hooks: a guard that cannot run refuses the call, names itself and says what to do', () => {
+  withFolders(({ project, unrelated }) => {
+    const tools = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-tools-'));
+    try {
+      const noNode = pathWithoutNode(tools);
+      for (const name of GUARDS) {
+        const { command } = hookEntry(name);
+        const script = path.join(project, '.claude', 'hooks', name);
+        const original = fs.readFileSync(script, 'utf8');
+        const refused = (
+          label: string,
+          text: RegExp,
+          opts: { project?: string | null; path?: string } = {},
+          run = command,
+        ) => {
+          const r = runConfigured(run, { project, cwd: unrelated, payload: bashPayload('ls -la'), ...opts });
+          assert.equal(r.status, DENY, `${name}, ${label}: ${r.stderr}`);
+          assert.ok(r.stderr.includes(`GUARD DID NOT RUN: ${name}. This call was refused.`), `${name}, ${label}: ${r.stderr}`);
+          assert.match(r.stderr, text, `${name}, ${label}`);
+          return r.stderr;
+        };
+
+        for (const empty of [null, '']) {
+          const text = refused('empty project folder', /Restart the session from the project folder/, { project: empty });
+          assert.doesNotMatch(text, /restore --source/);
+        }
+        refused('no node', /Node isn't on the path/, { path: noNode });
+
+        fs.rmSync(script);
+        refused('script missing', /To restore only that file/);
+
+        const fake = (shellCode: string, nodeCode: string) =>
+          fs.writeFileSync(script, name.endsWith('.mjs') ? nodeCode : shellCode);
+        fake('echo "broken inside" >&2\nexit 1\n', 'console.error("broken inside"); process.exit(1);\n');
+        const failed = refused('unexpected exit code', /It ended with code 1\./);
+        assert.match(failed, /broken inside/);
+        assert.doesNotMatch(failed, /restore --source/);
+
+        fake('node -e "setTimeout(() => {}, 20000)"\n', 'setTimeout(() => {}, 20000);\n');
+        const shorter = command.replace('timeout -k 2 30 ', 'timeout -k 2 1 ');
+        assert.notEqual(shorter, command);
+        const started = Date.now();
+        refused('time limit', /reached its 30-second limit/, {}, shorter);
+        assert.ok(Date.now() - started < 12_000, `${name}: the limit must end a hung guard`);
+        fs.writeFileSync(script, original);
+      }
+      // A missing helper is named too, not only the guard's own script.
+      fs.rmSync(path.join(project, '.claude', 'hooks', 'hook-input.mjs'));
+      const helper = runConfigured(hookEntry('tier-c-path-guard.sh').command, { project, cwd: unrelated });
+      assert.equal(helper.status, DENY);
+      assert.match(helper.stderr, /\.claude\/hooks\/hook-input\.mjs is missing/);
+    } finally {
+      fs.rmSync(tools, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hooks: the printed restore command brings back one file and leaves other unsaved edits alone', () => {
+  withFolders(({ project, unrelated }) => {
+    const missing = path.join(project, '.claude', 'hooks', 'bash-safety-guard.sh');
+    const edited = path.join(project, '.claude', 'hooks', 'tier-c-path-guard.sh');
+    const before = fs.readFileSync(missing, 'utf8');
+    fs.rmSync(missing);
+    fs.appendFileSync(edited, '# unsaved edit\n');
+    const { command } = hookEntry('bash-safety-guard.sh');
+    const refusal = runConfigured(command, { project, cwd: unrelated, payload: bashPayload('ls') }).stderr;
+    const printed = refusal.match(/ordinary terminal: (git .*\S)\s*$/m)?.[1];
+    assert.ok(printed, `a restore command must be printed: ${refusal}`);
+    const terminals: Array<[string, string[]]> = process.platform === 'win32'
+      ? [['powershell', ['-NoProfile', '-Command', printed]], ['bash', ['-c', printed]]]
+      : [['sh', ['-c', printed]]];
+    for (const [shell, args] of terminals) {
+      fs.rmSync(missing, { force: true });
+      const r = spawnSync(shell, args, { cwd: unrelated, encoding: 'utf8' });
+      assert.equal(r.status, 0, `${shell}: ${r.stderr}`);
+      assert.equal(fs.readFileSync(missing, 'utf8').replace(/\r/g, ''), before.replace(/\r/g, ''));
+      assert.match(fs.readFileSync(edited, 'utf8'), /# unsaved edit\n$/);
+    }
+    assert.equal(runConfigured(command, { project, cwd: unrelated, payload: bashPayload('ls') }).status, ALLOW);
+  });
+});
+
+test('hooks: a failing reminder never blocks', () => {
+  withFolders(({ project, unrelated }) => {
+    for (const name of ['session-start.sh', 'commit-msg-linear-check.sh', 'post-compact-reinjector.sh']) {
+      const { command } = hookEntry(name);
+      const script = path.join(project, '.claude', 'hooks', name);
+      fs.writeFileSync(script, 'exit 2\n');
+      assert.equal(runConfigured(command, { project, cwd: unrelated }).status, 0, `${name} ending with 2`);
+      fs.rmSync(script);
+      assert.equal(runConfigured(command, { project, cwd: unrelated }).status, 0, `${name} missing`);
+      assert.equal(runConfigured(command, { project: null, cwd: unrelated }).status, 0, `${name} without a project folder`);
+    }
+  });
+});
+
+test('hooks: the two state reminders read the project from an unrelated folder', () => {
+  withFolders(({ project, unrelated }) => {
+    const write = (rel: string, content: string) => {
+      const file = path.join(project, ...rel.split('/'));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+    };
+    write('docs/05_operations/STANDING_GUARDRAILS.md', '[2099-01-01] a guardrail with "quotes" — test\n');
+    write(
+      'docs/06_status/lanes/WORK-2099010101.json',
+      JSON.stringify({ issue_id: 'WORK-2099010101', status: 'in_progress', branch: 'claude/work-2099010101-x' }),
+    );
+    const message = (name: string) => {
+      // python3 is a stub that fails, as it can be on Windows: the reminders must not need it.
+      const r = runConfigured(hookEntry(name).command, {
+        project, cwd: unrelated, path: envWithPathPrefix(PYTHON_STUBS)['PATH'],
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return (JSON.parse(r.stdout) as { systemMessage: string }).systemMessage;
+    };
+    assert.match(message('post-compact-reinjector.sh'), /Active lanes: \[IN_PROGRESS\] WORK-2099010101/);
+    assert.match(message('session-start.sh'), /1 active lane\(s\).*a guardrail with "quotes"/);
+    // The second prompt takes the short path, which prints only the guardrails.
+    assert.match(message('session-start.sh'), /^\[guardrails\] \[2099-01-01\] a guardrail/);
+    assert.equal(fs.existsSync(path.join(unrelated, '.out')), false, 'nothing is written in the unrelated folder');
+  });
+});
+
+test('bash-safety-guard: other spellings of a hard reset and a forced recursive delete are refused', () => {
+  const guard = (command: string) => runHook('bash-safety-guard.sh', bashPayload(command));
+  for (const command of [
+    'git reset -q --hard', 'git reset -q --hard HEAD~1', 'git reset HEAD~1 --hard', 'git -C /tmp/x reset --hard',
+    'git -C "/tmp/a b" reset -q --hard origin/main', "git -C '/tmp/a b' reset --hard", 'git -c core.autocrlf=false reset --hard',
+    'git --git-dir=/tmp/x/.git reset --hard', 'cd /tmp/x && git -C y reset --hard',
+  ]) {
+    const r = guard(command);
+    assert.equal(r.status, DENY, command);
+    assert.match(r.stderr, /fresh scratch copy/, command);
+  }
+  for (const command of [
+    'rm -fr x', 'rm -r -f x', 'rm -f -r x', 'rm -Rf x', 'rm -fR x', 'rm -rvf x', 'rm -v -r -f x', 'rm --recursive --force x',
+    'rm -r --force x', 'ls; rm -fr x', '/bin/rm -fr x', 'sudo rm -r -f x',
+  ]) {
+    const r = guard(command);
+    assert.equal(r.status, DENY, command);
+    assert.doesNotMatch(r.stderr, /fresh scratch copy/, command);
+  }
+  for (const command of [
+    'git reset --soft HEAD~1', 'git reset HEAD file.txt', 'git -C /tmp/x reset --keep origin/main', 'git -C /tmp/x status',
+    'rm file.txt', 'rm -f file.txt', 'rm -r folder', 'rm -f for-real.txt', 'rm -r folder && cp -f a b', 'npm run confirm -fr',
+    'git reset; echo --hard',
+  ]) {
+    assert.equal(guard(command).status, ALLOW, command);
+  }
+});
+
+test('tier-c-path-guard: the hooks and their settings need a lane that lists them', () => {
+  const files = ['.claude/settings.json', '.claude/hooks/bash-safety-guard.sh', '.claude/hooks/new-hook.sh'];
+  const lane = { issue_id: 'WORK-2099010101', status: 'in_progress', branch: 'claude/work-2099010101-guard' };
+  const bare = makeLaneRepo({ ...lane, file_scope_lock: ['README.md'] });
+  const listed = makeLaneRepo({ ...lane, file_scope_lock: files });
+  try {
+    for (const dir of [bare, listed]) fs.mkdirSync(path.join(dir, '.claude', 'hooks'), { recursive: true });
+    for (const file of files) {
+      assert.equal(runTierCGuard(path.join(bare, file), os.tmpdir()), DENY, `${file} without a lane`);
+      assert.equal(runTierCGuard(path.join(listed, file), os.tmpdir()), ALLOW, `${file} listed by the lane`);
+    }
+    assert.equal(runTierCGuard(path.join(bare, '.claude', 'commands', 'x.md'), os.tmpdir()), ALLOW);
+  } finally {
+    for (const dir of [bare, listed]) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

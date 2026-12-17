@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import test, { after } from 'node:test';
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 import { fetchAndPairSGOProps } from './sgo-fetcher.js';
 import { ingestLeague } from './ingest-league.js';
@@ -8,6 +10,14 @@ import {
   SGO_PLAYER_PROP_ODD_ID_PATTERNS,
   buildSgoOddsRequestUrl,
 } from './sgo-request-contract.js';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 /*
  * UTV2-1275 Wave 1 — SGO player-prop ingestion.

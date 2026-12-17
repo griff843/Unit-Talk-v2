@@ -1,0 +1,486 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121571
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121571
+  objective: WORK-2026121571 — collector tests stop sharing one folder, and the
+    hung-league test stops cutting off the healthy league
+  acceptance_criteria:
+    - "**1.** With `out/provider-payload-archive` empty, the full test suite
+      runs in a copy without `local.env`, and the folder is still empty
+      afterwards."
+    - "**2.** `ingest-league-timeout.test.ts`, run alone 20 times beside 2,000
+      saved replies, never fails. The old one does."
+    - "**3.** With the healthy league held up for 400 ms, the old cycle test
+      fails and the new one passes."
+    - "**4.** Each of these faults, put into the collector on purpose, makes the
+      file fail and not hang: no cut-off at all; the request isn't cancelled;
+      the cycle waits for the hung league anyway; a cut-off stops the cycle
+      instead of moving on to NBA; the limit is applied too early."
+    - "**5.** The same tests run as before in all seven files, and none is newly
+      skipped."
+    - "**6.** Both \"real database\" tests in `sgo-usage-budget.test.ts` run and
+      pass in the PR's \"fresh\" and \"upgrade\" database jobs. Those jobs fail
+      if any test in that file is skipped. The proof quotes each job's line for
+      the file, which shows every test passed, such as `(106/106)`."
+    - "**7.** Only the seven test files change under `apps/`, and `lane:check`
+      passes for hygiene."
+    - "**8.** Type-check, eslint and `pnpm verify` pass in PR CI."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121571 — collector tests stop sharing one folder, and the
+      hung-league test stops cutting off the healthy league
+
+      Tier: T3 (test-only; the classifier decides) · Lane type: hygiene ·
+      Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT 3, 2026-12-16. Text and patch only. Not started. Draft 2 was
+      approved, but it used a helper file that the hygiene lane doesn't allow.
+
+
+      Patch: `WORK-2026121571-v2.patch`, sha256
+      `1c5782f8296cfb54c527b8e341d438451e5ee0dce58723351a12e027e12ed6bb`. It
+      replaces `4d9c4b48…`. It applies on main
+      `ceb5cee2ee2160d5ffee0c34d4ee69bfb39c182c`.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: write a small test-only order and patch. The test must
+      still prove that a hung league is cut off and the next league then runs,
+      and it must fail, not hang, when the cut-off is removed.
+
+      - PM, 2026-12-16, later: fix the cause with the test's own empty folder,
+      and stop tests from writing into the real one.
+
+      - PM, 2026-12-16, after the review of draft 2: no exception for the helper
+      file. The folder setup goes into the test files themselves, as short as
+      possible.
+
+      - It approves no lane start, no merge and no product code.
+
+
+      ## Problem
+
+
+      "runIngestorCycles: a hung MLB league does not block NBA" in
+      `apps/ingestor/src/ingest-league-timeout.test.ts` gives every league 100
+      ms of real time. The healthy NBA league sometimes needs longer. Then it is
+      cut off too, and the test fails with `expected NBA to run, got []`. On
+      2026-12-16 it refused two lane starts of WORK-2026121557 and two of
+      WORK-2026121553.
+
+
+      **The cause is a shared folder.** Every saved reply goes to
+      `out/provider-payload-archive`. Before each save the collector checks
+      every file already there, to stay under its limit of 2,000. Seven test
+      files add about 300 replies per full run, and nothing empties the folder.
+
+
+      | Old test, run alone | Failed | Whole test |
+
+      |---|---|---|
+
+      | Empty folder | 0 of 20 | 105 to 110 ms |
+
+      | 2,000 files | 14 of 20 | 184 to 207 ms |
+
+
+      The hung league takes 100 ms of that. So the healthy league needs about 5
+      ms with an empty folder and about 85 to 105 ms with a full one.
+
+
+      **This is real collector code, not test setup.** In WORK-2026121527's
+      rehearsal on a quarter core, one check of a full folder took 1.7 s on
+      average and 4.9 s at most, against a limit of 240 s per league. The PM has
+      that answer. This order doesn't change it.
+
+
+      ## What it does
+
+
+      **1. Each test file gets its own folder.** Seven lines in each of the
+      seven test files that write replies move the test to a new temporary
+      folder and delete it afterwards. No existing test helper fits: the
+      command-center ones belong to another app, and the collector's build can't
+      import from `scripts/`. `sgo-usage-budget.test.ts` also has two live
+      database tests that read their settings from the working folder, so it
+      keeps reading them from the original one.
+
+
+      **2. The hung-league test no longer races a real clock.** An empty folder
+      stops today's failures, but 100 ms of real time would still be a race. The
+      collector has one limit for all leagues, so a test can't give each league
+      its own without product code. Instead, two tests put the limit on a test
+      clock that moves only when the test moves it. They use the collector's
+      real default, 240 seconds, and finish in milliseconds.
+
+
+      - **The hung-league cycle test.** MLB never answers, even when its request
+      is cancelled. The test moves the clock to 1 ms before the limit and checks
+      that nothing has happened. It moves it the last 1 ms and checks the order:
+      MLB requested, MLB cut off, NBA requested. The clock then stands still, so
+      NBA can't be cut off however slow the machine is. Only NBA may count as a
+      success.
+
+      - **The single-league test in the same file.** 100 ms could run out before
+      its request was even sent, and it had to finish within 5 real seconds. It
+      now checks that the league gets its full limit, that the timeout error
+      then arrives, and that the request itself was cancelled. The old test
+      never checked the cancelling.
+
+      - **Both have a 60-second guard on the real clock.** If the cut-off is
+      missing, they fail instead of hanging.
+
+
+      The other three tests in that file don't use a time limit and don't
+      change.
+
+
+      ## Checked so far
+
+
+      In scratch copies without `local.env`, on main `ceb5cee2e`:
+
+
+      - **2 to 5 and 7 hold for this exact patch.** For 2, it passed 20 of 20.
+      With the cut-off removed, the file fails in about 92 seconds instead of
+      hanging. The old test's half of 2 and 3 was measured on main `d07c620c0`,
+      where that test is the same.
+
+      - **1:** all 36 collector test files pass and leave the shared folder
+      empty. Trim's full run of draft 2's patch also left it empty, against 299
+      files without the patch. The full run still has to be repeated on this
+      patch.
+
+      - Type-check and eslint pass.
+
+      - **6 can only be checked in CI.** The live tests are skipped locally.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121571.md`
+
+      - `apps/ingestor/src/ingest-league-timeout.test.ts`
+
+      - `apps/ingestor/src/ingestor-cycle-singleton.test.ts`
+
+      - `apps/ingestor/src/ingestor-loop-resilience.test.ts`
+
+      - `apps/ingestor/src/ingestor.test.ts`
+
+      - `apps/ingestor/src/player-prop-ingest.test.ts`
+
+      - `apps/ingestor/src/provider-offer-replay.test.ts`
+
+      - `apps/ingestor/src/sgo-usage-budget.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121571/**`
+
+
+      No protected file.
+
+
+      ## Order of work
+
+
+      **Finish and close this before the WORK-2026121527 lane starts.** That
+      order changes three of the same test files, so the two lanes can't be open
+      together. Its five patches still apply in order on top of this one,
+      unchanged.
+
+
+      **WORK-2026121527 brings back one writer.** Its new
+      `odds-history-schedule.test.ts` saves 28 replies in the shared folder.
+      Fixing that takes the same seven lines, but that patch is frozen and
+      approved by checksum. So it goes in a small follow-up after
+      WORK-2026121527. The hung-league test is safe either way.
+
+
+      In `ingestor-loop-resilience.test.ts` those lines and their imports sit
+      below the file's helper functions, so that WORK-2026121527's patch still
+      applies.
+
+
+      ## Not in this order
+
+
+      - Any collector code or limit, or a faster folder check.
+
+      - Emptying the folders that already exist. New runs no longer add to them.
+
+      - Short real limits in `ingestor-loop-resilience.test.ts` (200 ms),
+      `ingestor-exit-retention.test.ts` (150 ms) and `sgo-usage-budget.test.ts`
+      (300 ms). None is reported as failing.
+
+      - `cooperative.test.ts`, "yieldToEventLoop resolves on a later macrotask".
+      It failed 11 of 30 runs on plain main, but `package.json` doesn't run it,
+      so it blocks nothing.
+
+
+      ## Undo
+
+
+      Revert the PR. Nothing else depends on it.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121571.md
+    title: WORK-2026121571 — collector tests stop sharing one folder, and the
+      hung-league test stops cutting off the healthy league
+    description: >-
+      # WORK-2026121571 — collector tests stop sharing one folder, and the
+      hung-league test stops cutting off the healthy league
+
+
+      Tier: T3 (test-only; the classifier decides) · Lane type: hygiene ·
+      Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT 3, 2026-12-16. Text and patch only. Not started. Draft 2 was
+      approved, but it used a helper file that the hygiene lane doesn't allow.
+
+
+      Patch: `WORK-2026121571-v2.patch`, sha256
+      `1c5782f8296cfb54c527b8e341d438451e5ee0dce58723351a12e027e12ed6bb`. It
+      replaces `4d9c4b48…`. It applies on main
+      `ceb5cee2ee2160d5ffee0c34d4ee69bfb39c182c`.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: write a small test-only order and patch. The test must
+      still prove that a hung league is cut off and the next league then runs,
+      and it must fail, not hang, when the cut-off is removed.
+
+      - PM, 2026-12-16, later: fix the cause with the test's own empty folder,
+      and stop tests from writing into the real one.
+
+      - PM, 2026-12-16, after the review of draft 2: no exception for the helper
+      file. The folder setup goes into the test files themselves, as short as
+      possible.
+
+      - It approves no lane start, no merge and no product code.
+
+
+      ## Problem
+
+
+      "runIngestorCycles: a hung MLB league does not block NBA" in
+      `apps/ingestor/src/ingest-league-timeout.test.ts` gives every league 100
+      ms of real time. The healthy NBA league sometimes needs longer. Then it is
+      cut off too, and the test fails with `expected NBA to run, got []`. On
+      2026-12-16 it refused two lane starts of WORK-2026121557 and two of
+      WORK-2026121553.
+
+
+      **The cause is a shared folder.** Every saved reply goes to
+      `out/provider-payload-archive`. Before each save the collector checks
+      every file already there, to stay under its limit of 2,000. Seven test
+      files add about 300 replies per full run, and nothing empties the folder.
+
+
+      | Old test, run alone | Failed | Whole test |
+
+      |---|---|---|
+
+      | Empty folder | 0 of 20 | 105 to 110 ms |
+
+      | 2,000 files | 14 of 20 | 184 to 207 ms |
+
+
+      The hung league takes 100 ms of that. So the healthy league needs about 5
+      ms with an empty folder and about 85 to 105 ms with a full one.
+
+
+      **This is real collector code, not test setup.** In WORK-2026121527's
+      rehearsal on a quarter core, one check of a full folder took 1.7 s on
+      average and 4.9 s at most, against a limit of 240 s per league. The PM has
+      that answer. This order doesn't change it.
+
+
+      ## What it does
+
+
+      **1. Each test file gets its own folder.** Seven lines in each of the
+      seven test files that write replies move the test to a new temporary
+      folder and delete it afterwards. No existing test helper fits: the
+      command-center ones belong to another app, and the collector's build can't
+      import from `scripts/`. `sgo-usage-budget.test.ts` also has two live
+      database tests that read their settings from the working folder, so it
+      keeps reading them from the original one.
+
+
+      **2. The hung-league test no longer races a real clock.** An empty folder
+      stops today's failures, but 100 ms of real time would still be a race. The
+      collector has one limit for all leagues, so a test can't give each league
+      its own without product code. Instead, two tests put the limit on a test
+      clock that moves only when the test moves it. They use the collector's
+      real default, 240 seconds, and finish in milliseconds.
+
+
+      - **The hung-league cycle test.** MLB never answers, even when its request
+      is cancelled. The test moves the clock to 1 ms before the limit and checks
+      that nothing has happened. It moves it the last 1 ms and checks the order:
+      MLB requested, MLB cut off, NBA requested. The clock then stands still, so
+      NBA can't be cut off however slow the machine is. Only NBA may count as a
+      success.
+
+      - **The single-league test in the same file.** 100 ms could run out before
+      its request was even sent, and it had to finish within 5 real seconds. It
+      now checks that the league gets its full limit, that the timeout error
+      then arrives, and that the request itself was cancelled. The old test
+      never checked the cancelling.
+
+      - **Both have a 60-second guard on the real clock.** If the cut-off is
+      missing, they fail instead of hanging.
+
+
+      The other three tests in that file don't use a time limit and don't
+      change.
+
+
+      ## Acceptance Criteria
+
+
+      - **1.** With `out/provider-payload-archive` empty, the full test suite
+      runs in a copy without `local.env`, and the folder is still empty
+      afterwards.
+
+      - **2.** `ingest-league-timeout.test.ts`, run alone 20 times beside 2,000
+      saved replies, never fails. The old one does.
+
+      - **3.** With the healthy league held up for 400 ms, the old cycle test
+      fails and the new one passes.
+
+      - **4.** Each of these faults, put into the collector on purpose, makes
+      the file fail and not hang: no cut-off at all; the request isn't
+      cancelled; the cycle waits for the hung league anyway; a cut-off stops the
+      cycle instead of moving on to NBA; the limit is applied too early.
+
+      - **5.** The same tests run as before in all seven files, and none is
+      newly skipped.
+
+      - **6.** Both "real database" tests in `sgo-usage-budget.test.ts` run and
+      pass in the PR's "fresh" and "upgrade" database jobs. Those jobs fail if
+      any test in that file is skipped. The proof quotes each job's line for the
+      file, which shows every test passed, such as `(106/106)`.
+
+      - **7.** Only the seven test files change under `apps/`, and `lane:check`
+      passes for hygiene.
+
+      - **8.** Type-check, eslint and `pnpm verify` pass in PR CI.
+
+
+      ## Checked so far
+
+
+      In scratch copies without `local.env`, on main `ceb5cee2e`:
+
+
+      - **2 to 5 and 7 hold for this exact patch.** For 2, it passed 20 of 20.
+      With the cut-off removed, the file fails in about 92 seconds instead of
+      hanging. The old test's half of 2 and 3 was measured on main `d07c620c0`,
+      where that test is the same.
+
+      - **1:** all 36 collector test files pass and leave the shared folder
+      empty. Trim's full run of draft 2's patch also left it empty, against 299
+      files without the patch. The full run still has to be repeated on this
+      patch.
+
+      - Type-check and eslint pass.
+
+      - **6 can only be checked in CI.** The live tests are skipped locally.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121571.md`
+
+      - `apps/ingestor/src/ingest-league-timeout.test.ts`
+
+      - `apps/ingestor/src/ingestor-cycle-singleton.test.ts`
+
+      - `apps/ingestor/src/ingestor-loop-resilience.test.ts`
+
+      - `apps/ingestor/src/ingestor.test.ts`
+
+      - `apps/ingestor/src/player-prop-ingest.test.ts`
+
+      - `apps/ingestor/src/provider-offer-replay.test.ts`
+
+      - `apps/ingestor/src/sgo-usage-budget.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121571/**`
+
+
+      No protected file.
+
+
+      ## Order of work
+
+
+      **Finish and close this before the WORK-2026121527 lane starts.** That
+      order changes three of the same test files, so the two lanes can't be open
+      together. Its five patches still apply in order on top of this one,
+      unchanged.
+
+
+      **WORK-2026121527 brings back one writer.** Its new
+      `odds-history-schedule.test.ts` saves 28 replies in the shared folder.
+      Fixing that takes the same seven lines, but that patch is frozen and
+      approved by checksum. So it goes in a small follow-up after
+      WORK-2026121527. The hung-league test is safe either way.
+
+
+      In `ingestor-loop-resilience.test.ts` those lines and their imports sit
+      below the file's helper functions, so that WORK-2026121527's patch still
+      applies.
+
+
+      ## Not in this order
+
+
+      - Any collector code or limit, or a faster folder check.
+
+      - Emptying the folders that already exist. New runs no longer add to them.
+
+      - Short real limits in `ingestor-loop-resilience.test.ts` (200 ms),
+      `ingestor-exit-retention.test.ts` (150 ms) and `sgo-usage-budget.test.ts`
+      (300 ms). None is reported as failing.
+
+      - `cooperative.test.ts`, "yieldToEventLoop resolves on a later macrotask".
+      It failed 11 of 30 runs on plain main, but `package.json` doesn't run it,
+      so it blocks nothing.
+
+
+      ## Undo
+
+
+      Revert the PR. Nothing else depends on it.
+    captured_at: 2026-12-17T01:50:49.307Z
+    description_sha256: 2020ecbed4bf14e254491dc6ebf64139aa3b1c36c2da4cb98de0b2b2b182a55f
+  contract_hash: 0cb42a6220d90a757d1e3fda537a43b18f63b76fd1403a9f95225a52684ab3cd
