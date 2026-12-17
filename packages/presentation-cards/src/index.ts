@@ -9,3 +9,6 @@ export * from './render.js';
 export * from './alt-text.js';
 export * from './resolvers.js';
 export * from './art-coverage.js';
+export * from './team-logos.js';
+export * from './official-pick.js';
+export * from './official-pick-samples.js';
