@@ -66,6 +66,11 @@ export function isTransientNetworkError(error: unknown): boolean {
 
 export type DeliveryAdapter = (outbox: OutboxRecord) => Promise<DeliveryResult>;
 
+/** WORK-2026121553: off unless the value is exactly `true`. Here, so that a worker with cards off never loads them. */
+export function pickCardsEnabled(env: NodeJS.ProcessEnv): boolean {
+  return env['UNIT_TALK_PICK_CARDS_ENABLED'] === 'true';
+}
+
 export interface WorkerRunnerOptions {
   repositories: RepositoryBundle;
   workerId: string;
@@ -104,6 +109,11 @@ export interface WorkerRunnerOptions {
    * reports each worker.heartbeat write, so repeated silent failures surface.
    */
   liveness?: WorkerLoopLivenessHooks | undefined;
+  /**
+   * WORK-2026121553: runs after a pick is sent and its receipt is saved, before
+   * the next target is claimed. Whatever it does, the pick's outcome stands.
+   */
+  afterSent?: ((result: Extract<WorkerProcessResult, { status: 'sent' }>) => Promise<void>) | undefined;
 }
 
 export interface WorkerLoopLivenessHooks {
@@ -430,6 +440,14 @@ export async function runWorkerCycles(
 
       logWorkerResult(options, result, reapedById.get(getResultOutboxId(result) ?? ''));
       results.push(result);
+
+      if (result.status === 'sent' && options.afterSent) {
+        try {
+          await options.afterSent(result);
+        } catch {
+          console.log(JSON.stringify({ event: 'worker.after-sent-failed', workerId: options.workerId, target, cycle }));
+        }
+      }
     }
 
     await recordWorkerQueueHealth(options, cycle, results);
