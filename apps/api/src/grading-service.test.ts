@@ -6,7 +6,9 @@ import {
   manualPlayerProvenance,
   type CanonicalPick,
 } from '@unit-talk/contracts';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { InMemoryEventRepository } from '@unit-talk/db';
+import { cappedEventLinks } from './fixture-capped-links.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import { processSubmission } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
@@ -5680,6 +5682,130 @@ for (const bet of ['total', 'moneyline', 'player'] as const) {
     assert.equal(settlements[0]?.result, 'win');
     assert.equal(context?.eventId, gameIds['tonight']);
     assert.equal(context?.eventMatchedBy, 'event_id');
+  });
+}
+
+// WORK-2026121581: a team or player gains games all season; grading one pick must not.
+
+/** The single-game and by-id reads made while `work` runs. */
+async function countEventReads(t: TestContext, work: () => Promise<unknown>) {
+  const one = t.mock.method(InMemoryEventRepository.prototype, 'findById');
+  const many = t.mock.method(InMemoryEventRepository.prototype, 'listByIds');
+  await work();
+  const counts = { one: one.mock.callCount(), many: many.mock.callCount() };
+  one.mock.restore();
+  many.mock.restore();
+  return counts;
+}
+
+for (const bet of ['total', 'moneyline', 'player'] as const) {
+  test(`WORK-2026121581: the event reads for a ${bet} pick stay the same as the teams' older games grow`, async (t) => {
+    const readsWith = (olderGames: number) =>
+      countEventReads(t, async () => {
+        const { settlements, context, gameIds } = await createTeamsFixture({
+          bet,
+          games: [
+            ...Array.from({ length: olderGames }, (_, index) => ({
+              id: `older-${index}`,
+              date: '2025-11-03',
+            })),
+            { id: 'tonight' },
+          ],
+        });
+        assert.equal(settlements[0]?.result, 'win');
+        assert.equal(context?.eventId, gameIds['tonight']);
+      });
+    const few = await readsWith(2);
+    assert.ok(few.many >= 1);
+    assert.deepEqual(await readsWith(150), few);
+  });
+}
+
+test("WORK-2026121581: the event reads for a player pick stay the same as the player's older games grow", async (t) => {
+  const readsWith = (olderGames: number) =>
+    countEventReads(t, async () => {
+      const { repositories, pickId } = await createPostedPickFixture();
+      const { participant, event } = await attachPlayerEventContext(repositories, pickId);
+      for (let index = 0; index < olderGames; index++) {
+        const older = await repositories.events.upsertByExternalId({
+          externalId: `older-${index}`,
+          sportId: 'NBA',
+          eventName: `Older game ${index}`,
+          eventDate: '2025-01-01',
+          status: 'completed',
+          metadata: {},
+        });
+        await repositories.eventParticipants.upsert({
+          eventId: older.id,
+          participantId: participant.id,
+          role: 'competitor',
+        });
+      }
+      await seedGameResult(repositories, {
+        eventId: event.id,
+        participantId: participant.id,
+        marketKey: 'points-all-game-ou',
+        actualValue: 30,
+      });
+      const result = await runGradingPass(repositories);
+      assert.equal(result.graded, 1, JSON.stringify(result.details));
+    });
+  const few = await readsWith(2);
+  assert.ok(few.many >= 1);
+  assert.deepEqual(await readsWith(150), few);
+});
+
+for (const games of [1, 2]) {
+  test(`WORK-2026121581: past 1,000 older games, ${games === 1 ? "tonight's game still settles the pick" : 'two games tonight still refuse the pick'}`, async () => {
+    const { repositories, pickId } = await createPostedPickFixture();
+    repositories.eventParticipants = cappedEventLinks();
+    mutatePick(repositories, pickId, (existing) => ({
+      ...existing,
+      created_at: '2026-12-20T12:00:00.000Z',
+      metadata: { sport: 'NBA', date: TONIGHT },
+    }));
+    const participant = await repositories.participants.upsertByExternalId({
+      externalId: 'PLAYER_LONG_CAREER',
+      displayName: 'Long Career',
+      participantType: 'player',
+      sport: 'NBA',
+      league: 'NBA',
+      metadata: {},
+    });
+    mutatePick(repositories, pickId, (existing) => ({ ...existing, participant_id: participant.id }));
+    const add = async (externalId: string, date: string) => {
+      const event = await repositories.events.upsertByExternalId({
+        externalId,
+        sportId: 'NBA',
+        eventName: externalId,
+        eventDate: date,
+        status: 'completed',
+        metadata: trustedEventMetadata({ startsAt: `${date}T23:30:00.000Z` }),
+      });
+      await repositories.eventParticipants.upsert({
+        eventId: event.id,
+        participantId: participant.id,
+        role: 'competitor',
+      });
+      return event;
+    };
+    // One row short of the cap when there are two games: an unpaged read sees only the first.
+    for (let index = 0; index < 1001 - games; index++) await add(`older-${index}`, '2025-01-01');
+    for (let index = 0; index < games; index++) {
+      await seedGameResult(repositories, {
+        eventId: (await add(`tonight-${index}`, TONIGHT)).id,
+        participantId: participant.id,
+        marketKey: 'points-all-game-ou',
+        actualValue: 30,
+      });
+    }
+
+    const result = await runGradingPass(repositories);
+    const settlements = await repositories.settlements.listByPick(pickId);
+    assert.deepEqual(
+      [result.graded, settlements.length, result.details[0]?.reason],
+      games === 1 ? [1, 1, undefined] : [0, 0, 'event_match_ambiguous'],
+    );
   });
 }
 

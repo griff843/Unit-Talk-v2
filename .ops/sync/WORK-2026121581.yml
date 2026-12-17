@@ -1,0 +1,442 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121581
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121581
+  objective: WORK-2026121581 — read a team's or player's games in one go, not one by one
+  acceptance_criteria:
+    - For each of the four places, the number of game reads is the same with 2
+      older games as with 150, and the result is the same.
+    - 719 ids take 8 requests. Order is kept, repeats come back once, and
+      unknown ids are left out.
+    - A team with 1,001 games keeps all of them, and the three cases in the
+      table above come out right.
+    - A same-day game from another feed still blocks a score, even behind 150
+      older games.
+    - A failed read of games or of the list stops with an error.
+    - The dry run still reads its own unsaved games first, and the new read is
+      on the list of allowed reads.
+    - Each new test fails when its part of the change is taken out.
+    - Every existing test and check stays as it is, including the whole live
+      scores suite.
+    - "`pnpm verify` and both database jobs pass in PR CI."
+    - After the merge, the proof records the scores suite's time on main, next
+      to the 786 to 792 seconds before.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121581 — read a team's or player's games in one go, not one by
+      one
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT, 2026-12-16. Text and patch only. Not started.
+
+
+      Patch: `WORK-2026121581.patch`, sha256
+      `16e6985fdc1e82a3cecc1da6a994616c5ec2c79f727e6c9bdf3954ba7abadf71`. It
+      applies on main `cb9bbb471b5a3e3ca085aa077712038f7ccb2f3e`.
+
+
+      ## Needs Griff by name
+
+
+      These two files are protected, so the lane can't start until Griff
+      approves them by name:
+
+
+      - `packages/db/src/repositories.ts`
+
+      - `packages/db/src/runtime-repositories.ts`
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: one small runtime order for the single query, with a
+      test that counts the queries as games grow, and every existing check kept.
+      Not added to WORK-2026121526. No staging game is deleted.
+
+      - It approves no start, merge, deploy or data change.
+
+
+      ## Problem
+
+
+      To find the game a pick belongs to, the code lists every game the team or
+      player was ever in, and then reads each one with its own request. That
+      happens in four places: the Odds API scores sync, grading by two teams,
+      grading by one player or team, and closing prices.
+
+
+      - **Production slows down as the season goes on.** A team plays 82 NBA
+      games, so one pick can cost dozens of requests.
+
+      - **The staging proof already shows it.** Its scores suite always uses the
+      same two teams. On 2026-12-16 staging held 719 games for each, 42 of them
+      from the last 24 hours. That suite takes 13 of the 24 minutes of live
+      suites after each merge.
+
+      - **Past 1,000 games it is also wrong, not only slow.** The list comes in
+      one response, which stops at 1,000 rows without saying so. With the
+      1,001st game cut off, the old code did this in tests:
+
+        | Case | Old code | Should be |
+        |---|---|---|
+        | Tonight's game is cut off | The pick isn't settled (`event_date_mismatch`) | Settled |
+        | Two games tonight, the second cut off | **The pick is settled on the first game** | Refused, because either game could be the right one |
+        | Closing price, the pick's game cut off | **The price comes from another game** | The pick's own game |
+
+      - **There is a deadline.** At today's pace, staging passes 1,000 in about
+      a week, and the suite could then fail after every merge. Whether any team
+      or player in production is near 1,000 wasn't checked. No production data
+      was read.
+
+
+      ## What it does
+
+
+      1. **Games are read 100 per request** (`listByIds`), in the order asked
+      for. All four places use it. A failed read is an error, never a missing
+      game.
+
+      2. **The list of a team's or player's games is read in pages,** with the
+      paging helper the pick readers already use, so it is never cut off.
+
+
+      **Under 1,000 games, the result is the same as before:**
+
+      - **Grading, both ways, and the scores sync** don't depend on order. They
+      accept a game only when exactly one fits, or look for any game that
+      blocks.
+
+      - **Closing prices do depend on order:** when two games have the pick's
+      name, the first in the list wins. The old list had no promised order. The
+      new one is always oldest first, by when the link was saved, which is the
+      order the database normally gives.
+
+
+      No rule, setting or stored data changes.
+
+
+      ## Checked so far
+
+
+      In a clean copy of main `cb9bbb471`, without `local.env`:
+
+
+      - Type-check and eslint pass. The seven affected test files pass.
+
+      - With the old list reader put back, the three tests for the table above
+      fail with exactly the results shown.
+
+      - Eight deliberate breakages each fail a new test: the old one-by-one read
+      in each of the four places, only the first 100 games checked, one id per
+      request, a list that isn't paged, and a dry run that ignores its own
+      unsaved games.
+
+      - The five WORK-2026121527 and 1528 patches and the four WORK-2026121526
+      patches apply on top, unchanged. Together they type-check, and six test
+      files for the code they share pass.
+
+
+      Not measured: the new time on staging. My estimate is 1 to 2 minutes for
+      the suite instead of 13.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121581.md`
+
+      - `packages/db/src/repositories.ts`
+
+      - `packages/db/src/runtime-repositories.ts`
+
+      - `packages/db/src/member-performance-read-completeness.test.ts`
+
+      - `apps/ingestor/src/odds-api-scores-resolver.ts`
+
+      - `apps/ingestor/src/odds-api-scores-resolver.test.ts`
+
+      - `apps/ingestor/src/dry-run-repositories.ts`
+
+      - `apps/ingestor/src/write-surface.ts`
+
+      - `apps/api/src/grading-service.ts`
+
+      - `apps/api/src/grading-service.test.ts`
+
+      - `apps/api/src/clv-service.ts`
+
+      - `apps/api/src/clv-service.test.ts`
+
+      - `apps/api/src/fixture-capped-links.ts` (new, for tests only)
+
+      - `apps/api/src/market-universe-materializer.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121581/**`
+
+
+      ## Not in this order
+
+
+      - Deleting games on staging, or giving the scores suite other teams.
+
+      - Running the live suites side by side.
+
+      - How grading or closing prices choose a game. **One fault found there is
+      left for the closing-price work:** for a player pick, the closing price
+      takes the first game with the pick's name and ignores the date. Two teams
+      can play each other up to four times in a season, so it can use an earlier
+      game.
+
+
+      ## Order of work
+
+
+      It shares files with WORK-2026121527 and WORK-2026121526, and with none of
+      WORK-2026121553, 1566 or 1580. Best before 1527.
+
+
+      ## Undo
+
+
+      Revert the PR. No data needs repair.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121581.md
+    title: WORK-2026121581 — read a team's or player's games in one go, not one by one
+    description: >-
+      # WORK-2026121581 — read a team's or player's games in one go, not one by
+      one
+
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT, 2026-12-16. Text and patch only. Not started.
+
+
+      Patch: `WORK-2026121581.patch`, sha256
+      `16e6985fdc1e82a3cecc1da6a994616c5ec2c79f727e6c9bdf3954ba7abadf71`. It
+      applies on main `cb9bbb471b5a3e3ca085aa077712038f7ccb2f3e`.
+
+
+      ## Needs Griff by name
+
+
+      These two files are protected, so the lane can't start until Griff
+      approves them by name:
+
+
+      - `packages/db/src/repositories.ts`
+
+      - `packages/db/src/runtime-repositories.ts`
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: one small runtime order for the single query, with a
+      test that counts the queries as games grow, and every existing check kept.
+      Not added to WORK-2026121526. No staging game is deleted.
+
+      - It approves no start, merge, deploy or data change.
+
+
+      ## Problem
+
+
+      To find the game a pick belongs to, the code lists every game the team or
+      player was ever in, and then reads each one with its own request. That
+      happens in four places: the Odds API scores sync, grading by two teams,
+      grading by one player or team, and closing prices.
+
+
+      - **Production slows down as the season goes on.** A team plays 82 NBA
+      games, so one pick can cost dozens of requests.
+
+      - **The staging proof already shows it.** Its scores suite always uses the
+      same two teams. On 2026-12-16 staging held 719 games for each, 42 of them
+      from the last 24 hours. That suite takes 13 of the 24 minutes of live
+      suites after each merge.
+
+      - **Past 1,000 games it is also wrong, not only slow.** The list comes in
+      one response, which stops at 1,000 rows without saying so. With the
+      1,001st game cut off, the old code did this in tests:
+
+        | Case | Old code | Should be |
+        |---|---|---|
+        | Tonight's game is cut off | The pick isn't settled (`event_date_mismatch`) | Settled |
+        | Two games tonight, the second cut off | **The pick is settled on the first game** | Refused, because either game could be the right one |
+        | Closing price, the pick's game cut off | **The price comes from another game** | The pick's own game |
+
+      - **There is a deadline.** At today's pace, staging passes 1,000 in about
+      a week, and the suite could then fail after every merge. Whether any team
+      or player in production is near 1,000 wasn't checked. No production data
+      was read.
+
+
+      ## What it does
+
+
+      1. **Games are read 100 per request** (`listByIds`), in the order asked
+      for. All four places use it. A failed read is an error, never a missing
+      game.
+
+      2. **The list of a team's or player's games is read in pages,** with the
+      paging helper the pick readers already use, so it is never cut off.
+
+
+      **Under 1,000 games, the result is the same as before:**
+
+      - **Grading, both ways, and the scores sync** don't depend on order. They
+      accept a game only when exactly one fits, or look for any game that
+      blocks.
+
+      - **Closing prices do depend on order:** when two games have the pick's
+      name, the first in the list wins. The old list had no promised order. The
+      new one is always oldest first, by when the link was saved, which is the
+      order the database normally gives.
+
+
+      No rule, setting or stored data changes.
+
+
+      ## Acceptance Criteria
+
+
+      - For each of the four places, the number of game reads is the same with 2
+      older games as with 150, and the result is the same.
+
+      - 719 ids take 8 requests. Order is kept, repeats come back once, and
+      unknown ids are left out.
+
+      - A team with 1,001 games keeps all of them, and the three cases in the
+      table above come out right.
+
+      - A same-day game from another feed still blocks a score, even behind 150
+      older games.
+
+      - A failed read of games or of the list stops with an error.
+
+      - The dry run still reads its own unsaved games first, and the new read is
+      on the list of allowed reads.
+
+      - Each new test fails when its part of the change is taken out.
+
+      - Every existing test and check stays as it is, including the whole live
+      scores suite.
+
+      - `pnpm verify` and both database jobs pass in PR CI.
+
+      - After the merge, the proof records the scores suite's time on main, next
+      to the 786 to 792 seconds before.
+
+
+      ## Checked so far
+
+
+      In a clean copy of main `cb9bbb471`, without `local.env`:
+
+
+      - Type-check and eslint pass. The seven affected test files pass.
+
+      - With the old list reader put back, the three tests for the table above
+      fail with exactly the results shown.
+
+      - Eight deliberate breakages each fail a new test: the old one-by-one read
+      in each of the four places, only the first 100 games checked, one id per
+      request, a list that isn't paged, and a dry run that ignores its own
+      unsaved games.
+
+      - The five WORK-2026121527 and 1528 patches and the four WORK-2026121526
+      patches apply on top, unchanged. Together they type-check, and six test
+      files for the code they share pass.
+
+
+      Not measured: the new time on staging. My estimate is 1 to 2 minutes for
+      the suite instead of 13.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121581.md`
+
+      - `packages/db/src/repositories.ts`
+
+      - `packages/db/src/runtime-repositories.ts`
+
+      - `packages/db/src/member-performance-read-completeness.test.ts`
+
+      - `apps/ingestor/src/odds-api-scores-resolver.ts`
+
+      - `apps/ingestor/src/odds-api-scores-resolver.test.ts`
+
+      - `apps/ingestor/src/dry-run-repositories.ts`
+
+      - `apps/ingestor/src/write-surface.ts`
+
+      - `apps/api/src/grading-service.ts`
+
+      - `apps/api/src/grading-service.test.ts`
+
+      - `apps/api/src/clv-service.ts`
+
+      - `apps/api/src/clv-service.test.ts`
+
+      - `apps/api/src/fixture-capped-links.ts` (new, for tests only)
+
+      - `apps/api/src/market-universe-materializer.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121581/**`
+
+
+      ## Not in this order
+
+
+      - Deleting games on staging, or giving the scores suite other teams.
+
+      - Running the live suites side by side.
+
+      - How grading or closing prices choose a game. **One fault found there is
+      left for the closing-price work:** for a player pick, the closing price
+      takes the first game with the pick's name and ignores the date. Two teams
+      can play each other up to four times in a season, so it can use an earlier
+      game.
+
+
+      ## Order of work
+
+
+      It shares files with WORK-2026121527 and WORK-2026121526, and with none of
+      WORK-2026121553, 1566 or 1580. Best before 1527.
+
+
+      ## Undo
+
+
+      Revert the PR. No data needs repair.
+    captured_at: 2026-12-17T05:32:15.092Z
+    description_sha256: 2eefb58643b57a27e9a73d0697c4f0e2eabdfc62658647d2f7101f075c69ec4f
+  contract_hash: 9eae966c6276ab915d297ef1361b715cb2e324b1b04fd039e3db67da0806094e

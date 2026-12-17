@@ -1,0 +1,144 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121581",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1959,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1959",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "eda26e5e1e6fd2330121019ae8a93d2ffb25da53",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    "apps/api/src/clv-service.test.ts": "1c2377a4b1a72a3ac73e72a8a92a79e6dab308090f014a50be934094c8f0fdc1",
+    "apps/api/src/clv-service.ts": "b36f2054d8df0792a2cd31c3224f6b32e284da12a5f73a0addb82052f508729d",
+    "apps/api/src/fixture-capped-links.ts": "e8c0630afb4c11bc7c42b77f81afc7533679fb685cdce51d3c43bc48f4312776",
+    "apps/api/src/grading-service.test.ts": "43b819bcd4014b239643c2adb70df975e1ec81ff71165544bece64f297753b91",
+    "apps/api/src/grading-service.ts": "6ac3f5ca5f5b947af61059cdd60cdf90c6cf969520b93cba8cec94f927c7ea69",
+    "apps/api/src/market-universe-materializer.test.ts": "5afa3e0ec376e7251f08b721440ec5709a7d60a82ace0e870225f932d858e17d",
+    "apps/ingestor/src/dry-run-repositories.ts": "0b4c1a476543b11271f9f19425fb508d771c92737851b71deb493186489bf6e2",
+    "apps/ingestor/src/odds-api-scores-resolver.test.ts": "5913b41cb5d0fb5a010aed7e89fcd87f1bfb742821835325db39235a02798172",
+    "apps/ingestor/src/odds-api-scores-resolver.ts": "0340f77cc354f35ab81aaae76a8708909826a410fbcd3c862e41b5f22d13d72b",
+    "apps/ingestor/src/write-surface.ts": "4586098d5eb431ce1f42cbf3d01a816f4b4a48f8e1e697d12a77c3db236f5fb6",
+    "packages/db/src/member-performance-read-completeness.test.ts": "e5ad893c5990b883301a91bda6fb25fd78ac26d84abc268751a35994ce02e672",
+    "packages/db/src/repositories.ts": "6464c47e452c79356a93da07d52e782ab389331e6ab611d0024936e45e5308b5",
+    "packages/db/src/runtime-repositories.ts": "6940f6675b14f566e7e905d7d16581b4da1b8e862f4dac6a83138b1b79e98e17"
+  },
+  "static_proof": {
+    "status": "RUNS_IN_PR_CI",
+    "head_sha": "eda26e5e1e6fd2330121019ae8a93d2ffb25da53",
+    "command": "pnpm verify",
+    "note": "Not run locally. Focused tests, type-check and ESLint passed locally on this commit. See verification.md.",
+    "focused_tests": [
+      {
+        "suite": "packages/db/src/member-performance-read-completeness.test.ts",
+        "tests": 128,
+        "pass": 128,
+        "fail": 0
+      },
+      {
+        "suite": "apps/ingestor/src/odds-api-scores-resolver.test.ts",
+        "tests": 38,
+        "pass": 37,
+        "fail": 0,
+        "todo": 1
+      },
+      {
+        "suite": "apps/api/src/grading-service.test.ts",
+        "tests": 185,
+        "pass": 185,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/clv-service.test.ts",
+        "tests": 57,
+        "pass": 57,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/market-universe-materializer.test.ts",
+        "tests": 24,
+        "pass": 24,
+        "fail": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass",
+    "mutation": {
+      "by": "order author on main cb9bbb471, not rerun in this lane",
+      "caught": 8,
+      "survived": 0
+    }
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49986051803",
+    "fresh": {
+      "suites": 37,
+      "tests": 305,
+      "pass": 305
+    },
+    "upgrade": {
+      "suites": 37,
+      "tests": 305,
+      "pass": 305
+    },
+    "note": "Temporary loopback database on the GitHub runner. Not staging or production.",
+    "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+    "queries": [
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "query": "resolveOddsApiScores dry run on the NBA final fixture, then events.findByExternalId"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "query": "resolveOddsApiScores applied on the same fixture, then events.findByExternalId, eventParticipants.listByEvent and gradeResults.listByEvent"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "query": "the Track Only settlement scenarios after the applied run, then the settlements for each scenario's pick"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "table": "events",
+        "filter": "the fixture's game after the dry run",
+        "count": 0,
+        "source": "asserted by the passing test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts (10/10 fresh and upgrade)"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "table": "events",
+        "filter": "writes in the dry run's planned blast radius (one uncompleted write, then the completing write)",
+        "count": 2,
+        "source": "asserted by the passing test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts (10/10 fresh and upgrade)"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "table": "game_results",
+        "filter": "the fixture's game after the applied run, all with source odds-api",
+        "count": 7,
+        "source": "asserted by the passing test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts (10/10 fresh and upgrade)"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+        "table": "settlement_records",
+        "filter": "each settlement scenario's pick",
+        "count": 1,
+        "source": "asserted by the passing test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts (10/10 fresh and upgrade)"
+      }
+    ]
+  },
+  "generated_at": "2026-12-17T06:04:04.310450Z"
+}
