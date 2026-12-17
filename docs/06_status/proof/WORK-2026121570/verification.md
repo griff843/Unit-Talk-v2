@@ -68,6 +68,20 @@ verify:static rc=0
 
 The two checks before it, on that hook commit without this change, each failed one lane-start test with "Unexpected end of JSON input".
 
+### Type check and R-level check
+
+Both ran in the lane worktree after main was merged in, on the same test file.
+
+```text
+pnpm type-check
+rc=0
+
+npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
+Verdict: PASS
+Changed files: 7
+Rules matched: (none) — no R-level artifacts required for this diff
+```
+
 ### Independent review
 
 The reviewer approved the order and this patch, sha256 61b17f8548811baf4e72be7b1c80b575e36d275b2d69595301f196580ae9268f, with no required changes. They ran the failure inside the helper themselves: the real read comes back.
