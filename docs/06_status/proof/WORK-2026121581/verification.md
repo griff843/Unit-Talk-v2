@@ -25,7 +25,7 @@ Grading, closing prices and the scores resolver read a team's or player's games 
 - [ ] **Each new test fails when its part of the change is taken out:** not rerun in this lane. The order's author reports eight deliberate breakages, each failing a new test, on main `cb9bbb471`. That result is theirs.
 - [ ] **Not proven here:** the scores suite's time on main against hosted staging. That is recorded after the merge, next to the 786 to 792 seconds before.
 
-## Evidence
+## EVIDENCE:
 
 ### Local, in the lane's worktree (WSL Ubuntu 24.04, commit eda26e5e1e6fd2330121019ae8a93d2ffb25da53)
 
