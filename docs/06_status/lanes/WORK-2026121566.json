@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121566",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121566-deploy-worker-switches",
+  "branch": "claude/work-2026121566-deploy-worker-switches",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/deploy.yml",
+    ".ops/work/WORK-2026121566.md",
+    "deploy/rollback.sh",
+    "docs/05_operations/RUNTIME_MODE_REF.md",
+    "docs/06_status/proof/WORK-2026121566/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121566/evidence.json",
+    "docs/06_status/proof/WORK-2026121566/verification.md",
+    "scripts/ci/deploy-config-rollback.test.ts",
+    "scripts/ci/deploy-parked-mode.test.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121566/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121566/evidence.json",
+    "docs/06_status/proof/WORK-2026121566/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-17T17:58:43.807Z",
+  "heartbeat_at": "2026-12-17T17:58:43.807Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121566-deploy-worker-switches.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121566-deploy-worker-switches",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
