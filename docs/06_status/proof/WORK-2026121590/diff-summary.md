@@ -18,5 +18,5 @@ No migration, data change, deploy, or switch turned on.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: fa81e9fbf40b6c1a9734e0a5b96bf479d742892c
 Verified source commit: 0d387f2ee096cd756cdfb9e089c1eb0bb353e545

@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121590-cards-switch-config",
   "branch": "claude/work-2026121590-cards-switch-config",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "fa81e9fbf40b6c1a9734e0a5b96bf479d742892c",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1964",
   "files_changed": [],
   "file_scope_lock": [
@@ -28,14 +28,22 @@
     "docs/06_status/proof/WORK-2026121590/evidence.json",
     "docs/06_status/proof/WORK-2026121590/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-17T13:55:28.860Z",
-  "heartbeat_at": "2026-12-17T14:14:50.520Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-17T16:58:24.351Z",
+  "closed_at": "2026-12-17T16:58:24.351Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121590-cards-switch-config.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-17T16:58:22.478Z",
+      "verdict": "pass",
+      "merge_sha": "fa81e9fbf40b6c1a9734e0a5b96bf479d742892c",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

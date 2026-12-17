@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121590
 
-MERGE_SHA: pending merge
+MERGE_SHA: fa81e9fbf40b6c1a9734e0a5b96bf479d742892c
 ASSERTIONS: 9
 EVIDENCE: docs/06_status/proof/WORK-2026121590/verification.md, docs/06_status/proof/WORK-2026121590/diff-summary.md, docs/06_status/proof/WORK-2026121590/runtime-health.json, docs/06_status/proof/WORK-2026121590/evidence.json
 
@@ -65,5 +65,5 @@ The worker behaviour is shown by the worker tests on 0d387f2ee096cd756cdfb9e089c
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `fa81e9fbf40b6c1a9734e0a5b96bf479d742892c`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1964
