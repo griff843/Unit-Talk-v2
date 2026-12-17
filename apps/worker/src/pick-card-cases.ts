@@ -27,13 +27,12 @@ import {
   NoCard,
   PICK_CARD_CYCLE_MS,
   PICK_CARD_LIMITS,
-  pickCardsEnabled,
   readPickFacts,
   type Cards,
   type PickCardOptions,
 } from './pick-card.js';
 import { PREVIEW_TEXT, sendPreview, type PreviewImage, type SendPreviewOptions } from './pick-card-preview.js';
-import { runWorkerCycles } from './runner.js';
+import { pickCardsEnabled, runWorkerCycles } from './runner.js';
 import { assertLoopWatchdogCoversCycle } from './worker-liveness.js';
 
 type Json = Record<string, unknown>;
@@ -267,7 +266,7 @@ test('pick cards: a worker with cards off never loads the card package or sharp'
         return next(url, context);
       } });
       const runner = await import('./src/runner.ts'), step = await import('./src/pick-card.ts');
-      if (!runner.runWorkerCycles || step.pickCardsEnabled({})) throw new Error('wrong module');
+      if (runner.pickCardsEnabled({}) || !step.createPickCardStep) throw new Error('wrong module');
       ${extra}
       console.log('SEEN' + JSON.stringify([...seen].sort()));`;
     const { stdout } = await promisify(execFile)(
@@ -279,6 +278,9 @@ test('pick cards: a worker with cards off never loads the card package or sharp'
   };
   assert.equal(await run(''), '[]');
   assert.match((await run('await step.loadCardPackage();')) ?? '', /cards/u, 'the check can see a load');
+  const index = await readFile(join(here, 'index.ts'), 'utf8');
+  assert.doesNotMatch(index, /from '\.\/pick-card/u, 'with cards off, the card step itself is not loaded either');
+  assert.match(index, /pickCardsEnabled\(process\.env\) &&[\s\S]{0,200}\? await import\('\.\/pick-card\.js'\)/u);
 });
 
 test('pick cards: nothing is loaded, read or drawn before the receipt is saved', async () => {
@@ -699,7 +701,7 @@ test('pick cards: the loop watchdog check includes the card time only with cards
     assertLoopWatchdogCoversCycle(env, 70_000, { ...cycle, pollIntervalMs: 5000 + PICK_CARD_CYCLE_MS }),
   );
   const index = await readFile(join(here, 'index.ts'), 'utf8');
-  assert.match(index, /pollIntervalMs: runtime\.pollIntervalMs \+ \(pickCards \? PICK_CARD_CYCLE_MS : 0\)/u);
+  assert.match(index, /pollIntervalMs: runtime\.pollIntervalMs \+ \(pickCards\?\.PICK_CARD_CYCLE_MS \?\? 0\)/u);
 });
 
 // --- D. The edit ------------------------------------------------------------

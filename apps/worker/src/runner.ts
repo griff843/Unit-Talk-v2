@@ -66,6 +66,11 @@ export function isTransientNetworkError(error: unknown): boolean {
 
 export type DeliveryAdapter = (outbox: OutboxRecord) => Promise<DeliveryResult>;
 
+/** WORK-2026121553: off unless the value is exactly `true`. Here, so that a worker with cards off never loads them. */
+export function pickCardsEnabled(env: NodeJS.ProcessEnv): boolean {
+  return env['UNIT_TALK_PICK_CARDS_ENABLED'] === 'true';
+}
+
 export interface WorkerRunnerOptions {
   repositories: RepositoryBundle;
   workerId: string;
