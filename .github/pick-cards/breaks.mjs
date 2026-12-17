@@ -13,7 +13,8 @@ const ITEM = '        ? workItem.payload\n        : { ...workItem.payload, ...pa
 const item = (change) =>
   `        ? workItem.payload\n        : { ...workItem.payload, ...payloadExtension, metadata: { ...(workItem.payload as any).metadata, participantResolution: ${change} } },`;
 const breaks = [
-  ['switch ignored', step, "env['UNIT_TALK_PICK_CARDS_ENABLED'] === 'true'", 'env !== undefined', cases],
+  ['switch ignored', run, "env['UNIT_TALK_PICK_CARDS_ENABLED'] === 'true'", 'env !== undefined', cases],
+  ['the card step loads with cards off', 'apps/worker/src/index.ts', "import { pickCardsEnabled, runWorkerCycles } from './runner.js';", "import { pickCardsEnabled, runWorkerCycles } from './runner.js';\nimport './pick-card.js';", cases],
   ['recovered posts edited', step, "    sent['recoveredFromDispatchLedger'] !== true &&\n", '', cases],
   ['a step error reaches the cycle', run, "        } catch {\n          console.log(JSON.stringify({ event: 'worker.after-sent-failed'", "        } catch (e) {\n          if (e) throw e;\n          console.log(JSON.stringify({ event: 'worker.after-sent-failed'", cases],
   ['late image failures not caught', step, '          () => undefined,\n          () => undefined,\n        )\n        .then(() => {', '          () => undefined,\n        )\n        .then(() => {', cases],
