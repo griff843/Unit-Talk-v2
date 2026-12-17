@@ -8,8 +8,7 @@ import {
 import { isProductionLikeRuntime, loadEnvironment } from '@unit-talk/config';
 import { createWorkerRuntimeDependencies } from './runtime.js';
 import { createDeliveryAdapter, createSimulationDeliveryAdapter } from './delivery-adapters.js';
-import { runWorkerCycles } from './runner.js';
-import { createPickCardStep, PICK_CARD_CYCLE_MS, pickCardsEnabled } from './pick-card.js';
+import { pickCardsEnabled, runWorkerCycles } from './runner.js';
 import { invalidateExpiredCertificationProofs } from './certification-runtime.js';
 import {
   assertLoopWatchdogCoversCycle,
@@ -102,7 +101,9 @@ if (runtime.autorun) {
     pickCardsEnabled(process.env) &&
     runtime.adapterKind === 'discord' &&
     !runtime.dryRun &&
-    !runtime.simulationMode;
+    !runtime.simulationMode
+      ? await import('./pick-card.js')
+      : null;
   // Refuses to start on an invalid watchdog setting or a test injection in production.
   const loopWatchdogMs = resolveLoopWatchdogMs(process.env, {
     pollIntervalMs: runtime.pollIntervalMs,
@@ -110,7 +111,7 @@ if (runtime.autorun) {
   });
   assertLoopWatchdogCoversCycle(process.env, loopWatchdogMs, {
     // One card per cycle at most, so its time is added once.
-    pollIntervalMs: runtime.pollIntervalMs + (pickCards ? PICK_CARD_CYCLE_MS : 0),
+    pollIntervalMs: runtime.pollIntervalMs + (pickCards?.PICK_CARD_CYCLE_MS ?? 0),
     targetCount: runtime.distributionTargets.length,
     deliveryWatchdogMs: runtime.watchdogMs,
   });
@@ -153,8 +154,8 @@ if (runtime.autorun) {
   const botToken = pickCards
     ? (loadEnvironment().DISCORD_BOT_TOKEN ?? process.env['DISCORD_BOT_TOKEN'])
     : undefined;
-  const afterSent = botToken
-    ? createPickCardStep({ repositories: runtime.repositories, botToken })
+  const afterSent = pickCards && botToken
+    ? pickCards.createPickCardStep({ repositories: runtime.repositories, botToken })
     : undefined;
   if (afterSent) console.log(JSON.stringify({ event: 'worker.pick-cards-on', workerId: runtime.workerId }));
 
