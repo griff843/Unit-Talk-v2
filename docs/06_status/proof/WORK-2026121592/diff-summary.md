@@ -29,5 +29,5 @@ No migration, data change, deploy, post or switch release. This change creates n
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: bba61924e7f88688910bdc86f95a9e7819553028
 Verified source commit: 201394813ddbced4609bbee8b9779848f571afaf

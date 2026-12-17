@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121592
 
-MERGE_SHA: pending merge
+MERGE_SHA: bba61924e7f88688910bdc86f95a9e7819553028
 ASSERTIONS: 19
 EVIDENCE: docs/06_status/proof/WORK-2026121592/verification.md, docs/06_status/proof/WORK-2026121592/diff-summary.md, docs/06_status/proof/WORK-2026121592/runtime-health.json, docs/06_status/proof/WORK-2026121592/evidence.json
 
@@ -146,5 +146,5 @@ Runtime evidence is the container check in the built API image (run 50031328384,
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `bba61924e7f88688910bdc86f95a9e7819553028`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1961
