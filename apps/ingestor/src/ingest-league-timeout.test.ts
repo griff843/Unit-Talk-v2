@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import test, { after, type TestContext } from 'node:test';
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 import {
   ingestLeagueWithTimeout,
@@ -10,6 +12,14 @@ import {
   SGO_PLAYER_PROP_ODD_ID_PATTERNS,
   buildSgoOddsRequestUrl,
 } from './sgo-request-contract.js';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 /*
  * UTV2-1280 — bounded per-league ingest.
@@ -27,6 +37,31 @@ import {
 
 const SNAPSHOT_AT = '2026-06-14T12:00:00.000Z';
 const API_KEY = 'test-sgo-key';
+/** The collector's default per-league limit. */
+const LEAGUE_LIMIT_MS = 240_000;
+/** If the cut-off is missing, a hung league never ends. This fails the test instead. */
+const HANG_GUARD = { timeout: 60_000 };
+
+/**
+ * Puts the per-league limit on a test clock that only moves when a test moves it, so a
+ * slow machine can never cut off a healthy league. Returns the two moves a test needs.
+ * setImmediate and the test's own HANG_GUARD stay on the real clock.
+ */
+function useTestClock(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  return {
+    async toJustBeforeTheLimit() {
+      await settle(); // The league's limit starts after its first request is made.
+      t.mock.timers.tick(LEAGUE_LIMIT_MS - 1);
+      await settle();
+    },
+    async toTheLimit() {
+      t.mock.timers.tick(1);
+      await settle();
+    },
+  };
+}
 
 /** A fetch that never resolves on its own but rejects when its signal aborts. */
 function makeHangingFetch(): typeof fetch {
@@ -55,42 +90,56 @@ function emptyOddsResponse(): Response {
   });
 }
 
-test('ingestLeagueWithTimeout: a hung league fetch fails closed within the bound, not indefinitely', async () => {
+test('ingestLeagueWithTimeout: a hung league fetch fails closed at the limit, not indefinitely', HANG_GUARD, async (t) => {
+  const clock = useTestClock(t);
   const repositories = createInMemoryIngestorRepositoryBundle();
-  const timeoutMs = 100;
-  const startedAt = Date.now();
+  const hangingFetch = makeHangingFetch();
+  let requestSignal: AbortSignal | undefined;
+  let requested!: () => void;
+  const request = new Promise<void>((resolve) => {
+    requested = resolve;
+  });
+  let outcome: unknown;
+  let settled = false;
 
-  await assert.rejects(
-    ingestLeagueWithTimeout(
-      'MLB',
-      API_KEY,
-      repositories,
-      {
-        snapshotAt: SNAPSHOT_AT,
-        fetchImpl: makeHangingFetch(),
-        skipResults: true,
-        playerPropOddIdPatterns: [...SGO_PLAYER_PROP_ODD_ID_PATTERNS.MLB],
-      },
-      timeoutMs,
-    ),
-    (error: unknown) => {
-      assert.ok(
-        error instanceof LeagueIngestTimeoutError,
-        `expected LeagueIngestTimeoutError, got ${String(error)}`,
-      );
-      assert.equal(error.league, 'MLB');
-      assert.equal(error.timeoutMs, timeoutMs);
-      return true;
+  const done = ingestLeagueWithTimeout(
+    'MLB',
+    API_KEY,
+    repositories,
+    {
+      snapshotAt: SNAPSHOT_AT,
+      fetchImpl: ((url: string | URL | Request, init?: RequestInit) => {
+        requestSignal = init?.signal ?? undefined;
+        requested();
+        return hangingFetch(url, init);
+      }) as typeof fetch,
+      skipResults: true,
+      playerPropOddIdPatterns: [...SGO_PLAYER_PROP_ODD_ID_PATTERNS.MLB],
     },
-  );
+    LEAGUE_LIMIT_MS,
+  )
+    .catch((error: unknown) => {
+      outcome = error;
+    })
+    .finally(() => {
+      settled = true;
+    });
 
-  const elapsed = Date.now() - startedAt;
-  // The bound must dominate: comfortably under the per-page 30s HTTP timeout and
-  // the 5-min pagination budget that previously let MLB run for hours.
+  await request;
+  await clock.toJustBeforeTheLimit();
+  assert.equal(settled, false, 'the league must get its full limit');
+  assert.equal(requestSignal?.aborted, false);
+
+  await clock.toTheLimit();
+  await done;
   assert.ok(
-    elapsed < 5_000,
-    `expected bounded failure (<5s), took ${elapsed}ms`,
+    outcome instanceof LeagueIngestTimeoutError,
+    `expected LeagueIngestTimeoutError, got ${String(outcome)}`,
   );
+  assert.equal(outcome.league, 'MLB');
+  assert.equal(outcome.timeoutMs, LEAGUE_LIMIT_MS);
+  // The request itself is cancelled, not just abandoned.
+  assert.equal(requestSignal?.reason, outcome);
 });
 
 test('ingestLeagueWithTimeout: timeoutMs <= 0 disables the bound (explicit opt-out)', async () => {
@@ -111,49 +160,58 @@ test('ingestLeagueWithTimeout: timeoutMs <= 0 disables the bound (explicit opt-o
   assert.equal(summary.league, 'NBA');
 });
 
-test('runIngestorCycles: a hung MLB league does not block NBA — cycle fails closed and proceeds', async () => {
+test('runIngestorCycles: a hung MLB league does not block NBA — cycle fails closed and proceeds', HANG_GUARD, async (t) => {
+  const clock = useTestClock(t);
   const repositories = createInMemoryIngestorRepositoryBundle();
 
-  // MLB hangs (until aborted); NBA returns an empty slate immediately.
-  const fetchImpl = ((url: string | URL | Request, init?: RequestInit) => {
-    const href = typeof url === 'string' ? url : url.toString();
-    if (href.includes('leagueID=MLB')) {
-      return makeHangingFetch()(href, init);
+  const steps: string[] = [];
+  let mlbRequested!: () => void;
+  const mlbRequest = new Promise<void>((resolve) => {
+    mlbRequested = resolve;
+  });
+  // MLB never answers, not even when its request is cancelled. NBA answers with an
+  // empty slate. The clock doesn't move again after MLB, so NBA has all the time it needs.
+  const fetchImpl = ((url: string | URL | Request) => {
+    if (String(url).includes('leagueID=MLB')) {
+      steps.push('MLB requested');
+      mlbRequested();
+      return new Promise<Response>(() => {});
     }
+    steps.push('NBA requested');
     return Promise.resolve(emptyOddsResponse());
   }) as typeof fetch;
 
-  const warnings: string[] = [];
-  const startedAt = Date.now();
-
-  const summaries = await runIngestorCycles({
+  const cycle = runIngestorCycles({
     repositories,
     leagues: ['MLB', 'NBA'],
     apiKey: API_KEY,
     maxCycles: 1,
     skipResults: true,
-    leagueTimeoutMs: 100,
+    leagueTimeoutMs: LEAGUE_LIMIT_MS,
     fetchImpl,
     logger: {
-      warn: (message?: unknown) => warnings.push(String(message)),
+      warn: (message?: unknown) => {
+        const text = String(message);
+        if (text.includes('TIMEOUT')) {
+          steps.push(`${/league=(\w+)/.exec(text)?.[1]} cut off`);
+        }
+      },
       info: () => {},
     },
   });
 
-  const elapsed = Date.now() - startedAt;
-  assert.ok(elapsed < 8_000, `expected bounded cycle (<8s), took ${elapsed}ms`);
+  await mlbRequest;
+  await clock.toJustBeforeTheLimit();
+  assert.deepEqual(steps, ['MLB requested'], 'nothing may happen before the limit');
 
+  await clock.toTheLimit();
+  const summaries = await cycle;
+
+  // MLB is cut off first, and only then does NBA run. NBA itself is not cut off.
+  assert.deepEqual([...new Set(steps)], ['MLB requested', 'MLB cut off', 'NBA requested']);
+  // Only NBA counts as a success.
   assert.equal(summaries.length, 1);
-  const leagues = summaries[0]!.results.map((r) => r.league);
-  // NBA must have run despite MLB hanging — the whole point of the fix.
-  assert.ok(leagues.includes('NBA'), `expected NBA to run, got [${leagues.join(', ')}]`);
-  // MLB timed out → fail-closed, not pushed as a successful result.
-  assert.ok(!leagues.includes('MLB'), `MLB must not appear as succeeded, got [${leagues.join(', ')}]`);
-  // Clear telemetry: a TIMEOUT warning was emitted for MLB.
-  assert.ok(
-    warnings.some((w) => w.includes('league=MLB') && w.includes('TIMEOUT')),
-    `expected an MLB TIMEOUT warning, got: ${warnings.join(' | ')}`,
-  );
+  assert.deepEqual(summaries[0]!.results.map((r) => r.league), ['NBA']);
 });
 
 test('buildSgoOddsRequestUrl: player-prop fetch narrows startsBefore to the imminent slate', () => {

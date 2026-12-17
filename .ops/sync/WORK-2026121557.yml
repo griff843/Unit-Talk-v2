@@ -1,0 +1,455 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121557
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121557
+  objective: WORK-2026121557 — the safety hooks always run, and refuse when they can't
+  acceptance_criteria:
+    - From the repo root, a subfolder, a lane worktree, the notes folder and an
+      empty folder, each guard gives the same answer to the same call.
+    - The proof guard and the push guard still check the repository of the
+      current folder, not the project folder. A test with two repositories shows
+      it.
+    - "With the script missing, `$CLAUDE_PROJECT_DIR` empty, or Node missing,
+      and when the guard runs past its limit: the call is refused, the message
+      names the guard and prints the text for that cause."
+    - The printed restore command works in an ordinary terminal, and leaves
+      another hook's unsaved edit untouched.
+    - An ordinary refusal, such as a blocked recursive delete, shows only the
+      guard's own reason and no repair text.
+    - A failing reminder hook never blocks.
+    - From an unrelated folder, `session-start.sh` prints the guardrails and
+      `post-compact-reinjector.sh` lists the real active lanes.
+    - Each new spelling in change 5 is refused. A soft reset and removing one
+      named file aren't newly refused.
+    - "If change 6 is approved: an edit to a hook is refused without a lane that
+      lists it, and allowed with one."
+    - Ordinary commands, commits, `ops:lane-start` and `ops:lane-close` still
+      work.
+    - Each test fails when its rule is removed.
+    - The cases run in `test:ops` through
+      `scripts/ops/workflow-hardening.test.ts`, so the root `package.json`
+      doesn't change. One Windows run is recorded in the proof, because the
+      project folder has backslashes there.
+    - The time added to an ordinary shell call is measured and stated.
+    - "`pnpm verify` passes in PR CI."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121557 — the safety hooks always run, and refuse when they can't
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      **Status: draft 3, in review. No lane, no code.** Draft 1 (`380996dc…`)
+      also held a commit check. That is now its own order, WORK-2026121558. A
+      repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: own this fix, and send it ahead of part B if part B
+      takes more than a day or two.
+
+      - These files are guards. **Griff approves the change by name before the
+      lane starts.** aos-workforce reviews it.
+
+      - It must not delay WORK-2026121551 or PR 1950.
+
+
+      ## Problem
+
+
+      `.claude/settings.json` starts most hooks by relative path, such as `bash
+      .claude/hooks/bash-safety-guard.sh`. When the session's current folder is
+      outside the repo root, the shell can't find the file and exits with 127.
+      Claude Code treats that as a hook that failed to run, not as a refusal, so
+      **the command goes ahead.** A guard that times out has the same result.
+
+
+      Measured on 2026-12-16 from the session records, read only: in five
+      sessions, the guards didn't run for 1,942 of 8,222 shell calls. In 1,883
+      of them the current folder was the shared notes folder. Helper agents made
+      488 more (counted by aos-workforce). One guard also timed out, at 11:25
+      UTC that day, and its command ran. Details are in
+      `review-hook-gap-command-history-2026-12-16.md` and the reviewer's second
+      check.
+
+
+      ## What changes
+
+
+      1. **Every hook script is started by its absolute path under
+      `$CLAUDE_PROJECT_DIR`. The current folder stays the same.** There is no
+      `cd`, because `pre-proof-validator` and the push guard use the current
+      folder to find the repository they check.
+
+      2. **A guard that can't run refuses the call.** The guards are
+      `bash-safety-guard`, `pre-proof-validator`, `tier-c-path-guard` and
+      `agent-os-git-guard`. If `$CLAUDE_PROJECT_DIR` is empty, the script is
+      missing, or it ends with anything except 0, the hook exits with 2 and
+      names the guard. **An ordinary refusal is kept apart:** when the guard
+      itself ends with 2, only its own reason is shown, with no repair text.
+
+      3. **A guard that takes too long refuses too.** Each guard gets its own
+      limit inside the hook command, well under Claude Code's own limit, and
+      reaching it ends in 2.
+
+      4. **The reminder hooks use absolute paths too, and still never block.**
+      `commit-msg-linear-check` is a reminder. `session-start.sh` and
+      `post-compact-reinjector.sh` take their root from the current folder
+      today, so from another folder they would print nothing or "Active lanes:
+      none". They use `$CLAUDE_PROJECT_DIR` as their root instead.
+
+      5. **The safety guard also catches other spellings of commands it already
+      blocks:** a hard reset with `-q` or `-C`, `rm -fr` and `rm -r -f`. For a
+      hard reset, the message says what to do instead, such as making a fresh
+      scratch copy.
+
+      6. **The guards protect themselves, if Griff agrees.**
+      `.claude/settings.json` and `.claude/hooks/` join the Tier C list in
+      `tier-c-path-guard.sh`. Today any lane can change them.
+
+
+      ## Repair path
+
+
+      If Node or the scripts are missing, Bash, PowerShell, Write and Edit are
+      all refused, so a session can't repair itself. **That is intended, and
+      there is no exception inside the session.** The refusal says which cause
+      it found and what Griff can do in an ordinary terminal:
+
+
+      | Cause | What is printed |
+
+      |---|---|
+
+      | A guard's script is missing | The command that restores **only that
+      file** from Git. Never all of `.claude`, because that would discard a
+      lane's unsaved hook edits |
+
+      | Node is missing | Node isn't on the path: install it or fix the path,
+      then restart the session |
+
+      | `$CLAUDE_PROJECT_DIR` is empty | Restart the session from the project
+      folder. No file needs repair |
+
+      | The guard reached its time limit | Try once more. If it happens again,
+      report the guard's name. No file needs repair |
+
+      | Any other failure | The guard's name, exit code and error text. No
+      repair command is guessed |
+
+
+      ## Known limits
+
+
+      - A session opened in another folder loads none of these hooks. That
+      covers the PM's and aos-workforce's sessions.
+
+      - `bash-safety-guard` covers only the Bash tool. The same command through
+      the PowerShell tool isn't checked.
+
+      - The push guard allows a call whose payload it can't read. It ends with
+      0, so change 2 doesn't catch that.
+
+      - A guard can't see inside a script file or a WSL script that a command
+      starts.
+
+      - `tier-c-path-guard` sees only the Write and Edit tools. WORK-2026121558
+      covers files changed by a script.
+
+      - `C:\Dev\Unit-Talk-v2` is a retired checkout, and these sessions take
+      their settings from it. **Merging isn't enough:** the fix reaches them
+      only when that folder is updated. That happens once, after the merge, with
+      the PM's word. The proof then shows a refusal from the notes folder in a
+      real session.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121557.md`
+
+      - `.claude/settings.json`
+
+      - `.claude/hooks/bash-safety-guard.sh`
+
+      - `.claude/hooks/pre-proof-validator.sh`
+
+      - `.claude/hooks/tier-c-path-guard.sh`
+
+      - `.claude/hooks/session-start.sh`
+
+      - `.claude/hooks/post-compact-reinjector.sh`
+
+      - `scripts/ops/workflow-hardening.test.ts`
+
+      - `scripts/ops/proof-check.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121557/**`
+
+
+      `proof-check.test.ts` is here because lines 736-737 require the old
+      relative command word for word.
+
+
+      **Named for Griff:** `.claude/settings.json` and the five files under
+      `.claude/hooks/`, plus change 6 as a separate yes or no.
+
+
+      ## Not in scope
+
+
+      - The commit check (WORK-2026121558) and the rest of part B.
+
+      - Changing `agent-os-git-guard.mjs` itself, or extending the safety guard
+      to PowerShell.
+
+      - Parsing shell commands to guess which files they write.
+
+      - Loosening any guard, permission or check, or changing merge authority,
+      CODEOWNERS or branch protection.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121557.md
+    title: WORK-2026121557 — the safety hooks always run, and refuse when they can't
+    description: >-
+      # WORK-2026121557 — the safety hooks always run, and refuse when they
+      can't
+
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      **Status: draft 3, in review. No lane, no code.** Draft 1 (`380996dc…`)
+      also held a commit check. That is now its own order, WORK-2026121558. A
+      repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: own this fix, and send it ahead of part B if part B
+      takes more than a day or two.
+
+      - These files are guards. **Griff approves the change by name before the
+      lane starts.** aos-workforce reviews it.
+
+      - It must not delay WORK-2026121551 or PR 1950.
+
+
+      ## Problem
+
+
+      `.claude/settings.json` starts most hooks by relative path, such as `bash
+      .claude/hooks/bash-safety-guard.sh`. When the session's current folder is
+      outside the repo root, the shell can't find the file and exits with 127.
+      Claude Code treats that as a hook that failed to run, not as a refusal, so
+      **the command goes ahead.** A guard that times out has the same result.
+
+
+      Measured on 2026-12-16 from the session records, read only: in five
+      sessions, the guards didn't run for 1,942 of 8,222 shell calls. In 1,883
+      of them the current folder was the shared notes folder. Helper agents made
+      488 more (counted by aos-workforce). One guard also timed out, at 11:25
+      UTC that day, and its command ran. Details are in
+      `review-hook-gap-command-history-2026-12-16.md` and the reviewer's second
+      check.
+
+
+      ## What changes
+
+
+      1. **Every hook script is started by its absolute path under
+      `$CLAUDE_PROJECT_DIR`. The current folder stays the same.** There is no
+      `cd`, because `pre-proof-validator` and the push guard use the current
+      folder to find the repository they check.
+
+      2. **A guard that can't run refuses the call.** The guards are
+      `bash-safety-guard`, `pre-proof-validator`, `tier-c-path-guard` and
+      `agent-os-git-guard`. If `$CLAUDE_PROJECT_DIR` is empty, the script is
+      missing, or it ends with anything except 0, the hook exits with 2 and
+      names the guard. **An ordinary refusal is kept apart:** when the guard
+      itself ends with 2, only its own reason is shown, with no repair text.
+
+      3. **A guard that takes too long refuses too.** Each guard gets its own
+      limit inside the hook command, well under Claude Code's own limit, and
+      reaching it ends in 2.
+
+      4. **The reminder hooks use absolute paths too, and still never block.**
+      `commit-msg-linear-check` is a reminder. `session-start.sh` and
+      `post-compact-reinjector.sh` take their root from the current folder
+      today, so from another folder they would print nothing or "Active lanes:
+      none". They use `$CLAUDE_PROJECT_DIR` as their root instead.
+
+      5. **The safety guard also catches other spellings of commands it already
+      blocks:** a hard reset with `-q` or `-C`, `rm -fr` and `rm -r -f`. For a
+      hard reset, the message says what to do instead, such as making a fresh
+      scratch copy.
+
+      6. **The guards protect themselves, if Griff agrees.**
+      `.claude/settings.json` and `.claude/hooks/` join the Tier C list in
+      `tier-c-path-guard.sh`. Today any lane can change them.
+
+
+      ## Repair path
+
+
+      If Node or the scripts are missing, Bash, PowerShell, Write and Edit are
+      all refused, so a session can't repair itself. **That is intended, and
+      there is no exception inside the session.** The refusal says which cause
+      it found and what Griff can do in an ordinary terminal:
+
+
+      | Cause | What is printed |
+
+      |---|---|
+
+      | A guard's script is missing | The command that restores **only that
+      file** from Git. Never all of `.claude`, because that would discard a
+      lane's unsaved hook edits |
+
+      | Node is missing | Node isn't on the path: install it or fix the path,
+      then restart the session |
+
+      | `$CLAUDE_PROJECT_DIR` is empty | Restart the session from the project
+      folder. No file needs repair |
+
+      | The guard reached its time limit | Try once more. If it happens again,
+      report the guard's name. No file needs repair |
+
+      | Any other failure | The guard's name, exit code and error text. No
+      repair command is guessed |
+
+
+      ## Known limits
+
+
+      - A session opened in another folder loads none of these hooks. That
+      covers the PM's and aos-workforce's sessions.
+
+      - `bash-safety-guard` covers only the Bash tool. The same command through
+      the PowerShell tool isn't checked.
+
+      - The push guard allows a call whose payload it can't read. It ends with
+      0, so change 2 doesn't catch that.
+
+      - A guard can't see inside a script file or a WSL script that a command
+      starts.
+
+      - `tier-c-path-guard` sees only the Write and Edit tools. WORK-2026121558
+      covers files changed by a script.
+
+      - `C:\Dev\Unit-Talk-v2` is a retired checkout, and these sessions take
+      their settings from it. **Merging isn't enough:** the fix reaches them
+      only when that folder is updated. That happens once, after the merge, with
+      the PM's word. The proof then shows a refusal from the notes folder in a
+      real session.
+
+
+      ## Acceptance Criteria
+
+
+      - From the repo root, a subfolder, a lane worktree, the notes folder and
+      an empty folder, each guard gives the same answer to the same call.
+
+      - The proof guard and the push guard still check the repository of the
+      current folder, not the project folder. A test with two repositories shows
+      it.
+
+      - With the script missing, `$CLAUDE_PROJECT_DIR` empty, or Node missing,
+      and when the guard runs past its limit: the call is refused, the message
+      names the guard and prints the text for that cause.
+
+      - The printed restore command works in an ordinary terminal, and leaves
+      another hook's unsaved edit untouched.
+
+      - An ordinary refusal, such as a blocked recursive delete, shows only the
+      guard's own reason and no repair text.
+
+      - A failing reminder hook never blocks.
+
+      - From an unrelated folder, `session-start.sh` prints the guardrails and
+      `post-compact-reinjector.sh` lists the real active lanes.
+
+      - Each new spelling in change 5 is refused. A soft reset and removing one
+      named file aren't newly refused.
+
+      - If change 6 is approved: an edit to a hook is refused without a lane
+      that lists it, and allowed with one.
+
+      - Ordinary commands, commits, `ops:lane-start` and `ops:lane-close` still
+      work.
+
+      - Each test fails when its rule is removed.
+
+      - The cases run in `test:ops` through
+      `scripts/ops/workflow-hardening.test.ts`, so the root `package.json`
+      doesn't change. One Windows run is recorded in the proof, because the
+      project folder has backslashes there.
+
+      - The time added to an ordinary shell call is measured and stated.
+
+      - `pnpm verify` passes in PR CI.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121557.md`
+
+      - `.claude/settings.json`
+
+      - `.claude/hooks/bash-safety-guard.sh`
+
+      - `.claude/hooks/pre-proof-validator.sh`
+
+      - `.claude/hooks/tier-c-path-guard.sh`
+
+      - `.claude/hooks/session-start.sh`
+
+      - `.claude/hooks/post-compact-reinjector.sh`
+
+      - `scripts/ops/workflow-hardening.test.ts`
+
+      - `scripts/ops/proof-check.test.ts`
+
+      - `docs/06_status/proof/WORK-2026121557/**`
+
+
+      `proof-check.test.ts` is here because lines 736-737 require the old
+      relative command word for word.
+
+
+      **Named for Griff:** `.claude/settings.json` and the five files under
+      `.claude/hooks/`, plus change 6 as a separate yes or no.
+
+
+      ## Not in scope
+
+
+      - The commit check (WORK-2026121558) and the rest of part B.
+
+      - Changing `agent-os-git-guard.mjs` itself, or extending the safety guard
+      to PowerShell.
+
+      - Parsing shell commands to guess which files they write.
+
+      - Loosening any guard, permission or check, or changing merge authority,
+      CODEOWNERS or branch protection.
+    captured_at: 2026-12-16T22:55:22.419Z
+    description_sha256: 41446b1a28d2130ef3cae5dda43f4f081976ebfe20036f29d2debe4ff020dd7a
+  contract_hash: 5cc8d270726f6e7216259dc4912c0ae82bee757f25178662e8e620dc7d843ea2

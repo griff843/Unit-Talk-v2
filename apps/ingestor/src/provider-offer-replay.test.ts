@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 
@@ -12,6 +12,14 @@ import {
   loadProviderOfferReplayPack,
   runProviderOfferReplay,
 } from './provider-offer-replay.js';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 test('provider offer replay capture writes a real pack and replay reproduces zero-offer failure taxonomy', async (t) => {
   const captureRepositories = createInMemoryIngestorRepositoryBundle();
