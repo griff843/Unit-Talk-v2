@@ -98,7 +98,7 @@ function shutdown(code: number, liveness: WorkerLivenessMonitor | null): Promise
 if (runtime.autorun) {
   // WORK-2026121553: cards only ever follow a real Discord post.
   const pickCards =
-    pickCardsEnabled(process.env) &&
+    pickCardsEnabled(loadEnvironment()) &&
     runtime.adapterKind === 'discord' &&
     !runtime.dryRun &&
     !runtime.simulationMode
