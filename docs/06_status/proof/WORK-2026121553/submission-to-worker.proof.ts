@@ -6,8 +6,10 @@
  * in memory, and Discord and the photo server are stand-ins, so it says nothing
  * about the real database.
  *
- * Run from the repo root:
- *   npx tsx --test docs/06_status/proof/WORK-2026121553/submission-to-worker.test.ts
+ * One-time evidence for this order, not part of the regular test run: the API and
+ * the worker may not import each other, so no app's own tests can hold it. Run it
+ * from the repo root, and again if the submission, release or worker code changes:
+ *   npx tsx --test docs/06_status/proof/WORK-2026121553/submission-to-worker.proof.ts
  */
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile } from 'node:fs/promises';
@@ -115,6 +117,21 @@ async function follow(market: string, pick: Record<string, unknown>, metadata: R
     } as never,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  // The API confirms a photo against the league's own player list. Nothing here may reach the internet.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.startsWith('http://127.0.0.1:')) return realFetch(input, init);
+    if (!url.startsWith('https://stats.nba.com/stats/commonallplayers')) throw new Error(`no stand-in for ${url}`);
+    return Response.json({
+      resultSets: [
+        {
+          headers: ['PERSON_ID', 'DISPLAY_FIRST_LAST', 'TEAM_CITY', 'TEAM_NAME', 'TEAM_ABBREVIATION'],
+          rowSet: [[1628369, 'Jayson Tatum', 'Boston', 'Celtics', 'BOS']],
+        },
+      ],
+    });
+  }) as typeof fetch;
   let pickId: string;
   try {
     const token = await signCapperToken({ sub: 'griff843', capperId: 'griff843', displayName: 'griff843' }, SECRET, '5m');
@@ -142,6 +159,7 @@ async function follow(market: string, pick: Record<string, unknown>, metadata: R
     assert.equal(body.data?.deliveryPosture, 'delivered');
     pickId = body.data!.pickId;
   } finally {
+    globalThis.fetch = realFetch;
     server.close();
   }
 
