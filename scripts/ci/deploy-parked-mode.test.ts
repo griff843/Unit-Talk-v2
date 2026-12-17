@@ -2030,6 +2030,9 @@ for (const jobId of ['canary', 'promote']) {
       const result = writeWithMode(jobId, mode);
       assert.equal(result.status, 0, mode + result.log);
       assert.deepEqual(result.lines.filter((line) => !withoutSwitches(result.lines).includes(line)), OFF_LINES, mode);
+      // main at a93c23ace wrote 50 lines, 64 in human-capper-data; this order adds
+      // exactly three. An order that adds a setting updates this count on purpose.
+      assert.equal(result.lines.length, mode === 'human-capper-data' ? 67 : 53, `${mode}: no other line may be added or removed`);
       const names = result.lines.map((line) => line.split('=')[0]);
       assert.equal(new Set(names).size, names.length, `${mode}: no variable may be written twice`);
     }
