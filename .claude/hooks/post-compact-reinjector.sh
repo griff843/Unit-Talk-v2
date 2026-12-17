@@ -4,7 +4,10 @@
 # Prevents loss of lane state, active milestone, and working tree context mid-session.
 # Always runs — no staleness check (compaction itself is the trigger).
 
-ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# The project folder, not the current one: a session can run commands from anywhere.
+# Forward slashes, because ROOT is pasted into JavaScript strings below.
+ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+ROOT="${ROOT//\\//}"
 STATE_FILE="$ROOT/docs/06_status/SYSTEM_STATE.md"
 LANE_DIR="$ROOT/docs/06_status/lanes"
 
@@ -80,10 +83,7 @@ GHOST_PART=""
 [ -n "$GHOST_WARNING" ] && GHOST_PART=" | $GHOST_WARNING"
 MSG="[post-compact] Context compacted. Branch: $BRANCH | $SLOT_INFO | $CODEX_STATUS$GHOST_PART | Active lanes: $LANE_SUMMARY | Full state: docs/06_status/SYSTEM_STATE.md"
 
-python3 -c "
-import json, sys
-print(json.dumps({'systemMessage': sys.argv[1]}))
-" "$MSG" 2>/dev/null \
+node -e 'console.log(JSON.stringify({ systemMessage: process.argv[1] }))' "$MSG" 2>/dev/null \
   || echo '{"systemMessage": "[post-compact] Context compacted. Run /system-state-loader to reload state."}'
 
 exit 0
