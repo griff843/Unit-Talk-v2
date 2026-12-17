@@ -1,5 +1,6 @@
 /**
  * WORK-2026121528's storage half against a real database: skipped prices are copied to history.
+ * The last test is WORK-2026121527's: one duplicate or refused result does not cost the rest.
  *
  * Runs only in the live suite list: on CI's disposable database, and on staging after a merge.
  * It refuses any other database, and calls no provider. Every row is its own and is deleted.
@@ -125,4 +126,41 @@ test('real database: skipped prices are copied, except from days that are gone, 
   assert.equal(await saved(polled), 'bde');
   assert.equal(schedule.state()[polled]!.unsavedFrom, null);
   assert.match(warnings[1] ?? '', new RegExp(`2 skipped price\\(s\\) of ${polled} are older`));
+});
+
+test('WORK-2026121527, real database: one duplicate or refused result does not cost the rest of its game', { skip, timeout: 120_000 }, async (t) => {
+  const environment = loadEnvironment();
+  assert.ok(isApprovedLiveProofTarget(environment.SUPABASE_URL ?? '', process.env), 'refusing any target other than approved staging or an opted-in disposable database');
+  const connection = createServiceRoleDatabaseConnectionConfig(environment);
+  const client = createDatabaseClientFromConnection(connection);
+  const { events, gradeResults } = createDatabaseIngestorRepositoryBundle(connection);
+  const externalId = `work1527-${run}-${randomUUID().slice(0, 8)}`;
+
+  t.after(async () => {
+    const game = await client.from('events').select('id').eq('external_id', externalId);
+    assert.equal(game.error, null);
+    const ids = (game.data ?? []).map((row) => row.id);
+    const results = await client.from('game_results').delete().in('event_id', ids);
+    const removed = await client.from('events').delete().in('id', ids);
+    assert.deepEqual([results.error, removed.error], [null, null]);
+    const left = await client.from('events').select('id').eq('external_id', externalId);
+    assert.deepEqual([left.error, left.data], [null, []], 'nothing may be left behind');
+  });
+
+  const event = await events.upsertByExternalId({
+    externalId, sportId: 'MLB', eventName: externalId, eventDate: SEEN.slice(0, 10), status: 'completed', metadata: {},
+  });
+  const result = (marketKey: string, actualValue: number, second = 1) => ({
+    eventId: event.id, participantId: null, marketKey, actualValue, source: 'sgo', sourcedAt: at(second),
+  });
+
+  // The total is stored as 8. A second one is a duplicate, and may not change it.
+  assert.deepEqual(await gradeResults.insertMany([result('game_total_ou', 8)]), []);
+  const already = await gradeResults.insertMany([result('first', 1, 2), result('game_total_ou', 9, 2), result('last', 2, 2)]);
+  assert.deepEqual(already.map((row) => Number(row.actual_value)), [8]);
+
+  // The table refuses a value this large.
+  await assert.rejects(gradeResults.insertMany([result('before-refused', 3), result('refused', 1_000_000), result('after-refused', 4)]), /game_results_actual_value_finite/);
+  const stored = (await gradeResults.listByEvent(event.id)).map((row) => [row.market_key, Number(row.actual_value)]);
+  assert.deepEqual(Object.fromEntries(stored), { 'game_total_ou': 8, first: 1, last: 2, 'before-refused': 3, 'after-refused': 4 });
 });
