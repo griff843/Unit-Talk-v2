@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121566
 
-MERGE_SHA: pending merge
+MERGE_SHA: a0a1c2d0f0af5dbe80d128a30e3d9db2fe353fcd
 ASSERTIONS: 12
 EVIDENCE: docs/06_status/proof/WORK-2026121566/verification.md, docs/06_status/proof/WORK-2026121566/diff-summary.md, docs/06_status/proof/WORK-2026121566/evidence.json
 
@@ -100,5 +100,5 @@ This lane changes the deploy workflow, the rollback script and tests. Their beha
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `a0a1c2d0f0af5dbe80d128a30e3d9db2fe353fcd`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1965

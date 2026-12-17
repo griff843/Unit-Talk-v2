@@ -17,5 +17,5 @@ No migration, data change or deploy. No GitHub variable or secret was created, a
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: a0a1c2d0f0af5dbe80d128a30e3d9db2fe353fcd
 Verified source commit: 99b6a6db14dae8fd3229de46fbb63ab17ec8e5d0
