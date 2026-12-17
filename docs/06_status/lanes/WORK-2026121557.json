@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121557-hooks-always-run",
   "branch": "claude/work-2026121557-hooks-always-run",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "3346926c49b8acbc89edaf8a0ca0b84601af30e6",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1956",
   "files_changed": [],
   "file_scope_lock": [
@@ -29,14 +29,22 @@
     "docs/06_status/proof/WORK-2026121557/evidence.json",
     "docs/06_status/proof/WORK-2026121557/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-16T22:55:46.272Z",
-  "heartbeat_at": "2026-12-17T00:42:33.874Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-17T02:39:31.357Z",
+  "closed_at": "2026-12-17T02:39:31.357Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121557-hooks-always-run.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-17T02:39:29.468Z",
+      "verdict": "pass",
+      "merge_sha": "3346926c49b8acbc89edaf8a0ca0b84601af30e6",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
