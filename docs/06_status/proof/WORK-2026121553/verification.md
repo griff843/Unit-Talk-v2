@@ -6,8 +6,8 @@ Issue: WORK-2026121553
 Tier: T1
 result: pass, with one exception. The five-start memory rule was not met, and the PM accepted the 20-start comparison in its place for this PR only
 Verified source commit: 39715bba83d92934a0c4fcd6f674ea22ac8bf52d
+Code reviewed at: 9195e3a36b0c1dec2807e4b1430fee5674072607
 Runs: The container, test and CI runs below were on 0d23d1683ec6ff32cdcfc80184b251ba523e0b65. The product code at 39715bba83d92934a0c4fcd6f674ea22ac8bf52d is identical: the commits after it add only main's lane records and proof files.
-Code reviewed at: 9195e3a36b0c1dec2807e4b1430fee5674072607 (the commits after it only merge main)
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1958
 Hosted staging: NOT RUN (runs on `main` after the merge)
 Deploy: NOT RUN
@@ -28,6 +28,43 @@ Cards switched on anywhere: NO
 - [x] Switched off, the worker starts as fast as on main: 22 ms apart over 20 starts.
 - [ ] **The order's memory rule, five starts each, is not met in the last run.** See "Switched off, against main". For PR 1958 only, the PM accepted the memory result over 20 starts (1 MB more than main) in place of the order's five-start rule, which the last run did not meet (12.5 MB). Decided 2026-12-16.
 - [ ] **Not proven here:** that Discord accepts the edit and how it looks there, and anything against the real database.
+
+### Each acceptance point of the order
+
+Test names are the ones in the CI log, without their `pick cards:` or `WORK-2026121553` prefix.
+
+| Acceptance point | What shows it |
+|---|---|
+| Switch off: same requests, receipts and rows, no card | "the text post, receipt and row are the same with cards on and off" |
+| Switch on: first request unchanged, drawing only after the receipt | the same test, and "nothing is loaded, read or drawn before the receipt is saved" |
+| A card that can't be drawn or added leaves one text post | "a card that cannot be made leaves the text post as it is", "a refused, slow or dropped edit is tried once and leaves the text post" |
+| Stopped while drawing or editing: not sent again | "a worker stopped while drawing or editing does not send the pick again" |
+| Stop engaged, or its check hangs: no edit | "no edit when the stop is engaged, broken, slow or missing" |
+| Edit keeps the text, adds one image with alt text, values match | "one edit of that message, with one image, its alt text and nothing else", "the card says what the text post says, for every bet type" |
+| Every bet type, long names, positive and negative odds | 28 sample tests, "every team draws as the pick and on both sides without overlapping", "odds and units read as a member expects" |
+| Teams: the three rules and every listed case | "teams come from ids the server checked, then the event, else are unknown", "a picked team is shown only when its id is one of the two", "an old team id is matched by id inside its own event only", "a missing, altered or refused logo leaves the team without one" |
+| Player props: every listed photo case | "a confirmed photo is drawn, also when only playerId is saved", "a photo that is not confirmed for this player is never fetched", "an unusable photo gives the name card", "after a slow photo, the drawing starts only when the photo work has finished", "a photo over the source limit and a stand-in picture are refused", "a solid photo gets a frame and a see-through one does not" |
+| No text overlaps anything | the 28 sample tests, "text that would have to be cut short means no card" |
+| Photos only for props, switched on, after the receipt | "only the confirmed address is fetched, and no drawn card is kept", "nothing is loaded, read or drawn before the receipt is saved" |
+| Old cards pixel for pixel as on main | 27 pictures compared, identical |
+| A real submission keeps `participantResolution` | `submission-to-worker.proof.ts`, 2 tests |
+| 30 NBA, 30 MLB, 32 NFL, 32 NHL logos, with checksums | "the logo list has exactly the 124 teams of four leagues", "every team has its name, code, color, source and an unaltered file", "no logo file is extra or missing" |
+| No pick id, "GAME-TOTAL" or "3.00u" | "the card and its alt text carry the same values", "odds and units read as a member expects" |
+| `sharp` missing: picks still post | "a package that cannot load is logged once and picks keep posting" |
+| Slow drawing never overlaps the next claim; an endless one turns cards off | "the next pick is not claimed until a slow drawing has really finished", "a drawing that never ends turns cards off, once, and picks keep posting" |
+| Other target, dry run, simulation, recovered post: no edit | "no edit for a dry run, a stub, another target or an unusable receipt" |
+| Next pick waits at most 10 s more, or about 35 s once | "the next pick waits 10 seconds more at most, or about 35 once after a hang" |
+| Container: in time, 20% memory free, no growth, right fonts | run 49965002527, below. The largest allowed photo ran past its 1.5 s on the first card, so that card was added without the photo |
+| Switch off: card package and image library not loaded | run 49965002527, and "a worker with cards off never loads the card package or sharp" |
+| Switch off: at most half a second later | met, 22 ms in the last run |
+| Switch off: at most 5 MB more, middle of five starts | **not met in the last run.** See "Switched off, against main" |
+| All four images build, at most 40 MB more | 2 MB more each |
+| Image checks on GitHub's runners, never on the laptop | all container runs |
+| Test names in the CI log, and a break makes them fail | 40 and 55 names, 30 of 30 breaks |
+| Type-check, tests, live database proof and PR CI | `pnpm verify` and both temporary-database jobs pass. CI on 39715bba83d92934a0c4fcd6f674ea22ac8bf52d runs after these files are added |
+| Preview command: each refusal, second run, unclear send, no database call | five "pick card preview" tests, and the container run beside a live worker |
+
+The lane holds 125 logo files: 124 logos and `team-logos.json`, the list with each team's source and checksum.
 
 ## EVIDENCE:
 
@@ -119,7 +156,21 @@ Every comparison made, middle of the first five starts, own memory in MB:
 
 The first version was also higher over 25 starts, 71.1 against 61.3 MB (run 49950772944). Its worker loaded the card step while switched off. It no longer does.
 
-Run 49959095897 ended as failed. Its start-time check compared averages, and one of main's starts was measured wrongly: the previous worker's last request was counted. The last run removes each worker before the next measurement starts.
+**Run 49959095897 ended red, on one line:**
+
+```text
+start ms | main n=20 min -197 median 8378 mean 7897.5 max 8671 | new n=20 min 7939 median 8485 mean 8491.8 max 8847 | mean difference 594.3 +/- 867.8 | middle difference 107.0
+FAIL start ms mean difference at most 500
+own MB | main n=20 min 57 median 69.2 mean 65.2 max 71 | new n=20 min 57.3 median 69.5 mean 65.5 max 72.2 | mean difference 0.3 +/- 3.8 | middle difference 0.3
+PASS own MB mean difference at most 5
+```
+
+- One of main's readings was -197 ms, which is impossible. The check reset the stand-in before it removed the old worker, so the old worker's last request counted as the new one's first. Run 49955797378 also has negative readings.
+- Without that one reading, the averages are about 168 ms apart. The middle results are 107 ms apart, against the order's "at most half a second later".
+- The PM accepted this run's start time and memory on 2026-12-16 without a new run.
+- The last run, 49965002527, removes each worker first and stops on an impossible reading. It is green: 22 ms between the middle results.
+
+The PM had accepted memory from the average over 20 and 25 starts before seeing the last run's five-start figure of 12.5 MB. The exception above was decided after seeing it.
 
 ### Submission, worker and card tests, and every deliberate break
 
@@ -193,7 +244,14 @@ run 2, 19:13 ET: refused, PB2
 run 3, 19:16 ET: passed, all 41 checks
 ```
 
-Both refusals were test 3 in `apps/ingestor/src/ingest-league-timeout.test.ts`, "a hung MLB league does not block NBA". On main's code, that file alone failed 4 of 10 runs on the same laptop. So the pass says nothing new about that test. WORK-2026121571 is the order to fix it.
+Both refusals were test 3 in `apps/ingestor/src/ingest-league-timeout.test.ts`, "a hung MLB league does not block NBA". On main's code, that file alone failed 4 of 10 runs on the same laptop. So the pass says nothing new about that test. The cause was found after the lane opened: the checkout held 2,000 saved test replies, and the collector checks each one. The same file, ten runs each:
+
+| Folder | Whole test, ms | Failed |
+|---|---|---|
+| 2,000 files, as found | 186 to 203 | 1 of 10 |
+| Emptied | 104 to 109 | 0 of 10 |
+
+WORK-2026121571 has since fixed it on main.
 
 ## Verification
 
