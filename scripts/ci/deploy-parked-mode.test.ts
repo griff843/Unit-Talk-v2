@@ -817,6 +817,10 @@ const HAPPY_PATH_SSH_RULES: Array<[string, string, number, string?]> = [
   ["docker compose exec -T ingestor printenv UNIT_TALK_INGESTOR_SCHEDULING_ENABLED", "false", 0],
   ["docker compose exec -T worker printenv UNIT_TALK_WORKER_AUTORUN", "false", 0],
   ["docker compose exec -T worker printenv UNIT_TALK_ENABLED_TARGETS", "none", 0],
+  // WORK-2026121566: the worker's card and thread settings, all off.
+  ["docker compose exec -T worker printenv UNIT_TALK_PICK_CARDS_ENABLED", "false", 0],
+  ["docker compose exec -T worker printenv UNIT_TALK_GAME_THREADS_ENABLED", "false", 0],
+  ["docker compose exec -T worker printenv UNIT_TALK_GAME_THREADS_CHANNEL_ID", "0", 0],
   ["docker ps -q --filter 'label=com.docker.compose.service=api' --filter 'status=running'", "cid-api", 0],
   ['docker inspect --format \'{{index .Config.Labels "com.docker.compose.project"}}\' \'cid-api\'', "unit-talk", 0],
   [
@@ -857,7 +861,7 @@ const HAPPY_PATH_SSH_RULES: Array<[string, string, number, string?]> = [
   ],
   [
     "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-worker'",
-    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=none",
+    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=none\\nUNIT_TALK_PICK_CARDS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_CHANNEL_ID=0",
     0,
   ],
 ];
@@ -921,7 +925,7 @@ test('EXECUTABLE: production confirm step independently rejects a docker-inspect
   // exactly the scenario an independent cross-check exists to catch.
   rules[workerEnvIdx] = [
     "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-worker'",
-    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=best-bets",
+    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=best-bets\\nUNIT_TALK_PICK_CARDS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_CHANNEL_ID=0",
     0,
   ];
   const result = runScriptWithMocks(productionConfirmScript, rules);
@@ -945,7 +949,7 @@ test('EXECUTABLE: removing UNIT_TALK_ENABLED_TARGETS from the docker-inspect loo
   const workerEnvIdx = rules.findIndex((r) => r[0].includes(".Config.Env") && r[0].includes("'cid-worker'"));
   rules[workerEnvIdx] = [
     "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-worker'",
-    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=best-bets",
+    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=best-bets\\nUNIT_TALK_PICK_CARDS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_CHANNEL_ID=0",
     0,
   ];
   const result = runScriptWithMocks(mutatedScript, rules);
@@ -1484,6 +1488,9 @@ const DATA_CONTAINER_ENV: Record<'api' | 'ingestor' | 'worker', Record<string, s
     UNIT_TALK_WORKER_AUTORUN: 'true',
     UNIT_TALK_ENABLED_TARGETS: 'official-picks',
     UNIT_TALK_DISTRIBUTION_TARGETS: 'discord:official-picks',
+    UNIT_TALK_PICK_CARDS_ENABLED: 'false',
+    UNIT_TALK_GAME_THREADS_ENABLED: 'false',
+    UNIT_TALK_GAME_THREADS_CHANNEL_ID: '0',
   },
 };
 
@@ -1856,7 +1863,7 @@ const HUMAN_CAPPER_RULES = HAPPY_PATH_SSH_RULES.map(([match, stdout, code, stder
   if (match.includes('printenv UNIT_TALK_WORKER_AUTORUN')) return [match, 'true', 0];
   if (match.includes('printenv UNIT_TALK_ENABLED_TARGETS')) return [match, 'official-picks', 0];
   if (match.includes('.Config.Env') && match.includes("'cid-worker'"))
-    return [match, 'UNIT_TALK_WORKER_AUTORUN=true\\nUNIT_TALK_ENABLED_TARGETS=official-picks', 0];
+    return [match, 'UNIT_TALK_WORKER_AUTORUN=true\\nUNIT_TALK_ENABLED_TARGETS=official-picks\\nUNIT_TALK_PICK_CARDS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_CHANNEL_ID=0', 0];
   return stderr === undefined ? [match, stdout, code] : [match, stdout, code, stderr];
 }) as Array<[string, string, number, string?]>;
 
@@ -1895,4 +1902,402 @@ test('WORK-2026121551: a read that answers correctly but ends in an error still 
   const result = runScriptWithMocks(productionConfirmScript, rules);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.doesNotMatch(result.stdout, CONFIRMED);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121566: the worker's pick card and game thread switches. Each is off
+// unless its GitHub variable is exactly 'true'; threads also need a valid channel
+// id, which is a secret and is never printed.
+// ---------------------------------------------------------------------------
+
+type Rule = [string, string, number, string?];
+const CARDS = 'UNIT_TALK_PICK_CARDS_ENABLED';
+const THREADS = 'UNIT_TALK_GAME_THREADS_ENABLED';
+const CHANNEL = 'UNIT_TALK_GAME_THREADS_CHANNEL_ID';
+const SWITCH_NAMES = [CARDS, THREADS, CHANNEL] as const;
+const VALID_CHANNEL = '987654321098765432';
+const OTHER_CHANNEL = '987654321098765433';
+const INVALID_CHANNELS = [
+  '', // missing
+  '9876543210987654', // too short
+  '987654321098765432101', // too long
+  '087654321098765432', // starts with zero
+  '18446744073709551616', // above the 64-bit limit
+  '98765432109876543x', // not a number
+];
+const ODD_WORDS = ['TRUE', ' true', '1', 'yes'];
+const SWITCH_MODES = ['parked', 'human-capper', 'human-capper-data', 'active'] as const;
+const leaksChannel = (text: string) => text.includes(VALID_CHANNEL) || text.includes(OTHER_CHANNEL);
+
+function chooseSwitches(env: Record<string, string>) {
+  const script = runScript(
+    workflowStep(
+      workflowJob(parseYaml(deployWorkflowSource) as WorkflowRecord, 'verify'),
+      "Choose the worker's pick card and game thread switches",
+    ),
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'work-1566-verify-'));
+  try {
+    writeFileSync(join(dir, 'output.txt'), '');
+    writeFileSync(join(dir, 'step.sh'), script);
+    const result = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
+      env: { PATH: process.env['PATH'], GITHUB_OUTPUT: join(dir, 'output.txt'), SYNDICATE_MACHINE_MODE: 'human-capper', ...env },
+      encoding: 'utf8',
+    });
+    return { status: result.status, log: `${result.stdout}${result.stderr}`, output: readFileSync(join(dir, 'output.txt'), 'utf8') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('WORK-2026121566: verify turns each switch on only for exactly true, and warns on an odd value by name', () => {
+  for (const value of [undefined, '', 'false', ...ODD_WORDS]) {
+    const env = value === undefined ? {} : { VAR_PICK_CARDS_ENABLED: value, VAR_GAME_THREADS_ENABLED: value };
+    const result = chooseSwitches({ ...env, [CHANNEL]: VALID_CHANNEL });
+    const label = JSON.stringify(value);
+    assert.equal(result.status, 0, label + result.log);
+    assert.equal(result.output, 'pick_cards=hide\ngame_threads=closed\n', label);
+    const odd = value !== undefined && ODD_WORDS.includes(value);
+    assert.equal(/::warning::UNIT_TALK_PICK_CARDS_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
+    assert.equal(/::warning::UNIT_TALK_GAME_THREADS_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
+    assert.match(result.log, /^Worker switches: pick cards off, game threads off \(mode human-capper\)\.$/mu);
+  }
+});
+
+test('WORK-2026121566: verify turns each switch on alone, hands on no true or false, and parked turns both off', () => {
+  for (const mode of ['human-capper', 'human-capper-data', 'active']) {
+    const cards = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_PICK_CARDS_ENABLED: 'true' });
+    assert.equal(cards.output, 'pick_cards=show\ngame_threads=closed\n', mode);
+    const threads = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: VALID_CHANNEL });
+    assert.equal(threads.output, 'pick_cards=hide\ngame_threads=open\n', mode);
+    assert.match(threads.log, new RegExp(`^Worker switches: pick cards off, game threads on \\(mode ${mode}\\)\\.$`, 'mu'));
+    assert.doesNotMatch(threads.output, /true|false/u, 'GitHub blanks an output holding a secret value');
+    assert.ok(!leaksChannel(threads.log + threads.output), 'the channel id is never printed or handed on');
+  }
+  const parked = chooseSwitches({
+    SYNDICATE_MACHINE_MODE: 'parked', VAR_PICK_CARDS_ENABLED: 'true', VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: VALID_CHANNEL,
+  });
+  assert.equal(parked.status, 0, parked.log);
+  assert.equal(parked.output, 'pick_cards=hide\ngame_threads=closed\n');
+});
+
+test('WORK-2026121566: verify keeps threads off without a valid channel id, with a warning', () => {
+  for (const channel of INVALID_CHANNELS) {
+    const result = chooseSwitches({ VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: channel });
+    assert.equal(result.status, 0, result.log);
+    assert.equal(result.output, 'pick_cards=hide\ngame_threads=closed\n', JSON.stringify(channel));
+    assert.match(result.log, /::warning::UNIT_TALK_GAME_THREADS_ENABLED is 'true', but the secret UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id/u);
+    assert.ok(!result.log.includes(channel) || channel === '', 'the channel id is never printed');
+  }
+  const limit = chooseSwitches({ VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: '18446744073709551615' });
+  assert.equal(limit.output, 'pick_cards=hide\ngame_threads=open\n', 'the 64-bit limit itself is valid');
+});
+
+test('WORK-2026121566: the switch words are handed from verify to canary to promote, and the channel id only through secrets', () => {
+  const workflow = parseYaml(deployWorkflowSource) as WorkflowRecord;
+  const job = (id: string) => workflowJob(workflow, id) as { outputs?: Record<string, string>; env?: Record<string, string> };
+  for (const [output, envName] of [['pick_cards', 'PICK_CARDS'], ['game_threads', 'GAME_THREADS']] as const) {
+    assert.equal(job('verify').outputs?.[output], `\${{ steps.worker-switches.outputs.${output} }}`);
+    assert.equal(job('canary').outputs?.[output], `\${{ needs.verify.outputs.${output} }}`);
+    assert.equal(job('canary').env?.[envName], `\${{ needs.verify.outputs.${output} }}`);
+    assert.equal(job('promote').env?.[envName], `\${{ needs.canary.outputs.${output} }}`);
+  }
+  for (const [jobId, stepName] of [
+    ['verify', "Choose the worker's pick card and game thread switches"],
+    ['canary', 'Write .env.production to server'],
+    ['promote', 'Write .env.production to server'],
+    ['promote', 'Confirm syndicate machine gate in production container'],
+  ] as const) {
+    assert.equal(objectField(workflowStep(workflowJob(workflow, jobId), stepName), 'env')[CHANNEL], `\${{ secrets.${CHANNEL} }}`, `${jobId}: ${stepName}`);
+  }
+  const references = deployWorkflowSource.match(/\$\{\{[^}]*UNIT_TALK_GAME_THREADS_CHANNEL_ID[^}]*\}\}/gu) ?? [];
+  assert.equal(references.length, 4);
+  for (const reference of references) assert.equal(reference, `\${{ secrets.${CHANNEL} }}`);
+  for (const id of ['verify', 'canary', 'promote']) {
+    assert.ok(!JSON.stringify(job(id).outputs ?? {}).includes('CHANNEL'), `${id} must not hand the channel id on`);
+  }
+});
+
+function writeWithMode(jobId: string, mode: string, overrides: Record<string, string> = {}) {
+  return writeProductionEnv(jobId, mode, mode === 'human-capper-data' ? { SGO_DATA_ENV, ...overrides } : overrides);
+}
+const withoutSwitches = (lines: string[]) => lines.filter((line) => !SWITCH_NAMES.some((name) => line.startsWith(`${name}=`)));
+const OFF_LINES = [`${CARDS}=false`, `${THREADS}=false`, `${CHANNEL}=0`];
+
+for (const jobId of ['canary', 'promote']) {
+  test(`WORK-2026121566 ${jobId}: with nothing set, every mode writes the same file plus exactly three lines, all off`, () => {
+    for (const mode of SWITCH_MODES) {
+      const result = writeWithMode(jobId, mode);
+      assert.equal(result.status, 0, mode + result.log);
+      assert.deepEqual(result.lines.filter((line) => !withoutSwitches(result.lines).includes(line)), OFF_LINES, mode);
+      const names = result.lines.map((line) => line.split('=')[0]);
+      assert.equal(new Set(names).size, names.length, `${mode}: no variable may be written twice`);
+    }
+  });
+
+  test(`WORK-2026121566 ${jobId}: only the exact words turn a switch on, and only its own lines change`, () => {
+    for (const mode of SWITCH_MODES) {
+      const off = writeWithMode(jobId, mode, { [CHANNEL]: VALID_CHANNEL });
+      const changed = (overrides: Record<string, string>) => {
+        const result = writeWithMode(jobId, mode, { [CHANNEL]: VALID_CHANNEL, ...overrides });
+        assert.equal(result.status, 0, result.log);
+        assert.ok(!leaksChannel(result.log), 'the channel id is never printed');
+        return result.lines.filter((line) => !off.lines.includes(line));
+      };
+      assert.ok(off.lines.includes(`${CHANNEL}=${VALID_CHANNEL}`), mode);
+      for (const word of ['', 'hide', 'closed', 'true', 'false', 'SHOW', ' show', 'OPEN', 'open ', 'junk']) {
+        assert.deepEqual(changed({ PICK_CARDS: word, GAME_THREADS: word }), [], `${mode} ${JSON.stringify(word)}`);
+      }
+      const parked = mode === 'parked';
+      assert.deepEqual(changed({ PICK_CARDS: 'show' }), parked ? [] : [`${CARDS}=true`], mode);
+      assert.deepEqual(changed({ GAME_THREADS: 'open' }), parked ? [] : [`${THREADS}=true`], mode);
+      assert.deepEqual(changed({ PICK_CARDS: 'show', GAME_THREADS: 'open' }), parked ? [] : [`${CARDS}=true`, `${THREADS}=true`], mode);
+    }
+  });
+
+  test(`WORK-2026121566 ${jobId}: threads stay off and the channel is 0 when this job's own channel id is not valid`, () => {
+    for (const channel of INVALID_CHANNELS) {
+      const result = writeWithMode(jobId, 'human-capper', { GAME_THREADS: 'open', PICK_CARDS: 'show', [CHANNEL]: channel });
+      assert.equal(result.status, 0, result.log);
+      assert.deepEqual(result.lines.filter((line) => SWITCH_NAMES.some((name) => line.startsWith(`${name}=`))),
+        [`${CARDS}=true`, `${THREADS}=false`, `${CHANNEL}=0`], JSON.stringify(channel));
+      assert.match(result.log, /::warning::The verify job turned game threads on, but UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id in this job/u);
+    }
+  });
+}
+
+// The production check after a deploy: each mode's own readings, with the three
+// worker settings set to `exec` (compose exec) and `inspect` (docker inspect).
+// A null value is missing from that reading.
+type SwitchValues = Partial<Record<(typeof SWITCH_NAMES)[number], string | null>>;
+const ON_IN = (mode: string): SwitchValues =>
+  mode === 'parked'
+    ? { [CARDS]: 'false', [THREADS]: 'false', [CHANNEL]: VALID_CHANNEL }
+    : { [CARDS]: 'true', [THREADS]: 'true', [CHANNEL]: VALID_CHANNEL };
+const ALL_OFF: SwitchValues = { [CARDS]: 'false', [THREADS]: 'false', [CHANNEL]: '0' };
+
+function modeRules(mode: (typeof SWITCH_MODES)[number]): Rule[] {
+  if (mode === 'parked') return HAPPY_PATH_SSH_RULES;
+  if (mode === 'human-capper') return HUMAN_CAPPER_RULES;
+  if (mode === 'human-capper-data') {
+    const rules: Rule[] = [];
+    for (const [service, env] of Object.entries(DATA_CONTAINER_ENV)) {
+      for (const [name, value] of Object.entries(env)) rules.push([`docker compose exec -T ${service} printenv ${name}`, value, 0]);
+      rules.push([
+        `docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-${service}'`,
+        Object.entries(env).map(([name, value]) => `${name}=${value}`).join('\\n'),
+        0,
+      ]);
+    }
+    return [...rules, ...HAPPY_PATH_SSH_RULES];
+  }
+  const on = ['SYNDICATE_MACHINE_ENABLED', 'UNIT_TALK_INGESTOR_AUTORUN', 'UNIT_TALK_INGESTOR_SCHEDULING_ENABLED', 'UNIT_TALK_WORKER_AUTORUN'];
+  return HAPPY_PATH_SSH_RULES.map(([match, stdout, code, stderr]) => {
+    if (on.some((name) => match.endsWith(`printenv ${name}`))) return [match, 'true', 0] as Rule;
+    if (match.includes('.Config.Env')) return [match, on.reduce((text, name) => text.replace(`${name}=false`, `${name}=true`), stdout), code] as Rule;
+    return (stderr === undefined ? [match, stdout, code] : [match, stdout, code, stderr]) as Rule;
+  });
+}
+
+function switchRules(rules: Rule[], exec: SwitchValues, inspect: SwitchValues): Rule[] {
+  return rules.map((rule) => {
+    const [match, stdout, code] = rule;
+    for (const name of SWITCH_NAMES) {
+      if (match.endsWith(`exec -T worker printenv ${name}`) && name in exec) {
+        const value = exec[name];
+        return (value === null ? [match, '', 1] : [match, value, 0]) as Rule;
+      }
+    }
+    if (match.includes('.Config.Env') && match.includes("'cid-worker'")) {
+      const kept = stdout.split('\\n').filter((line) => !SWITCH_NAMES.some((name) => line.startsWith(`${name}=`)));
+      const added = SWITCH_NAMES.filter((name) => inspect[name] !== null && inspect[name] !== undefined).map((name) => `${name}=${inspect[name]}`);
+      return [match, [...kept, ...added].join('\\n'), code] as Rule;
+    }
+    return rule;
+  });
+}
+
+function confirmSwitches(mode: (typeof SWITCH_MODES)[number], env: Record<string, string>, exec: SwitchValues, inspect = exec, restarts?: Restarts) {
+  const extra = mode === 'human-capper-data' ? { SGO_DATA_ENV: [...DATA_LINES, ...STORAGE_LINES].join('\n'), SGO_RESULTS: 'skip' } : {};
+  return runScriptWithMocks(productionConfirmScript, switchRules(modeRules(mode), exec, inspect), {
+    SYNDICATE_MACHINE_MODE: mode, ...extra, ...env,
+  }, restarts);
+}
+
+const SWITCHES_ON_ENV = { PICK_CARDS: 'show', GAME_THREADS: 'open', [CHANNEL]: VALID_CHANNEL };
+
+test('WORK-2026121566: the production check passes when the worker has exactly what was asked, in every mode', () => {
+  for (const mode of SWITCH_MODES) {
+    const off = confirmSwitches(mode, {}, ALL_OFF);
+    assert.equal(off.status, 0, mode + off.stdout + off.stderr);
+    const on = confirmSwitches(mode, SWITCHES_ON_ENV, ON_IN(mode));
+    assert.equal(on.status, 0, mode + on.stdout + on.stderr);
+    assert.ok(on.stdout.match(CONFIRMED), mode);
+    const noChannel = confirmSwitches(mode, { PICK_CARDS: 'show', GAME_THREADS: 'open', [CHANNEL]: 'not-an-id' },
+      { ...ON_IN(mode), [THREADS]: 'false', [CHANNEL]: '0' });
+    assert.equal(noChannel.status, 0, `${mode}: threads off and channel 0 without a valid secret ${noChannel.stdout}${noChannel.stderr}`);
+  }
+});
+
+test('WORK-2026121566: the production check fails on each setting wrong, by either reading alone, and never prints the channel id', () => {
+  for (const mode of SWITCH_MODES) {
+    const right = ON_IN(mode);
+    const wrongs: Array<[string, string | null]> = [
+      [CARDS, right[CARDS] === 'true' ? 'false' : 'true'],
+      [CARDS, null],
+      [THREADS, right[THREADS] === 'true' ? 'false' : 'true'],
+      [THREADS, null],
+      [CHANNEL, OTHER_CHANNEL],
+      [CHANNEL, '0'],
+      [CHANNEL, null],
+    ];
+    for (const [name, value] of wrongs) {
+      for (const via of ['exec', 'inspect'] as const) {
+        const wrong = { ...right, [name]: value };
+        const result = confirmSwitches(mode, SWITCHES_ON_ENV, via === 'exec' ? wrong : right, via === 'inspect' ? wrong : right);
+        const label = `${mode} ${name}=${String(value)} via ${via}`;
+        assert.equal(result.status, 1, label + result.stdout + result.stderr);
+        assert.equal(result.stdout.match(CONFIRMED), null, label);
+        assert.match(result.stdout + result.stderr, new RegExp(name), label);
+        assert.ok(!leaksChannel(result.stdout + result.stderr), `${label}: the channel id must never be printed`);
+      }
+    }
+  }
+});
+
+test('WORK-2026121566: a worker restart during the switch reads is read once more, and a second one fails', () => {
+  for (const name of SWITCH_NAMES) {
+    const command = `exec -T worker printenv ${name}`;
+    const once = confirmSwitches('human-capper', SWITCHES_ON_ENV, ON_IN('human-capper'), ON_IN('human-capper'),
+      { service: 'worker', timeline: [{}, gap(0), { restarts: 1, start: 8 }], down: { afterLook: 1, command } });
+    assert.equal(once.status, 0, name + once.stdout + once.stderr);
+    assert.match(once.stdout, /once more/);
+    const twice = confirmSwitches('human-capper', SWITCHES_ON_ENV, ON_IN('human-capper'), ON_IN('human-capper'),
+      { service: 'worker', timeline: [{}, gap(0), {}, gap(0)], down: { afterLook: 1, command } });
+    assert.equal(twice.status, 1, name);
+    assert.ok(!leaksChannel(once.stdout + once.stderr + twice.stdout + twice.stderr));
+  }
+});
+
+// WORK-2026121566: the card needs participantResolution to find the right
+// player's photo. This follows one submitted player prop from the API's
+// submission route, through the real official-picks release, to the real
+// worker loop with a fake sender. Storage is in memory and nothing leaves the
+// machine. The API and worker may not import each other, so it runs here, in a
+// child process, as the WORK-2026121520 switch test above does.
+test('WORK-2026121566: a submitted player prop reaches the worker with participantResolution unchanged', () => {
+  const child = spawnSync('node', ['--import', 'tsx', '--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { readRuntimeVersionInfoFromProcessEnv } from './apps/api/src/runtime-version.ts';
+    import { signCapperToken } from './apps/api/src/auth.ts';
+    import { createApiServer } from './apps/api/src/server.ts';
+    import { runWorkerCycles } from './apps/worker/src/runner.ts';
+    import { resolveTargetRegistry, V1_REFERENCE_DATA } from './packages/contracts/src/index.ts';
+    import { createInMemoryRepositoryBundle, InMemoryParticipantRepository, InMemoryReferenceDataRepository } from './packages/db/src/index.ts';
+    import { createErrorTracker, createLogger, createMetricsCollector } from './packages/observability/src/index.ts';
+
+    const realFetch = globalThis.fetch;
+    // Nothing may leave the machine: only this test's own API, and a stand-in
+    // for the league's player list that the API checks a photo against.
+    globalThis.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith('http://127.0.0.1:')) return realFetch(input, init);
+      if (!url.startsWith('https://stats.nba.com/stats/commonallplayers')) throw new Error('no stand-in for ' + url);
+      return Response.json({ resultSets: [{
+        headers: ['PERSON_ID', 'DISPLAY_FIRST_LAST', 'TEAM_CITY', 'TEAM_NAME', 'TEAM_ABBREVIATION'],
+        rowSet: [[1628369, 'Jayson Tatum', 'Boston', 'Celtics', 'BOS']],
+      }] });
+    };
+    const GUILD = '100000000000000001', SECRET = 'made-up-secret-that-is-long-enough-for-this-test';
+    const ids = { knicks: '00000000-0000-4000-8000-000000000001', celtics: '00000000-0000-4000-8000-000000000002', player: '00000000-0000-4000-8000-000000000003' };
+    const now = new Date().toISOString();
+    const row = (id, name, type, externalId, metadata = {}) => ({ id, display_name: name, external_id: externalId, participant_type: type, league: 'NBA', sport: 'NBA', metadata, created_at: now, updated_at: now });
+    const rows = [
+      row(ids.knicks, 'Knicks', 'team', 'NEW_YORK_KNICKS_NBA'),
+      row(ids.celtics, 'Celtics', 'team', 'BOSTON_CELTICS_NBA'),
+      row(ids.player, 'Jayson Tatum', 'player', 'JAYSON_TATUM_1_NBA', { team_external_id: 'BOSTON_CELTICS_NBA', headshot_url: 'https://cdn.nba.com/headshots/nba/latest/1040x760/1628369.png' }),
+    ];
+    const repositories = {
+      ...createInMemoryRepositoryBundle(),
+      participants: new InMemoryParticipantRepository(rows),
+      referenceData: new InMemoryReferenceDataRepository(V1_REFERENCE_DATA, { participants: rows }),
+    };
+    repositories.cappers.seed({ id: 'griff843', display_name: 'griff843', active: true,
+      metadata: { discord: { guildId: GUILD, picksChannelId: '100000000000000002', discussionChannelId: '100000000000000003' } },
+      created_at: now, updated_at: now });
+    await repositories.killSwitch.setKilled({ target: 'official-picks', killed: false, actor: 'test' });
+
+    const participantResolution = {
+      resolution: 'canonical', sportId: 'NBA', eventId: null,
+      away: { participantId: ids.knicks, participantType: 'team', displayName: 'Knicks' },
+      home: { participantId: ids.celtics, participantType: 'team', displayName: 'Celtics' },
+      team: { participantId: ids.celtics, participantType: 'team', displayName: 'Celtics' },
+      player: { participantId: ids.player, participantType: 'player', displayName: 'Jayson Tatum' },
+    };
+    const server = createApiServer({ runtime: {
+      repositories, persistenceMode: 'in_memory', runtimeMode: 'fail_open',
+      authConfig: { enabled: true, keys: new Map(), jwtSecret: SECRET }, bodyLimitBytes: 64 * 1024,
+      submissionRateLimit: { maxRequests: 10, windowMs: 60000, keyStrategy: 'submitted_identity', store: 'memory' },
+      logger: createLogger({ service: 'api', writer: { write() {} } }), errorTracker: createErrorTracker({ service: 'api' }),
+      now: Date.now, metricsCollector: createMetricsCollector(), versionInfo: readRuntimeVersionInfoFromProcessEnv(),
+      rateLimitStore: { consume: () => ({ exceeded: false, limit: 10, remaining: 9, resetAt: 0 }) },
+    } });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    let pickId;
+    try {
+      const token = await signCapperToken({ sub: 'griff843', capperId: 'griff843', displayName: 'griff843' }, SECRET, '5m');
+      const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/submissions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          source: 'smart-form', market: 'player.points', selection: 'Jayson Tatum Points O 27.5', line: 27.5, odds: -115, stakeUnits: 1,
+          eventName: 'Knicks @ Celtics',
+          metadata: {
+            ticketType: 'single', sport: 'NBA', marketType: 'player-prop', capper: 'griff843', eventName: 'Knicks @ Celtics',
+            distributionMode: 'delivery-eligible', participantResolution,
+            player: 'Jayson Tatum', playerId: ids.player, participantId: ids.player, statType: 'Points', overUnder: 'over',
+            team: 'Celtics', teamId: ids.celtics,
+          },
+        }),
+      });
+      const body = await response.json();
+      assert.equal(response.status, 201, JSON.stringify(body));
+      assert.equal(body.data?.deliveryPosture, 'delivered', 'released the way an official pick is');
+      pickId = body.data.pickId;
+    } finally {
+      server.close();
+    }
+
+    const queued = await repositories.outbox.listByPickId(pickId);
+    assert.equal(queued.length, 1);
+    assert.deepEqual(queued[0].payload.metadata.participantResolution, participantResolution, 'unchanged in the queue');
+
+    const delivered = [];
+    const [cycle] = await runWorkerCycles({
+      repositories, workerId: 'work-1566', targets: ['discord:official-picks'],
+      targetRegistry: resolveTargetRegistry({ UNIT_TALK_ENABLED_TARGETS: 'official-picks' }),
+      maxCycles: 1, persistenceMode: 'in_memory',
+      deliver: async (outbox) => {
+        delivered.push(outbox.payload.metadata.participantResolution);
+        return { receiptType: 'test', status: 'sent', channel: 'discord:official-picks', externalId: 'm-1', payload: {} };
+      },
+    });
+    assert.equal(cycle?.results[0]?.status, 'sent', JSON.stringify(cycle?.results));
+    assert.deepEqual(delivered, [participantResolution], 'unchanged at the worker');
+    process.stdout.write('RESOLUTION ARRIVES');
+  `], {
+    cwd: process.cwd(),
+    env: {
+      PATH: process.env['PATH'],
+      HOME: process.env['HOME'],
+      UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
+      UNIT_TALK_HUMAN_CAPPER_DELIVERY_ALLOWLIST: 'griff843',
+      UNIT_TALK_ENABLED_TARGETS: 'official-picks',
+      DISCORD_GUILD_ID: '100000000000000001',
+      DISCORD_CAPPER_CHANNEL_ID: '100000000000000004',
+    },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, `${child.stdout}${child.stderr}`);
+  assert.match(child.stdout, /RESOLUTION ARRIVES$/u);
 });
