@@ -25,6 +25,7 @@ console.log("own memory over 50 cards: cards 11-20",m(row.slice(10,20)).toFixed(
 console.log("peak",Math.max(...L.map(x=>x.peak)),"MB of 268; own memory max between cards",Math.max(...L.map(x=>x.anon)));
 console.log(m(row.slice(40))-m(row.slice(10,20))<8?"PASS":"FAIL","memory does not keep growing")' "$W/log/plain.log" | tee "$W/log/summary.txt"; grep -q FAIL "$W/log/summary.txt" && rc=1
 docker run --rm $M -v $R/compare.mjs:$PC/zz2.mjs:ro -w $PC $IMG node zz2.mjs same || rc=1
+cp -r "$W/out" "$W/plain-cards"
 drive healthcheck yes
 ok "every card was added while healthchecks ran back to back" 'grep -q "^DONE.*\"failed\":0" "$W/log/healthcheck.log"'
 P=$(grep -h '^DONE' "$W/log/healthcheck.log" | grep -oE '"peak":[0-9]+' | cut -d: -f2); ok "at least 20% of memory free at the recorded peak (${P:-none} of 268 MB)" '[ -n "$P" ] && [ "$P" -le 214 ]'
