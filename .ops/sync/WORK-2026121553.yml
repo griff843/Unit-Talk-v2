@@ -1,0 +1,1047 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121553
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121553
+  objective: WORK-2026121553 — add the approved pick card to a posted pick
+  acceptance_criteria:
+    - "Switch off: requests, receipts and database rows are the same as today,
+      and no card is drawn."
+    - "Switch on: the first request is byte-for-byte what it is today, and
+      drawing starts only after the receipt is saved."
+    - "**A card that can't be drawn leaves the pick posted as it is today.** The
+      card fails, runs too long, is too large or lacks a value; or the edit is
+      refused, rate-limited or times out: exactly one text post remains, with
+      today's receipt and outcome."
+    - "The process is stopped while drawing or editing: after a restart, the
+      pick isn't sent again and isn't dead-lettered."
+    - "A stop engaged while drawing: no edit."
+    - The edit keeps the text exactly and adds one image with alt text. Odds,
+      units, line, team and capper match the text.
+    - Moneyline, spread, game total, team total and player prop each draw
+      correctly, with long team names and with positive and negative odds.
+    - "**Teams.** One test for each of the three rules in scope 9, plus: the
+      day's five pick types; a missing logo; an event with no teams; a team id
+      that isn't in the event (not shown as the picked team); an old `teams.id`
+      that maps and one that doesn't; `eventIdSource` of `event_name`; and a
+      pick not from Smart Form that carries `participantResolution`."
+    - "**Player props.** One test each for: a confirmed photo; no photo address;
+      an address without `thumbnailVerified`; a confirmed address whose
+      participant id isn't the prop's player; a pick from another source that
+      carries a player and a team; the NBA stand-in picture; a photo over 2048
+      pixels; a photo whose decoding outlasts its 1.5 seconds (no next claim
+      until it finishes); a refused host; a redirect; a photo that takes too
+      long or isn't an image; a manually entered player; a player without a
+      checked team; and a solid-background photo in its frame. In every case
+      without a usable photo the name card is drawn and the post stays correct."
+    - No text overlaps a photo, a logo or other text. The package's measured
+      text boxes prove it for every sample, including a long name next to a
+      photo.
+    - Photos are fetched only for player props, only with the switch on, and
+      only after the receipt is saved.
+    - The result, recap, capper and leaderboard cards are pixel-for-pixel what
+      they are on main.
+    - A real Smart Form submission, followed through to the worker, keeps
+      `participantResolution` unchanged.
+    - The logo list has exactly 30 NBA, 30 MLB, 32 NFL and 32 NHL teams, each
+      with a known `external_id`, city, name, color, a file and a matching
+      checksum.
+    - No card or alt text contains a pick id, "GAME-TOTAL" or "3.00u".
+    - With the switch on and `sharp` missing, picks still post as text.
+    - "A stop check that hangs: no edit, and the worker carries on."
+    - A drawing that takes 10 seconds never overlaps the next claim. One that
+      never ends turns cards off after 30 seconds, and the next pick posts.
+    - "Any other target, a dry run, a simulation and a recovered post: no edit."
+    - The next pick normally waits at most 10 seconds more than today. If a
+      drawing hangs, it waits about 35 seconds, once.
+    - "**Container check, which can fail.** In the built worker image, at its
+      real limits (256 MB, a quarter core) and with the worker running:"
+    - every sample stays within the limits in scope 7, including the first after
+      a start. Photos go through the real loader from a local stand-in for the
+      photo server, and the largest allowed photo is on the first card after a
+      start;
+    - at least 20% of memory stays free at the container's own recorded peak,
+      with the healthcheck running during a drawing;
+    - memory doesn't keep growing over 50 different cards in a row;
+    - the text is in the Barlow fonts. The check compares each drawn card with a
+      stored one made with the right fonts, within a small stated tolerance. A
+      run with the font setting removed must fail it.
+    - "**Switch off, in the built worker image:** a test shows that neither the
+      card package nor its image library is loaded. Compared with main, over
+      five starts each, the middle result uses at most 5 MB more memory and
+      starts at most half a second later."
+    - "**All four service images** (`api`, `worker`, `ingestor`, `discord-bot`)
+      build, and each one's size is recorded before and after. **Proposed limit:
+      40 MB more for any image.** If one fails to build or grows more than that,
+      this order waits until after the SGO deploys. The PM agrees the number
+      with the plan."
+    - Image checks run on GitHub's standard runners from a throwaway branch,
+      following `test/parked-images`, and never on the laptop.
+    - The new tests' names appear in the CI log, and one deliberate break makes
+      them fail.
+    - "`pnpm type-check`, `pnpm test`, the live database proof and PR CI pass."
+    - If the container check fails, the lane stops and the order comes back. It
+      doesn't raise the worker's limits.
+    - "**Not proven by this order:** that Discord accepts the edit, and how it
+      looks there. That needs a private test channel and Griff's approval. A
+      prop's text post already shows a confirmed photo as a small picture, so
+      with a card the same photo appears twice. Griff should see that before
+      live cards go on."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121553 — add the approved pick card to a posted pick
+
+      Status: draft 9. Draft 8 (`d397007fb651`) was approved as text. This adds
+      two look changes for player photos and one build note, and nothing else.
+      New design (version B), player photos on player props, and logos already
+      downloaded. No lane, no PR. Trim is holding this id. Not approved. It now
+      covers the pick card only. Results and recaps follow in WORK-2026121556
+      (`WORK-2026121556-DRAFT.md`).
+
+
+      Tier: T1 (`apps/worker/**` is Tier C) · Lane type: runtime · Executor:
+      claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-16, relayed by the PM: asked why the day's five pick
+      posts aren't using our templates. PM: the pick card goes first, before
+      game-day threads.
+
+      - Griff, 2026-12-16, relayed by the PM, on the previews: "we should have
+      the team logos".
+
+      - Griff, 2026-12-16, told ut-capper-acceptance, relayed by the PM: "show
+      the picks with the new play art in my channel when complete".
+
+      - Griff, 2026-12-16, typed in ut-presentation, on the earlier design:
+      "maybe we should also have the pick actually standout". Shown two
+      versions: "version B but keep A for future when we decide to switch it
+      up".
+
+      - Griff, same day and place, on player props: "a player prop should show
+      the player, not the team".
+
+      - Griff, same day and place: "Yes, download them" (the 124 team logos) and
+      "yes download espn dark version". Relayed by the PM: "yes, download the
+      logos and keep them in the public repo".
+
+      - Design: version B replaces the pick card merged in #1929 and #1932. The
+      result, recap and other cards don't change here. Version A is kept in the
+      private notes folder (`pick-card-design-A-for-later/`) and isn't built.
+
+      - Griff's art decision of 2026-12-12 covers the private server only. It is
+      recorded in `packages/presentation-cards/src/art-rights.ts`.
+
+      - Nothing here approves a lane, a deploy or a switch. **Turning pick cards
+      on is Griff's decision** (member delivery).
+
+
+      ## Problem
+
+
+      `packages/presentation-cards` draws the approved cards and has its own
+      tests, but no app uses it. Every pick posts as text only.
+
+
+      ## How it works
+
+
+      1. The worker posts the text exactly as it does today, and saves the
+      receipt.
+
+      2. Only then, it draws the card from the same saved pick and edits that
+      post once to add the image.
+
+
+      **The text is already posted and recorded before any drawing starts.** So
+      a card that is slow, broken or refused can't block, delay or repeat that
+      pick. The cost is that the image appears a moment later, phone
+      notifications won't include it, and Discord may mark the post as edited.
+
+
+      ## Scope
+
+
+      1. **Where it runs.** In the worker's cycle (`runner.ts`), after
+      `processNextDistributionWork` returns `sent`. The code that claims, sends,
+      records receipts and prevents repeats (`distribution-worker.ts`,
+      `delivery-adapters.ts`) doesn't change.
+
+      2. **Which posts.** Only `official-picks` posts just confirmed as sent,
+      with a Discord message id. Not for dry-run, simulation, skipped, failed or
+      ambiguous posts, or a post recovered from an earlier attempt. Track Only
+      picks never post, so they never get a card.
+
+      3. **Switch.** `UNIT_TALK_PICK_CARDS_ENABLED`, off unless it is exactly
+      `true`. **While it is off, the worker never loads the card package or its
+      image library (`sharp`).** They load only when the first card is needed,
+      inside the step's own error handling. If they can't load, that is logged
+      once and picks stay text only.
+
+      4. **Stop check.** After drawing and just before the edit, the live
+      `official-picks` stop is read again. If it is engaged, can't be read or
+      takes too long, no edit is made.
+
+      5. **One try, no retry.** A failure is logged with its reason and the post
+      stays text only. A card can't overwrite a later edit, and one that crashes
+      the process isn't tried again. The step never throws into the worker's
+      cycle.
+
+      6. **The edit** sends only the image and its alt text, and pings nobody.
+      It leaves the text out, because Discord keeps whatever an edit doesn't
+      mention.
+
+      7. **Limits.**
+         - Loading the package the first time, reading the teams and drawing get 5 seconds together, and drawing at most 2 of them.
+         - The stop check and the edit get another 5 seconds together.
+         - The image can be at most 800 KB (500 KB in draft 6). The largest sample is about 525 KB, with an NHL player. The card package's own image cache is set to 0.
+         - **If a limit passes while a card is still being drawn, there is no edit, and no other pick is claimed until that drawing has really finished.** If it's still running after 30 seconds, that is logged, cards turn off until the worker restarts, and picks continue as text only.
+         - The startup check that the loop watchdog covers a full cycle includes this time.
+      8. **What the card shows.** The pick is the biggest thing on the card.
+      Values come from the saved pick. The only extra reads are for the two
+      teams (scope 9), after the receipt is saved.
+
+         | Pick | Main text | Picture |
+         |---|---|---|
+         | Moneyline, spread, team total | City, large team name, then the bet in gold | The picked team's logo, its color, and a faded copy behind |
+         | Game total | Large "OVER" or "UNDER", then the number in gold, with an arrow | Both teams' logos and colors |
+         | Player prop | The player's name, then the bet in gold | **The player's photo,** with their team's logo faded behind |
+         | Picked team not known by id | The saved team or player name, then the bet in gold | Both teams if known. Otherwise the Unit Talk mark, in black and gold |
+
+         Every card also has "OFFICIAL PICK", the league and market, the odds, units, matchup and capper. The values are the same as the text.
+
+         - The picked team is used only when its id equals one of the two team ids.
+         - For a prop, the player's team is used only when the pick came from Smart Form, and `participantResolution` is `canonical` with both `player` and `team`. The server has then already checked that the player belongs to that team. Otherwise both teams show.
+         - City and team name come from the checked team list, never from splitting text. A player's first name goes on the smaller line, and the rest below it.
+         - Text shrinks to fit, and never runs under a photo or logo.
+
+         **If the bet line, odds, units or capper is missing or unclear, or the pick is a parlay, no card is drawn** and the post stays text only.
+      9. **Which teams.** Ids only, never team names or selection text. The
+      first rule that gives two different teams wins:
+         1. The pick came from Smart Form, and `metadata.participantResolution` is `canonical` with an `away` and a `home` id.
+         2. The pick has an `eventId` and `eventIdSource` isn't `event_name`: that event's home and away participants.
+         3. Otherwise, the teams are unknown, and the card uses the last row of the table in scope 8.
+
+         Each id is looked up in `participants` and must be a team in the pick's sport. An id that isn't there may be an old `teams.id`. It is then matched by id against `canonicalId` in the event named in `participantResolution.eventId`, never one found by name. If it still doesn't match, the teams count as unknown. The picked team's id is converted the same way before it is compared.
+      10. **Labels.** "Game total" instead of "GAME-TOTAL", and "3 UNITS", "2.5
+      UNITS" or "1 UNIT" instead of "3.00u". No internal ids. The image's alt
+      text uses the same wording.
+
+      11. **Logos and photos.** Team logos ship as files in the card package.
+         - Each file is tied to the team's `external_id` (such as `UTAH_JAZZ_NBA`) in a checked list with its city, name, short code, color, source and checksum.
+         - Colors are darkened where needed, so white text and the logo stay easy to see.
+         - No file, or a wrong checksum: the short code is drawn large in its place.
+         - **Player photos are fetched when needed,** because there are too many to ship and they change. This happens after the text has posted.
+           - **Only a photo the API confirmed is used.** When a pick is submitted, the API looks the player up again and saves `metadata.thumbnailUrl` with `thumbnailVerified: true` only for an exact match. A caller can't set either one, and the text post already relies on them.
+           - The card uses that address only when the pick came from Smart Form, `participantResolution` is `canonical`, and the pick's `metadata.participantId` (or `playerId`, if that is empty) equals `participantResolution.player.participantId`.
+           - The address on the player's own row is never used directly, because some older ones may belong to another player.
+           - The package's existing loader does the checks: approved hosts only (NBA, MLB, NHL, ESPN), https, no redirects, real image, at most 2 MB. For this use it also refuses a photo over 2048 by 2048 pixels before unpacking it. The fetch gets 1.5 seconds.
+           - **Photo work counts as drawing in scope 7.** It's inside the same 5 seconds, and no other pick is claimed until it has really finished, even after a time-out. The 30-second rule applies too.
+           - Saved copies are kept in the container's temporary folder, at most 10 MB, and are lost on restart. That's fine: they're fetched again.
+           - The loader now shrinks photos to 400 pixels. This order adds an option for 800, used only here. The default stays 400.
+           - Empty space around the player is cropped off first, so NHL and NBA players fill the same area. The team logo behind the player is fainter than on a team card. Griff was shown both with an NHL and an NBA player.
+           - A photo with a see-through background stands free. One with a solid background goes in a gold-edged frame.
+           - NBA sends a grey stand-in picture for a missing player. It's recognised by the checksum of the file as downloaded, before any resizing, and treated as no photo (sha256 `e366885fc421…`, the same for two made-up ids on 2026-12-16).
+           - **No photo, a manually entered player, or any failure:** the same card with the player's name and the faded team logo. Never another player's picture.
+      12. **Fonts.** The worker image sets `FONTCONFIG_FILE` to the package's
+      font file before the process starts. Setting it later inside the process
+      was not enough in a local Windows test: the card silently used another
+      font, and words ran over each other.
+
+
+      ## The logo files
+
+
+      All 124 are downloaded, from ESPN's public image address: NBA 30, MLB 30,
+      NFL 32, NHL 32. Each was matched by full team name to ESPN's own team
+      list, then checked by eye. They're free and needed no account. Griff chose
+      to keep them in the public repo.
+
+
+      - They're in the private notes folder, `team-logos-2026-12-16/`. The files
+      to ship are in `teams-480/`: 480 pixels, 2.6 MB in total.
+      `team-logos.json` has the city, name, code, color, source and checksums
+      (`sha256_480` for these files). **They go into the repo only in this
+      lane.**
+
+      - 16 use ESPN's version for dark backgrounds, because the normal one is
+      hard to see on this card.
+
+      - Colors come from ESPN's team list. Four were set by hand: Warriors,
+      Pistons, Clippers and Packers. Every team's card was drawn and looked at
+      (`all-teams/` in the samples).
+
+      - **Public history:** the files stay in the repo's history even if deleted
+      later. Griff's art decision covers the private server, not the public
+      website.
+
+      - **Known gaps:** WNBA, college football and college basketball have no
+      logos here. They use the black and gold card.
+
+
+      ## Where player photos stand
+
+
+      What counts is whether the API can confirm the saved photo is that player.
+      Last measured on 2026-11-02
+      (`docs/06_status/proof/WORK-2026110205/verification.md`):
+
+
+      | League | Photos confirmed |
+
+      |---|---|
+
+      | NBA | 145 of 228 |
+
+      | MLB | 766 of 951, but small (213 pixels wide) |
+
+      | NHL | None usable. Every address is on a site that no longer exists |
+
+      | NFL | No player rows on 2026-12-12 |
+
+
+      "Not confirmed" doesn't mean the photo is wrong, only that nobody can say
+      it's right. Those players get the name card. **NHL and NFL are covered by
+      the proposed revision of WORK-2026121208**
+      (`WORK-2026121208-REVISION-DRAFT.md`), which this order doesn't wait for.
+
+
+      ## What was checked in the code (main `b1f139670`)
+
+
+      - **The server checks both teams.** Without an event, each id must be in
+      that sport's list of real teams and match its name
+      (`validateSearchBackedTeam`). With an event, both must belong to that
+      event.
+
+      - **Only Smart Form picks get that check,** so rule 1 applies only to
+      them.
+
+      - **With an event, `away` and `home` can be empty.** Rule 2 covers that.
+
+      - **`participantResolution` is saved with the pick.** Nothing in the save
+      path removes it, and the worker already reads the pick. A test must prove
+      this from submission to worker.
+
+      - **Old `teams.id` values only come with an event.** The team search
+      returns `participants` ids only, so the event always allows the match in
+      scope 9.
+
+
+      Not known: whether the five picks of 2026-12-16 have these ids. Production
+      wasn't read.
+
+
+      ## Samples
+
+
+      In the private notes folder, `pick-card-design-B-2026-12-16/`:
+
+      - `picks-today/`: the five picks of December 16. The bets come from the
+      PM. The opponents and home teams were checked against ESPN's public
+      schedule.
+
+      - `layout-tests/`: spread, under, team total, props with and without a
+      photo, long names, a missing logo, unknown teams, and large odds and
+      stakes.
+
+      - `all-teams/`: every team's card.
+
+      - `mockup-source.mts.txt`: the script that drew them. It's a guide to the
+      layout, not code to merge.
+
+
+      Two photos are used. Jayson Tatum's is already in the repo as a test file.
+      Connor McDavid's came from the NHL's public site and stays in the private
+      notes folder; it doesn't go into the repo. The bets in `layout-tests/` are
+      made up. On a laptop, the 124 team cards took about 80 ms each, and 125 ms
+      at most. That isn't measured at the worker's limits.
+
+
+      ## Last step: the preview Griff asked for
+
+
+      The five picks of December 16, shown once as images in Griff's channel.
+      It's display only: no new pick, queue row, receipt, settlement or recap
+      effect, and it works while pick cards are switched off.
+
+
+      - **How:** `apps/worker/src/pick-card-preview.ts`, a small reviewed
+      command in the worker image. It uses the same card code as real picks. It
+      doesn't read or write the database.
+
+      - **Where:** in a separate, one-time container from the worker image, with
+      its own memory limit of 256 MB. **Never inside the running worker,** where
+      running out of memory could stop a real pick. The container has a fixed
+      name, so two can't run at once.
+
+      - **What it sends:** one message with the five images and no pings.
+      Proposed text: "Preview: our December 16 picks with the new card design.
+      These aren't new picks."
+
+      - **What it refuses:** any channel, text or image that differs from what
+      Griff approved. The images Griff approves are the ones drawn by the built
+      worker image, and the command compares checksums.
+
+      - **Only once:** it first searches that channel for the same message from
+      our bot, from the time Griff approved the preview until now, and reads
+      every page. It stops if it finds one or if any page can't be read. It
+      never retries a send with an unclear result.
+
+      - **Tests:** each refusal above, a second run, an earlier preview that is
+      several pages back, a page that can't be read, an unclear send, and no
+      database call. The image check runs it in its own container at its limit,
+      next to a running worker that stays up.
+
+
+      **It runs only when all of these are true:**
+
+      1. The recap test has ended, and the PM has confirmed that both switches
+      are off.
+
+      2. Griff has approved the exact images, text and channel. The PM believes
+      "my channel" is Griff's picks thread, and Griff has to confirm it. VIP
+      members may be able to see it.
+
+      3. A version containing this order is deployed. Griff dispatches deploys.
+
+      4. Griff has approved running it on the server, and the PM has named who
+      runs it.
+
+
+      This is the only Discord post in this order. It doesn't approve live pick
+      cards.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121553.md`
+
+      - `packages/presentation-cards/src/**` (the new pick card, logo list and
+      colors, photo options, labels, tests)
+
+      - `packages/presentation-cards/assets/teams/**` (new: logo files and their
+      list)
+
+      - `apps/worker/src/pick-card.ts` (new: finds the teams, checks the
+      confirmed photo, draws and edits)
+
+      - `apps/worker/src/pick-card-cases.ts` (new: test cases)
+
+      - `apps/worker/src/pick-card-preview.ts` (new: the one-time preview)
+
+      - `apps/worker/src/runner.ts` (runs the step after a sent pick)
+
+      - `apps/worker/src/index.ts` (reads the switch)
+
+      - `apps/worker/src/worker-runtime.test.ts` (imports the cases, so CI runs
+      them)
+
+      - `apps/worker/package.json` (adds the card package)
+
+      - `apps/worker/tsconfig.json` (only if type-check needs the project
+      reference)
+
+      - `pnpm-lock.yaml` (the new dependency only)
+
+      - `Dockerfile` (copies the package's `package.json` before install, and
+      sets the font path for the worker)
+
+      - `docs/06_status/proof/WORK-2026121553/**`
+
+
+      **Needs Griff's approval by name:** the `apps/worker/**` files above,
+      `pnpm-lock.yaml` and, at the PM's request, `Dockerfile`.
+
+
+      Root `package.json`, `.env.example`, `packages/contracts/**` and
+      migrations are not needed.
+
+
+      ## Not in scope
+
+
+      - Turning on the switch, a kill switch or a delivery target, or any
+      deploy.
+
+      - Adding images to picks that are already posted.
+
+      - Version A, and any change to the result, recap, capper or leaderboard
+      cards. WORK-2026121556 decides whether results and recaps get the new
+      look.
+
+      - Filling in missing NHL and NFL photo addresses, or any other write to
+      player data.
+
+      - Saving team ids differently. Writing `picks.participant_id` also changes
+      grading, closing-line value and promotion, so it's a separate T1 order
+      after 1526.
+
+      - The public website. The art decision doesn't cover it.
+
+
+      ## Before this can start
+
+
+      1. aos-workforce clears this draft. Its approval of draft 6 doesn't carry
+      over. Draft 7 needed four changes, and they're in this one.
+
+      2. Griff approves the plan and the files above by name. The design and
+      logo questions are answered.
+
+      3. The runtime lane is free, and WORK-2026121551 is merged, because it
+      also changes `apps/worker/src/index.ts`.
+
+
+      **It doesn't need WORK-2026121552 (game-day threads) or WORK-2026121526.**
+      Threads can be built on top of it later.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121553.md
+    title: WORK-2026121553 — add the approved pick card to a posted pick
+    description: >-
+      # WORK-2026121553 — add the approved pick card to a posted pick
+
+
+      Status: draft 9. Draft 8 (`d397007fb651`) was approved as text. This adds
+      two look changes for player photos and one build note, and nothing else.
+      New design (version B), player photos on player props, and logos already
+      downloaded. No lane, no PR. Trim is holding this id. Not approved. It now
+      covers the pick card only. Results and recaps follow in WORK-2026121556
+      (`WORK-2026121556-DRAFT.md`).
+
+
+      Tier: T1 (`apps/worker/**` is Tier C) · Lane type: runtime · Executor:
+      claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      ## Authority
+
+
+      - Griff, 2026-12-16, relayed by the PM: asked why the day's five pick
+      posts aren't using our templates. PM: the pick card goes first, before
+      game-day threads.
+
+      - Griff, 2026-12-16, relayed by the PM, on the previews: "we should have
+      the team logos".
+
+      - Griff, 2026-12-16, told ut-capper-acceptance, relayed by the PM: "show
+      the picks with the new play art in my channel when complete".
+
+      - Griff, 2026-12-16, typed in ut-presentation, on the earlier design:
+      "maybe we should also have the pick actually standout". Shown two
+      versions: "version B but keep A for future when we decide to switch it
+      up".
+
+      - Griff, same day and place, on player props: "a player prop should show
+      the player, not the team".
+
+      - Griff, same day and place: "Yes, download them" (the 124 team logos) and
+      "yes download espn dark version". Relayed by the PM: "yes, download the
+      logos and keep them in the public repo".
+
+      - Design: version B replaces the pick card merged in #1929 and #1932. The
+      result, recap and other cards don't change here. Version A is kept in the
+      private notes folder (`pick-card-design-A-for-later/`) and isn't built.
+
+      - Griff's art decision of 2026-12-12 covers the private server only. It is
+      recorded in `packages/presentation-cards/src/art-rights.ts`.
+
+      - Nothing here approves a lane, a deploy or a switch. **Turning pick cards
+      on is Griff's decision** (member delivery).
+
+
+      ## Problem
+
+
+      `packages/presentation-cards` draws the approved cards and has its own
+      tests, but no app uses it. Every pick posts as text only.
+
+
+      ## How it works
+
+
+      1. The worker posts the text exactly as it does today, and saves the
+      receipt.
+
+      2. Only then, it draws the card from the same saved pick and edits that
+      post once to add the image.
+
+
+      **The text is already posted and recorded before any drawing starts.** So
+      a card that is slow, broken or refused can't block, delay or repeat that
+      pick. The cost is that the image appears a moment later, phone
+      notifications won't include it, and Discord may mark the post as edited.
+
+
+      ## Scope
+
+
+      1. **Where it runs.** In the worker's cycle (`runner.ts`), after
+      `processNextDistributionWork` returns `sent`. The code that claims, sends,
+      records receipts and prevents repeats (`distribution-worker.ts`,
+      `delivery-adapters.ts`) doesn't change.
+
+      2. **Which posts.** Only `official-picks` posts just confirmed as sent,
+      with a Discord message id. Not for dry-run, simulation, skipped, failed or
+      ambiguous posts, or a post recovered from an earlier attempt. Track Only
+      picks never post, so they never get a card.
+
+      3. **Switch.** `UNIT_TALK_PICK_CARDS_ENABLED`, off unless it is exactly
+      `true`. **While it is off, the worker never loads the card package or its
+      image library (`sharp`).** They load only when the first card is needed,
+      inside the step's own error handling. If they can't load, that is logged
+      once and picks stay text only.
+
+      4. **Stop check.** After drawing and just before the edit, the live
+      `official-picks` stop is read again. If it is engaged, can't be read or
+      takes too long, no edit is made.
+
+      5. **One try, no retry.** A failure is logged with its reason and the post
+      stays text only. A card can't overwrite a later edit, and one that crashes
+      the process isn't tried again. The step never throws into the worker's
+      cycle.
+
+      6. **The edit** sends only the image and its alt text, and pings nobody.
+      It leaves the text out, because Discord keeps whatever an edit doesn't
+      mention.
+
+      7. **Limits.**
+         - Loading the package the first time, reading the teams and drawing get 5 seconds together, and drawing at most 2 of them.
+         - The stop check and the edit get another 5 seconds together.
+         - The image can be at most 800 KB (500 KB in draft 6). The largest sample is about 525 KB, with an NHL player. The card package's own image cache is set to 0.
+         - **If a limit passes while a card is still being drawn, there is no edit, and no other pick is claimed until that drawing has really finished.** If it's still running after 30 seconds, that is logged, cards turn off until the worker restarts, and picks continue as text only.
+         - The startup check that the loop watchdog covers a full cycle includes this time.
+      8. **What the card shows.** The pick is the biggest thing on the card.
+      Values come from the saved pick. The only extra reads are for the two
+      teams (scope 9), after the receipt is saved.
+
+         | Pick | Main text | Picture |
+         |---|---|---|
+         | Moneyline, spread, team total | City, large team name, then the bet in gold | The picked team's logo, its color, and a faded copy behind |
+         | Game total | Large "OVER" or "UNDER", then the number in gold, with an arrow | Both teams' logos and colors |
+         | Player prop | The player's name, then the bet in gold | **The player's photo,** with their team's logo faded behind |
+         | Picked team not known by id | The saved team or player name, then the bet in gold | Both teams if known. Otherwise the Unit Talk mark, in black and gold |
+
+         Every card also has "OFFICIAL PICK", the league and market, the odds, units, matchup and capper. The values are the same as the text.
+
+         - The picked team is used only when its id equals one of the two team ids.
+         - For a prop, the player's team is used only when the pick came from Smart Form, and `participantResolution` is `canonical` with both `player` and `team`. The server has then already checked that the player belongs to that team. Otherwise both teams show.
+         - City and team name come from the checked team list, never from splitting text. A player's first name goes on the smaller line, and the rest below it.
+         - Text shrinks to fit, and never runs under a photo or logo.
+
+         **If the bet line, odds, units or capper is missing or unclear, or the pick is a parlay, no card is drawn** and the post stays text only.
+      9. **Which teams.** Ids only, never team names or selection text. The
+      first rule that gives two different teams wins:
+         1. The pick came from Smart Form, and `metadata.participantResolution` is `canonical` with an `away` and a `home` id.
+         2. The pick has an `eventId` and `eventIdSource` isn't `event_name`: that event's home and away participants.
+         3. Otherwise, the teams are unknown, and the card uses the last row of the table in scope 8.
+
+         Each id is looked up in `participants` and must be a team in the pick's sport. An id that isn't there may be an old `teams.id`. It is then matched by id against `canonicalId` in the event named in `participantResolution.eventId`, never one found by name. If it still doesn't match, the teams count as unknown. The picked team's id is converted the same way before it is compared.
+      10. **Labels.** "Game total" instead of "GAME-TOTAL", and "3 UNITS", "2.5
+      UNITS" or "1 UNIT" instead of "3.00u". No internal ids. The image's alt
+      text uses the same wording.
+
+      11. **Logos and photos.** Team logos ship as files in the card package.
+         - Each file is tied to the team's `external_id` (such as `UTAH_JAZZ_NBA`) in a checked list with its city, name, short code, color, source and checksum.
+         - Colors are darkened where needed, so white text and the logo stay easy to see.
+         - No file, or a wrong checksum: the short code is drawn large in its place.
+         - **Player photos are fetched when needed,** because there are too many to ship and they change. This happens after the text has posted.
+           - **Only a photo the API confirmed is used.** When a pick is submitted, the API looks the player up again and saves `metadata.thumbnailUrl` with `thumbnailVerified: true` only for an exact match. A caller can't set either one, and the text post already relies on them.
+           - The card uses that address only when the pick came from Smart Form, `participantResolution` is `canonical`, and the pick's `metadata.participantId` (or `playerId`, if that is empty) equals `participantResolution.player.participantId`.
+           - The address on the player's own row is never used directly, because some older ones may belong to another player.
+           - The package's existing loader does the checks: approved hosts only (NBA, MLB, NHL, ESPN), https, no redirects, real image, at most 2 MB. For this use it also refuses a photo over 2048 by 2048 pixels before unpacking it. The fetch gets 1.5 seconds.
+           - **Photo work counts as drawing in scope 7.** It's inside the same 5 seconds, and no other pick is claimed until it has really finished, even after a time-out. The 30-second rule applies too.
+           - Saved copies are kept in the container's temporary folder, at most 10 MB, and are lost on restart. That's fine: they're fetched again.
+           - The loader now shrinks photos to 400 pixels. This order adds an option for 800, used only here. The default stays 400.
+           - Empty space around the player is cropped off first, so NHL and NBA players fill the same area. The team logo behind the player is fainter than on a team card. Griff was shown both with an NHL and an NBA player.
+           - A photo with a see-through background stands free. One with a solid background goes in a gold-edged frame.
+           - NBA sends a grey stand-in picture for a missing player. It's recognised by the checksum of the file as downloaded, before any resizing, and treated as no photo (sha256 `e366885fc421…`, the same for two made-up ids on 2026-12-16).
+           - **No photo, a manually entered player, or any failure:** the same card with the player's name and the faded team logo. Never another player's picture.
+      12. **Fonts.** The worker image sets `FONTCONFIG_FILE` to the package's
+      font file before the process starts. Setting it later inside the process
+      was not enough in a local Windows test: the card silently used another
+      font, and words ran over each other.
+
+
+      ## The logo files
+
+
+      All 124 are downloaded, from ESPN's public image address: NBA 30, MLB 30,
+      NFL 32, NHL 32. Each was matched by full team name to ESPN's own team
+      list, then checked by eye. They're free and needed no account. Griff chose
+      to keep them in the public repo.
+
+
+      - They're in the private notes folder, `team-logos-2026-12-16/`. The files
+      to ship are in `teams-480/`: 480 pixels, 2.6 MB in total.
+      `team-logos.json` has the city, name, code, color, source and checksums
+      (`sha256_480` for these files). **They go into the repo only in this
+      lane.**
+
+      - 16 use ESPN's version for dark backgrounds, because the normal one is
+      hard to see on this card.
+
+      - Colors come from ESPN's team list. Four were set by hand: Warriors,
+      Pistons, Clippers and Packers. Every team's card was drawn and looked at
+      (`all-teams/` in the samples).
+
+      - **Public history:** the files stay in the repo's history even if deleted
+      later. Griff's art decision covers the private server, not the public
+      website.
+
+      - **Known gaps:** WNBA, college football and college basketball have no
+      logos here. They use the black and gold card.
+
+
+      ## Where player photos stand
+
+
+      What counts is whether the API can confirm the saved photo is that player.
+      Last measured on 2026-11-02
+      (`docs/06_status/proof/WORK-2026110205/verification.md`):
+
+
+      | League | Photos confirmed |
+
+      |---|---|
+
+      | NBA | 145 of 228 |
+
+      | MLB | 766 of 951, but small (213 pixels wide) |
+
+      | NHL | None usable. Every address is on a site that no longer exists |
+
+      | NFL | No player rows on 2026-12-12 |
+
+
+      "Not confirmed" doesn't mean the photo is wrong, only that nobody can say
+      it's right. Those players get the name card. **NHL and NFL are covered by
+      the proposed revision of WORK-2026121208**
+      (`WORK-2026121208-REVISION-DRAFT.md`), which this order doesn't wait for.
+
+
+      ## What was checked in the code (main `b1f139670`)
+
+
+      - **The server checks both teams.** Without an event, each id must be in
+      that sport's list of real teams and match its name
+      (`validateSearchBackedTeam`). With an event, both must belong to that
+      event.
+
+      - **Only Smart Form picks get that check,** so rule 1 applies only to
+      them.
+
+      - **With an event, `away` and `home` can be empty.** Rule 2 covers that.
+
+      - **`participantResolution` is saved with the pick.** Nothing in the save
+      path removes it, and the worker already reads the pick. A test must prove
+      this from submission to worker.
+
+      - **Old `teams.id` values only come with an event.** The team search
+      returns `participants` ids only, so the event always allows the match in
+      scope 9.
+
+
+      Not known: whether the five picks of 2026-12-16 have these ids. Production
+      wasn't read.
+
+
+      ## Samples
+
+
+      In the private notes folder, `pick-card-design-B-2026-12-16/`:
+
+      - `picks-today/`: the five picks of December 16. The bets come from the
+      PM. The opponents and home teams were checked against ESPN's public
+      schedule.
+
+      - `layout-tests/`: spread, under, team total, props with and without a
+      photo, long names, a missing logo, unknown teams, and large odds and
+      stakes.
+
+      - `all-teams/`: every team's card.
+
+      - `mockup-source.mts.txt`: the script that drew them. It's a guide to the
+      layout, not code to merge.
+
+
+      Two photos are used. Jayson Tatum's is already in the repo as a test file.
+      Connor McDavid's came from the NHL's public site and stays in the private
+      notes folder; it doesn't go into the repo. The bets in `layout-tests/` are
+      made up. On a laptop, the 124 team cards took about 80 ms each, and 125 ms
+      at most. That isn't measured at the worker's limits.
+
+
+      ## Acceptance Criteria
+
+
+      - Switch off: requests, receipts and database rows are the same as today,
+      and no card is drawn.
+
+      - Switch on: the first request is byte-for-byte what it is today, and
+      drawing starts only after the receipt is saved.
+
+      - **A card that can't be drawn leaves the pick posted as it is today.**
+      The card fails, runs too long, is too large or lacks a value; or the edit
+      is refused, rate-limited or times out: exactly one text post remains, with
+      today's receipt and outcome.
+
+      - The process is stopped while drawing or editing: after a restart, the
+      pick isn't sent again and isn't dead-lettered.
+
+      - A stop engaged while drawing: no edit.
+
+      - The edit keeps the text exactly and adds one image with alt text. Odds,
+      units, line, team and capper match the text.
+
+      - Moneyline, spread, game total, team total and player prop each draw
+      correctly, with long team names and with positive and negative odds.
+
+      - **Teams.** One test for each of the three rules in scope 9, plus: the
+      day's five pick types; a missing logo; an event with no teams; a team id
+      that isn't in the event (not shown as the picked team); an old `teams.id`
+      that maps and one that doesn't; `eventIdSource` of `event_name`; and a
+      pick not from Smart Form that carries `participantResolution`.
+
+      - **Player props.** One test each for: a confirmed photo; no photo
+      address; an address without `thumbnailVerified`; a confirmed address whose
+      participant id isn't the prop's player; a pick from another source that
+      carries a player and a team; the NBA stand-in picture; a photo over 2048
+      pixels; a photo whose decoding outlasts its 1.5 seconds (no next claim
+      until it finishes); a refused host; a redirect; a photo that takes too
+      long or isn't an image; a manually entered player; a player without a
+      checked team; and a solid-background photo in its frame. In every case
+      without a usable photo the name card is drawn and the post stays correct.
+
+      - No text overlaps a photo, a logo or other text. The package's measured
+      text boxes prove it for every sample, including a long name next to a
+      photo.
+
+      - Photos are fetched only for player props, only with the switch on, and
+      only after the receipt is saved.
+
+      - The result, recap, capper and leaderboard cards are pixel-for-pixel what
+      they are on main.
+
+      - A real Smart Form submission, followed through to the worker, keeps
+      `participantResolution` unchanged.
+
+      - The logo list has exactly 30 NBA, 30 MLB, 32 NFL and 32 NHL teams, each
+      with a known `external_id`, city, name, color, a file and a matching
+      checksum.
+
+      - No card or alt text contains a pick id, "GAME-TOTAL" or "3.00u".
+
+      - With the switch on and `sharp` missing, picks still post as text.
+
+      - A stop check that hangs: no edit, and the worker carries on.
+
+      - A drawing that takes 10 seconds never overlaps the next claim. One that
+      never ends turns cards off after 30 seconds, and the next pick posts.
+
+      - Any other target, a dry run, a simulation and a recovered post: no edit.
+
+      - The next pick normally waits at most 10 seconds more than today. If a
+      drawing hangs, it waits about 35 seconds, once.
+
+      - **Container check, which can fail.** In the built worker image, at its
+      real limits (256 MB, a quarter core) and with the worker running:
+        - every sample stays within the limits in scope 7, including the first after a start. Photos go through the real loader from a local stand-in for the photo server, and the largest allowed photo is on the first card after a start;
+        - at least 20% of memory stays free at the container's own recorded peak, with the healthcheck running during a drawing;
+        - memory doesn't keep growing over 50 different cards in a row;
+        - the text is in the Barlow fonts. The check compares each drawn card with a stored one made with the right fonts, within a small stated tolerance. A run with the font setting removed must fail it.
+      - **Switch off, in the built worker image:** a test shows that neither the
+      card package nor its image library is loaded. Compared with main, over
+      five starts each, the middle result uses at most 5 MB more memory and
+      starts at most half a second later.
+
+      - **All four service images** (`api`, `worker`, `ingestor`, `discord-bot`)
+      build, and each one's size is recorded before and after. **Proposed limit:
+      40 MB more for any image.** If one fails to build or grows more than that,
+      this order waits until after the SGO deploys. The PM agrees the number
+      with the plan.
+
+      - Image checks run on GitHub's standard runners from a throwaway branch,
+      following `test/parked-images`, and never on the laptop.
+
+      - The new tests' names appear in the CI log, and one deliberate break
+      makes them fail.
+
+      - `pnpm type-check`, `pnpm test`, the live database proof and PR CI pass.
+
+
+      If the container check fails, the lane stops and the order comes back. It
+      doesn't raise the worker's limits.
+
+
+      **Not proven by this order:** that Discord accepts the edit, and how it
+      looks there. That needs a private test channel and Griff's approval. A
+      prop's text post already shows a confirmed photo as a small picture, so
+      with a card the same photo appears twice. Griff should see that before
+      live cards go on.
+
+
+      ## Last step: the preview Griff asked for
+
+
+      The five picks of December 16, shown once as images in Griff's channel.
+      It's display only: no new pick, queue row, receipt, settlement or recap
+      effect, and it works while pick cards are switched off.
+
+
+      - **How:** `apps/worker/src/pick-card-preview.ts`, a small reviewed
+      command in the worker image. It uses the same card code as real picks. It
+      doesn't read or write the database.
+
+      - **Where:** in a separate, one-time container from the worker image, with
+      its own memory limit of 256 MB. **Never inside the running worker,** where
+      running out of memory could stop a real pick. The container has a fixed
+      name, so two can't run at once.
+
+      - **What it sends:** one message with the five images and no pings.
+      Proposed text: "Preview: our December 16 picks with the new card design.
+      These aren't new picks."
+
+      - **What it refuses:** any channel, text or image that differs from what
+      Griff approved. The images Griff approves are the ones drawn by the built
+      worker image, and the command compares checksums.
+
+      - **Only once:** it first searches that channel for the same message from
+      our bot, from the time Griff approved the preview until now, and reads
+      every page. It stops if it finds one or if any page can't be read. It
+      never retries a send with an unclear result.
+
+      - **Tests:** each refusal above, a second run, an earlier preview that is
+      several pages back, a page that can't be read, an unclear send, and no
+      database call. The image check runs it in its own container at its limit,
+      next to a running worker that stays up.
+
+
+      **It runs only when all of these are true:**
+
+      1. The recap test has ended, and the PM has confirmed that both switches
+      are off.
+
+      2. Griff has approved the exact images, text and channel. The PM believes
+      "my channel" is Griff's picks thread, and Griff has to confirm it. VIP
+      members may be able to see it.
+
+      3. A version containing this order is deployed. Griff dispatches deploys.
+
+      4. Griff has approved running it on the server, and the PM has named who
+      runs it.
+
+
+      This is the only Discord post in this order. It doesn't approve live pick
+      cards.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121553.md`
+
+      - `packages/presentation-cards/src/**` (the new pick card, logo list and
+      colors, photo options, labels, tests)
+
+      - `packages/presentation-cards/assets/teams/**` (new: logo files and their
+      list)
+
+      - `apps/worker/src/pick-card.ts` (new: finds the teams, checks the
+      confirmed photo, draws and edits)
+
+      - `apps/worker/src/pick-card-cases.ts` (new: test cases)
+
+      - `apps/worker/src/pick-card-preview.ts` (new: the one-time preview)
+
+      - `apps/worker/src/runner.ts` (runs the step after a sent pick)
+
+      - `apps/worker/src/index.ts` (reads the switch)
+
+      - `apps/worker/src/worker-runtime.test.ts` (imports the cases, so CI runs
+      them)
+
+      - `apps/worker/package.json` (adds the card package)
+
+      - `apps/worker/tsconfig.json` (only if type-check needs the project
+      reference)
+
+      - `pnpm-lock.yaml` (the new dependency only)
+
+      - `Dockerfile` (copies the package's `package.json` before install, and
+      sets the font path for the worker)
+
+      - `docs/06_status/proof/WORK-2026121553/**`
+
+
+      **Needs Griff's approval by name:** the `apps/worker/**` files above,
+      `pnpm-lock.yaml` and, at the PM's request, `Dockerfile`.
+
+
+      Root `package.json`, `.env.example`, `packages/contracts/**` and
+      migrations are not needed.
+
+
+      ## Not in scope
+
+
+      - Turning on the switch, a kill switch or a delivery target, or any
+      deploy.
+
+      - Adding images to picks that are already posted.
+
+      - Version A, and any change to the result, recap, capper or leaderboard
+      cards. WORK-2026121556 decides whether results and recaps get the new
+      look.
+
+      - Filling in missing NHL and NFL photo addresses, or any other write to
+      player data.
+
+      - Saving team ids differently. Writing `picks.participant_id` also changes
+      grading, closing-line value and promotion, so it's a separate T1 order
+      after 1526.
+
+      - The public website. The art decision doesn't cover it.
+
+
+      ## Before this can start
+
+
+      1. aos-workforce clears this draft. Its approval of draft 6 doesn't carry
+      over. Draft 7 needed four changes, and they're in this one.
+
+      2. Griff approves the plan and the files above by name. The design and
+      logo questions are answered.
+
+      3. The runtime lane is free, and WORK-2026121551 is merged, because it
+      also changes `apps/worker/src/index.ts`.
+
+
+      **It doesn't need WORK-2026121552 (game-day threads) or WORK-2026121526.**
+      Threads can be built on top of it later.
+    captured_at: 2026-12-17T00:22:13.456Z
+    description_sha256: d25d578abe4e98d9bbf9b3bdf1c4bb937c7841ccfeacaeaaaf1d5cbaeac8d014
+  contract_hash: 25a5fcd753b6e3b138d29134908ea40925bee9388720980a235fe0f4af722ca9
