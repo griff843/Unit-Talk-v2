@@ -6,7 +6,7 @@ const step = 'apps/worker/src/pick-card.ts',
   prev = 'apps/worker/src/pick-card-preview.ts',
   dist = 'apps/api/src/distribution-service.ts',
   cases = 'apps/worker/src/pick-card-cases.ts',
-  sub = 'docs/06_status/proof/WORK-2026121553/submission-to-worker.test.ts';
+  sub = 'docs/06_status/proof/WORK-2026121553/submission-to-worker.proof.ts';
 const ITEM = '        ? workItem.payload\n        : { ...workItem.payload, ...payloadExtension },';
 const item = (change) =>
   `        ? workItem.payload\n        : { ...workItem.payload, ...payloadExtension, metadata: { ...(workItem.payload as any).metadata, participantResolution: ${change} } },`;
@@ -42,7 +42,7 @@ for (const [name, file, from, to, test] of breaks) {
     continue;
   }
   fs.writeFileSync(file, was.replace(from, () => to));
-  const r = spawnSync('npx', ['tsx', '--test', '--test-timeout=60000', test], {
+  const r = spawnSync('npx', ['tsx', '--test', '--test-reporter=spec', '--test-timeout=60000', test], {
     encoding: 'utf8',
     timeout: 240000,
     maxBuffer: 1 << 28,

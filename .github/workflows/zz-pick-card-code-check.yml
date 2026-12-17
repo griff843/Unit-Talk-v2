@@ -17,11 +17,11 @@ jobs:
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile | tail -3
       - name: Submission followed to the card
-        run: npx tsx --test docs/06_status/proof/WORK-2026121553/submission-to-worker.test.ts | grep -v '^{'
+        run: npx tsx --test --test-reporter=spec docs/06_status/proof/WORK-2026121553/submission-to-worker.proof.ts
       - name: Worker and card tests
         if: '!cancelled()'
         run: |
-          r=0; npx tsx --test apps/worker/src/pick-card-cases.ts packages/presentation-cards/src/*.test.ts > t.log 2>&1 || r=$?
+          r=0; npx tsx --test --test-reporter=spec apps/worker/src/pick-card-cases.ts packages/presentation-cards/src/*.test.ts > t.log 2>&1 || r=$?
           grep -E '^(✔|✖|ℹ)' t.log; exit $r
       - name: Every old card is pixel for pixel the same as on main
         if: '!cancelled()'
