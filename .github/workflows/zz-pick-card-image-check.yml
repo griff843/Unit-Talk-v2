@@ -1,0 +1,26 @@
+name: Pick card image check (WORK-2026121553, throwaway)
+on:
+  push:
+    branches: ['test/pick-card-images*']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Build all four images, before and after
+        run: |
+          git worktree add ../before d07c620c0
+          for s in api worker ingestor discord-bot; do
+            docker build -q --target $s -t check/$s:main ../before >/dev/null && docker build -q --target $s -t check/$s:new . >/dev/null || exit 1
+            a=$(docker image inspect -f '{{.Size}}' check/$s:main); b=$(docker image inspect -f '{{.Size}}' check/$s:new)
+            echo "$s before $((a/1000000)) MB after $((b/1000000)) MB growth $(((b-a)/1000000)) MB"; [ $(((b-a)/1000000)) -le 40 ] || { echo "FAIL $s grows more than 40 MB"; BAD=1; }
+          done; [ -z "${BAD:-}" ]
+      - if: '!cancelled()'
+        run: bash .github/pick-cards/run.sh
+      - if: '!cancelled()'
+        uses: actions/upload-artifact@v4
+        with: { name: cards, path: 'w/', retention-days: 5 }
