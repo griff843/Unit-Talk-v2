@@ -7,7 +7,7 @@
   "status": "pre_merge",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "4dbd2105b6239f5f4649fa83ec903c37764fec66",
+    "verified_source_sha": "b3c1b59971889c2bcd16d821cafe266b7df83b72",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
@@ -124,6 +124,34 @@
     },
     "verify_static": "PASS; pnpm verify:static exited 0",
     "release_identity_sites": 9,
-    "note": "Mutation results at the verified source still apply: no lane-scope file changed. Hosted CI at the final head remains authoritative."
+    "note": "Mutation results at the verified source still apply: no lane-scope file changed. Hosted CI at the final head remains authoritative.",
+    "previous_verified_source_sha": "4dbd2105b6239f5f4649fa83ec903c37764fec66",
+    "mutation_checks": {
+      "result": "PASS",
+      "sites": 9,
+      "detected": 9,
+      "command": "pnpm exec tsx --test scripts/ops/merge-wrapper.test.ts scripts/ops/ops-merge-wrapper.test.ts",
+      "sites_list": [
+        "merge-wrapper.ts:550",
+        "merge-wrapper.ts:639",
+        "merge-wrapper.ts:699",
+        "merge-wrapper.ts:753",
+        "merge-wrapper.ts:813",
+        "merge-wrapper.ts:937",
+        "merge-wrapper.ts:968",
+        "ops-merge-wrapper.ts:1462",
+        "ops-merge-wrapper.ts:1538"
+      ]
+    },
+    "lane_link": {
+      "command": "pnpm ops:lane-link-pr WORK-2026120601 --branch codex/work-2026120601-fresh-setup --pr https://github.com/griff843/Unit-Talk-v2/pull/1899",
+      "result": "lane_linked",
+      "status": "in_review"
+    },
+    "known_gaps": [
+      "Check issue references: inherited WORK-2026121255 commit references; not a required check; advisory",
+      "File Scope Lock: scope-override/v1 for the four amendment-2 wrapper paths needed at the final head",
+      "PB2 submission-service 5 s budget timing test flaky on main; outside scope"
+    ]
   }
 }

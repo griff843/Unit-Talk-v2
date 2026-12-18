@@ -3,7 +3,7 @@
 MERGE_SHA: pending merge
 
 Issue: WORK-2026120601 · Tier: T1 · Profile: static governance
-Verified source: 4dbd2105b6239f5f4649fa83ec903c37764fec66
+Verified source: b3c1b59971889c2bcd16d821cafe266b7df83b72 (readmitted head; implementation unchanged since 4dbd2105b6239f5f4649fa83ec903c37764fec66)
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1899 (draft)
 Rework baseline: e9d4cdd9123ffa134b39abddb8103ac4fe46f57d
 
@@ -108,4 +108,28 @@ grep -c 'expected: lock.lock' scripts/ops/merge-wrapper.ts scripts/ops/ops-merge
 9 sites (7 + 2)
 ```
 
-No pnpm verify, test:db or live-DB suite was run locally. Exact-head hosted CI remains the authority for this head and the proof commit that follows it.
+Mutation check re-run at `b3c1b59971889c2bcd16d821cafe266b7df83b72` (scratch copy, files restored after each run): removing each `expected: lock.lock` argument in turn and running `pnpm exec tsx --test scripts/ops/merge-wrapper.test.ts scripts/ops/ops-merge-wrapper.test.ts` gave exit 1 every time:
+
+| Source site | Exit |
+|---|---|
+| merge-wrapper.ts:550 | 1 |
+| merge-wrapper.ts:639 | 1 |
+| merge-wrapper.ts:699 | 1 |
+| merge-wrapper.ts:753 | 1 |
+| merge-wrapper.ts:813 | 1 |
+| merge-wrapper.ts:937 | 1 |
+| merge-wrapper.ts:968 | 1 |
+| ops-merge-wrapper.ts:1462 | 1 |
+| ops-merge-wrapper.ts:1538 | 1 |
+
+9 of 9 detected; the unmutated baseline passed and the scratch tree was clean afterwards.
+
+The lane manifest is linked to PR #1899 by `pnpm ops:lane-link-pr` (`lane_linked`, status `in_review`), committed on the branch.
+
+No pnpm verify, test:db or live-DB suite was run locally. Exact-head hosted CI remains the authority for this head.
+
+### Known gaps at this head
+
+- "Check issue references" (branch discipline) fails on inherited commits `cbbaf0ede` and `f4c0d9034`, which name WORK-2026121255. It is not a required check on main (required: verify, Executor Result Validation, Merge Gate, P0 Protocol). No history rewrite is authorized, so it stays red and advisory.
+- File Scope Lock counts the first manifest's 12 paths; the four wrapper paths from amendment 2 need a `scope-override/v1` at the final head from an authorized account.
+- PB2's full-suite timing test (`apps/api/src/submission-service.test.ts`, 5 s artwork budget) is flaky on main and outside this lane's scope.
