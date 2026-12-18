@@ -11,5 +11,5 @@ Slow upstream reads can still take time. Production timing and the original brow
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 03be325968ccb24a25c9bd00d253e1f468843b24
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1974

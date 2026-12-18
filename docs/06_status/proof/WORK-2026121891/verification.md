@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121891
 
-MERGE_SHA: pending merge
+MERGE_SHA: 03be325968ccb24a25c9bd00d253e1f468843b24
 
 Issue: WORK-2026121891
 Tier: T2
@@ -51,5 +51,5 @@ The browser used an authenticated production build on loopback with synthetic da
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: #1974
+Merge SHA: `03be325968ccb24a25c9bd00d253e1f468843b24`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1974
