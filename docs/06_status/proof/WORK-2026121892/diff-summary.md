@@ -1,12 +1,9 @@
-# Diff summary: WORK-2026121892
+# Diff summary for WORK-2026121892
 
-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
-> and why. Until then this file records nothing.
+Operations Home previously waited for window.load and another 750 ms to recover pending panels. Start recovery at hydration and wait 100 ms. A pending panel reuses its own server children, and unmount cancels its timer.
 
-| File | Change |
-|---|---|
+- HomeSection.tsx handles delayed reveal without polling or another server request.
+- cc-fast-refresh.spec.ts holds an image request and frame callbacks until the panels appear on an existing tab at 1440 and 390 pixels. It checks visibility, duplicate operator records, page errors, layout width and extra Home requests.
+- The work order, sync record, lane and evidence document the change.
 
-## SHA Binding
-
-Merge SHA: pending merge
-PR: pending
+Slow upstream reads can still take time. Production timing and the original browser trigger remain unconfirmed. No change to authentication, data readers, Discord delivery or Performance.
