@@ -134,10 +134,33 @@ test('real database: the closing price follows the written rule', options, async
   assert.deepEqual([inHistory.data, inCompact.data], [expected, expected], 'the marker marks the live price, never the opening one');
 });
 
-test('real database: grading saves one-sided and two-sided evidence, and no other label is allowed', options, async () => {
+test('real database: grading saves one-sided and two-sided evidence, and no other label is allowed', options, async (t) => {
   const { client, repositories } = await connect();
+  // WORK-2026121554: the close comes from saved prices before a known start, never from the
+  // market_universe row's own closing values. The game started 2 minutes ago, so its prices
+  // lie in today's partition or yesterday's.
+  const startMs = Date.now() - 2 * 60 * 1000;
+  const startsAt = new Date(startMs).toISOString();
+  const events: string[] = [];
+  t.after(async () => {
+    for (const event of events) {
+      const removed = await client.from('provider_offer_history').delete().eq('provider_event_id', event)
+        .gte('snapshot_at', new Date(startMs - 60 * 60 * 1000).toISOString()).lte('snapshot_at', startsAt);
+      assert.equal(removed.error, null);
+      const current = await client.from('provider_offer_current').delete().eq('provider_event_id', event);
+      assert.equal(current.error, null);
+    }
+  });
   for (const [under, label] of [[null, 'FALLBACK_SINGLE_SIDED'], [-110, 'PAIRED']] as const) {
     const event = `work1518-${run}-${randomUUID().slice(0, 8)}`;
+    events.push(event);
+    const closeAt = new Date(startMs - 5 * 60 * 1000).toISOString();
+    // The normal save path, 5 minutes before the start: a trusted close.
+    await repositories.providerOffers.upsertBatch([{
+      providerKey: 'sgo', providerEventId: event, providerMarketKey: MARKET, providerParticipantId: null, sportKey: 'NBA',
+      line: 8.5, overOdds: -120, underOdds: under, devigMode: under === null ? 'FALLBACK_SINGLE_SIDED' : 'PAIRED',
+      isOpening: false, isClosing: false, snapshotAt: closeAt, bookmakerKey: 'draftkings', idempotencyKey: `${event}:close`,
+    }]);
     const response = await submitPickController({
       source: 'api', market: 'nba-spread', selection: `Over 8.5 WORK-2026121518 PROOF ${event}`, line: 8.5, odds: -120,
       stakeUnits: 1, confidence: 58, metadata: { distributionMode: 'track-only', proof_issue: 'WORK-2026121518' },
@@ -150,11 +173,11 @@ test('real database: grading saves one-sided and two-sided evidence, and no othe
     const picks = Object.create(repositories.picks) as typeof repositories.picks;
     picks.findPickById = async (id) => {
       const pick = await repositories.picks.findPickById(id);
-      return pick && { ...pick, metadata: { ...(pick.metadata as Record<string, never>), marketUniverseId: event } };
+      return pick && { ...pick, metadata: { ...(pick.metadata as Record<string, never>), marketUniverseId: event, eventStartTime: startsAt } };
     };
+    // The row only names the market. Its closing values are not read (WORK-2026121554).
     const marketUniverse = {
       findByIds: async () => [{
-        closing_line: 8.5, closing_over_odds: -120, closing_under_odds: under, last_offer_snapshot_at: LAST,
         provider_key: 'sgo', provider_market_key: MARKET, provider_event_id: event, provider_participant_id: null,
       }],
     } as never;
