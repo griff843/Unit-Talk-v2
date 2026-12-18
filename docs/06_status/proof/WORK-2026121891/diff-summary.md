@@ -8,3 +8,8 @@ After the document loads, Operations Home checks each pending panel once after 7
 - The work order, sync record, lane and evidence document the change.
 
 Slow upstream reads can still take time. Production timing and the original browser trigger remain unconfirmed. No change to authentication, data readers, Discord delivery or Performance.
+
+## SHA Binding
+
+Merge SHA: pending merge
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1974
