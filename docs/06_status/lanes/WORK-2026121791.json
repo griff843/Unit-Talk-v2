@@ -40,7 +40,7 @@
   ],
   "status": "started",
   "started_at": "2026-12-18T11:13:24.842Z",
-  "heartbeat_at": "2026-12-18T11:13:24.842Z",
+  "heartbeat_at": "2026-12-18T11:51:24.291Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026121791-cc-redesign.json",
@@ -48,11 +48,35 @@
   "truth_check_history": [],
   "reopen_history": [],
   "model_routing": {
-    "profile": "codex-luna-medium",
-    "model": "gpt-6-luna",
-    "reasoning_effort": "medium",
-    "selected_by": "three-brain",
-    "policy_version": "3.0.0"
+    "profile": "codex-desktop",
+    "model": "GPT-6",
+    "reasoning_effort": "unavailable",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1972#issuecomment-7839502602",
+      "at": "2026-12-18T11:51:24.291Z",
+      "declared": {
+        "profile": "codex-luna-medium",
+        "model": "gpt-6-luna",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop session model report",
+        "unavailable_fields": [
+          "reasoning_effort"
+        ]
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1972#issuecomment-7839502602",
+        "reviewer": "griff843",
+        "pr_number": 1972,
+        "head_sha": "a4989d6222cedc3bfa320e0f097c987e089b7a0b"
+      }
+    }
   },
   "execution_location": {
     "mode": "worktree",
