@@ -1,0 +1,93 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121791",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "9786fd06e291d059ce5eed6ccb34f2f7eb72c7cb",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "pr_number": 1972,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1972",
+  "generated_at": "2026-12-18T11:32:29.839065+00:00",
+  "source_sha256": {
+    "apps/command-center/e2e/command-center.spec.ts": "b5b3238112a785005bda38a443e4bc424bedfe5f67c05809c74745181001158a",
+    "apps/command-center/src/app/brand/barlow-condensed-bold.woff2": "3787a5a419171630e6890cfa47c4da067474d005cd0ff8dc11ec090fdc3ee2b8",
+    "apps/command-center/src/app/brand/Barlow-OFL.txt": "10b0e6bb43166a50fbe7cde2895bd7f703738a5da843acb5c97c95dc9ea26817",
+    "apps/command-center/src/app/brand/barlow-semibold.woff2": "4b52ddd4836b592df0e4832b8286956883cdc651b015126bdd18f184b7f90cc3",
+    "apps/command-center/src/app/brand/barlow.woff2": "b0a8ad37ac45f5fb22ced461576db72e44e295107aad7a9c8a7a4bad728fd03b",
+    "apps/command-center/src/app/brand/DM-Mono-OFL.txt": "f5898de81851415b71431c1a8ea527c88a4e79caeb23936483428d2e911af40c",
+    "apps/command-center/src/app/brand/dm-mono.woff2": "e1896b13b2b1bb112fac2f9571bd6c40e118746e77a4511edbf43fbb41bf3e1e",
+    "apps/command-center/src/app/brand/unit-talk.svg": "08e58fa103c8b8b5099d3edd5896a4117c8e963c7a92f51970d25bb8f6cc57ac",
+    "apps/command-center/src/app/globals.css": "777e658b7620f15766b2d4e5bed0cb8c0aae9afba1f8b5561414799992602176",
+    "apps/command-center/src/app/loading.tsx": "973d69e155022125fe71809a2f1e67dde0c5ba45d393933258f44eeba7865e95",
+    "apps/command-center/src/app/operations/loading.tsx": "f46b820c6ac497efe5eb1bafb1ea10eaf7e2176683794ce0f32ebec1d9f1a173",
+    "apps/command-center/src/app/page.tsx": "85e8fe2231b69909a3ce61c7e43bb3bfb7ec1405343713cd41de0313e9d4b326",
+    "apps/command-center/src/components/CommandCenterShell.tsx": "c359588fb732af8e699011b5b6d739dcc236789001b20fd51bc13d129f594f3f",
+    "apps/command-center/src/components/CommandPalette.tsx": "b219ba5e0c21cbc7867704a8bc3b2ab51c1153bd5e7bf335049b13feb1057e7c",
+    "apps/command-center/src/components/TopBar.tsx": "fb2c39f40f2f1f768fa9a0b244dcec4288dbca3589e25d802c215734bca265fb",
+    "apps/command-center/src/components/ui/Button.tsx": "05494b5a82e7a579ee5b4406b15adbdb9f0beb6cafb1291d37ece18404141bda",
+    "apps/command-center/src/components/WorkspaceSidebar.tsx": "2d007624985c1f13e213aeab863e2c78d6c4b30d141211a5187edb66dda61704",
+    "apps/command-center/src/hooks/useAutoRefresh.ts": "92e757a9a0e190cad9b625fba306874053096cd4e8cc0dae367c92c25538f0cf"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "9786fd06e291d059ce5eed6ccb34f2f7eb72c7cb",
+    "command": "pnpm verify:static",
+    "local_command_center_tests": {
+      "pass_count": 779,
+      "fail": 0,
+      "skipped": 0
+    },
+    "local_full_verify": {
+      "status": "stopped-ci-only",
+      "staging": {
+        "pass": 172,
+        "fail": 1,
+        "skipped": 0,
+        "cancelled": 0
+      }
+    }
+  },
+  "runtime_proof": {
+    "kind": "authenticated-loopback-browser",
+    "environment": "synthetic read-only fixture",
+    "source_commit": "9786fd06e291d059ce5eed6ccb34f2f7eb72c7cb",
+    "queries": [
+      {
+        "surface": "Governed picks",
+        "fixture": "HEAD /rest/v1/picks",
+        "result": "31 displayed with runtime health unknown"
+      },
+      {
+        "surface": "Delivery queue",
+        "fixture": "GET /rest/v1/distribution_outbox",
+        "result": "No unsent delivery records displayed"
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "synthetic governed picks",
+        "count": 31
+      },
+      {
+        "population": "synthetic outbox",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "pass": 4,
+      "fail": 0,
+      "viewports": [
+        "1440x1000",
+        "390x844",
+        "320x720",
+        "1280x840"
+      ]
+    }
+  }
+}
