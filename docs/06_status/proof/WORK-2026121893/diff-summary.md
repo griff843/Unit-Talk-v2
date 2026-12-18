@@ -1,12 +1,7 @@
-# Diff summary: WORK-2026121893
+# Diff summary for WORK-2026121893
 
-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
-> and why. Until then this file records nothing.
+For complete, bounded populations, Home reads one projection each for governed picks and delivery rows. It validates exact counts and unique IDs before aggregating. Truncation and duplicate IDs use existing exact readers. A manual review pick still requires correction-history resolution. No cross-request cache.
 
-| File | Change |
-|---|---|
+Worker freshness uses the time the panel gets its data. Previously a beat arriving during the read could look future-dated. Missing and genuinely future timestamps still report Unknown.
 
-## SHA Binding
-
-Merge SHA: pending merge
-PR: pending
+Unchanged delivery controls and authentication. No chart or deployment. Above 100 rows or during manual review the fallback can cost an extra query. Live timing remains unverified.
