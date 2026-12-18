@@ -2,19 +2,19 @@
 
 MERGE_SHA: pending merge
 
-Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 and 9 are on hold.
+Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 and 9 are on hold and untested: both depend on WORK-2026121554's closing-price changes. Objective 3 moved to WORK-2026121563. Merged by PM decision (2026-12-18) with these recorded as they are. **Later check:** test objectives 4 and 9 through this same staging path right after WORK-2026121554 merges, and record the result against that merge SHA.
 
 | Objective | State | Where it runs |
 |---|---|---|
 | 1 Fixture odds through the real path, no network call | Tested | Both databases |
 | 2 Open and close prices read back | Tested | Both databases |
-| 3 CLV through settlement | **NOT PASSED. Moved to its own product order** (findings 3 and 4). Tested here: a CLV is saved for the right pick, against the right closing price, book and time, and an opening price alone gives none. With a total only (finding 1) | Both databases |
-| 4 Closing recovery | **ON HOLD, not tested** | none |
+| 3 CLV through settlement | **NOT PASSED. Moved to its own product order, WORK-2026121563** (findings 3 and 4). Tested here: a CLV is saved for the right pick, against the right closing price, book and time, and an opening price alone gives none. With a total only (finding 1) | Both databases |
+| 4 Closing recovery | **ON HOLD, not tested**; needs WORK-2026121554 | none yet; later check after 1554 merges |
 | 5 Usage limit, abort | Tested | Both databases. The recorded stop runs on the disposable database only. |
 | 6 Team and date | Tested | Both databases |
 | 7 No delivery, no outside call | Tested | Both databases |
 | 8 Storage limit | Tested | Both databases. The saved stop is read back on the disposable database only. |
-| 9 Stale close | **ON HOLD, not tested** | none |
+| 9 Stale close | **ON HOLD, not tested**; needs WORK-2026121554 | none yet; later check after 1554 merges |
 | 10 Monitor | Tested, with open limits below | The real grading process runs on the disposable database only |
 | 11 Results off | Tested | Both databases |
 | 12 Target guard | Unchanged | Both databases |

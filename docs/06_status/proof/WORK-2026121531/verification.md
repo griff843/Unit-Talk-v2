@@ -9,7 +9,7 @@ Branch: claude/work-2026121531-sgo-journey-proof
 Verified source SHA: f8639b184054bf56c612d1534134515ce90440fa (later commits touch only this proof directory and the lane manifest)
 Disposable database: 22 of 22 on both legs (fresh install and upgrade) at ad16ddb922146838f8e1aa0ff60bfd5f83a68616, CI jobs 153808404177 and 153808404195. `verify` (153811278835) and the check that a breaking migration is caught (153808404305) also passed there. The first run, at 8ffa230341c308d6e4639f3e50e4f2fa5adf71d0, passed 21 of 22: one test trusted a count that is wrong on a repeat (`validation-report.md`, finding 5).
 Hosted staging: NOT RUN (runs on `main` after the merge)
-Status: **not complete.** Objectives 4 and 9 are on hold.
+Status: **not complete.** Objectives 4 and 9 are on hold and untested; objective 3 moved to WORK-2026121563. Merged by PM decision (2026-12-18) with those recorded as they are, not as passed.
 
 ## Summary
 
@@ -20,15 +20,16 @@ Fixture odds now go through the real ingestion code, are read back from the data
 - [x] Open and close prices are stored with their own lines. A total without its historical line stores neither, and moneylines store no line.
 - [x] Each market has one opener, and an identical second run adds nothing. A backfill never invents an opener.
 - [x] A CLV is saved for the right pick, against the right closing price, book and time. An opening price alone gives no CLV.
-- [ ] **Objective 3, the value of CLV: NOT PASSED, moved to its own product order.** The sign is reversed, the size is wrong, and the line is ignored. See `validation-report.md`, findings 3 and 4.
+- [ ] **Objective 3, the value of CLV: NOT PASSED, moved to its own product order, WORK-2026121563.** The sign is reversed, the size is wrong, and the line is ignored. See `validation-report.md`, findings 3 and 4.
 - [x] A page over our own limit is never requested, and the next cycle waits.
 - [x] An abort part-way leaves no event and no price.
 - [x] A pick for another date does not settle.
 - [x] A database over its size limit stops ingestion before any SGO call or write.
 - [x] With results off, none is requested, saved or graded.
 - [x] No delivery row is written and no outside host is called.
-- [ ] **ON HOLD: objective 4, closing recovery.**
-- [ ] **ON HOLD: objective 9, stale close.**
+- [ ] **ON HOLD, not tested: objective 4, closing recovery.** It depends on WORK-2026121554's closing-price changes, which are not on `main`. The PM decided (2026-12-18) to merge this verification with it recorded as on hold, not passed.
+- [ ] **ON HOLD, not tested: objective 9, stale close.** It depends on WORK-2026121554's closing-price changes, which are not on `main`. The PM decided (2026-12-18) to merge this verification with it recorded as on hold, not passed.
+- [ ] **Later check:** test objectives 4 and 9 through this same staging path right after WORK-2026121554 merges, and record the result against that merge SHA.
 - [ ] **Final run:** needs the product fix, WORK-2026121527 and WORK-2026121528 on `main`. Anything before that is a progress check.
 
 ## EVIDENCE:
