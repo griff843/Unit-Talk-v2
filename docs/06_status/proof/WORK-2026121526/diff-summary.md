@@ -62,3 +62,9 @@ Every other changed path is the lane's own: `.ops/work/WORK-2026121526.md`, `.op
 
 - No deploy, no switch change, no schema or data change, no production read.
 - Results stay off. NHL can't be collected while results are on until one real shootout game and one overtime game have been read and confirm NHL-AC1; NFL needs the same kind of check.
+
+## Merge SHA Binding
+
+Verified source commit: 21d4197d20622388ea9219e73528907c8eef6458
+Merge SHA: pending merge
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1976
