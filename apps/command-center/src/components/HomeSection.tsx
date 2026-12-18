@@ -13,20 +13,13 @@ export function HomeSection({ children, label }: { children: ReactNode; label: s
   const [recovered, setRecovered] = useState(false);
 
   useEffect(() => {
-    let timer: number | undefined;
-    function afterLoad() {
-      if (!document.getElementById(pendingId)) return;
-      timer = window.setTimeout(() => {
-        if (document.getElementById(pendingId)) setRecovered(true);
-      }, 750);
-    }
-
-    if (document.readyState === 'complete') afterLoad();
-    else window.addEventListener('load', afterLoad, { once: true });
-    return () => {
-      window.removeEventListener('load', afterLoad);
-      window.clearTimeout(timer);
-    };
+    if (!document.getElementById(pendingId)) return;
+    // Start at hydration. Waiting for window.load ties every pending panel to
+    // the slowest asset on the page. Allow several normal frames first.
+    const timer = window.setTimeout(() => {
+      if (document.getElementById(pendingId)) setRecovered(true);
+    }, 100);
+    return () => window.clearTimeout(timer);
   }, [pendingId]);
 
   return (

@@ -26,6 +26,22 @@ for (const width of [1440, 390]) {
         pending.clear();
       }, { once: true });
     });
+    // A subresource can delay window.load even after the server has streamed
+    // every panel. Hold it until we see the data, then resume normal painting.
+    let releaseAsset!: () => void;
+    const asset = new Promise<void>((resolve) => { releaseAsset = resolve; });
+    await page.route('**/delayed-home-image', async (route) => {
+      await asset;
+      await route.fulfill({ status: 204 });
+    });
+    await page.addInitScript(() => {
+      document.addEventListener('DOMContentLoaded', () => {
+        const image = document.createElement('img');
+        image.hidden = true;
+        image.src = '/delayed-home-image';
+        document.body.append(image);
+      }, { once: true });
+    });
     const extraReads: string[] = [];
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -33,14 +49,20 @@ for (const width of [1440, 390]) {
       if (request.headers().rsc && new URL(request.url()).pathname === '/') extraReads.push(request.url());
     });
 
-    await page.reload({ waitUntil: 'load' });
-    // Use timer polling: the test must not wait for the frame it just delayed.
-    await expect.poll(() => page.evaluate(() => {
-      const visible = document.querySelector('main')?.innerText ?? '';
-      return ['Worker heartbeat', 'Operator record', 'Recent lifecycle activity'].every(
-        (label) => visible.includes(label),
-      ) && !visible.includes('Loading');
-    }), { timeout: 4_000 }).toBe(true);
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      // Use timer polling: the test must not wait for the frame it just delayed.
+      await expect.poll(() => page.evaluate(() => {
+        const visible = document.querySelector('main')?.innerText ?? '';
+        return ['Worker heartbeat', 'Operator record', 'Recent lifecycle activity'].every(
+          (label) => visible.includes(label),
+        ) && !visible.includes('Loading');
+      }), { timeout: 4_000 }).toBe(true);
+      expect(await page.evaluate(() => document.readyState)).toBe('interactive');
+    } finally {
+      releaseAsset();
+    }
+    await page.waitForLoadState('load');
     // Resolve the original callbacks as a restored tab would. They must not
     // duplicate the recovered panel or replace it with a loading state.
     await page.evaluate(() => new Promise<void>((resolve) => {
