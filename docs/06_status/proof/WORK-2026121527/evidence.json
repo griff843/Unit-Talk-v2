@@ -8,7 +8,7 @@
   "pr_number": 1966,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1966",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "6fc5acada3efef9530f7a5a728ea2eab0aba49cd",
     "verified_source_sha": "f75cb083bda00be067cbc0e6e2854e67a219a9b6",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
@@ -16,7 +16,8 @@
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
     },
-    "sha_type": "merge_sha"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T12:16:04.813Z"
   },
   "source_sha256": {
     "apps/api/src/market-universe-materializer.test.ts": "6f7f4fedf15acc6d55d247ece08b5803684abfd9be855b19f12f4c4cac6003e7",
