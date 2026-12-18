@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121892",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "2c2486d6e66ccb77a9116390c2c2db0b4edec4d7",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-18T18:49:43.411860+00:00",
+  "source_sha256": {
+    "apps/command-center/e2e/recovery/cc-refresh.spec.ts": "9167c00acc6492496d0633f5ff30d8a3537feddc2d3b5e4e2e4c77f4c61a10f7",
+    "apps/command-center/src/components/HomeSection.tsx": "2d2cbec8f116b1126c91709ac08f6667c5744f3c082935b86852a152ac500d0b"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "2c2486d6e66ccb77a9116390c2c2db0b4edec4d7",
+    "command": "pnpm verify:static",
+    "local_full_verify": {
+      "status": "stopped-ci-only",
+      "staging": {
+        "pass": 172,
+        "fail": 1,
+        "skipped": 0,
+        "cancelled": 0
+      }
+    }
+  },
+  "runtime_proof": {
+    "kind": "authenticated-loopback-browser",
+    "environment": "synthetic read-only fixture",
+    "source_commit": "2c2486d6e66ccb77a9116390c2c2db0b4edec4d7",
+    "queries": [
+      {
+        "surface": "Governed picks",
+        "fixture": "HEAD /rest/v1/picks",
+        "result": "31 displayed with runtime health unknown"
+      },
+      {
+        "surface": "Delivery queue",
+        "fixture": "GET /rest/v1/distribution_outbox",
+        "result": "Empty queue displayed"
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "synthetic governed picks",
+        "count": 31
+      },
+      {
+        "population": "synthetic outbox",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "viewports": [
+        "1440x900",
+        "390x844"
+      ],
+      "pass": 3,
+      "fail": 0
+    }
+  },
+  "pr_number": 1979,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1979"
+}
