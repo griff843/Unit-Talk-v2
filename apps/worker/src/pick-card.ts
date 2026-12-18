@@ -532,10 +532,13 @@ export function createPickCardStep(
     if (killed === 'late' || left() <= 0) throw new NoCard('stop-check-too-slow');
     if (killed.value !== false) throw new NoCard('stop-engaged');
     const form = new FormData();
-    // No content, embeds or flags: Discord keeps whatever an edit does not mention.
+    // WORK-2026121705: the card replaces the text. `embeds: []` removes the
+    // text embed in the same edit, so members never see both. The post has
+    // no content and no flags, and Discord keeps whatever an edit does not mention.
     form.append(
       'payload_json',
       JSON.stringify({
+        embeds: [],
         attachments: [{ id: 0, filename: 'official-pick.png', description: card.altText }],
         allowed_mentions: { parse: [] },
       }),

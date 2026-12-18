@@ -177,13 +177,30 @@ interface Sent {
   files: { name: string; bytes: number }[];
 }
 function discord(
-  options: { patchStatus?: number; patchDelayMs?: number; failPost?: number } = {},
+  options: {
+    patchStatus?: number;
+    patchDelayMs?: number;
+    failPost?: number;
+    /** WORK-2026121705: the status of each delete, in order; 204 by default. */
+    deleteStatuses?: number[];
+    deleteDelayMs?: number;
+    onPatch?: () => void;
+  } = {},
 ) {
   const sent: Sent[] = [];
   let next = 1000000000000000001n;
   let posts = 0;
+  let deletes = 0;
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
+    if (init?.method === 'DELETE') {
+      sent.push({ method: 'DELETE', url, payload: {}, files: [] });
+      const status = options.deleteStatuses?.[deletes] ?? 204;
+      deletes += 1;
+      if (options.deleteDelayMs) await new Promise((resolve) => setTimeout(resolve, options.deleteDelayMs));
+      return new Response(null, { status });
+    }
+    if (init?.method === 'PATCH') options.onPatch?.();
     if (init?.method === 'PATCH') {
       const form = init.body as FormData;
       const files: Sent['files'] = [];
@@ -308,16 +325,17 @@ test('recap cards: ROI is worked out from unrounded numbers, in the text and on 
   assert.match(alt, /griff843: 1-4, −10\.89u, ROI −64\.09%/u);
 });
 
-test('recap cards: one capper gets one card, added to the posted text by one edit', async () => {
+test('recap cards: one capper gets one card, which replaces the posted text in one edit', async () => {
   const { sent, patches, lines } = await post(world(december16()));
   assert.deepEqual(sent.map((s) => s.method), ['POST', 'PATCH']);
-  const posted = (sent[0]!.payload['embeds'] as Record<string, unknown>[])[0]!;
   assert.equal(patches[0]!.url, `https://discord.com/api/v10/channels/${CHANNEL}/messages/1000000000000000001`);
-  const embeds = patches[0]!.payload['embeds'] as Record<string, unknown>[];
-  assert.equal(embeds.length, 1);
-  const { image, ...words } = embeds[0]!;
-  assert.deepEqual(words, posted, 'every word of the text stays');
-  assert.deepEqual(image, { url: 'attachment://recap-1.png' });
+  // WORK-2026121705: the text embed goes in the same edit; only the image and its alt text stay.
+  assert.deepEqual(Object.keys(patches[0]!.payload).sort(), ['allowed_mentions', 'attachments', 'embeds']);
+  assert.deepEqual(patches[0]!.payload['embeds'], []);
+  assert.deepEqual(
+    (patches[0]!.payload['attachments'] as { id: number; filename: string }[]).map(({ id, filename }) => ({ id, filename })),
+    [{ id: 0, filename: 'recap-1.png' }],
+  );
   assert.deepEqual(patches[0]!.files.map((f) => f.name), ['recap-1.png']);
   assert.ok(patches[0]!.files[0]!.bytes > 10_000 && patches[0]!.files[0]!.bytes <= 800 * 1024);
   assert.deepEqual(patches[0]!.payload['allowed_mentions'], { parse: [] });
@@ -335,14 +353,22 @@ test('recap cards: several cappers get a summary, then one card each, best units
   });
   const { patches } = await post(repositories);
   assert.equal(patches.length, 1);
-  const embeds = patches[0]!.payload['embeds'] as Record<string, unknown>[];
-  assert.equal(embeds.length, 3);
-  const alts = (patches[0]!.payload['attachments'] as { description: string; id: number }[]).map((a) => a.description);
+  // WORK-2026121705: several images, so each sits whole in an embed holding only that image.
+  assert.deepEqual(
+    patches[0]!.payload['embeds'],
+    [1, 2, 3].map((n) => ({ image: { url: `attachment://recap-${n}.png` } })),
+    'no text: each embed has its image and nothing else',
+  );
+  const attachments = patches[0]!.payload['attachments'] as { description: string; id: number; filename: string }[];
+  const alts = attachments.map((a) => a.description);
   assert.match(alts[0]!, /^DAILY RECAP, Wed, Dec 16\. All cappers: 3-4/u);
   assert.match(alts[1]!, /Capper B: 2-0/u);
   assert.match(alts[2]!, /griff843: 1-4/u);
-  for (const [index, embed] of embeds.entries())
-    assert.deepEqual(embed['image'], { url: `attachment://recap-${index + 1}.png` });
+  assert.deepEqual(
+    attachments.map(({ id, filename }) => ({ id, filename })),
+    [0, 1, 2].map((id) => ({ id, filename: `recap-${id + 1}.png` })),
+  );
+  assert.deepEqual(patches[0]!.files.map((f) => f.name), ['recap-1.png', 'recap-2.png', 'recap-3.png']);
 });
 
 test('recap cards: weekly and monthly get the summary card only, also for one capper', async () => {
@@ -584,13 +610,127 @@ test('recap cards: a recap of several messages gets its images on the first, aft
     sample: DECEMBER_16[index % 5]!,
     result: index % 3 ? 'loss' : 'win',
   }));
-  const { sent, patches } = await post(world(many));
+  const { sent, patches, lines } = await post(world(many));
   const posts = sent.filter((s) => s.method === 'POST');
   assert.ok(posts.length > 1, 'main splits this recap');
-  assert.equal(sent.at(-1)!.method, 'PATCH', 'the edit comes after every message');
+  const firstDelete = sent.findIndex((s) => s.method === 'DELETE');
+  assert.equal(sent[firstDelete - 1]!.method, 'PATCH', 'the edit comes after every message');
   assert.equal(patches.length, 1);
   assert.match(patches[0]!.url, /\/messages\/1000000000000000001$/u);
   assert.equal((patches[0]!.payload['attachments'] as unknown[]).length, 2);
+  // WORK-2026121705: then every later page is deleted, once each, in order.
+  const deletes = sent.slice(firstDelete);
+  assert.ok(deletes.every((s) => s.method === 'DELETE'));
+  assert.deepEqual(
+    deletes.map((s) => s.url),
+    posts.slice(1).map((_, i) => `https://discord.com/api/v10/channels/${CHANNEL}/messages/${1000000000000000002n + BigInt(i)}`),
+  );
+  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
+  assert.equal(added['laterPages'], posts.length - 1);
+  assert.equal(added['deletedPages'], posts.length - 1);
+  assert.equal(added['deleteSkipped'], undefined);
+});
+
+const MANY: PickInput[] = Array.from({ length: 20 }, (_, index) => ({
+  sample: DECEMBER_16[index % 5]!,
+  result: index % 3 ? 'loss' : 'win',
+}));
+
+test('recap cards: text, receipts and rows are the same with cards on and off, except the edit and deletes', async () => {
+  const off = world(MANY, { cards: 'killed' }),
+    on = world(MANY);
+  const a = await post(off),
+    b = await post(on);
+  const textOnly = (s: Sent) => s.method === 'POST';
+  assert.deepEqual(b.sent.filter(textOnly), a.sent.filter(textOnly));
+  assert.deepEqual(
+    b.sent.filter((s) => !textOnly(s)).map((s) => s.method),
+    ['PATCH', ...a.sent.slice(1).map(() => 'DELETE')],
+  );
+  const rows = async (r: ReturnType<typeof world>) => {
+    const all = [];
+    for (let n = 1; n <= MANY.length; n++)
+      for (const row of await r.outbox.listByPickId(`pick-${n}`)) {
+        const receipt = await r.receipts.findLatestByOutboxId(row.id);
+        all.push({
+          key: row.idempotency_key,
+          target: row.target,
+          status: row.status,
+          attempts: row.attempt_count,
+          error: row.last_error,
+          receipt: receipt && { type: receipt.receipt_type, channel: receipt.channel, external: receipt.external_id },
+        });
+      }
+    return all;
+  };
+  const before = await rows(off);
+  assert.ok(before.length > 1, 'every page has its row');
+  assert.ok(before.every((row) => row.status === 'sent' && row.receipt), 'and its receipt');
+  assert.deepEqual(await rows(on), before);
+});
+
+test('recap cards: a failed edit deletes nothing', async () => {
+  const { sent, lines } = await post(world(MANY), 'daily', discord({ patchStatus: 500 }));
+  assert.equal(sent.filter((s) => s.method === 'DELETE').length, 0);
+  assert.equal(skipped(lines), 'edit-refused-500');
+});
+
+test('recap cards: a stop turned on after the edit deletes nothing', async () => {
+  const repositories = world(MANY);
+  let stopped = false;
+  repositories.killSwitch!.isKilled = async (target) => target !== RECAP_CARDS_CONTROL && stopped;
+  const { sent, lines } = await post(repositories, 'daily', discord({ onPatch: () => (stopped = true) }));
+  assert.equal(sent.filter((s) => s.method === 'PATCH').length, 1);
+  assert.equal(sent.filter((s) => s.method === 'DELETE').length, 0);
+  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
+  assert.equal(added['deletedPages'], 0);
+  assert.equal(added['deleteSkipped'], 'delete-stop-engaged');
+});
+
+test('recap cards: a failed delete is not retried and does not stop the next one', async () => {
+  const fake = discord({ deleteStatuses: [500, 204, 204, 204, 204, 204, 204, 204] });
+  const { sent, lines } = await post(world(MANY), 'daily', fake);
+  const deletes = sent.filter((s) => s.method === 'DELETE');
+  const posts = sent.filter((s) => s.method === 'POST');
+  assert.equal(deletes.length, posts.length - 1, 'one try for each later page');
+  assert.equal(new Set(deletes.map((s) => s.url)).size, deletes.length, 'none twice');
+  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
+  assert.equal(added['deletedPages'], posts.length - 2);
+  assert.equal(added['deleteSkipped'], 'delete-refused-500');
+});
+
+test('recap cards: deletes past their time limit stop, and none is sent again', async () => {
+  const repositories = world(MANY);
+  const detail = await computeRecapDetail('daily', repositories, NOW);
+  assert.ok(detail);
+  const fake = discord({ deleteDelayMs: 300 });
+  const lines: Record<string, unknown>[] = [];
+  const page = (n: number) => ({
+    channelId: CHANNEL,
+    messageId: String(1000000000000000001n + BigInt(n)),
+    embed: { title: 't', color: 1, fields: [], footer: { text: 'f' } },
+  });
+  await addRecapCards({
+    detail,
+    message: page(0),
+    laterPages: [page(1), page(2), page(3)],
+    repositories,
+    botToken: 'fixture-token',
+    fetchImpl: fake.fetchImpl,
+    limits: { deleteMs: 100 },
+    log: (line) => lines.push(line),
+  });
+  assert.deepEqual(fake.sent.map((s) => s.method), ['PATCH', 'DELETE']);
+  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
+  assert.equal(added['deletedPages'], 0);
+  assert.equal(added['deleteSkipped'], 'delete-timed-out');
+});
+
+test('recap cards: one message means no delete and no delete fields in the log', async () => {
+  const { sent, lines } = await post(world(december16()));
+  assert.equal(sent.filter((s) => s.method === 'DELETE').length, 0);
+  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
+  assert.equal('laterPages' in added, false);
 });
 
 test('recap cards: when an earlier run posted page 1, the run that posts page 2 adds no images', async () => {

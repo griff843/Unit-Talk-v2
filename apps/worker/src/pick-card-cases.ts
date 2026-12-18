@@ -710,14 +710,17 @@ test('pick cards: the loop watchdog check includes the card time only with cards
 
 // --- D. The edit ------------------------------------------------------------
 
-test('pick cards: one edit of that message, with one image, its alt text and nothing else', async () => {
+test('pick cards: one edit of that message replaces the text with one image and its alt text', async () => {
   const r = await rig();
   await r.run();
   const [edit, ...more] = edits(r.requests);
   assert.equal(more.length, 0);
   assert.equal(edit?.url, `https://discord.com/api/v10/channels/${CHANNEL}/messages/9001`);
   const { json, image } = await editParts(edit!);
-  assert.deepEqual(Object.keys(json).sort(), ['allowed_mentions', 'attachments']);
+  // WORK-2026121705: the text embed goes in the same edit; nothing else is sent.
+  assert.deepEqual(Object.keys(json).sort(), ['allowed_mentions', 'attachments', 'embeds']);
+  assert.deepEqual(json['embeds'], []);
+  assert.ok(!('content' in json) && !('flags' in json) && !('components' in json));
   assert.deepEqual(json['allowed_mentions'], { parse: [] });
   assert.deepEqual(json['attachments'], [
     { id: 0, filename: 'official-pick.png', description: (json['attachments'] as Json[])[0]?.['description'] },
