@@ -12,6 +12,7 @@ import { cappedEventLinks } from './fixture-capped-links.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import { processSubmission } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
+import { InMemoryDeliveryKillSwitchRepository } from '@unit-talk/db';
 import { MARKET_KEY_MAP, normalizeMarketKey } from '@unit-talk/domain';
 import { normalizePickMarketKey } from './pick-market-key.js';
 import {
@@ -336,6 +337,19 @@ async function seedClosingLine(
   ]);
 }
 
+/** A delivered pick's switches were on. Tests about the switches turn them off again. */
+async function setDeliverySwitches(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  deliveredTarget: string,
+  killed: boolean,
+) {
+  assert.ok(repositories.killSwitch);
+  const target = deliveredTarget.replace(/^discord:/, '');
+  for (const key of target === 'official-picks' ? [target, 'human-capper-recaps'] : [target]) {
+    await repositories.killSwitch.setKilled({ target: key as never, killed, actor: 'test' });
+  }
+}
+
 async function seedDistributionReceipt(
   repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
   pickId: string,
@@ -356,6 +370,7 @@ async function seedDistributionReceipt(
     externalId: `message:${pickId}`,
     payload: { adapter: 'discord' },
   });
+  await setDeliverySwitches(repositories, channel, false);
 }
 
 test('runGradingPass grades a posted over pick and records grading settlement', async () => {
@@ -429,6 +444,7 @@ async function seedHumanCapperDistributionReceipt(
       destinationSource: 'cappers.metadata.discord.picksChannelId',
     },
   });
+  await setDeliverySwitches(repositories, logicalTarget, false);
 }
 
 test('UTV2-1929: the settlement recap resolves the pinned channel from the receipt payload', async () => {
@@ -3755,11 +3771,12 @@ function recapHarness(stakeUnits: unknown) {
     outbox: {
       findLatestByPick: async () => ({
         id: 'outbox-1',
-        target: '123456789012345678',
+        target: 'discord:123456789012345678',
       }),
     },
     receipts: { findLatestByOutboxId: async () => null },
     runs: createInMemoryRepositoryBundle().runs,
+    killSwitch: { isKilled: async () => false },
   } as unknown as Parameters<typeof postSettlementRecapIfPossible>[2];
 
   const warnings: string[] = [];
@@ -6128,4 +6145,244 @@ test('each NBA prop the Smart Form offers settles on the key the SGO results use
       market,
     );
   }
+});
+
+// WORK-2026121526: every result notice obeys the delivery switches.
+
+async function gradeDeliveredPick(input: {
+  target: string;
+  on: string[];
+  reader?: 'missing' | 'failing';
+  authorized?: boolean;
+  recapped?: boolean;
+}) {
+  const { repositories, pickId, eventName } = await createPostedPickFixture();
+  const { participant, event } = await attachPlayerEventContext(repositories, pickId, { eventName });
+  await seedGameResult(repositories, {
+    eventId: event.id,
+    participantId: participant.id,
+    marketKey: 'points-all-game-ou',
+    actualValue: 29,
+  });
+  if (input.authorized) {
+    mutatePick(repositories, pickId, (pick) => ({
+      ...pick,
+      metadata: {
+        ...(asRecord(pick.metadata) ?? {}),
+        deliveryAuthorization: {
+          version: humanCapperDeliveryAuthorizationVersion,
+          decision: 'authorized',
+          authority: 'server-allowlist',
+          decidedAt: '2026-03-26T00:00:00.000Z',
+        },
+      },
+    }));
+  }
+  await seedHumanCapperDistributionReceipt(repositories, pickId, input.target, '1384052464189440120');
+  if (input.recapped) {
+    const recap = await repositories.outbox.enqueue({
+      pickId,
+      target: 'discord:recaps',
+      payload: {},
+      idempotencyKey: 'recap:daily:discord:recaps:2026-03-27T15:00:00.000Z',
+    });
+    recap.created_at = '2099-01-01T00:00:00.000Z';
+    await repositories.outbox.markSent(recap.id);
+  }
+  // A fresh reader, so a target this test does not name has no row at all.
+  const killSwitch = new InMemoryDeliveryKillSwitchRepository();
+  repositories.killSwitch = killSwitch;
+  for (const target of ['official-picks', 'human-capper-recaps', 'best-bets']) {
+    await killSwitch.setKilled({ target: target as never, killed: !input.on.includes(target), actor: 'test' });
+  }
+  const { killSwitch: _reader, ...withoutReader } = repositories;
+  const bundle =
+    input.reader === 'missing'
+      ? withoutReader
+      : input.reader === 'failing'
+        ? {
+            ...repositories,
+            killSwitch: {
+              ...killSwitch,
+              isKilled: async () => {
+                throw new Error('invented outage');
+              },
+            } as unknown as typeof killSwitch,
+          }
+        : repositories;
+
+  const previousToken = process.env.DISCORD_BOT_TOKEN;
+  const previousFetch = globalThis.fetch;
+  let posts = 0;
+  process.env.DISCORD_BOT_TOKEN = 'test-token';
+  globalThis.fetch = async () => {
+    posts += 1;
+    return new Response(JSON.stringify({ id: 'notice' }), { status: 200 });
+  };
+  try {
+    const result = await runGradingPass(bundle);
+    const settlement = await repositories.settlements.findLatestForPick(pickId);
+    const notice = (await repositories.runs.listByType('recap.post'))
+      .map((run) => asRecord(run.details))
+      .find((details) => details?.pickId === pickId);
+    // Turning the switches on later must not release a notice that was held.
+    await setDeliverySwitches(repositories, 'discord:official-picks', false);
+    await setDeliverySwitches(repositories, 'discord:best-bets', false);
+    await runGradingPass(repositories);
+    return { graded: result.graded, result: settlement?.result, posts, reason: notice?.reason };
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousToken === undefined) delete process.env.DISCORD_BOT_TOKEN;
+    else process.env.DISCORD_BOT_TOKEN = previousToken;
+  }
+}
+
+for (const [name, input, posts, reason] of [
+  ['an old pick with every switch off', { target: 'discord:best-bets', on: [] }, 0, 'delivery-switch-engaged'],
+  ['only another target on', { target: 'discord:best-bets', on: ['official-picks', 'human-capper-recaps'] }, 0, 'delivery-switch-engaged'],
+  ['its own target on', { target: 'discord:best-bets', on: ['best-bets'] }, 1, undefined],
+  ['official-picks on, recaps off, no authorization', { target: 'discord:official-picks', on: ['official-picks'] }, 0, 'human-capper-recap-stopped'],
+  ['recaps on, official-picks off, no authorization', { target: 'discord:official-picks', on: ['human-capper-recaps'] }, 0, 'human-capper-recap-stopped'],
+  ['both on, no authorization', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'] }, 1, undefined],
+  ['both on, authorized', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'], authorized: true }, 1, undefined],
+  ['both on, authorized, already in a recap', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'], authorized: true, recapped: true }, 1, undefined],
+  ['authorized, delivered elsewhere, recaps off', { target: 'discord:best-bets', on: ['best-bets', 'official-picks'], authorized: true }, 0, 'human-capper-recap-stopped'],
+  ['a target with no switch row', { target: 'discord:999999999999999999', on: ['best-bets'] }, 0, 'delivery-switch-engaged'],
+  ['a target that is not a Discord one', { target: 'email:members', on: ['best-bets'] }, 0, 'delivery-target-unknown'],
+  ['canary, with every switch off', { target: 'discord:canary', on: [] }, 1, undefined],
+  ['no switch reader', { target: 'discord:best-bets', on: ['best-bets'], reader: 'missing' }, 0, 'delivery-switch-engaged'],
+  ['a failed switch read', { target: 'discord:best-bets', on: ['best-bets'], reader: 'failing' }, 0, 'delivery-switch-unreadable'],
+] as const) {
+  test(`WORK-2026121526 result notice: ${name}`, async () => {
+    assert.deepEqual(await gradeDeliveredPick({ ...input, on: [...input.on] }), {
+      graded: 1,
+      result: 'win',
+      posts,
+      reason,
+    });
+  });
+}
+
+// WORK-2026121529: grading saves the result and the status together.
+
+/**
+ * The in-memory store has no `settle_pick_atomic`, so this stands in for it, rule for rule:
+ * an existing original from the same source comes back as a duplicate, a pick that is not in
+ * the expected state is refused, and a failure saves nothing.
+ */
+function withOneStepSettlement(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  before: () => Promise<void> = async () => {},
+) {
+  repositories.settlements.settlePickAtomic = async (input) => {
+    await before();
+    const find = async () => {
+      const pick = await repositories.picks.findPickById(input.pickId);
+      assert.ok(pick);
+      return pick;
+    };
+    const original = (await repositories.settlements.listByPick(input.pickId)).find(
+      (row) => row.source === input.settlement.source && row.corrects_id === null,
+    );
+    if (original) {
+      return { settlement: original, pick: await find(), lifecycleEvent: null, duplicate: true };
+    }
+    if ((await find()).status !== input.lifecycleFromState) {
+      throw new Error('INVALID_SETTLEMENT_TRANSITION');
+    }
+    const settlement = await repositories.settlements.record(input.settlement);
+    const { lifecycleEvent } = await transitionPickLifecycle(
+      repositories.picks, input.pickId, 'settled', input.lifecycleReason, 'settler',
+    );
+    return { settlement, pick: await find(), lifecycleEvent, duplicate: false };
+  };
+}
+
+async function createOneStepFixture() {
+  const { repositories, pickId, eventName } = await createPostedPickFixture();
+  const { participant, event } = await attachPlayerEventContext(repositories, pickId, { eventName });
+  await seedGameResult(repositories, {
+    eventId: event.id, participantId: participant.id, marketKey: 'points-all-game-ou', actualValue: 29,
+  });
+  await seedHumanCapperDistributionReceipt(repositories, pickId, 'discord:official-picks', '1384052464189440120');
+  const rows = async () =>
+    (await repositories.settlements.listByPick(pickId)).map((row) => [row.source, row.result]);
+  const status = async () => (await repositories.picks.findPickById(pickId))?.status;
+  const notices = async () =>
+    (await repositories.runs.listByType('recap.post')).filter(
+      (run) => asRecord(run.details)?.pickId === pickId,
+    ).length;
+  return { repositories, pickId, rows, status, notices };
+}
+
+test('WORK-2026121529: a failed save leaves the pick posted, and the next pass settles it once', async () => {
+  const { repositories, rows, status, notices } = await createOneStepFixture();
+  let outage = true;
+  withOneStepSettlement(repositories, async () => {
+    if (outage) throw new Error('invented outage');
+  });
+  const failed = await runGradingPass(repositories);
+  assert.equal(failed.errors, 1);
+  assert.equal(await status(), 'posted');
+  assert.deepEqual(await rows(), []);
+  assert.equal(await notices(), 0);
+
+  outage = false;
+  assert.equal((await runGradingPass(repositories)).graded, 1);
+  assert.equal((await runGradingPass(repositories)).graded, 0, 'a repeated pass changes nothing');
+  assert.equal(await status(), 'settled');
+  assert.deepEqual(await rows(), [['grading', 'win']]);
+  assert.equal(await notices(), 1);
+});
+
+test('WORK-2026121529: a pick settled by hand first is never overwritten by grading', async () => {
+  const { repositories, pickId, rows, notices } = await createOneStepFixture();
+  withOneStepSettlement(repositories, async () => {
+    if ((await rows()).length > 0) return;
+    await repositories.settlements.record({
+      pickId, status: 'settled', result: 'loss', source: 'operator', confidence: 'confirmed',
+      evidenceRef: 'by-hand', settledBy: 'griff843', settledAt: new Date().toISOString(), payload: {},
+    });
+    await transitionPickLifecycle(repositories.picks, pickId, 'settled', 'by hand', 'settler');
+  });
+  const result = await runGradingPass(repositories);
+  assert.equal(result.errors, 0);
+  assert.equal(result.details[0]?.reason, 'already_claimed_by_another_process');
+  assert.deepEqual(await rows(), [['operator', 'loss']]);
+  assert.equal(await notices(), 0);
+});
+
+test('WORK-2026121529: a repeat of a saved result returns it and posts no second notice', async () => {
+  const { repositories, pickId, rows, notices } = await createOneStepFixture();
+  withOneStepSettlement(repositories);
+  const settle = repositories.settlements.settlePickAtomic.bind(repositories.settlements);
+  // Another pass saves the same result first, so this pass is told it is a duplicate.
+  repositories.settlements.settlePickAtomic = async (input) => {
+    await settle(input);
+    return settle(input);
+  };
+  const result = await runGradingPass(repositories);
+  assert.equal(result.graded, 0);
+  assert.equal(result.details.find((entry) => entry.pickId === pickId)?.outcome, 'skipped');
+  assert.deepEqual(await rows(), [['grading', 'win']]);
+  assert.equal(await notices(), 0);
+});
+
+test('WORK-2026121529: a failed closing-line lookup does not block the result', async () => {
+  const { repositories, pickId, status } = await createOneStepFixture();
+  withOneStepSettlement(repositories);
+  let lookups = 0;
+  repositories.providerOffers.findClosingLine = async () => {
+    lookups += 1;
+    throw new Error('canceling statement due to statement timeout');
+  };
+  const result = await runGradingPass(repositories);
+  assert.ok(lookups > 0, 'the lookup was tried');
+  assert.equal(result.graded, 1);
+  assert.equal(await status(), 'settled');
+  const payload = asRecord((await repositories.settlements.findLatestForPick(pickId))?.payload);
+  assert.equal(payload?.clv, null);
+  assert.equal(payload?.clvStatus, 'lookup_failed');
+  assert.match(String(payload?.clvSkipReason), /statement timeout/u);
+  assert.equal(typeof payload?.profitLossUnits, 'number');
 });

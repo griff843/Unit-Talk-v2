@@ -16,12 +16,11 @@ import type {
   RepositoryBundle,
   SettlementRecord,
 } from '@unit-talk/db';
-import { atomicClaimForTransition } from '@unit-talk/db';
 import {
   observeSettlementRecap,
   type SettlementRecapOutcome,
 } from './settlement-recap-observation.js';
-import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
+import { findPickDelivery, readResultNoticeHold } from './human-capper-recap-gate.js';
 import {
   isEvidencePlanePick,
   recordGradedSettlement,
@@ -749,7 +748,7 @@ async function executeGradingPass(
       let settlementResult;
       if (isEvidencePlanePick(pick)) {
         // Evidence plane: record outcome without lifecycle transition.
-        // atomicClaimForTransition is skipped — pick.status stays awaiting_approval.
+        // pick.status stays awaiting_approval.
         settlementResult = await recordEvidenceSettlement(
           pick.id,
           gradedResult,
@@ -757,13 +756,15 @@ async function executeGradingPass(
           repositories,
         );
       } else {
-        const claim = await atomicClaimForTransition(
-          repositories.picks,
+        settlementResult = await recordGradedSettlement(
           pick.id,
-          'posted',
-          'settled',
+          gradedResult,
+          gradingArgs,
+          repositories,
         );
-        if (!claim.claimed) {
+        // No lifecycle event means this pass did not settle the pick: a person or
+        // another pass got there first. Their result stands, and no notice posts.
+        if (settlementResult.lifecycleEvent === null) {
           details.push({
             pickId: pick.id,
             outcome: 'skipped',
@@ -771,12 +772,6 @@ async function executeGradingPass(
           });
           continue;
         }
-        settlementResult = await recordGradedSettlement(
-          pick.id,
-          gradedResult,
-          gradingArgs,
-          repositories,
-        );
       }
 
       // Evidence-plane picks have no outbox record; skip Discord recap.
@@ -1351,13 +1346,24 @@ export async function postSettlementRecapIfPossible(
       // The chokepoint for every per-pick recap, including the automated grading
       // pass, which never checked a kill switch. A recap about an authorized
       // human-capper pick is member-facing publication; it waits on both
-      // official-picks and the separate recap control. Fails closed when the
-      // caller supplies no kill switch.
-      if (
-        isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)) &&
-        (await isHumanCapperRecapStopped(repositories))
-      ) {
-        return { posted: false, reason: 'human-capper-recap-stopped' };
+      // official-picks and the separate recap control. Every other pick's recap
+      // waits on the switch of the target it was delivered to (WORK-2026121526).
+      let delivery = await repositories.outbox.findLatestByPick(pick.id, [
+        'sent',
+      ]);
+      // A recap files its own row under its best pick. That row says where the recap
+      // went, not where this pick was delivered.
+      if (delivery?.idempotency_key?.startsWith('recap:')) {
+        delivery =
+          findPickDelivery(await repositories.outbox.listByPickId(pick.id));
+      }
+      const hold = await readResultNoticeHold(
+        delivery?.target ?? null,
+        isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)),
+        repositories,
+      );
+      if (hold) {
+        return { posted: false, reason: hold };
       }
       // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_END
 
@@ -1366,7 +1372,7 @@ export async function postSettlementRecapIfPossible(
         return { posted: false, reason: 'no_discord_bot_token' };
       }
 
-      const resolution = await resolveRecapChannel(pick.id, repositories);
+      const resolution = await resolveRecapChannel(delivery, repositories);
       if (!resolution.ok) {
         options.logger?.warn?.(
           `Skipping recap for pick ${pick.id}: ${resolution.reason}`,
@@ -1460,12 +1466,11 @@ export async function postSettlementRecapIfPossible(
 }
 
 async function resolveRecapChannel(
-  pickId: string,
-  repositories: Pick<RepositoryBundle, 'outbox' | 'receipts'>,
+  outboxRecord: Awaited<
+    ReturnType<RepositoryBundle['outbox']['findLatestByPick']>
+  >,
+  repositories: Pick<RepositoryBundle, 'receipts'>,
 ): Promise<{ ok: true; channelId: string } | { ok: false; reason: string }> {
-  const outboxRecord = await repositories.outbox.findLatestByPick(pickId, [
-    'sent',
-  ]);
   if (!outboxRecord) {
     return { ok: false, reason: 'no_sent_distribution_outbox' };
   }
