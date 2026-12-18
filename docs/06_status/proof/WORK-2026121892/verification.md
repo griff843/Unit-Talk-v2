@@ -52,4 +52,4 @@ The browser used an authenticated production build on loopback with synthetic da
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #1979
