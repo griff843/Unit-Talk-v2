@@ -3,6 +3,7 @@ import test from 'node:test';
 import { InMemoryEventRepository, type PickRecord } from '@unit-talk/db';
 import { cappedEventLinks } from './fixture-capped-links.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
+import { processSubmission } from './submission-service.js';
 import {
   computeAndAttachCLV,
   computeCLVOutcome,
@@ -3234,4 +3235,117 @@ test('a two-sided closing price still has its margin removed, and is not marked 
       assert.equal(outcome.resolvedClosingLine?.devig_mode, 'PAIRED');
     }
   }
+});
+
+/** The closing price found for a Track Only prop, from the market name the Smart Form sends. */
+async function closingOddsForFormProp(input: {
+  sport: string;
+  market: string;
+  statType: string;
+  /** SGO market name to closing Over price. */
+  prices: Record<string, number>;
+  /** Rows of provider_market_aliases: saved id to SGO market name. */
+  aliases?: Record<string, string>;
+}) {
+  const repositories = createInMemoryRepositoryBundle();
+  repositories.providerOffers.resolveProviderMarketKey = async (key) => input.aliases?.[key] ?? null;
+  const eventName = 'Visitors vs. Hosts';
+  const player = await repositories.participants.upsertByExternalId({
+    externalId: 'INVENTED_PLAYER',
+    displayName: 'Invented Player',
+    participantType: 'player',
+    sport: input.sport,
+    league: input.sport,
+    metadata: {},
+  });
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'INVENTED_GAME',
+    sportId: input.sport,
+    eventName,
+    eventDate: '2026-12-20',
+    status: 'completed',
+    metadata: { starts_at: '2026-12-20T18:00:00.000Z' },
+  });
+  await repositories.eventParticipants.upsert({
+    eventId: event.id,
+    participantId: player.id,
+    role: 'competitor',
+  });
+  await repositories.providerOffers.upsertBatch(
+    Object.entries(input.prices).map(([providerMarketKey, overOdds]) => ({
+      providerKey: 'sgo',
+      providerEventId: 'INVENTED_GAME',
+      providerMarketKey,
+      providerParticipantId: 'INVENTED_PLAYER',
+      sportKey: input.sport,
+      line: 1.5,
+      overOdds,
+      underOdds: -110,
+      devigMode: 'PAIRED' as const,
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-12-20T17:50:00.000Z',
+      idempotencyKey: `invented-${providerMarketKey}`,
+      bookmakerKey: null,
+    })),
+  );
+  const { pickRecord } = await processSubmission(
+    {
+      source: 'api',
+      market: input.market,
+      selection: 'Over 1.5',
+      line: 1.5,
+      odds: -105,
+      stakeUnits: 1,
+      eventName,
+      metadata: {
+        distributionMode: 'track-only',
+        sport: input.sport,
+        date: '2026-12-20',
+        eventName,
+        marketType: 'player-prop',
+        statType: input.statType,
+        playerId: player.id,
+      },
+    },
+    repositories,
+  );
+  return (await computeAndAttachCLV(pickRecord, repositories))?.closingOdds ?? null;
+}
+
+test('NFL and NHL form props find the closing price of their own market', async () => {
+  for (const [sport, market, statType, sgoKey] of [
+    ['NFL', 'player.passing_yards', 'Passing Yards', 'passing_yards-all-game-ou'],
+    ['NFL', 'player.passing_touchdowns', 'Passing Touchdowns', 'passing_touchdowns-all-game-ou'],
+    ['NFL', 'player.passing_attempts', 'Passing Attempts', 'passing_attempts-all-game-ou'],
+    ['NFL', 'player.rushing_yards', 'Rushing Yards', 'rushing_yards-all-game-ou'],
+    ['NFL', 'player.rushing_attempts', 'Rushing Attempts', 'rushing_attempts-all-game-ou'],
+    ['NFL', 'player.receiving_yards', 'Receiving Yards', 'receiving_yards-all-game-ou'],
+    ['NFL', 'player.receptions', 'Receptions', 'receiving_receptions-all-game-ou'],
+    ['NHL', 'player.shots', 'Shots on Goal', 'shots_onGoal-all-game-ou'],
+    ['NHL', 'player.saves', 'Saves', 'goalie_saves-all-game-ou'],
+    ['NHL', 'player.blocked_shots', 'Blocked Shots', 'blocks-all-game-ou'],
+  ] as const) {
+    const prices = { 'points-all-game-ou': -250, [sgoKey]: -135 };
+    assert.equal(await closingOddsForFormProp({ sport, market, statType, prices }), -135, market);
+  }
+});
+
+const NHL_ALIASES = {
+  player_hockey_points_ou: 'goals+assists-all-game-ou',
+  player_goals_ou: 'points-all-game-ou',
+  player_points_ou: 'points-all-game-ou',
+};
+
+test('NHL Points is compared with the goals + assists price, never the goals price', async () => {
+  const closing = (prices: Record<string, number>) =>
+    closingOddsForFormProp({
+      sport: 'NHL',
+      market: 'player_hockey_points_ou',
+      statType: 'Points',
+      prices,
+      aliases: NHL_ALIASES,
+    });
+  assert.equal(await closing({ 'points-all-game-ou': 180, 'goals+assists-all-game-ou': -135 }), -135);
+  assert.equal(await closing({ 'points-all-game-ou': 180 }), null, 'no price is better than the wrong one');
 });

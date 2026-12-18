@@ -1148,6 +1148,16 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   'pr-all-game-ou': 'player_pts_rebs_ou',
   'pa-all-game-ou': 'player_pts_asts_ou',
   'ra-all-game-ou': 'player_rebs_asts_ou',
+  // NFL and NHL props. `blocks` is blocked shots in hockey. Passing and rushing attempts
+  // need no entry: their results are stored under SGO's own name.
+  'passing_yards-all-game-ou': 'player_passing_yards_ou',
+  'passing_touchdowns-all-game-ou': 'player_passing_tds_ou',
+  'rushing_yards-all-game-ou': 'player_rushing_yards_ou',
+  'receiving_yards-all-game-ou': 'player_receiving_yards_ou',
+  'receiving_receptions-all-game-ou': 'player_receptions_ou',
+  'shots_onGoal-all-game-ou': 'player_shots_ou',
+  'goalie_saves-all-game-ou': 'player_saves_ou',
+  'blocks-all-game-ou': 'player_blocks_ou',
   // SGO batting/pitching underscore keys → player_ prefixed game_results keys
   batting_hits_ou: 'player_batting_hits_ou',
   batting_total_bases_ou: 'player_batting_total_bases_ou',

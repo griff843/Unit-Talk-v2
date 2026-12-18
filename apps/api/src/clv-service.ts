@@ -194,6 +194,15 @@ export async function computeAndAttachCLV(
   return outcome.result;
 }
 
+/**
+ * Picks whose saved `market_type_id` can't be used to find their closing price. NHL Points
+ * (goals + assists) is saved with the basketball id `player_points_ou`, taken from the stat
+ * name, and SGO's `points` means goals in hockey.
+ */
+const CLOSING_PRICE_MARKET_KEYS: Record<string, string> = {
+  player_hockey_points_ou: 'player_hockey_points_ou',
+};
+
 // Market types where provider_offers rows are event-scoped (provider_participant_id = null).
 // Mirrors the materializer's PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS check — CLV must use
 // null participant when querying provider_offers for these markets, regardless of whether
@@ -336,7 +345,8 @@ export async function computeCLVOutcome(
   // provider market key (e.g. 'turnovers-all-game-ou') via the alias table.
   // Falls back through pick.market for historical rows already submitted with
   // provider-native market keys or legacy display strings.
-  const canonicalMarketKey = pick.market_type_id ?? pick.market;
+  const canonicalMarketKey =
+    CLOSING_PRICE_MARKET_KEYS[pick.market] ?? pick.market_type_id ?? pick.market;
   const resolvedMarketKey =
     (await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
     (canonicalMarketKey === pick.market

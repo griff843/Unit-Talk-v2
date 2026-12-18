@@ -6147,6 +6147,110 @@ test('each NBA prop the Smart Form offers settles on the key the SGO results use
   }
 });
 
+/** Submits a Track Only prop as the Smart Form names it, seeds one result and grades it. */
+async function gradeFormProp(input: {
+  sport: string;
+  market: string;
+  selection: string;
+  resultKey: string | null;
+  actualValue: number;
+}) {
+  const repositories = createInMemoryRepositoryBundle();
+  const eventName = 'Visitors vs. Hosts';
+  const player = await repositories.participants.upsertByExternalId({
+    externalId: 'INVENTED_PLAYER',
+    displayName: 'Invented Player',
+    participantType: 'player',
+    sport: input.sport,
+    league: input.sport,
+    metadata: {},
+  });
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'INVENTED_GAME',
+    sportId: input.sport,
+    eventName,
+    eventDate: '2026-12-20',
+    status: 'completed',
+    metadata: {
+      providerKey: 'sgo',
+      ingestionCycleRunId: 'run-1',
+      ingestionSource: 'ingestor.cycle',
+      starts_at: '2026-12-20T18:00:00.000Z',
+    },
+  });
+  await repositories.eventParticipants.upsert({
+    eventId: event.id,
+    participantId: player.id,
+    role: 'competitor',
+  });
+  if (input.resultKey) {
+    await repositories.gradeResults.insert({
+      eventId: event.id,
+      participantId: player.id,
+      marketKey: input.resultKey,
+      actualValue: input.actualValue,
+      source: 'sgo',
+      sourcedAt: '2026-12-20T23:00:00.000Z',
+    });
+  }
+  const { pick } = await processSubmission(
+    {
+      source: 'api',
+      market: input.market,
+      selection: input.selection,
+      line: 5,
+      odds: -110,
+      stakeUnits: 1,
+      eventName,
+      metadata: {
+        distributionMode: 'track-only',
+        sport: input.sport,
+        date: '2026-12-20',
+        eventName,
+        playerId: player.id,
+      },
+    },
+    repositories,
+  );
+  const graded = await runGradingPass(repositories, { restrictToPickIds: new Set([pick.id]) });
+  return graded.details[0]?.result ?? graded.details[0]?.reason;
+}
+
+// The result keys are the ones the SGO results resolver writes for each stat.
+for (const [sport, market, resultKey] of [
+  ['NFL', 'player.passing_yards', 'player_passing_yards_ou'],
+  ['NFL', 'player.passing_touchdowns', 'player_passing_tds_ou'],
+  ['NFL', 'player.passing_attempts', 'passing_attempts-all-game-ou'],
+  ['NFL', 'player.rushing_yards', 'player_rushing_yards_ou'],
+  ['NFL', 'player.rushing_attempts', 'rushing_attempts-all-game-ou'],
+  ['NFL', 'player.receiving_yards', 'player_receiving_yards_ou'],
+  ['NFL', 'player.receptions', 'player_receptions_ou'],
+  ['NHL', 'player.shots', 'player_shots_ou'],
+  ['NHL', 'player.saves', 'player_saves_ou'],
+  ['NHL', 'player.blocked_shots', 'player_blocks_ou'],
+] as const) {
+  test(`${sport} ${market} from the Smart Form settles on SGO's result`, async () => {
+    const grade = (selection: string, actualValue: number, key: string | null = resultKey) =>
+      gradeFormProp({ sport, market, selection, resultKey: key, actualValue });
+    assert.equal(await grade('Over 5', 6), 'win');
+    assert.equal(await grade('Under 5', 6), 'loss');
+    assert.equal(await grade('Over 5', 5), 'push');
+    assert.equal(await grade('Over 5', 6, null), 'game_result_not_found');
+  });
+}
+
+test('props whose SGO stat may mean something else stay open', async () => {
+  for (const market of [
+    'player.interceptions', 'player.touchdowns', 'player.tackles', 'player.rush_rec_yards',
+  ]) {
+    assert.equal(
+      await gradeFormProp({ sport: 'NFL', market, selection: 'Over 5', resultKey: null, actualValue: 0 }),
+      'unsupported_market_family',
+      market,
+    );
+  }
+});
+
 // WORK-2026121526: every result notice obeys the delivery switches.
 
 async function gradeDeliveredPick(input: {

@@ -30,8 +30,18 @@ export const MARKET_KEY_MAP: Record<string, string> = {
   'player.pitching_strikeouts': 'pitching-strikeouts-all-game-ou',
   'player.pitching_innings_pitched': 'pitching-innings-all-game-ou',
   'player.goals': 'goals-all-game-ou',
-  'player.shots': 'shots-all-game-ou',
-  'player.saves': 'saves-all-game-ou',
+  // SGO's own names, so the saved pick matches both the results and the closing prices.
+  // A form market stays out of this list unless SGO's stat is known to mean the same thing.
+  'player.shots': 'shots_onGoal-all-game-ou',
+  'player.saves': 'goalie_saves-all-game-ou',
+  'player.blocked_shots': 'blocks-all-game-ou',
+  'player.passing_yards': 'passing_yards-all-game-ou',
+  'player.passing_touchdowns': 'passing_touchdowns-all-game-ou',
+  'player.passing_attempts': 'passing_attempts-all-game-ou',
+  'player.rushing_yards': 'rushing_yards-all-game-ou',
+  'player.rushing_attempts': 'rushing_attempts-all-game-ou',
+  'player.receiving_yards': 'receiving_yards-all-game-ou',
+  'player.receptions': 'receiving_receptions-all-game-ou',
   'player.pim': 'pim-all-game-ou',
   'player.strikeouts': 'batting-strikeouts-all-game-ou',
   'NBA points': 'points-all-game-ou',
@@ -51,8 +61,8 @@ export const MARKET_KEY_MAP: Record<string, string> = {
   'MLB pitching strikeouts': 'pitching-strikeouts-all-game-ou',
   'MLB pitching innings': 'pitching-innings-all-game-ou',
   'NHL goals': 'goals-all-game-ou',
-  'NHL shots on goal': 'shots-all-game-ou',
-  'NHL saves': 'saves-all-game-ou',
+  'NHL shots on goal': 'shots_onGoal-all-game-ou',
+  'NHL saves': 'goalie_saves-all-game-ou',
   'NHL penalty minutes': 'pim-all-game-ou',
 };
 
