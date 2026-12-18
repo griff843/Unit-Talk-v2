@@ -12,7 +12,10 @@
  * suites, because settlement records can't be deleted. They are Track Only, so nothing is delivered.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { loadEnvironment } from '@unit-talk/config';
@@ -20,6 +23,8 @@ import {
   createDatabaseClientFromConnection,
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  EPHEMERAL_PROOF_OPT_IN_VALUE,
+  EPHEMERAL_PROOF_OPT_IN_VAR,
   isApprovedLiveProofTarget,
   type ClosingPriceRepository,
   type MarketUniverseUpsertInput,
@@ -614,7 +619,7 @@ test('real database AC11: recovery and the late pass at once, two recoveries at 
   ]);
   assert.deepEqual(await own.marked(names), expected, 'two recoveries at once leave the same single marks');
   const record = shared.days.get(dayKey);
-  assert.deepEqual([record?.finished, record?.games, record?.closes], [true, 3, 3], 'the day is finished with every game counted');
+  assert.deepEqual([record?.finished, record?.games, record?.closes], [true, 3, 6], 'the day is finished: 3 games, and one close per book in each');
 
   // Across a start change: run A has saved the old start and read nothing yet when the start
   // moves and run B handles the new one. The next run leaves only the new close marked.
@@ -685,4 +690,240 @@ test('real database AC11: the materializer\'s write after recovery, and after th
   assert.deepEqual(await closing('past'), [{ closing_line: 6.5, closing_over_odds: -105 }]);
   await repositories.marketUniverse.upsertMarketUniverse([readLate]);
   assert.deepEqual(await closing('past'), [{ closing_line: 6.5, closing_over_odds: -105 }], 'the close survives the write');
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121554 AC10: speed, on CI's disposable database only.
+//
+// It needs query plans and a run with the game-and-time index missing, so it talks to Postgres
+// directly through psql. It refuses, before connecting, unless this is the opted-in live run and
+// the direct database URL points at a loopback host; on staging or anywhere else it is skipped.
+// The index is dropped inside one transaction that is rolled back, so nothing persists. The URL
+// and every credential stay out of the log: only times, plans and counts are printed.
+// ---------------------------------------------------------------------------
+
+function directDatabaseUrl(): string | null {
+  const fromEnv = process.env['SUPABASE_DB_URL'];
+  if (fromEnv && fromEnv.trim()) return fromEnv.trim();
+  const file = [process.cwd(), resolve(process.cwd(), '..'), resolve(process.cwd(), '../..')]
+    .map((dir) => resolve(dir, 'local.env')).find((candidate) => existsSync(candidate));
+  if (!file) return null;
+  const line = readFileSync(file, 'utf8').split(/\r?\n/).find((entry) => entry.startsWith('SUPABASE_DB_URL='));
+  return line ? line.slice('SUPABASE_DB_URL='.length).trim() || null : null;
+}
+
+function isLoopbackDatabaseUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+    return host === '127.0.0.1' || host === '::1' || host === 'localhost';
+  } catch {
+    return false;
+  }
+}
+
+function disposableOnlySkip(): string | false {
+  if (!run) return 'runs only in the live suite list, which sets CI_FIXTURE_RUN_ID';
+  if (process.env[EPHEMERAL_PROOF_OPT_IN_VAR] !== EPHEMERAL_PROOF_OPT_IN_VALUE) {
+    return 'AC10 runs only on the opted-in disposable database, never on staging';
+  }
+  const url = directDatabaseUrl();
+  if (!url) return 'AC10 needs the disposable database URL, and there is none';
+  if (!isLoopbackDatabaseUrl(url)) return 'AC10 refuses a database URL whose host is not loopback';
+  return false;
+}
+
+const ac10Skip = disposableOnlySkip();
+if (ac10Skip && run) console.log(JSON.stringify({ ac10: 'skipped', reason: ac10Skip }));
+
+const redact = (text: string) => text
+  .replace(/postgres(?:ql)?:\/\/\S+/gi, '[database url]')
+  .replace(/password=\S+/gi, 'password=[hidden]');
+
+function psql(sql: string): string {
+  const url = directDatabaseUrl();
+  assert.ok(url && isLoopbackDatabaseUrl(url), 'AC10 refuses any database but the loopback disposable one');
+  const out = spawnSync('psql', [url, '-X', '-q', '-tA', '-v', 'ON_ERROR_STOP=1'], {
+    input: sql, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  });
+  // Never rethrow the spawn error itself: its arguments hold the URL.
+  if (out.error) throw new Error(`psql could not start (${(out.error as NodeJS.ErrnoException).code ?? 'unknown'})`);
+  if (out.status !== 0) throw new Error(`psql failed: ${redact(out.stderr ?? '').slice(0, 2000)}`);
+  return out.stdout;
+}
+
+const sqlText = (value: string) => `'${value.replace(/'/g, "''")}'`;
+const timed = async <T>(work: () => Promise<T>) => {
+  const started = Date.now();
+  const value = await work();
+  return { value, ms: Date.now() - started };
+};
+/** Distinct daily partitions of provider_offer_history a plan reads. */
+const partitionsIn = (plan: string) => [...new Set(plan.match(/provider_offer_history_p\d{8}/g) ?? [])];
+
+const EVENT_SNAPSHOT_INDEXES = `
+  select i.indexrelid::regclass::text
+  from pg_index i
+  where i.indrelid = 'public.provider_offer_history'::regclass
+    and not i.indisunique
+    and pg_get_indexdef(i.indexrelid) ~ 'provider_event_id.*snapshot_at'
+  order by 1`;
+
+test('real database AC10: recovery, the late pass and the postponed case stay fast, and each search reads at most two partitions', { skip: ac10Skip, timeout: 600_000 }, async (t) => {
+  const connected = await connect();
+  const { repositories } = connected;
+  const prefix = `work1554-ac10-${run}-${randomUUID().slice(0, 8)}`;
+  const report: Record<string, unknown> = { ac10: 'disposable CI database (loopback), not staging or production' };
+
+  const evening = midnightIn(5) + 19 * HOUR;
+  const eveningDay = isoAt(evening).slice(0, 10);
+  const oldStart = midnightIn(1) + 20 * HOUR;
+  const newStart = oldStart + 40 * DAY_MS;
+  t.after(() => {
+    psql(`
+      delete from public.system_runs where idempotency_key in (
+        select 'closing-starts:' || id from public.events where external_id like ${sqlText(`${prefix}-%`)});
+      delete from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)}
+        and snapshot_at >= ${sqlText(isoAt(midnightIn(1)))} and snapshot_at < ${sqlText(isoAt(midnightIn(2)))};
+      delete from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)}
+        and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))};
+      delete from public.events where external_id like ${sqlText(`${prefix}-%`)};`);
+  });
+
+  report['statementLimits'] = psql(`
+    select rolname || '=' || coalesce((select setting from unnest(rolconfig) setting where setting like 'statement_timeout=%'), 'none')
+    from pg_roles where rolname in ('authenticator', 'service_role', 'anon', 'authenticated') order by 1;`).trim().split('\n');
+
+  // One full three-league evening: 46 games five minutes apart, 100 markets, 4 books, a poll
+  // every 5 minutes for the 3 hours before each start. All in one daily partition.
+  const seeded = await timed(async () => psql(`
+    insert into public.events (external_id, sport_id, event_name, event_date, status, metadata)
+    select ${sqlText(`${prefix}-e`)} || g, (select id from public.sports order by id limit 1), 'WORK-2026121554 SPEED ' || g,
+      (s.start at time zone 'UTC')::date, 'scheduled',
+      jsonb_build_object('starts_at', to_char(s.start at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'proof_issue', 'WORK-2026121554')
+    from (select g, ${sqlText(isoAt(evening))}::timestamptz + g * interval '5 minutes' as start from generate_series(0, 45) g) s;
+    insert into public.provider_offer_history (id, provider_key, provider_event_id, provider_market_key, provider_participant_id,
+      bookmaker_key, line, over_odds, under_odds, devig_mode, is_opening, is_closing, snapshot_at, idempotency_key)
+    select gen_random_uuid(), 'sgo', e.external_id, 'speed-market-' || m, null, b.book, 220.5, -105 - (p % 9), -110, 'PAIRED',
+      false, false, (e.metadata->>'starts_at')::timestamptz - p * interval '5 minutes', e.external_id || ':' || m || ':' || b.book || ':' || p
+    from public.events e
+    cross join generate_series(0, 99) m
+    cross join (values ('pinnacle'), ('draftkings'), ('fanduel'), ('betmgm')) b(book)
+    cross join generate_series(1, 36) p
+    where e.external_id like ${sqlText(`${prefix}-e%`)};
+    analyze public.provider_offer_history_p${eveningDay.replace(/-/g, '')};
+    select count(*) from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-e%`)}
+      and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))};`));
+  const eveningIds = psql(`select id from public.events where external_id like ${sqlText(`${prefix}-e%`)} order by id;`).trim().split('\n');
+  assert.equal(eveningIds.length, 46);
+  report['eveningRows'] = Number(seeded.value.trim());
+  report['seedMs'] = seeded.ms;
+  report['partitionBytes'] = Number(psql(`select pg_relation_size('public.provider_offer_history_p${eveningDay.replace(/-/g, '')}');`).trim());
+  const eveningMarks = () => Number(psql(`select count(*) from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-e%`)}
+    and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))} and is_closing;`).trim());
+
+  // One day of the late pass, with nothing marked.
+  const lateStore = ownGamesWithDays(repositories.closingPrices!, () => eveningIds);
+  const late = await timed(() => runClosingPriceRebuild({ closingPrices: lateStore.closingPrices }, { fromDay: eveningDay, toDay: eveningDay }, { now: clockAt(evening + 5 * DAY_MS) }));
+  assert.equal(late.value.gamesFailed, 0, 'no statement of the late pass failed or ran past its limit');
+  assert.equal(eveningMarks(), 46 * 400, 'one mark per market and book');
+  report['latePassDayMs'] = late.ms;
+
+  // A full evening of recovery, from nothing marked.
+  psql(`update public.provider_offer_history set is_closing = false where provider_event_id like ${sqlText(`${prefix}-e%`)}
+      and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))} and is_closing;
+    delete from public.system_runs where idempotency_key in (select 'closing-starts:' || id from public.events where external_id like ${sqlText(`${prefix}-e%`)});`);
+  assert.equal(eveningMarks(), 0);
+  const recoveryStore = ownGamesWithDays(repositories.closingPrices!, () => eveningIds);
+  const recovery = await timed(() => runClosingLineRecovery({ closingPrices: recoveryStore.closingPrices }, { now: clockAt(evening + 4 * HOUR) }));
+  assert.equal(recovery.value.gamesFailed, 0, 'no statement of recovery failed or ran past its limit');
+  assert.equal(recovery.value.gamesChecked, 46);
+  assert.equal(eveningMarks(), 46 * 400);
+  assert.ok(recovery.ms < 5 * MIN, `recovery for a full evening took ${recovery.ms} ms, over its 5 minutes`);
+  report['recoveryEveningMs'] = recovery.ms;
+
+  // The postponed case: the old mark is 40 days back, and 45 days of saved starts are compared.
+  psql(`
+    insert into public.events (external_id, sport_id, event_name, event_date, status, metadata)
+    select ${sqlText(`${prefix}-s`)} || g, (select id from public.sports order by id limit 1), 'WORK-2026121554 SAVED START ' || g,
+      (s.start at time zone 'UTC')::date, 'scheduled',
+      jsonb_build_object('starts_at', to_char(s.start at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'proof_issue', 'WORK-2026121554')
+    from (select g, ${sqlText(isoAt(midnightIn(1) + 18 * HOUR))}::timestamptz + (g % 45) * interval '1 day' + (g / 45) * interval '5 minutes' as start
+          from generate_series(0, 2069) g) s;
+    insert into public.events (external_id, sport_id, event_name, event_date, status, metadata)
+    values (${sqlText(`${prefix}-postponed`)}, (select id from public.sports order by id limit 1), 'WORK-2026121554 POSTPONED',
+      ${sqlText(isoAt(newStart).slice(0, 10))}::date, 'scheduled',
+      jsonb_build_object('starts_at', ${sqlText(isoAt(newStart))}, 'proof_issue', 'WORK-2026121554'));
+    insert into public.system_runs (run_type, status, idempotency_key, details)
+    select 'closing_price.starts', 'succeeded', 'closing-starts:' || e.id,
+      jsonb_build_object('eventId', e.id, 'providerEventId', e.external_id, 'version', 1,
+        'starts', jsonb_build_array(jsonb_build_object('startsAt', e.metadata->>'starts_at', 'lastUsedAt', e.metadata->>'starts_at')),
+        'checkedStart', e.metadata->>'starts_at', 'checks', 3, 'lastCheckedAt', e.metadata->>'starts_at')
+    from public.events e where e.external_id like ${sqlText(`${prefix}-s%`)};
+    insert into public.system_runs (run_type, status, idempotency_key, details)
+    select 'closing_price.starts', 'succeeded', 'closing-starts:' || e.id,
+      jsonb_build_object('eventId', e.id, 'providerEventId', e.external_id, 'version', 1,
+        'starts', jsonb_build_array(jsonb_build_object('startsAt', ${sqlText(isoAt(oldStart))}, 'lastUsedAt', ${sqlText(isoAt(oldStart + MIN))})),
+        'checkedStart', ${sqlText(isoAt(oldStart))}, 'checks', 3, 'lastCheckedAt', ${sqlText(isoAt(oldStart + 181 * MIN))})
+    from public.events e where e.external_id = ${sqlText(`${prefix}-postponed`)};
+    insert into public.provider_offer_history (id, provider_key, provider_event_id, provider_market_key, provider_participant_id,
+      bookmaker_key, line, over_odds, under_odds, devig_mode, is_opening, is_closing, snapshot_at, idempotency_key)
+    values
+      (gen_random_uuid(), 'sgo', ${sqlText(`${prefix}-postponed`)}, 'speed-market-0', null, 'draftkings', 220.5, -110, -110, 'PAIRED',
+        false, true, ${sqlText(isoAt(oldStart - 5 * MIN))}, ${sqlText(`${prefix}-postponed:old-close`)}),
+      (gen_random_uuid(), 'sgo', ${sqlText(`${prefix}-postponed`)}, 'speed-market-0', null, 'draftkings', 220.5, -115, -110, 'PAIRED',
+        false, false, ${sqlText(isoAt(oldStart - 20 * MIN))}, ${sqlText(`${prefix}-postponed:old-earlier`)});`);
+  const postponedIds = psql(`select id from public.events where external_id like ${sqlText(`${prefix}-s%`)} or external_id = ${sqlText(`${prefix}-postponed`)};`).trim().split('\n');
+  assert.equal(postponedIds.length, 2071);
+  const oldMark = () => psql(`select is_closing from public.provider_offer_history where idempotency_key = ${sqlText(`${prefix}-postponed:old-close`)}
+    and snapshot_at = ${sqlText(isoAt(oldStart - 5 * MIN))};`).trim();
+  assert.equal(oldMark(), 't');
+  const postponedSet = new Set(postponedIds);
+  const postponedStore = ownGamesWithDays(repositories.closingPrices!, () => [...postponedSet]);
+  const postponed = await timed(() => runClosingLineRecovery({ closingPrices: postponedStore.closingPrices }, { now: clockAt(newStart - HOUR) }));
+  assert.equal(postponed.value.gamesFailed, 0);
+  assert.equal(oldMark(), 'f', 'the old mark is gone before the new start');
+  report['postponedRecoveryMs'] = postponed.ms;
+  report['savedStartsCompared'] = 2071;
+  const partitionsSpanned = Number(psql(`select count(*) from pg_class where relname in (
+    select format('provider_offer_history_p%s', to_char(d, 'YYYYMMDD'))
+    from generate_series(${sqlText(isoAt(midnightIn(1)).slice(0, 10))}::date, ${sqlText(isoAt(midnightIn(45)).slice(0, 10))}::date, interval '1 day') d);`).trim());
+  assert.equal(partitionsSpanned, 45, 'the saved starts span 45 daily partitions, all present');
+  report['dailyPartitionsSpanned'] = partitionsSpanned;
+
+  // The searches recovery makes, planned with the indexes in place and with the game-and-time
+  // index missing. The drop is rolled back, so it never persists.
+  const searches = {
+    eveningGame: [`${prefix}-e0`, evening - 30 * MIN, evening],
+    postponedOld: [`${prefix}-postponed`, oldStart - 30 * MIN, oldStart],
+    postponedNew: [`${prefix}-postponed`, newStart - 30 * MIN, newStart],
+    acrossMidnight: [`${prefix}-e0`, midnightIn(5) - 15 * MIN, midnightIn(5) + 15 * MIN],
+  } as const;
+  const explain = Object.values(searches).map(([event, from, to]) => `
+    explain (analyze, costs off, summary on)
+    select * from public.provider_offer_history where provider_event_id = ${sqlText(event)}
+      and snapshot_at >= ${sqlText(isoAt(from))} and snapshot_at <= ${sqlText(isoAt(to))}
+    order by snapshot_at desc, idempotency_key asc limit 1000;
+    select '-----';`).join('\n');
+  const indexesBefore = psql(EVENT_SNAPSHOT_INDEXES).trim();
+  assert.ok(indexesBefore.length > 0, 'the game-and-time index exists before the check');
+  const withIndex = psql(explain).split('-----');
+  const withoutIndex = psql(`
+    begin;
+    do $drop$ declare r record; begin
+      for r in ${EVENT_SNAPSHOT_INDEXES} loop execute format('drop index %s', r.indexrelid); end loop;
+    end $drop$;
+    ${explain}
+    rollback;`).split('-----');
+  assert.equal(psql(EVENT_SNAPSHOT_INDEXES).trim(), indexesBefore, 'the rollback left every index in place');
+  const plans: Record<string, unknown> = {};
+  Object.keys(searches).forEach((name, i) => {
+    for (const [label, output] of [['withIndex', withIndex[i] ?? ''], ['withoutIndex', withoutIndex[i] ?? '']] as const) {
+      const partitions = partitionsIn(output);
+      assert.ok(partitions.length >= 1 && partitions.length <= 2, `${name} ${label} reads ${partitions.length} partitions`);
+      plans[`${name}.${label}`] = { partitions, plan: output.trim().split('\n') };
+    }
+  });
+  report['indexes'] = indexesBefore.split('\n');
+  report['plans'] = plans;
+  console.log(JSON.stringify(report, null, 1));
 });
