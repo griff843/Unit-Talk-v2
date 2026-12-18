@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121791
 
-MERGE_SHA: pending merge
+MERGE_SHA: 753ad17d5c4cacadade1d679d6b24adc4607d9fc
 
 Issue: WORK-2026121791
 Tier: T2
@@ -51,5 +51,5 @@ The staging guard confirmed the approved target before database verification. Th
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `753ad17d5c4cacadade1d679d6b24adc4607d9fc`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1972
