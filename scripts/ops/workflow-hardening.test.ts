@@ -991,14 +991,23 @@ test('WORK-2026100801 rework: literal broker refuses every target and final-iden
     initialPull?: typeof basePull;
     finalPull?: typeof basePull;
     target?: Record<string, unknown>;
+    expectedError?: RegExp;
   }> = [
     { name: 'wrong source repository', run: { ...baseRun, repository: { full_name: 'evil/fork' } } },
     { name: 'wrong source workflow', run: { ...baseRun, name: 'Untrusted Workflow' } },
     { name: 'wrong source event', run: { ...baseRun, event: 'workflow_dispatch' } },
-    { name: 'non-signal identity with wrong path', run: { ...baseRun, event: 'push', path: '.github/workflows/other.yml' } },
+    {
+      // The payload carries the same wrong path, so this reaches the identity guard
+      // instead of stopping at the earlier payload/API metadata check.
+      name: 'non-signal identity with wrong path',
+      run: { ...baseRun, event: 'push', path: '.github/workflows/other.yml' },
+      payload: { workflow_run: { id: 9001, head_sha: headSha, path: '.github/workflows/other.yml' } },
+      expectedError: /Untrusted workflow_run identity/,
+    },
     {
       name: 'merge gate non-signal identity with wrong path',
       run: { ...baseRun, name: 'Merge Gate', path: '.github/workflows/ci.yml' },
+      expectedError: /Untrusted workflow_run identity/,
     },
     { name: 'source head differs from live head', run: { ...baseRun, head_sha: '8'.repeat(40) } },
     { name: 'incomplete source workflow', run: { ...baseRun, status: 'in_progress' } },
@@ -1051,7 +1060,7 @@ test('WORK-2026100801 rework: literal broker refuses every target and final-iden
         core: { info: () => undefined },
         require: () => selection,
       }),
-      undefined,
+      fixture.expectedError,
       fixture.name,
     );
     assert.deepStrictEqual(reruns, [], fixture.name);
