@@ -38,6 +38,8 @@ export const RECAP_CARD_LIMITS = {
   makeMs: 45_000,
   /** The stop check and the edit, together. */
   editMs: 20_000,
+  /** WORK-2026121705: the stop check and every delete of the later pages, together. */
+  deleteMs: 20_000,
   /** Image work still running this long after the start turns cards off until a restart. */
   hangMs: 90_000,
 } as const;
@@ -53,6 +55,12 @@ export type RecapCardRepositories = Pick<
 export interface RecapCardOptions {
   detail: RecapDetail;
   message: SentRecapPage;
+  /**
+   * WORK-2026121705: pages 2 and later, posted by this same run. They are
+   * deleted once the images have replaced page 1, so the text isn't left
+   * under the art.
+   */
+  laterPages?: readonly SentRecapPage[];
   repositories: RecapCardRepositories;
   botToken?: string;
   apiBaseUrl?: string;
@@ -314,10 +322,19 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
     const cards = await make();
     const drawnMs = Math.round(performance.now() - start);
     await edit(cards);
+    const later = options.laterPages ?? [];
+    const removed = later.length > 0 ? await removeLaterPages(later) : { deleted: 0 };
     log('recap-cards.added', {
       images: cards.length,
       bytes: cards.reduce((sum, card) => sum + card.png.length, 0),
       drawnMs,
+      ...(later.length > 0
+        ? {
+            laterPages: later.length,
+            deletedPages: removed.deleted,
+            ...(removed.reason ? { deleteSkipped: removed.reason } : {}),
+          }
+        : {}),
     });
   } catch (error) {
     // Only fixed words are logged, never an error's own text.
@@ -460,12 +477,14 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
     if (!botToken) throw new TextOnly('bot-token-missing');
 
     const names = cards.map((_, index) => `recap-${index + 1}.png`);
-    const embeds = cards.map((_, index) =>
-      index === 0
-        ? { ...message.embed, image: { url: `attachment://${names[0]}` } }
-        : { color: message.embed.color, image: { url: `attachment://${names[index]}` } },
-    );
     const form = new FormData();
+    // WORK-2026121705: the images replace the text in the same edit, so
+    // members never see both. One image is a plain attachment. Several are
+    // each held by an embed with only that image, with no title, fields, text
+    // or color: Discord shows those whole, where plain attachments become a
+    // grid of cropped thumbnails.
+    const embeds =
+      cards.length === 1 ? [] : names.map((name) => ({ image: { url: `attachment://${name}` } }));
     form.append(
       'payload_json',
       JSON.stringify({
@@ -511,5 +530,75 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
       throw new TextOnly('edit-timed-out');
     }
     if (status.value < 200 || status.value > 299) throw new TextOnly(`edit-refused-${status.value}`);
+  }
+
+  /**
+   * WORK-2026121705: deletes pages 2 and later once page 1 holds the images.
+   * Runs only after a successful edit, so a failed edit deletes nothing. The
+   * switch and stop are read again first. Each delete is tried once; one that
+   * fails is not retried and doesn't stop the next. Outbox rows and receipts
+   * are left as they are. Returns how many were deleted and the first fixed
+   * reason, if any, that one was not.
+   */
+  async function removeLaterPages(
+    pages: readonly SentRecapPage[],
+  ): Promise<{ deleted: number; reason?: string }> {
+    const deleteStart = performance.now();
+    const left = (): number => limits.deleteMs - (performance.now() - deleteStart);
+    let checked: { value: [boolean, boolean] } | 'late';
+    try {
+      checked = await within(
+        Promise.all([recapCardsReleased(repositories), isHumanCapperRecapStopped(repositories)]),
+        left(),
+      );
+    } catch {
+      return { deleted: 0, reason: 'delete-stop-check-failed' };
+    }
+    if (checked === 'late' || left() <= 0) return { deleted: 0, reason: 'delete-stop-check-too-slow' };
+    if (!checked.value[0]) return { deleted: 0, reason: 'delete-switch-off' };
+    if (checked.value[1] !== false) return { deleted: 0, reason: 'delete-stop-engaged' };
+    const botToken = options.botToken ?? process.env.DISCORD_BOT_TOKEN?.trim();
+    if (!botToken) return { deleted: 0, reason: 'delete-bot-token-missing' };
+
+    let deleted = 0;
+    let reason: string | undefined;
+    for (const page of pages) {
+      if (left() <= 0) {
+        reason ??= 'delete-too-slow';
+        break;
+      }
+      const controller = new AbortController();
+      const request = (async (): Promise<number> => {
+        const response = await (options.fetchImpl ?? fetch)(
+          `${options.apiBaseUrl ?? 'https://discord.com/api/v10'}/channels/${page.channelId}/messages/${page.messageId}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bot ${botToken}` },
+            signal: controller.signal,
+          },
+        );
+        void response.body?.cancel().catch(() => undefined);
+        return response.status;
+      })();
+      let status: { value: number } | 'late';
+      try {
+        status = await within(request, left());
+      } catch {
+        reason ??= 'delete-failed';
+        continue;
+      }
+      if (status === 'late') {
+        controller.abort();
+        // It may still reach Discord. It is never sent a second time.
+        reason ??= 'delete-timed-out';
+        break;
+      }
+      if (status.value < 200 || status.value > 299) {
+        reason ??= `delete-refused-${status.value}`;
+        continue;
+      }
+      deleted += 1;
+    }
+    return reason ? { deleted, reason } : { deleted };
   }
 }

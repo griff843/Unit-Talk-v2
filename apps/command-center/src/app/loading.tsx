@@ -37,7 +37,7 @@ export default function Loading() {
 
       {/* Page heading */}
       <div className="h-6 w-56 rounded bg-white/[0.06]" />
-      <div className="h-3 w-80 rounded bg-white/[0.04]" />
+      <div className="h-3 w-80 max-w-full rounded bg-white/[0.04]" />
 
       {/* Content rows. Deliberately generic: this boundary covers every
           operator surface, and a skeleton that mimicked one page's table would
