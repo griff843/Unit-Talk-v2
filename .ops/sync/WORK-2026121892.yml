@@ -1,0 +1,112 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121892
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121892
+  objective: WORK-2026121892 — Shorten Command Center Home refresh latency
+  acceptance_criteria:
+    - Exercise warm reloads at desktop and phone widths with delayed frames and
+      a blocked asset. Verify completed panels appear, stay unique after frames
+      resume and issue no extra Home fetch.
+    - Preserve independent loading, existing operator data, access and delivery
+      controls. No production changes, Discord activation or Performance chart.
+    - Record focused and full verification in
+      docs/06_status/proof/WORK-2026121892/ and submit a draft PR.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121892 — Shorten Command Center Home refresh latency
+
+      Tier: T2 · Lane type: delivery-ui · Executor: codex
+
+
+      ## Authority
+
+
+      Griff authorized registration, admission, full verification and a draft PR
+      for the refresh optimization.
+
+
+      ## Scope
+
+
+      Keep independent server streaming on Operations Home. Start a single 100
+      ms recovery timer at hydration for pending sections so a delayed asset
+      cannot hold ready data behind window load.
+
+
+      ## File scope
+
+
+      - .ops/work/WORK-2026121892.md
+
+      - apps/command-center/src/components/HomeSection.tsx
+
+      - apps/command-center/e2e/recovery/cc-refresh.spec.ts
+
+      - docs/06_status/proof/WORK-2026121892/**
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121892.md
+    title: WORK-2026121892 — Shorten Command Center Home refresh latency
+    description: >-
+      # WORK-2026121892 — Shorten Command Center Home refresh latency
+
+
+      Tier: T2 · Lane type: delivery-ui · Executor: codex
+
+
+      ## Authority
+
+
+      Griff authorized registration, admission, full verification and a draft PR
+      for the refresh optimization.
+
+
+      ## Scope
+
+
+      Keep independent server streaming on Operations Home. Start a single 100
+      ms recovery timer at hydration for pending sections so a delayed asset
+      cannot hold ready data behind window load.
+
+
+      ## Acceptance Criteria
+
+
+      - Exercise warm reloads at desktop and phone widths with delayed frames
+      and a blocked asset. Verify completed panels appear, stay unique after
+      frames resume and issue no extra Home fetch.
+
+      - Preserve independent loading, existing operator data, access and
+      delivery controls. No production changes, Discord activation or
+      Performance chart.
+
+      - Record focused and full verification in
+      docs/06_status/proof/WORK-2026121892/ and submit a draft PR.
+
+
+      ## File scope
+
+
+      - .ops/work/WORK-2026121892.md
+
+      - apps/command-center/src/components/HomeSection.tsx
+
+      - apps/command-center/e2e/recovery/cc-refresh.spec.ts
+
+      - docs/06_status/proof/WORK-2026121892/**
+    captured_at: 2026-12-18T18:25:02.015Z
+    description_sha256: fff158ca98446a634e58eeb733fc72a668b0a1ad19cc4f2871673cb74228e2b9
+  contract_hash: 1bc1567dbe038ac457265945f10dbcc36d603f2146ce0e3b174ac3b9b798120e

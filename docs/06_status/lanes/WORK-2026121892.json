@@ -1,0 +1,72 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121892",
+  "lane_type": "delivery-ui",
+  "executor": "codex-cli",
+  "tier": "T2",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121892-cc-fast-refresh",
+  "branch": "codex/work-2026121892-cc-fast-refresh",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1979",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121892.md",
+    "apps/command-center/e2e/recovery/cc-refresh.spec.ts",
+    "apps/command-center/src/components/HomeSection.tsx",
+    "docs/06_status/proof/WORK-2026121892/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121892/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121892/evidence.json",
+    "docs/06_status/proof/WORK-2026121892/verification.md",
+    "docs/06_status/proof/WORK-2026121892/model-routing.json"
+  ],
+  "status": "started",
+  "started_at": "2026-12-18T18:25:35.878Z",
+  "heartbeat_at": "2026-12-18T19:10:13.905Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121892-cc-fast-refresh.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-desktop",
+    "model": "GPT-6",
+    "reasoning_effort": "unavailable",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1979#issuecomment-7850643516",
+      "at": "2026-12-18T19:10:13.905Z",
+      "declared": {
+        "profile": "codex-luna-medium",
+        "model": "gpt-6-luna",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop session model report",
+        "unavailable_fields": [
+          "reasoning_effort"
+        ]
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1979#issuecomment-7850643516",
+        "reviewer": "griff843",
+        "pr_number": 1979,
+        "head_sha": "80bc9a7fef52c9e39ab776bf806f5b437b479279"
+      }
+    }
+  },
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121892-cc-fast-refresh",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
