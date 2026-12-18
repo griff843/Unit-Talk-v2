@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120303",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/projects/Unit-Talk-v2/.out/worktrees/claude__work-2026120303-required-check-refresh",
+  "branch": "claude/work-2026120303-required-check-refresh",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1871",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/required-check-refresh.yml",
+    ".ops/work/WORK-2026120303.md",
+    "scripts/ops/workflow-hardening.test.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026120303/diff-summary.md",
+    "docs/06_status/proof/WORK-2026120303/evidence.json",
+    "docs/06_status/proof/WORK-2026120303/verification.md"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-18T01:21:52.193Z",
+  "heartbeat_at": "2026-12-18T01:54:03.845Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026120303-required-check-refresh.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/projects/Unit-Talk-v2/.out/worktrees/claude__work-2026120303-required-check-refresh",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=governance; preserved_head=9530d5a0782a6ce767c173127501ea6611a74eb3; open_pr=1871"
+}
