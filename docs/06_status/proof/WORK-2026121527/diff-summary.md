@@ -72,5 +72,5 @@ No migration, no schema change, no workflow change. `package.json` only adds tes
 ## SHA Binding
 
 Verified source commit: `f75cb083bda00be067cbc0e6e2854e67a219a9b6`
-Merge SHA: pending merge
+Merge SHA: 6fc5acada3efef9530f7a5a728ea2eab0aba49cd
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1966
