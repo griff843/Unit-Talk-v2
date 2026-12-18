@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121801-1703-verification-note",
   "branch": "claude/work-2026121801-1703-verification-note",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "53e522e4fda2141735169db85ce697fa122d9d6e",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1975",
   "files_changed": [],
   "file_scope_lock": [
@@ -15,14 +15,22 @@
     "docs/06_status/proof/WORK-2026121703/verification.md"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-18T15:10:55.954Z",
-  "heartbeat_at": "2026-12-18T15:11:04.104Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-18T16:27:29.292Z",
+  "closed_at": "2026-12-18T16:27:29.292Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121801-1703-verification-note.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-18T16:27:27.185Z",
+      "verdict": "pass",
+      "merge_sha": "53e522e4fda2141735169db85ce697fa122d9d6e",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
