@@ -6,7 +6,7 @@ Issue: WORK-2026120303
 Tier: T1
 result: pass
 Verified source commit: 72c141c584569b0338a261c80626a37401451dff
-Hosted staging: NOT RUN (the native writable staging run was cancelled; no runtime claim)
+Hosted staging: NOT RUN. The separate native writable-staging run planned for this lane was cancelled before it ran, and PR CI's `Writable DB proof (staging only)` job was skipped. No runtime claim.
 Production: NOT READ OR CHANGED
 Merge: NOT CLAIMED. This bundle is pre-merge; `post-merge-lane-close.yml` binds the merge SHA.
 
@@ -30,6 +30,18 @@ Every other refusal still throws at its original point, and both no-op returns s
 - [ ] **Not proven here:** the broker's behaviour on real GitHub `workflow_run` events. `workflow_run` runs the workflow from the default branch, so that is only observable after merge. Writable DB proof (staging only) is skipped in PR CI and is not claimed.
 
 ## EVIDENCE:
+
+### Commit chain
+
+```text
+5e5f132f7  fix: the workflow change, and its tests
+9530d5a07  work order (tree identical to the offline-tested 1a2d247)
+4f1d92862  lane readmission metadata
+1adba1f08  merge of origin/main 89a5fb933   <- pnpm verify:static ran here
+7bc9ab4d8  test fix from the independent review
+72c141c58  PR link in the lane manifest     <- verified source commit; contains 7bc9ab4d8
+180cc100e  this proof bundle only
+```
 
 ### Historical failure reconciliation
 
@@ -65,7 +77,15 @@ guard ignores path for the CI class     test before fix: fail 0   test after fix
 restored                                pass 130, fail 0
 ```
 
-The second line is the independent review's finding: before the fix, the CI push lookalike was refused by the earlier payload/API path check, so it never reached the identity guard.
+With the whole workflow change reverted (the file put back to origin/main 89a5fb933, blob a32d97f5c6ef67b8cbca603b0924ccecfd0218ca) and the final tests unchanged:
+
+```text
+workflow reverted to main   pass 129, fail 1
+  failed: required check refresh: known non-signal completions end green without reads or mutation
+restored                    blob e4f5055a97ef7dbda5cdb7099c359ba76f2f063e
+```
+
+The second mutant line is the independent review's finding: before the fix, the CI push lookalike was refused by the earlier payload/API path check, so it never reached the identity guard.
 
 ### Full static check
 
@@ -101,7 +121,21 @@ Writable DB proof (staging only)                               job 154843669181 
 Lane-record push check                                         job 154843667934  skipped
 ```
 
-Earlier attempts of the same run, recorded for completeness:
+`verify` runs 10368 tests: 10348 pass, 0 fail, 19 skipped, 1 todo.
+
+Exact-head CI on 180cc100e9ea1fc852ee695c4ef9898ac68f1555, whose source files are identical to 72c141c58 (it adds only this bundle), run https://github.com/griff843/Unit-Talk-v2/actions/runs/50209886781, attempt 1:
+
+```text
+verify                                                         job 154853047025  success  tests 10368, pass 10348, fail 0, skipped 19, todo 1
+  its "Verify (static)" step runs eslint, tsc -b and the test suites
+ephemeral-db-proof / Fresh install + live suites               job 154851511252  success
+ephemeral-db-proof / Upgrade from production schema + live suites job 154851510858  success
+ephemeral-db-proof / Cancellation-recovery drill               job 154851511480  success
+ephemeral-db-proof / Upgrade leg catches a breaking migration  job 154851511239  success
+Writable DB proof (staging only)                               job 154851513980  skipped
+```
+
+Earlier attempts of run 50204983758, recorded for completeness:
 
 ```text
 attempt 1  Upgrade from production schema + live suites  job 154835144589  failure
@@ -121,14 +155,16 @@ A fresh reviewer read only the work order, the diff and the base workflow. No bl
 
 ## Verification
 
-Run on the final code: the focused file, the mutants and `pnpm verify:static` above, and PR CI's `verify` on 72c141c584569b0338a261c80626a37401451dff.
+On the final code (72c141c58, and 180cc100e, whose source is identical): the focused file, the two mutants and the reverted-workflow run above, locally; and PR CI `verify` (eslint, tsc -b, the test suites) on both heads.
+
+`pnpm verify:static` ran locally at 1adba1f08, before the test fix 7bc9ab4d8. That fix changes one test file only. For the final code, lint, type-check and the full suite rest on PR CI `verify`.
 
 **Uncovered, local or CI:**
 
 - `pnpm test:db` and `pnpm test:live-db`: not run on the laptop (WORK-2026121256). The ephemeral-db-proof legs above are the only database coverage.
 - `Writable DB proof (staging only)`: skipped in PR CI. Not claimed; G6 requires it green on the merge SHA at closeout.
 - The broker on real `workflow_run` events: observable only after merge.
-- Full `pnpm test` in the lane worktree: not run locally; PR CI `verify` runs it.
+- Full `pnpm test`, lint and type-check on the final code: not run locally; PR CI `verify` runs them (above).
 
 ## Merge SHA Binding
 

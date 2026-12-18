@@ -16,6 +16,13 @@ Base: origin/main 89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9
 
 Lane records (`docs/06_status/lanes/WORK-2026120303.json`, `.ops/sync/WORK-2026120303.yml`) and this proof directory are generated or authored for the lane. No product code, permission, branch protection or secret change.
 
+## Not covered
+
+- `pnpm test:db` and `pnpm test:live-db` on the laptop (WORK-2026121256)
+- `Writable DB proof (staging only)`, skipped in PR CI
+- The broker on real `workflow_run` events (post-merge only)
+- Full `pnpm test`, lint and type-check on the final code, locally (PR CI `verify` runs them)
+
 ## SHA Binding
 
 Merge SHA: pending merge

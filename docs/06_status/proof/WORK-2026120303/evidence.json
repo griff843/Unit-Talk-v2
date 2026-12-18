@@ -36,16 +36,31 @@
     ],
     "mutation": {
       "breaks": 2,
-      "caught": 2
+      "caught": 2,
+      "change_reverted": {
+        "pass": 129,
+        "fail": 1
+      }
     },
     "verify_static": {
       "head_sha": "1adba1f08b93081db471e06c17c7ca8b6957a2ec",
       "pass": 9566,
-      "fail": 0
+      "fail": 0,
+      "note": "Ran at 1adba1f08, before the test-only fix 7bc9ab4d8. PR CI verify covers lint, type-check and the full suite on the final code."
     },
     "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50204983758",
     "ci_attempt": 3,
-    "local_note": "Credential-isolated: every database setting pointed at an unreachable loopback placeholder. pnpm test:db and test:live-db not run (WORK-2026121256)."
+    "local_note": "Credential-isolated: every database setting pointed at an unreachable loopback placeholder. pnpm test:db and test:live-db not run (WORK-2026121256).",
+    "exact_head_ci": {
+      "head_sha": "180cc100e9ea1fc852ee695c4ef9898ac68f1555",
+      "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50209886781",
+      "verify_job": 154853047025,
+      "tests": 10368,
+      "pass": 10348,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
   },
   "runtime_proof": {
     "kind": "ci-ephemeral-db",
@@ -57,7 +72,8 @@
     "pnpm test:db (laptop, WORK-2026121256)",
     "pnpm test:live-db (laptop, WORK-2026121256)",
     "Writable DB proof (staging only), skipped in PR CI",
-    "Required Check Refresh on real workflow_run events (post-merge only)"
+    "Required Check Refresh on real workflow_run events (post-merge only)",
+    "Full pnpm test, lint and type-check on the final code run only in PR CI verify, not locally"
   ],
   "generated_at": "2026-12-18T02:26:36.000Z"
 }
