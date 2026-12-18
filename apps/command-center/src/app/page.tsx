@@ -13,10 +13,10 @@ import { governedDeliveryTargets } from '@unit-talk/contracts';
 export const metadata = { title: 'Operations — Unit Talk Command Center' };
 
 const statusColor: Record<HomeSignal['severity'], string> = {
-  critical: 'text-red-300',
-  warning: 'text-amber-300',
-  unknown: 'text-slate-300',
-  normal: 'text-emerald-300',
+  critical: 'text-[var(--cc-danger)]',
+  warning: 'text-[var(--cc-warning)]',
+  unknown: 'cc-text-secondary',
+  normal: 'text-[var(--cc-success)]',
 };
 
 const linkStyle = 'text-amber-200 underline decoration-amber-200/40 underline-offset-4 hover:decoration-amber-200';
@@ -49,7 +49,7 @@ export default async function DashboardPage({ searchParams }: {
     controls: read('Discord channel settings', getDeliveryKillSwitchStatuses),
   };
   const activity = read('lifecycle activity', getOperationsActivity);
-  return <div className="mx-auto flex w-full max-w-screen-2xl flex-col gap-5">
+  return <div className="cc-home mx-auto flex w-full max-w-screen-2xl flex-col gap-5">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Operations</h1>
@@ -60,11 +60,11 @@ export default async function DashboardPage({ searchParams }: {
       <AutoRefreshStatusBar lastUpdatedAt={observedAt} intervalMs={intervalMs} />
     </header>
 
-    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
+    <div className="cc-home-grid">
       <Suspense fallback={<p role="status">Loading queue and system signals…</p>}><Overview {...reads} /></Suspense>
       <Suspense fallback={<p role="status">Loading operator record…</p>}><OperatorRecord metrics={reads.metrics} outbox={reads.outbox} /></Suspense>
+      <Suspense fallback={<p role="status">Loading lifecycle activity…</p>}><RecentActivity result={activity} /></Suspense>
     </div>
-    <Suspense fallback={<p role="status">Loading lifecycle activity…</p>}><RecentActivity result={activity} /></Suspense>
   </div>;
 }
 
@@ -95,12 +95,12 @@ async function Overview(reads: {
     settlement: metrics,
   });
 
-  return <div className="flex min-w-0 flex-col gap-4">
-    <section aria-label="System and containment signals" className="cc-surface grid divide-y divide-white/10 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+  return <>
+    <section aria-label="System and containment signals" className="cc-signals cc-surface grid divide-y divide-white/10 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
       {signals.map(signal => <div key={signal.label} className="min-w-0 px-4 py-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
           <Link href={signal.href} className={linkStyle}>{signal.label}</Link>
-          <span className={'capitalize ' + (signal.label === 'Discord delivery' && signal.severity === 'normal' ? 'text-slate-300' : statusColor[signal.severity])}>{signal.state}</span>
+          <span className={'cc-signal capitalize ' + (signal.label === 'Discord delivery' && signal.severity === 'normal' ? 'cc-text-secondary' : statusColor[signal.severity])}>{signal.state}</span>
         </div>
         <p className="mt-1 text-xs cc-text-muted">{signal.detail}</p>
       </div>)}
@@ -123,18 +123,14 @@ async function Overview(reads: {
             </li>)}
           </ul>}
       </section>
-
-
     </div>
-
-
-  </div>;
+  </>;
 }
 
 async function OperatorRecord({ metrics: metricsRead, outbox: outboxRead }: Pick<Parameters<typeof Overview>[0], 'metrics' | 'outbox'>) {
   const [metrics, outbox] = await Promise.all([metricsRead, outboxRead]);
   return (
-      <section aria-labelledby="home-record" className="cc-surface px-4 py-3">
+      <section aria-labelledby="home-record" className="cc-record cc-surface px-4 py-3">
         <h2 id="home-record" className="text-lg font-semibold">Operator record</h2>
         {metrics === null ? <p className="mt-2 text-sm cc-text-muted">Operator counts unavailable.</p> :
           <>
@@ -158,10 +154,10 @@ async function OperatorRecord({ metrics: metricsRead, outbox: outboxRead }: Pick
 async function RecentActivity({ result }: { result: Observation<Awaited<ReturnType<typeof getOperationsActivity>>> }) {
   const activity = await result;
   return (
-    <section aria-labelledby="home-activity" className="cc-surface px-4 py-3">
-      <h2 id="home-activity" className="text-lg font-semibold">Recent lifecycle activity</h2>
-      {activity === null ? <p className="mt-2 text-sm cc-text-muted">Lifecycle activity could not be verified.</p> :
-        activity.length === 0 ? <p className="mt-2 text-sm cc-text-muted">No operator pick transitions recorded.</p> :
+    <section aria-labelledby="home-activity" className="cc-activity cc-surface py-3">
+      <h2 id="home-activity" className="px-4 text-lg font-semibold">Recent lifecycle activity</h2>
+      {activity === null ? <p className="mx-4 mt-2 text-sm cc-text-muted">Lifecycle activity could not be verified.</p> :
+        activity.length === 0 ? <p className="mx-4 mt-2 text-sm cc-text-muted">No operator pick transitions recorded.</p> :
           <ol className="mt-2 divide-y divide-white/10">
             {activity.map(row => <li key={row.id} className="py-2 text-sm">
               <Link href={'/picks/' + row.pick_id} className={linkStyle}>{row.pick.selection ?? 'View pick'}</Link>
