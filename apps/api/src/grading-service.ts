@@ -1809,7 +1809,7 @@ function readFirstString(
   return '';
 }
 
-function chooseEventForPick(
+export function chooseEventForPick(
   pick: PickRecord,
   events: EventRow[],
 ): GradingEventResolution {

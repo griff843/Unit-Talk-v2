@@ -1,0 +1,428 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121582
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121582
+  objective: WORK-2026121582 — a closing price comes from the pick's own game, or
+    there is none
+  acceptance_criteria:
+    - "Teams that meet three times, twice on one day: a player pick, a game
+      total and a moneyline each get their own game's price, or none. This is
+      tested with: a date; an exact start for each game that day; a saved id; a
+      saved id with its date; two games that day and no start time; two games
+      that day and a start time neither has; one game that day whose start has
+      moved; a day without a game; no date; a saved id on another day; and an id
+      filled in from the name, with and without a start time."
+    - A game total with the feed's game id never gets the price of another game
+      with the same name. Tested with its game stored under another name, not
+      stored with and without a start time, and with another game's id filled in
+      from the name.
+    - A pick whose own game has no feed id gets no price, even when another game
+      that day has one.
+    - Automatic grading gives the same results as before.
+    - Each new test fails when its part of the change is taken out.
+    - "`pnpm verify` and both database jobs pass in PR CI."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121582 — a closing price comes from the pick's own game, or there
+      is none
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT, 2026-12-16. Text and patch only. Not started.
+
+
+      Patch: `WORK-2026121582.patch`, sha256
+      `44a0fae4e70f3a83e2556ade47230842e26c597a9fd8b90bdd906919dae5d006`. It
+      applies on main `cb9bbb471` plus the approved WORK-2026121581 patch
+      (`16e6985f…`).
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: its own small order, built on WORK-2026121581. A closing
+      price needs the pick's own game, by game id first, then by name and date.
+      If it still isn't certain, there is no closing price.
+
+      - **It must be live before any closing-line value is shown,** and before
+      real data counts for closing-line value or for judging models.
+
+      - It approves no start, merge, deploy or data change.
+
+
+      ## Problem
+
+
+      When the same two teams meet again, a pick on the later game can get the
+      earlier game's closing price, saved as a normal one. aos-workforce
+      reproduced it on main: a pick dated 10 January with its exact start time
+      got November's line of 27.5 instead of 30.5.
+
+
+      | Pick | What the code does today |
+
+      |---|---|
+
+      | Player pick, and a team pick without a game id | Takes the first game
+      with the same name. With no such name, the game nearest to when the pick
+      was made. The date and the saved game id are ignored |
+
+      | Moneyline with a game id | Uses the id, even when that game is on
+      another day than the pick |
+
+      | Game total without a start time | Takes the game nearest to when the
+      pick was made |
+
+
+      **When it happens.** Automatic grading finds the game itself and hands it
+      over, so those picks normally get the right price. The code above runs
+      when:
+
+      - a person settles or corrects a pick; or
+
+      - grading's game has no feed id. The code then looks for a price in
+      another game.
+
+
+      Which game decides a win or a loss isn't affected.
+
+
+      ## What it does
+
+
+      It uses grading's own rule for choosing a game, so a grade and its closing
+      price can't come from different games:
+
+
+      1. **The game id saved with the pick,** unless that game is on another day
+      than the pick says.
+         A game total can also carry the feed's own game id. That comes next, and the name is then never used.
+      2. **Otherwise the name and date.** Exactly one game must fit. An id that
+      submission only filled in from the name counts as a name.
+
+      3. **If two or more games fit, the exact start time decides.** That tells
+      the games of a doubleheader apart. Grading refuses these picks, so a
+      person settles them. With only one game that day, the start time isn't
+      compared, as in grading, so a moved start doesn't cost the price. If the
+      second game of a doubleheader isn't stored yet, the first one is used, for
+      the grade as well.
+
+      4. **Otherwise there is no closing price** (`missing_event_context`), and
+      the settlement itself goes through as today.
+
+
+      **What changes for old picks:** one with no game id, no date and no start
+      time gets no closing price when a person settles it. Grading already
+      refuses to settle those by itself.
+
+
+      Saved settlements are not changed. Prices saved before this fix may still
+      be wrong. WORK-2026121554's rule 12 already says closing-line values from
+      before it are not trusted.
+
+
+      ## Checked so far
+
+
+      In a clean copy, without `local.env`:
+
+
+      - Type-check and eslint pass. So do the tests for closing prices, grading,
+      settlement, submission and Smart Form validation, and 28 of the 29 other
+      test files that mention closing prices.
+
+      - The 29th, `intelligence-readiness.test.ts`, has one failing test:
+      "low-confidence pick is NOT promoted to best-bets". It fails the same way
+      without this change.
+
+      - With today's code put back, 15 tests fail. Eight smaller breakages each
+      fail at least one.
+
+      - WORK-2026121527 with 1528, 1526, 1579 and 1580 apply on top. Together
+      they type-check, and five test files pass.
+
+
+      **Existing tests changed, all in `clv-service.test.ts`:**
+
+      - 23 test picks had no date, as real form picks do. They now carry the
+      date of their game. Nothing they check was changed. The pick in
+      WORK-2026121581's closing-price test also gets its game's real name,
+      because a name no game has now gives no price.
+
+      - **One older rule changes** (UTV2-1264): a game total with no date took
+      the nearest game of that name. It now gets no price, and the test says so.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121582.md`
+
+      - `apps/api/src/clv-service.ts`
+
+      - `apps/api/src/clv-service.test.ts`
+
+      - `apps/api/src/grading-service.ts` (makes one existing function
+      available; nothing else)
+
+      - `docs/06_status/proof/WORK-2026121582/**`
+
+
+      None of these needs approval by name.
+
+
+      ## Not in this order
+
+
+      - Which closing price counts as trusted (WORK-2026121554), and opening
+      prices (WORK-2026121565).
+
+      - Recalculating saved closing-line values.
+
+      - **The cut-off time for game totals.** The code looks for the last price
+      before the start time saved with the pick, not the game's current one. If
+      a game moved, that can be the wrong moment. It is already so today, and
+      belongs with WORK-2026121554.
+
+
+      ## Order of work
+
+
+      After WORK-2026121581. It shares `clv-service.ts` with WORK-2026121554, so
+      that one is built on top of this.
+
+
+      ## Undo
+
+
+      Revert the PR. No data needs repair.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121582.md
+    title: WORK-2026121582 — a closing price comes from the pick's own game, or
+      there is none
+    description: >-
+      # WORK-2026121582 — a closing price comes from the pick's own game, or
+      there is none
+
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT, 2026-12-16. Text and patch only. Not started.
+
+
+      Patch: `WORK-2026121582.patch`, sha256
+      `44a0fae4e70f3a83e2556ade47230842e26c597a9fd8b90bdd906919dae5d006`. It
+      applies on main `cb9bbb471` plus the approved WORK-2026121581 patch
+      (`16e6985f…`).
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: its own small order, built on WORK-2026121581. A closing
+      price needs the pick's own game, by game id first, then by name and date.
+      If it still isn't certain, there is no closing price.
+
+      - **It must be live before any closing-line value is shown,** and before
+      real data counts for closing-line value or for judging models.
+
+      - It approves no start, merge, deploy or data change.
+
+
+      ## Problem
+
+
+      When the same two teams meet again, a pick on the later game can get the
+      earlier game's closing price, saved as a normal one. aos-workforce
+      reproduced it on main: a pick dated 10 January with its exact start time
+      got November's line of 27.5 instead of 30.5.
+
+
+      | Pick | What the code does today |
+
+      |---|---|
+
+      | Player pick, and a team pick without a game id | Takes the first game
+      with the same name. With no such name, the game nearest to when the pick
+      was made. The date and the saved game id are ignored |
+
+      | Moneyline with a game id | Uses the id, even when that game is on
+      another day than the pick |
+
+      | Game total without a start time | Takes the game nearest to when the
+      pick was made |
+
+
+      **When it happens.** Automatic grading finds the game itself and hands it
+      over, so those picks normally get the right price. The code above runs
+      when:
+
+      - a person settles or corrects a pick; or
+
+      - grading's game has no feed id. The code then looks for a price in
+      another game.
+
+
+      Which game decides a win or a loss isn't affected.
+
+
+      ## What it does
+
+
+      It uses grading's own rule for choosing a game, so a grade and its closing
+      price can't come from different games:
+
+
+      1. **The game id saved with the pick,** unless that game is on another day
+      than the pick says.
+         A game total can also carry the feed's own game id. That comes next, and the name is then never used.
+      2. **Otherwise the name and date.** Exactly one game must fit. An id that
+      submission only filled in from the name counts as a name.
+
+      3. **If two or more games fit, the exact start time decides.** That tells
+      the games of a doubleheader apart. Grading refuses these picks, so a
+      person settles them. With only one game that day, the start time isn't
+      compared, as in grading, so a moved start doesn't cost the price. If the
+      second game of a doubleheader isn't stored yet, the first one is used, for
+      the grade as well.
+
+      4. **Otherwise there is no closing price** (`missing_event_context`), and
+      the settlement itself goes through as today.
+
+
+      **What changes for old picks:** one with no game id, no date and no start
+      time gets no closing price when a person settles it. Grading already
+      refuses to settle those by itself.
+
+
+      Saved settlements are not changed. Prices saved before this fix may still
+      be wrong. WORK-2026121554's rule 12 already says closing-line values from
+      before it are not trusted.
+
+
+      ## Acceptance Criteria
+
+
+      - Teams that meet three times, twice on one day: a player pick, a game
+      total and a moneyline each get their own game's price, or none. This is
+      tested with: a date; an exact start for each game that day; a saved id; a
+      saved id with its date; two games that day and no start time; two games
+      that day and a start time neither has; one game that day whose start has
+      moved; a day without a game; no date; a saved id on another day; and an id
+      filled in from the name, with and without a start time.
+
+      - A game total with the feed's game id never gets the price of another
+      game with the same name. Tested with its game stored under another name,
+      not stored with and without a start time, and with another game's id
+      filled in from the name.
+
+      - A pick whose own game has no feed id gets no price, even when another
+      game that day has one.
+
+      - Automatic grading gives the same results as before.
+
+      - Each new test fails when its part of the change is taken out.
+
+      - `pnpm verify` and both database jobs pass in PR CI.
+
+
+      ## Checked so far
+
+
+      In a clean copy, without `local.env`:
+
+
+      - Type-check and eslint pass. So do the tests for closing prices, grading,
+      settlement, submission and Smart Form validation, and 28 of the 29 other
+      test files that mention closing prices.
+
+      - The 29th, `intelligence-readiness.test.ts`, has one failing test:
+      "low-confidence pick is NOT promoted to best-bets". It fails the same way
+      without this change.
+
+      - With today's code put back, 15 tests fail. Eight smaller breakages each
+      fail at least one.
+
+      - WORK-2026121527 with 1528, 1526, 1579 and 1580 apply on top. Together
+      they type-check, and five test files pass.
+
+
+      **Existing tests changed, all in `clv-service.test.ts`:**
+
+      - 23 test picks had no date, as real form picks do. They now carry the
+      date of their game. Nothing they check was changed. The pick in
+      WORK-2026121581's closing-price test also gets its game's real name,
+      because a name no game has now gives no price.
+
+      - **One older rule changes** (UTV2-1264): a game total with no date took
+      the nearest game of that name. It now gets no price, and the test says so.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121582.md`
+
+      - `apps/api/src/clv-service.ts`
+
+      - `apps/api/src/clv-service.test.ts`
+
+      - `apps/api/src/grading-service.ts` (makes one existing function
+      available; nothing else)
+
+      - `docs/06_status/proof/WORK-2026121582/**`
+
+
+      None of these needs approval by name.
+
+
+      ## Not in this order
+
+
+      - Which closing price counts as trusted (WORK-2026121554), and opening
+      prices (WORK-2026121565).
+
+      - Recalculating saved closing-line values.
+
+      - **The cut-off time for game totals.** The code looks for the last price
+      before the start time saved with the pick, not the game's current one. If
+      a game moved, that can be the wrong moment. It is already so today, and
+      belongs with WORK-2026121554.
+
+
+      ## Order of work
+
+
+      After WORK-2026121581. It shares `clv-service.ts` with WORK-2026121554, so
+      that one is built on top of this.
+
+
+      ## Undo
+
+
+      Revert the PR. No data needs repair.
+    captured_at: 2026-12-18T14:44:09.945Z
+    description_sha256: 1daef8d1d9077b94deba3f5bd51a4255bc3f6e3e80650427ce3811c0f33faa95
+  contract_hash: 01920838914e28a562d5eea165e32b7b0ae58836e4347805f9bb8d4ed93d46a8
