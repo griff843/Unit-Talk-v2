@@ -1,0 +1,118 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121891
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121891
+  objective: WORK-2026121891 — Recover delayed Command Center Home panels on tab refresh
+  acceptance_criteria:
+    - Exercise warm reloads at desktop and phone widths with delayed frames.
+      Verify completed panels appear, stay unique after frames resume and issue
+      no extra Home fetch.
+    - Preserve independent loading, existing operator data, access and delivery
+      controls. No production changes, Discord activation or Performance chart.
+    - Record focused and full verification in
+      docs/06_status/proof/WORK-2026121891/ and submit a draft PR.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121891 — Recover delayed Command Center Home panels on tab
+      refresh
+
+      Tier: T2 · Lane type: delivery-ui · Executor: codex
+
+
+      ## Authority
+
+
+      Griff authorized registration, admission, full verification and a draft PR
+      for the existing-tab refresh fix.
+
+
+      ## Scope
+
+
+      Keep independent server streaming on Operations Home. Allow panels still
+      showing a placeholder after document load to reveal the server result when
+      the browser delays animation frames.
+
+
+      ## File scope
+
+
+      - .ops/work/WORK-2026121891.md
+
+      - apps/command-center/src/app/page.tsx
+
+      - apps/command-center/src/components/HomeSection.tsx
+
+      - apps/command-center/e2e/recovery/cc-refresh.spec.ts
+
+      - docs/06_status/proof/WORK-2026121891/**
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121891.md
+    title: WORK-2026121891 — Recover delayed Command Center Home panels on tab refresh
+    description: >-
+      # WORK-2026121891 — Recover delayed Command Center Home panels on tab
+      refresh
+
+
+      Tier: T2 · Lane type: delivery-ui · Executor: codex
+
+
+      ## Authority
+
+
+      Griff authorized registration, admission, full verification and a draft PR
+      for the existing-tab refresh fix.
+
+
+      ## Scope
+
+
+      Keep independent server streaming on Operations Home. Allow panels still
+      showing a placeholder after document load to reveal the server result when
+      the browser delays animation frames.
+
+
+      ## Acceptance Criteria
+
+
+      - Exercise warm reloads at desktop and phone widths with delayed frames.
+      Verify completed panels appear, stay unique after frames resume and issue
+      no extra Home fetch.
+
+      - Preserve independent loading, existing operator data, access and
+      delivery controls. No production changes, Discord activation or
+      Performance chart.
+
+      - Record focused and full verification in
+      docs/06_status/proof/WORK-2026121891/ and submit a draft PR.
+
+
+      ## File scope
+
+
+      - .ops/work/WORK-2026121891.md
+
+      - apps/command-center/src/app/page.tsx
+
+      - apps/command-center/src/components/HomeSection.tsx
+
+      - apps/command-center/e2e/recovery/cc-refresh.spec.ts
+
+      - docs/06_status/proof/WORK-2026121891/**
+    captured_at: 2026-12-18T14:28:22.190Z
+    description_sha256: aa5856d660833dc1b55fc275a536cc70d524d9f2741b07317cabb935993f8e2d
+  contract_hash: 384d7d414d6749175a918f406666cb8e6b6fdb2892e444b132460c727ef08a5b
