@@ -773,6 +773,9 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
   const { repositories } = connected;
   const prefix = `work1554-ac10-${run}-${randomUUID().slice(0, 8)}`;
   const report: Record<string, unknown> = { ac10: 'disposable CI database (loopback), not staging or production' };
+  const failures: string[] = [];
+  const logger = { info: () => undefined, warn: () => undefined, error: (line: string) => { failures.push(redact(String(line))); } };
+  const failed = () => [...new Set(failures.map((line) => line.replace(/"unit":"[^"]*"/, '')))].slice(0, 3).join(' | ');
 
   const evening = midnightIn(5) + 19 * HOUR;
   const eveningDay = isoAt(evening).slice(0, 10);
@@ -823,8 +826,8 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
 
   // One day of the late pass, with nothing marked.
   const lateStore = ownGamesWithDays(repositories.closingPrices!, () => eveningIds);
-  const late = await timed(() => runClosingPriceRebuild({ closingPrices: lateStore.closingPrices }, { fromDay: eveningDay, toDay: eveningDay }, { now: clockAt(evening + 5 * DAY_MS) }));
-  assert.equal(late.value.gamesFailed, 0, 'no statement of the late pass failed or ran past its limit');
+  const late = await timed(() => runClosingPriceRebuild({ closingPrices: lateStore.closingPrices }, { fromDay: eveningDay, toDay: eveningDay }, { now: clockAt(evening + 5 * DAY_MS), logger }));
+  assert.equal(late.value.gamesFailed, 0, `no statement of the late pass failed or ran past its limit: ${failed()}`);
   assert.equal(eveningMarks(), 46 * 400, 'one mark per market and book');
   report['latePassDayMs'] = late.ms;
 
@@ -834,8 +837,8 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
     delete from public.system_runs where idempotency_key in (select 'closing-starts:' || id from public.events where external_id like ${sqlText(`${prefix}-e%`)});`);
   assert.equal(eveningMarks(), 0);
   const recoveryStore = ownGamesWithDays(repositories.closingPrices!, () => eveningIds);
-  const recovery = await timed(() => runClosingLineRecovery({ closingPrices: recoveryStore.closingPrices }, { now: clockAt(evening + 4 * HOUR) }));
-  assert.equal(recovery.value.gamesFailed, 0, 'no statement of recovery failed or ran past its limit');
+  const recovery = await timed(() => runClosingLineRecovery({ closingPrices: recoveryStore.closingPrices }, { now: clockAt(evening + 4 * HOUR), logger }));
+  assert.equal(recovery.value.gamesFailed, 0, `no statement of recovery failed or ran past its limit: ${failed()}`);
   assert.equal(recovery.value.gamesChecked, 46);
   assert.equal(eveningMarks(), 46 * 400);
   assert.ok(recovery.ms < 5 * MIN, `recovery for a full evening took ${recovery.ms} ms, over its 5 minutes`);
@@ -879,8 +882,8 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
   assert.equal(oldMark(), 't');
   const postponedSet = new Set(postponedIds);
   const postponedStore = ownGamesWithDays(repositories.closingPrices!, () => [...postponedSet]);
-  const postponed = await timed(() => runClosingLineRecovery({ closingPrices: postponedStore.closingPrices }, { now: clockAt(newStart - HOUR) }));
-  assert.equal(postponed.value.gamesFailed, 0);
+  const postponed = await timed(() => runClosingLineRecovery({ closingPrices: postponedStore.closingPrices }, { now: clockAt(newStart - HOUR), logger }));
+  assert.equal(postponed.value.gamesFailed, 0, `the postponed run failed: ${failed()}`);
   assert.equal(oldMark(), 'f', 'the old mark is gone before the new start');
   report['postponedRecoveryMs'] = postponed.ms;
   report['savedStartsCompared'] = 2071;
