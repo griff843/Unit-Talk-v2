@@ -124,13 +124,11 @@ async function checkWindow(
     }
     inTime();
     const newest = [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-    if (
-      rows.length !== 1 ||
-      rows.some((row) => row.corrects_id !== null) ||
-      !newest ||
-      (newest.result !== 'win' && newest.result !== 'loss' && newest.result !== 'push')
-    )
+    if (rows.length !== 1 || rows.some((row) => row.corrects_id !== null) || !newest)
       throw new TextOnly('correction');
+    // A recap shows a void (WORK-2026121579); the cards draw none.
+    if (newest.result !== 'win' && newest.result !== 'loss' && newest.result !== 'push')
+      throw new TextOnly('void-or-correction');
   }
   const settled = detail.windowSettlements.filter(
     (row) => row.status === 'settled' && asRecord(row.payload)?.['evidencePlane'] !== true,
@@ -162,11 +160,15 @@ async function checkWindow(
 
 interface Priced {
   row: RecapDetailRow;
+  /** The cards draw no void: a recap with one stays text. */
+  result: 'win' | 'loss' | 'push';
   stakeUnits: number;
   odds: number;
   units: number;
 }
 function priced(row: RecapDetailRow): Priced {
+  const result = row.result;
+  if (result === 'void') throw new TextOnly('void-or-correction');
   const odds = row.pick.odds;
   if (
     row.stakeUnits === null ||
@@ -179,7 +181,7 @@ function priced(row: RecapDetailRow): Priced {
     Math.abs(odds) < 100
   )
     throw new TextOnly('stake-or-odds-missing');
-  return { row, stakeUnits: row.stakeUnits, odds, units: row.profitLossUnits };
+  return { row, result, stakeUnits: row.stakeUnits, odds, units: row.profitLossUnits };
 }
 
 interface CapperGroup {
@@ -395,7 +397,7 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
       const totals = (group: CapperGroup): RecapCapperTotals => ({
         name: group.name,
         results: group.picks.map((entry) => ({
-          result: entry.row.result,
+          result: entry.result,
           units: entry.units,
           stakeUnits: entry.stakeUnits,
         })),
@@ -409,7 +411,7 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
           const rows: RecapCardRow[] = [];
           for (const entry of group.picks) {
             const view = await pickView(cards, entry, group.name, repositories, teams, inTime);
-            rows.push({ view, result: entry.row.result, units: entry.units, stakeUnits: entry.stakeUnits });
+            rows.push({ view, result: entry.result, units: entry.units, stakeUnits: entry.stakeUnits });
           }
           for (let from = 0; from < rows.length; from += 10) {
             const part = rows.slice(from, from + 10);

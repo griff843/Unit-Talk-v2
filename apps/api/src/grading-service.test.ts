@@ -10,6 +10,7 @@ import test, { type TestContext } from 'node:test';
 import { InMemoryEventRepository } from '@unit-talk/db';
 import { cappedEventLinks } from './fixture-capped-links.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
+import { settlePickController } from './controllers/settle-pick-controller.js';
 import { processSubmission } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
 import { InMemoryDeliveryKillSwitchRepository } from '@unit-talk/db';
@@ -467,6 +468,7 @@ test('UTV2-1929: the settlement recap resolves the pinned channel from the recei
     marketKey: 'points-all-game-ou',
     actualValue: 29,
   });
+  authorizeDelivery(repositories, pickId);
   await seedHumanCapperDistributionReceipt(
     repositories,
     pickId,
@@ -601,7 +603,7 @@ test('UTV2-1929: a non-numeric payload channelId is not a destination', async ()
   }
 });
 
-test('runGradingPass posts a settlement recap embed for a graded pick with CLV', async () => {
+test('runGradingPass posts a result notice without the closing-line value, which stays saved', async () => {
   const { repositories, pickId, eventName } = await createPostedPickFixture({
     odds: -105,
   });
@@ -673,11 +675,13 @@ test('runGradingPass posts a settlement recap embed for a graded pick with CLV',
         ['Selection', 'Over 24.5'],
         ['Result', 'Win'],
         ['P/L', '+1.0u'],
-        ['CLV% (vs SGO close)', '+5.5%'],
         ['Capper', 'griff843'],
         ['Stake', '1.0u'],
       ],
     );
+    const saved = await repositories.settlements.findLatestForPick(pickId);
+    const savedClv = asRecord(saved?.payload)?.['clvPercent'];
+    assert.equal(typeof savedClv, 'number');
   } finally {
     globalThis.fetch = previousFetch;
     if (previousToken === undefined) {
@@ -3763,6 +3767,7 @@ function recapHarness(stakeUnits: unknown) {
 
   const settlementRecord = {
     id: 'settlement-1815',
+    status: 'settled',
     result: 'win',
     payload: {},
   } as unknown as Parameters<typeof postSettlementRecapIfPossible>[1];
@@ -3788,8 +3793,12 @@ function recapHarness(stakeUnits: unknown) {
   return { pick, settlementRecord, repositories, options, warnings, posted };
 }
 
-async function runRecap(stakeUnits: unknown) {
+async function runRecap(
+  stakeUnits: unknown,
+  change?: (harness: ReturnType<typeof recapHarness>) => void,
+) {
   const h = recapHarness(stakeUnits);
+  change?.(h);
   const previousToken = process.env.DISCORD_BOT_TOKEN;
   const previousFetch = globalThis.fetch;
   process.env.DISCORD_BOT_TOKEN = 'test-token';
@@ -6254,6 +6263,24 @@ test('props whose SGO stat may mean something else stay open', async () => {
 
 // WORK-2026121526: every result notice obeys the delivery switches.
 
+function authorizeDelivery(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  pickId: string,
+) {
+  mutatePick(repositories, pickId, (pick) => ({
+    ...pick,
+    metadata: {
+      ...(asRecord(pick.metadata) ?? {}),
+      deliveryAuthorization: {
+        version: humanCapperDeliveryAuthorizationVersion,
+        decision: 'authorized',
+        authority: 'server-allowlist',
+        decidedAt: '2026-03-26T00:00:00.000Z',
+      },
+    },
+  }));
+}
+
 async function gradeDeliveredPick(input: {
   target: string;
   on: string[];
@@ -6270,18 +6297,7 @@ async function gradeDeliveredPick(input: {
     actualValue: 29,
   });
   if (input.authorized) {
-    mutatePick(repositories, pickId, (pick) => ({
-      ...pick,
-      metadata: {
-        ...(asRecord(pick.metadata) ?? {}),
-        deliveryAuthorization: {
-          version: humanCapperDeliveryAuthorizationVersion,
-          decision: 'authorized',
-          authority: 'server-allowlist',
-          decidedAt: '2026-03-26T00:00:00.000Z',
-        },
-      },
-    }));
+    authorizeDelivery(repositories, pickId);
   }
   await seedHumanCapperDistributionReceipt(repositories, pickId, input.target, '1384052464189440120');
   if (input.recapped) {
@@ -6348,7 +6364,7 @@ for (const [name, input, posts, reason] of [
   ['its own target on', { target: 'discord:best-bets', on: ['best-bets'] }, 1, undefined],
   ['official-picks on, recaps off, no authorization', { target: 'discord:official-picks', on: ['official-picks'] }, 0, 'human-capper-recap-stopped'],
   ['recaps on, official-picks off, no authorization', { target: 'discord:official-picks', on: ['human-capper-recaps'] }, 0, 'human-capper-recap-stopped'],
-  ['both on, no authorization', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'] }, 1, undefined],
+  ['both on, no authorization', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'] }, 0, 'delivery-not-authorized'],
   ['both on, authorized', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'], authorized: true }, 1, undefined],
   ['both on, authorized, already in a recap', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'], authorized: true, recapped: true }, 1, undefined],
   ['authorized, delivered elsewhere, recaps off', { target: 'discord:best-bets', on: ['best-bets', 'official-picks'], authorized: true }, 0, 'human-capper-recap-stopped'],
@@ -6490,4 +6506,121 @@ test('WORK-2026121529: a failed closing-line lookup does not block the result', 
   assert.equal(payload?.clvStatus, 'lookup_failed');
   assert.match(String(payload?.clvSkipReason), /statement timeout/u);
   assert.equal(typeof payload?.profitLossUnits, 'number');
+});
+
+function noticeFields(posted: unknown[]) {
+  const embed = (
+    posted[0] as {
+      embeds: Array<{
+        title: string;
+        fields: Array<{ name: string; value: string }>;
+      }>;
+    }
+  ).embeds[0]!;
+  return {
+    title: embed.title,
+    ...Object.fromEntries(embed.fields.map((field) => [field.name, field.value])),
+  } as Record<string, string>;
+}
+
+test('a voided pick gets a notice with no units won or lost', async () => {
+  for (const result of ['void', 'cancelled']) {
+    const { posted } = await runRecap(2, (h) => {
+      h.settlementRecord.result = result;
+    });
+    const notice = noticeFields(posted);
+    assert.equal(notice['title'], 'Void · Over 24.5');
+    assert.equal(notice['P/L'], '0.0u');
+  }
+});
+
+test('a corrected result is labelled a correction, with the old and the new result', async () => {
+  const { posted } = await runRecap(2, (h) => {
+    h.settlementRecord.result = 'loss';
+    h.settlementRecord.corrects_id = 'settlement-old';
+    h.repositories.settlements = {
+      listByPick: async () => [{ id: 'settlement-old', status: 'settled', result: 'win' }],
+    } as never;
+  });
+  const notice = noticeFields(posted);
+  assert.equal(notice['title'], 'Correction · Over 24.5');
+  assert.equal(notice['Previous result'], 'Win');
+  assert.equal(notice['Corrected result'], 'Loss');
+  assert.equal(notice['P/L'], '-2.0u');
+});
+
+test('the first result after a manual review is a plain result, not a correction', async () => {
+  const { posted } = await runRecap(2, (h) => {
+    h.settlementRecord.corrects_id = 'review-1';
+    h.repositories.settlements = {
+      listByPick: async () => [{ id: 'review-1', status: 'manual_review', result: null, corrects_id: null }],
+    } as never;
+  });
+  assert.equal(posted.length, 1);
+  assert.doesNotMatch(JSON.stringify(posted), /correct/i);
+});
+
+test('a correction is still labelled when the old result cannot be read', async () => {
+  const { posted, warnings } = await runRecap(2, (h) => {
+    h.settlementRecord.corrects_id = 'settlement-old';
+    h.repositories.settlements = {
+      listByPick: async () => {
+        throw new Error('read failed');
+      },
+    } as never;
+  });
+  const notice = noticeFields(posted);
+  assert.equal(notice['title'], 'Correction · Over 24.5');
+  assert.equal(notice['Previous result'], undefined);
+  assert.equal(notice['Corrected result'], 'Win');
+  assert.ok(warnings.some((warning) => warning.includes('could not be read')));
+});
+
+test('settled by hand, an official pick posts its result only when it is authorized and both switches are on', async () => {
+  const previousToken = process.env.DISCORD_BOT_TOKEN;
+  const previousFetch = globalThis.fetch;
+  process.env.DISCORD_BOT_TOKEN = 'test-token';
+  try {
+    for (const authorized of [true, false]) {
+      for (const on of [[], ['official-picks'], ['human-capper-recaps'], ['official-picks', 'human-capper-recaps']]) {
+        const { repositories, pickId } = await createPostedPickFixture();
+        if (authorized) authorizeDelivery(repositories, pickId);
+        await seedHumanCapperDistributionReceipt(repositories, pickId, 'discord:official-picks', '1384052464189440120');
+        const killSwitch = new InMemoryDeliveryKillSwitchRepository();
+        repositories.killSwitch = killSwitch;
+        for (const target of ['official-picks', 'human-capper-recaps'] as const) {
+          await killSwitch.setKilled({ target, killed: !on.includes(target), actor: 'test' });
+        }
+        let posts = 0;
+        globalThis.fetch = async () => {
+          posts += 1;
+          return new Response(JSON.stringify({ id: 'notice' }), { status: 200 });
+        };
+        await settlePickController(
+          pickId,
+          { status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed', evidenceRef: 'test://hand', settledBy: 'operator' },
+          repositories,
+        );
+        // Outside production the notice for an unauthorized pick is not awaited.
+        const finished = async () =>
+          (await repositories.runs.listByType('recap.post')).filter((run) => run.status !== 'running');
+        for (let turn = 0; turn < 100 && (await finished()).length === 0; turn += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.equal((await finished()).length, 1, 'the attempt is recorded');
+        assert.equal(posts, authorized && on.length === 2 ? 1 : 0, `authorized=${authorized} on=${on.join()}`);
+      }
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousToken === undefined) delete process.env.DISCORD_BOT_TOKEN;
+    else process.env.DISCORD_BOT_TOKEN = previousToken;
+  }
+});
+
+test('a settlement with no final result posts nothing', async () => {
+  const { posted } = await runRecap(2, (h) => {
+    h.settlementRecord.result = null;
+  });
+  assert.equal(posted.length, 0);
 });

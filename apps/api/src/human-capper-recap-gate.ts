@@ -46,6 +46,8 @@ export async function isHumanCapperRecapStopped(
  * The notice is posted by direct `fetch`, so it must answer to the switch of the target
  * the pick was delivered to, whoever the pick belongs to. Anything uncertain holds it:
  * no switch reader, no switch row, a failed read, or a target that cannot be named.
+ * A pick in the official channel without an authorization never posts, even with every
+ * switch on (WORK-2026121579).
  * `discord:canary` is exempt, as it is in the worker. A null target means the pick was
  * never delivered; there is then no channel to post to.
  */
@@ -53,14 +55,17 @@ export async function readResultNoticeHold(
   deliveredTarget: string | null,
   humanCapperAuthorized: boolean,
   repositories: Partial<Pick<RepositoryBundle, 'killSwitch'>>,
-): Promise<RecapDeliveryStop | null> {
+): Promise<RecapDeliveryStop | 'delivery-not-authorized' | null> {
   try {
+    const isOfficial = deliveredTarget === `discord:${humanDeliveryTargets[0]}`;
     if (
-      (humanCapperAuthorized ||
-        deliveredTarget === `discord:${humanDeliveryTargets[0]}`) &&
+      (humanCapperAuthorized || isOfficial) &&
       (await isHumanCapperRecapStopped(repositories))
     ) {
       return 'human-capper-recap-stopped';
+    }
+    if (isOfficial && !humanCapperAuthorized) {
+      return 'delivery-not-authorized';
     }
     if (deliveredTarget === null || deliveredTarget === 'discord:canary') {
       return null;
@@ -88,6 +93,7 @@ export type RecapLeftOutReason =
   | 'private-audience'
   | 'never-delivered'
   | 'canary-delivery'
+  | 'delivery-not-authorized'
   | RecapDeliveryStop;
 
 /** The reasons that mean a switch is off or could not be checked. */

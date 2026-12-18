@@ -4,10 +4,8 @@
 **Authority:** Runtime (`apps/api/src/recap-service.ts`)  
 **Updated:** 2026-12-17 (WORK-2026121592: ROI from unrounded units, recap cards); 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
 
-> **Decision not yet in code, 2026-12-16.** Griff moved the **monthly** recap to **8:00 PM ET** on the 1st
-> (GitHub issue #1747). The code on `main` still posts it at 11:00 AM. The tables below describe the code. The
-> change is listed in `docs/mission/plan.md`. The reporting window doesn't move: it still ends at 11:00 AM ET on
-> the 1st. Daily (11:00 AM) and weekly (Monday 6:00 PM) are confirmed.
+> **Owner decision, 2026-12-16** (GitHub issue #1747): daily at 11:00 AM, weekly on Monday at 6:00 PM, monthly on
+> the 1st at 8:00 PM ET. Moving a post time never moves the reporting window: every window ends at 11:00 AM ET.
 
 ---
 
@@ -33,10 +31,10 @@ The scheduler ticks every minute. Each period posts at its own slot, as its own 
 |-------|---------------|----------|
 | `daily` | 11:00 every day, Mondays and the 1st included | `RECAP_DAILY_POST_HOUR_ET` |
 | `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
-| `monthly` | 11:00 on the 1st of the month. **Decided: 20:00**, not yet in code | `RECAP_MONTHLY_POST_HOUR_ET` |
+| `monthly` | 20:00 on the 1st of the month | `RECAP_MONTHLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
 
 - A Monday has two posts: the daily at 11:00 and the weekly at 18:00.
-- The 1st of a month has the daily and the monthly at 11:00, posted separately.
+- The 1st of a month has the daily at 11:00 and the monthly at 20:00. When it is a Monday, the weekly posts between them.
 - Outside these minutes nothing fires.
 - On a DST change day the slot is still the ET wall-clock hour. DST changes at 02:00 ET, never at a recap hour.
 
@@ -68,7 +66,7 @@ Every window is `[startsAt, endsAt)` on settlement `created_at`, with both bound
 ### Monthly
 
 - `startsAt`: the 1st of the previous ET month at 11:00 ET
-- `endsAt`: the 1st of this ET month at 11:00 ET
+- `endsAt`: the 1st of this ET month at 11:00 ET. The monthly posts at 20:00 the same day.
 - The window is exactly the union of that month's daily windows.
 - Label: `Monthly Recap - <Month Year>`
 
@@ -76,11 +74,22 @@ Every window is `[startsAt, endsAt)` on settlement `created_at`, with both bound
 
 ## 4. Settlement Inclusion Criteria
 
-A settlement record is included in a recap window if and only if:
+Each pick counts once, however many settlement records it has.
 
-1. `status = 'settled'`
-2. `result IN ('win', 'loss', 'push')` — voids and other statuses are excluded
-3. `created_at >= startsAt AND created_at < endsAt`
+1. **Which recap:** the one whose window holds the pick's first result, by `created_at`. A pick already covered by an earlier recap of the same period is not added again.
+2. **Which result:** the newest settled one when the recap is built. A correction is a new record that points at the one it replaces (`corrects_id`), so it takes over.
+3. **Results that count:** `win`, `loss`, `push`, `void` and `cancelled`. A cancelled bet is shown as a void.
+4. **Corrections are labelled:** `(corrected, was <old result>)`. The first result after a manual review, and a new row that keeps the same result, are not labelled.
+
+So a result corrected after its daily was posted is not a new pick in the next daily. The weekly and monthly recaps that cover its first result show the corrected one, with the label. A recap already posted is not edited.
+
+**What may post.** Recaps and single result notices follow the same switches:
+
+- A pick waits on the switch of the channel it was delivered to. Official and authorized picks also wait on `human-capper-recaps`. A switch that is missing or can't be read counts as off.
+- A pick in the official channel without a delivery authorization never posts, even with every switch on.
+- An authorized pick held while a switch was off can still appear in a later weekly or monthly recap that covers it.
+
+**No closing-line value.** A result notice never shows one, even when one is saved on the settlement record. It comes back only for closing prices marked as trusted (WORK-2026121554), and Griff decides when.
 
 Recap eligibility guards (Track Only, member-visible audience, human-capper recap gate, stake required) are applied after this window filter; see `computeRecapSummary`.
 
@@ -92,9 +101,10 @@ Up to 5,000 most recent settlement records are scanned per recap computation (`R
 
 Top play = the settlement row with highest `profitLossUnits`. Tie-breaking:
 
-1. Higher `profitLossUnits` first
-2. Higher `stake_units` first (default 1u if null)
-3. Later `created_at` first
+1. Any other result before a void. If every pick is a void, the recap has no Top Play field
+2. Higher `profitLossUnits` first
+3. Higher `stake_units` first (default 1u if null)
+4. Later `created_at` first
 
 ---
 
@@ -103,6 +113,7 @@ Top play = the settlement row with highest `profitLossUnits`. Tie-breaking:
 | Result | Formula |
 |--------|---------|
 | `push` | 0 |
+| `void` | 0. The stake is also left out of the units risked, so a void doesn't change ROI |
 | `loss` | −stake |
 | `win` (positive odds) | stake × (odds / 100) |
 | `win` (negative odds) | stake × (100 / |odds|) |
@@ -125,7 +136,7 @@ Every recap embed (Discord rich embed) must include all of the following:
 |-------|---------|
 | `title` | `<Period> Recap - <date range>` |
 | `color` | `0x2f855a` (green) if `netUnits ≥ 0`; `0xc53030` (red) otherwise |
-| `Record` (inline) | `W-L-P` format |
+| `Record` (inline) | `W-L-P` format, followed by the number of voids when there are any: `3-1-0 (1 void)` |
 | `Net Units` (inline) | `+X.XXu` format with sign |
 | `ROI` (inline) | `+X.XX%` format with sign |
 | `Sample` (inline) | `N picks over D days` |
@@ -269,4 +280,4 @@ starts, as the worker image does.
 
 - Manual recap triggers via API (`POST /api/recap/:period`) — covered in route-level docs
 - Recap content policy (what qualifies a pick for inclusion beyond settlement status) — governed by settlement-service
-- Retroactive recap correction — settlement records are immutable; corrections use `corrects_id` chain and produce new settlement records which will appear in future windows
+- Retroactive recap correction — settlement records are immutable; section 4 says which recaps show a correction. A recap already posted is not edited

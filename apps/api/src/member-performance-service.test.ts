@@ -19,7 +19,10 @@ import {
   type ReceiptRecord,
 } from '@unit-talk/db';
 import { createInMemoryRepositoryBundle } from './persistence.js';
-import { getMemberPerformance } from './member-performance-service.js';
+import {
+  getCapperRecap,
+  getMemberPerformance,
+} from './member-performance-service.js';
 
 const at = '2026-10-14T12:00:00.000Z';
 const options = {
@@ -600,4 +603,80 @@ test('WORK-2026121535: a manual review before the result does not stop anyone re
   const result = await getMemberPerformance(repositories, options);
   assert.equal(result.stats.picks, 1);
   assert.equal(result.stats.wins, 1);
+});
+
+test('/recap data: a delivered settled pick by capper name or id, with real prices and public fields only', async () => {
+  const { repositories } = await fixture();
+  for (const capper of ['Griff', ' griff ', 'griff843']) {
+    const recap = await getCapperRecap(repositories, { capper, limit: 10 });
+    assert.deepEqual(recap, {
+      submittedBy: 'Griff',
+      picks: [
+        {
+          market: 'moneyline',
+          selection: 'PRIVATE SELECTION',
+          result: 'win',
+          corrected: false,
+          previousResult: null,
+          profitLossUnits: 3,
+          clvPercent: null,
+          stakeUnits: 2,
+          settledAt: at,
+        },
+      ],
+    });
+  }
+  const other = await getCapperRecap(repositories, { capper: 'Someone else', limit: 10 });
+  assert.deepEqual(other, { submittedBy: 'Someone else', picks: [] });
+});
+
+test('/recap data: a saved closing-line value is never shown', async () => {
+  const { repositories, settlement } = await fixture();
+  settlement.payload = { clvPercent: 3.4 };
+  const { picks } = await getCapperRecap(repositories, { capper: 'Griff', limit: 10 });
+  assert.equal(picks.length, 1);
+  assert.equal(picks[0]!.clvPercent, null);
+});
+
+test('/recap data: a correction replaces the old result and names it; a void wins and loses nothing', async () => {
+  const { repositories, pick, settlement } = await fixture();
+  await repositories.settlements.record({
+    pickId: pick.id,
+    status: 'settled',
+    result: 'void',
+    source: 'operator',
+    confidence: 'confirmed',
+    evidenceRef: 'https://example.test/correction',
+    settledBy: 'operator',
+    settledAt: at,
+    correctsId: settlement.id,
+    payload: {},
+  });
+  const { picks } = await getCapperRecap(repositories, { capper: 'Griff', limit: 10 });
+  assert.deepEqual(
+    picks.map((row) => [row.result, row.corrected, row.previousResult, row.profitLossUnits]),
+    [['void', true, 'win', 0]],
+  );
+});
+
+test('/recap data: an open, Track Only or undelivered pick never appears, whatever name is asked for', async () => {
+  for (const hide of ['open', 'track-only', 'undelivered'] as const) {
+    const { repositories, pick, receipt } = await fixture();
+    if (hide === 'open') pick.status = 'posted';
+    if (hide === 'track-only')
+      pick.metadata = { ...(pick.metadata as object), distributionMode: 'track-only' };
+    if (hide === 'undelivered') {
+      pick.posted_at = null;
+      receipt.receipt_type = 'other';
+    }
+    const { picks } = await getCapperRecap(repositories, { capper: 'Griff', limit: 10 });
+    assert.deepEqual(picks, [], hide);
+  }
+});
+
+test('/recap data: a missing price on a win gives no profit figure instead of an assumed one', async () => {
+  const { repositories, pick } = await fixture();
+  pick.odds = null;
+  const { picks } = await getCapperRecap(repositories, { capper: 'Griff', limit: 10 });
+  assert.equal(picks[0]?.profitLossUnits, null);
 });

@@ -1,0 +1,36 @@
+{
+ "schema_version": 1,
+ "issue_id": "WORK-2026121579",
+ "tier": "T1",
+ "lane_type": "runtime",
+ "head_sha": "1868b2e2417439155b4ac05f965a0af16722a47a",
+ "scope_note": "Runtime proof is the CI disposable database on the GitHub runner. No running service was measured. Nothing was deployed or posted; neither staging nor production was read or changed, and no switch was changed.",
+ "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50367924810",
+ "database_jobs": {
+  "fresh_install": {
+   "suites_passed": 38,
+   "suites_total": 38
+  },
+  "upgrade_from_production_schema": {
+   "suites_passed": 38,
+   "suites_total": 38
+  }
+ },
+ "lane_live_suites": [
+  {
+   "file": "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts",
+   "fresh": "2/2",
+   "upgrade": "2/2",
+   "covers": [
+    "AC8"
+   ]
+  }
+ ],
+ "containment": {
+  "sgo_calls_made": 0,
+  "deploy_dispatched": false,
+  "migrations_added": 0,
+  "switches_changed": 0,
+  "staging_or_production_touched": false
+ }
+}

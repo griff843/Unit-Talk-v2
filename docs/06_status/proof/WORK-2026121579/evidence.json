@@ -1,0 +1,145 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121579",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1980,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1980",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "1868b2e2417439155b4ac05f965a0af16722a47a",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    "apps/api/src/grading-service.test.ts": "d7f5335f047a9e67e679900ea6f61912390fc92833453dcfb8c3295afd95ed8f",
+    "apps/api/src/grading-service.ts": "f649af1d9fb691fb1a5604f9b7e5dbd4b402b61805c381c521fd00c8f6a2f954",
+    "apps/api/src/human-capper-recap-gate.ts": "6ffdfbabe5770719da2357a35a9b957cf11aa23e3be8ec984fe89305223192b1",
+    "apps/api/src/member-performance-routes.test.ts": "db36d285c150ae8c510a3eaf1777a32d986c9738f392d13a55224ee988cb544d",
+    "apps/api/src/member-performance-service.test.ts": "be79cab07c25d0b2704b5fc7d25d5432cf3e4fc9315d478b8f1487d5cf88f713",
+    "apps/api/src/member-performance-service.ts": "e775794250c4445b05b357268291aecb53eb09336c5f16756f970646f9e6af2b",
+    "apps/api/src/member-picks.test.ts": "44378e04771af08b147a82b38128347a8a566f39fd2542cfa0dde737fb4b7e92",
+    "apps/api/src/recap-card-cases.ts": "8c151132b05cbbb51acde8001b958a64174ac99c1171203a238e13ef1334c570",
+    "apps/api/src/recap-card-step.ts": "6ab734b7f60cb129d2c004f02ecd38e8d5a3e462585e41f1c379fc72f5e43630",
+    "apps/api/src/recap-scheduler.ts": "c8fb7e6f824f9aeb611e7cf1cee97ac9541e39637279bcf7e06c42e97e45e666",
+    "apps/api/src/recap-service.test.ts": "bf80592d2d5ba7e284312f08714e1eef8241e8ca6e48c1fe426e66ca8a475909",
+    "apps/api/src/recap-service.ts": "653db0c7c5a73ed24200111d716b3fcb13009aad64111cbdc91d6543eafadfec",
+    "apps/api/src/routes/member-performance.ts": "ac1dc9feb464c291ed9fc937089ac0b3a332802f53f293c3e2c2aa665c2a8bf4",
+    "apps/api/src/routes/settlements-query.ts": "700dcbcd3fb55ff5c6b19d2a560a96822cf31c1136a07388d46fcd28b3c1259b",
+    "apps/api/src/server.ts": "36cb2e20c860475324788c20a153778081497e83a72add73720593045d963a33",
+    "apps/api/src/settlement-correction.ts": "19bc38624903f453a36ca8fe93f2a7e62a4fb84612a0316167f190c923e8e258",
+    "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts": "69ac900b6474b516e417005b7aeeeaaf877ae075b97a0bdad9d583242efcfeca",
+    "apps/discord-bot/src/api-client.ts": "2a570ba309bf9af62ee0c2922a3abb7d7b1c1a236ffe9018aedcebb0988b641b",
+    "apps/discord-bot/src/commands/recap.ts": "2d1e6b65675f1f9066d464b649222faa83356923d6487810c0b702374776ef30",
+    "apps/discord-bot/src/commands/results.ts": "ba2da54269e879ee45c0d3bbf54017e2d22e15271211aa7e46a64c280fc4032b",
+    "apps/discord-bot/src/discord-bot-foundation.test.ts": "58daf54bbb205b2987bbbd75c6aa51c830f06897fae068c91b203563408e889e",
+    "docs/03_product/DISCORD_COMMAND_CATALOG.md": "d541138afa856b5d7fbedf5c3206710a151ddf3ea8494105766323400c6fb5e2",
+    "docs/03_product/DISCORD_RECAPS_CHANNEL_CONTRACT.md": "6216b261e1c2c01f6593bef5e19a7ddcb05a21b73c0301fbbdb3ce6ca456d68b",
+    "docs/05_operations/RECAP_CONTRACT.md": "9004d57901bdae78a93c690ffab265010c53e2436af7f07ddbafe2c4190f8bcf"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "1868b2e2417439155b4ac05f965a0af16722a47a",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50367924810",
+    "note": "verify passed on 1868b2e24: 10,573 tests in its groups, 10,553 pass, 0 fail, 19 skipped, 1 todo.",
+    "focused_tests": [
+      {
+        "suite": "apps/api/src/recap-service.test.ts",
+        "tests": 153,
+        "pass": 153,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/grading-service.test.ts",
+        "tests": 221,
+        "pass": 221,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/member-performance-service.test.ts",
+        "tests": 41,
+        "pass": 41,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/member-performance-routes.test.ts",
+        "tests": 8,
+        "pass": 8,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/member-picks.test.ts",
+        "tests": 31,
+        "pass": 31,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/settlement-recap-observation.test.ts",
+        "tests": 5,
+        "pass": 5,
+        "fail": 0
+      },
+      {
+        "suite": "apps/discord-bot/src/discord-bot-foundation.test.ts",
+        "tests": 117,
+        "pass": 117,
+        "fail": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50367924810",
+    "fresh": {
+      "suites": 38,
+      "pass": 38
+    },
+    "upgrade": {
+      "suites": 38,
+      "pass": 38
+    },
+    "target": "the temporary loopback database on the GitHub runner (run 50367924810); not staging or production",
+    "queries": [
+      {
+        "target": "CI disposable database, run 50367924810",
+        "query": "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts: a void and a correction in a recap and in /recap"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI disposable database, fresh install",
+        "table": "live suites",
+        "filter": "t1-proof-work-2026103007-human-capper-delivery-live.test.ts (api)",
+        "count": 2,
+        "status": "pass",
+        "source": "fresh pass (2/2, 1s)"
+      },
+      {
+        "target": "CI disposable database, upgrade from production schema",
+        "table": "live suites",
+        "filter": "t1-proof-work-2026103007-human-capper-delivery-live.test.ts (api)",
+        "count": 2,
+        "status": "pass",
+        "source": "upgrade pass (2/2, 1s)"
+      }
+    ]
+  },
+  "containment": {
+    "sgo_calls_made": 0,
+    "deploy_dispatched": false,
+    "migrations_added": 0,
+    "staging_or_production_touched": false
+  },
+  "generated_at": "2026-12-18T19:25:17.274954Z"
+}

@@ -13,6 +13,10 @@ import {
   type RepositoryBundle,
 } from '@unit-talk/db';
 import { handleSubmitPick } from './handlers/submit-pick.js';
+import { transitionPickLifecycle } from './lifecycle-service.js';
+import { getCapperRecap } from './member-performance-service.js';
+import { computeRecapSummary } from './recap-service.js';
+import { recordPickSettlement } from './settlement-service.js';
 
 const environment = loadEnvironment();
 const supabaseUrl = environment.SUPABASE_URL ?? '';
@@ -75,15 +79,17 @@ function body(label: string, distributionMode: string) {
     } };
 }
 
-async function submit(label: string, distributionMode: string, allowlist = capperId) {
+async function submit(label: string, distributionMode: string, allowlist = capperId, capper = capperId) {
   const overrides = { UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
     UNIT_TALK_HUMAN_CAPPER_DELIVERY_ALLOWLIST: allowlist, UNIT_TALK_ENABLED_TARGETS: 'official-picks',
     UNIT_TALK_APP_ENV: 'production', DISCORD_GUILD_ID: guildId, DISCORD_CAPPER_CHANNEL_ID: '100000000000000004' };
   const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
   Object.assign(process.env, overrides);
+  const request = body(label, distributionMode);
+  request.metadata.capper = capper;
   try {
-    return await handleSubmitPick({ body: body(label, distributionMode),
-      auth: { role: 'capper', capperId, identity: capperId } }, repositories);
+    return await handleSubmitPick({ body: request,
+      auth: { role: 'capper', capperId: capper, identity: capper } }, repositories);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -146,4 +152,91 @@ test('WORK-2026103007 live staging: canonical authorization/release persists one
     } }),
   });
   assert.equal(handoff.ok, true, `fixture pick-ID handoff failed (${handoff.status})`);
+});
+
+/**
+ * WORK-2026121579: a void and a correction, through the saved rows that recaps and /recap read.
+ * Nothing is posted: the delivery is written here as the worker would save it, and no switch
+ * changes. The saved picks keep their proof marker, so no member page ever counts them. Only
+ * the readers below see them without it, and see no other run's picks.
+ */
+test('WORK-2026121579 live staging: a void and a correction in a recap and in /recap', { skip }, async () => {
+  const capper = `${capperId}-recap`;
+  const seeded = await fetch(`${supabaseUrl}/rest/v1/cappers`, {
+    method: 'POST', headers: { ...headers(), Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ id: capper, display_name: `WORK1579 ${namespace}`, active: true,
+      metadata: { discord: { guildId, picksChannelId: channelId, discussionChannelId: '100000000000000003' } } }]),
+  });
+  assert.equal(seeded.ok, true, `staging fixture capper write failed (${seeded.status})`);
+
+  const deliver = async (label: string) => {
+    const response = await submit(label, 'delivery-eligible', capper, capper);
+    assert.ok(response.body.ok, JSON.stringify(response.body));
+    const { pickId } = response.body.data;
+    const [row] = await repositories.outbox.listByPickId(pickId);
+    assert.equal(row?.target, 'discord:official-picks');
+    await repositories.outbox.markSent(row.id);
+    const messageId = '100000000000000009';
+    await repositories.receipts.record({
+      outboxId: row.id, receiptType: 'discord.message', status: 'sent', channel: channelId, externalId: messageId,
+      payload: { adapter: 'discord', dryRun: false, target: row.target, outboxId: row.id, messageId,
+        channelId, guildId, capperId: capper, route: 'capper-pinned', simulatedBy: 'WORK-2026121579' },
+    });
+    await transitionPickLifecycle(repositories.picks, pickId, 'posted', 'WORK-2026121579 proof', 'poster');
+    return pickId;
+  };
+  const settle = (pickId: string, result: 'win' | 'loss' | 'void') =>
+    recordPickSettlement(pickId, { status: 'settled', result, source: 'operator', confidence: 'confirmed',
+      evidenceRef: `ci-proof://WORK-2026121579/${result}`, settledBy: 'ci-proof' }, repositories);
+
+  const voided = await deliver('recap-void');
+  const corrected = await deliver('recap-corrected');
+  await settle(voided, 'void');
+  await settle(corrected, 'win');
+  await settle(corrected, 'loss');
+
+  const own = [voided, corrected];
+  const readOwnPicks = async (ids: readonly string[]) => {
+    const picks = await Promise.all(ids.map((id) => repositories.picks.findPickById(id)));
+    return picks.map((pick) => {
+      assert.ok(pick);
+      const metadata = { ...(pick.metadata as Record<string, unknown>) };
+      assert.equal(metadata['proof_issue'], 'WORK-2026103007');
+      delete metadata['proof_issue'];
+      return { ...pick, metadata };
+    });
+  };
+  const readers = {
+    ...repositories,
+    picks: {
+      listByLifecycleStates: async () => (await readOwnPicks(own)).sort((a, b) =>
+        a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)),
+      findPicksByIds: async (ids: string[]) => new Map((await readOwnPicks(ids)).map((pick) => [pick.id, pick])),
+    },
+    settlements: {
+      listByPick: (id: string) => repositories.settlements.listByPick(id),
+      listRecent: async (limit?: number, since?: string) =>
+        (await repositories.settlements.listRecent(limit, since)).filter((row) => own.includes(row.pick_id)),
+    },
+    killSwitch: { isKilled: async () => false },
+  } as unknown as RepositoryBundle;
+
+  const now = Date.now();
+  const recap = await computeRecapSummary('daily', readers, new Date(now), {
+    startsAt: new Date(now - 30 * 60_000).toISOString(),
+    endsAt: new Date(now + 5 * 60_000).toISOString(),
+    label: 'WORK-2026121579',
+  });
+  assert.equal(recap?.totalPicks, 2);
+  assert.deepEqual([recap.wins, recap.losses, recap.pushes, recap.voids], [0, 1, 0, 1]);
+  assert.deepEqual(
+    recap.picks.map((pick) => [pick.result, pick.corrected ?? false, pick.previousResult ?? null]).sort(),
+    [['loss', true, 'win'], ['void', false, null]],
+  );
+
+  const { picks } = await getCapperRecap(readers, { capper, limit: 10 });
+  assert.deepEqual(
+    picks.map((pick) => [pick.result, pick.corrected, pick.previousResult, pick.clvPercent]).sort(),
+    [['loss', true, 'win', null], ['void', false, null, null]],
+  );
 });

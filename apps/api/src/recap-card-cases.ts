@@ -12,6 +12,7 @@ import {
   type PickSample,
 } from '@unit-talk/presentation-cards';
 import type { PickRecord, SettlementRecord } from '@unit-talk/db';
+import { humanCapperDeliveryAuthorizationVersion } from '@unit-talk/contracts';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import {
   checkAndPostRecapsForTests,
@@ -63,6 +64,15 @@ function december16(capperId = GRIFF): PickInput[] {
 }
 
 /** An in-memory bundle with saved picks, their results, cappers and teams. */
+const AUTHORIZED = {
+  version: humanCapperDeliveryAuthorizationVersion,
+  decision: 'authorized',
+  capperId: 'griff843',
+  authority: 'server-allowlist',
+  allowlistSource: 'UNIT_TALK_HUMAN_CAPPER_DELIVERY_ALLOWLIST',
+  decidedAt: '2026-12-16T14:00:00.000Z',
+};
+
 function world(
   inputs: readonly PickInput[],
   options: {
@@ -98,7 +108,8 @@ function world(
       stake_units: input.stakeUnits === undefined ? queued.stakeUnits : input.stakeUnits,
       source: queued.source,
       capper_id: input.capperId === undefined ? GRIFF : input.capperId,
-      metadata: { ...queued.metadata, submittedBy: 'griff843', ...input.metadata },
+      // WORK-2026121579: a pick in official-picks reaches a recap only with an authorization.
+      metadata: { ...queued.metadata, submittedBy: 'griff843', deliveryAuthorization: AUTHORIZED, ...input.metadata },
       created_at: '2026-12-16T15:00:00.000Z',
     } as unknown as PickRecord);
     const settlement = (n: number, result: string, correctsId: string | null, at?: string) =>

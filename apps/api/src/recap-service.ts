@@ -10,6 +10,7 @@ import {
   recapDeliveryStops,
   type RecapLeftOutReason,
 } from './human-capper-recap-gate.js';
+import { readReplacedResult } from './settlement-correction.js';
 
 export type RecapPeriod = 'daily' | 'weekly' | 'monthly';
 
@@ -19,25 +20,35 @@ export interface RecapWindow {
   label: string;
 }
 
-export interface RecapTopPlay {
+/** A result a recap can publish. A cancelled bet is shown as a void. */
+export type RecapResult = 'win' | 'loss' | 'push' | 'void';
+
+/** Set when this result replaced an earlier one. */
+interface RecapCorrection {
+  corrected?: boolean;
+  /** The result it replaced, when that was a result too. */
+  previousResult?: RecapResult | null;
+}
+
+export interface RecapTopPlay extends RecapCorrection {
   pickId: string;
   market: string;
   selection: string;
   submittedBy: string;
   stakeUnits: number | null;
   odds: number | null;
-  result: 'win' | 'loss' | 'push';
+  result: RecapResult;
   profitLossUnits: number;
   confidence: number | null;
   sport: string | null;
 }
 
-export interface RecapPickLine {
+export interface RecapPickLine extends RecapCorrection {
   stakeUnits?: number | null;
   odds?: number | null;
   selection: string;
   market: string;
-  result: 'win' | 'loss' | 'push';
+  result: RecapResult;
   profitLossUnits: number | null;
   confidence: number | null;
   sport: string | null;
@@ -53,6 +64,8 @@ export interface RecapSummary {
   wins: number;
   losses: number;
   pushes: number;
+  voids: number;
+  /** Wins-losses-pushes. Voids are counted separately in `voids`. */
   record: string;
   netUnits: number;
   roiPercent: number;
@@ -328,14 +341,23 @@ function easternCalendarDateAsUtc(instant: Date) {
   return createUtcDate(et.year, et.month - 1, et.day);
 }
 
+function toRecapResult(result: string | null): RecapResult | null {
+  if (result === 'cancelled') return 'void';
+  return result === 'win' ||
+    result === 'loss' ||
+    result === 'push' ||
+    result === 'void'
+    ? result
+    : null;
+}
+
 function hasRecapResult(row: SettlementRecord): boolean {
-  return row.result === 'win' || row.result === 'loss' || row.result === 'push';
+  return toRecapResult(row.result) !== null;
 }
 
 /**
  * Whether a recap of this period that ended before this window covered the pick: at that
- * recap's cutoff, its newest settled row was a result. A result already voided by then was
- * never shown, so a later one is still new.
+ * recap's cutoff, its newest settled row was a result. A void is a result too.
  */
 function shownInEarlierRecap(
   period: RecapPeriod,
@@ -374,7 +396,7 @@ export async function computeRecapSummary(
 /** WORK-2026121592: one shown pick, with its result in unrounded units. */
 export interface RecapDetailRow {
   pick: PickRecord;
-  result: 'win' | 'loss' | 'push';
+  result: RecapResult;
   stakeUnits: number | null;
   profitLossUnits: number | null;
 }
@@ -412,6 +434,7 @@ export async function computeRecapDetail(
     else rowsByPick.set(settlement.pick_id, [settlement]);
   }
   const relevantSettlements: SettlementRecord[] = [];
+  const corrections = new Map<string, RecapCorrection>();
   for (const [pickId, rows] of rowsByPick) {
     if (!rows.some((row) => row.created_at < window.endsAt)) continue;
     const settled = rows.filter((row) => row.status === 'settled');
@@ -425,9 +448,10 @@ export async function computeRecapDetail(
       leftOut.set(pickId, 'evidence-only');
       continue;
     }
+    let history = rows;
     if (settled.at(-1)?.corrects_id) {
       try {
-        const history = await repositories.settlements.listByPick(pickId);
+        history = await repositories.settlements.listByPick(pickId);
         if (shownInEarlierRecap(period, window, history)) {
           leftOut.set(pickId, 'earlier-recap');
           continue;
@@ -436,6 +460,13 @@ export async function computeRecapDetail(
         leftOut.set(pickId, 'settlement-history-unreadable');
         continue;
       }
+    }
+    const replaced = readReplacedResult(latest, history);
+    if (replaced.corrected) {
+      corrections.set(pickId, {
+        corrected: true,
+        previousResult: toRecapResult(replaced.previousResult),
+      });
     }
     relevantSettlements.push(latest);
   }
@@ -488,11 +519,13 @@ export async function computeRecapDetail(
       }
       // UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_END
 
-      const result = settlement.result as 'win' | 'loss' | 'push';
+      const result = toRecapResult(settlement.result);
+      if (result === null) return null;
       const stakeUnits = readStakeUnits(pick);
       return {
         pick,
         result,
+        correction: corrections.get(pick.id) ?? {},
         stakeUnits,
         profitLossUnits: computeProfitLossUnits(result, stakeUnits, pick.odds),
       };
@@ -502,7 +535,8 @@ export async function computeRecapDetail(
         row,
       ): row is {
         pick: PickRecord;
-        result: 'win' | 'loss' | 'push';
+        result: RecapResult;
+        correction: RecapCorrection;
         stakeUnits: number | null;
         profitLossUnits: number | null;
       } => row !== null,
@@ -528,6 +562,7 @@ export async function computeRecapDetail(
   const wins = joinedRows.filter((row) => row.result === 'win').length;
   const losses = joinedRows.filter((row) => row.result === 'loss').length;
   const pushes = joinedRows.filter((row) => row.result === 'push').length;
+  const voids = joinedRows.filter((row) => row.result === 'void').length;
   const knownStakeRows = joinedRows.filter(
     (
       row,
@@ -541,8 +576,9 @@ export async function computeRecapDetail(
     (sum, row) => sum + row.profitLossUnits,
     0,
   );
+  // A voided bet is refunded, so its stake was never at risk.
   const exactRiskedUnits = knownStakeRows.reduce(
-    (sum, row) => sum + row.stakeUnits,
+    (sum, row) => sum + (row.result === 'void' ? 0 : row.stakeUnits),
     0,
   );
   const netUnits = roundToTwoDecimals(exactNetUnits);
@@ -553,6 +589,13 @@ export async function computeRecapDetail(
       : 0;
   const topPlayRow =
     [...knownStakeRows].sort((left, right) => {
+      // A refunded bet is the top play only when there is nothing else.
+      const voidCompare =
+        Number(left.result === 'void') - Number(right.result === 'void');
+      if (voidCompare !== 0) {
+        return voidCompare;
+      }
+
       const profitCompare = right.profitLossUnits - left.profitLossUnits;
       if (profitCompare !== 0) {
         return profitCompare;
@@ -583,6 +626,7 @@ export async function computeRecapDetail(
     wins,
     losses,
     pushes,
+    voids,
     record: `${wins}-${losses}-${pushes}`,
     netUnits,
     roiPercent,
@@ -598,6 +642,7 @@ export async function computeRecapDetail(
       stakeUnits: readStakeUnits(topPlayRow.pick),
       odds: topPlayRow.pick.odds,
       result: topPlayRow.result,
+      ...topPlayRow.correction,
       profitLossUnits: roundToTwoDecimals(topPlayRow.profitLossUnits),
       confidence: readConfidence(topPlayRow.pick),
       sport: readSport(topPlayRow.pick),
@@ -608,6 +653,7 @@ export async function computeRecapDetail(
       selection: row.pick.selection,
       market: row.pick.market,
       result: row.result,
+      ...row.correction,
       profitLossUnits:
         row.profitLossUnits === null
           ? null
@@ -913,7 +959,7 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
       : summary.sampleContext;
   const pickLines = summary.picks.map((pick) =>
     [
-      `${capitalize(pick.result)} · **${pick.selection}** (${pick.market})`,
+      `${capitalize(pick.result)}${formatCorrection(pick)} · **${pick.selection}** (${pick.market})`,
       pick.odds != null ? `Odds: ${pick.odds > 0 ? '+' : ''}${pick.odds}` : '',
       pick.stakeUnits != null ? `Stake: ${pick.stakeUnits}u` : '',
       pick.profitLossUnits != null
@@ -927,7 +973,15 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
   return buildPresentationPages(`${summary.period}-recap`, {
     title: summary.window.label,
     fields: [
-      { name: 'Record', value: summary.record, inline: true },
+      {
+        // In the same field, so a void never pushes the recap onto a second post.
+        name: 'Record',
+        value:
+          summary.voids > 0
+            ? `${summary.record} (${summary.voids} ${summary.voids === 1 ? 'void' : 'voids'})`
+            : summary.record,
+        inline: true,
+      },
       {
         name: 'Net Units',
         value:
@@ -954,20 +1008,31 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
       },
       {
         name: 'Top Play',
-        value: [
-          `**${summary.topPlay.selection}** (${summary.topPlay.market})`,
-          `Result: ${capitalize(summary.topPlay.result)} · P/L: ${formatUnits(summary.topPlay.profitLossUnits)}`,
-          summary.topPlay.submittedBy
-            ? `Capper: ${summary.topPlay.submittedBy}`
-            : '',
-        ]
-          .filter(Boolean)
-          .join('\n'),
+        value:
+          summary.topPlay.result === 'void'
+            ? undefined
+            : [
+                `**${summary.topPlay.selection}** (${summary.topPlay.market})`,
+                `Result: ${capitalize(summary.topPlay.result)}${formatCorrection(summary.topPlay)} · P/L: ${formatUnits(summary.topPlay.profitLossUnits)}`,
+                summary.topPlay.submittedBy
+                  ? `Capper: ${summary.topPlay.submittedBy}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join('\n'),
       },
       { name: 'Settled Picks', value: pickLines.join('\n') },
     ],
   });
 }
+
+function formatCorrection(pick: RecapCorrection): string {
+  if (!pick.corrected) return '';
+  return pick.previousResult
+    ? ` (corrected, was ${capitalize(pick.previousResult)})`
+    : ' (corrected)';
+}
+
 function buildRecapOutboxPayload(
   summary: RecapSummary,
   channel: string,
@@ -1106,7 +1171,7 @@ function readSubmittedBy(pick: PickRecord) {
 }
 
 function computeProfitLossUnits(
-  result: 'win' | 'loss' | 'push',
+  result: RecapResult,
   stakeUnits: number | null,
   odds: number | null,
 ) {
@@ -1115,7 +1180,7 @@ function computeProfitLossUnits(
   }
   const stake = stakeUnits;
 
-  if (result === 'push') {
+  if (result === 'push' || result === 'void') {
     return 0;
   }
 
