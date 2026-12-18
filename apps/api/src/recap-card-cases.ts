@@ -692,7 +692,7 @@ test('recap cards: text, receipts and rows are the same with cards on and off, e
           receipt: receipt && { type: receipt.receipt_type, channel: receipt.channel, external: receipt.external_id },
         });
       }
-    return all.sort((left, right) => left.key.localeCompare(right.key));
+    return all.sort((left, right) => (left.key ?? '').localeCompare(right.key ?? ''));
   };
   const before = await rows(off);
   assert.ok(before.length > 1, 'every page has its row');
