@@ -1,0 +1,73 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121891",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "merged",
+  "sha_binding": {
+    "merge_sha": "03be325968ccb24a25c9bd00d253e1f468843b24",
+    "verified_source_sha": "250787fcf43e4240e2d5829a5db1319e4a0b7081",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T16:41:01.009Z"
+  },
+  "generated_at": "2026-12-18T14:50:50.709562+00:00",
+  "source_sha256": {
+    "apps/command-center/e2e/recovery/cc-refresh.spec.ts": "3c39c8ee8f16d648a93b71faff278434ac12c1c9726000f777685a35a85649f0",
+    "apps/command-center/src/app/page.tsx": "48dab83cac120bf96d4b6c68f8f8d7201bf7434104dc199f998223c532f1553f",
+    "apps/command-center/src/components/HomeSection.tsx": "8520e09fce7a3bcb60cde14096a351dd896e7a1b549019c99def2d1c69233237"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "250787fcf43e4240e2d5829a5db1319e4a0b7081",
+    "command": "pnpm verify:static",
+    "local_full_verify": {
+      "status": "stopped-ci-only",
+      "staging": {
+        "pass": 172,
+        "fail": 1,
+        "skipped": 0,
+        "cancelled": 0
+      }
+    }
+  },
+  "runtime_proof": {
+    "kind": "authenticated-loopback-browser",
+    "environment": "synthetic read-only fixture",
+    "source_commit": "250787fcf43e4240e2d5829a5db1319e4a0b7081",
+    "queries": [
+      {
+        "surface": "Governed picks",
+        "fixture": "HEAD /rest/v1/picks",
+        "result": "31 displayed with runtime health unknown"
+      },
+      {
+        "surface": "Delivery queue",
+        "fixture": "GET /rest/v1/distribution_outbox",
+        "result": "Empty queue displayed"
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "synthetic governed picks",
+        "count": 31
+      },
+      {
+        "population": "synthetic outbox",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "viewports": [
+        "1440x900",
+        "390x844"
+      ],
+      "pass": 3,
+      "fail": 0
+    }
+  },
+  "pr_number": 1974,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1974"
+}

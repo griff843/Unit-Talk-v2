@@ -11,5 +11,5 @@ No change to the stake rule, the API, `/pick`, the web app, Command Center, the 
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9
 Verified source commit: 5aa2c38829b1db6528367dac8b6e1d89f8e19512
