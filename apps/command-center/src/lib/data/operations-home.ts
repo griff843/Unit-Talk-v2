@@ -38,3 +38,16 @@ export async function getOperationsActivity() {
   assertQuerySucceeded(result, 'recent operator lifecycle activity');
   return result.data ?? [];
 }
+
+export async function getOperationsWorkerHeartbeat(): Promise<string | null> {
+  const client = await getDataClient() as SupabaseClient<Database>;
+  const result = await client.from('system_runs')
+    .select('started_at,finished_at')
+    .eq('run_type', 'worker.heartbeat')
+    .order('started_at', { ascending: false })
+    .limit(1)
+    .abortSignal(AbortSignal.timeout(8_000));
+  assertQuerySucceeded(result, 'latest worker heartbeat');
+  const heartbeat = result.data?.[0];
+  return heartbeat?.finished_at ?? heartbeat?.started_at ?? null;
+}
