@@ -111,5 +111,19 @@
       "/tmp/WORK-2026120601-proof-auditor-rework.log",
       "/tmp/WORK-2026120601-runtime-verifier-rework.log"
     ]
+  },
+  "exact_head_reverification": {
+    "head_sha": "b3c1b59971889c2bcd16d821cafe266b7df83b72",
+    "date": "2026-12-18",
+    "refresh": "ops:merge-wrapper git-merge-main of origin/main 47001dfef; merge_wrapper_completed",
+    "lane_files_changed_since_verified_source": 0,
+    "focused_tests": {
+      "passed": 335,
+      "failed": 0,
+      "skipped": 0
+    },
+    "verify_static": "PASS; pnpm verify:static exited 0",
+    "release_identity_sites": 9,
+    "note": "Mutation results at the verified source still apply: no lane-scope file changed. Hosted CI at the final head remains authoritative."
   }
 }

@@ -7,6 +7,11 @@ Verified source: 4dbd2105b6239f5f4649fa83ec903c37764fec66
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1899 (draft)
 Rework baseline: e9d4cdd9123ffa134b39abddb8103ac4fe46f57d
 
+## Merge SHA Binding
+
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1899
+Merge SHA: pending merge
+
 ## ASSERTIONS:
 
 - [x] Already-done repair receives the acquisition obtained by ensureCloseoutMergeLock and releases that acquisition.
@@ -87,3 +92,20 @@ PASS; no failures
 ```
 
 Both retain advisory exact-SHA embedding warnings. Final-head hosted confirmation remains pending.
+
+## Exact-head re-verification (2026-12-18, readmission)
+
+The lane was readmitted on 2026-12-18 (`lane_readmitted_existing_branch`) and refreshed with main through `pnpm ops:merge-wrapper git-merge-main` (clean merge of origin/main 47001dfef). No file in the lane's 16-path scope changed between the verified source `4dbd2105b` and the refreshed head `b3c1b59971889c2bcd16d821cafe266b7df83b72`, so the mutation results above still describe the code under review. Re-run at `b3c1b59971889c2bcd16d821cafe266b7df83b72`:
+
+```text
+pnpm exec tsx --test scripts/ops/lane-close.test.ts scripts/ops/merge-mutex.test.ts scripts/ops/merge-wrapper.test.ts scripts/ops/ops-merge-wrapper.test.ts
+exit 0; tests 335; pass 335; fail 0; skipped 0
+
+pnpm verify:static
+exit 0
+
+grep -c 'expected: lock.lock' scripts/ops/merge-wrapper.ts scripts/ops/ops-merge-wrapper.ts
+9 sites (7 + 2)
+```
+
+No pnpm verify, test:db or live-DB suite was run locally. Exact-head hosted CI remains the authority for this head and the proof commit that follows it.
