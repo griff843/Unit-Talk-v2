@@ -8,7 +8,7 @@
   "branch": "codex/work-2026120601-fresh-setup",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1899",
+  "pr_url": null,
   "files_changed": [],
   "file_scope_lock": [
     ".agent-os/config.json",
@@ -34,9 +34,9 @@
     "docs/06_status/proof/WORK-2026120601/verification.md",
     "docs/06_status/proof/WORK-2026120601/model-routing.json"
   ],
-  "status": "in_review",
-  "started_at": "2026-12-13T13:31:19.191Z",
-  "heartbeat_at": "2026-12-14T18:35:04.587Z",
+  "status": "started",
+  "started_at": "2026-12-18T23:11:10.509Z",
+  "heartbeat_at": "2026-12-18T23:11:10.509Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026120601-fresh-setup.json",
@@ -57,5 +57,16 @@
     "setup_command": null,
     "main_checkout_control_only": true
   },
-  "notes": "existing-branch readmission; previous_lane_type=governance; new_lane_type=governance; preserved_head=d769dac4e96f9e779f093b3a93b6be2753a43c1f; open_pr=1899"
+  "readmission_history": [
+    {
+      "previous_worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026120601-fresh-setup",
+      "previous_started_at": "2026-12-13T13:31:19.191Z",
+      "readmitted_at": "2026-12-18T23:11:10.509Z",
+      "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026120601-fresh-setup",
+      "started_at": "2026-12-18T23:11:10.509Z",
+      "preserved_head": "1c21a84367774fbe0211ff22ddf3c78a268f460c",
+      "open_pr": 1899
+    }
+  ],
+  "notes": "existing-branch readmission; previous_lane_type=governance; new_lane_type=governance; preserved_head=1c21a84367774fbe0211ff22ddf3c78a268f460c; open_pr=1899"
 }
