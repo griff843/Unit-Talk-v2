@@ -88,6 +88,8 @@ Resume stranded lanes with `ops:lane:resume`.
 
 **Reopened:** post-Done truth-check failure → `status: reopened`. Fix the specific failing check, then re-run truth-check. Never cosmetically re-close.
 
+**CI failed:** rerun the whole run (`gh run rerun <run-id>`), never one job and never failed jobs only. See `/pr-unblock`.
+
 ---
 
 ## Rationalization resistance

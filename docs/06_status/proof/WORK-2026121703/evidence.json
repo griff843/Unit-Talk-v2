@@ -8,7 +8,7 @@
   "pr_number": 1968,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1968",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9",
     "verified_source_sha": "5aa2c38829b1db6528367dac8b6e1d89f8e19512",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
@@ -16,7 +16,8 @@
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
     },
-    "sha_type": "merge_sha"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T16:45:18.509Z"
   },
   "source_sha256": {
     "apps/smart-form/lib/form-schema.ts": "c3e858bfb242b39c6d6d05f542507be343af2d1a046dcc629933f6c6c31be8ca",

@@ -16,12 +16,11 @@ import type {
   RepositoryBundle,
   SettlementRecord,
 } from '@unit-talk/db';
-import { atomicClaimForTransition } from '@unit-talk/db';
 import {
   observeSettlementRecap,
   type SettlementRecapOutcome,
 } from './settlement-recap-observation.js';
-import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
+import { findPickDelivery, readResultNoticeHold } from './human-capper-recap-gate.js';
 import {
   isEvidencePlanePick,
   recordGradedSettlement,
@@ -749,7 +748,7 @@ async function executeGradingPass(
       let settlementResult;
       if (isEvidencePlanePick(pick)) {
         // Evidence plane: record outcome without lifecycle transition.
-        // atomicClaimForTransition is skipped — pick.status stays awaiting_approval.
+        // pick.status stays awaiting_approval.
         settlementResult = await recordEvidenceSettlement(
           pick.id,
           gradedResult,
@@ -757,13 +756,15 @@ async function executeGradingPass(
           repositories,
         );
       } else {
-        const claim = await atomicClaimForTransition(
-          repositories.picks,
+        settlementResult = await recordGradedSettlement(
           pick.id,
-          'posted',
-          'settled',
+          gradedResult,
+          gradingArgs,
+          repositories,
         );
-        if (!claim.claimed) {
+        // No lifecycle event means this pass did not settle the pick: a person or
+        // another pass got there first. Their result stands, and no notice posts.
+        if (settlementResult.lifecycleEvent === null) {
           details.push({
             pickId: pick.id,
             outcome: 'skipped',
@@ -771,12 +772,6 @@ async function executeGradingPass(
           });
           continue;
         }
-        settlementResult = await recordGradedSettlement(
-          pick.id,
-          gradedResult,
-          gradingArgs,
-          repositories,
-        );
       }
 
       // Evidence-plane picks have no outbox record; skip Discord recap.
@@ -1153,6 +1148,17 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   'pr-all-game-ou': 'player_pts_rebs_ou',
   'pa-all-game-ou': 'player_pts_asts_ou',
   'ra-all-game-ou': 'player_rebs_asts_ou',
+  // NFL and NHL props. `blocks` is blocked shots in hockey. Passing and rushing attempts
+  // need no entry: their results are stored under SGO's own name.
+  'passing_yards-all-game-ou': 'player_passing_yards_ou',
+  'passing_touchdowns-all-game-ou': 'player_passing_tds_ou',
+  'rushing_yards-all-game-ou': 'player_rushing_yards_ou',
+  'receiving_yards-all-game-ou': 'player_receiving_yards_ou',
+  'receiving_receptions-all-game-ou': 'player_receptions_ou',
+  'shots_onGoal-all-game-ou': 'player_shots_ou',
+  'goalie_saves-all-game-ou': 'player_saves_ou',
+  'blocks-all-game-ou': 'player_blocks_ou',
+  'goals-all-game-ou': 'player_goals_ou',
   // SGO batting/pitching underscore keys → player_ prefixed game_results keys
   batting_hits_ou: 'player_batting_hits_ou',
   batting_total_bases_ou: 'player_batting_total_bases_ou',
@@ -1351,13 +1357,24 @@ export async function postSettlementRecapIfPossible(
       // The chokepoint for every per-pick recap, including the automated grading
       // pass, which never checked a kill switch. A recap about an authorized
       // human-capper pick is member-facing publication; it waits on both
-      // official-picks and the separate recap control. Fails closed when the
-      // caller supplies no kill switch.
-      if (
-        isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)) &&
-        (await isHumanCapperRecapStopped(repositories))
-      ) {
-        return { posted: false, reason: 'human-capper-recap-stopped' };
+      // official-picks and the separate recap control. Every other pick's recap
+      // waits on the switch of the target it was delivered to (WORK-2026121526).
+      let delivery = await repositories.outbox.findLatestByPick(pick.id, [
+        'sent',
+      ]);
+      // A recap files its own row under its best pick. That row says where the recap
+      // went, not where this pick was delivered.
+      if (delivery?.idempotency_key?.startsWith('recap:')) {
+        delivery =
+          findPickDelivery(await repositories.outbox.listByPickId(pick.id));
+      }
+      const hold = await readResultNoticeHold(
+        delivery?.target ?? null,
+        isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)),
+        repositories,
+      );
+      if (hold) {
+        return { posted: false, reason: hold };
       }
       // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_END
 
@@ -1366,7 +1383,7 @@ export async function postSettlementRecapIfPossible(
         return { posted: false, reason: 'no_discord_bot_token' };
       }
 
-      const resolution = await resolveRecapChannel(pick.id, repositories);
+      const resolution = await resolveRecapChannel(delivery, repositories);
       if (!resolution.ok) {
         options.logger?.warn?.(
           `Skipping recap for pick ${pick.id}: ${resolution.reason}`,
@@ -1460,12 +1477,11 @@ export async function postSettlementRecapIfPossible(
 }
 
 async function resolveRecapChannel(
-  pickId: string,
-  repositories: Pick<RepositoryBundle, 'outbox' | 'receipts'>,
+  outboxRecord: Awaited<
+    ReturnType<RepositoryBundle['outbox']['findLatestByPick']>
+  >,
+  repositories: Pick<RepositoryBundle, 'receipts'>,
 ): Promise<{ ok: true; channelId: string } | { ok: false; reason: string }> {
-  const outboxRecord = await repositories.outbox.findLatestByPick(pickId, [
-    'sent',
-  ]);
   if (!outboxRecord) {
     return { ok: false, reason: 'no_sent_distribution_outbox' };
   }

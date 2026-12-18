@@ -14,5 +14,5 @@ No migration, data change, deploy or switch release. Saved settlements are not c
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 32fff15d45b9f32b57e66e3230a53748f395637f
 Verified source commit: 1907cae9026b8b5bdfde0dffdfc12f07add6908f

@@ -2,18 +2,14 @@ import {
   buildPresentationPages,
   type PresentationEmbed,
 } from '@unit-talk/domain';
-import type {
-  PickRecord,
-  RepositoryBundle,
-  SettlementRecord,
-} from '@unit-talk/db';
-import {
-  isHumanCapperDeliveryAuthorized,
-  isTrackOnlyPickMetadata,
-} from '@unit-talk/contracts';
+import type { PickRecord, RepositoryBundle, SettlementRecord } from '@unit-talk/db';
+import { isTrackOnlyPickMetadata } from '@unit-talk/contracts';
 import { recordDistributionReceipt } from './distribution-receipt-service.js';
-import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
-import { filterMemberVisibleDeliveryPicks } from './capper-delivery-authorization.js';
+import {
+  readRecapHolds,
+  recapDeliveryStops,
+  type RecapLeftOutReason,
+} from './human-capper-recap-gate.js';
 
 export type RecapPeriod = 'daily' | 'weekly' | 'monthly';
 
@@ -91,23 +87,15 @@ type RecapComputeRepositories = Pick<
   'settlements' | 'picks' | 'killSwitch' | 'outbox'
 >;
 
-/**
- * UTV2-1923: whether the governed human-cap member-delivery target is stopped.
- *
- * `killSwitch` is optional on the bundle, so its absence has to mean something.
- * It means stopped. A caller that cannot ask whether delivery is permitted has
- * not established that it is, and this is a member-facing publication path.
- */
-async function isHumanDeliveryStopped(
-  repositories: Pick<RepositoryBundle, 'killSwitch'>,
-): Promise<boolean> {
-  // WORK-2026092901: official-picks AND the separate recap control.
-  return isHumanCapperRecapStopped(repositories);
-}
+/** How many settled picks a recap left out, by reason. */
+export type RecapLeftOut = Partial<Record<RecapLeftOutReason, number>>;
 
-/** Settled picks left out of a recap because the delivery stop was engaged. */
+/** Settled picks left out of a recap. */
 export interface RecapExclusions {
+  /** Those left out because a delivery switch was off or could not be checked. */
   deliveryStop: number;
+  /** All of them, by reason (WORK-2026121526). */
+  leftOut?: RecapLeftOut;
 }
 
 export type PostRecapResult =
@@ -115,6 +103,8 @@ export type PostRecapResult =
       ok: true;
       /** Picks left out because the delivery stop was on; absent when none. */
       excludedByDeliveryStop?: number;
+      /** Every pick left out, by reason; absent when none. */
+      leftOut?: RecapLeftOut;
       postsCount: number;
       channel: string;
       summary: RecapSummary;
@@ -126,6 +116,8 @@ export type PostRecapResult =
       cause?: string;
       /** Picks left out because the delivery stop was on; absent when none. */
       excludedByDeliveryStop?: number;
+      /** Every pick left out, by reason; absent when none. */
+      leftOut?: RecapLeftOut;
       reason:
         | 'no settled picks in window'
         | 'DISCORD_BOT_TOKEN not configured'
@@ -336,6 +328,36 @@ function easternCalendarDateAsUtc(instant: Date) {
   return createUtcDate(et.year, et.month - 1, et.day);
 }
 
+function hasRecapResult(row: SettlementRecord): boolean {
+  return row.result === 'win' || row.result === 'loss' || row.result === 'push';
+}
+
+/**
+ * Whether a recap of this period that ended before this window covered the pick: at that
+ * recap's cutoff, its newest settled row was a result. A result already voided by then was
+ * never shown, so a later one is still new.
+ */
+function shownInEarlierRecap(
+  period: RecapPeriod,
+  window: RecapWindow,
+  history: readonly SettlementRecord[],
+): boolean {
+  const settled = history
+    .filter((row) => row.status === 'settled')
+    .map((row) => ({ row, at: Date.parse(row.created_at) }))
+    .sort((left, right) => right.at - left.at);
+  const oldest = settled.at(-1)?.at ?? Infinity;
+  for (
+    let cutoff = Date.parse(window.startsAt);
+    cutoff > oldest;
+    cutoff = Date.parse(getRecapWindow(period, new Date(cutoff - 1)).endsAt)
+  ) {
+    const newest = settled.find((entry) => entry.at < cutoff);
+    if (newest && hasRecapResult(newest.row)) return true;
+  }
+  return false;
+}
+
 export async function computeRecapSummary(
   period: RecapPeriod,
   repositories: RecapComputeRepositories,
@@ -373,51 +395,59 @@ export async function computeRecapDetail(
   window: RecapWindow = getRecapWindow(period, now),
   exclusions?: RecapExclusions,
 ): Promise<RecapDetail | null> {
-  // UTV2-1923: resolved once per recap rather than per row. One answer for the
-  // whole window is also the honest one -- a recap is a single publication, and
-  // a stop that took effect halfway through building it would otherwise produce
-  // an aggregate that is partly stopped and partly not.
-  const humanDeliveryStopped = await isHumanDeliveryStopped(repositories);
   // Pass window.startsAt as the since lower bound to avoid full-table ORDER BY scan (UTV2-1355)
   const settlements = await repositories.settlements.listRecent(
     RECENT_SETTLEMENT_LIMIT,
     window.startsAt,
   );
-  const relevantSettlements = settlements.filter((settlement) => {
-    if (settlement.status !== 'settled') {
-      return false;
+  const leftOut = new Map<string, RecapLeftOutReason>();
+  // A correction is a new row beside the one it replaces. A pick belongs to the window of
+  // its first result, and always shows its newest one. So a correction made after a recap
+  // posted is not a new pick in the next one. Rows come newest first.
+  const rowsByPick = new Map<string, SettlementRecord[]>();
+  for (const settlement of settlements) {
+    if (settlement.created_at < window.startsAt) continue;
+    const rows = rowsByPick.get(settlement.pick_id);
+    if (rows) rows.push(settlement);
+    else rowsByPick.set(settlement.pick_id, [settlement]);
+  }
+  const relevantSettlements: SettlementRecord[] = [];
+  for (const [pickId, rows] of rowsByPick) {
+    if (!rows.some((row) => row.created_at < window.endsAt)) continue;
+    const settled = rows.filter((row) => row.status === 'settled');
+    const latest = settled[0];
+    const first = settled.filter(hasRecapResult).at(-1);
+    if (!latest || !first || !hasRecapResult(latest) || first.created_at >= window.endsAt) {
+      leftOut.set(pickId, 'no-final-result');
+      continue;
     }
-
-    if (
-      settlement.result !== 'win' &&
-      settlement.result !== 'loss' &&
-      settlement.result !== 'push'
-    ) {
-      return false;
+    if (isEvidencePlaneSettlement(latest.payload)) {
+      leftOut.set(pickId, 'evidence-only');
+      continue;
     }
-
-    if (isEvidencePlaneSettlement(settlement.payload)) {
-      return false;
+    if (settled.at(-1)?.corrects_id) {
+      try {
+        const history = await repositories.settlements.listByPick(pickId);
+        if (shownInEarlierRecap(period, window, history)) {
+          leftOut.set(pickId, 'earlier-recap');
+          continue;
+        }
+      } catch {
+        leftOut.set(pickId, 'settlement-history-unreadable');
+        continue;
+      }
     }
-
-    return (
-      settlement.created_at >= window.startsAt &&
-      settlement.created_at < window.endsAt
-    );
-  });
-
-  if (relevantSettlements.length === 0) {
-    return null;
+    relevantSettlements.push(latest);
   }
 
   const pickIds = [...new Set(relevantSettlements.map((s) => s.pick_id))];
   const picksMap = await repositories.picks.findPicksByIds(pickIds);
-  const memberVisible = new Set((await filterMemberVisibleDeliveryPicks([...picksMap.values()], repositories.outbox)).map((pick) => pick.id));
+  const holds = await readRecapHolds([...picksMap.values()], repositories);
 
   const joinedRows = relevantSettlements
     .map((settlement) => {
       const pick = picksMap.get(settlement.pick_id);
-      if (!pick || !memberVisible.has(pick.id)) {
+      if (!pick) {
         return null;
       }
 
@@ -441,26 +471,19 @@ export async function computeRecapDetail(
       // one pick. Excluding it here also keeps Track Only results out of the
       // member-facing W/L and ROI totals, which is the product answer anyway.
       if (isTrackOnlyPickMetadata(pickMetadata)) {
+        leftOut.set(pick.id, 'track-only');
         return null;
       }
       // UTV2-1672 RECAP_TRACK_ONLY_EXCLUSION_GUARD_END
 
       // UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_START
-      // The immediate per-pick recap checks the kill switch in
-      // settle-pick-controller, but the scheduled aggregate never did, and it
-      // publishes the same results to the same members a day later. Without
-      // this the stop would suppress the immediate recap and then let the
-      // daily/weekly/monthly one say it anyway.
-      //
-      // Scoped deliberately to authorized human-cap picks. A stopped human
-      // delivery posture is not a reason to stop recapping everything else, so
-      // non-human rows fall through untouched and Track Only stays excluded
-      // above for its own, separate reason.
-      if (
-        humanDeliveryStopped &&
-        isHumanCapperDeliveryAuthorized(pickMetadata)
-      ) {
-        if (exclusions) exclusions.deliveryStop += 1;
+      // The result notice waits on the switch of the place the pick was delivered.
+      // A recap publishes the same result a day later, so it waits on the same
+      // switch (WORK-2026121526), for every pick and not only authorized ones.
+      // A pick that was never delivered has nothing to recap.
+      const hold = holds.get(pick.id);
+      if (hold) {
+        leftOut.set(pick.id, hold);
         return null;
       }
       // UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_END
@@ -484,6 +507,19 @@ export async function computeRecapDetail(
         profitLossUnits: number | null;
       } => row !== null,
     );
+
+  if (exclusions) {
+    // Counted by pick, so one settled twice in the window counts once.
+    const included = new Set(joinedRows.map((row) => row.pick.id));
+    for (const [pickId, reason] of leftOut) {
+      if (included.has(pickId)) continue;
+      exclusions.leftOut ??= {};
+      exclusions.leftOut[reason] = (exclusions.leftOut[reason] ?? 0) + 1;
+      if ((recapDeliveryStops as readonly string[]).includes(reason)) {
+        exclusions.deliveryStop += 1;
+      }
+    }
+  }
 
   if (joinedRows.length === 0) {
     return null;
@@ -607,10 +643,12 @@ export async function postRecapSummary(
     exclusions,
   );
   const summary = detail?.summary ?? null;
-  const excluded =
-    exclusions.deliveryStop > 0
+  const excluded = {
+    ...(exclusions.deliveryStop > 0
       ? { excludedByDeliveryStop: exclusions.deliveryStop }
-      : {};
+      : {}),
+    ...(exclusions.leftOut ? { leftOut: exclusions.leftOut } : {}),
+  };
   if (!summary) {
     return { ok: false, reason: 'no settled picks in window', ...excluded };
   }

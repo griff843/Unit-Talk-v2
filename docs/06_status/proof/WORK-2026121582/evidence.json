@@ -8,7 +8,7 @@
   "pr_number": 1973,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1973",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "32fff15d45b9f32b57e66e3230a53748f395637f",
     "verified_source_sha": "1907cae9026b8b5bdfde0dffdfc12f07add6908f",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
@@ -16,7 +16,8 @@
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
     },
-    "sha_type": "merge_sha"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T15:46:45.204Z"
   },
   "source_sha256": {
     ".ops/work/WORK-2026121582.md": "6440bbc773dad7e95f0771873d01df713899b8f64797c1c41f85e9a2040a340b",
@@ -31,8 +32,18 @@
     "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50318682705",
     "note": "verify job 155218481592 passed on 1907cae90. Locally only the two focused test files ran, in the lane worktree; see verification.md.",
     "focused_tests": [
-      { "suite": "apps/api/src/clv-service.test.ts", "tests": 75, "pass": 75, "fail": 0 },
-      { "suite": "apps/api/src/grading-service.test.ts", "tests": 185, "pass": 185, "fail": 0 }
+      {
+        "suite": "apps/api/src/clv-service.test.ts",
+        "tests": 75,
+        "pass": 75,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/grading-service.test.ts",
+        "tests": 185,
+        "pass": 185,
+        "fail": 0
+      }
     ],
     "type_check": "pass",
     "eslint": "pass"
@@ -44,14 +55,44 @@
     "target": "the temporary loopback database on the GitHub runner (run 50318682705) and the CLV and grading tests with in-memory data; not staging or production",
     "note": "No container check and no staging run.",
     "queries": [
-      { "target": "CI disposable database, run 50318682705", "query": "Fresh install + live suites (job 155215449025)" },
-      { "target": "CI disposable database, run 50318682705", "query": "Upgrade from production schema + live suites (job 155215448812)" },
-      { "target": "in-memory repositories", "query": "computeAndAttachCLV game choice for picks whose teams meet again, game totals with a feed game id, games with no feed id" }
+      {
+        "target": "CI disposable database, run 50318682705",
+        "query": "Fresh install + live suites (job 155215449025)"
+      },
+      {
+        "target": "CI disposable database, run 50318682705",
+        "query": "Upgrade from production schema + live suites (job 155215448812)"
+      },
+      {
+        "target": "in-memory repositories",
+        "query": "computeAndAttachCLV game choice for picks whose teams meet again, game totals with a feed game id, games with no feed id"
+      }
     ],
     "row_counts": [
-      { "target": "CI disposable database, run 50318682705", "table": "gated baseline suites", "filter": "fresh install", "count": 38, "status": "pass", "source": "job 155215449025 log: PASS: all 38 gated baseline suites pass on the disposable database." },
-      { "target": "CI disposable database, run 50318682705", "table": "gated baseline suites", "filter": "upgrade from production schema", "count": 38, "status": "pass", "source": "job 155215448812 log: PASS: all 38 gated baseline suites pass on the disposable database." },
-      { "target": "lane worktree, in-memory", "table": "clv-service tests", "filter": "apps/api/src/clv-service.test.ts", "count": 75, "status": "pass", "source": "tsx --test output: tests 75 pass 75 fail 0" }
+      {
+        "target": "CI disposable database, run 50318682705",
+        "table": "gated baseline suites",
+        "filter": "fresh install",
+        "count": 38,
+        "status": "pass",
+        "source": "job 155215449025 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "CI disposable database, run 50318682705",
+        "table": "gated baseline suites",
+        "filter": "upgrade from production schema",
+        "count": 38,
+        "status": "pass",
+        "source": "job 155215448812 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "lane worktree, in-memory",
+        "table": "clv-service tests",
+        "filter": "apps/api/src/clv-service.test.ts",
+        "count": 75,
+        "status": "pass",
+        "source": "tsx --test output: tests 75 pass 75 fail 0"
+      }
     ]
   },
   "generated_at": "2026-12-18T15:00:00Z"

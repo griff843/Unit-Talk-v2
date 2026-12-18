@@ -581,3 +581,23 @@ test('population and child-history mutations between consistency scans fail clos
   };
   await assert.rejects(getMemberPerformance(repositories, options), /changed/);
 });
+
+test('WORK-2026121535: a manual review before the result does not stop anyone reading performance', async () => {
+  const { repositories, pick, settlement } = await fixture();
+  const review = await repositories.settlements.record({
+    pickId: pick.id,
+    status: 'manual_review',
+    result: null,
+    source: 'api',
+    confidence: 'pending',
+    evidenceRef: 'https://example.test/unclear',
+    reviewReason: 'unclear',
+    settledBy: 'operator',
+    settledAt: at,
+    payload: {},
+  });
+  settlement.corrects_id = review.id;
+  const result = await getMemberPerformance(repositories, options);
+  assert.equal(result.stats.picks, 1);
+  assert.equal(result.stats.wins, 1);
+});

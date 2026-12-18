@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121703
 
-MERGE_SHA: pending merge
+MERGE_SHA: 89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9
 
 Issue: WORK-2026121703
 Tier: T2
@@ -68,5 +68,8 @@ Command: pnpm verify. It runs in this PR's CI on Linux. Locally, `pnpm verify:st
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1968
+## Note added after merge (WORK-2026121801)
+
+`pnpm type-check` and `pnpm test` ran as part of `pnpm verify:static`, recorded above. The `verify:static` script in `package.json` runs `pnpm type-check` and `pnpm test` among its steps (line 193 at merge commit 89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9). This note adds no new run; the lines above are unchanged.

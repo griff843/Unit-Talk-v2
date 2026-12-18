@@ -1,5 +1,5 @@
 import Link from '@/components/OperatorLink';
-import { Suspense } from 'react';
+import { HomeSection } from '@/components/HomeSection';
 import { DegradedState } from '@/components/ui';
 import { AutoRefreshStatusBar } from '@/hooks/useAutoRefresh';
 import { getDeliveryKillSwitchStatuses } from '@/lib/data/discord-ops';
@@ -61,9 +61,9 @@ export default async function DashboardPage({ searchParams }: {
     </header>
 
     <div className="cc-home-grid">
-      <Suspense fallback={<p role="status">Loading queue and system signals…</p>}><Overview {...reads} /></Suspense>
-      <Suspense fallback={<p role="status">Loading operator record…</p>}><OperatorRecord metrics={reads.metrics} outbox={reads.outbox} /></Suspense>
-      <Suspense fallback={<p role="status">Loading lifecycle activity…</p>}><RecentActivity result={activity} /></Suspense>
+      <HomeSection label="Loading queue and system signals…"><Overview {...reads} /></HomeSection>
+      <HomeSection label="Loading operator record…"><OperatorRecord metrics={reads.metrics} outbox={reads.outbox} /></HomeSection>
+      <HomeSection label="Loading lifecycle activity…"><RecentActivity result={activity} /></HomeSection>
     </div>
   </div>;
 }

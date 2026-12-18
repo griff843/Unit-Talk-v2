@@ -89,6 +89,8 @@ import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import { processSubmission } from './submission-service.js';
+import { transitionPickLifecycle } from './lifecycle-service.js';
+import { recordPickSettlement } from './settlement-service.js';
 import {
   buildRecapEmbed,
   computeRecapSummary,
@@ -514,9 +516,7 @@ test('postRecapSummary defaults recap posts to discord:recaps', async () => {
       'https://discord.com/api/v10/channels/1300411261854547968/messages',
     );
     assert.ok(result.ok);
-    const recapOutboxRows = await repositories.outbox.listByPickId(
-      result.summary.topPlay.pickId,
-    );
+    const recapOutboxRows = await recapRows(repositories, result.summary.topPlay.pickId);
     assert.equal(recapOutboxRows.length, 1);
     assert.equal(recapOutboxRows[0]?.target, 'discord:recaps');
     assert.equal(recapOutboxRows[0]?.status, 'sent');
@@ -617,7 +617,7 @@ test('postRecapSummary dry run computes recap without posting to Discord', async
     assert.equal(result.ok ? result.postsCount : null, 0);
     assert.equal(result.ok ? result.dryRun : null, true);
     assert.equal(fetchCalled, false);
-    const recapOutboxRows = await repositories.outbox.listByPickId(pickId);
+    const recapOutboxRows = await recapRows(repositories, pickId);
     assert.equal(recapOutboxRows.length, 0);
   } finally {
     if (previousDryRun === undefined) {
@@ -681,12 +681,12 @@ test('postRecapSummary does not enqueue a recap whose topPlay comes from an evid
     assert.equal(result.summary.topPlay.selection, 'Public Over 7.5');
 
     const publicOutboxRows =
-      await repositories.outbox.listByPickId(publicPickId);
+      await recapRows(repositories, publicPickId);
     assert.equal(publicOutboxRows.length, 1);
     assert.equal(publicOutboxRows[0]?.target, 'discord:recaps');
 
     const evidenceOutboxRows =
-      await repositories.outbox.listByPickId(evidencePickId);
+      await recapRows(repositories, evidencePickId);
     assert.equal(evidenceOutboxRows.length, 0);
   } finally {
     if (previousToken === undefined) {
@@ -1128,6 +1128,51 @@ test('computeRecapSummary uses batched pick lookup instead of N+1 queries', asyn
   );
 });
 
+/**
+ * A recap holds only picks that were delivered to a target whose switch is on. These
+ * fixtures go to best-bets with its switch on, so they do not depend on the human-capper
+ * switches; an authorized pick goes to official-picks, whose switches each test sets.
+ */
+async function deliverForRecap(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  pickId: string,
+  target = 'discord:best-bets',
+) {
+  const row = await repositories.outbox.enqueue({
+    pickId,
+    target,
+    payload: {},
+    idempotencyKey: `delivery:${pickId}:${target}`,
+  });
+  await repositories.outbox.markSent(row.id);
+  if (target === 'discord:best-bets') {
+    await repositories.killSwitch!.setKilled({ target: 'best-bets', killed: false, actor: 'test' });
+  }
+}
+
+/** Only the rows a recap filed, not the pick's own delivery. */
+async function recapRows(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  pickId: string,
+) {
+  return (await repositories.outbox.listByPickId(pickId)).filter((row) =>
+    row.idempotency_key?.startsWith('recap:'),
+  );
+}
+
+function changeMetadata(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  pickId: string,
+  extra: Record<string, unknown>,
+) {
+  const { picks } = repositories.picks as unknown as {
+    picks: Map<string, { metadata: Record<string, unknown> }>;
+  };
+  const pick = picks.get(pickId);
+  assert.ok(pick);
+  picks.set(pickId, { ...pick, metadata: { ...pick.metadata, ...extra } });
+}
+
 async function createSettledPick(
   repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
   input: {
@@ -1153,13 +1198,17 @@ async function createSettledPick(
       submittedBy: input.submittedBy,
       metadata: {
         submittedBy: input.submittedBy,
-        ...(input.trackOnly ? { distributionMode: 'track-only' } : {}),
         ...(input.audience === undefined ? {} : { deliveryAuthorization: { audience: input.audience } }),
       },
     },
     repositories,
   );
 
+  await deliverForRecap(repositories, created.pick.id);
+  if (input.trackOnly) {
+    // Set afterwards: the outbox refuses to deliver a pick that is already Track Only.
+    changeMetadata(repositories, created.pick.id, { distributionMode: 'track-only' });
+  }
   await repositories.settlements.record({
     pickId: created.pick.id,
     status: 'settled',
@@ -1387,6 +1436,11 @@ async function settle(
       metadata: { submittedBy: 'griff843', ...extraMetadata },
     },
     repositories,
+  );
+  await deliverForRecap(
+    repositories,
+    created.pick.id,
+    extraMetadata['deliveryAuthorization'] ? 'discord:official-picks' : undefined,
   );
   await repositories.settlements.record({
     pickId: created.pick.id,
@@ -2312,4 +2366,354 @@ test('a dropped changeover window logs its pick count and times, including picks
     assert.equal(dropped[0]!['droppedPicks'], 2);
     assert.ok(!/TAIL-PICK|UNCOVERED-PICK/.test(JSON.stringify(dropped)));
   });
+});
+
+// WORK-2026121526: a recap holds a pick unless it was delivered and that place's switch is on.
+
+const RECAP_AT = at('2026-12-16T16:00:00.000Z');
+
+/** One pick delivered to each target, all settled in the daily window that ends at RECAP_AT. */
+async function recapOf(input: {
+  picks: Array<{
+    name: string;
+    target?: string;
+    result?: 'win' | 'loss' | 'push';
+    authorized?: boolean;
+    recapped?: boolean;
+    unsentTo?: string;
+    trackOnly?: boolean;
+  }>;
+  on: string[];
+  prepare?: (repositories: Repositories, ids: Record<string, string>) => void;
+}) {
+  const repositories = createInMemoryRepositoryBundle();
+  const ids: Record<string, string> = {};
+  for (const pick of input.picks) {
+    const created = await processSubmission(
+      {
+        source: 'api',
+        market: 'points-all-game-ou',
+        selection: pick.name,
+        odds: 100,
+        stakeUnits: 1,
+        submittedBy: 'griff843',
+        metadata: { submittedBy: 'griff843', ...(pick.authorized ? HUMAN_CAPPER_METADATA : {}) },
+      },
+      repositories,
+    );
+    ids[pick.name] = created.pick.id;
+    if (pick.target) await deliverForRecap(repositories, created.pick.id, pick.target);
+    if (pick.recapped) {
+      const recap = await repositories.outbox.enqueue({
+        pickId: created.pick.id,
+        target: 'discord:recaps',
+        payload: {},
+        idempotencyKey: `recap:weekly:discord:recaps:${created.pick.id}`,
+      });
+      recap.created_at = '2099-01-01T00:00:00.000Z';
+      await repositories.outbox.markSent(recap.id);
+    }
+    if (pick.unsentTo) {
+      const unsent = await repositories.outbox.enqueue({
+        pickId: created.pick.id,
+        target: pick.unsentTo,
+        payload: {},
+        idempotencyKey: `unsent:${created.pick.id}`,
+      });
+      unsent.created_at = '2099-01-02T00:00:00.000Z';
+    }
+    if (pick.trackOnly) {
+      changeMetadata(repositories, created.pick.id, { distributionMode: 'track-only' });
+    }
+    await repositories.settlements.record({
+      pickId: created.pick.id,
+      status: 'settled',
+      result: pick.result ?? 'loss',
+      source: 'operator',
+      confidence: 'confirmed',
+      evidenceRef: `test://${pick.name}`,
+      settledBy: 'recap-hold-test',
+      settledAt: '2026-12-16T03:00:00.000Z',
+      payload: {},
+    });
+  }
+  for (const target of ['official-picks', 'human-capper-recaps', 'best-bets', 'canary']) {
+    await repositories.killSwitch!.setKilled({
+      target: target as never,
+      killed: !input.on.includes(target),
+      actor: 'test',
+    });
+  }
+  input.prepare?.(repositories, ids);
+  const lines: Array<Record<string, unknown>> = [];
+  let text = '';
+  await seedRun(repositories, 'daily', '2026-12-15T16:00:00.000Z');
+  await withRecordedDiscord(async (posts) => {
+    resetRecapSchedulerStateForTests();
+    await checkAndPostRecapsForTests(repositories, quietLogger(lines), () => RECAP_AT);
+    text = posts.map((post) => post.text).join('\n');
+  });
+  const run = (await repositories.runs.listByType('recap.post', 100))
+    .map((row) => row.details as Record<string, unknown>)
+    .find((details) => details['windowEndsAt'] === '2026-12-16T16:00:00.000Z');
+  return {
+    shown: input.picks.map((pick) => pick.name).filter((name) => text.includes(name)),
+    outcome: run?.['outcome'],
+    leftOut: run?.['leftOut'],
+    stopped: run?.['excludedByDeliveryStop'],
+    lines,
+  };
+}
+
+const EVERY_SWITCH = ['official-picks', 'human-capper-recaps', 'best-bets'];
+for (const [name, pick, on, reason, outcome] of [
+  ['an unauthorized pick with every switch off', { target: 'discord:best-bets' }, [], 'delivery-switch-engaged', 'skipped_delivery_stop'],
+  ['only other switches on', { target: 'discord:best-bets' }, ['official-picks', 'human-capper-recaps'], 'delivery-switch-engaged', 'skipped_delivery_stop'],
+  ['its own switch on', { target: 'discord:best-bets' }, ['best-bets'], undefined, 'posted'],
+  ['official-picks without authorization, recaps off', { target: 'discord:official-picks' }, ['official-picks'], 'human-capper-recap-stopped', 'skipped_delivery_stop'],
+  ['an authorized pick with both switches on', { target: 'discord:official-picks', authorized: true }, ['official-picks', 'human-capper-recaps'], undefined, 'posted'],
+  ['an authorized pick already in a recap', { target: 'discord:official-picks', authorized: true, recapped: true }, ['official-picks', 'human-capper-recaps'], undefined, 'posted'],
+  ['a pick that was never delivered', {}, EVERY_SWITCH, 'never-delivered', 'no_settled_picks'],
+  ['a pick delivered only to the canary', { target: 'discord:canary' }, [...EVERY_SWITCH, 'canary'], 'canary-delivery', 'no_settled_picks'],
+  ['a pick only waiting to be delivered', { unsentTo: 'discord:best-bets' }, EVERY_SWITCH, 'never-delivered', 'no_settled_picks'],
+  ['a newer delivery that was never sent', { target: 'discord:official-picks', authorized: true, unsentTo: 'discord:best-bets' }, ['official-picks', 'human-capper-recaps'], undefined, 'posted'],
+  ['a target with no switch', { target: 'discord:999999999999999999' }, EVERY_SWITCH, 'delivery-switch-engaged', 'skipped_delivery_stop'],
+  ['a target that is not a Discord one', { target: 'email:members' }, EVERY_SWITCH, 'delivery-target-unknown', 'skipped_delivery_stop'],
+  ['a Track Only pick', { target: 'discord:best-bets', trackOnly: true }, EVERY_SWITCH, 'track-only', 'no_settled_picks'],
+] as const) {
+  test(`WORK-2026121526 recap: ${name}`, async () => {
+    for (const result of ['win', 'loss', 'push'] as const) {
+      const recap = await recapOf({ picks: [{ name: 'PICK-A', ...pick, result }], on: [...on] });
+      assert.deepEqual(recap.shown, reason ? [] : ['PICK-A'], result);
+      assert.equal(recap.outcome, outcome, result);
+      assert.deepEqual(recap.leftOut, reason ? { [reason]: 1 } : undefined, result);
+      assert.equal(recap.stopped, outcome === 'skipped_delivery_stop' ? 1 : undefined, result);
+    }
+  });
+}
+
+test('WORK-2026121526 recap: a held loss leaves the other losses and the numbers alone', async () => {
+  const recap = await recapOf({
+    picks: [
+      { name: 'SHOWN-LOSS', target: 'discord:official-picks', authorized: true },
+      { name: 'SHOWN-WIN', target: 'discord:official-picks', authorized: true, result: 'win' },
+      { name: 'HELD-LOSS', target: 'discord:best-bets' },
+      { name: 'HELD-WIN', target: 'discord:best-bets', result: 'win' },
+    ],
+    on: ['official-picks', 'human-capper-recaps'],
+  });
+  assert.deepEqual(recap.shown, ['SHOWN-LOSS', 'SHOWN-WIN']);
+  assert.equal(recap.outcome, 'posted');
+  assert.deepEqual(recap.leftOut, { 'delivery-switch-engaged': 2 });
+});
+
+test('WORK-2026121526 recap: one unreadable delivery or switch holds only its own pick', async () => {
+  const picks = [
+    { name: 'READABLE', target: 'discord:official-picks', authorized: true },
+    { name: 'UNREADABLE', target: 'discord:best-bets' },
+  ];
+  const delivery = await recapOf({
+    picks,
+    on: EVERY_SWITCH,
+    prepare: (repositories, ids) => {
+      const read = repositories.outbox.listByPickId.bind(repositories.outbox);
+      repositories.outbox.listByPickId = async (pickId) => {
+        if (pickId === ids['UNREADABLE']) throw new Error('invented outage');
+        return read(pickId);
+      };
+    },
+  });
+  assert.deepEqual(delivery.shown, ['READABLE']);
+  assert.deepEqual(delivery.leftOut, { 'delivery-unreadable': 1 });
+
+  const failSwitch = (failing: string[]) => (repositories: Repositories) => {
+    const read = repositories.killSwitch!.isKilled.bind(repositories.killSwitch);
+    repositories.killSwitch!.isKilled = async (target) => {
+      if (failing.includes(target)) throw new Error('invented outage');
+      return read(target);
+    };
+  };
+  const oneSwitch = await recapOf({ picks, on: EVERY_SWITCH, prepare: failSwitch(['best-bets']) });
+  assert.deepEqual(oneSwitch.shown, ['READABLE']);
+  assert.deepEqual(oneSwitch.leftOut, { 'delivery-switch-unreadable': 1 });
+
+  const every = await recapOf({ picks, on: EVERY_SWITCH, prepare: failSwitch(EVERY_SWITCH) });
+  assert.deepEqual(every.shown, []);
+  assert.equal(every.outcome, 'skipped_delivery_stop', 'not recorded as an empty day');
+  assert.deepEqual(every.leftOut, { 'delivery-switch-unreadable': 2 });
+});
+
+test('WORK-2026121526 recap: each switch is read once, so one recap has one answer', async () => {
+  const reads: string[] = [];
+  const recap = await recapOf({
+    picks: Array.from({ length: 12 }, (_, index) => ({
+      name: `PICK-${String(index).padStart(2, '0')}`,
+      target: 'discord:best-bets',
+    })),
+    on: ['best-bets'],
+    prepare: (repositories) => {
+      repositories.killSwitch!.isKilled = async (target) => {
+        reads.push(target);
+        return reads.length > 1;
+      };
+    },
+  });
+  assert.deepEqual(reads, ['best-bets']);
+  assert.equal(recap.shown.length, 12);
+});
+
+test('WORK-2026121526 recap: a corrected pick counts once, with its corrected result', async () => {
+  for (const [first, second, record, units] of [
+    ['win', 'loss', '0-1-0', -1],
+    ['loss', 'win', '1-0-0', 1],
+  ] as const) {
+    const repositories = createInMemoryRepositoryBundle();
+    const { pick } = await processSubmission(
+      { source: 'api', market: 'moneyline', selection: 'CORRECTED', odds: 100, stakeUnits: 1 },
+      repositories,
+    );
+    await transitionPickLifecycle(repositories.picks, pick.id, 'queued', 'test');
+    await transitionPickLifecycle(repositories.picks, pick.id, 'posted', 'test', 'poster');
+    await deliverForRecap(repositories, pick.id);
+    const settleByHand = (result: 'win' | 'loss') =>
+      recordPickSettlement(
+        pick.id,
+        { status: 'settled', result, source: 'operator', confidence: 'confirmed', evidenceRef: 'test://box', settledBy: 'griff843' },
+        repositories,
+      );
+    const original = await settleByHand(first);
+    const correction = await settleByHand(second);
+    assert.equal(correction.settlementRecord.corrects_id, original.settlementRecord.id);
+    const now = Date.now();
+    const summary = await computeRecapSummary('daily', repositories, new Date(now), {
+      startsAt: new Date(now - 60_000).toISOString(),
+      endsAt: new Date(now + 60_000).toISOString(),
+      label: 'test',
+    });
+    assert.equal(summary?.settledCount, 1);
+    assert.equal(summary?.record, record);
+    assert.equal(summary?.netUnits, units);
+  }
+});
+
+test('WORK-2026121526 recap: a correction after the daily posted is not a new pick; the weekly shows the newest result', async () => {
+  const monday = { startsAt: '2026-12-06T16:00:00.000Z', endsAt: '2026-12-07T16:00:00.000Z', label: 'mon' };
+  const tuesday = { startsAt: monday.endsAt, endsAt: '2026-12-08T16:00:00.000Z', label: 'tue' };
+  const week = { startsAt: monday.startsAt, endsAt: '2026-12-13T16:00:00.000Z', label: 'week' };
+  const nextWeek = { startsAt: week.endsAt, endsAt: '2026-12-20T16:00:00.000Z', label: 'next' };
+  for (const [first, second, record, units] of [
+    ['win', 'loss', '0-1-0', -1],
+    ['loss', 'win', '1-0-0', 1],
+  ] as const) {
+    const repositories = createInMemoryRepositoryBundle();
+    const { pick } = await processSubmission(
+      { source: 'api', market: 'moneyline', selection: 'LATE', odds: 100, stakeUnits: 1 },
+      repositories,
+    );
+    await deliverForRecap(repositories, pick.id);
+    const row = (
+      settledAt: string,
+      result: 'win' | 'loss' | 'void' | null,
+      correctsId?: string,
+    ) =>
+      repositories.settlements.record({
+        pickId: pick.id,
+        status: result ? 'settled' : 'manual_review',
+        result,
+        source: 'operator',
+        confidence: 'confirmed',
+        evidenceRef: 'test://box',
+        ...(result ? {} : { reviewReason: 'unclear' }),
+        settledBy: 'griff843',
+        settledAt,
+        ...(correctsId ? { correctsId } : {}),
+        payload: {},
+      });
+    const recap = async (window: typeof monday) => {
+      const exclusions: { deliveryStop: number; leftOut?: Record<string, number> } = { deliveryStop: 0 };
+      const summary = await computeRecapSummary('daily', repositories, new Date(window.endsAt), window, exclusions);
+      return { record: summary?.record, units: summary?.netUnits, leftOut: exclusions.leftOut };
+    };
+    // The result follows a review, so its row also points at an older one.
+    const review = await row('2026-12-06T18:00:00.000Z', null);
+    const original = await row('2026-12-07T01:00:00.000Z', first, review.id);
+    assert.equal((await recap(monday)).units, units * -1);
+
+    const correction = await row('2026-12-07T20:00:00.000Z', second, original.id);
+    assert.deepEqual(await recap(tuesday), {
+      record: undefined, units: undefined, leftOut: { 'earlier-recap': 1 },
+    });
+    assert.deepEqual(await recap(week), { record, units, leftOut: undefined });
+
+    // Corrected again after the week closed: that week shows the newest, the next omits it.
+    const late = await row('2026-12-14T20:00:00.000Z', first, correction.id);
+    assert.equal((await recap(week)).units, units * -1);
+    assert.deepEqual((await recap(nextWeek)).leftOut, { 'earlier-recap': 1 });
+
+    // Corrected to no result: it is no longer a win or a loss anywhere.
+    await row('2026-12-15T20:00:00.000Z', 'void', late.id);
+    assert.deepEqual((await recap(week)).leftOut, { 'no-final-result': 1 });
+
+    repositories.settlements.listByPick = async () => {
+      throw new Error('read failed');
+    };
+    await row('2026-12-16T20:00:00.000Z', second, late.id);
+    assert.deepEqual((await recap(nextWeek)).leftOut, { 'settlement-history-unreadable': 1 });
+  }
+});
+
+test('WORK-2026121526 recap: at the changeover, a pick held by its own switch does not drop the others', async () => {
+  const repositories = await changeoverDaily();
+  await settle(repositories, 'HELD-PICK', '2026-12-16T03:00:00.000Z');
+  await setSwitches(repositories, false);
+  await repositories.killSwitch!.setKilled({ target: 'best-bets', killed: true, actor: 'test' });
+  await withRecordedDiscord(async (posts) => {
+    await checkForMissedRecapsForTests(repositories, quietLogger(), () => DEPLOY);
+    await runTicks(repositories, '2026-12-17T15:58:00.000Z', '2026-12-17T16:02:00.000Z');
+    assert.equal(posts.length, 1);
+    assert.ok(posts[0]!.text.includes('TAIL-PICK'));
+    assert.ok(posts[0]!.text.includes('NEW-PICK'));
+    assert.ok(!posts[0]!.text.includes('HELD-PICK'));
+  });
+});
+
+test('WORK-2026121526 recap: whatever order a pick is corrected in, one daily shows it and no second one does', async () => {
+  const times = ['2026-12-06T18:00:00.000Z', '2026-12-06T20:00:00.000Z', '2026-12-07T18:00:00.000Z', '2026-12-08T18:00:00.000Z'];
+  const ends = ['2026-12-07T16:00:00.000Z', '2026-12-08T16:00:00.000Z', '2026-12-09T16:00:00.000Z'];
+  const results = ['win', 'loss', 'void'] as const;
+  for (let order = 0; order < results.length ** times.length; order += 1) {
+    const sequence = times.map((_, index) => results[Math.floor(order / 3 ** index) % 3]!);
+    const repositories = createInMemoryRepositoryBundle();
+    const { pick } = await processSubmission(
+      { source: 'api', market: 'moneyline', selection: 'ORDER', odds: 100, stakeUnits: 1 },
+      repositories,
+    );
+    await deliverForRecap(repositories, pick.id);
+    let previous: string | undefined;
+    let next = 0;
+    const shown: string[] = [];
+    const due: string[] = [];
+    for (const end of ends) {
+      for (; next < times.length && times[next]! < end; next += 1) {
+        const row = await repositories.settlements.record({
+          pickId: pick.id,
+          status: 'settled',
+          result: sequence[next]!,
+          source: 'operator',
+          confidence: 'confirmed',
+          evidenceRef: 'test://box',
+          settledBy: 'griff843',
+          settledAt: times[next]!,
+          ...(previous ? { correctsId: previous } : {}),
+          payload: {},
+        });
+        previous = row.id;
+      }
+      const result = sequence[next - 1]!;
+      if (result !== 'void') due.push(result);
+      const summary = await computeRecapSummary('daily', repositories, new Date(end));
+      if (summary) shown.push(summary.picks[0]!.result);
+    }
+    assert.deepEqual(shown, due.slice(0, 1), sequence.join(' '));
+  }
 });
