@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026102202",
+  "lane_type": "delivery-ui",
+  "executor": "codex-cli",
+  "tier": "T2",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/control__work-2026102202/.out/worktrees/codex__work-2026102202-vip-checkout-cta-gated",
+  "branch": "codex/work-2026102202-vip-checkout-cta-gated",
+  "base_branch": "main",
+  "commit_sha": "840a292597339885d44d58cd60d18bd5f56f8010",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1772",
+  "files_changed": [],
+  "file_scope_lock": [
+    "apps/web/src/app/pricing/page.tsx",
+    "apps/web/src/components/CTAButton.tsx",
+    "apps/web/src/components/PlanCard.tsx",
+    "apps/web/src/components/PricingTable.tsx",
+    "apps/web/src/lib/site-config.test.ts",
+    "apps/web/src/lib/site-config.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026102202/diff-summary.md",
+    "docs/06_status/proof/WORK-2026102202/evidence.json",
+    "docs/06_status/proof/WORK-2026102202/verification.md",
+    "docs/06_status/proof/WORK-2026102202/model-routing.json"
+  ],
+  "status": "done",
+  "started_at": "2026-10-22T09:36:07.221Z",
+  "heartbeat_at": "2026-12-07T16:15:11.622Z",
+  "closed_at": "2026-12-07T16:15:11.622Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026102202-vip-checkout-cta-gated.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-07T16:15:07.644Z",
+      "verdict": "pass",
+      "merge_sha": "840a292597339885d44d58cd60d18bd5f56f8010",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-sol-medium",
+    "model": "gpt-5.6-sol",
+    "reasoning_effort": "medium",
+    "selected_by": "three-brain",
+    "policy_version": "2.0.0"
+  },
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/control__work-2026102202/.out/worktrees/codex__work-2026102202-vip-checkout-cta-gated",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

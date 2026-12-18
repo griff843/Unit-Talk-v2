@@ -87,6 +87,8 @@ export interface EntityResolutionTimings {
   concurrency: number;
   events: number;
   teamLinks: number;
+  /** Feed teams with no single catalog team carrying their feed id. Never linked by name (WORK-2026121512). */
+  teamLinksUnmatched: number;
   players: number;
   eventParticipants: number;
   errors: number;
@@ -94,11 +96,20 @@ export interface EntityResolutionTimings {
   transientRetryCount: number;
 }
 
+/** What a poll showed about the feed's team ids and our catalog. (WORK-2026121511) */
+export interface TeamIdReport {
+  /** Feed team ids our catalog has. */
+  matched: string[];
+  /** Feed team ids our catalog does not have, with the feed's name for each. */
+  unmatched: Record<string, string>;
+}
+
 export interface EntityResolutionSummary {
   resolvedEventsCount: number;
   resolvedParticipantsCount: number;
   /** Present when entity resolution actually ran; omitted on skip/default paths. */
   timings?: EntityResolutionTimings;
+  teams?: TeamIdReport;
 }
 
 export async function resolveSgoEntities(
@@ -112,6 +123,7 @@ export async function resolveSgoEntities(
   const resolvedEventIds = new Set<string>();
   const resolvedParticipantIds = new Set<string>();
   const teamCache = new Map<string, ParticipantRow[]>();
+  const teams: TeamIdReport = { matched: [], unmatched: {} };
   const concurrency = resolveEntityConcurrency(options);
   const upsertAttempts = resolveEntityUpsertAttempts(options);
 
@@ -125,6 +137,7 @@ export async function resolveSgoEntities(
     eventParticipantMs: 0,
     events: 0,
     teamLinks: 0,
+    teamLinksUnmatched: 0,
     players: 0,
     eventParticipants: 0,
     errors: 0,
@@ -187,6 +200,12 @@ export async function resolveSgoEntities(
         options,
       );
       t.eventParticipants += linkedEventParticipants;
+      if (team && linkedEventParticipants === 0) {
+        t.teamLinksUnmatched += 1;
+        teams.unmatched[team.teamId?.trim() || `no id for ${team.displayName}`] = team.displayName;
+      } else if (team?.teamId) {
+        teams.matched.push(team.teamId.trim());
+      }
     }
     t.teamLinkMs += performance.now() - teamLinkStart;
 
@@ -269,6 +288,7 @@ export async function resolveSgoEntities(
   return {
     resolvedEventsCount: resolvedEventIds.size,
     resolvedParticipantsCount: resolvedParticipantIds.size,
+    teams,
     timings: {
       totalMs: Math.round(performance.now() - startedAt),
       eventUpsertMs: Math.round(t.eventUpsertMs),
@@ -278,6 +298,7 @@ export async function resolveSgoEntities(
       concurrency,
       events: t.events,
       teamLinks: t.teamLinks,
+      teamLinksUnmatched: t.teamLinksUnmatched,
       players: t.players,
       eventParticipants: t.eventParticipants,
       errors: t.errors,
@@ -309,13 +330,20 @@ async function linkResolvedTeam(
   }
 
   const existingTeams = await getTeamsForSport(sportId, repositories, teamCache);
-  const match = existingTeams.find(
-    (row) => namesMatch(row.display_name, team.displayName),
-  );
+  // WORK-2026121512: the feed's own team id is the only identity. Matching on how a
+  // name ends never linked "Philadelphia 76ers" to "Sixers", and linked "Charlotte
+  // Hornets" to the Nets whenever the Nets loaded first. No id match means no link:
+  // a pick left open is recoverable, a result credited to the wrong team is not.
+  const teamId = team.teamId?.trim();
+  const matches = teamId
+    ? existingTeams.filter((row) => row.external_id === teamId)
+    : [];
+  const match = matches.length === 1 ? matches[0] : undefined;
 
   if (!match) {
     options.logger?.warn?.(
-      `Unable to match team "${team.displayName}" for sport ${sportId}; skipping team link`,
+      `Unable to match team "${team.displayName}" (feed id ${teamId || 'none'}, ` +
+        `${matches.length} catalog matches) for sport ${sportId}; skipping team link`,
     );
     return 0;
   }
@@ -348,20 +376,6 @@ function normalizeSportId(value: string | null) {
   return value ? value.toUpperCase() : null;
 }
 
-function normalizeName(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
-function namesMatch(left: string, right: string) {
-  const normalizedLeft = normalizeName(left);
-  const normalizedRight = normalizeName(right);
-  return (
-    normalizedLeft === normalizedRight ||
-    normalizedLeft.endsWith(normalizedRight) ||
-    normalizedRight.endsWith(normalizedLeft)
-  );
-}
-
 function isReservedSideParticipantId(value: string) {
   const normalized = value.trim().toLowerCase();
   return /^(player[-_])?(home|away)$/.test(normalized);
@@ -370,6 +384,16 @@ function isReservedSideParticipantId(value: string) {
 export function mapSGOStatus(status: SGOEventStatus | null | undefined) {
   if (!status) {
     return 'scheduled';
+  }
+  // WORK-2026121512: checked before `finalized`, so a cancelled game that the feed
+  // also marks final can never open the results gate.
+  if (status.cancelled) {
+    return 'cancelled';
+  }
+  // Also before `finalized`: a game that never started has no result to settle on. The
+  // event store keeps `postponed` until the game is played and final.
+  if (status.delayed && !status.started) {
+    return 'postponed';
   }
   // SGO uses status.finalized (not status.completed) as the authoritative completion signal.
   // status.completed is unreliable — SGO does not set it consistently across all event types

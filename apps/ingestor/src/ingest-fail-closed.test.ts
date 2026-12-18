@@ -15,7 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 
@@ -26,12 +26,18 @@ import { collectConfiguredSgoApiKeyCandidates } from './sgo-key-manager.js';
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, '../../..');
 const startupEntry = resolve(currentDir, 'index.ts');
-const tsxBin = resolve(repoRoot, 'node_modules/.bin/tsx');
+// tsx's CLI entry, run under this Node binary: `node_modules/.bin/tsx` is a
+// shell shim that spawnSync cannot start on Windows.
+const tsxCli = resolve(repoRoot, 'node_modules/tsx/dist/cli.mjs');
 
 interface StartupProbeOptions {
   autorun: boolean;
   oddsApiKey?: string | undefined;
 }
+
+// The probe's own timer never holds the process open, so this exit code appears
+// only when the ingestor itself is still up.
+const STILL_UP = 42;
 
 function runStartupProbe(options: StartupProbeOptions) {
   const probeDir = mkdtempSync(join(tmpdir(), 'utv2-ingestor-startup-'));
@@ -48,13 +54,14 @@ function runStartupProbe(options: StartupProbeOptions) {
           'x-requests-last': '1'
         }
       });
-      await import(${JSON.stringify(startupEntry)});
+      await import(${JSON.stringify(pathToFileURL(startupEntry).href)});
+      ${options.autorun ? '' : `setTimeout(() => process.exit(${STILL_UP}), 2_000).unref();`}
     `,
     'utf8',
   );
 
   try {
-    return spawnSync(tsxBin, [runnerPath], {
+    return spawnSync(process.execPath, [tsxCli, runnerPath], {
       cwd: repoRoot,
       encoding: 'utf8',
       timeout: 10_000,
@@ -163,10 +170,10 @@ test('startup preserves Odds API-only autorun mode', () => {
   assert.match(result.stdout, /"oddsApi": "configured"/);
 });
 
-test('startup summary does not exit fatally when non-autorun has no SGO key', () => {
+test('startup stays up, without a fatal error, when non-autorun has no SGO key', () => {
   const result = runStartupProbe({ autorun: false });
 
-  assert.equal(result.status, 0, `stderr=${result.stderr}\nstdout=${result.stdout}`);
+  assert.equal(result.status, STILL_UP, `stderr=${result.stderr}\nstdout=${result.stdout}`);
   assert.doesNotMatch(result.stderr, /startup_provider_missing/);
   assert.doesNotMatch(result.stderr, /"status": "fatal"/);
   assert.match(result.stdout, /"autorun": false/);

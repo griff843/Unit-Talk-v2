@@ -12,6 +12,26 @@ export const pickSources = [
 
 export type PickSource = (typeof pickSources)[number];
 
+/**
+ * The size of a pick a person submits: 1 to 5 units in half steps (owner
+ * decision, 2026-12-16). Stated once, here; Smart Form, the API and Discord
+ * `/pick` all read it. It applies to new submissions only. Saved picks keep
+ * their own size, and system sources are sized separately.
+ */
+export const PICK_UNITS_MIN = 1;
+export const PICK_UNITS_MAX = 5;
+export const PICK_UNITS_STEP = 0.5;
+export const PICK_UNITS_RULE = `between ${PICK_UNITS_MIN} and ${PICK_UNITS_MAX}, in steps of ${PICK_UNITS_STEP}`;
+
+export function isValidPickUnits(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    value >= PICK_UNITS_MIN &&
+    value <= PICK_UNITS_MAX &&
+    Number.isInteger(value / PICK_UNITS_STEP)
+  );
+}
+
 export interface SubmissionPayload {
   source: PickSource;
   submittedBy?: string | undefined;

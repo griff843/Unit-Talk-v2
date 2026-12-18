@@ -44,6 +44,18 @@ function mlbHangsOthersEmpty(hang: typeof fetch): typeof fetch {
   }) as typeof fetch;
 }
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { after } from 'node:test';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
+
 test('FIX #1: a transient cycle-level DB failure does not kill the daemon loop (UTV2-1284)', async () => {
   const repositories = createInMemoryIngestorRepositoryBundle();
   // Simulate the 521 outage: the cycle-level "list started events" call throws.
@@ -230,4 +242,36 @@ test('UTV2-1286: a true no-progress wedge still trips the watchdog', () => {
     false,
     'watchdog must not trip before the threshold is exceeded',
   );
+});
+
+test('finalized repoll: started games not yet final are retried, postponed ones included (WORK-2026121518)', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const started = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  const beforeLookback = new Date(Date.now() - 72 * 3_600_000).toISOString();
+  for (const [externalId, status, startsAt] of [
+    ['evt-scheduled', 'scheduled', started],
+    ['evt-in-progress', 'in_progress', started],
+    ['evt-postponed', 'postponed', started],
+    ['evt-postponed-old', 'postponed', beforeLookback],
+    ['evt-cancelled', 'cancelled', started],
+    ['evt-completed', 'completed', started],
+  ] as const) {
+    await repositories.events.upsertByExternalId({
+      externalId, sportId: 'NBA', eventName: externalId, eventDate: startsAt.slice(0, 10), status,
+      metadata: { starts_at: startsAt },
+    });
+  }
+  const retried: string[] = [];
+  await runIngestorCycles({
+    repositories,
+    leagues: ['NBA'],
+    apiKey: 'test-key',
+    maxCycles: 1,
+    sleep: async () => undefined,
+    fetchImpl: (async (input: string) => {
+      retried.push(...(new URL(input).searchParams.get('eventIDs') ?? new URL(input).searchParams.get('eventID') ?? '').split(',').filter(Boolean));
+      return new Response(JSON.stringify({ data: [] }));
+    }) as unknown as typeof fetch,
+  });
+  assert.deepEqual([...new Set(retried)].sort(), ['evt-in-progress', 'evt-postponed', 'evt-scheduled']);
 });

@@ -34,7 +34,7 @@ import {
   createDatabaseClientFromConnection,
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
-  isApprovedStagingTarget,
+  isApprovedLiveProofTarget,
 } from '@unit-talk/db';
 import { observeSettlementRecap } from './settlement-recap-observation.js';
 
@@ -59,7 +59,7 @@ test(
   async () => {
     const env = loadEnvironment();
     assert.equal(
-      isApprovedStagingTarget(env.SUPABASE_URL),
+      isApprovedLiveProofTarget(env.SUPABASE_URL, process.env),
       true,
       'Recap persistence proof requires the approved staging project',
     );

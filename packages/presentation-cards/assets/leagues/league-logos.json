@@ -1,0 +1,102 @@
+{
+  "mlb": {
+    "source": "https://a.espncdn.com/i/teamlogos/leagues/500-dark/mlb.png",
+    "fetched_at": "2026-12-12T16:38:55.375Z",
+    "raw": "500x500",
+    "raw_sha256": "317a71f14a6a79579be04cbf60b7947f8a23f0654b4c721de956603ee0424fb7",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "7107f74482a549f496fb084896ace9021267aa79754833524392b4853b0b5b41",
+    "bytes": 9985,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "mls": {
+    "source": "https://a.espncdn.com/i/teamlogos/leagues/500/mls.png",
+    "fetched_at": "2026-12-12T16:38:55.402Z",
+    "raw": "500x500",
+    "raw_sha256": "fd39d0f7b5b2baae25dbba278f4387793d79458b0ae6d659e33539bb959239f2",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "7c85017998a59c8543b18638fd6aa6e854d0c3bb260de4805e858281d0bef4d2",
+    "bytes": 34233,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "nba": {
+    "source": "https://a.espncdn.com/i/teamlogos/leagues/500-dark/nba.png",
+    "fetched_at": "2026-12-12T16:38:55.424Z",
+    "raw": "500x500",
+    "raw_sha256": "733670d77ad1e7178d1a2003a12e4ae303855d19490f27142c10b2f5e3dc88b4",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "16049faa2a719ff50bbefe4561c3db63a912dfb9383b7c988bc0c26608accbcb",
+    "bytes": 14589,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "ncaab": {
+    "source": "https://a.espncdn.com/redesign/assets/img/icons/NCAASports_MensBasketball.png",
+    "fetched_at": "2026-12-12T16:38:55.449Z",
+    "raw": "500x500",
+    "raw_sha256": "1b92140ccbca8bcfd60a7fe16b1b762cfdc76e342b2e66196ef34992b1598eab",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "128033a5f42f89b3ba69eff7a2b25364e6eefb1d0ad11744f73398cc5a8b2c13",
+    "bytes": 19478,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "ncaaf": {
+    "source": "https://a.espncdn.com/redesign/assets/img/icons/NCAASports_Football.png",
+    "fetched_at": "2026-12-12T16:38:55.472Z",
+    "raw": "500x500",
+    "raw_sha256": "6032e46fe4fad14c521c96bc45b52484a035c93f05c182bf9d778c6cf8c81fbe",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "7da95bed2fac5586e3668ea5f32cd8f16a406f53ee20c1071ba723954c9da207",
+    "bytes": 18596,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "nfl": {
+    "source": "https://a.espncdn.com/i/teamlogos/leagues/500-dark/nfl.png",
+    "fetched_at": "2026-12-12T16:38:55.495Z",
+    "raw": "500x500",
+    "raw_sha256": "157d650499e298d592a1191de76d7071393d927086c10b57a4c68c8c62ff7276",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "1d98738943b26ffecc99bc7cf9f9f998f26d56a994e6e7ffb000446659cd0d02",
+    "bytes": 23022,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "nhl": {
+    "source": "https://a.espncdn.com/i/teamlogos/leagues/500-dark/nhl.png",
+    "fetched_at": "2026-12-12T16:38:55.525Z",
+    "raw": "500x500",
+    "raw_sha256": "18995deb5b726f87e58163159de8bfc383129cd29c3056c641082cf914e40586",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "1f66bc0bd2f670ce7692ad4dd44313e75c9e5767e97149850aba11c570955e00",
+    "bytes": 45092,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "pfl": {
+    "source": "https://a.espncdn.com/i/teamlogos/leagues/500-dark/pfl.png",
+    "fetched_at": "2026-12-12T16:38:55.545Z",
+    "raw": "500x500",
+    "raw_sha256": "ad07553db789d84ac26853db25f613ba61428eb78ee79fe7ea61f82864d770a3",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "e2894e05677c9815fd961e06fc324e02367c8b8e865a24fc355c62b67aa74768",
+    "bytes": 3365,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "ufc": {
+    "source": "https://a.espncdn.com/i/teamlogos/leagues/500/ufc.png",
+    "fetched_at": "2026-12-12T16:38:55.570Z",
+    "raw": "500x500",
+    "raw_sha256": "8dc29d120b929316049310c3109b7633638b26829a747bbde6a2e290df611d50",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "73b9f2c1e5988335f4067503c6ff8e62fea15a439889fcb47941e1926ee63daa",
+    "bytes": 7084,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  },
+  "wnba": {
+    "source": "https://a.espncdn.com/i/teamlogos/leagues/500-dark/wnba.png",
+    "fetched_at": "2026-12-12T16:38:55.611Z",
+    "raw": "500x500",
+    "raw_sha256": "c51cd7bb1d230428db50c95c4ba401c4862c191fd8fb3fa2aa18de755a49f9c1",
+    "cached": "256x256 trimmed, transparent",
+    "cached_sha256": "4a549d76649e67066b81c16a6770d5694eb40bb5cf7441a73e2cbe7d867f0ee2",
+    "bytes": 7951,
+    "rights": "owner-accepted: private-server use, 2026-12-12"
+  }
+}

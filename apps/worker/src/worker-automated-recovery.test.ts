@@ -320,3 +320,59 @@ test('auto_recovered event includes exceptionClass for replay reconstruction', a
   const p = recovered[0]?.payload as Record<string, unknown>;
   assert.equal(p['exceptionClass'], RECOVERY_EXCEPTION_CLASSES.NETWORK_RESET);
 });
+// ---- WORK-2026121113: the sweep is scoped to the worker's own targets -------------------
+
+test('sweep scoped to targets resets only rows on those targets', async () => {
+  const repos = makeRepos();
+  const outbox = repos.outbox as InMemoryOutboxRepository;
+  const canary = makeRow({ target: 'discord:canary', last_error: 'fetch failed' });
+  const bestBets = makeRow({ target: 'discord:best-bets', last_error: 'fetch failed' });
+  const official = makeRow({ target: 'discord:official-picks', status: 'dead_letter', last_error: 'ECONNRESET' });
+  outbox['entries'].push(canary, bestBets, official);
+
+  const result = await runAutoRecoverySweep(repos, randomUUID(), () => true, ['discord:canary']);
+
+  assert.equal(result.recovered, 1);
+  const statusOf = (id: string) => outbox['entries'].find((e) => e.id === id)?.status;
+  assert.equal(statusOf(canary.id), 'pending');
+  assert.equal(statusOf(bestBets.id), 'failed', 'a row on another target must not be reset');
+  assert.equal(statusOf(official.id), 'dead_letter', 'a row on another target must not be reset');
+});
+
+test('sweep scoped to an empty target list resets nothing', async () => {
+  const repos = makeRepos();
+  const outbox = repos.outbox as InMemoryOutboxRepository;
+  const row = makeRow({ target: 'discord:canary', last_error: 'fetch failed' });
+  outbox['entries'].push(row);
+
+  const result = await runAutoRecoverySweep(repos, randomUUID(), () => true, []);
+
+  assert.equal(result.recovered, 0);
+  assert.equal(outbox['entries'].find((e) => e.id === row.id)?.status, 'failed');
+});
+
+test('sweep without targets keeps the unscoped behaviour for existing callers', async () => {
+  const repos = makeRepos();
+  const outbox = repos.outbox as InMemoryOutboxRepository;
+  outbox['entries'].push(
+    makeRow({ target: 'discord:canary', last_error: 'fetch failed' }),
+    makeRow({ target: 'discord:best-bets', last_error: 'fetch failed' }),
+  );
+
+  const result = await runAutoRecoverySweep(repos, randomUUID(), () => true);
+
+  assert.equal(result.recovered, 2);
+});
+
+test('InMemoryOutboxRepository.listForAutoRecovery filters by target before applying the limit', async () => {
+  const outbox = new InMemoryOutboxRepository();
+  for (let i = 0; i < 5; i += 1) {
+    outbox['entries'].push(makeRow({ target: 'discord:best-bets', last_error: 'fetch failed' }));
+  }
+  const canary = makeRow({ target: 'discord:canary', last_error: 'fetch failed' });
+  outbox['entries'].push(canary);
+
+  const rows = await outbox.listForAutoRecovery(MAX_AUTO_RECOVERY_ATTEMPTS, 2, ['discord:canary']);
+
+  assert.deepEqual(rows.map((r) => r.id), [canary.id]);
+});

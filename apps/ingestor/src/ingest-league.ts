@@ -1,3 +1,4 @@
+import { SgoBudgetError, type SgoUsageBudget } from './sgo-usage-budget.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
 import {
   CircuitBreaker,
@@ -43,10 +44,14 @@ import type {
 } from './provider-offer-replay.js';
 import { resolveAndInsertResults } from './results-resolver.js';
 import {
+  createEmptyLineDrops,
+  describeExcessiveLineDrops,
   fetchAndPairSGOProps,
+  mergeLineDrops,
   type SGOFetchOptions,
   type SGOFetchResult,
 } from './sgo-fetcher.js';
+import type { LineDropAlerter } from './line-drop-alerter.js';
 import { normalizeSGOPairedProp } from './sgo-normalizer.js';
 import {
   chunkEventIds,
@@ -122,6 +127,10 @@ export interface IngestLeagueOptions {
    * hanging. (UTV2-1280)
    */
   signal?: AbortSignal;
+  /** Required for live SGO requests. (WORK-2026121119) */
+  sgoBudget?: SgoUsageBudget;
+  /** Tells a person when a book starts or stops losing prices. Never awaited. (WORK-2026121522) */
+  lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
 }
 
 export interface IngestQuotaSummary {
@@ -231,6 +240,17 @@ export async function ingestLeague(
     }
   };
 
+  let sgoFailed = false;
+  const callSgo = async <R>(breaker: CircuitBreaker<R>, work: () => Promise<R>): Promise<R> => {
+    try {
+      return await breaker.call(work);
+    } catch (error) {
+      // Our own refusal says nothing about whether SGO has recovered.
+      sgoFailed ||= !(error instanceof SgoBudgetError);
+      throw error;
+    }
+  };
+
   try {
     options.quarantineRegistry?.assertAvailable('sgo');
 
@@ -264,6 +284,7 @@ export async function ingestLeague(
         ...(options.providerEventIds
           ? { providerEventIds: options.providerEventIds }
           : {}),
+        ...(options.sgoBudget ? { budget: options.sgoBudget } : {}),
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         ...(options.sleep ? { sleep: options.sleep } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
@@ -287,7 +308,7 @@ export async function ingestLeague(
           createEmptyFetchResult(snapshotAt),
           options.circuitBreaker,
         );
-      const gameLineResult = await oddsCb.call(gameLineFetchFn);
+      const gameLineResult = await callSgo(oddsCb, gameLineFetchFn);
 
       // Player-prop fetch (UTV2-1275 Wave 1): a SEPARATE request using PLAYER_ID
       // oddID patterns, never Pinnacle-only (Pinnacle carries no player props),
@@ -325,7 +346,7 @@ export async function ingestLeague(
               playerPropOddIdPatterns: propPatterns,
               includeOpenCloseOdds: true,
             });
-          const batchResult = await oddsCb.call(propFetchFn);
+          const batchResult = await callSgo(oddsCb, propFetchFn);
           propResult = propResult
             ? mergeSgoFetchResults(propResult, batchResult)
             : batchResult;
@@ -473,18 +494,35 @@ export async function ingestLeague(
         ).filter(
           (offer): offer is NonNullable<typeof offer> => offer !== null,
         );
+        const combinationKeyOf = (offer: (typeof normalizedCandidates)[number]) =>
+          buildSgoCombinationKey({
+            providerKey: offer.providerKey,
+            providerEventId: offer.providerEventId,
+            providerMarketKey: offer.providerMarketKey,
+            providerParticipantId: offer.providerParticipantId,
+            bookmakerKey: offer.bookmakerKey,
+          });
+        // Combinations for which the provider sent an explicit open price in
+        // this batch. The explicit open is the opener; no other row of the
+        // same combination may be inferred as one. (Issue #1936)
+        const explicitOpenCombinations = new Set<string>();
+        for (const offer of normalizedCandidates) {
+          if (offer.isOpening) {
+            explicitOpenCombinations.add(combinationKeyOf(offer));
+          }
+        }
         return mapCooperatively(
           normalizedCandidates,
           (offer) => {
-            const combinationKey = buildSgoCombinationKey({
-              providerKey: offer.providerKey,
-              providerEventId: offer.providerEventId,
-              providerMarketKey: offer.providerMarketKey,
-              providerParticipantId: offer.providerParticipantId,
-              bookmakerKey: offer.bookmakerKey,
+            const combinationKey = combinationKeyOf(offer);
+            const isOpening = resolveSgoOpeningFlag({
+              explicitOpening: offer.isOpening,
+              isClosing: offer.isClosing,
+              historical: options.historical ?? false,
+              hasExplicitOpenInBatch:
+                explicitOpenCombinations.has(combinationKey),
+              alreadySeen: seenCombinations.has(combinationKey),
             });
-            const isOpening =
-              offer.isOpening || !seenCombinations.has(combinationKey);
             seenCombinations.add(combinationKey);
             return {
               ...offer,
@@ -500,6 +538,14 @@ export async function ingestLeague(
           summarizeReplayMarkets(normalized),
         );
       }
+      const lineDropWarning = describeExcessiveLineDrops(fetched.lineDrops);
+      options.logger?.info?.(
+        `[ingestor] price-lines sgo/${league}: ${JSON.stringify(fetched.lineDrops)}`,
+      );
+      if (lineDropWarning) {
+        options.logger?.warn?.(`[ingestor] sgo/${league}: ${lineDropWarning}`);
+      }
+      options.lineDropAlerter?.observe(league, fetched.lineDrops, resolved.teams);
       if (normalized.length === 0) {
         const zeroOffersFailure = createZeroOffersFailure('sgo', league);
         await repositories.providerOffers.upsertCycleStatus({
@@ -514,8 +560,11 @@ export async function ingestLeague(
           failureScope: zeroOffersFailure.scope,
           affectedProviderKey: zeroOffersFailure.affectedProviderKey,
           affectedSportKey: zeroOffersFailure.affectedSportKey,
-          lastError: zeroOffersFailure.message,
+          lastError: lineDropWarning
+            ? `${zeroOffersFailure.message}. ${lineDropWarning}`
+            : zeroOffersFailure.message,
           metadata: {
+            lineDrops: fetched.lineDrops,
             providerOfferStagingMode,
             pairedCount: fetched.pairedProps.length,
             normalizedCount,
@@ -539,15 +588,15 @@ export async function ingestLeague(
           snapshotAt,
           maxAgeMs: providerOfferFreshnessMaxAgeMs,
         });
-        const partialFailure =
-          fetched.pairedProps.length !== normalized.length
-            ? createPartialMarketFailure(
-                'sgo',
-                league,
-                null,
-                `Normalization skipped ${fetched.pairedProps.length - normalized.length} provider offer row(s)`,
-              )
-            : null;
+        // Also recorded as a cycle failure, which the scheduled ingestor alert check raises.
+        const partialFailureMessage =
+          lineDropWarning ??
+          (fetched.pairedProps.length !== normalized.length
+            ? `Normalization skipped ${fetched.pairedProps.length - normalized.length} provider offer row(s)`
+            : null);
+        const partialFailure = partialFailureMessage
+          ? createPartialMarketFailure('sgo', league, null, partialFailureMessage)
+          : null;
         const staleFailure =
           freshness.status !== 'fresh'
             ? createStaleAfterCycleFailure(
@@ -585,6 +634,7 @@ export async function ingestLeague(
             null,
           metadata: {
             directWrite: true,
+            lineDrops: fetched.lineDrops,
             providerOfferStagingMode,
             dbPolicy: providerDbWritePolicy,
             archivePolicy: providerPayloadArchivePolicy,
@@ -677,6 +727,7 @@ export async function ingestLeague(
           ...(options.resultsMaxFetchMs !== undefined
             ? { maxFetchMs: options.resultsMaxFetchMs }
             : {}),
+          ...(options.sgoBudget ? { budget: options.sgoBudget } : {}),
           ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
           ...(options.sleep ? { sleep: options.sleep } : {}),
           ...(options.signal ? { signal: options.signal } : {}),
@@ -692,7 +743,7 @@ export async function ingestLeague(
           emptyResults,
           options.circuitBreaker,
         );
-      fetchedResults = await timePhase('resultsFetch', () => resultsCb.call(resultsFetchFn));
+      fetchedResults = await timePhase('resultsFetch', () => callSgo(resultsCb, resultsFetchFn));
       try {
         await archiveRawProviderPayload({
           providerKey: 'sgo',
@@ -718,6 +769,11 @@ export async function ingestLeague(
       }
     }
 
+    if (options.quarantineRegistry?.isRecovering('sgo')) {
+      // Every SGO fetch this league needed has worked.
+      options.quarantineRegistry.release('sgo', 'recovered');
+    }
+
     const completedResultEvents = fetchedResults.results
       .map((result) => result.resolvedEvent)
       .filter(
@@ -728,7 +784,7 @@ export async function ingestLeague(
         > => event !== null,
       );
 
-    const resultResolved =
+    const resultResolved: EntityResolutionSummary =
       completedResultEvents.length > 0
         ? await resolveSgoEntities(completedResultEvents, repositories, {
             ...(options.logger ? { logger: options.logger } : {}),
@@ -753,6 +809,7 @@ export async function ingestLeague(
           skippedResults: 0,
           skippedEventNotFound: 0,
           skippedEventNotCompleted: 0,
+          eventsHeldForTeams: [],
           errors: 0,
           phaseTimings: {
             resultsEventLookup: 0,
@@ -768,6 +825,17 @@ export async function ingestLeague(
             options.logger,
           ),
         );
+
+    // An unknown team id is reported with the teams. Any other held game is named. (WORK-2026121511)
+    options.lineDropAlerter?.observe(league, createEmptyLineDrops(), {
+      matched: resultResolved.teams?.matched ?? [],
+      unmatched: resultResolved.teams?.unmatched ?? {},
+      heldGames: Object.fromEntries(
+        resolvedResults.eventsHeldForTeams
+          .filter((game) => game.reason === 'wrong_link')
+          .map((game) => [game.providerEventId, game.eventName]),
+      ),
+    });
 
     // UTV2-1297: merge per-step results-path timings into the cycle-level
     // phaseTimings so they appear in the `phase timings(ms)` log line and in
@@ -794,6 +862,8 @@ export async function ingestLeague(
         provider: 'sgo',
         league,
         snapshotAt,
+        // The ingestion monitor must not take a repoll as proof that odds work.
+        ...(options.resultsOnly ? { resultsOnly: true } : {}),
         eventsCount: fetched.eventsCount,
         pairedCount: fetched.pairedProps.length,
         normalizedCount,
@@ -829,12 +899,17 @@ export async function ingestLeague(
       quota,
     };
   } catch (error) {
-    if (error instanceof CircuitOpenError && options.quarantineRegistry) {
+    const circuitOpen = error instanceof CircuitOpenError;
+    // While recovering, one failure is enough to wait again. (WORK-2026121518)
+    if (
+      options.quarantineRegistry &&
+      (circuitOpen || (sgoFailed && options.quarantineRegistry.isRecovering('sgo')))
+    ) {
       const snap = selectCircuitOpenSnapshot(options.circuitBreakers);
-      options.quarantineRegistry.quarantine('sgo', 'circuit_open', {
+      options.quarantineRegistry.quarantine('sgo', circuitOpen ? 'circuit_open' : 'recovery_failed', {
         failureCount: snap?.totalFailures ?? 0,
         league,
-        openedAt: error.openedAt,
+        openedAt: circuitOpen ? error.openedAt : null,
       });
     }
     const failure = classifyProviderIngestionFailure(error, {
@@ -957,6 +1032,7 @@ function createEmptyFetchResult(_snapshotAt: string): SGOFetchResult {
     rawPayloads: [],
     rawBodies: [],
     requestTelemetry: createEmptyRequestTelemetry('odds'),
+    lineDrops: createEmptyLineDrops(),
   };
 }
 
@@ -990,6 +1066,7 @@ function mergeSgoFetchResults(
       gameLine.requestTelemetry,
       prop.requestTelemetry,
     ),
+    lineDrops: mergeLineDrops(gameLine.lineDrops, prop.lineDrops),
   };
 }
 
@@ -1059,4 +1136,34 @@ function summarizeReplayMarkets(
     }
   }
   return Array.from(coverage.values());
+}
+
+/**
+ * Decides whether an SGO offer row is persisted with `is_opening = true`.
+ *
+ * - A provider-sent open price (`priceSource: 'open'`, idempotency key ending
+ *   in `:open`) is always the opener. It is the verified provider open.
+ * - First-seen inference is a live-ingest fallback only. It applies when the
+ *   combination has no explicit open in this batch, was not seen in the dedup
+ *   window, and the row is not a close price. Such a row is distinguishable
+ *   from a verified open because its idempotency key carries no `:open` suffix.
+ * - Historical backfill never infers an opener: the first row a backfill sees
+ *   is not the market's opening price. Only the provider's explicit open counts.
+ *
+ * (Issue #1936)
+ */
+export function resolveSgoOpeningFlag(input: {
+  explicitOpening: boolean;
+  isClosing: boolean;
+  historical: boolean;
+  hasExplicitOpenInBatch: boolean;
+  alreadySeen: boolean;
+}): boolean {
+  if (input.explicitOpening) {
+    return true;
+  }
+  if (input.historical || input.isClosing || input.hasExplicitOpenInBatch) {
+    return false;
+  }
+  return !input.alreadySeen;
 }

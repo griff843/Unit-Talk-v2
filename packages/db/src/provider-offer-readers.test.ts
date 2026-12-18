@@ -20,6 +20,8 @@ import test from 'node:test';
 import {
   DatabaseExecutionQualityRepository,
   DatabaseProviderOfferRepository,
+  DatabaseReferenceDataRepository,
+  expandTeamSideOffers,
   fetchCurrentEventOffers,
 } from './runtime-repositories.js';
 import type { UnitTalkSupabaseClient } from './client.js';
@@ -87,6 +89,7 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
         is: (column: string, value: unknown) => (filters.push({ op: 'is', column, value }), builder),
         not: (column: string, op: string, value: unknown) => (filters.push({ op: `not.${op}`, column, value }), builder),
         gte: (column: string, value: unknown) => (filters.push({ op: 'gte', column, value }), builder),
+        in: (column: string, value: unknown) => (filters.push({ op: 'in', column, value }), builder),
         order: () => builder,
         limit: () => builder,
         then: (resolve: (value: unknown) => unknown) => {
@@ -98,6 +101,7 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
               const record = candidate as Record<string, unknown>;
               if (filter.op === 'eq') return record[filter.column] === filter.value;
               if (filter.op === 'is') return record[filter.column] === filter.value;
+              if (filter.op === 'in') return (filter.value as unknown[]).includes(record[filter.column]);
               if (filter.op === 'not.is') return record[filter.column] !== filter.value;
               return true;
             }),
@@ -263,4 +267,127 @@ test('WORK-2026110705 proof 4: a repository read error is surfaced, never a sile
     new DatabaseExecutionQualityRepository(failingHistory.client).summarizeByProvider(),
     /Failed to summarize execution quality by provider: boom reading provider_offer_history_compact/,
   );
+});
+
+// --- WORK-2026121522: one stored spread or moneyline row becomes one offer per team ---
+// Invented game. Knicks at home.
+
+const KNICKS = { participantId: 'p-knicks', canonicalId: 'team-knicks', participantType: 'team' as const, displayName: 'Knicks', role: 'home', teamId: 'team-knicks', teamName: 'Knicks' };
+const SPURS = { participantId: 'p-spurs', canonicalId: 'team-spurs', participantType: 'team' as const, displayName: 'Spurs', role: 'away', teamId: 'team-spurs', teamName: 'Spurs' };
+
+function gameRow(market: string, line: number | null, over: number | null, under: number | null, overrides: Record<string, unknown> = {}) {
+  return {
+    ...row(`sgo:evt:${market}::draftkings`, 'draftkings', '', over as number, under, '2026-06-30T12:41:02.424Z'),
+    provider_participant_id: null,
+    sport_key: 'NBA',
+    provider_market_key: market,
+    line,
+    ...overrides,
+  };
+}
+
+type Expandable = Parameters<typeof expandTeamSideOffers>[0];
+const sides = (rows: unknown[], participants = [KNICKS, SPURS]) =>
+  expandTeamSideOffers(rows as Expandable, participants).map((offer) => [
+    offer.teamSideParticipantId ?? null,
+    offer.line,
+    offer.over_odds,
+    offer.under_odds,
+  ]);
+
+test('WORK-2026121522 rule 6: each team gets its own line and price', () => {
+  assert.deepEqual(sides([gameRow('points-all-game-sp', -2.5, -112, -108)]), [
+    ['team-knicks', -2.5, -112, null],
+    ['team-spurs', 2.5, -108, null],
+  ]);
+  assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [SPURS, KNICKS]), [
+    ['team-knicks', null, -140, null],
+    ['team-spurs', null, 120, null],
+  ]);
+  const pickem = sides([gameRow('points-all-game-sp', 0, -110, -110)]);
+  assert.ok(Object.is(pickem[1]?.[1], 0), 'a pick-em is 0, never -0');
+  assert.deepEqual(sides([gameRow('points-all-game-sp', -2.5, null, -108)]), [['team-spurs', 2.5, -108, null]]);
+});
+
+test('WORK-2026121522 rule 6: no offer without a line or a known home and away team', () => {
+  assert.deepEqual(sides([gameRow('points-all-game-sp', null, -112, -108)]), []);
+  assert.deepEqual(sides([gameRow('points-all-game-sp', -2.5, -112, -108)], [KNICKS]), []);
+  assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...SPURS, role: 'home' }]), []);
+  // Both roles are present, but two teams claim home.
+  assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...KNICKS, participantId: 'p-other', canonicalId: 'team-other' }, SPURS]), []);
+  assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...SPURS, role: 'participant' }]), []);
+});
+
+test('WORK-2026121522 rule 6: totals, props and other providers pass through untouched', () => {
+  const untouched = [
+    gameRow('points-all-game-ou', 212.5, -110, -110),
+    CURRENT_ROWS[0],
+    gameRow('spreads', -2.5, -112, -108, { provider_key: 'odds-api:draftkings' }),
+  ];
+  assert.deepEqual(expandTeamSideOffers(untouched as Expandable, []), untouched);
+});
+
+test('WORK-2026121522 rule 6: the event reader returns named team offers', async () => {
+  const { client } = fakeClient({
+    provider_offer_current: [
+      gameRow('points-all-game-sp', -2.5, -112, -108, { provider_event_id: 'evt' }),
+      gameRow('points-all-game-ml', null, -140, 120, { provider_event_id: 'evt' }),
+    ],
+    provider_market_aliases: [
+      { provider: 'sgo', provider_market_key: 'points-all-game-sp', provider_display_name: 'Spread', market_type_id: 'spread', sport_id: null },
+      { provider: 'sgo', provider_market_key: 'points-all-game-ml', provider_display_name: 'Moneyline', market_type_id: 'moneyline', sport_id: null },
+    ],
+    market_types: [],
+    provider_entity_aliases: [],
+    provider_book_aliases: [{ provider: 'sgo', provider_book_key: 'draftkings', sportsbook_id: 'draftkings' }],
+    sportsbooks: [{ id: 'draftkings', display_name: 'DraftKings' }],
+  });
+  const reader = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as {
+    loadEventOffers(id: string, participants: unknown[], sport: string, since: string): Promise<{ offers: Array<Record<string, unknown>> }>;
+  };
+  const { offers } = await reader.loadEventOffers('evt', [KNICKS, SPURS], 'NBA', FRESH_SINCE);
+  const seen = offers
+    .map((offer) => [offer['marketTypeId'], offer['participantId'], offer['participantName'], offer['line'], offer['overOdds'], offer['sportsbookName']])
+    .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  assert.deepEqual(seen, [
+    ['moneyline', 'team-knicks', 'Knicks', null, -140, 'DraftKings'],
+    ['moneyline', 'team-spurs', 'Spurs', null, 120, 'DraftKings'],
+    ['spread', 'team-knicks', 'Knicks', -2.5, -112, 'DraftKings'],
+    ['spread', 'team-spurs', 'Spurs', 2.5, -108, 'DraftKings'],
+  ]);
+});
+
+test('WORK-2026121522 rule 4: the database writer sends only the live price to the current table, in any order', async () => {
+  const offer = (suffix: string, line: number) => ({
+    providerKey: 'sgo', providerEventId: 'evt', providerMarketKey: 'points-all-game-ou', providerParticipantId: 'JALEN_BRUNSON_1_NBA',
+    sportKey: 'NBA', line, overOdds: -110, underOdds: -110, devigMode: 'PAIRED' as const, isOpening: suffix !== ':close', isClosing: suffix === ':close',
+    snapshotAt: '2026-06-30T12:41:02.424Z', idempotencyKey: `sgo:evt:pts:JB:${line}:t:draftkings${suffix}`, bookmakerKey: 'draftkings',
+  });
+  const live = offer('', 27.5);
+  const open = offer(':open', 25.5);
+  const close = offer(':close', 24.5);
+  for (const batch of [[live, open, close], [open, close, live], [close, live, open], [open, close]]) {
+    const written: Record<string, unknown[]> = {};
+    const client = {
+      from: (table: string) => {
+        const builder = {
+          select: () => builder,
+          in: () => builder,
+          upsert: async (rows: unknown[]) => {
+            written[table] = [...(written[table] ?? []), ...rows];
+            return { data: null, error: null };
+          },
+          then: (resolve: (value: unknown) => unknown) => resolve({ data: [], error: null }),
+        };
+        return builder;
+      },
+    };
+    const writer = Object.assign(Object.create(DatabaseProviderOfferRepository.prototype), { client }) as DatabaseProviderOfferRepository;
+    await writer.upsertBatch(batch);
+    assert.equal(written['provider_offer_history']?.length, batch.length);
+    assert.deepEqual(
+      (written['provider_offer_current'] ?? []).map((entry) => (entry as { line: number }).line),
+      batch.includes(live) ? [27.5] : [],
+    );
+  }
 });

@@ -101,11 +101,13 @@ export async function resolveOddsApiScores(
       )
     )
       foreign = true;
-    for (const link of homeLinks) {
-      if (!common.has(link.event_id)) continue;
-      const candidate = await repositories.events.findById(link.event_id);
+    const shared = await repositories.events.listByIds(
+      homeLinks
+        .map((link) => link.event_id)
+        .filter((eventId) => common.has(eventId)),
+    );
+    for (const candidate of shared) {
       if (
-        candidate &&
         candidate.event_date === date &&
         !owned(candidate.metadata)
       )

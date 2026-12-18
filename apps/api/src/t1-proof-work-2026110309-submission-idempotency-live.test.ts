@@ -6,6 +6,7 @@ import { loadEnvironment } from '@unit-talk/config';
 import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  isApprovedLiveProofTarget,
   transitionPickLifecycle,
 } from '@unit-talk/db';
 import { processSubmission } from './submission-service.js';
@@ -15,15 +16,13 @@ const fixtureRun = process.env['CI_FIXTURE_RUN_ID'];
 const environment = loadEnvironment();
 const url = environment.SUPABASE_URL ?? '';
 const key = environment.SUPABASE_SERVICE_ROLE_KEY ?? '';
-const stagingHost = 'xskgrzbteyqdufktjrjx.supabase.co';
 const skip = !fixtureRun ? 'requires staging-ci and CI_FIXTURE_RUN_ID; no local DB writes' : false;
 
 test('WORK0309 live staging: capper isolation, retry dedupe and immutable Track Only in both orders', { skip }, async (t) => {
   // Validate target before constructing any privileged client. Credentialed CI never skips.
   assert.equal(process.env['CI'], 'true', 'writable proof runs through CI only');
   assert.ok(fixtureRun);
-  assert.equal(new URL(url).protocol, 'https:');
-  assert.equal(new URL(url).hostname, stagingHost);
+  assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
   assert.ok(key, 'staging CI service credential required');
   const namespace = `work0309-${fixtureRun.replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 32)}-${randomUUID()}`;
   const cappers = [`${namespace}-a`, `${namespace}-b`].map((id) => id.toLowerCase());

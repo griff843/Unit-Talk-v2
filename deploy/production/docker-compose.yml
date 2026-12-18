@@ -52,15 +52,24 @@ services:
       - .env.production
     environment:
       - LOKI_URL=http://loki:3100
+      - UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE=true
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -f 'node' > /dev/null || exit 1"]
+      # WORK-2026121113: liveness, not process existence. `pgrep node` passed for
+      # days on 2026-12-07 while the cycle loop was dead. This plain-node probe
+      # (no tsx: it must fit beside the worker in 256m) reads the per-cycle
+      # liveness file and applies the rule in apps/worker/src/healthcheck.ts;
+      # healthcheck.test.ts runs this exact line against the same fixtures.
+      # With UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE=true it SIGKILLs the pid in a
+      # stale file: a loop blocked by synchronous code cannot run its own watchdog,
+      # and Docker does not restart a container for being unhealthy.
+      test: ["CMD", "node", "-e", "const e=process.env,i=(v,d)=>{const p=parseInt(v||'',10);return p>0?p:d};const def=Math.max(600000,3*i(e.UNIT_TALK_WORKER_POLL_MS,5000),2*i(e.UNIT_TALK_WORKER_STALE_CLAIM_MS,300000));const r=(e.UNIT_TALK_WORKER_LOOP_WATCHDOG_MS||'').trim();const n=/^\\d+$/.test(r)?Number(r):0;const max=n>=Math.max(60000,2*i(e.UNIT_TALK_WORKER_POLL_MS,5000))?n:def;const f=(e.UNIT_TALK_WORKER_LIVENESS_FILE||'').trim()||require('path').join(require('os').tmpdir(),'unit-talk-worker-liveness.json');let h;try{h=JSON.parse(require('fs').readFileSync(f,'utf8'))}catch{process.exit(1)}const a=Date.now()-h.ts;const v=typeof h.ts==='number'&&typeof h.cycle==='number'&&typeof h.pid==='number';const st=p=>{try{const s=require('fs').readFileSync('/proc/'+p+'/stat','utf8');return s.slice(s.lastIndexOf(')')+2).split(' ')[19]}catch{return null}};const up=()=>{try{return Number(require('fs').readFileSync('/proc/uptime','utf8').split(' ')[0])*1000}catch{return NaN}};if(v&&a>max&&e.UNIT_TALK_WORKER_HEALTHCHECK_KILL_STALE==='true'&&Number.isInteger(h.pid)&&h.pid>1&&typeof h.up==='number'&&up()-h.up>max&&typeof h.procStart==='string'&&st(h.pid)===h.procStart)try{process.kill(h.pid,'SIGKILL')}catch{}process.exit(v&&a>=0&&a<=max&&h.degraded!==true?0:1)"]
       interval: 30s
       timeout: 10s
-      start_period: 20s
+      start_period: 60s
       retries: 3
     networks:
       - unit-talk
@@ -269,11 +278,13 @@ services:
     #      the `command-center` profile. A plain `docker compose up -d` on the
     #      deploy host starts every other service and leaves this one stopped, so
     #      merging this file changes nothing about what runs in production.
-    #   2. `ports:` bound to 127.0.0.1 rather than `expose:` — the Command Center
-    #      gets no Caddyfile site block and no public hostname. It is reached by
-    #      an SSH local forward (`ssh -L 4300:127.0.0.1:4300 <deploy host>`) and
-    #      is unreachable from the internet even while running. Internal-only
-    #      means internal, not "public behind a login".
+    #   2. `ports:` bound to 127.0.0.1 rather than `expose:` — the container
+    #      publishes nothing beyond the host loopback. Since 2026-11-25 (Griff,
+    #      superseding PM decision 7) its ONLY public route is the optional Caddy
+    #      site `caddy-sites/command-center.caddy`, where every request passes
+    #      the Google sign-in gate (`command-center-auth`) first, and the
+    #      Command Center's own operator sign-in still applies. With
+    #      UNIT_TALK_COMMAND_CENTER_PUBLIC off there is no public route at all.
     #   3. The healthcheck probes `/api/health`, not `/login`. Copying
     #      smart-form's probe verbatim would fail closed forever: this app has no
     #      `/login` route. `/api/health` answers 200 unauthenticated with only
@@ -307,6 +318,35 @@ services:
           memory: 512m
           cpus: '0.5'
 
+  command-center-auth:
+    # Google sign-in gate in front of the public Command Center (Griff,
+    # 2026-11-25, superseding PM decision 7's internal-only rule). Caddy calls
+    # it with forward_auth for every request to the Command Center hostname;
+    # only Google accounts on COMMAND_CENTER_ALLOWED_EMAILS get through, and the
+    # Command Center's own operator sign-in still applies behind it.
+    #
+    # Its own profile, so it runs only when the deploy selects
+    # `command-center-public` (UNIT_TALK_COMMAND_CENTER_PUBLIC=true). Not
+    # published on any host port: Caddy reaches it on the Docker network.
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
+    logging: *default-logging
+    profiles:
+      - command-center-public
+    env_file:
+      - .env.command-center-auth
+    volumes:
+      - ./command-center-auth:/etc/oauth2-proxy:ro
+    expose:
+      - "4180"
+    restart: unless-stopped
+    networks:
+      - unit-talk
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+          cpus: '0.1'
+
   caddy:
     image: caddy:2-alpine
     logging: *default-logging
@@ -326,6 +366,10 @@ services:
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Optional site files (command-center.caddy). Written or removed by
+      # command-center-edge.sh on every deploy; empty when the public Command
+      # Center edge is off.
+      - ./caddy-sites:/etc/caddy/sites:ro
       - caddy-data:/data
       - caddy-config:/config
     restart: unless-stopped

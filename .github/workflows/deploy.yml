@@ -33,6 +33,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       syndicate_machine_mode: ${{ steps.syndicate-mode.outputs.mode }}
+      sgo_data_env: ${{ steps.syndicate-mode.outputs.sgo_data_env }}
+      sgo_results: ${{ steps.syndicate-mode.outputs.sgo_results }}
+      pick_cards: ${{ steps.worker-switches.outputs.pick_cards }}
+      game_threads: ${{ steps.worker-switches.outputs.game_threads }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -62,12 +66,33 @@ jobs:
           SECRET_UNIT_TALK_BOT_API_KEY: ${{ secrets.UNIT_TALK_BOT_API_KEY }}
           SECRET_UNIT_TALK_INGESTOR_API_KEY: ${{ secrets.UNIT_TALK_INGESTOR_API_KEY }}
           SECRET_SGO_API_KEY: ${{ secrets.SGO_API_KEY }}
+          SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           SECRET_UNIT_TALK_DEPLOY_HOST: ${{ secrets.UNIT_TALK_DEPLOY_HOST }}
           SECRET_UNIT_TALK_DEPLOY_SSH_KEY: ${{ secrets.UNIT_TALK_DEPLOY_SSH_KEY }}
           SECRET_SYNDICATE_MACHINE_ENABLED: ${{ secrets.SYNDICATE_MACHINE_ENABLED }}
           # UTV2-1923: a repository VARIABLE, not a secret -- this is a posture,
           # and it must stay readable in the deploy log.
           VAR_HUMAN_CAPPER_DELIVERY_ENABLED: ${{ vars.UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED }}
+          # WORK-2026121520: repository VARIABLES, so they stay readable in the
+          # deploy log. The first one turns on human-capper-data mode; the rest
+          # are read only in that mode.
+          VAR_SGO_INGESTION_ENABLED: ${{ vars.UNIT_TALK_SGO_INGESTION_ENABLED }}
+          VAR_SGO_RESULTS_ENABLED: ${{ vars.UNIT_TALK_SGO_RESULTS_ENABLED }}
+          VAR_PROVIDER_INGESTION_POSTURE: ${{ vars.PROVIDER_INGESTION_POSTURE }}
+          REQUESTED_IMAGE_TAG: ${{ inputs.image_tag }}
+          UNIT_TALK_INGESTOR_LEAGUES: ${{ vars.UNIT_TALK_INGESTOR_LEAGUES }}
+          UNIT_TALK_INGESTOR_POLL_MS: ${{ vars.UNIT_TALK_INGESTOR_POLL_MS }}
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE }}
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR }}
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY }}
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: ${{ vars.UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR }}
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: ${{ vars.UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY }}
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: ${{ vars.UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH }}
+          UNIT_TALK_SGO_BUDGET_HEADROOM: ${{ vars.UNIT_TALK_SGO_BUDGET_HEADROOM }}
+          UNIT_TALK_SGO_STOP_FRACTION: ${{ vars.UNIT_TALK_SGO_STOP_FRACTION }}
+          UNIT_TALK_SGO_STOP_CLEAR_ID: ${{ vars.UNIT_TALK_SGO_STOP_CLEAR_ID }}
+          UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES: ${{ vars.UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES }}
+          UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES: ${{ vars.UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES }}
           SECRET_CADDY_DOMAIN: ${{ secrets.CADDY_DOMAIN }}
           SECRET_UNIT_TALK_WEB_DOMAIN: ${{ secrets.UNIT_TALK_WEB_DOMAIN }}
           SECRET_UNIT_TALK_SMART_FORM_DOMAIN: ${{ secrets.UNIT_TALK_SMART_FORM_DOMAIN }}
@@ -84,6 +109,17 @@ jobs:
           SECRET_COMMAND_CENTER_AUTH_TOKEN: ${{ secrets.COMMAND_CENTER_AUTH_TOKEN }}
           SECRET_COMMAND_CENTER_AUTH_USERNAME: ${{ secrets.COMMAND_CENTER_AUTH_USERNAME }}
           SECRET_COMMAND_CENTER_AUTH_PASSWORD: ${{ secrets.COMMAND_CENTER_AUTH_PASSWORD }}
+          # Public Command Center edge (Google sign-in gate). A repository
+          # VARIABLE like CC_ENABLED; the hostname and allow-list are secrets
+          # like the other hostnames and ALLOWED_CAPPER_EMAILS.
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
+          SECRET_UNIT_TALK_COMMAND_CENTER_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
+          SECRET_COMMAND_CENTER_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # The edge has its OWN Google OAuth client (Command Center
+          # (cc.unit-talk.com), project unit-talk-507303). Smart Form keeps
+          # GOOGLE_CLIENT_ID/SECRET; the edge never falls back to them.
+          SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          SECRET_COMMAND_CENTER_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           missing=()
           test -n "$SECRET_SUPABASE_URL"              || missing+=(SUPABASE_URL)
@@ -147,6 +183,30 @@ jobs:
           else
             echo "{\"service\":\"deploy\",\"event\":\"command_center.disabled\"}"
           fi
+          # The public edge is checked on the same terms: default-off, and when
+          # on, refused here before any container is touched.
+          if [ "${CC_PUBLIC:-}" = 'true' ]; then
+            if [ "${CC_ENABLED:-}" != 'true' ]; then
+              echo "::error::UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true' but UNIT_TALK_COMMAND_CENTER_ENABLED is not. A public edge needs a running Command Center behind it."
+              exit 1
+            fi
+            edge_missing=()
+            test -n "${SECRET_UNIT_TALK_COMMAND_CENTER_DOMAIN:-}" || edge_missing+=(UNIT_TALK_COMMAND_CENTER_DOMAIN)
+            test -n "${SECRET_COMMAND_CENTER_ALLOWED_EMAILS:-}"   || edge_missing+=(COMMAND_CENTER_ALLOWED_EMAILS)
+            test -n "${SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID:-}"     || edge_missing+=(COMMAND_CENTER_GOOGLE_CLIENT_ID)
+            test -n "${SECRET_COMMAND_CENTER_GOOGLE_CLIENT_SECRET:-}" || edge_missing+=(COMMAND_CENTER_GOOGLE_CLIENT_SECRET)
+            if [ ${#edge_missing[@]} -gt 0 ]; then
+              echo "::error::UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true' but required secrets are not configured: ${edge_missing[*]}"
+              exit 1
+            fi
+            if [ "$SECRET_COMMAND_CENTER_GOOGLE_CLIENT_ID" = "${SECRET_GOOGLE_CLIENT_ID:-}" ]; then
+              echo "::error::COMMAND_CENTER_GOOGLE_CLIENT_ID equals the Smart Form GOOGLE_CLIENT_ID. The Command Center edge must use its own OAuth client."
+              exit 1
+            fi
+            echo "{\"service\":\"deploy\",\"event\":\"command_center.public_edge.enabled\"}"
+          else
+            echo "{\"service\":\"deploy\",\"event\":\"command_center.public_edge.disabled\"}"
+          fi
           case "$SECRET_SYNDICATE_MACHINE_ENABLED" in
             true) syndicate_machine_mode=active ;;
             false) syndicate_machine_mode=parked ;;
@@ -179,9 +239,163 @@ jobs:
             echo "::error::UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED is only meaningful while the syndicate machine is parked; active mode already releases delivery."
             exit 1
           fi
+          # WORK-2026121520: a FOURTH mode, human-capper plus bounded SGO
+          # ingestion. Delivery is identical to human-capper, and system picks stay
+          # off. It is reachable only from human-capper, never from parked or
+          # active, so this variable can never be what turns delivery on.
+          sgo_data_env=''
+          case "${VAR_SGO_INGESTION_ENABLED:-}" in
+            ''|false) ;;
+            true)
+              if [ "$syndicate_machine_mode" != "human-capper" ]; then
+                echo "::error::UNIT_TALK_SGO_INGESTION_ENABLED is 'true' but the base mode is '$syndicate_machine_mode'. Bounded SGO ingestion is only available on top of human-capper mode."
+                exit 1
+              fi
+              if [ "${VAR_PROVIDER_INGESTION_POSTURE:-}" = "parked" ]; then
+                echo "::error::PROVIDER_INGESTION_POSTURE is 'parked', so the freshness monitor would report new data as CRITICAL and stay silent about old data. Set it to 'active' before enabling SGO ingestion."
+                exit 1
+              fi
+              # Every image is built from this workflow's own commit, whatever the
+              # tag says. Refuse a tag that names another commit, so the release
+              # record cannot claim code that is not running.
+              if [ -n "${REQUESTED_IMAGE_TAG:-}" ] && [ "$REQUESTED_IMAGE_TAG" != "${GITHUB_SHA:-}" ]; then
+                echo "::error::image_tag must be empty or this workflow's own commit in human-capper-data mode; images are always built from the workflow commit."
+                exit 1
+              fi
+              # The same commit must carry the retention guard (WORK-2026121119). Its
+              # budget validator is proven present by running it below.
+              if ! grep -q 'env\.UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED' apps/ingestor/src/index.ts; then
+                echo "::error::This commit has no history-retention guard (WORK-2026121119). Refusing to enable SGO ingestion."
+                exit 1
+              fi
+              # The limits are checked by the ingestor's own validator, so this gate
+              # cannot drift from what the container enforces at startup. Prints only
+              # NAME=value lines; the webhook is only checked for presence.
+              if ! sgo_data_env=$(pnpm exec tsx -e '
+                import { resolveSgoUsagePolicy, resolveStorageLimits } from "./apps/ingestor/src/provider-ingestion-policy.ts";
+                const env = process.env;
+                const text = (name: string) => env[name]?.trim() ?? "";
+                const { errors } = resolveSgoUsagePolicy(env);
+                const problems: string[] = [...errors, ...resolveStorageLimits(env).errors];
+                const leagues = text("UNIT_TALK_INGESTOR_LEAGUES").split(",").map((league) => league.trim());
+                if (leagues.some((league) => !["NBA", "NFL", "MLB", "NHL"].includes(league))) {
+                  problems.push("UNIT_TALK_INGESTOR_LEAGUES must be a comma-separated list of NBA, NFL, MLB, NHL");
+                }
+                if (new Set(leagues).size !== leagues.length) {
+                  problems.push("UNIT_TALK_INGESTOR_LEAGUES must not repeat a league");
+                }
+                const poll = text("UNIT_TALK_INGESTOR_POLL_MS");
+                if (!/^[1-9][0-9]*$/.test(poll) || !Number.isSafeInteger(Number(poll))) {
+                  problems.push("UNIT_TALK_INGESTOR_POLL_MS must be a positive whole number");
+                }
+                if (!text("SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL")) {
+                  problems.push("the secret UNIT_TALK_OPS_ALERT_WEBHOOK_URL is missing, so a recorded stop could not alert a person");
+                }
+                const clearId = text("UNIT_TALK_SGO_STOP_CLEAR_ID");
+                if (clearId && !/^[A-Za-z0-9._:-]+$/.test(clearId)) {
+                  problems.push("UNIT_TALK_SGO_STOP_CLEAR_ID has characters that a stop id never contains");
+                }
+                if (problems.length > 0) {
+                  for (const problem of problems) console.error("::error::SGO data mode: " + problem);
+                  process.exit(1);
+                }
+                const limits = ["REQUESTS_PER_MINUTE", "REQUESTS_PER_HOUR", "REQUESTS_PER_DAY", "OBJECTS_PER_HOUR", "OBJECTS_PER_DAY", "OBJECTS_PER_MONTH"];
+                const lines = [
+                  "UNIT_TALK_INGESTOR_LEAGUES=" + leagues.join(","),
+                  "UNIT_TALK_INGESTOR_POLL_MS=" + poll,
+                  ...limits.map((limit) => "UNIT_TALK_SGO_MAX_" + limit + "=" + text("UNIT_TALK_SGO_MAX_" + limit)),
+                  "UNIT_TALK_SGO_BUDGET_HEADROOM=" + (text("UNIT_TALK_SGO_BUDGET_HEADROOM") || "0.7"),
+                  "UNIT_TALK_SGO_STOP_FRACTION=" + (text("UNIT_TALK_SGO_STOP_FRACTION") || "0.8"),
+                  ...(clearId ? ["UNIT_TALK_SGO_STOP_CLEAR_ID=" + clearId] : []),
+                  ...["UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES", "UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES"].filter((name) => text(name)).map((name) => name + "=" + text(name)),
+                ];
+                console.log(lines.join("\n"));
+              '); then
+                echo "::error::SGO data mode settings were refused; nothing was deployed."
+                exit 1
+              fi
+              if [ -z "$sgo_data_env" ]; then
+                echo "::error::SGO data mode settings resolved to nothing; nothing was deployed."
+                exit 1
+              fi
+              # Results are a second decision. Without them nothing new can settle,
+              # and the team id check can run on real data first. Only the exact
+              # word 'true' turns them on; a missing or odd value leaves them off.
+              # The words sent on are never 'true' or 'false': GitHub blanks a job
+              # output that contains a secret's value, and a secret here is one.
+              sgo_results=skip
+              case "${VAR_SGO_RESULTS_ENABLED:-}" in
+                true) sgo_results=collect ;;
+                ''|false) ;;
+                *) echo "::warning::UNIT_TALK_SGO_RESULTS_ENABLED is not exactly 'true', so SGO results stay off." ;;
+              esac
+              echo "sgo_results=$sgo_results" >> "$GITHUB_OUTPUT"
+              echo "SGO results: $sgo_results"
+              syndicate_machine_mode=human-capper-data
+              {
+                echo 'sgo_data_env<<SGO_DATA_ENV_END'
+                printf '%s\n' "$sgo_data_env"
+                echo 'SGO_DATA_ENV_END'
+              } >> "$GITHUB_OUTPUT"
+              echo "SGO data mode settings (alert webhook: present):"
+              printf '%s\n' "$sgo_data_env"
+              ;;
+            *)
+              echo "::error::UNIT_TALK_SGO_INGESTION_ENABLED must be exactly 'true', 'false' or unset."
+              exit 1
+              ;;
+          esac
           echo "mode=$syndicate_machine_mode" >> "$GITHUB_OUTPUT"
           echo "{\"service\":\"deploy\",\"event\":\"syndicate_machine_mode.validated\",\"mode\":\"$syndicate_machine_mode\"}"
           echo "All required production secrets are present."
+
+      # WORK-2026121566: the worker's pick card and game thread switches. Each
+      # is off unless its GitHub variable is exactly 'true'; threads also need a
+      # valid channel id, kept as a secret like every Discord id in this deploy.
+      # Parked mode turns both off. An odd value never stops a deploy: the switch
+      # stays off and a warning names the variable. The choice is handed on as a
+      # word other than 'true' or 'false', because GitHub blanks a job output
+      # that contains a secret's value; a missing or unknown word means off. The
+      # channel id itself is never handed on.
+      - name: Choose the worker's pick card and game thread switches
+        id: worker-switches
+        env:
+          SYNDICATE_MACHINE_MODE: ${{ steps.syndicate-mode.outputs.mode }}
+          VAR_PICK_CARDS_ENABLED: ${{ vars.UNIT_TALK_PICK_CARDS_ENABLED }}
+          VAR_GAME_THREADS_ENABLED: ${{ vars.UNIT_TALK_GAME_THREADS_ENABLED }}
+          UNIT_TALK_GAME_THREADS_CHANNEL_ID: ${{ secrets.UNIT_TALK_GAME_THREADS_CHANNEL_ID }}
+        run: |
+          _valid_discord_id() {
+            local LC_ALL=C
+            [[ "$1" =~ ^[1-9][0-9]{16,19}$ ]] && ! { [ "${#1}" -eq 20 ] && [[ "$1" > "18446744073709551615" ]]; }
+          }
+          pick_cards=hide
+          case "${VAR_PICK_CARDS_ENABLED:-}" in
+            true) pick_cards=show ;;
+            ''|false) ;;
+            *) echo "::warning::UNIT_TALK_PICK_CARDS_ENABLED is not exactly 'true', so pick cards stay off." ;;
+          esac
+          game_threads=closed
+          case "${VAR_GAME_THREADS_ENABLED:-}" in
+            true)
+              if _valid_discord_id "${UNIT_TALK_GAME_THREADS_CHANNEL_ID:-}"; then
+                game_threads=open
+              else
+                echo "::warning::UNIT_TALK_GAME_THREADS_ENABLED is 'true', but the secret UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id, so game threads stay off."
+              fi
+              ;;
+            ''|false) ;;
+            *) echo "::warning::UNIT_TALK_GAME_THREADS_ENABLED is not exactly 'true', so game threads stay off." ;;
+          esac
+          if [ "${SYNDICATE_MACHINE_MODE:-}" = "parked" ]; then
+            pick_cards=hide
+            game_threads=closed
+          fi
+          echo "pick_cards=$pick_cards" >> "$GITHUB_OUTPUT"
+          echo "game_threads=$game_threads" >> "$GITHUB_OUTPUT"
+          _cards_word=off; [ "$pick_cards" = show ] && _cards_word=on
+          _threads_word=off; [ "$game_threads" = open ] && _threads_word=on
+          echo "Worker switches: pick cards $_cards_word, game threads $_threads_word (mode ${SYNDICATE_MACHINE_MODE:-unknown})."
 
       # UTV2-1965: production promotion performs mandatory guild-scoped
       # command registration. Refuse missing or malformed configuration in the
@@ -390,8 +604,16 @@ jobs:
       packages: read
     outputs:
       syndicate_machine_mode: ${{ needs.verify.outputs.syndicate_machine_mode }}
+      sgo_data_env: ${{ needs.verify.outputs.sgo_data_env }}
+      sgo_results: ${{ needs.verify.outputs.sgo_results }}
+      pick_cards: ${{ needs.verify.outputs.pick_cards }}
+      game_threads: ${{ needs.verify.outputs.game_threads }}
     env:
       SYNDICATE_MACHINE_MODE: ${{ needs.verify.outputs.syndicate_machine_mode }}
+      SGO_DATA_ENV: ${{ needs.verify.outputs.sgo_data_env }}
+      SGO_RESULTS: ${{ needs.verify.outputs.sgo_results }}
+      PICK_CARDS: ${{ needs.verify.outputs.pick_cards }}
+      GAME_THREADS: ${{ needs.verify.outputs.game_threads }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -469,16 +691,33 @@ jobs:
             echo "         on disk is not what ran as $OUTGOING -- preserving snapshots" >&2
           fi
 
-          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center; do
-            [ -f "$f" ] || continue
+          # A file's ABSENCE is part of the configuration too: the public
+          # Command Center edge files exist only once a deploy enables it. A
+          # clean run records an absent file as "$f.$OUTGOING.absent", so a
+          # retry after an interrupted deploy (whose files are now on disk)
+          # preserves that absence instead of snapshotting the interrupted
+          # deploy's files under the outgoing tag -- which a later rollback to
+          # that tag would restore as if the release had run them.
+          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
+                   command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
+            if [ "$INFLIGHT" = 1 ] && { [ -e "$f.$OUTGOING" ] || [ -e "$f.$OUTGOING.absent" ]; }; then
+              echo "keeping existing snapshot record for $f at $OUTGOING"
+              continue
+            fi
 
-            if [ "$INFLIGHT" = 1 ] && [ -e "$f.$OUTGOING" ]; then
-              echo "keeping existing snapshot $f.$OUTGOING"
+            if [ ! -f "$f" ]; then
+              if [ "$INFLIGHT" = 0 ]; then
+                rm -f "$f.$OUTGOING"
+                mkdir -p "$(dirname "$f")"
+                : > "$f.$OUTGOING.absent"
+                echo "recorded $f as absent at $OUTGOING"
+              fi
               continue
             fi
 
             cp -p "$f" "$f.$OUTGOING"
             chmod 600 "$f.$OUTGOING"
+            rm -f "$f.$OUTGOING.absent"
             echo "snapshot $f -> $f.$OUTGOING"
           done
 
@@ -497,8 +736,9 @@ jobs:
           # not an error. This heredoc runs under `set -eu` today, but other
           # remote bodies in this workflow use `pipefail` and this line must not
           # become a silent step failure if it is ever hardened to match.
-          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center; do
-            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF "$f.$OUTGOING" || true; } | tail -n +6 | while read -r stale; do
+          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
+                   command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
+            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF -e "$f.$OUTGOING" -e "$f.$OUTGOING.absent" || true; } | tail -n +6 | while read -r stale; do
               rm -f "$stale"
               echo "pruned $stale"
             done
@@ -556,6 +796,8 @@ jobs:
           COMMAND_CENTER_AUTH_TOKEN: ${{ secrets.COMMAND_CENTER_AUTH_TOKEN }}
           COMMAND_CENTER_AUTH_USERNAME: ${{ secrets.COMMAND_CENTER_AUTH_USERNAME }}
           COMMAND_CENTER_AUTH_PASSWORD: ${{ secrets.COMMAND_CENTER_AUTH_PASSWORD }}
+          # WORK-2026121566: read here and checked again; never handed between jobs.
+          UNIT_TALK_GAME_THREADS_CHANNEL_ID: ${{ secrets.UNIT_TALK_GAME_THREADS_CHANNEL_ID }}
         run: |
           # UTV2-1646: parked mode must fully stop provider-derived producers and
           # public delivery, not just the API's own schedulers (SYNDICATE_MACHINE_ENABLED).
@@ -583,6 +825,14 @@ jobs:
             human-capper)
               SYNDICATE_MACHINE_ENABLED=false
               _ingestor_autorun=false
+              _ingestor_scheduling_enabled=false
+              _worker_autorun=true
+              ;;
+            # WORK-2026121520: human-capper in every respect except that the
+            # ingestor runs, on a fixed interval and inside the SGO budget.
+            human-capper-data)
+              SYNDICATE_MACHINE_ENABLED=false
+              _ingestor_autorun=true
               _ingestor_scheduling_enabled=false
               _worker_autorun=true
               ;;
@@ -617,7 +867,7 @@ jobs:
           # Active mode keeps its prior fallback semantics unchanged (best-bets when unset).
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
             _enabled_targets="none"
-          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             # UTV2-1923: exactly one target, named literally, regardless of what
             # UNIT_TALK_ENABLED_TARGETS holds -- the same refusal-to-trust-the-
             # secret that parked mode makes above, for the same reason. The
@@ -639,7 +889,7 @@ jobs:
           # way every capper's picks could converge on one channel. The worker
           # refuses to use it, and the deploy refuses to carry it, so the
           # misconfiguration cannot exist in a running system at all.
-          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             _official_channel=$(printf '%s' "$_target_map" | jq -r '."discord:official-picks" // empty')
             if [ -n "$_official_channel" ]; then
               echo "::error title=Human capper target must not be shared-mapped::UNIT_TALK_DISCORD_TARGET_MAP maps \"discord:official-picks\" to a single channel. Official picks route per capper from cappers.metadata.discord.picksChannelId; remove this entry." >&2
@@ -663,6 +913,69 @@ jobs:
           _vip_role="${DISCORD_VIP_ROLE_ID:-0}"
           _vip_plus_role="${DISCORD_VIP_PLUS_ROLE_ID:-0}"
           _capper_channel="${DISCORD_CAPPER_CHANNEL_ID:-0}"
+          # WORK-2026121566: the worker's pick card and game thread switches. Only
+          # the exact words from the verify job turn one on. The channel id is read
+          # from this job's own secret and checked again by the DISCORD_GUILD_ID
+          # rule; if it isn't valid here, the channel is 0 and threads are off,
+          # whatever verify said. It is never printed.
+          _valid_discord_id() {
+            local LC_ALL=C
+            [[ "$1" =~ ^[1-9][0-9]{16,19}$ ]] && ! { [ "${#1}" -eq 20 ] && [[ "$1" > "18446744073709551615" ]]; }
+          }
+          _thread_channel=0
+          if _valid_discord_id "${UNIT_TALK_GAME_THREADS_CHANNEL_ID:-}"; then
+            _thread_channel="$UNIT_TALK_GAME_THREADS_CHANNEL_ID"
+          fi
+          _pick_cards=false
+          if [ "${PICK_CARDS:-}" = "show" ]; then _pick_cards=true; fi
+          _game_threads=false
+          if [ "${GAME_THREADS:-}" = "open" ]; then
+            if [ "$_thread_channel" != "0" ]; then
+              _game_threads=true
+            else
+              echo "::warning::The verify job turned game threads on, but UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id in this job, so game threads stay off."
+            fi
+          fi
+          if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
+            _pick_cards=false
+            _game_threads=false
+          fi
+          # WORK-2026121520: settings only human-capper-data writes. In every other
+          # mode this list stays empty and the file is byte-identical to before.
+          # Only these names are accepted, so nothing here can reach a delivery
+          # setting, and a missing one refuses the deploy. (GitHub blanks a job
+          # output that contains a secret's value; that lands here too.)
+          _data_env=()
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
+            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
+            while IFS= read -r _line; do
+              [ -n "$_line" ] || continue
+              if ! [[ "$_line" =~ ^($_data_names)=[A-Za-z0-9.,_:-]+$ ]]; then
+                echo "::error::Unexpected line in the SGO data mode settings; refusing to write .env.production." >&2
+                exit 1
+              fi
+              _data_env+=("$_line")
+            done <<< "${SGO_DATA_ENV:-}"
+            for _name in UNIT_TALK_INGESTOR_LEAGUES UNIT_TALK_INGESTOR_POLL_MS UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH UNIT_TALK_SGO_BUDGET_HEADROOM UNIT_TALK_SGO_STOP_FRACTION; do
+              if [[ $'\n'"${SGO_DATA_ENV:-}" != *$'\n'"$_name="* ]]; then
+                echo "::error::$_name is missing from the validated SGO data mode settings; refusing to write .env.production." >&2
+                exit 1
+              fi
+            done
+            if [ -z "${UNIT_TALK_OPS_ALERT_WEBHOOK_URL:-}" ]; then
+              echo "::error::UNIT_TALK_OPS_ALERT_WEBHOOK_URL is empty in this job; a recorded SGO stop could not alert a person." >&2
+              exit 1
+            fi
+            # No results unless the verify job said exactly 'collect'.
+            _skip_results=true
+            if [ "${SGO_RESULTS:-}" = "collect" ]; then _skip_results=false; fi
+            _data_env+=(
+              "UNIT_TALK_INGESTOR_SKIP_RESULTS=$_skip_results"
+              "UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED=false"
+              "SYSTEM_PICK_SCANNER_ENABLED=false"
+              "BOARD_PICK_WRITER_ENABLED=false"
+            )
+          fi
           printf '%s\n' \
             "NODE_ENV=production" \
             "UNIT_TALK_APP_ENV=production" \
@@ -702,6 +1015,9 @@ jobs:
             "DISCORD_VIP_PLUS_ROLE_ID=$_vip_plus_role" \
             "${DISCORD_TRIAL_ROLE_ID:+DISCORD_TRIAL_ROLE_ID=$DISCORD_TRIAL_ROLE_ID}" \
             "DISCORD_CAPPER_CHANNEL_ID=$_capper_channel" \
+            "UNIT_TALK_PICK_CARDS_ENABLED=$_pick_cards" \
+            "UNIT_TALK_GAME_THREADS_ENABLED=$_game_threads" \
+            "UNIT_TALK_GAME_THREADS_CHANNEL_ID=$_thread_channel" \
             "DISCORD_OPERATOR_ROLE_ID=${DISCORD_OPERATOR_ROLE_ID:-0}" \
             "UNIT_TALK_BOT_API_KEY=$UNIT_TALK_BOT_API_KEY" \
             "UNIT_TALK_INGESTOR_API_KEY=$UNIT_TALK_INGESTOR_API_KEY" \
@@ -715,6 +1031,7 @@ jobs:
             "UNIT_TALK_JWT_SECRET=$NEXTAUTH_SECRET" \
             "UNIT_TALK_BUILD_TIMESTAMP=${BUILD_TIMESTAMP:-}" \
             "UNIT_TALK_DEPLOYMENT_ID=${IMAGE_TAG:-}" \
+            "${_data_env[@]}" \
             | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
                 "cat > '$DEPLOY_PATH/.env.production' && chmod 600 '$DEPLOY_PATH/.env.production' && echo 'env.production written'"
 
@@ -771,6 +1088,12 @@ jobs:
           COMMAND_CENTER_AUTH_TOKEN: ${{ secrets.COMMAND_CENTER_AUTH_TOKEN }}
           COMMAND_CENTER_AUTH_USERNAME: ${{ secrets.COMMAND_CENTER_AUTH_USERNAME }}
           COMMAND_CENTER_AUTH_PASSWORD: ${{ secrets.COMMAND_CENTER_AUTH_PASSWORD }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
+          CC_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
+          CC_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # Dedicated Command Center OAuth client; never the Smart Form one.
+          CC_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          CC_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           set -eu
           # Fail closed a second time at the point of use. The verify job checked
@@ -903,6 +1226,10 @@ jobs:
             ssh "$DEPLOY_USER@$DEPLOY_HOST" \
               "rm -f '$DEPLOY_PATH/.env.command-center' && echo 'env.command-center absent (Command Center disabled)'"
           fi
+          # Public Command Center edge: writes the sign-in gate's env, the
+          # allow-list and the Caddy site when UNIT_TALK_COMMAND_CENTER_PUBLIC
+          # is 'true', and removes all three otherwise.
+          bash deploy/production/command-center-edge.sh write
           echo "Next.js env files written; QA auth bypass absent."
 
       # UTV2-1648: replaces the long-lived GHCR_PAT secret. github.token is the
@@ -957,11 +1284,15 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
           CC_ENABLED: ${{ vars.UNIT_TALK_COMMAND_CENTER_ENABLED }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
         run: |
           set -eu
           compose_profile=""
           if [ "${CC_ENABLED:-}" = 'true' ]; then
             compose_profile="--profile command-center"
+            if [ "${CC_PUBLIC:-}" = 'true' ]; then
+              compose_profile="$compose_profile --profile command-center-public"
+            fi
           fi
           echo "resolving compose configuration for tag $IMAGE_TAG (profile: ${compose_profile:-default})"
           if ! services=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
@@ -984,6 +1315,15 @@ jobs:
               *" command-center "*) ;;
               *)
                 echo "::error::The command-center profile is selected but the resolved configuration does not include the command-center service. Refusing to proceed. Resolved services:$resolved"
+                exit 1
+                ;;
+            esac
+          fi
+          if [ "${CC_ENABLED:-}" = 'true' ] && [ "${CC_PUBLIC:-}" = 'true' ]; then
+            case "$resolved" in
+              *" command-center-auth "*) ;;
+              *)
+                echo "::error::The command-center-public profile is selected but the resolved configuration does not include the command-center-auth sign-in gate. Refusing to proceed. Resolved services:$resolved"
                 exit 1
                 ;;
             esac
@@ -1045,6 +1385,7 @@ jobs:
             active) REQUESTED_VALUE=true ;;
             parked) REQUESTED_VALUE=false ;;
             human-capper) REQUESTED_VALUE=false ;;
+            human-capper-data) REQUESTED_VALUE=false ;;
             *)
               echo "::error::Validated syndicate-machine mode is missing or invalid for canary readiness."
               exit 1
@@ -1210,6 +1551,10 @@ jobs:
       packages: read
     env:
       SYNDICATE_MACHINE_MODE: ${{ needs.canary.outputs.syndicate_machine_mode }}
+      SGO_DATA_ENV: ${{ needs.canary.outputs.sgo_data_env }}
+      SGO_RESULTS: ${{ needs.canary.outputs.sgo_results }}
+      PICK_CARDS: ${{ needs.canary.outputs.pick_cards }}
+      GAME_THREADS: ${{ needs.canary.outputs.game_threads }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -1287,16 +1632,33 @@ jobs:
             echo "         on disk is not what ran as $OUTGOING -- preserving snapshots" >&2
           fi
 
-          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center; do
-            [ -f "$f" ] || continue
+          # A file's ABSENCE is part of the configuration too: the public
+          # Command Center edge files exist only once a deploy enables it. A
+          # clean run records an absent file as "$f.$OUTGOING.absent", so a
+          # retry after an interrupted deploy (whose files are now on disk)
+          # preserves that absence instead of snapshotting the interrupted
+          # deploy's files under the outgoing tag -- which a later rollback to
+          # that tag would restore as if the release had run them.
+          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
+                   command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
+            if [ "$INFLIGHT" = 1 ] && { [ -e "$f.$OUTGOING" ] || [ -e "$f.$OUTGOING.absent" ]; }; then
+              echo "keeping existing snapshot record for $f at $OUTGOING"
+              continue
+            fi
 
-            if [ "$INFLIGHT" = 1 ] && [ -e "$f.$OUTGOING" ]; then
-              echo "keeping existing snapshot $f.$OUTGOING"
+            if [ ! -f "$f" ]; then
+              if [ "$INFLIGHT" = 0 ]; then
+                rm -f "$f.$OUTGOING"
+                mkdir -p "$(dirname "$f")"
+                : > "$f.$OUTGOING.absent"
+                echo "recorded $f as absent at $OUTGOING"
+              fi
               continue
             fi
 
             cp -p "$f" "$f.$OUTGOING"
             chmod 600 "$f.$OUTGOING"
+            rm -f "$f.$OUTGOING.absent"
             echo "snapshot $f -> $f.$OUTGOING"
           done
 
@@ -1315,8 +1677,9 @@ jobs:
           # not an error. This heredoc runs under `set -eu` today, but other
           # remote bodies in this workflow use `pipefail` and this line must not
           # become a silent step failure if it is ever hardened to match.
-          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center; do
-            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF "$f.$OUTGOING" || true; } | tail -n +6 | while read -r stale; do
+          for f in .env.production .env.web .env.smart-form .env.edge .env.command-center .env.command-center-auth \
+                   command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy; do
+            { ls -1t "$f".* 2>/dev/null || true; } | { grep -vxF -e "$f.$OUTGOING" -e "$f.$OUTGOING.absent" || true; } | tail -n +6 | while read -r stale; do
               rm -f "$stale"
               echo "pruned $stale"
             done
@@ -1374,6 +1737,8 @@ jobs:
           COMMAND_CENTER_AUTH_TOKEN: ${{ secrets.COMMAND_CENTER_AUTH_TOKEN }}
           COMMAND_CENTER_AUTH_USERNAME: ${{ secrets.COMMAND_CENTER_AUTH_USERNAME }}
           COMMAND_CENTER_AUTH_PASSWORD: ${{ secrets.COMMAND_CENTER_AUTH_PASSWORD }}
+          # WORK-2026121566: read here and checked again; never handed between jobs.
+          UNIT_TALK_GAME_THREADS_CHANNEL_ID: ${{ secrets.UNIT_TALK_GAME_THREADS_CHANNEL_ID }}
         run: |
           # UTV2-1646: parked mode must fully stop provider-derived producers and
           # public delivery, not just the API's own schedulers (SYNDICATE_MACHINE_ENABLED).
@@ -1401,6 +1766,14 @@ jobs:
             human-capper)
               SYNDICATE_MACHINE_ENABLED=false
               _ingestor_autorun=false
+              _ingestor_scheduling_enabled=false
+              _worker_autorun=true
+              ;;
+            # WORK-2026121520: human-capper in every respect except that the
+            # ingestor runs, on a fixed interval and inside the SGO budget.
+            human-capper-data)
+              SYNDICATE_MACHINE_ENABLED=false
+              _ingestor_autorun=true
               _ingestor_scheduling_enabled=false
               _worker_autorun=true
               ;;
@@ -1435,7 +1808,7 @@ jobs:
           # Active mode keeps its prior fallback semantics unchanged (best-bets when unset).
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
             _enabled_targets="none"
-          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             # UTV2-1923: exactly one target, named literally, regardless of what
             # UNIT_TALK_ENABLED_TARGETS holds -- the same refusal-to-trust-the-
             # secret that parked mode makes above, for the same reason. The
@@ -1457,7 +1830,7 @@ jobs:
           # way every capper's picks could converge on one channel. The worker
           # refuses to use it, and the deploy refuses to carry it, so the
           # misconfiguration cannot exist in a running system at all.
-          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             _official_channel=$(printf '%s' "$_target_map" | jq -r '."discord:official-picks" // empty')
             if [ -n "$_official_channel" ]; then
               echo "::error title=Human capper target must not be shared-mapped::UNIT_TALK_DISCORD_TARGET_MAP maps \"discord:official-picks\" to a single channel. Official picks route per capper from cappers.metadata.discord.picksChannelId; remove this entry." >&2
@@ -1481,6 +1854,69 @@ jobs:
           _vip_role="${DISCORD_VIP_ROLE_ID:-0}"
           _vip_plus_role="${DISCORD_VIP_PLUS_ROLE_ID:-0}"
           _capper_channel="${DISCORD_CAPPER_CHANNEL_ID:-0}"
+          # WORK-2026121566: the worker's pick card and game thread switches. Only
+          # the exact words from the verify job turn one on. The channel id is read
+          # from this job's own secret and checked again by the DISCORD_GUILD_ID
+          # rule; if it isn't valid here, the channel is 0 and threads are off,
+          # whatever verify said. It is never printed.
+          _valid_discord_id() {
+            local LC_ALL=C
+            [[ "$1" =~ ^[1-9][0-9]{16,19}$ ]] && ! { [ "${#1}" -eq 20 ] && [[ "$1" > "18446744073709551615" ]]; }
+          }
+          _thread_channel=0
+          if _valid_discord_id "${UNIT_TALK_GAME_THREADS_CHANNEL_ID:-}"; then
+            _thread_channel="$UNIT_TALK_GAME_THREADS_CHANNEL_ID"
+          fi
+          _pick_cards=false
+          if [ "${PICK_CARDS:-}" = "show" ]; then _pick_cards=true; fi
+          _game_threads=false
+          if [ "${GAME_THREADS:-}" = "open" ]; then
+            if [ "$_thread_channel" != "0" ]; then
+              _game_threads=true
+            else
+              echo "::warning::The verify job turned game threads on, but UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id in this job, so game threads stay off."
+            fi
+          fi
+          if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
+            _pick_cards=false
+            _game_threads=false
+          fi
+          # WORK-2026121520: settings only human-capper-data writes. In every other
+          # mode this list stays empty and the file is byte-identical to before.
+          # Only these names are accepted, so nothing here can reach a delivery
+          # setting, and a missing one refuses the deploy. (GitHub blanks a job
+          # output that contains a secret's value; that lands here too.)
+          _data_env=()
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
+            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
+            while IFS= read -r _line; do
+              [ -n "$_line" ] || continue
+              if ! [[ "$_line" =~ ^($_data_names)=[A-Za-z0-9.,_:-]+$ ]]; then
+                echo "::error::Unexpected line in the SGO data mode settings; refusing to write .env.production." >&2
+                exit 1
+              fi
+              _data_env+=("$_line")
+            done <<< "${SGO_DATA_ENV:-}"
+            for _name in UNIT_TALK_INGESTOR_LEAGUES UNIT_TALK_INGESTOR_POLL_MS UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH UNIT_TALK_SGO_BUDGET_HEADROOM UNIT_TALK_SGO_STOP_FRACTION; do
+              if [[ $'\n'"${SGO_DATA_ENV:-}" != *$'\n'"$_name="* ]]; then
+                echo "::error::$_name is missing from the validated SGO data mode settings; refusing to write .env.production." >&2
+                exit 1
+              fi
+            done
+            if [ -z "${UNIT_TALK_OPS_ALERT_WEBHOOK_URL:-}" ]; then
+              echo "::error::UNIT_TALK_OPS_ALERT_WEBHOOK_URL is empty in this job; a recorded SGO stop could not alert a person." >&2
+              exit 1
+            fi
+            # No results unless the verify job said exactly 'collect'.
+            _skip_results=true
+            if [ "${SGO_RESULTS:-}" = "collect" ]; then _skip_results=false; fi
+            _data_env+=(
+              "UNIT_TALK_INGESTOR_SKIP_RESULTS=$_skip_results"
+              "UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED=false"
+              "SYSTEM_PICK_SCANNER_ENABLED=false"
+              "BOARD_PICK_WRITER_ENABLED=false"
+            )
+          fi
           printf '%s\n' \
             "NODE_ENV=production" \
             "UNIT_TALK_APP_ENV=production" \
@@ -1520,6 +1956,9 @@ jobs:
             "DISCORD_VIP_PLUS_ROLE_ID=$_vip_plus_role" \
             "${DISCORD_TRIAL_ROLE_ID:+DISCORD_TRIAL_ROLE_ID=$DISCORD_TRIAL_ROLE_ID}" \
             "DISCORD_CAPPER_CHANNEL_ID=$_capper_channel" \
+            "UNIT_TALK_PICK_CARDS_ENABLED=$_pick_cards" \
+            "UNIT_TALK_GAME_THREADS_ENABLED=$_game_threads" \
+            "UNIT_TALK_GAME_THREADS_CHANNEL_ID=$_thread_channel" \
             "DISCORD_OPERATOR_ROLE_ID=${DISCORD_OPERATOR_ROLE_ID:-0}" \
             "UNIT_TALK_BOT_API_KEY=$UNIT_TALK_BOT_API_KEY" \
             "UNIT_TALK_INGESTOR_API_KEY=$UNIT_TALK_INGESTOR_API_KEY" \
@@ -1533,6 +1972,7 @@ jobs:
             "UNIT_TALK_JWT_SECRET=$NEXTAUTH_SECRET" \
             "UNIT_TALK_BUILD_TIMESTAMP=${BUILD_TIMESTAMP:-}" \
             "UNIT_TALK_DEPLOYMENT_ID=${IMAGE_TAG:-}" \
+            "${_data_env[@]}" \
             | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
                 "cat > '$DEPLOY_PATH/.env.production' && chmod 600 '$DEPLOY_PATH/.env.production' && echo 'env.production written'"
 
@@ -1582,6 +2022,12 @@ jobs:
           COMMAND_CENTER_AUTH_TOKEN: ${{ secrets.COMMAND_CENTER_AUTH_TOKEN }}
           COMMAND_CENTER_AUTH_USERNAME: ${{ secrets.COMMAND_CENTER_AUTH_USERNAME }}
           COMMAND_CENTER_AUTH_PASSWORD: ${{ secrets.COMMAND_CENTER_AUTH_PASSWORD }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
+          CC_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
+          CC_ALLOWED_EMAILS: ${{ secrets.COMMAND_CENTER_ALLOWED_EMAILS }}
+          # Dedicated Command Center OAuth client; never the Smart Form one.
+          CC_GOOGLE_CLIENT_ID: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_ID }}
+          CC_GOOGLE_CLIENT_SECRET: ${{ secrets.COMMAND_CENTER_GOOGLE_CLIENT_SECRET }}
         run: |
           set -eu
           # Fail closed a second time at the point of use. The verify job checked
@@ -1714,6 +2160,10 @@ jobs:
             ssh "$DEPLOY_USER@$DEPLOY_HOST" \
               "rm -f '$DEPLOY_PATH/.env.command-center' && echo 'env.command-center absent (Command Center disabled)'"
           fi
+          # Public Command Center edge: writes the sign-in gate's env, the
+          # allow-list and the Caddy site when UNIT_TALK_COMMAND_CENTER_PUBLIC
+          # is 'true', and removes all three otherwise.
+          bash deploy/production/command-center-edge.sh write
           echo "Next.js env files written; QA auth bypass absent."
 
       # UTV2-1648: replaces the long-lived GHCR_PAT secret -- see the matching
@@ -1764,11 +2214,15 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
           CC_ENABLED: ${{ vars.UNIT_TALK_COMMAND_CENTER_ENABLED }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
         run: |
           set -eu
           compose_profile=""
           if [ "${CC_ENABLED:-}" = 'true' ]; then
             compose_profile="--profile command-center"
+            if [ "${CC_PUBLIC:-}" = 'true' ]; then
+              compose_profile="$compose_profile --profile command-center-public"
+            fi
           fi
           echo "resolving compose configuration for tag $IMAGE_TAG (profile: ${compose_profile:-default})"
           if ! services=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
@@ -1795,6 +2249,15 @@ jobs:
                 ;;
             esac
           fi
+          if [ "${CC_ENABLED:-}" = 'true' ] && [ "${CC_PUBLIC:-}" = 'true' ]; then
+            case "$resolved" in
+              *" command-center-auth "*) ;;
+              *)
+                echo "::error::The command-center-public profile is selected but the resolved configuration does not include the command-center-auth sign-in gate. Refusing to proceed. Resolved services:$resolved"
+                exit 1
+                ;;
+            esac
+          fi
           echo "compose configuration resolves; services:$resolved"
 
       - name: Promote all production containers
@@ -1802,6 +2265,7 @@ jobs:
           IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
           ROLLBACK_TAG: ${{ inputs.rollback_tag }}
           CC_ENABLED: ${{ vars.UNIT_TALK_COMMAND_CENTER_ENABLED }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
         run: |
           # UTV2-1918: the `command-center` compose profile is activated here and
           # nowhere else. With the flag unset or not exactly 'true' this is the
@@ -1818,6 +2282,9 @@ jobs:
           if [ "${CC_ENABLED:-}" = 'true' ]; then
             compose_profile="--profile command-center"
             cc_rollback_flag="--command-center"
+            if [ "${CC_PUBLIC:-}" = 'true' ]; then
+              compose_profile="$compose_profile --profile command-center-public"
+            fi
           fi
 
           # UTV2-1922: this body used to assert three things before they were
@@ -1993,11 +2460,65 @@ jobs:
       #     itself release-tag- and image-verified) AND rejects the evidence
       #     outright if more than one container matches service+project, and
       #     verifies each service's exact image tag -- not service-label alone.
+      # Public Command Center edge. Caddy only reads its configuration at
+      # start, and is not recreated when a site file appears or changes, so it
+      # is reloaded here. `caddy reload` is atomic: an invalid configuration is
+      # rejected and the running one keeps serving. Then the edge is proven
+      # from the host itself: the gate answers, and an UNAUTHENTICATED request
+      # for a Command Center page is redirected to Google sign-in rather than
+      # served. Either failing fails the deploy.
+      - name: Reload edge and verify Command Center sign-in gate
+        env:
+          CC_ENABLED: ${{ vars.UNIT_TALK_COMMAND_CENTER_ENABLED }}
+          CC_PUBLIC: ${{ vars.UNIT_TALK_COMMAND_CENTER_PUBLIC }}
+          CC_DOMAIN: ${{ secrets.UNIT_TALK_COMMAND_CENTER_DOMAIN }}
+        run: |
+          set -eu
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
+          echo "caddy configuration reloaded"
+          if [ "${CC_ENABLED:-}" != 'true' ] || [ "${CC_PUBLIC:-}" != 'true' ]; then
+            echo "public Command Center edge is off; nothing further to verify"
+            exit 0
+          fi
+          for attempt in $(seq 1 12); do
+            if ssh "$DEPLOY_USER@$DEPLOY_HOST" "docker exec caddy wget -qO- http://command-center-auth:4180/ping >/dev/null 2>&1"; then
+              break
+            fi
+            if [ "$attempt" = 12 ]; then
+              echo "::error::The Command Center sign-in gate (command-center-auth) does not answer /ping on the Docker network."
+              exit 1
+            fi
+            sleep 5
+          done
+          # TLS issuance for a new hostname can take a moment; retry, and accept
+          # only a redirect to /oauth2/start. A 200 here would mean the
+          # Command Center is reachable without Google sign-in.
+          for attempt in $(seq 1 12); do
+            result=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+              "curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 --resolve '$CC_DOMAIN:443:127.0.0.1' -H 'Accept: text/html' 'https://$CC_DOMAIN/picks'" || true)
+            echo "attempt $attempt: GET https://$CC_DOMAIN/picks (no session) -> $result"
+            case "$result" in
+              302\ https://$CC_DOMAIN/oauth2/start*)
+                echo "Command Center edge verified: unauthenticated requests are sent to Google sign-in"
+                exit 0
+                ;;
+              200*)
+                echo "::error::https://$CC_DOMAIN/picks answered 200 with no session. The sign-in gate is NOT in front of the Command Center."
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Could not verify the Command Center sign-in redirect on https://$CC_DOMAIN (DNS, TLS issuance or the gate). Last result: $result"
+          exit 1
+
       - name: Confirm syndicate machine gate in production container
         env:
           IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          UNIT_TALK_GAME_THREADS_CHANNEL_ID: ${{ secrets.UNIT_TALK_GAME_THREADS_CHANNEL_ID }}
         run: |
           case "$SYNDICATE_MACHINE_MODE" in
             active)
@@ -2020,12 +2541,74 @@ jobs:
               REQUESTED_INGESTOR_SCHEDULING=false
               REQUESTED_WORKER_AUTORUN=true
               ;;
+            # WORK-2026121520: human-capper, plus the ingestor on a fixed
+            # interval. Its settings are asserted one by one below.
+            human-capper-data)
+              REQUESTED_VALUE=false
+              REQUESTED_INGESTOR_AUTORUN=true
+              REQUESTED_INGESTOR_SCHEDULING=false
+              REQUESTED_WORKER_AUTORUN=true
+              ;;
             *)
               echo "::error::Validated syndicate-machine mode is missing or invalid for production readiness."
               exit 1
               ;;
           esac
 
+          # WORK-2026121551: one restart must not fail this step, and a crash loop
+          # must. A container is settled when it is running, is the one this step
+          # first saw, and started at least 60 seconds ago by the server's clock.
+          BASE_LOOK=""; LOOK=""; SERVER_NOW=""; LOOK_RAW=""
+          look_at_services() {
+            LOOK_RAW=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+              "cd '$DEPLOY_PATH' && date -u +now=%s && ids=\$(UNIT_TALK_IMAGE_TAG='$IMAGE_TAG' docker compose ps -aq api ingestor worker) && docker inspect --format 'service={{index .Config.Labels \"com.docker.compose.service\"}} {{.Id}} {{.State.Status}} {{.RestartCount}} {{.State.StartedAt}}' \$ids" 2>&1 </dev/null) || true
+            SERVER_NOW=$(printf '%s\n' "$LOOK_RAW" | sed -n 's/^now=\([0-9][0-9]*\)$/\1/p')
+            LOOK=$(printf '%s\n' "$LOOK_RAW" | sed -n 's/^service=//p' | sort)
+            LOOK_RAW=$(printf '%s' "$LOOK_RAW" | tr '\n' ' ')
+            # Only a complete look counts: exactly these three services.
+            if [ -z "$SERVER_NOW" ] || [ "$(printf '%s\n' "$LOOK" | cut -d' ' -f1 | tr '\n' ' ')" != "api ingestor worker " ]; then
+              LOOK=""; return 1
+            fi
+            if [ -z "$BASE_LOOK" ]; then BASE_LOOK="$LOOK"; fi
+          }
+          # Ends the step on a replaced container or a second restart since it began.
+          reject_crash_loop() {
+            local svc id state count started base_id base_count
+            while read -r svc id state count started; do
+              read -r base_id base_count <<< "$(printf '%s\n' "$BASE_LOOK" | awk -v s="$svc" '$1 == s { print $2, $4 }')"
+              if [ "$id" != "$base_id" ]; then
+                echo "::error::The production $svc container was replaced while this step ran ($base_id, now $id)."
+                exit 1
+              fi
+              if [ "$((count - base_count))" -ge 2 ]; then
+                echo "::error::Production $svc is restarting repeatedly: $((count - base_count)) restarts since this step began (restart count $count)."
+                exit 1
+              fi
+            done <<< "$LOOK"
+          }
+          wait_until_settled() {
+            local try svc id state count started began waiting
+            for try in $(seq 1 37); do
+              waiting="the list of production containers is incomplete: $LOOK_RAW"
+              if look_at_services; then
+                reject_crash_loop
+                waiting=""
+                while read -r svc id state count started; do
+                  began=$(date -u -d "$started" +%s 2>/dev/null) || began="$SERVER_NOW"
+                  if [ "$state" != "running" ] || [ "$((SERVER_NOW - began))" -lt 60 ]; then
+                    waiting="$waiting $svc is $state, restart count $count, started $started;"
+                  fi
+                done <<< "$LOOK"
+                if [ -z "$waiting" ]; then return 0; fi
+              fi
+              if [ "$try" -lt 37 ]; then sleep 5; fi
+            done
+            echo "::error::Production services did not stay up for 60 seconds within 3 minutes:$waiting"
+            exit 1
+          }
+
+          # Runs in its own shell: every `exit 1` below ends this read, not the step.
+          confirm_settings() {
           # 1. Cross-check the resolved tag against the host's own release record.
           if RELEASE_TAG=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" "cat '$DEPLOY_PATH/.unit-talk-release'" 2>&1); then
             RELEASE_TAG_STATUS=0
@@ -2169,16 +2752,122 @@ jobs:
             echo "::error::UNIT_TALK_ENABLED_TARGETS readiness RED in production container: human-capper mode requires 'official-picks', runtime='${ENABLED_TARGETS_VALUE:-missing}'"
             exit 1
           fi
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ] && [ "$ENABLED_TARGETS_VALUE" != "official-picks" ]; then
+            echo "::error::UNIT_TALK_ENABLED_TARGETS readiness RED in production container: human-capper-data mode requires 'official-picks', runtime='${ENABLED_TARGETS_VALUE:-missing}'"
+            exit 1
+          fi
           # In parked mode the contract is exactly "none"; in active mode there
           # is no fixed expected string (it legitimately varies with the
           # UNIT_TALK_ENABLED_TARGETS secret), so the docker-inspect step below
           # cross-checks against whichever value compose-exec already proved.
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
             REQUESTED_ENABLED_TARGETS="none"
-          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ]; then
+          elif [ "$SYNDICATE_MACHINE_MODE" = "human-capper" ] || [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
             REQUESTED_ENABLED_TARGETS="official-picks"
           else
             REQUESTED_ENABLED_TARGETS="$ENABLED_TARGETS_VALUE"
+          fi
+
+          # WORK-2026121566: the worker's pick card and game thread settings, in
+          # every mode, read here through compose-exec and again through docker
+          # inspect below. The expected values are worked out exactly as the write
+          # step did. The channel id is compared quietly: no line prints it.
+          _valid_discord_id() {
+            local LC_ALL=C
+            [[ "$1" =~ ^[1-9][0-9]{16,19}$ ]] && ! { [ "${#1}" -eq 20 ] && [[ "$1" > "18446744073709551615" ]]; }
+          }
+          REQUESTED_THREAD_CHANNEL=0
+          if _valid_discord_id "${UNIT_TALK_GAME_THREADS_CHANNEL_ID:-}"; then
+            REQUESTED_THREAD_CHANNEL="$UNIT_TALK_GAME_THREADS_CHANNEL_ID"
+          fi
+          REQUESTED_PICK_CARDS=false
+          if [ "${PICK_CARDS:-}" = "show" ]; then REQUESTED_PICK_CARDS=true; fi
+          REQUESTED_GAME_THREADS=false
+          if [ "${GAME_THREADS:-}" = "open" ] && [ "$REQUESTED_THREAD_CHANNEL" != "0" ]; then REQUESTED_GAME_THREADS=true; fi
+          if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
+            REQUESTED_PICK_CARDS=false
+            REQUESTED_GAME_THREADS=false
+          fi
+          for _pair in "UNIT_TALK_PICK_CARDS_ENABLED:$REQUESTED_PICK_CARDS" "UNIT_TALK_GAME_THREADS_ENABLED:$REQUESTED_GAME_THREADS"; do
+            _var="${_pair%%:*}"
+            _want="${_pair#*:}"
+            if SWITCH_EXEC_OUTPUT=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+              "cd '$DEPLOY_PATH' && UNIT_TALK_IMAGE_TAG='$IMAGE_TAG' docker compose exec -T worker printenv $_var" 2>&1 </dev/null); then
+              SWITCH_EXEC_STATUS=0
+            else
+              SWITCH_EXEC_STATUS=$?
+            fi
+            if [ "$SWITCH_EXEC_STATUS" -ne 0 ]; then
+              echo "::error::$_var could not be read from the production worker container: $SWITCH_EXEC_OUTPUT"
+              exit 1
+            fi
+            if [ "$SWITCH_EXEC_OUTPUT" != "$_want" ]; then
+              echo "::error::$_var readiness RED in production worker container: requested='$_want' runtime='${SWITCH_EXEC_OUTPUT:-missing}'"
+              exit 1
+            fi
+          done
+          if THREAD_CHANNEL_EXEC=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_PATH' && UNIT_TALK_IMAGE_TAG='$IMAGE_TAG' docker compose exec -T worker printenv UNIT_TALK_GAME_THREADS_CHANNEL_ID" 2>/dev/null </dev/null); then
+            THREAD_CHANNEL_EXEC_STATUS=0
+          else
+            THREAD_CHANNEL_EXEC_STATUS=$?
+          fi
+          if [ "$THREAD_CHANNEL_EXEC_STATUS" -ne 0 ] || [ -z "$THREAD_CHANNEL_EXEC" ]; then
+            echo "::error::UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing in the production worker container (compose-exec, exit $THREAD_CHANNEL_EXEC_STATUS)."
+            exit 1
+          fi
+          if [ "$THREAD_CHANNEL_EXEC" != "$REQUESTED_THREAD_CHANNEL" ]; then
+            echo "::error::UNIT_TALK_GAME_THREADS_CHANNEL_ID in the production worker container differs from what this deploy asked for (compose-exec). The value is not shown."
+            exit 1
+          fi
+
+          # WORK-2026121520: every human-capper-data setting is proven twice, like
+          # the five above: here through compose-exec, and again through docker
+          # inspect below. This proves configuration only. A budget-stopped
+          # ingestor stays healthy, so data flow is checked separately (see
+          # docs/05_operations/INGESTOR_RUNTIME_SUPERVISION.md).
+          DATA_PAIRS=()
+          if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
+            for _name in UNIT_TALK_INGESTOR_LEAGUES UNIT_TALK_INGESTOR_POLL_MS UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH UNIT_TALK_SGO_BUDGET_HEADROOM UNIT_TALK_SGO_STOP_FRACTION; do
+              if [[ $'\n'"${SGO_DATA_ENV:-}" != *$'\n'"$_name="* ]]; then
+                echo "::error::$_name is missing from the validated SGO data mode settings; readiness cannot be proven."
+                exit 1
+              fi
+            done
+            while IFS= read -r _line; do
+              [ -n "$_line" ] || continue
+              DATA_PAIRS+=("ingestor:${_line%%=*}:${_line#*=}")
+            done <<< "$SGO_DATA_ENV"
+            REQUESTED_SKIP_RESULTS=true
+            if [ "${SGO_RESULTS:-}" = "collect" ]; then REQUESTED_SKIP_RESULTS=false; fi
+            DATA_PAIRS+=(
+              "ingestor:UNIT_TALK_INGESTOR_SKIP_RESULTS:$REQUESTED_SKIP_RESULTS"
+              "ingestor:UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED:false"
+              "api:SYSTEM_PICK_SCANNER_ENABLED:false"
+              "api:BOARD_PICK_WRITER_ENABLED:false"
+              "api:UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED:true"
+              "worker:UNIT_TALK_DISTRIBUTION_TARGETS:discord:official-picks"
+            )
+            for _pair in "${DATA_PAIRS[@]}"; do
+              _svc="${_pair%%:*}"
+              _rest="${_pair#*:}"
+              _var="${_rest%%:*}"
+              _want="${_rest#*:}"
+                        if DATA_EXEC_OUTPUT=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+                "cd '$DEPLOY_PATH' && UNIT_TALK_IMAGE_TAG='$IMAGE_TAG' docker compose exec -T $_svc printenv $_var" 2>&1 </dev/null); then
+                DATA_EXEC_STATUS=0
+              else
+                DATA_EXEC_STATUS=$?
+              fi
+              if [ "$DATA_EXEC_STATUS" -ne 0 ]; then
+                echo "::error::$_var could not be read from the production $_svc container: $DATA_EXEC_OUTPUT"
+                exit 1
+              fi
+              if [ "$DATA_EXEC_OUTPUT" != "$_want" ]; then
+                echo "::error::$_var readiness RED in production $_svc container: requested='$_want' runtime='${DATA_EXEC_OUTPUT:-missing}'"
+                exit 1
+              fi
+            done
           fi
 
           # 5. Independent docker-inspect + compose-labels cross-check across
@@ -2223,7 +2912,10 @@ jobs:
                       "ingestor:UNIT_TALK_INGESTOR_AUTORUN:$REQUESTED_INGESTOR_AUTORUN" \
                       "ingestor:UNIT_TALK_INGESTOR_SCHEDULING_ENABLED:$REQUESTED_INGESTOR_SCHEDULING" \
                       "worker:UNIT_TALK_WORKER_AUTORUN:$REQUESTED_WORKER_AUTORUN" \
-                      "worker:UNIT_TALK_ENABLED_TARGETS:$REQUESTED_ENABLED_TARGETS"; do
+                      "worker:UNIT_TALK_ENABLED_TARGETS:$REQUESTED_ENABLED_TARGETS" \
+                      "worker:UNIT_TALK_PICK_CARDS_ENABLED:$REQUESTED_PICK_CARDS" \
+                      "worker:UNIT_TALK_GAME_THREADS_ENABLED:$REQUESTED_GAME_THREADS" \
+                      "${DATA_PAIRS[@]}"; do
             svc="${pair%%:*}"
             rest="${pair#*:}"
             var="${rest%%:*}"
@@ -2287,6 +2979,36 @@ jobs:
             fi
           done
 
+          # WORK-2026121566: the channel id through docker inspect, in the same
+          # project as the loop above. Its value is never printed.
+          if THREAD_CIDS=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker ps -q --filter 'label=com.docker.compose.service=worker' --filter 'label=com.docker.compose.project=$EXPECTED_PROJECT' --filter 'status=running'" 2>&1); then
+            THREAD_CIDS_STATUS=0
+          else
+            THREAD_CIDS_STATUS=$?
+          fi
+          THREAD_CID_COUNT=$(printf '%s\n' "$THREAD_CIDS" | grep -c . || true)
+          if [ "$THREAD_CIDS_STATUS" -ne 0 ] || [ "$THREAD_CID_COUNT" -ne 1 ]; then
+            echo "::error::docker-inspect verification: expected exactly one running worker container in project=$EXPECTED_PROJECT to read UNIT_TALK_GAME_THREADS_CHANNEL_ID, found $THREAD_CID_COUNT."
+            exit 1
+          fi
+          if THREAD_ENV=$(ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' '$THREAD_CIDS'" 2>/dev/null); then
+            THREAD_ENV_STATUS=0
+          else
+            THREAD_ENV_STATUS=$?
+          fi
+          THREAD_CHANNEL_INSPECT=$(printf '%s\n' "$THREAD_ENV" | grep '^UNIT_TALK_GAME_THREADS_CHANNEL_ID=' | head -1 | cut -d= -f2-)
+          THREAD_ENV=""
+          if [ "$THREAD_ENV_STATUS" -ne 0 ] || [ -z "$THREAD_CHANNEL_INSPECT" ]; then
+            echo "::error::docker-inspect: UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing from the worker container's process environment (project=$EXPECTED_PROJECT)."
+            exit 1
+          fi
+          if [ "$THREAD_CHANNEL_INSPECT" != "$REQUESTED_THREAD_CHANNEL" ]; then
+            echo "::error::docker-inspect: UNIT_TALK_GAME_THREADS_CHANNEL_ID in the worker container differs from what this deploy asked for (project=$EXPECTED_PROJECT). The value is not shown."
+            exit 1
+          fi
+
           # 6. Prove the public kill switches remain engaged for the live
           # Discord-facing targets, independent of anything in the container --
           # a read-only query against the same production Supabase this deploy
@@ -2320,6 +3042,33 @@ jobs:
 
           printf '{"service":"deploy","event":"syndicate_machine_mode.confirmed","stage":"production","mode":"%s","requestedValue":"%s","runtimeValue":"%s","ingestorAutorun":"%s","ingestorScheduling":"%s","workerAutorun":"%s","enabledTargets":"%s","releaseTag":"%s","killSwitchEngaged":true}\n' \
             "$SYNDICATE_MACHINE_MODE" "$REQUESTED_VALUE" "$VALUE" "$INGESTOR_AUTORUN_VALUE" "$INGESTOR_SCHEDULING_VALUE" "$WORKER_AUTORUN_VALUE" "$ENABLED_TARGETS_VALUE" "$RELEASE_TAG"
+          }
+
+          # Runs every read once. Clean means no container restarted, stopped or
+          # changed in between, so the answer can be trusted.
+          READ_CLEAN=""
+          read_settings_once() {
+            local before
+            wait_until_settled
+            before="$LOOK"
+            set +e
+            ( set -e; confirm_settings )
+            CONFIRM_STATUS=$?
+            set -e
+            READ_CLEAN=no
+            if look_at_services && [ "$LOOK" = "$before" ]; then READ_CLEAN=yes; fi
+          }
+
+          read_settings_once
+          if [ "$READ_CLEAN" != "yes" ]; then
+            echo "A production container restarted while its settings were read. Reading them once more."
+            read_settings_once
+            if [ "$READ_CLEAN" != "yes" ]; then
+              echo "::error::A production container restarted again while its settings were read: $LOOK_RAW"
+              exit 1
+            fi
+          fi
+          exit "$CONFIRM_STATUS"
 
       # UTV2-1965/UTV2-1968: canary must not mutate the shared production guild
       # registry. Register only the promoted image's authoritative manifest,
@@ -2416,6 +3165,9 @@ jobs:
               done
           docker system df --format '{{.Type}}: {{.Size}} ({{.Reclaimable}} reclaimable)' | head -1
           df -h / | awk 'NR==2 {print "root filesystem: " $3 " used, " $4 " free (" $5 ")"}'
+          # WORK-2026121520: print only. Container limits are set against these.
+          free -m 2>/dev/null | awk '/^Mem:/ {print "memory: " $2 " MB total, " $7 " MB available"}' || true
+          echo "cpu count: $(nproc 2>/dev/null || echo unknown)"
           RECLAIM_REMOTE
 
   smoke:

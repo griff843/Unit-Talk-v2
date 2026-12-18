@@ -1,25 +1,33 @@
 name: Worktree Cleanup
 
-# Nightly cleanup of stale lane worktrees in .out/worktrees/.
-# Runs after queue-grooming (3:07am UTC) to catch lanes closed the prior day.
+# WORK-2026120603: this was a nightly schedule that ran `pnpm ops:lane-clean
+# --json` with no issue. `ops:lane-clean` became a per-issue, validator-first
+# dry run (it requires `--issue <ID> --dry-run` and deletes nothing), so every
+# scheduled run failed with "Missing --issue" — and a fresh GitHub runner has
+# no `.out/worktrees/` to clean in any case. The schedule never removed a
+# single worktree; it only produced a red run every night.
+#
+# What remains is the honest form: an on-demand, read-only cleanup PLAN for one
+# lane. Worktree removal stays a local operator action on the machine that
+# owns the worktrees.
 
 on:
-  schedule:
-    - cron: '7 3 * * *'
   workflow_dispatch:
+    inputs:
+      issue:
+        description: 'Lane identity to plan cleanup for (e.g. WORK-2026120603)'
+        required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   cleanup:
-    name: Clean stale worktrees
+    name: Plan lane cleanup (dry run)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -35,15 +43,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Remove stale worktrees
-        run: pnpm ops:lane-clean --json > lane-clean-result.json
+      - name: Plan lane cleanup
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LINEAR_API_TOKEN: ${{ secrets.LINEAR_API_TOKEN }}
+          ISSUE: ${{ inputs.issue }}
+        run: pnpm ops:lane-clean --issue "$ISSUE" --dry-run --json > lane-clean-result.json
 
-      - name: Upload cleanup report
+      - name: Upload cleanup plan
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lane-clean-report
           path: lane-clean-result.json
+          if-no-files-found: ignore
           retention-days: 7

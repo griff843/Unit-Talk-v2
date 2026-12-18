@@ -1,3 +1,9 @@
+import {
+  compareClosingOffers,
+  isProviderOpeningPrice,
+  pickClosingOffer,
+  readClosingOffer,
+} from './closing-price.js';
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadEnvironment } from '@unit-talk/config';
@@ -87,6 +93,7 @@ import type {
   ProviderOfferMergeInput,
   ProviderOfferMergeResult,
   ProviderOfferRepository,
+  ProviderOfferEventScope,
   ScopedProviderOfferLookup,
   ProviderOfferStageInput,
   ProviderOfferStageResult,
@@ -1191,13 +1198,15 @@ export class InMemoryOutboxRepository implements OutboxRepository {
   async listForAutoRecovery(
     maxAttemptCount: number,
     limit: number,
+    targets?: readonly string[],
   ): Promise<OutboxRecord[]> {
     return this.entries
       .filter(
         (e) =>
           (e.status === 'failed' || e.status === 'dead_letter') &&
           e.attempt_count < maxAttemptCount &&
-          e.last_error !== null,
+          e.last_error !== null &&
+          (targets === undefined || targets.includes(e.target)),
       )
       .slice(0, limit);
   }
@@ -1864,9 +1873,19 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       .sort((left, right) => left.created_at.localeCompare(right.created_at));
   }
 
-  async listByProvider(providerKey: string): Promise<ProviderOfferRecord[]> {
+  async listByProvider(
+    providerKey: string,
+    scope?: ProviderOfferEventScope,
+  ): Promise<ProviderOfferRecord[]> {
     return Array.from(this.offers.values())
-      .filter((offer) => offer.provider_key === providerKey)
+      .filter(
+        (offer) =>
+          offer.provider_key === providerKey &&
+          (!scope ||
+            (offer.provider_event_id === scope.providerEventId &&
+              Date.parse(offer.snapshot_at ?? '') >= Date.parse(scope.snapshotAtOrAfter) &&
+              Date.parse(offer.snapshot_at ?? '') <= Date.parse(scope.snapshotAtOrBefore))),
+      )
       .sort((left, right) =>
         compareProviderOfferRecordsDescending(left, right),
       );
@@ -1924,7 +1943,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
         ? null
         : criteria.providerParticipantId;
 
-    return (
+    return pickClosingOffer(
       Array.from(this.offers.values())
         .filter(
           (offer) =>
@@ -1934,10 +1953,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
             offer.provider_participant_id === providerParticipantId &&
             (criteria.bookmakerKey === undefined ||
               offer.bookmaker_key === criteria.bookmakerKey),
-        )
-        .sort((left, right) =>
-          compareProviderOfferRecordsDescending(left, right),
-        )[0] ?? null
+        ),
     );
   }
 
@@ -2012,7 +2028,8 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       const candidates = Array.from(this.offers.values()).filter(
         (o) =>
           o.provider_event_id === providerEventId &&
-          (o.snapshot_at ?? '') < commenceTime,
+          (o.snapshot_at ?? '') < commenceTime &&
+          !isProviderOpeningPrice(o),
       );
 
       // Group by combination key, keep latest per group
@@ -2028,7 +2045,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
         const existing = latestByKey.get(key);
         if (
           !existing ||
-          compareProviderOfferRecordsDescending(offer, existing) < 0
+          compareClosingOffers(offer, existing) < 0
         ) {
           latestByKey.set(key, offer);
         }
@@ -2139,6 +2156,9 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
   }
 
   private upsertCurrentOffer(offer: ProviderOfferRecord) {
+    if (isHistoricalPriceOffer(offer)) {
+      return;
+    }
     const identityKey = buildProviderOfferCurrentIdentityKey({
       providerKey: offer.provider_key ?? '',
       providerEventId: offer.provider_event_id ?? '',
@@ -2318,6 +2338,13 @@ export class InMemoryEventRepository implements EventRepository {
 
   async findById(eventId: string): Promise<EventRow | null> {
     return this.events.get(eventId) ?? null;
+  }
+
+  async listByIds(eventIds: readonly string[]): Promise<EventRow[]> {
+    return [...new Set(eventIds)].flatMap((eventId) => {
+      const row = this.events.get(eventId);
+      return row ? [row] : [];
+    });
   }
 
   async listUpcoming(sportId?: string, windowDays = 7): Promise<EventRow[]> {
@@ -4609,13 +4636,19 @@ export class DatabaseOutboxRepository implements OutboxRepository {
   async listForAutoRecovery(
     maxAttemptCount: number,
     limit: number,
+    targets?: readonly string[],
   ): Promise<OutboxRecord[]> {
-    const { data, error } = await this.client
+    if (targets !== undefined && targets.length === 0) return [];
+    let query = this.client
       .from('distribution_outbox')
       .select('*')
       .in('status', ['failed', 'dead_letter'])
       .lt('attempt_count', maxAttemptCount)
-      .not('last_error', 'is', null)
+      .not('last_error', 'is', null);
+    if (targets !== undefined) {
+      query = query.in('target', [...targets]);
+    }
+    const { data, error } = await query
       .order('updated_at', { ascending: true })
       .limit(limit);
     if (error) throw new Error(`listForAutoRecovery failed: ${error.message}`);
@@ -5825,14 +5858,25 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     return data ?? [];
   }
 
-  async listByProvider(providerKey: string): Promise<ProviderOfferRecord[]> {
-    const { data, error } = await (fromUntyped(
-      this.client,
-      'provider_offer_history',
-    )
+  async listByProvider(
+    providerKey: string,
+    scope?: ProviderOfferEventScope,
+  ): Promise<ProviderOfferRecord[]> {
+    let query = fromUntyped(this.client, 'provider_offer_history')
       .select('*')
-      .eq('provider_key', providerKey)
-      .order('snapshot_at', { ascending: false }) as unknown as Promise<{
+      .eq('provider_key', providerKey);
+    if (scope) {
+      // The snapshot_at bounds are what let Postgres prune daily partitions at
+      // plan time. Unbounded, planning alone opens every partition and its
+      // indexes, which is what tripped the 8 s PostgREST statement_timeout.
+      query = query
+        .eq('provider_event_id', scope.providerEventId)
+        .gte('snapshot_at', scope.snapshotAtOrAfter)
+        .lte('snapshot_at', scope.snapshotAtOrBefore);
+    }
+    const { data, error } = await (query.order('snapshot_at', {
+      ascending: false,
+    }) as unknown as Promise<{
       data: ProviderOfferRecord[] | null;
       error: { message: string } | null;
     }>);
@@ -5997,45 +6041,46 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
   async findClosingLine(
     criteria: ClosingLineLookupCriteria,
   ): Promise<ProviderOfferRecord | null> {
-    let query = fromUntyped(this.client, 'provider_offer_history')
-      .select('*')
-      .eq('provider_event_id', criteria.providerEventId)
-      .eq('provider_market_key', criteria.providerMarketKey)
-      .lte('snapshot_at', criteria.before);
+    return readClosingOffer(async (from, to) => {
+      let query = fromUntyped(this.client, 'provider_offer_history')
+        .select('*')
+        .eq('provider_event_id', criteria.providerEventId)
+        .eq('provider_market_key', criteria.providerMarketKey)
+        .lte('snapshot_at', criteria.before);
 
-    if (
-      criteria.providerParticipantId === undefined ||
-      criteria.providerParticipantId === null
-    ) {
-      query = query.is('provider_participant_id', null);
-    } else {
-      query = query.eq(
-        'provider_participant_id',
-        criteria.providerParticipantId,
-      );
-    }
-
-    if (criteria.bookmakerKey !== undefined) {
-      if (criteria.bookmakerKey === null) {
-        query = query.is('bookmaker_key', null);
+      if (
+        criteria.providerParticipantId === undefined ||
+        criteria.providerParticipantId === null
+      ) {
+        query = query.is('provider_participant_id', null);
       } else {
-        query = query.eq('bookmaker_key', criteria.bookmakerKey);
+        query = query.eq(
+          'provider_participant_id',
+          criteria.providerParticipantId,
+        );
       }
-    }
 
-    const { data, error } = await (query
-      .order('snapshot_at', { ascending: false })
-      .limit(1)
-      .maybeSingle() as unknown as Promise<{
-      data: ProviderOfferRecord | null;
-      error: { message: string } | null;
-    }>);
+      if (criteria.bookmakerKey !== undefined) {
+        if (criteria.bookmakerKey === null) {
+          query = query.is('bookmaker_key', null);
+        } else {
+          query = query.eq('bookmaker_key', criteria.bookmakerKey);
+        }
+      }
 
-    if (error) {
-      throw new Error(`Failed to find closing line: ${error.message}`);
-    }
+      const { data, error } = await (query
+        .order('snapshot_at', { ascending: false })
+        .order('idempotency_key', { ascending: true })
+        .range(from, to) as unknown as Promise<{
+        data: ProviderOfferRecord[] | null;
+        error: { message: string } | null;
+      }>);
 
-    return data;
+      if (error) {
+        throw new Error(`Failed to find closing line: ${error.message}`);
+      }
+      return data ?? [];
+    });
   }
 
   async findOpeningLine(
@@ -6208,7 +6253,9 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
         );
       }
 
-      const rows = data ?? [];
+      const rows = (data ?? [])
+        .filter((row) => !isProviderOpeningPrice(row))
+        .sort(compareClosingOffers);
       if (rows.length === 0) continue;
 
       // Find the latest snapshot per combination key
@@ -6230,7 +6277,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
           ? `${row.provider_key}:${row.provider_market_key}:${participantKey}:${bookmakerKey}`
           : `${row.provider_key}:${row.provider_market_key}:${participantKey}`;
         if (!latestByKey.has(key)) {
-          // rows are ordered descending — first seen is latest
+          // rows are in closing order — first seen is the closing price
           latestByKey.set(key, {
             snapshotId: row.snapshot_id,
             idempotencyKey: row.idempotency_key,
@@ -6913,6 +6960,26 @@ export class DatabaseEventRepository implements EventRepository {
     return data;
   }
 
+  async listByIds(eventIds: readonly string[]): Promise<EventRow[]> {
+    const ids = [...new Set(eventIds)];
+    const byId = new Map<string, EventRow>();
+    // 100 ids per request, as elsewhere in this file, so the URL stays short.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await this.client
+        .from('events')
+        .select('*')
+        .in('id', ids.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load events by id: ${error.message}`);
+      }
+      for (const row of data ?? []) byId.set(row.id, row);
+    }
+    return ids.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [row] : [];
+    });
+  }
+
   async listUpcoming(sportId?: string, windowDays = 7): Promise<EventRow[]> {
     const today = new Date();
     const start = toIsoDate(addDays(today, -windowDays));
@@ -7012,18 +7079,27 @@ export class DatabaseEventParticipantRepository implements EventParticipantRepos
   async listByParticipant(
     participantId: string,
   ): Promise<EventParticipantRow[]> {
-    const { data, error } = await this.client
-      .from('event_participants')
-      .select('*')
-      .eq('participant_id', participantId);
-
-    if (error) {
+    // Paged: one response stops at POSTGREST_MAX_ROWS without saying so, and a
+    // missing link would make a real game look as if it did not exist.
+    try {
+      return await readAllOrderedPages<EventParticipantRow>(
+        async (from, to, cursor) => {
+          let query = this.client
+            .from('event_participants')
+            .select('*')
+            .eq('participant_id', participantId)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(0, to - from);
+          if (cursor) query = applyOrderedPageCursor(query, cursor);
+          return query;
+        },
+      );
+    } catch (error) {
       throw new Error(
-        `Failed to list participant event links: ${error.message}`,
+        `Failed to list participant event links: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-
-    return data ?? [];
   }
 }
 
@@ -8020,7 +8096,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       recentSince,
     );
     const state = current.state;
-    const offers = current.rows;
+    const offers = expandTeamSideOffers(current.rows, participants);
 
     if (offers.length === 0) {
       return { offers: [], state };
@@ -8196,7 +8272,10 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
       const participantId =
-        entityAlias?.player_id ?? entityAlias?.team_id ?? null;
+        offer.teamSideParticipantId ??
+        entityAlias?.player_id ??
+        entityAlias?.team_id ??
+        null;
       const key = [
         sportsbookId ?? providerKey,
         marketAlias?.market_type_id ?? providerMarketKey,
@@ -8258,6 +8337,61 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
 }
 
 export type CurrentOfferRow = Database['public']['Tables']['provider_offer_current']['Row'];
+
+/**
+ * SGO spreads and moneylines are stored as one row per book from the home team's
+ * side: home price as `over`, away price as `under`, and for a spread the home line.
+ * A capper picks a team, so each row becomes one offer per team, each with its own
+ * line and its price in `over_odds`. If home and away cannot be told apart, or a
+ * spread has no line, nothing is offered. (WORK-2026121522)
+ */
+export function expandTeamSideOffers(
+  rows: CurrentOfferRow[],
+  participants: EventParticipantBrowseResult[],
+): Array<CurrentOfferRow & { teamSideParticipantId?: string }> {
+  const teamFor = (role: 'home' | 'away') => {
+    const matches = participants.filter(
+      (participant) =>
+        participant.participantType === 'team' &&
+        participant.role.trim().toLowerCase() === role,
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const home = teamFor('home');
+  const away = teamFor('away');
+
+  return rows.flatMap((row) => {
+    const betType = row.provider_market_key.split('-').at(-1);
+    if (
+      row.provider_key !== 'sgo' ||
+      row.provider_participant_id !== null ||
+      (betType !== 'sp' && betType !== 'ml')
+    ) {
+      return [row];
+    }
+    if (!home || !away || (betType === 'sp' && row.line === null)) {
+      return [];
+    }
+    const homeLine = betType === 'sp' ? row.line : null;
+    const awayLine = homeLine === null ? null : homeLine === 0 ? 0 : -homeLine;
+    return [
+      { team: home, line: homeLine, odds: row.over_odds },
+      { team: away, line: awayLine, odds: row.under_odds },
+    ].flatMap(({ team, line, odds }) =>
+      odds === null
+        ? []
+        : [
+            {
+              ...row,
+              line,
+              over_odds: odds,
+              under_odds: null,
+              teamSideParticipantId: team.canonicalId ?? team.participantId,
+            },
+          ],
+    );
+  });
+}
 
 /**
  * Reads CURRENT offers for one provider event from `provider_offer_current`
@@ -10712,6 +10846,23 @@ function buildProviderOfferCurrentIdentityKey(offer: {
   ].join(':');
 }
 
+/**
+ * True for SGO's explicit open and close prices. They belong in history only: the
+ * current projection holds one row per game, market, participant and book, and they
+ * carry the same snapshot time as the live price they would replace. The price type
+ * is the last part of the idempotency key; `is_opening` cannot be used because a
+ * first-seen live price carries it too. (WORK-2026121522)
+ */
+function isHistoricalPriceOffer(offer: {
+  provider_key: string | null;
+  idempotency_key: string | null;
+}) {
+  return (
+    offer.provider_key === 'sgo' &&
+    /:(open|close)$/.test(offer.idempotency_key ?? '')
+  );
+}
+
 function compareProviderOfferRecords(
   left: Pick<ProviderOfferRecord, 'snapshot_at' | 'created_at'>,
   right: Pick<ProviderOfferRecord, 'snapshot_at' | 'created_at'>,
@@ -10756,6 +10907,9 @@ function buildProviderOfferCurrentRows(
   >();
 
   for (const row of rows) {
+    if (isHistoricalPriceOffer(row)) {
+      continue;
+    }
     const now = new Date().toISOString();
     const currentRow = {
       identity_key: buildProviderOfferCurrentIdentityKey({

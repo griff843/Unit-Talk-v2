@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   applyPrMergeToManifest,
   createCommand,
@@ -993,7 +993,7 @@ const MUTATION_SCENARIOS: Array<{
   },
 ];
 
-const MODULE_PATH = new URL('./scope-release.ts', import.meta.url).pathname;
+const MODULE_PATH = fileURLToPath(new URL('./scope-release.ts', import.meta.url));
 
 function mutantSourceWithout(source: string, code: ScopeReleaseRefusalCode): string {
   // Replace every `refuse('<code>', ...)` call -- the formatter wraps most of

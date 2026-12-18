@@ -10,7 +10,7 @@ import {
   issueToManifestPath,
   preflightTokenPathForBranch,
 } from './shared.js';
-import { recoverMissingPreflightToken } from './lane-link-pr.js';
+import { LEGACY_READMISSION_COMMITS, readImmutablePreflightEvidence, recoverMissingPreflightToken } from './lane-link-pr.js';
 import {
   buildLaneFinalizePlan,
   resolveLaneFinalizeInput,
@@ -1206,7 +1206,10 @@ test('pull request workflow binds and revalidates lane PRs automatically', () =>
 // execute it: a WORK-### lane used to fall through `utv2-[0-9]+`, so its PR was
 // never bound and its post-merge closeout failed on a missing pr_url.
 function runResolveLaneStep(branch: string, manifests: Record<string, { branch: string }>) {
-  const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'lane-pr-binding.yml'), 'utf8');
+  // Normalize CRLF: a Windows checkout must not hand bash a script with trailing \r.
+  const workflow = fs
+    .readFileSync(path.join(ROOT, '.github', 'workflows', 'lane-pr-binding.yml'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const step = workflow.slice(
     workflow.indexOf('- name: Resolve lane from branch'),
     workflow.indexOf('- name: Setup pnpm'),
@@ -1292,3 +1295,248 @@ test('GitHub event binding links a WORK-### lane named by --issue', () => {
     cleanup(issueId);
   }
 });
+
+// Each scenario commits real manifest blobs. No trust is inferred from the caller's copy.
+function readmissionRepo(t: import('node:test').TestContext, deferred = false, commitDate = '2001-01-01T00:00:00Z') {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'lane-identity-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const run = (...args: string[]) => {
+    const result = spawnSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: commitDate,
+        GIT_COMMITTER_DATE: commitDate,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  run('init', '-q', '-b', 'main');
+  const initial = recoveryManifest('WORK-2026120601');
+  if (deferred) initial.t1_live_db_precondition = 'deferred_to_ci';
+  const file = path.join(cwd, 'docs/06_status/lanes', initial.issue_id + '.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const commit = (manifest: LaneManifest | string, subject = 'ordinary edit') => {
+    fs.writeFileSync(file, typeof manifest === 'string' ? manifest : JSON.stringify(manifest));
+    run('add', '--', file);
+    run('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      '-c', 'commit.gpgsign=false', 'commit', '-qm', subject);
+    return run('rev-parse', 'HEAD');
+  };
+  const sourceCommit = commit(initial, 'lane start');
+  const subject = 'chore(lanes): ' + initial.issue_id + ' existing branch readmission metadata';
+  function next(previous: LaneManifest, parent: string, recorded = true) {
+    const started = new Date(Date.parse(previous.started_at) + 60000).toISOString();
+    const entry = {
+      readmitted_at: started,
+      previous_worktree_path: previous.worktree_path,
+      previous_started_at: previous.started_at,
+      worktree_path: previous.worktree_path + '-moved',
+      started_at: started,
+      preserved_head: parent,
+      open_pr: 1899,
+    };
+    return {
+      ...previous,
+      status: 'started' as const,
+      started_at: started,
+      heartbeat_at: started,
+      worktree_path: entry.worktree_path,
+      notes: 'existing-branch readmission; previous_lane_type=governance; new_lane_type=governance; ' +
+        'preserved_head=' + parent + '; open_pr=1899',
+      ...(recorded ? { readmission_history: [...(previous.readmission_history ?? []), entry] } : {}),
+    };
+  }
+  const read = (manifest: LaneManifest, head: string, pins: string[] = []) =>
+    readImmutablePreflightEvidence(manifest, head, cwd, undefined, new Set(pins));
+  return { initial, sourceCommit, commit, next, read, subject };
+}
+
+test('readmission production cutoff includes the known full immutable receipts', () => {
+  for (const id of [
+    '6439ba8941d3d909fe84f4d1036044a5152bc5d0',
+    '8abdcef59426de1370e6f473e90e775a9ff8c39d',
+    'ea19378c21b61e3500b5eda0248cc8542334ee37',
+    'baa8b224751a474328bdef192ba4c749b46e2e0c',
+  ]) assert.ok(LEGACY_READMISSION_COMMITS.has(id), id);
+  for (const id of LEGACY_READMISSION_COMMITS) assert.match(id, /^[0-9a-f]{40}$/u);
+});
+
+test('readmission accepts two continuous recorded transitions followed by ordinary PR binding', t => {
+  const r = readmissionRepo(t);
+  const first = r.next(r.initial, r.sourceCommit);
+  const second = r.next(first, r.commit(first, r.subject));
+  r.commit(second, r.subject);
+  const bound: LaneManifest = {
+    ...second, status: 'in_review', pr_url: 'https://github.com/griff843/Unit-Talk-v2/pull/1899',
+  };
+  assert.deepEqual(r.read(bound, r.commit(bound)), { sourceCommit: r.sourceCommit });
+});
+
+for (const field of ['started_at', 'worktree_path'] as const) {
+  test('readmission accepts recorded drift limited to ' + field, t => {
+    const r = readmissionRepo(t);
+    const m = r.next(r.initial, r.sourceCommit);
+    const fixed = field === 'started_at' ? 'worktree_path' : 'started_at';
+    m[fixed] = r.initial[fixed];
+    m.heartbeat_at = m.started_at;
+    m.readmission_history![0]![fixed] = m[fixed];
+    m.readmission_history![0]!.readmitted_at = m.started_at;
+    assert.equal(r.read(m, r.commit(m, r.subject)).sourceCommit, r.sourceCommit);
+  });
+
+  test('readmission refuses unexplained ' + field, t => {
+    const r = readmissionRepo(t);
+    const m = { ...r.initial, [field]: r.next(r.initial, r.sourceCommit)[field] };
+    const head = r.commit(m);
+    assert.throws(() => r.read(m, head), new RegExp(field, 'u'));
+  });
+}
+
+test('readmission accepts only the exact pinned legacy commit even with a backdated commit time', t => {
+  const r = readmissionRepo(t);
+  const legacy = r.next(r.initial, r.sourceCommit, false);
+  const head = r.commit(legacy, r.subject);
+  assert.equal(r.read(legacy, head, [head]).sourceCommit, r.sourceCommit);
+  assert.throws(() => r.read(legacy, head), /worktree_path|started_at/u);
+});
+
+test('readmission refuses an unlisted exact legacy shape created after the frozen cutoff', t => {
+  const r = readmissionRepo(t, false, '2026-12-16T00:00:00Z');
+  const legacy = r.next(r.initial, r.sourceCommit, false);
+  const head = r.commit(legacy, r.subject);
+  assert.throws(() => r.read(legacy, head), /started_at.*unrecorded readmission/u);
+});
+
+test('readmission a later pinned lookalike cannot legitimize an earlier unpinned change', t => {
+  const r = readmissionRepo(t);
+  const legacy = r.next(r.initial, r.sourceCommit, false);
+  const changed = r.commit(legacy, r.subject);
+  const lookalike = { ...legacy, notes: legacy.notes.replace(r.sourceCommit, changed) };
+  const head = r.commit(lookalike, r.subject);
+  assert.throws(() => r.read(lookalike, head, [head]), /worktree_path|started_at/u);
+});
+
+for (const [name, patch] of [
+  ['wrong status', { status: 'in_progress' }],
+  ['bound PR', { pr_url: 'https://github.com/griff843/Unit-Talk-v2/pull/1899' }],
+  ['nonempty commit', { commit_sha: 'a'.repeat(40) }],
+  ['stale heartbeat', { heartbeat_at: '2026-08-08T00:00:00.000Z' }],
+  ['changed files', { files_changed: ['scripts/ops/lane-link-pr.ts'] }],
+  ['active blocker', { blocked_by: ['pending'] }],
+] as const) {
+  test('readmission rejects pinned metadata with ' + name, t => {
+    const r = readmissionRepo(t);
+    const m = { ...r.next(r.initial, r.sourceCommit, false), ...patch } as LaneManifest;
+    const head = r.commit(m, r.subject);
+    assert.throws(() => r.read(m, head, [head]), /worktree_path|started_at/u);
+  });
+}
+
+for (const mode of ['other lane', 'wrong parent', 'duplicate parent', 'fake prefix', 'missing PR', 'zero PR'] as const) {
+  test('readmission rejects pinned metadata with ' + mode, t => {
+    const r = readmissionRepo(t);
+    const m = r.next(r.initial, r.sourceCommit, false);
+    let subject = r.subject;
+    if (mode === 'other lane') subject = subject.replace(r.initial.issue_id, 'WORK-2026120602');
+    if (mode === 'wrong parent') m.notes = m.notes.replace(r.sourceCommit, 'b'.repeat(40));
+    if (mode === 'duplicate parent') m.notes += '; preserved_head=' + r.sourceCommit;
+    if (mode === 'fake prefix') m.notes = m.notes.replace('readmission;', 'readmission-fake;');
+    if (mode === 'missing PR') m.notes = m.notes.replace('; open_pr=1899', '');
+    if (mode === 'zero PR') m.notes = m.notes.replace('open_pr=1899', 'open_pr=0');
+    const head = r.commit(m, subject);
+    assert.throws(() => r.read(m, head, [head]), /worktree_path|started_at/u);
+  });
+}
+
+for (const key of ['issue_id', 'lane_type', 'executor', 'tier', 'branch', 'base_branch', 'preflight_token', 'created_by'] as const) {
+  for (const recorded of [true, false]) {
+    test('readmission cannot change ' + key + ' even with a valid ' + (recorded ? 'record' : 'legacy pin'), t => {
+      const r = readmissionRepo(t);
+      const m = r.next(r.initial, r.sourceCommit, recorded);
+      const head = r.commit(m, r.subject);
+      const changed = { ...m, [key]: key === 'issue_id' ? 'WORK-2026120602' : 'different' };
+      if (key === 'issue_id') {
+        // A different caller ID selects a different manifest path. Instead change the blob under the original path.
+        const drift = r.commit(changed);
+        assert.throws(() => r.read(m, drift, [head]), /issue_id/u);
+      } else {
+        assert.throws(() => r.read(changed, head, [head]), new RegExp(key, 'u'));
+        r.commit(changed);
+      }
+      const restored = r.commit(m);
+      assert.throws(() => r.read(m, restored, [head]), new RegExp(key, 'u'));
+    });
+  }
+}
+
+for (const mode of ['first path', 'first time', 'gap', 'lost prefix', 'altered prefix', 'last path', 'last time', 'wrong head', 'wrong PR', 'wrong readmission time'] as const) {
+  test('readmission refuses broken recorded chain: ' + mode, t => {
+    const r = readmissionRepo(t);
+    const first = r.next(r.initial, r.sourceCommit);
+    if (mode === 'first path') first.readmission_history![0]!.previous_worktree_path = '/unrelated';
+    if (mode === 'first time') first.readmission_history![0]!.previous_started_at = '2025-01-01T00:00:00.000Z';
+    const second = r.next(first, r.commit(first, r.subject));
+    const entries = second.readmission_history!;
+    const last = entries[1]!;
+    if (mode === 'gap') last.previous_worktree_path = r.initial.worktree_path;
+    if (mode === 'lost prefix') entries.shift();
+    if (mode === 'altered prefix') entries[0]!.open_pr = 1900;
+    if (mode === 'last path') last.worktree_path = '/not-current';
+    if (mode === 'last time') last.started_at = last.readmitted_at = first.started_at;
+    if (mode === 'wrong head') last.preserved_head = r.sourceCommit;
+    if (mode === 'wrong PR') last.open_pr = 1900;
+    if (mode === 'wrong readmission time') last.readmitted_at = first.started_at;
+    const head = r.commit(second, r.subject);
+    assert.throws(() => r.read(second, head), /worktree_path|started_at/u);
+  });
+}
+
+test('readmission rejects later edits even when a subsequent commit reverses them', t => {
+  const r = readmissionRepo(t);
+  const m = r.next(r.initial, r.sourceCommit);
+  const valid = r.commit(m, r.subject);
+  const drift = { ...m, worktree_path: '/different' };
+  assert.throws(() => r.read(drift, valid), /worktree_path/u);
+  const bad = r.commit(drift);
+  assert.throws(() => r.read(drift, bad), /worktree_path/u);
+  const reverted = r.commit(m);
+  assert.throws(() => r.read(m, reverted), /worktree_path/u);
+});
+
+test('readmission rejects a retroactive history change without an identity transition', t => {
+  const r = readmissionRepo(t);
+  const m = r.next(r.initial, r.sourceCommit);
+  r.commit(m, r.subject);
+  m.readmission_history![0]!.open_pr = 999;
+  const changed = r.commit(m);
+  assert.throws(() => r.read(m, changed), /readmission_history/u);
+});
+
+test('readmission refuses an unreadable intermediate manifest even if the final blob parses', t => {
+  const r = readmissionRepo(t);
+  const m = r.next(r.initial, r.sourceCommit);
+  r.commit(m, r.subject);
+  r.commit('{');
+  const restored = r.commit(m);
+  assert.throws(() => r.read(m, restored));
+});
+
+test('readmission a legacy pin never waives a removed T1 live-DB deferral', t => {
+  const r = readmissionRepo(t, true);
+  const legacy = r.next(r.initial, r.sourceCommit, false);
+  delete legacy.t1_live_db_precondition;
+  const head = r.commit(legacy, r.subject);
+  assert.throws(() => r.read(legacy, head, [head]), /deferral|t1_live_db_precondition/u);
+});
+
+for (const recorded of [true, false]) {
+  test('readmission refuses a complete identity reset after ' + (recorded ? 'recorded' : 'unpinned') + ' drift', t => {
+    const r = readmissionRepo(t);
+    r.commit(r.next(r.initial, r.sourceCommit, recorded), r.subject);
+    const restored = r.commit(r.initial);
+    assert.throws(() => r.read(r.initial, restored), /readmission_history/u);
+  });
+}

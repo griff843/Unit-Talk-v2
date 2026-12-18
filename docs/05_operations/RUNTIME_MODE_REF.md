@@ -125,3 +125,69 @@ Omitting any of these on a `staging`/`production` host will cause that service t
 - Enforcement implementation: `packages/config/src/env.ts` — `assertProductionRuntimeConfig()`
 - Contract: `docs/05_operations/RUNTIME_MODE_CONTRACT.md` (UTV2-147)
 - Environment contract: `docs/02_architecture/contracts/environment_contract.md`
+
+---
+
+## Production deploy modes
+
+`deploy.yml` resolves one of four modes and writes these values. An unknown mode fails the deploy.
+
+| Setting | `parked` | `human-capper` | `human-capper-data` | `active` |
+|---|---|---|---|---|
+| `SYNDICATE_MACHINE_ENABLED` | false | false | false | true |
+| `UNIT_TALK_INGESTOR_AUTORUN` | false | false | **true** | true |
+| `UNIT_TALK_INGESTOR_SCHEDULING_ENABLED` | false | false | false | true |
+| `UNIT_TALK_WORKER_AUTORUN` | false | true | true | true |
+| `UNIT_TALK_ENABLED_TARGETS` | none | official-picks | official-picks | from the secret |
+| `UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED` | false | true | true | false |
+| Leagues, poll interval, SGO limits | not written | not written | required | not written |
+| Retention, system-pick scanner, board-pick writer flags | not written | not written | false | not written |
+| `UNIT_TALK_INGESTOR_SKIP_RESULTS` | not written | not written | true; false only when the variable `UNIT_TALK_SGO_RESULTS_ENABLED` is exactly `true` | not written |
+| `UNIT_TALK_PICK_CARDS_ENABLED` | false | true only when the variable of the same name is exactly `true` | same as `human-capper` | same as `human-capper` |
+| `UNIT_TALK_GAME_THREADS_ENABLED` | false | true only when the variable of the same name is exactly `true` and the channel id below is valid | same as `human-capper` | same as `human-capper` |
+| `UNIT_TALK_GAME_THREADS_CHANNEL_ID` | the secret of the same name if it is a valid Discord id, otherwise `0` | same | same | same |
+
+How a mode is chosen:
+
+- `active` or `parked` comes from the secret `SYNDICATE_MACHINE_ENABLED`.
+- `parked` becomes `human-capper` when the variable `UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED` is `true`.
+- `human-capper` becomes `human-capper-data` when the variable `UNIT_TALK_SGO_INGESTION_ENABLED` is
+  `true` (WORK-2026121520). From any other base mode, that variable fails the deploy.
+
+No mode releases delivery by itself. The `delivery_kill_switch` rows decide that, and no deploy
+changes them. The API sees `human-capper-data` as parked, because it reads only
+`SYNDICATE_MACHINE_ENABLED`.
+
+Steps for turning bounded ingestion on and off are in
+[INGESTOR_RUNTIME_SUPERVISION.md](INGESTOR_RUNTIME_SUPERVISION.md).
+
+## Pick cards and game threads (WORK-2026121566)
+
+The worker has two switches of its own, shown in the table above. Both are off unless their GitHub
+variable is exactly `true`. Any other value keeps the switch off and the deploy log shows a warning
+naming the variable; unset, empty and `false` give no warning. Game threads also need the channel id,
+kept as the secret `UNIT_TALK_GAME_THREADS_CHANNEL_ID` and checked by the same rule as
+`DISCORD_GUILD_ID`. The deploy never prints it. `parked` turns both switches off.
+
+After every deploy, the production check reads all three settings from the worker twice, with
+`docker compose exec` and with `docker inspect`. A missing or different value fails the deploy.
+
+Turning a switch on:
+
+1. Griff says yes to that switch.
+2. Set the GitHub variable (`UNIT_TALK_PICK_CARDS_ENABLED` or `UNIT_TALK_GAME_THREADS_ENABLED`) to
+   `true`. For game threads, Griff also adds the channel id as the secret
+   `UNIT_TALK_GAME_THREADS_CHANNEL_ID`.
+3. Start a new Deploy run. A variable only takes effect on a deploy.
+4. The deploy's own check shows the value the worker received. The `verify` job's log says in one
+   line what each switch will be.
+
+Turning a switch off is the same with `false`.
+
+**Start a new Deploy run.** "Re-run failed jobs" on an old run can reuse the old choice, because the
+choice is made once, in the `verify` job.
+
+**A rollback turns both switches off** (`deploy/rollback.sh`), also the automatic one after a failed
+deploy, and says so. Set both GitHub variables to `false` afterwards, or the next deploy turns them on
+again. Picks still post as text. If the rollback cannot prove the edit, it leaves the restored file as
+it is, starts every service, and warns that cards or threads may be on.

@@ -2,64 +2,75 @@
 
 **Status:** RATIFIED  
 **Authority:** Runtime (`apps/api/src/recap-service.ts`)  
-**Updated:** 2026-04-03
+**Updated:** 2026-12-17 (WORK-2026121592: ROI from unrounded units, recap cards); 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
+
+> **Decision not yet in code, 2026-12-16.** Griff moved the **monthly** recap to **8:00 PM ET** on the 1st
+> (GitHub issue #1747). The code on `main` still posts it at 11:00 AM. The tables below describe the code. The
+> change is listed in `docs/mission/plan.md`. The reporting window doesn't move: it still ends at 11:00 AM ET on
+> the 1st. Daily (11:00 AM) and weekly (Monday 6:00 PM) are confirmed.
 
 ---
 
 ## 1. Timezone Authority
 
-All recap window computation is in **UTC**. There is no ET offset in the runtime.
+All recap triggers and window boundaries are evaluated in **US Eastern time** (`America/New_York`). DST is handled: Eastern is UTC-5 under EST and UTC-4 under EDT. This was set by WORK-2026121254 (owner intent, 2026-12-12) and replaces the earlier fixed-UTC schedule.
 
-- Window boundaries: `Date.UTC(...)` — pure UTC midnight anchors
-- Trigger detection: `now.getUTCHours()`, `now.getUTCDay()`, `now.getUTCDate()`
-- Labels: formatted with `timeZone: 'UTC'`
+- **Trigger detection:** `detectDueRecapPeriods(now)` in `recap-scheduler.ts`. It reads the ET wall clock through `Intl` (`getEasternParts`).
+- **Window boundaries:** `getRecapWindow(period, now)` in `recap-service.ts`. Every boundary falls at **11:00 ET** (`RECAP_WINDOW_BOUNDARY_HOUR_ET`). That is 16:00Z under EST and 15:00Z under EDT.
+- **Labels:** ET calendar dates.
 
-**Implication:** A "daily" recap triggered at 11:00 UTC covers UTC midnight-to-midnight, which is 7:00 AM ET / 6:00 AM CT the prior day to the same time today. Do not document this as an ET-anchored window.
+**Why 11:00 ET and not midnight:**
+- The boundary matches the daily post time, so a daily recap covers exactly the settlements recorded since the previous daily post.
+- A late game settled in the evening, say at 23:30 ET, lands in the next morning's daily recap. A UTC-midnight boundary (7 PM ET under EST) used to push evening settlements one day late.
 
 ---
 
 ## 2. Cadence and Trigger Schedule
 
-The recap scheduler calls `detectRecapCollision(now)` every minute. It fires a recap when:
+The scheduler ticks every minute. Each period posts at its own slot, as its own recap. No period replaces another, and there is no `combined` recap.
 
-| UTC time | UTC day / date | Recap type |
-|----------|---------------|-----------|
-| 11:00 UTC | Any weekday except Mon | `daily` |
-| 11:00 UTC | Monday (not 1st Mon of month) | `weekly` |
-| 11:00 UTC | 1st of month (not a Monday) | `monthly` |
-| 11:00 UTC | 1st Monday of month (date ≤ 7) | `combined` (weekly + monthly) |
+| Recap | Posts at (ET) | Constant |
+|-------|---------------|----------|
+| `daily` | 11:00 every day, Mondays and the 1st included | `RECAP_DAILY_POST_HOUR_ET` |
+| `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
+| `monthly` | 11:00 on the 1st of the month. **Decided: 20:00**, not yet in code | `RECAP_MONTHLY_POST_HOUR_ET` |
 
-Outside of 11:00 UTC exactly, `detectRecapCollision` returns `'none'` — no recap fires.
+- A Monday has two posts: the daily at 11:00 and the weekly at 18:00.
+- The 1st of a month has the daily and the monthly at 11:00, posted separately.
+- Outside these minutes nothing fires.
+- On a DST change day the slot is still the ET wall-clock hour. DST changes at 02:00 ET, never at a recap hour.
+
+**Startup catch-up:**
+- `checkForMissedRecaps` finds the latest ET slot at or before now for each period (`findLatestTriggerForPeriod`).
+- It posts that window if it has not been posted yet.
+- Only the latest window per period is caught up.
 
 ---
 
 ## 3. Window Definitions
 
+Every window is `[startsAt, endsAt)` on settlement `created_at`, with both bounds at 11:00 ET. `getRecapWindow(period, now)` returns the window that closed most recently at or before `now`.
+
 ### Daily
 
-- `startsAt`: current UTC midnight − 24 hours
-- `endsAt`: current UTC midnight
-- Covers: the prior calendar day in UTC
-- Label: `Daily Recap - <Month Day>`
+- `startsAt`: the previous day at 11:00 ET
+- `endsAt`: today at 11:00 ET
+- Length: 24h. It is 23h on the spring-forward day and 25h on the fall-back day.
+- Label: `Daily Recap - <Month Day>`, where the day is the ET date of `startsAt`.
 
 ### Weekly
 
-- Week start: Monday UTC midnight (Sunday = day 0 → offset 6; Monday = day 1 → offset 0)
-- `startsAt`: the Monday one week before current week's Monday
-- `endsAt`: current week's Monday UTC midnight
-- Covers: Mon–Sun of the prior full week (inclusive start, exclusive end)
+- `startsAt`: the previous Monday at 11:00 ET
+- `endsAt`: this Monday at 11:00 ET. The weekly posts at 18:00 the same Monday.
+- The window is exactly the union of that week's seven daily windows: no gap, no overlap.
 - Label: `Weekly Recap - <Mon Day>-<Sun Day>`
 
 ### Monthly
 
-- `startsAt`: first day of the prior calendar month (UTC)
-- `endsAt`: first day of the current calendar month (UTC)
-- Covers: the entire prior calendar month
+- `startsAt`: the 1st of the previous ET month at 11:00 ET
+- `endsAt`: the 1st of this ET month at 11:00 ET
+- The window is exactly the union of that month's daily windows.
 - Label: `Monthly Recap - <Month Year>`
-
-### Combined (weekly + monthly collision)
-
-When the first Monday of a month falls exactly on the 1st, `detectRecapCollision` returns `'combined'`. The caller must post both a weekly and a monthly recap. Each recap uses its own idempotency key and is posted independently.
 
 ---
 
@@ -70,6 +81,8 @@ A settlement record is included in a recap window if and only if:
 1. `status = 'settled'`
 2. `result IN ('win', 'loss', 'push')` — voids and other statuses are excluded
 3. `created_at >= startsAt AND created_at < endsAt`
+
+Recap eligibility guards (Track Only, member-visible audience, human-capper recap gate, stake required) are applied after this window filter; see `computeRecapSummary`.
 
 Up to 5,000 most recent settlement records are scanned per recap computation (`RECENT_SETTLEMENT_LIMIT = 5_000`). If the window has 0 qualifying settlements, the recap is skipped (`ok: false, reason: 'no settled picks in window'`).
 
@@ -96,6 +109,11 @@ Top play = the settlement row with highest `profitLossUnits`. Tie-breaking:
 | `win` (null/invalid odds) | stake (1:1 fallback) |
 
 Stake defaults to 1u when `stake_units` is null or non-finite.
+
+**ROI** is net units divided by units risked, times 100, worked out from the unrounded sums and rounded once
+to two decimals (WORK-2026121592). Rounding the units first can move the figure: for the five picks of
+December 16, 2026 it gave −64.06% where the unrounded figure is −64.09%. Net units and units risked are
+still shown rounded to two decimals.
 
 ---
 
@@ -129,11 +147,36 @@ If an outbox row already exists with `status = 'sent'` for this key, the recap s
 
 If a row exists in `pending` or `processing`, it is reused rather than creating a duplicate.
 
+### Scheduler dedup (`system_runs`)
+
+- **What is recorded.** Each scheduled post records a `system_runs` row: `run_type = 'recap.post'`, `details {period, windowEndsAt, windowStartsAt, outcome}`. `outcome` is `posted`, `no_settled_picks` or `skipped_delivery_stop`; the last also records `excludedByDeliveryStop`, the number of picks left out.
+- **Where the decision is made.** Before posting, the tick and the startup catch-up both call `resolveRecapPostPlan` in `recap-scheduler.ts`.
+- **Delivery stop.** A window that comes due while the stop is on is recorded as finished. Releasing the stop later never publishes that window. Each period decides separately: a pick left out of a daily can still appear in the weekly or monthly, if the stop is off when that recap comes due. The scheduler logs `picks_excluded_by_delivery_stop` so that it does not read as a quiet day.
+- **Steady state.** A window is skipped when a succeeded run with the same `period` and `windowEndsAt` exists.
+
+**UTC-to-ET transition (WORK-2026121254).**
+- **The problem.** Under the UTC schedule, windows ended at UTC midnight. Those keys never equal an ET key, because 11:00 ET is 15:00Z or 16:00Z. Exact-key dedup alone would therefore re-post settlements a UTC-era recap had already published.
+- **The rule.** Let L be the latest recorded `windowEndsAt` for the period, and [S, E) the nominal ET window.
+
+  | Case | Action |
+  |---|---|
+  | L ≥ E | Skip: already covered. |
+  | S < L < E | Skip. This only happens across the cutover, and it prevents double counting. The remainder [L, E) is carried by the next window, unless the delivery stop applies (see below). |
+  | L < S, L is a UTC-midnight key, and S − L ≤ one window length | Post [L, E) instead of [S, E), so the UTC-era tail is not dropped. This is a one-time bridged window, and its label names the extra day. |
+  | Otherwise | Post the nominal window. |
+- **Delivery stop at the changeover.** If S < L < E and the stop holds back any settled pick in [L, E) when the window comes due, [L, E) is recorded as `skipped_delivery_stop` and the next window starts at E. Every pick in [L, E) is dropped, including any the stop does not cover. The scheduler logs `changeover_window_dropped` with the window and the number of picks, without pick contents.
+- **Outbox evidence.** The scheduler posts first and writes `system_runs` afterwards, so a crash in between leaves a published recap with no run row. A UTC-era outbox row for the window's start or end date therefore also counts towards L, unless it is a known failure (`dead_letter`, or `pending` with a recorded error).
+- **When it stops.** Once one ET window is recorded for a period, L equals S and the transition cases cannot fire again.
+
 ---
 
 ## 9. Delivery Channel
 
 Default channel: `discord:recaps` (channel ID `1300411261854547968`).
+
+**Temporary exception, this week's test only.** Griff approved a private channel for the recap test on
+2026-12-16 (02:07Z). It doesn't change the members' destination. Scheduled recaps for members stay off until
+WORK-2026121526 is live in production; after that, the members' recap channel is the destination.
 
 Channel may be overridden via `options.channel` (manual trigger) or `UNIT_TALK_DISCORD_TARGET_MAP` env variable for named target resolution.
 
@@ -160,7 +203,69 @@ No separate dev channel routing is implemented in the runtime. Dev isolation is 
 
 ---
 
-## 12. What This Contract Does Not Cover
+## 12. Recap Cards
+
+WORK-2026121592. Picture cards added to a recap that has already posted, in the look Griff approved on
+2026-12-16.
+
+**Switch.** A row named `recap-cards` in the live switch table (`delivery_kill_switch`), read through
+`isKilled`. Cards run only when that row exists and says not killed. A missing row, a failed read or no
+switch repository all mean text only, so cards are off until the row is released. The name is a constant
+in `recap-service.ts`. It is changed through `POST /api/discord/kill-switch` like `human-capper-recaps`,
+which records who changed it and needs a reason to release it. Turning it on is Griff's decision, and
+needs the production API's highest memory, plus the cards' extra from the WORK-2026121592 container
+check, to stay within 80% of 512 MB.
+
+**What is added.**
+
+| Recap | Cards |
+|-------|-------|
+| Daily, one capper | One card: name, record, units, ROI and each pick |
+| Daily, several cappers | A summary with one row per capper, best units first, then one card per capper in that order |
+| Weekly and monthly | The summary card only, also for one capper |
+
+Cappers are grouped by `picks.capper_id` and named by `cappers.display_name`. A card holds 10 picks;
+a capper with more gets further cards ("Picks 11-14 of 14"). Every figure comes from the same picks
+and results as the text.
+
+**Order, all or nothing.**
+
+1. The text posts and is recorded as sent exactly as without cards, page by page.
+2. Only when this run posted every page: the switch and both stops (`official-picks`,
+   `human-capper-recaps`) are read, then every settlement row of every pick in the recap.
+3. The cards are drawn one at a time. In one API process, card steps run one after another.
+4. The switch and stops are read again, then one edit adds every image to the recap's first message.
+   The text embed keeps its words; the first image goes in it, and each further image gets its own
+   embed, so there are at most 10.
+5. One try. A failure, a refusal or a timeout leaves the text as it is and is never retried. A later
+   run finds the recap already sent and posts and edits nothing.
+
+**Text only** when any of these holds, logged with a fixed word and no names or pick contents:
+
+- a pick in the recap has a settlement row with `corrects_id`, more than one row, or a newest row that
+  isn't a win, loss or push. All rows count, whenever saved, also after the window closed
+- a void or cancelled pick in the window, unless members never see that pick (Track Only)
+- a pick without a saved stake, odds or capper, or a capper without a saved name, or two cappers with
+  the same shown name
+- the 5,000 settlement read limit was reached
+- for a daily card, a pick whose bet, line or teams can't be read with certainty by the pick card's rules
+  (parlays among them)
+- more than 12 cappers on a summary, or more than 10 images
+- a name or bet that doesn't fit, or an image over 800 KB
+- part of the recap was posted by an earlier run
+- the switch is off or unreadable, or a stop is on
+- more than 45 seconds for the reads and drawing, or more than 20 seconds for the last checks and
+  the edit
+
+If image work is still running 90 seconds after a card step started, cards stay off until the API
+restarts.
+
+**Fonts.** The API image sets `FONTCONFIG_FILE` to the card package's `fonts.conf` before the process
+starts, as the worker image does.
+
+---
+
+## 13. What This Contract Does Not Cover
 
 - Manual recap triggers via API (`POST /api/recap/:period`) — covered in route-level docs
 - Recap content policy (what qualifies a pick for inclusion beyond settlement status) — governed by settlement-service

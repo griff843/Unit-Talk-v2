@@ -1052,7 +1052,7 @@ async function withCapperGuardRemoved<T>(
   const mutantPath = sourcePath.replace(/\.ts$/u, `${suffix}.ts`);
   const source = await readFile(sourcePath, 'utf8');
   const guardPattern = new RegExp(
-    `[ ]*// UTV2-1672 ${guardName}_START[\\s\\S]*?// UTV2-1672 ${guardName}_END\\n`,
+    `[ ]*// UTV2-1672 ${guardName}_START[\\s\\S]*?// UTV2-1672 ${guardName}_END\\r?\\n`,
     'u',
   );
   const mutantSource = source.replace(guardPattern, '');
@@ -1246,4 +1246,39 @@ test('an authenticated capper is unaffected: the track-only pin supplies distrib
     repositories,
   );
   assert.ok(result.body.ok, JSON.stringify(result.body));
+});
+
+test('pick size: /pick and API submissions take 1 to 5 units in half steps, and a refused pick is not saved', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const submit = (source: string, size: Record<string, unknown>) =>
+    handleSubmitPick(
+      {
+        body: { source, market: 'NBA points', selection: `Pick ${source} ${JSON.stringify(size)}`, odds: -110, ...size },
+      },
+      repositories,
+    );
+  const saved = async () =>
+    (await repositories.picks.listByLifecycleStates(['validated', 'awaiting_approval', 'queued'])).length;
+
+  for (const source of ['discord-bot', 'api', 'feed', 'system', 'API', 'api ', 'made-up']) {
+    for (const units of [0.5, 0.99, 1.25, 5.5, 1000]) {
+      for (const size of [{ stakeUnits: units }, { stake_units: units }]) {
+        const before = await saved();
+        const refused = await submit(source, size);
+        assert.equal(refused.status, 400, `${source} ${JSON.stringify(size)}`);
+        assert.match(JSON.stringify(refused.body), /between 1 and 5, in steps of 0\.5/);
+        assert.equal(await saved(), before);
+      }
+    }
+    if (source !== 'discord-bot' && source !== 'api') continue;
+    for (const units of [1, 1.5, 5]) {
+      const accepted = await submit(source, { stakeUnits: units });
+      assert.equal(accepted.status, 201, `${source} ${units}`);
+    }
+  }
+  // The automated sources are sized separately and keep their default.
+  for (const source of ['alert-agent', 'model-driven', 'system-pick-scanner']) {
+    assert.equal((await submit(source, {})).status, 201, source);
+    assert.equal((await submit(source, { stakeUnits: 0.5 })).status, 201, source);
+  }
 });

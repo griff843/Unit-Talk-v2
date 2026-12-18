@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121207",
+  "tier": "T1",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": "50f02daf57a58312af80fdefede80c6573b1ce2d",
+    "verified_source_sha": "48ba87a452706ac5636b96d2bd68f31e76969917",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-13T01:08:12.185Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS"
+    },
+    "focused_tests": [
+      {
+        "command": "npx tsx --test scripts/ops/shared.test.ts",
+        "status": "PASS",
+        "tests": 147,
+        "pass": 147,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/lane-start.test.ts",
+        "status": "PASS",
+        "tests": 80,
+        "pass": 80,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/concurrency-simulation.test.ts",
+        "status": "PASS",
+        "tests": 39,
+        "pass": 39,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/lane-maximizer.test.ts",
+        "status": "PASS",
+        "tests": 94,
+        "pass": 94,
+        "failures": 0
+      }
+    ],
+    "ci_suite": {
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150840745430, run 49038664092)",
+      "status": "PASS",
+      "tests": 3961,
+      "pass": 3947,
+      "failures": 0,
+      "skipped": 14
+    },
+    "mutation": {
+      "status": "PASS",
+      "killed": 2,
+      "survived": 0,
+      "note": "NC1: shared.ts and delivery-ui.yml at origin/main -> derivation test fails. NC2: singleton guard made delivery-ui-conditional -> singleton test fails. Both restored -> pass."
+    },
+    "not_run_locally": "pnpm verify and full pnpm test: the worktree holds local.env (live credentials), so the full suite is taken from CI verify on the exact SHA."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Lane-admission policy and ops tooling only; no database, worker, API or delivery surface. No hosted database was reached.",
+    "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is reached",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49038664092",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49038664092/job/150840745430",
+    "receipts": [
+      "verify-receipt fresh: PASS, run 49038664092 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes",
+      "verify-receipt upgrade: PASS, run 49038664092 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes"
+    ]
+  }
+}

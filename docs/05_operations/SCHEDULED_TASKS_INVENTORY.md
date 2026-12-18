@@ -11,7 +11,7 @@ All scheduled tasks live inside the API process (`apps/api/src/index.ts`) as `se
 
 | # | Task | Interval | Feature Flag | Writes To | Risk if Duplicated |
 |---|------|----------|-------------|-----------|-------------------|
-| 1 | **Recap scheduler** | Continuous (detects daily/weekly/monthly at 11:00 UTC) | None (always runs) | Discord posts via outbox | Duplicate Discord posts |
+| 1 | **Recap scheduler** | Continuous (US Eastern: daily 11:00, weekly Mon 18:00, monthly 1st 11:00) | None (always runs) | Discord posts via outbox | Duplicate Discord posts |
 | 2 | **Trial expiry** | Scheduler-managed | None | member_tiers (deactivate) | Double deactivation (idempotent) |
 | 3 | **Player enrichment** | 6 hours | None | participants table | Redundant API calls (safe) |
 | 4 | **Team logo enrichment** | 6 hours (with player) | None | participants table | Redundant (safe) |

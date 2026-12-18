@@ -1,0 +1,60 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121221",
+  "lane_type": "delivery-ui",
+  "executor": "codex-cli",
+  "tier": "T2",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121221-art-resolvers",
+  "branch": "codex/work-2026121221-art-resolvers",
+  "base_branch": "main",
+  "commit_sha": "8647d11ee5b6f9f8d651aeba6e375e4984302bb8",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1932",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121221.md",
+    "docs/06_status/proof/WORK-2026121221/**",
+    "packages/presentation-cards/src/art-coverage.test.ts",
+    "packages/presentation-cards/src/art-coverage.ts",
+    "packages/presentation-cards/src/index.ts",
+    "packages/presentation-cards/src/resolvers.test.ts",
+    "packages/presentation-cards/src/resolvers.ts",
+    "scripts/presentation/art-coverage-dry-run.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121221/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121221/evidence.json",
+    "docs/06_status/proof/WORK-2026121221/verification.md",
+    "docs/06_status/proof/WORK-2026121221/model-routing.json"
+  ],
+  "status": "done",
+  "started_at": "2026-12-13T12:02:27.339Z",
+  "heartbeat_at": "2026-12-15T16:01:12.035Z",
+  "closed_at": "2026-12-15T16:01:12.035Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121221-art-resolvers.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-15T16:01:08.881Z",
+      "verdict": "pass",
+      "merge_sha": "8647d11ee5b6f9f8d651aeba6e375e4984302bb8",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-sol-medium",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "medium",
+    "selected_by": "three-brain",
+    "policy_version": "3.0.0"
+  },
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121221-art-resolvers",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}

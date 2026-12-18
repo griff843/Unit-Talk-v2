@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test, { before, after } from 'node:test';
+import test, { before, after, type TestContext } from 'node:test';
 import { once } from 'node:events';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,6 +14,7 @@ import {
   SupabaseRpcApiRateLimitStore,
   type ApiSubmissionRateLimit,
 } from './server.js';
+import { getRecapWindow } from './recap-service.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import {
   processShadowSubmission,
@@ -1883,10 +1884,11 @@ test('POST /api/picks/:id/requeue returns 200 and enqueues orphaned qualified pi
   }
 });
 
-test('POST /api/recap/post returns ok true and posts a recap embed when settled picks exist', async () => {
+test('POST /api/recap/post returns ok true and posts a recap embed when settled picks exist', async (t) => {
+  freezeClockAtNow(t);
   const repositories = createInMemoryRepositoryBundle();
   await createSettledRecapPick(repositories, {
-    settledAt: buildYesterdayMiddayIso(),
+    settledAt: insideCurrentDailyRecapWindow(),
     selection: 'Over 24.5',
     market: 'points-all-game-ou',
     odds: 150,
@@ -2019,10 +2021,11 @@ test('POST /api/recap/post returns no settled picks reason when the requested wi
   }
 });
 
-test('POST /api/recap/post returns DISCORD_BOT_TOKEN not configured when picks exist but token is absent', async () => {
+test('POST /api/recap/post returns DISCORD_BOT_TOKEN not configured when picks exist but token is absent', async (t) => {
+  freezeClockAtNow(t);
   const repositories = createInMemoryRepositoryBundle();
   await createSettledRecapPick(repositories, {
-    settledAt: buildYesterdayMiddayIso(),
+    settledAt: insideCurrentDailyRecapWindow(),
     selection: 'Over 24.5',
     market: 'points-all-game-ou',
     odds: -110,
@@ -2197,18 +2200,15 @@ async function createSettledRecapPick(
   return created.pick.id;
 }
 
-function buildYesterdayMiddayIso(now: Date = new Date()) {
-  return new Date(
-    Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() - 1,
-      12,
-      0,
-      0,
-      0,
-    ),
-  ).toISOString();
+/** Stops Date moving, so the fixture and the request see the same recap window. */
+function freezeClockAtNow(t: TestContext) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+}
+
+/** Midpoint of the daily window the recap route uses right now. */
+function insideCurrentDailyRecapWindow() {
+  const { startsAt, endsAt } = getRecapWindow('daily', new Date());
+  return new Date((Date.parse(startsAt) + Date.parse(endsAt)) / 2).toISOString();
 }
 
 function captureConsoleError(callback: () => void) {
@@ -2667,7 +2667,7 @@ async function withHealthGuardRemoved<T>(
   const source = await readFile(sourcePath, 'utf8');
   const mutantSource = source.replace(
     new RegExp(
-      `[ ]*// [A-Z0-9-]+ ${guardName}_START[\\s\\S]*?// [A-Z0-9-]+ ${guardName}_END\\n`,
+      `[ ]*// [A-Z0-9-]+ ${guardName}_START[\\s\\S]*?// [A-Z0-9-]+ ${guardName}_END\\r?\\n`,
       'gu',
     ),
     '',
@@ -2696,7 +2696,7 @@ async function withZombieFailureGuardReverted<T>(
   );
   const source = await readFile(sourcePath, 'utf8');
   const mutantSource = source.replace(
-    /[ ]*\/\/ WORK-2026100901 ZOMBIE_HEALTH_FAILURE_UNKNOWN_GUARD_START[\s\S]*?\/\/ WORK-2026100901 ZOMBIE_HEALTH_FAILURE_UNKNOWN_GUARD_END\n/u,
+    /[ ]*\/\/ WORK-2026100901 ZOMBIE_HEALTH_FAILURE_UNKNOWN_GUARD_START[\s\S]*?\/\/ WORK-2026100901 ZOMBIE_HEALTH_FAILURE_UNKNOWN_GUARD_END\r?\n/u,
     `  const zombiePicks: ZombiePickHealth = dbReachable
     ? await checkZombiePickHealth(runtime).catch(() => ({
         status: 'healthy' as const,

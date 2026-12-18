@@ -22,6 +22,7 @@ import {
   type RuntimeTruthReport,
 } from '@unit-talk/observability';
 import { parseConfiguredLeagues, runIngestorCycles } from './ingestor-runner.js';
+import { LineDropAlerter } from './line-drop-alerter.js';
 import {
   resolveHeartbeatFile,
   resolveHeartbeatMaxAgeMs,
@@ -35,12 +36,20 @@ import {
   resolveActiveSgoApiKey,
   buildSgoKeyResolutionDiagnostic,
 } from './sgo-key-manager.js';
-import { parseProviderOfferStagingMode } from './provider-offer-staging.js';
+import {
+  assertProviderOfferStagingModeAllowed,
+  parseProviderOfferStagingMode,
+} from './provider-offer-staging.js';
 import { runStartupStepWithRetry } from './startup-resilience.js';
 import {
   resolveProviderIngestionDbWritePolicy,
   resolveProviderPayloadArchivePolicy,
+  resolveSgoUsagePolicy,
+  resolveStorageLimits,
 } from './provider-ingestion-policy.js';
+import { runHistoryRetentionStep } from './history-retention-step.js';
+import { createDatabaseSgoBudgetStore, createDatabaseSizeReader } from './sgo-budget-store.js';
+import { openSgoSession, SgoUsageBudget } from './sgo-usage-budget.js';
 
 const lokiUrl = process.env.LOKI_URL?.trim();
 const ingestorWriter = lokiUrl
@@ -118,8 +127,13 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
   const providerOfferStagingMode = parseProviderOfferStagingMode(
     env.UNIT_TALK_PROVIDER_OFFER_STAGING_MODE,
   );
+  assertProviderOfferStagingModeAllowed(providerOfferStagingMode);
   const providerDbWritePolicy = resolveProviderIngestionDbWritePolicy(env);
   const providerPayloadArchivePolicy = resolveProviderPayloadArchivePolicy(env);
+  const sgoUsagePolicy = resolveSgoUsagePolicy(env);
+  const storageLimits = resolveStorageLimits(env);
+  const leaguesConfigured = Boolean(env.UNIT_TALK_INGESTOR_LEAGUES) && leagues.length > 0;
+  const historyRetentionSetting = env.UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED;
 
   try {
     const connection = createServiceRoleDatabaseConnectionConfig(env);
@@ -128,7 +142,11 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
       runtimeMode,
       appVersion: startupConfig.appVersion,
       repositories: createDatabaseIngestorRepositoryBundle(connection),
-      retentionConnection: connection,
+      databaseConnection: connection,
+      sgoUsagePolicy,
+      storageLimits,
+      leaguesConfigured,
+      historyRetentionSetting,
       leagues,
       pollIntervalMs,
       maxCycles,
@@ -165,6 +183,10 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
       runtimeMode,
       appVersion: startupConfig.appVersion,
       repositories: createInMemoryIngestorRepositoryBundle(),
+      sgoUsagePolicy,
+      storageLimits,
+      leaguesConfigured,
+      historyRetentionSetting,
       leagues,
       pollIntervalMs,
       maxCycles,
@@ -312,15 +334,31 @@ const runtime = createIngestorRuntimeDependencies();
 
 const opsAlertWebhookUrl = process.env['UNIT_TALK_OPS_ALERT_WEBHOOK_URL']?.trim() || undefined;
 
-async function postOpsAlert(webhookUrl: string, message: string): Promise<void> {
+function keysExceedMinuteLimit(
+  keys: number,
+  policy: typeof runtime.sgoUsagePolicy.policy,
+): boolean {
+  const limit = policy?.enforced.requestsPerMinute ?? null;
+  return limit !== null && keys > limit;
+}
+
+/** Resolves true only when the webhook accepted the message. Never throws. */
+async function postOpsAlert(webhookUrl: string, message: string): Promise<boolean> {
   try {
-    await fetch(webhookUrl, {
+    const response = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ embeds: [buildServicePresentation('service-alert', { message })] }),
+      signal: AbortSignal.timeout(10_000),
     });
-  } catch {
-    // intentionally swallowed — best-effort ops notification
+    if (!response.ok) {
+      console.error(`[ops-alert] not delivered: the webhook answered ${response.status}`);
+    }
+    return response.ok;
+  } catch (error) {
+    // Best-effort. The URL is a secret, so only the error's name is logged.
+    console.error(`[ops-alert] not delivered: ${error instanceof Error ? error.name : 'unknown error'}`);
+    return false;
   }
 }
 
@@ -344,6 +382,46 @@ if (runtime.autorun && runtime.sgoApiKeys.length === 0 && !runtime.oddsApiKey) {
     ),
   );
   process.exit(1);
+}
+
+// SGO autorun refuses to start without an explicit budget, explicit leagues and a
+// durable place to keep the count. Checked before any SGO request. (WORK-2026121119)
+if (runtime.autorun && runtime.sgoApiKeys.length > 0) {
+  const problems = [
+    ...runtime.sgoUsagePolicy.errors,
+    ...runtime.storageLimits.errors,
+    ...(runtime.leaguesConfigured
+      ? []
+      : ['UNIT_TALK_INGESTOR_LEAGUES must be set explicitly; unset would mean every league']),
+    ...('databaseConnection' in runtime
+      ? []
+      : ['the usage count needs database persistence, and only in-memory is available']),
+    // A recorded stop waits for a person, so it must be able to reach one.
+    ...(opsAlertWebhookUrl
+      ? []
+      : ['UNIT_TALK_OPS_ALERT_WEBHOOK_URL must be set, so that a recorded stop alerts a person']),
+    // Startup probes every key within one minute. With more keys than that, one probe
+    // is always refused and startup would wait forever instead of stopping.
+    ...(keysExceedMinuteLimit(runtime.sgoApiKeys.length, runtime.sgoUsagePolicy.policy)
+      ? [
+          `${runtime.sgoApiKeys.length} SGO keys are configured, more than the enforced ${runtime.sgoUsagePolicy.policy?.enforced.requestsPerMinute} requests per minute`,
+        ]
+      : []),
+  ];
+  if (problems.length > 0) {
+    console.error(
+      JSON.stringify(
+        {
+          ...createIngestorRuntimeSummary(),
+          status: 'fatal',
+          error: `ingestor.startup_budget_missing: ${problems.join('; ')}.`,
+        },
+        null,
+        2,
+      ),
+    );
+    process.exit(1);
+  }
 }
 
 if (runtime.autorun) {
@@ -414,14 +492,63 @@ if (runtime.autorun) {
     // it is cleared in `finally` so an intentional return (finite maxCycles) or a
     // fatal error can still exit cleanly.
     const daemonKeepAlive = setInterval(() => {}, 1 << 30);
+    let leaseRenewal: ReturnType<typeof setInterval> | undefined;
     try {
+      const databaseConnection =
+        'databaseConnection' in runtime ? runtime.databaseConnection : undefined;
+      let sgoBudget: SgoUsageBudget | undefined;
+      if (
+        runtime.sgoApiKeys.length > 0 &&
+        runtime.sgoUsagePolicy.policy &&
+        runtime.storageLimits.limits &&
+        databaseConnection
+      ) {
+        sgoBudget = new SgoUsageBudget({
+          policy: runtime.sgoUsagePolicy.policy,
+          store: createDatabaseSgoBudgetStore(databaseConnection),
+          storage: {
+            limits: runtime.storageLimits.limits,
+            readBytes: createDatabaseSizeReader(databaseConnection),
+          },
+          logger: console,
+          ...(opsAlertWebhookUrl
+            ? { alert: async (message: string) => void (await postOpsAlert(opsAlertWebhookUrl, message)) }
+            : {}),
+        });
+        const budget = sgoBudget;
+        leaseRenewal = setInterval(() => void budget.renew(), 60_000);
+        leaseRenewal.unref();
+      }
       // Startup phase: SGO key resolution. resolveActiveSgoApiKey already swallows
       // per-candidate probe failures and returns { active: null, probes }, but
       // guard defensively so an unexpected throw can never fatal-exit the daemon.
       recordIngestorProgress({ cycle: 0, phase: 'startup:sgo-key' });
       let sgoSelection: Awaited<ReturnType<typeof resolveActiveSgoApiKey>>;
       try {
-        sgoSelection = await resolveActiveSgoApiKey(runtime.sgoApiKeys);
+        if (sgoBudget) {
+          // Lease, recorded stop and budget are all checked before the first probe.
+          const budget = sgoBudget;
+          const session = await openSgoSession({
+            budget,
+            resolveKey: () => resolveActiveSgoApiKey(runtime.sgoApiKeys, { budget }),
+            waitMs: Math.min(runtime.pollIntervalMs, 60_000),
+            resident: !Number.isFinite(runtime.maxCycles),
+            onWait: (reason) => {
+              recordIngestorProgress({ cycle: 0, phase: 'startup:sgo-budget-wait' });
+              logger.warn('SGO session not ready; waiting without any SGO request', { reason });
+            },
+          });
+          if (session.status === 'refused') {
+            logger.error('SGO session refused; exiting without ingesting', {
+              reason: session.reason,
+            });
+            process.exitCode = 1;
+            return;
+          }
+          sgoSelection = session.selection ?? { active: null, probes: [] };
+        } else {
+          sgoSelection = await resolveActiveSgoApiKey(runtime.sgoApiKeys);
+        }
       } catch (error) {
         logger.warn(
           'SGO key resolution threw during startup; continuing into cycle loop without an active key (transient condition)',
@@ -497,6 +624,12 @@ if (runtime.autorun) {
       }
 
       // Startup phase complete: enter the resilient cycle loop.
+      await runHistoryRetentionStep({
+        setting: runtime.historyRetentionSetting,
+        stopped: Boolean(sgoBudget?.stopped),
+        connection: databaseConnection,
+        logger: console,
+      });
       recordIngestorProgress({ cycle: 0, phase: 'startup:complete' });
       const cycles = await runIngestorCycles({
         repositories: runtime.repositories,
@@ -536,11 +669,16 @@ if (runtime.autorun) {
         providerDbWritePolicy: runtime.providerDbWritePolicy,
         providerPayloadArchivePolicy: runtime.providerPayloadArchivePolicy,
         logger: console,
-        ...('retentionConnection' in runtime && runtime.retentionConnection
-          ? { retentionConnection: runtime.retentionConnection }
-          : {}),
+        ...(sgoBudget ? { sgoBudget } : {}),
         ...(opsAlertWebhookUrl
-          ? { onStalenessAlert: (msg: string) => postOpsAlert(opsAlertWebhookUrl, msg) }
+          ? {
+              onStalenessAlert: async (msg: string) => void (await postOpsAlert(opsAlertWebhookUrl, msg)),
+              lineDropAlerter: new LineDropAlerter({
+                runs: runtime.repositories.runs,
+                send: (message) => postOpsAlert(opsAlertWebhookUrl, message),
+                logger: console,
+              }),
+            }
           : {}),
       });
 
@@ -596,10 +734,21 @@ if (runtime.autorun) {
       process.exitCode = 1;
     } finally {
       clearInterval(daemonKeepAlive);
+      clearInterval(leaseRenewal);
     }
   })();
 } else {
   console.log(JSON.stringify(createIngestorRuntimeSummary(), null, 2));
+  // Switched off on purpose: stay up and idle (WORK-2026121551). Nothing else holds
+  // this process open, and if it ends, `restart: unless-stopped` restarts it forever.
+  // The heartbeat keeps the container healthcheck truthful: it goes stale if this
+  // process hangs. No provider call and no database call is made here.
+  const heartbeatFile = resolveHeartbeatFile(process.env);
+  const beat = () =>
+    writeHeartbeat(heartbeatFile, { ts: Date.now(), cycle: 0, pid: process.pid, phase: 'parked' });
+  beat();
+  logger.info('ingestor is switched off; staying up idle', { event: 'ingestor.parked' });
+  setInterval(beat, Math.min(15_000, Math.ceil(resolveHeartbeatMaxAgeMs(process.env) / 3)));
 }
 
 type _IngestorRuntimeMode = RuntimeMode;

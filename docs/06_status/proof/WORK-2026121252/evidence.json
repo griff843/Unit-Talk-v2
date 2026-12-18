@@ -1,0 +1,303 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121252",
+  "pr_number": 1929,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1929",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "draft_review_candidate_acceptance_pending",
+  "source_sha": "5857ad22a97fd77feb3d63023f23297844144680",
+  "reviewed_head_sha": "5857ad22a97fd77feb3d63023f23297844144680",
+  "evidence_commit_sha": null,
+  "current_head_sha": null,
+  "gate_results": [
+    {
+      "gate": "verify:static",
+      "verdict": "PASS",
+      "detail": "Final pnpm verify:static exited 0 on the committed source: lint, type-check, build, root tests (46 presentation tests), static post-migration checks, Smart Form verification and command checks. Optional browser E2E not enabled."
+    },
+    {
+      "gate": "focused renderer tests",
+      "verdict": "PASS",
+      "detail": "pnpm test:presentation-cards exited 0; 46 passed, zero failures/skips; explicit/missing/invalid policy and no-environment regressions included."
+    },
+    {
+      "gate": "preview matrix",
+      "verdict": "PASS",
+      "detail": "84 cards under both policies; max warm p95 5.99 ms; max pick/settlement PNG 133,456 bytes; art cache 102,133 bytes."
+    },
+    {
+      "gate": "r-level-check",
+      "verdict": "SKIP",
+      "detail": "Deferred: R6 permits only verify:static, test:presentation-cards and presentation:preview. Prior-epoch PASS is not current-head evidence."
+    },
+    {
+      "gate": "verify",
+      "verdict": "SKIP",
+      "detail": "Prohibited by binding R6 interim rule; no full-green-gate claim."
+    },
+    {
+      "gate": "authorized writable DB proof",
+      "verdict": "SKIP",
+      "detail": "Blocked/deferred to staging-ci with CI_SUPABASE_* for xskgrzbteyqdufktjrjx. No DB suite or coverage command run in this rework epoch."
+    }
+  ],
+  "reviewer_verdict": null,
+  "pm_verdict": null,
+  "generated_at": "2026-12-13T06:12:44.327444+00:00",
+  "sha_binding": {
+    "merge_sha": "2cee263fa9ea114d634253d557f0d86ed12f24c3",
+    "verified_source_sha": "5857ad22a97fd77feb3d63023f23297844144680",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-13T07:12:43.742Z"
+  },
+  "static_proof": {
+    "status": "pass",
+    "command": "pnpm verify:static",
+    "focused_tests": {
+      "command": "pnpm test:presentation-cards",
+      "pass": 46,
+      "fail": 0,
+      "skipped": 0
+    },
+    "preview": {
+      "cards": 84,
+      "art_cache_bytes": 102133,
+      "maximum_warm_p95_ms": 5.99069499999996,
+      "maximum_pick_settlement_png_bytes": 133456,
+      "path": ".out/presentation-v2/2026-12-13/metrics.json"
+    },
+    "logs": {
+      ".out/presentation-static-policy-final.log": {
+        "sha256": "bd8a8bacf00f03abeacf5473e065878676c68cc4d0883ecae1cc13e0e0a15f50"
+      },
+      ".out/presentation-focused-policy.log": {
+        "sha256": "d05ca0c317c53e9fa6405d5b4e557e6021943d357002a0ea1af260823dd3efd6"
+      },
+      ".out/presentation-preview-policy.log": {
+        "sha256": "ae8ea9025ea6762ca4aa25f3f734378848d42e51c214f31eb8da0868d3d2988c"
+      },
+      ".out/presentation-v2/2026-12-13/metrics.json": {
+        "sha256": "9a8c20371d4e0f552128025df6569bf2307b8db759aea12fce489f5bbd87d880"
+      }
+    },
+    "spot_inspection": [
+      "owner-accepted Tatum cached-art master",
+      "documented-only long-team/PICK master"
+    ]
+  },
+  "rework": {
+    "baseline_sha": "eef3937a385f3c23e2fa18bcbb02109735a220a3",
+    "addressed": [
+      "Orchestrator ruling 2: explicit rightsPolicy and no package environment access"
+    ],
+    "verification_constraint": "R6",
+    "pr_number_schema_check": "positive integer 1929"
+  },
+  "previous_epoch": {
+    "source_sha": "ca41f5bb3f8a27e3e6f73a5da869b735de3b8ff8",
+    "full_verify": {
+      "exit_code": 143,
+      "status": "stopped_in_live_db_phase",
+      "detail": "Packet described unresolved URL and deferred writable DB proof. Actual environment resolved approved staging; eight smoke tests passed including submission/settlement persistence and correction tests before process termination. This local run is not accepted as staging-ci proof. No production target was used."
+    },
+    "note": "Historical incident only; no verification validity inherited. See Verification incident in verification.md."
+  },
+  "runtime_proof": {
+    "command": "pnpm test:db",
+    "supabase_project": "xskgrzbteyqdufktjrjx",
+    "test_file": "apps/api/src/database-smoke.test.ts",
+    "tests": 9,
+    "pass": 9,
+    "fail": 0,
+    "queries": [
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "ingestor health check canonical freshness SELECT executes against staging (ok 1, 1059.60ms)"
+      },
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "ingestor supervisor canonical freshness SELECT executes against staging (ok 2, 1139.22ms)"
+      },
+      {
+        "table": "picks,submissions",
+        "description": "database repository bundle persists a submission and settlement when Supabase is configured (ok 3, 2943.42ms)"
+      },
+      {
+        "table": "pick_lifecycle,picks,submissions",
+        "description": "UTV2-920: invalid atomic enqueue writes no lifecycle event or outbox row (ok 4, 2161.59ms)"
+      },
+      {
+        "table": "audit_log,distribution_outbox,distribution_receipts,pick_lifecycle,picks,submissions",
+        "description": "UTV2-920: invalid atomic delivery confirmation rolls back outbox status, receipt, lifecycle, and audit writes (ok 5, 2555.39ms)"
+      },
+      {
+        "table": "audit_log,pick_lifecycle,picks,settlement_records,submissions",
+        "description": "UTV2-920: invalid atomic settlement writes no settlement, lifecycle event, or audit row (ok 6, 2348.31ms)"
+      },
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "UTV2-883: no duplicate participants for the same external_id and sport (ok 7, 147.50ms)"
+      },
+      {
+        "table": "picks,settlement_records,submissions",
+        "description": "UTV2-996: re-settling a settled pick creates correction — no true duplicate base rows (ok 8, 2962.77ms)"
+      },
+      {
+        "table": "audit_log,picks,settlement_records,submissions",
+        "description": "UTV2-996: correction chain is additive — original settlement row is not mutated (ok 9, 3266.97ms)"
+      }
+    ],
+    "row_counts": [
+      {
+        "table": "distribution_receipts",
+        "count": 2,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "distribution_outbox",
+        "count": 14,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "system_runs",
+        "count": 28,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "sports",
+        "count": 9,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "cappers",
+        "count": 1,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "market_families",
+        "count": 6,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "selection_types",
+        "count": 3,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "market_types",
+        "count": 133,
+        "status": "upserted (synthetic reference rows)"
+      }
+    ],
+    "row_counts_captured_at": "2026-12-13T06:46:26.768Z",
+    "row_counts_note": "Harvested automatically by ops:proof-generate's CI-DB-proof auto-harvest (UTV2-1641) from the \"Seed synthetic staging fixtures\" step's log of CI job \"Writable DB proof (staging only)\" (run 49076839987, job 150962705940), which ran immediately before the smoke-test step in the same job, on head 2cee263fa9ea114d634253d557f0d86ed12f24c3. Not re-run locally -- this host has no credential to staging xskgrzbteyqdufktjrjx.",
+    "ci_run": {
+      "workflow": "CI",
+      "job": "Writable DB proof (staging only)",
+      "run_id": 49076839987,
+      "run_attempt": 1,
+      "job_id": 150962705940,
+      "job_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49076839987/job/150962705940",
+      "target_head_sha": "2cee263fa9ea114d634253d557f0d86ed12f24c3",
+      "target_merge_sha": "2cee263fa9ea114d634253d557f0d86ed12f24c3",
+      "conclusion": "success",
+      "identity_source": "merge_sha_run"
+    }
+  },
+  "model_routing": "Wrapper-owned model-routing.json retained; latest attempt provenance is persisted by the outer wrapper.",
+  "pending": [
+    "Outer executor execution-truth/provenance and executor-result receipt",
+    "staging-ci writable DB proof",
+    "Claude independent exact-head visual and functional acceptance",
+    "Codex exact-head review after Claude acceptance",
+    "PM approval and governed merge; lane finalization and orchestration reconciliation",
+    "Current-head standalone R-level check deferred under R6"
+  ],
+  "previous_policy_epoch": {
+    "source_sha": "c6477a2bde6f7924b09c090ec852a412b39ac263",
+    "gate_results": [
+      {
+        "gate": "verify:static",
+        "verdict": "PASS",
+        "detail": "Standalone R6-authorized command exited 0: lint, type-check, build, root tests (43 presentation tests), post-migration static checks, Smart Form verification and command checks. Optional browser E2E not enabled."
+      },
+      {
+        "gate": "focused renderer tests",
+        "verdict": "PASS",
+        "detail": "pnpm test:presentation-cards exited 0; 43 passed, zero failures/skips. Four new named R1-R4 regressions."
+      },
+      {
+        "gate": "preview matrix",
+        "verdict": "PASS",
+        "detail": "84 cards, both policies, desktop/mobile; maximum warm p95 25.66 ms, largest pick/settlement PNG 133456 bytes."
+      },
+      {
+        "gate": "r-level-check",
+        "verdict": "SKIP",
+        "detail": "Deferred: R6 permits only verify:static, test:presentation-cards and presentation:preview. Prior-epoch PASS is not current-head evidence."
+      },
+      {
+        "gate": "verify",
+        "verdict": "SKIP",
+        "detail": "Prohibited by binding R6 interim rule; no full-green-gate claim."
+      },
+      {
+        "gate": "authorized writable DB proof",
+        "verdict": "SKIP",
+        "detail": "Blocked/deferred to staging-ci with CI_SUPABASE_* for xskgrzbteyqdufktjrjx. No DB suite or coverage command run in this rework epoch."
+      }
+    ],
+    "static_proof": {
+      "status": "pass",
+      "command": "pnpm verify:static",
+      "focused_tests": {
+        "command": "pnpm test:presentation-cards",
+        "pass": 43,
+        "fail": 0,
+        "skipped": 0
+      },
+      "preview": {
+        "cards": 84,
+        "art_cache_bytes": 102133,
+        "maximum_warm_p95_ms": 25.65505400000029,
+        "maximum_pick_settlement_png_bytes": 133456,
+        "path": ".out/presentation-v2/2026-12-13/metrics.json"
+      },
+      "logs": {
+        ".out/presentation-static-rework.log": {
+          "sha256": "53b98ac07337f1057d3b5918644e1d4001f19778a91b9849482023d308446650"
+        },
+        ".out/presentation-focused-rework.log": {
+          "sha256": "0b424bca2f19188e45b51e098c876d9b29175d4dd6ad15e7aa4b0beca6708efa"
+        },
+        ".out/presentation-preview-rework.log": {
+          "sha256": "ae8ea9025ea6762ca4aa25f3f734378848d42e51c214f31eb8da0868d3d2988c"
+        },
+        ".out/presentation-v2/2026-12-13/metrics.json": {
+          "sha256": "4610565f3492f862f29c6bc757509f0955b4b2ad550408850dfd72ddc274bb76"
+        }
+      },
+      "spot_inspection": [
+        "owner-accepted 8-leg parlay mobile",
+        "documented-only long-team/PICK master",
+        "owner-accepted daily recap master"
+      ]
+    },
+    "rework": {
+      "baseline_sha": "05c254b42e884fa680a778759c103c7952ee36cf",
+      "addressed": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5"
+      ],
+      "verification_constraint": "R6",
+      "pr_number_schema_check": "positive integer 1929"
+    }
+  }
+}

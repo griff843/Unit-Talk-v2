@@ -27,7 +27,9 @@ import {
   createDatabaseClientFromConnection,
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  expandTeamSideOffers,
   fetchCurrentEventOffers,
+  isApprovedLiveProofTarget,
 } from '@unit-talk/db';
 
 const require = createRequire(import.meta.url);
@@ -53,8 +55,7 @@ test(
     const environment = loadEnvironment();
     const url = environment.SUPABASE_URL ?? '';
     assert.equal(process.env['CI'], 'true', 'writable proof runs through CI only');
-    assert.equal(new URL(url).protocol, 'https:');
-    assert.equal(new URL(url).hostname, 'xskgrzbteyqdufktjrjx.supabase.co');
+    assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
 
     const connection = createServiceRoleDatabaseConnectionConfig(environment);
     const client = createDatabaseClientFromConnection(connection);
@@ -76,6 +77,7 @@ test(
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
     );
     const since = dayStart.toISOString();
+    const windowEnd = new Date(dayStart.getTime() + 24 * 3_600_000).toISOString();
     const snapshotSlots = [0, 1, 2].map((minute) =>
       new Date(dayStart.getTime() + 12 * 3_600_000 + minute * 60_000).toISOString(),
     );
@@ -240,10 +242,17 @@ test(
         }),
       );
     } finally {
+      // WORK-2026120501: bound every history statement by the fixture's own
+      // one-day window. An event-only predicate cannot prune the 365 daily
+      // partitions, so planning alone crossed the 8 s statement timeout under
+      // CI load, the delete failed, and the leftover future-dated rows then
+      // contaminated the next run's isolation guard and the 1282 dedup proof.
       const removedHistory = await client
         .from('provider_offer_history')
         .delete()
-        .eq('provider_event_id', historyEvent);
+        .eq('provider_event_id', historyEvent)
+        .gte('snapshot_at', since)
+        .lt('snapshot_at', windowEnd);
       const removedCurrent = await client
         .from('provider_offer_current')
         .delete()
@@ -253,13 +262,178 @@ test(
       const leftHistory = await client
         .from('provider_offer_history')
         .select('id', { count: 'exact', head: true })
-        .eq('provider_event_id', historyEvent);
+        .eq('provider_event_id', historyEvent)
+        .gte('snapshot_at', since)
+        .lt('snapshot_at', windowEnd);
       const leftCurrent = await client
         .from('provider_offer_current')
         .select('identity_key', { count: 'exact', head: true })
         .in('provider_event_id', Object.values(currentEvents));
       assert.equal(leftHistory.count, 0, 'fixture history rows must be removed');
       assert.equal(leftCurrent.count, 0, 'fixture current rows must be removed');
+    }
+  },
+);
+
+const STATEMENT_TIMEOUT_MS = 8_000; // PostgREST statement_timeout on staging
+const MARKET_MISMATCH_LOOKBACK_MS = 30 * 86_400_000;
+
+test(
+  'WORK-2026120302 staging: listByProvider with an event scope reads only that event inside the inclusive snapshot_at window',
+  { skip, timeout: 120_000 },
+  async (t) => {
+    // Read-only: no insert, update or delete. It reads real sgo rows that
+    // already exist and asserts only properties of the rows returned, never a
+    // population count that concurrent staging writers could move.
+    const environment = loadEnvironment();
+    const url = environment.SUPABASE_URL ?? '';
+    assert.equal(process.env['CI'], 'true', 'live proof runs through CI only');
+    assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
+
+    const connection = createServiceRoleDatabaseConnectionConfig(environment);
+    const client = createDatabaseClientFromConnection(connection);
+    const repositories = createDatabaseRepositoryBundle(connection);
+
+    // Find a recent real sgo event with offers. Every discovery read carries a
+    // snapshot_at window ending now, so it is partition-pruned and never sees
+    // the future-dated fixtures other proofs write; the window widens only if
+    // the narrower one is empty.
+    const now = Date.now();
+    let anchor: { provider_event_id: string; snapshot_at: string } | null = null;
+    for (const days of [3, 30, 180]) {
+      const found = await client
+        .from('provider_offer_history')
+        .select('provider_event_id, snapshot_at')
+        .eq('provider_key', 'sgo')
+        .not('provider_event_id', 'is', null)
+        .gte('snapshot_at', new Date(now - days * 86_400_000).toISOString())
+        .lte('snapshot_at', new Date(now).toISOString())
+        .order('snapshot_at', { ascending: false })
+        .limit(1);
+      assert.equal(found.error, null, `anchor discovery failed: ${found.error?.message}`);
+      const row = (found.data ?? [])[0] as
+        | { provider_event_id: string | null; snapshot_at: string | null }
+        | undefined;
+      if (row?.provider_event_id && row.snapshot_at) {
+        anchor = { provider_event_id: row.provider_event_id, snapshot_at: row.snapshot_at };
+        break;
+      }
+    }
+    assert.ok(anchor, 'no real sgo offer found on staging in the last 180 days; the proof would be vacuous');
+
+    // The same scope shape the market-mismatch diagnostic passes: one event,
+    // [start - 30 d, start]. The anchor row's own snapshot_at is the upper bound,
+    // so the inclusive window is guaranteed to contain at least that row.
+    const anchorMs = Date.parse(anchor.snapshot_at);
+    const scope = {
+      providerEventId: anchor.provider_event_id,
+      snapshotAtOrAfter: new Date(anchorMs - MARKET_MISMATCH_LOOKBACK_MS).toISOString(),
+      snapshotAtOrBefore: new Date(anchorMs).toISOString(),
+    };
+
+    const startedAt = performance.now();
+    const rows = await repositories.providerOffers.listByProvider('sgo', scope);
+    const elapsedMs = performance.now() - startedAt;
+
+    assert.ok(rows.length > 0, 'the scoped read must return the anchor event offers');
+    const lower = Date.parse(scope.snapshotAtOrAfter);
+    const upper = Date.parse(scope.snapshotAtOrBefore);
+    for (const row of rows) {
+      assert.equal(row.provider_key, 'sgo');
+      assert.equal(row.provider_event_id, scope.providerEventId, 'a row from another event leaked into the scope');
+      const at = Date.parse(row.snapshot_at ?? '');
+      assert.ok(Number.isFinite(at), `row ${row.id} has no snapshot_at`);
+      assert.ok(at >= lower && at <= upper, `row ${row.id} snapshot_at ${row.snapshot_at} is outside the scope`);
+    }
+    assert.ok(
+      elapsedMs < STATEMENT_TIMEOUT_MS / 2,
+      `scoped read took ${elapsedMs.toFixed(0)} ms; it must stay well under the ${STATEMENT_TIMEOUT_MS} ms statement timeout`,
+    );
+
+    t.diagnostic(
+      JSON.stringify({
+        scope,
+        returnedRows: rows.length,
+        elapsedMs: Math.round(elapsedMs),
+      }),
+    );
+  },
+);
+
+test(
+  'WORK-2026121522 live: only live prices reach provider_offer_current, and a stored spread reads back as one offer per team',
+  { skip, timeout: 120_000 },
+  async (t) => {
+    const environment = loadEnvironment();
+    const url = environment.SUPABASE_URL ?? '';
+    assert.equal(process.env['CI'], 'true', 'writable proof runs through CI only');
+    assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
+
+    const connection = createServiceRoleDatabaseConnectionConfig(environment);
+    const client = createDatabaseClientFromConnection(connection);
+    const repositories = createDatabaseRepositoryBundle(connection);
+    const eventId = `work1522-${fixtureRun}-${randomUUID().slice(0, 8)}`;
+    const snapshotAt = new Date().toISOString();
+    const since = new Date(Date.parse(snapshotAt) - 60_000).toISOString();
+    const until = new Date(Date.parse(snapshotAt) + 60_000).toISOString();
+    const offer = (market: string, participant: string | null, line: number, over: number, under: number, source = '') => ({
+      providerKey: 'sgo',
+      providerEventId: eventId,
+      providerMarketKey: market,
+      providerParticipantId: participant,
+      sportKey: 'NBA',
+      line,
+      overOdds: over,
+      underOdds: under,
+      devigMode: 'PAIRED' as const,
+      isOpening: source === ':open',
+      isClosing: source === ':close',
+      snapshotAt,
+      idempotencyKey: `sgo:${eventId}:${market}:${participant ?? 'all'}:${line}:${snapshotAt}:draftkings${source}`,
+      bookmakerKey: 'draftkings',
+    });
+    const batch = [
+      offer('points-all-game-ou', 'WORK1522_PLAYER_1_NBA', 27.5, -110, -112),
+      offer('points-all-game-ou', 'WORK1522_PLAYER_1_NBA', 25.5, -125, 105, ':open'),
+      offer('points-all-game-ou', 'WORK1522_PLAYER_1_NBA', 24.5, -130, 110, ':close'),
+      offer('points-all-game-sp', null, -2.5, -112, -108),
+      offer('points-all-game-sp', null, -1.5, -105, -115, ':open'),
+    ];
+
+    try {
+      await repositories.providerOffers.upsertBatch(batch);
+      const history = await client
+        .from('provider_offer_history')
+        .select('line')
+        .eq('provider_event_id', eventId)
+        .gte('snapshot_at', since)
+        .lte('snapshot_at', until);
+      assert.equal(history.error, null);
+      assert.equal(history.data?.length, batch.length, 'history keeps the live, open and close prices');
+
+      const read = await fetchCurrentEventOffers(client, eventId, since);
+      assert.deepEqual(
+        read.rows.map((row) => [row.provider_market_key, Number(row.line)]).sort(),
+        [['points-all-game-ou', 27.5], ['points-all-game-sp', -2.5]],
+      );
+      const team = (participantId: string, role: string) => ({
+        participantId, canonicalId: null, participantType: 'team' as const, displayName: participantId, role, teamId: null, teamName: null,
+      });
+      const spread = expandTeamSideOffers(read.rows, [team('home-team', 'home'), team('away-team', 'away')])
+        .filter((row) => row.provider_market_key === 'points-all-game-sp')
+        .map((row) => [row.teamSideParticipantId, Number(row.line), row.over_odds]);
+      assert.deepEqual(spread, [['home-team', -2.5, -112], ['away-team', 2.5, -108]]);
+      t.diagnostic(JSON.stringify({ eventId, historyRows: history.data?.length, currentRows: read.rows.length, spread }));
+    } finally {
+      const removedHistory = await client
+        .from('provider_offer_history')
+        .delete()
+        .eq('provider_event_id', eventId)
+        .gte('snapshot_at', since)
+        .lte('snapshot_at', until);
+      const removedCurrent = await client.from('provider_offer_current').delete().eq('provider_event_id', eventId);
+      assert.equal(removedHistory.error, null, `history cleanup failed: ${removedHistory.error?.message}`);
+      assert.equal(removedCurrent.error, null, `current cleanup failed: ${removedCurrent.error?.message}`);
     }
   },
 );

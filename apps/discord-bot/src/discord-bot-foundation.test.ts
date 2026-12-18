@@ -2160,18 +2160,22 @@ test('parsePickSubmission rejects invalid odds', () => {
   );
 });
 
-test('parsePickSubmission rejects non-positive stake units', () => {
-  const mock = makePickInteraction({
-    market: 'NBA - Spread',
-    selection: 'Knicks -3.5',
-    odds: -110,
-    stake_units: 0,
-  });
-
-  assert.throws(
-    () => parsePickSubmission(mock.interaction),
-    /stake_units must be a positive number/,
-  );
+test('parsePickSubmission accepts 1 to 5 units in half steps and nothing else', () => {
+  const submit = (stake_units: number) =>
+    parsePickSubmission(
+      makePickInteraction({
+        market: 'NBA - Spread',
+        selection: 'Knicks -3.5',
+        odds: -110,
+        stake_units,
+      }).interaction,
+    ).stakeUnits;
+  for (const units of [1, 1.5, 4.5, 5]) assert.equal(submit(units), units);
+  for (const units of [0, -1, 0.5, 1.25, 5.5, 1000])
+    assert.throws(
+      () => submit(units),
+      /stake_units must be between 1 and 5, in steps of 0\.5/,
+    );
 });
 
 test('parsePickSubmission omits eventName when not supplied', () => {
@@ -2179,7 +2183,7 @@ test('parsePickSubmission omits eventName when not supplied', () => {
     market: 'NBA - Total',
     selection: 'Over 228.5',
     odds: -108,
-    stake_units: 1.25,
+    stake_units: 1.5,
   });
 
   const payload = parsePickSubmission(mock.interaction);

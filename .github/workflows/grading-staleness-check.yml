@@ -37,3 +37,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           GRADING_ALERT_WINDOW_HOURS: ${{ inputs.window_hours || '24' }}
+          # WORK-2026120603: declared provider-ingestion posture ('parked' or
+          # 'active'; unset = active). Parked reports zero-graded runs with no
+          # errors and stale/missing input as PARKED (annotated, not paged).
+          PROVIDER_INGESTION_POSTURE: ${{ vars.PROVIDER_INGESTION_POSTURE }}

@@ -1,0 +1,5 @@
+# Workflow YAML is parsed line by line by ops tests (e.g. lane-close.test.ts
+# workflowRunScript); keep it LF on every checkout, including Git for Windows
+# with core.autocrlf=true (WORK-2026121120).
+.github/workflows/*.yml text eol=lf
+.github/workflows/*.yaml text eol=lf

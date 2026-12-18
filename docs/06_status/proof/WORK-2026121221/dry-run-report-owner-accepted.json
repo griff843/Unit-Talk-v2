@@ -1,0 +1,166 @@
+{
+  "rightsPolicy": "owner-accepted",
+  "total": {
+    "total": 1928,
+    "valid-stored": 1299,
+    "resolved": 0,
+    "unresolvable": 629,
+    "proposed-for-review": 0,
+    "deadHostAbsent": 318
+  },
+  "bySport": {
+    "MLB": {
+      "total": 981,
+      "valid-stored": 979,
+      "resolved": 0,
+      "unresolvable": 2,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 0
+    },
+    "NBA": {
+      "total": 284,
+      "valid-stored": 256,
+      "resolved": 0,
+      "unresolvable": 28,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 0
+    },
+    "NCAAF": {
+      "total": 266,
+      "valid-stored": 0,
+      "resolved": 0,
+      "unresolvable": 266,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 0
+    },
+    "NFL": {
+      "total": 32,
+      "valid-stored": 32,
+      "resolved": 0,
+      "unresolvable": 0,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 0
+    },
+    "NHL": {
+      "total": 350,
+      "valid-stored": 32,
+      "resolved": 0,
+      "unresolvable": 318,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 318
+    },
+    "WNBA": {
+      "total": 15,
+      "valid-stored": 0,
+      "resolved": 0,
+      "unresolvable": 15,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 0
+    }
+  },
+  "byParticipantType": {
+    "player": {
+      "total": 1523,
+      "valid-stored": 1176,
+      "resolved": 0,
+      "unresolvable": 347,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 318
+    },
+    "team": {
+      "total": 405,
+      "valid-stored": 123,
+      "resolved": 0,
+      "unresolvable": 282,
+      "proposed-for-review": 0,
+      "deadHostAbsent": 0
+    }
+  },
+  "bySportAndParticipantType": {
+    "MLB": {
+      "player": {
+        "total": 951,
+        "valid-stored": 949,
+        "resolved": 0,
+        "unresolvable": 2,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 0
+      },
+      "team": {
+        "total": 30,
+        "valid-stored": 30,
+        "resolved": 0,
+        "unresolvable": 0,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 0
+      }
+    },
+    "NBA": {
+      "player": {
+        "total": 254,
+        "valid-stored": 227,
+        "resolved": 0,
+        "unresolvable": 27,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 0
+      },
+      "team": {
+        "total": 30,
+        "valid-stored": 29,
+        "resolved": 0,
+        "unresolvable": 1,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 0
+      }
+    },
+    "NCAAF": {
+      "team": {
+        "total": 266,
+        "valid-stored": 0,
+        "resolved": 0,
+        "unresolvable": 266,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 0
+      }
+    },
+    "NFL": {
+      "team": {
+        "total": 32,
+        "valid-stored": 32,
+        "resolved": 0,
+        "unresolvable": 0,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 0
+      }
+    },
+    "NHL": {
+      "player": {
+        "total": 318,
+        "valid-stored": 0,
+        "resolved": 0,
+        "unresolvable": 318,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 318
+      },
+      "team": {
+        "total": 32,
+        "valid-stored": 32,
+        "resolved": 0,
+        "unresolvable": 0,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 0
+      }
+    },
+    "WNBA": {
+      "team": {
+        "total": 15,
+        "valid-stored": 0,
+        "resolved": 0,
+        "unresolvable": 15,
+        "proposed-for-review": 0,
+        "deadHostAbsent": 0
+      }
+    }
+  },
+  "proposedForReview": []
+}

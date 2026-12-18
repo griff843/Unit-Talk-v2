@@ -1,5 +1,9 @@
 # Discord Routing - V2 Canonical Target Taxonomy
 
+> **PARTLY SUPERSEDED, 2026-12-16.** Use this page only as a record of target names and earlier routing. Access
+> and what each area is for: `docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md`. Target state:
+> `docs/02_architecture/DISTRIBUTION_TARGETS.md`. No pick target is live: all four are kill-switched.
+
 ## Guild
 
 | Field | Value |

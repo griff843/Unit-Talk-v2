@@ -5,8 +5,16 @@ import {
   inferSgoParticipantId,
   normalizeSgoProviderMarketKey,
   parseSgoOddId,
+  stripSgoSideSuffix,
 } from './sgo-request-contract.js';
 import { flatMapCooperatively, mapCooperatively } from './cooperative.js';
+import {
+  authorizeSgoRequest,
+  SgoBudgetError,
+  SgoUsageOutageError,
+  SGO_EVENTS_PAGE_OBJECTS,
+  type SgoUsageBudget,
+} from './sgo-usage-budget.js';
 
 const SGO_USAGE_ENDPOINT = 'https://api.sportsgameodds.com/v2/account/usage';
 const MAX_SGO_PAGINATION_PAGES = 100;
@@ -44,6 +52,8 @@ export interface SGOFetchOptions {
    * abort to the caller so the cycle fails closed rather than hanging. (UTV2-1280)
    */
   signal?: AbortSignal;
+  /** Required for live requests: every request is charged to it first. (WORK-2026121119) */
+  budget?: SgoUsageBudget;
 }
 
 export interface SGOFetchResult {
@@ -53,6 +63,83 @@ export interface SGOFetchResult {
   rawPayloads: unknown[];
   rawBodies: string[];
   requestTelemetry: SGORequestTelemetry;
+  /** Prices refused because they had no trustworthy line. (WORK-2026121522) */
+  lineDrops: SgoLineDrops;
+}
+
+export type SgoLineMarketKind = 'spread' | 'total' | 'player-prop';
+
+export interface SgoLineDropCount {
+  /** Current prices seen that need a line. */
+  prices: number;
+  /** Dropped: the source sent a price without its own line. */
+  missingLine: number;
+  /** Dropped: the two teams' spreads were not exact opposites. */
+  mismatchedSpread: number;
+}
+
+export interface SgoLineDrops {
+  /** Keyed `<book or consensus>/<market kind>`. Current prices only. */
+  bySource: Record<string, SgoLineDropCount>;
+  /** Team-total markets skipped: they have no market key of their own yet. */
+  teamTotals: number;
+}
+
+export function createEmptyLineDrops(): SgoLineDrops {
+  return { bySource: {}, teamTotals: 0 };
+}
+
+export function mergeLineDrops(a: SgoLineDrops, b: SgoLineDrops): SgoLineDrops {
+  const merged: SgoLineDrops = { bySource: {}, teamTotals: a.teamTotals + b.teamTotals };
+  for (const drops of [a, b]) {
+    for (const [source, count] of Object.entries(drops.bySource)) {
+      const target = (merged.bySource[source] ??= { prices: 0, missingLine: 0, mismatchedSpread: 0 });
+      target.prices += count.prices;
+      target.missingLine += count.missingLine;
+      target.mismatchedSpread += count.mismatchedSpread;
+    }
+  }
+  return merged;
+}
+
+/** Warn when a source loses more than this share of one market kind in a cycle. */
+export const LINE_DROP_WARN_SHARE = 0.05;
+/** ...and at least this many prices, unless it lost all of them. */
+export const LINE_DROP_WARN_MIN_PRICES = 4;
+
+const droppedPrices = (count: SgoLineDropCount) => count.missingLine + count.mismatchedSpread;
+
+export function isExcessiveLineDrop(count: SgoLineDropCount): boolean {
+  const dropped = droppedPrices(count);
+  return (
+    dropped > 0 &&
+    (dropped === count.prices ||
+      (dropped >= LINE_DROP_WARN_MIN_PRICES && dropped / count.prices > LINE_DROP_WARN_SHARE))
+  );
+}
+
+/** Half the warning share, so a book hovering around it does not alert every cycle. */
+export function isRecoveredLineDrop(count: SgoLineDropCount): boolean {
+  return count.prices > 0 && droppedPrices(count) / count.prices <= LINE_DROP_WARN_SHARE / 2;
+}
+
+/**
+ * Names each source and market kind that lost more than a small share of its
+ * prices this cycle, or null. Measured per market kind: a book whose spreads all
+ * vanish is hidden in its own total once several hundred player props are counted.
+ */
+export function describeExcessiveLineDrops(drops: SgoLineDrops): string | null {
+  const parts = Object.entries(drops.bySource)
+    .map(([source, count]) => ({ source, count, dropped: droppedPrices(count) }))
+    .filter(({ count }) => isExcessiveLineDrop(count))
+    .sort((left, right) => left.source.localeCompare(right.source))
+    .map(
+      ({ source, count, dropped }) =>
+        `${source} ${dropped} of ${count.prices} (no line ${count.missingLine}, spread mismatch ${count.mismatchedSpread})`,
+    );
+  return parts.length === 0
+    ? null
+    : `SGO prices dropped for lack of a trustworthy line: ${parts.join('; ')}. SGO may have changed a field name.`;
 }
 
 export interface SGOResultsFetchOptions {
@@ -70,6 +157,8 @@ export interface SGOResultsFetchOptions {
   requestObserver?: SGORequestObserver;
   /** External abort signal — cancels in-flight result fetches on per-league timeout. (UTV2-1280) */
   signal?: AbortSignal;
+  /** Required for live requests: every request is charged to it first. (WORK-2026121119) */
+  budget?: SgoUsageBudget;
 }
 
 export interface SGORequestTelemetry {
@@ -202,6 +291,8 @@ interface FlatSGOOddsRow {
   line: number | string | null;
   odds: number | null;
   side: 'over' | 'under';
+  /** True for a spread, total or prop price that came without its own line. */
+  missingLine: boolean;
   byBookmaker?: Record<string, unknown>;
 }
 
@@ -225,6 +316,7 @@ export async function fetchAndPairSGOProps(
     endpoint: 'odds',
     url,
     fetchImpl: options.fetchImpl ?? fetch,
+    ...(options.budget ? { budget: options.budget } : {}),
     ...(options.sleep ? { sleep: options.sleep } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.requestObserver
@@ -244,9 +336,10 @@ export async function fetchAndPairSGOProps(
   const events = resolvedEvents.filter(
     (event): event is SGOResolvedEvent => event !== null,
   );
+  const lineDrops = createEmptyLineDrops();
   const pairedProps = await flatMapCooperatively(
     rawEvents,
-    (event) => pairEventOdds(event, options.snapshotAt),
+    (event) => pairEventOdds(event, options.snapshotAt, lineDrops),
     { signal: options.signal },
   );
 
@@ -257,6 +350,7 @@ export async function fetchAndPairSGOProps(
     rawPayloads: payloads,
     rawBodies,
     requestTelemetry: telemetry,
+    lineDrops,
   };
 }
 
@@ -321,6 +415,7 @@ export async function fetchSGOResultsWithTelemetry(
     endpoint: 'results',
     url,
     fetchImpl: options.fetchImpl ?? fetch,
+    ...(options.budget ? { budget: options.budget } : {}),
     ...(options.sleep ? { sleep: options.sleep } : {}),
     ...(options.maxFetchMs !== undefined ? { maxFetchMs: options.maxFetchMs } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
@@ -355,6 +450,7 @@ async function fetchSgoPages(input: {
   maxFetchMs?: number;
   requestObserver?: SGORequestObserver;
   signal?: AbortSignal;
+  budget?: SgoUsageBudget;
 }) {
   const telemetry = createEmptyTelemetry(input.endpoint);
   const payloads: unknown[] = [];
@@ -420,12 +516,21 @@ async function fetchSgoJson(input: {
   pageIndex: number;
   cursor: string | null;
   signal?: AbortSignal;
+  budget?: SgoUsageBudget;
 }) {
   const telemetry = createEmptyTelemetry(input.endpoint);
   let lastStatusText = 'unknown';
 
   for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt += 1) {
     input.signal?.throwIfAborted();
+    // Charged per attempt, so retries count. A thrown fetch or an unparseable body
+    // leaves the full page charged, because the real object count is unknown.
+    const settleObjects = await authorizeSgoRequest({
+      budget: input.budget,
+      fetchImpl: input.fetchImpl,
+      objects: SGO_EVENTS_PAGE_OBJECTS,
+      pace: { signal: input.signal },
+    });
     const startedAtMs = Date.now();
     // Combine the per-request 30s timeout with the caller's external deadline so
     // a hung page aborts on whichever fires first. (UTV2-1280)
@@ -446,6 +551,9 @@ async function fetchSgoJson(input: {
     lastStatusText = response.statusText;
     applyTelemetryHeaders(telemetry, response.headers);
 
+    if (!response.ok) {
+      settleObjects(0);
+    }
     if (response.ok) {
       telemetry.successfulRequests += 1;
       const rawBody = await response.text();
@@ -462,6 +570,8 @@ async function fetchSgoJson(input: {
           `SGO ${input.endpoint} returned non-JSON body (status ${response.status}, page ${input.pageIndex})`,
         );
       }
+      settleObjects(extractEvents(payload).length);
+      input.budget?.accessConfirmed();
       const completedAtMs = Date.now();
       await input.requestObserver?.({
         provider: 'sgo',
@@ -509,6 +619,22 @@ async function fetchSgoJson(input: {
         telemetry,
         endOfResults: true,
       };
+    }
+
+    if (response.status === 429 && input.budget) {
+      // No retry here: the budget blocks every SGO request until the wait is over.
+      await input.budget.backOff(resolveRetryAfterMs(response.headers));
+      throw new SgoBudgetError(
+        'provider_throttled',
+        `SGO ${input.endpoint} fetch failed: 429 ${response.statusText}`,
+      );
+    }
+
+    if (isAccessRefusal(response.status) && input.budget) {
+      // Never retried here. The budget holds every SGO request and paces recovery.
+      const detail = `SGO ${describeRequest(input.url)} refused: ${response.status} ${response.statusText}`;
+      await input.budget.refused(detail);
+      throw new SgoBudgetError('provider_refused', detail);
     }
 
     if (response.status === 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
@@ -712,6 +838,16 @@ function defaultSleep(ms: number) {
   });
 }
 
+/** Names the kind of request for a person. Never includes the URL, which holds the key. */
+function describeRequest(url: URL): string {
+  const kind = url.searchParams.get('oddID')?.includes('PLAYER_ID')
+    ? 'player props'
+    : url.searchParams.has('finalized')
+      ? 'results'
+      : 'game lines';
+  return `${kind} for ${url.searchParams.get('leagueID') ?? 'unknown league'}`;
+}
+
 function headersToObject(headers: Headers) {
   const result: Record<string, string> = {};
   headers.forEach((value, key) => {
@@ -720,7 +856,99 @@ function headersToObject(headers: Headers) {
   return result;
 }
 
-function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
+/** The line-bearing bet type of a market key, or null (moneylines and the rest). */
+function lineBetType(marketKey: string): 'sp' | 'ou' | null {
+  const betTypeId = stripSgoSideSuffix(marketKey).split('-').at(-1);
+  return betTypeId === 'sp' || betTypeId === 'ou' ? betTypeId : null;
+}
+
+/** `points-home-game-ou-over`: one team's total, not the game's. */
+function isTeamTotalMarketKey(marketKey: string): boolean {
+  return (
+    lineBetType(marketKey) === 'ou' &&
+    parseSgoOddId(marketKey)?.statEntityKind === 'team'
+  );
+}
+
+/**
+ * A spread row is stored from the home team's side: home line, home price as
+ * `over`, away price as `under`. The away team's own line is the opposite.
+ */
+function homePerspectiveLine(
+  marketKey: string,
+  side: 'over' | 'under',
+  line: number | string | null,
+): number | string | null {
+  if (lineBetType(marketKey) !== 'sp' || side === 'over') return line;
+  const value = firstNumber(line);
+  if (value === null) return line;
+  return value === 0 ? 0 : -value;
+}
+
+function countLineDrop(
+  drops: SgoLineDrops | undefined,
+  marketKey: string,
+  providerParticipantId: string | null,
+  source: string,
+  field: keyof SgoLineDropCount,
+  amount = 1,
+) {
+  const betType = lineBetType(marketKey);
+  if (!drops || betType === null) return;
+  const kind: SgoLineMarketKind =
+    betType === 'sp' ? 'spread' : providerParticipantId ? 'player-prop' : 'total';
+  const count = (drops.bySource[`${source}/${kind}`] ??= {
+    prices: 0,
+    missingLine: 0,
+    mismatchedSpread: 0,
+  });
+  count[field] += amount;
+}
+
+/**
+ * Keeps one spread per event, market, book and price type. Both teams' halves
+ * share a key only when their lines are exact opposites; more than one left over
+ * means they disagree, so none of them can be trusted.
+ */
+function dropMismatchedSpreads(
+  props: Map<string, SGOPairedProp>,
+  drops: SgoLineDrops | undefined,
+): SGOPairedProp[] {
+  const spreads = new Map<string, SGOPairedProp[]>();
+  for (const prop of props.values()) {
+    if (lineBetType(prop.marketKey) !== 'sp') continue;
+    const key = JSON.stringify([
+      prop.marketKey,
+      prop.providerParticipantId,
+      prop.bookmakerKey ?? null,
+      prop.priceSource ?? null,
+    ]);
+    spreads.set(key, [...(spreads.get(key) ?? []), prop]);
+  }
+  const rejected = new Set<SGOPairedProp>();
+  for (const group of spreads.values()) {
+    if (group.length < 2) continue;
+    for (const prop of group) {
+      rejected.add(prop);
+      if (prop.priceSource === 'open' || prop.priceSource === 'close') continue;
+      countLineDrop(
+        drops,
+        prop.marketKey,
+        prop.providerParticipantId,
+        prop.bookmakerKey ?? 'consensus',
+        'mismatchedSpread',
+        Number(prop.overOdds !== null) + Number(prop.underOdds !== null),
+      );
+    }
+  }
+  return [...props.values()].filter((prop) => !rejected.has(prop));
+}
+
+function pairEventOdds(
+  event: Record<string, unknown>,
+  snapshotAt: string,
+  lineDrops?: SgoLineDrops,
+) {
   const providerEventId = firstString(event.eventID, event.eventId, event.id);
   if (!providerEventId) {
     return [];
@@ -743,7 +971,14 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
     if (baseMarketKey === null) {
       continue;
     }
-    const lineStr = formatLine(row.line);
+    // A team total normalizes to the game total's key and would overwrite it.
+    if (isTeamTotalMarketKey(row.marketKey)) {
+      if (lineDrops) lineDrops.teamTotals += 1;
+      continue;
+    }
+    const isLineMarket = lineBetType(baseMarketKey) !== null;
+    const consensusLine = homePerspectiveLine(baseMarketKey, row.side, row.line);
+    const lineStr = formatLine(consensusLine);
     const participantKey = row.providerParticipantId ?? '_';
     const groupKey = [
       providerEventId,
@@ -756,19 +991,25 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
       marketKey: baseMarketKey,
       providerParticipantId: row.providerParticipantId,
       sportKey,
-      line: row.line,
+      line: consensusLine,
       overOdds: null,
       underOdds: null,
       snapshotAt,
     };
 
-    if (row.side === 'over') {
-      existing.overOdds = row.odds;
-    } else {
-      existing.underOdds = row.odds;
+    if (row.odds !== null) {
+      countLineDrop(lineDrops, baseMarketKey, row.providerParticipantId, 'consensus', 'prices');
     }
-
-    grouped.set(groupKey, existing);
+    if (row.missingLine) {
+      countLineDrop(lineDrops, baseMarketKey, row.providerParticipantId, 'consensus', 'missingLine');
+    } else if (!isLineMarket || row.odds !== null) {
+      if (row.side === 'over') {
+        existing.overOdds = row.odds;
+      } else {
+        existing.underOdds = row.odds;
+      }
+      grouped.set(groupKey, existing);
+    }
 
     // Extract per-bookmaker current/open/close prices from byBookmaker.
     if (row.byBookmaker) {
@@ -776,13 +1017,27 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
         const bookData = row.byBookmaker[bookId];
         if (!isRecord(bookData)) continue;
         const bookOdds = firstNumber(bookData.odds as unknown);
+        // This book's own line. Never the consensus line: the price was not
+        // offered at it. No line of its own means no row.
+        const bookLine =
+          lineBetType(baseMarketKey) === 'sp'
+            ? firstNumber(bookData.spread)
+            : isLineMarket
+              ? firstNumber(bookData.overUnder)
+              : row.line;
         if (bookOdds !== null) {
+          countLineDrop(lineDrops, baseMarketKey, row.providerParticipantId, bookId, 'prices');
+          if (isLineMarket && bookLine === null) {
+            countLineDrop(lineDrops, baseMarketKey, row.providerParticipantId, bookId, 'missingLine');
+          }
+        }
+        if (bookOdds !== null && !(isLineMarket && bookLine === null)) {
           addBookmakerPairedProp(bookmakerProps, {
             providerEventId,
             marketKey: baseMarketKey,
             providerParticipantId: row.providerParticipantId,
             sportKey,
-            line: row.line,
+            line: homePerspectiveLine(baseMarketKey, row.side, bookLine),
             side: row.side,
             odds: bookOdds,
             snapshotAt,
@@ -796,17 +1051,19 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
           bookData.openBookOdds,
           bookData.openFairOdds,
         );
-        if (openOdds !== null) {
+        const openLine = resolveHistoricalLine({
+          marketKey: baseMarketKey,
+          currentLine: row.line,
+          historicalOverUnder: bookData.openOverUnder,
+          historicalSpread: bookData.openSpread,
+        });
+        if (openOdds !== null && openLine.ok) {
           addBookmakerPairedProp(bookmakerProps, {
             providerEventId,
             marketKey: baseMarketKey,
             providerParticipantId: row.providerParticipantId,
             sportKey,
-            line: firstNumber(
-              bookData.openOverUnder,
-              bookData.openSpread,
-              row.line,
-            ),
+            line: homePerspectiveLine(baseMarketKey, row.side, openLine.line),
             side: row.side,
             odds: openOdds,
             snapshotAt,
@@ -821,17 +1078,19 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
           bookData.closeBookOdds,
           bookData.closeFairOdds,
         );
-        if (closeOdds !== null) {
+        const closeLine = resolveHistoricalLine({
+          marketKey: baseMarketKey,
+          currentLine: row.line,
+          historicalOverUnder: bookData.closeOverUnder,
+          historicalSpread: bookData.closeSpread,
+        });
+        if (closeOdds !== null && closeLine.ok) {
           addBookmakerPairedProp(bookmakerProps, {
             providerEventId,
             marketKey: baseMarketKey,
             providerParticipantId: row.providerParticipantId,
             sportKey,
-            line: firstNumber(
-              bookData.closeOverUnder,
-              bookData.closeSpread,
-              row.line,
-            ),
+            line: homePerspectiveLine(baseMarketKey, row.side, closeLine.line),
             side: row.side,
             odds: closeOdds,
             snapshotAt,
@@ -844,11 +1103,91 @@ function pairEventOdds(event: Record<string, unknown>, snapshotAt: string) {
     }
   }
 
-  const result: SGOPairedProp[] = Array.from(grouped.values());
+  return [
+    ...dropMismatchedSpreads(grouped, lineDrops),
+    ...dropMismatchedSpreads(bookmakerProps, lineDrops),
+  ];
+}
 
-  result.push(...bookmakerProps.values());
+/**
+ * The consensus price and the line it was offered at. Book and fair values are
+ * separate sources: a book price is never paired with the fair line. The last
+ * pair covers the generic, non-SGO field names.
+ */
+function resolveConsensusPrice(
+  node: Record<string, unknown>,
+  marketKey: string,
+): { line: number | null; odds: number | null; missingLine: boolean } {
+  const betType = lineBetType(marketKey);
+  const anyOdds = firstNumber(
+    node.bookOdds,
+    node.fairOdds,
+    node.americanOdds,
+    node.oddsAmerican,
+    node.odds,
+    node.price,
+  );
+  if (betType === null) {
+    return {
+      line: firstNumber(
+        node.bookOverUnder,
+        node.fairOverUnder,
+        node.line,
+        node.points,
+        node.total,
+        node.handicap,
+      ),
+      odds: anyOdds,
+      missingLine: false,
+    };
+  }
+  const isSpread = betType === 'sp';
+  const candidates: Array<[unknown[], unknown[]]> = [
+    [[node.bookOdds], [isSpread ? node.bookSpread : node.bookOverUnder]],
+    [[node.fairOdds], [isSpread ? node.fairSpread : node.fairOverUnder]],
+    [
+      [node.americanOdds, node.oddsAmerican, node.odds, node.price],
+      [node.line, node.points, node.total, node.handicap],
+    ],
+  ];
+  for (const [oddsFields, lineFields] of candidates) {
+    const odds = firstNumber(...oddsFields);
+    const line = firstNumber(...lineFields);
+    if (odds !== null && line !== null) {
+      return { line, odds, missingLine: false };
+    }
+  }
+  return { line: null, odds: anyOdds, missingLine: anyOdds !== null };
+}
 
-  return result;
+/**
+ * Resolves the line for an explicit historical (open/close) bookmaker price.
+ *
+ * Totals (`-ou`) and spreads (`-sp`) must be paired with the line the book
+ * actually offered at that time: `openOverUnder`/`closeOverUnder` for totals,
+ * `openSpread`/`closeSpread` for spreads. If the book omits that historical
+ * line, the price is dropped (`ok: false`) instead of being paired with the
+ * current line. Persisting it as an open or close row would attach the price
+ * to a line it was never offered at, and CLV and opening-line features would
+ * inherit that line. Markets that carry no line (moneylines and other
+ * non-line bet types) keep their current behaviour. (Issue #1936)
+ */
+export function resolveHistoricalLine(input: {
+  marketKey: string;
+  currentLine: number | string | null;
+  historicalOverUnder: unknown;
+  historicalSpread: unknown;
+}): { ok: true; line: number | string | null } | { ok: false } {
+  const betTypeId = input.marketKey.split('-').at(-1);
+  if (betTypeId === 'ou') {
+    const line = firstNumber(input.historicalOverUnder);
+    return line === null ? { ok: false } : { ok: true, line };
+  }
+  if (betTypeId === 'sp') {
+    const line = firstNumber(input.historicalSpread);
+    return line === null ? { ok: false } : { ok: true, line };
+  }
+  return { ok: true, line: input.currentLine };
 }
 
 function addBookmakerPairedProp(
@@ -954,22 +1293,7 @@ function collectOddsRows(
           ),
         ) ?? inferSgoParticipantId(marketKey),
       sportKey,
-      line: firstNumber(
-        node.bookOverUnder,
-        node.fairOverUnder,
-        node.line,
-        node.points,
-        node.total,
-        node.handicap,
-      ),
-      odds: firstNumber(
-        node.bookOdds,
-        node.fairOdds,
-        node.americanOdds,
-        node.oddsAmerican,
-        node.odds,
-        node.price,
-      ),
+      ...resolveConsensusPrice(node, marketKey),
       side,
       ...(isRecord(node.byBookmaker)
         ? { byBookmaker: node.byBookmaker as Record<string, unknown> }
@@ -1290,6 +1614,10 @@ function buildDisplayName(firstName: string | null, lastName: string | null) {
   return fullName.length > 0 ? fullName : undefined;
 }
 
+function isAccessRefusal(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
 export interface SGOAccountUsage {
   plan: string | null;
   objectsUsed: number | null;
@@ -1303,22 +1631,48 @@ export interface SGOAccountUsage {
 export async function fetchSGOAccountUsage(
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
+  budget?: SgoUsageBudget,
+  options: {
+    /** Set when trying several keys: the caller reports the refusal once none works. */
+    deferRefusal?: boolean;
+  } = {},
 ): Promise<SGOAccountUsage> {
+  await authorizeSgoRequest({ budget, fetchImpl, objects: 0 });
   const url = new URL(SGO_USAGE_ENDPOINT);
   url.searchParams.set('apiKey', apiKey);
 
+  // A fetch that throws never got an answer. The URL holds the key, so only the error's
+  // own message is kept.
+  const unanswered = (error: unknown) =>
+    new SgoUsageOutageError(
+      `SGO account/usage fetch failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
   const response = await fetchImpl(url.toString(), {
     method: 'GET',
     headers: { accept: 'application/json' },
+  }).catch((error: unknown) => {
+    throw unanswered(error);
   });
 
+  if (response.status === 429) {
+    await budget?.backOff(resolveRetryAfterMs(response.headers));
+  }
   if (!response.ok) {
-    throw new Error(
-      `SGO account/usage fetch failed: ${response.status} ${response.statusText}`,
-    );
+    const detail = `SGO account/usage fetch failed: ${response.status} ${response.statusText}`;
+    if (budget && isAccessRefusal(response.status)) {
+      if (!options.deferRefusal) {
+        await budget.refused(detail);
+      }
+      throw new SgoBudgetError('provider_refused', detail);
+    }
+    throw response.status >= 500 ? new SgoUsageOutageError(detail) : new Error(detail);
   }
 
-  const raw = (await response.json()) as unknown;
+  // A connection lost mid-answer is an outage. A complete answer that is not JSON is not.
+  const body = await response.text().catch((error: unknown) => {
+    throw unanswered(error);
+  });
+  const raw = JSON.parse(body) as unknown;
   const data = isRecord(raw) ? raw : {};
 
   return {

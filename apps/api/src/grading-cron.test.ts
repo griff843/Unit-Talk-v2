@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInMemoryRepositoryBundle, InMemorySystemRunRepository } from '@unit-talk/db';
@@ -416,7 +417,9 @@ function runGradingReadinessProbe(row: Record<string, unknown>): {
     });
   `;
   return JSON.parse(
-    execFileSync('pnpm', ['exec', 'tsx', '-e', source], {
+    // Run tsx's CLI under this Node binary: `pnpm` is a .cmd shim on Windows,
+    // which execFileSync cannot start without a shell.
+    execFileSync(process.execPath, [createRequire(import.meta.url).resolve('tsx/cli'), '-e', source], {
       cwd: process.cwd(),
       encoding: 'utf8',
     }),

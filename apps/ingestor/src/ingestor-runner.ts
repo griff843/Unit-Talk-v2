@@ -1,4 +1,4 @@
-import type { DatabaseConnectionConfig, EventRow, IngestorRepositoryBundle } from '@unit-talk/db';
+import type { EventRow, IngestorRepositoryBundle } from '@unit-talk/db';
 import { CircuitBreaker, type CircuitBreakerOptions } from './circuit-breaker.js';
 import {
   ingestLeague,
@@ -13,10 +13,7 @@ import type {
   ProviderPayloadArchivePolicy,
 } from './provider-ingestion-policy.js';
 import {
-  runProviderOfferHistoryRetention,
-  type ProviderOfferHistoryRetentionResult,
-} from './provider-offer-history-retention.js';
-import {
+  createEmptyLineDrops,
   fetchSGOAccountUsage,
   fetchSGOResultsWithTelemetry,
   type SGOAccountUsage,
@@ -28,6 +25,13 @@ import {
   type SchedulerConfig,
 } from './scheduler.js';
 import type { IngestorLoopProgress } from './heartbeat.js';
+import type { LineDropAlerter } from './line-drop-alerter.js';
+import {
+  SgoUsageOutageError,
+  trackSent,
+  type SgoBudgetGate,
+  type SgoUsageBudget,
+} from './sgo-usage-budget.js';
 
 export const SUPPORTED_SGO_LEAGUES = ['NBA', 'NFL', 'MLB', 'NHL'] as const;
 
@@ -70,13 +74,15 @@ export interface IngestorRunnerOptions {
   /** Called with the staleness message when cycle gap > CYCLE_GAP_WARN_MS. Wire to Discord in production. */
   onStalenessAlert?: (message: string) => Promise<void>;
   /**
-   * When provided, the retention job runs once after all ingestor cycles
-   * complete. Summarises and drops provider_offer_history partitions older
-   * than retentionDays (default 7).
+   * Hard SGO usage budget (WORK-2026121119). Each cycle must pass its gate and a
+   * readable account-usage check before any events request. A cycle that does not
+   * pass is skipped whole; the loop keeps polling, so a stopped daemon stays alive.
    */
-  retentionConnection?: DatabaseConnectionConfig;
-  /** Retention window in days. Defaults to 7. Only used when retentionConnection is set. */
-  retentionDays?: number;
+  sgoBudget?: SgoUsageBudget;
+  /** Longest wait for the account-usage read, our own budget write included. Default 10 s. */
+  sgoUsageTimeoutMs?: number;
+  /** Tells a person when a book starts or stops losing prices. (WORK-2026121522) */
+  lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
   /**
    * Loop-progress hook (UTV2-1284, refined UTV2-1286). Called at EVERY phase
    * boundary — poll start, each league start/end, finalized-repoll start/end — not
@@ -112,8 +118,6 @@ export interface IngestorCycleSummary {
   oddsApiResults: OddsApiIngestSummary[];
   gradingTrigger: IngestorGradingTriggerSummary;
   sgoUsage: SGOAccountUsage | null;
-  /** Present on the final cycle when retentionConnection is configured. */
-  retentionResult?: ProviderOfferHistoryRetentionResult | null;
 }
 
 /** Warn when a cycle gap exceeds this threshold (10 minutes). */
@@ -236,6 +240,7 @@ export async function runIngestorCycles(
   let lastCycleEndMs: number | null = null;
   const quarantineRegistry = new ProviderQuarantineRegistry({
     ...(options.logger ? { logger: options.logger } : {}),
+    now,
   });
   const sgoCircuitBreakers = createSgoCircuitBreakers(options.circuitBreaker);
   // Per-league singleton (UTV2-1282): records the epoch ms a league's ingest work
@@ -261,11 +266,39 @@ export async function runIngestorCycles(
     }
   };
 
+  const sleepUntilNextCycle = async (cycle: number) => {
+    if (cycle >= maxCycles) {
+      return;
+    }
+    const resolution = resolveCurrentPollIntervalMs(
+      options.schedulerConfig ?? { enabled: false, peakPollMs: 0, offPeakPollMs: 0, peakStartHourEt: 0, peakEndHourEt: 0 },
+      fixedPollIntervalMs,
+    );
+    options.logger?.info?.(`[ingestor] cycle=${cycle} next-sleep ${formatSchedulerLog(resolution)}`);
+    await sleep(resolution.intervalMs);
+  };
+
   for (let cycle = 1; cycle <= maxCycles; cycle += 1) {
     // Progress at the top of every iteration proves the loop advanced even when
     // the previous cycle's work failed. Read by the in-process watchdog and the
     // container healthcheck. (UTV2-1284 / UTV2-1286)
     recordProgress(cycle, 'cycle-start');
+
+    let sgoUsage: SGOAccountUsage | null = null;
+    if (options.sgoBudget) {
+      options.sgoBudget.startCycle();
+      const check = await checkSgoBudget(options.sgoBudget, options);
+      sgoUsage = check.usage;
+      if (check.gate.action !== 'run') {
+        options.logger?.warn?.(
+          `[ingestor] cycle=${cycle} SKIPPED sgo-budget=${check.gate.action}: ${check.gate.reason}`,
+        );
+        recordProgress(cycle, `sgo-budget-${check.gate.action}`);
+        lastCycleEndMs = now();
+        await sleepUntilNextCycle(cycle);
+        continue;
+      }
+    }
 
     // FIX #1 (UTV2-1284): wrap the per-cycle body so a transient failure in
     // cycle-level work (e.g. events.listStartedBySnapshot throwing during a
@@ -328,6 +361,8 @@ export async function runIngestorCycles(
         results.push(
           await ingestLeagueWithTimeout(league, options.apiKey, options.repositories, {
             snapshotAt: cycleSnapshotAt,
+            ...(options.sgoBudget ? { sgoBudget: options.sgoBudget } : {}),
+            ...(options.lineDropAlerter ? { lineDropAlerter: options.lineDropAlerter } : {}),
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
             ...(options.skipResults !== undefined ? { skipResults: options.skipResults } : {}),
             ...(options.resultsLookbackHours !== undefined
@@ -409,6 +444,10 @@ export async function runIngestorCycles(
       },
     );
     recordProgress(cycle, 'finalized-repoll-end');
+    if (leagueInFlight.size === 0) {
+      // A league still running past its deadline could yet be refused.
+      await options.sgoBudget?.endCycle();
+    }
 
     // Odds API ingest (Pinnacle + multi-book consensus) — runs alongside SGO
     const oddsApiResults: OddsApiIngestSummary[] = [];
@@ -436,24 +475,6 @@ export async function runIngestorCycles(
     recordProgress(cycle, 'grading');
     const gradingTrigger = await triggerGradingForCycle(results, options);
 
-    let sgoUsage: SGOAccountUsage | null = null;
-    if (options.apiKey && !options.fetchImpl) {
-      try {
-        sgoUsage = await fetchWithTimeout(
-          fetchSGOAccountUsage(
-            options.apiKey,
-            options.fetchImpl ?? fetch,
-          ),
-          5_000,
-          'SGO account usage fetch timed out',
-        );
-      } catch (error) {
-        options.logger?.warn?.(
-          `Failed to fetch SGO account usage: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-
     summaries.push({
       cycle,
       results,
@@ -480,42 +501,67 @@ export async function runIngestorCycles(
 
     // The inter-cycle sleep is OUTSIDE the try/catch so the loop always advances
     // to the next poll, even after a failed iteration. (UTV2-1284)
-    const isLastCycle = cycle >= maxCycles;
-    if (!isLastCycle) {
-      const resolution = resolveCurrentPollIntervalMs(
-        options.schedulerConfig ?? { enabled: false, peakPollMs: 0, offPeakPollMs: 0, peakStartHourEt: 0, peakEndHourEt: 0 },
-        fixedPollIntervalMs,
-      );
-      options.logger?.info?.(`[ingestor] cycle=${cycle} next-sleep ${formatSchedulerLog(resolution)}`);
-      await sleep(resolution.intervalMs);
-    }
-  }
-
-  // Run retention job once after all cycles complete (non-fatal).
-  if (options.retentionConnection && summaries.length > 0) {
-    let retentionResult: ProviderOfferHistoryRetentionResult | null = null;
-    try {
-      retentionResult = await runProviderOfferHistoryRetention({
-        connection: options.retentionConnection,
-        ...(options.retentionDays !== undefined ? { retentionDays: options.retentionDays } : {}),
-        ...(options.logger !== undefined ? { logger: options.logger } : {}),
-      });
-      options.logger?.info?.(
-        `[ingestor] retention complete: partitions_summarized=${retentionResult.partitions_summarized} partitions_dropped=${retentionResult.partitions_dropped} cutoff_date=${retentionResult.cutoff_date}`,
-      );
-    } catch (error) {
-      options.logger?.warn?.(
-        `[ingestor] retention job failed (non-fatal): ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    // Attach to the last cycle summary so callers can inspect / log it.
-    const last = summaries[summaries.length - 1];
-    if (last !== undefined) {
-      last.retentionResult = retentionResult;
-    }
+    await sleepUntilNextCycle(cycle);
   }
 
   return summaries;
+}
+
+/**
+ * Gate first, then the account's own usage figures. Anything that prevents a
+ * readable answer means this cycle sends no events request.
+ */
+async function checkSgoBudget(
+  budget: SgoUsageBudget,
+  options: IngestorRunnerOptions,
+): Promise<{ gate: SgoBudgetGate; usage: SGOAccountUsage | null }> {
+  try {
+    const gate = await budget.gate();
+    if (gate.action !== 'run') {
+      return { gate, usage: null };
+    }
+    // Before any SGO request: a full database must not cost one.
+    const storage = await budget.checkStorage();
+    if (storage.action !== 'run') {
+      return { gate: storage, usage: null };
+    }
+    let usage: SGOAccountUsage | null = null;
+    if (options.apiKey) {
+      const tracked = trackSent(options.fetchImpl ?? fetch);
+      let failure = '';
+      let outage = false;
+      usage = await fetchWithTimeout(
+        fetchSGOAccountUsage(options.apiKey, tracked.fetchImpl, budget),
+        options.sgoUsageTimeoutMs ?? 10_000,
+        'SGO account usage fetch timed out',
+      ).catch((error: unknown) => {
+        failure = error instanceof Error ? error.message : String(error);
+        outage = error instanceof SgoUsageOutageError;
+        options.logger?.warn?.(`Failed to fetch SGO account usage: ${failure}`);
+        return null;
+      });
+      if (!usage && !tracked.sent()) {
+        // Our own budget refused, failed or was slow. SGO was not asked, so skip
+        // the cycle without counting it as an unreadable SGO answer.
+        return {
+          gate: { action: 'pause', reason: `the account-usage request was not sent: ${failure}` },
+          usage: null,
+        };
+      }
+      if (outage) {
+        await budget.usageOutage(failure);
+      }
+    }
+    return { gate: await budget.recordAccountUsage(usage?.raw), usage };
+  } catch (error) {
+    return {
+      gate: {
+        action: 'not-held',
+        reason: error instanceof Error ? error.message : String(error),
+      },
+      usage: null,
+    };
+  }
 }
 
 async function runFinalizedRepollsForCycle(
@@ -547,7 +593,10 @@ async function runFinalizedRepollsForCycle(
 
   for (const event of startedEvents) {
     if (
-      (event.status !== 'scheduled' && event.status !== 'in_progress') ||
+      // A game delayed before its start stays 'postponed' until it is final.
+      (event.status !== 'scheduled' &&
+        event.status !== 'in_progress' &&
+        event.status !== 'postponed') ||
       !event.external_id ||
       !options.leagues.includes(event.sport_id)
     ) {
@@ -582,6 +631,7 @@ async function runFinalizedRepollsForCycle(
         repolls.push(
           await ingestLeagueWithTimeout(league, options.apiKey, options.repositories, {
             snapshotAt,
+            ...(options.sgoBudget ? { sgoBudget: options.sgoBudget } : {}),
             resultsOnly: true,
             providerEventIds: batch,
             resultsStartsAfter,
@@ -658,6 +708,7 @@ function createEmptySgoFetchResult(): SGOFetchResult {
     rawPayloads: [],
     rawBodies: [],
     requestTelemetry: createEmptySgoRequestTelemetry('odds'),
+    lineDrops: createEmptyLineDrops(),
   };
 }
 
@@ -809,7 +860,7 @@ function fetchWithTimeout<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(timeoutMessage));
+      reject(new SgoUsageOutageError(timeoutMessage));
     }, timeoutMs);
 
     promise.then(

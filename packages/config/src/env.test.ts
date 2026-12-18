@@ -32,6 +32,7 @@ const ISOLATED_ENV_KEYS = [
   'UNIT_TALK_ENABLED_TARGETS',
   'UNIT_TALK_ROLLOUT_CONFIG',
   'UNIT_TALK_INGESTOR_DB_LOCK_TIMEOUT_MS',
+  'UNIT_TALK_PICK_CARDS_ENABLED',
   'UNIT_TALK_INGESTOR_DB_MAX_BATCH_SIZE',
   'UNIT_TALK_INGESTOR_DB_MERGE_CHUNK_SIZE',
   'UNIT_TALK_INGESTOR_DB_RETRY_BACKOFF_MS',
@@ -165,6 +166,59 @@ test('loadEnvironment exposes provider-offer staging mode from env files', () =>
   assert.equal(env.UNIT_TALK_PROVIDER_OFFER_STAGING_MODE, 'stage_only');
 
   fs.rmSync(rootDir, { recursive: true, force: true });
+});
+
+const PICK_CARDS = 'UNIT_TALK_PICK_CARDS_ENABLED';
+/** The pick cards switch as loaded from made-up files, and from a process value when given. */
+function loadPickCards(files: Record<string, string>, processValue?: string): string | undefined {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-talk-env-cards-'));
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(rootDir, name), content);
+    }
+    if (processValue !== undefined) process.env[PICK_CARDS] = processValue;
+    return loadEnvironment(rootDir).UNIT_TALK_PICK_CARDS_ENABLED;
+  } finally {
+    delete process.env[PICK_CARDS];
+    fs.rmSync(rootDir, { recursive: true, force: true });
+  }
+}
+
+test('loadEnvironment reads the pick cards switch from local.env, .env or the process', () => {
+  const template = { '.env.example': `${PICK_CARDS}=false` };
+  assert.equal(loadPickCards({ ...template, 'local.env': `${PICK_CARDS}=true` }), 'true');
+  assert.equal(loadPickCards({ ...template, '.env': `${PICK_CARDS}=true` }), 'true');
+  assert.equal(loadPickCards(template, 'true'), 'true');
+  assert.equal(loadPickCards(template), 'false');
+  assert.equal(loadPickCards({}), undefined);
+});
+
+test('the pick cards switch: process wins over files, and local.env over .env', () => {
+  const on = { '.env': `${PICK_CARDS}=true`, 'local.env': `${PICK_CARDS}=true` };
+  assert.equal(loadPickCards(on, 'false'), 'false');
+  // An empty process value counts as not set, as for every other setting.
+  assert.equal(loadPickCards(on, ''), 'true');
+  assert.equal(
+    loadPickCards({ '.env': `${PICK_CARDS}=true`, 'local.env': `${PICK_CARDS}=false` }),
+    'false',
+  );
+});
+
+test('the pick cards switch is not corrected to true', () => {
+  for (const value of ['TRUE', '1', 'yes']) {
+    assert.equal(loadPickCards({ 'local.env': `${PICK_CARDS}=${value}` }), value);
+    assert.equal(loadPickCards({}, value), value);
+  }
+  assert.equal(loadPickCards({}, ' true '), ' true ');
+  assert.equal(loadPickCards({ 'local.env': `${PICK_CARDS}=` }), undefined);
+});
+
+test('the real .env.example has pick cards off', () => {
+  const template = fs.readFileSync(
+    fileURLToPath(new URL('../../../.env.example', import.meta.url)),
+    'utf8',
+  );
+  assert.equal(loadPickCards({ '.env.example': template }), 'false');
 });
 
 test('loadEnvironment exposes promotion target runtime env vars', () => {

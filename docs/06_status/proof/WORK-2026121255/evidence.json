@@ -1,0 +1,77 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121255",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": "b1d22aced9b0f625d935881e84e42cd032f8fdaa",
+    "verified_source_sha": "520618631c47c16e7bb0fe287406fab59af4672d",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-13T08:53:18.703Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS"
+    },
+    "lint": {
+      "command": "pnpm exec eslint (the six changed scripts/ops files)",
+      "status": "PASS"
+    },
+    "focused_tests": [
+      {
+        "command": "npx tsx --test scripts/ops/execution-packet.test.ts",
+        "status": "PASS",
+        "tests": 118,
+        "pass": 118,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/execution-checkpoint.test.ts",
+        "status": "PASS",
+        "tests": 58,
+        "pass": 58,
+        "failures": 0
+      },
+      {
+        "command": "npx tsx --test scripts/ops/codex-exec.test.ts",
+        "status": "PASS",
+        "tests": 57,
+        "pass": 57,
+        "failures": 0
+      }
+    ],
+    "ci_suite": {
+      "command": "pnpm test:ops (inside pnpm verify:static, CI verify job 150981292135, run 49082475314 attempt 1)",
+      "status": "PASS",
+      "tests": 3990,
+      "pass": 3976,
+      "failures": 0,
+      "skipped": 14
+    },
+    "mutation": {
+      "status": "PASS",
+      "killed": 23,
+      "survived": 0,
+      "note": "NC1-NC5 amendment guards (executor refusal, origin mismatch, no-op, restore on failed commit, history append); NC6-NC11 checkpoint guards (existing state, executor refusal, findings rendering, never resumed, provenance archived, ancestor check); NC12 codex-exec reconstruction baseline; NC13-NC19 review fixes (index reset, write rollback, amendment re-admission, open-attempt refusal, undo on failed re-admission, carry across epochs, codex-exec amendment baseline); NC20-NC23 thrown re-admission caught, part-way write restored inside the lock, non-idle refusal, amendment holds the lock end to end. Each target test failed under its mutation; files restored, worktree diff hash unchanged."
+    },
+    "not_run_locally": "pnpm verify and full pnpm test: the worktree holds local.env (live credentials), so the full suite is taken from CI verify on the exact SHA."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Lane tooling only (task-contract amendment and authority re-admission, checkpoint reconstruction, codex-exec authority baseline); no database, worker, API or delivery surface. No hosted database was reached.",
+    "target": "per-runner loopback Supabase (127.0.0.1); no hosted database is reached",
+    "binding_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49082475314",
+    "verify_job": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49082475314/job/150981292135",
+    "receipts": [
+      "verify-receipt fresh: PASS, run 49082475314 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes",
+      "verify-receipt upgrade: PASS, run 49082475314 attempt 1, loopback 127.0.0.1, 35 suites re-derived from their logs, gate passes"
+    ]
+  }
+}

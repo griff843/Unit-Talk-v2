@@ -9,18 +9,17 @@ import { loadEnvironment } from '@unit-talk/config';
 import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  isApprovedLiveProofTarget,
   type RepositoryBundle,
 } from '@unit-talk/db';
 import { handleSubmitPick } from './handlers/submit-pick.js';
 
-const stagingHost = 'xskgrzbteyqdufktjrjx.supabase.co';
 const environment = loadEnvironment();
 const supabaseUrl = environment.SUPABASE_URL ?? '';
 const serviceRoleKey = environment.SUPABASE_SERVICE_ROLE_KEY ?? '';
 const fixtureRun = process.env['CI_FIXTURE_RUN_ID'];
 const mustRun = Boolean(fixtureRun);
-const configuredHost = new URL(supabaseUrl || 'http://localhost').hostname;
-const skip = !mustRun && configuredHost !== stagingHost
+const skip = !mustRun && !isApprovedLiveProofTarget(supabaseUrl, process.env)
   ? 'no approved staging target configured; CI staging receipt required'
   : false;
 const namespace = (fixtureRun ?? 'local-unconfigured').replace(/[^A-Za-z0-9-]/g, '-').slice(0, 48);
@@ -43,8 +42,7 @@ async function readRows<T>(query: string): Promise<T[]> {
 before(async () => {
   if (skip) return;
   // Check the actual URL before constructing any privileged repository/client.
-  assert.equal(new URL(supabaseUrl).protocol, 'https:');
-  assert.equal(configuredHost, stagingHost, 'refusing any target other than approved staging');
+  assert.ok(isApprovedLiveProofTarget(supabaseUrl, process.env), 'refusing any target other than approved staging');
   assert.ok(environment.SUPABASE_SERVICE_ROLE_KEY, 'CI staging credential missing; never skip credentialed CI');
   assert.ok(fixtureRun, 'CI_FIXTURE_RUN_ID is required for cross-process fixture identity');
   repositories = createDatabaseRepositoryBundle(createServiceRoleDatabaseConnectionConfig(environment));
@@ -65,7 +63,7 @@ function body(label: string, distributionMode: string) {
   const home = `WORK3007 Southport Ironworks ${namespace}`;
   const eventName = `${away} at ${home} (${label})`;
   return { source: 'smart-form', market: 'NFL moneyline', selection: `${away} ML ${label}`,
-    odds: -110, stakeUnits: 0.5, confidence: 0.7, eventName,
+    odds: -110, stakeUnits: 1, confidence: 0.7, eventName,
     metadata: { sport: 'NFL', capper: capperId, distributionMode,
       proof_issue: 'WORK-2026103007', proof_run: namespace, proof_role: label,
       participantResolution: { resolution: 'manual', sportId: 'NFL', eventId: null, manualOverride: true,

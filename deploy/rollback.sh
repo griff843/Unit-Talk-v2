@@ -108,6 +108,70 @@ for f in .env.production .env.web .env.smart-form .env.edge; do
     echo "WARNING: no configuration snapshot for $TAG at \$f.$TAG - code rolled back, configuration did not" >&2
   fi
 done
+# WORK-2026121520: a rollback always leaves provider ingestion off. The restored
+# file may have it on, and the target image may predate the SGO usage limits. No
+# exception for active mode. Every other line is kept as restored. If the edit
+# cannot be proven, the API and worker must still come back, so the ingestor
+# alone is left out of the activation below.
+INGESTION_OFF=false
+if [ -f .env.production ]; then
+  if cp -p .env.production .env.production.ingestion-off \\
+     && sed -E 's/^([[:space:]]*(export[[:space:]]+)?)UNIT_TALK_INGESTOR_AUTORUN[[:space:]]*=.*\$/\1UNIT_TALK_INGESTOR_AUTORUN=false/' .env.production > .env.production.ingestion-off \\
+     && { grep -Eq '^[[:space:]]*(export[[:space:]]+)?UNIT_TALK_INGESTOR_AUTORUN=false\$' .env.production.ingestion-off \\
+          || printf '\nUNIT_TALK_INGESTOR_AUTORUN=false\n' >> .env.production.ingestion-off; } \\
+     && chmod 600 .env.production.ingestion-off \\
+     && mv -f .env.production.ingestion-off .env.production \\
+     && grep -Eq '^[[:space:]]*(export[[:space:]]+)?UNIT_TALK_INGESTOR_AUTORUN=false\$' .env.production; then
+    INGESTION_OFF=true
+  else
+    rm -f .env.production.ingestion-off || true
+  fi
+fi
+if [ "\$INGESTION_OFF" = true ]; then
+  echo 'provider ingestion is OFF after this rollback (UNIT_TALK_INGESTOR_AUTORUN=false). Now set the GitHub variable UNIT_TALK_SGO_INGESTION_ENABLED to false, or the next deploy turns ingestion back on.'
+else
+  echo 'WARNING: could not set UNIT_TALK_INGESTOR_AUTORUN=false - the ingestor is stopped and will NOT be started by this rollback. Every other service starts. Now set the GitHub variable UNIT_TALK_SGO_INGESTION_ENABLED to false, or the next deploy turns ingestion back on.' >&2
+fi
+# WORK-2026121566: a rollback also leaves the worker's pick cards and game
+# threads off. The restored file may have them on after Griff turned them off.
+# This edit is separate from the ingestion edit above: either can fail alone.
+# Every line that sets one is changed, and a missing one is added; every other
+# line stays as restored. If the result cannot be proven, the file is left as
+# restored and every service still starts. Picks still post as text.
+_switches_proven() {
+  for _s in UNIT_TALK_PICK_CARDS_ENABLED UNIT_TALK_GAME_THREADS_ENABLED; do
+    grep -Eq "^[[:space:]]*(export[[:space:]]+)?\${_s}=false\\\$" "\$1" || return 1
+    if grep -E "^[[:space:]]*(export[[:space:]]+)?\${_s}[[:space:]]*=" "\$1" | grep -Evq "^[[:space:]]*(export[[:space:]]+)?\${_s}=false\\\$"; then return 1; fi
+  done
+}
+_add_missing_switches() {
+  for _s in UNIT_TALK_PICK_CARDS_ENABLED UNIT_TALK_GAME_THREADS_ENABLED; do
+    if ! grep -Eq "^[[:space:]]*(export[[:space:]]+)?\${_s}=false\\\$" "\$1"; then
+      if [ -s "\$1" ] && [ -n "\$(tail -c1 "\$1")" ]; then printf '\n' >> "\$1"; fi
+      printf '%s=false\n' "\$_s" >> "\$1"
+    fi
+  done
+}
+SWITCHES_OFF=false
+if [ -f .env.production ]; then
+  if cp -p .env.production .env.production.switches-off \\
+     && sed -E -e 's/^([[:space:]]*(export[[:space:]]+)?)UNIT_TALK_PICK_CARDS_ENABLED[[:space:]]*=.*\$/\1UNIT_TALK_PICK_CARDS_ENABLED=false/' \\
+               -e 's/^([[:space:]]*(export[[:space:]]+)?)UNIT_TALK_GAME_THREADS_ENABLED[[:space:]]*=.*\$/\1UNIT_TALK_GAME_THREADS_ENABLED=false/' \\
+               .env.production > .env.production.switches-off \\
+     && _add_missing_switches .env.production.switches-off \\
+     && chmod 600 .env.production.switches-off \\
+     && _switches_proven .env.production.switches-off \\
+     && mv -f .env.production.switches-off .env.production; then
+    SWITCHES_OFF=true
+  else
+    rm -f .env.production.switches-off || true
+  fi
+fi
+if [ "\$SWITCHES_OFF" = true ]; then
+  echo 'pick cards and game threads are OFF after this rollback (UNIT_TALK_PICK_CARDS_ENABLED=false, UNIT_TALK_GAME_THREADS_ENABLED=false). Now set the GitHub variables UNIT_TALK_PICK_CARDS_ENABLED and UNIT_TALK_GAME_THREADS_ENABLED to false, or the next deploy turns them back on.'
+else
+  echo 'WARNING: could not set UNIT_TALK_PICK_CARDS_ENABLED=false and UNIT_TALK_GAME_THREADS_ENABLED=false - the configuration is left as restored, so pick cards or game threads may be ON. Every service still starts. Set the GitHub variables UNIT_TALK_PICK_CARDS_ENABLED and UNIT_TALK_GAME_THREADS_ENABLED to false and deploy again to turn them off.' >&2
+fi
 # UTV2-1922: .env.command-center is restored the same way, but its ABSENCE
 # means something the other files' absence does not. Rolling back to a release
 # that did not run the Command Center must leave no Command Center
@@ -139,8 +203,52 @@ if [ '$COMMAND_CENTER' = true ]; then
     echo 'WARNING: --command-center was requested, but $TAG has no .env.command-center snapshot - the profile is NOT selected and the rollback proceeds without the Command Center' >&2
   fi
 fi
+# Public Command Center edge (Google sign-in gate). Same rule: the target
+# release's own snapshot decides. Without a gate configuration the Caddy site is
+# removed too, so the hostname is not left pointing at a missing gate.
+# The gate env, the allow-list and the Caddy site are one configuration: all
+# three are restored together from the target's snapshots, or all three are
+# removed, so the hostname and access policy are those of the target release.
+if [ -f ".env.command-center-auth.$TAG" ] \
+   && [ -f "command-center-auth/allowed-emails.txt.$TAG" ] \
+   && [ -f "caddy-sites/command-center.caddy.$TAG" ]; then
+  mkdir -p command-center-auth caddy-sites
+  cp -p ".env.command-center-auth.$TAG" .env.command-center-auth
+  chmod 600 .env.command-center-auth
+  cp -p "command-center-auth/allowed-emails.txt.$TAG" command-center-auth/allowed-emails.txt
+  chmod 644 command-center-auth/allowed-emails.txt
+  cp -p "caddy-sites/command-center.caddy.$TAG" caddy-sites/command-center.caddy
+  chmod 644 caddy-sites/command-center.caddy
+  echo "restored the public Command Center edge (gate env, allow-list, site) from configuration snapshot $TAG"
+else
+  rm -f .env.command-center-auth command-center-auth/allowed-emails.txt caddy-sites/command-center.caddy
+  echo "no complete public Command Center edge snapshot for $TAG - public edge removed"
+fi
+if [ "\$ROLLBACK_PROFILES" = 'command-center' ] && [ -f .env.command-center-auth ] && [ -f caddy-sites/command-center.caddy ]; then
+  ROLLBACK_PROFILES='command-center,command-center-public'
+  echo 'command-center-public profile selected: $TAG ran the public Command Center edge'
+fi
 COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose pull
-COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose up -d --remove-orphans
+ROLLBACK_SERVICES=''
+if [ "\$INGESTION_OFF" != true ]; then
+  # Naming the services starts all of them except the ingestor. If the list cannot
+  # be read, scale it to zero instead; never hold back the API or worker.
+  COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose stop ingestor || true
+  COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose rm -f ingestor || true
+  ROLLBACK_SERVICES=\$(COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose config --services | grep -vx ingestor | tr '\n' ' ') || ROLLBACK_SERVICES=''
+  [ -n "\$ROLLBACK_SERVICES" ] || ROLLBACK_SERVICES='--scale ingestor=0'
+fi
+COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose up -d --remove-orphans \$ROLLBACK_SERVICES
+# Caddy reads its configuration only at start; pick up the site set above.
+# A failed reload is a failed rollback, not a warning: \`caddy reload\` is atomic,
+# so on failure Caddy keeps serving the PREVIOUS release's hostname and access
+# policy (gate, allow-list) while the containers already run the target. The
+# release record below must not claim a rollback the edge has not taken, so the
+# script stops here, before .unit-talk-release is touched, and exits non-zero.
+# It goes through \`docker compose exec\` (caddy is a compose service) so it
+# resolves the same project and profiles as the activation above.
+COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || { echo 'ERROR: caddy reload failed - the edge may still serve the previous release access configuration. Rollback to $TAG is NOT recorded in .unit-talk-release; fix the Caddy configuration and rerun the rollback.' >&2; exit 1; }
+echo 'caddy configuration reloaded'
 # UTV2-1922: the release record is advanced only after the rollback has
 # actually activated. It used to be the FIRST thing written, so a rollback that
 # failed at \`docker compose up\` left the host naming a release it had not

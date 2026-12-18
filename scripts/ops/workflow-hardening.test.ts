@@ -2253,12 +2253,16 @@ import {
   TABLE_SIZE_SQL,
   countChecks,
   deriveOutcome,
-  evaluateAutovacuumRow,
+  describeUnobservedChecks,
+  evaluateAutovacuumTable,
   evaluateSizeRow,
   evaluateStatementTimeoutRate,
   evaluateToastRow,
   gateReceipt,
   notRunCheck,
+  parseTupleCounter,
+  renderUnobservedSection,
+  resolveAlertIssueNumber,
   resolveThresholds,
   type CheckOutcome,
   type SizeRow,
@@ -2507,46 +2511,76 @@ test('UTV2-1632: autovacuum, TOAST and timeout-rate checks each evaluate', () =>
   const stale = new Date('2026-07-01T00:00:00.000Z');
 
   const base: VacuumRow = {
+    hot_table: 'system_runs',
     relname: 'system_runs',
-    last_vacuum: fresh,
+    last_vacuum: null,
     last_autovacuum: fresh,
-    last_analyze: fresh,
+    last_analyze: null,
     last_autoanalyze: fresh,
     n_dead_tup: '10',
     n_live_tup: '1000',
-    dead_tup_pct: '0.99',
+    n_mod_since_analyze: '20',
+    vacuum_threshold: '50',
+    vacuum_scale_factor: '0.2',
+    analyze_threshold: '50',
+    analyze_scale_factor: '0.1',
   };
-  assert.strictEqual(evaluateAutovacuumRow(base, thresholds, now).status, 'pass');
+  const evalOne = (row: VacuumRow) => evaluateAutovacuumTable(row.hot_table, [row], thresholds, now);
+
   assert.strictEqual(
-    evaluateAutovacuumRow({ ...base, last_analyze: stale }, thresholds, now).status,
-    'tripped',
+    evalOne(base).status,
+    'pass',
+    'a table autovacuum manages has no manual VACUUM; that alone is not a finding',
   );
   assert.strictEqual(
-    evaluateAutovacuumRow({ ...base, last_vacuum: null }, thresholds, now).severity,
+    evalOne({ ...base, last_autovacuum: stale, last_autoanalyze: stale }).status,
+    'pass',
+    'old vacuum timestamps are fine while the table is under the autovacuum triggers',
+  );
+  const deadAutovacuum = evalOne({
+    ...base,
+    last_autovacuum: stale,
+    n_dead_tup: '400',
+    n_live_tup: '1000',
+  });
+  assert.strictEqual(deadAutovacuum.status, 'tripped');
+  assert.strictEqual(
+    deadAutovacuum.severity,
     'critical',
-    'a table that has never been vacuumed is the 2026-06-22 write-path signature',
+    'dead tuples past the trigger with no vacuum in the window is the 2026-06-22 signature',
   );
   assert.strictEqual(
-    evaluateAutovacuumRow({ ...base, n_dead_tup: '900', dead_tup_pct: '47.37' }, thresholds, now)
-      .status,
-    'tripped',
+    evalOne({ ...base, n_dead_tup: '900', n_live_tup: '1000' }).severity,
+    'critical',
+    'over 20% dead is bloat even if autovacuum ran recently',
   );
+  const analyzeBehind = evalOne({ ...base, last_autoanalyze: stale, n_mod_since_analyze: '500' });
+  assert.strictEqual(analyzeBehind.status, 'tripped');
+  assert.strictEqual(analyzeBehind.severity, 'warn');
 
   const toastBase = {
     relname: 'raw_payloads',
-    heap_size: '10 MB',
-    toast_plus_index_size: '20 MB',
-    total_size: '30 MB',
+    toast_relname: 'pg_toast_1234',
+    toast_size: '687 MB',
+    total_size: '694 MB',
   };
-  assert.strictEqual(evaluateToastRow({ ...toastBase, toast_pct: '66.7' }, thresholds).status, 'pass');
   assert.strictEqual(
-    evaluateToastRow({ ...toastBase, toast_pct: '95.0' }, thresholds).status,
+    evaluateToastRow({ ...toastBase, toast_live_tup: '100000', toast_dead_tup: '10' }, thresholds)
+      .status,
+    'pass',
+  );
+  assert.strictEqual(
+    evaluateToastRow({ ...toastBase, toast_live_tup: '1000', toast_dead_tup: '900' }, thresholds)
+      .status,
     'tripped',
   );
   assert.strictEqual(
-    evaluateToastRow({ ...toastBase, toast_pct: null }, thresholds).status,
+    evaluateToastRow(
+      { ...toastBase, toast_relname: null, toast_size: null, toast_live_tup: null, toast_dead_tup: null },
+      thresholds,
+    ).status,
     'not_run',
-    'an uncomputable ratio is not a pass',
+    'a table with no TOAST relation was not measured, so it is not a pass',
   );
 
   const t = (minutes: number): Date => new Date(now.getTime() + minutes * 60_000);
@@ -2569,31 +2603,194 @@ test('UTV2-1632: autovacuum, TOAST and timeout-rate checks each evaluate', () =>
 // --- Execution proof ---------------------------------------------------------
 
 test('UTV2-1632: a verdict may rest on an observation that has no number', () => {
-  // Caught by the first live production run: `provider_offer_history` has never
-  // been analysed, so `hours since last_analyze` has no value — yet the check
-  // correctly tripped. Requiring a numeric measurement rejected a genuine
-  // finding, so the gate asks whether the check OBSERVED anything, which is the
-  // property that actually distinguishes evaluation from non-evaluation.
+  // A relation that has never been vacuumed has no "hours since vacuum", yet the
+  // check still looked at real data. The gate asks whether the check OBSERVED
+  // anything, which is what distinguishes evaluation from non-evaluation.
   const thresholds = resolveThresholds({});
   const now = new Date('2026-07-31T00:00:00.000Z');
-  const neverAnalyzed: VacuumRow = {
-    relname: 'provider_offer_history',
+  const neverVacuumed: VacuumRow = {
+    hot_table: 'system_runs',
+    relname: 'system_runs',
+    last_vacuum: null,
+    last_autovacuum: null,
+    last_analyze: null,
+    last_autoanalyze: null,
+    n_dead_tup: '500000',
+    n_live_tup: '130',
+    n_mod_since_analyze: '500000',
+    vacuum_threshold: '50',
+    vacuum_scale_factor: '0.2',
+    analyze_threshold: '50',
+    analyze_scale_factor: '0.1',
+  };
+  const outcome = evaluateAutovacuumTable('system_runs', [neverVacuumed], thresholds, now);
+  assert.strictEqual(outcome.status, 'tripped');
+  assert.strictEqual(outcome.severity, 'critical');
+  assert.strictEqual(outcome.measured.value, null, 'a never-vacuumed table has no elapsed hours');
+  assert.strictEqual(outcome.measured.observed, true, 'the row was read, so it was observed');
+
+  // Not-run rows are the opposite: nothing was read at all.
+  assert.strictEqual(notRunCheck('table_size', 'x', 'unreachable').measured.observed, false);
+  assert.strictEqual(
+    evaluateAutovacuumTable('game_results', [], thresholds, now).status,
+    'not_run',
+    'no statistics rows at all is not a pass',
+  );
+});
+
+test('DB tripwire: the 2026-11-21 production readings no longer raise false alarms', () => {
+  // Measured live in run 44867172290. Postgres restarted 2026-09-23, resetting
+  // per-table statistics; the ingest tables have taken no writes since, and
+  // provider_offer_history is a partitioned parent with no stats of its own.
+  const thresholds = resolveThresholds({ TOAST_BLOAT_RATIO_THRESHOLD: '0.8' });
+  const now = new Date('2026-11-21T04:39:51.000Z');
+  const idle = (hot: string, rel = hot): VacuumRow => ({
+    hot_table: hot,
+    relname: rel,
     last_vacuum: null,
     last_autovacuum: null,
     last_analyze: null,
     last_autoanalyze: null,
     n_dead_tup: '0',
     n_live_tup: '0',
-    dead_tup_pct: null,
-  };
-  const outcome = evaluateAutovacuumRow(neverAnalyzed, thresholds, now);
-  assert.strictEqual(outcome.status, 'tripped');
-  assert.strictEqual(outcome.measured.value, null, 'a never-analysed table has no elapsed hours');
-  assert.strictEqual(outcome.measured.observed, true, 'the row was read, so it was observed');
-  assert.match(outcome.detail, /last_analyze=never run/);
+    n_mod_since_analyze: '0',
+    vacuum_threshold: '50',
+    vacuum_scale_factor: '0.2',
+    analyze_threshold: '50',
+    analyze_scale_factor: '0.1',
+  });
+  for (const table of ['game_results', 'odds_snapshots', 'raw_payloads']) {
+    const outcome = evaluateAutovacuumTable(table, [idle(table)], thresholds, now);
+    assert.strictEqual(outcome.status, 'pass', `${table} is idle, not unhealthy`);
+    assert.match(outcome.detail, /no writes/);
+  }
+  const partitions = Array.from({ length: 60 }, (_, i) =>
+    idle('provider_offer_history', `provider_offer_history_p${i}`),
+  );
+  assert.strictEqual(
+    evaluateAutovacuumTable('provider_offer_history', partitions, thresholds, now).status,
+    'pass',
+  );
 
-  // Not-run rows are the opposite: nothing was read at all.
-  assert.strictEqual(notRunCheck('table_size', 'x', 'unreachable').measured.observed, false);
+  const systemRuns: VacuumRow = {
+    hot_table: 'system_runs',
+    relname: 'system_runs',
+    last_vacuum: null,
+    last_autovacuum: new Date('2026-11-18T10:18:59.133Z'),
+    last_analyze: null,
+    last_autoanalyze: new Date('2026-11-20T20:37:59.642Z'),
+    n_dead_tup: '43202',
+    n_live_tup: '4401496',
+    n_mod_since_analyze: '26502',
+    // UTV2-1640 tuning, as read from pg_class.reloptions in production.
+    vacuum_threshold: '100',
+    vacuum_scale_factor: '0.02',
+    analyze_threshold: '50',
+    analyze_scale_factor: '0.01',
+  };
+  assert.strictEqual(
+    evaluateAutovacuumTable('system_runs', [systemRuns], thresholds, now).status,
+    'pass',
+    '43k dead on 4.4M rows is under even the tuned trigger (~88k)',
+  );
+  const stalledTuned = evaluateAutovacuumTable(
+    'system_runs',
+    [{ ...systemRuns, n_dead_tup: '200000', n_mod_since_analyze: '200000' }],
+    thresholds,
+    now,
+  );
+  assert.strictEqual(
+    stalledTuned.status,
+    'tripped',
+    'a tuned table is held to its own trigger: 200k dead is past 0.02 * 4.4M even though it is under stock 0.2',
+  );
+  assert.strictEqual(stalledTuned.severity, 'critical');
+  assert.strictEqual(
+    evaluateAutovacuumTable(
+      'system_runs',
+      [
+        {
+          ...systemRuns,
+          n_dead_tup: '200000',
+          n_mod_since_analyze: '200000',
+          vacuum_threshold: null,
+          vacuum_scale_factor: null,
+          analyze_threshold: null,
+          analyze_scale_factor: null,
+        },
+      ],
+      thresholds,
+      now,
+    ).status,
+    'pass',
+    'with settings unreadable the stock defaults apply',
+  );
+
+  // A partitioned table is judged by its partitions: one overdue partition trips it.
+  const overdue: VacuumRow = {
+    ...idle('provider_offer_history', 'provider_offer_history_p7'),
+    n_dead_tup: '90000',
+    n_live_tup: '100000',
+  };
+  const mixed = evaluateAutovacuumTable(
+    'provider_offer_history',
+    [...partitions.slice(1), overdue],
+    thresholds,
+    now,
+  );
+  assert.strictEqual(mixed.status, 'tripped');
+  assert.match(mixed.detail, /provider_offer_history_p7/);
+
+  // 99% of an append-only jsonb table's bytes in TOAST is the design, not bloat.
+  const jsonbArchive = evaluateToastRow(
+    {
+      relname: 'raw_payloads',
+      toast_relname: 'pg_toast_99',
+      toast_size: '687 MB',
+      total_size: '694 MB',
+      toast_live_tup: '0',
+      toast_dead_tup: '0',
+    },
+    thresholds,
+  );
+  assert.strictEqual(jsonbArchive.status, 'pass');
+});
+
+test('DB tripwire: the alert target is a GitHub issue number, validated up front', () => {
+  assert.strictEqual(resolveAlertIssueNumber({}), null, 'unset means no alert target, never a guessed default');
+  assert.strictEqual(resolveAlertIssueNumber({ DB_TRIPWIRE_ALERT_ISSUE: '  ' }), null);
+  assert.strictEqual(
+    resolveThresholds({ TOAST_BLOAT_RATIO_THRESHOLD: '0.8' })['TOAST_DEAD_TUPLE_RATIO_THRESHOLD']?.value,
+    0.2,
+    "the retired size-share value must not leak into the dead-tuple threshold",
+  );
+  assert.strictEqual(resolveAlertIssueNumber({ DB_TRIPWIRE_ALERT_ISSUE: ' 1747 ' }), 1747);
+  assert.strictEqual(resolveAlertIssueNumber({ DB_TRIPWIRE_ALERT_ISSUE: '#1747' }), 1747);
+  for (const bad of ['UTV2-1982', 'not an issue', '0', '-3', '12a']) {
+    assert.throws(
+      () => resolveAlertIssueNumber({ DB_TRIPWIRE_ALERT_ISSUE: bad }),
+      /must be a GitHub issue number/,
+      `${bad} must be refused as an alert target`,
+    );
+  }
+});
+
+test('DB tripwire: the workflow alerts a GitHub issue and carries no Linear wiring', () => {
+  const text = readWorkflow('db-health-tripwire.yml');
+  assert.doesNotMatch(text, /LINEAR/u, 'Linear is retired; the tripwire must not bind any Linear secret or variable');
+  assert.match(text, /DB_TRIPWIRE_ALERT_ISSUE: \$\{\{ vars\.DB_TRIPWIRE_ALERT_ISSUE \}\}/u);
+  assert.match(text, /issues: write/u, 'posting the alert comment needs issues: write on the job token');
+  assert.match(text, /TOAST_DEAD_TUPLE_RATIO_THRESHOLD: '0\.2'/u);
+  assert.doesNotMatch(text, /TOAST_BLOAT_RATIO_THRESHOLD/u, 'the retired size-share key must not be exported');
+  for (const key of [
+    'SYSTEM_RUNS_SIZE_THRESHOLD_MB: \'500\'',
+    'RAW_PAYLOADS_SIZE_THRESHOLD_MB: \'300\'',
+    'ODDS_SNAPSHOTS_SIZE_THRESHOLD_MB: \'300\'',
+    'PROVIDER_OFFER_HISTORY_SIZE_THRESHOLD_MB: \'300\'',
+    'GAME_RESULTS_SIZE_THRESHOLD_MB: \'300\'',
+  ]) {
+    assert.ok(text.includes(key), `table-size risk control ${key} must be retained unchanged`);
+  }
 });
 
 test('UTV2-1632: a run that evaluated nothing is a harness error, never a pass', () => {
@@ -2638,7 +2835,7 @@ test('UTV2-1632: the receipt gate is hostile to the receipt it is handed', () =>
     threshold_override_active: false,
     counts: countChecks(checks),
     checks,
-    linear_alert: 'not_applicable',
+    issue_alert: 'not_applicable',
   };
 
   assert.strictEqual(gateReceipt(receipt, {}).verdict, 'PASS');
@@ -2733,10 +2930,10 @@ test('UTV2-1684: post-merge proof binding uses resolved merge authority on every
 });
 
 test('UTV2-1722: proof binding is persisted only after the closeout gate passes', () => {
-  const workflow = fs.readFileSync(
-    path.join(ROOT, '.github/workflows/post-merge-lane-close.yml'),
-    'utf8',
-  );
+  // The checkout may carry CRLF (core.autocrlf on Windows); the committed file is LF.
+  const workflow = fs
+    .readFileSync(path.join(ROOT, '.github/workflows/post-merge-lane-close.yml'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const persistStart = workflow.indexOf('- name: Commit and push gate-evaluated closeout state');
   const closeStart = workflow.indexOf('- name: Run lane closeout (hard-gate)');
   const failStart = workflow.indexOf('- name: Fail on lane closeout failure');
@@ -2768,6 +2965,18 @@ function utv21684PostMergeStep(name: string): Record<string, unknown> {
   return step;
 }
 
+// The PATH list separator is ';' on Windows (Git Bash converts a ';'-separated Windows
+// PATH to POSIX form) and ':' elsewhere. Windows env keys are case-insensitive and
+// process.env carries 'Path' there, so drop every case variant before setting PATH,
+// or the child may see the unprefixed one.
+function prependPath(dir: string): string {
+  return [dir, process.env.PATH ?? ''].join(path.delimiter);
+}
+
+function envWithoutPath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+}
+
 function utv21684ExecutableMock(binDir: string, name: string, body: string): void {
   const target = path.join(binDir, name);
   fs.writeFileSync(target, `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n`);
@@ -2791,8 +3000,8 @@ function runUtv21684PostMergeStep(
     cwd: root,
     encoding: 'utf8',
     env: {
-      ...process.env,
-      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      ...envWithoutPath(process.env),
+      PATH: prependPath(binDir),
       GITHUB_OUTPUT: outputPath,
       ...options.env,
     },
@@ -3223,18 +3432,31 @@ function runCloseoutWait(
       ].join('\n'),
       { mode: 0o755 },
     );
+    const stepEnv = {
+      PATH: prependPath(bin),
+      // No credentials reach the step: if the fake gh were ever shadowed, a real gh
+      // would find an empty config and no token rather than the operator's login.
+      GH_CONFIG_DIR: path.join(dir, 'gh-config'),
+      REPO: 'o/r',
+      MERGE_SHA: 'abc',
+      WAIT_MINUTES: '50',
+      ABSENT_GRACE_SECONDS: '300',
+      POLL_SECONDS: '0',
+      ...env,
+    };
+    // Fail fast rather than poll a real or broken gh for WAIT_MINUTES: the step must
+    // resolve the fake gh above, and the fake needs jq to apply the step's --jq expression.
+    const probe = spawnSync(
+      'bash',
+      ['-c', '[ "$(command -v gh)" -ef "$FAKE_GH" ] || { echo "gh resolves to $(command -v gh)"; exit 1; }; command -v jq >/dev/null || { echo "jq is not on PATH"; exit 1; }'],
+      { cwd: dir, encoding: 'utf8', env: { ...stepEnv, FAKE_GH: path.join(bin, 'gh') } },
+    );
+    assert.equal(probe.status, 0, `closeout-wait harness is not isolated: ${probe.stdout}${probe.stderr}`);
     const result = spawnSync('bash', ['-e', '-c', closeoutWaitStep()], {
       cwd: dir,
       encoding: 'utf8',
-      env: {
-        PATH: `${bin}:${process.env.PATH ?? ''}`,
-        REPO: 'o/r',
-        MERGE_SHA: 'abc',
-        WAIT_MINUTES: '50',
-        ABSENT_GRACE_SECONDS: '300',
-        POLL_SECONDS: '0',
-        ...env,
-      },
+      timeout: 120_000,
+      env: stepEnv,
     });
     const calls = Number(fs.readFileSync(path.join(dir, 'calls'), 'utf8'));
     return { status: result.status, stdout: result.stdout, calls };
@@ -3294,4 +3516,789 @@ test('closeout checks out the branch tip after the wait, not the merge SHA', () 
     '${{ github.ref }}',
     'checking out github.sha leaves the guarded push stale whenever main advances during the wait',
   );
+});
+
+test('WORK-2026120603: worktree cleanup calls ops:lane-clean with the contract it enforces', () => {
+  const text = readWorkflow('worktree-cleanup.yml');
+  const workflow = parseYaml(text) as WorkflowDocument;
+  const on = workflow['on'] as Record<string, unknown>;
+  assert.equal('schedule' in on, false, 'an ephemeral runner has no worktrees; a schedule only produced red runs');
+  assert.match(text, /pnpm ops:lane-clean --issue "\$ISSUE" --dry-run --json/u);
+  assert.doesNotMatch(text, /LINEAR/u, 'Linear is retired');
+  assert.doesNotMatch(text, /contents: write/u, 'a dry-run plan needs no write permission');
+});
+
+// Review finding on 747e742: the TOAST query LEFT JOINs pg_stat_all_tables, so the tuple
+// counters can come back NULL. They were read as 0 and recorded as a measured healthy pass.
+// Offline fixtures shaped like the query's rows (bigint::text or NULL).
+test('DB tripwire: TOAST counters that are missing or unparseable are unobserved, never a measured zero', () => {
+  const thresholds = resolveThresholds({});
+  const row = {
+    relname: 'raw_payloads',
+    toast_relname: 'pg_toast_16999',
+    toast_size: '687 MB',
+    total_size: '694 MB',
+  };
+
+  assert.strictEqual(parseTupleCounter('0'), 0, 'a real zero is an observation');
+  assert.strictEqual(parseTupleCounter(' 42 '), 42);
+  for (const bad of [null, undefined, '', ' ', 'NaN', '-1', '1.5', '12abc', '9007199254740993']) {
+    assert.strictEqual(parseTupleCounter(bad as string | null), null, JSON.stringify(bad));
+  }
+
+  // The LEFT JOIN miss: both counters NULL.
+  const joinMiss = evaluateToastRow({ ...row, toast_live_tup: null, toast_dead_tup: null }, thresholds);
+  assert.strictEqual(joinMiss.status, 'not_run');
+  assert.strictEqual(joinMiss.measured.observed, false);
+  assert.strictEqual(joinMiss.measured.value, null);
+  assert.match(joinMiss.detail, /UNOBSERVED for pg_toast_16999/);
+  assert.match(joinMiss.detail, /not a pass/);
+
+  // Only one counter missing, or garbage text: still unobserved.
+  for (const [live, dead] of [['1000', null], [null, '5'], ['abc', '0'], ['10', '-3']] as const) {
+    const outcome = evaluateToastRow({ ...row, toast_live_tup: live, toast_dead_tup: dead }, thresholds);
+    assert.strictEqual(outcome.status, 'not_run', `${live}/${dead}`);
+    assert.strictEqual(outcome.measured.observed, false, `${live}/${dead}`);
+  }
+
+  // A real zero is preserved as a measured, observed pass.
+  const realZero = evaluateToastRow({ ...row, toast_live_tup: '0', toast_dead_tup: '0' }, thresholds);
+  assert.strictEqual(realZero.status, 'pass');
+  assert.strictEqual(realZero.measured.observed, true);
+  assert.strictEqual(realZero.measured.value, 0);
+
+  // The gap is counted and surfaced, not folded into the healthy count.
+  const checks = [realZero, joinMiss];
+  assert.deepStrictEqual(countChecks(checks), { total: 2, executed: 1, passed: 1, tripped: 0, not_run: 1 });
+  assert.strictEqual(deriveOutcome(checks), 'checks_passed');
+  const gaps = describeUnobservedChecks(checks);
+  assert.strictEqual(gaps.length, 1);
+  assert.match(gaps[0]!, /^toast_bloat \(raw_payloads\): raw_payloads TOAST counters UNOBSERVED/);
+  const section = renderUnobservedSection(checks);
+  assert.match(section, /1 check\(s\) NOT observed/);
+  assert.match(section, /- toast_bloat \(raw_payloads\)/);
+  assert.strictEqual(renderUnobservedSection([realZero]), '');
+  assert.ok(gateReceiptChecksAccept(checks), 'an unobserved not_run row is a legitimate receipt row');
+});
+
+function gateReceiptChecksAccept(checks: CheckOutcome[]): boolean {
+  const receipt = {
+    schema: RECEIPT_SCHEMA,
+    outcome: deriveOutcome(checks),
+    counts: countChecks(checks),
+    checks,
+    read_only: { mechanism: 'fixture', observed_transaction_read_only: 'on' },
+  };
+  return gateReceipt(receipt, {}).verdict === 'PASS';
+}
+
+test('DB tripwire: a high TOAST ratio held under the dead-tuple floor reports the ratio and both thresholds', () => {
+  const thresholds = resolveThresholds({});
+  const outcome = evaluateToastRow(
+    {
+      relname: 'odds_snapshots',
+      toast_relname: 'pg_toast_17001',
+      toast_size: '1 MB',
+      total_size: '427 MB',
+      toast_live_tup: '10',
+      toast_dead_tup: '30',
+    },
+    thresholds,
+  );
+  assert.strictEqual(outcome.status, 'pass');
+  assert.strictEqual(outcome.measured.value, 75);
+  assert.doesNotMatch(outcome.detail, /is within/, 'a 75% ratio must not be described as within 20%');
+  assert.match(outcome.detail, /75\.0% exceeds the 20% ratio threshold/);
+  assert.match(outcome.detail, /30 dead tuple\(s\) do not exceed the minimum-dead-tuple floor 52 \(50 \+ 0\.2 x 10 live\)/);
+  assert.match(outcome.detail, /too small to trip: pass/);
+
+  const tripped = evaluateToastRow(
+    { relname: 'odds_snapshots', toast_relname: 'pg_toast_17001', toast_size: '9 MB', total_size: '427 MB', toast_live_tup: '1000', toast_dead_tup: '900' },
+    thresholds,
+  );
+  assert.strictEqual(tripped.status, 'tripped');
+  assert.match(tripped.detail, /47\.4% exceeds the 20% ratio threshold and 900 dead tuple\(s\) exceed the minimum-dead-tuple floor 250/);
+
+  const within = evaluateToastRow(
+    { relname: 'raw_payloads', toast_relname: 'pg_toast_16999', toast_size: '687 MB', total_size: '694 MB', toast_live_tup: '100000', toast_dead_tup: '10' },
+    thresholds,
+  );
+  assert.strictEqual(within.status, 'pass');
+  assert.match(within.detail, /0\.0% is within the 20% ratio threshold: pass/);
+});
+
+test('DB tripwire: --assert-healthy names unobserved checks beside a healthy verdict (offline receipt)', () => {
+  const thresholds = resolveThresholds({});
+  const checks = [
+    evaluateToastRow({ relname: 'raw_payloads', toast_relname: 'pg_toast_16999', toast_size: '687 MB', total_size: '694 MB', toast_live_tup: '0', toast_dead_tup: '0' }, thresholds),
+    evaluateToastRow({ relname: 'odds_snapshots', toast_relname: 'pg_toast_17001', toast_size: null, total_size: '427 MB', toast_live_tup: null, toast_dead_tup: null }, thresholds),
+  ];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tripwire-receipt-'));
+  try {
+    const receiptPath = path.join(dir, 'receipt.json');
+    fs.writeFileSync(
+      receiptPath,
+      JSON.stringify({ schema: RECEIPT_SCHEMA, outcome: deriveOutcome(checks), counts: countChecks(checks), checks }),
+    );
+    const env = { ...process.env };
+    delete env['GITHUB_RUN_ID'];
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', path.join(ROOT, 'scripts/ops/db-health-tripwire.ts'), '--assert-healthy', receiptPath],
+      { cwd: ROOT, encoding: 'utf8', env },
+    );
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.match(result.stdout, /HEALTHY for the 1 executed check\(s\) only — 1 of 2 were not observed/);
+    assert.match(result.stdout, /\[UNOBSERVED\] toast_bloat \(odds_snapshots\)/);
+    assert.match(result.stdout, /::warning title=DB Health Tripwire: 1 check\(s\) unobserved::/);
+    assert.doesNotMatch(result.stdout, /every check executed/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121101 — the guard hooks fail CLOSED.
+//
+// bash-safety-guard.sh, pre-proof-validator.sh and tier-c-path-guard.sh used to
+// parse their payload with `python3 ... || echo ""` and treat an empty result
+// as "allow". On Windows `python3` can be the Microsoft Store alias stub (it is
+// on PATH but exits 49), so every guard allowed every call. These tests run
+// each hook for real (bash, node, git) and check that:
+//   - a normal deny still denies and a normal allow still allows;
+//   - a broken interpreter denies: python3, py and python all stubbed to exit
+//     49, and separately node stubbed to exit 49;
+//   - a malformed payload denies;
+//   - drive-letter paths (C:\..., c:/...) are classified, not waved through.
+// ---------------------------------------------------------------------------
+
+const HOOKS_DIR = path.join(ROOT, '.claude', 'hooks');
+// Forward slashes: the hooks locate their helpers with `dirname "${BASH_SOURCE[0]}"`.
+const hookPath = (name: string) => path.join(HOOKS_DIR, name).split(path.sep).join('/');
+const posix = (p: string) => p.split(path.sep).join('/');
+
+const DENY = 2;
+const ALLOW = 0;
+
+function stubDir(names: string[]): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-stub-'));
+  for (const name of names) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, '#!/bin/sh\necho "Python was not found" >&2\nexit 49\n');
+    fs.chmodSync(file, 0o755);
+  }
+  return dir;
+}
+
+const PYTHON_STUBS = stubDir(['python3', 'py', 'python']);
+const NODE_STUB = stubDir(['node']);
+
+function envWithPathPrefix(prefix: string | null): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  let current = '';
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.toUpperCase() === 'PATH') current = value ?? '';
+    else env[key] = value;
+  }
+  env.PATH = prefix ? `${prefix}${path.delimiter}${current}` : current;
+  return env;
+}
+
+function runHook(
+  name: string,
+  payload: string,
+  opts: { cwd?: string; pathPrefix?: string | null } = {},
+): { status: number | null; stderr: string } {
+  const result = spawnSync('bash', [hookPath(name)], {
+    cwd: opts.cwd ?? process.cwd(),
+    input: payload,
+    encoding: 'utf8',
+    env: envWithPathPrefix(opts.pathPrefix ?? null),
+    timeout: 60_000,
+  });
+  assert.equal(result.error, undefined, `spawning bash failed: ${String(result.error)}`);
+  return { status: result.status, stderr: result.stderr };
+}
+
+const bashPayload = (command: string) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
+const editPayload = (filePath: string) => JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: filePath } });
+
+function makeRepo(): string {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-repo-')));
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
+  };
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  fs.mkdirSync(path.join(dir, 'supabase', 'migrations'), { recursive: true });
+  return dir;
+}
+
+function stage(repo: string, rel: string, content: string): void {
+  const file = path.join(repo, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  const r = spawnSync('git', ['add', '--', rel], { cwd: repo, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+// ── bash-safety-guard.sh ────────────────────────────────────────────────────
+
+test('bash-safety-guard: normal deny and normal allow', () => {
+  assert.equal(runHook('bash-safety-guard.sh', bashPayload('git reset --hard HEAD')).status, DENY);
+  assert.equal(runHook('bash-safety-guard.sh', bashPayload('ls -la')).status, ALLOW);
+});
+
+test('bash-safety-guard: python3/py/python stubbed to exit 49 still denies a destructive command', () => {
+  const deny = runHook('bash-safety-guard.sh', bashPayload('git reset --hard HEAD'), { pathPrefix: PYTHON_STUBS });
+  assert.equal(deny.status, DENY, deny.stderr);
+  assert.equal(runHook('bash-safety-guard.sh', bashPayload('ls -la'), { pathPrefix: PYTHON_STUBS }).status, ALLOW);
+});
+
+test('bash-safety-guard: a broken node or a malformed payload denies', () => {
+  const broken = runHook('bash-safety-guard.sh', bashPayload('ls -la'), { pathPrefix: NODE_STUB });
+  assert.equal(broken.status, DENY, 'node exiting 49 must deny, not allow');
+  assert.match(broken.stderr, /fail-closed/);
+  assert.equal(runHook('bash-safety-guard.sh', '{not json').status, DENY);
+  assert.equal(runHook('bash-safety-guard.sh', JSON.stringify({ tool_name: 'Bash' })).status, DENY);
+});
+
+// ── pre-proof-validator.sh ──────────────────────────────────────────────────
+
+test('pre-proof-validator: normal allow (non-git, and a commit with no proof staged)', () => {
+  assert.equal(runHook('pre-proof-validator.sh', bashPayload('ls -la')).status, ALLOW);
+  const repo = makeRepo();
+  try {
+    stage(repo, 'notes.txt', 'hello\n');
+    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`));
+    assert.equal(r.status, ALLOW, r.stderr);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('pre-proof-validator: normal deny (a staged proof file that fails validation)', () => {
+  const repo = makeRepo();
+  try {
+    stage(repo, 'docs/06_status/proof/WORK-2099010101/verification.md', 'too small\n');
+    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`));
+    assert.equal(r.status, DENY, r.stderr);
+    assert.match(r.stderr, /Verification|too small/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('pre-proof-validator: python3/py/python stubbed to exit 49 denies a commit', () => {
+  const repo = makeRepo();
+  try {
+    stage(repo, 'notes.txt', 'hello\n');
+    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`), {
+      pathPrefix: PYTHON_STUBS,
+    });
+    assert.equal(r.status, DENY, 'with no working Python the commit cannot be checked, so it must be denied');
+    assert.match(r.stderr, /no working Python 3/);
+    // A command that is not git never needed Python, so it stays allowed.
+    assert.equal(runHook('pre-proof-validator.sh', bashPayload('ls -la'), { pathPrefix: PYTHON_STUBS }).status, ALLOW);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('pre-proof-validator: a broken node or a malformed payload denies', () => {
+  assert.equal(runHook('pre-proof-validator.sh', bashPayload('git commit -m x'), { pathPrefix: NODE_STUB }).status, DENY);
+  assert.equal(runHook('pre-proof-validator.sh', '{not json').status, DENY);
+});
+
+test('pre-proof-validator: a wrapped commit on a drive-colon path is detected (and denied as unresolvable)', () => {
+  // `:` was missing from the wrapper-descent token class, so this was read as
+  // "not a commit" and allowed.
+  const r = runHook('pre-proof-validator.sh', bashPayload('bash -c "git -C C:/guard-test-no-such-dir commit -m x"'));
+  assert.equal(r.status, DENY, r.stderr);
+  assert.match(r.stderr, /cannot safely resolve/);
+});
+
+// ── tier-c-path-guard.sh ────────────────────────────────────────────────────
+
+test('tier-c-path-guard: normal deny and normal allow (relative paths)', () => {
+  const repo = makeRepo();
+  try {
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload('supabase/migrations/001_x.sql'), { cwd: repo }).status, DENY);
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload('README.md'), { cwd: repo }).status, ALLOW);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('tier-c-path-guard: drive-letter paths are classified, not waved through', () => {
+  if (process.platform === 'win32') {
+    const repo = makeRepo();
+    try {
+      const native = path.join(repo, 'supabase', 'migrations', '001_x.sql'); // C:\...\001_x.sql
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(native)).status, DENY, 'backslash drive path');
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(posix(native))).status, DENY, 'forward-slash drive path');
+      const lower = native[0].toLowerCase() + native.slice(1).toLowerCase();
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(lower)).status, DENY, 'lower-case drive path');
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'README.md'))).status, ALLOW);
+      // Non-canonical spellings of Tier C files (review finding B1). Windows
+      // resolves each of these to a Tier C file, so each must deny.
+      const root = posix(repo);
+      for (const variant of [
+        `${root}/./supabase/migrations/001_x.sql`,
+        `${root}/docs/../supabase/migrations/001_x.sql`,
+        `${root}//supabase/migrations/001_x.sql`,
+        `${root}/SUPABASE/Migrations/001_x.sql`,
+        `${root}/PACKAGES/DOMAIN/SRC/x.ts`,
+        `${root}/docs/05_operations/DELEGATION_POLICY.MD`,
+        // Review finding B2: device namespace, root-relative, NTFS streams.
+        `\\\\.\\${native}`,
+        `//./${posix(native)}`,
+        posix(native).slice(2), // /Users/.../supabase/migrations/001_x.sql (no drive)
+        `${root}/apps/api/src/auth.ts::$DATA`,
+        `${root}/packages/db/src/database.types.ts::$DATA`,
+      ]) {
+        assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant)).status, DENY, variant);
+      }
+      // Drive-relative: C:supabase/... is relative to that drive's cwd.
+      const driveRelative = `${native[0]}:supabase/migrations/001_x.sql`;
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(driveRelative), { cwd: repo }).status, DENY);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  } else {
+    // No C: drive here, so the path has no existing ancestor and cannot be
+    // placed in or out of a repository: deny rather than guess.
+    const r = runHook('tier-c-path-guard.sh', editPayload('C:\\Dev\\repo\\supabase\\migrations\\001_x.sql'));
+    assert.equal(r.status, DENY, r.stderr);
+  }
+});
+
+test('tier-c-path-guard: dot segments and repeated slashes in relative paths are collapsed', () => {
+  const repo = makeRepo();
+  try {
+    for (const variant of [
+      './supabase/migrations/001_x.sql',
+      'x/../supabase/migrations/001_x.sql',
+      'supabase//migrations/001_x.sql',
+      'supabase/./migrations/001_x.sql',
+      'docs/../packages/domain/src/x.ts',
+    ]) {
+      assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant), { cwd: repo }).status, DENY, variant);
+    }
+    // Relative paths resolve against the working directory, including from a
+    // subdirectory (review finding B2).
+    fs.mkdirSync(path.join(repo, 'packages'), { recursive: true });
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('domain/src/x.ts'), { cwd: path.join(repo, 'packages') }).status,
+      DENY,
+      'relative path from a subdirectory',
+    );
+    // A link into a Tier C directory (a pnpm workspace link) is matched as its target.
+    fs.mkdirSync(path.join(repo, 'packages', 'domain', 'src'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'node_modules', '@unit-talk'), { recursive: true });
+    fs.symlinkSync(path.join(repo, 'packages', 'domain'), path.join(repo, 'node_modules', '@unit-talk', 'domain'), 'junction');
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('node_modules/@unit-talk/domain/src/x.ts'), { cwd: repo }).status,
+      DENY,
+      'workspace link into packages/domain',
+    );
+    // Climbing out of the repository lands outside any repository: allowed.
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload('../elsewhere/x.sql'), { cwd: repo }).status, ALLOW);
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('docs/./notes/../README.md'), { cwd: repo }).status,
+      ALLOW,
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('tier-c-path-guard: a planted or nested .git cannot hide a Tier C path of the outer repository', () => {
+  const repo = makeRepo();
+  try {
+    // A .git file whose gitdir does not exist: git fails below it (review finding B3).
+    fs.mkdirSync(path.join(repo, 'apps', 'api', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'apps', '.git'), 'gitdir: nonexistent-dir\n');
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'apps', 'api', 'src', 'auth.ts'))).status, DENY);
+    fs.writeFileSync(path.join(repo, 'supabase', '.git'), 'gitdir: nonexistent-dir\n');
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'supabase', 'migrations', '001_x.sql'))).status,
+      DENY,
+    );
+    // A valid nested repository: git reports the inner root, but the path is
+    // still Tier C relative to the outer one.
+    const inner = path.join(repo, 'packages', 'domain');
+    fs.mkdirSync(path.join(inner, 'src'), { recursive: true });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: inner }).status, 0);
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(inner, 'src', 'x.ts'))).status, DENY);
+    // Control: an ordinary file in a nested repository (a worktree under the
+    // checkout) is not Tier C relative to either root.
+    const nested = path.join(repo, '.out', 'worktrees', 'w');
+    fs.mkdirSync(path.join(nested, 'docs'), { recursive: true });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: nested }).status, 0);
+    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(nested, 'docs', 'README.md'))).status, ALLOW);
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload(path.join(nested, 'supabase', 'migrations', '001_x.sql'))).status,
+      DENY,
+      'Tier C relative to the nested repository itself',
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('tier-c-path-guard: python3/py/python stubbed to exit 49 still denies a Tier C write', () => {
+  const repo = makeRepo();
+  try {
+    const r = runHook('tier-c-path-guard.sh', editPayload('supabase/migrations/001_x.sql'), {
+      cwd: repo,
+      pathPrefix: PYTHON_STUBS,
+    });
+    assert.equal(r.status, DENY, 'without Python the manifest check cannot authorise, so the write is denied');
+    assert.equal(
+      runHook('tier-c-path-guard.sh', editPayload('README.md'), { cwd: repo, pathPrefix: PYTHON_STUBS }).status,
+      ALLOW,
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('tier-c-path-guard: a broken node or a malformed payload denies', () => {
+  assert.equal(runHook('tier-c-path-guard.sh', editPayload('README.md'), { pathPrefix: NODE_STUB }).status, DENY);
+  assert.equal(runHook('tier-c-path-guard.sh', '{not json').status, DENY);
+  assert.equal(runHook('tier-c-path-guard.sh', JSON.stringify({ tool_input: [] })).status, DENY, 'array tool_input');
+});
+
+test.after(() => {
+  fs.rmSync(PYTHON_STUBS, { recursive: true, force: true });
+  fs.rmSync(NODE_STUB, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121557 — the safety hooks always run, and refuse when they can't.
+//
+// Claude Code treats a hook command that exits with anything except 2 as a hook
+// that failed, and lets the call go ahead. A relative script path fails that way
+// (127) from any folder outside the repository root. These tests run the exact
+// commands in .claude/settings.json through a shell, as Claude Code does.
+// ---------------------------------------------------------------------------
+
+interface HookEntry { type: string; command: string; timeout?: number }
+const hookSettings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'settings.json'), 'utf8')) as {
+  hooks: Record<string, Array<{ matcher?: string; hooks: HookEntry[] }>>;
+};
+const hookEntries = Object.entries(hookSettings.hooks).flatMap(([event, groups]) =>
+  groups.flatMap((group) => group.hooks.map((hook) => ({ event, ...hook }))),
+);
+const GUARDS = ['bash-safety-guard.sh', 'pre-proof-validator.sh', 'tier-c-path-guard.sh', 'agent-os-git-guard.mjs'];
+const hookEntry = (name: string) => {
+  const found = hookEntries.filter((entry) => entry.command.includes(name));
+  assert.equal(found.length, 1, `${name} must be configured exactly once`);
+  return found[0]!;
+};
+
+// Claude Code runs a hook command with sh, or with Git Bash on Windows.
+const HOOK_SHELL = process.platform === 'win32' ? 'bash' : 'sh';
+
+function runConfigured(
+  command: string,
+  opts: { project: string | null; cwd: string; payload?: string; path?: string },
+): { status: number | null; stdout: string; stderr: string } {
+  const env = envWithPathPrefix(null);
+  if (opts.project === null) delete env['CLAUDE_PROJECT_DIR'];
+  else env['CLAUDE_PROJECT_DIR'] = opts.project;
+  if (opts.path !== undefined) env['PATH'] = opts.path;
+  const result = spawnSync(HOOK_SHELL, ['-c', command], {
+    cwd: opts.cwd, env, input: opts.payload ?? '{}', encoding: 'utf8', timeout: 60_000,
+  });
+  // A guard may refuse before it has read its input. Writing the rest then ends in EPIPE,
+  // or EOF on Windows, but its answer stands.
+  const code = (result.error as NodeJS.ErrnoException | undefined)?.code ?? '';
+  const early = ['EPIPE', 'EOF'].includes(code) && result.status !== null;
+  if (!early) assert.equal(result.error, undefined, `spawning ${HOOK_SHELL} failed: ${String(result.error)}`);
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+// A committed project with its own copy of .claude, in a folder with a space in its name.
+function makeHookProject(): string {
+  const repo = makeRepo();
+  const project = `${repo} project`;
+  fs.renameSync(repo, project);
+  fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+  fs.cpSync(HOOKS_DIR, path.join(project, '.claude', 'hooks'), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, '.claude', 'settings.json'), path.join(project, '.claude', 'settings.json'));
+  for (const args of [['add', '-A'], ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'hooks']]) {
+    const r = spawnSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: project, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  return project;
+}
+
+function withFolders(body: (folders: { project: string; unrelated: string }) => void): void {
+  const project = makeHookProject();
+  const unrelated = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-unrelated-'));
+  try {
+    body({ project, unrelated });
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(unrelated, { recursive: true, force: true });
+  }
+}
+
+test('hooks: every command starts its script by absolute path, and every guard keeps its time limit', () => {
+  for (const { event, command } of hookEntries) {
+    assert.match(command, /CLAUDE_PROJECT_DIR/, `${event}: ${command}`);
+    // The Stop hooks already enter the project folder themselves.
+    if (event === 'Stop') continue;
+    assert.doesNotMatch(command, /(^|\s)(bash|node) "?\.claude\//, `${event}: relative path in ${command}`);
+    assert.doesNotMatch(command, /\bcd\b/, `${event} must keep the current folder`);
+  }
+  for (const name of GUARDS) {
+    const entry = hookEntry(name);
+    const inner = Number(entry.command.match(/timeout -k 2 (\d+) /)?.[1]);
+    assert.ok(inner > 0 && entry.timeout !== undefined && inner + 10 <= entry.timeout, `${name}: ${inner} against ${entry.timeout}`);
+  }
+});
+
+test('hooks: each guard gives the same answer from any folder', () => {
+  withFolders(({ project, unrelated }) => {
+    const subfolder = path.join(project, 'docs');
+    fs.mkdirSync(subfolder);
+    const worktree = path.join(unrelated, 'lane');
+    const added = spawnSync('git', ['worktree', 'add', '-q', '-b', 'lane', worktree], { cwd: project, encoding: 'utf8' });
+    assert.equal(added.status, 0, added.stderr);
+    const cases: Record<string, { deny: string; allow: string }> = {
+      'bash-safety-guard.sh': { deny: bashPayload('git reset --hard HEAD'), allow: bashPayload('ls -la') },
+      'pre-proof-validator.sh': {
+        deny: bashPayload('git -C /hook-test-no-such-folder commit -m x'),
+        allow: bashPayload('ls -la'),
+      },
+      'agent-os-git-guard.mjs': { deny: bashPayload('git push --force origin topic'), allow: bashPayload('git status') },
+      'tier-c-path-guard.sh': {
+        deny: editPayload(path.join(project, 'supabase', 'migrations', 'x.sql')),
+        allow: editPayload(path.join(project, 'README.md')),
+      },
+    };
+    for (const cwd of [project, subfolder, worktree, unrelated]) {
+      for (const name of GUARDS) {
+        const { command } = hookEntry(name);
+        const denied = runConfigured(command, { project, cwd, payload: cases[name]!.deny });
+        assert.equal(denied.status, DENY, `${name} from ${cwd}: ${denied.stderr}`);
+        // An ordinary refusal shows the guard's own reason and nothing about repair.
+        assert.notEqual(denied.stderr.trim(), '');
+        assert.doesNotMatch(denied.stderr, /GUARD DID NOT RUN|restore --source/);
+        const allowed = runConfigured(command, { project, cwd, payload: cases[name]!.allow });
+        assert.equal(allowed.status, ALLOW, `${name} from ${cwd}: ${allowed.stderr}`);
+      }
+    }
+  });
+});
+
+test('hooks: the proof and push guards check the repository of the current folder, not the project', () => {
+  withFolders(({ project }) => {
+    const other = makeRepo();
+    try {
+      const proof = hookEntry('pre-proof-validator.sh').command;
+      const commit = bashPayload('git commit -m x');
+      stage(other, 'docs/06_status/proof/WORK-2099010101/verification.md', 'too small\n');
+      assert.equal(runConfigured(proof, { project, cwd: other, payload: commit }).status, DENY, 'bad proof in the current folder');
+      assert.equal(runConfigured(proof, { project, cwd: project, payload: commit }).status, ALLOW, 'the project itself has none');
+
+      const push = hookEntry('agent-os-git-guard.mjs').command;
+      const checkout = spawnSync('git', ['checkout', '-q', '-b', 'topic'], { cwd: other, encoding: 'utf8' });
+      assert.equal(checkout.status, 0, checkout.stderr);
+      // The payload names no folder, so the guard can only use the one it was started in.
+      const from = (cwd: string) => runConfigured(push, { project, cwd, payload: bashPayload('git push') }).status;
+      assert.equal(from(other), ALLOW, 'a topic branch in the current folder');
+      assert.equal(from(project), DENY, 'main in the current folder');
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+});
+
+// A PATH with the tools the hook command needs, and no node.
+function pathWithoutNode(dir: string): string {
+  if (process.platform === 'win32') {
+    return (envWithPathPrefix(null)['PATH'] ?? '').split(path.delimiter)
+      .filter((entry) => entry && !fs.existsSync(path.join(entry, 'node.exe')) && !fs.existsSync(path.join(entry, 'node')))
+      .join(path.delimiter);
+  }
+  for (const tool of ['sh', 'bash', 'timeout', 'cat', 'dirname', 'grep', 'git']) {
+    const real = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
+    assert.notEqual(real, '', `${tool} is needed for this test`);
+    fs.symlinkSync(real, path.join(dir, tool));
+  }
+  return dir;
+}
+
+test('hooks: a guard that cannot run refuses the call, names itself and says what to do', () => {
+  withFolders(({ project, unrelated }) => {
+    const tools = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-tools-'));
+    try {
+      const noNode = pathWithoutNode(tools);
+      for (const name of GUARDS) {
+        const { command } = hookEntry(name);
+        const script = path.join(project, '.claude', 'hooks', name);
+        const original = fs.readFileSync(script, 'utf8');
+        const refused = (
+          label: string,
+          text: RegExp,
+          opts: { project?: string | null; path?: string } = {},
+          run = command,
+        ) => {
+          const r = runConfigured(run, { project, cwd: unrelated, payload: bashPayload('ls -la'), ...opts });
+          assert.equal(r.status, DENY, `${name}, ${label}: ${r.stderr}`);
+          assert.ok(r.stderr.includes(`GUARD DID NOT RUN: ${name}. This call was refused.`), `${name}, ${label}: ${r.stderr}`);
+          assert.match(r.stderr, text, `${name}, ${label}`);
+          return r.stderr;
+        };
+
+        for (const empty of [null, '']) {
+          const text = refused('empty project folder', /Restart the session from the project folder/, { project: empty });
+          assert.doesNotMatch(text, /restore --source/);
+        }
+        refused('no node', /Node isn't on the path/, { path: noNode });
+
+        fs.rmSync(script);
+        refused('script missing', /To restore only that file/);
+
+        const fake = (shellCode: string, nodeCode: string) =>
+          fs.writeFileSync(script, name.endsWith('.mjs') ? nodeCode : shellCode);
+        fake('echo "broken inside" >&2\nexit 1\n', 'console.error("broken inside"); process.exit(1);\n');
+        const failed = refused('unexpected exit code', /It ended with code 1\./);
+        assert.match(failed, /broken inside/);
+        assert.doesNotMatch(failed, /restore --source/);
+
+        fake('node -e "setTimeout(() => {}, 20000)"\n', 'setTimeout(() => {}, 20000);\n');
+        const shorter = command.replace('timeout -k 2 30 ', 'timeout -k 2 1 ');
+        assert.notEqual(shorter, command);
+        const started = Date.now();
+        refused('time limit', /reached its 30-second limit/, {}, shorter);
+        assert.ok(Date.now() - started < 12_000, `${name}: the limit must end a hung guard`);
+        fs.writeFileSync(script, original);
+      }
+      // A missing helper is named too, not only the guard's own script.
+      fs.rmSync(path.join(project, '.claude', 'hooks', 'hook-input.mjs'));
+      const helper = runConfigured(hookEntry('tier-c-path-guard.sh').command, { project, cwd: unrelated });
+      assert.equal(helper.status, DENY);
+      assert.match(helper.stderr, /\.claude\/hooks\/hook-input\.mjs is missing/);
+    } finally {
+      fs.rmSync(tools, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hooks: the printed restore command brings back one file and leaves other unsaved edits alone', () => {
+  withFolders(({ project, unrelated }) => {
+    const missing = path.join(project, '.claude', 'hooks', 'bash-safety-guard.sh');
+    const edited = path.join(project, '.claude', 'hooks', 'tier-c-path-guard.sh');
+    const before = fs.readFileSync(missing, 'utf8');
+    fs.rmSync(missing);
+    fs.appendFileSync(edited, '# unsaved edit\n');
+    const { command } = hookEntry('bash-safety-guard.sh');
+    const refusal = runConfigured(command, { project, cwd: unrelated, payload: bashPayload('ls') }).stderr;
+    const printed = refusal.match(/ordinary terminal: (git .*\S)\s*$/m)?.[1];
+    assert.ok(printed, `a restore command must be printed: ${refusal}`);
+    const terminals: Array<[string, string[]]> = process.platform === 'win32'
+      ? [['powershell', ['-NoProfile', '-Command', printed]], ['bash', ['-c', printed]]]
+      : [['sh', ['-c', printed]]];
+    for (const [shell, args] of terminals) {
+      fs.rmSync(missing, { force: true });
+      const r = spawnSync(shell, args, { cwd: unrelated, encoding: 'utf8' });
+      assert.equal(r.status, 0, `${shell}: ${r.stderr}`);
+      assert.equal(fs.readFileSync(missing, 'utf8').replace(/\r/g, ''), before.replace(/\r/g, ''));
+      assert.match(fs.readFileSync(edited, 'utf8'), /# unsaved edit\n$/);
+    }
+    assert.equal(runConfigured(command, { project, cwd: unrelated, payload: bashPayload('ls') }).status, ALLOW);
+  });
+});
+
+test('hooks: a failing reminder never blocks', () => {
+  withFolders(({ project, unrelated }) => {
+    for (const name of ['session-start.sh', 'commit-msg-linear-check.sh', 'post-compact-reinjector.sh']) {
+      const { command } = hookEntry(name);
+      const script = path.join(project, '.claude', 'hooks', name);
+      fs.writeFileSync(script, 'exit 2\n');
+      assert.equal(runConfigured(command, { project, cwd: unrelated }).status, 0, `${name} ending with 2`);
+      fs.rmSync(script);
+      assert.equal(runConfigured(command, { project, cwd: unrelated }).status, 0, `${name} missing`);
+      assert.equal(runConfigured(command, { project: null, cwd: unrelated }).status, 0, `${name} without a project folder`);
+    }
+  });
+});
+
+test('hooks: the two state reminders read the project from an unrelated folder', () => {
+  withFolders(({ project, unrelated }) => {
+    const write = (rel: string, content: string) => {
+      const file = path.join(project, ...rel.split('/'));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+    };
+    write('docs/05_operations/STANDING_GUARDRAILS.md', '[2099-01-01] a guardrail with "quotes" — test\n');
+    write(
+      'docs/06_status/lanes/WORK-2099010101.json',
+      JSON.stringify({ issue_id: 'WORK-2099010101', status: 'in_progress', branch: 'claude/work-2099010101-x' }),
+    );
+    const message = (name: string) => {
+      // python3 is a stub that fails, as it can be on Windows: the reminders must not need it.
+      const r = runConfigured(hookEntry(name).command, {
+        project, cwd: unrelated, path: envWithPathPrefix(PYTHON_STUBS)['PATH'],
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return (JSON.parse(r.stdout) as { systemMessage: string }).systemMessage;
+    };
+    assert.match(message('post-compact-reinjector.sh'), /Active lanes: \[IN_PROGRESS\] WORK-2099010101/);
+    assert.match(message('session-start.sh'), /1 active lane\(s\).*a guardrail with "quotes"/);
+    // The second prompt takes the short path, which prints only the guardrails.
+    assert.match(message('session-start.sh'), /^\[guardrails\] \[2099-01-01\] a guardrail/);
+    assert.equal(fs.existsSync(path.join(unrelated, '.out')), false, 'nothing is written in the unrelated folder');
+  });
+});
+
+test('bash-safety-guard: other spellings of a hard reset and a forced recursive delete are refused', () => {
+  const guard = (command: string) => runHook('bash-safety-guard.sh', bashPayload(command));
+  for (const command of [
+    'git reset -q --hard', 'git reset -q --hard HEAD~1', 'git reset HEAD~1 --hard', 'git -C /tmp/x reset --hard',
+    'git -C "/tmp/a b" reset -q --hard origin/main', "git -C '/tmp/a b' reset --hard", 'git -c core.autocrlf=false reset --hard',
+    'git --git-dir=/tmp/x/.git reset --hard', 'cd /tmp/x && git -C y reset --hard',
+  ]) {
+    const r = guard(command);
+    assert.equal(r.status, DENY, command);
+    assert.match(r.stderr, /fresh scratch copy/, command);
+  }
+  for (const command of [
+    'rm -fr x', 'rm -r -f x', 'rm -f -r x', 'rm -Rf x', 'rm -fR x', 'rm -rvf x', 'rm -v -r -f x', 'rm --recursive --force x',
+    'rm -r --force x', 'ls; rm -fr x', '/bin/rm -fr x', 'sudo rm -r -f x',
+  ]) {
+    const r = guard(command);
+    assert.equal(r.status, DENY, command);
+    assert.doesNotMatch(r.stderr, /fresh scratch copy/, command);
+  }
+  for (const command of [
+    'git reset --soft HEAD~1', 'git reset HEAD file.txt', 'git -C /tmp/x reset --keep origin/main', 'git -C /tmp/x status',
+    'rm file.txt', 'rm -f file.txt', 'rm -r folder', 'rm -f for-real.txt', 'rm -r folder && cp -f a b', 'npm run confirm -fr',
+    'git reset; echo --hard',
+  ]) {
+    assert.equal(guard(command).status, ALLOW, command);
+  }
+});
+
+test('tier-c-path-guard: the hooks and their settings need a lane that lists them', () => {
+  const files = ['.claude/settings.json', '.claude/hooks/bash-safety-guard.sh', '.claude/hooks/new-hook.sh'];
+  const lane = { issue_id: 'WORK-2099010101', status: 'in_progress', branch: 'claude/work-2099010101-guard' };
+  const bare = makeLaneRepo({ ...lane, file_scope_lock: ['README.md'] });
+  const listed = makeLaneRepo({ ...lane, file_scope_lock: files });
+  try {
+    for (const dir of [bare, listed]) fs.mkdirSync(path.join(dir, '.claude', 'hooks'), { recursive: true });
+    for (const file of files) {
+      assert.equal(runTierCGuard(path.join(bare, file), os.tmpdir()), DENY, `${file} without a lane`);
+      assert.equal(runTierCGuard(path.join(listed, file), os.tmpdir()), ALLOW, `${file} listed by the lane`);
+    }
+    assert.equal(runTierCGuard(path.join(bare, '.claude', 'commands', 'x.md'), os.tmpdir()), ALLOW);
+  } finally {
+    for (const dir of [bare, listed]) fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

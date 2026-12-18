@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import {
   LEDGER_PATH,
+  LEDGER_TARGET_ENV,
   READINESS_REFRESH_WORKFLOW,
   validateReadinessRefreshWorkflow,
 } from './readiness-refresh-workflow.js';
@@ -55,8 +56,43 @@ test('removing the generator step is caught', () => {
   assert.ok(ruleNames(withoutStepsMatching(realWorkflow(), 'ops:readiness-refresh')).includes('runs-generator'));
 });
 
-test('removing the push step is caught', () => {
-  assert.ok(ruleNames(withoutStepsMatching(realWorkflow(), 'git push')).includes('persists-to-repository'));
+test('removing the publish step is caught', () => {
+  assert.ok(
+    ruleNames(withoutStepsMatching(realWorkflow(), 'readiness-ledger-store.ts publish')).includes('persists-to-repository'),
+  );
+});
+
+// ── WORK-2026120602: off main by default, one variable to roll back ─────────
+
+test('the real workflow publishes off main by default and rolls back through one repository variable', () => {
+  const env = realWorkflow()['env'] as Record<string, unknown>;
+  assert.equal(env[LEDGER_TARGET_ENV], "${{ vars.READINESS_LEDGER_TARGET || 'branch' }}");
+});
+
+test('defaulting the publish target to main is caught', () => {
+  const mutated = structuredClone(realWorkflow());
+  (mutated['env'] as Record<string, unknown>)[LEDGER_TARGET_ENV] = "${{ vars.READINESS_LEDGER_TARGET || 'main' }}";
+  assert.ok(ruleNames(mutated).includes('off-main-by-default'));
+  delete (mutated['env'] as Record<string, unknown>)[LEDGER_TARGET_ENV];
+  assert.ok(ruleNames(mutated).includes('off-main-by-default'));
+});
+
+test('reintroducing a raw git push (which could move main again) is caught', () => {
+  const mutated = structuredClone(realWorkflow());
+  const publish = steps(mutated).find((step) => String(step['run'] ?? '').includes('readiness-ledger-store.ts publish'));
+  assert.ok(publish, 'the real workflow has a publish step');
+  publish['run'] = `${String(publish['run'])}\ngit push origin HEAD:main\n`;
+  assert.ok(ruleNames(mutated).includes('publishes-through-ledger-store'));
+});
+
+test('publishing without reading the pushed copy back is caught', () => {
+  const mutated = structuredClone(realWorkflow());
+  for (const step of steps(mutated)) {
+    if (String(step['run'] ?? '').includes('readiness-ledger-store.ts publish')) {
+      step['run'] = String(step['run']).replace(/--published-out \S+/, '');
+    }
+  }
+  assert.ok(ruleNames(mutated).includes('reads-back-published-ref'));
 });
 
 test('removing the persistence assertion is caught', () => {
@@ -127,6 +163,7 @@ test('an empty workflow fails every mechanism rule — the validator cannot pass
     'runs-generator',
     'writes-canonical-path',
     'persists-to-repository',
+    'off-main-by-default',
     'proves-persistence',
     'alerts-on-failure',
   ]) {
@@ -147,4 +184,23 @@ test('the readiness regression gate holds no production credential and runs the 
   for (const secret of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_DB_URL']) {
     assert.equal(raw.includes(secret), false, `the pull-request gate must not reference ${secret}`);
   }
+});
+
+// WORK-2026120602 (Codex review on #1881): after a rollback to main, the gate
+// must not keep reading an abandoned ops/readiness-ledger snapshot. It resolves
+// its base through the store's newest-copy reader, never a hard-coded branch.
+test('the regression gate takes its base from the newest published ledger, not a fixed branch', () => {
+  const raw = readFileSync(path.join(ROOT, '.github/workflows/readiness-regression-gate.yml'), 'utf8');
+  assert.match(raw, /readiness-ledger-store\.ts show --out \/tmp\/readiness-base\.json/);
+  assert.doesNotMatch(raw, /git show "origin\/\$\{LEDGER_BRANCH\}/, 'no unconditional read of the ledger branch');
+  assert.match(raw, /git diff --quiet "\$\{BASE_SHA\}" HEAD -- "\$\{LEDGER_PATH\}"/, 'PR-edit detection retained');
+  assert.match(raw, /READINESS_LEDGER_TARGET: \$\{\{ vars\.READINESS_LEDGER_TARGET \|\| 'branch' \}\}/, 'gate honours the rollback target');
+  assert.doesNotMatch(raw, /git show "\$\{BASE_SHA\}:\$\{LEDGER_PATH\}"/, 'no silent fallback to the base commit copy');
+  assert.match(raw, /if ! pnpm --silent exec tsx scripts\/ops\/readiness-ledger-store\.ts show[^\n]*\n[^\n]*\n\s*exit 1/, 'an unresolved baseline fails closed');
+});
+
+test('the refresh fails closed on a ledger baseline integrity failure', () => {
+  const raw = readFileSync(path.join(ROOT, '.github/workflows/readiness-refresh.yml'), 'utf8');
+  assert.match(raw, /SHOW_EXIT=\$\?/);
+  assert.match(raw, /\*\) echo "::error::Readiness ledger baseline integrity failure/);
 });

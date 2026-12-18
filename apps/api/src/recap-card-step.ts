@@ -1,0 +1,515 @@
+/**
+ * WORK-2026121592: adds the approved recap cards to a recap that has just posted.
+ *
+ * The recap's text is posted and recorded before this starts, and nothing waits
+ * for it, so a card that is slow, broken or refused can never block, delay or
+ * repeat a recap. One try, no retry: a failure is logged and the recap stays
+ * text only. Anything the text cannot yet state clearly also means text only.
+ *
+ * The card package (and its image library) loads inside the step. Only its types
+ * are imported here, so an API with cards off never loads it.
+ */
+import type {
+  OfficialPickView,
+  RecapCapperTotals,
+  RecapCardHead,
+  RecapCardRow,
+  RenderResult,
+  TemplateContext,
+} from '@unit-talk/presentation-cards';
+import { isTrackOnlyPickMetadata } from '@unit-talk/contracts';
+import type { PickRecord, RepositoryBundle } from '@unit-talk/db';
+import { filterMemberVisibleDeliveryPicks } from './capper-delivery-authorization.js';
+import { isUnattributedCapper, resolveCapperIdentity } from './capper-identity.js';
+import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
+import {
+  recapCardsReleased,
+  type RecapDetail,
+  type RecapDetailRow,
+  type SentRecapPage,
+} from './recap-service.js';
+
+export type Cards = typeof import('@unit-talk/presentation-cards');
+
+const RIGHTS = 'owner-accepted';
+export const MAX_RECAP_PNG_BYTES = 800 * 1024;
+export const RECAP_CARD_LIMITS = {
+  /** Every read and every drawing, together. */
+  makeMs: 45_000,
+  /** The stop check and the edit, together. */
+  editMs: 20_000,
+  /** Image work still running this long after the start turns cards off until a restart. */
+  hangMs: 90_000,
+} as const;
+
+export type RecapCardRepositories = Pick<
+  RepositoryBundle,
+  'picks' | 'outbox' | 'settlements'
+> &
+  Partial<
+    Pick<RepositoryBundle, 'killSwitch' | 'cappers' | 'participants' | 'referenceData'>
+  >;
+
+export interface RecapCardOptions {
+  detail: RecapDetail;
+  message: SentRecapPage;
+  repositories: RecapCardRepositories;
+  botToken?: string;
+  apiBaseUrl?: string;
+  fetchImpl?: typeof fetch;
+  loadCards?: () => Promise<Cards>;
+  limits?: Partial<Record<keyof typeof RECAP_CARD_LIMITS, number>>;
+  log?: (line: Record<string, unknown>) => void;
+}
+
+/** A reason to leave the recap as text. Its message is a fixed word and is safe to log. */
+export class TextOnly extends Error {}
+
+/** Set when image work hung: cards stay off until the API restarts. */
+let off = false;
+/** For tests only. */
+export function resetRecapCardsForTests(): void {
+  off = false;
+}
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+/** Resolves at the limit at the latest. The work gets its own error handler, so it can fail late safely. */
+async function within<T>(work: Promise<T>, ms: number): Promise<{ value: T } | 'late'> {
+  work.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work.then((value) => ({ value })),
+      new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), Math.max(0, ms));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What main's recap text cannot state clearly yet
+// ---------------------------------------------------------------------------
+
+/** Settlements the text leaves out or counts twice: a void, a correction, two results for one pick. */
+async function checkWindow(
+  detail: RecapDetail,
+  repositories: RecapCardRepositories,
+  inTime: () => void,
+): Promise<void> {
+  if (detail.limitReached) throw new TextOnly('result-limit');
+  // Every row of every pick in the recap, whenever it was saved, also after
+  // the window closed: main reads only the window, so a later correction
+  // would leave an old result on the card.
+  for (const { pick } of detail.rows) {
+    let rows;
+    try {
+      rows = await repositories.settlements.listByPick(pick.id);
+    } catch {
+      throw new TextOnly('settlement-read-failed');
+    }
+    inTime();
+    const newest = [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    if (
+      rows.length !== 1 ||
+      rows.some((row) => row.corrects_id !== null) ||
+      !newest ||
+      (newest.result !== 'win' && newest.result !== 'loss' && newest.result !== 'push')
+    )
+      throw new TextOnly('correction');
+  }
+  const settled = detail.windowSettlements.filter(
+    (row) => row.status === 'settled' && asRecord(row.payload)?.['evidencePlane'] !== true,
+  );
+  const seen = new Map<string, number>();
+  for (const row of settled) seen.set(row.pick_id, (seen.get(row.pick_id) ?? 0) + 1);
+  const unclear = new Set(
+    settled
+      .filter(
+        (row) =>
+          (row.result !== 'win' && row.result !== 'loss' && row.result !== 'push') ||
+          row.corrects_id !== null ||
+          (seen.get(row.pick_id) ?? 0) > 1,
+      )
+      .map((row) => row.pick_id),
+  );
+  if (unclear.size === 0) return;
+  const shown = new Set(detail.rows.map((row) => row.pick.id));
+  if ([...unclear].some((id) => shown.has(id))) throw new TextOnly('void-or-correction');
+  // A pick members never see, such as Track Only, doesn't count.
+  const picks = await repositories.picks.findPicksByIds([...unclear]);
+  inTime();
+  const visible = await filterMemberVisibleDeliveryPicks([...picks.values()], repositories.outbox);
+  inTime();
+  if (visible.some((pick) => !isTrackOnlyPickMetadata(asRecord(pick.metadata))))
+    throw new TextOnly('void-or-correction');
+  if (picks.size !== unclear.size) throw new TextOnly('void-or-correction');
+}
+
+interface Priced {
+  row: RecapDetailRow;
+  stakeUnits: number;
+  odds: number;
+  units: number;
+}
+function priced(row: RecapDetailRow): Priced {
+  const odds = row.pick.odds;
+  if (
+    row.stakeUnits === null ||
+    !Number.isFinite(row.stakeUnits) ||
+    row.stakeUnits <= 0 ||
+    row.profitLossUnits === null ||
+    !Number.isFinite(row.profitLossUnits) ||
+    typeof odds !== 'number' ||
+    !Number.isInteger(odds) ||
+    Math.abs(odds) < 100
+  )
+    throw new TextOnly('stake-or-odds-missing');
+  return { row, stakeUnits: row.stakeUnits, odds, units: row.profitLossUnits };
+}
+
+interface CapperGroup {
+  id: string;
+  name: string;
+  picks: Priced[];
+}
+/** Grouped by `picks.capper_id`, in the text's order. The name is the saved display name. */
+async function groupByCapper(
+  rows: readonly Priced[],
+  repositories: RecapCardRepositories,
+  inTime: () => void,
+): Promise<CapperGroup[]> {
+  const cappers = repositories.cappers;
+  if (!cappers) throw new TextOnly('capper-missing');
+  const groups = new Map<string, CapperGroup>();
+  for (const entry of rows) {
+    const id = resolveCapperIdentity(entry.row.pick);
+    if (isUnattributedCapper(id)) throw new TextOnly('capper-missing');
+    let group = groups.get(id);
+    if (!group) {
+      let saved;
+      try {
+        saved = await cappers.findById(id);
+      } catch {
+        throw new TextOnly('capper-read-failed');
+      }
+      inTime();
+      const name = typeof saved?.display_name === 'string' ? saved.display_name.trim() : '';
+      if (!name) throw new TextOnly('capper-missing');
+      group = { id, name, picks: [] };
+      groups.set(id, group);
+    }
+    group.picks.push(entry);
+  }
+  const names = new Set([...groups.values()].map((group) => group.name.toLowerCase()));
+  // Two cappers with one shown name couldn't be told apart.
+  if (names.size !== groups.size) throw new TextOnly('capper-names-alike');
+  return [...groups.values()];
+}
+
+/** What the card says about one pick, by the pick card's own rules. */
+async function pickView(
+  cards: Cards,
+  entry: Priced,
+  capper: string,
+  repositories: RecapCardRepositories,
+  teams: Map<string, Promise<Awaited<ReturnType<Cards['loadTeam']>>>>,
+  inTime: () => void,
+): Promise<OfficialPickView> {
+  const { pick } = entry.row as { pick: PickRecord };
+  const queued = {
+    payload: {
+      market: pick.market,
+      selection: pick.selection,
+      line: pick.line,
+      odds: pick.odds,
+      stakeUnits: pick.stake_units,
+      source: pick.source,
+      metadata: { ...(asRecord(pick.metadata) ?? {}), capper },
+    },
+  };
+  let facts: OfficialPickView;
+  try {
+    facts = cards.readPickFacts(queued);
+  } catch (error) {
+    throw new TextOnly(error instanceof cards.NoCard ? `pick-${error.message}` : 'pick-unclear');
+  }
+  if (facts.odds !== entry.odds || facts.stakeUnits !== Math.round(entry.stakeUnits * 100) / 100)
+    throw new TextOnly('pick-unclear');
+  const { participants, referenceData } = repositories;
+  if (!participants || !referenceData) throw new TextOnly('teams-unknown');
+  const load = (id: string) => {
+    if (!teams.has(id)) teams.set(id, cards.loadTeam(id, RIGHTS));
+    return teams.get(id)!;
+  };
+  let found;
+  try {
+    found = await cards.findTeams(queued, facts, { participants, referenceData }, load, inTime);
+  } catch (error) {
+    if (error instanceof TextOnly) throw error;
+    throw new TextOnly('teams-unknown');
+  }
+  if (!found) throw new TextOnly('teams-unknown');
+  return {
+    ...facts,
+    away: found.away.brand,
+    home: found.home.brand,
+    ...(found.team ? { team: found.team.brand } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The step
+// ---------------------------------------------------------------------------
+
+const PERIOD_DATE_ZONE = 'America/New_York';
+/** The card's date: the window's own label, with the weekday for one day. */
+export function recapCardDate(detail: Pick<RecapDetail, 'summary'>): string {
+  const { period, window } = detail.summary;
+  const date = window.label.split(' - ').slice(1).join(' - ').trim();
+  if (!date) throw new TextOnly('date-unclear');
+  if (period !== 'daily' || /-/u.test(date)) return date;
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    timeZone: PERIOD_DATE_ZONE,
+  }).format(new Date(window.startsAt));
+  return `${weekday}, ${date}`;
+}
+
+/** Loads the card package, set up to draw one image at a time. */
+export async function loadCardPackage(): Promise<Cards> {
+  const cards = await import('@unit-talk/presentation-cards');
+  cards.limitImageMemory();
+  return cards;
+}
+
+export async function addRecapCards(options: RecapCardOptions): Promise<void> {
+  const limits = { ...RECAP_CARD_LIMITS, ...options.limits };
+  const { detail, message, repositories } = options;
+  const where = {
+    period: detail.summary.period,
+    windowEndsAt: detail.summary.window.endsAt,
+  };
+  const log = (event: string, fields: Record<string, unknown> = {}): void => {
+    try {
+      const line = { service: 'recap-cards', event, ...where, ...fields };
+      if (options.log) options.log(line);
+      else console.log(JSON.stringify(line));
+    } catch {
+      /* A failed log line must not matter. */
+    }
+  };
+  if (off) {
+    log('recap-cards.skipped', { reason: 'cards-off-until-restart' });
+    return;
+  }
+  const start = performance.now();
+  try {
+    const cards = await make();
+    const drawnMs = Math.round(performance.now() - start);
+    await edit(cards);
+    log('recap-cards.added', {
+      images: cards.length,
+      bytes: cards.reduce((sum, card) => sum + card.png.length, 0),
+      drawnMs,
+    });
+  } catch (error) {
+    // Only fixed words are logged, never an error's own text.
+    log('recap-cards.skipped', {
+      reason: error instanceof TextOnly ? error.message : 'unexpected-error',
+    });
+  }
+
+  async function make(): Promise<RenderResult[]> {
+    const left = (): number => limits.makeMs - (performance.now() - start);
+    let stopped = false;
+    const inTime = (): void => {
+      if (stopped || left() <= 0) throw new TextOnly('too-slow');
+    };
+    const images = new Set<Promise<void>>();
+    const track = (work: Promise<unknown>): void => {
+      const settled: Promise<void> = work
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .then(() => {
+          images.delete(settled);
+        });
+      images.add(settled);
+    };
+
+    const run = async (): Promise<RenderResult[]> => {
+      // The switch and both stops, read again now that the text has posted.
+      const [released, stopped] = await Promise.all([
+        recapCardsReleased(repositories),
+        isHumanCapperRecapStopped(repositories).catch(() => true),
+      ]);
+      if (!released) throw new TextOnly('switch-off');
+      if (stopped) throw new TextOnly('stop-engaged');
+      inTime();
+      await checkWindow(detail, repositories, inTime);
+      const groups = await groupByCapper(detail.rows.map(priced), repositories, inTime);
+      const daily = detail.summary.period === 'daily';
+      const summaryNeeded = !daily || groups.length > 1;
+      const capperCards = daily
+        ? groups.reduce((sum, group) => sum + Math.ceil(group.picks.length / 10), 0)
+        : 0;
+      if (summaryNeeded && groups.length > 12) throw new TextOnly('too-many-cappers');
+      if ((summaryNeeded ? 1 : 0) + capperCards > 10) throw new TextOnly('too-many-images');
+      const head: RecapCardHead = { period: detail.summary.period, date: recapCardDate(detail) };
+
+      const loading = (options.loadCards ?? loadCardPackage)();
+      track(loading);
+      let cards: Cards;
+      try {
+        cards = await loading;
+      } catch {
+        throw new TextOnly('card-package-unavailable');
+      }
+      inTime();
+      const context: TemplateContext = { rightsPolicy: RIGHTS };
+      const totals = (group: CapperGroup): RecapCapperTotals => ({
+        name: group.name,
+        results: group.picks.map((entry) => ({
+          result: entry.row.result,
+          units: entry.units,
+          stakeUnits: entry.stakeUnits,
+        })),
+      });
+      const ordered = cards.byBestUnits(groups.map((group) => ({ ...totals(group), group })));
+      const drawings: (() => ReturnType<Cards['recapSummaryCard']>)[] = [];
+      if (summaryNeeded) drawings.push(() => cards.recapSummaryCard(ordered, head, context));
+      if (daily) {
+        const teams = new Map<string, Promise<Awaited<ReturnType<Cards['loadTeam']>>>>();
+        for (const { group } of ordered) {
+          const rows: RecapCardRow[] = [];
+          for (const entry of group.picks) {
+            const view = await pickView(cards, entry, group.name, repositories, teams, inTime);
+            rows.push({ view, result: entry.row.result, units: entry.units, stakeUnits: entry.stakeUnits });
+          }
+          for (let from = 0; from < rows.length; from += 10) {
+            const part = rows.slice(from, from + 10);
+            const page =
+              rows.length > 10
+                ? `Picks ${from + 1}-${from + part.length} of ${rows.length}`
+                : undefined;
+            drawings.push(() => cards.recapCapperCard(group.name, part, head, context, rows, page));
+          }
+        }
+      }
+      const drawn: RenderResult[] = [];
+      for (const [index, drawing] of drawings.entries()) {
+        inTime();
+        const card = await cards.renderCard(
+          'recap',
+          cards.RECAP_CARD_VERSION,
+          { window: detail.summary.window, index },
+          drawing,
+          { rightsPolicy: RIGHTS, deadlineMs: Math.min(10_000, left()), cache: new cards.RenderCache(0), onWork: track },
+        );
+        if (!card) throw new TextOnly('not-drawn');
+        if (card.png.length > MAX_RECAP_PNG_BYTES) throw new TextOnly('image-too-large');
+        drawn.push(card);
+      }
+      return drawn;
+    };
+
+    let outcome: { value: RenderResult[] } | 'late' | { error: unknown };
+    try {
+      outcome = await within(run(), left());
+    } catch (error) {
+      outcome = { error };
+    }
+    stopped = true;
+    // Nothing else starts until image work that has started has really finished.
+    while (images.size > 0) {
+      const waited = await within(Promise.all(images), limits.hangMs - (performance.now() - start));
+      if (waited === 'late') {
+        off = true;
+        throw new TextOnly('drawing-stuck-cards-off-until-restart');
+      }
+    }
+    if (outcome === 'late') throw new TextOnly('too-slow');
+    if ('error' in outcome) throw outcome.error;
+    return outcome.value;
+  }
+
+  async function edit(cards: readonly RenderResult[]): Promise<void> {
+    const editStart = performance.now();
+    const left = (): number => limits.editMs - (performance.now() - editStart);
+    let checked: { value: [boolean, boolean] } | 'late';
+    try {
+      checked = await within(
+        Promise.all([recapCardsReleased(repositories), isHumanCapperRecapStopped(repositories)]),
+        left(),
+      );
+    } catch {
+      throw new TextOnly('stop-check-failed');
+    }
+    if (checked === 'late' || left() <= 0) throw new TextOnly('stop-check-too-slow');
+    if (!checked.value[0]) throw new TextOnly('switch-off');
+    if (checked.value[1] !== false) throw new TextOnly('stop-engaged');
+    const botToken = options.botToken ?? process.env.DISCORD_BOT_TOKEN?.trim();
+    if (!botToken) throw new TextOnly('bot-token-missing');
+
+    const names = cards.map((_, index) => `recap-${index + 1}.png`);
+    const embeds = cards.map((_, index) =>
+      index === 0
+        ? { ...message.embed, image: { url: `attachment://${names[0]}` } }
+        : { color: message.embed.color, image: { url: `attachment://${names[index]}` } },
+    );
+    const form = new FormData();
+    form.append(
+      'payload_json',
+      JSON.stringify({
+        embeds,
+        attachments: cards.map((card, index) => ({
+          id: index,
+          filename: names[index],
+          description: card.altText,
+        })),
+        allowed_mentions: { parse: [] },
+      }),
+    );
+    cards.forEach((card, index) =>
+      form.append(
+        `files[${index}]`,
+        new Blob([new Uint8Array(card.png)], { type: 'image/png' }),
+        names[index],
+      ),
+    );
+    const controller = new AbortController();
+    const request = (async (): Promise<number> => {
+      const response = await (options.fetchImpl ?? fetch)(
+        `${options.apiBaseUrl ?? 'https://discord.com/api/v10'}/channels/${message.channelId}/messages/${message.messageId}`,
+        {
+          method: 'PATCH',
+          headers: { Authorization: `Bot ${botToken}` },
+          body: form,
+          signal: controller.signal,
+        },
+      );
+      void response.body?.cancel().catch(() => undefined);
+      return response.status;
+    })();
+    let status: { value: number } | 'late';
+    try {
+      status = await within(request, left());
+    } catch {
+      throw new TextOnly('edit-failed');
+    }
+    if (status === 'late') {
+      controller.abort();
+      // It may still reach Discord. It is never sent a second time.
+      throw new TextOnly('edit-timed-out');
+    }
+    if (status.value < 200 || status.value > 299) throw new TextOnly(`edit-refused-${status.value}`);
+  }
+}

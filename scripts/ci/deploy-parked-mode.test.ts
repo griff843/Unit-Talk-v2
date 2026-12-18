@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
 const DEPLOY_WORKFLOW_PATH = resolve(process.cwd(), '.github/workflows/deploy.yml');
-const deployWorkflowSource = readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8');
+// A core.autocrlf=true checkout (Git for Windows default) stores the workflow as
+// CRLF; GitHub runs the LF blob. Normalise so the audited text is the shipped text.
+const deployWorkflowSource = readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8').replace(/\r\n/g, '\n');
 
 for (const jobId of ['canary', 'promote']) {
   test(`UTV2-1962 ${jobId} preserves the selected Trial role and omits an unconfigured role`, () => {
@@ -699,7 +701,7 @@ function shQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
-function writeFakeSsh(dir: string, rules: Array<[string, string, number, string?]>) {
+function writeFakeSsh(dir: string, rules: Array<[string, string, number, string?]>, snapshots = 'exit 99', before = '') {
   const arms = rules
     .map(
       ([match, stdout, exitCode, stderr]) => `
@@ -712,7 +714,11 @@ function writeFakeSsh(dir: string, rules: Array<[string, string, number, string?
     .join('');
   const script = `#!/usr/bin/env bash
 cmd="$2"
-case "$cmd" in${arms}
+${before}
+case "$cmd" in
+  *'docker compose ps -aq api ingestor worker'*)
+    ${snapshots}
+    ;;${arms}
   *)
     echo "UNMOCKED SSH CALL: $cmd" >&2
     exit 99
@@ -733,20 +739,63 @@ function writeFakeCurl(dir: string, body: string) {
 const KILL_SWITCH_BOTH_ENGAGED =
   '[{"target":"best-bets","killed":true},{"target":"trader-insights","killed":true}]';
 
+// WORK-2026121551: the step first looks at the three containers. `timeline`
+// gives Docker's view of the service under test for look 1, 2, 3...; the last
+// entry repeats. Looks are 5 seconds apart on a made-up server clock, `start`
+// is in the same seconds, and the fake sleep is instant.
+const SNAPSHOT_COMMAND = 'docker compose ps -aq api ingestor worker';
+const CLOCK_ZERO = 1_800_000_000;
+type Look = { state?: string; restarts?: number; id?: string; start?: number; only?: string };
+/** `down`: a command that fails, the way Docker words it, between that look and the next. */
+type Restarts = { service: string; timeline: Look[]; down?: { afterLook: number; command: string } };
+
+function downCheck(dir: string, down: Restarts['down']) {
+  if (!down) return '';
+  return `if [ "$(cat '${dir}/count')" = "${down.afterLook}" ] && [[ "$cmd" == *${shQuote(down.command)}* ]]; then
+  echo 'service is not running' >&2
+  exit 1
+fi`;
+}
+
+function writeFakeSnapshots(dir: string, service: string, timeline: Look[]) {
+  mkdirSync(join(dir, 'looks'));
+  timeline.forEach((look, index) => {
+    const lines = ['worker', 'api', 'ingestor'].map((svc) => {
+      const { state = 'running', restarts = 0, id = `cid-${svc}`, start = -600 } = svc === service ? look : {};
+      const started = new Date((CLOCK_ZERO + start) * 1000).toISOString().replace('Z', '123456Z');
+      return `service=${svc} ${id} ${state} ${restarts} ${started}`;
+    });
+    writeFileSync(join(dir, 'looks', String(index + 1)), [look.only ?? lines.join('\n'), 'level=warning msg="a compose warning"', ''].join('\n'));
+  });
+  writeFileSync(join(dir, 'count'), '0');
+  writeFileSync(join(dir, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+  chmodSync(join(dir, 'sleep'), 0o755);
+  return `n=$(( $(cat '${dir}/count') + 1 )); echo "$n" > '${dir}/count'
+    echo "now=$(( ${CLOCK_ZERO} + 5 * (n - 1) ))"
+    [ "$n" -le ${timeline.length} ] || n=${timeline.length}
+    cat '${dir}/looks/'"$n"; exit 0`;
+}
+
 function runScriptWithMocks(
   script: string,
   sshRules: Array<[string, string, number, string?]>,
   extraEnv: Record<string, string> = {},
+  restarts: Restarts = { service: 'ingestor', timeline: [{}] },
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'utv2-1618-fake-bin-'));
   try {
-    writeFakeSsh(dir, sshRules);
+    writeFakeSsh(dir, sshRules, writeFakeSnapshots(dir, restarts.service, restarts.timeline), downCheck(dir, restarts.down));
     writeFakeCurl(dir, KILL_SWITCH_BOTH_ENGAGED);
-    const result = spawnSync('bash', ['-e', '-c', script], {
+    // Run the step from a file, as Actions does (`bash -e {0}`). Passing the
+    // ~13 KB script as a `-c` argument is truncated at ~8 KB by the Windows /
+    // MSYS command line, which bash then reports as a syntax error.
+    const scriptPath = join(dir, 'step.sh');
+    writeFileSync(scriptPath, script);
+    const result = spawnSync('bash', ['-e', scriptPath], {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        PATH: `${dir}:${process.env.PATH}`,
+        PATH: `${dir}${delimiter}${process.env.PATH}`,
         SYNDICATE_MACHINE_MODE: 'parked',
         ...BASE_ENV,
         ...extraEnv,
@@ -768,6 +817,10 @@ const HAPPY_PATH_SSH_RULES: Array<[string, string, number, string?]> = [
   ["docker compose exec -T ingestor printenv UNIT_TALK_INGESTOR_SCHEDULING_ENABLED", "false", 0],
   ["docker compose exec -T worker printenv UNIT_TALK_WORKER_AUTORUN", "false", 0],
   ["docker compose exec -T worker printenv UNIT_TALK_ENABLED_TARGETS", "none", 0],
+  // WORK-2026121566: the worker's card and thread settings, all off.
+  ["docker compose exec -T worker printenv UNIT_TALK_PICK_CARDS_ENABLED", "false", 0],
+  ["docker compose exec -T worker printenv UNIT_TALK_GAME_THREADS_ENABLED", "false", 0],
+  ["docker compose exec -T worker printenv UNIT_TALK_GAME_THREADS_CHANNEL_ID", "0", 0],
   ["docker ps -q --filter 'label=com.docker.compose.service=api' --filter 'status=running'", "cid-api", 0],
   ['docker inspect --format \'{{index .Config.Labels "com.docker.compose.project"}}\' \'cid-api\'', "unit-talk", 0],
   [
@@ -808,7 +861,7 @@ const HAPPY_PATH_SSH_RULES: Array<[string, string, number, string?]> = [
   ],
   [
     "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-worker'",
-    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=none",
+    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=none\\nUNIT_TALK_PICK_CARDS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_CHANNEL_ID=0",
     0,
   ],
 ];
@@ -872,7 +925,7 @@ test('EXECUTABLE: production confirm step independently rejects a docker-inspect
   // exactly the scenario an independent cross-check exists to catch.
   rules[workerEnvIdx] = [
     "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-worker'",
-    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=best-bets",
+    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=best-bets\\nUNIT_TALK_PICK_CARDS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_CHANNEL_ID=0",
     0,
   ];
   const result = runScriptWithMocks(productionConfirmScript, rules);
@@ -896,7 +949,7 @@ test('EXECUTABLE: removing UNIT_TALK_ENABLED_TARGETS from the docker-inspect loo
   const workerEnvIdx = rules.findIndex((r) => r[0].includes(".Config.Env") && r[0].includes("'cid-worker'"));
   rules[workerEnvIdx] = [
     "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-worker'",
-    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=best-bets",
+    "UNIT_TALK_WORKER_AUTORUN=false\\nUNIT_TALK_ENABLED_TARGETS=best-bets\\nUNIT_TALK_PICK_CARDS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_CHANNEL_ID=0",
     0,
   ];
   const result = runScriptWithMocks(mutatedScript, rules);
@@ -987,7 +1040,7 @@ test('UTV2-1923: human-capper mode names its one target literally, not from a se
   // `UNIT_TALK_ENABLED_TARGETS` is overridden rather than read, so a stale or
   // wrong secret cannot widen what this mode delivers to.
   const occurrences = deployWorkflowSource.match(
-    /elif \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \]; then\n(?:.*\n)*?\s*_enabled_targets="official-picks"\n\s*_dist_targets="discord:official-picks"\n\s*_human_capper_delivery=true/gu,
+    /elif \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \] \|\| \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper-data" \]; then\n(?:.*\n)*?\s*_enabled_targets="official-picks"\n\s*_dist_targets="discord:official-picks"\n\s*_human_capper_delivery=true/gu,
   );
   assert.equal(occurrences?.length, 2, 'canary and production must both pin the target');
 });
@@ -1011,7 +1064,7 @@ test('UTV2-1923: human-capper mode refuses to deploy with a SHARED official-pick
   // `discord:official-picks` is no longer the prerequisite -- it is the defect,
   // because it is the only way every capper's picks could reach one channel.
   const guards = deployWorkflowSource.match(
-    /if \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \]; then\n\s*_official_channel=/gu,
+    /if \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \] \|\| \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper-data" \]; then\n\s*_official_channel=/gu,
   );
   assert.equal(guards?.length, 2, 'canary and production must both assert the mapping');
 
@@ -1065,4 +1118,1189 @@ test('UTV2-1923: production readiness asserts the human-capper posture as tightl
     /if \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \] && \[ "\$ENABLED_TARGETS_VALUE" != "official-picks" \]; then/u,
     'the production container must be confirmed to carry exactly the one target',
   );
+});
+
+// ── WORK-2026121520: human-capper-data ──────────────────────────────────────
+//
+// Human-capper plus bounded SGO ingestion. Two properties matter most: the
+// ingestor cannot be switched on without a complete, valid budget, and turning
+// it on changes nothing about delivery. Both are proven by running the real
+// step scripts, not by matching their text.
+
+const DATA_VARS: Record<string, string> = {
+  UNIT_TALK_INGESTOR_LEAGUES: 'NBA',
+  UNIT_TALK_INGESTOR_POLL_MS: '600000',
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '50',
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: '1000',
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: '7000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '300000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: '3000000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '100000',
+};
+const DATA_LINES = [
+  ...Object.entries(DATA_VARS).map(([name, value]) => `${name}=${value}`),
+  'UNIT_TALK_SGO_BUDGET_HEADROOM=0.7',
+  'UNIT_TALK_SGO_STOP_FRACTION=0.8',
+];
+// WORK-2026121518's two storage limits: optional, and written only when set.
+const STORAGE_LINES = [
+  'UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES=40000000000',
+  'UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES=6000000000',
+];
+const FLAG_LINES = [
+  'UNIT_TALK_INGESTOR_SKIP_RESULTS=true',
+  'UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED=false',
+  'SYSTEM_PICK_SCANNER_ENABLED=false',
+  'BOARD_PICK_WRITER_ENABLED=false',
+];
+const WEBHOOK = 'https://hooks.example.test/not-a-real-hook';
+const WORKFLOW_SHA = 'a'.repeat(40);
+
+/** Runs the real verify step in human-capper-data mode, with `overrides` applied. */
+function validateDataMode(overrides: Record<string, string> = {}, options: { realPnpm?: boolean } = {}) {
+  const script = runScript(
+    workflowStep(
+      workflowJob(parseYaml(deployWorkflowSource) as WorkflowRecord, 'verify'),
+      'Validate production secret inventory',
+    ),
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'work-1520-verify-'));
+  const outputPath = join(dir, 'output.txt');
+  writeFileSync(outputPath, '');
+  writeFileSync(join(dir, 'step.sh'), script);
+  // `pnpm exec` costs about a second a call; most cases use tsx directly.
+  writeFileSync(join(dir, 'pnpm'), '#!/usr/bin/env bash\nshift\nexec "./node_modules/.bin/$1" "${@:2}"\n');
+  chmodSync(join(dir, 'pnpm'), 0o755);
+  const secrets = Object.fromEntries(
+    ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'DISCORD_BOT_TOKEN',
+      'DISCORD_CLIENT_ID', 'UNIT_TALK_BOT_API_KEY', 'UNIT_TALK_INGESTOR_API_KEY', 'SGO_API_KEY',
+      'UNIT_TALK_DEPLOY_HOST', 'UNIT_TALK_DEPLOY_SSH_KEY', 'CADDY_DOMAIN', 'UNIT_TALK_WEB_DOMAIN',
+      'UNIT_TALK_SMART_FORM_DOMAIN', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'NEXTAUTH_SECRET',
+      'ALLOWED_CAPPER_EMAILS'].map((name) => [`SECRET_${name}`, `fixture-${name}`]),
+  );
+  try {
+    const result = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
+      cwd: process.cwd(),
+      env: {
+        HOME: process.env['HOME'] ?? dir,
+        PATH: options.realPnpm ? process.env['PATH'] : `${dir}${delimiter}${process.env['PATH']}`,
+        ...secrets,
+        SECRET_SYNDICATE_MACHINE_ENABLED: 'false',
+        SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL: WEBHOOK,
+        VAR_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
+        VAR_SGO_INGESTION_ENABLED: 'true',
+        GITHUB_SHA: WORKFLOW_SHA,
+        GITHUB_OUTPUT: outputPath,
+        ...DATA_VARS,
+        ...overrides,
+      },
+      encoding: 'utf8',
+    });
+    return { status: result.status, log: `${result.stdout}${result.stderr}`, output: readFileSync(outputPath, 'utf8') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function assertRefused(overrides: Record<string, string>, reason: RegExp) {
+  const result = validateDataMode(overrides);
+  const label = JSON.stringify(overrides);
+  assert.notEqual(result.status, 0, `${label} must fail the deploy`);
+  assert.match(result.log, reason, `${label} must say why`);
+  assert.doesNotMatch(result.output, /^mode=/mu, `${label} must not emit any mode`);
+  assert.doesNotMatch(result.output, /UNIT_TALK_SGO/u, `${label} must not emit any setting`);
+}
+
+test('WORK-2026121520: the verify step resolves human-capper-data and logs the settings', () => {
+  const result = validateDataMode({}, { realPnpm: true });
+  assert.equal(result.status, 0, result.log);
+  assert.match(result.output, /^mode=human-capper-data$/mu);
+  const emitted = result.output.match(/^sgo_data_env<<SGO_DATA_ENV_END\n([\s\S]*?)\nSGO_DATA_ENV_END$/mu)?.[1];
+  assert.deepEqual(emitted?.split('\n'), DATA_LINES);
+  for (const line of DATA_LINES) assert.ok(result.log.includes(line), `${line} must be in the deploy log`);
+  assert.ok(!`${result.log}${result.output}`.includes(WEBHOOK), 'the webhook value must never be printed');
+  assert.ok(!`${result.log}${result.output}`.includes('fixture-SGO_API_KEY'), 'no key may be printed');
+});
+
+test('WORK-2026121520: the mode is off unless the variable is exactly true, and only on top of human-capper', () => {
+  for (const value of ['', 'false']) {
+    const result = validateDataMode({ VAR_SGO_INGESTION_ENABLED: value });
+    assert.equal(result.status, 0, result.log);
+    assert.match(result.output, /^mode=human-capper$/mu);
+    assert.doesNotMatch(result.output, /sgo_data_env/u);
+  }
+  for (const value of ['TRUE', 'yes', '1', ' true']) {
+    assertRefused({ VAR_SGO_INGESTION_ENABLED: value }, /must be exactly 'true', 'false' or unset/u);
+  }
+  assertRefused({ VAR_HUMAN_CAPPER_DELIVERY_ENABLED: '' }, /the base mode is 'parked'/u);
+  assertRefused(
+    { SECRET_SYNDICATE_MACHINE_ENABLED: 'true', VAR_HUMAN_CAPPER_DELIVERY_ENABLED: '' },
+    /the base mode is 'active'/u,
+  );
+  assertRefused({ VAR_PROVIDER_INGESTION_POSTURE: 'parked' }, /PROVIDER_INGESTION_POSTURE is 'parked'/u);
+});
+
+test('WORK-2026121520: results stay off unless their own variable is exactly true', () => {
+  for (const value of ['', 'false', 'TRUE', 'True', '1', 'yes', ' true', 'true ', 'collect']) {
+    const result = validateDataMode({ VAR_SGO_RESULTS_ENABLED: value });
+    assert.equal(result.status, 0, result.log);
+    assert.match(result.output, /^sgo_results=skip$/mu, JSON.stringify(value));
+    assert.equal(/::warning::UNIT_TALK_SGO_RESULTS_ENABLED/u.test(result.log), !['', 'false'].includes(value), JSON.stringify(value));
+  }
+  const on = validateDataMode({ VAR_SGO_RESULTS_ENABLED: 'true' });
+  assert.equal(on.status, 0, on.log);
+  assert.match(on.output, /^sgo_results=collect$/mu);
+  // GitHub blanks an output that contains a secret's value. SYNDICATE_MACHINE_ENABLED
+  // is such a secret, so neither word may appear in what one job hands to the next.
+  assert.doesNotMatch(on.output, /true|false/u);
+  // Outside this mode the variable does nothing at all.
+  const off = validateDataMode({ VAR_SGO_RESULTS_ENABLED: 'true', VAR_SGO_INGESTION_ENABLED: '' });
+  assert.equal(off.status, 0, off.log);
+  assert.doesNotMatch(off.output, /sgo_results/u);
+});
+
+test('WORK-2026121520: the results choice is handed from verify to canary to promote', () => {
+  const workflow = parseYaml(deployWorkflowSource) as WorkflowRecord;
+  const job = (id: string) => workflowJob(workflow, id) as { outputs?: Record<string, string>; env?: Record<string, string> };
+  assert.equal(job('verify').outputs?.['sgo_results'], '${{ steps.syndicate-mode.outputs.sgo_results }}');
+  assert.equal(job('canary').outputs?.['sgo_results'], '${{ needs.verify.outputs.sgo_results }}');
+  assert.equal(job('canary').env?.['SGO_RESULTS'], '${{ needs.verify.outputs.sgo_results }}');
+  assert.equal(job('promote').env?.['SGO_RESULTS'], '${{ needs.canary.outputs.sgo_results }}');
+});
+
+test('WORK-2026121520: every missing or invalid setting refuses the deploy', () => {
+  for (const name of Object.keys(DATA_VARS)) {
+    assertRefused({ [name]: '' }, new RegExp(name, 'u'));
+    assertRefused({ [name]: 'junk' }, new RegExp(name, 'u'));
+  }
+  for (const leagues of ['nba', 'NBA,WNBA', 'NBA,', 'NBA,NBA']) {
+    assertRefused({ UNIT_TALK_INGESTOR_LEAGUES: leagues }, /UNIT_TALK_INGESTOR_LEAGUES/u);
+  }
+  const cases: Array<[Record<string, string>, RegExp]> = [
+    [{ UNIT_TALK_INGESTOR_POLL_MS: '0' }, /UNIT_TALK_INGESTOR_POLL_MS/u],
+    [{ UNIT_TALK_INGESTOR_POLL_MS: '1.5' }, /UNIT_TALK_INGESTOR_POLL_MS/u],
+    [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: 'unlimited' }, /PER_HOUR must be a positive whole number/u],
+    [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '1001' }, /PER_MINUTE must not exceed the hourly/u],
+    [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: '7001' }, /REQUESTS_PER_HOUR must not exceed the daily/u],
+    [{ UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '3000001' }, /OBJECTS_PER_HOUR must not exceed the daily/u],
+    [{ UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '142' }, /monthly object limit times the headroom/u],
+    [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '2' }, /request limit times the headroom/u],
+    [{ UNIT_TALK_SGO_BUDGET_HEADROOM: '0.8' }, /must be below UNIT_TALK_SGO_STOP_FRACTION \(0\.8\)/u],
+    [{ UNIT_TALK_SGO_STOP_FRACTION: '0.7' }, /\(0\.7\) must be below/u],
+    [{ UNIT_TALK_SGO_BUDGET_HEADROOM: '0' }, /UNIT_TALK_SGO_BUDGET_HEADROOM must be above 0/u],
+    [{ UNIT_TALK_SGO_STOP_FRACTION: '0.81' }, /UNIT_TALK_SGO_STOP_FRACTION must be above 0/u],
+    [{ UNIT_TALK_SGO_STOP_CLEAR_ID: 'a b' }, /UNIT_TALK_SGO_STOP_CLEAR_ID/u],
+    [{ UNIT_TALK_SGO_STOP_CLEAR_ID: 'a\nUNIT_TALK_ENABLED_TARGETS=best-bets' }, /UNIT_TALK_SGO_STOP_CLEAR_ID/u],
+    [{ SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ' ' }, /UNIT_TALK_OPS_ALERT_WEBHOOK_URL is missing/u],
+  ];
+  for (const [overrides, reason] of cases) assertRefused(overrides, reason);
+});
+
+test('WORK-2026121520: unlimited windows, set shares and a clear id are passed through', () => {
+  const result = validateDataMode({
+    UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: 'unlimited',
+    UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: 'unlimited',
+    UNIT_TALK_SGO_BUDGET_HEADROOM: '0.5',
+    UNIT_TALK_SGO_STOP_FRACTION: '0.6',
+    UNIT_TALK_SGO_STOP_CLEAR_ID: '11111111-2222-3333-4444-555555555555',
+    UNIT_TALK_INGESTOR_LEAGUES: 'NBA, NHL',
+  });
+  assert.equal(result.status, 0, result.log);
+  for (const line of [
+    'UNIT_TALK_INGESTOR_LEAGUES=NBA,NHL',
+    'UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE=unlimited',
+    'UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH=unlimited',
+    'UNIT_TALK_SGO_BUDGET_HEADROOM=0.5',
+    'UNIT_TALK_SGO_STOP_FRACTION=0.6',
+    'UNIT_TALK_SGO_STOP_CLEAR_ID=11111111-2222-3333-4444-555555555555',
+  ]) assert.ok(result.output.split('\n').includes(line), line);
+});
+
+test('WORK-2026121520: each storage limit is optional, passed through when valid, and refuses the deploy when not', () => {
+  const [total, daily] = STORAGE_LINES.map((line) => line.split('=')) as [[string, string], [string, string]];
+  const settings = (result: ReturnType<typeof validateDataMode>) =>
+    result.output.split('\n').filter((line) => line.includes('_BYTES='));
+  assert.deepEqual(settings(validateDataMode({ [total[0]]: '', [daily[0]]: ' ' })), [], 'unset keeps the ingestor defaults');
+  assert.deepEqual(settings(validateDataMode({ [daily[0]]: daily[1] })), [STORAGE_LINES[1]]);
+  const both = validateDataMode(Object.fromEntries([total, daily]));
+  assert.equal(both.status, 0, both.log);
+  assert.deepEqual(settings(both), STORAGE_LINES);
+  for (const [name, ceiling] of [[total[0], '45000000000'], [daily[0], '6000000000']] as const) {
+    assert.equal(validateDataMode({ [name]: ceiling }).status, 0, `${name} accepts its maximum`);
+    for (const bad of [String(Number(ceiling) + 1), '0', '-1', '1.5', '1e9', '01', '4,000', '4_000', '4GB', `1\nUNIT_TALK_ENABLED_TARGETS=best-bets`]) {
+      assertRefused({ [name]: bad }, new RegExp(`${name} must be`, 'u'));
+    }
+  }
+});
+
+test('WORK-2026121520: an image tag that is not the workflow commit is refused', () => {
+  for (const tag of ['b'.repeat(40), 'v1.2.3', 'latest', 'aaaaaaa']) {
+    assertRefused({ REQUESTED_IMAGE_TAG: tag }, /image_tag must be empty or this workflow's own commit/u);
+  }
+  assert.equal(validateDataMode({ REQUESTED_IMAGE_TAG: WORKFLOW_SHA }).status, 0);
+  // Images are built from the workflow commit, so an old commit can only arrive
+  // by running an old checkout. This proves the guard each such checkout lacks.
+  const dir = mkdtempSync(join(tmpdir(), 'work-1520-old-'));
+  try {
+    const guard = deployWorkflowSource.match(/if ! (grep -q 'env\\\.UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED' (\S+)); then/u);
+    assert.ok(guard, 'the retention guard check must exist');
+    assert.equal(spawnSync('bash', ['-c', guard[1]!], { cwd: process.cwd() }).status, 0);
+    writeFileSync(join(dir, 'old.ts'), 'runHistoryRetention();\n');
+    assert.equal(spawnSync('bash', ['-c', guard[1]!.replace(guard[2]!, 'old.ts')], { cwd: dir }).status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Runs a job's real env writer and returns the .env.production it would send. */
+function writeProductionEnv(jobId: string, mode: string, overrides: Record<string, string> = {}) {
+  const script = runScript(
+    workflowStep(workflowJob(parseYaml(deployWorkflowSource) as WorkflowRecord, jobId), 'Write .env.production to server'),
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'work-1520-env-'));
+  try {
+    writeFileSync(join(dir, 'ssh'), `#!/usr/bin/env bash\ncat > ${shQuote(join(dir, 'sent'))}\n`);
+    chmodSync(join(dir, 'ssh'), 0o755);
+    writeFileSync(join(dir, 'sent'), '');
+    writeFileSync(join(dir, 'step.sh'), script);
+    const result = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
+      cwd: process.cwd(),
+      env: {
+        PATH: `${dir}${delimiter}${process.env['PATH']}`,
+        ...BASE_ENV,
+        NEXTAUTH_SECRET: 'nextauth',
+        // Hostile on purpose: neither delivery mode may read these two.
+        UNIT_TALK_ENABLED_TARGETS: 'best-bets,trader-insights,exclusive-insights',
+        UNIT_TALK_DISTRIBUTION_TARGETS: 'discord:123456789012345678',
+        UNIT_TALK_OPS_ALERT_WEBHOOK_URL: WEBHOOK,
+        SYNDICATE_MACHINE_MODE: mode,
+        ...overrides,
+      },
+      encoding: 'utf8',
+    });
+    return {
+      status: result.status,
+      log: `${result.stdout}${result.stderr}`,
+      lines: readFileSync(join(dir, 'sent'), 'utf8').split('\n').filter(Boolean),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const SGO_DATA_ENV = DATA_LINES.join('\n');
+
+for (const jobId of ['canary', 'promote']) {
+  test(`WORK-2026121520 ${jobId}: data mode differs from human-capper only by ingestion settings, so delivery is identical`, () => {
+    const humanCapper = writeProductionEnv(jobId, 'human-capper');
+    const data = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV });
+    assert.equal(humanCapper.status, 0, humanCapper.log);
+    assert.equal(data.status, 0, data.log);
+
+    // Exact on purpose: any other changed or added line, such as a target, a
+    // channel map or a delivery flag, fails here.
+    assert.deepEqual(data.lines.filter((line) => !humanCapper.lines.includes(line)), [
+      'UNIT_TALK_INGESTOR_AUTORUN=true', ...DATA_LINES, ...FLAG_LINES,
+    ]);
+    assert.deepEqual(humanCapper.lines.filter((line) => !data.lines.includes(line)), [
+      'UNIT_TALK_INGESTOR_AUTORUN=false',
+    ]);
+    const names = data.lines.map((line) => line.split('=')[0]);
+    assert.equal(new Set(names).size, names.length, 'no variable may be written twice');
+    for (const line of [
+      'SYNDICATE_MACHINE_ENABLED=false',
+      'UNIT_TALK_INGESTOR_SCHEDULING_ENABLED=false',
+      'UNIT_TALK_ENABLED_TARGETS=official-picks',
+      'UNIT_TALK_DISTRIBUTION_TARGETS=discord:official-picks',
+    ]) assert.ok(data.lines.includes(line), line);
+    assert.ok(!names.includes('UNIT_TALK_SGO_INGESTION_ENABLED'), 'the deploy switch must not reach a container');
+    assert.ok(!names.includes('UNIT_TALK_PROVIDER_OFFER_STAGING_MODE'));
+  });
+
+  test(`WORK-2026121520 ${jobId}: storage limits reach the file when set, and nothing else changes`, () => {
+    const without = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV });
+    const withLimits = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV: [...DATA_LINES, ...STORAGE_LINES].join('\n') });
+    assert.equal(withLimits.status, 0, withLimits.log);
+    assert.deepEqual(withLimits.lines.filter((line) => !without.lines.includes(line)), STORAGE_LINES);
+    assert.deepEqual(without.lines.filter((line) => !withLimits.lines.includes(line)), []);
+  });
+
+  test(`WORK-2026121520 ${jobId}: only the exact word collect turns results on, and turning them off again leaves nothing behind`, () => {
+    const off = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV });
+    for (const value of ['', 'skip', 'true', 'COLLECT', ' collect', 'junk']) {
+      const result = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV, SGO_RESULTS: value });
+      assert.equal(result.status, 0, result.log);
+      assert.deepEqual(result.lines, off.lines, JSON.stringify(value));
+    }
+    assert.ok(off.lines.includes('UNIT_TALK_INGESTOR_SKIP_RESULTS=true'));
+    const on = writeProductionEnv(jobId, 'human-capper-data', { SGO_DATA_ENV, SGO_RESULTS: 'collect' });
+    assert.deepEqual(on.lines.filter((line) => !off.lines.includes(line)), ['UNIT_TALK_INGESTOR_SKIP_RESULTS=false']);
+    assert.deepEqual(off.lines.filter((line) => !on.lines.includes(line)), ['UNIT_TALK_INGESTOR_SKIP_RESULTS=true']);
+  });
+
+  test(`WORK-2026121520 ${jobId}: the other three modes ignore the data settings completely`, () => {
+    for (const mode of ['parked', 'human-capper', 'active']) {
+      const plain = writeProductionEnv(jobId, mode);
+      const withData = writeProductionEnv(jobId, mode, { SGO_DATA_ENV, SGO_RESULTS: 'collect' });
+      assert.equal(plain.status, 0, plain.log);
+      assert.deepEqual(withData.lines, plain.lines);
+      assert.equal(plain.lines.some((line) => /SGO_MAX|INGESTOR_LEAGUES|SKIP_RESULTS|RETENTION|SCANNER|PICK_WRITER/u.test(line)), false);
+    }
+  });
+
+  test(`WORK-2026121520 ${jobId}: data mode refuses a smuggled, missing or unmapped setting`, () => {
+    const refusals: Array<[Record<string, string>, RegExp]> = [
+      [{}, /UNIT_TALK_INGESTOR_LEAGUES is missing/u],
+      [{ SGO_DATA_ENV: `${SGO_DATA_ENV}\nUNIT_TALK_ENABLED_TARGETS=best-bets` }, /Unexpected line/u],
+      [{ SGO_DATA_ENV: `${SGO_DATA_ENV}\nUNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED=true` }, /Unexpected line/u],
+      [{ SGO_DATA_ENV, UNIT_TALK_OPS_ALERT_WEBHOOK_URL: '' }, /UNIT_TALK_OPS_ALERT_WEBHOOK_URL is empty/u],
+      [{ SGO_DATA_ENV, UNIT_TALK_DISCORD_TARGET_MAP: '{"discord:official-picks":"1"}' }, /must not be shared-mapped/u],
+    ];
+    for (const line of DATA_LINES) {
+      const name = line.split('=')[0]!;
+      refusals.push([{ SGO_DATA_ENV: DATA_LINES.filter((other) => other !== line).join('\n') }, new RegExp(`${name} is missing`, 'u')]);
+    }
+    for (const [overrides, reason] of refusals) {
+      const result = writeProductionEnv(jobId, 'human-capper-data', overrides);
+      assert.notEqual(result.status, 0, `${reason} must refuse`);
+      assert.match(result.log, reason);
+      assert.deepEqual(result.lines, [], 'nothing may reach the server');
+    }
+    assert.notEqual(writeProductionEnv(jobId, 'human-capper-dat', { SGO_DATA_ENV }).status, 0, 'an unknown mode must fail');
+  });
+}
+
+const DATA_CONTAINER_ENV: Record<'api' | 'ingestor' | 'worker', Record<string, string>> = {
+  api: {
+    SYNDICATE_MACHINE_ENABLED: 'false',
+    SYSTEM_PICK_SCANNER_ENABLED: 'false',
+    BOARD_PICK_WRITER_ENABLED: 'false',
+    UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
+  },
+  ingestor: {
+    UNIT_TALK_INGESTOR_AUTORUN: 'true',
+    UNIT_TALK_INGESTOR_SCHEDULING_ENABLED: 'false',
+    UNIT_TALK_INGESTOR_SKIP_RESULTS: 'true',
+    UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED: 'false',
+    ...Object.fromEntries([...DATA_LINES, ...STORAGE_LINES].map((line) => line.split('=') as [string, string])),
+  },
+  worker: {
+    UNIT_TALK_WORKER_AUTORUN: 'true',
+    UNIT_TALK_ENABLED_TARGETS: 'official-picks',
+    UNIT_TALK_DISTRIBUTION_TARGETS: 'discord:official-picks',
+    UNIT_TALK_PICK_CARDS_ENABLED: 'false',
+    UNIT_TALK_GAME_THREADS_ENABLED: 'false',
+    UNIT_TALK_GAME_THREADS_CHANNEL_ID: '0',
+  },
+};
+
+function confirmDataMode(wrong?: { service: string; name: string; value: string; via: 'exec' | 'inspect' | 'both' }, results = 'skip', restarts?: Restarts) {
+  const value = (service: string, name: string, right: string, via: string) =>
+    wrong && wrong.service === service && wrong.name === name && (wrong.via === via || wrong.via === 'both') ? wrong.value : right;
+  const rules: Array<[string, string, number, string?]> = [];
+  for (const [service, env] of Object.entries(DATA_CONTAINER_ENV)) {
+    for (const [name, right] of Object.entries(env)) {
+      rules.push([`docker compose exec -T ${service} printenv ${name}`, value(service, name, right, 'exec'), 0]);
+    }
+    rules.push([
+      `docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-${service}'`,
+      Object.entries(env).map(([name, right]) => `${name}=${value(service, name, right, 'inspect')}`).join('\\n'),
+      0,
+    ]);
+  }
+  return runScriptWithMocks(productionConfirmScript, [...rules, ...HAPPY_PATH_SSH_RULES], {
+    SYNDICATE_MACHINE_MODE: 'human-capper-data',
+    SGO_DATA_ENV: [...DATA_LINES, ...STORAGE_LINES].join('\n'),
+    SGO_RESULTS: results,
+  }, restarts);
+}
+
+test('EXECUTABLE WORK-2026121520: production readiness passes on the exact data-mode settings', () => {
+  const result = confirmDataMode();
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /"mode":"human-capper-data"/u);
+});
+
+test('EXECUTABLE WORK-2026121520: production readiness requires results off, or on only when asked for', () => {
+  const on = { service: 'ingestor', name: 'UNIT_TALK_INGESTOR_SKIP_RESULTS', value: 'false', via: 'both' } as const;
+  assert.equal(confirmDataMode(on, 'collect').status, 0, 'results on, as asked');
+  for (const results of ['skip', '', 'junk']) {
+    assert.equal(confirmDataMode(undefined, results).status, 0, `${JSON.stringify(results)} means off`);
+    assert.notEqual(confirmDataMode(on, results).status, 0, `${JSON.stringify(results)} must refuse a container with results on`);
+  }
+  assert.notEqual(confirmDataMode(undefined, 'collect').status, 0, 'a container still off is not what was asked for');
+});
+
+test('EXECUTABLE WORK-2026121520: production readiness fails on every single wrong value, by either reading', () => {
+  for (const [service, env] of Object.entries(DATA_CONTAINER_ENV)) {
+    for (const [name, right] of Object.entries(env)) {
+      const value = right === 'true' ? 'false' : right === 'false' ? 'true' : `${right}9`;
+      for (const via of ['exec', 'inspect'] as const) {
+        const result = confirmDataMode({ service, name, value, via });
+        assert.notEqual(result.status, 0, `${service} ${name}=${value} seen by ${via} must fail readiness`);
+        assert.match(`${result.stdout}${result.stderr}`, new RegExp(name, 'u'));
+      }
+    }
+  }
+});
+
+test('WORK-2026121520: with data-mode settings loaded, the ingestor asks for no results and starts no grading, but keeps SGO team ids', () => {
+  for (const [results, skips] of [['skip', true], ['collect', false]] as const) {
+    const { lines } = writeProductionEnv('promote', 'human-capper-data', { SGO_DATA_ENV, SGO_RESULTS: results });
+    const child = spawnSync('node', ['--import', 'tsx', '--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { mkdtempSync, rmSync } from 'node:fs';
+      import { tmpdir } from 'node:os';
+      import { join } from 'node:path';
+      import { createInMemoryIngestorRepositoryBundle } from './packages/db/src/index.ts';
+      import { runIngestorCycles } from './apps/ingestor/src/ingestor-runner.ts';
+      const skipResults = process.env.UNIT_TALK_INGESTOR_SKIP_RESULTS === 'true';
+      const repositories = createInMemoryIngestorRepositoryBundle();
+      const startsAt = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+      const team = (id, long) => ({ teamID: id, names: { long } });
+      const event = {
+        eventID: 'evt-1520', leagueID: 'NBA', sportID: 'BASKETBALL', status: { startsAt, started: true, live: true },
+        teams: { home: team('HOME_NBA', 'Hosts'), away: team('AWAY_NBA', 'Visitors') },
+        players: {}, odds: {},
+      };
+      const urls = [];
+      let gradingRuns = 0;
+      const spoolDir = mkdtempSync(join(tmpdir(), 'work-1520-spool-'));
+      const [cycle] = await runIngestorCycles({
+        repositories, leagues: ['NBA'], apiKey: 'test-key', apiUrl: 'http://127.0.0.1:9', ingestorApiKey: 'k',
+        maxCycles: 1, sleep: async () => {}, skipResults,
+        providerPayloadArchivePolicy: { mode: 'fail_closed', spoolDir },
+        triggerGradingRun: async () => { gradingRuns += 1; },
+        fetchImpl: async (input) => {
+          urls.push(String(input));
+          return new Response(JSON.stringify({ data: [event] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        },
+      });
+      rmSync(spoolDir, { recursive: true, force: true });
+      assert.equal(cycle.results[0]?.status, 'succeeded');
+      const askedForResults = urls.some((url) => new URL(url).searchParams.get('finalized') === 'true');
+      const stored = await repositories.events.findByExternalId('evt-1520');
+      assert.equal(stored?.metadata?.home_team_external_id, 'HOME_NBA');
+      assert.equal(stored?.metadata?.away_team_external_id, 'AWAY_NBA');
+      process.stdout.write('RESULT ' + JSON.stringify({ requests: urls.length > 0, askedForResults, gradingRuns }));
+    `], {
+      cwd: process.cwd(),
+      env: {
+        PATH: process.env['PATH'],
+        HOME: process.env['HOME'],
+        ...Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])),
+        // Never a real host, whatever the fixture says.
+        SUPABASE_URL: 'http://127.0.0.1:9',
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(child.status, 0, `${child.stdout}${child.stderr}`);
+    assert.deepEqual(JSON.parse(child.stdout.split('RESULT ')[1] ?? 'null'), {
+      requests: true, askedForResults: !skips, gradingRuns: skips ? 0 : 1,
+    }, results);
+  }
+  // The setting above is read the same way by the real entry point.
+  assert.match(
+    readFileSync(resolve(process.cwd(), 'apps/ingestor/src/index.ts'), 'utf8'),
+    /const skipResults = env\.UNIT_TALK_INGESTOR_SKIP_RESULTS === 'true';/u,
+  );
+});
+
+// ── Neither delivery switch can be turned on by this mode ───────────────────
+//
+// The two live switches are rows in `delivery_kill_switch`: `official-picks`
+// (member posts) and `human-capper-recaps` (recaps). An environment file cannot
+// change a row, so what must hold is that (a) nothing the deploy runs writes to
+// that table, and (b) with this mode's exact environment loaded, the real worker
+// and the real recap gate still stop unless the rows themselves say released.
+
+test('WORK-2026121520: no deploy, rollback or alert command writes a delivery switch', () => {
+  for (const file of ['.github/workflows/deploy.yml', 'deploy/rollback.sh', '.github/workflows/ingestor-staleness-alert.yml']) {
+    const commands = readFileSync(resolve(process.cwd(), file), 'utf8')
+      .replace(/\\\r?\n\s*/gu, ' ')
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'));
+    assert.equal(commands.some((line) => /kill-switch\b.*(curl|fetch)|\/api\/kill-switch|setKilled/u.test(line)), false, file);
+    const touching = commands.filter((line) => line.includes('delivery_kill_switch') && !line.includes('echo '));
+    assert.equal(touching.length, file.endsWith('deploy.yml') ? 1 : 0, `${file}: ${touching.join('\n')}`);
+    for (const line of touching) {
+      assert.match(line, /\$\(curl -sS --max-time 15 /u);
+      assert.doesNotMatch(line, /(^|\s)(-X|--request|-d|--data\S*|--json|-T|-F|--upload-file)(\s|=|$)/u, 'the only access must be a plain read');
+    }
+  }
+});
+
+test('WORK-2026121520: with data-mode settings loaded, both delivery switches still decide, and default to stopped', async () => {
+  const { lines } = writeProductionEnv('promote', 'human-capper-data', { SGO_DATA_ENV });
+  const child = spawnSync('node', ['--import', 'tsx', '--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { createInMemoryRepositoryBundle, DatabaseDeliveryKillSwitchRepository } from './packages/db/src/index.ts';
+    import { runWorkerCycles } from './apps/worker/src/runner.ts';
+    import { isHumanCapperRecapStopped } from './apps/api/src/human-capper-recap-gate.ts';
+    const RECAPS = 'human-capper-recaps', POSTS = 'official-picks';
+    let sends = 0;
+    const post = async (repositories) => (await runWorkerCycles({
+      repositories, workerId: 'w', targets: process.env.UNIT_TALK_DISTRIBUTION_TARGETS.split(','), maxCycles: 1,
+      persistenceMode: 'in_memory', workerHeartbeatIntervalMs: 0, autoRecoveryEnabled: false, sleep: async () => {},
+      deliver: async () => { sends += 1; throw new Error('must not send'); },
+    }))[0].results[0].status;
+    const set = (repositories, target, killed) => repositories.killSwitch.setKilled({ target, killed, actor: 't', reason: 't' });
+
+    const fresh = createInMemoryRepositoryBundle();
+    assert.equal(await post(fresh), 'kill-switch-engaged', 'no row: posts stopped');
+    assert.equal(await isHumanCapperRecapStopped(fresh), true, 'no row: recaps stopped');
+    await set(fresh, POSTS, true); await set(fresh, RECAPS, true);
+    assert.equal(await post(fresh), 'kill-switch-engaged');
+    assert.equal(await isHumanCapperRecapStopped(fresh), true);
+    // Each switch alone releases nothing about the other.
+    await set(fresh, RECAPS, false);
+    assert.equal(await post(fresh), 'kill-switch-engaged');
+    assert.equal(await isHumanCapperRecapStopped(fresh), true);
+    await set(fresh, RECAPS, true); await set(fresh, POSTS, false);
+    assert.notEqual(await post(fresh), 'kill-switch-engaged', 'control: only the row releases posts');
+    assert.equal(await isHumanCapperRecapStopped(fresh), true);
+    await set(fresh, RECAPS, false);
+    assert.equal(await isHumanCapperRecapStopped(fresh), false, 'control: only the rows release recaps');
+    assert.equal(sends, 0);
+
+    // The production repository, against a fake server: anything but an explicit
+    // released row is stopped, and the only request it makes is a read.
+    const methods = new Set();
+    let reply;
+    globalThis.fetch = async (_url, init) => { methods.add(init?.method ?? 'GET'); return reply(); };
+    const json = (status, body) => () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const live = new DatabaseDeliveryKillSwitchRepository({ url: 'http://127.0.0.1:9', key: 'k', role: 'service_role' });
+    for (const target of [POSTS, RECAPS]) {
+      for (const stopped of [json(200, []), json(200, [{ killed: true }]), json(500, { message: 'down' })]) {
+        reply = stopped;
+        assert.equal(await live.isKilled(target), true, target);
+      }
+      reply = json(200, [{ killed: false }]);
+      assert.equal(await live.isKilled(target), false, 'control: the row is what decides');
+    }
+    assert.deepEqual([...methods], ['GET']);
+    process.stdout.write('SWITCHES HOLD');
+  `], {
+    cwd: process.cwd(),
+    env: {
+      PATH: process.env['PATH'],
+      HOME: process.env['HOME'],
+      ...Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])),
+      // Never a real host, whatever the fixture says.
+      SUPABASE_URL: 'http://127.0.0.1:9',
+    },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, `${child.stdout}${child.stderr}`);
+  assert.match(child.stdout, /SWITCHES HOLD$/u);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121551 — one restart passes, a crash loop fails
+// ---------------------------------------------------------------------------
+
+const gap = (restarts: number): Look => ({ state: 'restarting', restarts });
+const times = (n: number, look: Look): Look[] => Array.from({ length: n }, () => look);
+
+function confirmWith(service: string, timeline: Look[], rules = HAPPY_PATH_SSH_RULES, script = productionConfirmScript) {
+  return runScriptWithMocks(script, rules, {}, { service, timeline });
+}
+const CONFIRMED = /syndicate_machine_mode\.confirmed/g;
+const wrongValue = (name: string) =>
+  HAPPY_PATH_SSH_RULES.map((rule) =>
+    rule[0].includes('printenv ' + name) ? ([rule[0], 'true', 0] as [string, string, number]) : rule,
+  );
+
+test('WORK-2026121551: settled containers are read once, with no wait', () => {
+  const result = confirmWith('ingestor', [{}]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.stdout.match(CONFIRMED)?.length, 1);
+  assert.doesNotMatch(result.stdout, /once more/);
+});
+
+for (const service of ['api', 'ingestor', 'worker']) {
+  test('WORK-2026121551: one restart before the read passes: ' + service, () => {
+    const result = confirmWith(service, [gap(0), gap(0), { restarts: 1, start: 10 }]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(result.stdout.match(CONFIRMED)?.length, 1);
+  });
+
+  test('WORK-2026121551: a crash loop fails before any setting is read: ' + service, () => {
+    const fast = Array.from({ length: 60 }, (_, i) => (i % 2 ? gap(i) : { restarts: i, start: 5 * i - 1 }));
+    const slow = Array.from({ length: 60 }, (_, i) => ({ restarts: Math.floor(i / 8), start: 40 * Math.floor(i / 8) }));
+    for (const timeline of [fast, slow]) {
+      const result = confirmWith(service, timeline);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.ok(result.stdout.includes('::error::Production ' + service + ' is restarting repeatedly: 2 restarts'), result.stdout);
+      assert.doesNotMatch(result.stdout, CONFIRMED);
+    }
+  });
+}
+
+test('WORK-2026121551: a container is settled 60 seconds after its start, not before', () => {
+  // Started at second 5. Look 12 is at second 55 (50 seconds up), look 14 at 65 (60 up).
+  const young: Look = { restarts: 1, start: 5 };
+  assert.equal(confirmWith('ingestor', [...times(14, young), { state: 'exited' }]).status, 1, 'it stopped right after the read began');
+  const atSixty = confirmWith('ingestor', [...times(15, young), { state: 'exited' }]);
+  assert.equal(atSixty.status, 0, atSixty.stdout);
+  const early = confirmWith('ingestor', [...times(13, young), { state: 'exited' }]);
+  assert.equal(early.status, 1);
+  assert.doesNotMatch(early.stdout, CONFIRMED);
+});
+
+test('WORK-2026121551: a container that never runs fails within 3 minutes', () => {
+  for (const state of ['exited', 'created', 'restarting', 'paused']) {
+    const result = confirmWith('ingestor', [{ state }]);
+    assert.equal(result.status, 1, state);
+    assert.match(result.stdout, /::error::Production services did not stay up for 60 seconds within 3 minutes: ingestor is/);
+    assert.doesNotMatch(result.stdout, CONFIRMED);
+  }
+  // Look 37 is the last one, 3 minutes in.
+  assert.equal(confirmWith('ingestor', [...times(37, { state: 'created' }), {}]).status, 1);
+  assert.equal(confirmWith('ingestor', [...times(36, { state: 'created' }), {}]).status, 0);
+});
+
+test('WORK-2026121551: an unreadable or incomplete container list never counts as settled', () => {
+  for (const only of ['permission denied', 'service=api cid-api running 0 2020-01-01T00:00:00Z']) {
+    const result = confirmWith('ingestor', [{ only }]);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /list of production containers is incomplete/);
+  }
+  assert.equal(confirmWith('ingestor', [{ only: 'connection reset' }, {}]).status, 0, 'one failed look is only a hiccup');
+});
+
+test('WORK-2026121551: one restart during the read is read once more, and that answer is final', () => {
+  const restart = [{}, gap(0), { restarts: 1, start: 12 }];
+  const pass = confirmWith('ingestor', restart);
+  assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+  assert.equal(pass.stdout.match(CONFIRMED)?.length, 2);
+
+  const fail = confirmWith('ingestor', restart, wrongValue('UNIT_TALK_INGESTOR_AUTORUN'));
+  assert.equal(fail.status, 1);
+  assert.equal(fail.stdout.match(/UNIT_TALK_INGESTOR_AUTORUN readiness RED/g)?.length, 2);
+});
+
+test('WORK-2026121551: a restart that is over by the second look is still noticed', () => {
+  const result = confirmWith('worker', [{}, { restarts: 1, start: 3 }]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /once more/);
+  // Started again without Docker counting it: the start time alone must show it.
+  assert.match(confirmWith('worker', [{}, { start: 3 }]).stdout, /once more/);
+});
+
+test('WORK-2026121551: a second restart, during the second read, fails', () => {
+  const result = confirmWith('ingestor', [{}, ...times(13, { restarts: 1, start: 3 }), { restarts: 2, start: 66 }]);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /restarted again while its settings were read/);
+});
+
+test('WORK-2026121551: a replaced container fails', () => {
+  const result = confirmWith('worker', [{}, { id: 'cid-other', start: 3 }]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /::error::The production worker container was replaced while this step ran/);
+});
+
+test('WORK-2026121551: a wrong value from a running container fails at once', () => {
+  const result = confirmWith('ingestor', [{}], wrongValue('UNIT_TALK_WORKER_AUTORUN'));
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout.match(/UNIT_TALK_WORKER_AUTORUN readiness RED/g)?.length, 1);
+  assert.doesNotMatch(result.stdout, /once more/);
+});
+
+test('WORK-2026121551: the look covers exactly the containers this step reads', () => {
+  assert.ok(productionConfirmScript.includes(SNAPSHOT_COMMAND));
+});
+
+test('WORK-2026121551: a container that is down at the look after the reads gets one more pass', () => {
+  // Docker hasn't counted the restart yet: the count is still 0 while it is down.
+  for (const state of ['restarting', 'exited']) {
+    const back = confirmWith('ingestor', [{}, { state }, { restarts: 1, start: 8 }]);
+    assert.equal(back.status, 0, back.stdout + back.stderr);
+    assert.equal(back.stdout.match(CONFIRMED)?.length, 2);
+
+    const downTwice = confirmWith('ingestor', [{}, { state }, {}, { state }]);
+    assert.equal(downTwice.status, 1, 'down at the look after the second read');
+    assert.match(downTwice.stdout, /restarted again while its settings were read/);
+  }
+});
+
+test('WORK-2026121551: a read that fails because its container is down gets one more pass', () => {
+  for (const [service, command] of [
+    ['api', 'exec -T api printenv SYNDICATE_MACHINE_ENABLED'],
+    ['ingestor', 'exec -T ingestor printenv UNIT_TALK_INGESTOR_SCHEDULING_ENABLED'],
+    ['worker', 'exec -T worker printenv UNIT_TALK_ENABLED_TARGETS'],
+    ['ingestor', "docker inspect --format '{{.Config.Image}}' 'cid-ingestor'"],
+  ] as const) {
+    // Still down at the look after the failed read, with the old restart count.
+    const result = runScriptWithMocks(productionConfirmScript, HAPPY_PATH_SSH_RULES, {}, {
+      service,
+      timeline: [{}, gap(0), { restarts: 1, start: 8 }],
+      down: { afterLook: 1, command },
+    });
+    assert.equal(result.status, 0, command + result.stdout + result.stderr);
+    assert.equal(result.stdout.match(CONFIRMED)?.length, 1);
+    assert.match(result.stdout, /once more/);
+
+    // Down again in the second pass: final.
+    const again = runScriptWithMocks(productionConfirmScript, HAPPY_PATH_SSH_RULES, {}, {
+      service,
+      timeline: [{}, gap(0), {}, gap(0)],
+      down: { afterLook: 1, command },
+    });
+    assert.equal(again.status, 1, command);
+  }
+  // The container runs and never restarted, but the read fails: no second pass.
+  const missing = runScriptWithMocks(productionConfirmScript, HAPPY_PATH_SSH_RULES, {}, {
+    service: 'ingestor',
+    timeline: [{}],
+    down: { afterLook: 1, command: 'exec -T ingestor printenv UNIT_TALK_INGESTOR_AUTORUN' },
+  });
+  assert.equal(missing.status, 1);
+  assert.doesNotMatch(missing.stdout, /once more/);
+});
+
+const HUMAN_CAPPER_RULES = HAPPY_PATH_SSH_RULES.map(([match, stdout, code, stderr]) => {
+  if (match.includes('printenv UNIT_TALK_WORKER_AUTORUN')) return [match, 'true', 0];
+  if (match.includes('printenv UNIT_TALK_ENABLED_TARGETS')) return [match, 'official-picks', 0];
+  if (match.includes('.Config.Env') && match.includes("'cid-worker'"))
+    return [match, 'UNIT_TALK_WORKER_AUTORUN=true\\nUNIT_TALK_ENABLED_TARGETS=official-picks\\nUNIT_TALK_PICK_CARDS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_ENABLED=false\\nUNIT_TALK_GAME_THREADS_CHANNEL_ID=0', 0];
+  return stderr === undefined ? [match, stdout, code] : [match, stdout, code, stderr];
+}) as Array<[string, string, number, string?]>;
+
+const confirmHumanCapper = (restarts: Restarts) =>
+  runScriptWithMocks(productionConfirmScript, HUMAN_CAPPER_RULES, { SYNDICATE_MACHINE_MODE: 'human-capper' }, restarts);
+const confirmData = (restarts: Restarts) => confirmDataMode(undefined, 'skip', restarts);
+
+for (const [mode, confirm, lastRead] of [
+  ['human-capper', confirmHumanCapper, 'exec -T worker printenv UNIT_TALK_ENABLED_TARGETS'],
+  ['human-capper-data', confirmData, 'exec -T ingestor printenv UNIT_TALK_INGESTOR_SKIP_RESULTS'],
+] as const) {
+  test('WORK-2026121551: one restart passes and a crash loop fails in mode ' + mode, () => {
+    const service = lastRead.includes('worker') ? 'worker' : 'ingestor';
+    const steady = confirm({ service, timeline: [{}] });
+    assert.equal(steady.status, 0, steady.stdout + steady.stderr);
+    assert.ok(steady.stdout.includes('"mode":"' + mode + '"'));
+
+    const back = { restarts: 1, start: 8 };
+    for (const restarts of [
+      { service, timeline: [gap(0), back] },
+      { service, timeline: [{}, gap(0), back] },
+      { service, timeline: [{}, gap(0), back], down: { afterLook: 1, command: lastRead } },
+    ]) {
+      const result = confirm(restarts);
+      assert.equal(result.status, 0, JSON.stringify(restarts) + result.stdout + result.stderr);
+    }
+    const loop = confirm({ service, timeline: [gap(0), { restarts: 1, start: 6 }, gap(1), { restarts: 2, start: 16 }] });
+    assert.equal(loop.status, 1);
+    assert.doesNotMatch(loop.stdout, CONFIRMED);
+  });
+}
+
+test('WORK-2026121551: a read that answers correctly but ends in an error still fails', () => {
+  const rules = HAPPY_PATH_SSH_RULES.map(([match, stdout, code, stderr]) =>
+    [match, stdout, match === '.unit-talk-release' ? 1 : code, ...(stderr === undefined ? [] : [stderr])]) as typeof HAPPY_PATH_SSH_RULES;
+  const result = runScriptWithMocks(productionConfirmScript, rules);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, CONFIRMED);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121566: the worker's pick card and game thread switches. Each is off
+// unless its GitHub variable is exactly 'true'; threads also need a valid channel
+// id, which is a secret and is never printed.
+// ---------------------------------------------------------------------------
+
+type Rule = [string, string, number, string?];
+const CARDS = 'UNIT_TALK_PICK_CARDS_ENABLED';
+const THREADS = 'UNIT_TALK_GAME_THREADS_ENABLED';
+const CHANNEL = 'UNIT_TALK_GAME_THREADS_CHANNEL_ID';
+const SWITCH_NAMES = [CARDS, THREADS, CHANNEL] as const;
+const VALID_CHANNEL = '987654321098765432';
+const OTHER_CHANNEL = '987654321098765433';
+const INVALID_CHANNELS = [
+  '', // missing
+  '9876543210987654', // too short
+  '987654321098765432101', // too long
+  '087654321098765432', // starts with zero
+  '18446744073709551616', // above the 64-bit limit
+  '98765432109876543x', // not a number
+];
+const ODD_WORDS = ['TRUE', ' true', '1', 'yes'];
+const SWITCH_MODES = ['parked', 'human-capper', 'human-capper-data', 'active'] as const;
+const leaksChannel = (text: string) => text.includes(VALID_CHANNEL) || text.includes(OTHER_CHANNEL);
+
+function chooseSwitches(env: Record<string, string>) {
+  const script = runScript(
+    workflowStep(
+      workflowJob(parseYaml(deployWorkflowSource) as WorkflowRecord, 'verify'),
+      "Choose the worker's pick card and game thread switches",
+    ),
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'work-1566-verify-'));
+  try {
+    writeFileSync(join(dir, 'output.txt'), '');
+    writeFileSync(join(dir, 'step.sh'), script);
+    const result = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
+      env: { PATH: process.env['PATH'], GITHUB_OUTPUT: join(dir, 'output.txt'), SYNDICATE_MACHINE_MODE: 'human-capper', ...env },
+      encoding: 'utf8',
+    });
+    return { status: result.status, log: `${result.stdout}${result.stderr}`, output: readFileSync(join(dir, 'output.txt'), 'utf8') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('WORK-2026121566: verify turns each switch on only for exactly true, and warns on an odd value by name', () => {
+  for (const value of [undefined, '', 'false', ...ODD_WORDS]) {
+    const env = value === undefined ? {} : { VAR_PICK_CARDS_ENABLED: value, VAR_GAME_THREADS_ENABLED: value };
+    const result = chooseSwitches({ ...env, [CHANNEL]: VALID_CHANNEL });
+    const label = JSON.stringify(value);
+    assert.equal(result.status, 0, label + result.log);
+    assert.equal(result.output, 'pick_cards=hide\ngame_threads=closed\n', label);
+    const odd = value !== undefined && ODD_WORDS.includes(value);
+    assert.equal(/::warning::UNIT_TALK_PICK_CARDS_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
+    assert.equal(/::warning::UNIT_TALK_GAME_THREADS_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
+    assert.match(result.log, /^Worker switches: pick cards off, game threads off \(mode human-capper\)\.$/mu);
+  }
+});
+
+test('WORK-2026121566: verify turns each switch on alone, hands on no true or false, and parked turns both off', () => {
+  for (const mode of ['human-capper', 'human-capper-data', 'active']) {
+    const cards = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_PICK_CARDS_ENABLED: 'true' });
+    assert.equal(cards.output, 'pick_cards=show\ngame_threads=closed\n', mode);
+    const threads = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: VALID_CHANNEL });
+    assert.equal(threads.output, 'pick_cards=hide\ngame_threads=open\n', mode);
+    assert.match(threads.log, new RegExp(`^Worker switches: pick cards off, game threads on \\(mode ${mode}\\)\\.$`, 'mu'));
+    assert.doesNotMatch(threads.output, /true|false/u, 'GitHub blanks an output holding a secret value');
+    assert.ok(!leaksChannel(threads.log + threads.output), 'the channel id is never printed or handed on');
+  }
+  const parked = chooseSwitches({
+    SYNDICATE_MACHINE_MODE: 'parked', VAR_PICK_CARDS_ENABLED: 'true', VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: VALID_CHANNEL,
+  });
+  assert.equal(parked.status, 0, parked.log);
+  assert.equal(parked.output, 'pick_cards=hide\ngame_threads=closed\n');
+});
+
+test('WORK-2026121566: verify keeps threads off without a valid channel id, with a warning', () => {
+  for (const channel of INVALID_CHANNELS) {
+    const result = chooseSwitches({ VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: channel });
+    assert.equal(result.status, 0, result.log);
+    assert.equal(result.output, 'pick_cards=hide\ngame_threads=closed\n', JSON.stringify(channel));
+    assert.match(result.log, /::warning::UNIT_TALK_GAME_THREADS_ENABLED is 'true', but the secret UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id/u);
+    assert.ok(!result.log.includes(channel) || channel === '', 'the channel id is never printed');
+  }
+  const limit = chooseSwitches({ VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: '18446744073709551615' });
+  assert.equal(limit.output, 'pick_cards=hide\ngame_threads=open\n', 'the 64-bit limit itself is valid');
+});
+
+test('WORK-2026121566: the switch words are handed from verify to canary to promote, and the channel id only through secrets', () => {
+  const workflow = parseYaml(deployWorkflowSource) as WorkflowRecord;
+  const job = (id: string) => workflowJob(workflow, id) as { outputs?: Record<string, string>; env?: Record<string, string> };
+  for (const [output, envName] of [['pick_cards', 'PICK_CARDS'], ['game_threads', 'GAME_THREADS']] as const) {
+    assert.equal(job('verify').outputs?.[output], `\${{ steps.worker-switches.outputs.${output} }}`);
+    assert.equal(job('canary').outputs?.[output], `\${{ needs.verify.outputs.${output} }}`);
+    assert.equal(job('canary').env?.[envName], `\${{ needs.verify.outputs.${output} }}`);
+    assert.equal(job('promote').env?.[envName], `\${{ needs.canary.outputs.${output} }}`);
+  }
+  for (const [jobId, stepName] of [
+    ['verify', "Choose the worker's pick card and game thread switches"],
+    ['canary', 'Write .env.production to server'],
+    ['promote', 'Write .env.production to server'],
+    ['promote', 'Confirm syndicate machine gate in production container'],
+  ] as const) {
+    assert.equal(objectField(workflowStep(workflowJob(workflow, jobId), stepName), 'env')[CHANNEL], `\${{ secrets.${CHANNEL} }}`, `${jobId}: ${stepName}`);
+  }
+  const references = deployWorkflowSource.match(/\$\{\{[^}]*UNIT_TALK_GAME_THREADS_CHANNEL_ID[^}]*\}\}/gu) ?? [];
+  assert.equal(references.length, 4);
+  for (const reference of references) assert.equal(reference, `\${{ secrets.${CHANNEL} }}`);
+  for (const id of ['verify', 'canary', 'promote']) {
+    assert.ok(!JSON.stringify(job(id).outputs ?? {}).includes('CHANNEL'), `${id} must not hand the channel id on`);
+  }
+});
+
+function writeWithMode(jobId: string, mode: string, overrides: Record<string, string> = {}) {
+  return writeProductionEnv(jobId, mode, mode === 'human-capper-data' ? { SGO_DATA_ENV, ...overrides } : overrides);
+}
+const withoutSwitches = (lines: string[]) => lines.filter((line) => !SWITCH_NAMES.some((name) => line.startsWith(`${name}=`)));
+const OFF_LINES = [`${CARDS}=false`, `${THREADS}=false`, `${CHANNEL}=0`];
+
+for (const jobId of ['canary', 'promote']) {
+  test(`WORK-2026121566 ${jobId}: with nothing set, every mode writes the same file plus exactly three lines, all off`, () => {
+    for (const mode of SWITCH_MODES) {
+      const result = writeWithMode(jobId, mode);
+      assert.equal(result.status, 0, mode + result.log);
+      assert.deepEqual(result.lines.filter((line) => !withoutSwitches(result.lines).includes(line)), OFF_LINES, mode);
+      // main at a93c23ace wrote 50 lines, 64 in human-capper-data; this order adds
+      // exactly three. An order that adds a setting updates this count on purpose.
+      assert.equal(result.lines.length, mode === 'human-capper-data' ? 67 : 53, `${mode}: no other line may be added or removed`);
+      const names = result.lines.map((line) => line.split('=')[0]);
+      assert.equal(new Set(names).size, names.length, `${mode}: no variable may be written twice`);
+    }
+  });
+
+  test(`WORK-2026121566 ${jobId}: only the exact words turn a switch on, and only its own lines change`, () => {
+    for (const mode of SWITCH_MODES) {
+      const off = writeWithMode(jobId, mode, { [CHANNEL]: VALID_CHANNEL });
+      const changed = (overrides: Record<string, string>) => {
+        const result = writeWithMode(jobId, mode, { [CHANNEL]: VALID_CHANNEL, ...overrides });
+        assert.equal(result.status, 0, result.log);
+        assert.ok(!leaksChannel(result.log), 'the channel id is never printed');
+        return result.lines.filter((line) => !off.lines.includes(line));
+      };
+      assert.ok(off.lines.includes(`${CHANNEL}=${VALID_CHANNEL}`), mode);
+      for (const word of ['', 'hide', 'closed', 'true', 'false', 'SHOW', ' show', 'OPEN', 'open ', 'junk']) {
+        assert.deepEqual(changed({ PICK_CARDS: word, GAME_THREADS: word }), [], `${mode} ${JSON.stringify(word)}`);
+      }
+      const parked = mode === 'parked';
+      assert.deepEqual(changed({ PICK_CARDS: 'show' }), parked ? [] : [`${CARDS}=true`], mode);
+      assert.deepEqual(changed({ GAME_THREADS: 'open' }), parked ? [] : [`${THREADS}=true`], mode);
+      assert.deepEqual(changed({ PICK_CARDS: 'show', GAME_THREADS: 'open' }), parked ? [] : [`${CARDS}=true`, `${THREADS}=true`], mode);
+    }
+  });
+
+  test(`WORK-2026121566 ${jobId}: threads stay off and the channel is 0 when this job's own channel id is not valid`, () => {
+    for (const channel of INVALID_CHANNELS) {
+      const result = writeWithMode(jobId, 'human-capper', { GAME_THREADS: 'open', PICK_CARDS: 'show', [CHANNEL]: channel });
+      assert.equal(result.status, 0, result.log);
+      assert.deepEqual(result.lines.filter((line) => SWITCH_NAMES.some((name) => line.startsWith(`${name}=`))),
+        [`${CARDS}=true`, `${THREADS}=false`, `${CHANNEL}=0`], JSON.stringify(channel));
+      assert.match(result.log, /::warning::The verify job turned game threads on, but UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id in this job/u);
+    }
+  });
+}
+
+// The production check after a deploy: each mode's own readings, with the three
+// worker settings set to `exec` (compose exec) and `inspect` (docker inspect).
+// A null value is missing from that reading.
+type SwitchValues = Partial<Record<(typeof SWITCH_NAMES)[number], string | null>>;
+const ON_IN = (mode: string): SwitchValues =>
+  mode === 'parked'
+    ? { [CARDS]: 'false', [THREADS]: 'false', [CHANNEL]: VALID_CHANNEL }
+    : { [CARDS]: 'true', [THREADS]: 'true', [CHANNEL]: VALID_CHANNEL };
+const ALL_OFF: SwitchValues = { [CARDS]: 'false', [THREADS]: 'false', [CHANNEL]: '0' };
+
+function modeRules(mode: (typeof SWITCH_MODES)[number]): Rule[] {
+  if (mode === 'parked') return HAPPY_PATH_SSH_RULES;
+  if (mode === 'human-capper') return HUMAN_CAPPER_RULES;
+  if (mode === 'human-capper-data') {
+    const rules: Rule[] = [];
+    for (const [service, env] of Object.entries(DATA_CONTAINER_ENV)) {
+      for (const [name, value] of Object.entries(env)) rules.push([`docker compose exec -T ${service} printenv ${name}`, value, 0]);
+      rules.push([
+        `docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-${service}'`,
+        Object.entries(env).map(([name, value]) => `${name}=${value}`).join('\\n'),
+        0,
+      ]);
+    }
+    return [...rules, ...HAPPY_PATH_SSH_RULES];
+  }
+  const on = ['SYNDICATE_MACHINE_ENABLED', 'UNIT_TALK_INGESTOR_AUTORUN', 'UNIT_TALK_INGESTOR_SCHEDULING_ENABLED', 'UNIT_TALK_WORKER_AUTORUN'];
+  return HAPPY_PATH_SSH_RULES.map(([match, stdout, code, stderr]) => {
+    if (on.some((name) => match.endsWith(`printenv ${name}`))) return [match, 'true', 0] as Rule;
+    if (match.includes('.Config.Env')) return [match, on.reduce((text, name) => text.replace(`${name}=false`, `${name}=true`), stdout), code] as Rule;
+    return (stderr === undefined ? [match, stdout, code] : [match, stdout, code, stderr]) as Rule;
+  });
+}
+
+function switchRules(rules: Rule[], exec: SwitchValues, inspect: SwitchValues): Rule[] {
+  return rules.map((rule) => {
+    const [match, stdout, code] = rule;
+    for (const name of SWITCH_NAMES) {
+      if (match.endsWith(`exec -T worker printenv ${name}`) && name in exec) {
+        const value = exec[name];
+        return (value === null ? [match, '', 1] : [match, value, 0]) as Rule;
+      }
+    }
+    if (match.includes('.Config.Env') && match.includes("'cid-worker'")) {
+      const kept = stdout.split('\\n').filter((line) => !SWITCH_NAMES.some((name) => line.startsWith(`${name}=`)));
+      const added = SWITCH_NAMES.filter((name) => inspect[name] !== null && inspect[name] !== undefined).map((name) => `${name}=${inspect[name]}`);
+      return [match, [...kept, ...added].join('\\n'), code] as Rule;
+    }
+    return rule;
+  });
+}
+
+function confirmSwitches(mode: (typeof SWITCH_MODES)[number], env: Record<string, string>, exec: SwitchValues, inspect = exec, restarts?: Restarts) {
+  const extra = mode === 'human-capper-data' ? { SGO_DATA_ENV: [...DATA_LINES, ...STORAGE_LINES].join('\n'), SGO_RESULTS: 'skip' } : {};
+  return runScriptWithMocks(productionConfirmScript, switchRules(modeRules(mode), exec, inspect), {
+    SYNDICATE_MACHINE_MODE: mode, ...extra, ...env,
+  }, restarts);
+}
+
+const SWITCHES_ON_ENV = { PICK_CARDS: 'show', GAME_THREADS: 'open', [CHANNEL]: VALID_CHANNEL };
+
+test('WORK-2026121566: the production check passes when the worker has exactly what was asked, in every mode', () => {
+  for (const mode of SWITCH_MODES) {
+    const off = confirmSwitches(mode, {}, ALL_OFF);
+    assert.equal(off.status, 0, mode + off.stdout + off.stderr);
+    const on = confirmSwitches(mode, SWITCHES_ON_ENV, ON_IN(mode));
+    assert.equal(on.status, 0, mode + on.stdout + on.stderr);
+    assert.ok(on.stdout.match(CONFIRMED), mode);
+    const noChannel = confirmSwitches(mode, { PICK_CARDS: 'show', GAME_THREADS: 'open', [CHANNEL]: 'not-an-id' },
+      { ...ON_IN(mode), [THREADS]: 'false', [CHANNEL]: '0' });
+    assert.equal(noChannel.status, 0, `${mode}: threads off and channel 0 without a valid secret ${noChannel.stdout}${noChannel.stderr}`);
+  }
+});
+
+test('WORK-2026121566: the production check fails on each setting wrong, by either reading alone, and never prints the channel id', () => {
+  for (const mode of SWITCH_MODES) {
+    const right = ON_IN(mode);
+    const wrongs: Array<[string, string | null]> = [
+      [CARDS, right[CARDS] === 'true' ? 'false' : 'true'],
+      [CARDS, null],
+      [THREADS, right[THREADS] === 'true' ? 'false' : 'true'],
+      [THREADS, null],
+      [CHANNEL, OTHER_CHANNEL],
+      [CHANNEL, '0'],
+      [CHANNEL, null],
+    ];
+    for (const [name, value] of wrongs) {
+      for (const via of ['exec', 'inspect'] as const) {
+        const wrong = { ...right, [name]: value };
+        const result = confirmSwitches(mode, SWITCHES_ON_ENV, via === 'exec' ? wrong : right, via === 'inspect' ? wrong : right);
+        const label = `${mode} ${name}=${String(value)} via ${via}`;
+        assert.equal(result.status, 1, label + result.stdout + result.stderr);
+        assert.equal(result.stdout.match(CONFIRMED), null, label);
+        assert.match(result.stdout + result.stderr, new RegExp(name), label);
+        assert.ok(!leaksChannel(result.stdout + result.stderr), `${label}: the channel id must never be printed`);
+      }
+    }
+  }
+});
+
+test('WORK-2026121566: a worker restart during the switch reads is read once more, and a second one fails', () => {
+  for (const name of SWITCH_NAMES) {
+    const command = `exec -T worker printenv ${name}`;
+    const once = confirmSwitches('human-capper', SWITCHES_ON_ENV, ON_IN('human-capper'), ON_IN('human-capper'),
+      { service: 'worker', timeline: [{}, gap(0), { restarts: 1, start: 8 }], down: { afterLook: 1, command } });
+    assert.equal(once.status, 0, name + once.stdout + once.stderr);
+    assert.match(once.stdout, /once more/);
+    const twice = confirmSwitches('human-capper', SWITCHES_ON_ENV, ON_IN('human-capper'), ON_IN('human-capper'),
+      { service: 'worker', timeline: [{}, gap(0), {}, gap(0)], down: { afterLook: 1, command } });
+    assert.equal(twice.status, 1, name);
+    assert.ok(!leaksChannel(once.stdout + once.stderr + twice.stdout + twice.stderr));
+  }
+});
+
+// WORK-2026121566: the card needs participantResolution to find the right
+// player's photo. This follows one submitted player prop from the API's
+// submission route, through the real official-picks release, to the real
+// worker loop with a fake sender. Storage is in memory and nothing leaves the
+// machine. The API and worker may not import each other, so it runs here, in a
+// child process, as the WORK-2026121520 switch test above does.
+test('WORK-2026121566: a submitted player prop reaches the worker with participantResolution unchanged', () => {
+  const child = spawnSync('node', ['--import', 'tsx', '--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { readRuntimeVersionInfoFromProcessEnv } from './apps/api/src/runtime-version.ts';
+    import { signCapperToken } from './apps/api/src/auth.ts';
+    import { createApiServer } from './apps/api/src/server.ts';
+    import { runWorkerCycles } from './apps/worker/src/runner.ts';
+    import { resolveTargetRegistry, V1_REFERENCE_DATA } from './packages/contracts/src/index.ts';
+    import { createInMemoryRepositoryBundle, InMemoryParticipantRepository, InMemoryReferenceDataRepository } from './packages/db/src/index.ts';
+    import { createErrorTracker, createLogger, createMetricsCollector } from './packages/observability/src/index.ts';
+
+    const realFetch = globalThis.fetch;
+    // Nothing may leave the machine: only this test's own API, and a stand-in
+    // for the league's player list that the API checks a photo against.
+    globalThis.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith('http://127.0.0.1:')) return realFetch(input, init);
+      if (!url.startsWith('https://stats.nba.com/stats/commonallplayers')) throw new Error('no stand-in for ' + url);
+      return Response.json({ resultSets: [{
+        headers: ['PERSON_ID', 'DISPLAY_FIRST_LAST', 'TEAM_CITY', 'TEAM_NAME', 'TEAM_ABBREVIATION'],
+        rowSet: [[1628369, 'Jayson Tatum', 'Boston', 'Celtics', 'BOS']],
+      }] });
+    };
+    const GUILD = '100000000000000001', SECRET = 'made-up-secret-that-is-long-enough-for-this-test';
+    const ids = { knicks: '00000000-0000-4000-8000-000000000001', celtics: '00000000-0000-4000-8000-000000000002', player: '00000000-0000-4000-8000-000000000003' };
+    const now = new Date().toISOString();
+    const row = (id, name, type, externalId, metadata = {}) => ({ id, display_name: name, external_id: externalId, participant_type: type, league: 'NBA', sport: 'NBA', metadata, created_at: now, updated_at: now });
+    const rows = [
+      row(ids.knicks, 'Knicks', 'team', 'NEW_YORK_KNICKS_NBA'),
+      row(ids.celtics, 'Celtics', 'team', 'BOSTON_CELTICS_NBA'),
+      row(ids.player, 'Jayson Tatum', 'player', 'JAYSON_TATUM_1_NBA', { team_external_id: 'BOSTON_CELTICS_NBA', headshot_url: 'https://cdn.nba.com/headshots/nba/latest/1040x760/1628369.png' }),
+    ];
+    const repositories = {
+      ...createInMemoryRepositoryBundle(),
+      participants: new InMemoryParticipantRepository(rows),
+      referenceData: new InMemoryReferenceDataRepository(V1_REFERENCE_DATA, { participants: rows }),
+    };
+    repositories.cappers.seed({ id: 'griff843', display_name: 'griff843', active: true,
+      metadata: { discord: { guildId: GUILD, picksChannelId: '100000000000000002', discussionChannelId: '100000000000000003' } },
+      created_at: now, updated_at: now });
+    await repositories.killSwitch.setKilled({ target: 'official-picks', killed: false, actor: 'test' });
+
+    const participantResolution = {
+      resolution: 'canonical', sportId: 'NBA', eventId: null,
+      away: { participantId: ids.knicks, participantType: 'team', displayName: 'Knicks' },
+      home: { participantId: ids.celtics, participantType: 'team', displayName: 'Celtics' },
+      team: { participantId: ids.celtics, participantType: 'team', displayName: 'Celtics' },
+      player: { participantId: ids.player, participantType: 'player', displayName: 'Jayson Tatum' },
+    };
+    const server = createApiServer({ runtime: {
+      repositories, persistenceMode: 'in_memory', runtimeMode: 'fail_open',
+      authConfig: { enabled: true, keys: new Map(), jwtSecret: SECRET }, bodyLimitBytes: 64 * 1024,
+      submissionRateLimit: { maxRequests: 10, windowMs: 60000, keyStrategy: 'submitted_identity', store: 'memory' },
+      logger: createLogger({ service: 'api', writer: { write() {} } }), errorTracker: createErrorTracker({ service: 'api' }),
+      now: Date.now, metricsCollector: createMetricsCollector(), versionInfo: readRuntimeVersionInfoFromProcessEnv(),
+      rateLimitStore: { consume: () => ({ exceeded: false, limit: 10, remaining: 9, resetAt: 0 }) },
+    } });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    let pickId;
+    try {
+      const token = await signCapperToken({ sub: 'griff843', capperId: 'griff843', displayName: 'griff843' }, SECRET, '5m');
+      const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/submissions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          source: 'smart-form', market: 'player.points', selection: 'Jayson Tatum Points O 27.5', line: 27.5, odds: -115, stakeUnits: 1,
+          eventName: 'Knicks @ Celtics',
+          metadata: {
+            ticketType: 'single', sport: 'NBA', marketType: 'player-prop', capper: 'griff843', eventName: 'Knicks @ Celtics',
+            distributionMode: 'delivery-eligible', participantResolution,
+            player: 'Jayson Tatum', playerId: ids.player, participantId: ids.player, statType: 'Points', overUnder: 'over',
+            team: 'Celtics', teamId: ids.celtics,
+          },
+        }),
+      });
+      const body = await response.json();
+      assert.equal(response.status, 201, JSON.stringify(body));
+      assert.equal(body.data?.deliveryPosture, 'delivered', 'released the way an official pick is');
+      pickId = body.data.pickId;
+    } finally {
+      server.close();
+    }
+
+    const queued = await repositories.outbox.listByPickId(pickId);
+    assert.equal(queued.length, 1);
+    assert.deepEqual(queued[0].payload.metadata.participantResolution, participantResolution, 'unchanged in the queue');
+
+    const delivered = [];
+    const [cycle] = await runWorkerCycles({
+      repositories, workerId: 'work-1566', targets: ['discord:official-picks'],
+      targetRegistry: resolveTargetRegistry({ UNIT_TALK_ENABLED_TARGETS: 'official-picks' }),
+      maxCycles: 1, persistenceMode: 'in_memory',
+      deliver: async (outbox) => {
+        delivered.push(outbox.payload.metadata.participantResolution);
+        return { receiptType: 'test', status: 'sent', channel: 'discord:official-picks', externalId: 'm-1', payload: {} };
+      },
+    });
+    assert.equal(cycle?.results[0]?.status, 'sent', JSON.stringify(cycle?.results));
+    assert.deepEqual(delivered, [participantResolution], 'unchanged at the worker');
+    process.stdout.write('RESOLUTION ARRIVES');
+  `], {
+    cwd: process.cwd(),
+    env: {
+      PATH: process.env['PATH'],
+      HOME: process.env['HOME'],
+      UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
+      UNIT_TALK_HUMAN_CAPPER_DELIVERY_ALLOWLIST: 'griff843',
+      UNIT_TALK_ENABLED_TARGETS: 'official-picks',
+      DISCORD_GUILD_ID: '100000000000000001',
+      DISCORD_CAPPER_CHANNEL_ID: '100000000000000004',
+    },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, `${child.stdout}${child.stderr}`);
+  assert.match(child.stdout, /RESOLUTION ARRIVES$/u);
 });

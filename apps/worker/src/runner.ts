@@ -66,6 +66,11 @@ export function isTransientNetworkError(error: unknown): boolean {
 
 export type DeliveryAdapter = (outbox: OutboxRecord) => Promise<DeliveryResult>;
 
+/** WORK-2026121553: off unless the value is exactly `true`. Here, so that a worker with cards off never loads them. */
+export function pickCardsEnabled(env: { UNIT_TALK_PICK_CARDS_ENABLED?: string | undefined }): boolean {
+  return env.UNIT_TALK_PICK_CARDS_ENABLED === 'true';
+}
+
 export interface WorkerRunnerOptions {
   repositories: RepositoryBundle;
   workerId: string;
@@ -97,6 +102,23 @@ export interface WorkerRunnerOptions {
    * Default: 'database' (fail-closed).
    */
   persistenceMode?: 'database' | 'in_memory' | undefined;
+  /**
+   * WORK-2026121113: loop liveness hooks. `cycleStarted` runs at the start of
+   * every cycle, before any I/O, so the liveness file and the loop watchdog see
+   * progress even when the database is unreachable. `heartbeatWriteResult`
+   * reports each worker.heartbeat write, so repeated silent failures surface.
+   */
+  liveness?: WorkerLoopLivenessHooks | undefined;
+  /**
+   * WORK-2026121553: runs after a pick is sent and its receipt is saved, before
+   * the next target is claimed. Whatever it does, the pick's outcome stands.
+   */
+  afterSent?: ((result: Extract<WorkerProcessResult, { status: 'sent' }>) => Promise<void>) | undefined;
+}
+
+export interface WorkerLoopLivenessHooks {
+  cycleStarted(cycle: number): void;
+  heartbeatWriteResult(ok: boolean, error?: unknown): void;
 }
 
 export interface WorkerProcessKillSwitchUnavailableResult {
@@ -148,6 +170,7 @@ export async function runWorkerCycles(
   const heartbeatIntervalMs = options.workerHeartbeatIntervalMs ?? 30000;
 
   for (let cycle = 1; maxCycles === 0 || cycle <= maxCycles; cycle += 1) {
+    options.liveness?.cycleStarted(cycle);
     let heartbeatRunId: string | undefined;
     if (heartbeatIntervalMs > 0) {
       try {
@@ -170,8 +193,10 @@ export async function runWorkerCycles(
           targets: options.targets,
           runId: hb.id,
         }));
-      } catch {
-        // Non-fatal — heartbeat write is best-effort
+      } catch (heartbeatError: unknown) {
+        // Non-fatal: the loop keeps running. Repeated failures are surfaced by the
+        // liveness hooks (worker.heartbeat-write-failing) instead of vanishing.
+        options.liveness?.heartbeatWriteResult(false, heartbeatError);
       }
     }
 
@@ -208,6 +233,7 @@ export async function runWorkerCycles(
             options.autoRecoveryEnabled !== undefined
               ? options.autoRecoveryEnabled
               : isRecoveryEnabled(),
+          options.targets,
         );
         if (autoRecovery.recovered > 0) {
           console.log(
@@ -414,6 +440,14 @@ export async function runWorkerCycles(
 
       logWorkerResult(options, result, reapedById.get(getResultOutboxId(result) ?? ''));
       results.push(result);
+
+      if (result.status === 'sent' && options.afterSent) {
+        try {
+          await options.afterSent(result);
+        } catch {
+          console.log(JSON.stringify({ event: 'worker.after-sent-failed', workerId: options.workerId, target, cycle }));
+        }
+      }
     }
 
     await recordWorkerQueueHealth(options, cycle, results);
@@ -432,8 +466,12 @@ export async function runWorkerCycles(
           status: 'succeeded',
           details: { cycle, targets: options.targets },
         });
-      } catch {
-        // Non-fatal
+        // A heartbeat counts as written only once its run is completed: a row
+        // left 'running' is not a liveness signal anyone can read.
+        options.liveness?.heartbeatWriteResult(true);
+      } catch (completeError: unknown) {
+        // Non-fatal, but reported: repeated failures surface as degraded.
+        options.liveness?.heartbeatWriteResult(false, completeError);
       }
     }
 

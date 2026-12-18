@@ -5,9 +5,23 @@
 **Linear:** UTV2-800  
 **Tier:** T1 — Readiness Gate Contract  
 **Authority:** Supersedes the stale `production_readiness_checklist.md` for gate-closure purposes. That file is preserved as historical template only.  
-**Depends on:** `SYNDICATE_PROOF_STANDARD.md` (threshold authority), `EXECUTION_MAP.md` (phase sequencing), `PRODUCTION_READINESS_CANARY_PLAN.md` (canary mechanics)
+**Depends on:** `SYNDICATE_PROOF_STANDARD.md` (threshold authority), `docs/mission/plan.md` (sequencing; it replaced the archived `EXECUTION_MAP.md`), `PRODUCTION_READINESS_CANARY_PLAN.md` (canary mechanics)
 
 ---
+
+> **Status note, 2026-12-16.** The "Current status" lines below are readings from
+> April 2026. Don't use them as today's status.
+>
+> **Human-led launch.** Griff approved a separate gate for it on 2026-12-16, in the PM session. That gate, in
+> `LAUNCH_GATE_DEFINITION.md`, uses dimensions 1, 3 and 5, plus the 100 automatically graded picks of dimension 6.
+> Passing those does **not** make Unit Talk production-ready: that still needs all six. No number changed.
+> For human picks, two rules are read this way:
+>
+> - **Dimension 1, submit to grade:** the 15 minutes for 95% of picks run from the moment the final result is
+>   stored, because a pick is often posted hours before its game. This applies to the same measure in
+>   `SYNDICATE_PROOF_STANDARD.md` too.
+> - **Dimension 5, score fields:** "Not scored: human pick" is a real value. A blank, a dash or a bare "N/A" still
+>   fails.
 
 ## 1. Purpose
 

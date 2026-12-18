@@ -97,6 +97,13 @@ async function submitTrackOnly(
 ): Promise<{ pickId: string; rows: HistoryRow[] }> {
   const payload: SubmissionPayload = {
     source: 'api',
+    // A run-scoped submitter. The exposure gate counts a submitter's open picks
+    // for the day (metadata.capper, else the source), so without one this
+    // proof shares the 'api' daily budget with every other api pick on the
+    // database. On a populated database that budget is already spent, and every
+    // pick here is exposure-suppressed at score 0 with no scoring snapshot to
+    // replay. The gate still runs; it now counts only this run's picks.
+    submittedBy: `system:t1-proof-utv2-1954-${RUN_ID}`,
     market,
     selection: `UTV2-1954 ${label} ${RUN_ID} Over 25.5`,
     odds: -110,
@@ -126,6 +133,13 @@ async function submitTrackOnly(
   // Asserted, not assumed: a proof that returned early here would pass having
   // replayed nothing.
   assert.equal(rows.length, 3, `${label}: one persisted history row per policy, got ${rows.length}`);
+  for (const row of rows) {
+    assert.equal(
+      row.payload['exposureGateRejection'] ?? null,
+      null,
+      `${label}/${row.target}: not exposure-gated, so the scored decision is what is replayed ${decisionContext(row)}`,
+    );
+  }
 
   const outbox = await restQuery<{ id: string }>(`distribution_outbox?pick_id=eq.${data.pickId}&select=id`);
   assert.equal(outbox.length, 0, `${label}: no outbox row`);

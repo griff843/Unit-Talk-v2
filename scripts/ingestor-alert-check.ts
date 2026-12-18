@@ -8,8 +8,14 @@ import {
   type SystemRunRecord,
   type SystemRunRepository,
   type AlertDetectionRecord,
+  type AlertDetectionRepository,
 } from '@unit-talk/db';
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
+import {
+  parkedAnnotation,
+  resolveProviderIngestionPosture,
+  type ProviderIngestionPosture,
+} from './provider-ingestion-posture.js';
 import {
   loadAlertAgentConfig,
   runAlertDetectionPass,
@@ -28,7 +34,12 @@ export type IngestorAlertCheck =
   | 'alert.notification';
 
 export interface AlertFinding {
-  level: 'OK' | 'CRITICAL';
+  /**
+   * PARKED (WORK-2026120603): provider data is stale and provider ingestion is
+   * declared parked. Distinct from OK on purpose; it never pages and never
+   * fails the run, and it is annotated so the run is not read as healthy.
+   */
+  level: 'OK' | 'CRITICAL' | 'PARKED';
   check: IngestorAlertCheck;
   ageMinutes: number | null;
   message: string;
@@ -41,11 +52,29 @@ export interface AlertMonitorThresholds {
   alertSystem: number;
 }
 
+/**
+ * `game_results.source` values that only provider ingestion writes:
+ * `apps/ingestor/src/results-resolver.ts` ('sgo') and
+ * `apps/ingestor/src/odds-api-scores-resolver.ts` ('odds-api'). The column
+ * defaults to 'manual', and manual results are supported on main, so a fresh
+ * row from any other source is not evidence that provider ingestion ran.
+ */
+export const PROVIDER_RESULT_SOURCES = ['sgo', 'odds-api'] as const;
+
+export function isProviderResultSource(source: string | null | undefined): boolean {
+  return typeof source === 'string' && (PROVIDER_RESULT_SOURCES as readonly string[]).includes(source);
+}
+
 export interface AlertMonitoringSnapshot {
   cycleStartedAt: string | null;
   cycleStatus: string | null;
   mergedCycleUpdatedAt: string | null;
+  /** Newest game_results row from ANY source (manual included). */
   resultCreatedAt: string | null;
+  /** `source` of that newest row. */
+  resultSource: string | null;
+  /** Newest game_results row whose source is a provider (PROVIDER_RESULT_SOURCES). */
+  providerResultCreatedAt: string | null;
   latestCycleFailure: {
     providerKey: string | null;
     league: string | null;
@@ -376,18 +405,109 @@ export function evaluateAlertRunFinding(
   };
 }
 
+/**
+ * WORK-2026120603: relabel a provider-freshness finding under a declared
+ * posture. Under `active` nothing changes. Under `parked`:
+ *   - stale (age past threshold) becomes PARKED, never OK;
+ *   - fresh becomes CRITICAL, because ingestion is moving against the declared
+ *     parked containment and that is exactly what an operator must see;
+ *   - a missing or invalid timestamp stays CRITICAL: parking explains old data,
+ *     not absent data.
+ */
+export function applyIngestionPosture(
+  finding: AlertFinding,
+  thresholdMinutes: number,
+  posture: ProviderIngestionPosture,
+  subject: string = finding.check,
+): AlertFinding {
+  if (posture === 'active') return finding;
+  if (finding.ageMinutes === null || finding.ageMinutes < 0) return finding;
+  if (finding.ageMinutes > thresholdMinutes) {
+    return {
+      ...finding,
+      level: 'PARKED',
+      message: `PARKED: provider ingestion is declared parked; ${finding.message} Expected while parked, not a fault.`,
+    };
+  }
+  return {
+    ...finding,
+    level: 'CRITICAL',
+    message:
+      `Provider ingestion is declared parked, but ${subject} moved ${finding.ageMinutes}m ago ` +
+      `(threshold: ${thresholdMinutes}m). Ingestion appears to be running against the declared parked ` +
+      'posture; reconcile containment or the posture declaration.',
+  };
+}
+
+/**
+ * WORK-2026121520: data-only mode collects odds but no results until a second switch is on. These are
+ * the two repository variables deploy.yml reads, by the same rule, so only that mode skips the
+ * results check. Every other mode keeps it.
+ */
+export function sgoResultsAreOff(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env.UNIT_TALK_SGO_INGESTION_ENABLED === 'true' && env.UNIT_TALK_SGO_RESULTS_ENABLED !== 'true';
+}
+
 export function evaluateMonitoringSnapshot(
   snapshot: AlertMonitoringSnapshot,
   thresholds: AlertMonitorThresholds,
   now = new Date(),
+  posture: ProviderIngestionPosture = 'active',
+  resultsOff = false,
 ): AlertFinding[] {
-  const findings = [
-    evaluateAgeFinding('cycle', snapshot.cycleStartedAt, thresholds.cycle, snapshot.cycleStatus, now),
-    evaluateAgeFinding('offers', snapshot.mergedCycleUpdatedAt, thresholds.offers, null, now),
-    evaluateAgeFinding('results', snapshot.resultCreatedAt, thresholds.results, null, now),
+  const findings: AlertFinding[] = [
+    applyIngestionPosture(
+      evaluateAgeFinding('cycle', snapshot.cycleStartedAt, thresholds.cycle, snapshot.cycleStatus, now),
+      thresholds.cycle,
+      posture,
+    ),
+    applyIngestionPosture(
+      evaluateAgeFinding('offers', snapshot.mergedCycleUpdatedAt, thresholds.offers, null, now),
+      thresholds.offers,
+      posture,
+    ),
+    // Under `active` the results check is unchanged: newest row from any source.
+    // Under `parked` the verdict that provider ingestion is (or is not) running
+    // rests only on rows with verified provider provenance; a manual result is
+    // never evidence that the provider resumed.
+    posture === 'parked'
+      ? applyIngestionPosture(
+          evaluateAgeFinding('results', snapshot.providerResultCreatedAt, thresholds.results, null, now),
+          thresholds.results,
+          posture,
+          `provider-sourced results (source in ${PROVIDER_RESULT_SOURCES.join(', ')})`,
+        )
+      : resultsOff
+        ? {
+            level: 'OK',
+            check: 'results',
+            ageMinutes: null,
+            message:
+              'Results check skipped: UNIT_TALK_SGO_RESULTS_ENABLED is not true, so data-only mode collects no results.',
+          }
+        : evaluateAgeFinding('results', snapshot.resultCreatedAt, thresholds.results, null, now),
     evaluateAlertRunFinding('alert.detection', snapshot.alertDetectionRun, thresholds.alertSystem, now),
     evaluateAlertRunFinding('alert.notification', snapshot.alertNotificationRun, thresholds.alertSystem, now),
   ];
+
+  // All-source freshness stays visible as an observation, never as a verdict.
+  if (
+    posture === 'parked' &&
+    snapshot.resultCreatedAt &&
+    !isProviderResultSource(snapshot.resultSource) &&
+    snapshot.resultCreatedAt !== snapshot.providerResultCreatedAt
+  ) {
+    const age = timestampAgeMinutes(snapshot.resultCreatedAt, now);
+    findings.push({
+      level: 'OK',
+      check: 'results',
+      ageMinutes: age,
+      message:
+        `Observation only: the newest game_results row (all sources) is source=` +
+        `${JSON.stringify(snapshot.resultSource)}, ${age ?? 'unknown'}m old. A non-provider result is not ` +
+        'evidence that provider ingestion resumed, so it does not affect the parked verdict.',
+    });
+  }
 
   if (snapshot.latestCycleFailure) {
     const failure = snapshot.latestCycleFailure;
@@ -398,11 +518,17 @@ export function evaluateMonitoringSnapshot(
     ]
       .filter((value): value is string => typeof value === 'string' && value.length > 0)
       .join('/');
+    const failureAge = failure.updatedAt ? timestampAgeMinutes(failure.updatedAt, now) : null;
+    // Under a parked posture a failure older than the cycle threshold is the
+    // last thing ingestion did before it was parked: PARKED, not a live fault.
+    // A recent failure while parked means something ran, so it stays CRITICAL.
+    const parkedHistorical =
+      posture === 'parked' && failureAge !== null && failureAge > thresholds.cycle;
     findings.push({
-      level: 'CRITICAL',
+      level: parkedHistorical ? 'PARKED' : 'CRITICAL',
       check: 'cycle',
-      ageMinutes: failure.updatedAt ? timestampAgeMinutes(failure.updatedAt, now) : null,
-      message: `Latest provider cycle failure category=${failure.failureCategory} scope=${failure.failureScope ?? 'cycle'} affected=${affected || 'n/a'} stage=${failure.stageStatus ?? 'unknown'} freshness=${failure.freshnessStatus ?? 'unknown'}. ${failure.lastError ?? ''}`.trim(),
+      ageMinutes: failureAge,
+      message: `${parkedHistorical ? 'PARKED: last provider cycle failure before parking. ' : ''}Latest provider cycle failure category=${failure.failureCategory} scope=${failure.failureScope ?? 'cycle'} affected=${affected || 'n/a'} stage=${failure.stageStatus ?? 'unknown'} freshness=${failure.freshnessStatus ?? 'unknown'}. ${failure.lastError ?? ''}`.trim(),
     });
   }
 
@@ -428,6 +554,33 @@ export async function notifyCriticalFindings(
   return criticalFindings.length;
 }
 
+/**
+ * WORK-2026121520: the alert table as the pass sees it while line alerts are off.
+ *
+ * Reads work. A move is not saved: `null` is what saveDetection already returns when it
+ * stores nothing. Every method is listed, so a new one does not compile until someone
+ * decides whether it may write. The two other writes throw, because nothing that was not
+ * saved can reach them.
+ */
+export function withoutSavingMoves(repository: AlertDetectionRepository): AlertDetectionRepository {
+  const refuse = (method: string) => async (): Promise<never> => {
+    throw new Error(`${method} must not run while line alerts are off.`);
+  };
+  return {
+    saveDetection: async () => null,
+    markSteamDetected: refuse('markSteamDetected'),
+    updateNotified: refuse('updateNotified'),
+    findActiveCooldown: (input) => repository.findActiveCooldown(input),
+    findByIds: (ids) => repository.findByIds(ids),
+    findFirstMoverBook: (eventId, marketKey, since) =>
+      repository.findFirstMoverBook(eventId, marketKey, since),
+    findRecentByEventMarketDirection: (eventId, marketKey, direction, since) =>
+      repository.findRecentByEventMarketDirection(eventId, marketKey, direction, since),
+    listRecent: (limit, options) => repository.listRecent(limit, options),
+    getStatusSummary: (windowStart) => repository.getStatusSummary(windowStart),
+  };
+}
+
 export async function runScheduledAlertPass(
   repositories: AlertPassRepositories,
   options: ScheduledAlertPassOptions = {},
@@ -443,15 +596,29 @@ export async function runScheduledAlertPass(
     notification: runAlertNotificationPass,
   };
   const now = options.now ?? new Date();
-  const detection = await runners.detection(repositories, {
-    ...config,
-    enabled: true,
-    now: now.toISOString(),
-  });
+  // While line alerts are off, the pass runs and records its two runs, so the freshness monitor
+  // stays quiet. It saves no move and posts none, so switching alerts on later has no backlog.
+  const alertsLive = !config.dryRun;
+  const alertDetections = alertsLive
+    ? repositories.alertDetections
+    : withoutSavingMoves(repositories.alertDetections);
+  const detection = await runners.detection(
+    {
+      alertDetections,
+      events: repositories.events,
+      providerOffers: repositories.providerOffers,
+      runs: repositories.runs,
+    },
+    {
+      ...config,
+      enabled: true,
+      now: now.toISOString(),
+    },
+  );
   // Retry anything persisted but never delivered, then gate delivery to canary.
   let submittedSignals = detection.persistedSignals;
   let retriedCount = 0;
-  try {
+  if (alertsLive) try {
     // listRecent orders by current_snapshot_at DESC with no `notified` filter, so
     // the limit truncates BEFORE the age cutoff is applied. Too small a limit
     // would silently drop an undelivered alert behind newer delivered ones --
@@ -507,6 +674,7 @@ export async function runScheduledAlertPass(
   const notificationRun = await repositories.runs.startRun({
     runType: 'alert.notification',
     details: {
+      lineAlertsLive: alertsLive,
       signalCount: submittedSignals.length,
       freshCount: detection.persistedSignals.length,
       retriedUndelivered: retriedCount,
@@ -516,7 +684,7 @@ export async function runScheduledAlertPass(
   try {
     notification = await runners.notification(
       submittedSignals,
-      repositories.alertDetections,
+      alertDetections,
       {
         dryRun: config.dryRun,
         now,
@@ -631,7 +799,15 @@ async function collectMonitoringSnapshot(
     environment.SUPABASE_SERVICE_ROLE_KEY as string,
     { auth: { persistSession: false } },
   );
-  const [cycleResponse, mergedCycleResponse, resultResponse, cycleStatusResponse, detectionRuns, notificationRuns] =
+  const [
+    cycleResponse,
+    mergedCycleResponse,
+    resultResponse,
+    providerResultResponse,
+    cycleStatusResponse,
+    detectionRuns,
+    notificationRuns,
+  ] =
     await Promise.all([
       db
         .from('system_runs')
@@ -645,7 +821,13 @@ async function collectMonitoringSnapshot(
         .eq('stage_status', 'merged')
         .order('updated_at', { ascending: false })
         .limit(1),
-      db.from('game_results').select('created_at').order('created_at', { ascending: false }).limit(1),
+      db.from('game_results').select('created_at, source').order('created_at', { ascending: false }).limit(1),
+      db
+        .from('game_results')
+        .select('created_at')
+        .in('source', [...PROVIDER_RESULT_SOURCES])
+        .order('created_at', { ascending: false })
+        .limit(1),
       db
         .from('provider_cycle_status')
         .select(
@@ -660,11 +842,13 @@ async function collectMonitoringSnapshot(
   assertQuerySucceeded('system_runs ingestor freshness', cycleResponse.error);
   assertQuerySucceeded('provider_cycle_status merged freshness', mergedCycleResponse.error);
   assertQuerySucceeded('game_results freshness', resultResponse.error);
+  assertQuerySucceeded('game_results provider freshness', providerResultResponse.error);
   assertQuerySucceeded('provider_cycle_status failure state', cycleStatusResponse.error);
 
   const lastCycle = cycleResponse.data?.[0] ?? null;
   const lastMergedCycle = mergedCycleResponse.data?.[0] ?? null;
   const lastResult = resultResponse.data?.[0] ?? null;
+  const lastProviderResult = providerResultResponse.data?.[0] ?? null;
   const latestCycleStatus = cycleStatusResponse.data?.[0] ?? null;
 
   return {
@@ -672,6 +856,8 @@ async function collectMonitoringSnapshot(
     cycleStatus: lastCycle?.status ?? null,
     mergedCycleUpdatedAt: lastMergedCycle?.updated_at ?? null,
     resultCreatedAt: lastResult?.created_at ?? null,
+    resultSource: lastResult?.source ?? null,
+    providerResultCreatedAt: lastProviderResult?.created_at ?? null,
     latestCycleFailure: latestCycleStatus?.failure_category
       ? {
           providerKey: latestCycleStatus.provider_key ?? null,
@@ -703,8 +889,26 @@ async function runMonitor(environment: AppEnv, repositories: AlertPassRepositori
     },
     { productionCadence },
   );
-  const findings = evaluateMonitoringSnapshot(snapshot, thresholds);
+  const posture = resolveProviderIngestionPosture(process.env);
+  const findings = evaluateMonitoringSnapshot(
+    snapshot,
+    thresholds,
+    new Date(),
+    posture,
+    sgoResultsAreOff(process.env),
+  );
   for (const finding of findings) emit(finding);
+  const parked = findings.filter((finding) => finding.level === 'PARKED');
+  if (parked.length > 0 && process.env.GITHUB_ACTIONS === 'true') {
+    console.log(
+      parkedAnnotation(
+        'Ingestor freshness',
+        `${parked.length} provider freshness check(s) are stale under the parked posture (${parked
+          .map((finding) => finding.check)
+          .join(', ')}).`,
+      ),
+    );
+  }
   return notifyCriticalFindings(findings, (message) => postOpsAlert(message, environment));
 }
 

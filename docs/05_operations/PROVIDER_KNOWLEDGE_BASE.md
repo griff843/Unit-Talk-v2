@@ -112,14 +112,24 @@ Returns current usage across all rate limit windows. Shape:
 ```json
 {
   "rateLimits": {
-    "perSecond": { "maxRequests": ..., "maxEntities": ..., "currentRequests": ..., "currentEntities": ... },
-    "perMinute": { ... },
-    "perHour": { ... },
-    "perDay": { ... },
-    "perMonth": { ... }
+    "per-second": { "maxRequestsPerInterval": ..., "maxEntitiesPerInterval": ..., "currentIntervalRequests": ..., "currentIntervalEntities": ... },
+    "per-minute": { ... },
+    "per-hour": { ... },
+    "per-day": { ... },
+    "per-month": { ... }
   }
 }
 ```
+
+**Unit Talk usage budget (WORK-2026121119).** The ingestor charges every SGO request to a durable budget before sending it, and reads this endpoint at the start of each cycle. If the reading is empty, incomplete or unreadable, that cycle sends no events request, and a second one in a row stops ingestion until an operator clears the recorded stop with `UNIT_TALK_SGO_STOP_CLEAR_ID`. SGO's docs show two spellings under `rateLimits.per-hour` and its siblings: `maxRequestsPerInterval` / `currentIntervalRequests` on the rate-limiting page, and `max-requests` / `current-requests` on the endpoint page. The parser reads both; neither has been checked against a live response. `unlimited` means no account limit for that window, and our own limit still applies. A 429 blocks every request for the `Retry-After` time, at least 60 seconds. We use at most the headroom share of each limit (default 0.7), and it must be below the stop fraction (default 0.8), or startup refuses. Startup also refuses without `UNIT_TALK_OPS_ALERT_WEBHOOK_URL`. A recorded stop also pauses the Odds API fetch and the grading trigger, because all three share one cycle; settling a pick by hand still works. Separate them before a second provider goes live. Settings are listed in `.env.example`. Code that calls the live API without a budget is refused, including the operator scripts.
+
+**Access refusals and other failures (WORK-2026121518).** A 401 or 403 from any endpoint blocks every SGO request for 15 minutes, then 30, then 60, across restarts. After each wait the next normal cycle is the retry: one usage read and at most one events request. A refusal after the 60-minute wait is the recorded stop `provider_refused`. The waits reset only after a cycle in which an events page worked and nothing was refused, so a refusal of player props or results alone also ends in the stop. The stop alert names what was refused, and it stops all SGO odds and results collection. With several keys, a refused key blocks only if no other key works. Other failures of an odds or results request block SGO inside the process after three in a row, then allow one attempt after 15, 30, 60 and every further 60 minutes; those never become a stop.
+
+**Outage of the usage read (WORK-2026121518).** A 5xx, a timeout or a network fault on `account/usage` is an outage, not an unreadable answer. Every SGO request waits 15 minutes, then 30, then 60, then 60 each time, across restarts. Each retry is one usage read. It never becomes a recorded stop. The ops webhook gets one alert when the first 60-minute wait ends and SGO still fails, and one when it recovers; a shorter outage alerts nobody. Outages and refusals are counted separately. An empty, partial or malformed answer, or another 4xx, keeps the two-strikes rule above.
+
+**Storage stop (WORK-2026121518).** Before each cycle the ingestor calls `public.ingest_database_bytes()`. It records a stop above 45,000,000,000 bytes (`storage_total`), above 4,000,000,000 bytes of growth over the lowest reading of the last 24 hours (`storage_growth`), or when the size cannot be read twice in a row (`storage_unreadable`). `UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES` can only lower the total. `UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES` can raise the daily limit to at most 6,000,000,000; each change needs Griff's OK. Until the migration that adds the function is applied, ingestion stops itself. After a clear, the next check applies again. The reading excludes write-ahead logs, and the stop frees no space. It belongs to the SGO budget, so a run with only the Odds API has no storage stop.
+
+**Published limits (read 2026-12-15; the account's own numbers replace them).** Requests per minute: Amateur 10, Rookie 50, Pro 300, All-Star unlimited. Objects per month: 2,500, 100,000, unlimited, unlimited. Every plan: 50,000 requests an hour, 500,000 requests a day, 3M objects a day, and objects per hour of 250,000 (pricing page) or 300,000 (docs page); use 250,000.
 
 ### 1.6 Odds Object — Key Fields
 
@@ -354,6 +364,17 @@ In our ingestor (`apps/ingestor/src/`):
 **Fixed 2026-04-04:** `inferSide()` and `stripSideSuffix()` now handle `-home`/`-away` suffixes in addition to `-over`/`-under`. Before this fix, ALL moneyline and spread markets were silently dropped.
 
 **Known gap (2026-04-04):** `results-resolver.ts` still uses `results.game` stat accumulation — needs rewrite to use `odds.<oddID>.score`. Tracked as next auto-settle work.
+
+**Lines, prices and teams (WORK-2026121522):**
+
+- A spread, total or prop price is saved only with the line from the same source: `byBookmaker.<book>.spread` or `.overUnder` for a book, `bookSpread`/`bookOverUnder` with `bookOdds`, or `fairSpread`/`fairOverUnder` with `fairOdds`. A price without its own line is dropped.
+- A spread is one row from the home team's side: `line` is the home line, `over_odds` the home price, `under_odds` the away price. If the two lines are not exact opposites, both are dropped. Moneylines use the same two price columns and no line.
+- Open and close prices go to `provider_offer_history` only. `provider_offer_current` holds live prices.
+- Team totals (`points-home-game-ou-*`) are skipped until they have a market key of their own.
+- The cycle log line `price-lines` counts drops per book and market kind. If one kind loses more than 5% of a book's prices (at least 4), or all of them, the cycle records `partial_market_failure` and the ingestor sends one message to the ops webhook, then one more when the book recovers (2.5% or less). The state is in `system_runs` (`ingestor.line_drop_alert`), so a restart does not repeat it.
+- The alert agent compares each book only with itself, because every book now carries its own line.
+- `UNIT_TALK_PROVIDER_OFFER_STAGING_MODE` must stay `off`. The merge database function can save an opening price as the live one, so the daemon refuses to start with any other value.
+- These field names come from SGO's documentation. They are not yet confirmed by a live capture.
 
 ---
 

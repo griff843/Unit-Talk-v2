@@ -1,5 +1,10 @@
 # Discord Command Catalog
 
+> **OUT OF DATE, 2026-12-16.** This lists the nine commands of March 2026. The code now registers fourteen, and
+> `/recap` doesn't work: it calls an API address that doesn't exist. Until this page is rebuilt, the code in
+> `apps/discord-bot/src/commands` is the list, and `COMMERCIAL_FEATURE_LEDGER.md` records what works. Who may
+> use what is decided by `MEMBERSHIP_PRODUCT_CONTRACT.md`.
+
 ## Metadata
 
 | Field | Value |

@@ -72,6 +72,30 @@ export interface TruthCheckHistoryEntry {
   runner: 'ops:lane-close' | 'ops:reconcile' | 'manual';
 }
 
+export interface ReadmissionEntry {
+  readmitted_at: string;
+  previous_worktree_path: string;
+  previous_started_at: string;
+  worktree_path: string;
+  started_at: string;
+  preserved_head: string;
+  open_pr: number;
+}
+
+export function isReadmissionHistory(value: unknown): value is ReadmissionEntry[] {
+  const timestamp = (v: unknown) => isNonEmptyString(v) && Number.isFinite(Date.parse(v));
+  const absolute = (v: unknown) => isNonEmptyString(v) && isPortableAbsolutePath(v);
+  return Array.isArray(value) && value.every((entry: unknown) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+    const item = entry as Partial<ReadmissionEntry>;
+    return timestamp(item.readmitted_at) && timestamp(item.previous_started_at) &&
+      timestamp(item.started_at) && absolute(item.previous_worktree_path) &&
+      absolute(item.worktree_path) && typeof item.preserved_head === 'string' &&
+      /^[0-9a-f]{40}$/iu.test(item.preserved_head) &&
+      typeof item.open_pr === 'number' && Number.isSafeInteger(item.open_pr) && item.open_pr > 0;
+  });
+}
+
 export interface ReopenHistoryEntry {
   timestamp: string;
   reasons: string[];
@@ -192,6 +216,7 @@ export interface LaneManifest {
   created_by: CreatedBy;
   truth_check_history: TruthCheckHistoryEntry[];
   reopen_history: ReopenHistoryEntry[];
+  readmission_history?: ReadmissionEntry[];
   /**
    * Append-only audit trail of narrowing-only `file_scope_lock` releases
    * (UTV2-1762). Absent on lanes that never released a path. See
@@ -937,6 +962,10 @@ export const DELIVERY_UI_APP_ROOTS: Readonly<Record<string, string>> = {
   'smart-form': 'apps/smart-form/',
   'qa-agent': 'apps/qa-agent/',
   web: 'apps/web/',
+  // WORK-2026121207: the member-facing Discord presentation card renderer is a
+  // workspace package, not an app, but it is a delivery surface (LANE_TAXONOMY §7).
+  // Admission correction only -- `max_per_app` still caps it at one lane.
+  'presentation-cards': 'packages/presentation-cards/',
 };
 
 /**
@@ -2047,6 +2076,9 @@ export function validateManifest(manifest: LaneManifest, filePath?: string): str
   }
   if (!Array.isArray(manifest.truth_check_history)) {
     errors.push(`${sourcePath}: truth_check_history must be an array`);
+  }
+  if (manifest.readmission_history !== undefined && !isReadmissionHistory(manifest.readmission_history)) {
+    errors.push(`${sourcePath}: readmission_history must contain valid readmission entries with full head SHAs`);
   }
   if (!Array.isArray(manifest.reopen_history)) {
     errors.push(`${sourcePath}: reopen_history must be an array`);

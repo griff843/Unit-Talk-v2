@@ -52,6 +52,7 @@ export const INGESTOR_READ_SURFACE: ReadonlySet<string> = new Set([
   'runs.listByType',
   'events.findByExternalId',
   'events.findById',
+  'events.listByIds',
   'events.listByName',
   'events.listStartedBySnapshot',
   'events.listUpcoming',

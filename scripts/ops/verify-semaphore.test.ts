@@ -587,7 +587,12 @@ function writeHolderScript(name: string, body: string[]): string {
   return scriptPath;
 }
 
-test('a killed process releases its slot through the signal path', async () => {
+// Windows has no catchable SIGTERM: child.kill('SIGTERM') is TerminateProcess,
+// so no handler can run and the release path under test does not exist there.
+// Linux CI keeps this test (decision recorded on #1908; WORK-2026121117).
+const SIGNAL_SKIP = process.platform === 'win32' ? 'no catchable SIGTERM on Windows (TerminateProcess)' : false;
+
+test('a killed process releases its slot through the signal path', { skip: SIGNAL_SKIP }, async () => {
   const dir = tmpDir();
   const scriptPath = writeHolderScript('holder.cjs', [
     `acquireVerifySlot({ dir: ${JSON.stringify(dir)}, maxConcurrent: 1, issueId: 'UTV2-1594', enableHeartbeat: false });`,

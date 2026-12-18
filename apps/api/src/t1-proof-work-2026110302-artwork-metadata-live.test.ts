@@ -10,6 +10,7 @@ import { loadEnvironment } from '@unit-talk/config';
 import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  isApprovedLiveProofTarget,
   transitionPickLifecycle,
 } from '@unit-talk/db';
 import { processSubmission } from './submission-service.js';
@@ -18,7 +19,6 @@ const fixtureRun = process.env['CI_FIXTURE_RUN_ID'];
 const environment = loadEnvironment();
 const url = environment.SUPABASE_URL ?? '';
 const key = environment.SUPABASE_SERVICE_ROLE_KEY ?? '';
-const stagingHost = 'xskgrzbteyqdufktjrjx.supabase.co';
 const skip = !fixtureRun ? 'requires staging-ci and CI_FIXTURE_RUN_ID; no local DB writes' : false;
 const HEADSHOT = 'https://cdn.nba.com/headshots/nba/latest/1040x760/2544.png';
 
@@ -26,8 +26,7 @@ test('WORK0302 live staging: thumbnailVerified persists from the resolver and ca
   // Validate target before constructing any privileged client. Credentialed CI never skips.
   assert.equal(process.env['CI'], 'true', 'writable proof runs through CI only');
   assert.ok(fixtureRun);
-  assert.equal(new URL(url).protocol, 'https:');
-  assert.equal(new URL(url).hostname, stagingHost);
+  assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
   assert.ok(key, 'staging CI service credential required');
   const namespace = `work0302-${fixtureRun.replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 32)}-${randomUUID()}`.toLowerCase();
   const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };

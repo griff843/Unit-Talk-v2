@@ -345,6 +345,7 @@ test('UTV2-1902: handleSubmitPick smart-form pick below promotion threshold is n
         submittedBy: 'griff843',
         market: 'NBA total',
         selection: 'Over 224.5',
+        line: 224.5,
         odds: -110,
         stakeUnits: 1.5,
         confidence: 0.4,
@@ -496,7 +497,7 @@ test('handleSubmitPick accepts snake_case stake_units from request bodies', asyn
         market: 'NBA assists',
         selection: 'Player Over 7.5',
         odds: -110,
-        stake_units: 1.25,
+        stake_units: 1.5,
       },
     },
     repositories,
@@ -507,7 +508,7 @@ test('handleSubmitPick accepts snake_case stake_units from request bodies', asyn
   if (!response.body.ok) return;
 
   const stored = await repositories.picks.findPickById(response.body.data.pickId);
-  assert.equal(stored?.stake_units, 1.25);
+  assert.equal(stored?.stake_units, 1.5);
 });
 
 test('handleSubmitPick rejects human request bodies that omit stakeUnits', async () => {
@@ -972,6 +973,32 @@ test('processSubmission fails closed when provider offer lookup throws', async (
   const metadata = result.pick.metadata as Record<string, unknown>;
   assert.equal(metadata.deviggingResult, undefined);
   assert.equal(result.pick.market, 'assists-all-game-ou');
+});
+
+test('a saved pick with a size the form no longer accepts still settles at its own size', async () => {
+  for (const stakeUnits of [0.5, 10]) {
+    const repositories = createInMemoryRepositoryBundle();
+    const { pick } = await processSubmission(
+      { source: 'api', market: 'NBA points', selection: 'Over 18.5', odds: 100, stakeUnits },
+      repositories,
+    );
+    await transitionPickLifecycle(repositories.picks, pick.id, 'queued', 'test');
+    await transitionPickLifecycle(repositories.picks, pick.id, 'posted', 'test', 'poster');
+    const result = await recordPickSettlement(
+      pick.id,
+      {
+        status: 'settled',
+        result: 'win',
+        source: 'operator',
+        confidence: 'confirmed',
+        evidenceRef: 'boxscore://old-size',
+        settledBy: 'operator',
+      },
+      repositories,
+    );
+    assert.equal(result.finalLifecycleState, 'settled');
+    assert.equal(result.pickRecord.stake_units, stakeUnits);
+  }
 });
 
 test('transitionPickLifecycle allows valid transitions', async () => {
@@ -3930,4 +3957,73 @@ test('WORK-2026110302: shadow submissions strip caller artwork and use the same 
   const verifiedMetadata = verified.pick.metadata as Record<string, unknown>;
   assert.equal(verifiedMetadata['thumbnailUrl'], ARTWORK_LEBRON_URL);
   assert.equal(verifiedMetadata['thumbnailVerified'], true);
+});
+
+test('WORK-2026121511: a name ties a pick to a game only on the date it gives; nothing else changes', async () => {
+  const name = 'San Antonio Spurs vs. New York Knicks';
+  const repositories = createInMemoryRepositoryBundle();
+  const game = await repositories.events.upsertByExternalId({
+    externalId: 'november',
+    sportId: 'NBA',
+    eventName: name,
+    eventDate: '2026-11-03',
+    status: 'completed',
+    metadata: { starts_at: '2026-11-04T00:30:00.000Z' },
+  });
+  const other = await repositories.events.upsertByExternalId({
+    externalId: 'listed',
+    sportId: 'NBA',
+    eventName: 'Listed game',
+    eventDate: '2026-12-20',
+    status: 'scheduled',
+    metadata: { starts_at: '2026-12-21T01:30:00.000Z' },
+  });
+  // Each case has its own odds: bets that differ only in date count as one.
+  let odds = -110;
+  for (const [label, metadata, eventId] of [
+    // Accepted and saved, with no game chosen.
+    ['no date', {}, undefined],
+    ['another date', { date: '2026-12-20' }, undefined],
+    // As before: a date that agrees, or a game the caller named.
+    ['the same date', { date: '2026-11-03' }, game.id],
+    ['the same start', { eventTime: '2026-11-04T00:30:00.000Z' }, game.id],
+    ['a listed game', { eventId: other.id }, other.id],
+    ["the feed's id", { providerEventId: 'listed' }, other.id],
+  ] as const) {
+    const { pickRecord } = await processSubmission(
+      {
+        source: 'api',
+        market: 'game_total',
+        selection: 'Over 212.5',
+        line: 212.5,
+        odds: (odds -= 1),
+        stakeUnits: 1,
+        eventName: name,
+        metadata: { distributionMode: 'track-only', sport: 'NBA', ...metadata },
+      },
+      repositories,
+    );
+    const saved = (await repositories.picks.findPickById(pickRecord.id))?.metadata as Record<string, unknown>;
+    assert.equal(saved['eventId'], eventId, label);
+    if (!eventId) assert.equal(saved['eventStartTime'], undefined, label);
+  }
+});
+
+test('WORK-2026121511: a shadow submission keeps the name of a moneyline on part of a game', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  for (const market of ['1h_moneyline', 'moneyline']) {
+    const { pick } = await processShadowSubmission(
+      {
+        source: 'model-driven',
+        market,
+        selection: 'Lakers',
+        confidence: 0.7,
+        eventName: 'Lakers vs Celtics',
+        metadata: { sport: 'NBA' },
+      },
+      repositories,
+    );
+    const saved = await repositories.picks.findPickById(pick.id);
+    assert.equal(saved?.market, market);
+  }
 });

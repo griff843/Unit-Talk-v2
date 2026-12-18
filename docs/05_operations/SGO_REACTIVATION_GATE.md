@@ -13,6 +13,9 @@ project.
 
 Each item states the artifact that closes it. An item closed by a recollection is not closed.
 
+A bounded ingestion deploy mode exists (`human-capper-data`, WORK-2026121520). It changes no item below.
+Its steps are in [INGESTOR_RUNTIME_SUPERVISION.md](INGESTOR_RUNTIME_SUPERVISION.md).
+
 ---
 
 ## A. The hot database can survive the write volume

@@ -926,7 +926,7 @@ async function withGuardRemoved<T>(
   const mutantPath = sourcePath.replace(/\.ts$/u, `${suffix}.ts`);
   const source = await readFile(sourcePath, 'utf8');
   const guardPattern = new RegExp(
-    `[ ]*// UTV2-1923 ${guardName}_START[\\s\\S]*?// UTV2-1923 ${guardName}_END\\n`,
+    `[ ]*// UTV2-1923 ${guardName}_START[\\s\\S]*?// UTV2-1923 ${guardName}_END\\r?\\n`,
     'u',
   );
   const mutantSource = source.replace(guardPattern, '');
@@ -1164,8 +1164,9 @@ test('UTV2-1923: no model/board delivery target changed its shipped posture', ()
 // scheduler tick that calls it -- not a re-implementation of it.
 // ---------------------------------------------------------------------------
 
-const RECAP_NOW = new Date('2026-03-28T16:00:00.000Z');
-const RECAP_SETTLED_AT = '2026-03-27T10:00:00.000Z';
+// 11:00 EDT on Mar 28: the daily recap slot (WORK-2026121254), window [Mar 27 15:00Z, Mar 28 15:00Z).
+const RECAP_NOW = new Date('2026-03-28T15:00:00.000Z');
+const RECAP_SETTLED_AT = '2026-03-27T19:00:00.000Z';
 
 async function settleIntoRecapWindow(
   repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
@@ -1342,7 +1343,7 @@ test('mutation control: removing RECAP_HUMAN_DELIVERY_STOP_GUARD republishes the
   const mutantPath = sourcePath.replace(/\.ts$/u, `${suffix}.ts`);
   const source = await readFile(sourcePath, 'utf8');
   const mutantSource = source.replace(
-    /[ ]*\/\/ UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_START[\s\S]*?\/\/ UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_END\n/u,
+    /[ ]*\/\/ UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_START[\s\S]*?\/\/ UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_END\r?\n/u,
     '',
   );
   assert.notEqual(mutantSource, source, 'mutation control could not remove the guard');
@@ -1724,7 +1725,7 @@ test('mutation control: restoring the pre-fix widening turns the production requ
   const mutantPath = sourcePath.replace(/\.ts$/u, `${suffix}.ts`);
   const source = await readFile(sourcePath, 'utf8');
   const guardPattern =
-    /[ ]*\/\/ WORK-2026092802 TRACK_ONLY_INTENT_GUARD_START[\s\S]*?\/\/ WORK-2026092802 TRACK_ONLY_INTENT_GUARD_END\n/u;
+    /[ ]*\/\/ WORK-2026092802 TRACK_ONLY_INTENT_GUARD_START[\s\S]*?\/\/ WORK-2026092802 TRACK_ONLY_INTENT_GUARD_END\r?\n/u;
   const mutantSource = source.replace(guardPattern, PRE_FIX_BLOCK);
   assert.notEqual(mutantSource, source, 'mutation control could not locate TRACK_ONLY_INTENT_GUARD');
   await writeFile(mutantPath, mutantSource, 'utf8');

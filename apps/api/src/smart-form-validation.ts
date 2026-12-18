@@ -1,5 +1,7 @@
 import {
   isHumanCapperDeliveryAuthorized,
+  isValidPickUnits,
+  PICK_UNITS_RULE,
   manualPlayerConfirmationRequiredCode,
   manualPlayerMaxCandidates,
   legacyManualPlayerReason,
@@ -16,7 +18,7 @@ import type {
   SubmissionPayload,
 } from '@unit-talk/contracts';
 import type { EventBrowseResult, ReferenceDataRepository } from '@unit-talk/db';
-import { normalizeMarketKey } from '@unit-talk/domain';
+import { normalizePickMarketKey } from './pick-market-key.js';
 import { ApiError } from './errors.js';
 import { isPlayerPropMarket } from './grading-service.js';
 
@@ -223,6 +225,7 @@ export async function validateSmartFormRelationships(
   if (resolution.resolution === 'manual') {
     await validateManualResolution(payload, resolution, sportId, referenceData);
     assertTeamMarketSelection(payload, resolution);
+    assertLinePresent(payload, sportId);
     return { kind: 'manual-coverage-gap', distributionMode, serverAuthorizedHumanDelivery };
   }
 
@@ -266,6 +269,7 @@ export async function validateSmartFormRelationships(
         rejectedCandidates,
       );
     }
+    assertLinePresent(payload, sportId);
     return { kind: 'structured-team-fallback', distributionMode, serverAuthorizedHumanDelivery };
   }
 
@@ -273,6 +277,7 @@ export async function validateSmartFormRelationships(
   if (!event) fail(`canonical event was not found: ${eventId}`);
   validateCanonicalEvent(payload, resolution, sportId, event);
   assertTeamMarketSelection(payload, resolution);
+  assertLinePresent(payload, sportId);
   return { kind: 'canonical-event', eventId, distributionMode, serverAuthorizedHumanDelivery };
 }
 
@@ -1310,7 +1315,7 @@ function assertCanonicalPlayerBoundToPick(
  * market key that is one of the sport's Smart Form player-prop keys or carries the `player.` /
  * `player_` prefix every player-prop key uses (packages/contracts smart-form.ts), or any key
  * grading itself classifies as a player prop (`isPlayerPropMarket` after the same
- * `normalizeMarketKey`). The declared `marketType` can only widen this, never narrow it: Codex
+ * `normalizePickMarketKey`). The declared `marketType` can only widen this, never narrow it: Codex
  * High review r4 showed `points-all-game-ou` declared as `moneyline` admitted as a team market
  * with a free-text `playerName`, which grading then resolved by name and settled. Team markets
  * (moneyline, spread, total, team total) match none of these.
@@ -1322,7 +1327,7 @@ function isPlayerPropSubmission(payload: SubmissionPayload, sportId: string): bo
   return (
     smartFormPlayerPropMarketKeysForSport(sportId).includes(market) ||
     /^player[._]/iu.test(market) ||
-    isPlayerPropMarket(normalizeMarketKey(market))
+    isPlayerPropMarket(normalizePickMarketKey(market))
   );
 }
 
@@ -1356,7 +1361,7 @@ function assertTeamMarketSelectionMatchesMarket(
   pickTeam: string | undefined,
   sides: readonly string[],
 ) {
-  const market = normalizeMarketKey(typeof payload.market === 'string' ? payload.market : '');
+  const market = normalizePickMarketKey(typeof payload.market === 'string' ? payload.market : '');
   const family = market === 'game_total_ou' ? 'game-total' : market === 'team_total_ou' ? 'team-total' : null;
   if (!family) return;
 
@@ -2147,6 +2152,27 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 }
 // WORK-2026110802 MANUAL_PLAYER_COVERAGE_GAP_END
 
+/**
+ * WORK-2026121511: a bet that needs a line is refused without one. Grading skips a pick
+ * with no line, so it would otherwise stay open for good. Called last on every path, so a
+ * pick with a more specific problem still gets that message.
+ */
+function assertLinePresent(payload: SubmissionPayload, sportId: string): void {
+  if (typeof payload.line === 'number' && Number.isFinite(payload.line)) return;
+  if (!needsLine(payload, sportId)) return;
+  failBound(`line is required for the ${payload.market} market`);
+}
+
+/** Spreads, totals and over/under markets, full game or period. Never a moneyline. */
+function needsLine(payload: SubmissionPayload, sportId: string): boolean {
+  const market = (typeof payload.market === 'string' ? payload.market : '').trim();
+  if (/moneyline/iu.test(market)) return false;
+  return (
+    isPlayerPropSubmission(payload, sportId) ||
+    /(^|[^a-z])(spreads?|totals?|ou|sp|handicap|over[^a-z]*under|(run|puck)[^a-z]*line)([^a-z]|$)/iu.test(market)
+  );
+}
+
 /** True when the payload carries anything the Smart Form itself would send. */
 function carriesSmartFormFields(payload: SubmissionPayload): boolean {
   const metadata = payload.metadata;
@@ -2171,6 +2197,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // API. Today only the browser enforces them, so a modified client, a replayed request, or
 // a direct POST carrying source:'smart-form' persists values the product contract forbids.
 //
+// Pick size is the exception: its rule is shared through @unit-talk/contracts
+// (`isValidPickUnits`), so it has no copy here.
+//
 // The literals are duplicated from apps/smart-form/lib/form-schema.ts rather than shared:
 // packages never import from apps and apps never import from apps (root CLAUDE.md core
 // invariant 8), so no module may legally hold the single copy. The duplication is made
@@ -2179,9 +2208,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // executor-result regexes.
 export const SMART_FORM_ODDS_MIN_MAGNITUDE = 100;
 export const SMART_FORM_ODDS_MAX_MAGNITUDE = 50000;
-export const SMART_FORM_UNITS_MIN = 0.5;
-export const SMART_FORM_UNITS_MAX = 5;
-export const SMART_FORM_UNITS_STEP = 0.5;
 export const SMART_FORM_LINE_MAX_MAGNITUDE = 999.5;
 export const SMART_FORM_CONVICTION_MIN = 1;
 export const SMART_FORM_CONVICTION_MAX = 10;
@@ -2227,17 +2253,8 @@ function assertSmartFormNumericBounds(payload: SubmissionPayload): void {
     if (!Number.isFinite(stakeUnits)) {
       failBound('stakeUnits must be a finite number when provided');
     }
-    if (stakeUnits < SMART_FORM_UNITS_MIN || stakeUnits > SMART_FORM_UNITS_MAX) {
-      failBound(
-        `stakeUnits must be between ${SMART_FORM_UNITS_MIN} and ${SMART_FORM_UNITS_MAX} ` +
-          `(received ${stakeUnits})`,
-      );
-    }
-    // Compared as a quotient of the step so 1.5 is exact rather than a float remainder.
-    if (!Number.isInteger(stakeUnits / SMART_FORM_UNITS_STEP)) {
-      failBound(
-        `stakeUnits must be a multiple of ${SMART_FORM_UNITS_STEP} (received ${stakeUnits})`,
-      );
+    if (!isValidPickUnits(stakeUnits)) {
+      failBound(`stakeUnits must be ${PICK_UNITS_RULE} (received ${stakeUnits})`);
     }
   }
 

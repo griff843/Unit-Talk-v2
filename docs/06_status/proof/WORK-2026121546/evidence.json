@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121546",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": "5582ecf027af0bb0cc0ba97281380a299a759387",
+    "verified_source_sha": "7f8b54c3d2e6c9f447f5fd1026c38c0d2b8c94b2",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-16T15:22:09.893Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "focused_test": {
+      "command": "npx tsx --test scripts/ops/proof-schema.test.ts",
+      "status": "PASS",
+      "tests": 121,
+      "pass": 121,
+      "failures": 0
+    },
+    "mutation": {
+      "status": "PASS",
+      "killed": 4,
+      "survived": 0
+    },
+    "close_replay": {
+      "lane": "WORK-2026121533",
+      "merge_sha": "e3037a00844c0859895a0e24b99826aad73452f2",
+      "without_fix": {
+        "verdict": "fail",
+        "pass": 29,
+        "fail": 5,
+        "skipped": 11
+      },
+      "with_fix": {
+        "verdict": "pass",
+        "pass": 34,
+        "fail": 0,
+        "skipped": 11
+      }
+    },
+    "local_note": "Type-check, pnpm verify and the full test suites were not run locally. CI verify runs them on the PR."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Lane tooling only; no database, worker, API or delivery surface. The real close of WORK-2026121533 is checked after the merge."
+  }
+}

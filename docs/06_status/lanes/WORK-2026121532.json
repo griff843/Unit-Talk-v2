@@ -1,0 +1,53 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121532",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121532-lane-close-skips-staging-proof",
+  "branch": "claude/work-2026121532-lane-close-skips-staging-proof",
+  "base_branch": "main",
+  "commit_sha": "dff13f59e664d860a4f50c7031a95549c727fe2d",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1942",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/ci.yml",
+    ".ops/work/WORK-2026121532.md",
+    "docs/05_operations/runtime_restart_and_deploy_sop.md",
+    "docs/06_status/proof/WORK-2026121532/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121532/evidence.json",
+    "docs/06_status/proof/WORK-2026121532/verification.md",
+    "scripts/ci/ephemeral-db/ephemeral-proof.test.ts",
+    "scripts/ci/lane-record-push.mjs",
+    "scripts/ci/staging-path-enforcement.test.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121532/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121532/evidence.json",
+    "docs/06_status/proof/WORK-2026121532/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-16T00:26:48.197Z",
+  "heartbeat_at": "2026-12-16T02:42:56.651Z",
+  "closed_at": "2026-12-16T02:42:56.651Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121532-lane-close-skips-staging-proof.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-16T02:42:52.960Z",
+      "verdict": "pass",
+      "merge_sha": "dff13f59e664d860a4f50c7031a95549c727fe2d",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121532-lane-close-skips-staging-proof",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

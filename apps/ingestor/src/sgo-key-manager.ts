@@ -1,5 +1,11 @@
 import type { AppEnv } from '@unit-talk/config';
 import { fetchSGOAccountUsage, type SGOAccountUsage } from './sgo-fetcher.js';
+import {
+  SgoBudgetError,
+  SgoUsageOutageError,
+  trackSent,
+  type SgoUsageBudget,
+} from './sgo-usage-budget.js';
 
 export interface SgoApiKeyCandidate {
   apiKey: string;
@@ -12,6 +18,8 @@ export interface SgoApiKeyProbe {
   tag: string;
   status: 'active' | 'invalid' | 'error';
   reason?: string;
+  /** True when our own budget refused or delayed the probe, so SGO never saw it. */
+  notSent?: boolean;
   usage?: {
     plan: string | null;
     objectsUsed: number | null;
@@ -27,17 +35,27 @@ export async function resolveActiveSgoApiKey(
   options: {
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
+    /** Each probe is a charged request. Required when probing the live API. */
+    budget?: SgoUsageBudget;
   } = {},
 ): Promise<{
   active: SgoApiKeyCandidate | null;
   probes: SgoApiKeyProbe[];
 }> {
   const probes: SgoApiKeyProbe[] = [];
+  let refusal: string | null = null;
+  let outage: string | null = null;
 
   for (const candidate of candidates) {
+    const tracked = options.budget ? trackSent(options.fetchImpl ?? fetch) : null;
     try {
       const usage = await fetchWithTimeout(
-        fetchSGOAccountUsage(candidate.apiKey, options.fetchImpl ?? fetch),
+        fetchSGOAccountUsage(
+          candidate.apiKey,
+          tracked?.fetchImpl ?? options.fetchImpl ?? fetch,
+          options.budget,
+          { deferRefusal: true },
+        ),
         options.timeoutMs ?? 5_000,
         'SGO account usage probe timed out',
       );
@@ -53,13 +71,28 @@ export async function resolveActiveSgoApiKey(
       };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
+      if (error instanceof SgoBudgetError && error.code === 'provider_refused') {
+        refusal = reason;
+      }
+      if (error instanceof SgoUsageOutageError && tracked?.sent()) {
+        outage = reason;
+      }
       probes.push({
         source: candidate.source,
         tag: candidate.tag,
         status: classifyProbeFailure(reason),
         reason,
+        ...(tracked && !tracked.sent() ? { notSent: true } : {}),
       });
     }
+  }
+
+  // Only now: a bad first key must not hold back a fallback key that works.
+  // An outage goes first: with one key unanswered, it is not known that none has access.
+  if (outage !== null) {
+    await options.budget?.usageOutage(outage);
+  } else if (refusal !== null) {
+    await options.budget?.refused(refusal);
   }
 
   return {
@@ -197,7 +230,7 @@ function fetchWithTimeout<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(timeoutMessage));
+      reject(new SgoUsageOutageError(timeoutMessage));
     }, timeoutMs);
 
     promise.then(

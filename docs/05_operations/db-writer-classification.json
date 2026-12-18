@@ -3,6 +3,11 @@
   "canonical_production_project_ref": "zfzdnfwdarxucxtaojxm",
   "credentialed_tests": [
     {
+      "path": "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts",
+      "owner": "api",
+      "execution": ["pnpm test:t1-proof:live"]
+    },
+    {
       "path": "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts",
       "owner": "api",
       "execution": ["pnpm test:t1-proof:live"]
@@ -320,6 +325,26 @@
       ]
     },
     {
+      "path": "apps/ingestor/src/sgo-usage-budget.test.ts",
+      "owner": "ingestor",
+      "execution": ["pnpm test:apps-rest", "pnpm test:t1-proof:live"]
+    },
+    {
+      "path": "apps/ingestor/src/ingestor-exit-retention.test.ts",
+      "owner": "ingestor",
+      "execution": ["pnpm test:apps-rest"]
+    },
+    {
+      "path": "apps/ingestor/src/heartbeat.test.ts",
+      "owner": "ingestor",
+      "execution": ["pnpm test:apps-rest"]
+    },
+    {
+      "path": "apps/worker/src/healthcheck.test.ts",
+      "owner": "worker",
+      "execution": ["pnpm test:apps-rest"]
+    },
+    {
       "path": "apps/ingestor/src/t1-proof-utv2-1084-raw-payload-archive.test.ts",
       "owner": "ingestor",
       "execution": ["pnpm test:t1-proof:live"]
@@ -371,6 +396,11 @@
     },
     {
       "path": "apps/worker/src/t1-proof-utv2-1497-outbox-concurrent-claim.test.ts",
+      "owner": "worker",
+      "execution": ["pnpm test:t1-proof:live"]
+    },
+    {
+      "path": "apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts",
       "owner": "worker",
       "execution": ["pnpm test:t1-proof:live"]
     },

@@ -1,0 +1,127 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121548",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1950,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1950",
+  "sha_binding": {
+    "merge_sha": "161045dd28a9d2501db3a70bf7fc2e923371d0d3",
+    "verified_source_sha": "6e6a76e671df3b41e6a721bc93deb4b439d59f3b",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-16T21:39:13.401Z"
+  },
+  "source_sha256": {
+    "docs/02_architecture/DISTRIBUTION_TARGETS.md": "b0bf391d1e55c167967a3199b4de31d323f1fe6687fee326af0bfd3920b48547",
+    "docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md": "9c9e94fa630d2e3d2c66f070bbffcfb13e9df2999d1b6df9530862678b3d8ab3",
+    "docs/03_product/COMMERCIAL_FEATURE_LEDGER.md": "ef6e12e6ca00386bc352d1aede5ddd821b4c5cb16e7a793d2832a1d621808303",
+    "docs/03_product/DISCORD_COMMAND_CATALOG.md": "4950e6899b76af86e8097ce4091ac87a2cdaa94ad8d5ee66e6d416fc03c59b80",
+    "docs/03_product/DISCORD_RECAPS_CHANNEL_CONTRACT.md": "a697feda66dea27df3510040e595b68113767735b2683fbaed6cabe1682993fc",
+    "docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md": "38a63205b040283ffd856d36aed9302b3bc4491f8762dd711a52b5907f79b73f",
+    "docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md": "185f4eb2be2eb060536d2412a0b50ced166679f0c448449edabd1cbaaa3895b5",
+    "docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md": "310efc928ef1df0f73c6f048b9a30ae6ad4fbe6bb7ee952c2fb29ce4c8342534",
+    "docs/03_product/MEMBER_ROLE_ACCESS_READINESS_AUDIT.md": "ec5f7e61ed4497efd2a43245e633f981aeeede73b6ce1a59cefb8514c02e53cc",
+    "docs/03_product/PLATFORM_SURFACES_AUTHORITY.md": "b0fd4766f77d52810ffcd384cf9be0f375fc2efa55052a80963bc1898f1f0fc3",
+    "docs/03_product/TRADER_INSIGHTS_CHANNEL_CONTRACT.md": "142c9da024180356ec80b803bc2c07b827d18042ed7f712d5d453fd85d892a62",
+    "docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md": "d847ef3995d1e2fa69405766962a8f330be1495dbff7dbd0fa4f83f8f121a4c9",
+    "docs/03_product/smart-form/intent.md": "02726a84e953671270426bc8b16bc8523010e1ea090858c565b05fc06ff3edad",
+    "docs/05_operations/DB_ARCHITECTURE_DECISION_PACKET.md": "4a505e4a1bc05f18b59b700bae5bd798a71303ff32aa6cdd37c09ddc3d998110",
+    "docs/05_operations/DB_ARCHITECTURE_SPEC.md": "85935174a42339ec598b341fb76299281203b55a2fdf117c39ec062db43bd376",
+    "docs/05_operations/DB_MAINTENANCE_RETENTION_SPEC.md": "9a37a53e74aedcab85119a9cc2666c63328e5bca18b819a669acd68e3986a7f7",
+    "docs/05_operations/DB_SCALING_STRATEGY.md": "6ae7c104f71f82daa1c63e051e65bf366cffd2456d420efdf0cb5287a000fa6e",
+    "docs/05_operations/EXECUTION_MAP.md": "ecb7b3dd38655821aaa7800b4e32b9af13914abc849d93c74f64a6bbcc6015be",
+    "docs/05_operations/INTERNAL_PICK_APPROVAL_PROTOCOL.md": "cb36cafc8ebd847ded1cf390f3957f2ff02aadc3bcd4f9f07dc74888b200ab7a",
+    "docs/05_operations/LAUNCH_GATE_DEFINITION.md": "196ce419d81d8f79c8d8cb282fc5713e9775b56e94c3b2a69d8187a38089cbe1",
+    "docs/05_operations/MODELING_SEQUENCE.md": "ab7bb7c3637636485535908e8eecedec9b101772b0b3bcea42f70785570d6273",
+    "docs/05_operations/PROVIDER_AUTHORITY_LOCK.md": "86d40e1fed8f79fdbe7f3742090404782857947ab41008b746e29220a0dc5983",
+    "docs/05_operations/PS_M1_COMMERCIAL_FOUNDATION_CONTRACT.md": "2a2bb5ca8a7b6cb52623de76be67137af1b547bc71c89325665644c6bd78e786",
+    "docs/05_operations/RECAP_CONTRACT.md": "da8ab7384602df6fbc2a8f7bb3b1448bd4aeda5e5c125511706a19b1eb625ccd",
+    "docs/05_operations/T1_ALERTAGENT_LINE_MOVEMENT_CONTRACT.md": "2b092fe9318178a7e5b6630ae7bc0cd5bf8334674869a390cf6d400de4a36f41",
+    "docs/05_operations/T1_CAPPER_ONBOARDING_CONTRACT.md": "6ff323f906a8680f56db987fcd54d121856f6ef01ad5560270eac1124b33a328",
+    "docs/05_operations/T1_DISCORDRECAPS_ACTIVATION_CONTRACT.md": "252c244adb7a3718681c68b789fbdecac90a37c38d727a0ca94cc0f2c356e159",
+    "docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md": "1da9b81577b4ac64bb27a05a37eea46bd62a1c6fb5f1baa2f00270ba902bd2a2",
+    "docs/05_operations/discord_routing.md": "5010f4759220489aefa8b0f782382d8a7ed70f335994ee7ae73431df0d1665c4",
+    "docs/05_operations/docs_authority_map.md": "35f4178eefd68a96d414a120afe5868eadf69c9cac2b52b7cb27dde4a76b9dce",
+    "docs/06_status/CURRENT_STATE.md": "2044b1bc70b3f5f41e91e2ea45940b92fba286a2a7d42ba5f74e86db7cb0e4ce",
+    "docs/CODEBASE_GUIDE.md": "13873c14c7e560e8bbc55c5c5ff360e52b29df9a673e7386efe4bd9a54fb3619",
+    "docs/START_HERE.md": "a96816629d158d779397e48758ac61904c020d6d0a3566d72daa33286e3edfc9",
+    "docs/mission/intent.md": "ac5d3fd60a51944fc6c80be1f260e5fb23196462ba5161253c87222f36fdfe6d",
+    "docs/mission/plan.md": "cb3f2907a89e3f5b208b50034145f40f8899e3a90d3f08df0dea505cfbf9983e",
+    "docs/mission/spec.md": "9d0098e6870d06b77b534c96a1ab10add31f3d7a2a113d4e415740c202e3fdfd"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "files": 36,
+    "links_checked": 114,
+    "broken_links": 0,
+    "pointer_files": 5,
+    "focused_tests": [
+      {
+        "suite": "scripts/ci/file-scope-guard.test.ts",
+        "tests": 54,
+        "pass": 54,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ci/direct-main-push-guard.test.ts",
+        "tests": 19,
+        "pass": 19,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ci/staging-path-enforcement.test.ts",
+        "tests": 65,
+        "pass": 65,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ci/concurrency-doc-drift-guard.test.ts",
+        "tests": 19,
+        "pass": 19,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ops/approval-carry-forward.test.ts",
+        "tests": 52,
+        "pass": 52,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ops/carry-forward-collect.test.ts",
+        "tests": 29,
+        "pass": 29,
+        "fail": 0
+      },
+      {
+        "suite": "scripts/ops/system-alignment-check.test.ts",
+        "tests": 8,
+        "pass": 8,
+        "fail": 0
+      },
+      {
+        "suite": "apps/discord-bot/src/discord-bot-foundation.test.ts",
+        "tests": 115,
+        "pass": 115,
+        "fail": 0
+      }
+    ],
+    "fails_on_main_too": [
+      "packages/invariants/src/engine.test.ts"
+    ],
+    "local_note": "pnpm verify and the full suites were not run locally. PR CI runs them."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Documents only. Nothing was deployed."
+  },
+  "generated_at": "2026-12-16T20:12:19.623Z"
+}

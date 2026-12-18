@@ -3,14 +3,16 @@
  * This is the validation layer for the live browser submit surface.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test, { describe } from 'node:test';
+import { PICK_UNITS_MAX, PICK_UNITS_MIN, PICK_UNITS_STEP } from '@unit-talk/contracts';
 import {
   betFormSchema,
   clampUnits,
   UNITS_MAX,
   UNITS_MIN,
+  UNITS_PRESETS,
   UNITS_STEP,
 } from '../lib/form-schema.ts';
 
@@ -152,9 +154,9 @@ describe('valid submissions parse successfully', () => {
 
 // --- Units contract guardrail ---
 
-describe('units guardrail (contract: 0.5 - 5.0)', () => {
-  test('units 0.5 is accepted', () => {
-    assert.ok(passes(validProp({ units: 0.5 })));
+describe('units guardrail (contract: 1 to 5 in half steps)', () => {
+  test('units 0.5 is rejected', () => {
+    assert.ok(errorFields(validProp({ units: 0.5 })).includes('units'));
   });
 
   test('units 5.0 is accepted', () => {
@@ -169,8 +171,8 @@ describe('units guardrail (contract: 0.5 - 5.0)', () => {
     assert.ok(passes(validProp({ units: 2.5 })));
   });
 
-  test('units 0.4 is rejected (below 0.5)', () => {
-    const fields = errorFields(validProp({ units: 0.4 }));
+  test('units 1.25 is rejected (not a half step)', () => {
+    const fields = errorFields(validProp({ units: 1.25 }));
     assert.ok(fields.includes('units'), `Expected units error, got: ${fields.join(', ')}`);
   });
 
@@ -650,37 +652,57 @@ describe('units stepper wiring', () => {
   });
 });
 
-describe('units bounds are stated once, in two forms that cannot diverge', () => {
-  // `apps/api/src/smart-form-validation.test.ts` (UTV2-1853) asserts the API bounds
-  // match this file by scraping it for the literal `min(0.5` / `max(5.0` arguments,
-  // because neither side may import the other. Replacing those literals with the
-  // constants would silently blind that check -- it looks like a tidy refactor and
-  // it turns a real cross-app drift guard into a no-op. This is the mirror
-  // assertion: it fails here, in this app's own suite, if the constants and the
-  // literals in the zod chain ever stop agreeing.
-  const source = readFileSync(
-    fileURLToPath(new URL('../lib/form-schema.ts', import.meta.url)),
-    'utf8',
-  );
-
-  test('the zod chain carries the numeric literals the API drift test reads', () => {
-    assert.ok(source.includes(`.min(${UNITS_MIN},`), 'units min literal missing from the schema');
-    assert.ok(
-      source.includes(`.max(${UNITS_MAX.toFixed(1)},`),
-      'units max literal missing from the schema',
+describe('units bounds come from the shared rule', () => {
+  test('the form uses the contract numbers and keeps no copy of its own', () => {
+    assert.deepEqual([UNITS_MIN, UNITS_MAX, UNITS_STEP], [PICK_UNITS_MIN, PICK_UNITS_MAX, PICK_UNITS_STEP]);
+    const source = readFileSync(
+      fileURLToPath(new URL('../lib/form-schema.ts', import.meta.url)),
+      'utf8',
     );
+    const unitsField = /\n\s*units:\s*z[\s\S]*?,\r?\n\s*\w+:/u.exec(source);
+    assert.ok(unitsField, 'units field not found in the schema');
+    assert.doesNotMatch(unitsField[0], /\d/u, 'the units field carries its own number');
+    assert.doesNotMatch(source, /const UNITS_(?:MIN|MAX|STEP) = [\d.]/u);
   });
 
-  test('the constants and the literals describe the same bounds', () => {
-    // Scoped to the `units:` field, not the whole file -- several other fields
-    // declare their own `.min(`/`.max(` and would otherwise be matched first.
-    const unitsField = /\n\s*units:\s*z[\s\S]*?,\n\s*\w+:/u.exec(source);
-    assert.ok(unitsField, 'units field not found in the schema');
-    const parsedMin = /\.min\((\d+(?:\.\d+)?),/u.exec(unitsField[0]);
-    const parsedMax = /\.max\((\d+(?:\.\d+)?),/u.exec(unitsField[0]);
-    assert.ok(parsedMin, 'no units min literal found');
-    assert.ok(parsedMax, 'no units max literal found');
-    assert.equal(Number(parsedMin[1]), UNITS_MIN);
-    assert.equal(Number(parsedMax[1]), UNITS_MAX);
+  test('every preset is a size the form accepts', () => {
+    assert.deepEqual(UNITS_PRESETS, [1, 1.5, 2, 3]);
+    const form = readFileSync(
+      fileURLToPath(new URL('../app/submit/components/BetForm.tsx', import.meta.url)),
+      'utf8',
+    );
+    assert.doesNotMatch(form, /const UNITS_PRESETS/u);
+  });
+});
+
+describe('next build can bundle what the app imports at runtime', () => {
+  // The @unit-talk/contracts barrel re-exports server code (node:crypto in picks.ts)
+  // and uses NodeNext `.js` specifiers, so a runtime import of it breaks `next build`
+  // (the deploy's build-nextjs job). Type-only imports are erased and are fine; runtime
+  // values come from a subpath export such as @unit-talk/contracts/submission.
+  test('no runtime import of the @unit-talk/contracts barrel in app code', () => {
+    const appRoot = fileURLToPath(new URL('..', import.meta.url));
+    const sources: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+        const full = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(?:ts|tsx)$/u.test(entry.name)) sources.push(full);
+      }
+    };
+    for (const dir of ['app', 'lib', 'components']) walk(`${appRoot}/${dir}`);
+    sources.push(`${appRoot}/auth.ts`);
+    assert.ok(sources.some((file) => file.endsWith('/lib/form-schema.ts')), 'form-schema.ts not scanned');
+
+    const offenders: string[] = [];
+    for (const file of sources) {
+      const source = readFileSync(file, 'utf8');
+      const imports = source.matchAll(/^import\s+([^;]*?)\s+from\s+['"]@unit-talk\/contracts['"]/gmu);
+      for (const match of imports) {
+        if (!/^type\s/u.test(match[1])) offenders.push(file.slice(appRoot.length));
+      }
+    }
+    assert.deepEqual(offenders, [], `runtime import of the @unit-talk/contracts barrel: ${offenders.join(', ')}`);
   });
 });

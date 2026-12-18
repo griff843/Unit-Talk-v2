@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121590",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "0d387f2ee096cd756cdfb9e089c1eb0bb353e545",
+  "scope_note": "No running service was measured. Nothing was deployed or restarted, no switch was turned on, and neither staging nor production was read or changed.",
+  "measured_on": {
+    "target": "worker tests with in-memory repositories and a Discord stand-in (CI verify job 154376315039 and locally on Linux), and the temporary loopback database on the GitHub runner (run 50073074837); not staging or production",
+    "fresh": "37 suites, 307/307 tests",
+    "upgrade": "37 suites, 307/307 tests"
+  },
+  "containment": {
+    "migrations_added": 0,
+    "deploy_dispatched": false,
+    "pick_cards_turned_on": false,
+    "sgo_calls_made": 0,
+    "secrets_read_or_set": 0
+  },
+  "not_measured": [
+    "20 runs of the worker test file in CI (run locally on Linux instead)",
+    "hosted staging",
+    "production"
+  ]
+}

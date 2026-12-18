@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import test, { after } from 'node:test';
 import { V1_REFERENCE_DATA } from '@unit-talk/contracts';
 import {
   createInMemoryIngestorRepositoryBundle,
@@ -12,15 +15,17 @@ import {
   ingestOddsApiLeague,
   mapOddsApiOfferToProviderOfferInsert,
 } from './ingest-odds-api.js';
-import { ingestLeague } from './ingest-league.js';
+import { ingestLeague, resolveSgoOpeningFlag } from './ingest-league.js';
 import { runIngestorCycles } from './ingestor-runner.js';
 import {
   buildProviderOfferIdentityKey,
   evaluateProviderOfferFreshnessGate,
+  assertProviderOfferStagingModeAllowed,
   parseProviderOfferStagingMode,
   PROVISIONAL_PROVIDER_OFFER_IDENTITY_STRATEGY,
   stageProviderOfferCycle,
 } from './provider-offer-staging.js';
+import { LINE_DROP_ALERT_RUN_TYPE, LineDropAlerter, type TeamReport } from './line-drop-alerter.js';
 import {
   normalizeOddsApiToOffers,
   type NormalizedOddsOffer,
@@ -30,6 +35,10 @@ import {
   fetchAndPairSGOProps,
   fetchSGOResults,
   fetchSGOResultsWithTelemetry,
+  createEmptyLineDrops,
+  describeExcessiveLineDrops,
+  mergeLineDrops,
+  resolveHistoricalLine,
   type SGOEventResult,
   type SGOMarketScore,
   type SGOResolvedEvent,
@@ -51,6 +60,14 @@ import {
   INGESTOR_WRITE_SURFACE,
 } from './write-surface.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 test('normalizeSGOPairedProp returns a PAIRED normalized offer with stripped market key and idempotency key', () => {
   const normalized = normalizeSGOPairedProp({
@@ -501,6 +518,7 @@ test('fetchAndPairSGOProps extracts bookmaker open and close prices from histori
                   byBookmaker: {
                     pinnacle: {
                       odds: '-112',
+                      overUnder: '22.5',
                       openOdds: '-105',
                       closeOdds: '-118',
                       openOverUnder: '21.5',
@@ -516,6 +534,7 @@ test('fetchAndPairSGOProps extracts bookmaker open and close prices from histori
                   byBookmaker: {
                     pinnacle: {
                       odds: '-108',
+                      overUnder: '22.5',
                       openOdds: '-115',
                       closeOdds: '-102',
                       openOverUnder: '21.5',
@@ -1771,8 +1790,28 @@ test('mapSGOStatus marks completed and in-progress events from SGO booleans', ()
   );
 });
 
-test('resolveSgoEntities upserts events and players idempotently', async () => {
+// WORK-2026121512: teams link by the feed's own id. The seeded in-memory catalog carries
+// made-up ids, so the two fixture teams are added with the ids the fixture games use.
+async function createBundleWithFeedTeams() {
   const repositories = createInMemoryIngestorRepositoryBundle();
+  for (const [externalId, displayName] of [
+    ['BOSTON_CELTICS_NBA', 'Celtics'],
+    ['NEW_YORK_KNICKS_NBA', 'Knicks'],
+  ] as const) {
+    await repositories.participants.upsertByExternalId({
+      externalId,
+      displayName,
+      participantType: 'team',
+      sport: 'NBA',
+      league: 'NBA',
+      metadata: {},
+    });
+  }
+  return repositories;
+}
+
+test('resolveSgoEntities upserts events and players idempotently', async () => {
+  const repositories = await createBundleWithFeedTeams();
   const events = [createResolvedEvent({ startsAt: '2026-05-01T23:30:00.000Z' })];
 
   const first = await resolveSgoEntities(events, repositories);
@@ -1792,7 +1831,7 @@ test('resolveSgoEntities upserts events and players idempotently', async () => {
 });
 
 test('resolveSgoEntities creates fallback player participants from provider offer ids', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({
     players: [],
     providerParticipantIds: ['JALEN_BRUNSON_1_NBA'],
@@ -1810,7 +1849,7 @@ test('resolveSgoEntities creates fallback player participants from provider offe
 });
 
 test('resolveSgoEntities ignores reserved home away fallback participant ids', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({
     players: [],
     providerParticipantIds: ['home', 'away', 'JALEN_BRUNSON_1_NBA'],
@@ -1828,7 +1867,7 @@ test('resolveSgoEntities ignores reserved home away fallback participant ids', a
 });
 
 test('resolveSgoEntities links home away and competitor participants to events', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent();
 
   await resolveSgoEntities([event], repositories);
@@ -1868,7 +1907,7 @@ test('resolveSgoEntities stores starts_at in event metadata', async () => {
 });
 
 test('ingestLeague includes resolved entity counts in cycle summary', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const summary = await ingestLeague('NBA', 'test-key', repositories, {
     snapshotAt: '2026-03-25T12:00:00.000Z',
     fetchImpl: async () =>
@@ -1930,7 +1969,7 @@ test('ingestLeague tracks consensus and bookmaker SGO rows independently for ope
           line: 27.5,
           odds: -115,
           byBookmaker: {
-            pinnacle: { odds: -118 },
+            pinnacle: { odds: -118, overUnder: 27.5 },
           },
         },
         'points-player-JALEN_BRUNSON_1_NBA-game-ou-under': {
@@ -1938,7 +1977,7 @@ test('ingestLeague tracks consensus and bookmaker SGO rows independently for ope
           line: 27.5,
           odds: -105,
           byBookmaker: {
-            pinnacle: { odds: -102 },
+            pinnacle: { odds: -102, overUnder: 27.5 },
           },
         },
       },
@@ -2643,7 +2682,7 @@ test('resolveAndInsertResults warns and skips malformed scored markets', async (
 });
 
 test('resolveAndInsertResults inserts game-line result with null participant_id', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({
     status: {
       started: true,
@@ -2726,7 +2765,7 @@ const COMPLETED_SGO_STATUS = {
  * every game-line family holds exactly one row per event and zero with a participant.
  */
 test('UTV2-1868: home and away game-line scores land on distinct participants', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({ status: { ...COMPLETED_SGO_STATUS } });
   await resolveSgoEntities([event], repositories);
 
@@ -2908,7 +2947,7 @@ test('UTV2-1868: the fetcher carries the home/away stat entity as providerSide',
 });
 
 test('resolveAndInsertResults deduplicates game-line results (idempotent for null participant)', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+  const repositories = await createBundleWithFeedTeams();
   const event = createResolvedEvent({
     status: {
       started: true,
@@ -3129,6 +3168,20 @@ test('ingestLeague resultsOnly skips offer ingest while resolving finalized SGO 
   assert.ok(results.some((row) => row.market_key === 'player_points_ou'));
 });
 
+test('only a results-only repoll is marked as one in its run record', async () => {
+  for (const resultsOnly of [true, false]) {
+    const repositories = createInMemoryIngestorRepositoryBundle();
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-25T12:00:00.000Z',
+      resultsOnly,
+      fetchImpl: async () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
+    });
+    const [run] = await repositories.runs.listByType('ingestor.cycle', 1);
+    assert.equal(run?.status, 'succeeded');
+    assert.equal((run?.details as Record<string, unknown>)['resultsOnly'], resultsOnly ? true : undefined);
+  }
+});
+
 test('ingestLeague does not create player participants for home away market keys', async () => {
   const repositories = createInMemoryIngestorRepositoryBundle();
   await ingestLeague('NBA', 'test-key', repositories, {
@@ -3212,8 +3265,9 @@ test('ingestLeague persists game-line ML offers with -home/-away market keys', a
                     line: -3.5,
                     odds: -110,
                   },
+                  // The away team's line is the opposite of the home team's.
                   'points-home-game-sp-away': {
-                    line: -3.5,
+                    line: 3.5,
                     odds: -110,
                   },
                 },
@@ -4365,4 +4419,840 @@ test('a dry run intercepts a provider-offer write instead of performing it', asy
     dryRun.report().byTable,
     [{ table: 'provider_offers', count: 1 }],
   );
+});
+
+// --- Issue #1936: historical open/close lines and opener inference ---
+
+type Issue1936Book = Record<string, string | undefined>;
+
+function issue1936Event(input: {
+  eventId?: string;
+  finalized?: boolean;
+  markets: Record<
+    string,
+    { line?: string; spread?: string; odds: string; pinnacle?: Issue1936Book }
+  >;
+}) {
+  const odds: Record<string, unknown> = {};
+  for (const [oddId, market] of Object.entries(input.markets)) {
+    odds[oddId] = {
+      oddID: oddId,
+      ...(market.line !== undefined ? { bookOverUnder: market.line } : {}),
+      ...(market.spread !== undefined ? { bookSpread: market.spread } : {}),
+      bookOdds: market.odds,
+      ...(market.pinnacle ? { byBookmaker: { pinnacle: market.pinnacle } } : {}),
+    };
+  }
+  return {
+    ...createSgoApiEvent(),
+    eventID: input.eventId ?? 'evt-1936',
+    status: {
+      ...createSgoApiEvent().status,
+      startsAt: '2026-04-19T23:00:00.000Z',
+      started: input.finalized ?? false,
+      completed: input.finalized ?? false,
+      ended: input.finalized ?? false,
+      finalized: input.finalized ?? false,
+      oddsAvailable: !(input.finalized ?? false),
+    },
+    odds,
+  };
+}
+
+function issue1936Fetch(events: unknown[]) {
+  return async () =>
+    new Response(JSON.stringify({ data: events }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+}
+
+/** Game total: current 212.5, explicit open 210.5, explicit close 213.5. */
+function issue1936GameTotal(overrides: { over?: Issue1936Book; under?: Issue1936Book } = {}) {
+  return {
+    'points-all-game-ou-over': {
+      line: '212.5',
+      odds: '-110',
+      pinnacle: {
+        odds: '-112',
+        overUnder: '212.5',
+        openOdds: '-105',
+        closeOdds: '-118',
+        openOverUnder: '210.5',
+        closeOverUnder: '213.5',
+        ...overrides.over,
+      },
+    },
+    'points-all-game-ou-under': {
+      line: '212.5',
+      odds: '-110',
+      pinnacle: {
+        odds: '-108',
+        overUnder: '212.5',
+        openOdds: '-115',
+        closeOdds: '-102',
+        openOverUnder: '210.5',
+        closeOverUnder: '213.5',
+        ...overrides.under,
+      },
+    },
+  };
+}
+
+async function issue1936Pair(markets: Parameters<typeof issue1936Event>[0]['markets']) {
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-04-20T02:00:00.000Z',
+    historical: true,
+    fetchImpl: issue1936Fetch([issue1936Event({ finalized: true, markets })]),
+  });
+  return result.pairedProps.filter((prop) => prop.bookmakerKey === 'pinnacle');
+}
+
+test('#1936 resolveHistoricalLine requires the matching historical line for totals and spreads only', () => {
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-all-game-ou', currentLine: 212.5, historicalOverUnder: '210.5', historicalSpread: undefined }),
+    { ok: true, line: 210.5 },
+  );
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-all-game-ou', currentLine: 212.5, historicalOverUnder: undefined, historicalSpread: undefined }),
+    { ok: false },
+  );
+  // A total must not borrow the spread field, nor a spread the total field.
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-all-game-ou', currentLine: 212.5, historicalOverUnder: undefined, historicalSpread: '-3.5' }),
+    { ok: false },
+  );
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-home-game-sp', currentLine: -4.5, historicalOverUnder: '210.5', historicalSpread: undefined }),
+    { ok: false },
+  );
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-home-game-sp', currentLine: -4.5, historicalOverUnder: undefined, historicalSpread: '-3.5' }),
+    { ok: true, line: -3.5 },
+  );
+  // Moneylines carry no line and keep working.
+  assert.deepEqual(
+    resolveHistoricalLine({ marketKey: 'points-home-game-ml', currentLine: null, historicalOverUnder: undefined, historicalSpread: undefined }),
+    { ok: true, line: null },
+  );
+});
+
+test('#1936 historical totals keep their own open and close lines, never the current line', async () => {
+  const props = await issue1936Pair(issue1936GameTotal());
+  const current = props.find((prop) => prop.priceSource === 'current');
+  const open = props.find((prop) => prop.priceSource === 'open');
+  const close = props.find((prop) => prop.priceSource === 'close');
+  assert.equal(current?.line, 212.5);
+  assert.equal(open?.line, 210.5);
+  assert.equal(open?.isOpening, true);
+  assert.equal(close?.line, 213.5);
+  assert.equal(close?.isClosing, true);
+});
+
+test('#1936 a total without its historical line is not written as open or close', async () => {
+  const props = await issue1936Pair(
+    issue1936GameTotal({
+      over: { openOverUnder: undefined, closeOverUnder: undefined },
+      under: { openOverUnder: undefined, closeOverUnder: undefined },
+    }),
+  );
+  assert.deepEqual(
+    props.map((prop) => prop.priceSource),
+    ['current'],
+    'only the current price survives; open/close are dropped, not paired with 212.5',
+  );
+  assert.equal(props.some((prop) => prop.isOpening || prop.isClosing), false);
+  assert.equal(props.some((prop) => prop.line === 212.5 && prop.priceSource !== 'current'), false);
+});
+
+test('#1936 a missing open line drops only the open row; the close row with its own line survives', async () => {
+  const props = await issue1936Pair(
+    issue1936GameTotal({
+      over: { openOverUnder: undefined },
+      under: { openOverUnder: undefined },
+    }),
+  );
+  assert.equal(props.find((prop) => prop.priceSource === 'open'), undefined);
+  assert.equal(props.find((prop) => prop.priceSource === 'close')?.line, 213.5);
+});
+
+test('#1936 spreads require openSpread/closeSpread and ignore the over/under fields', async () => {
+  const props = await issue1936Pair({
+    'points-home-game-sp-home': {
+      spread: '-4.5',
+      odds: '-110',
+      pinnacle: { odds: '-110', openOdds: '-105', closeOdds: '-115', openSpread: '-3.5', closeOverUnder: '213.5' },
+    },
+    'points-away-game-sp-away': {
+      spread: '4.5',
+      odds: '-110',
+      pinnacle: { odds: '-110', openOdds: '-115', closeOdds: '-105', openSpread: '3.5', closeOverUnder: '213.5' },
+    },
+  });
+  const opens = props.filter((prop) => prop.priceSource === 'open');
+  // WORK-2026121522: both teams are one row from the home side, not two halves.
+  assert.deepEqual(
+    opens.map((open) => [open.line, open.overOdds, open.underOdds]),
+    [[-3.5, -105, -115]],
+  );
+  assert.equal(
+    props.filter((prop) => prop.priceSource === 'close').length,
+    0,
+    'closeSpread absent: no close row, and closeOverUnder is never borrowed for a spread',
+  );
+});
+
+test('#1936 moneylines keep explicit open and close prices with a null line', async () => {
+  const props = await issue1936Pair({
+    'points-home-game-ml-home': {
+      odds: '-150',
+      pinnacle: { odds: '-152', openOdds: '-140', closeOdds: '-160' },
+    },
+    'points-away-game-ml-away': {
+      odds: '+130',
+      pinnacle: { odds: '+132', openOdds: '+120', closeOdds: '+140' },
+    },
+  });
+  const open = props.filter((prop) => prop.priceSource === 'open');
+  const close = props.filter((prop) => prop.priceSource === 'close');
+  assert.ok(open.length > 0);
+  assert.ok(close.length > 0);
+  assert.ok(open.every((prop) => prop.line === null && prop.isOpening));
+  assert.ok(close.every((prop) => prop.line === null && prop.isClosing));
+});
+
+async function issue1936HistoricalIngest(
+  repositories: ReturnType<typeof createInMemoryIngestorRepositoryBundle>,
+  markets: Parameters<typeof issue1936Event>[0]['markets'] = issue1936GameTotal(),
+) {
+  return ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-04-20T02:00:00.000Z',
+    skipResults: true,
+    historical: true,
+    fetchImpl: issue1936Fetch([issue1936Event({ finalized: true, markets })]),
+  });
+}
+
+function issue1936TotalRows(rows: Awaited<ReturnType<ReturnType<typeof createInMemoryIngestorRepositoryBundle>['providerOffers']['listByProvider']>>) {
+  return rows.filter(
+    (row) => row.provider_event_id === 'evt-1936' && row.provider_market_key === 'points-all-game-ou',
+  );
+}
+
+test('#1936 historical backfill marks exactly one opener per market: the explicit provider open', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const summary = await issue1936HistoricalIngest(repositories);
+  assert.equal(summary.status, 'succeeded');
+
+  const rows = issue1936TotalRows(await repositories.providerOffers.listByProvider('sgo'));
+  // consensus current, pinnacle current, pinnacle open, pinnacle close
+  assert.equal(rows.length, 4);
+  const openers = rows.filter((row) => row.is_opening);
+  assert.equal(openers.length, 1, `expected 1 opener, saw ${openers.length}: ${openers.map((row) => row.idempotency_key).join(', ')}`);
+  assert.equal(openers[0]?.bookmaker_key, 'pinnacle');
+  assert.equal(openers[0]?.line, 210.5);
+  assert.ok(openers[0]?.idempotency_key?.endsWith(':pinnacle:open'));
+
+  const closers = rows.filter((row) => row.is_closing);
+  assert.equal(closers.length, 1);
+  assert.equal(closers[0]?.line, 213.5);
+  assert.equal(closers[0]?.is_opening, false);
+});
+
+test('#1936 historical backfill without any explicit open infers no opener', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await issue1936HistoricalIngest(
+    repositories,
+    issue1936GameTotal({
+      over: { openOdds: undefined },
+      under: { openOdds: undefined },
+    }),
+  );
+  const rows = issue1936TotalRows(await repositories.providerOffers.listByProvider('sgo'));
+  assert.ok(rows.length > 0);
+  assert.equal(rows.filter((row) => row.is_opening).length, 0);
+});
+
+test('#1936 replaying the same historical backfill keeps exactly one opener', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await issue1936HistoricalIngest(repositories);
+  await issue1936HistoricalIngest(repositories);
+  const rows = issue1936TotalRows(await repositories.providerOffers.listByProvider('sgo'));
+  assert.equal(rows.length, 4);
+  assert.equal(rows.filter((row) => row.is_opening).length, 1);
+  assert.equal(rows.filter((row) => row.is_closing).length, 1);
+});
+
+test('#1936 the opening-line lookup (CLV fallback input) returns the provider open line', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await issue1936HistoricalIngest(repositories);
+  const criteria = {
+    providerEventId: 'evt-1936',
+    providerMarketKey: 'points-all-game-ou',
+    providerParticipantId: null,
+    before: '2026-04-21T00:00:00.000Z',
+  };
+  const opening = await repositories.providerOffers.findOpeningLine(criteria);
+  assert.equal(opening?.line, 210.5, 'opening-line CLV fallback reads the provider open, not the current 212.5');
+  assert.equal(opening?.over_odds, -105);
+  const pinnacleOpening = await repositories.providerOffers.findOpeningLine({ ...criteria, bookmakerKey: 'pinnacle' });
+  assert.equal(pinnacleOpening?.line, 210.5);
+  const consensusOpening = await repositories.providerOffers.findOpeningLine({ ...criteria, bookmakerKey: null });
+  assert.equal(consensusOpening, null, 'the consensus current row is not a backfill opener');
+});
+
+test('#1936 live ingest keeps first-seen opening only where no explicit open exists', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-04-19T12:00:00.000Z',
+    skipResults: true,
+    fetchImpl: issue1936Fetch([issue1936Event({ markets: issue1936GameTotal() })]),
+  });
+  const rows = issue1936TotalRows(await repositories.providerOffers.listByProvider('sgo'));
+  const openers = rows.filter((row) => row.is_opening);
+  // Pinnacle: the explicit open wins and its first-seen current row is not an opener.
+  const pinnacleOpeners = openers.filter((row) => row.bookmaker_key === 'pinnacle');
+  assert.equal(pinnacleOpeners.length, 1);
+  assert.ok(pinnacleOpeners[0]?.idempotency_key?.endsWith(':pinnacle:open'));
+  // Consensus has no explicit open, so live first-seen inference still applies,
+  // and it is distinguishable from a verified open by its idempotency key.
+  const consensusOpeners = openers.filter((row) => row.bookmaker_key === null);
+  assert.equal(consensusOpeners.length, 1);
+  assert.equal(consensusOpeners[0]?.idempotency_key?.endsWith(':open'), false);
+  // A close price is never an inferred opener.
+  assert.equal(rows.filter((row) => row.is_closing && row.is_opening).length, 0);
+});
+
+test('#1936 resolveSgoOpeningFlag decision table', () => {
+  const base = { explicitOpening: false, isClosing: false, historical: false, hasExplicitOpenInBatch: false, alreadySeen: false };
+  assert.equal(resolveSgoOpeningFlag({ ...base, explicitOpening: true, historical: true }), true);
+  assert.equal(resolveSgoOpeningFlag(base), true, 'live first-seen');
+  assert.equal(resolveSgoOpeningFlag({ ...base, alreadySeen: true }), false);
+  assert.equal(resolveSgoOpeningFlag({ ...base, historical: true }), false);
+  assert.equal(resolveSgoOpeningFlag({ ...base, isClosing: true }), false);
+  assert.equal(resolveSgoOpeningFlag({ ...base, hasExplicitOpenInBatch: true }), false);
+});
+
+// --- WORK-2026121522: SGO offers carry their own line, price and team ---
+//
+// Invented NBA games. Field names follow PROVIDER_KNOWLEDGE_BASE.md and are not
+// yet confirmed by a live capture.
+
+type Work1522Book = Record<string, string | number>;
+
+function work1522Event(odds: Record<string, Record<string, unknown>>, eventID = 'evt-1522') {
+  return {
+    ...createSgoApiEvent(),
+    eventID,
+    odds: Object.fromEntries(Object.entries(odds).map(([oddID, odd]) => [oddID, { oddID, ...odd }])),
+  };
+}
+
+function work1522Spread(
+  books: Record<string, { home: Work1522Book; away: Work1522Book }> = {
+    draftkings: { home: { odds: '-112', spread: '-2.5' }, away: { odds: '-108', spread: '+2.5' } },
+  },
+) {
+  const side = (which: 'home' | 'away') =>
+    Object.fromEntries(Object.entries(books).map(([book, sides]) => [book, sides[which]]));
+  return {
+    'points-home-game-sp-home': { statEntityID: 'home', bookOdds: '-111', bookSpread: '-3', byBookmaker: side('home') },
+    'points-away-game-sp-away': { statEntityID: 'away', bookOdds: '-109', bookSpread: '+3', byBookmaker: side('away') },
+  };
+}
+
+function work1522Total(
+  entity: 'all' | 'home',
+  line: string,
+  books: Record<string, { over: Work1522Book; under: Work1522Book }> = {},
+) {
+  const side = (which: 'over' | 'under') =>
+    Object.fromEntries(Object.entries(books).map(([book, sides]) => [book, sides[which]]));
+  return {
+    [`points-${entity}-game-ou-over`]: { statEntityID: entity, bookOdds: '-110', bookOverUnder: line, byBookmaker: side('over') },
+    [`points-${entity}-game-ou-under`]: { statEntityID: entity, bookOdds: '-110', bookOverUnder: line, byBookmaker: side('under') },
+  };
+}
+
+function work1522Prop(over: Work1522Book, under: Work1522Book) {
+  const base = { statEntityID: 'JALEN_BRUNSON_1_NBA', playerID: 'JALEN_BRUNSON_1_NBA', bookOdds: '-110', bookOverUnder: '26.5' };
+  return {
+    'points-JALEN_BRUNSON_1_NBA-game-ou-over': { ...base, byBookmaker: { draftkings: over } },
+    'points-JALEN_BRUNSON_1_NBA-game-ou-under': { ...base, byBookmaker: { draftkings: under } },
+  };
+}
+
+function work1522Fetch(events: unknown[]) {
+  return async () =>
+    new Response(JSON.stringify({ data: events }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+}
+
+async function work1522Pair(...events: unknown[]) {
+  return fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-12-15T20:00:00.000Z',
+    fetchImpl: work1522Fetch(events),
+  });
+}
+
+const work1522Row = (prop: { line: unknown; overOdds: unknown; underOdds: unknown }) => [prop.line, prop.overOdds, prop.underOdds];
+
+test('WORK-2026121522 rule 2: a spread is one two-sided row from the home side, per source', async () => {
+  const { pairedProps } = await work1522Pair(work1522Event(work1522Spread()));
+  const book = pairedProps.filter((prop) => prop.bookmakerKey === 'draftkings');
+  const consensus = pairedProps.filter((prop) => !prop.bookmakerKey);
+  assert.deepEqual(book.map(work1522Row), [[-2.5, -112, -108]]);
+  assert.deepEqual(consensus.map(work1522Row), [[-3, -111, -109]]);
+  assert.equal(book[0]?.providerParticipantId, null);
+});
+
+test('WORK-2026121522 rule 2: an underdog home team, a pick-em and a single side keep the home line', async () => {
+  const dog = await work1522Pair(work1522Event(work1522Spread({
+    draftkings: { home: { odds: '-110', spread: '4.5' }, away: { odds: '-115', spread: '-4.5' } },
+    fanduel: { home: { odds: '-105', spread: '0' }, away: { odds: '-120', spread: '0' } },
+    betmgm: { home: {}, away: { odds: '-118', spread: '2.5' } },
+  })));
+  const rows = (book: string) => dog.pairedProps.filter((prop) => prop.bookmakerKey === book).map(work1522Row);
+  assert.deepEqual(rows('draftkings'), [[4.5, -110, -115]]);
+  assert.deepEqual(rows('fanduel'), [[0, -105, -120]]);
+  assert.ok(Object.is(dog.pairedProps.find((prop) => prop.bookmakerKey === 'fanduel')?.line, 0));
+  assert.deepEqual(rows('betmgm'), [[-2.5, null, -118]]);
+});
+
+test('WORK-2026121522 rule 2: spreads that are not opposites are dropped and counted', async () => {
+  const { pairedProps, lineDrops } = await work1522Pair(work1522Event(work1522Spread({
+    draftkings: { home: { odds: '-112', spread: '-2.5' }, away: { odds: '-108', spread: '3.5' } },
+    fanduel: { home: { odds: '-110', spread: '-2.5' }, away: { odds: '-110', spread: '-2.5' } },
+    betmgm: { home: { odds: '-110', spread: '-2.5' }, away: { odds: '-110', spread: '2.5' } },
+  })));
+  assert.deepEqual([...new Set(pairedProps.map((prop) => prop.bookmakerKey ?? 'consensus'))], ['consensus', 'betmgm']);
+  assert.deepEqual(lineDrops.bySource['draftkings/spread'], { prices: 2, missingLine: 0, mismatchedSpread: 2 });
+  assert.deepEqual(lineDrops.bySource['fanduel/spread'], { prices: 2, missingLine: 0, mismatchedSpread: 2 });
+  assert.deepEqual(lineDrops.bySource['betmgm/spread'], { prices: 2, missingLine: 0, mismatchedSpread: 0 });
+});
+
+test('WORK-2026121522 rule 1: a book keeps its own total and prop line, not the consensus line', async () => {
+  const { pairedProps } = await work1522Pair(work1522Event({
+    ...work1522Total('all', '212.5', {
+      draftkings: { over: { odds: '-115', overUnder: '213.5' }, under: { odds: '-105', overUnder: '213.5' } },
+    }),
+    ...work1522Prop({ odds: '-110', overUnder: '27.5' }, { odds: '-112', overUnder: '27.5' }),
+  }));
+  const find = (participant: string | null, book?: string) =>
+    pairedProps.filter((prop) => prop.providerParticipantId === participant && prop.bookmakerKey === book).map(work1522Row);
+  assert.deepEqual(find(null, 'draftkings'), [[213.5, -115, -105]]);
+  assert.deepEqual(find(null), [[212.5, -110, -110]]);
+  assert.deepEqual(find('JALEN_BRUNSON_1_NBA', 'draftkings'), [[27.5, -110, -112]]);
+  assert.deepEqual(find('JALEN_BRUNSON_1_NBA'), [[26.5, -110, -110]]);
+});
+
+test('WORK-2026121522 rule 1: a price without its own line is dropped and counted; its neighbours stay', async () => {
+  const { pairedProps, lineDrops } = await work1522Pair(work1522Event({
+    ...work1522Spread({
+      draftkings: { home: { odds: '-112' }, away: { odds: '-108' } },
+      fanduel: { home: { odds: '-110', spread: '-2.5' }, away: { odds: '-110', spread: '2.5' } },
+    }),
+    ...work1522Total('all', '212.5', {
+      draftkings: { over: { odds: '-115' }, under: { odds: '-105', overUnder: '213.5' } },
+    }),
+  }));
+  assert.deepEqual(
+    pairedProps.filter((prop) => prop.bookmakerKey === 'draftkings').map(work1522Row),
+    [[213.5, null, -105]],
+  );
+  assert.equal(pairedProps.filter((prop) => prop.bookmakerKey === 'fanduel').length, 1);
+  assert.deepEqual(lineDrops.bySource['draftkings/spread'], { prices: 2, missingLine: 2, mismatchedSpread: 0 });
+  assert.deepEqual(lineDrops.bySource['draftkings/total'], { prices: 2, missingLine: 1, mismatchedSpread: 0 });
+});
+
+test('WORK-2026121522 rule 1: a consensus book price never takes the fair line; the fair pair is used whole', async () => {
+  const fair = await work1522Pair(work1522Event({
+    'points-all-game-ou-over': { bookOdds: '-115', fairOdds: '-102', fairOverUnder: '211.5' },
+    'points-all-game-ou-under': { bookOdds: '-105', fairOdds: '+102', fairOverUnder: '211.5' },
+  }));
+  assert.deepEqual(fair.pairedProps.map(work1522Row), [[211.5, -102, 102]]);
+  const none = await work1522Pair(work1522Event({
+    'points-all-game-ou-over': { bookOdds: '-115' },
+    'points-home-game-sp-home': { bookOdds: '-115', bookOverUnder: '212.5' },
+  }));
+  assert.deepEqual(none.pairedProps, []);
+  assert.equal(none.lineDrops.bySource['consensus/total']?.missingLine, 1);
+  assert.equal(none.lineDrops.bySource['consensus/spread']?.missingLine, 1);
+});
+
+test('WORK-2026121522 rule 3: open and close spreads are one two-sided row each, with their own line', async () => {
+  const { pairedProps } = await work1522Pair(work1522Event(work1522Spread({
+    draftkings: {
+      home: { odds: '-112', spread: '-2.5', openOdds: '-105', openSpread: '-1.5', closeOdds: '-120', closeSpread: '-3.5' },
+      away: { odds: '-108', spread: '2.5', openOdds: '-115', openSpread: '1.5', closeOdds: '100', closeSpread: '3.5' },
+    },
+  })));
+  const rows = Object.fromEntries(
+    pairedProps.filter((prop) => prop.bookmakerKey).map((prop) => [prop.priceSource, work1522Row(prop)]),
+  );
+  assert.equal(pairedProps.filter((prop) => prop.bookmakerKey).length, 3);
+  assert.deepEqual(rows, { current: [-2.5, -112, -108], open: [-1.5, -105, -115], close: [-3.5, -120, 100] });
+});
+
+async function work1522Ingest(events: unknown[]) {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  await ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-12-15T20:00:00.000Z',
+    skipResults: true,
+    fetchImpl: work1522Fetch(events),
+  });
+  return { repositories };
+}
+
+test('WORK-2026121522 rule 4: the live price stays current beside its open and close prices; history keeps all three', async () => {
+  const price = (odds: string, line: string) => ({
+    odds, overUnder: line, openOdds: '-125', openOverUnder: '25.5', closeOdds: '-130', closeOverUnder: '24.5',
+  });
+  // DraftKings only, so the lookup below can return nothing but its one row.
+  const odds = Object.fromEntries(
+    Object.entries(work1522Prop(price('-110', '27.5'), price('-112', '27.5'))).map(
+      ([oddId, { bookOdds: _bookOdds, ...odd }]) => [oddId, odd],
+    ),
+  );
+  const { repositories } = await work1522Ingest([work1522Event(odds)]);
+  const current = await repositories.providerOffers.findLatestScopedOffer({
+    providerEventId: 'evt-1522',
+    providerMarketKey: 'points-all-game-ou',
+    providerParticipantId: 'JALEN_BRUNSON_1_NBA',
+    sportKey: 'NBA',
+    providerKey: 'sgo',
+  });
+  const history = (await repositories.providerOffers.listByProvider('sgo')).filter((row) => row.bookmaker_key === 'draftkings');
+  assert.deepEqual(history.map((row) => row.line).sort(), [24.5, 25.5, 27.5]);
+  assert.deepEqual([current?.line, current?.over_odds, current?.under_odds], [27.5, -110, -112]);
+});
+
+test('WORK-2026121522 rule 5: a team total never becomes the game total', async () => {
+  for (const odds of [
+    { ...work1522Total('all', '212.5'), ...work1522Total('home', '107.5') },
+    { ...work1522Total('home', '107.5'), ...work1522Total('all', '212.5') },
+  ]) {
+    const { pairedProps, lineDrops } = await work1522Pair(work1522Event(odds));
+    assert.deepEqual(pairedProps.map(work1522Row), [[212.5, -110, -110]]);
+    assert.equal(lineDrops.teamTotals, 2);
+  }
+});
+
+test('WORK-2026121522: moneylines are unchanged and need no line', async () => {
+  const { pairedProps, lineDrops } = await work1522Pair(work1522Event({
+    'points-home-game-ml-home': { statEntityID: 'home', bookOdds: '-140', byBookmaker: { draftkings: { odds: '-145' } } },
+    'points-away-game-ml-away': { statEntityID: 'away', bookOdds: '+120', byBookmaker: { draftkings: { odds: '+125' } } },
+  }));
+  assert.deepEqual(pairedProps.map(work1522Row), [[null, -140, 120], [null, -145, 125]]);
+  assert.deepEqual(lineDrops, createEmptyLineDrops());
+});
+
+test('WORK-2026121522 rule 7: the warning measures each book and market kind on its own', () => {
+  const count = (prices: number, missingLine: number) => ({ prices, missingLine, mismatchedSpread: 0 });
+  const warn = (bySource: Parameters<typeof describeExcessiveLineDrops>[0]['bySource']) =>
+    describeExcessiveLineDrops({ bySource, teamTotals: 0 });
+  assert.equal(warn({ 'draftkings/spread': count(100, 5) }), null, '5% is allowed');
+  assert.match(warn({ 'draftkings/spread': count(100, 6) }) ?? '', /draftkings\/spread 6 of 100/);
+  assert.equal(warn({ 'draftkings/spread': count(20, 3) }), null, 'three stray prices are not a pattern');
+  assert.match(warn({ 'draftkings/spread': count(2, 2) }) ?? '', /2 of 2/, 'losing all of them always warns');
+  // 20 spreads lost beside 600 props is 3% of the book, and still the whole spread board.
+  const hidden = warn({ 'draftkings/spread': count(20, 20), 'draftkings/player-prop': count(600, 0) });
+  assert.match(hidden ?? '', /draftkings\/spread 20 of 20/);
+  assert.doesNotMatch(hidden ?? '', /player-prop/);
+  assert.equal(warn({}), null);
+  const merged = mergeLineDrops({ bySource: { a: count(2, 1) }, teamTotals: 1 }, { bySource: { a: count(3, 2) }, teamTotals: 2 });
+  assert.deepEqual(merged, { bySource: { a: count(5, 3) }, teamTotals: 3 });
+});
+
+test('WORK-2026121522 rule 7: a renamed field is recorded as a cycle failure the alert check raises', async () => {
+  const renamed = work1522Spread({
+    draftkings: { home: { odds: '-112', spreadLine: '-2.5' }, away: { odds: '-108', spreadLine: '2.5' } },
+  });
+  const recordStatus = async (events: unknown[]) => {
+    const repositories = createInMemoryIngestorRepositoryBundle();
+    const statuses: Array<{ failureCategory?: string | null | undefined; lastError?: string | null | undefined }> = [];
+    const original = repositories.providerOffers.upsertCycleStatus.bind(repositories.providerOffers);
+    repositories.providerOffers.upsertCycleStatus = async (input) => {
+      statuses.push(input);
+      return original(input);
+    };
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: new Date().toISOString(),
+      skipResults: true,
+      fetchImpl: work1522Fetch(events),
+    });
+    return statuses.at(-1);
+  };
+  const bad = await recordStatus([work1522Event(renamed)]);
+  assert.equal(bad?.failureCategory, 'partial_market_failure');
+  assert.match(bad?.lastError ?? '', /draftkings\/spread 2 of 2/);
+  const good = await recordStatus([work1522Event(work1522Spread())]);
+  assert.equal(good?.failureCategory, null);
+  // Nothing at all survives: the zero-offer failure names the reason too.
+  const empty = await recordStatus([work1522Event({ 'points-all-game-ou-over': { bookOdds: '-110' } })]);
+  assert.equal(empty?.failureCategory, 'zero_offers');
+  assert.match(empty?.lastError ?? '', /consensus\/total 1 of 1/);
+});
+
+test('WORK-2026121522: the daemon refuses staging mode while the merge function has the open-price fault', async () => {
+  // Production leaves the setting unset, and a blank value must start too.
+  for (const value of [undefined, '', '  ', 'off', ' OFF ']) {
+    assert.doesNotThrow(() => assertProviderOfferStagingModeAllowed(parseProviderOfferStagingMode(value)));
+  }
+  for (const mode of ['stage_only', 'stage_and_merge_verified'] as const) {
+    assert.throws(() => assertProviderOfferStagingModeAllowed(mode), /STAGING_MODE=.* is refused/);
+  }
+  const source = await readFile(new URL('./index.ts', import.meta.url), 'utf8');
+  assert.match(source, /assertProviderOfferStagingModeAllowed\(providerOfferStagingMode\);/, 'startup must call the check');
+});
+
+test('WORK-2026121522 rule 7: drops in the separate player-prop request are counted too', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const warnings: string[] = [];
+  await ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: createSgoApiEvent().status.startsAt,
+    skipResults: true,
+    playerPropOddIdPatterns: ['points-PLAYER_ID-game-ou-over'],
+    fetchImpl: async (input) =>
+      work1522Fetch([
+        work1522Event(
+          decodeURIComponent(String(input)).includes('PLAYER_ID')
+            ? work1522Prop({ odds: '-110' }, { odds: '-112' })
+            : work1522Spread(),
+        ),
+      ])(),
+    logger: { info: () => {}, warn: (message: string) => void warnings.push(message) },
+  });
+  assert.ok(warnings.some((message) => /draftkings\/player-prop 2 of 2/.test(message)), warnings.join('\n'));
+});
+
+function work1522Alerter(runs = createInMemoryIngestorRepositoryBundle().runs) {
+  const sent: string[] = [];
+  const webhook = { accept: true, throws: false };
+  const make = () => new LineDropAlerter({
+    runs,
+    send: async (message) => {
+      if (webhook.throws) throw new Error('webhook down');
+      sent.push(message);
+      return webhook.accept;
+    },
+  });
+  const pass = async (alerter: LineDropAlerter, counts: Record<string, [prices: number, missing: number]>, league = 'NBA') => {
+    alerter.observe(league, {
+      teamTotals: 0,
+      bySource: Object.fromEntries(Object.entries(counts).map(([source, [prices, missingLine]]) =>
+        [source, { prices, missingLine, mismatchedSpread: 0 }])),
+    });
+    await alerter.settled();
+    await new Promise((done) => setTimeout(done, 2)); // Keeps stored rows in time order.
+  };
+  return { runs, sent, webhook, make, pass };
+}
+
+test('WORK-2026121522 rule 7: one message when a book starts losing prices and one when it recovers', async () => {
+  const { sent, make, pass } = work1522Alerter();
+  const alerter = make();
+  await pass(alerter, { 'draftkings/spread': [20, 0], 'draftkings/total': [20, 0] });
+  assert.equal(sent.length, 0);
+  await pass(alerter, { 'draftkings/spread': [20, 20], 'draftkings/total': [20, 0] });
+  await pass(alerter, { 'draftkings/spread': [20, 20], 'draftkings/total': [20, 0] });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0] ?? '', /SGO NBA: losing prices.*draftkings \(spread 20 of 20\)/);
+  // A second kind at the same book, a cycle without that book, and a book hovering near
+  // the limit are none of them news.
+  await pass(alerter, { 'draftkings/spread': [20, 20], 'draftkings/total': [20, 20] });
+  await pass(alerter, {});
+  await pass(alerter, { 'draftkings/spread': [100, 4], 'draftkings/total': [20, 0] });
+  await pass(alerter, { 'draftkings/spread': [100, 6], 'draftkings/total': [20, 0] });
+  assert.equal(sent.length, 1);
+  await pass(alerter, { 'draftkings/spread': [100, 2] });
+  await pass(alerter, { 'draftkings/spread': [100, 0] });
+  assert.equal(sent.length, 2);
+  assert.match(sent[1] ?? '', /recovered: draftkings\./);
+});
+
+test('WORK-2026121522 rule 7: a bad poll sends one message for all its books', async () => {
+  const { sent, make, pass } = work1522Alerter();
+  const books = Array.from({ length: 40 }, (_, index) => `book${String(index).padStart(2, '0')}`);
+  const alerter = make();
+  await pass(alerter, Object.fromEntries(books.flatMap((book) => ['spread', 'total', 'player-prop'].map((kind) => [`${book}/${kind}`, [500, 500]]))));
+  assert.equal(sent.length, 1);
+  assert.match(sent[0] ?? '', /book00 .*book09 .*; and 30 more/);
+  assert.ok((sent[0] ?? '').length < 1_500);
+  await pass(alerter, { 'book00/spread': [500, 0], 'book00/total': [500, 0], 'book00/player-prop': [500, 0], 'other/total': [8, 8] });
+  assert.equal(sent.length, 2, 'a start and a recovery share one message');
+  assert.match(sent[1] ?? '', /other \(total 8 of 8\).*recovered: book00\./);
+});
+
+test('WORK-2026121522 rule 7: a restart does not send again, and leagues are kept apart', async () => {
+  const { sent, make, pass, runs } = work1522Alerter();
+  const first = make();
+  await pass(first, { 'draftkings/spread': [20, 20] });
+  await pass(first, { 'draftkings/spread': [20, 20] }, 'MLB');
+  assert.equal(sent.length, 2);
+  const restarted = make();
+  await pass(restarted, { 'draftkings/spread': [20, 20] });
+  await pass(restarted, { 'draftkings/spread': [20, 20] }, 'MLB');
+  assert.equal(sent.length, 2);
+  await pass(restarted, { 'draftkings/spread': [20, 0] });
+  assert.match(sent[2] ?? '', /SGO NBA: recovered: draftkings/);
+  await pass(make(), { 'draftkings/spread': [20, 20] }, 'MLB');
+  assert.equal(sent.length, 3);
+  assert.equal((await runs.listByType(LINE_DROP_ALERT_RUN_TYPE)).length, 3, 'one row per message');
+});
+
+test('WORK-2026121511: a restart still knows which market kinds a losing book has to recover', async () => {
+  const { sent, make, pass, runs } = work1522Alerter();
+  const first = make();
+  await pass(first, { 'draftkings/spread': [20, 20] });
+  await pass(first, { 'draftkings/spread': [20, 0], 'draftkings/total': [20, 20] });
+  await pass(first, { 'draftkings/spread': [20, 0], 'draftkings/total': [20, 20] });
+  assert.equal(sent.length, 1, 'a change of kind at a losing book sends nothing');
+  assert.equal((await runs.listByType(LINE_DROP_ALERT_RUN_TYPE)).length, 2, 'the change is saved once');
+  // The spreads are absent from this poll, so only the saved state says they recovered.
+  await pass(make(), { 'draftkings/total': [20, 0] });
+  assert.equal(sent.length, 2);
+  assert.match(sent[1] ?? '', /recovered: draftkings\./);
+});
+
+test('WORK-2026121522 rule 7: a refused or failed webhook is tried again next cycle, then sent once', async () => {
+  const { sent, webhook, make, pass } = work1522Alerter();
+  const alerter = make();
+  webhook.throws = true;
+  await pass(alerter, { 'draftkings/spread': [20, 20] });
+  webhook.throws = false;
+  webhook.accept = false;
+  await pass(alerter, { 'draftkings/spread': [20, 20] });
+  webhook.accept = true;
+  await pass(alerter, { 'draftkings/spread': [20, 20] });
+  await pass(alerter, { 'draftkings/spread': [20, 20] });
+  assert.equal(sent.length, 2, 'one refused, one accepted, none after');
+});
+
+test('WORK-2026121522 rule 7: ingestion neither waits for the alert nor fails with it', { timeout: 10_000 }, async () => {
+  const noLine = work1522Event(work1522Spread({
+    draftkings: { home: { odds: '-112' }, away: { odds: '-108' } },
+  }));
+  for (const send of [
+    () => new Promise<boolean>(() => {}),
+    () => { throw new Error('webhook down'); },
+  ]) {
+    const repositories = createInMemoryIngestorRepositoryBundle();
+    let calls = 0;
+    const summaries = await runIngestorCycles({
+      repositories,
+      leagues: ['NBA'],
+      apiKey: 'test-key',
+      maxCycles: 2,
+      skipResults: true,
+      sleep: async () => undefined,
+      fetchImpl: work1522Fetch([noLine]),
+      lineDropAlerter: new LineDropAlerter({ runs: repositories.runs, send: () => { calls += 1; return send(); } }),
+    });
+    assert.ok(calls >= 1, 'the runner passes the alerter through');
+    assert.deepEqual(summaries.map((cycle) => cycle.results[0]?.status), ['succeeded', 'succeeded']);
+  }
+  // A database that cannot store or read the state costs at most a repeated message.
+  const down = async () => { throw new Error('db down'); };
+  const alerter = new LineDropAlerter({ runs: { startRun: down, completeRun: down, listByType: down }, send: async () => true });
+  alerter.observe('NBA', { teamTotals: 0, bySource: { 'a/spread': { prices: 5, missingLine: 5, mismatchedSpread: 0 } } });
+  await alerter.settled();
+  const source = await readFile(new URL('./index.ts', import.meta.url), 'utf8');
+  assert.match(source, /lineDropAlerter: new LineDropAlerter\(/, 'the daemon must wire the alerter to the webhook');
+});
+
+test('WORK-2026121511: a catalog with none of the feed ids sends one message with the count', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const sent: string[] = [];
+  const game = (index: number, over = {}) => {
+    const event = work1522Event(work1522Spread(), `game-${index}`);
+    const team = (side: 'home' | 'away') => ({ ...event.teams[side], teamID: `${side.toUpperCase()}_${index}_NBA` });
+    return { ...event, teams: { home: team('home'), away: team('away') }, ...over };
+  };
+  const base = game(0);
+  const score = (side: 'home' | 'away', points: number) => ({
+    [`points-${side}-game-ml-${side}`]: { oddID: `points-${side}-game-ml-${side}`, statEntityID: side, score: points },
+  });
+  const finished = {
+    ...base,
+    status: { ...base.status, started: true, completed: true, ended: true, finalized: true },
+    odds: { ...score('home', 107), ...score('away', 106) },
+  };
+  const cycle = async () => {
+    // A new alerter each time, as after a restart.
+    const alerter = new LineDropAlerter({ runs: repositories.runs, send: async (message) => sent.push(message) > 0 });
+    const summary = await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-26T20:00:00.000Z',
+      lineDropAlerter: alerter,
+      fetchImpl: async (input) =>
+        work1522Fetch(String(input).includes('finalized=true') ? [finished] : Array.from({ length: 15 }, (_, i) => game(i)))(),
+    });
+    await alerter.settled();
+    await new Promise((done) => setTimeout(done, 2));
+    return summary;
+  };
+  const summary = await cycle();
+  assert.equal(summary.resultsEventsCount, 1);
+  assert.equal(summary.insertedResultsCount, 0, 'nothing is saved for the finished game');
+  assert.equal(sent.length, 1, sent.join('\n'));
+  assert.match(sent[0] ?? '', /SGO NBA: NONE of the 30 teams in this poll are in our catalog: .*; and 20 more\./);
+  assert.match(sent[0] ?? '', /settle by hand any result still held 48 hours after its game/);
+  assert.ok((sent[0] ?? '').length < 1_500);
+  await cycle();
+  assert.equal(sent.length, 1, 'neither the next cycle nor a restart sends it again');
+
+  // The catalog gains the finished game's two teams, but an old wrong link is still on it.
+  const add = (externalId: string) =>
+    repositories.participants.upsertByExternalId({
+      externalId, displayName: externalId, participantType: 'team', sport: 'NBA', league: 'NBA', metadata: {},
+    });
+  await add('HOME_0_NBA');
+  await add('AWAY_0_NBA');
+  const wrong = await add('OTHER_TEAM_NBA');
+  const stored = await repositories.events.findByExternalId('game-0');
+  await repositories.eventParticipants.upsert({ eventId: stored!.id, participantId: wrong.id, role: 'home' });
+  assert.equal((await cycle()).insertedResultsCount, 0);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1] ?? '', /^\[ingestor\] SGO NBA: finished games held because .* \(game-0\)\./);
+});
+
+test('WORK-2026121511: team alerts count the unmatched, name held games, and repeat only for news', async () => {
+  const { runs, sent, webhook, make } = work1522Alerter();
+  let alerter = make();
+  const pass = async (teams: TeamReport, league = 'NBA') => {
+    alerter.observe(league, createEmptyLineDrops(), teams);
+    await alerter.settled();
+    await new Promise((done) => setTimeout(done, 2));
+  };
+  await pass({ matched: ['A', 'B'], unmatched: {} });
+  assert.equal(sent.length, 0);
+  assert.equal((await runs.listByType(LINE_DROP_ALERT_RUN_TYPE)).length, 0);
+
+  webhook.accept = false;
+  await pass({ matched: ['A', 'B', 'C'], unmatched: { X: 'Team X' } });
+  webhook.accept = true;
+  await pass({ matched: ['A', 'B', 'C'], unmatched: { X: 'Team X' } });
+  assert.equal(sent.length, 2, 'a refused message is tried again');
+  assert.match(sent[1] ?? '', /1 of the 4 teams in this poll are missing from our catalog: X \(Team X\)\./);
+
+  await pass({ matched: ['A'], unmatched: {}, heldGames: { g1: 'Visitors vs. Hosts' } });
+  assert.match(sent[2] ?? '', /finished games held because their team links do not match SGO's team ids: Visitors vs\. Hosts \(g1\)\./);
+  alerter = make();
+  await pass({ matched: ['A'], unmatched: { X: 'Team X' }, heldGames: { g1: 'Visitors vs. Hosts' } });
+  assert.equal(sent.length, 3, 'a restart repeats nothing');
+
+  // Fixed in the catalog, then missing again: that is news, also after a restart.
+  await pass({ matched: ['A', 'X'], unmatched: {} });
+  assert.equal(sent.length, 3);
+  alerter = make();
+  await pass({ matched: ['A'], unmatched: { X: 'Team X' } });
+  assert.equal(sent.length, 4);
+  await pass({ matched: [], unmatched: { X: 'Team X' } }, 'MLB');
+  assert.equal(sent.length, 5, 'leagues are kept apart');
 });

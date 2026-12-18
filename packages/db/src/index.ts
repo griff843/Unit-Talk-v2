@@ -44,6 +44,7 @@ export type CanonicalTable = (typeof canonicalTables)[number];
 
 export * from './canonical-reference-bootstrap.js';
 export * from './client.js';
+export * from './closing-price.js';
 export * from './database.types.js';
 export * from './lifecycle.js';
 export * from './privileged-client-boundary.js';

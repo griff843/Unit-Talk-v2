@@ -1,0 +1,65 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120501",
+  "tier": "T2",
+  "lane_type": "runtime",
+  "proof_profile": "static",
+  "status": "merged",
+  "sha_binding": {
+    "merge_sha": "661bfbef13471ed488ffc00137d383ed70d3b427",
+    "verified_source_sha": "9dbe166fa8d817bbffde5ca360d13b14a8e2f063",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-07T17:20:21.641Z"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "focused_test": {
+      "command": "tsx --test apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts",
+      "status": "PASS",
+      "tests": 11,
+      "pass": 10,
+      "failures": 0,
+      "note": "10 credential-free stable-window helper tests pass; the live staging test skips locally without CI_FIXTURE_RUN_ID."
+    },
+    "negative_check": {
+      "status": "PASS",
+      "note": "Treating every observation as stable fails 3 tests (drift discarded, truncation after forced retry, persistent drift). Treating every error as drift fails the statement-timeout test. Both mutations reverted."
+    },
+    "lint": {
+      "command": "pnpm lint",
+      "status": "PASS",
+      "note": "Exit 0 inside verify:static"
+    },
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS",
+      "note": "Exit 0 inside verify:static"
+    },
+    "full_test": {
+      "command": "pnpm test",
+      "status": "PASS",
+      "tests": 8567,
+      "pass": 8513,
+      "failures": 0,
+      "note": "Inside verify:static; 33 skipped"
+    },
+    "r_level": {
+      "command": "npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD",
+      "status": "PASS",
+      "rules_matched": [],
+      "note": "No R-level artifacts are required for this diff."
+    },
+    "canonical_verify": {
+      "command": "pnpm verify",
+      "status": "BLOCKED_DEFERRED",
+      "static_stage": "PASS",
+      "note": "verify:static PASS. test:live-db was run without staging credentials on purpose (no extra unserialized staging writer from the cloud) and failed on 'SUPABASE_SERVICE_ROLE_KEY required'. The Writable DB proof (staging only) CI job on the PR head is authoritative."
+    }
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "reason": "Test-only change to staging proof suites. No application, database, production, deployment or delivery path is touched. Live behaviour is shown by the staging DB proof job on the PR head, whose diagnostics report attempts and discardedDrift per population."
+  }
+}

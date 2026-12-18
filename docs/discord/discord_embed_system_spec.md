@@ -31,3 +31,5 @@ No new channels, permissions, tier access, commercial terms, promotions, scoring
 ## Verification
 
 Deterministic tests cover source confidence exclusion, missing/zero CLV, optional fields/media, outcome distinctions, private errors, commercial copy and long recap preservation. Inspect actual serialized builder fixtures at desktop/mobile widths; use Discord sandbox only when configured and authorized. Local previews cannot prove Discord access or transport.
+
+Premium Presentation V2 renderer: [catalogue and rights policy](premium_presentation_v2.md) (WORK-2026121252; delivery integration is separate).

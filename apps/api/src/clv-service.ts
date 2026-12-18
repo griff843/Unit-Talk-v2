@@ -1,4 +1,5 @@
 import { isManualPlayerProvenance } from '@unit-talk/contracts';
+import { isAmericanPrice } from '@unit-talk/db';
 import { americanToImplied, applyDevig } from '@unit-talk/domain';
 import type {
   EventParticipantRepository,
@@ -84,8 +85,8 @@ export interface ResolvedClosingLine {
   provider_participant_id: string | null;
   /** Specific bookmaker (e.g. 'pinnacle') or null when consensus closing line was used. */
   bookmaker_key: string | null;
-  /** Devig mode used in CLV computation. */
-  devig_mode: string;
+  /** `PAIRED` when the margin was removed, `FALLBACK_SINGLE_SIDED` when only one side was priced. */
+  devig_mode: 'PAIRED' | 'FALLBACK_SINGLE_SIDED';
 }
 
 type ClvComparableOffer = ProviderOfferRecord & {
@@ -103,7 +104,7 @@ export interface CLVResult {
   clvPercent: number;
   beatsClosingLine: boolean;
   providerKey: string;
-  /** True when only one side of the closing line was available — devig skipped, raw implied used. */
+  /** True when only one side of the closing line was priced. Both prices then keep their margin, so this CLV is weaker. */
   isSingleSideDevig?: boolean;
   /** Verified closing-source provenance — always present on a computed result (INIT-4.3.1). */
   closingSourceVerification: ClosingSourceVerification;
@@ -311,7 +312,7 @@ export async function computeCLVOutcome(
           provider_market_key: directUniverseLine.resolvedMarketKey,
           provider_participant_id: directUniverseLine.providerParticipantId,
           bookmaker_key: null,
-          devig_mode: 'proportional',
+          devig_mode: closingDevigMode(result),
         },
       };
     }
@@ -432,8 +433,8 @@ export async function computeCLVOutcome(
     resolvedSide = inferSelectionSide(pick.selection)!;
   }
 
-  const pricedSide = readClosingSideOdds(closingLine, resolvedSide);
-  if (!pricedSide) {
+  const result = computeClvFromClosingLine(pick, closingLine, resolvedSide, sourceVerification);
+  if (!result) {
     return {
       result: null,
       status: 'missing_priced_side',
@@ -442,51 +443,6 @@ export async function computeCLVOutcome(
       closingSourceVerification: sourceVerification,
     };
   }
-
-  const pickImpliedProb = americanToImplied(pick.odds as number);
-  const overImplied = americanToImplied(closingLine.over_odds as number);
-  const underImplied = americanToImplied(closingLine.under_odds as number);
-  const bothSidesAvailable = Number.isFinite(overImplied) && Number.isFinite(underImplied);
-  const devigged = bothSidesAvailable
-    ? applyDevig(overImplied, underImplied, 'proportional')
-    : null;
-
-  let closingImpliedProb: number;
-  let isSingleSideDevig = false;
-
-  if (devigged) {
-    closingImpliedProb = resolvedSide === 'over' ? devigged.overFair : devigged.underFair;
-  } else {
-    // Only one closing side available — skip devig and use raw implied probability.
-    // This occurs when the ingestor captured only one side of the moneyline market.
-    const rawImplied = resolvedSide === 'over' ? overImplied : underImplied;
-    if (!Number.isFinite(rawImplied)) {
-      return {
-        result: null,
-        status: 'devig_failed',
-        resolvedMarketKey,
-        availableMarkets: [],
-        closingSourceVerification: sourceVerification,
-      };
-    }
-    closingImpliedProb = rawImplied;
-    isSingleSideDevig = true;
-  }
-
-  const clvRaw = roundTo(pickImpliedProb - closingImpliedProb, 6);
-
-  const result: CLVResult = {
-    pickOdds: pick.odds as number,
-    closingOdds: pricedSide,
-    closingLine: closingLine.line,
-    closingSnapshotAt: closingLine.snapshot_at,
-    clvRaw,
-    clvPercent: roundTo(clvRaw * 100, 4),
-    beatsClosingLine: clvRaw > 0,
-    providerKey: closingLine.provider_key,
-    closingSourceVerification: sourceVerification,
-    ...(isSingleSideDevig ? { isSingleSideDevig: true } : {}),
-  };
 
   return {
     result,
@@ -504,7 +460,7 @@ export async function computeCLVOutcome(
       provider_market_key: baseLineCriteria.providerMarketKey,
       provider_participant_id: baseLineCriteria.providerParticipantId ?? null,
       bookmaker_key: usedBookmakerKey,
-      devig_mode: 'proportional',
+      devig_mode: closingDevigMode(result),
     },
   };
 }
@@ -553,6 +509,13 @@ async function resolveClosingLineFromPickProvenance(
   };
 }
 
+/**
+ * The CLV against one closing line, or null when the pick's own side has no price.
+ *
+ * With both sides priced, the closing margin is removed. With one side, there is nothing to
+ * remove it with, so the pick's price and the closing price are compared with the margin in
+ * both, and the result is marked `isSingleSideDevig`.
+ */
 function computeClvFromClosingLine(
   pick: PickRecord,
   closingLine: ClosingLineLike,
@@ -560,33 +523,18 @@ function computeClvFromClosingLine(
   sourceVerification: ClosingSourceVerification,
 ): CLVResult | null {
   const pricedSide = readClosingSideOdds(closingLine, resolvedSide);
-  if (!pricedSide) {
+  if (pricedSide === null) {
     return null;
   }
 
-  const pickImpliedProb = americanToImplied(pick.odds as number);
-  const overImplied = americanToImplied(closingLine.over_odds as number);
-  const underImplied = americanToImplied(closingLine.under_odds as number);
-  const bothSidesAvailable = Number.isFinite(overImplied) && Number.isFinite(underImplied);
-  const devigged = bothSidesAvailable
-    ? applyDevig(overImplied, underImplied, 'proportional')
+  const { over_odds: overOdds, under_odds: underOdds } = closingLine;
+  const devigged = isAmericanPrice(overOdds) && isAmericanPrice(underOdds)
+    ? applyDevig(americanToImplied(overOdds), americanToImplied(underOdds), 'proportional')
     : null;
+  const fair = resolvedSide === 'over' ? devigged?.overFair : devigged?.underFair;
 
-  let closingImpliedProb: number;
-  let isSingleSideDevig = false;
-
-  if (devigged) {
-    closingImpliedProb = resolvedSide === 'over' ? devigged.overFair : devigged.underFair;
-  } else {
-    const rawImplied = resolvedSide === 'over' ? overImplied : underImplied;
-    if (!Number.isFinite(rawImplied)) {
-      return null;
-    }
-    closingImpliedProb = rawImplied;
-    isSingleSideDevig = true;
-  }
-
-  const clvRaw = roundTo(pickImpliedProb - closingImpliedProb, 6);
+  const pickImpliedProb = americanToImplied(pick.odds as number);
+  const clvRaw = roundTo(pickImpliedProb - (fair ?? americanToImplied(pricedSide)), 6);
 
   return {
     pickOdds: pick.odds as number,
@@ -598,8 +546,13 @@ function computeClvFromClosingLine(
     beatsClosingLine: clvRaw > 0,
     providerKey: closingLine.provider_key,
     closingSourceVerification: sourceVerification,
-    ...(isSingleSideDevig ? { isSingleSideDevig: true } : {}),
+    ...(fair === undefined ? { isSingleSideDevig: true } : {}),
   };
+}
+
+/** How the closing price in this result was made, in the words the database allows. */
+function closingDevigMode(result: CLVResult): ResolvedClosingLine['devig_mode'] {
+  return result.isSingleSideDevig ? 'FALLBACK_SINGLE_SIDED' : 'PAIRED';
 }
 
 async function resolvePickEventContext(
@@ -660,10 +613,8 @@ async function resolvePickEventContext(
   }
 
   const candidateEvents = (
-    await Promise.all(links.map((link) => repositories.events.findById(link.event_id)))
-  )
-    .filter((event): event is NonNullable<typeof event> => event !== null)
-    .filter((event) => typeof event.external_id === 'string' && event.external_id.length > 0);
+    await repositories.events.listByIds(links.map((link) => link.event_id))
+  ).filter((event) => typeof event.external_id === 'string' && event.external_id.length > 0);
 
   if (candidateEvents.length === 0) {
     return null;
@@ -858,13 +809,32 @@ function readEventStartTime(event: { event_date: string; metadata: Record<string
     : `${event.event_date}T23:59:59Z`;
 }
 
+/**
+ * How far before an event's start the market-mismatch diagnostic looks for
+ * offers. Every sport's pre-game offers fall well inside it.
+ */
+const MARKET_MISMATCH_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
+
 async function logMarketMismatchIfNeeded(
   pick: PickRecord,
   eventContext: PickEventContext,
   providerOffers: ProviderOfferRepository,
   logger: Pick<Console, 'warn'> | undefined,
 ): Promise<string[]> {
-  const offers = await providerOffers.listByProvider('sgo');
+  // Bounded to this event and a window ending at its start. The snapshot_at <=
+  // eventStartTime predicate is the same one applied below; the lower bound lets
+  // Postgres prune daily partitions instead of planning against all of them.
+  const eventStartMs = Date.parse(eventContext.eventStartTime);
+  if (!Number.isFinite(eventStartMs)) {
+    return [];
+  }
+  const offers = await providerOffers.listByProvider('sgo', {
+    providerEventId: eventContext.providerEventId,
+    snapshotAtOrAfter: new Date(
+      eventStartMs - MARKET_MISMATCH_LOOKBACK_MS,
+    ).toISOString(),
+    snapshotAtOrBefore: new Date(eventStartMs).toISOString(),
+  });
   const relatedOffers = offers.filter(
     (offer): offer is ClvComparableOffer =>
       isClvComparableOffer(offer) &&
@@ -998,8 +968,7 @@ function readClosingSideOdds(
   selectionSide: 'over' | 'under',
 ) {
   const requested = selectionSide === 'over' ? offer.over_odds : offer.under_odds;
-  if (!Number.isFinite(requested)) return null;
-  return requested as number;
+  return isAmericanPrice(requested) ? requested : null;
 }
 
 function asRecord(value: unknown) {

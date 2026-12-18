@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DatabaseEventParticipantRepository,
+  DatabaseEventRepository,
   DatabasePickRepository,
   DatabaseSettlementRepository,
   DatabaseOutboxRepository,
@@ -774,4 +776,75 @@ test('stable microsecond watermark uses strict greater-than and exact DB text', 
   const c = client(rows(2001));
   assert.equal((await readers[0]!.database(c)).length, 2001);
   assert.equal(c.allRequests.filter(request => request.kind === 'watermark').length, 1);
+});
+
+// WORK-2026121581: a team's games grow without limit, so their readers must not.
+
+async function eventReaderSdk(respond: (url: URL) => unknown[] | { error: string }) {
+  const { createClient } = await import('@supabase/supabase-js');
+  const requests: URL[] = [];
+  const client = createClient('https://example.supabase.co', 'test-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        requests.push(url);
+        const body = respond(url);
+        return Array.isArray(body)
+          ? new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+          : new Response(JSON.stringify({ message: body.error }), { status: 400, headers: { 'content-type': 'application/json' } });
+      },
+    },
+  });
+  const repository = <T>(prototype: object): T => Object.create(prototype, { client: { value: client } }) as T;
+  return { requests, repository };
+}
+
+test('WORK-2026121581: event ids are read 100 per request, in the order given, once each', async () => {
+  const idsIn = (url: URL) => (url.searchParams.get('id') ?? '').replace(/^in\.\(|\)$/g, '').split(',');
+  const { requests, repository } = await eventReaderSdk((url) =>
+    idsIn(url).filter((id) => id !== 'event-unknown').reverse().map((id) => ({ id })),
+  );
+  const events = repository<DatabaseEventRepository>(DatabaseEventRepository.prototype);
+  const ids = Array.from({ length: 719 }, (_, index) => `event-${index}`);
+
+  const rows = await events.listByIds([...ids, 'event-unknown', ids[0]!]);
+  assert.deepEqual(rows.map((row) => row.id), ids);
+  assert.equal(requests.length, 8);
+  assert.ok(requests.every((url) => idsIn(url).length <= 100));
+
+  assert.deepEqual(await events.listByIds([]), []);
+  assert.equal(requests.length, 8, 'no ids means no request');
+});
+
+test('WORK-2026121581: a failed event read is an error, not a missing game', async () => {
+  const { repository } = await eventReaderSdk(() => ({ error: 'boom' }));
+  await assert.rejects(
+    repository<DatabaseEventRepository>(DatabaseEventRepository.prototype).listByIds(['event-1']),
+    /Failed to load events by id: boom/,
+  );
+  await assert.rejects(
+    repository<DatabaseEventParticipantRepository>(DatabaseEventParticipantRepository.prototype).listByParticipant('team-1'),
+    /Failed to list participant event links: boom/,
+  );
+});
+
+test('WORK-2026121581: a participant with more games than one response holds keeps every game', async () => {
+  const population = Array.from({ length: POSTGREST_MAX_ROWS + 1 }, (_, index) => ({
+    id: `link-${String(index).padStart(5, '0')}`,
+    event_id: `event-${index}`,
+    participant_id: 'team-1',
+    role: 'home',
+    created_at: '2026-11-03T12:34:56.123456+00:00',
+  }));
+  const { requests, repository } = await eventReaderSdk((url) => {
+    assert.equal(url.searchParams.get('participant_id'), 'eq.team-1');
+    const after = url.searchParams.get('or')?.match(/id\.gt\.([^)]+)/)?.[1];
+    return population.filter((row) => !after || row.id > after).slice(0, POSTGREST_MAX_ROWS);
+  });
+  const links = await repository<DatabaseEventParticipantRepository>(
+    DatabaseEventParticipantRepository.prototype,
+  ).listByParticipant('team-1');
+  assert.deepEqual(links, population);
+  assert.equal(requests.length, 2);
 });

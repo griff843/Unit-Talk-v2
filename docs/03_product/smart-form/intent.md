@@ -38,6 +38,19 @@ These two obligations conflict in exactly one place: when canonical reference da
 resolution is not to relax truth and not to block the operator. It is to **degrade explicitly and
 record the degradation truthfully** — the three-tier ladder in §4.
 
+### 1.1 Founder direction, 2026-12-16
+
+From GitHub issue #1747. It takes effect when Griff approves this merge. The gaps are tracked in
+`docs/mission/plan.md`, and what exists today is in `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md`.
+
+| Decision | Today |
+|---|---|
+| Trusted cappers publish directly, with the standard checks. No extra approval step for each pick | The path exists and is deployed. Delivery stays switched off until Griff approves it |
+| Smart Form stays its own app and must be excellent on a phone | Deployed, separate from Command Center |
+| Stakes are 1 to 5 units in half steps, everywhere (decided by Griff, 2026-12-16) | Two defects to fix in code: the form and server still accept 0.5, and Discord `/pick` accepts 0.01 to 1,000 |
+| AI helps draft the supporting analysis, and **the capper checks it** before it goes out | Not built. The pick must record that the capper approved the text. The draft uses only stored data and invents nothing |
+| A live (in-game) pick that counts as official goes through this form like any other | The form accepts started games but stores no live label |
+
 ## 2. Who it is for, and in what order
 
 Ratified delivery order (`docs/mission/intent.md` § "Delivery order"):

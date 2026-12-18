@@ -354,7 +354,16 @@ export interface OutboxRepository {
   ): Promise<OutboxRecord>;
   listByPickId(pickId: string): Promise<OutboxRecord[]>;
   resetForRetry(outboxId: string): Promise<OutboxRecord>;
-  listForAutoRecovery(maxAttemptCount: number, limit: number): Promise<OutboxRecord[]>;
+  /**
+   * Failed/dead_letter rows eligible for automated recovery. When `targets` is
+   * given, only rows on those targets are returned (WORK-2026121113). An empty
+   * array returns nothing.
+   */
+  listForAutoRecovery(
+    maxAttemptCount: number,
+    limit: number,
+    targets?: readonly string[],
+  ): Promise<OutboxRecord[]>;
   resetForAutoRecovery(outboxId: string, expectedStatus: string): Promise<OutboxRecord | null>;
 }
 
@@ -652,6 +661,15 @@ export interface ClosingLineLookupCriteria {
   bookmakerKey?: string | null;
 }
 
+/** One event's offers within an inclusive snapshot_at window, for partition-prunable reads. */
+export interface ProviderOfferEventScope {
+  providerEventId: string;
+  /** Inclusive lower bound on snapshot_at (ISO timestamp). */
+  snapshotAtOrAfter: string;
+  /** Inclusive upper bound on snapshot_at (ISO timestamp). */
+  snapshotAtOrBefore: string;
+}
+
 /**
  * UTV2-1898: the complete scope a provider offer must match to back a pick.
  * See {@link ProviderOfferRepository.findLatestScopedOffer}.
@@ -680,6 +698,11 @@ export interface ProviderOfferRepository {
   upsertCycleStatus(input: ProviderCycleStatusUpsertInput): Promise<ProviderCycleStatusRow>;
   getCycleStatus(runId: string): Promise<ProviderCycleStatusRow | null>;
   listStagedOffers(runId: string): Promise<ProviderOfferStagingRow[]>;
+  /**
+   * The last price at or before `before`. Never SGO's opening price, which carries the time
+   * of the poll that re-sent it: with nothing else there is no closing line. Rows at the
+   * same time are chosen by a fixed rule, see compareClosingOffers.
+   */
   findClosingLine(criteria: ClosingLineLookupCriteria): Promise<ProviderOfferRecord | null>;
   /**
    * Returns the earliest is_opening=true snapshot for the given market criteria.
@@ -708,7 +731,15 @@ export interface ProviderOfferRepository {
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
   listAll(): Promise<ProviderOfferRecord[]>;
-  listByProvider(providerKey: string): Promise<ProviderOfferRecord[]>;
+  /**
+   * Without `scope` this reads every partition of provider_offer_history, so its
+   * planning cost grows with the partition count. Callers on a hot path pass
+   * `scope`: the snapshot_at bounds let Postgres prune partitions at plan time.
+   */
+  listByProvider(
+    providerKey: string,
+    scope?: ProviderOfferEventScope,
+  ): Promise<ProviderOfferRecord[]>;
   /**
    * Returns offers with snapshot_at >= since, ordered by snapshot_at descending.
    * An optional limit caps the result set as a safety net (default: 10 000).
@@ -821,6 +852,12 @@ export interface EventRepository {
   upsertByExternalId(input: EventUpsertInput): Promise<EventRow>;
   findById(eventId: string): Promise<EventRow | null>;
   findByExternalId(externalId: string): Promise<EventRow | null>;
+  /**
+   * The events with these ids, in the order given. Repeated ids come back once
+   * and unknown ids are left out. Use this, not findById in a loop: a team's
+   * games grow without limit.
+   */
+  listByIds(eventIds: readonly string[]): Promise<EventRow[]>;
   listUpcoming(sportId?: string, windowDays?: number): Promise<EventRow[]>;
   /** Returns all events whose event_name matches the given name (case-insensitive). */
   listByName(eventName: string): Promise<EventRow[]>;
@@ -1284,7 +1321,8 @@ export interface PickOfferSnapshotInsertInput {
   under_odds: number | null;
   captured_at: string;
   identity_key: string;
-  devig_mode: string;
+  /** The database rejects any other value. */
+  devig_mode: 'PAIRED' | 'FALLBACK_SINGLE_SIDED';
   payload: Record<string, unknown>;
 }
 

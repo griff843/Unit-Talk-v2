@@ -46,6 +46,10 @@ import {
   type CapperStats,
   type TrackOnlyStats,
 } from './track-only/stats.ts';
+import {
+  computeTrackOnlyCoverage,
+  type TrackOnlyCoverage,
+} from './track-only/coverage.ts';
 
 const DEFAULT_PROJECT_REF = 'zfzdnfwdarxucxtaojxm';
 
@@ -155,6 +159,13 @@ export interface TrackOnlyReport {
    * reconciled against each other.
    */
   statsByCapper: CapperStats[];
+  /**
+   * The mission's success measures over the same `picks`: quantity, diversity
+   * (cappers, sports, markets), lifecycle completion, open-pick blockers, result
+   * provenance and delivery violations. Every tally reconciles to the cohort or
+   * the report fails.
+   */
+  coverage: TrackOnlyCoverage;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -551,6 +562,7 @@ export async function runTrackOnlyReport(
     // disagreement is invisible to whoever reads only the total.
     stats: computeTrackOnlyStats(picks.map(toStatsInput)),
     statsByCapper: computeTrackOnlyStatsByCapper(picks.map(toStatsInput)),
+    coverage: computeTrackOnlyCoverage(picks),
   };
 }
 

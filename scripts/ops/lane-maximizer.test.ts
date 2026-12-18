@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   type CandidateLane,
@@ -96,7 +97,7 @@ function withTempManifests(manifests: LaneManifest[], run: () => void): void {
 
 function withTempFile(contents: string, run: (filePath: string) => void): void {
   const filePath = path.join(
-    fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'lane-maximizer-')),
+    fs.mkdtempSync(path.join(os.tmpdir(), 'lane-maximizer-')),
     'queue.md',
   );
   fs.writeFileSync(filePath, contents, 'utf8');
@@ -421,9 +422,10 @@ test('lane-start pnpm env isolates state without overriding the shared pnpm stor
 
     assert.equal(env.NPM_CONFIG_STORE_DIR, process.env.NPM_CONFIG_STORE_DIR);
     assert.equal(env.npm_config_store_dir, process.env.npm_config_store_dir);
-    assert.match(env.PNPM_HOME ?? '', /\.out\/pnpm-state\/home$/);
-    assert.match(env.NPM_CONFIG_CACHE ?? '', /\.out\/pnpm-state\/cache$/);
-    assert.match(env.NPM_CONFIG_STATE_DIR ?? '', /\.out\/pnpm-state\/state$/);
+    // Either separator: these are native paths (backslashes on Windows).
+    assert.match(env.PNPM_HOME ?? '', /\.out[\\/]pnpm-state[\\/]home$/);
+    assert.match(env.NPM_CONFIG_CACHE ?? '', /\.out[\\/]pnpm-state[\\/]cache$/);
+    assert.match(env.NPM_CONFIG_STATE_DIR ?? '', /\.out[\\/]pnpm-state[\\/]state$/);
     assert.ok(fs.existsSync(env.PNPM_HOME ?? ''));
     assert.ok(fs.existsSync(env.COREPACK_HOME ?? ''));
     assert.ok(fs.existsSync(env.NPM_CONFIG_CACHE ?? ''));
@@ -1267,16 +1269,19 @@ test('20. the recommended wave, replayed candidate-by-candidate through the cano
 // that ops:lane-start's checkConcurrencyLimits() (which enforces cfg.total directly)
 // would then reject.
 
+// The changed config exists only in this process. Writing it to the real file
+// would let a test that runs at the same moment read it half-written.
 function withTempConcurrencyConfig(overrides: Partial<ConcurrencyConfig>, run: () => void): void {
-  const original = fs.readFileSync(CONFIG_FILE_PATH, 'utf8');
-  const parsed = JSON.parse(original) as ConcurrencyConfig;
-  const patched: ConcurrencyConfig = { ...parsed, ...overrides };
-  fs.writeFileSync(CONFIG_FILE_PATH, `${JSON.stringify(patched, null, 2)}\n`, 'utf8');
+  const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE_PATH, 'utf8')) as ConcurrencyConfig;
+  const patched = JSON.stringify({ ...parsed, ...overrides });
+  const realRead = fs.readFileSync;
+  const read = mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) =>
+    args[0] === CONFIG_FILE_PATH ? patched : realRead(...args));
   clearConcurrencyConfigCache();
   try {
     run();
   } finally {
-    fs.writeFileSync(CONFIG_FILE_PATH, original, 'utf8');
+    read.mock.restore();
     clearConcurrencyConfigCache();
   }
 }

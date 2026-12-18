@@ -10,11 +10,15 @@
  *     bypassed the guard that lived only inside `ci:db-smoke`.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import fs, { readFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
 import { assertStagingTarget } from './assert-staging-target.js';
 import {
   DEFAULT_DRAIN_MARGIN_MS,
@@ -276,7 +280,10 @@ test('the required verify job depends on the staging DB proof producer', () => {
   assert.match(CI_YML, /^\s+verify:/mu, 'the required context job must be named verify');
   assert.match(
     CI_YML,
-    /needs:\s*staging-db-proof/,
+    // WORK-2026121111: verify also needs the per-PR ephemeral producer, so the
+    // list form is accepted. ephemeral-proof.test.ts asserts the per-event
+    // bindings structurally, with mutation controls.
+    /needs:\s*(?:staging-db-proof\s*$|\[[^\]\n]*\bstaging-db-proof\b[^\]\n]*\])/mu,
     'verify must depend on the producer, so a failed DB proof fails the required context',
   );
 });
@@ -413,7 +420,10 @@ test('operator browser writes stay in the staging-only job before credential scr
 // substitution yields empty there and every existing test stayed green. Nothing
 // mechanical asked the question this test asks.
 test('the rollback remote heredoc performs no command substitution while it is assembled', () => {
-  const source = readRepo('deploy/rollback.sh');
+  // A checkout with core.autocrlf=true (Git for Windows default) stores the
+  // script as CRLF; bash reads it from the LF blob on the host. Normalise so the
+  // text scanned is the text git ships.
+  const source = readRepo('deploy/rollback.sh').replace(/\r\n/g, '\n');
   const open = source.indexOf('REMOTE_COMMAND=$(cat <<EOF\n');
   assert.ok(open >= 0, 'rollback.sh must still assemble its remote script from a heredoc');
 
@@ -951,4 +961,349 @@ test('classifyOrphanedSubmissions orphans only submissions with no kept pick', (
   ];
   assert.deepEqual(classifyOrphanedSubmissions(['s1', 's2', 's3'], links, new Set(['a', 'c'])), ['s2', 's3']);
   assert.deepEqual(classifyOrphanedSubmissions(['s1'], links, new Set(['a', 'b'])), ['s1']);
+});
+
+// ── WORK-2026121532: only a lane-close commit may skip the staging proof ─────
+
+const CLOSE = 'WORK-2026010101';
+const CLOSE_MANIFEST = `docs/06_status/lanes/${CLOSE}.json`;
+const CLOSE_PROOF = `docs/06_status/proof/${CLOSE}/verification.md`;
+const CLOSE_SYNC = `.ops/sync/${CLOSE}.yml`;
+
+interface PushRepo {
+  dir: string;
+  product: string;
+  git: (...args: string[]) => string;
+  write: (file: string, text: string) => void;
+  manifest: (status: string, commitSha?: string | null, issue?: string) => string;
+  commit: (message: string) => string;
+  evaluate: (before: string, after?: string, forced?: string) => { skip: boolean; reason: string; productSha: string | null };
+}
+
+async function pushRepo(t: { after: (fn: () => void) => void }): Promise<PushRepo> {
+  const { evaluatePush } = await import('./lane-record-push.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lane-record-push-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull };
+  const git = (...args: string[]): string => {
+    const run = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=', ...args], { cwd: dir, encoding: 'utf8', env });
+    if (run.status !== 0) throw new Error(`git ${args.join(' ')}: ${run.stderr}`);
+    return run.stdout;
+  };
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  const commit = (message: string): string => {
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', message);
+    return git('rev-parse', 'HEAD').trim();
+  };
+  const repo: PushRepo = {
+    dir, product: '', git, write, commit,
+    manifest: (status, commitSha = repo.product, issue = CLOSE) => JSON.stringify({ issue_id: issue, status, commit_sha: commitSha }),
+    evaluate: (before, after = git('rev-parse', 'HEAD').trim(), forced = 'false') => evaluatePush({ before, after, forced }, (args: string[]) => git(...args)),
+  };
+  git('init', '-q', '-b', 'main');
+  write('apps/api/src/a.ts', 'export const a = 1;\n');
+  write(CLOSE_MANIFEST, repo.manifest('in_review', null));
+  write(CLOSE_SYNC, 'version: 1\n');
+  write(CLOSE_PROOF, '# proof\n');
+  repo.product = commit('product');
+  return repo;
+}
+
+/** The exact shape post-merge-lane-close.yml commits. */
+function closeLane(repo: PushRepo): void {
+  repo.write(CLOSE_MANIFEST, repo.manifest('done'));
+  repo.write(CLOSE_PROOF, `# proof\n${repo.product}\n`);
+  repo.write(`docs/06_status/proof/${CLOSE}/diff-summary.md`, '# diff\n');
+  fs.rmSync(path.join(repo.dir, CLOSE_SYNC), { force: true });
+}
+
+test('lane-record push: a genuine lane close skips, and names the product commit', async (t) => {
+  const repo = await pushRepo(t);
+  closeLane(repo);
+  repo.commit('chore(lanes): close');
+  assert.deepEqual(repo.evaluate(repo.product), { skip: true, reason: 'lane records only', issue: CLOSE, productSha: repo.product });
+});
+
+test('lane-record push: one file of any other kind runs the full proof', async (t) => {
+  const others = [
+    'apps/api/src/a.ts', 'apps/api/src/new.test.ts', 'package.json', '.github/workflows/ci.yml', 'scripts/ci/lane-record-push.mjs',
+    'supabase/migrations/20260101000000_x.sql', '.ops/work/WORK-2026010101.md', '.ops/leases/WORK-2026010101.json',
+    'docs/05_operations/X.md', 'docs/06_status/CURRENT_STATE.md', 'docs/06_status/lanes/README.md', 'docs/06_status/lanes/sub/WORK-2026010101.json',
+    `docs/06_status/proof/${CLOSE}/run.ts`, `docs/06_status/proof/${CLOSE}/run.sh`, `docs/06_status/proof/${CLOSE}/x.sql`,
+    `docs/06_status/proof/${CLOSE}/.hidden.json`, 'docs/06_status/proof/loose.md', `x/${CLOSE_PROOF}`,
+  ];
+  for (const file of others) {
+    const repo = await pushRepo(t);
+    closeLane(repo);
+    repo.write(file, `changed ${file}\n`);
+    repo.commit('chore(lanes): close');
+    const result = repo.evaluate(repo.product);
+    assert.equal(result.skip, false, file);
+    assert.match(result.reason, /is not a lane record/u, file);
+  }
+});
+
+test('lane-record push: deletions and renames count under both paths', async (t) => {
+  const deleted = await pushRepo(t);
+  closeLane(deleted);
+  fs.rmSync(path.join(deleted.dir, 'apps/api/src/a.ts'));
+  deleted.commit('close');
+  assert.match(deleted.evaluate(deleted.product).reason, /apps\/api\/src\/a\.ts/u);
+
+  const movedIn = await pushRepo(t);
+  closeLane(movedIn);
+  movedIn.git('mv', 'apps/api/src/a.ts', `docs/06_status/proof/${CLOSE}/a.md`);
+  movedIn.commit('close');
+  assert.match(movedIn.evaluate(movedIn.product).reason, /apps\/api\/src\/a\.ts/u);
+
+  const movedOut = await pushRepo(t);
+  closeLane(movedOut);
+  movedOut.git('mv', '-f', CLOSE_PROOF, 'apps/api/src/b.ts');
+  movedOut.commit('close');
+  assert.match(movedOut.evaluate(movedOut.product).reason, /apps\/api\/src\/b\.ts/u);
+});
+
+test('lane-record push: a merged PR that touches only lane files still owes its proof', async (t) => {
+  for (const status of ['in_review', 'merged', 'started', 'cancelled', 'reopened']) {
+    const repo = await pushRepo(t);
+    repo.write(CLOSE_MANIFEST, repo.manifest(status));
+    repo.write(CLOSE_PROOF, '# more proof\n');
+    repo.commit('squash merge');
+    assert.match(repo.evaluate(repo.product).reason, /not done/u, status);
+  }
+  const noManifest = await pushRepo(t);
+  noManifest.write(CLOSE_PROOF, '# more proof\n');
+  noManifest.commit('squash merge');
+  assert.match(noManifest.evaluate(noManifest.product).reason, /no lane manifest/u);
+});
+
+test('lane-record push: the manifest must name this lane and a product commit already on main', async (t) => {
+  const cases: Array<[string, (repo: PushRepo) => void, RegExp]> = [
+    ['deleted manifest', (r) => fs.rmSync(path.join(r.dir, CLOSE_MANIFEST)), /no lane manifest/u],
+    ['another lane id', (r) => r.write(CLOSE_MANIFEST, r.manifest('done', r.product, 'WORK-2')), /another lane/u],
+    ['no product commit', (r) => r.write(CLOSE_MANIFEST, r.manifest('done', null)), /no product commit/u],
+    ['unknown product commit', (r) => r.write(CLOSE_MANIFEST, r.manifest('done', 'a'.repeat(40))), /could not be read/u],
+    ['unparseable manifest', (r) => r.write(CLOSE_MANIFEST, '{'), /could not be read/u],
+    ['a second lane', (r) => r.write('docs/06_status/lanes/WORK-2026010102.json', '{}'), /more than one lane/u],
+  ];
+  for (const [label, change, expected] of cases) {
+    const repo = await pushRepo(t);
+    closeLane(repo);
+    change(repo);
+    repo.commit('close');
+    const result = repo.evaluate(repo.product);
+    assert.equal(result.skip, false, label);
+    assert.match(result.reason, expected, label);
+  }
+  const unmerged = await pushRepo(t);
+  unmerged.git('checkout', '-q', '-b', 'side');
+  const side = unmerged.commit('never merged');
+  unmerged.git('checkout', '-q', 'main');
+  closeLane(unmerged);
+  unmerged.write(CLOSE_MANIFEST, unmerged.manifest('done', side));
+  unmerged.commit('close');
+  assert.equal(unmerged.evaluate(unmerged.product).skip, false, 'a product commit that is not on main');
+});
+
+test('lane-record push: a symlink or submodule under an allowed path is refused', async () => {
+  const { classifyEntries } = await import('./lane-record-push.mjs');
+  const manifest = { oldMode: '100644', newMode: '100644', status: 'M', path: CLOSE_MANIFEST };
+  assert.equal(classifyEntries([manifest]).issue, CLOSE);
+  for (const mode of ['120000', '160000']) {
+    assert.match(classifyEntries([manifest, { oldMode: '000000', newMode: mode, status: 'A', path: CLOSE_PROOF }]).reason, /not a regular file/u);
+    assert.match(classifyEntries([manifest, { oldMode: mode, newMode: '100644', status: 'T', path: CLOSE_PROOF }]).reason, /not a regular file/u);
+  }
+});
+
+test('lane-record push: the whole push is judged, and an unusual push runs the full proof', async (t) => {
+  const hidden = await pushRepo(t);
+  hidden.write('apps/api/src/a.ts', 'export const a = 2;\n');
+  hidden.commit('code');
+  closeLane(hidden);
+  hidden.commit('close');
+  assert.match(hidden.evaluate(hidden.product).reason, /exactly one commit/u, 'code earlier in the same push');
+
+  const reverted = await pushRepo(t);
+  reverted.write('apps/api/src/a.ts', 'export const a = 2;\n');
+  reverted.commit('code');
+  reverted.write('apps/api/src/a.ts', 'export const a = 1;\n');
+  closeLane(reverted);
+  reverted.commit('close and revert');
+  assert.equal(reverted.evaluate(reverted.product).skip, false, 'code added and reverted inside one push');
+
+  const empty = await pushRepo(t);
+  empty.commit('empty');
+  assert.match(empty.evaluate(empty.product).reason, /no file/u);
+
+  const merge = await pushRepo(t);
+  merge.git('checkout', '-q', '-b', 'side');
+  closeLane(merge);
+  merge.commit('close');
+  merge.git('checkout', '-q', 'main');
+  merge.git('merge', '-q', '--no-ff', '-m', 'merge', 'side');
+  assert.match(merge.evaluate(merge.product).reason, /exactly one commit/u);
+
+  const good = await pushRepo(t);
+  closeLane(good);
+  const after = good.commit('close');
+  assert.equal(good.evaluate(good.product, after).skip, true, 'control');
+  for (const forced of ['true', '', 'null']) assert.match(good.evaluate(good.product, after, forced).reason, /forced/u);
+  for (const before of ['', '0'.repeat(40), 'main', good.product.slice(0, 12)]) assert.match(good.evaluate(before, after).reason, /no usable "before"/u, before);
+  assert.equal(good.evaluate('b'.repeat(40), after).skip, false, 'a before commit this checkout does not have');
+  assert.equal(good.evaluate(after, good.product).skip, false, 'main moved backwards');
+  assert.match(good.evaluate(good.product, '').reason, /"after"/u);
+});
+
+test('lane-record push: an unreadable diff runs the full proof', async () => {
+  const { evaluatePush, parseRawDiff } = await import('./lane-record-push.mjs');
+  const [before, after] = ['a'.repeat(40), 'b'.repeat(40)];
+  const reply = (diff: string | Error) => (args: string[]): string => {
+    if (args[0] === 'rev-list') return `${after} ${before}\n`;
+    if (diff instanceof Error) throw diff;
+    return diff;
+  };
+  for (const diff of [new Error('bad object'), 'garbage', ':100644 100644 a b M\0', `:100644 100644 a b R100\0${CLOSE_PROOF}\0`, `:100644 100644 a b M\0${CLOSE_PROOF}`]) {
+    const result = evaluatePush({ before, after, forced: 'false' }, reply(diff));
+    assert.equal(result.skip, false);
+    assert.match(result.reason, /could not be read/u);
+  }
+  assert.deepEqual(parseRawDiff(''.concat(':100644 000000 a 0 D\0', CLOSE_SYNC, '\0')), [{ oldMode: '100644', newMode: '000000', status: 'D', path: CLOSE_SYNC }]);
+});
+
+test('lane-record push: a PR merge never skips, even one that ships its manifest as done', async (t) => {
+  const merged = await pushRepo(t);
+  closeLane(merged);
+  merged.git('add', '-A');
+  merged.git('-c', 'committer.email=noreply@github.com', '-c', 'committer.name=GitHub', 'commit', '-q', '-m', 'squash merge (#1)');
+  assert.equal(merged.git('show', '-s', '--format=%ce', 'HEAD').trim(), 'noreply@github.com', 'control');
+  assert.match(merged.evaluate(merged.product).reason, /pull request merge/u);
+
+  const again = await pushRepo(t);
+  closeLane(again);
+  const closed = again.commit('close');
+  again.write(CLOSE_PROOF, '# edited after the close\n');
+  again.write(CLOSE_MANIFEST, `${again.manifest('done')}\n`);
+  again.commit('edit a closed lane');
+  assert.match(again.evaluate(closed).reason, /was not open before/u);
+
+  const unseen = await pushRepo(t);
+  const other = 'WORK-2026010109';
+  unseen.write(`docs/06_status/lanes/${other}.json`, unseen.manifest('done', unseen.product, other));
+  unseen.commit('a lane main never had');
+  assert.equal(unseen.evaluate(unseen.product).skip, false);
+});
+
+type CheckRun = { name: string; head_sha: string; status: string; conclusion: string | null; app: { slug: string } };
+const checkRun = (name: string, sha: string, over: Partial<CheckRun> = {}): CheckRun =>
+  ({ name, head_sha: sha, status: 'completed', conclusion: 'success', app: { slug: 'github-actions' }, ...over });
+const body = (...runs: CheckRun[]) => ({ total_count: runs.length, check_runs: runs });
+
+test('lane-record push: the product commit must have passed both the staging proof and verify', async (t) => {
+  const { decide, REQUIRED_CHECKS } = await import('./lane-record-push.mjs');
+  assert.deepEqual(REQUIRED_CHECKS, ['Writable DB proof (staging only)', 'verify']);
+  const jobs = (parseYaml(CI_YML) as { jobs: Record<string, { name?: string }> }).jobs;
+  assert.equal(jobs['staging-db-proof']!.name, REQUIRED_CHECKS[0], 'the check name must match the job');
+  assert.ok(jobs['verify'] && [undefined, 'verify'].includes(jobs['verify'].name));
+
+  const repo = await pushRepo(t);
+  closeLane(repo);
+  const after = repo.commit('close');
+  const git = (args: string[]): string => repo.git(...args);
+  const push = { before: repo.product, after, forced: 'false' };
+  const read: Array<[string, string]> = [];
+  const good = await decide(push, { git, readChecks: async (name: string, sha: string) => { read.push([name, sha]); return body(checkRun(name, sha)); } });
+  assert.equal(good.skip, true, good.reason);
+  assert.deepEqual(read, REQUIRED_CHECKS.map((name: string) => [name, repo.product]), 'both are read on the product commit');
+
+  const bad: Array<[string, (name: string, sha: string) => unknown]> = [
+    ['never ran', () => body()],
+    ...['cancelled', 'failure', 'skipped', 'neutral', 'timed_out'].map((conclusion): [string, (name: string, sha: string) => unknown] =>
+      [conclusion, (name, sha) => body(checkRun(name, sha, { conclusion }))]),
+    ['still running', (name, sha) => body(checkRun(name, sha, { status: 'in_progress', conclusion: null }))],
+    ['one of two failed', (name, sha) => body(checkRun(name, sha), checkRun(name, sha, { conclusion: 'failure' }))],
+    ['another app', (name, sha) => body(checkRun(name, sha, { app: { slug: 'someone-else' } }))],
+    ['another commit', (name) => body(checkRun(name, 'c'.repeat(40)))],
+    ['another check', (_name, sha) => body(checkRun('lint', sha))],
+    ['a partial page', (name, sha) => ({ total_count: 2, check_runs: [checkRun(name, sha)] })],
+    ['no body', () => null],
+    ['unreadable', () => { throw new Error('GitHub answered 403'); }],
+  ];
+  for (const failing of REQUIRED_CHECKS) {
+    for (const [label, answer] of bad) {
+      const result = await decide(push, { git, readChecks: async (name: string, sha: string) => (name === failing ? answer(name, sha) : body(checkRun(name, sha))) });
+      assert.equal(result.skip, false, `${failing}: ${label}`);
+      assert.ok(result.reason.includes(repo.product), `${failing}: ${label} names the product commit`);
+    }
+  }
+  const unread = await decide({ ...push, forced: 'true' }, { git, readChecks: async () => { throw new Error('must not be read'); } });
+  assert.match(unread.reason, /forced/u);
+});
+
+test('lane-record push: the command writes the summary, and --require fails closed', async (t) => {
+  const repo = await pushRepo(t);
+  closeLane(repo);
+  const after = repo.commit('close');
+  const script = path.resolve('scripts/ci/lane-record-push.mjs');
+  let conclusion = 'success';
+  const asked: Array<[string | undefined, string | undefined]> = [];
+  const server = http.createServer((request, response) => {
+    asked.push([request.url, request.headers.authorization]);
+    const name = new URL(request.url!, 'http://x').searchParams.get('check_name')!;
+    response.end(JSON.stringify(body(checkRun(name, repo.product, { conclusion }))));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const run = async (args: string[], env: Record<string, string>) => {
+    const out = path.join(repo.dir, '.git', 'out');
+    const summary = path.join(repo.dir, '.git', 'summary');
+    for (const f of [out, summary]) fs.writeFileSync(f, '');
+    const child = spawn(process.execPath, [script, ...args], {
+      cwd: repo.dir, stdio: 'ignore',
+      env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, GITHUB_API_URL: api, GITHUB_REPOSITORY: 'o/r', GITHUB_TOKEN: 'fixture', ...env },
+    });
+    const status = await new Promise<number | null>((done) => child.on('close', done));
+    return { status, out: fs.readFileSync(out, 'utf8'), summary: fs.readFileSync(summary, 'utf8') };
+  };
+  const good = { PUSH_BEFORE: repo.product, PUSH_AFTER: after, PUSH_FORCED: 'false' };
+  const accepted = await run(['--require'], good);
+  assert.equal(accepted.status, 0);
+  assert.equal(accepted.out, 'skip=true\n');
+  assert.match(accepted.summary, /skipped: lane records only/u);
+  assert.ok(accepted.summary.includes(repo.product), 'the summary names the product commit');
+  assert.deepEqual(asked.map(([url]) => new URL(url!, 'http://x').pathname), Array(2).fill(`/repos/o/r/commits/${repo.product}/check-runs`));
+  assert.ok(asked.every(([, token]) => token === 'Bearer fixture'));
+
+  const forced = { ...good, PUSH_FORCED: 'true' };
+  const unproven = async (args: string[]) => { conclusion = 'cancelled'; try { return await run(args, good); } finally { conclusion = 'success'; } };
+  for (const refuse of [(args: string[]) => run(args, forced), unproven]) {
+    const decided = await refuse([]);
+    assert.deepEqual([decided.status, decided.out], [0, 'skip=false\n'], 'the decision job asks for the full proof');
+    const required = await refuse(['--require']);
+    assert.deepEqual([required.status, required.out], [1, ''], 'verify refuses the skip');
+  }
+});
+
+test('verify accepts a skipped staging proof only provisionally, and only on push', () => {
+  const workflow = parseYaml(CI_YML) as { jobs: Record<string, { steps: Array<Record<string, string>> }> };
+  const script = workflow.jobs['verify']!.steps[0]!['run']!;
+  const run = (EVENT: string, STAGING: string, EPHEMERAL: string): [number | null, string] => {
+    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'verify-step-')), 'out');
+    fs.writeFileSync(out, '');
+    const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, EVENT, STAGING, EPHEMERAL, GITHUB_OUTPUT: out } });
+    const text = fs.readFileSync(out, 'utf8');
+    fs.rmSync(path.dirname(out), { recursive: true, force: true });
+    return [r.status, text];
+  };
+  assert.deepEqual(run('push', 'success', 'skipped'), [0, '']);
+  assert.deepEqual(run('push', 'skipped', 'skipped'), [0, 'staging_skipped=true\n']);
+  for (const staging of ['failure', 'cancelled', '']) assert.equal(run('push', staging, 'skipped')[0], 1, staging);
+  assert.equal(run('push', 'skipped', 'success')[0], 1);
+  assert.deepEqual(run('pull_request', 'skipped', 'success'), [0, '']);
+  for (const ephemeral of ['skipped', 'failure', 'cancelled']) assert.deepEqual(run('pull_request', 'skipped', ephemeral), [1, ''], ephemeral);
+  assert.equal(run('workflow_dispatch', 'skipped', 'skipped')[0], 1);
 });

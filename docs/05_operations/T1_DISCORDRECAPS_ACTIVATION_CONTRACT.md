@@ -36,7 +36,7 @@ This contract authorizes the routing change only. The following require separate
 |---------|-------|
 | `recap-service.ts` | Live — `computeRecapSummary`, `postRecapSummary`, `buildRecapEmbed` |
 | `recap-scheduler.ts` | Live — 60s tick, in-process cron, structured error logging |
-| Schedule | Daily 11:00 UTC; Weekly Mon 11:00 UTC; Monthly 1st 11:00 UTC; Combined on first Monday of month |
+| Schedule | As of 2026-03-28: daily 11:00 UTC; weekly Mon 11:00 UTC; monthly 1st 11:00 UTC; combined on first Monday of month. Superseded, see §4 |
 | Current channel | `discord:best-bets` (wrong — implicit default) |
 | Target for activation | `discord:recaps` (not yet in target map) |
 | In-memory idempotency | Live — keyed by `window.endsAt`; resets on process restart |
@@ -80,18 +80,17 @@ Consistent with all V2 channel activations:
 
 ## 4. Schedule Contract
 
-The following schedule is ratified and must not change in UTV2-90:
+**Amended 2026-12-12 by owner decision (Griff), recorded in `.ops/work/WORK-2026121254.md`.** This replaces the fixed-UTC schedule. All times are US Eastern (`America/New_York`, DST-aware). `RECAP_CONTRACT.md` §1-3 holds the full definition.
 
-| Period | Trigger | UTC Time | Notes |
+| Period | Trigger | ET Time | Notes |
 |--------|---------|----------|-------|
-| `daily` | Every day | 11:00 AM | Covers previous calendar day (UTC midnight to midnight) |
-| `weekly` | Every Monday | 11:00 AM | Covers Mon–Sun of prior week; first Monday of month = combined |
-| `monthly` | 1st of month | 11:00 AM | Covers prior full calendar month |
-| `combined` | First Monday of month | 11:00 AM | Posts weekly then monthly in sequence; one idempotency mark each |
+| `daily` | Every day, Mondays and the 1st included | 11:00 AM | Previous day 11:00 AM ET to today 11:00 AM ET |
+| `weekly` | Every Monday | 6:00 PM | Previous Monday 11:00 AM ET to this Monday 11:00 AM ET |
+| `monthly` | 1st of month | 11:00 AM in code. **Decided 2026-12-16: 8:00 PM**, not yet built | Previous 1st 11:00 AM ET to this 1st 11:00 AM ET; its own post |
 
-**Implementation truth:** `detectRecapTrigger` in `recap-scheduler.ts` governs trigger detection. Do not change schedule without updating this contract.
+**Implementation truth:** `detectDueRecapPeriods` in `recap-scheduler.ts` governs trigger detection. There is no `combined` recap. Do not change schedule without updating this contract.
 
-All window boundaries use UTC explicitly. `getRecapWindow` already uses `Date.UTC` throughout — this is correct and must be preserved.
+All window boundaries fall at 11:00 AM ET. `getRecapWindow` computes them in `America/New_York`.
 
 ---
 
@@ -124,7 +123,7 @@ If no settled picks exist in the window: `computeRecapSummary` returns `null`, `
 
 The scheduler uses `lastPostedAt: Partial<Record<RecapPeriod, string>>` keyed by `window.endsAt`. This prevents duplicate posts within a single process lifetime.
 
-**Known limitation:** if the process restarts between 11:00:00 and 11:00:59 UTC (the single-minute posting window), a second post is possible. This is an accepted low-frequency risk for single-instance deployment. Multi-instance deployments require DB-backed idempotency — not required for UTV2-90.
+**Known limitation:** if the process restarts between 11:00:00 and 11:00:59 AM ET (the single-minute posting window), a second post is possible. This is an accepted low-frequency risk for single-instance deployment. Multi-instance deployments require DB-backed idempotency — not required for UTV2-90.
 
 ### 6.2 Dry-Run Mode (new — required for UTV2-90)
 

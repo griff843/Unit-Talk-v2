@@ -1,3 +1,7 @@
+---
+description: "Use when performing or explaining one of the four failure-sensitive operator procedures without prior context."
+---
+
 # /operator-runbook
 
 Zero-context operator runbook for the four failure-sensitive operations that must remain executable without tribal knowledge.
