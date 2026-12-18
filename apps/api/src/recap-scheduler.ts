@@ -24,15 +24,15 @@ const RECAP_INTERVAL_MS = 60_000;
  * Post times, US Eastern (America/New_York, DST-aware). WORK-2026121254, owner
  * intent 2026-12-12. Each period posts at its own slot and none replaces
  * another: a Monday carries the daily at 11:00 and the weekly at 18:00; the
- * 1st of a month carries the daily and the monthly.
+ * 1st of a month carries the daily at 11:00 and the monthly at 20:00.
  *
- * The weekly hour is the owner's tentative "maybe 6 pm": change it here only.
+ * The weekly and monthly hours were confirmed by the owner on 2026-12-16.
  * Window boundaries are fixed separately (RECAP_WINDOW_BOUNDARY_HOUR_ET, 11:00
  * ET), so moving a post time never moves which settlements a recap counts.
  */
 export const RECAP_DAILY_POST_HOUR_ET = 11;
 export const RECAP_WEEKLY_POST_HOUR_ET = 18;
-export const RECAP_MONTHLY_POST_HOUR_ET = 11;
+export const RECAP_MONTHLY_POST_HOUR_ET = 20;
 
 const RECAP_PERIODS: readonly RecapPeriod[] = ['daily', 'weekly', 'monthly'];
 
@@ -124,7 +124,7 @@ function isPostDay(period: RecapPeriod, et: { day: number; weekday: number }) {
  *
  *   Daily:    11:00 ET every day (Mondays and the 1st included)
  *   Weekly:   18:00 ET every Monday (RECAP_WEEKLY_POST_HOUR_ET)
- *   Monthly:  11:00 ET on the 1st of the month, as its own post
+ *   Monthly:  20:00 ET on the 1st of the month (RECAP_MONTHLY_POST_HOUR_ET)
  *
  * Windows close at 11:00 ET (see getRecapWindow): daily = previous 11:00 ET to
  * this 11:00 ET; weekly = previous Monday 11:00 ET to this Monday 11:00 ET;

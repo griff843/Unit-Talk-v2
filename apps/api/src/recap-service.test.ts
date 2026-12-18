@@ -100,6 +100,7 @@ import {
   easternWallTimeToUtc,
   type RecapPeriod,
 } from './recap-service.js';
+import { readReplacedResult } from './settlement-correction.js';
 import {
   checkForMissedRecapsForTests,
   checkAndPostRecapsForTests,
@@ -138,9 +139,10 @@ test('getRecapWindow returns the previous Monday 11:00 ET to this Monday 11:00 E
 
 test('shouldPostRecap: a Monday carries the daily at 11:00 ET and the weekly at 18:00 ET, never combined', () => {
   resetRecapSchedulerStateForTests();
-  // 2026-06-01 is the first Monday of June (EDT): daily + monthly at 11:00, weekly at 18:00.
-  assert.deepEqual(shouldPostRecap(new Date('2026-06-01T15:00:00.000Z')), ['daily', 'monthly']);
+  // 2026-06-01 is the first Monday of June (EDT): daily 11:00, weekly 18:00, monthly 20:00.
+  assert.deepEqual(shouldPostRecap(new Date('2026-06-01T15:00:00.000Z')), ['daily']);
   assert.deepEqual(shouldPostRecap(new Date('2026-06-01T22:00:00.000Z')), ['weekly']);
+  assert.deepEqual(shouldPostRecap(new Date('2026-06-02T00:00:00.000Z')), ['monthly']);
   assert.deepEqual(shouldPostRecap(new Date('2026-06-08T15:00:00.000Z')), ['daily']);
   assert.deepEqual(shouldPostRecap(new Date('2026-06-08T22:00:00.000Z')), ['weekly']);
   assert.deepEqual(shouldPostRecap(new Date('2026-06-09T15:00:00.000Z')), ['daily']);
@@ -1376,7 +1378,7 @@ test('mutation control: removing RECAP_TRACK_ONLY_EXCLUSION_GUARD makes a Track 
  *
  *   daily   posts 11:00 ET every day        window [prev day 11:00 ET, today 11:00 ET)
  *   weekly  posts Monday 18:00 ET           window [prev Mon 11:00 ET, this Mon 11:00 ET)
- *   monthly posts 11:00 ET on the 1st       window [prev 1st 11:00 ET, this 1st 11:00 ET)
+ *   monthly posts 20:00 ET on the 1st       window [prev 1st 11:00 ET, this 1st 11:00 ET)
  *
  * EST = UTC-5 (11:00 ET = 16:00Z, 18:00 ET = 23:00Z).
  * EDT = UTC-4 (11:00 ET = 15:00Z, 18:00 ET = 22:00Z).
@@ -1478,10 +1480,10 @@ async function runTicks(repositories: Repositories, from: string, to: string) {
 // Post slots
 // ---------------------------------------------------------------------------
 
-test('post-time constants: daily 11:00 ET, weekly Monday 18:00 ET, monthly 11:00 ET', () => {
+test('post-time constants: daily 11:00 ET, weekly Monday 18:00 ET, monthly 20:00 ET', () => {
   assert.equal(RECAP_DAILY_POST_HOUR_ET, 11);
   assert.equal(RECAP_WEEKLY_POST_HOUR_ET, 18);
-  assert.equal(RECAP_MONTHLY_POST_HOUR_ET, 11);
+  assert.equal(RECAP_MONTHLY_POST_HOUR_ET, 20);
 });
 
 test('EST: the daily slot is 16:00Z (11:00 EST); 15:00Z and 17:00Z post nothing', () => {
@@ -1507,22 +1509,25 @@ test('Monday: the daily posts at 11:00 ET and the weekly separately at 18:00 ET'
   assert.deepEqual(detectDueRecapPeriods(at('2026-12-15T23:00:00.000Z')), []);
 });
 
-test('first Monday of a month: daily + monthly at 11:00 ET and weekly at 18:00 ET, no combined post', () => {
+test('first Monday of a month: daily at 11:00, weekly at 18:00 and monthly at 20:00 ET, no combined post', () => {
   // 2027-02-01 is a Monday and the 1st (EST).
-  assert.deepEqual(detectDueRecapPeriods(at('2027-02-01T16:00:00.000Z')), ['daily', 'monthly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-02-01T16:00:00.000Z')), ['daily']);
   assert.deepEqual(detectDueRecapPeriods(at('2027-02-01T23:00:00.000Z')), ['weekly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-02-02T01:00:00.000Z')), ['monthly']);
 });
 
 test('1st of the month: the daily still posts, and the monthly posts as its own recap', () => {
   // 2027-01-01 is a Friday (EST).
-  assert.deepEqual(detectDueRecapPeriods(at('2027-01-01T16:00:00.000Z')), ['daily', 'monthly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-01-01T16:00:00.000Z')), ['daily']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-01-02T01:00:00.000Z')), ['monthly']);
 
   assert.deepEqual(getRecapWindow('daily', at('2027-01-01T16:00:00.000Z')), {
     startsAt: '2026-12-31T16:00:00.000Z',
     endsAt: '2027-01-01T16:00:00.000Z',
     label: 'Daily Recap - Dec 31',
   });
-  assert.deepEqual(getRecapWindow('monthly', at('2027-01-01T16:00:00.000Z')), {
+  // Posting at 20:00 ET doesn't move the window: it still closes at 11:00 ET.
+  assert.deepEqual(getRecapWindow('monthly', at('2027-01-02T01:00:00.000Z')), {
     startsAt: '2026-12-01T16:00:00.000Z',
     endsAt: '2027-01-01T16:00:00.000Z',
     label: 'Monthly Recap - Dec 2026',
@@ -1578,8 +1583,9 @@ test('DST start (Sun 2027-03-14): the daily fires at 11:00 EDT (15:00Z) and its 
   });
 });
 
-test('DST end (Sun 2026-11-01, also the 1st): daily + monthly fire at 11:00 EST (16:00Z); the daily window is 25 hours', () => {
-  assert.deepEqual(detectDueRecapPeriods(at('2026-11-01T16:00:00.000Z')), ['daily', 'monthly']);
+test('DST end (Sun 2026-11-01, also the 1st): the daily fires at 11:00 EST (16:00Z), the monthly at 20:00 EST; the daily window is 25 hours', () => {
+  assert.deepEqual(detectDueRecapPeriods(at('2026-11-01T16:00:00.000Z')), ['daily']);
+  assert.deepEqual(detectDueRecapPeriods(at('2026-11-02T01:00:00.000Z')), ['monthly']);
   assert.deepEqual(detectDueRecapPeriods(at('2026-11-01T15:00:00.000Z')), []);
   // Saturday 11:00 EDT (15:00Z) -> Sunday 11:00 EST (16:00Z).
   assert.deepEqual(getRecapWindow('daily', at('2026-11-01T16:00:00.000Z')), {
@@ -1694,7 +1700,7 @@ test('findLatestTriggerForPeriod returns the latest ET post slot at or before no
   const now = at('2026-12-15T15:00:00.000Z');
   assert.equal(findLatestTriggerForPeriod('daily', now).toISOString(), '2026-12-14T16:00:00.000Z');
   assert.equal(findLatestTriggerForPeriod('weekly', now).toISOString(), '2026-12-14T23:00:00.000Z');
-  assert.equal(findLatestTriggerForPeriod('monthly', now).toISOString(), '2026-12-01T16:00:00.000Z');
+  assert.equal(findLatestTriggerForPeriod('monthly', now).toISOString(), '2026-12-02T01:00:00.000Z');
   // Mon 2026-12-14 17:59 EST: the weekly has not fired yet, so the latest is last Monday.
   assert.equal(
     findLatestTriggerForPeriod('weekly', at('2026-12-14T22:59:00.000Z')).toISOString(),
@@ -1764,7 +1770,7 @@ test('transition: catch-up at deploy never re-posts a window the UTC scheduler a
   await checkForMissedRecapsForTests(repositories, quietLogger(lines), () => at('2026-12-14T20:00:00.000Z'));
   resetRecapSchedulerStateForTests();
 
-  // Weekly (latest slot Mon Dec 7 18:00 ET) and monthly (Dec 1 11:00 ET) are covered by UTC-era posts.
+  // Weekly (latest slot Mon Dec 7 18:00 ET) and monthly (Dec 1 20:00 ET) are covered by UTC-era posts.
   const skips = lines.filter((line) => line['event'] === 'catchup.db_dedup_skip');
   assert.deepEqual(
     skips.map((line) => [line['period'], line['reason']]).sort(),
@@ -1790,11 +1796,11 @@ test('transition: the first post of each period after deploy continues exactly w
   const repositories = createInMemoryRepositoryBundle();
   await seedUtcEraRuns(repositories);
 
-  // Deploy Mon 2026-12-14 20:00Z; startup catch-up, then every tick to Fri Jan 1 12:00 EST.
+  // Deploy Mon 2026-12-14 20:00Z; startup catch-up, then every tick to Fri Jan 1 20:30 EST.
   await checkForMissedRecapsForTests(repositories, quietLogger(), () => at('2026-12-14T20:00:00.000Z'));
   await runTicks(repositories, '2026-12-14T20:01:00.000Z', '2026-12-15T17:00:00.000Z');
   await runTicks(repositories, '2026-12-21T15:00:00.000Z', '2026-12-22T00:00:00.000Z');
-  await runTicks(repositories, '2027-01-01T15:00:00.000Z', '2027-01-01T17:00:00.000Z');
+  await runTicks(repositories, '2027-01-01T15:00:00.000Z', '2027-01-02T01:30:00.000Z');
   resetRecapSchedulerStateForTests();
 
   const daily = await recordedWindows(repositories, 'daily');
@@ -2471,6 +2477,7 @@ for (const [name, pick, on, reason, outcome] of [
   ['only other switches on', { target: 'discord:best-bets' }, ['official-picks', 'human-capper-recaps'], 'delivery-switch-engaged', 'skipped_delivery_stop'],
   ['its own switch on', { target: 'discord:best-bets' }, ['best-bets'], undefined, 'posted'],
   ['official-picks without authorization, recaps off', { target: 'discord:official-picks' }, ['official-picks'], 'human-capper-recap-stopped', 'skipped_delivery_stop'],
+  ['official-picks without authorization, every switch on', { target: 'discord:official-picks' }, EVERY_SWITCH, 'delivery-not-authorized', 'no_settled_picks'],
   ['an authorized pick with both switches on', { target: 'discord:official-picks', authorized: true }, ['official-picks', 'human-capper-recaps'], undefined, 'posted'],
   ['an authorized pick already in a recap', { target: 'discord:official-picks', authorized: true, recapped: true }, ['official-picks', 'human-capper-recaps'], undefined, 'posted'],
   ['a pick that was never delivered', {}, EVERY_SWITCH, 'never-delivered', 'no_settled_picks'],
@@ -2491,6 +2498,35 @@ for (const [name, pick, on, reason, outcome] of [
     }
   });
 }
+
+test('the daily, weekly and monthly show an official pick only when it is authorized and both switches are on', async () => {
+  for (const authorized of [true, false]) {
+    for (const on of [[], ['official-picks'], ['human-capper-recaps'], ['official-picks', 'human-capper-recaps']]) {
+      const repositories = createInMemoryRepositoryBundle();
+      const { pick } = await processSubmission(
+        {
+          source: 'api', market: 'points-all-game-ou', selection: 'OFFICIAL', odds: 100, stakeUnits: 1,
+          submittedBy: 'griff843',
+          metadata: { submittedBy: 'griff843', ...(authorized ? HUMAN_CAPPER_METADATA : {}) },
+        },
+        repositories,
+      );
+      await deliverForRecap(repositories, pick.id, 'discord:official-picks');
+      await repositories.settlements.record({
+        pickId: pick.id, status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed',
+        evidenceRef: 'test://official', settledBy: 'recap-test', settledAt: '2026-12-16T03:00:00.000Z', payload: {},
+      });
+      for (const target of ['official-picks', 'human-capper-recaps'] as const) {
+        await repositories.killSwitch!.setKilled({ target, killed: !on.includes(target), actor: 'test' });
+      }
+      const window = { startsAt: '2026-12-01T16:00:00.000Z', endsAt: '2027-01-01T16:00:00.000Z', label: 'test' };
+      for (const period of ['daily', 'weekly', 'monthly'] as const) {
+        const summary = await computeRecapSummary(period, repositories, new Date(window.endsAt), window);
+        assert.equal(summary?.totalPicks ?? 0, authorized && on.length === 2 ? 1 : 0, `${period} authorized=${authorized} on=${on.join()}`);
+      }
+    }
+  }
+});
 
 test('WORK-2026121526 recap: a held loss leaves the other losses and the numbers alone', async () => {
   const recap = await recapOf({
@@ -2650,9 +2686,9 @@ test('WORK-2026121526 recap: a correction after the daily posted is not a new pi
     assert.equal((await recap(week)).units, units * -1);
     assert.deepEqual((await recap(nextWeek)).leftOut, { 'earlier-recap': 1 });
 
-    // Corrected to no result: it is no longer a win or a loss anywhere.
+    // Corrected to a void: it is still listed, but no longer a win or a loss anywhere.
     await row('2026-12-15T20:00:00.000Z', 'void', late.id);
-    assert.deepEqual((await recap(week)).leftOut, { 'no-final-result': 1 });
+    assert.deepEqual(await recap(week), { record: '0-0-0', units: 0, leftOut: undefined });
 
     repositories.settlements.listByPick = async () => {
       throw new Error('read failed');
@@ -2709,11 +2745,220 @@ test('WORK-2026121526 recap: whatever order a pick is corrected in, one daily sh
         });
         previous = row.id;
       }
-      const result = sequence[next - 1]!;
-      if (result !== 'void') due.push(result);
+      due.push(sequence[next - 1]!);
       const summary = await computeRecapSummary('daily', repositories, new Date(end));
       if (summary) shown.push(summary.picks[0]!.result);
     }
     assert.deepEqual(shown, due.slice(0, 1), sequence.join(' '));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Monthly post time, voids and corrections (launch fixes)
+// ---------------------------------------------------------------------------
+
+test('the monthly recap posts once at 20:00 ET on the 1st, and a restart that day never posts it twice', async () => {
+  resetRecapSchedulerStateForTests();
+  const repositories = createInMemoryRepositoryBundle();
+  // Already posted at 11:00 ET by the old code, for the same window.
+  await seedRun(repositories, 'monthly', '2027-01-01T16:00:00.000Z');
+  await runTicks(repositories, '2027-01-01T20:00:00.000Z', '2027-01-02T02:00:00.000Z');
+  assert.equal((await recordedWindows(repositories, 'monthly')).length, 1);
+
+  resetRecapSchedulerStateForTests();
+  const fresh = createInMemoryRepositoryBundle();
+  await seedRun(fresh, 'monthly', '2026-12-01T16:00:00.000Z');
+  await runTicks(fresh, '2027-01-01T15:30:00.000Z', '2027-01-02T00:59:00.000Z');
+  assert.equal((await recordedWindows(fresh, 'monthly')).length, 1, 'nothing before 20:00 ET');
+  await runTicks(fresh, '2027-01-02T00:59:00.000Z', '2027-01-02T01:05:00.000Z');
+  resetRecapSchedulerStateForTests();
+  assert.deepEqual((await recordedWindows(fresh, 'monthly')).at(-1), {
+    startsAt: '2026-12-01T16:00:00.000Z',
+    endsAt: '2027-01-01T16:00:00.000Z',
+  });
+});
+
+const RECAP_NOON = new Date('2026-03-28T16:00:00.000Z');
+
+async function settledInWindow(
+  repositories: Repositories,
+  selection: string,
+  result: 'win' | 'loss' | 'push',
+  settledAt = '2026-03-27T19:00:00.000Z',
+) {
+  const pickId = await createSettledPick(repositories, {
+    selection,
+    market: 'points-all-game-ou',
+    odds: 100,
+    stakeUnits: 2,
+    submittedBy: 'griff843',
+    result,
+    settledAt,
+  });
+  return { pickId, settlement: (await repositories.settlements.findLatestForPick(pickId))! };
+}
+
+async function correct(
+  repositories: Repositories,
+  pickId: string,
+  correctsId: string,
+  result: 'win' | 'loss' | 'push' | 'void',
+  settledAt: string,
+) {
+  return repositories.settlements.record({
+    pickId,
+    status: 'settled',
+    result,
+    source: 'operator',
+    confidence: 'confirmed',
+    evidenceRef: 'test://correction',
+    settledBy: 'recap-test',
+    settledAt,
+    correctsId,
+    payload: {},
+  });
+}
+
+for (const voidResult of ['void', 'cancelled'] as const) {
+  test(`a ${voidResult} pick is counted and listed, with no units won, lost or risked`, async () => {
+    const repositories = createInMemoryRepositoryBundle();
+    await settledInWindow(repositories, 'LOST', 'loss');
+    const voided = await settledInWindow(repositories, 'CALLED OFF', 'push');
+    voided.settlement.result = voidResult;
+
+    const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+    assert.ok(summary);
+    assert.equal(summary.totalPicks, 2);
+    assert.equal(summary.voids, 1);
+    assert.equal(summary.record, '0-1-0');
+    assert.equal(summary.netUnits, -2);
+    assert.equal(summary.totalRiskedUnits, 2);
+    assert.equal(summary.roiPercent, -100);
+    // A refunded bet is not the best play of the day, even next to only a loss.
+    assert.equal(summary.topPlay.selection, 'LOST');
+
+    const text = JSON.stringify(buildRecapEmbed(summary));
+    assert.match(text, /"name":"Record","value":"0-1-0 \(1 void\)"/);
+    assert.match(text, /Void · \*\*CALLED OFF\*\*/);
+  });
+}
+
+test('a window with only a void still gets a recap, without a top play or an ROI', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const voided = await settledInWindow(repositories, 'CALLED OFF', 'push');
+  voided.settlement.result = 'void';
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.ok(summary);
+  const fields = buildRecapEmbed(summary).fields;
+  const names = fields.map((field) => field.name);
+  assert.equal(fields[0]?.value, '0-0-0 (1 void)');
+  assert.ok(!names.includes('Top Play'));
+  assert.ok(!names.includes('ROI'));
+});
+
+test('a recap without a void or a correction says nothing about either', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await settledInWindow(repositories, 'WON', 'win');
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.ok(summary);
+  assert.doesNotMatch(JSON.stringify(buildRecapEmbed(summary)), /void|corrected/i);
+});
+
+test('a pick corrected inside the window counts once, at its corrected result, and is labelled', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const first = await settledInWindow(repositories, 'REGRADED', 'win');
+  await correct(repositories, first.pickId, first.settlement.id, 'loss', '2026-03-27T22:00:00.000Z');
+
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.ok(summary);
+  assert.equal(summary.totalPicks, 1);
+  assert.equal(summary.record, '0-1-0');
+  assert.equal(summary.netUnits, -2);
+  const text = JSON.stringify(buildRecapEmbed(summary));
+  assert.match(text, /Loss \(corrected, was Win\) · \*\*REGRADED\*\*/);
+  assert.match(text, /Result: Loss \(corrected, was Win\)/);
+});
+
+test('the first result after a manual review is not labelled corrected, even when the review is older than the window', async () => {
+  for (const reviewedAt of ['2026-03-27T18:00:00.000Z', '2026-03-20T18:00:00.000Z']) {
+    const repositories = createInMemoryRepositoryBundle();
+    const { pickId, settlement } = await settledInWindow(repositories, 'REVIEWED', 'win');
+    const review = await repositories.settlements.record({
+      pickId, status: 'manual_review', result: null, source: 'operator', confidence: 'confirmed',
+      evidenceRef: 'test://review', reviewReason: 'unclear', settledBy: 'recap-test', settledAt: reviewedAt, payload: {},
+    });
+    settlement.corrects_id = review.id;
+    const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+    assert.equal(summary?.record, '1-0-0');
+    assert.doesNotMatch(JSON.stringify(buildRecapEmbed(summary!)), /corrected/i);
+    // Correcting that result afterwards is labelled.
+    await correct(repositories, pickId, settlement.id, 'loss', '2026-03-27T22:00:00.000Z');
+    const fixed = await computeRecapSummary('daily', repositories, RECAP_NOON);
+    assert.deepEqual(fixed?.picks.map((pick) => [pick.result, pick.previousResult]), [['loss', 'win']]);
+  }
+});
+
+test('two corrections in a row leave one result, labelled with the one it replaced', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const first = await settledInWindow(repositories, 'TWICE', 'win');
+  const second = await correct(repositories, first.pickId, first.settlement.id, 'loss', '2026-03-27T21:00:00.000Z');
+  await correct(repositories, first.pickId, second.id, 'push', '2026-03-27T22:00:00.000Z');
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.equal(summary?.totalPicks, 1);
+  assert.deepEqual(
+    summary?.picks.map((pick) => [pick.result, pick.corrected, pick.previousResult]),
+    [['push', true, 'loss']],
+  );
+});
+
+test('a correction made after the daily posted is labelled in the weekly, and is not a new pick in the next daily', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const first = await settledInWindow(repositories, 'LATE FIX', 'win', '2026-03-24T19:00:00.000Z');
+  await correct(repositories, first.pickId, first.settlement.id, 'loss', '2026-03-27T22:00:00.000Z');
+  assert.equal(await computeRecapSummary('daily', repositories, RECAP_NOON), null);
+  const weekly = await computeRecapSummary('weekly', repositories, new Date('2026-03-30T22:00:00.000Z'));
+  assert.deepEqual(
+    weekly?.picks.map((pick) => [pick.selection, pick.result, pick.corrected, pick.previousResult]),
+    [['LATE FIX', 'loss', true, 'win']],
+  );
+});
+
+test('a result corrected between the window closing and the post is published corrected', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const first = await settledInWindow(repositories, 'JUST FIXED', 'win');
+  await correct(repositories, first.pickId, first.settlement.id, 'loss', '2026-03-28T15:30:00.000Z');
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.equal(summary?.record, '0-1-0');
+  assert.equal(summary?.picks[0]?.corrected, true);
+});
+
+const settlementLink = (id: string, result: string | null, corrects_id: string | null = null) => ({
+  id,
+  result,
+  corrects_id,
+  status: result === null ? 'manual_review' : 'settled',
+});
+
+test('the correction label names the result a settled row replaced, or says nothing was replaced', () => {
+  const none = { corrected: false, previousResult: null };
+  const was = (previousResult: string | null) => ({ corrected: true, previousResult });
+  const win = settlementLink('a', 'win');
+  const loss = settlementLink('b', 'loss', 'a');
+  const review = settlementLink('r', null);
+  for (const [name, latest, history, expected] of [
+    ['a first result', win, [win], none],
+    ['a correction', loss, [win, loss], was('win')],
+    ['back to the first result', settlementLink('c', 'win', 'b'), [win, loss], was('loss')],
+    ['a first result after a review', settlementLink('c', 'win', 'r'), [review], none],
+    ['a correction after a review', settlementLink('d', 'loss', 'c'), [review, settlementLink('c', 'win', 'r')], was('win')],
+    ['a review between two results', settlementLink('d', 'loss', 'r'), [win, settlementLink('r', null, 'a')], was('win')],
+    ['a new note on the same result', settlementLink('c', 'win', 'a'), [win], none],
+    ['a new note on a corrected result', settlementLink('c', 'loss', 'b'), [win, loss], was('win')],
+    ['a void recorded again as cancelled', settlementLink('c', 'cancelled', 'a'), [settlementLink('a', 'void')], none],
+    ['an unreadable older row', loss, [], was(null)],
+    ['a loop', settlementLink('a', 'win', 'b'), [settlementLink('b', 'win', 'a')], was(null)],
+    ['a review', settlementLink('r', null, 'a'), [win], none],
+  ] as const) {
+    assert.deepEqual(readReplacedResult(latest, history), expected, name);
   }
 });

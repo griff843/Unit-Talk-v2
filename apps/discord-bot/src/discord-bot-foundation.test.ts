@@ -3216,3 +3216,42 @@ test('UTV2-1960: /stats omits unknown CLV and retains measured CLV', () => {
     false,
   );
 });
+
+test('/results labels a corrected result and names the one it replaced', () => {
+  const text = JSON.stringify(
+    buildResultsEmbeds(
+      [
+        {
+          ...makeRecentSettlement({ result: 'loss' }),
+          corrected: true,
+          previous_result: 'win',
+        },
+        makeRecentSettlement({ id: 'settlement-2', result: 'void' }),
+      ],
+      [makeQueriedPick()],
+    ).map((embed) => embed.toJSON()),
+  );
+  assert.match(text, /\[LOSS\] Corrected, was WIN: \*\*Knicks\*\*/);
+  assert.match(text, /\[VOID\] \*\*Knicks\*\* \(NBA - Moneyline\) - \+0\.0u/);
+});
+
+test('/recap labels corrections and voids, and shows no profit figure it was not given', () => {
+  const embed = buildCapperRecapEmbed({
+    submittedBy: 'Griff',
+    picks: [
+      {
+        ...makeRecapResponse().picks[0]!,
+        result: 'loss',
+        corrected: true,
+        previousResult: 'win',
+        profitLossUnits: -1.5,
+      },
+      { ...makeRecapResponse().picks[0]!, result: 'void', profitLossUnits: 0 },
+      { ...makeRecapResponse().picks[0]!, profitLossUnits: null },
+    ],
+  }).toJSON();
+  assert.match(embed.fields?.[0]?.name ?? '', /^L \(corrected\) · /);
+  assert.match(embed.fields?.[0]?.value ?? '', /Previous result: Win\nCorrected result: Loss/);
+  assert.match(embed.fields?.[1]?.name ?? '', /^V · /);
+  assert.doesNotMatch(embed.fields?.[2]?.value ?? '', /P\/L/);
+});

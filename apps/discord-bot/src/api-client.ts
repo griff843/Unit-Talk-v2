@@ -138,6 +138,9 @@ export interface RecentSettlement {
   settled_at: string;
   created_at: string;
   payload: Record<string, unknown> | null;
+  /** Set when this result replaced an earlier one. */
+  corrected?: boolean;
+  previous_result?: string | null;
 }
 
 export class ApiClientError extends Error {

@@ -1,10 +1,12 @@
 import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
 import {
   resolveOutcome,
+  DISCORD_FAMILIES,
   buildRecapEmbedData,
   resolveStakeUnits,
 } from '@unit-talk/domain';
 import { normalizePickMarketKey } from './pick-market-key.js';
+import { readReplacedResult } from './settlement-correction.js';
 import type { StakeUnitsResolution } from '@unit-talk/domain';
 import {
   isHumanCapperDeliveryAuthorized,
@@ -785,6 +787,7 @@ async function executeGradingPass(
             outbox: repositories.outbox,
             receipts: repositories.receipts,
             runs: repositories.runs,
+            settlements: repositories.settlements,
             // WORK-2026092901: the recap gate needs the live kill switch.
             ...(repositories.killSwitch
               ? { killSwitch: repositories.killSwitch }
@@ -1345,7 +1348,7 @@ export async function postSettlementRecapIfPossible(
   pick: PickRecord,
   settlementRecord: SettlementRecord,
   repositories: Pick<RepositoryBundle, 'outbox' | 'receipts' | 'runs'> &
-    Partial<Pick<RepositoryBundle, 'killSwitch'>>,
+    Partial<Pick<RepositoryBundle, 'killSwitch' | 'settlements'>>,
   options: RunGradingPassOptions,
 ): Promise<SettlementRecapOutcome> {
   return observeSettlementRecap(
@@ -1397,9 +1400,13 @@ export async function postSettlementRecapIfPossible(
       // the "emit a value indistinguishable from an observed one" failure. Refuse
       // to publish and say why, rather than substituting a stake of 1. Changing how
       // the embed RENDERS an unknown stake is deliberately not in this scope.
+      const result = readPublishableResult(settlementRecord.result);
+      if (result === null) {
+        return { posted: false, reason: 'settlement_has_no_final_result' };
+      }
       const stakeResolution = readStakeUnitsResolution(pick);
       const profitLossUnits = computeProfitLossUnits(
-        normalizeSettlementResult(settlementRecord.result),
+        result,
         stakeResolution.stake_units,
         pick.odds,
       );
@@ -1415,6 +1422,13 @@ export async function postSettlementRecapIfPossible(
         };
       }
 
+      const correction = await readCorrection(
+        settlementRecord,
+        result,
+        repositories,
+        options,
+      );
+
       const response = await fetch(
         `https://discord.com/api/v10/channels/${resolution.channelId}/messages`,
         {
@@ -1429,10 +1443,13 @@ export async function postSettlementRecapIfPossible(
               buildRecapEmbedData({
                 market: pick.market,
                 selection: pick.selection,
-                result: normalizeSettlementResult(settlementRecord.result),
+                result,
+                ...correction,
                 stakeUnits: stakeResolution.stake_units,
                 profitLossUnits,
-                clvPercent: readClvPercent(settlementRecord.payload),
+                // Never shown until closing prices are marked trusted and Griff turns it on.
+                // The value stays saved on the settlement record.
+                clvPercent: null,
                 submittedBy: readSubmittedBy(pick),
               }),
             ],
@@ -1994,12 +2011,48 @@ function mapOutcomeToSettlementResult(outcome: 'WIN' | 'LOSS' | 'PUSH') {
   return 'push' as const;
 }
 
-function normalizeSettlementResult(result: string | null) {
-  if (result === 'win' || result === 'loss' || result === 'push') {
-    return result;
-  }
+type PublishableResult = 'win' | 'loss' | 'push' | 'void';
 
-  throw new Error(`Unsupported settlement result for recap: ${String(result)}`);
+/** A cancelled bet is shown as a void. Null means there is no result to publish. */
+function readPublishableResult(result: string | null): PublishableResult | null {
+  if (result === 'cancelled') return 'void';
+  return result === 'win' ||
+    result === 'loss' ||
+    result === 'push' ||
+    result === 'void'
+    ? result
+    : null;
+}
+
+/**
+ * What a correction adds to the notice, or nothing for a first result. The
+ * notice is labelled a correction even when the replaced result cannot be read:
+ * a missing detail must not turn a correction into a plain result.
+ */
+async function readCorrection(
+  settlementRecord: SettlementRecord,
+  correctedResult: PublishableResult,
+  repositories: Partial<Pick<RepositoryBundle, 'settlements'>>,
+  options: RunGradingPassOptions,
+) {
+  if (!settlementRecord.corrects_id) return {};
+  let previous: PublishableResult | null = null;
+  try {
+    const rows =
+      (await repositories.settlements?.listByPick(settlementRecord.pick_id)) ?? [];
+    const replaced = readReplacedResult(settlementRecord, rows);
+    if (!replaced.corrected) return {};
+    previous = readPublishableResult(replaced.previousResult);
+  } catch {
+    options.logger?.warn?.(
+      `Previous result for pick ${settlementRecord.pick_id} could not be read; the notice says only that it is a correction.`,
+    );
+  }
+  return {
+    result: 'correction' as const,
+    correctedResult,
+    ...(previous ? { previousResult: DISCORD_FAMILIES[previous] } : {}),
+  };
 }
 
 /**
@@ -2053,14 +2106,6 @@ function readDiscordTargetMap() {
   }
 }
 
-function readClvPercent(payload: unknown) {
-  const record = asRecord(payload);
-  const clvPercent = record?.['clvPercent'];
-  return typeof clvPercent === 'number' && Number.isFinite(clvPercent)
-    ? clvPercent
-    : null;
-}
-
 function readSubmittedBy(pick: PickRecord) {
   const metadata = asRecord(pick.metadata);
   const capper =
@@ -2094,7 +2139,7 @@ function readStakeUnitsResolution(pick: PickRecord): StakeUnitsResolution {
  * publish rather than publishing a fabricated number.
  */
 function computeProfitLossUnits(
-  result: 'win' | 'loss' | 'push',
+  result: PublishableResult,
   stakeUnits: number | null,
   odds: number | null,
 ): number | null {
@@ -2103,7 +2148,7 @@ function computeProfitLossUnits(
   }
   const stake = stakeUnits;
 
-  if (result === 'push') {
+  if (result === 'push' || result === 'void') {
     return 0;
   }
 
