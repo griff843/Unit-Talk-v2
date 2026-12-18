@@ -30,6 +30,15 @@ $ pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
 Verdict: PASS
 Rules matched: operator-ui
 
+$ pnpm type-check
+Passed in the static phase of pnpm verify.
+
+$ pnpm test
+Passed in the static phase. Command Center reported 779 passed, 0 failed and 0 skipped.
+
+$ pnpm test:db
+Approved staging smoke suite passed all 9 tests with 0 failures and 0 skips.
+
 $ pnpm verify
 Local static verification passed, including all 779 Command Center tests. The approved staging run recorded 172 passes, including nine smoke tests and the cross-process human-capper delivery proof with a simulated Discord adapter. The local command then stopped at WORK-2026110302 because its writable artwork test requires CI. The CI-only assertion was preserved.
 ```
