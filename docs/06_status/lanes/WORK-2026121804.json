@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121804-rerun-single-job",
   "branch": "claude/work-2026121804-rerun-single-job",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "7880b427737196a9cbff214c0b95a55f3c1b56a2",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1977",
   "files_changed": [],
   "file_scope_lock": [
@@ -16,14 +16,22 @@
     ".ops/work/WORK-2026121804.md"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-18T17:14:19.078Z",
-  "heartbeat_at": "2026-12-18T17:14:21.051Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-18T18:02:04.170Z",
+  "closed_at": "2026-12-18T18:02:04.170Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121804-rerun-single-job.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-18T18:02:02.057Z",
+      "verdict": "pass",
+      "merge_sha": "7880b427737196a9cbff214c0b95a55f3c1b56a2",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
