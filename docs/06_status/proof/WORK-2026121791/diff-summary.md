@@ -15,5 +15,5 @@ The patch leaves data readers, authentication, mutations and Discord configurati
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 753ad17d5c4cacadade1d679d6b24adc4607d9fc
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1972

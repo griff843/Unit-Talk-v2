@@ -4,12 +4,14 @@
   "tier": "T2",
   "lane_type": "delivery-ui",
   "proof_profile": "app-runtime",
-  "status": "pre_merge",
+  "status": "merged",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "753ad17d5c4cacadade1d679d6b24adc4607d9fc",
     "verified_source_sha": "9786fd06e291d059ce5eed6ccb34f2f7eb72c7cb",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T13:10:28.856Z"
   },
   "pr_number": 1972,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1972",
