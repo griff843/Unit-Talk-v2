@@ -503,7 +503,7 @@ test('UTV2-1264: game total disambiguates same-day events by exact retained star
   assert.equal(outcome.resolvedClosingLine?.provider_event_id, 'sgo-series-game-two');
 });
 
-test('UTV2-1264: legacy game-total thesis links to the nearest exact matchup', async () => {
+test('UTV2-1264: legacy game-total thesis links to the exact matchup on its own date, never the nearest', async () => {
   const repositories = createInMemoryRepositoryBundle();
   repositories.providerOffers.resolveProviderMarketKey = async () => 'points-all-game-ou';
 
@@ -542,7 +542,7 @@ test('UTV2-1264: legacy game-total thesis links to the nearest exact matchup', a
     },
   ]);
 
-  const outcome = await computeCLVOutcome(
+  const pickWith = (metadata: Record<string, unknown>) =>
     makeGameTotalPick({
       id: 'pick-legacy-game-total',
       sport_id: 'MLB',
@@ -552,11 +552,14 @@ test('UTV2-1264: legacy game-total thesis links to the nearest exact matchup', a
       odds: -102,
       metadata: {
         thesis: 'Pittsburgh Pirates vs. Texas Rangers totals over 4.5 — game play',
+        ...metadata,
       },
       created_at: '2026-04-23T00:55:55.660Z',
-    }),
-    repositories,
-  );
+    });
+  const undated = await computeCLVOutcome(pickWith({}), repositories);
+  assert.equal(undated.status, 'missing_event_context');
+
+  const outcome = await computeCLVOutcome(pickWith({ date: '2026-04-22' }), repositories);
 
   assert.equal(outcome.status, 'computed');
   assert.equal(outcome.result?.closingOdds, -102);
@@ -564,6 +567,188 @@ test('UTV2-1264: legacy game-total thesis links to the nearest exact matchup', a
     outcome.resolvedClosingLine?.provider_event_id,
     'sgo-pirates-rangers-april-22',
   );
+});
+
+const TEAMS_MEET_AGAIN = 'Boston Celtics @ Milwaukee Bucks';
+
+/** The same two teams meet in November, and twice on 10 January. Each game has its own closing line. */
+async function seedRepeatedMeetings() {
+  const repositories = createInMemoryRepositoryBundle();
+  repositories.providerOffers.resolveProviderMarketKey = async (key) => key;
+  const add = (externalId: string, participantType: 'player' | 'team') =>
+    repositories.participants.upsertByExternalId({
+      externalId,
+      displayName: externalId,
+      participantType,
+      sport: 'NBA',
+      league: 'NBA',
+      metadata: {},
+    });
+  const player = await add('PLAYER', 'player');
+  const team = await add('TEAM', 'team');
+  const games: Record<string, string> = {};
+  for (const [game, startsAt, line] of [
+    ['november', '2026-11-08T23:30:00.000Z', 27.5],
+    ['january', '2027-01-10T18:00:00.000Z', 30.5],
+    ['evening', '2027-01-11T00:30:00.000Z', 33.5],
+  ] as const) {
+    const event = await repositories.events.upsertByExternalId({
+      externalId: game,
+      sportId: 'NBA',
+      eventName: TEAMS_MEET_AGAIN,
+      eventDate: game === 'november' ? '2026-11-08' : '2027-01-10',
+      status: 'completed',
+      metadata: { starts_at: startsAt },
+    });
+    games[game] = event.id;
+    for (const [participant, role] of [[player, 'competitor'], [team, 'home']] as const)
+      await repositories.eventParticipants.upsert({ eventId: event.id, participantId: participant.id, role });
+    await repositories.providerOffers.upsertBatch(
+      (['points-all-game-ou', 'game_total_ou', 'moneyline'] as const).map((market) => ({
+        providerKey: 'sgo',
+        providerEventId: game,
+        providerMarketKey: market,
+        providerParticipantId: market === 'points-all-game-ou' ? 'PLAYER' : null,
+        sportKey: 'NBA',
+        line,
+        overOdds: -110,
+        underOdds: -110,
+        devigMode: 'PAIRED' as const,
+        isOpening: false,
+        isClosing: true,
+        snapshotAt: new Date(Date.parse(startsAt) - 600_000).toISOString(),
+        idempotencyKey: `${game}:${market}`,
+        bookmakerKey: null,
+      })),
+    );
+  }
+  return { repositories, games, player, team };
+}
+
+const JANUARY = { date: '2027-01-10' };
+const AFTERNOON = { ...JANUARY, eventStartTime: '2027-01-10T18:00:00.000Z' };
+for (const [label, build, expected] of [
+  ['the name and date of the first meeting', () => ({ date: '2026-11-08' }), 'november'],
+  ['the only game that day, whose start has moved', () => ({ date: '2026-11-08', eventStartTime: '2026-11-08T23:45:00.000Z' }), 'november'],
+  ['the exact start of a later meeting', () => AFTERNOON, 'january'],
+  ['the exact start of the second game that day', () => ({ ...JANUARY, eventStartTime: '2027-01-11T00:30:00.000Z' }), 'evening'],
+  ['a saved game id', (games) => ({ eventId: games['evening'] }), 'evening'],
+  ['a saved game id and its date', (games) => ({ ...JANUARY, eventId: games['evening'] }), 'evening'],
+  ['two games that day and no start time', () => JANUARY, null],
+  ['two games that day and a start time neither has', () => ({ ...JANUARY, eventStartTime: '2027-01-10T21:00:00.000Z' }), null],
+  ['a day without a game', () => ({ date: '2026-12-25' }), null],
+  ['no date', () => ({}), null],
+  ["a saved game id on another day than the pick's", (games) => ({ ...JANUARY, eventId: games['november'] }), null],
+  ['an id filled in from the name, with two games that day', (games) => ({ ...JANUARY, eventId: games['january'], eventIdSource: 'event_name' }), null],
+  ['an id filled in from the name, with the exact start', (games) => ({ ...AFTERNOON, eventId: games['january'], eventIdSource: 'event_name' }), 'january'],
+] as Array<[string, (games: Record<string, string>) => Record<string, unknown>, string | null]>) {
+  test(`WORK-2026121582: when teams meet again, the closing price is the pick's own or none (${label})`, async () => {
+    const { repositories, games, player, team } = await seedRepeatedMeetings();
+    const metadata = { eventName: TEAMS_MEET_AGAIN, ...build(games) };
+    const base = { sport_id: 'NBA', created_at: '2026-11-07T20:00:00.000Z', odds: -110 };
+    const picks = {
+      player: makeGameTotalPick({
+        ...base,
+        participant_id: player.id,
+        market_type_id: null,
+        market: 'points-all-game-ou',
+        selection: 'Over 27.5',
+        line: 27.5,
+        metadata,
+      }),
+      total: makeGameTotalPick({ ...base, metadata }),
+      moneyline: makeGameTotalPick({
+        ...base,
+        participant_id: team.id,
+        market_type_id: null,
+        market: 'moneyline',
+        selection: 'Milwaukee Bucks',
+        line: null,
+        metadata: { ...metadata, teamId: team.id },
+      }),
+    };
+    for (const [kind, pick] of Object.entries(picks)) {
+      const outcome = await computeCLVOutcome(pick, repositories);
+      assert.equal(outcome.resolvedClosingLine?.provider_event_id ?? null, expected, `${kind}: ${outcome.status}`);
+      if (expected === null) assert.equal(outcome.status, 'missing_event_context', kind);
+    }
+  });
+}
+
+for (const [label, stored, metadata, expected] of [
+  ['stored under another name', true, {}, 'renamed'],
+  ['not stored, with a start time', false, { eventStartTime: '2026-11-09T00:30:00.000Z' }, 'renamed'],
+  ['not stored, no start time', false, {}, null],
+  ["stored, with another game's id filled in from the name", true, { eventIdSource: 'event_name' }, 'renamed'],
+] as const) {
+  test(`WORK-2026121582: a game total uses the feed's game id before the name (${label})`, async () => {
+    const { repositories, games } = await seedRepeatedMeetings();
+    if (stored)
+      await repositories.events.upsertByExternalId({
+        externalId: 'renamed',
+        sportId: 'NBA',
+        eventName: 'Celtics at Bucks',
+        eventDate: '2026-11-08',
+        status: 'completed',
+        metadata: { starts_at: '2026-11-09T00:30:00.000Z' },
+      });
+    await repositories.providerOffers.upsertBatch([
+      {
+        providerKey: 'sgo',
+        providerEventId: 'renamed',
+        providerMarketKey: 'game_total_ou',
+        providerParticipantId: null,
+        sportKey: 'NBA',
+        line: 35.5,
+        overOdds: -110,
+        underOdds: -110,
+        devigMode: 'PAIRED',
+        isOpening: false,
+        isClosing: true,
+        snapshotAt: '2026-11-09T00:20:00.000Z',
+        idempotencyKey: 'renamed:game_total_ou',
+        bookmakerKey: null,
+      },
+    ]);
+    const outcome = await computeCLVOutcome(
+      makeGameTotalPick({
+        sport_id: 'NBA',
+        odds: -110,
+        metadata: {
+          eventName: TEAMS_MEET_AGAIN,
+          date: '2026-11-08',
+          providerEventId: 'renamed',
+          ...metadata,
+          ...('eventIdSource' in metadata ? { eventId: games['november'] } : {}),
+        },
+      }),
+      repositories,
+    );
+    assert.equal(outcome.resolvedClosingLine?.provider_event_id ?? null, expected, outcome.status);
+  });
+}
+
+test('WORK-2026121582: a pick whose own game has no feed id never takes the price of another game that day', async () => {
+  const { repositories, player } = await seedRepeatedMeetings();
+  const own = await repositories.events.upsertByExternalId({
+    externalId: '',
+    sportId: 'NBA',
+    eventName: TEAMS_MEET_AGAIN,
+    eventDate: '2026-11-08',
+    status: 'completed',
+    metadata: {},
+  });
+  await repositories.eventParticipants.upsert({ eventId: own.id, participantId: player.id, role: 'competitor' });
+  const outcome = await computeCLVOutcome(
+    makeGameTotalPick({
+      participant_id: player.id,
+      market_type_id: null,
+      market: 'points-all-game-ou',
+      metadata: { eventName: TEAMS_MEET_AGAIN, date: '2026-11-08' },
+    }),
+    repositories,
+  );
+  assert.equal(outcome.status, 'missing_event_context');
 });
 
 test('UTV2-1264: game total fails closed when event-name linkage is ambiguous', async () => {
@@ -759,6 +944,7 @@ test('computeAndAttachCLV returns a positive CLV result when pick beats the clos
       idempotency_key: null,
       metadata: {
         eventName: 'Player One vs. Defense',
+        date: '2026-03-26',
       },
       created_at: '2026-03-26T20:00:00.000Z',
       updated_at: '2026-03-26T20:05:00.000Z',
@@ -843,7 +1029,7 @@ test('computeAndAttachCLV falls back to event_date cutoff when starts_at is miss
       posted_at: '2026-03-27T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: {},
+      metadata: { date: '2026-03-27' },
       created_at: '2026-03-27T20:00:00.000Z',
       updated_at: '2026-03-27T20:05:00.000Z',
     },
@@ -927,7 +1113,7 @@ test('computeAndAttachCLV logs market mismatches and returns null', async () => 
       posted_at: '2026-03-28T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: {},
+      metadata: { date: '2026-03-28' },
       created_at: '2026-03-28T20:00:00.000Z',
       updated_at: '2026-03-28T20:05:00.000Z',
     },
@@ -1021,7 +1207,7 @@ test('computeCLVOutcome returns missing_closing_line diagnostics with available 
       posted_at: '2026-03-28T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: {},
+      metadata: { date: '2026-03-28' },
       created_at: '2026-03-28T20:00:00.000Z',
       updated_at: '2026-03-28T20:05:00.000Z',
     },
@@ -1166,7 +1352,7 @@ test('market-mismatch diagnostic reads only the event-scoped, partition-prunable
       posted_at: '2026-03-28T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: {},
+      metadata: { date: '2026-03-28' },
       created_at: '2026-03-28T20:00:00.000Z',
       updated_at: '2026-03-28T20:05:00.000Z',
     },
@@ -1334,7 +1520,7 @@ test('INIT-4.3.2: CLV is quarantined (missing_closing_line) when only opening li
       posted_at: '2026-02-01T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Bulls vs. Knicks' },
+      metadata: { eventName: 'Bulls vs. Knicks', date: '2026-02-01' },
       created_at: '2026-02-01T20:00:00.000Z',
       updated_at: '2026-02-01T20:05:00.000Z',
     },
@@ -1419,6 +1605,7 @@ test('computeAndAttachCLV resolves participant from metadata.player when partici
         player: 'Meta Player',   // ← resolved from here
         sport: 'NBA',
         eventName: 'Meta Player vs. Defense',
+        date: '2026-03-29',
       },
       created_at: '2026-03-29T20:00:00.000Z',
       updated_at: '2026-03-29T20:05:00.000Z',
@@ -1461,7 +1648,7 @@ test('computeAndAttachCLV returns null when metadata.player has no matching part
       posted_at: '2026-03-29T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { player: 'Unknown Player' },
+      metadata: { player: 'Unknown Player', date: '2026-03-29' },
       created_at: '2026-03-29T20:00:00.000Z',
       updated_at: '2026-03-29T20:05:00.000Z',
     },
@@ -1554,7 +1741,7 @@ test('computeAndAttachCLV resolves canonical pick.market to provider market key 
       posted_at: '2026-01-10T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Cavaliers vs. Raptors' },
+      metadata: { eventName: 'Cavaliers vs. Raptors', date: '2026-01-10' },
       created_at: '2026-01-10T20:00:00.000Z',
       updated_at: '2026-01-10T20:05:00.000Z',
     },
@@ -1642,7 +1829,7 @@ test('INIT-4.3.2: computeAndAttachCLV returns null (quarantine) when only openin
       posted_at: '2026-02-01T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Bulls vs. Knicks' },
+      metadata: { eventName: 'Bulls vs. Knicks', date: '2026-02-01' },
       created_at: '2026-02-01T20:00:00.000Z',
       updated_at: '2026-02-01T20:05:00.000Z',
     },
@@ -1724,7 +1911,7 @@ test('computeAndAttachCLV returns non-null CLV when closing line is found (proxy
       posted_at: '2026-02-02T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Heat vs. Celtics' },
+      metadata: { eventName: 'Heat vs. Celtics', date: '2026-02-02' },
       created_at: '2026-02-02T20:00:00.000Z',
       updated_at: '2026-02-02T20:05:00.000Z',
     },
@@ -1789,7 +1976,7 @@ test('computeCLVOutcome computes CLV for smart-form abbreviated O/U selections',
         posted_at: '2026-04-01T20:05:00.000Z',
         settled_at: null,
         idempotency_key: null,
-        metadata: {},
+        metadata: { date: '2026-04-01' },
         created_at: '2026-04-01T20:00:00.000Z',
         updated_at: '2026-04-01T20:05:00.000Z',
       },
@@ -1885,7 +2072,7 @@ test('computeAndAttachCLV computes CLV for home-team moneyline pick using over_o
       posted_at: '2026-04-21T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Lakers vs. Heat' },
+      metadata: { eventName: 'Lakers vs. Heat', date: '2026-04-21' },
       created_at: '2026-04-21T20:00:00.000Z',
       updated_at: '2026-04-21T20:05:00.000Z',
     },
@@ -1970,7 +2157,7 @@ test('computeAndAttachCLV computes CLV for away-team moneyline pick using under_
       posted_at: '2026-04-21T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Lakers vs. Heat' },
+      metadata: { eventName: 'Lakers vs. Heat', date: '2026-04-21' },
       created_at: '2026-04-21T20:00:00.000Z',
       updated_at: '2026-04-21T20:05:00.000Z',
     },
@@ -2015,7 +2202,7 @@ test('computeCLVOutcome returns missing_selection_side for moneyline pick withou
       posted_at: '2026-04-21T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: {},
+      metadata: { date: '2026-04-21' },
       created_at: '2026-04-21T20:00:00.000Z',
       updated_at: '2026-04-21T20:05:00.000Z',
     },
@@ -2097,7 +2284,7 @@ test('existing O/U CLV behavior is unchanged by moneyline path (regression)', as
       posted_at: '2026-04-22T18:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Regression Game' },
+      metadata: { eventName: 'Regression Game', date: '2026-04-22' },
       created_at: '2026-04-22T18:00:00.000Z',
       updated_at: '2026-04-22T18:05:00.000Z',
     },
@@ -2180,7 +2367,7 @@ test('computeAndAttachCLV computes CLV for MLB player prop (hits-all-game-ou)', 
       posted_at: '2026-04-20T14:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Cubs vs. Cardinals' },
+      metadata: { eventName: 'Cubs vs. Cardinals', date: '2026-04-20' },
       created_at: '2026-04-20T14:00:00.000Z',
       updated_at: '2026-04-20T14:05:00.000Z',
     },
@@ -2265,7 +2452,7 @@ test('computeAndAttachCLV computes CLV for NHL player prop (shots-all-game-ou)',
       posted_at: '2026-04-21T15:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Oilers vs. Flames' },
+      metadata: { eventName: 'Oilers vs. Flames', date: '2026-04-21' },
       created_at: '2026-04-21T15:00:00.000Z',
       updated_at: '2026-04-21T15:05:00.000Z',
     },
@@ -2372,7 +2559,7 @@ test('computeAndAttachCLV: pre-commence closing offer is used when available bef
       posted_at: '2026-04-22T16:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { eventName: 'Red Sox vs. Yankees' },
+      metadata: { eventName: 'Red Sox vs. Yankees', date: '2026-04-22' },
       created_at: '2026-04-22T16:00:00.000Z',
       updated_at: '2026-04-22T16:05:00.000Z',
     },
@@ -2417,7 +2604,7 @@ test('computeCLVOutcome returns null when marketUniverseId references unknown ro
       posted_at: '2026-04-24T20:05:00.000Z',
       settled_at: null,
       idempotency_key: null,
-      metadata: { marketUniverseId: 'nonexistent-universe-id' },
+      metadata: { marketUniverseId: 'nonexistent-universe-id', date: '2026-04-24' },
       created_at: '2026-04-24T20:00:00.000Z',
       updated_at: '2026-04-24T20:05:00.000Z',
     },
@@ -2552,7 +2739,7 @@ test('INIT-4.3.1: pinnacle_closing resolves as rank 2, isVerified=true', async (
       market: 'hits-all-game-ou',
       market_type_id: null,
       participant_id: participant.id,
-      metadata: {},
+      metadata: { date: '2026-04-24' },
     },
     repositories,
   );
@@ -2616,7 +2803,7 @@ test('INIT-4.3.2: adversarial — inject missing close; quarantine is mandatory 
       market: 'hits-all-game-ou',
       market_type_id: null,
       participant_id: participant.id,
-      metadata: {},
+      metadata: { date: '2026-04-24' },
     },
     repositories,
   );
@@ -2762,7 +2949,7 @@ function nameMatchedPick(metadata: Record<string, unknown>): PickRecord {
     line: 27.5,
     odds: -105,
     source: 'smart-form',
-    metadata: { player: 'Jayson Tatum', sport: 'NBA', eventName: 'Boston Celtics @ Milwaukee Bucks', ...metadata },
+    metadata: { player: 'Jayson Tatum', sport: 'NBA', eventName: 'Boston Celtics @ Milwaukee Bucks', date: '2026-11-08', ...metadata },
   });
 }
 
@@ -2980,7 +3167,7 @@ test('WORK-2026121581: past 1,000 older games, the closing price still comes fro
   ]);
 
   const outcome = await computeCLVOutcome(
-    { ...nameMatchedPick({ eventName: 'Not a stored name' }), created_at: '2026-11-08T20:00:00.000Z' },
+    { ...nameMatchedPick({ eventName: 'Game 1000' }), created_at: '2026-11-08T20:00:00.000Z' },
     repositories,
   );
   assert.equal(outcome.resolvedClosingLine?.provider_event_id, 'evt-1000');
