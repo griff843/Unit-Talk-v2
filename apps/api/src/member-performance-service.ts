@@ -242,9 +242,20 @@ async function readSnapshot(repositories: RepositoryBundle) {
         ) {
           throw new Error('Performance canonical capper is unavailable');
         }
+        // WORK-2026121535: a manual review is not a result. The result that answers it starts
+        // the chain; every other rule of the resolver still applies.
+        const reviews = new Set<string | null>(
+          settlements
+            .filter((row) => row.status === 'manual_review')
+            .map((row) => row.id),
+        );
         const settlement = resolvePublicPerformanceSettlement(
           pick.id,
-          settlements,
+          settlements
+            .filter((row) => row.status !== 'manual_review')
+            .map((row) =>
+              reviews.has(row.corrects_id) ? { ...row, corrects_id: null } : row,
+            ),
         );
         if (
           pick.status === 'voided' &&
