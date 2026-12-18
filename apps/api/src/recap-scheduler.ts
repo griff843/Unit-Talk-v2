@@ -15,6 +15,7 @@ import {
   type RecapWindow,
   computeRecapSummary,
   type RecapExclusions,
+  type RecapLeftOut,
 } from './recap-service.js';
 
 const RECAP_INTERVAL_MS = 60_000;
@@ -286,6 +287,7 @@ async function postScheduledRecap(
           windowStartsAt: plan.window.startsAt,
           windowEndsAt: plan.window.endsAt,
           excludedByDeliveryStop,
+          leftOut: result.leftOut,
           message:
             'Settled picks were left out because the delivery stop was on. This window will not be posted later.',
         }),
@@ -313,7 +315,7 @@ async function postScheduledRecap(
           ? 'skipped_delivery_stop'
           : 'no_settled_picks';
       stage = 'record';
-      await recordRecapRun(repositories, period, plan.window, outcome, excludedByDeliveryStop);
+      await recordRecapRun(repositories, period, plan.window, outcome, excludedByDeliveryStop, result.leftOut);
       if (source === 'catchup') {
         logger.info?.(
           JSON.stringify({
@@ -389,7 +391,9 @@ async function closeStoppedTransitionTail(
     tail,
     exclusions,
   );
-  if (exclusions.deliveryStop === 0) {
+  // Only the human-capper stop closes the window. A pick held by its own target's switch
+  // must not take the others with it (WORK-2026121526).
+  if (!exclusions.leftOut?.['human-capper-recap-stopped']) {
     return;
   }
   await recordRecapRun(
@@ -398,6 +402,7 @@ async function closeStoppedTransitionTail(
     tail,
     'skipped_delivery_stop',
     exclusions.deliveryStop,
+    exclusions.leftOut,
   );
   logger.info?.(
     JSON.stringify({
@@ -601,6 +606,7 @@ async function recordRecapRun(
   window: RecapWindow,
   outcome: RecapRunOutcome,
   excludedByDeliveryStop: number,
+  leftOut?: RecapLeftOut,
 ): Promise<void> {
   const details = {
     period,
@@ -608,6 +614,8 @@ async function recordRecapRun(
     windowStartsAt: window.startsAt,
     outcome,
     ...(excludedByDeliveryStop > 0 ? { excludedByDeliveryStop } : {}),
+    // Every pick left out and why, so a missing one can be explained.
+    ...(leftOut ? { leftOut } : {}),
   };
   const run = await repositories.runs.startRun({
     runType: 'recap.post',

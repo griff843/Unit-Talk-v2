@@ -133,11 +133,42 @@ function world(
         created_at: '2026-12-16T16:00:00.000Z',
         payload: {},
       } as unknown as SettlementRecord);
+  // WORK-2026121526: a recap holds only picks that were delivered, and only while the switch
+  // of the place they went is on. Each pick here, a capper's, was delivered to official-picks;
+  // `stopped` turns that switch off like the others.
+  const outbox = repositories.outbox;
+  const listByPickId = outbox.listByPickId.bind(outbox);
+  const delivered = Promise.all(
+    [...picks.keys()].map(async (pickId) => {
+      const target = 'discord:official-picks';
+      const row = await outbox.enqueue({
+        pickId,
+        target,
+        payload: {},
+        idempotencyKey: `delivery:${pickId}:${target}`,
+      });
+      await outbox.markSent(row.id);
+      await repositories.receipts.record({
+        outboxId: row.id,
+        receiptType: 'discord.message',
+        status: 'sent',
+        channel: target,
+        externalId: `message:${pickId}`,
+        payload: { adapter: 'discord' },
+      });
+    }),
+  );
+  outbox.listByPickId = async (pickId: string) => {
+    await delivered;
+    return listByPickId(pickId);
+  };
   const cappers = options.cappers ?? { [GRIFF]: 'griff843' };
   return Object.assign(repositories, {
     settlements: {
       ...repositories.settlements,
-      listRecent: async () => settlements,
+      // Newest first, as the database returns them (WORK-2026121526 relies on it).
+      listRecent: async () =>
+        [...settlements].sort((left, right) => right.created_at.localeCompare(left.created_at)),
       listByPick: async (pickId: string) => settlements.filter((row) => row.pick_id === pickId),
     },
     picks: {
@@ -661,7 +692,7 @@ test('recap cards: text, receipts and rows are the same with cards on and off, e
           receipt: receipt && { type: receipt.receipt_type, channel: receipt.channel, external: receipt.external_id },
         });
       }
-    return all;
+    return all.sort((left, right) => (left.key ?? '').localeCompare(right.key ?? ''));
   };
   const before = await rows(off);
   assert.ok(before.length > 1, 'every page has its row');

@@ -1,0 +1,1005 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121526
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121526
+  objective: WORK-2026121526 — nothing posts with its switch off, and no result is lost
+  acceptance_criteria:
+    - Each criterion is written in full in its own part below. All of them must
+      hold.
+    - "Part 1 — every result notice and recap obeys the delivery switches: AC1,
+      AC2, AC3, AC4, AC5, AC5a, AC5b, AC5c, AC5d, AC5e, AC5f, AC5h, AC5g, AC6,
+      AC7, AC8."
+    - "Part 2 — grading never leaves a pick settled without a result: 1529-AC1,
+      1529-AC2, 1529-AC3, 1529-AC4, 1529-AC5, 1529-AC6, 1529-AC6a, 1529-AC7,
+      1529-AC8, 1529-AC9."
+    - "Part 3 — a result entered after a manual review is saved: 1535-AC1,
+      1535-AC2, 1535-AC3, 1535-AC4, 1535-AC5, 1535-AC6, 1535-AC7."
+    - "Part 4 — NHL and NFL bets settle correctly: NHL-AC1, NHL-AC2, PROP-AC1,
+      PROP-AC2, PROP-AC3, GOAL-AC1, GOAL-AC2, P4-AC1, P4-AC2, P4-AC3."
+    - "**AC1.** No result notice posts while the switch for the target the pick
+      was delivered to is off. `discord:canary` stays exempt, as it is in the
+      worker."
+    - "**AC2.** A pick delivered to `official-picks`, or carrying a human-capper
+      authorization, also needs `human-capper-recaps` on."
+    - "**AC3.** A missing switch reader, a missing switch row, a failed read or
+      a target that can't be named all mean no post."
+    - "**AC4.** A held notice is recorded with its reason. It is not queued and
+      does not post later when a switch goes on."
+    - "**AC5.** Settlement itself is unchanged. The pick still settles and
+      records its result."
+    - "**AC5a.** A recap files its own row under its best pick. That row never
+      counts as where the pick was delivered, so correcting a pick that was
+      already in a recap still posts to the pick’s own channel."
+    - "**AC5b.** A scheduled recap holds only picks whose newest sent delivery
+      went to a target with its switch on, by the same rule as AC1 to AC3. A
+      pick that was never delivered, or went only to the canary, is left out.
+      Track Only stays out."
+    - "**AC5c.** The rule never looks at the result, so it can't hide losses.
+      Each switch is read once per recap."
+    - "**AC5d.** An unreadable switch or delivery holds only the picks that
+      depend on it. The rest still post. If that holds every pick, the run is
+      recorded as `skipped_delivery_stop`, not `no_settled_picks`."
+    - "**AC5e.** Each recap run records how many picks it left out, by reason,
+      in `leftOut`."
+    - "**AC5f.** A pick counts once for each kind of recap, with its newest
+      result. A correction made after a recap covered the pick is not a new pick
+      in a later one; `leftOut` records it as `earlier-recap`. A result that was
+      already void or cancelled at that recap's cutoff was not covered, so a
+      later win or loss is still new. A pick corrected to void or cancelled is
+      no longer a win or a loss. If its history can't be read, only that pick is
+      held."
+    - "**AC5h.** In the one-time changeover from UTC to Eastern windows, a pick
+      held by its own target's switch doesn't drop the others. Only the
+      human-capper stop closes the window, as before."
+    - "**AC5g.** An authorized pick delivered with its switches on appears as
+      before, with the same numbers."
+    - "**AC6.** With the switches on, an authorized pick's notice posts exactly
+      as before, by hand or by grading."
+    - "**AC7.** Removing the rule behind AC1, AC2, AC3 or any of AC5a to AC5h
+      makes a named test fail. One test settles an old pick with no
+      authorization through the real grading pass, with all switches off, and
+      proves no Discord call."
+    - "**AC8.** Runtime proof on the disposable database, with Discord faked, in
+      the existing live suite listed below."
+    - "**1529-AC1.** Grading settles a posted pick through `settle_pick_atomic`.
+      The status never changes without the result."
+    - "**1529-AC2.** If the write or the process fails, the pick stays `posted`
+      and the next pass settles it once."
+    - "**1529-AC3.** A pick settled by hand first is never overwritten. Grading
+      records nothing, posts no notice and counts it as skipped."
+    - "**1529-AC4.** A repeated grading pass changes nothing and posts no second
+      notice."
+    - "**1529-AC5.** A failed closing-line lookup does not block the result. The
+      result is saved and the closing-line value is recorded as unavailable,
+      with the reason."
+    - "**1529-AC6.** A person can give a `settled` pick its result only when it
+      has no settlement record. The result, event and audit entry are saved in
+      one step, as an original result from source `operator`, so two repairs at
+      once save one result. If a record exists, the request takes today's
+      correction path and the original is unchanged."
+    - "**1529-AC6a.** When two people settle or repair the same pick at once,
+      the one whose result wasn't saved is refused with
+      `SETTLEMENT_ALREADY_RECORDED` and posts no notice. It is never told its
+      result was saved."
+    - "**1529-AC7.** Results, closing-line values and profit figures are
+      unchanged for a pick that settles normally. Evidence-plane and Track Only
+      picks are unchanged."
+    - "**1529-AC8.** Removing the rule behind any of 1529-AC1 to 1529-AC6a makes
+      a named test fail."
+    - "**1529-AC9.** Runtime proof on the disposable database, in the existing
+      live suite listed below, since the in-memory store cannot run this
+      function: fail the write once, then settle; settle by hand and by grading
+      at the same moment; repair a stuck pick, twice at once."
+    - "**1535-AC1.** A result entered by hand after a manual review is saved,
+      whoever recorded the review. The result, status, event and audit entry are
+      saved in one step."
+    - "**1535-AC2.** The result points at the review, so the pick keeps one
+      chain. A later correction points at the result."
+    - "**1535-AC3.** If the review used the same source, the result is saved
+      under the other by-hand source (`api` for `operator`, and the reverse).
+      `requestSource` in its payload and audit entry keeps the real one."
+    - "**1535-AC4.** The app never reports a result as saved unless the result
+      and the status were both written. When two results are entered at once,
+      one is saved and the other is refused."
+    - "**1535-AC5.** The member performance read skips the review and starts
+      from the result. Every other check it makes is unchanged."
+    - "**1535-AC6.** Removing the rule behind any of 1535-AC1 to 1535-AC5 makes
+      a named test fail."
+    - "**1535-AC7.** Runtime proof on the disposable database, in the existing
+      live suite listed below: review a pick, then settle it twice at once. The
+      in-memory store can't show the original bug."
+    - "**NHL-AC1.** An NHL total, moneyline or margin is saved only when the
+      feed gives a regulation score that is not level and equals the full-game
+      score."
+    - "**NHL-AC2.** Every other NHL game, including an overtime win or a missing
+      regulation score, is held for hand settlement. Its player results are
+      still saved. Other leagues are unchanged."
+    - "**PROP-AC1.** These form props settle on SGO's result, with a win, a loss
+      and a push each. NFL: passing yards, touchdowns and attempts, rushing
+      yards and attempts, receiving yards, receptions. NHL: shots on goal,
+      saves, blocked shots. With no result, the pick stays open."
+    - "**PROP-AC2.** Each of them finds the closing price of its own market. NHL
+      Points uses the goals + assists price, never the goals price."
+    - "**PROP-AC3.** NFL interceptions, touchdowns, tackles and rush + receiving
+      yards stay open."
+    - "**GOAL-AC1.** NHL goals are saved as `player_goals_ou`. A form Goals pick
+      settles on them and finds the goals closing price."
+    - "**GOAL-AC2.** A result saved under the old name is never changed or
+      removed. Other leagues' points keep their name."
+    - "**P4-AC1.** Removing the rule behind any of NHL-AC1 to GOAL-AC2 makes a
+      named test fail. That includes the rule that leaves old results alone. For
+      PROP-AC3, the test fails if one of those names is added."
+    - "**P4-AC2.** No database change, no data row changed, no switch changed."
+    - "**P4-AC3.** Every pick left open under NHL-AC2 or PROP-AC3 shows up where
+      the operator already looks for picks to settle, with the reason. If that
+      isn't true today, this order says so and doesn't fix it."
+  guardrails: []
+  non_goals:
+    - "Changing a recap that has already posted: a correction made later shows
+      only in recaps that post afterwards and cover the pick's first result. The
+      manual script `utv2-795-lifecycle-proof.ts`, which CI does not run; its
+      recap step now needs a pick that was delivered. The delivery worker. Alert
+      and hedge notices. Any change to a switch."
+    - Saving a result entered by hand after a manual review. Today the app
+      reports it saved and saves nothing. This order turns that into a refusal.
+      The next order (`WORK-2026121535.md`) saves it, and lands straight after
+      this one.
+    - "Finding and repairing existing stuck picks: read L2 in
+      `pre-live-data-production-reads-2026-12-15.md` lists them, and any repair
+      needs Griff's approval. If the API stops after the result is saved but
+      before the notice posts, that notice is lost, as it is today."
+    - "A pick reviewed under both sources: a result by hand is refused, not
+      lost."
+    - Command Center labels these results "(corrected)" and shows the source
+      they were saved under.
+    - The feed-name rows and Utah's team id, which are production data changes
+      listed in `nhl-nfl-data-rows-for-approval-2026-12-16.md`. Team totals,
+      quarters, halves and periods.
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121526 — nothing posts with its switch off, and no result is lost
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      **Folded in: WORK-2026121529 and WORK-2026121535.** Those ids are retired:
+      no lane, branch or PR of their own. Every criterion keeps its number; a
+      folded one carries its old id, as in `1529-AC1`.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-15: WORK-2026121529 and WORK-2026121535 are folded into this
+      order. They cover the same area and have the same author, and this means
+      fewer merge cycles. No written independent review existed when they were
+      folded, so the lane does not start until another session has reviewed the
+      combined patch and recorded its checksum in the shared notes.
+
+      - PM, 2026-12-15, if a live-database case fails: if it can't be explained
+      and fixed within one CI round, that fix is taken out into its own lane and
+      the others go on. Part 3 builds on Part 2, so taking out Part 2 takes Part
+      3 with it.
+
+      - Each fix is its own commit, with its own patch unchanged. The PR is
+      squash-merged, so undoing a single fix on main means reversing its patch.
+
+      - Building the patch does not authorise a deploy.
+
+
+      From WORK-2026121526:
+
+
+      - PM, 2026-12-15: approved as written. An `official-picks` delivery also
+      needs the recap switch on, and a held notice never posts later. Required
+      before live data, since new results could trigger old notices.
+
+      - PM, 2026-12-15, later: the same rule added for the daily, weekly and
+      monthly recaps, required before live data. A pick appears only if the
+      switch for the place it was delivered is on when the recap runs. A pick
+      that was never delivered doesn't appear.
+
+      - Building the patch does not authorise a deploy, and no switch changes.
+
+
+      From WORK-2026121529:
+
+
+      - PM, 2026-12-15: approved, with the four conditions in 1529-AC3 to
+      1529-AC6. Required before live data, because the loss is silent and
+      permanent.
+
+      - Building the patch does not authorise a deploy.
+
+
+      From WORK-2026121535:
+
+
+      - PM, 2026-12-15: required before live data, because it loses a result and
+      reports success. To be its own order if it needs a file WORK-2026121529
+      doesn't change. It does: `member-performance-service.ts`.
+
+      - Building the patch does not authorise a deploy.
+
+
+      For Part 4:
+
+
+      - PM, 2026-12-16: the NHL and NFL settlement fixes join this order as Part
+      4, as three patches on top of the combined patch. Griff has approved
+      collecting NHL odds. Results have one switch for all leagues, so this rule
+      replaces "NHL results stay off": **NHL must not be collected while results
+      are on until one real finished NHL shootout game, and one overtime game,
+      have been read from SGO and confirm NHL-AC1.**
+        - The check is a one-off read of those finished games with the day-one request script. It saves nothing to the database. It happens after Griff's key is live and Griff approves that exact request.
+        - NBA results can be turned on without waiting for NHL. If results are still off when NHL joins, its odds can be collected, but results can't be turned on until the check passes.
+        - NFL needs the same kind of check, on one finished game that includes a player who didn't play, before it is collected while results are on.
+        - The script asks for NBA only today. Adding NHL and NFL is listed in `sgo-day-one-checks.md` and isn't part of this order.
+      - Building the patch does not authorise a deploy or turning results on.
+
+
+      ## Part 1 — every result notice and recap obeys the delivery switches
+
+
+      ### Problem
+
+
+      When a pick settles, the API posts its result straight to Discord. It
+      checks the switches only for picks that carry a human-capper
+      authorization. Any other pick that was once delivered can still post its
+      result with every switch off. Automatic grading runs every few minutes, so
+      a newly stored game result is enough to trigger it.
+
+
+      The daily, weekly and monthly recaps check the switches only for
+      authorized picks, so any other settled pick that is not Track Only still
+      appears with every switch off. They also count a pick twice if its result
+      was corrected in the same window: a win corrected to a loss shows as 1-1.
+
+
+      ### Scope
+
+
+      The check before a result notice is posted, in
+      `postSettlementRecapIfPossible`. Every caller goes through it. Also which
+      picks a scheduled recap includes, in `computeRecapSummary`, and what its
+      run records.
+
+
+      ## Part 2 — grading never leaves a pick settled without a result (was
+      WORK-2026121529)
+
+
+      Where this part says the next order saves a result entered after a manual
+      review, that is now Part 3.
+
+
+      ### Problem
+
+
+      Grading marks a posted pick `settled`, then looks up closing lines, then
+      writes the result. If anything fails in between, or the API restarts, the
+      pick stays `settled` with no result. Grading only reads `posted` picks, so
+      it never retries. Hand settlement refuses too, because there is no
+      original result to correct.
+
+
+      Hand settlement of a posted pick does not have this fault: it uses
+      `settle_pick_atomic`, which writes the result and the status together.
+
+
+      ### Scope
+
+
+      How grading settles a posted pick, and how a pick already stuck gets its
+      result by hand. No database change.
+
+
+      ## Part 3 — a result entered after a manual review is saved (was
+      WORK-2026121535)
+
+
+      Builds on Part 2, which edits the same settlement file.
+
+
+      ### Problem
+
+
+      When a posted pick is sent to manual review and then settled by hand, the
+      app reports success and saves nothing. The database keeps one original
+      record per pick and source, and the review is that record. The pick stays
+      `posted`, and grading skips it.
+
+
+      If the review and the result come from different sources, the result is
+      saved, but the pick then has two originals. Pages that follow a pick's
+      records can't tell which one counts.
+
+
+      ### Picks that may already be stuck
+
+
+      There could be some: a `posted` pick whose only record is a review, where
+      someone then entered a result. The lost attempt left no trace, so these
+      can't be told apart from picks still waiting for a decision. Read L4 in
+      `pre-live-data-production-reads-2026-12-15.md` counts both. It needs
+      Griff's approval. Once this is live, settling such a pick by hand saves
+      its result.
+
+
+      ## Part 4 — NHL and NFL bets settle correctly
+
+
+      ### Problem
+
+
+      SGO's full-game score adds every shootout goal, so a 2-2 game can arrive
+      as 4-2 and settle the total and puck line wrongly. Most NFL and NHL props
+      from the form never settle, because the form's name and the result's name
+      differ. NHL goals are saved under the basketball points name.
+
+
+      ### What the operator sees today (P4-AC3)
+
+
+      From reading the code on 2026-12-16; not checked in a running Command
+      Center. **P4-AC3 isn't fully true today: each list shows only its 50
+      oldest picks, and no reason is shown.** Past 50, a pick is in the count
+      but not in the list.
+
+
+      - **Track Only picks** are listed in Command Center, on the Settlement
+      page, under "Track Only — Awaiting Settlement". The list shows the 50
+      oldest, with the full count above it. The list and count include picks
+      whose games haven't finished, so it doesn't single out the ones that need
+      settling by hand.
+
+      - **Delivered picks** are under "Delivered — Awaiting Settlement" on the
+      same page if they carry a human-capper authorization. Others appear under
+      "Posted for More Than 24 Hours". Each of those lists also shows only the
+      50 oldest, with the full count above it.
+
+      - **No reason is shown on that page.** Grading records one for up to 100
+      skipped picks in each `grading.run`. None of the reasons for a held NHL
+      game mentions a shootout. For a moneyline or total, the first try records
+      `game_result_not_found`; later tries by the scheduled job record
+      `game_result_retry_pending`, `game_result_retry_scheduled` or
+      `grade_skipped_final`. Despite its name, the last one isn't final: the job
+      keeps trying, so a result that arrives later still settles the pick. A
+      puck line records `spread_result_market_key_unsupported` if the reply also
+      includes SGO's spread line, as in the offline run; otherwise it records
+      the same reasons as a moneyline. For the four NFL props it is
+      `unsupported_market_family`.
+
+      - **Shootout holds** are only counted, in the ingestor's log.
+
+
+      This order doesn't change any of that.
+
+
+      ## Proof
+
+
+      One section per part in this order's proof folder. The live-database case
+      of Parts 1 to 3 must pass in CI. Part 4 changes no database call, so its
+      proof is its named tests and the offline run.
+
+
+      ## Order
+
+
+      After WORK-2026121511, the two migrations the PM placed before it
+      (WORK-2026121533 and WORK-2026121536), WORK-2026121518 (merge 3) and
+      WORK-2026121527. Before results are turned on. The parts are applied in
+      order: 1, 2, 3, 4.
+
+
+      ## File scope
+
+
+      - `apps/api/src/grading-service.ts`
+
+      - `apps/api/src/grading-service.test.ts`
+
+      - `apps/api/src/human-capper-recap-gate.ts`
+
+      - `apps/api/src/recap-service.ts`
+
+      - `apps/api/src/recap-service.test.ts`
+
+      - `apps/api/src/recap-scheduler.ts`
+
+      - `apps/api/src/server.test.ts`
+
+      - `apps/api/src/t1-proof-utv2-1923-human-capper-delivery.test.ts`
+
+      - `apps/api/src/t1-proof-utv2-845.test.ts`
+
+      - `apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts`
+
+      - `apps/api/src/settlement-service.ts`
+
+      - `apps/api/src/settlement-service.test.ts`
+
+      - `apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts`
+
+      - `apps/api/src/member-performance-service.ts`
+
+      - `apps/api/src/member-performance-service.test.ts`
+
+      - `apps/api/src/clv-service.ts`
+
+      - `apps/api/src/clv-service.test.ts`
+
+      - `apps/ingestor/src/results-resolver.ts`
+
+      - `apps/ingestor/src/results-resolver.test.ts`
+
+      - `apps/ingestor/src/sgo-fetcher.ts`
+
+      - `apps/smart-form/e2e/phase-one.spec.ts`
+
+      - `packages/domain/src/market-key.ts`
+
+      - `packages/domain/src/market-key.test.ts`
+
+      - `.ops/work/WORK-2026121526.md`
+
+      - `docs/06_status/proof/WORK-2026121526/**`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121526.md
+    title: WORK-2026121526 — nothing posts with its switch off, and no result is lost
+    description: >-
+      # WORK-2026121526 — nothing posts with its switch off, and no result is
+      lost
+
+
+      Tier: T1 · Lane type: runtime · Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      **Folded in: WORK-2026121529 and WORK-2026121535.** Those ids are retired:
+      no lane, branch or PR of their own. Every criterion keeps its number; a
+      folded one carries its old id, as in `1529-AC1`.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-15: WORK-2026121529 and WORK-2026121535 are folded into this
+      order. They cover the same area and have the same author, and this means
+      fewer merge cycles. No written independent review existed when they were
+      folded, so the lane does not start until another session has reviewed the
+      combined patch and recorded its checksum in the shared notes.
+
+      - PM, 2026-12-15, if a live-database case fails: if it can't be explained
+      and fixed within one CI round, that fix is taken out into its own lane and
+      the others go on. Part 3 builds on Part 2, so taking out Part 2 takes Part
+      3 with it.
+
+      - Each fix is its own commit, with its own patch unchanged. The PR is
+      squash-merged, so undoing a single fix on main means reversing its patch.
+
+      - Building the patch does not authorise a deploy.
+
+
+      From WORK-2026121526:
+
+
+      - PM, 2026-12-15: approved as written. An `official-picks` delivery also
+      needs the recap switch on, and a held notice never posts later. Required
+      before live data, since new results could trigger old notices.
+
+      - PM, 2026-12-15, later: the same rule added for the daily, weekly and
+      monthly recaps, required before live data. A pick appears only if the
+      switch for the place it was delivered is on when the recap runs. A pick
+      that was never delivered doesn't appear.
+
+      - Building the patch does not authorise a deploy, and no switch changes.
+
+
+      From WORK-2026121529:
+
+
+      - PM, 2026-12-15: approved, with the four conditions in 1529-AC3 to
+      1529-AC6. Required before live data, because the loss is silent and
+      permanent.
+
+      - Building the patch does not authorise a deploy.
+
+
+      From WORK-2026121535:
+
+
+      - PM, 2026-12-15: required before live data, because it loses a result and
+      reports success. To be its own order if it needs a file WORK-2026121529
+      doesn't change. It does: `member-performance-service.ts`.
+
+      - Building the patch does not authorise a deploy.
+
+
+      For Part 4:
+
+
+      - PM, 2026-12-16: the NHL and NFL settlement fixes join this order as Part
+      4, as three patches on top of the combined patch. Griff has approved
+      collecting NHL odds. Results have one switch for all leagues, so this rule
+      replaces "NHL results stay off": **NHL must not be collected while results
+      are on until one real finished NHL shootout game, and one overtime game,
+      have been read from SGO and confirm NHL-AC1.**
+        - The check is a one-off read of those finished games with the day-one request script. It saves nothing to the database. It happens after Griff's key is live and Griff approves that exact request.
+        - NBA results can be turned on without waiting for NHL. If results are still off when NHL joins, its odds can be collected, but results can't be turned on until the check passes.
+        - NFL needs the same kind of check, on one finished game that includes a player who didn't play, before it is collected while results are on.
+        - The script asks for NBA only today. Adding NHL and NFL is listed in `sgo-day-one-checks.md` and isn't part of this order.
+      - Building the patch does not authorise a deploy or turning results on.
+
+
+      ## Acceptance Criteria
+
+
+      Each criterion is written in full in its own part below. All of them must
+      hold.
+
+
+      - Part 1 — every result notice and recap obeys the delivery switches: AC1,
+      AC2, AC3, AC4, AC5, AC5a, AC5b, AC5c, AC5d, AC5e, AC5f, AC5h, AC5g, AC6,
+      AC7, AC8.
+
+      - Part 2 — grading never leaves a pick settled without a result: 1529-AC1,
+      1529-AC2, 1529-AC3, 1529-AC4, 1529-AC5, 1529-AC6, 1529-AC6a, 1529-AC7,
+      1529-AC8, 1529-AC9.
+
+      - Part 3 — a result entered after a manual review is saved: 1535-AC1,
+      1535-AC2, 1535-AC3, 1535-AC4, 1535-AC5, 1535-AC6, 1535-AC7.
+
+      - Part 4 — NHL and NFL bets settle correctly: NHL-AC1, NHL-AC2, PROP-AC1,
+      PROP-AC2, PROP-AC3, GOAL-AC1, GOAL-AC2, P4-AC1, P4-AC2, P4-AC3.
+
+
+      ## Part 1 — every result notice and recap obeys the delivery switches
+
+
+      ### Problem
+
+
+      When a pick settles, the API posts its result straight to Discord. It
+      checks the switches only for picks that carry a human-capper
+      authorization. Any other pick that was once delivered can still post its
+      result with every switch off. Automatic grading runs every few minutes, so
+      a newly stored game result is enough to trigger it.
+
+
+      The daily, weekly and monthly recaps check the switches only for
+      authorized picks, so any other settled pick that is not Track Only still
+      appears with every switch off. They also count a pick twice if its result
+      was corrected in the same window: a win corrected to a loss shows as 1-1.
+
+
+      ### Scope
+
+
+      The check before a result notice is posted, in
+      `postSettlementRecapIfPossible`. Every caller goes through it. Also which
+      picks a scheduled recap includes, in `computeRecapSummary`, and what its
+      run records.
+
+
+      ### Acceptance Criteria
+
+
+      - **AC1.** No result notice posts while the switch for the target the pick
+      was delivered to is off. `discord:canary` stays exempt, as it is in the
+      worker.
+
+      - **AC2.** A pick delivered to `official-picks`, or carrying a
+      human-capper authorization, also needs `human-capper-recaps` on.
+
+      - **AC3.** A missing switch reader, a missing switch row, a failed read or
+      a target that can't be named all mean no post.
+
+      - **AC4.** A held notice is recorded with its reason. It is not queued and
+      does not post later when a switch goes on.
+
+      - **AC5.** Settlement itself is unchanged. The pick still settles and
+      records its result.
+
+      - **AC5a.** A recap files its own row under its best pick. That row never
+      counts as where the pick was delivered, so correcting a pick that was
+      already in a recap still posts to the pick’s own channel.
+
+      - **AC5b.** A scheduled recap holds only picks whose newest sent delivery
+      went to a target with its switch on, by the same rule as AC1 to AC3. A
+      pick that was never delivered, or went only to the canary, is left out.
+      Track Only stays out.
+
+      - **AC5c.** The rule never looks at the result, so it can't hide losses.
+      Each switch is read once per recap.
+
+      - **AC5d.** An unreadable switch or delivery holds only the picks that
+      depend on it. The rest still post. If that holds every pick, the run is
+      recorded as `skipped_delivery_stop`, not `no_settled_picks`.
+
+      - **AC5e.** Each recap run records how many picks it left out, by reason,
+      in `leftOut`.
+
+      - **AC5f.** A pick counts once for each kind of recap, with its newest
+      result. A correction made after a recap covered the pick is not a new pick
+      in a later one; `leftOut` records it as `earlier-recap`. A result that was
+      already void or cancelled at that recap's cutoff was not covered, so a
+      later win or loss is still new. A pick corrected to void or cancelled is
+      no longer a win or a loss. If its history can't be read, only that pick is
+      held.
+
+      - **AC5h.** In the one-time changeover from UTC to Eastern windows, a pick
+      held by its own target's switch doesn't drop the others. Only the
+      human-capper stop closes the window, as before.
+
+      - **AC5g.** An authorized pick delivered with its switches on appears as
+      before, with the same numbers.
+
+      - **AC6.** With the switches on, an authorized pick's notice posts exactly
+      as before, by hand or by grading.
+
+      - **AC7.** Removing the rule behind AC1, AC2, AC3 or any of AC5a to AC5h
+      makes a named test fail. One test settles an old pick with no
+      authorization through the real grading pass, with all switches off, and
+      proves no Discord call.
+
+      - **AC8.** Runtime proof on the disposable database, with Discord faked,
+      in the existing live suite listed below.
+
+
+      ### Out of scope
+
+
+      Changing a recap that has already posted: a correction made later shows
+      only in recaps that post afterwards and cover the pick's first result. The
+      manual script `utv2-795-lifecycle-proof.ts`, which CI does not run; its
+      recap step now needs a pick that was delivered. The delivery worker. Alert
+      and hedge notices. Any change to a switch.
+
+
+      ## Part 2 — grading never leaves a pick settled without a result (was
+      WORK-2026121529)
+
+
+      Where this part says the next order saves a result entered after a manual
+      review, that is now Part 3.
+
+
+      ### Problem
+
+
+      Grading marks a posted pick `settled`, then looks up closing lines, then
+      writes the result. If anything fails in between, or the API restarts, the
+      pick stays `settled` with no result. Grading only reads `posted` picks, so
+      it never retries. Hand settlement refuses too, because there is no
+      original result to correct.
+
+
+      Hand settlement of a posted pick does not have this fault: it uses
+      `settle_pick_atomic`, which writes the result and the status together.
+
+
+      ### Scope
+
+
+      How grading settles a posted pick, and how a pick already stuck gets its
+      result by hand. No database change.
+
+
+      ### Acceptance Criteria
+
+
+      - **1529-AC1.** Grading settles a posted pick through
+      `settle_pick_atomic`. The status never changes without the result.
+
+      - **1529-AC2.** If the write or the process fails, the pick stays `posted`
+      and the next pass settles it once.
+
+      - **1529-AC3.** A pick settled by hand first is never overwritten. Grading
+      records nothing, posts no notice and counts it as skipped.
+
+      - **1529-AC4.** A repeated grading pass changes nothing and posts no
+      second notice.
+
+      - **1529-AC5.** A failed closing-line lookup does not block the result.
+      The result is saved and the closing-line value is recorded as unavailable,
+      with the reason.
+
+      - **1529-AC6.** A person can give a `settled` pick its result only when it
+      has no settlement record. The result, event and audit entry are saved in
+      one step, as an original result from source `operator`, so two repairs at
+      once save one result. If a record exists, the request takes today's
+      correction path and the original is unchanged.
+
+      - **1529-AC6a.** When two people settle or repair the same pick at once,
+      the one whose result wasn't saved is refused with
+      `SETTLEMENT_ALREADY_RECORDED` and posts no notice. It is never told its
+      result was saved.
+
+      - **1529-AC7.** Results, closing-line values and profit figures are
+      unchanged for a pick that settles normally. Evidence-plane and Track Only
+      picks are unchanged.
+
+      - **1529-AC8.** Removing the rule behind any of 1529-AC1 to 1529-AC6a
+      makes a named test fail.
+
+      - **1529-AC9.** Runtime proof on the disposable database, in the existing
+      live suite listed below, since the in-memory store cannot run this
+      function: fail the write once, then settle; settle by hand and by grading
+      at the same moment; repair a stuck pick, twice at once.
+
+
+      ### Out of scope
+
+
+      Saving a result entered by hand after a manual review. Today the app
+      reports it saved and saves nothing. This order turns that into a refusal.
+      The next order (`WORK-2026121535.md`) saves it, and lands straight after
+      this one.
+
+
+      Finding and repairing existing stuck picks: read L2 in
+      `pre-live-data-production-reads-2026-12-15.md` lists them, and any repair
+      needs Griff's approval. If the API stops after the result is saved but
+      before the notice posts, that notice is lost, as it is today.
+
+
+      ## Part 3 — a result entered after a manual review is saved (was
+      WORK-2026121535)
+
+
+      Builds on Part 2, which edits the same settlement file.
+
+
+      ### Problem
+
+
+      When a posted pick is sent to manual review and then settled by hand, the
+      app reports success and saves nothing. The database keeps one original
+      record per pick and source, and the review is that record. The pick stays
+      `posted`, and grading skips it.
+
+
+      If the review and the result come from different sources, the result is
+      saved, but the pick then has two originals. Pages that follow a pick's
+      records can't tell which one counts.
+
+
+      ### Acceptance Criteria
+
+
+      - **1535-AC1.** A result entered by hand after a manual review is saved,
+      whoever recorded the review. The result, status, event and audit entry are
+      saved in one step.
+
+      - **1535-AC2.** The result points at the review, so the pick keeps one
+      chain. A later correction points at the result.
+
+      - **1535-AC3.** If the review used the same source, the result is saved
+      under the other by-hand source (`api` for `operator`, and the reverse).
+      `requestSource` in its payload and audit entry keeps the real one.
+
+      - **1535-AC4.** The app never reports a result as saved unless the result
+      and the status were both written. When two results are entered at once,
+      one is saved and the other is refused.
+
+      - **1535-AC5.** The member performance read skips the review and starts
+      from the result. Every other check it makes is unchanged.
+
+      - **1535-AC6.** Removing the rule behind any of 1535-AC1 to 1535-AC5 makes
+      a named test fail.
+
+      - **1535-AC7.** Runtime proof on the disposable database, in the existing
+      live suite listed below: review a pick, then settle it twice at once. The
+      in-memory store can't show the original bug.
+
+
+      ### Picks that may already be stuck
+
+
+      There could be some: a `posted` pick whose only record is a review, where
+      someone then entered a result. The lost attempt left no trace, so these
+      can't be told apart from picks still waiting for a decision. Read L4 in
+      `pre-live-data-production-reads-2026-12-15.md` counts both. It needs
+      Griff's approval. Once this is live, settling such a pick by hand saves
+      its result.
+
+
+      ### Out of scope
+
+
+      - A pick reviewed under both sources: a result by hand is refused, not
+      lost.
+
+      - Command Center labels these results "(corrected)" and shows the source
+      they were saved under.
+
+
+      ## Part 4 — NHL and NFL bets settle correctly
+
+
+      ### Problem
+
+
+      SGO's full-game score adds every shootout goal, so a 2-2 game can arrive
+      as 4-2 and settle the total and puck line wrongly. Most NFL and NHL props
+      from the form never settle, because the form's name and the result's name
+      differ. NHL goals are saved under the basketball points name.
+
+
+      ### Acceptance Criteria
+
+
+      - **NHL-AC1.** An NHL total, moneyline or margin is saved only when the
+      feed gives a regulation score that is not level and equals the full-game
+      score.
+
+      - **NHL-AC2.** Every other NHL game, including an overtime win or a
+      missing regulation score, is held for hand settlement. Its player results
+      are still saved. Other leagues are unchanged.
+
+      - **PROP-AC1.** These form props settle on SGO's result, with a win, a
+      loss and a push each. NFL: passing yards, touchdowns and attempts, rushing
+      yards and attempts, receiving yards, receptions. NHL: shots on goal,
+      saves, blocked shots. With no result, the pick stays open.
+
+      - **PROP-AC2.** Each of them finds the closing price of its own market.
+      NHL Points uses the goals + assists price, never the goals price.
+
+      - **PROP-AC3.** NFL interceptions, touchdowns, tackles and rush +
+      receiving yards stay open.
+
+      - **GOAL-AC1.** NHL goals are saved as `player_goals_ou`. A form Goals
+      pick settles on them and finds the goals closing price.
+
+      - **GOAL-AC2.** A result saved under the old name is never changed or
+      removed. Other leagues' points keep their name.
+
+      - **P4-AC1.** Removing the rule behind any of NHL-AC1 to GOAL-AC2 makes a
+      named test fail. That includes the rule that leaves old results alone. For
+      PROP-AC3, the test fails if one of those names is added.
+
+      - **P4-AC2.** No database change, no data row changed, no switch changed.
+
+      - **P4-AC3.** Every pick left open under NHL-AC2 or PROP-AC3 shows up
+      where the operator already looks for picks to settle, with the reason. If
+      that isn't true today, this order says so and doesn't fix it.
+
+
+      ### What the operator sees today (P4-AC3)
+
+
+      From reading the code on 2026-12-16; not checked in a running Command
+      Center. **P4-AC3 isn't fully true today: each list shows only its 50
+      oldest picks, and no reason is shown.** Past 50, a pick is in the count
+      but not in the list.
+
+
+      - **Track Only picks** are listed in Command Center, on the Settlement
+      page, under "Track Only — Awaiting Settlement". The list shows the 50
+      oldest, with the full count above it. The list and count include picks
+      whose games haven't finished, so it doesn't single out the ones that need
+      settling by hand.
+
+      - **Delivered picks** are under "Delivered — Awaiting Settlement" on the
+      same page if they carry a human-capper authorization. Others appear under
+      "Posted for More Than 24 Hours". Each of those lists also shows only the
+      50 oldest, with the full count above it.
+
+      - **No reason is shown on that page.** Grading records one for up to 100
+      skipped picks in each `grading.run`. None of the reasons for a held NHL
+      game mentions a shootout. For a moneyline or total, the first try records
+      `game_result_not_found`; later tries by the scheduled job record
+      `game_result_retry_pending`, `game_result_retry_scheduled` or
+      `grade_skipped_final`. Despite its name, the last one isn't final: the job
+      keeps trying, so a result that arrives later still settles the pick. A
+      puck line records `spread_result_market_key_unsupported` if the reply also
+      includes SGO's spread line, as in the offline run; otherwise it records
+      the same reasons as a moneyline. For the four NFL props it is
+      `unsupported_market_family`.
+
+      - **Shootout holds** are only counted, in the ingestor's log.
+
+
+      This order doesn't change any of that.
+
+
+      ### Out of scope
+
+
+      The feed-name rows and Utah's team id, which are production data changes
+      listed in `nhl-nfl-data-rows-for-approval-2026-12-16.md`. Team totals,
+      quarters, halves and periods.
+
+
+      ## Proof
+
+
+      One section per part in this order's proof folder. The live-database case
+      of Parts 1 to 3 must pass in CI. Part 4 changes no database call, so its
+      proof is its named tests and the offline run.
+
+
+      ## Order
+
+
+      After WORK-2026121511, the two migrations the PM placed before it
+      (WORK-2026121533 and WORK-2026121536), WORK-2026121518 (merge 3) and
+      WORK-2026121527. Before results are turned on. The parts are applied in
+      order: 1, 2, 3, 4.
+
+
+      ## File scope
+
+
+      - `apps/api/src/grading-service.ts`
+
+      - `apps/api/src/grading-service.test.ts`
+
+      - `apps/api/src/human-capper-recap-gate.ts`
+
+      - `apps/api/src/recap-service.ts`
+
+      - `apps/api/src/recap-service.test.ts`
+
+      - `apps/api/src/recap-scheduler.ts`
+
+      - `apps/api/src/server.test.ts`
+
+      - `apps/api/src/t1-proof-utv2-1923-human-capper-delivery.test.ts`
+
+      - `apps/api/src/t1-proof-utv2-845.test.ts`
+
+      - `apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts`
+
+      - `apps/api/src/settlement-service.ts`
+
+      - `apps/api/src/settlement-service.test.ts`
+
+      - `apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts`
+
+      - `apps/api/src/member-performance-service.ts`
+
+      - `apps/api/src/member-performance-service.test.ts`
+
+      - `apps/api/src/clv-service.ts`
+
+      - `apps/api/src/clv-service.test.ts`
+
+      - `apps/ingestor/src/results-resolver.ts`
+
+      - `apps/ingestor/src/results-resolver.test.ts`
+
+      - `apps/ingestor/src/sgo-fetcher.ts`
+
+      - `apps/smart-form/e2e/phase-one.spec.ts`
+
+      - `packages/domain/src/market-key.ts`
+
+      - `packages/domain/src/market-key.test.ts`
+
+      - `.ops/work/WORK-2026121526.md`
+
+      - `docs/06_status/proof/WORK-2026121526/**`
+    captured_at: 2026-12-18T16:00:58.701Z
+    description_sha256: 4367ce68d1a1a49286c437936ccfa09c10d68511a598e49b42fcecd8a160e54c
+  contract_hash: 41706c864e40e46dfe85b449c9b97dec793a9f8440cfd8c546ec7448d2259f71

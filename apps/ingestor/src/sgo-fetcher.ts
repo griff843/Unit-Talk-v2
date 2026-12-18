@@ -272,6 +272,11 @@ export interface SGOEventResult {
   status: SGOEventStatus | null;
   playerStats: SGOPlayerStatRow[];
   scoredMarkets: SGOMarketScore[];
+  /**
+   * The score at the end of regulation, from `results.reg`. SGO's full-game score adds
+   * overtime and every shootout goal, so this is the only sign of a shootout.
+   */
+  regulationScore?: { home: number; away: number } | null;
   resolvedEvent: SGOResolvedEvent | null;
 }
 
@@ -1431,8 +1436,19 @@ function extractEventResult(
     status,
     playerStats: extractPlayerStatRows(event.results),
     scoredMarkets: extractScoredMarkets(event.odds),
+    regulationScore: extractRegulationScore(event.results),
     resolvedEvent: extractResolvedEvent(event),
   };
+}
+
+function extractRegulationScore(results: unknown): { home: number; away: number } | null {
+  if (!isRecord(results) || !isRecord(results.reg)) {
+    return null;
+  }
+  const { home, away } = results.reg;
+  const homeScore = isRecord(home) ? firstNumber(home.points) : null;
+  const awayScore = isRecord(away) ? firstNumber(away.points) : null;
+  return homeScore === null || awayScore === null ? null : { home: homeScore, away: awayScore };
 }
 
 function extractScoredMarkets(odds: unknown): SGOMarketScore[] {

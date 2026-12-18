@@ -1,0 +1,150 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121526",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1976,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1976",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "21d4197d20622388ea9219e73528907c8eef6458",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    "apps/api/src/clv-service.test.ts": "b7ad0329199035ab7a3b51355d4c1484b1e084bd7ac6de78d12808515263db3e",
+    "apps/api/src/clv-service.ts": "210997ccc6c9ba4b7d6696a4fb6c164d66dd21f98af830730b2d93b3cb2f129d",
+    "apps/api/src/grading-service.test.ts": "1ad18bb8f1515cf5c432a6f7dc407bd7059fdea1f8c237cdecfc5ac0f321c477",
+    "apps/api/src/grading-service.ts": "d46e52c50502a4d08fa94cb138d2757aee21438efd4d5c6d63e49cff4eb5a450",
+    "apps/api/src/human-capper-recap-gate.ts": "b2b84806de73466c54a75b3d01481fe236cbcb71dcf6baaa8937ee442b779ba7",
+    "apps/api/src/member-performance-service.test.ts": "762b66bd0a4e14d3e5973d8aa61cde51c076aee462bacccc39afc21ef8c9fe2f",
+    "apps/api/src/member-performance-service.ts": "5f11c83888bc8d114c6eb77d9a3b8e7d1a92482fcdb3ca076f4c141834802811",
+    "apps/api/src/recap-card-cases.ts": "27485a234110e1b432746071fb3af1d4753e3bac119cf23d2772dbc2b2f60041",
+    "apps/api/src/recap-scheduler.ts": "e4490a11cbc22692bfa1fccb3406b7ff349e926536984bbb39cd8ae1bb9a4274",
+    "apps/api/src/recap-service.test.ts": "3107404f27f841c6ba3079260f5f5e821933f7ae667bf52958706089153113f6",
+    "apps/api/src/recap-service.ts": "6b00919f0caab8c007c5455e7650417c5e9aed8b4db5957f486f68565e61a95a",
+    "apps/api/src/server.test.ts": "cbdd5223967986c2ac6b8d61834bd7314fc665b7155b3140d95146ed5bd1d843",
+    "apps/api/src/settlement-service.test.ts": "798a3536850c7433cd93d9df970fc2890dd088afd28f2184aa23a4241acd637f",
+    "apps/api/src/settlement-service.ts": "f13de1a96575cdf5f32db954bee8a515ca9aeeda2e0efb00dea5be19a06d077b",
+    "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts": "5f7cc2fba6b517a71818851910feb010229755311174f48df1794ee5b722afd0",
+    "apps/api/src/t1-proof-utv2-1923-human-capper-delivery.test.ts": "4804f7a1cb59a6a59bac3d495f2c406dd0ee10cba3076987a1fd6b926c144842",
+    "apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts": "ea8c599047d46f2feceaeec3b136babcad1bfe34c83c59a2097a842998877de8",
+    "apps/api/src/t1-proof-utv2-845.test.ts": "05a875252d93ff0041969ca920bf9d3e6a32ee62e79bc5f9d0706144dea7bfad",
+    "apps/ingestor/src/results-resolver.test.ts": "57622a98895338d84df2c1e29f8dbd091b0654dc58d43bf61a6c3e3bb277fbcc",
+    "apps/ingestor/src/results-resolver.ts": "a65b6783329ce0ea3030be053806613a3939b03e2ff4557fabda7a46f0a27c46",
+    "apps/ingestor/src/sgo-fetcher.ts": "3bde677fabd7fe3924c7f0f110e672862f020232c076b2d60369b472116ffcd3",
+    "apps/smart-form/e2e/phase-one.spec.ts": "f3bb54ba53cadfb9b578129db1ee5c83206c9c25e580ffca9663e58419b6f652",
+    "packages/domain/src/market-key.test.ts": "dbe4c9b3223b7da2535897d0c60f91097f96778e0066a15ce937a36fe75fdef5",
+    "packages/domain/src/market-key.ts": "a841e953cfe83a623dfd31388c2290ed5bbaf1340b7a7a0631003243d39f013f"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "21d4197d20622388ea9219e73528907c8eef6458",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50345402482",
+    "note": "verify job 155311132954 passed on 21d4197d2: 10,544 tests in its groups, 10,524 pass, 0 fail, 19 skipped, 1 todo. Earlier failures on this PR (runs 50333929022 attempts 1 and 3, and 50343081407) and their fixes are described in verification.md.",
+    "focused_tests": [
+      {
+        "suite": "apps/api/src/recap-service.test.ts",
+        "tests": 140,
+        "pass": 140,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/settlement-recap-observation.test.ts",
+        "tests": 5,
+        "pass": 5,
+        "fail": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "breakage_run": {
+    "tree_commit": "bd6a87ad98cb23cded628b7ebf64f1f3fe281a2f",
+    "attempted": 32,
+    "caught": 30,
+    "survived": [
+      "S1 early return for a pick already not posted (unreachable by unit tests)",
+      "S10 repeat save returns a lifecycle event (no effect on the test stand-in)"
+    ],
+    "not_run": [
+      "S11 matched two places"
+    ],
+    "part4": "11 of 11 caught, WORK-2026121526-ABC-nhl-nfl-handover.md"
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50345402482",
+    "fresh": {
+      "suites": 38,
+      "pass": 38,
+      "job": 155308543361
+    },
+    "upgrade": {
+      "suites": 38,
+      "pass": 38,
+      "job": 155308544080
+    },
+    "target": "the temporary loopback database on the GitHub runner (run 50345402482); not staging or production",
+    "queries": [
+      {
+        "target": "CI disposable database, run 50345402482",
+        "query": "apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts: one-step grading, hand-first, simultaneous settlement, stuck-pick repair, result after manual review"
+      },
+      {
+        "target": "CI disposable database, run 50345402482",
+        "query": "apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts: a result notice waits for the switch of the target the pick went to"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI disposable database, fresh install",
+        "table": "live suites",
+        "filter": "t1-proof-utv2-1886-settlement-batch.test.ts",
+        "count": 13,
+        "status": "pass",
+        "source": "fresh pass (13/13, 3s)"
+      },
+      {
+        "target": "CI disposable database, upgrade from production schema",
+        "table": "live suites",
+        "filter": "t1-proof-utv2-1886-settlement-batch.test.ts",
+        "count": 13,
+        "status": "pass",
+        "source": "upgrade pass (13/13, 3s)"
+      },
+      {
+        "target": "CI disposable database, fresh install",
+        "table": "live suites",
+        "filter": "t1-proof-utv2-1951-settlement-recap-provenance.test.ts",
+        "count": 2,
+        "status": "pass",
+        "source": "fresh pass (2/2, 1s)"
+      },
+      {
+        "target": "CI disposable database, upgrade from production schema",
+        "table": "live suites",
+        "filter": "t1-proof-utv2-1951-settlement-recap-provenance.test.ts",
+        "count": 2,
+        "status": "pass",
+        "source": "upgrade pass (2/2, 1s)"
+      }
+    ]
+  },
+  "containment": {
+    "sgo_calls_made": 0,
+    "deploy_dispatched": false,
+    "migrations_added": 0,
+    "staging_or_production_touched": false
+  },
+  "generated_at": "2026-12-18T17:37:36.337593Z"
+}

@@ -123,15 +123,24 @@ const FULL_GAME_TEAM_RESULT_KEYS = new Set([
 ]);
 
 /**
- * The payload does not identify a shootout, and how SGO scores one is unverified. A
- * shootout game is level after overtime, so its final margin is one goal, or none if
- * the feed leaves the shootout out. Those games are held for hand settlement; a margin
- * of two or more cannot have been a shootout.
+ * SGO's full-game score adds every shootout goal, while the official score adds one to the
+ * winner. A 2-2 game won 2-0 in the shootout can arrive as 4-2, so the final margin proves
+ * nothing. An NHL game is settled only when the feed shows it was decided in regulation:
+ * a regulation score that is not level and equals the full-game score. Every other NHL
+ * game, overtime included, is held for hand settlement.
  */
-function couldBeShootout(sportId: string | null, scores: FullGameTeamScores) {
+function couldBeShootout(
+  sportId: string | null,
+  scores: FullGameTeamScores,
+  regulation: SGOEventResult['regulationScore'],
+) {
+  if (sportId !== 'NHL') return false;
   return (
-    sportId === 'NHL' &&
-    (scores.status !== 'ok' || Math.abs(scores.home - scores.away) <= 1)
+    scores.status !== 'ok' ||
+    !regulation ||
+    regulation.home === regulation.away ||
+    regulation.home !== scores.home ||
+    regulation.away !== scores.away
   );
 }
 
@@ -279,6 +288,14 @@ export const SGO_MARKET_KEY_TO_CANONICAL_ID: Record<string, string> = {
   'receiving_receptions-all-game-ou': 'player_receptions_ou',
 };
 
+/** In hockey, SGO's `points` is goals. Goals + assists is `goals+assists`. */
+function playerResultKey(sportId: string | null, baseMarketKey: string): string {
+  if (sportId === 'NHL' && baseMarketKey === 'points-all-game-ou') {
+    return 'player_goals_ou';
+  }
+  return SGO_MARKET_KEY_TO_CANONICAL_ID[baseMarketKey] ?? baseMarketKey;
+}
+
 export interface ResultsResolutionSummary {
   /** Finalized event-results SGO returned (the input set — already filtered to status.finalized upstream). */
   processedEvents: number;
@@ -315,7 +332,7 @@ export interface ResultsResolutionSummary {
   skippedMoneylineOutcomeUnresolved: number;
   /** WORK-2026121512: finalized games whose full-game scores contradict each other. */
   eventsWithConflictingScores: number;
-  /** NHL games held for hand settlement because they could have ended in a shootout. */
+  /** NHL games held for hand settlement because the feed doesn't show a win in regulation. */
   eventsHeldForShootout: number;
   /**
    * WORK-2026121511: finalized games whose linked teams are not the two the feed names.
@@ -647,7 +664,11 @@ export async function resolveAndInsertResults(
     const heldBecause =
       teamScores.status === 'conflict'
         ? ('conflicting_scores' as const)
-        : couldBeShootout(event.sport_id?.toUpperCase() ?? null, teamScores)
+        : couldBeShootout(
+              event.sport_id?.toUpperCase() ?? null,
+              teamScores,
+              eventResult.regulationScore,
+            )
           ? ('possible_shootout' as const)
           : null;
     await loadParticipants(event, eventResult);
@@ -790,8 +811,7 @@ export async function resolveAndInsertResults(
 
       addResult(
         participant.id,
-        SGO_MARKET_KEY_TO_CANONICAL_ID[scoredMarket.baseMarketKey] ??
-          scoredMarket.baseMarketKey,
+        playerResultKey(event.sport_id?.toUpperCase() ?? null, scoredMarket.baseMarketKey),
         scoredMarket.score,
         true,
       );
