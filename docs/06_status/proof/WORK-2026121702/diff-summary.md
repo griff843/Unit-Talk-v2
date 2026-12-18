@@ -13,4 +13,4 @@ Discord remains contained. The Performance chart is outside the work order.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 45b17c163c6a61dd550382121bf877da86320f7b

@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121702
 
-MERGE_SHA: pending merge
+MERGE_SHA: 45b17c163c6a61dd550382121bf877da86320f7b
 
 Issue: WORK-2026121702
 Tier: T2
@@ -60,5 +60,5 @@ The first full attempt found a mismatch with the existing unauthenticated Home r
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `45b17c163c6a61dd550382121bf877da86320f7b`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1967
