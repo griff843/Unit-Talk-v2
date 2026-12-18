@@ -8,7 +8,7 @@ import {
   resolveAndInsertResults,
   resolveFullGameTeamScores,
 } from './results-resolver.js';
-import type { SGOEventResult } from './sgo-fetcher.js';
+import { fetchSGOResults, type SGOEventResult } from './sgo-fetcher.js';
 
 /*
  * UTV2-1287 — finalization/results funnel telemetry.
@@ -452,15 +452,58 @@ test('WORK-2026121512: period scores are never read as full-game scores', () => 
   });
 });
 
-test('WORK-2026121512: an NHL game that could have been a shootout is held', async () => {
-  for (const [home, away, held] of [[3, 2, true], [2, 2, true], [4, 2, false]] as const) {
+/** A finished game as SGO sends it, read by the real fetcher. */
+async function fetchedGame(home: number, away: number, reg?: { home?: number; away?: number }) {
+  const odd = (oddID: string, score: number) => [oddID, { oddID, scoringSupported: true, score }];
+  const points = (value?: number) => (value === undefined ? {} : { points: value });
+  const data = [{
+    eventID: 'GAME_1',
+    leagueID: 'NHL',
+    status: { started: true, ended: true, finalized: true },
+    results: {
+      game: { home: { points: home }, away: { points: away } },
+      ...(reg ? { reg: { home: points(reg.home), away: points(reg.away) } } : {}),
+    },
+    odds: Object.fromEntries([
+      odd('points-home-game-ml-home', home), odd('points-away-game-ml-away', away),
+      odd('points-home-game-sp-home', home), odd('points-away-game-sp-away', away),
+      odd('points-all-game-ou-over', home + away),
+    ]),
+  }];
+  const results = await fetchSGOResults({
+    apiKey: 'invented',
+    league: 'NHL',
+    snapshotAt: '2026-12-16T08:00:00.000Z',
+    fetchImpl: async () => new Response(JSON.stringify({ data }), { status: 200 }),
+  });
+  return results.map((result) => ({ ...result, resolvedEvent: null }));
+}
+
+test('NHL: only a game the feed shows was won in regulation is settled', async () => {
+  const cases = [
+    ['a 2-2 game with a 2-0 shootout, sent as 4-2', 4, 2, { home: 2, away: 2 }, true],
+    ['a 2-2 game whose shootout is left out', 2, 2, { home: 2, away: 2 }, true],
+    ['an overtime win', 4, 3, { home: 3, away: 3 }, true],
+    ['no regulation score', 4, 2, undefined, true],
+    ['half a regulation score', 4, 2, { home: 4 }, true],
+    ['a regulation score that differs from the full game', 4, 2, { home: 3, away: 2 }, true],
+    ['a one-goal regulation win', 3, 2, { home: 3, away: 2 }, false],
+    ['a two-goal regulation win', 4, 2, { home: 4, away: 2 }, false],
+    ['a shutout', 1, 0, { home: 1, away: 0 }, false],
+  ] as const;
+  for (const [name, home, away, reg, held] of cases) {
     const { repositories, value } = await storedGame('NHL');
-    const summary = await resolveAndInsertResults([finalResult(fullGame(home, away))], repositories);
-    assert.equal(summary.eventsHeldForShootout, held ? 1 : 0, `${home}-${away}`);
-    assert.equal(await value('game_spread_margin', 'team-home'), held ? undefined : 2);
-    assert.equal(await value('game_moneyline_win', 'team-home'), held ? undefined : 1);
-    assert.equal(await value('game_total_ou', null), held ? undefined : 6);
+    const summary = await resolveAndInsertResults(await fetchedGame(home, away, reg), repositories);
+    assert.equal(summary.eventsHeldForShootout, held ? 1 : 0, name);
+    assert.equal(await value('game_spread_margin', 'team-home'), held ? undefined : home - away, name);
+    assert.equal(await value('game_spread_margin', 'team-away'), held ? undefined : away - home, name);
+    assert.equal(await value('game_moneyline_win', 'team-home'), held ? undefined : 1, name);
+    assert.equal(await value('game_moneyline_win', 'team-away'), held ? undefined : 0, name);
+    assert.equal(await value('game_total_ou', null), held ? undefined : home + away, name);
   }
+});
+
+test('WORK-2026121512: an NHL game without both scores is held', async () => {
   const oneSided = await storedGame('NHL');
   await resolveAndInsertResults([finalResult([totalScore(5)])], oneSided.repositories);
   assert.equal(await oneSided.value('game_total_ou', null), undefined, 'an unknown margin is held too');
@@ -567,7 +610,10 @@ test('WORK-2026121512: a change that arrives while results are held is still rec
   assert.equal(await nba.value('game_total_ou', null), 213, 'the stored result is kept');
 
   const nhl = await storedGame('NHL');
-  await resolveAndInsertResults([finalResult(fullGame(4, 2))], nhl.repositories);
+  await resolveAndInsertResults(
+    [{ ...finalResult(fullGame(4, 2)), regulationScore: { home: 4, away: 2 } }],
+    nhl.repositories,
+  );
   await resolveAndInsertResults([finalResult([totalScore(5)])], nhl.repositories);
   const [nhlRecord] = await nhl.changeRecords();
   assert.equal((nhlRecord!.details as Record<string, unknown>)['heldBecause'], 'possible_shootout');
