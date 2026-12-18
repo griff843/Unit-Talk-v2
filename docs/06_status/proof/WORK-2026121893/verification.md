@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121893
 Tier: T2
 Execution SHA: 3d1711b1867be0f696be0f80612c078e34e09fcd
-result: partial (CI required)
+result: application checks passed at 82450a1c5, governance pending
 
 ## ASSERTIONS:
 
@@ -38,8 +38,8 @@ Workspace type-check and Command Center type-check passed after building the dep
 $ pnpm test
 781 Command Center tests passed in the lane.
 
-$ pnpm verify (GitHub CI pending)
-Focused verification passed. Full verification pending CI.
+$ pnpm verify:static (GitHub Actions)
+Static verification, Command Center tests and ephemeral database proof passed on 82450a1c515c0bbd2490344a826790ae2ea75b82. See https://github.com/griff843/Unit-Talk-v2/actions/runs/50396230215 . Recheck CI after branch updates.
 ```
 
 ## Verification
@@ -53,4 +53,4 @@ See refresh-timings.csv. Same-tab Chromium reloads at 1440x900 and 390x844 used 
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #1982

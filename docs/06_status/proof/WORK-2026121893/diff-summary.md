@@ -5,3 +5,8 @@ For complete, bounded populations, Home reads one projection each for governed p
 Worker freshness uses the time the panel gets its data. Previously a beat arriving during the read could look future-dated. Missing and genuinely future timestamps still report Unknown.
 
 Unchanged delivery controls and authentication. No chart or deployment. Above 100 rows or during manual review the fallback can cost an extra query. Live timing remains unverified.
+
+## SHA Binding
+
+Merge SHA: pending merge
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1982
