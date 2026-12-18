@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121527",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "f75cb083bda00be067cbc0e6e2854e67a219a9b6",
+  "measured_tree": "13da4e941c614297f60170b14cb2882265efc65f (head without the warning-text commit, which changes one log string)",
+  "scope_note": "Measured in the built ingestor image against a local Supabase stack and a stand-in SGO server, on the steward's laptop. No running service was measured. Nothing was deployed; neither staging nor production was read or changed.",
+  "combined_rehearsal": {
+    "image": "pf1517-ingestor:fix1527t sha256:d0779e005d395f6d957c4432751168fbae51e86b740feabe52c3961dba34c0b7",
+    "leagues": ["NBA", "NHL", "NFL"],
+    "cpus": 0.25,
+    "memory_limit_mb": 512,
+    "swap": false,
+    "limit_seconds_per_cycle": 240,
+    "cases": {
+      "distant": {
+        "ran_utc": "2026-12-17T19:10:52Z to 19:27:58Z",
+        "power": "mains throughout",
+        "known_lines_read_back": 82834,
+        "rows_read_back": 97024,
+        "read_back_requests": 99,
+        "history_rows_on_restarted_polls": 0,
+        "own_memory_peak_mb": 271,
+        "spare_mb": 241,
+        "cgroup_peak_bytes_with_file_cache": 450662400,
+        "oom_kills": 0,
+        "swap_used": 0,
+        "cycles_after_restart_s": [149, 90, 44, 178, 83, 50],
+        "timeouts": 0
+      },
+      "normal": {
+        "ran_utc": "2026-12-17T20:55:38Z to 21:25:33Z",
+        "power": "mains throughout",
+        "known_lines_read_back": 82834,
+        "rows_read_back": 97024,
+        "read_back_requests": 100,
+        "history_rows_on_restarted_polls": 0,
+        "second_save_rows_kept": "74289 of 97024",
+        "own_memory_peak_mb": 278,
+        "spare_mb": 234,
+        "cgroup_peak_bytes_with_file_cache": 535670784,
+        "oom_kills": 0,
+        "swap_used": 0,
+        "cycles_after_restart_s": [97, 68, 42, 87, 63, 33],
+        "timeouts": 0
+      },
+      "discarded": "a first normal run, 19:28 to 20:03 UTC, left mains power (battery 77%) and was discarded by the harness; its figures are not used"
+    }
+  },
+  "deploy_time_check": "the server's available memory must cover the added 256 MB plus 512 MB, at least 768 MB; otherwise stop and go back to the PM. Not checked here.",
+  "containment": {
+    "sgo_calls_made": 0,
+    "staging_read_or_written": false,
+    "production_read_or_written": false,
+    "deploy_dispatched": false,
+    "migrations_added": 0,
+    "secrets_read_or_set": 0
+  }
+}

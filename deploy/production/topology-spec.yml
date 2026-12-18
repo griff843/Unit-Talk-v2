@@ -6,7 +6,7 @@
 #
 # Version: matched to UNIT_TALK_IMAGE_TAG at deploy time.
 
-version: 3
+version: 4
 
 services:
   api:
@@ -48,7 +48,7 @@ services:
     restart: unless-stopped
     depends_on: [api]
     resource_limits:
-      memory: 256m
+      memory: 512m
       cpus: '0.25'
     required_env:
       - SUPABASE_URL
