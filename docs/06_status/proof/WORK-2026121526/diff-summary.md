@@ -66,5 +66,5 @@ Every other changed path is the lane's own: `.ops/work/WORK-2026121526.md`, `.op
 ## Merge SHA Binding
 
 Verified source commit: 21d4197d20622388ea9219e73528907c8eef6458
-Merge SHA: pending merge
+Merge SHA: b8e6b06a78428aebfae41d8c29cc9497287dc84f
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1976

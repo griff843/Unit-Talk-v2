@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121526
 
-MERGE_SHA: pending merge
+MERGE_SHA: b8e6b06a78428aebfae41d8c29cc9497287dc84f
 ASSERTIONS: 43
 EVIDENCE: docs/06_status/proof/WORK-2026121526/verification.md, docs/06_status/proof/WORK-2026121526/diff-summary.md, docs/06_status/proof/WORK-2026121526/runtime-health.json, docs/06_status/proof/WORK-2026121526/evidence.json
 
@@ -179,5 +179,5 @@ No SGO call, no staging or production read or write, no deploy, no migration, no
 ## Merge SHA Binding
 
 Verified source commit: 21d4197d20622388ea9219e73528907c8eef6458
-Merge SHA: pending merge
+Merge SHA: b8e6b06a78428aebfae41d8c29cc9497287dc84f
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1976
