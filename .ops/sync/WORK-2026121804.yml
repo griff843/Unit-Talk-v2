@@ -1,0 +1,250 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121804
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121804
+  objective: >-
+    `pr-unblock.md` already says to rerun the whole CI run and never `--failed`
+    (lines 80-87 and 147). Add the case it does not name: rerunning one job, by
+    `gh run rerun --job <id>` or the web page's "Re-run job". A rerun of
+    `verify` alone has none of the database jobs' artifacts, so it tests
+    nothing.
+
+    `lane-management.md` says nothing about reruns today. Add one line pointing
+    to that section.
+  acceptance_criteria:
+    - '`pr-unblock.md` names the single-job rerun (`gh run rerun --job`, and
+      "Re-run job" in the web page), says why it tests nothing, and has the
+      rationalization bullet. Its existing lines are unchanged.'
+    - "`lane-management.md` has the one-line pointer."
+    - "`pnpm verify:static` passes in a clean clone before push, and CI `verify`
+      passes."
+  guardrails:
+    - Docs only. No code, test or workflow file.
+    - No change to merge, lane, proof or CI-workflow controls.
+  non_goals: []
+  required_evidence: []
+  exit_criteria:
+    - PR merged on green CI, and the lane closed by `post-merge-lane-close.yml`
+      with a passing truth-check.
+  unmapped_sections:
+    - >-
+      WORK-2026121804 — Rerun the whole CI run, never one job: name the
+      single-job case
+
+      Tier: T3
+
+      Lane type: governance
+
+      Executor: claude
+
+
+      Order text approved by aos-workforce as DRAFT 3 (`90d69cd7…`), 2026-12-18.
+      This file adds only the location of the flake fix below.
+
+      Approval: item 3 of the cleanup batch Griff approved ("Approve cleanup
+      batch", APPROVAL-cleanup-batch-DRAFT-2026-12-18.md, sha256 1f8ce644…).
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Scope decisions
+
+
+      This lane is docs only: no test file, no `apps/worker/` path, no
+      singleton.
+
+
+      - **Recap cards row order:** fixed in WORK-2026121526's own lane
+      (bd6a87ad9 on #1976).
+
+      - **Preflight heartbeat timing:** fixed by WORK-2026121701 (#1962). No
+      failure since 8510d3ebc.
+
+      - **Pick cards cold drawing:** already on main (#1964, fa81e9fbf).
+
+      - **Worker runtime timing:** dropped. No recorded failure.
+      `worker-runtime.test.ts` imports `pick-card-cases.ts`, so the reported
+      failure was most likely the pick-card time-out test below.
+
+      - **Windows healthcheck test:** left out (PM, option A). Local runs are
+      WSL only. Its patch (`21fbd342…`) goes on the later list, to ride with the
+      next approved `apps/worker/` change.
+
+      - **The recorded pick-card flake** ("pick cards: work that fails after its
+      time-out never ends the process",
+      `apps/worker/src/pick-card-cases.ts:448`, `too-slow` instead of
+      `stop-check-too-slow` under load) is real. It stays on the later list as
+      its own order (LATER-LIST.md:237), because the file is protected and needs
+      Griff's file approval. aos-workforce's fix for it is recorded here and in
+      its DRAFT 1 review (R1, `review-WORK-2026121804-DRAFT1-2026-12-18.md`):
+      give only the fifth call (the slow kill switch) a `makeMs` well above its
+      stop-check limit, and keep the expected string unchanged.
+
+
+      ## Changes
+
+
+      - `.claude/commands/pr-unblock.md`, in "`verify` failed and a rerun makes
+      it worse", after the `gh run rerun <run-id>` block: one short paragraph
+      naming `gh run rerun --job <id>` and "Re-run job" in the web page, with
+      the same reason. In "Rationalization resistance", one bullet: "I'll rerun
+      just verify" — it runs without the database jobs' artifacts and tests
+      nothing.
+
+      - `.claude/commands/lane-management.md`: one line saying that when CI
+      fails, the whole run is rerun, never one job and never failed jobs only,
+      pointing to `/pr-unblock`.
+
+      - `.ops/work/WORK-2026121804.md`: this order.
+
+
+      ## File Scope
+
+
+      - .ops/work/WORK-2026121804.md
+
+      - .claude/commands/pr-unblock.md
+
+      - .claude/commands/lane-management.md
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121804.md
+    title: "WORK-2026121804 — Rerun the whole CI run, never one job: name the
+      single-job case"
+    description: >-
+      # WORK-2026121804 — Rerun the whole CI run, never one job: name the
+      single-job case
+
+
+      Tier: T3
+
+      Lane type: governance
+
+      Executor: claude
+
+
+      Order text approved by aos-workforce as DRAFT 3 (`90d69cd7…`), 2026-12-18.
+      This file adds only the location of the flake fix below.
+
+      Approval: item 3 of the cleanup batch Griff approved ("Approve cleanup
+      batch", APPROVAL-cleanup-batch-DRAFT-2026-12-18.md, sha256 1f8ce644…).
+
+
+      Repo-owned work order (tracker independence, ratified 2026-09-05). No
+      Linear issue exists for this identity by design.
+
+
+      ## Scope decisions
+
+
+      This lane is docs only: no test file, no `apps/worker/` path, no
+      singleton.
+
+
+      - **Recap cards row order:** fixed in WORK-2026121526's own lane
+      (bd6a87ad9 on #1976).
+
+      - **Preflight heartbeat timing:** fixed by WORK-2026121701 (#1962). No
+      failure since 8510d3ebc.
+
+      - **Pick cards cold drawing:** already on main (#1964, fa81e9fbf).
+
+      - **Worker runtime timing:** dropped. No recorded failure.
+      `worker-runtime.test.ts` imports `pick-card-cases.ts`, so the reported
+      failure was most likely the pick-card time-out test below.
+
+      - **Windows healthcheck test:** left out (PM, option A). Local runs are
+      WSL only. Its patch (`21fbd342…`) goes on the later list, to ride with the
+      next approved `apps/worker/` change.
+
+      - **The recorded pick-card flake** ("pick cards: work that fails after its
+      time-out never ends the process",
+      `apps/worker/src/pick-card-cases.ts:448`, `too-slow` instead of
+      `stop-check-too-slow` under load) is real. It stays on the later list as
+      its own order (LATER-LIST.md:237), because the file is protected and needs
+      Griff's file approval. aos-workforce's fix for it is recorded here and in
+      its DRAFT 1 review (R1, `review-WORK-2026121804-DRAFT1-2026-12-18.md`):
+      give only the fifth call (the slow kill switch) a `makeMs` well above its
+      stop-check limit, and keep the expected string unchanged.
+
+
+      ## Objective
+
+
+      - `pr-unblock.md` already says to rerun the whole CI run and never
+      `--failed` (lines 80-87 and 147). Add the case it does not name: rerunning
+      one job, by `gh run rerun --job <id>` or the web page's "Re-run job". A
+      rerun of `verify` alone has none of the database jobs' artifacts, so it
+      tests nothing.
+
+      - `lane-management.md` says nothing about reruns today. Add one line
+      pointing to that section.
+
+
+      ## Changes
+
+
+      - `.claude/commands/pr-unblock.md`, in "`verify` failed and a rerun makes
+      it worse", after the `gh run rerun <run-id>` block: one short paragraph
+      naming `gh run rerun --job <id>` and "Re-run job" in the web page, with
+      the same reason. In "Rationalization resistance", one bullet: "I'll rerun
+      just verify" — it runs without the database jobs' artifacts and tests
+      nothing.
+
+      - `.claude/commands/lane-management.md`: one line saying that when CI
+      fails, the whole run is rerun, never one job and never failed jobs only,
+      pointing to `/pr-unblock`.
+
+      - `.ops/work/WORK-2026121804.md`: this order.
+
+
+      ## Acceptance Criteria
+
+
+      - `pr-unblock.md` names the single-job rerun (`gh run rerun --job`, and
+      "Re-run job" in the web page), says why it tests nothing, and has the
+      rationalization bullet. Its existing lines are unchanged.
+
+      - `lane-management.md` has the one-line pointer.
+
+      - `pnpm verify:static` passes in a clean clone before push, and CI
+      `verify` passes.
+
+
+      ## Guardrails
+
+
+      - Docs only. No code, test or workflow file.
+
+      - No change to merge, lane, proof or CI-workflow controls.
+
+
+      ## File Scope
+
+
+      - .ops/work/WORK-2026121804.md
+
+      - .claude/commands/pr-unblock.md
+
+      - .claude/commands/lane-management.md
+
+
+      ## Exit Criteria
+
+
+      - PR merged on green CI, and the lane closed by
+      `post-merge-lane-close.yml` with a passing truth-check.
+    captured_at: 2026-12-18T17:14:19.103Z
+    description_sha256: 53918cf0e252f25e89b69642d973ea8d3f78b5c54a4c9e0bd8f87b9c6160f2ea
+  contract_hash: 67ecd6abc003c92cd4e1c0a5933a7add342dab24762e8a5a37693c7e86c1b5bc
