@@ -197,10 +197,11 @@ export async function computeAndAttachCLV(
 /**
  * Picks whose saved `market_type_id` can't be used to find their closing price. NHL Points
  * (goals + assists) is saved with the basketball id `player_points_ou`, taken from the stat
- * name, and SGO's `points` means goals in hockey.
+ * name, and SGO's `points` means goals in hockey. NHL Goals is saved with no id at all.
  */
 const CLOSING_PRICE_MARKET_KEYS: Record<string, string> = {
   player_hockey_points_ou: 'player_hockey_points_ou',
+  'goals-all-game-ou': 'player_goals_ou',
 };
 
 // Market types where provider_offers rows are event-scoped (provider_participant_id = null).

@@ -6228,6 +6228,7 @@ for (const [sport, market, resultKey] of [
   ['NHL', 'player.shots', 'player_shots_ou'],
   ['NHL', 'player.saves', 'player_saves_ou'],
   ['NHL', 'player.blocked_shots', 'player_blocks_ou'],
+  ['NHL', 'player.goals', 'player_goals_ou'],
 ] as const) {
   test(`${sport} ${market} from the Smart Form settles on SGO's result`, async () => {
     const grade = (selection: string, actualValue: number, key: string | null = resultKey) =>

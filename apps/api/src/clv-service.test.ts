@@ -3349,3 +3349,16 @@ test('NHL Points is compared with the goals + assists price, never the goals pri
   assert.equal(await closing({ 'points-all-game-ou': 180, 'goals+assists-all-game-ou': -135 }), -135);
   assert.equal(await closing({ 'points-all-game-ou': 180 }), null, 'no price is better than the wrong one');
 });
+
+test('NHL Goals is compared with the goals price', async () => {
+  assert.equal(
+    await closingOddsForFormProp({
+      sport: 'NHL',
+      market: 'player.goals',
+      statType: 'Goals',
+      prices: { 'points-all-game-ou': 180, 'goals+assists-all-game-ou': -135 },
+      aliases: NHL_ALIASES,
+    }),
+    180,
+  );
+});

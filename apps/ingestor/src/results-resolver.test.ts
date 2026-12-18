@@ -503,6 +503,46 @@ test('NHL: only a game the feed shows was won in regulation is settled', async (
   }
 });
 
+test("NHL: SGO's points are saved as goals; other leagues keep points", async () => {
+  const points = { ...totalScore(2), oddId: 'points-SKATER-game-ou-over', providerParticipantId: 'SKATER' };
+  for (const [sport, savedKey, otherKey] of [
+    ['NHL', 'player_goals_ou', 'player_points_ou'],
+    ['NBA', 'player_points_ou', 'player_goals_ou'],
+  ] as const) {
+    const { repositories, value } = await storedGame(sport);
+    const skater = await repositories.participants.upsertByExternalId({
+      externalId: 'SKATER', displayName: 'Invented Skater', participantType: 'player', sport, league: sport, metadata: {},
+    });
+    await resolveAndInsertResults([finalResult([points])], repositories);
+    assert.equal(await value(savedKey, skater.id), 2, sport);
+    assert.equal(await value(otherKey, skater.id), undefined, sport);
+  }
+});
+
+test('NHL goals: a result already saved, under the old name or the new one, is never changed', async () => {
+  const goals = (score: number) =>
+    finalResult([{ ...totalScore(score), oddId: 'points-SKATER-game-ou-over', providerParticipantId: 'SKATER' }]);
+  const { repositories, event, value } = await storedGame('NHL');
+  const skater = await repositories.participants.upsertByExternalId({
+    externalId: 'SKATER', displayName: 'Invented Skater', participantType: 'player', sport: 'NHL', league: 'NHL', metadata: {},
+  });
+  await repositories.gradeResults.insert({
+    eventId: event.id, participantId: skater.id, marketKey: 'player_points_ou', actualValue: 1,
+    source: 'sgo', sourcedAt: '2026-12-20T23:00:00.000Z',
+  });
+  const sent: string[] = [];
+  const insertMany = repositories.gradeResults.insertMany.bind(repositories.gradeResults);
+  repositories.gradeResults.insertMany = async (rows, ...rest) => {
+    sent.push(...rows.map((row) => `${row.marketKey}=${row.actualValue}`));
+    return insertMany(rows, ...rest);
+  };
+  await resolveAndInsertResults([goals(2)], repositories);
+  await resolveAndInsertResults([goals(3)], repositories);
+  assert.deepEqual(sent, ['player_goals_ou=2'], 'one new row, and nothing sent for a saved result');
+  assert.equal(await value('player_points_ou', skater.id), 1, 'the row under the old name is unchanged');
+  assert.equal(await value('player_goals_ou', skater.id), 2, 'the first saved goals are kept');
+});
+
 test('WORK-2026121512: an NHL game without both scores is held', async () => {
   const oneSided = await storedGame('NHL');
   await resolveAndInsertResults([finalResult([totalScore(5)])], oneSided.repositories);

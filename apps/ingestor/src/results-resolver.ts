@@ -288,6 +288,14 @@ export const SGO_MARKET_KEY_TO_CANONICAL_ID: Record<string, string> = {
   'receiving_receptions-all-game-ou': 'player_receptions_ou',
 };
 
+/** In hockey, SGO's `points` is goals. Goals + assists is `goals+assists`. */
+function playerResultKey(sportId: string | null, baseMarketKey: string): string {
+  if (sportId === 'NHL' && baseMarketKey === 'points-all-game-ou') {
+    return 'player_goals_ou';
+  }
+  return SGO_MARKET_KEY_TO_CANONICAL_ID[baseMarketKey] ?? baseMarketKey;
+}
+
 export interface ResultsResolutionSummary {
   /** Finalized event-results SGO returned (the input set — already filtered to status.finalized upstream). */
   processedEvents: number;
@@ -803,8 +811,7 @@ export async function resolveAndInsertResults(
 
       addResult(
         participant.id,
-        SGO_MARKET_KEY_TO_CANONICAL_ID[scoredMarket.baseMarketKey] ??
-          scoredMarket.baseMarketKey,
+        playerResultKey(event.sport_id?.toUpperCase() ?? null, scoredMarket.baseMarketKey),
         scoredMarket.score,
         true,
       );

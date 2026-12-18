@@ -1158,6 +1158,7 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   'shots_onGoal-all-game-ou': 'player_shots_ou',
   'goalie_saves-all-game-ou': 'player_saves_ou',
   'blocks-all-game-ou': 'player_blocks_ou',
+  'goals-all-game-ou': 'player_goals_ou',
   // SGO batting/pitching underscore keys → player_ prefixed game_results keys
   batting_hits_ou: 'player_batting_hits_ou',
   batting_total_bases_ou: 'player_batting_total_bases_ou',
