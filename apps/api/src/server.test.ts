@@ -2185,6 +2185,16 @@ async function createSettledRecapPick(
     repositories,
   );
 
+  // A recap holds only picks delivered to a target whose switch is on.
+  const delivery = await repositories.outbox.enqueue({
+    pickId: created.pick.id,
+    target: 'discord:best-bets',
+    payload: {},
+    idempotencyKey: `delivery:${created.pick.id}`,
+  });
+  await repositories.outbox.markSent(delivery.id);
+  assert.ok(repositories.killSwitch);
+  await repositories.killSwitch.setKilled({ target: 'best-bets', killed: false, actor: 'test' });
   await repositories.settlements.record({
     pickId: created.pick.id,
     status: 'settled',

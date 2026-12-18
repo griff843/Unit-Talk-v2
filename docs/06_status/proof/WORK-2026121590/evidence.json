@@ -1,0 +1,98 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121590",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1964,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1964",
+  "sha_binding": {
+    "merge_sha": "fa81e9fbf40b6c1a9734e0a5b96bf479d742892c",
+    "verified_source_sha": "0d387f2ee096cd756cdfb9e089c1eb0bb353e545",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-17T16:58:20.620Z"
+  },
+  "source_sha256": {
+    ".env.example": "a26f9959082495c0184a19e7cab7d49685ec3dd15c293ae854238738b3d9a04b",
+    "apps/worker/src/index.ts": "c52a45a1e7a9d2708de98d4621bfbfdbcc6f01db86b24301f6669deeb8544266",
+    "apps/worker/src/pick-card-cases.ts": "0bca10c458fbb7666c4a2cf4c8b3cb5f681ca06afba20a46306ea9f7d8bc1a17",
+    "apps/worker/src/runner.ts": "142c8f4cae0050fc7ac5014d07d3fa5c4bc6496ddd24967847aa57f3d3f42317",
+    "packages/config/src/env.test.ts": "a6574b7f8063484b80c07f7722e6df16bb032f444aac4a4bac3f9429a63c71c0",
+    "packages/config/src/env.ts": "d0580f39d8cc29d70cbfc0c76786ca72e4ae83eddf5fb619d8cddbe321568101"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "0d387f2ee096cd756cdfb9e089c1eb0bb353e545",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50073074837",
+    "note": "verify passed in PR CI on 0d387f2ee. Focused tests, type-check and ESLint also passed locally on Linux. See verification.md.",
+    "focused_tests": [
+      {
+        "suite": "packages/config/src/env.test.ts",
+        "tests": 17,
+        "pass": 17,
+        "fail": 0
+      },
+      {
+        "suite": "apps/worker/src/worker-runtime.test.ts",
+        "tests": 139,
+        "pass": 139,
+        "fail": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "worker-tests-in-memory plus ci-ephemeral-db",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50073074837",
+    "fresh": {
+      "suites": 37,
+      "tests": 307,
+      "pass": 307
+    },
+    "upgrade": {
+      "suites": 37,
+      "tests": 307,
+      "pass": 307
+    },
+    "target": "worker tests with in-memory repositories and a Discord stand-in (verify job 154376315039), and the temporary loopback database on the GitHub runner (run 50073074837); not staging or production",
+    "queries": [
+      {
+        "target": "worker test, in-memory repositories, verify job 154376315039",
+        "query": "one worker cycle for the same official pick with the card step off and on, then compare the Discord requests, the post body, the receipt and the sent outbox row"
+      },
+      {
+        "target": "worker test, in-memory repositories, verify job 154376315039",
+        "query": "start the worker with cards off and check which modules load"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "worker test, in-memory repositories, verify job 154376315039",
+        "table": "discord message edits (stand-in)",
+        "filter": "one sent official pick, cards on",
+        "count": 1,
+        "status": "pass",
+        "source": "asserted by 'pick cards: the text post, receipt and row are the same with cards on and off' (ok 13 in verify)"
+      },
+      {
+        "target": "worker test, in-memory repositories, verify job 154376315039",
+        "table": "distribution_receipts and distribution_outbox (in-memory)",
+        "filter": "the receipt and sent row for that pick: type, channel, payload, status, error and attempts equal with cards on and off",
+        "count": 1,
+        "status": "pass",
+        "source": "asserted by the same test (ok 13 in verify)"
+      }
+    ]
+  },
+  "generated_at": "2026-12-17T14:29:44.903970Z"
+}

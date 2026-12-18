@@ -1,6 +1,7 @@
 import type { CachedArt } from './asset.js';
 import type { RightsPolicy, RightsStatus } from './art-rights.js';
 import type { LayoutBox } from './layout.js';
+import type { BrandedTeam } from './team-logos.js';
 export interface Team {
   id: string;
   abbreviation: string;
@@ -108,4 +109,25 @@ export interface Card {
   boxes: readonly LayoutBox[];
   templateId: string;
   templateVersion: string;
+}
+/** Everything the official pick card shows. Values come from the queued pick, teams from the checked list. */
+export interface OfficialPickView {
+  league: string;
+  market: 'moneyline' | 'spread' | 'game-total' | 'team-total' | 'player-prop';
+  /** Such as "1st half". Absent for the full game. */
+  period?: string;
+  /** The saved team or player name. Shown when the team is not known by id, and always for a player. */
+  name: string;
+  side?: 'over' | 'under';
+  line?: number;
+  stat?: string;
+  odds: number;
+  stakeUnits: number;
+  capper: string;
+  /** The picked team, or the player's team. Set only when it is known by id. */
+  team?: BrandedTeam;
+  away?: BrandedTeam;
+  home?: BrandedTeam;
+  /** The saved matchup text, used only when the teams are not known. */
+  matchup?: string;
 }

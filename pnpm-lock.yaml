@@ -104,6 +104,9 @@ importers:
       '@unit-talk/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@unit-talk/presentation-cards':
+        specifier: workspace:*
+        version: link:../../packages/presentation-cards
       '@unit-talk/verification':
         specifier: workspace:*
         version: link:../../packages/verification
@@ -372,6 +375,9 @@ importers:
       '@unit-talk/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@unit-talk/presentation-cards':
+        specifier: workspace:*
+        version: link:../../packages/presentation-cards
 
   packages/alert-runtime:
     dependencies:

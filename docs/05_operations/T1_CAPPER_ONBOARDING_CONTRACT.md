@@ -89,6 +89,8 @@ You've been added as a Unit Talk Capper. Here's what you need to know to get sta
 
 ## 6. Out of Scope
 
+Out of scope for the welcome message (UTV2-56). The wider capper program is in section 8.
+
 - DM welcome sequence
 - Role assignment from the bot
 - `/capper-onboard` command (not needed — event-driven)
@@ -111,3 +113,36 @@ You've been added as a Unit Talk Capper. Here's what you need to know to get sta
   - capper role added → embed posted to correct channel
   - non-capper role change → no-op
   - channel fetch failure → logged and swallowed, no crash
+
+---
+
+## 8. Capper program — founder direction, 2026-12-16
+
+From GitHub issue #1747. It takes effect when Griff approves this merge. **Nothing in this section is built.**
+The steps are Griff's decisions; the details in the second column are **proposed**.
+Griff decides who joins, agreements, pay and payout rules. No figures belong in this public repository.
+
+| Step | Requirement (proposed detail) |
+|---|---|
+| Apply | A person applies and gives their past record |
+| Verify | Performance is checked against evidence, with losses, sample size and dates. A screenshot of wins is not evidence |
+| Probation | A trial period with Track Only picks and real grading. Griff decides the length and the result |
+| Active | Publishes directly through Smart Form. Has a profile, a picks thread and a Q&A thread |
+| Show host | Selected cappers host regular live sessions, as capacity allows |
+| Review | A long period without value is reviewed. An ordinary losing streak is not punished |
+| Leave | Delivery is switched off. The full record stays, losses included |
+
+**What the records must support.** Pay is meant to be a mix, with the aim of a sustainable full-time living.
+Keep evidence a person can check for:
+
+- members gained and kept, from Whop's own referral record
+- quality of analysis
+- reliability
+- contribution to the community
+
+**Never** reward only the number of picks or short-term wins.
+
+**Not now:** automatic payouts, or any calculation of what someone is owed.
+
+**Keep every record.** Official, free, Track Only, test, historical and model-shadow picks are all kept, each
+in its own labelled group, with corrections and losses.

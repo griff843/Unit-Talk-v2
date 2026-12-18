@@ -1,0 +1,131 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121592",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1961,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1961",
+  "sha_binding": {
+    "merge_sha": "bba61924e7f88688910bdc86f95a9e7819553028",
+    "verified_source_sha": "201394813ddbced4609bbee8b9779848f571afaf",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-17T12:28:55.848Z"
+  },
+  "source_sha256": {
+    "Dockerfile": "03e26ac4d11388abf36a69b39069e4d6bb7749e502c07eb56065da25018c1ab8",
+    "apps/api/package.json": "7beb47bb5636bf2de2119daa13d5b0f07dc05c41697b72e403dd292b09f67209",
+    "apps/api/src/recap-card-cases.ts": "2d48dda4b2ed39cb97e6e7199cb3cfab57e620a502327d5d74b4aa137551eb59",
+    "apps/api/src/recap-card-step.ts": "77e3a36f460c036bf84fa5f08b4ad5b6bad778d282b4152152cc0ea792de4483",
+    "apps/api/src/recap-service.test.ts": "12466a60d24facc777c3b0d19a0c16f4b1bde301a0d2923d674e5b016d4f3b0e",
+    "apps/api/src/recap-service.ts": "9b50ca9b2a9a4778ce5ebebdc1aa6ee56040d4323db2b1b152c0490fc9ffaee4",
+    "apps/api/src/routes/kill-switch.ts": "7874fd7fc836cc03b9afb058bc8de5f9b9cd1dca57a350d6168b42e66462dbec",
+    "apps/api/tsconfig.json": "31ab91d2481957b6dffada0ae75911a26f07d525f9d4b38acae2d49948d8d9c2",
+    "docs/05_operations/RECAP_CONTRACT.md": "58430bbd0bf911cad3281680a606b3a2f74df728ed63de9fe4e90ab2cfafb1d6",
+    "packages/presentation-cards/src/index.ts": "68395624ed90f9fae6d930245be389f1cc96dee954de858734c76e41cc945081",
+    "packages/presentation-cards/src/official-pick.ts": "8dad20ded9678e4c8462e084d1a5fac80163a556b5b7055f4937b4908bfc7b0c",
+    "packages/presentation-cards/src/pick-facts.test.ts": "0f9f0cf0bd8d67e8c721f5e0635c9d5ef06fb50e91715b6314890eda6fadb321",
+    "packages/presentation-cards/src/pick-facts.ts": "3fc39e0e480d95a10c7087cf6a4ad1e33452f8023f6bdedb3001a742c33e7315",
+    "packages/presentation-cards/src/recap-cards.test.ts": "83ac705d0aa5daad997a1456543b91fafe2d6cfb369b324ac80703df4d6254ff",
+    "packages/presentation-cards/src/recap-cards.ts": "a215351bed38c4edb532994caba749017d7a0fadbe0b077c8c1150b667b6c0d6",
+    "pnpm-lock.yaml": "7cb4a703cad7de88980fc4f7ede19b4b15c5251f364514906149560f4d12e659"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "201394813ddbced4609bbee8b9779848f571afaf",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50038680422",
+    "note": "verify job 154257706017 passed on 201394813, and its log shows the five new tests ok. Focused tests, type-check and ESLint also passed locally on Linux. See verification.md.",
+    "focused_tests": [
+      {
+        "suite": "packages/presentation-cards/src/recap-cards.test.ts",
+        "tests": 6,
+        "pass": 6,
+        "fail": 0
+      },
+      {
+        "suite": "apps/api/src/recap-service.test.ts",
+        "tests": 114,
+        "pass": 114,
+        "fail": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "built-image-container-check plus ci-ephemeral-db",
+    "claimed": true,
+    "container_check_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50031328384",
+    "container_check_artifact_id": 17106388409,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50038680422",
+    "fresh": {
+      "suites": 37,
+      "tests": 305,
+      "pass": 305
+    },
+    "upgrade": {
+      "suites": 37,
+      "tests": 305,
+      "pass": 305
+    },
+    "target": "the built API image on a GitHub runner with in-memory data and a stand-in for Discord on a network with no way out (run 50031328384), and the temporary loopback database on the GitHub runner (run 50038680422); not staging or production",
+    "note": "The container check ran on run 3's branch tip 0553262ee. Against it, this head differs only in two test files, so every measured file is byte-identical.",
+    "queries": [
+      {
+        "target": "built API image, in-memory data, run 50031328384",
+        "query": "postRecapSummary for the daily window with the recap-cards switch released, 10 fresh starts (on-1 to on-10)"
+      },
+      {
+        "target": "built API image, in-memory data, run 50031328384",
+        "query": "postRecapSummary 20 times in one process with the switch released (growth)"
+      },
+      {
+        "target": "built API image, in-memory data, run 50031328384",
+        "query": "postRecapSummary with no recap-cards switch row (off-post)"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "built API image, in-memory data, run 50031328384",
+        "table": "picks",
+        "filter": "settled picks in the recap window",
+        "count": 90,
+        "status": "pass",
+        "source": "run 3 log line: recap picks 90 cappers 9"
+      },
+      {
+        "target": "built API image, in-memory data, run 50031328384",
+        "table": "discord messages posted (stand-in)",
+        "filter": "one recap, on-1",
+        "count": 3,
+        "status": "pass",
+        "source": "run 3 log, on-1 RECAP line: posted 3, event recap-cards.added, images 10"
+      },
+      {
+        "target": "built API image, in-memory data, run 50031328384",
+        "table": "card images added by the edit",
+        "filter": "one recap, on-1",
+        "count": 10,
+        "status": "pass",
+        "source": "run 3 log, on-1 RECAP line"
+      },
+      {
+        "target": "built API image, in-memory data, run 50031328384",
+        "table": "card images added by the edit",
+        "filter": "switch row missing, off-post",
+        "count": 0,
+        "status": "pass",
+        "source": "run 3 log, off-post RECAP line: posted 3, images 0, imageLibrary false"
+      }
+    ]
+  },
+  "generated_at": "2026-12-17T11:23:31.331438Z"
+}

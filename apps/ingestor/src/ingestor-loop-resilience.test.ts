@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 import { runIngestorCycles } from './ingestor-runner.js';
+import { RawPayloadCollector } from './raw-payload-collector.js';
 import { shouldWatchdogForceExit, type IngestorLoopProgress } from './heartbeat.js';
 
 /*
@@ -17,8 +18,8 @@ import { shouldWatchdogForceExit, type IngestorLoopProgress } from './heartbeat.
  *       iteration closed, emits telemetry, and continues to the next poll;
  *   (2) the per-cycle heartbeat advances every iteration (consumed by the
  *       watchdog + healthcheck);
- *   (3) a timed-out league held past the re-admission bound is re-admitted to the
- *       rotation rather than dropped forever.
+ *   (3) a timed-out league is never overlapped: it is skipped until its work stops,
+ *       and a person is told while it has not. (WORK-2026121527, replaced re-admission)
  */
 
 const API_KEY = 'test-sgo-key';
@@ -31,10 +32,31 @@ const emptyOdds = () =>
 
 const allEmptyFetch: typeof fetch = (() => Promise.resolve(emptyOdds())) as typeof fetch;
 
-/** Hangs forever and IGNORES the abort signal — models a non-abortable DB stall. */
-function unabortableHangingFetch(): typeof fetch {
-  return (() => new Promise<Response>(() => {})) as typeof fetch;
-}
+/** One game with a moneyline, so there are two offers to save (consensus and one book). */
+const twoPriceGame: typeof fetch = (async () =>
+  new Response(
+    JSON.stringify({
+      data: [
+        {
+          eventID: 'G1',
+          leagueID: 'MLB',
+          sportID: 'BASEBALL',
+          status: { startsAt: new Date(Date.now() + 3_600_000).toISOString() },
+          odds: Object.fromEntries(
+            (['home', 'away'] as const).map((side) => [
+              `points-${side}-game-ml-${side}`,
+              {
+                oddID: `points-${side}-game-ml-${side}`,
+                bookOdds: '-110',
+                byBookmaker: { draftkings: { odds: '-112', available: true } },
+              },
+            ]),
+          ),
+        },
+      ],
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )) as typeof fetch;
 
 function mlbHangsOthersEmpty(hang: typeof fetch): typeof fetch {
   return ((url: string | URL | Request, init?: RequestInit) => {
@@ -43,6 +65,18 @@ function mlbHangsOthersEmpty(hang: typeof fetch): typeof fetch {
     return Promise.resolve(emptyOdds());
   }) as typeof fetch;
 }
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { after } from 'node:test';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 test('FIX #1: a transient cycle-level DB failure does not kill the daemon loop (UTV2-1284)', async () => {
   const repositories = createInMemoryIngestorRepositoryBundle();
@@ -107,39 +141,179 @@ test('FIX #1: the heartbeat hook throwing never breaks the loop (UTV2-1284)', as
   assert.ok(calls >= 2, `progress hook was invoked each cycle despite throwing; got ${calls}`);
 });
 
-test('FIX #3: a timed-out league held past the re-admission bound is re-admitted (UTV2-1284)', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+test('WORK-2026121527: a cycle that never stops is reported again and again, and never overlapped', async () => {
   const warnings: string[] = [];
+  const alerts: string[] = [];
   let clock = 0;
+  let mlbRequests = 0;
 
   await runIngestorCycles({
-    repositories,
+    repositories: createInMemoryIngestorRepositoryBundle(),
     leagues: ['MLB', 'NBA'],
     apiKey: API_KEY,
-    maxCycles: 3,
+    maxCycles: 7,
     skipResults: true,
-    leagueTimeoutMs: 200,
-    leagueReadmitMs: 300, // re-admit once MLB has been held > 300ms (injected clock)
+    leagueTimeoutMs: 50,
+    leagueStuckAlertMs: 300,
     now: () => clock,
     sleep: async () => {
       clock += 200; // each inter-cycle sleep advances the injected clock by 200ms
     },
-    // MLB hangs unabortably → its singleton is held (orphaned work never settles).
-    fetchImpl: mlbHangsOthersEmpty(unabortableHangingFetch()),
+    fetchImpl: mlbHangsOthersEmpty((() => {
+      mlbRequests += 1;
+      return new Promise<Response>(() => {});
+    }) as typeof fetch),
+    onStalenessAlert: async (message) => {
+      alerts.push(message);
+    },
     logger: { warn: (m?: unknown) => warnings.push(String(m)), info: () => {} },
   });
 
-  // Cycle 1: MLB marked in-flight at clock=0, times out, held.
-  // Cycle 2: clock=200, held 200ms < 300ms bound → SKIP.
-  // Cycle 3: clock=400, held 400ms > 300ms bound → RE-ADMIT (not skipped forever).
-  assert.ok(
-    warnings.some((w) => w.includes('league=MLB') && w.includes('SKIP')),
-    `expected an MLB singleton SKIP while within the bound; got: ${warnings.join(' | ')}`,
-  );
-  assert.ok(
-    warnings.some((w) => w.includes('league=MLB') && w.includes('RE-ADMIT') && w.includes('UTV2-1284')),
-    `expected MLB to be re-admitted past the bound; got: ${warnings.join(' | ')}`,
-  );
+  assert.equal(mlbRequests, 1, 'no second MLB cycle starts while the first is running');
+  assert.equal(warnings.filter((w) => w.includes('league=MLB SKIP')).length, 6);
+  // Held 200, 400, 600, 800, 1000 and 1200 ms: alerts at 400, 800 and 1200.
+  const stuck = alerts.filter((a) => a.includes('league=MLB STUCK'));
+  assert.equal(stuck.length, 3, stuck.join(' | '));
+  assert.match(stuck[0]!, /No MLB odds or results are being collected/);
+});
+
+test('WORK-2026121527: slow cycles that stay inside their time are never reported as stuck', async () => {
+  const messages: string[] = [];
+  let clock = 0;
+  let requests = 0;
+  await runIngestorCycles({
+    repositories: createInMemoryIngestorRepositoryBundle(),
+    leagues: ['NBA', 'NHL', 'NFL'],
+    apiKey: API_KEY,
+    maxCycles: 4,
+    skipResults: true,
+    leagueTimeoutMs: 240_000,
+    now: () => clock,
+    sleep: async () => {
+      clock += 300_000;
+    },
+    // Every request takes 230 of the 240 seconds, so each cycle runs far past the 480-second limit.
+    fetchImpl: (async () => {
+      requests += 1;
+      clock += 230_000;
+      return emptyOdds();
+    }) as typeof fetch,
+    onStalenessAlert: async (message) => {
+      messages.push(message);
+    },
+    logger: { warn: (message?: unknown) => messages.push(String(message)), info: () => {} },
+  });
+  assert.ok(requests >= 12, 'every league ran in every cycle');
+  assert.deepEqual(messages.filter((m) => /STUCK|SKIP|TIMEOUT/.test(m)), []);
+});
+
+test('WORK-2026121527: a timed-out cycle stops saving, and the league runs again once it has', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const snapshots = new Set<string>();
+  let running = 0;
+  let overlapped = false;
+  let release: (() => void) | undefined;
+  let saves = 0;
+  repositories.providerOffers.upsertBatch = async (offers) => {
+    running += 1;
+    overlapped ||= running > 1;
+    saves += 1;
+    snapshots.add(offers[0]!.snapshotAt);
+    await new Promise<void>((resolve) => {
+      release = resolve;
+      if (saves > 1) resolve();
+    });
+    running -= 1;
+    return { insertedCount: offers.length, updatedCount: 0, totalProcessed: offers.length, historyCount: offers.length };
+  };
+  let cycles = 0;
+  await runIngestorCycles({
+    repositories,
+    leagues: ['MLB'],
+    apiKey: API_KEY,
+    maxCycles: 3,
+    skipResults: true,
+    leagueTimeoutMs: 1_000,
+    providerDbWritePolicy: {
+      statementTimeoutMs: 1_000, lockTimeoutMs: 1_000, maxBatchSize: 1,
+      mergeChunkSize: 1, retryMaxAttempts: 1, retryBackoffMs: 0,
+    },
+    sleep: async () => {
+      cycles += 1;
+      if (cycles === 2) {
+        assert.equal(saves, 1, 'cycle 2 was skipped and the stalled cycle saved nothing more');
+        release?.();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(saves, 1, 'the timed-out cycle stopped instead of saving the rest');
+      }
+    },
+    fetchImpl: twoPriceGame,
+    logger: { warn: () => {}, info: () => {} },
+  });
+  assert.equal(overlapped, false);
+  assert.equal(snapshots.size, 2, 'cycles 1 and 3 saved');
+  assert.ok(saves >= 3, `cycle 3 saved every price; got ${saves}`);
+});
+
+test('WORK-2026121527: the results retry of a league waits for its timed-out cycle', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const startsAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  await repositories.events.upsertByExternalId({
+    externalId: 'LIVE_1',
+    sportId: 'MLB',
+    eventName: 'Visitors vs. Hosts',
+    eventDate: startsAt.slice(0, 10),
+    status: 'in_progress',
+    metadata: { starts_at: startsAt },
+  });
+  const warnings: string[] = [];
+  const requests: string[] = [];
+  await runIngestorCycles({
+    repositories,
+    leagues: ['MLB'],
+    apiKey: API_KEY,
+    maxCycles: 1,
+    leagueTimeoutMs: 50,
+    sleep: async () => {},
+    fetchImpl: ((url: string | URL | Request) => {
+      requests.push(String(url));
+      return new Promise<Response>(() => {});
+    }) as typeof fetch,
+    logger: { warn: (m?: unknown) => warnings.push(String(m)), info: () => {} },
+  });
+  assert.equal(requests.length, 1, requests.join(' | '));
+  assert.ok(warnings.some((w) => w.includes('finalized-repoll league=MLB SKIP')));
+});
+
+test('WORK-2026121527: a results retry that times out holds its league until it stops', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const startsAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  await repositories.events.upsertByExternalId({
+    externalId: 'LIVE_1',
+    sportId: 'MLB',
+    eventName: 'Visitors vs. Hosts',
+    eventDate: startsAt.slice(0, 10),
+    status: 'in_progress',
+    metadata: { starts_at: startsAt },
+  });
+  const warnings: string[] = [];
+  let retries = 0;
+  await runIngestorCycles({
+    repositories,
+    leagues: ['MLB'],
+    apiKey: API_KEY,
+    maxCycles: 2,
+    leagueTimeoutMs: 1_000,
+    sleep: async () => {},
+    fetchImpl: ((url: string | URL | Request) => {
+      if (!new URL(String(url)).searchParams.has('eventID')) return Promise.resolve(emptyOdds());
+      retries += 1;
+      return new Promise<Response>(() => {});
+    }) as typeof fetch,
+    logger: { warn: (m?: unknown) => warnings.push(String(m)), info: () => {} },
+  });
+  assert.equal(retries, 1);
+  assert.ok(warnings.some((w) => w.includes('cycle=2 league=MLB SKIP')), warnings.join(' | '));
 });
 
 /*
@@ -262,4 +436,114 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
     }) as unknown as typeof fetch,
   });
   assert.deepEqual([...new Set(retried)].sort(), ['evt-in-progress', 'evt-postponed', 'evt-scheduled']);
+});
+
+// The missing-odds monitor (WORK-2026121524) reads these fields from the `ingestor.cycle` rows.
+// A missing count would look like a good cycle to it.
+
+const oddsThenNoResults = (async (url: string | URL | Request) =>
+  String(url).includes('finalized=true') ? emptyOdds() : twoPriceGame(url)) as typeof fetch;
+
+test('WORK-2026121527: a finished cycle records its games and every price it brought, new or not', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  repositories.providerOffers.upsertBatch = async (offers) => ({
+    insertedCount: 0,
+    updatedCount: offers.length,
+    totalProcessed: offers.length,
+    historyCount: offers.length,
+  });
+  await runIngestorCycles({
+    repositories,
+    leagues: ['MLB'],
+    apiKey: API_KEY,
+    maxCycles: 2,
+    sleep: async () => {},
+    fetchImpl: oddsThenNoResults,
+    logger: { warn: () => {}, info: () => {} },
+  });
+  const cycles = await repositories.runs.listByType('ingestor.cycle', 10);
+  assert.equal(cycles.length, 2);
+  for (const cycle of cycles) {
+    const details = cycle.details as Record<string, unknown>;
+    assert.equal(cycle.status, 'succeeded');
+    assert.equal(details['eventsCount'], 1);
+    // Two prices, each brought once for either side.
+    assert.equal(details['normalizedCount'], 4, 'every price, although none was new');
+    assert.equal(details['insertedCount'], 0);
+  }
+});
+
+test('WORK-2026121527: a cycle that timed out never records success, even during its last step', async (t) => {
+  const { discardSpool } = RawPayloadCollector.prototype;
+  t.after(() => {
+    RawPayloadCollector.prototype.discardSpool = discardSpool;
+  });
+  for (const slowStep of [
+    'saving prices', 'storing the results reply', 'removing disk copies', 'recording success',
+  ] as const) {
+    const repositories = createInMemoryIngestorRepositoryBundle();
+    let release!: () => void;
+    const timedOut = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reached = false;
+    const { upsertBatch } = repositories.providerOffers;
+    repositories.providerOffers.upsertBatch = async (offers) => {
+      if (slowStep === 'saving prices') {
+        reached = true;
+        await timedOut;
+      }
+      return upsertBatch.call(repositories.providerOffers, offers);
+    };
+    const { insert } = repositories.rawPayloads;
+    repositories.rawPayloads.insert = async (row) => {
+      if (slowStep === 'storing the results reply' && row.kind === 'results') {
+        reached = true;
+        await timedOut;
+      }
+      return insert.call(repositories.rawPayloads, row);
+    };
+    RawPayloadCollector.prototype.discardSpool = async function () {
+      if (slowStep === 'removing disk copies') {
+        reached = true;
+        await timedOut;
+      }
+      return discardSpool.call(this);
+    };
+    const recordingSuccess = slowStep === 'recording success';
+    const written: string[] = [];
+    const { completeRun } = repositories.runs;
+    repositories.runs.completeRun = async (input) => {
+      written.push(input.status);
+      // The record is stored, but its answer arrives after the deadline.
+      const stored = await completeRun.call(repositories.runs, input);
+      if (recordingSuccess && input.status === 'succeeded') {
+        reached = true;
+        await timedOut;
+      }
+      return stored;
+    };
+    await runIngestorCycles({
+      repositories,
+      leagues: ['MLB'],
+      apiKey: API_KEY,
+      maxCycles: 1,
+      leagueTimeoutMs: 2_000,
+      sleep: async () => {},
+      fetchImpl: oddsThenNoResults,
+      logger: { warn: () => {}, info: () => {} },
+    });
+    assert.ok(reached, slowStep);
+    // The step ends only now that the cycle has timed out. Then wait for its record to close.
+    release();
+    const readCycle = async () => (await repositories.runs.listByType('ingestor.cycle', 10))[0];
+    let cycle = await readCycle();
+    for (let wait = 0; cycle!.status !== 'failed' && wait < 250; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      cycle = await readCycle();
+    }
+    assert.equal(cycle!.status, 'failed', slowStep);
+    // Only a record already on its way may say so, and then it is corrected.
+    assert.deepEqual(written, recordingSuccess ? ['succeeded', 'failed'] : ['failed'], slowStep);
+  }
 });

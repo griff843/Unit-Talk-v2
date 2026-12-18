@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
   DEFAULT_HEARTBEAT_MAX_AGE_MS,
@@ -108,6 +113,70 @@ test('runHealthcheck exits 0 on a fresh heartbeat and 1 when stale (process aliv
     assert.equal(stale.code, 1);
     assert.ok(stale.message.includes('UNHEALTHY'));
   } finally {
+    cleanup();
+  }
+});
+
+// WORK-2026121551: switched off, the process used to end at once and Docker
+// restarted it forever. It now stays up, idle, with a truthful healthcheck.
+test('a switched-off ingestor stays up, keeps its heartbeat fresh and calls nothing', async () => {
+  const { file, cleanup } = tempHeartbeatFile();
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    calls.push(`${req.method} ${req.url}`);
+    res.writeHead(500).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const env = {
+    PATH: process.env['PATH'],
+    HOME: process.env['HOME'],
+    UNIT_TALK_APP_ENV: 'local',
+    UNIT_TALK_INGESTOR_AUTORUN: 'false',
+    UNIT_TALK_INGESTOR_HEARTBEAT_FILE: file,
+    UNIT_TALK_INGESTOR_HEARTBEAT_MAX_AGE_MS: '3000',
+    SUPABASE_URL: base,
+    SUPABASE_ANON_KEY: 'test-anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+    SGO_API_KEY: 'test-sgo-key',
+    UNIT_TALK_OPS_ALERT_WEBHOOK_URL: `${base}/alert`,
+    HTTPS_PROXY: base,
+  } as NodeJS.ProcessEnv;
+  const child = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('./index.ts', import.meta.url))], {
+    cwd: resolve(fileURLToPath(new URL('../../../', import.meta.url))),
+    env,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += String(chunk)));
+  try {
+    const deadline = Date.now() + 30_000;
+    while (readHeartbeat(file) === null && child.exitCode === null && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const first = readHeartbeat(file);
+    assert.equal(first?.phase, 'parked', `no parked heartbeat; exit=${child.exitCode} ${stderr.slice(-400)}`);
+    assert.equal(first?.pid, child.pid);
+    await new Promise((done) => setTimeout(done, 4500));
+    assert.equal(child.exitCode, null, 'the switched-off ingestor ended by itself');
+    assert.ok(readHeartbeat(file)!.ts > first!.ts, 'the heartbeat was written once and never again');
+    assert.equal(runHealthcheck(env).code, 0);
+    assert.deepEqual(calls, [], 'a switched-off ingestor must call no database and no provider');
+
+    // A hang must still show: freeze the process and its file goes stale.
+    if (process.platform !== 'win32') {
+      child.kill('SIGSTOP');
+      await new Promise((done) => setTimeout(done, 3500));
+      assert.equal(runHealthcheck(env).code, 1, 'a hung parked ingestor must read unhealthy');
+      child.kill('SIGCONT');
+    }
+  } finally {
+    const gone = child.exitCode === null && child.signalCode === null ? once(child, 'exit') : null;
+    child.kill('SIGKILL');
+    await gone;
+    server.closeAllConnections();
+    server.close();
     cleanup();
   }
 });

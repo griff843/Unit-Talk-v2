@@ -84,10 +84,13 @@ test('recap pages retain every loss and retry only unsent pages after a delivery
   }
 });
 import test from 'node:test';
+import './recap-card-cases.js';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import { processSubmission } from './submission-service.js';
+import { transitionPickLifecycle } from './lifecycle-service.js';
+import { recordPickSettlement } from './settlement-service.js';
 import {
   buildRecapEmbed,
   computeRecapSummary,
@@ -97,6 +100,7 @@ import {
   easternWallTimeToUtc,
   type RecapPeriod,
 } from './recap-service.js';
+import { readReplacedResult } from './settlement-correction.js';
 import {
   checkForMissedRecapsForTests,
   checkAndPostRecapsForTests,
@@ -135,9 +139,10 @@ test('getRecapWindow returns the previous Monday 11:00 ET to this Monday 11:00 E
 
 test('shouldPostRecap: a Monday carries the daily at 11:00 ET and the weekly at 18:00 ET, never combined', () => {
   resetRecapSchedulerStateForTests();
-  // 2026-06-01 is the first Monday of June (EDT): daily + monthly at 11:00, weekly at 18:00.
-  assert.deepEqual(shouldPostRecap(new Date('2026-06-01T15:00:00.000Z')), ['daily', 'monthly']);
+  // 2026-06-01 is the first Monday of June (EDT): daily 11:00, weekly 18:00, monthly 20:00.
+  assert.deepEqual(shouldPostRecap(new Date('2026-06-01T15:00:00.000Z')), ['daily']);
   assert.deepEqual(shouldPostRecap(new Date('2026-06-01T22:00:00.000Z')), ['weekly']);
+  assert.deepEqual(shouldPostRecap(new Date('2026-06-02T00:00:00.000Z')), ['monthly']);
   assert.deepEqual(shouldPostRecap(new Date('2026-06-08T15:00:00.000Z')), ['daily']);
   assert.deepEqual(shouldPostRecap(new Date('2026-06-08T22:00:00.000Z')), ['weekly']);
   assert.deepEqual(shouldPostRecap(new Date('2026-06-09T15:00:00.000Z')), ['daily']);
@@ -513,9 +518,7 @@ test('postRecapSummary defaults recap posts to discord:recaps', async () => {
       'https://discord.com/api/v10/channels/1300411261854547968/messages',
     );
     assert.ok(result.ok);
-    const recapOutboxRows = await repositories.outbox.listByPickId(
-      result.summary.topPlay.pickId,
-    );
+    const recapOutboxRows = await recapRows(repositories, result.summary.topPlay.pickId);
     assert.equal(recapOutboxRows.length, 1);
     assert.equal(recapOutboxRows[0]?.target, 'discord:recaps');
     assert.equal(recapOutboxRows[0]?.status, 'sent');
@@ -616,7 +619,7 @@ test('postRecapSummary dry run computes recap without posting to Discord', async
     assert.equal(result.ok ? result.postsCount : null, 0);
     assert.equal(result.ok ? result.dryRun : null, true);
     assert.equal(fetchCalled, false);
-    const recapOutboxRows = await repositories.outbox.listByPickId(pickId);
+    const recapOutboxRows = await recapRows(repositories, pickId);
     assert.equal(recapOutboxRows.length, 0);
   } finally {
     if (previousDryRun === undefined) {
@@ -680,12 +683,12 @@ test('postRecapSummary does not enqueue a recap whose topPlay comes from an evid
     assert.equal(result.summary.topPlay.selection, 'Public Over 7.5');
 
     const publicOutboxRows =
-      await repositories.outbox.listByPickId(publicPickId);
+      await recapRows(repositories, publicPickId);
     assert.equal(publicOutboxRows.length, 1);
     assert.equal(publicOutboxRows[0]?.target, 'discord:recaps');
 
     const evidenceOutboxRows =
-      await repositories.outbox.listByPickId(evidencePickId);
+      await recapRows(repositories, evidencePickId);
     assert.equal(evidenceOutboxRows.length, 0);
   } finally {
     if (previousToken === undefined) {
@@ -1127,6 +1130,51 @@ test('computeRecapSummary uses batched pick lookup instead of N+1 queries', asyn
   );
 });
 
+/**
+ * A recap holds only picks that were delivered to a target whose switch is on. These
+ * fixtures go to best-bets with its switch on, so they do not depend on the human-capper
+ * switches; an authorized pick goes to official-picks, whose switches each test sets.
+ */
+async function deliverForRecap(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  pickId: string,
+  target = 'discord:best-bets',
+) {
+  const row = await repositories.outbox.enqueue({
+    pickId,
+    target,
+    payload: {},
+    idempotencyKey: `delivery:${pickId}:${target}`,
+  });
+  await repositories.outbox.markSent(row.id);
+  if (target === 'discord:best-bets') {
+    await repositories.killSwitch!.setKilled({ target: 'best-bets', killed: false, actor: 'test' });
+  }
+}
+
+/** Only the rows a recap filed, not the pick's own delivery. */
+async function recapRows(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  pickId: string,
+) {
+  return (await repositories.outbox.listByPickId(pickId)).filter((row) =>
+    row.idempotency_key?.startsWith('recap:'),
+  );
+}
+
+function changeMetadata(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  pickId: string,
+  extra: Record<string, unknown>,
+) {
+  const { picks } = repositories.picks as unknown as {
+    picks: Map<string, { metadata: Record<string, unknown> }>;
+  };
+  const pick = picks.get(pickId);
+  assert.ok(pick);
+  picks.set(pickId, { ...pick, metadata: { ...pick.metadata, ...extra } });
+}
+
 async function createSettledPick(
   repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
   input: {
@@ -1152,13 +1200,17 @@ async function createSettledPick(
       submittedBy: input.submittedBy,
       metadata: {
         submittedBy: input.submittedBy,
-        ...(input.trackOnly ? { distributionMode: 'track-only' } : {}),
         ...(input.audience === undefined ? {} : { deliveryAuthorization: { audience: input.audience } }),
       },
     },
     repositories,
   );
 
+  await deliverForRecap(repositories, created.pick.id);
+  if (input.trackOnly) {
+    // Set afterwards: the outbox refuses to deliver a pick that is already Track Only.
+    changeMetadata(repositories, created.pick.id, { distributionMode: 'track-only' });
+  }
   await repositories.settlements.record({
     pickId: created.pick.id,
     status: 'settled',
@@ -1326,7 +1378,7 @@ test('mutation control: removing RECAP_TRACK_ONLY_EXCLUSION_GUARD makes a Track 
  *
  *   daily   posts 11:00 ET every day        window [prev day 11:00 ET, today 11:00 ET)
  *   weekly  posts Monday 18:00 ET           window [prev Mon 11:00 ET, this Mon 11:00 ET)
- *   monthly posts 11:00 ET on the 1st       window [prev 1st 11:00 ET, this 1st 11:00 ET)
+ *   monthly posts 20:00 ET on the 1st       window [prev 1st 11:00 ET, this 1st 11:00 ET)
  *
  * EST = UTC-5 (11:00 ET = 16:00Z, 18:00 ET = 23:00Z).
  * EDT = UTC-4 (11:00 ET = 15:00Z, 18:00 ET = 22:00Z).
@@ -1387,6 +1439,11 @@ async function settle(
     },
     repositories,
   );
+  await deliverForRecap(
+    repositories,
+    created.pick.id,
+    extraMetadata['deliveryAuthorization'] ? 'discord:official-picks' : undefined,
+  );
   await repositories.settlements.record({
     pickId: created.pick.id,
     status: 'settled',
@@ -1423,10 +1480,10 @@ async function runTicks(repositories: Repositories, from: string, to: string) {
 // Post slots
 // ---------------------------------------------------------------------------
 
-test('post-time constants: daily 11:00 ET, weekly Monday 18:00 ET, monthly 11:00 ET', () => {
+test('post-time constants: daily 11:00 ET, weekly Monday 18:00 ET, monthly 20:00 ET', () => {
   assert.equal(RECAP_DAILY_POST_HOUR_ET, 11);
   assert.equal(RECAP_WEEKLY_POST_HOUR_ET, 18);
-  assert.equal(RECAP_MONTHLY_POST_HOUR_ET, 11);
+  assert.equal(RECAP_MONTHLY_POST_HOUR_ET, 20);
 });
 
 test('EST: the daily slot is 16:00Z (11:00 EST); 15:00Z and 17:00Z post nothing', () => {
@@ -1452,22 +1509,25 @@ test('Monday: the daily posts at 11:00 ET and the weekly separately at 18:00 ET'
   assert.deepEqual(detectDueRecapPeriods(at('2026-12-15T23:00:00.000Z')), []);
 });
 
-test('first Monday of a month: daily + monthly at 11:00 ET and weekly at 18:00 ET, no combined post', () => {
+test('first Monday of a month: daily at 11:00, weekly at 18:00 and monthly at 20:00 ET, no combined post', () => {
   // 2027-02-01 is a Monday and the 1st (EST).
-  assert.deepEqual(detectDueRecapPeriods(at('2027-02-01T16:00:00.000Z')), ['daily', 'monthly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-02-01T16:00:00.000Z')), ['daily']);
   assert.deepEqual(detectDueRecapPeriods(at('2027-02-01T23:00:00.000Z')), ['weekly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-02-02T01:00:00.000Z')), ['monthly']);
 });
 
 test('1st of the month: the daily still posts, and the monthly posts as its own recap', () => {
   // 2027-01-01 is a Friday (EST).
-  assert.deepEqual(detectDueRecapPeriods(at('2027-01-01T16:00:00.000Z')), ['daily', 'monthly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-01-01T16:00:00.000Z')), ['daily']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-01-02T01:00:00.000Z')), ['monthly']);
 
   assert.deepEqual(getRecapWindow('daily', at('2027-01-01T16:00:00.000Z')), {
     startsAt: '2026-12-31T16:00:00.000Z',
     endsAt: '2027-01-01T16:00:00.000Z',
     label: 'Daily Recap - Dec 31',
   });
-  assert.deepEqual(getRecapWindow('monthly', at('2027-01-01T16:00:00.000Z')), {
+  // Posting at 20:00 ET doesn't move the window: it still closes at 11:00 ET.
+  assert.deepEqual(getRecapWindow('monthly', at('2027-01-02T01:00:00.000Z')), {
     startsAt: '2026-12-01T16:00:00.000Z',
     endsAt: '2027-01-01T16:00:00.000Z',
     label: 'Monthly Recap - Dec 2026',
@@ -1523,8 +1583,9 @@ test('DST start (Sun 2027-03-14): the daily fires at 11:00 EDT (15:00Z) and its 
   });
 });
 
-test('DST end (Sun 2026-11-01, also the 1st): daily + monthly fire at 11:00 EST (16:00Z); the daily window is 25 hours', () => {
-  assert.deepEqual(detectDueRecapPeriods(at('2026-11-01T16:00:00.000Z')), ['daily', 'monthly']);
+test('DST end (Sun 2026-11-01, also the 1st): the daily fires at 11:00 EST (16:00Z), the monthly at 20:00 EST; the daily window is 25 hours', () => {
+  assert.deepEqual(detectDueRecapPeriods(at('2026-11-01T16:00:00.000Z')), ['daily']);
+  assert.deepEqual(detectDueRecapPeriods(at('2026-11-02T01:00:00.000Z')), ['monthly']);
   assert.deepEqual(detectDueRecapPeriods(at('2026-11-01T15:00:00.000Z')), []);
   // Saturday 11:00 EDT (15:00Z) -> Sunday 11:00 EST (16:00Z).
   assert.deepEqual(getRecapWindow('daily', at('2026-11-01T16:00:00.000Z')), {
@@ -1639,7 +1700,7 @@ test('findLatestTriggerForPeriod returns the latest ET post slot at or before no
   const now = at('2026-12-15T15:00:00.000Z');
   assert.equal(findLatestTriggerForPeriod('daily', now).toISOString(), '2026-12-14T16:00:00.000Z');
   assert.equal(findLatestTriggerForPeriod('weekly', now).toISOString(), '2026-12-14T23:00:00.000Z');
-  assert.equal(findLatestTriggerForPeriod('monthly', now).toISOString(), '2026-12-01T16:00:00.000Z');
+  assert.equal(findLatestTriggerForPeriod('monthly', now).toISOString(), '2026-12-02T01:00:00.000Z');
   // Mon 2026-12-14 17:59 EST: the weekly has not fired yet, so the latest is last Monday.
   assert.equal(
     findLatestTriggerForPeriod('weekly', at('2026-12-14T22:59:00.000Z')).toISOString(),
@@ -1709,7 +1770,7 @@ test('transition: catch-up at deploy never re-posts a window the UTC scheduler a
   await checkForMissedRecapsForTests(repositories, quietLogger(lines), () => at('2026-12-14T20:00:00.000Z'));
   resetRecapSchedulerStateForTests();
 
-  // Weekly (latest slot Mon Dec 7 18:00 ET) and monthly (Dec 1 11:00 ET) are covered by UTC-era posts.
+  // Weekly (latest slot Mon Dec 7 18:00 ET) and monthly (Dec 1 20:00 ET) are covered by UTC-era posts.
   const skips = lines.filter((line) => line['event'] === 'catchup.db_dedup_skip');
   assert.deepEqual(
     skips.map((line) => [line['period'], line['reason']]).sort(),
@@ -1735,11 +1796,11 @@ test('transition: the first post of each period after deploy continues exactly w
   const repositories = createInMemoryRepositoryBundle();
   await seedUtcEraRuns(repositories);
 
-  // Deploy Mon 2026-12-14 20:00Z; startup catch-up, then every tick to Fri Jan 1 12:00 EST.
+  // Deploy Mon 2026-12-14 20:00Z; startup catch-up, then every tick to Fri Jan 1 20:30 EST.
   await checkForMissedRecapsForTests(repositories, quietLogger(), () => at('2026-12-14T20:00:00.000Z'));
   await runTicks(repositories, '2026-12-14T20:01:00.000Z', '2026-12-15T17:00:00.000Z');
   await runTicks(repositories, '2026-12-21T15:00:00.000Z', '2026-12-22T00:00:00.000Z');
-  await runTicks(repositories, '2027-01-01T15:00:00.000Z', '2027-01-01T17:00:00.000Z');
+  await runTicks(repositories, '2027-01-01T15:00:00.000Z', '2027-01-02T01:30:00.000Z');
   resetRecapSchedulerStateForTests();
 
   const daily = await recordedWindows(repositories, 'daily');
@@ -2311,4 +2372,593 @@ test('a dropped changeover window logs its pick count and times, including picks
     assert.equal(dropped[0]!['droppedPicks'], 2);
     assert.ok(!/TAIL-PICK|UNCOVERED-PICK/.test(JSON.stringify(dropped)));
   });
+});
+
+// WORK-2026121526: a recap holds a pick unless it was delivered and that place's switch is on.
+
+const RECAP_AT = at('2026-12-16T16:00:00.000Z');
+
+/** One pick delivered to each target, all settled in the daily window that ends at RECAP_AT. */
+async function recapOf(input: {
+  picks: Array<{
+    name: string;
+    target?: string;
+    result?: 'win' | 'loss' | 'push';
+    authorized?: boolean;
+    recapped?: boolean;
+    unsentTo?: string;
+    trackOnly?: boolean;
+  }>;
+  on: string[];
+  prepare?: (repositories: Repositories, ids: Record<string, string>) => void;
+}) {
+  const repositories = createInMemoryRepositoryBundle();
+  const ids: Record<string, string> = {};
+  for (const pick of input.picks) {
+    const created = await processSubmission(
+      {
+        source: 'api',
+        market: 'points-all-game-ou',
+        selection: pick.name,
+        odds: 100,
+        stakeUnits: 1,
+        submittedBy: 'griff843',
+        metadata: { submittedBy: 'griff843', ...(pick.authorized ? HUMAN_CAPPER_METADATA : {}) },
+      },
+      repositories,
+    );
+    ids[pick.name] = created.pick.id;
+    if (pick.target) await deliverForRecap(repositories, created.pick.id, pick.target);
+    if (pick.recapped) {
+      const recap = await repositories.outbox.enqueue({
+        pickId: created.pick.id,
+        target: 'discord:recaps',
+        payload: {},
+        idempotencyKey: `recap:weekly:discord:recaps:${created.pick.id}`,
+      });
+      recap.created_at = '2099-01-01T00:00:00.000Z';
+      await repositories.outbox.markSent(recap.id);
+    }
+    if (pick.unsentTo) {
+      const unsent = await repositories.outbox.enqueue({
+        pickId: created.pick.id,
+        target: pick.unsentTo,
+        payload: {},
+        idempotencyKey: `unsent:${created.pick.id}`,
+      });
+      unsent.created_at = '2099-01-02T00:00:00.000Z';
+    }
+    if (pick.trackOnly) {
+      changeMetadata(repositories, created.pick.id, { distributionMode: 'track-only' });
+    }
+    await repositories.settlements.record({
+      pickId: created.pick.id,
+      status: 'settled',
+      result: pick.result ?? 'loss',
+      source: 'operator',
+      confidence: 'confirmed',
+      evidenceRef: `test://${pick.name}`,
+      settledBy: 'recap-hold-test',
+      settledAt: '2026-12-16T03:00:00.000Z',
+      payload: {},
+    });
+  }
+  for (const target of ['official-picks', 'human-capper-recaps', 'best-bets', 'canary']) {
+    await repositories.killSwitch!.setKilled({
+      target: target as never,
+      killed: !input.on.includes(target),
+      actor: 'test',
+    });
+  }
+  input.prepare?.(repositories, ids);
+  const lines: Array<Record<string, unknown>> = [];
+  let text = '';
+  await seedRun(repositories, 'daily', '2026-12-15T16:00:00.000Z');
+  await withRecordedDiscord(async (posts) => {
+    resetRecapSchedulerStateForTests();
+    await checkAndPostRecapsForTests(repositories, quietLogger(lines), () => RECAP_AT);
+    text = posts.map((post) => post.text).join('\n');
+  });
+  const run = (await repositories.runs.listByType('recap.post', 100))
+    .map((row) => row.details as Record<string, unknown>)
+    .find((details) => details['windowEndsAt'] === '2026-12-16T16:00:00.000Z');
+  return {
+    shown: input.picks.map((pick) => pick.name).filter((name) => text.includes(name)),
+    outcome: run?.['outcome'],
+    leftOut: run?.['leftOut'],
+    stopped: run?.['excludedByDeliveryStop'],
+    lines,
+  };
+}
+
+const EVERY_SWITCH = ['official-picks', 'human-capper-recaps', 'best-bets'];
+for (const [name, pick, on, reason, outcome] of [
+  ['an unauthorized pick with every switch off', { target: 'discord:best-bets' }, [], 'delivery-switch-engaged', 'skipped_delivery_stop'],
+  ['only other switches on', { target: 'discord:best-bets' }, ['official-picks', 'human-capper-recaps'], 'delivery-switch-engaged', 'skipped_delivery_stop'],
+  ['its own switch on', { target: 'discord:best-bets' }, ['best-bets'], undefined, 'posted'],
+  ['official-picks without authorization, recaps off', { target: 'discord:official-picks' }, ['official-picks'], 'human-capper-recap-stopped', 'skipped_delivery_stop'],
+  ['official-picks without authorization, every switch on', { target: 'discord:official-picks' }, EVERY_SWITCH, 'delivery-not-authorized', 'no_settled_picks'],
+  ['an authorized pick with both switches on', { target: 'discord:official-picks', authorized: true }, ['official-picks', 'human-capper-recaps'], undefined, 'posted'],
+  ['an authorized pick already in a recap', { target: 'discord:official-picks', authorized: true, recapped: true }, ['official-picks', 'human-capper-recaps'], undefined, 'posted'],
+  ['a pick that was never delivered', {}, EVERY_SWITCH, 'never-delivered', 'no_settled_picks'],
+  ['a pick delivered only to the canary', { target: 'discord:canary' }, [...EVERY_SWITCH, 'canary'], 'canary-delivery', 'no_settled_picks'],
+  ['a pick only waiting to be delivered', { unsentTo: 'discord:best-bets' }, EVERY_SWITCH, 'never-delivered', 'no_settled_picks'],
+  ['a newer delivery that was never sent', { target: 'discord:official-picks', authorized: true, unsentTo: 'discord:best-bets' }, ['official-picks', 'human-capper-recaps'], undefined, 'posted'],
+  ['a target with no switch', { target: 'discord:999999999999999999' }, EVERY_SWITCH, 'delivery-switch-engaged', 'skipped_delivery_stop'],
+  ['a target that is not a Discord one', { target: 'email:members' }, EVERY_SWITCH, 'delivery-target-unknown', 'skipped_delivery_stop'],
+  ['a Track Only pick', { target: 'discord:best-bets', trackOnly: true }, EVERY_SWITCH, 'track-only', 'no_settled_picks'],
+] as const) {
+  test(`WORK-2026121526 recap: ${name}`, async () => {
+    for (const result of ['win', 'loss', 'push'] as const) {
+      const recap = await recapOf({ picks: [{ name: 'PICK-A', ...pick, result }], on: [...on] });
+      assert.deepEqual(recap.shown, reason ? [] : ['PICK-A'], result);
+      assert.equal(recap.outcome, outcome, result);
+      assert.deepEqual(recap.leftOut, reason ? { [reason]: 1 } : undefined, result);
+      assert.equal(recap.stopped, outcome === 'skipped_delivery_stop' ? 1 : undefined, result);
+    }
+  });
+}
+
+test('the daily, weekly and monthly show an official pick only when it is authorized and both switches are on', async () => {
+  for (const authorized of [true, false]) {
+    for (const on of [[], ['official-picks'], ['human-capper-recaps'], ['official-picks', 'human-capper-recaps']]) {
+      const repositories = createInMemoryRepositoryBundle();
+      const { pick } = await processSubmission(
+        {
+          source: 'api', market: 'points-all-game-ou', selection: 'OFFICIAL', odds: 100, stakeUnits: 1,
+          submittedBy: 'griff843',
+          metadata: { submittedBy: 'griff843', ...(authorized ? HUMAN_CAPPER_METADATA : {}) },
+        },
+        repositories,
+      );
+      await deliverForRecap(repositories, pick.id, 'discord:official-picks');
+      await repositories.settlements.record({
+        pickId: pick.id, status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed',
+        evidenceRef: 'test://official', settledBy: 'recap-test', settledAt: '2026-12-16T03:00:00.000Z', payload: {},
+      });
+      for (const target of ['official-picks', 'human-capper-recaps'] as const) {
+        await repositories.killSwitch!.setKilled({ target, killed: !on.includes(target), actor: 'test' });
+      }
+      const window = { startsAt: '2026-12-01T16:00:00.000Z', endsAt: '2027-01-01T16:00:00.000Z', label: 'test' };
+      for (const period of ['daily', 'weekly', 'monthly'] as const) {
+        const summary = await computeRecapSummary(period, repositories, new Date(window.endsAt), window);
+        assert.equal(summary?.totalPicks ?? 0, authorized && on.length === 2 ? 1 : 0, `${period} authorized=${authorized} on=${on.join()}`);
+      }
+    }
+  }
+});
+
+test('WORK-2026121526 recap: a held loss leaves the other losses and the numbers alone', async () => {
+  const recap = await recapOf({
+    picks: [
+      { name: 'SHOWN-LOSS', target: 'discord:official-picks', authorized: true },
+      { name: 'SHOWN-WIN', target: 'discord:official-picks', authorized: true, result: 'win' },
+      { name: 'HELD-LOSS', target: 'discord:best-bets' },
+      { name: 'HELD-WIN', target: 'discord:best-bets', result: 'win' },
+    ],
+    on: ['official-picks', 'human-capper-recaps'],
+  });
+  assert.deepEqual(recap.shown, ['SHOWN-LOSS', 'SHOWN-WIN']);
+  assert.equal(recap.outcome, 'posted');
+  assert.deepEqual(recap.leftOut, { 'delivery-switch-engaged': 2 });
+});
+
+test('WORK-2026121526 recap: one unreadable delivery or switch holds only its own pick', async () => {
+  const picks = [
+    { name: 'READABLE', target: 'discord:official-picks', authorized: true },
+    { name: 'UNREADABLE', target: 'discord:best-bets' },
+  ];
+  const delivery = await recapOf({
+    picks,
+    on: EVERY_SWITCH,
+    prepare: (repositories, ids) => {
+      const read = repositories.outbox.listByPickId.bind(repositories.outbox);
+      repositories.outbox.listByPickId = async (pickId) => {
+        if (pickId === ids['UNREADABLE']) throw new Error('invented outage');
+        return read(pickId);
+      };
+    },
+  });
+  assert.deepEqual(delivery.shown, ['READABLE']);
+  assert.deepEqual(delivery.leftOut, { 'delivery-unreadable': 1 });
+
+  const failSwitch = (failing: string[]) => (repositories: Repositories) => {
+    const read = repositories.killSwitch!.isKilled.bind(repositories.killSwitch);
+    repositories.killSwitch!.isKilled = async (target) => {
+      if (failing.includes(target)) throw new Error('invented outage');
+      return read(target);
+    };
+  };
+  const oneSwitch = await recapOf({ picks, on: EVERY_SWITCH, prepare: failSwitch(['best-bets']) });
+  assert.deepEqual(oneSwitch.shown, ['READABLE']);
+  assert.deepEqual(oneSwitch.leftOut, { 'delivery-switch-unreadable': 1 });
+
+  const every = await recapOf({ picks, on: EVERY_SWITCH, prepare: failSwitch(EVERY_SWITCH) });
+  assert.deepEqual(every.shown, []);
+  assert.equal(every.outcome, 'skipped_delivery_stop', 'not recorded as an empty day');
+  assert.deepEqual(every.leftOut, { 'delivery-switch-unreadable': 2 });
+});
+
+test('WORK-2026121526 recap: each switch is read once, so one recap has one answer', async () => {
+  const reads: string[] = [];
+  const recap = await recapOf({
+    picks: Array.from({ length: 12 }, (_, index) => ({
+      name: `PICK-${String(index).padStart(2, '0')}`,
+      target: 'discord:best-bets',
+    })),
+    on: ['best-bets'],
+    prepare: (repositories) => {
+      repositories.killSwitch!.isKilled = async (target) => {
+        reads.push(target);
+        return reads.length > 1;
+      };
+    },
+  });
+  assert.deepEqual(reads, ['best-bets']);
+  assert.equal(recap.shown.length, 12);
+});
+
+test('WORK-2026121526 recap: a corrected pick counts once, with its corrected result', async () => {
+  for (const [first, second, record, units] of [
+    ['win', 'loss', '0-1-0', -1],
+    ['loss', 'win', '1-0-0', 1],
+  ] as const) {
+    const repositories = createInMemoryRepositoryBundle();
+    const { pick } = await processSubmission(
+      { source: 'api', market: 'moneyline', selection: 'CORRECTED', odds: 100, stakeUnits: 1 },
+      repositories,
+    );
+    await transitionPickLifecycle(repositories.picks, pick.id, 'queued', 'test');
+    await transitionPickLifecycle(repositories.picks, pick.id, 'posted', 'test', 'poster');
+    await deliverForRecap(repositories, pick.id);
+    const settleByHand = (result: 'win' | 'loss') =>
+      recordPickSettlement(
+        pick.id,
+        { status: 'settled', result, source: 'operator', confidence: 'confirmed', evidenceRef: 'test://box', settledBy: 'griff843' },
+        repositories,
+      );
+    const original = await settleByHand(first);
+    const correction = await settleByHand(second);
+    assert.equal(correction.settlementRecord.corrects_id, original.settlementRecord.id);
+    const now = Date.now();
+    const summary = await computeRecapSummary('daily', repositories, new Date(now), {
+      startsAt: new Date(now - 60_000).toISOString(),
+      endsAt: new Date(now + 60_000).toISOString(),
+      label: 'test',
+    });
+    assert.equal(summary?.settledCount, 1);
+    assert.equal(summary?.record, record);
+    assert.equal(summary?.netUnits, units);
+  }
+});
+
+test('WORK-2026121526 recap: a correction after the daily posted is not a new pick; the weekly shows the newest result', async () => {
+  const monday = { startsAt: '2026-12-06T16:00:00.000Z', endsAt: '2026-12-07T16:00:00.000Z', label: 'mon' };
+  const tuesday = { startsAt: monday.endsAt, endsAt: '2026-12-08T16:00:00.000Z', label: 'tue' };
+  const week = { startsAt: monday.startsAt, endsAt: '2026-12-13T16:00:00.000Z', label: 'week' };
+  const nextWeek = { startsAt: week.endsAt, endsAt: '2026-12-20T16:00:00.000Z', label: 'next' };
+  for (const [first, second, record, units] of [
+    ['win', 'loss', '0-1-0', -1],
+    ['loss', 'win', '1-0-0', 1],
+  ] as const) {
+    const repositories = createInMemoryRepositoryBundle();
+    const { pick } = await processSubmission(
+      { source: 'api', market: 'moneyline', selection: 'LATE', odds: 100, stakeUnits: 1 },
+      repositories,
+    );
+    await deliverForRecap(repositories, pick.id);
+    const row = (
+      settledAt: string,
+      result: 'win' | 'loss' | 'void' | null,
+      correctsId?: string,
+    ) =>
+      repositories.settlements.record({
+        pickId: pick.id,
+        status: result ? 'settled' : 'manual_review',
+        result,
+        source: 'operator',
+        confidence: 'confirmed',
+        evidenceRef: 'test://box',
+        ...(result ? {} : { reviewReason: 'unclear' }),
+        settledBy: 'griff843',
+        settledAt,
+        ...(correctsId ? { correctsId } : {}),
+        payload: {},
+      });
+    const recap = async (window: typeof monday) => {
+      const exclusions: { deliveryStop: number; leftOut?: Record<string, number> } = { deliveryStop: 0 };
+      const summary = await computeRecapSummary('daily', repositories, new Date(window.endsAt), window, exclusions);
+      return { record: summary?.record, units: summary?.netUnits, leftOut: exclusions.leftOut };
+    };
+    // The result follows a review, so its row also points at an older one.
+    const review = await row('2026-12-06T18:00:00.000Z', null);
+    const original = await row('2026-12-07T01:00:00.000Z', first, review.id);
+    assert.equal((await recap(monday)).units, units * -1);
+
+    const correction = await row('2026-12-07T20:00:00.000Z', second, original.id);
+    assert.deepEqual(await recap(tuesday), {
+      record: undefined, units: undefined, leftOut: { 'earlier-recap': 1 },
+    });
+    assert.deepEqual(await recap(week), { record, units, leftOut: undefined });
+
+    // Corrected again after the week closed: that week shows the newest, the next omits it.
+    const late = await row('2026-12-14T20:00:00.000Z', first, correction.id);
+    assert.equal((await recap(week)).units, units * -1);
+    assert.deepEqual((await recap(nextWeek)).leftOut, { 'earlier-recap': 1 });
+
+    // Corrected to a void: it is still listed, but no longer a win or a loss anywhere.
+    await row('2026-12-15T20:00:00.000Z', 'void', late.id);
+    assert.deepEqual(await recap(week), { record: '0-0-0', units: 0, leftOut: undefined });
+
+    repositories.settlements.listByPick = async () => {
+      throw new Error('read failed');
+    };
+    await row('2026-12-16T20:00:00.000Z', second, late.id);
+    assert.deepEqual((await recap(nextWeek)).leftOut, { 'settlement-history-unreadable': 1 });
+  }
+});
+
+test('WORK-2026121526 recap: at the changeover, a pick held by its own switch does not drop the others', async () => {
+  const repositories = await changeoverDaily();
+  await settle(repositories, 'HELD-PICK', '2026-12-16T03:00:00.000Z');
+  await setSwitches(repositories, false);
+  await repositories.killSwitch!.setKilled({ target: 'best-bets', killed: true, actor: 'test' });
+  await withRecordedDiscord(async (posts) => {
+    await checkForMissedRecapsForTests(repositories, quietLogger(), () => DEPLOY);
+    await runTicks(repositories, '2026-12-17T15:58:00.000Z', '2026-12-17T16:02:00.000Z');
+    assert.equal(posts.length, 1);
+    assert.ok(posts[0]!.text.includes('TAIL-PICK'));
+    assert.ok(posts[0]!.text.includes('NEW-PICK'));
+    assert.ok(!posts[0]!.text.includes('HELD-PICK'));
+  });
+});
+
+test('WORK-2026121526 recap: whatever order a pick is corrected in, one daily shows it and no second one does', async () => {
+  const times = ['2026-12-06T18:00:00.000Z', '2026-12-06T20:00:00.000Z', '2026-12-07T18:00:00.000Z', '2026-12-08T18:00:00.000Z'];
+  const ends = ['2026-12-07T16:00:00.000Z', '2026-12-08T16:00:00.000Z', '2026-12-09T16:00:00.000Z'];
+  const results = ['win', 'loss', 'void'] as const;
+  for (let order = 0; order < results.length ** times.length; order += 1) {
+    const sequence = times.map((_, index) => results[Math.floor(order / 3 ** index) % 3]!);
+    const repositories = createInMemoryRepositoryBundle();
+    const { pick } = await processSubmission(
+      { source: 'api', market: 'moneyline', selection: 'ORDER', odds: 100, stakeUnits: 1 },
+      repositories,
+    );
+    await deliverForRecap(repositories, pick.id);
+    let previous: string | undefined;
+    let next = 0;
+    const shown: string[] = [];
+    const due: string[] = [];
+    for (const end of ends) {
+      for (; next < times.length && times[next]! < end; next += 1) {
+        const row = await repositories.settlements.record({
+          pickId: pick.id,
+          status: 'settled',
+          result: sequence[next]!,
+          source: 'operator',
+          confidence: 'confirmed',
+          evidenceRef: 'test://box',
+          settledBy: 'griff843',
+          settledAt: times[next]!,
+          ...(previous ? { correctsId: previous } : {}),
+          payload: {},
+        });
+        previous = row.id;
+      }
+      due.push(sequence[next - 1]!);
+      const summary = await computeRecapSummary('daily', repositories, new Date(end));
+      if (summary) shown.push(summary.picks[0]!.result);
+    }
+    assert.deepEqual(shown, due.slice(0, 1), sequence.join(' '));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Monthly post time, voids and corrections (launch fixes)
+// ---------------------------------------------------------------------------
+
+test('the monthly recap posts once at 20:00 ET on the 1st, and a restart that day never posts it twice', async () => {
+  resetRecapSchedulerStateForTests();
+  const repositories = createInMemoryRepositoryBundle();
+  // Already posted at 11:00 ET by the old code, for the same window.
+  await seedRun(repositories, 'monthly', '2027-01-01T16:00:00.000Z');
+  await runTicks(repositories, '2027-01-01T20:00:00.000Z', '2027-01-02T02:00:00.000Z');
+  assert.equal((await recordedWindows(repositories, 'monthly')).length, 1);
+
+  resetRecapSchedulerStateForTests();
+  const fresh = createInMemoryRepositoryBundle();
+  await seedRun(fresh, 'monthly', '2026-12-01T16:00:00.000Z');
+  await runTicks(fresh, '2027-01-01T15:30:00.000Z', '2027-01-02T00:59:00.000Z');
+  assert.equal((await recordedWindows(fresh, 'monthly')).length, 1, 'nothing before 20:00 ET');
+  await runTicks(fresh, '2027-01-02T00:59:00.000Z', '2027-01-02T01:05:00.000Z');
+  resetRecapSchedulerStateForTests();
+  assert.deepEqual((await recordedWindows(fresh, 'monthly')).at(-1), {
+    startsAt: '2026-12-01T16:00:00.000Z',
+    endsAt: '2027-01-01T16:00:00.000Z',
+  });
+});
+
+const RECAP_NOON = new Date('2026-03-28T16:00:00.000Z');
+
+async function settledInWindow(
+  repositories: Repositories,
+  selection: string,
+  result: 'win' | 'loss' | 'push',
+  settledAt = '2026-03-27T19:00:00.000Z',
+) {
+  const pickId = await createSettledPick(repositories, {
+    selection,
+    market: 'points-all-game-ou',
+    odds: 100,
+    stakeUnits: 2,
+    submittedBy: 'griff843',
+    result,
+    settledAt,
+  });
+  return { pickId, settlement: (await repositories.settlements.findLatestForPick(pickId))! };
+}
+
+async function correct(
+  repositories: Repositories,
+  pickId: string,
+  correctsId: string,
+  result: 'win' | 'loss' | 'push' | 'void',
+  settledAt: string,
+) {
+  return repositories.settlements.record({
+    pickId,
+    status: 'settled',
+    result,
+    source: 'operator',
+    confidence: 'confirmed',
+    evidenceRef: 'test://correction',
+    settledBy: 'recap-test',
+    settledAt,
+    correctsId,
+    payload: {},
+  });
+}
+
+for (const voidResult of ['void', 'cancelled'] as const) {
+  test(`a ${voidResult} pick is counted and listed, with no units won, lost or risked`, async () => {
+    const repositories = createInMemoryRepositoryBundle();
+    await settledInWindow(repositories, 'LOST', 'loss');
+    const voided = await settledInWindow(repositories, 'CALLED OFF', 'push');
+    voided.settlement.result = voidResult;
+
+    const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+    assert.ok(summary);
+    assert.equal(summary.totalPicks, 2);
+    assert.equal(summary.voids, 1);
+    assert.equal(summary.record, '0-1-0');
+    assert.equal(summary.netUnits, -2);
+    assert.equal(summary.totalRiskedUnits, 2);
+    assert.equal(summary.roiPercent, -100);
+    // A refunded bet is not the best play of the day, even next to only a loss.
+    assert.equal(summary.topPlay.selection, 'LOST');
+
+    const text = JSON.stringify(buildRecapEmbed(summary));
+    assert.match(text, /"name":"Record","value":"0-1-0 \(1 void\)"/);
+    assert.match(text, /Void · \*\*CALLED OFF\*\*/);
+  });
+}
+
+test('a window with only a void still gets a recap, without a top play or an ROI', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const voided = await settledInWindow(repositories, 'CALLED OFF', 'push');
+  voided.settlement.result = 'void';
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.ok(summary);
+  const fields = buildRecapEmbed(summary).fields;
+  const names = fields.map((field) => field.name);
+  assert.equal(fields[0]?.value, '0-0-0 (1 void)');
+  assert.ok(!names.includes('Top Play'));
+  assert.ok(!names.includes('ROI'));
+});
+
+test('a recap without a void or a correction says nothing about either', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  await settledInWindow(repositories, 'WON', 'win');
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.ok(summary);
+  assert.doesNotMatch(JSON.stringify(buildRecapEmbed(summary)), /void|corrected/i);
+});
+
+test('a pick corrected inside the window counts once, at its corrected result, and is labelled', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const first = await settledInWindow(repositories, 'REGRADED', 'win');
+  await correct(repositories, first.pickId, first.settlement.id, 'loss', '2026-03-27T22:00:00.000Z');
+
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.ok(summary);
+  assert.equal(summary.totalPicks, 1);
+  assert.equal(summary.record, '0-1-0');
+  assert.equal(summary.netUnits, -2);
+  const text = JSON.stringify(buildRecapEmbed(summary));
+  assert.match(text, /Loss \(corrected, was Win\) · \*\*REGRADED\*\*/);
+  assert.match(text, /Result: Loss \(corrected, was Win\)/);
+});
+
+test('the first result after a manual review is not labelled corrected, even when the review is older than the window', async () => {
+  for (const reviewedAt of ['2026-03-27T18:00:00.000Z', '2026-03-20T18:00:00.000Z']) {
+    const repositories = createInMemoryRepositoryBundle();
+    const { pickId, settlement } = await settledInWindow(repositories, 'REVIEWED', 'win');
+    const review = await repositories.settlements.record({
+      pickId, status: 'manual_review', result: null, source: 'operator', confidence: 'confirmed',
+      evidenceRef: 'test://review', reviewReason: 'unclear', settledBy: 'recap-test', settledAt: reviewedAt, payload: {},
+    });
+    settlement.corrects_id = review.id;
+    const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+    assert.equal(summary?.record, '1-0-0');
+    assert.doesNotMatch(JSON.stringify(buildRecapEmbed(summary!)), /corrected/i);
+    // Correcting that result afterwards is labelled.
+    await correct(repositories, pickId, settlement.id, 'loss', '2026-03-27T22:00:00.000Z');
+    const fixed = await computeRecapSummary('daily', repositories, RECAP_NOON);
+    assert.deepEqual(fixed?.picks.map((pick) => [pick.result, pick.previousResult]), [['loss', 'win']]);
+  }
+});
+
+test('two corrections in a row leave one result, labelled with the one it replaced', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const first = await settledInWindow(repositories, 'TWICE', 'win');
+  const second = await correct(repositories, first.pickId, first.settlement.id, 'loss', '2026-03-27T21:00:00.000Z');
+  await correct(repositories, first.pickId, second.id, 'push', '2026-03-27T22:00:00.000Z');
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.equal(summary?.totalPicks, 1);
+  assert.deepEqual(
+    summary?.picks.map((pick) => [pick.result, pick.corrected, pick.previousResult]),
+    [['push', true, 'loss']],
+  );
+});
+
+test('a correction made after the daily posted is labelled in the weekly, and is not a new pick in the next daily', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const first = await settledInWindow(repositories, 'LATE FIX', 'win', '2026-03-24T19:00:00.000Z');
+  await correct(repositories, first.pickId, first.settlement.id, 'loss', '2026-03-27T22:00:00.000Z');
+  assert.equal(await computeRecapSummary('daily', repositories, RECAP_NOON), null);
+  const weekly = await computeRecapSummary('weekly', repositories, new Date('2026-03-30T22:00:00.000Z'));
+  assert.deepEqual(
+    weekly?.picks.map((pick) => [pick.selection, pick.result, pick.corrected, pick.previousResult]),
+    [['LATE FIX', 'loss', true, 'win']],
+  );
+});
+
+test('a result corrected between the window closing and the post is published corrected', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const first = await settledInWindow(repositories, 'JUST FIXED', 'win');
+  await correct(repositories, first.pickId, first.settlement.id, 'loss', '2026-03-28T15:30:00.000Z');
+  const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+  assert.equal(summary?.record, '0-1-0');
+  assert.equal(summary?.picks[0]?.corrected, true);
+});
+
+const settlementLink = (id: string, result: string | null, corrects_id: string | null = null) => ({
+  id,
+  result,
+  corrects_id,
+  status: result === null ? 'manual_review' : 'settled',
+});
+
+test('the correction label names the result a settled row replaced, or says nothing was replaced', () => {
+  const none = { corrected: false, previousResult: null };
+  const was = (previousResult: string | null) => ({ corrected: true, previousResult });
+  const win = settlementLink('a', 'win');
+  const loss = settlementLink('b', 'loss', 'a');
+  const review = settlementLink('r', null);
+  for (const [name, latest, history, expected] of [
+    ['a first result', win, [win], none],
+    ['a correction', loss, [win, loss], was('win')],
+    ['back to the first result', settlementLink('c', 'win', 'b'), [win, loss], was('loss')],
+    ['a first result after a review', settlementLink('c', 'win', 'r'), [review], none],
+    ['a correction after a review', settlementLink('d', 'loss', 'c'), [review, settlementLink('c', 'win', 'r')], was('win')],
+    ['a review between two results', settlementLink('d', 'loss', 'r'), [win, settlementLink('r', null, 'a')], was('win')],
+    ['a new note on the same result', settlementLink('c', 'win', 'a'), [win], none],
+    ['a new note on a corrected result', settlementLink('c', 'loss', 'b'), [win, loss], was('win')],
+    ['a void recorded again as cancelled', settlementLink('c', 'cancelled', 'a'), [settlementLink('a', 'void')], none],
+    ['an unreadable older row', loss, [], was(null)],
+    ['a loop', settlementLink('a', 'win', 'b'), [settlementLink('b', 'win', 'a')], was(null)],
+    ['a review', settlementLink('r', null, 'a'), [win], none],
+  ] as const) {
+    assert.deepEqual(readReplacedResult(latest, history), expected, name);
+  }
 });

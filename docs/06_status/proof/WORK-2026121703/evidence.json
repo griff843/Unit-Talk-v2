@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121703",
+  "tier": "T2",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1968,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1968",
+  "sha_binding": {
+    "merge_sha": "89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9",
+    "verified_source_sha": "5aa2c38829b1db6528367dac8b6e1d89f8e19512",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T16:45:18.509Z"
+  },
+  "source_sha256": {
+    "apps/smart-form/lib/form-schema.ts": "c3e858bfb242b39c6d6d05f542507be343af2d1a046dcc629933f6c6c31be8ca",
+    "apps/smart-form/test/form-schema.test.ts": "b1717f8b9597bd79a33f7540067da353b529265d2695d0c3f7120281edb5ee14",
+    "packages/contracts/package.json": "7d10dbdaa266ab607df24244ac96fb24a1199625c10d37b65d5cba191e02a51b"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "5aa2c38829b1db6528367dac8b6e1d89f8e19512",
+    "command": "pnpm verify",
+    "note": "pnpm verify runs in PR CI, not locally. pnpm verify:static, the R-level check, type-check, eslint, the focused Smart Form test and the three Next.js builds ran locally in copies without local.env.",
+    "focused_tests": [
+      {
+        "suite": "apps/smart-form/test/form-schema.test.ts",
+        "tests": 75,
+        "pass": 75,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "mutation": {
+      "by": "this lane",
+      "caught": 1,
+      "survived": 0,
+      "note": "The new guard test run against unchanged main's form-schema.ts fails, naming /lib/form-schema.ts."
+    }
+  },
+  "runtime_proof": {
+    "kind": "none",
+    "claimed": false,
+    "note": "A build-time import fix. The proof is next build exiting 0 locally; the deploy's build-nextjs job is the real check. No server, staging or production."
+  },
+  "generated_at": "2026-12-17T21:10:00.000Z"
+}

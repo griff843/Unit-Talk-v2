@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ApiRuntimeDependencies } from '../server.js';
 import { writeJson, readOptionalInteger } from '../http-utils.js';
 import { filterMemberVisibleDeliveryPicks } from '../capper-delivery-authorization.js';
+import { readReplacedResult } from '../settlement-correction.js';
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -11,6 +12,10 @@ const MAX_LIMIT = 200;
  *
  * Read-only query endpoint for recent settlement records.
  * Used by discord-bot for /results command.
+ *
+ * One row per pick, the result in effect: a row that a later one corrects is
+ * left out, and the correction carries `corrected` and `previous_result`, so a member sees the
+ * corrected result labelled as one instead of two results for the same pick.
  */
 export async function handleSettlementsRecent(
   request: IncomingMessage,
@@ -33,7 +38,23 @@ export async function handleSettlementsRecent(
       )
     ).map((pick) => pick.id),
   );
-  const settlements = rows.filter((row) => visible.has(row.pick_id));
+  // Newest first, and a correction is always newer than the row it replaces, so
+  // a replaced row never reaches this page without its correction.
+  const replaced = new Set(rows.map((row) => row.corrects_id));
+  const settlements = await Promise.all(
+    rows
+      .filter((row) => visible.has(row.pick_id) && !replaced.has(row.id))
+      .map(async (row) => {
+        if (row.corrects_id === null) return row;
+        const { corrected, previousResult } = readReplacedResult(
+          row,
+          await runtime.repositories.settlements.listByPick(row.pick_id),
+        );
+        return corrected
+          ? { ...row, corrected, previous_result: previousResult }
+          : row;
+      }),
+  );
 
   writeJson(response, 200, {
     ok: true,

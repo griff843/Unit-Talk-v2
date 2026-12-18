@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026120303",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1871,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1871",
+  "sha_binding": {
+    "merge_sha": "8c483f73274f55358228b2535490b884dd95bbdb",
+    "verified_source_sha": "72c141c584569b0338a261c80626a37401451dff",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "bound_at": "2026-12-18T20:56:47.200Z",
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    ".github/workflows/required-check-refresh.yml": "b4b9c38167d57da20ef9635ca05d7110a9e6ab5712f0fb1d4598e426927029d5",
+    ".ops/work/WORK-2026120303.md": "ff85e633ad0d4fec525b17304d1434d4d031970fa1ba3b0885bf29ad8c3e2c04",
+    "scripts/ops/workflow-hardening.test.ts": "e0153f1c1df856cba0ba937b0adb0757238c3e35b27fd4cc633e817339441256"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "files": 3,
+    "focused_tests": [
+      {
+        "suite": "scripts/ops/workflow-hardening.test.ts",
+        "tests": 130,
+        "pass": 130,
+        "fail": 0
+      }
+    ],
+    "mutation": {
+      "breaks": 2,
+      "caught": 2,
+      "change_reverted": {
+        "pass": 129,
+        "fail": 1
+      }
+    },
+    "verify_static": {
+      "head_sha": "1adba1f08b93081db471e06c17c7ca8b6957a2ec",
+      "pass": 9566,
+      "fail": 0,
+      "note": "Ran at 1adba1f08, before the test-only fix 7bc9ab4d8. PR CI verify covers lint, type-check and the full suite on the final code."
+    },
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50204983758",
+    "ci_attempt": 3,
+    "local_note": "Credential-isolated: every database setting pointed at an unreachable loopback placeholder. pnpm test:db and test:live-db not run (WORK-2026121256).",
+    "exact_head_ci": {
+      "head_sha": "180cc100e9ea1fc852ee695c4ef9898ac68f1555",
+      "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50209886781",
+      "verify_job": 154853047025,
+      "tests": 10368,
+      "pass": 10348,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50204983758",
+    "note": "CI workflow change only. The ephemeral loopback database legs ran on the exact head; Writable DB proof (staging only) was skipped and is not claimed. The broker's behaviour on real workflow_run events is observable only after merge. Nothing was deployed; no staging or production system was read or changed."
+  },
+  "uncovered": [
+    "pnpm test:db (laptop, WORK-2026121256)",
+    "pnpm test:live-db (laptop, WORK-2026121256)",
+    "Writable DB proof (staging only), skipped in PR CI",
+    "Required Check Refresh on real workflow_run events (post-merge only)",
+    "Full pnpm test, lint and type-check on the final code run only in PR CI verify, not locally"
+  ],
+  "generated_at": "2026-12-18T02:26:36.000Z"
+}

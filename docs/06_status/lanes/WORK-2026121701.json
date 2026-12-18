@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121701",
+  "lane_type": "hygiene",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff/projects/Unit-Talk-v2/.out/worktrees/claude__work-2026121701-preflight-heartbeat-flake",
+  "branch": "claude/work-2026121701-preflight-heartbeat-flake",
+  "base_branch": "main",
+  "commit_sha": "8510d3ebcdf89b2ab90f0bb01639bd84fce7fbc7",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1962",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121701.md",
+    "scripts/ops/preflight.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "done",
+  "started_at": "2026-12-17T08:33:29.489Z",
+  "heartbeat_at": "2026-12-17T12:59:55.471Z",
+  "closed_at": "2026-12-17T12:59:55.471Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121701-preflight-heartbeat-flake.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-17T12:59:53.180Z",
+      "verdict": "pass",
+      "merge_sha": "8510d3ebcdf89b2ab90f0bb01639bd84fce7fbc7",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/projects/Unit-Talk-v2/.out/worktrees/claude__work-2026121701-preflight-heartbeat-flake",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

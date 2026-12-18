@@ -4,12 +4,14 @@ import { americanToImplied, applyDevig } from '@unit-talk/domain';
 import type {
   EventParticipantRepository,
   EventRepository,
+  EventRow,
   IMarketUniverseRepository,
   ParticipantRepository,
   PickRecord,
   ProviderOfferRecord,
   ProviderOfferRepository,
 } from '@unit-talk/db';
+import { chooseEventForPick, comparePickDate, EVENT_ID_FROM_NAME } from './grading-service.js';
 
 // ── Closing-Source Hierarchy — INIT-4.3.1 ─────────────────────────────────────
 // Version-controlled ranking of closing-source types. Lower rank = higher quality.
@@ -192,6 +194,16 @@ export async function computeAndAttachCLV(
   return outcome.result;
 }
 
+/**
+ * Picks whose saved `market_type_id` can't be used to find their closing price. NHL Points
+ * (goals + assists) is saved with the basketball id `player_points_ou`, taken from the stat
+ * name, and SGO's `points` means goals in hockey. NHL Goals is saved with no id at all.
+ */
+const CLOSING_PRICE_MARKET_KEYS: Record<string, string> = {
+  player_hockey_points_ou: 'player_hockey_points_ou',
+  'goals-all-game-ou': 'player_goals_ou',
+};
+
 // Market types where provider_offers rows are event-scoped (provider_participant_id = null).
 // Mirrors the materializer's PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS check — CLV must use
 // null participant when querying provider_offers for these markets, regardless of whether
@@ -334,7 +346,8 @@ export async function computeCLVOutcome(
   // provider market key (e.g. 'turnovers-all-game-ou') via the alias table.
   // Falls back through pick.market for historical rows already submitted with
   // provider-native market keys or legacy display strings.
-  const canonicalMarketKey = pick.market_type_id ?? pick.market;
+  const canonicalMarketKey =
+    CLOSING_PRICE_MARKET_KEYS[pick.market] ?? pick.market_type_id ?? pick.market;
   const resolvedMarketKey =
     (await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
     (canonicalMarketKey === pick.market
@@ -575,9 +588,8 @@ async function resolvePickEventContext(
   // the participant chain which only handles player names.
   if (pick.market === 'moneyline') {
     const metadata = asRecord(pick.metadata);
-    const metaEventId = typeof metadata['eventId'] === 'string' ? metadata['eventId'] : null;
-    if (metaEventId) {
-      const event = await repositories.events.findById(metaEventId);
+    if (typeof metadata['eventId'] === 'string') {
+      const event = await findOwnEvent(pick, null, repositories.events);
       if (event?.external_id) {
         const teamId = typeof metadata['teamId'] === 'string' ? metadata['teamId'] : null;
         const links = teamId
@@ -612,17 +624,10 @@ async function resolvePickEventContext(
     return null;
   }
 
-  const candidateEvents = (
-    await Promise.all(links.map((link) => repositories.events.findById(link.event_id)))
-  )
-    .filter((event): event is NonNullable<typeof event> => event !== null)
-    .filter((event) => typeof event.external_id === 'string' && event.external_id.length > 0);
-
-  if (candidateEvents.length === 0) {
-    return null;
-  }
-
-  const matchedEvent = chooseEventForPick(pick, candidateEvents);
+  const matchedEvent = chooseOwnEvent(
+    pick,
+    await repositories.events.listByIds(links.map((link) => link.event_id)),
+  );
   if (!matchedEvent?.external_id) {
     return null;
   }
@@ -645,83 +650,35 @@ async function resolveEventScopedTotalContext(
   events: EventRepository,
 ): Promise<PickEventContext | null> {
   const metadata = asRecord(pick.metadata);
-  const metadataEventId = readString(metadata, 'eventId');
   const providerEventId = readString(metadata, 'providerEventId');
   const eventName = readEventScopedTotalEventName(metadata);
   const retainedEventStartTime = readRetainedEventStartTime(metadata);
 
-  if (metadataEventId) {
-    const event =
-      (await events.findById(metadataEventId)) ??
-      (await events.findByExternalId(metadataEventId));
-    const context = event
-      ? eventScopedContextFromEvent(pick, event, retainedEventStartTime)
-      : null;
-    if (context) {
-      return context;
-    }
+  // Ids before names: with the feed's game id, the name is never used to find the game.
+  const ownEvent =
+    providerEventId && metadata['eventIdSource'] === EVENT_ID_FROM_NAME
+      ? null
+      : await findOwnEvent(pick, providerEventId ? null : eventName, events);
+  const ownContext = ownEvent
+    ? eventScopedContextFromEvent(pick, ownEvent, retainedEventStartTime)
+    : null;
+  if (ownContext || !providerEventId) {
+    return ownContext;
   }
 
-  if (providerEventId) {
-    if (retainedEventStartTime) {
-      return {
+  const event = await events.findByExternalId(providerEventId);
+  if (event) {
+    return comparePickDate(pick, event) === 'different'
+      ? null
+      : eventScopedContextFromEvent(pick, event, retainedEventStartTime);
+  }
+  return retainedEventStartTime
+    ? {
         providerEventId,
         eventStartTime: retainedEventStartTime,
         participantExternalId: null,
         participantSide: null,
-      };
-    }
-
-    const event = await events.findByExternalId(providerEventId);
-    const context = event ? eventScopedContextFromEvent(pick, event) : null;
-    if (context) {
-      return context;
-    }
-  }
-
-  if (!eventName) {
-    return null;
-  }
-
-  let namedEvents = (await events.listByName(eventName)).filter(
-    (event) =>
-      Boolean(event.external_id) &&
-      (!pick.sport_id || event.sport_id.toLowerCase() === pick.sport_id.toLowerCase()),
-  );
-
-  if (retainedEventStartTime) {
-    const expectedStartTimeMs = Date.parse(retainedEventStartTime);
-    namedEvents = namedEvents.filter(
-      (event) => Date.parse(readEventStartTime(event)) === expectedStartTimeMs,
-    );
-  } else if (namedEvents.length > 1) {
-    const pickCreatedAtMs = Date.parse(pick.created_at);
-    if (!Number.isFinite(pickCreatedAtMs)) {
-      return null;
-    }
-
-    const rankedEvents = namedEvents
-      .map((event) => ({
-        event,
-        distanceMs: Math.abs(Date.parse(readEventStartTime(event)) - pickCreatedAtMs),
-      }))
-      .filter(({ distanceMs }) => Number.isFinite(distanceMs))
-      .sort((left, right) => left.distanceMs - right.distanceMs);
-    const nearest = rankedEvents[0];
-    const runnerUp = rankedEvents[1];
-    const maximumLinkDistanceMs = 36 * 60 * 60 * 1000;
-    if (
-      !nearest ||
-      nearest.distanceMs > maximumLinkDistanceMs ||
-      (runnerUp && runnerUp.distanceMs === nearest.distanceMs)
-    ) {
-      return null;
-    }
-    namedEvents = [nearest.event];
-  }
-
-  return namedEvents.length === 1
-    ? eventScopedContextFromEvent(pick, namedEvents[0]!, retainedEventStartTime)
+      }
     : null;
 }
 
@@ -772,35 +729,57 @@ function eventScopedContextFromEvent(
   };
 }
 
-function chooseEventForPick(
-  pick: PickRecord,
-  events: Array<{
-    id: string;
-    event_name: string;
-    event_date: string;
-    external_id: string | null;
-    metadata: Record<string, unknown>;
-  }>,
-) {
+/**
+ * The pick's own game, or null when that isn't certain. Grading's rule, so a grade and
+ * its closing price never use different games: the saved game id first, then the name and
+ * date. An id that submission filled in from the name is matched again, and a game on
+ * another day than the pick's is never used. Where grading finds two games that day and
+ * refuses, the pick's exact start time may still name one of them.
+ */
+function chooseOwnEvent(pick: PickRecord, events: EventRow[]): EventRow | null {
   const metadata = asRecord(pick.metadata);
-  const eventName = typeof metadata.eventName === 'string' ? metadata.eventName.trim() : null;
-  if (eventName) {
-    const namedMatch = events.find(
-      (event) => event.event_name.trim().toLowerCase() === eventName.toLowerCase(),
-    );
-    if (namedMatch) {
-      return namedMatch;
-    }
-  }
+  const hasOwnId =
+    readString(metadata, 'eventId') && metadata['eventIdSource'] !== EVENT_ID_FROM_NAME;
+  const named = hasOwnId
+    ? pick
+    : ({ ...pick, metadata: { ...metadata, eventId: null } } as PickRecord);
+  const startsAt = readRetainedEventStartTime(metadata);
+  const choice = chooseEventForPick(named, events);
+  const { event } =
+    choice.reason === 'event_match_ambiguous' && startsAt
+      ? chooseEventForPick(
+          named,
+          events.filter((candidate) =>
+            Date.parse(readEventStartTime(candidate)) === Date.parse(startsAt)),
+        )
+      : choice;
+  return event && comparePickDate(pick, event) !== 'different' ? event : null;
+}
 
-  const pickCreatedAt = new Date(pick.created_at).getTime();
-  return [...events].sort((left, right) => {
-    const leftDistance = Math.abs(new Date(readEventStartTime(left)).getTime() - pickCreatedAt);
-    const rightDistance = Math.abs(
-      new Date(readEventStartTime(right)).getTime() - pickCreatedAt,
-    );
-    return leftDistance - rightDistance;
-  })[0] ?? null;
+/** The game saved with the pick, or the only game of that name on the pick's date. */
+async function findOwnEvent(
+  pick: PickRecord,
+  eventName: string | null,
+  events: EventRepository,
+): Promise<EventRow | null> {
+  const metadata = asRecord(pick.metadata);
+  const savedId = readString(metadata, 'eventId');
+  const saved = savedId
+    ? ((await events.findById(savedId)) ?? (await events.findByExternalId(savedId)))
+    : null;
+  if (saved && metadata['eventIdSource'] !== EVENT_ID_FROM_NAME) {
+    return comparePickDate(pick, saved) === 'different' ? null : saved;
+  }
+  const name = eventName ?? saved?.event_name;
+  if (!name) {
+    return null;
+  }
+  return chooseOwnEvent(
+    { ...pick, metadata: { ...metadata, eventId: null, eventName: name } } as PickRecord,
+    (await events.listByName(name)).filter(
+      (event) => !pick.sport_id || event.sport_id.toLowerCase() === pick.sport_id.toLowerCase(),
+    ),
+  );
 }
 
 function readEventStartTime(event: { event_date: string; metadata: Record<string, unknown> }) {

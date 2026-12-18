@@ -1,5 +1,7 @@
 import {
   isHumanCapperDeliveryAuthorized,
+  isValidPickUnits,
+  PICK_UNITS_RULE,
   manualPlayerConfirmationRequiredCode,
   manualPlayerMaxCandidates,
   legacyManualPlayerReason,
@@ -2195,6 +2197,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // API. Today only the browser enforces them, so a modified client, a replayed request, or
 // a direct POST carrying source:'smart-form' persists values the product contract forbids.
 //
+// Pick size is the exception: its rule is shared through @unit-talk/contracts
+// (`isValidPickUnits`), so it has no copy here.
+//
 // The literals are duplicated from apps/smart-form/lib/form-schema.ts rather than shared:
 // packages never import from apps and apps never import from apps (root CLAUDE.md core
 // invariant 8), so no module may legally hold the single copy. The duplication is made
@@ -2203,9 +2208,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // executor-result regexes.
 export const SMART_FORM_ODDS_MIN_MAGNITUDE = 100;
 export const SMART_FORM_ODDS_MAX_MAGNITUDE = 50000;
-export const SMART_FORM_UNITS_MIN = 0.5;
-export const SMART_FORM_UNITS_MAX = 5;
-export const SMART_FORM_UNITS_STEP = 0.5;
 export const SMART_FORM_LINE_MAX_MAGNITUDE = 999.5;
 export const SMART_FORM_CONVICTION_MIN = 1;
 export const SMART_FORM_CONVICTION_MAX = 10;
@@ -2251,17 +2253,8 @@ function assertSmartFormNumericBounds(payload: SubmissionPayload): void {
     if (!Number.isFinite(stakeUnits)) {
       failBound('stakeUnits must be a finite number when provided');
     }
-    if (stakeUnits < SMART_FORM_UNITS_MIN || stakeUnits > SMART_FORM_UNITS_MAX) {
-      failBound(
-        `stakeUnits must be between ${SMART_FORM_UNITS_MIN} and ${SMART_FORM_UNITS_MAX} ` +
-          `(received ${stakeUnits})`,
-      );
-    }
-    // Compared as a quotient of the step so 1.5 is exact rather than a float remainder.
-    if (!Number.isInteger(stakeUnits / SMART_FORM_UNITS_STEP)) {
-      failBound(
-        `stakeUnits must be a multiple of ${SMART_FORM_UNITS_STEP} (received ${stakeUnits})`,
-      );
+    if (!isValidPickUnits(stakeUnits)) {
+      failBound(`stakeUnits must be ${PICK_UNITS_RULE} (received ${stakeUnits})`);
     }
   }
 

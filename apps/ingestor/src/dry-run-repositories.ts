@@ -133,6 +133,21 @@ export function createDryRunIngestorRepositoryBundle(
         (await real.events.findByExternalId(externalId))
       );
     },
+    async listByIds(eventIds) {
+      const overlay = new Map(
+        [...eventOverlay.values()].map((row) => [row.id, row]),
+      );
+      const ids = [...new Set(eventIds)];
+      const persisted = new Map(
+        (await real.events.listByIds(ids.filter((id) => !overlay.has(id)))).map(
+          (row) => [row.id, row],
+        ),
+      );
+      return ids.flatMap((id) => {
+        const row = overlay.get(id) ?? persisted.get(id);
+        return row ? [row] : [];
+      });
+    },
     listUpcoming: (sportId, windowDays) =>
       real.events.listUpcoming(sportId, windowDays),
     listByName: (eventName) => real.events.listByName(eventName),
@@ -167,6 +182,11 @@ export function createDryRunIngestorRepositoryBundle(
       participantOverlay.set(input.externalId, row);
       return row;
     },
+    async upsertManyByExternalId(inputs) {
+      const rows: ParticipantRow[] = [];
+      for (const input of inputs) rows.push(await participants.upsertByExternalId(input));
+      return rows;
+    },
     async findById(participantId) {
       for (const row of participantOverlay.values()) {
         if (row.id === participantId) return row;
@@ -178,6 +198,15 @@ export function createDryRunIngestorRepositoryBundle(
         participantOverlay.get(externalId) ??
         (await real.participants.findByExternalId(externalId))
       );
+    },
+    async listByExternalIds(externalIds) {
+      const persisted = await real.participants.listByExternalIds(externalIds);
+      const rows = new Map(persisted.map((row) => [row.external_id, row]));
+      for (const id of externalIds) {
+        const simulated = participantOverlay.get(id);
+        if (simulated) rows.set(id, simulated);
+      }
+      return [...rows.values()];
     },
     async listByType(participantType, sport) {
       const persisted = await real.participants.listByType(participantType, sport);
@@ -225,6 +254,8 @@ export function createDryRunIngestorRepositoryBundle(
         created_at: now,
       };
     },
+    upsertMany: (inputs) =>
+      Promise.all(inputs.map((input) => eventParticipants.upsert(input))),
     listByEvent: (eventId) => real.eventParticipants.listByEvent(eventId),
     listByParticipant: (participantId) =>
       real.eventParticipants.listByParticipant(participantId),
@@ -243,6 +274,12 @@ export function createDryRunIngestorRepositoryBundle(
         sourced_at: input.sourcedAt ?? now,
         created_at: now,
       };
+    },
+    async insertMany(inputs) {
+      for (const input of inputs) {
+        record('gradeResults', 'insertMany', `${input.eventId}:${input.marketKey}`);
+      }
+      return [];
     },
     findResult: (...args) => real.gradeResults.findResult(...args),
     listByEvent: (eventId) => real.gradeResults.listByEvent(eventId),

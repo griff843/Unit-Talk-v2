@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { tmpdir } from 'node:os';
+import test, { after } from 'node:test';
 import { V1_REFERENCE_DATA } from '@unit-talk/contracts';
 import {
   createInMemoryIngestorRepositoryBundle,
@@ -58,6 +60,14 @@ import {
   INGESTOR_WRITE_SURFACE,
 } from './write-surface.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 test('normalizeSGOPairedProp returns a PAIRED normalized offer with stripped market key and idempotency key', () => {
   const normalized = normalizeSGOPairedProp({
@@ -638,11 +648,13 @@ test('InMemoryProviderOfferRepository.upsertBatch is idempotent on idempotency_k
     insertedCount: 1,
     updatedCount: 0,
     totalProcessed: 1,
+    historyCount: 1,
   });
   assert.deepEqual(second, {
     insertedCount: 0,
     updatedCount: 1,
     totalProcessed: 1,
+    historyCount: 1,
   });
   assert.equal(rows.length, 1);
   assert.equal(rows[0]?.snapshot_at, '2026-03-25T12:05:00.000Z');
@@ -4229,9 +4241,11 @@ const RESULTS_ONLY_ALLOWED_WRITES = new Set([
   'rawPayloads.insert',
   'events.upsertByExternalId',
   'participants.upsertByExternalId',
+  'participants.upsertManyByExternalId',
   'participants.updateMetadata',
   'eventParticipants.upsert',
-  'gradeResults.insert',
+  'eventParticipants.upsertMany',
+  'gradeResults.insertMany',
 ]);
 
 function recordRepositoryCalls(bundle: IngestorRepositoryBundle): {
@@ -4323,7 +4337,7 @@ test('a resultsOnly run writes only results, their entities and its own run reco
 
   // Non-vacuity: the run must have written the results it exists to write, or an empty
   // `forbidden` would prove only that nothing ran.
-  assert.ok(writes.includes('gradeResults.insert'), 'no game_results write occurred');
+  assert.ok(writes.includes('gradeResults.insertMany'), 'no game_results write occurred');
   assert.ok(writes.includes('events.upsertByExternalId'), 'no events write occurred');
 
   // The writes an operator would otherwise have to reason about, named individually so
@@ -5245,4 +5259,54 @@ test('WORK-2026121511: team alerts count the unmatched, name held games, and rep
   assert.equal(sent.length, 4);
   await pass({ matched: [], unmatched: { X: 'Team X' } }, 'MLB');
   assert.equal(sent.length, 5, 'leagues are kept apart');
+});
+
+test('WORK-2026121527: a finished game skipped as already stored still reports its teams as known, and a new unknown team is reported', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const game = (id: string, teamIds: { home: string; away: string }, over = {}) => {
+    const event = work1522Event(work1522Spread(), id);
+    const team = (side: 'home' | 'away') => ({ ...event.teams[side], teamID: teamIds[side] });
+    return { ...event, teams: { home: team('home'), away: team('away') }, ...over };
+  };
+  const known = { home: 'HOME_0_NBA', away: 'AWAY_0_NBA' };
+  for (const externalId of Object.values(known)) {
+    await repositories.participants.upsertByExternalId({
+      externalId, displayName: externalId, participantType: 'team', sport: 'NBA', league: 'NBA', metadata: {},
+    });
+  }
+  const score = (side: 'home' | 'away', points: number) => ({
+    [`points-${side}-game-ml-${side}`]: { oddID: `points-${side}-game-ml-${side}`, statEntityID: side, score: points },
+  });
+  const over = {
+    status: { ...game('game-0', known).status, started: true, completed: true, ended: true, finalized: true },
+    odds: { ...score('home', 107), ...score('away', 106) },
+  };
+  const finished = game('game-0', known, over);
+  // Only the results name this unknown team. The odds poll does not.
+  const stranger = game('game-2', { ...known, away: 'AWAY_2_NBA' }, over);
+  const upcoming = game('game-1', { home: 'HOME_1_NBA', away: 'AWAY_1_NBA' });
+
+  for (const [poll, results, unmatched, alreadyStored] of [
+    ['first', [finished], [], 0],
+    ['already stored', [finished], [], 1],
+    ['an unknown team', [finished, stranger], ['AWAY_2_NBA'], 1],
+  ] as const) {
+    const reports: (TeamReport | undefined)[] = [];
+    const alerter = new LineDropAlerter({ runs: repositories.runs, send: async () => true });
+    alerter.observe = (_league, _drops, teams) => {
+      reports.push(teams);
+    };
+    const infos: string[] = [];
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-26T20:00:00.000Z',
+      lineDropAlerter: alerter,
+      logger: { warn: () => {}, info: (message: string) => infos.push(message) },
+      fetchImpl: async (input) =>
+        work1522Fetch(String(input).includes('finalized=true') ? [...results] : [upcoming])(),
+    });
+    const report = reports.at(-1);
+    assert.deepEqual([...new Set(report?.matched)].sort(), ['AWAY_0_NBA', 'HOME_0_NBA'], poll);
+    assert.deepEqual(Object.keys(report?.unmatched ?? {}), unmatched, poll);
+    assert.ok(infos.join('\n').includes(`games_already_stored=${alreadyStored} `), poll);
+  }
 });

@@ -1,3 +1,4 @@
+import { HISTORY_STATE_KEY, type OddsHistorySchedule } from './odds-history-schedule.js';
 import { SgoBudgetError, type SgoUsageBudget } from './sgo-usage-budget.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
 import {
@@ -7,17 +8,24 @@ import {
   type CircuitBreakerSnapshot,
 } from './circuit-breaker.js';
 import { type ProviderQuarantineRegistry } from './provider-quarantine.js';
-import { archiveRawProviderPayload, shouldBlockOnArchiveFailure } from './raw-provider-payload-archive.js';
+import {
+  archiveRawProviderPayload,
+  resolveArchiveSpoolPath,
+  shouldBlockOnArchiveFailure,
+} from './raw-provider-payload-archive.js';
+import { RawPayloadCollector } from './raw-payload-collector.js';
 import {
   buildOversizedArchiveMetadata,
   isPayloadOversized,
   resolveArchiveWriteTimeoutMs,
   resolveMaxArchivePayloadBytes,
-  serializedPayloadBytes,
-  sha256Hex,
   withArchiveWriteTimeout,
 } from './archive-payload-guard.js';
-import { resolveSgoEntities, type EntityResolutionSummary } from './entity-resolver.js';
+import {
+  resolveSgoEntities,
+  type EntityResolutionSummary,
+  type TeamIdReport,
+} from './entity-resolver.js';
 import {
   fetchSGOResultsWithTelemetry,
   type SGORequestTelemetry,
@@ -131,6 +139,8 @@ export interface IngestLeagueOptions {
   sgoBudget?: SgoUsageBudget;
   /** Tells a person when a book starts or stops losing prices. Never awaited. (WORK-2026121522) */
   lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
+  /** Saves history less often for far-off games. Without it every row is saved. (WORK-2026121528) */
+  historySchedule?: OddsHistorySchedule;
 }
 
 export interface IngestQuotaSummary {
@@ -240,6 +250,30 @@ export async function ingestLeague(
     }
   };
 
+  // Measures each raw page as it arrives, so the whole slate's raw text is never held
+  // in memory. (WORK-2026121527)
+  const collectors: RawPayloadCollector[] = [];
+  const openCollector = (kind: 'odds' | 'results') => {
+    const collector = new RawPayloadCollector(
+      {
+        dir: providerPayloadArchivePolicy.spoolDir,
+        file: resolveArchiveSpoolPath({
+          spoolDir: providerPayloadArchivePolicy.spoolDir,
+          providerKey: 'sgo',
+          league,
+          runId: run.id,
+          kind,
+          snapshotAt,
+        }),
+        label: `sgo/${league}/${kind}`,
+        ...(options.logger ? { logger: options.logger } : {}),
+      },
+      // Only the odds snapshot is sized by its JSON.
+      { measureJson: kind === 'odds' },
+    );
+    collectors.push(collector);
+    return collector;
+  };
   let sgoFailed = false;
   const callSgo = async <R>(breaker: CircuitBreaker<R>, work: () => Promise<R>): Promise<R> => {
     try {
@@ -261,6 +295,7 @@ export async function ingestLeague(
     };
     let upsert = { insertedCount: 0, updatedCount: 0 };
     let normalizedCount = 0;
+    let pairedCount = 0;
     let skippedCount = 0;
     let archiveFailure:
       | {
@@ -272,6 +307,7 @@ export async function ingestLeague(
     if (options.resultsOnly) {
       fetched = createEmptyFetchResult(snapshotAt);
     } else {
+      const oddsPages = openCollector('odds');
       // Shared request options for both the game-line and player-prop fetches.
       const sharedFetchOptions: SGOFetchOptions = {
         apiKey,
@@ -292,6 +328,7 @@ export async function ingestLeague(
           ? { requestObserver: (capture) => options.replayCaptureSession?.recordRequest(capture) }
           : {}),
         ...(options.historical ? { historical: true } : {}),
+        onRawPage: (payload, rawBody) => oddsPages.add(payload, rawBody),
       };
 
       // Game-line fetch: may be Pinnacle-only during peak polling.
@@ -356,6 +393,11 @@ export async function ingestLeague(
       fetched = propResult
         ? mergeSgoFetchResults(gameLineResult, propResult)
         : gameLineResult;
+      if (propResult) {
+        // The merged result holds these now.
+        gameLineResult.pairedProps = [];
+        propResult.pairedProps = [];
+      }
 
       // Checkpoint: if the per-league deadline fired during the fetch phase, stop
       // before the heavier DB write/entity-resolution phase. (UTV2-1280)
@@ -374,10 +416,9 @@ export async function ingestLeague(
           runId: run.id,
           snapshotAt,
           kind: 'odds',
-          payload: fetched.rawPayloads,
+          collector: oddsPages,
           spoolDir: providerPayloadArchivePolicy.spoolDir,
           rawPayloadsRepository: repositories.rawPayloads,
-          rawBody: fetched.rawBodies.join('\n'),
           eventIds: archiveEventIds,
           ...(options.logger ? { logger: options.logger } : {}),
         });
@@ -401,21 +442,22 @@ export async function ingestLeague(
       // raw_payloads archive (UTV2-1294) so the oversized MLB game-line odds blob can
       // never starve the settlement-critical path via PostgREST statement_timeout.
       try {
-        const snapshotSerialized = JSON.stringify(fetched.rawPayloads);
-        const snapshotBytes = serializedPayloadBytes(snapshotSerialized);
+        const collected = oddsPages.finish();
+        const snapshotBytes = collected.jsonBytes;
         const snapshotMaxBytes = resolveMaxArchivePayloadBytes();
-        const snapshotPriceBlob = isPayloadOversized(snapshotBytes, snapshotMaxBytes)
+        const snapshotPriceBlob = isPayloadOversized(snapshotBytes, snapshotMaxBytes) ||
+          collected.pages === null
           ? buildOversizedArchiveMetadata({
               provider: 'sgo',
               league,
               kind: 'odds_snapshot',
               payloadBytes: snapshotBytes,
               maxPayloadBytes: snapshotMaxBytes,
-              payloadHash: sha256Hex(snapshotSerialized),
+              payloadHash: collected.jsonHash,
               snapshotAt,
               eventIds: archiveEventIds,
             })
-          : fetched.rawPayloads;
+          : collected.pages;
         await withArchiveWriteTimeout(
           () =>
             repositories.oddsSnapshots.insert({
@@ -443,6 +485,7 @@ export async function ingestLeague(
         ingestionCycleRunId: run.id,
         snapshotAt,
         historical: options.historical ?? false,
+        signal: options.signal,
       });
 
       // UTV2-1298: surface entity-resolution phase timing in the cycle phase-timings log
@@ -484,6 +527,7 @@ export async function ingestLeague(
       // props; a single synchronous map().filter().map() over them blocks the event
       // loop and defeats the per-league timeout (the cycle wedges). Yield between
       // chunks and observe the abort signal mid-transform. (UTV2-1283)
+      pairedCount = fetched.pairedProps.length;
       const normalized = await timePhase('normalize', async () => {
         const normalizedCandidates = (
           await mapCooperatively(
@@ -494,6 +538,8 @@ export async function ingestLeague(
         ).filter(
           (offer): offer is NonNullable<typeof offer> => offer !== null,
         );
+        // Everything from here on uses the normalized offers. (WORK-2026121527)
+        fetched.pairedProps = [];
         const combinationKeyOf = (offer: (typeof normalizedCandidates)[number]) =>
           buildSgoCombinationKey({
             providerKey: offer.providerKey,
@@ -546,7 +592,12 @@ export async function ingestLeague(
         options.logger?.warn?.(`[ingestor] sgo/${league}: ${lineDropWarning}`);
       }
       options.lineDropAlerter?.observe(league, fetched.lineDrops, resolved.teams);
+      // The staged path writes history and current in one database function, so the
+      // schedule applies to direct writes only.
+      const historySchedule =
+        options.historical || providerOfferStagingMode !== 'off' ? undefined : options.historySchedule;
       if (normalized.length === 0) {
+        await historySchedule?.noOffers(snapshotAt, fetched.events, options.signal);
         const zeroOffersFailure = createZeroOffersFailure('sgo', league);
         await repositories.providerOffers.upsertCycleStatus({
           runId: run.id,
@@ -566,22 +617,39 @@ export async function ingestLeague(
           metadata: {
             lineDrops: fetched.lineDrops,
             providerOfferStagingMode,
-            pairedCount: fetched.pairedProps.length,
+            pairedCount,
             normalizedCount,
           },
         });
       } else if (providerOfferStagingMode === 'off') {
+        let historyCount = 0;
+        await withProviderDbRetry(
+          async () => historySchedule?.startCycle(snapshotAt, fetched.events, options.signal),
+          providerDbWritePolicy,
+          { providerKey: 'sgo', sportKey: league },
+        );
+        // A game whose skipped prices could not be copied keeps its current offers: until a
+        // later poll copies them, they hold its only copy of the last price before the start.
+        const written = historySchedule
+          ? normalized.filter((offer) => !historySchedule.keepsCurrent(offer.providerEventId))
+          : normalized;
         for (const chunk of chunkByPolicy(
-          normalized,
+          written,
           providerDbWritePolicy.maxBatchSize,
         )) {
+          // A timed-out cycle must stop saving, not finish in the background.
+          options.signal?.throwIfAborted();
           const result = await withProviderDbRetry(
-            () => repositories.providerOffers.upsertBatch(chunk),
+            () =>
+              repositories.providerOffers.upsertBatch(chunk, {
+                saveToHistory: historySchedule && ((offer) => historySchedule.shouldSave(offer)),
+              }),
             providerDbWritePolicy,
             { providerKey: 'sgo', sportKey: league },
           );
           upsert.insertedCount += result.insertedCount;
           upsert.updatedCount += result.updatedCount;
+          historyCount += result.historyCount;
         }
 
         const freshness = evaluateProviderOfferFreshnessGate({
@@ -589,11 +657,20 @@ export async function ingestLeague(
           maxAgeMs: providerOfferFreshnessMaxAgeMs,
         });
         // Also recorded as a cycle failure, which the scheduled ingestor alert check raises.
+        // A held game is raised too: from 3 hours before its start it serves an old price as current.
+        const heldGames = historySchedule?.heldGames() ?? [];
         const partialFailureMessage =
-          lineDropWarning ??
-          (fetched.pairedProps.length !== normalized.length
-            ? `Normalization skipped ${fetched.pairedProps.length - normalized.length} provider offer row(s)`
-            : null);
+          [
+            lineDropWarning ??
+              (pairedCount !== normalized.length
+                ? `Normalization skipped ${pairedCount - normalized.length} provider offer row(s)`
+                : null),
+            heldGames.length > 0
+              ? `Odds history: ${heldGames.length} game(s) kept their current offers because their skipped prices could not be copied`
+              : null,
+          ]
+            .filter((message): message is string => message !== null)
+            .join('; ') || null;
         const partialFailure = partialFailureMessage
           ? createPartialMarketFailure('sgo', league, null, partialFailureMessage)
           : null;
@@ -634,12 +711,20 @@ export async function ingestLeague(
             null,
           metadata: {
             directWrite: true,
+            historyCount,
+            ...(historySchedule
+              ? {
+                  [HISTORY_STATE_KEY]: historySchedule.state(),
+                  heldGames: { count: heldGames.length, eventIds: heldGames },
+                }
+              : {}),
             lineDrops: fetched.lineDrops,
             providerOfferStagingMode,
             dbPolicy: providerDbWritePolicy,
             archivePolicy: providerPayloadArchivePolicy,
           },
         });
+        historySchedule?.cycleStored();
       } else {
         const stagingResult = await stageProviderOfferCycle({
           repositories,
@@ -691,7 +776,7 @@ export async function ingestLeague(
         snapshotAt,
         { includeBookmakerKey: true },
       );
-      skippedCount = fetched.pairedProps.length - normalized.length;
+      skippedCount = pairedCount - normalized.length;
     }
     const emptyResults = {
       results: [],
@@ -705,6 +790,7 @@ export async function ingestLeague(
     if (options.skipResults) {
       fetchedResults = emptyResults;
     } else {
+      const resultsPages = openCollector('results');
       // Checkpoint before the results fetch/resolve phase. (UTV2-1280)
       options.signal?.throwIfAborted();
       const resultsFetchFn = () =>
@@ -712,6 +798,7 @@ export async function ingestLeague(
           apiKey,
           league,
           snapshotAt,
+          onRawPage: (payload, rawBody) => resultsPages.add(payload, rawBody),
           ...(options.resultsStartsAfter
             ? { startsAfter: options.resultsStartsAfter }
             : {}),
@@ -751,10 +838,9 @@ export async function ingestLeague(
           runId: run.id,
           snapshotAt,
           kind: 'results',
-          payload: fetchedResults.rawPayloads,
+          collector: resultsPages,
           spoolDir: providerPayloadArchivePolicy.spoolDir,
           rawPayloadsRepository: repositories.rawPayloads,
-          rawBody: fetchedResults.rawBodies.join('\n'),
         });
       } catch (error) {
         const message =
@@ -774,32 +860,11 @@ export async function ingestLeague(
       options.quarantineRegistry.release('sgo', 'recovered');
     }
 
-    const completedResultEvents = fetchedResults.results
-      .map((result) => result.resolvedEvent)
-      .filter(
-        (
-          event,
-        ): event is NonNullable<
-          (typeof fetchedResults.results)[number]['resolvedEvent']
-        > => event !== null,
-      );
-
-    const resultResolved: EntityResolutionSummary =
-      completedResultEvents.length > 0
-        ? await resolveSgoEntities(completedResultEvents, repositories, {
-            ...(options.logger ? { logger: options.logger } : {}),
-            providerKey: 'sgo',
-            ingestionCycleRunId: run.id,
-            snapshotAt,
-            historical: options.historical ?? false,
-          })
-        : { resolvedEventsCount: 0, resolvedParticipantsCount: 0 };
-
-    const resolvedEventsCount =
-      resolved.resolvedEventsCount + resultResolved.resolvedEventsCount;
-    const resolvedParticipantsCount =
-      resolved.resolvedParticipantsCount +
-      resultResolved.resolvedParticipantsCount;
+    const resultTeams: TeamIdReport = { matched: [], unmatched: {} };
+    const resultResolved = { resolvedEventsCount: 0, resolvedParticipantsCount: 0 };
+    const resultTeamCache: NonNullable<
+      Parameters<typeof resolveSgoEntities>[2]
+    >['teamCache'] = new Map();
 
     const resolvedResults = options.skipResults
       ? {
@@ -810,7 +875,10 @@ export async function ingestLeague(
           skippedEventNotFound: 0,
           skippedEventNotCompleted: 0,
           eventsHeldForTeams: [],
+          alreadyStoredTeamIds: [],
           errors: 0,
+          gamesAlreadyStored: 0,
+          newResults: 0,
           phaseTimings: {
             resultsEventLookup: 0,
             resultsParticipantLookup: 0,
@@ -823,13 +891,42 @@ export async function ingestLeague(
             fetchedResults.results,
             repositories,
             options.logger,
+            {
+              signal: options.signal,
+              resolveEntities: async (event) => {
+                const summary = await resolveSgoEntities([event], repositories, {
+                  ...(options.logger ? { logger: options.logger } : {}),
+                  providerKey: 'sgo',
+                  ingestionCycleRunId: run.id,
+                  snapshotAt,
+                  historical: options.historical ?? false,
+                  signal: options.signal,
+                  teamCache: resultTeamCache,
+                });
+                resultResolved.resolvedEventsCount += summary.resolvedEventsCount;
+                resultResolved.resolvedParticipantsCount +=
+                  summary.resolvedParticipantsCount;
+                resultTeams.matched.push(...(summary.teams?.matched ?? []));
+                Object.assign(resultTeams.unmatched, summary.teams?.unmatched);
+                phaseTimings['resultsEntityResolution'] =
+                  (phaseTimings['resultsEntityResolution'] ?? 0) +
+                  (summary.timings?.totalMs ?? 0);
+              },
+            },
           ),
         );
 
+    const resolvedEventsCount =
+      resolved.resolvedEventsCount + resultResolved.resolvedEventsCount;
+    const resolvedParticipantsCount =
+      resolved.resolvedParticipantsCount +
+      resultResolved.resolvedParticipantsCount;
+
     // An unknown team id is reported with the teams. Any other held game is named. (WORK-2026121511)
     options.lineDropAlerter?.observe(league, createEmptyLineDrops(), {
-      matched: resultResolved.teams?.matched ?? [],
-      unmatched: resultResolved.teams?.unmatched ?? {},
+      // A game skipped as already stored has both its teams in the catalog. (WORK-2026121527)
+      matched: [...resultTeams.matched, ...resolvedResults.alreadyStoredTeamIds],
+      unmatched: resultTeams.unmatched,
       heldGames: Object.fromEntries(
         resolvedResults.eventsHeldForTeams
           .filter((game) => game.reason === 'wrong_link')
@@ -855,6 +952,10 @@ export async function ingestLeague(
       `[ingestor] cycle sgo/${league} phase timings(ms): ${JSON.stringify(phaseTimings)}`,
     );
 
+    // A cycle that timed out during its last step never records success. Nothing slow may
+    // follow the record, so unarchived disk copies are removed first. (WORK-2026121527)
+    await Promise.all(collectors.map((collector) => collector.discardSpool()));
+    options.signal?.throwIfAborted();
     await repositories.runs.completeRun({
       runId: run.id,
       status: 'succeeded',
@@ -865,7 +966,7 @@ export async function ingestLeague(
         // The ingestion monitor must not take a repoll as proof that odds work.
         ...(options.resultsOnly ? { resultsOnly: true } : {}),
         eventsCount: fetched.eventsCount,
-        pairedCount: fetched.pairedProps.length,
+        pairedCount,
         normalizedCount,
         insertedCount: upsert.insertedCount,
         updatedCount: upsert.updatedCount,
@@ -876,16 +977,20 @@ export async function ingestLeague(
         insertedResultsCount: resolvedResults.insertedResults,
         skippedResultsCount: resolvedResults.skippedResults,
         resultsErrorsCount: resolvedResults.errors,
+        resultsGamesAlreadyStored: resolvedResults.gamesAlreadyStored,
+        newResultsCount: resolvedResults.newResults,
         phaseTimings,
         quota,
       },
     });
+    // The deadline can pass while that record is being written. The failure path corrects it.
+    options.signal?.throwIfAborted();
 
     return {
       league,
       status: 'succeeded',
       eventsCount: fetched.eventsCount,
-      pairedCount: fetched.pairedProps.length,
+      pairedCount,
       normalizedCount,
       insertedCount: upsert.insertedCount,
       updatedCount: upsert.updatedCount,
@@ -950,6 +1055,10 @@ export async function ingestLeague(
       },
     });
     throw error;
+  } finally {
+    for (const collector of collectors) {
+      await collector.discardSpool();
+    }
   }
 }
 

@@ -1,0 +1,101 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121705",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1971,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1971",
+  "sha_binding": {
+    "merge_sha": "9ad3e6fa154ca8c22849358698f7f48f23304d22",
+    "verified_source_sha": "7c0871453a1ccf51b9e050649dc10500200821ea",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T13:59:46.528Z"
+  },
+  "source_sha256": {
+    ".ops/work/WORK-2026121705.md": "ab7222c59cd8c832efc060cea6a5874f2519f26d097710453575da852cccda58",
+    "apps/api/src/recap-card-cases.ts": "32483640ef0319291f6f51a6bacb64f702a8f19aaa96fcde012bfefdad41519e",
+    "apps/api/src/recap-card-step.ts": "538fcbba8128bd5c0e85df652248035c23a9eabb498f9b4b47241fe439c3b5db",
+    "apps/api/src/recap-service.ts": "2f6c526000ca9c1ddfdf7f38b03a087b55461c0a218a16a72f299636306636db",
+    "apps/worker/src/pick-card-cases.ts": "c8180478d2f230661dbcb0a589170e3c723779edc66d8c84778a9a672b3b6c84",
+    "apps/worker/src/pick-card.ts": "ef65cb7ea0be0a9c204a14d8e2ea39a8d79a8570efdd2e19bfdff035bcbf0761"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "7c0871453a1ccf51b9e050649dc10500200821ea",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50297054228",
+    "note": "verify job 155143136093 passed on 7c0871453. Locally, in a clean copy with no env file, every verify:static step but env:check ran and passed, except one Windows-only healthcheck test that fails the same way without this change and passes in CI. See verification.md.",
+    "focused_tests": [
+      {
+        "suite": "apps/api/src/recap-service.test.ts",
+        "tests": 120,
+        "pass": 120,
+        "fail": 0
+      },
+      {
+        "suite": "apps/worker/src/worker-runtime.test.ts",
+        "tests": 139,
+        "pass": 139,
+        "fail": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db plus in-process fake Discord",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50297054228",
+    "target": "the temporary loopback database on the GitHub runner (run 50297054228) and the API and worker tests with in-memory data and a fake Discord; not staging, production or real Discord",
+    "note": "No container check or live Discord run. Discord's handling of embeds: [], image-only embeds and DELETE is shown against the fake Discord only.",
+    "queries": [
+      {
+        "target": "CI disposable database, run 50297054228",
+        "query": "Fresh install + live suites (job 155141340608)"
+      },
+      {
+        "target": "CI disposable database, run 50297054228",
+        "query": "Upgrade from production schema + live suites (job 155141340598)"
+      },
+      {
+        "target": "in-memory repositories, fake Discord",
+        "query": "postRecapSummary with recap-cards released, one and several messages, cards on and off"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI disposable database, run 50297054228",
+        "table": "gated baseline suites",
+        "filter": "fresh install",
+        "count": 38,
+        "status": "pass",
+        "source": "job 155141340608 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "CI disposable database, run 50297054228",
+        "table": "gated baseline suites",
+        "filter": "upgrade from production schema",
+        "count": 38,
+        "status": "pass",
+        "source": "job 155141340598 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "local clean copy, in-memory",
+        "table": "recap-service tests",
+        "filter": "apps/api/src/recap-service.test.ts",
+        "count": 120,
+        "status": "pass",
+        "source": "tsx --test output: tests 120 pass 120 fail 0"
+      }
+    ]
+  },
+  "generated_at": "2026-12-18T12:53:49Z"
+}

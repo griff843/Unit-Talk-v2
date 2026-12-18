@@ -6,6 +6,10 @@
 **Governing issue:** UTV2-1340  
 **Public delivery:** PROHIBITED until Phase 9 gate
 
+> **Changed 2026-12-16 (Griff, GitHub issue #1747; in effect when Griff approves this merge).** Griff approves each
+> official model pick. Automatic approval by the orchestrator, described below as a future command, is
+> **withdrawn: don't build or use it.** Only Griff may ever allow limited publication without that approval.
+
 ---
 
 ## Purpose
@@ -147,7 +151,7 @@ All gate evidence records are persisted to the `pick_audit_log` table with `even
 | Approver | Authority level | Mechanism |
 |----------|----------------|-----------|
 | PM (Griff) | Full approval for any eligible pick | Linear label `internal-approved` on pick issue, or session command |
-| Orchestrator (Claude) | Auto-approval for picks meeting S1–S7 AND no PM hold | `ops:internal-pick-approve` command (future) |
+| Orchestrator (Claude) | **Withdrawn 2026-12-16.** Was: auto-approval for picks meeting S1–S7 AND no PM hold | `ops:internal-pick-approve` command (never built; don't build) |
 
 **PM veto:** PM hold supersedes orchestrator auto-approval unconditionally. A PM hold is set via:
 - Linear label `pm-hold` on the pick issue, OR

@@ -1,10 +1,12 @@
 import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
 import {
   resolveOutcome,
+  DISCORD_FAMILIES,
   buildRecapEmbedData,
   resolveStakeUnits,
 } from '@unit-talk/domain';
 import { normalizePickMarketKey } from './pick-market-key.js';
+import { readReplacedResult } from './settlement-correction.js';
 import type { StakeUnitsResolution } from '@unit-talk/domain';
 import {
   isHumanCapperDeliveryAuthorized,
@@ -16,12 +18,11 @@ import type {
   RepositoryBundle,
   SettlementRecord,
 } from '@unit-talk/db';
-import { atomicClaimForTransition } from '@unit-talk/db';
 import {
   observeSettlementRecap,
   type SettlementRecapOutcome,
 } from './settlement-recap-observation.js';
-import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
+import { findPickDelivery, readResultNoticeHold } from './human-capper-recap-gate.js';
 import {
   isEvidencePlanePick,
   recordGradedSettlement,
@@ -749,7 +750,7 @@ async function executeGradingPass(
       let settlementResult;
       if (isEvidencePlanePick(pick)) {
         // Evidence plane: record outcome without lifecycle transition.
-        // atomicClaimForTransition is skipped — pick.status stays awaiting_approval.
+        // pick.status stays awaiting_approval.
         settlementResult = await recordEvidenceSettlement(
           pick.id,
           gradedResult,
@@ -757,13 +758,15 @@ async function executeGradingPass(
           repositories,
         );
       } else {
-        const claim = await atomicClaimForTransition(
-          repositories.picks,
+        settlementResult = await recordGradedSettlement(
           pick.id,
-          'posted',
-          'settled',
+          gradedResult,
+          gradingArgs,
+          repositories,
         );
-        if (!claim.claimed) {
+        // No lifecycle event means this pass did not settle the pick: a person or
+        // another pass got there first. Their result stands, and no notice posts.
+        if (settlementResult.lifecycleEvent === null) {
           details.push({
             pickId: pick.id,
             outcome: 'skipped',
@@ -771,12 +774,6 @@ async function executeGradingPass(
           });
           continue;
         }
-        settlementResult = await recordGradedSettlement(
-          pick.id,
-          gradedResult,
-          gradingArgs,
-          repositories,
-        );
       }
 
       // Evidence-plane picks have no outbox record; skip Discord recap.
@@ -790,6 +787,7 @@ async function executeGradingPass(
             outbox: repositories.outbox,
             receipts: repositories.receipts,
             runs: repositories.runs,
+            settlements: repositories.settlements,
             // WORK-2026092901: the recap gate needs the live kill switch.
             ...(repositories.killSwitch
               ? { killSwitch: repositories.killSwitch }
@@ -1153,6 +1151,17 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   'pr-all-game-ou': 'player_pts_rebs_ou',
   'pa-all-game-ou': 'player_pts_asts_ou',
   'ra-all-game-ou': 'player_rebs_asts_ou',
+  // NFL and NHL props. `blocks` is blocked shots in hockey. Passing and rushing attempts
+  // need no entry: their results are stored under SGO's own name.
+  'passing_yards-all-game-ou': 'player_passing_yards_ou',
+  'passing_touchdowns-all-game-ou': 'player_passing_tds_ou',
+  'rushing_yards-all-game-ou': 'player_rushing_yards_ou',
+  'receiving_yards-all-game-ou': 'player_receiving_yards_ou',
+  'receiving_receptions-all-game-ou': 'player_receptions_ou',
+  'shots_onGoal-all-game-ou': 'player_shots_ou',
+  'goalie_saves-all-game-ou': 'player_saves_ou',
+  'blocks-all-game-ou': 'player_blocks_ou',
+  'goals-all-game-ou': 'player_goals_ou',
   // SGO batting/pitching underscore keys → player_ prefixed game_results keys
   batting_hits_ou: 'player_batting_hits_ou',
   batting_total_bases_ou: 'player_batting_total_bases_ou',
@@ -1339,7 +1348,7 @@ export async function postSettlementRecapIfPossible(
   pick: PickRecord,
   settlementRecord: SettlementRecord,
   repositories: Pick<RepositoryBundle, 'outbox' | 'receipts' | 'runs'> &
-    Partial<Pick<RepositoryBundle, 'killSwitch'>>,
+    Partial<Pick<RepositoryBundle, 'killSwitch' | 'settlements'>>,
   options: RunGradingPassOptions,
 ): Promise<SettlementRecapOutcome> {
   return observeSettlementRecap(
@@ -1351,13 +1360,24 @@ export async function postSettlementRecapIfPossible(
       // The chokepoint for every per-pick recap, including the automated grading
       // pass, which never checked a kill switch. A recap about an authorized
       // human-capper pick is member-facing publication; it waits on both
-      // official-picks and the separate recap control. Fails closed when the
-      // caller supplies no kill switch.
-      if (
-        isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)) &&
-        (await isHumanCapperRecapStopped(repositories))
-      ) {
-        return { posted: false, reason: 'human-capper-recap-stopped' };
+      // official-picks and the separate recap control. Every other pick's recap
+      // waits on the switch of the target it was delivered to (WORK-2026121526).
+      let delivery = await repositories.outbox.findLatestByPick(pick.id, [
+        'sent',
+      ]);
+      // A recap files its own row under its best pick. That row says where the recap
+      // went, not where this pick was delivered.
+      if (delivery?.idempotency_key?.startsWith('recap:')) {
+        delivery =
+          findPickDelivery(await repositories.outbox.listByPickId(pick.id));
+      }
+      const hold = await readResultNoticeHold(
+        delivery?.target ?? null,
+        isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)),
+        repositories,
+      );
+      if (hold) {
+        return { posted: false, reason: hold };
       }
       // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_END
 
@@ -1366,7 +1386,7 @@ export async function postSettlementRecapIfPossible(
         return { posted: false, reason: 'no_discord_bot_token' };
       }
 
-      const resolution = await resolveRecapChannel(pick.id, repositories);
+      const resolution = await resolveRecapChannel(delivery, repositories);
       if (!resolution.ok) {
         options.logger?.warn?.(
           `Skipping recap for pick ${pick.id}: ${resolution.reason}`,
@@ -1380,9 +1400,13 @@ export async function postSettlementRecapIfPossible(
       // the "emit a value indistinguishable from an observed one" failure. Refuse
       // to publish and say why, rather than substituting a stake of 1. Changing how
       // the embed RENDERS an unknown stake is deliberately not in this scope.
+      const result = readPublishableResult(settlementRecord.result);
+      if (result === null) {
+        return { posted: false, reason: 'settlement_has_no_final_result' };
+      }
       const stakeResolution = readStakeUnitsResolution(pick);
       const profitLossUnits = computeProfitLossUnits(
-        normalizeSettlementResult(settlementRecord.result),
+        result,
         stakeResolution.stake_units,
         pick.odds,
       );
@@ -1398,6 +1422,13 @@ export async function postSettlementRecapIfPossible(
         };
       }
 
+      const correction = await readCorrection(
+        settlementRecord,
+        result,
+        repositories,
+        options,
+      );
+
       const response = await fetch(
         `https://discord.com/api/v10/channels/${resolution.channelId}/messages`,
         {
@@ -1412,10 +1443,13 @@ export async function postSettlementRecapIfPossible(
               buildRecapEmbedData({
                 market: pick.market,
                 selection: pick.selection,
-                result: normalizeSettlementResult(settlementRecord.result),
+                result,
+                ...correction,
                 stakeUnits: stakeResolution.stake_units,
                 profitLossUnits,
-                clvPercent: readClvPercent(settlementRecord.payload),
+                // Never shown until closing prices are marked trusted and Griff turns it on.
+                // The value stays saved on the settlement record.
+                clvPercent: null,
                 submittedBy: readSubmittedBy(pick),
               }),
             ],
@@ -1460,12 +1494,11 @@ export async function postSettlementRecapIfPossible(
 }
 
 async function resolveRecapChannel(
-  pickId: string,
-  repositories: Pick<RepositoryBundle, 'outbox' | 'receipts'>,
+  outboxRecord: Awaited<
+    ReturnType<RepositoryBundle['outbox']['findLatestByPick']>
+  >,
+  repositories: Pick<RepositoryBundle, 'receipts'>,
 ): Promise<{ ok: true; channelId: string } | { ok: false; reason: string }> {
-  const outboxRecord = await repositories.outbox.findLatestByPick(pickId, [
-    'sent',
-  ]);
   if (!outboxRecord) {
     return { ok: false, reason: 'no_sent_distribution_outbox' };
   }
@@ -1611,13 +1644,8 @@ async function resolvePickEventByTeams(
     ...new Set(homeLinks.filter(isTeamLink).map((link) => link.event_id)),
   ].filter((eventId) => awayEventIds.has(eventId));
   const sharedEvents = (
-    await Promise.all(
-      sharedEventIds.map((eventId) => repositories.events.findById(eventId)),
-    )
-  ).filter(
-    (event): event is EventRow =>
-      event !== null && eventMatchesPickSport(pick, event),
-  );
+    await repositories.events.listByIds(sharedEventIds)
+  ).filter((event) => eventMatchesPickSport(pick, event));
   const resolution = chooseEventOnPickDate(
     pick,
     sharedEvents,
@@ -1741,13 +1769,8 @@ async function resolvePickEvent(
   }
 
   const candidateEvents = (
-    await Promise.all(
-      links.map((link) => repositories.events.findById(link.event_id)),
-    )
-  ).filter(
-    (event): event is EventRow =>
-      event !== null && eventMatchesPickSport(pick, event),
-  );
+    await repositories.events.listByIds(links.map((link) => link.event_id))
+  ).filter((event) => eventMatchesPickSport(pick, event));
 
   if (candidateEvents.length === 0) {
     return { event: null, reason: 'event_link_not_found' };
@@ -1819,7 +1842,7 @@ function readFirstString(
   return '';
 }
 
-function chooseEventForPick(
+export function chooseEventForPick(
   pick: PickRecord,
   events: EventRow[],
 ): GradingEventResolution {
@@ -1988,12 +2011,48 @@ function mapOutcomeToSettlementResult(outcome: 'WIN' | 'LOSS' | 'PUSH') {
   return 'push' as const;
 }
 
-function normalizeSettlementResult(result: string | null) {
-  if (result === 'win' || result === 'loss' || result === 'push') {
-    return result;
-  }
+type PublishableResult = 'win' | 'loss' | 'push' | 'void';
 
-  throw new Error(`Unsupported settlement result for recap: ${String(result)}`);
+/** A cancelled bet is shown as a void. Null means there is no result to publish. */
+function readPublishableResult(result: string | null): PublishableResult | null {
+  if (result === 'cancelled') return 'void';
+  return result === 'win' ||
+    result === 'loss' ||
+    result === 'push' ||
+    result === 'void'
+    ? result
+    : null;
+}
+
+/**
+ * What a correction adds to the notice, or nothing for a first result. The
+ * notice is labelled a correction even when the replaced result cannot be read:
+ * a missing detail must not turn a correction into a plain result.
+ */
+async function readCorrection(
+  settlementRecord: SettlementRecord,
+  correctedResult: PublishableResult,
+  repositories: Partial<Pick<RepositoryBundle, 'settlements'>>,
+  options: RunGradingPassOptions,
+) {
+  if (!settlementRecord.corrects_id) return {};
+  let previous: PublishableResult | null = null;
+  try {
+    const rows =
+      (await repositories.settlements?.listByPick(settlementRecord.pick_id)) ?? [];
+    const replaced = readReplacedResult(settlementRecord, rows);
+    if (!replaced.corrected) return {};
+    previous = readPublishableResult(replaced.previousResult);
+  } catch {
+    options.logger?.warn?.(
+      `Previous result for pick ${settlementRecord.pick_id} could not be read; the notice says only that it is a correction.`,
+    );
+  }
+  return {
+    result: 'correction' as const,
+    correctedResult,
+    ...(previous ? { previousResult: DISCORD_FAMILIES[previous] } : {}),
+  };
 }
 
 /**
@@ -2047,14 +2106,6 @@ function readDiscordTargetMap() {
   }
 }
 
-function readClvPercent(payload: unknown) {
-  const record = asRecord(payload);
-  const clvPercent = record?.['clvPercent'];
-  return typeof clvPercent === 'number' && Number.isFinite(clvPercent)
-    ? clvPercent
-    : null;
-}
-
 function readSubmittedBy(pick: PickRecord) {
   const metadata = asRecord(pick.metadata);
   const capper =
@@ -2088,7 +2139,7 @@ function readStakeUnitsResolution(pick: PickRecord): StakeUnitsResolution {
  * publish rather than publishing a fabricated number.
  */
 function computeProfitLossUnits(
-  result: 'win' | 'loss' | 'push',
+  result: PublishableResult,
   stakeUnits: number | null,
   odds: number | null,
 ): number | null {
@@ -2097,7 +2148,7 @@ function computeProfitLossUnits(
   }
   const stake = stakeUnits;
 
-  if (result === 'push') {
+  if (result === 'push' || result === 'void') {
     return 0;
   }
 

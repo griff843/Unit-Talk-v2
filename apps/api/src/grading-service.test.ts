@@ -6,10 +6,14 @@ import {
   manualPlayerProvenance,
   type CanonicalPick,
 } from '@unit-talk/contracts';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { InMemoryEventRepository } from '@unit-talk/db';
+import { cappedEventLinks } from './fixture-capped-links.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
+import { settlePickController } from './controllers/settle-pick-controller.js';
 import { processSubmission } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
+import { InMemoryDeliveryKillSwitchRepository } from '@unit-talk/db';
 import { MARKET_KEY_MAP, normalizeMarketKey } from '@unit-talk/domain';
 import { normalizePickMarketKey } from './pick-market-key.js';
 import {
@@ -334,6 +338,19 @@ async function seedClosingLine(
   ]);
 }
 
+/** A delivered pick's switches were on. Tests about the switches turn them off again. */
+async function setDeliverySwitches(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  deliveredTarget: string,
+  killed: boolean,
+) {
+  assert.ok(repositories.killSwitch);
+  const target = deliveredTarget.replace(/^discord:/, '');
+  for (const key of target === 'official-picks' ? [target, 'human-capper-recaps'] : [target]) {
+    await repositories.killSwitch.setKilled({ target: key as never, killed, actor: 'test' });
+  }
+}
+
 async function seedDistributionReceipt(
   repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
   pickId: string,
@@ -354,6 +371,7 @@ async function seedDistributionReceipt(
     externalId: `message:${pickId}`,
     payload: { adapter: 'discord' },
   });
+  await setDeliverySwitches(repositories, channel, false);
 }
 
 test('runGradingPass grades a posted over pick and records grading settlement', async () => {
@@ -427,6 +445,7 @@ async function seedHumanCapperDistributionReceipt(
       destinationSource: 'cappers.metadata.discord.picksChannelId',
     },
   });
+  await setDeliverySwitches(repositories, logicalTarget, false);
 }
 
 test('UTV2-1929: the settlement recap resolves the pinned channel from the receipt payload', async () => {
@@ -449,6 +468,7 @@ test('UTV2-1929: the settlement recap resolves the pinned channel from the recei
     marketKey: 'points-all-game-ou',
     actualValue: 29,
   });
+  authorizeDelivery(repositories, pickId);
   await seedHumanCapperDistributionReceipt(
     repositories,
     pickId,
@@ -583,7 +603,7 @@ test('UTV2-1929: a non-numeric payload channelId is not a destination', async ()
   }
 });
 
-test('runGradingPass posts a settlement recap embed for a graded pick with CLV', async () => {
+test('runGradingPass posts a result notice without the closing-line value, which stays saved', async () => {
   const { repositories, pickId, eventName } = await createPostedPickFixture({
     odds: -105,
   });
@@ -655,11 +675,13 @@ test('runGradingPass posts a settlement recap embed for a graded pick with CLV',
         ['Selection', 'Over 24.5'],
         ['Result', 'Win'],
         ['P/L', '+1.0u'],
-        ['CLV% (vs SGO close)', '+5.5%'],
         ['Capper', 'griff843'],
         ['Stake', '1.0u'],
       ],
     );
+    const saved = await repositories.settlements.findLatestForPick(pickId);
+    const savedClv = asRecord(saved?.payload)?.['clvPercent'];
+    assert.equal(typeof savedClv, 'number');
   } finally {
     globalThis.fetch = previousFetch;
     if (previousToken === undefined) {
@@ -3745,6 +3767,7 @@ function recapHarness(stakeUnits: unknown) {
 
   const settlementRecord = {
     id: 'settlement-1815',
+    status: 'settled',
     result: 'win',
     payload: {},
   } as unknown as Parameters<typeof postSettlementRecapIfPossible>[1];
@@ -3753,11 +3776,12 @@ function recapHarness(stakeUnits: unknown) {
     outbox: {
       findLatestByPick: async () => ({
         id: 'outbox-1',
-        target: '123456789012345678',
+        target: 'discord:123456789012345678',
       }),
     },
     receipts: { findLatestByOutboxId: async () => null },
     runs: createInMemoryRepositoryBundle().runs,
+    killSwitch: { isKilled: async () => false },
   } as unknown as Parameters<typeof postSettlementRecapIfPossible>[2];
 
   const warnings: string[] = [];
@@ -3769,8 +3793,12 @@ function recapHarness(stakeUnits: unknown) {
   return { pick, settlementRecord, repositories, options, warnings, posted };
 }
 
-async function runRecap(stakeUnits: unknown) {
+async function runRecap(
+  stakeUnits: unknown,
+  change?: (harness: ReturnType<typeof recapHarness>) => void,
+) {
   const h = recapHarness(stakeUnits);
+  change?.(h);
   const previousToken = process.env.DISCORD_BOT_TOKEN;
   const previousFetch = globalThis.fetch;
   process.env.DISCORD_BOT_TOKEN = 'test-token';
@@ -5683,6 +5711,130 @@ for (const bet of ['total', 'moneyline', 'player'] as const) {
   });
 }
 
+// WORK-2026121581: a team or player gains games all season; grading one pick must not.
+
+/** The single-game and by-id reads made while `work` runs. */
+async function countEventReads(t: TestContext, work: () => Promise<unknown>) {
+  const one = t.mock.method(InMemoryEventRepository.prototype, 'findById');
+  const many = t.mock.method(InMemoryEventRepository.prototype, 'listByIds');
+  await work();
+  const counts = { one: one.mock.callCount(), many: many.mock.callCount() };
+  one.mock.restore();
+  many.mock.restore();
+  return counts;
+}
+
+for (const bet of ['total', 'moneyline', 'player'] as const) {
+  test(`WORK-2026121581: the event reads for a ${bet} pick stay the same as the teams' older games grow`, async (t) => {
+    const readsWith = (olderGames: number) =>
+      countEventReads(t, async () => {
+        const { settlements, context, gameIds } = await createTeamsFixture({
+          bet,
+          games: [
+            ...Array.from({ length: olderGames }, (_, index) => ({
+              id: `older-${index}`,
+              date: '2025-11-03',
+            })),
+            { id: 'tonight' },
+          ],
+        });
+        assert.equal(settlements[0]?.result, 'win');
+        assert.equal(context?.eventId, gameIds['tonight']);
+      });
+    const few = await readsWith(2);
+    assert.ok(few.many >= 1);
+    assert.deepEqual(await readsWith(150), few);
+  });
+}
+
+test("WORK-2026121581: the event reads for a player pick stay the same as the player's older games grow", async (t) => {
+  const readsWith = (olderGames: number) =>
+    countEventReads(t, async () => {
+      const { repositories, pickId } = await createPostedPickFixture();
+      const { participant, event } = await attachPlayerEventContext(repositories, pickId);
+      for (let index = 0; index < olderGames; index++) {
+        const older = await repositories.events.upsertByExternalId({
+          externalId: `older-${index}`,
+          sportId: 'NBA',
+          eventName: `Older game ${index}`,
+          eventDate: '2025-01-01',
+          status: 'completed',
+          metadata: {},
+        });
+        await repositories.eventParticipants.upsert({
+          eventId: older.id,
+          participantId: participant.id,
+          role: 'competitor',
+        });
+      }
+      await seedGameResult(repositories, {
+        eventId: event.id,
+        participantId: participant.id,
+        marketKey: 'points-all-game-ou',
+        actualValue: 30,
+      });
+      const result = await runGradingPass(repositories);
+      assert.equal(result.graded, 1, JSON.stringify(result.details));
+    });
+  const few = await readsWith(2);
+  assert.ok(few.many >= 1);
+  assert.deepEqual(await readsWith(150), few);
+});
+
+for (const games of [1, 2]) {
+  test(`WORK-2026121581: past 1,000 older games, ${games === 1 ? "tonight's game still settles the pick" : 'two games tonight still refuse the pick'}`, async () => {
+    const { repositories, pickId } = await createPostedPickFixture();
+    repositories.eventParticipants = cappedEventLinks();
+    mutatePick(repositories, pickId, (existing) => ({
+      ...existing,
+      created_at: '2026-12-20T12:00:00.000Z',
+      metadata: { sport: 'NBA', date: TONIGHT },
+    }));
+    const participant = await repositories.participants.upsertByExternalId({
+      externalId: 'PLAYER_LONG_CAREER',
+      displayName: 'Long Career',
+      participantType: 'player',
+      sport: 'NBA',
+      league: 'NBA',
+      metadata: {},
+    });
+    mutatePick(repositories, pickId, (existing) => ({ ...existing, participant_id: participant.id }));
+    const add = async (externalId: string, date: string) => {
+      const event = await repositories.events.upsertByExternalId({
+        externalId,
+        sportId: 'NBA',
+        eventName: externalId,
+        eventDate: date,
+        status: 'completed',
+        metadata: trustedEventMetadata({ startsAt: `${date}T23:30:00.000Z` }),
+      });
+      await repositories.eventParticipants.upsert({
+        eventId: event.id,
+        participantId: participant.id,
+        role: 'competitor',
+      });
+      return event;
+    };
+    // One row short of the cap when there are two games: an unpaged read sees only the first.
+    for (let index = 0; index < 1001 - games; index++) await add(`older-${index}`, '2025-01-01');
+    for (let index = 0; index < games; index++) {
+      await seedGameResult(repositories, {
+        eventId: (await add(`tonight-${index}`, TONIGHT)).id,
+        participantId: participant.id,
+        marketKey: 'points-all-game-ou',
+        actualValue: 30,
+      });
+    }
+
+    const result = await runGradingPass(repositories);
+    const settlements = await repositories.settlements.listByPick(pickId);
+    assert.deepEqual(
+      [result.graded, settlements.length, result.details[0]?.reason],
+      games === 1 ? [1, 1, undefined] : [0, 0, 'event_match_ambiguous'],
+    );
+  });
+}
+
 test('WORK-2026121511: the date check keeps an older game between the same teams from settling tonight', async () => {
   for (const bet of ['total', 'moneyline', 'player'] as const) {
     await assertTeamsRefusal(
@@ -6002,4 +6154,473 @@ test('each NBA prop the Smart Form offers settles on the key the SGO results use
       market,
     );
   }
+});
+
+/** Submits a Track Only prop as the Smart Form names it, seeds one result and grades it. */
+async function gradeFormProp(input: {
+  sport: string;
+  market: string;
+  selection: string;
+  resultKey: string | null;
+  actualValue: number;
+}) {
+  const repositories = createInMemoryRepositoryBundle();
+  const eventName = 'Visitors vs. Hosts';
+  const player = await repositories.participants.upsertByExternalId({
+    externalId: 'INVENTED_PLAYER',
+    displayName: 'Invented Player',
+    participantType: 'player',
+    sport: input.sport,
+    league: input.sport,
+    metadata: {},
+  });
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'INVENTED_GAME',
+    sportId: input.sport,
+    eventName,
+    eventDate: '2026-12-20',
+    status: 'completed',
+    metadata: {
+      providerKey: 'sgo',
+      ingestionCycleRunId: 'run-1',
+      ingestionSource: 'ingestor.cycle',
+      starts_at: '2026-12-20T18:00:00.000Z',
+    },
+  });
+  await repositories.eventParticipants.upsert({
+    eventId: event.id,
+    participantId: player.id,
+    role: 'competitor',
+  });
+  if (input.resultKey) {
+    await repositories.gradeResults.insert({
+      eventId: event.id,
+      participantId: player.id,
+      marketKey: input.resultKey,
+      actualValue: input.actualValue,
+      source: 'sgo',
+      sourcedAt: '2026-12-20T23:00:00.000Z',
+    });
+  }
+  const { pick } = await processSubmission(
+    {
+      source: 'api',
+      market: input.market,
+      selection: input.selection,
+      line: 5,
+      odds: -110,
+      stakeUnits: 1,
+      eventName,
+      metadata: {
+        distributionMode: 'track-only',
+        sport: input.sport,
+        date: '2026-12-20',
+        eventName,
+        playerId: player.id,
+      },
+    },
+    repositories,
+  );
+  const graded = await runGradingPass(repositories, { restrictToPickIds: new Set([pick.id]) });
+  return graded.details[0]?.result ?? graded.details[0]?.reason;
+}
+
+// The result keys are the ones the SGO results resolver writes for each stat.
+for (const [sport, market, resultKey] of [
+  ['NFL', 'player.passing_yards', 'player_passing_yards_ou'],
+  ['NFL', 'player.passing_touchdowns', 'player_passing_tds_ou'],
+  ['NFL', 'player.passing_attempts', 'passing_attempts-all-game-ou'],
+  ['NFL', 'player.rushing_yards', 'player_rushing_yards_ou'],
+  ['NFL', 'player.rushing_attempts', 'rushing_attempts-all-game-ou'],
+  ['NFL', 'player.receiving_yards', 'player_receiving_yards_ou'],
+  ['NFL', 'player.receptions', 'player_receptions_ou'],
+  ['NHL', 'player.shots', 'player_shots_ou'],
+  ['NHL', 'player.saves', 'player_saves_ou'],
+  ['NHL', 'player.blocked_shots', 'player_blocks_ou'],
+  ['NHL', 'player.goals', 'player_goals_ou'],
+] as const) {
+  test(`${sport} ${market} from the Smart Form settles on SGO's result`, async () => {
+    const grade = (selection: string, actualValue: number, key: string | null = resultKey) =>
+      gradeFormProp({ sport, market, selection, resultKey: key, actualValue });
+    assert.equal(await grade('Over 5', 6), 'win');
+    assert.equal(await grade('Under 5', 6), 'loss');
+    assert.equal(await grade('Over 5', 5), 'push');
+    assert.equal(await grade('Over 5', 6, null), 'game_result_not_found');
+  });
+}
+
+test('props whose SGO stat may mean something else stay open', async () => {
+  for (const market of [
+    'player.interceptions', 'player.touchdowns', 'player.tackles', 'player.rush_rec_yards',
+  ]) {
+    assert.equal(
+      await gradeFormProp({ sport: 'NFL', market, selection: 'Over 5', resultKey: null, actualValue: 0 }),
+      'unsupported_market_family',
+      market,
+    );
+  }
+});
+
+// WORK-2026121526: every result notice obeys the delivery switches.
+
+function authorizeDelivery(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  pickId: string,
+) {
+  mutatePick(repositories, pickId, (pick) => ({
+    ...pick,
+    metadata: {
+      ...(asRecord(pick.metadata) ?? {}),
+      deliveryAuthorization: {
+        version: humanCapperDeliveryAuthorizationVersion,
+        decision: 'authorized',
+        authority: 'server-allowlist',
+        decidedAt: '2026-03-26T00:00:00.000Z',
+      },
+    },
+  }));
+}
+
+async function gradeDeliveredPick(input: {
+  target: string;
+  on: string[];
+  reader?: 'missing' | 'failing';
+  authorized?: boolean;
+  recapped?: boolean;
+}) {
+  const { repositories, pickId, eventName } = await createPostedPickFixture();
+  const { participant, event } = await attachPlayerEventContext(repositories, pickId, { eventName });
+  await seedGameResult(repositories, {
+    eventId: event.id,
+    participantId: participant.id,
+    marketKey: 'points-all-game-ou',
+    actualValue: 29,
+  });
+  if (input.authorized) {
+    authorizeDelivery(repositories, pickId);
+  }
+  await seedHumanCapperDistributionReceipt(repositories, pickId, input.target, '1384052464189440120');
+  if (input.recapped) {
+    const recap = await repositories.outbox.enqueue({
+      pickId,
+      target: 'discord:recaps',
+      payload: {},
+      idempotencyKey: 'recap:daily:discord:recaps:2026-03-27T15:00:00.000Z',
+    });
+    recap.created_at = '2099-01-01T00:00:00.000Z';
+    await repositories.outbox.markSent(recap.id);
+  }
+  // A fresh reader, so a target this test does not name has no row at all.
+  const killSwitch = new InMemoryDeliveryKillSwitchRepository();
+  repositories.killSwitch = killSwitch;
+  for (const target of ['official-picks', 'human-capper-recaps', 'best-bets']) {
+    await killSwitch.setKilled({ target: target as never, killed: !input.on.includes(target), actor: 'test' });
+  }
+  const { killSwitch: _reader, ...withoutReader } = repositories;
+  const bundle =
+    input.reader === 'missing'
+      ? withoutReader
+      : input.reader === 'failing'
+        ? {
+            ...repositories,
+            killSwitch: {
+              ...killSwitch,
+              isKilled: async () => {
+                throw new Error('invented outage');
+              },
+            } as unknown as typeof killSwitch,
+          }
+        : repositories;
+
+  const previousToken = process.env.DISCORD_BOT_TOKEN;
+  const previousFetch = globalThis.fetch;
+  let posts = 0;
+  process.env.DISCORD_BOT_TOKEN = 'test-token';
+  globalThis.fetch = async () => {
+    posts += 1;
+    return new Response(JSON.stringify({ id: 'notice' }), { status: 200 });
+  };
+  try {
+    const result = await runGradingPass(bundle);
+    const settlement = await repositories.settlements.findLatestForPick(pickId);
+    const notice = (await repositories.runs.listByType('recap.post'))
+      .map((run) => asRecord(run.details))
+      .find((details) => details?.pickId === pickId);
+    // Turning the switches on later must not release a notice that was held.
+    await setDeliverySwitches(repositories, 'discord:official-picks', false);
+    await setDeliverySwitches(repositories, 'discord:best-bets', false);
+    await runGradingPass(repositories);
+    return { graded: result.graded, result: settlement?.result, posts, reason: notice?.reason };
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousToken === undefined) delete process.env.DISCORD_BOT_TOKEN;
+    else process.env.DISCORD_BOT_TOKEN = previousToken;
+  }
+}
+
+for (const [name, input, posts, reason] of [
+  ['an old pick with every switch off', { target: 'discord:best-bets', on: [] }, 0, 'delivery-switch-engaged'],
+  ['only another target on', { target: 'discord:best-bets', on: ['official-picks', 'human-capper-recaps'] }, 0, 'delivery-switch-engaged'],
+  ['its own target on', { target: 'discord:best-bets', on: ['best-bets'] }, 1, undefined],
+  ['official-picks on, recaps off, no authorization', { target: 'discord:official-picks', on: ['official-picks'] }, 0, 'human-capper-recap-stopped'],
+  ['recaps on, official-picks off, no authorization', { target: 'discord:official-picks', on: ['human-capper-recaps'] }, 0, 'human-capper-recap-stopped'],
+  ['both on, no authorization', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'] }, 0, 'delivery-not-authorized'],
+  ['both on, authorized', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'], authorized: true }, 1, undefined],
+  ['both on, authorized, already in a recap', { target: 'discord:official-picks', on: ['official-picks', 'human-capper-recaps'], authorized: true, recapped: true }, 1, undefined],
+  ['authorized, delivered elsewhere, recaps off', { target: 'discord:best-bets', on: ['best-bets', 'official-picks'], authorized: true }, 0, 'human-capper-recap-stopped'],
+  ['a target with no switch row', { target: 'discord:999999999999999999', on: ['best-bets'] }, 0, 'delivery-switch-engaged'],
+  ['a target that is not a Discord one', { target: 'email:members', on: ['best-bets'] }, 0, 'delivery-target-unknown'],
+  ['canary, with every switch off', { target: 'discord:canary', on: [] }, 1, undefined],
+  ['no switch reader', { target: 'discord:best-bets', on: ['best-bets'], reader: 'missing' }, 0, 'delivery-switch-engaged'],
+  ['a failed switch read', { target: 'discord:best-bets', on: ['best-bets'], reader: 'failing' }, 0, 'delivery-switch-unreadable'],
+] as const) {
+  test(`WORK-2026121526 result notice: ${name}`, async () => {
+    assert.deepEqual(await gradeDeliveredPick({ ...input, on: [...input.on] }), {
+      graded: 1,
+      result: 'win',
+      posts,
+      reason,
+    });
+  });
+}
+
+// WORK-2026121529: grading saves the result and the status together.
+
+/**
+ * The in-memory store has no `settle_pick_atomic`, so this stands in for it, rule for rule:
+ * an existing original from the same source comes back as a duplicate, a pick that is not in
+ * the expected state is refused, and a failure saves nothing.
+ */
+function withOneStepSettlement(
+  repositories: ReturnType<typeof createInMemoryRepositoryBundle>,
+  before: () => Promise<void> = async () => {},
+) {
+  repositories.settlements.settlePickAtomic = async (input) => {
+    await before();
+    const find = async () => {
+      const pick = await repositories.picks.findPickById(input.pickId);
+      assert.ok(pick);
+      return pick;
+    };
+    const original = (await repositories.settlements.listByPick(input.pickId)).find(
+      (row) => row.source === input.settlement.source && row.corrects_id === null,
+    );
+    if (original) {
+      return { settlement: original, pick: await find(), lifecycleEvent: null, duplicate: true };
+    }
+    if ((await find()).status !== input.lifecycleFromState) {
+      throw new Error('INVALID_SETTLEMENT_TRANSITION');
+    }
+    const settlement = await repositories.settlements.record(input.settlement);
+    const { lifecycleEvent } = await transitionPickLifecycle(
+      repositories.picks, input.pickId, 'settled', input.lifecycleReason, 'settler',
+    );
+    return { settlement, pick: await find(), lifecycleEvent, duplicate: false };
+  };
+}
+
+async function createOneStepFixture() {
+  const { repositories, pickId, eventName } = await createPostedPickFixture();
+  const { participant, event } = await attachPlayerEventContext(repositories, pickId, { eventName });
+  await seedGameResult(repositories, {
+    eventId: event.id, participantId: participant.id, marketKey: 'points-all-game-ou', actualValue: 29,
+  });
+  await seedHumanCapperDistributionReceipt(repositories, pickId, 'discord:official-picks', '1384052464189440120');
+  const rows = async () =>
+    (await repositories.settlements.listByPick(pickId)).map((row) => [row.source, row.result]);
+  const status = async () => (await repositories.picks.findPickById(pickId))?.status;
+  const notices = async () =>
+    (await repositories.runs.listByType('recap.post')).filter(
+      (run) => asRecord(run.details)?.pickId === pickId,
+    ).length;
+  return { repositories, pickId, rows, status, notices };
+}
+
+test('WORK-2026121529: a failed save leaves the pick posted, and the next pass settles it once', async () => {
+  const { repositories, rows, status, notices } = await createOneStepFixture();
+  let outage = true;
+  withOneStepSettlement(repositories, async () => {
+    if (outage) throw new Error('invented outage');
+  });
+  const failed = await runGradingPass(repositories);
+  assert.equal(failed.errors, 1);
+  assert.equal(await status(), 'posted');
+  assert.deepEqual(await rows(), []);
+  assert.equal(await notices(), 0);
+
+  outage = false;
+  assert.equal((await runGradingPass(repositories)).graded, 1);
+  assert.equal((await runGradingPass(repositories)).graded, 0, 'a repeated pass changes nothing');
+  assert.equal(await status(), 'settled');
+  assert.deepEqual(await rows(), [['grading', 'win']]);
+  assert.equal(await notices(), 1);
+});
+
+test('WORK-2026121529: a pick settled by hand first is never overwritten by grading', async () => {
+  const { repositories, pickId, rows, notices } = await createOneStepFixture();
+  withOneStepSettlement(repositories, async () => {
+    if ((await rows()).length > 0) return;
+    await repositories.settlements.record({
+      pickId, status: 'settled', result: 'loss', source: 'operator', confidence: 'confirmed',
+      evidenceRef: 'by-hand', settledBy: 'griff843', settledAt: new Date().toISOString(), payload: {},
+    });
+    await transitionPickLifecycle(repositories.picks, pickId, 'settled', 'by hand', 'settler');
+  });
+  const result = await runGradingPass(repositories);
+  assert.equal(result.errors, 0);
+  assert.equal(result.details[0]?.reason, 'already_claimed_by_another_process');
+  assert.deepEqual(await rows(), [['operator', 'loss']]);
+  assert.equal(await notices(), 0);
+});
+
+test('WORK-2026121529: a repeat of a saved result returns it and posts no second notice', async () => {
+  const { repositories, pickId, rows, notices } = await createOneStepFixture();
+  withOneStepSettlement(repositories);
+  const settle = repositories.settlements.settlePickAtomic.bind(repositories.settlements);
+  // Another pass saves the same result first, so this pass is told it is a duplicate.
+  repositories.settlements.settlePickAtomic = async (input) => {
+    await settle(input);
+    return settle(input);
+  };
+  const result = await runGradingPass(repositories);
+  assert.equal(result.graded, 0);
+  assert.equal(result.details.find((entry) => entry.pickId === pickId)?.outcome, 'skipped');
+  assert.deepEqual(await rows(), [['grading', 'win']]);
+  assert.equal(await notices(), 0);
+});
+
+test('WORK-2026121529: a failed closing-line lookup does not block the result', async () => {
+  const { repositories, pickId, status } = await createOneStepFixture();
+  withOneStepSettlement(repositories);
+  let lookups = 0;
+  repositories.providerOffers.findClosingLine = async () => {
+    lookups += 1;
+    throw new Error('canceling statement due to statement timeout');
+  };
+  const result = await runGradingPass(repositories);
+  assert.ok(lookups > 0, 'the lookup was tried');
+  assert.equal(result.graded, 1);
+  assert.equal(await status(), 'settled');
+  const payload = asRecord((await repositories.settlements.findLatestForPick(pickId))?.payload);
+  assert.equal(payload?.clv, null);
+  assert.equal(payload?.clvStatus, 'lookup_failed');
+  assert.match(String(payload?.clvSkipReason), /statement timeout/u);
+  assert.equal(typeof payload?.profitLossUnits, 'number');
+});
+
+function noticeFields(posted: unknown[]) {
+  const embed = (
+    posted[0] as {
+      embeds: Array<{
+        title: string;
+        fields: Array<{ name: string; value: string }>;
+      }>;
+    }
+  ).embeds[0]!;
+  return {
+    title: embed.title,
+    ...Object.fromEntries(embed.fields.map((field) => [field.name, field.value])),
+  } as Record<string, string>;
+}
+
+test('a voided pick gets a notice with no units won or lost', async () => {
+  for (const result of ['void', 'cancelled']) {
+    const { posted } = await runRecap(2, (h) => {
+      h.settlementRecord.result = result;
+    });
+    const notice = noticeFields(posted);
+    assert.equal(notice['title'], 'Void · Over 24.5');
+    assert.equal(notice['P/L'], '0.0u');
+  }
+});
+
+test('a corrected result is labelled a correction, with the old and the new result', async () => {
+  const { posted } = await runRecap(2, (h) => {
+    h.settlementRecord.result = 'loss';
+    h.settlementRecord.corrects_id = 'settlement-old';
+    h.repositories.settlements = {
+      listByPick: async () => [{ id: 'settlement-old', status: 'settled', result: 'win' }],
+    } as never;
+  });
+  const notice = noticeFields(posted);
+  assert.equal(notice['title'], 'Correction · Over 24.5');
+  assert.equal(notice['Previous result'], 'Win');
+  assert.equal(notice['Corrected result'], 'Loss');
+  assert.equal(notice['P/L'], '-2.0u');
+});
+
+test('the first result after a manual review is a plain result, not a correction', async () => {
+  const { posted } = await runRecap(2, (h) => {
+    h.settlementRecord.corrects_id = 'review-1';
+    h.repositories.settlements = {
+      listByPick: async () => [{ id: 'review-1', status: 'manual_review', result: null, corrects_id: null }],
+    } as never;
+  });
+  assert.equal(posted.length, 1);
+  assert.doesNotMatch(JSON.stringify(posted), /correct/i);
+});
+
+test('a correction is still labelled when the old result cannot be read', async () => {
+  const { posted, warnings } = await runRecap(2, (h) => {
+    h.settlementRecord.corrects_id = 'settlement-old';
+    h.repositories.settlements = {
+      listByPick: async () => {
+        throw new Error('read failed');
+      },
+    } as never;
+  });
+  const notice = noticeFields(posted);
+  assert.equal(notice['title'], 'Correction · Over 24.5');
+  assert.equal(notice['Previous result'], undefined);
+  assert.equal(notice['Corrected result'], 'Win');
+  assert.ok(warnings.some((warning) => warning.includes('could not be read')));
+});
+
+test('settled by hand, an official pick posts its result only when it is authorized and both switches are on', async () => {
+  const previousToken = process.env.DISCORD_BOT_TOKEN;
+  const previousFetch = globalThis.fetch;
+  process.env.DISCORD_BOT_TOKEN = 'test-token';
+  try {
+    for (const authorized of [true, false]) {
+      for (const on of [[], ['official-picks'], ['human-capper-recaps'], ['official-picks', 'human-capper-recaps']]) {
+        const { repositories, pickId } = await createPostedPickFixture();
+        if (authorized) authorizeDelivery(repositories, pickId);
+        await seedHumanCapperDistributionReceipt(repositories, pickId, 'discord:official-picks', '1384052464189440120');
+        const killSwitch = new InMemoryDeliveryKillSwitchRepository();
+        repositories.killSwitch = killSwitch;
+        for (const target of ['official-picks', 'human-capper-recaps'] as const) {
+          await killSwitch.setKilled({ target, killed: !on.includes(target), actor: 'test' });
+        }
+        let posts = 0;
+        globalThis.fetch = async () => {
+          posts += 1;
+          return new Response(JSON.stringify({ id: 'notice' }), { status: 200 });
+        };
+        await settlePickController(
+          pickId,
+          { status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed', evidenceRef: 'test://hand', settledBy: 'operator' },
+          repositories,
+        );
+        // Outside production the notice for an unauthorized pick is not awaited.
+        const finished = async () =>
+          (await repositories.runs.listByType('recap.post')).filter((run) => run.status !== 'running');
+        for (let turn = 0; turn < 100 && (await finished()).length === 0; turn += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.equal((await finished()).length, 1, 'the attempt is recorded');
+        assert.equal(posts, authorized && on.length === 2 ? 1 : 0, `authorized=${authorized} on=${on.join()}`);
+      }
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousToken === undefined) delete process.env.DISCORD_BOT_TOKEN;
+    else process.env.DISCORD_BOT_TOKEN = previousToken;
+  }
+});
+
+test('a settlement with no final result posts nothing', async () => {
+  const { posted } = await runRecap(2, (h) => {
+    h.settlementRecord.result = null;
+  });
+  assert.equal(posted.length, 0);
 });

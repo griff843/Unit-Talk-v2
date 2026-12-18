@@ -269,7 +269,7 @@ export function AutoRefreshStatusBar({
 }: AutoRefreshStatusBarProps) {
   const state = useAutoRefresh({ lastUpdatedAt, intervalMs });
   const rootClassName = [
-    'flex flex-wrap items-center justify-between gap-3 rounded border border-gray-800 bg-gray-900/70 px-4 py-3 shadow-sm shadow-black/20',
+    'cc-refresh',
     className ?? '',
   ]
     .filter(Boolean)
@@ -303,7 +303,7 @@ export function AutoRefreshStatusBar({
       { className: 'flex items-center gap-2' },
       createElement(
         'span',
-        { className: `rounded-full border px-2.5 py-1 text-[11px] font-medium ${toneClassName}` },
+        { className: `rounded border px-2 py-1 text-xs font-medium ${toneClassName}` },
         state.statusLabel,
       ),
       createElement(

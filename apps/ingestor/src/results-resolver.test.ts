@@ -8,7 +8,7 @@ import {
   resolveAndInsertResults,
   resolveFullGameTeamScores,
 } from './results-resolver.js';
-import type { SGOEventResult } from './sgo-fetcher.js';
+import { fetchSGOResults, type SGOEventResult } from './sgo-fetcher.js';
 
 /*
  * UTV2-1287 — finalization/results funnel telemetry.
@@ -38,10 +38,10 @@ const findFakeEvent = (events: Record<string, FakeEvent | null>, externalId: str
   const event = events[externalId];
   return event ? { ...event, metadata: TEAM_IDS } : null;
 };
-const catalogOf = (home: string, away: string) => async (externalId: string) => {
-  const id = { HOSTS_NBA: home, VISITORS_NBA: away }[externalId];
-  return id ? ({ id, participant_type: 'team' } as never) : null;
-};
+const catalogOf = (home: string, away: string) => async (externalIds: string[]) =>
+  Object.entries({ HOSTS_NBA: home, VISITORS_NBA: away })
+    .filter(([external_id]) => externalIds.includes(external_id))
+    .map(([external_id, id]) => ({ id, external_id, participant_type: 'team' }) as never);
 
 function makeResult(
   providerEventId: string,
@@ -69,12 +69,15 @@ function makeRepositories(eventsByExternalId: Record<string, FakeEvent | null>) 
     events: {
       findByExternalId: async (externalId: string) => findFakeEvent(eventsByExternalId, externalId),
     },
-    participants: { findByExternalId: catalogOf('p-home', 'p-away') },
+    participants: { listByExternalIds: catalogOf('p-home', 'p-away') },
     eventParticipants: { listByEvent: async () => HOME_AWAY_SIDES },
     gradeResults: {
-      insert: async (row: { eventId: string; marketKey: string }) => {
-        inserts.push({ eventId: row.eventId, marketKey: row.marketKey });
-        return row;
+      listByEvent: async () => [],
+      insertMany: async (rows: Array<{ eventId: string; marketKey: string }>) => {
+        for (const row of rows) {
+          inserts.push({ eventId: row.eventId, marketKey: row.marketKey });
+        }
+        return [];
       },
     },
   } as unknown as Parameters<typeof resolveAndInsertResults>[1];
@@ -92,7 +95,8 @@ test('UTV2-1287: a completed event inserts results and counts as completed', asy
   assert.equal(summary.insertedResults, 2);
   assert.equal(summary.skippedEventNotFound, 0);
   assert.equal(summary.skippedEventNotCompleted, 0);
-  assert.equal(inserts.length, 2);
+  // Both markets name the same result, so one row is sent. (WORK-2026121527)
+  assert.equal(inserts.length, 1);
 });
 
 test('UTV2-1287: a finished event still in_progress is attributed to skippedEventNotCompleted (the residual)', async () => {
@@ -208,17 +212,20 @@ function makeSidedRepositories(
     events: {
       findByExternalId: async (externalId: string) => findFakeEvent(eventsByExternalId, externalId),
     },
-    participants: { findByExternalId: catalogOf('p-home', 'p-away') },
+    participants: { listByExternalIds: catalogOf('p-home', 'p-away') },
     eventParticipants: { listByEvent: async () => sides },
     gradeResults: {
-      insert: async (row: {
-        eventId: string;
-        participantId: string | null;
-        marketKey: string;
-        actualValue: number;
-      }) => {
-        inserts.push(row);
-        return row;
+      listByEvent: async () => [],
+      insertMany: async (
+        rows: Array<{
+          eventId: string;
+          participantId: string | null;
+          marketKey: string;
+          actualValue: number;
+        }>,
+      ) => {
+        inserts.push(...rows);
+        return [];
       },
     },
   } as unknown as Parameters<typeof resolveAndInsertResults>[1];
@@ -372,7 +379,12 @@ async function storedGame(sportId = 'NBA') {
     status: 'completed',
     metadata: TEAM_IDS,
   });
-  repositories.participants.findByExternalId = catalogOf('team-home', 'team-away');
+  const players = repositories.participants.listByExternalIds.bind(repositories.participants);
+  const teams = catalogOf('team-home', 'team-away');
+  repositories.participants.listByExternalIds = async (ids) => [
+    ...(await teams(ids)),
+    ...(await players(ids)),
+  ];
   for (const role of ['home', 'away'] as const) {
     await repositories.eventParticipants.upsert({
       eventId: event.id,
@@ -440,15 +452,98 @@ test('WORK-2026121512: period scores are never read as full-game scores', () => 
   });
 });
 
-test('WORK-2026121512: an NHL game that could have been a shootout is held', async () => {
-  for (const [home, away, held] of [[3, 2, true], [2, 2, true], [4, 2, false]] as const) {
+/** A finished game as SGO sends it, read by the real fetcher. */
+async function fetchedGame(home: number, away: number, reg?: { home?: number; away?: number }) {
+  const odd = (oddID: string, score: number) => [oddID, { oddID, scoringSupported: true, score }];
+  const points = (value?: number) => (value === undefined ? {} : { points: value });
+  const data = [{
+    eventID: 'GAME_1',
+    leagueID: 'NHL',
+    status: { started: true, ended: true, finalized: true },
+    results: {
+      game: { home: { points: home }, away: { points: away } },
+      ...(reg ? { reg: { home: points(reg.home), away: points(reg.away) } } : {}),
+    },
+    odds: Object.fromEntries([
+      odd('points-home-game-ml-home', home), odd('points-away-game-ml-away', away),
+      odd('points-home-game-sp-home', home), odd('points-away-game-sp-away', away),
+      odd('points-all-game-ou-over', home + away),
+    ]),
+  }];
+  const results = await fetchSGOResults({
+    apiKey: 'invented',
+    league: 'NHL',
+    snapshotAt: '2026-12-16T08:00:00.000Z',
+    fetchImpl: async () => new Response(JSON.stringify({ data }), { status: 200 }),
+  });
+  return results.map((result) => ({ ...result, resolvedEvent: null }));
+}
+
+test('NHL: only a game the feed shows was won in regulation is settled', async () => {
+  const cases = [
+    ['a 2-2 game with a 2-0 shootout, sent as 4-2', 4, 2, { home: 2, away: 2 }, true],
+    ['a 2-2 game whose shootout is left out', 2, 2, { home: 2, away: 2 }, true],
+    ['an overtime win', 4, 3, { home: 3, away: 3 }, true],
+    ['no regulation score', 4, 2, undefined, true],
+    ['half a regulation score', 4, 2, { home: 4 }, true],
+    ['a regulation score that differs from the full game', 4, 2, { home: 3, away: 2 }, true],
+    ['a one-goal regulation win', 3, 2, { home: 3, away: 2 }, false],
+    ['a two-goal regulation win', 4, 2, { home: 4, away: 2 }, false],
+    ['a shutout', 1, 0, { home: 1, away: 0 }, false],
+  ] as const;
+  for (const [name, home, away, reg, held] of cases) {
     const { repositories, value } = await storedGame('NHL');
-    const summary = await resolveAndInsertResults([finalResult(fullGame(home, away))], repositories);
-    assert.equal(summary.eventsHeldForShootout, held ? 1 : 0, `${home}-${away}`);
-    assert.equal(await value('game_spread_margin', 'team-home'), held ? undefined : 2);
-    assert.equal(await value('game_moneyline_win', 'team-home'), held ? undefined : 1);
-    assert.equal(await value('game_total_ou', null), held ? undefined : 6);
+    const summary = await resolveAndInsertResults(await fetchedGame(home, away, reg), repositories);
+    assert.equal(summary.eventsHeldForShootout, held ? 1 : 0, name);
+    assert.equal(await value('game_spread_margin', 'team-home'), held ? undefined : home - away, name);
+    assert.equal(await value('game_spread_margin', 'team-away'), held ? undefined : away - home, name);
+    assert.equal(await value('game_moneyline_win', 'team-home'), held ? undefined : 1, name);
+    assert.equal(await value('game_moneyline_win', 'team-away'), held ? undefined : 0, name);
+    assert.equal(await value('game_total_ou', null), held ? undefined : home + away, name);
   }
+});
+
+test("NHL: SGO's points are saved as goals; other leagues keep points", async () => {
+  const points = { ...totalScore(2), oddId: 'points-SKATER-game-ou-over', providerParticipantId: 'SKATER' };
+  for (const [sport, savedKey, otherKey] of [
+    ['NHL', 'player_goals_ou', 'player_points_ou'],
+    ['NBA', 'player_points_ou', 'player_goals_ou'],
+  ] as const) {
+    const { repositories, value } = await storedGame(sport);
+    const skater = await repositories.participants.upsertByExternalId({
+      externalId: 'SKATER', displayName: 'Invented Skater', participantType: 'player', sport, league: sport, metadata: {},
+    });
+    await resolveAndInsertResults([finalResult([points])], repositories);
+    assert.equal(await value(savedKey, skater.id), 2, sport);
+    assert.equal(await value(otherKey, skater.id), undefined, sport);
+  }
+});
+
+test('NHL goals: a result already saved, under the old name or the new one, is never changed', async () => {
+  const goals = (score: number) =>
+    finalResult([{ ...totalScore(score), oddId: 'points-SKATER-game-ou-over', providerParticipantId: 'SKATER' }]);
+  const { repositories, event, value } = await storedGame('NHL');
+  const skater = await repositories.participants.upsertByExternalId({
+    externalId: 'SKATER', displayName: 'Invented Skater', participantType: 'player', sport: 'NHL', league: 'NHL', metadata: {},
+  });
+  await repositories.gradeResults.insert({
+    eventId: event.id, participantId: skater.id, marketKey: 'player_points_ou', actualValue: 1,
+    source: 'sgo', sourcedAt: '2026-12-20T23:00:00.000Z',
+  });
+  const sent: string[] = [];
+  const insertMany = repositories.gradeResults.insertMany.bind(repositories.gradeResults);
+  repositories.gradeResults.insertMany = async (rows, ...rest) => {
+    sent.push(...rows.map((row) => `${row.marketKey}=${row.actualValue}`));
+    return insertMany(rows, ...rest);
+  };
+  await resolveAndInsertResults([goals(2)], repositories);
+  await resolveAndInsertResults([goals(3)], repositories);
+  assert.deepEqual(sent, ['player_goals_ou=2'], 'one new row, and nothing sent for a saved result');
+  assert.equal(await value('player_points_ou', skater.id), 1, 'the row under the old name is unchanged');
+  assert.equal(await value('player_goals_ou', skater.id), 2, 'the first saved goals are kept');
+});
+
+test('WORK-2026121512: an NHL game without both scores is held', async () => {
   const oneSided = await storedGame('NHL');
   await resolveAndInsertResults([finalResult([totalScore(5)])], oneSided.repositories);
   assert.equal(await oneSided.value('game_total_ou', null), undefined, 'an unknown margin is held too');
@@ -555,7 +650,10 @@ test('WORK-2026121512: a change that arrives while results are held is still rec
   assert.equal(await nba.value('game_total_ou', null), 213, 'the stored result is kept');
 
   const nhl = await storedGame('NHL');
-  await resolveAndInsertResults([finalResult(fullGame(4, 2))], nhl.repositories);
+  await resolveAndInsertResults(
+    [{ ...finalResult(fullGame(4, 2)), regulationScore: { home: 4, away: 2 } }],
+    nhl.repositories,
+  );
   await resolveAndInsertResults([finalResult([totalScore(5)])], nhl.repositories);
   const [nhlRecord] = await nhl.changeRecords();
   assert.equal((nhlRecord!.details as Record<string, unknown>)['heldBecause'], 'possible_shootout');
@@ -585,8 +683,14 @@ test('WORK-2026121512: a change is recorded once when its markets vary or the re
 
 test('WORK-2026121512: a result from another source is not reported as a changed score', async () => {
   const { repositories, event, changeRecords } = await storedGame();
-  const otherSource = { event_id: event.id, source: 'manual', actual_value: 1 } as never;
-  repositories.gradeResults.insert = async () => otherSource;
+  const otherSource = {
+    event_id: event.id,
+    participant_id: null,
+    market_key: 'game_total_ou',
+    source: 'manual',
+    actual_value: 1,
+  } as never;
+  repositories.gradeResults.insertMany = async () => [otherSource];
   await resolveAndInsertResults([finalResult([totalScore(213)])], repositories);
   assert.equal((await changeRecords()).length, 0);
 });
@@ -611,9 +715,13 @@ test('WORK-2026121511: no team or game result is saved unless both links carry t
   ];
   for (const [name, held, resolvedEvent, metadata] of cases) {
     const { repositories, event } = await storedGame();
-    const teams = repositories.participants.findByExternalId;
-    repositories.participants.findByExternalId = async (id) =>
-      id === PLAYER ? ({ id: 'player', participant_type: 'player' } as never) : teams(id);
+    const teams = repositories.participants.listByExternalIds;
+    repositories.participants.listByExternalIds = async (ids) => [
+      ...(await teams(ids)),
+      ...(ids.includes(PLAYER)
+        ? [{ id: 'player', external_id: PLAYER, participant_type: 'player' } as never]
+        : []),
+    ];
     repositories.events.findByExternalId = async () => ({ ...event, metadata }) as never;
     const summary = await resolveAndInsertResults([{ ...finalResult(markets), resolvedEvent }], repositories);
     const saved = await repositories.gradeResults.listByEvent(event.id);
@@ -626,18 +734,224 @@ test('WORK-2026121511: no team or game result is saved unless both links carry t
 
 test('WORK-2026121511: a held game saves its results once the link is right, and a changed score is still noticed', async () => {
   const { repositories, value, changeRecords } = await storedGame();
-  const right = repositories.participants.findByExternalId;
-  repositories.participants.findByExternalId = async () => null;
+  const right = repositories.participants.listByExternalIds;
+  repositories.participants.listByExternalIds = async () => [];
   await resolveAndInsertResults([finalResult(fullGame(107, 106))], repositories);
   assert.equal(await value('game_total_ou', null), undefined);
 
-  repositories.participants.findByExternalId = right;
+  repositories.participants.listByExternalIds = right;
   await resolveAndInsertResults([finalResult(fullGame(107, 106))], repositories);
   assert.equal(await value('game_total_ou', null), 213);
 
-  repositories.participants.findByExternalId = async () => null;
+  repositories.participants.listByExternalIds = async () => [];
   await resolveAndInsertResults([finalResult(fullGame(107, 110))], repositories);
   assert.equal(await value('game_total_ou', null), 213, 'the stored result is kept');
   const [record] = await changeRecords();
   assert.equal((record!.details as Record<string, unknown>)['heldBecause'], 'teams_not_confirmed');
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121527: results are saved a game at a time, and a stored game is skipped
+// ---------------------------------------------------------------------------
+
+const playerScore = (playerId: string, score: number): Market => ({
+  oddId: `points-${playerId}-game-ou-over`,
+  baseMarketKey: 'points-all-game-ou',
+  providerParticipantId: playerId,
+  providerSide: null,
+  score,
+  scoringSupported: true,
+});
+
+/** A stored game whose player exists only once `resolveEntities` has run. */
+async function pollableGame() {
+  const game = await storedGame();
+  const { repositories } = game;
+  const writes: number[] = [];
+  const insertMany = repositories.gradeResults.insertMany.bind(repositories.gradeResults);
+  repositories.gradeResults.insertMany = async (rows) => {
+    writes.push(rows.length);
+    return insertMany(rows);
+  };
+  let entityRuns = 0;
+  const poll = (markets: Market[], status = {}) =>
+    resolveAndInsertResults(
+      [
+        {
+          ...finalResult(markets, status),
+          resolvedEvent: {
+            providerEventId: 'GAME_1',
+            teams: { home: null, away: null },
+          } as SGOEventResult['resolvedEvent'],
+        },
+      ],
+      repositories,
+      undefined,
+      {
+        resolveEntities: async () => {
+          entityRuns += 1;
+          await repositories.participants.upsertByExternalId({
+            externalId: 'PLAYER_1',
+            displayName: 'Player One',
+            participantType: 'player',
+            metadata: {},
+          });
+        },
+      },
+    );
+  return { ...game, writes, poll, entityRuns: () => entityRuns };
+}
+
+test('WORK-2026121527: a game already stored in full is skipped, and one request saves a new one', async () => {
+  const game = await pollableGame();
+  const markets = [...fullGame(107, 106), playerScore('PLAYER_1', 31)];
+
+  const first = await game.poll(markets);
+  assert.equal(game.entityRuns(), 1);
+  assert.deepEqual(game.writes, [8], 'every result of the game in one request');
+  assert.equal(first.newResults, 8);
+  assert.equal(first.gamesAlreadyStored, 0);
+
+  const second = await game.poll(markets);
+  assert.equal(second.gamesAlreadyStored, 1);
+  assert.equal(second.newResults, 0);
+  assert.equal(second.insertedResults, first.insertedResults, 'still counted as processed');
+  assert.equal(game.entityRuns(), 1, 'teams and players are not written again');
+  assert.deepEqual(game.writes, [8], 'nothing is written again');
+});
+
+test('WORK-2026121527: a partly saved game is finished, not skipped', async () => {
+  const game = await pollableGame();
+  await game.poll(fullGame(107, 106));
+  const finished = await game.poll([...fullGame(107, 106), playerScore('PLAYER_1', 31)]);
+  assert.equal(finished.gamesAlreadyStored, 0);
+  assert.equal(finished.newResults, 1);
+  assert.deepEqual(game.writes, [7, 1], 'only the missing result is written');
+
+  const lostMargin = await storedGame();
+  await lostMargin.repositories.gradeResults.insert({
+    eventId: lostMargin.event.id,
+    participantId: null,
+    marketKey: 'game_total_ou',
+    actualValue: 213,
+    source: 'sgo',
+    sourcedAt: '2026-12-20T00:00:00.000Z',
+  });
+  await resolveAndInsertResults([finalResult(fullGame(107, 106))], lostMargin.repositories);
+  assert.equal(await lostMargin.value('game_spread_margin', 'team-home'), 1);
+});
+
+test('WORK-2026121527: a corrected score on a fully stored game is still recorded once', async () => {
+  const game = await pollableGame();
+  await game.poll([...fullGame(107, 106), playerScore('PLAYER_1', 31)]);
+  const corrected = [...fullGame(107, 106), playerScore('PLAYER_1', 33)];
+  const noticed = await game.poll(corrected);
+  await game.poll(corrected);
+
+  assert.equal(noticed.changedResults, 1);
+  const records = await game.changeRecords();
+  assert.equal(records.length, 1);
+  const details = records[0]!.details as { changes: Array<{ stored: number; reported: number }> };
+  assert.equal(details.changes[0]!.stored, 31);
+  assert.equal(details.changes[0]!.reported, 33);
+});
+
+test('WORK-2026121527: an unknown player, an unfinished row or a cancelled game is never skipped', async () => {
+  const game = await pollableGame();
+  await game.poll(fullGame(107, 106));
+  await game.poll([...fullGame(107, 106), playerScore('NEVER_LISTED', 5)]);
+  await game.poll([...fullGame(107, 106), playerScore('NEVER_LISTED', 5)]);
+  assert.equal(game.entityRuns(), 3);
+  await game.poll(fullGame(107, 106), { cancelled: true });
+  assert.equal(game.entityRuns(), 4, 'the cancelled status must still reach the event');
+});
+
+test('WORK-2026121527: a failure to store a game\'s teams fails the cycle', async () => {
+  const { repositories } = await storedGame();
+  await assert.rejects(
+    resolveAndInsertResults(
+      [{ ...finalResult(fullGame(1, 0)), resolvedEvent: {} as SGOEventResult['resolvedEvent'] }],
+      repositories,
+      undefined,
+      { resolveEntities: () => Promise.reject(new Error('invented outage')) },
+    ),
+    /invented outage/,
+  );
+});
+
+test('WORK-2026121527: a refused result is reported, and costs neither the other results nor the score change', async () => {
+  const { repositories, event, value, changeRecords } = await storedGame();
+  await resolveAndInsertResults([finalResult(fullGame(107, 106))], repositories);
+  const storedBefore = (await repositories.gradeResults.listByEvent(event.id)).length;
+
+  const insertMany = repositories.gradeResults.insertMany.bind(repositories.gradeResults);
+  repositories.gradeResults.insertMany = async (rows, onRefused) => {
+    assert.equal(rows.length, 2);
+    onRefused!(rows[0]!, 'invented refusal');
+    return insertMany(rows.slice(1));
+  };
+  const warnings: string[] = [];
+  const quarterTotal = (quarter: string, score: number): Market => ({
+    ...totalScore(score),
+    baseMarketKey: `points-all-${quarter}-ou`,
+  });
+  const markets = [...fullGame(107, 109), quarterTotal('1q', 51), quarterTotal('2q', 52)];
+  const summary = await resolveAndInsertResults([finalResult(markets)], repositories, {
+    warn: (message?: unknown) => warnings.push(String(message)),
+    info: () => {},
+  });
+  assert.equal(summary.errors, 1);
+  assert.equal(summary.newResults, 1);
+  assert.equal(summary.insertedResults, storedBefore + 1, 'every result but the refused one');
+  assert.equal((await repositories.gradeResults.listByEvent(event.id)).length, storedBefore + 1);
+  assert.equal(warnings.filter((warning) => warning.includes('invented refusal')).length, 1);
+  assert.equal(await value('game_total_ou', null), 213, 'the stored result is kept');
+  assert.equal((await changeRecords()).length, 1, 'the changed score is recorded');
+});
+
+test('WORK-2026121527: a timed-out cycle stops before the next game', async () => {
+  const { repositories } = await storedGame();
+  const controller = new AbortController();
+  let saved = 0;
+  repositories.gradeResults.insertMany = async () => {
+    saved += 1;
+    controller.abort(new Error('timed out'));
+    return [];
+  };
+  await assert.rejects(
+    resolveAndInsertResults(
+      [finalResult(fullGame(107, 106)), finalResult(fullGame(107, 106))],
+      repositories,
+      undefined,
+      { signal: controller.signal },
+    ),
+    /timed out/,
+  );
+  assert.equal(saved, 1);
+});
+
+test('WORK-2026121527: a game held for its teams is never skipped, and saves once the link is right', async () => {
+  const game = await pollableGame();
+  const right = game.repositories.participants.listByExternalIds;
+  game.repositories.participants.listByExternalIds = async () => [];
+  for (const run of [1, 2]) {
+    const held = await game.poll(fullGame(107, 106));
+    assert.equal(held.eventsHeldForTeams.length, 1);
+    assert.equal(held.gamesAlreadyStored, 0);
+    assert.deepEqual(held.alreadyStoredTeamIds, []);
+    assert.equal(game.entityRuns(), run, 'its teams are linked again on every poll');
+  }
+  assert.deepEqual(game.writes, []);
+
+  game.repositories.participants.listByExternalIds = right;
+  assert.equal((await game.poll(fullGame(107, 106))).newResults, 7);
+
+  const stored = await game.poll(fullGame(107, 106));
+  assert.equal(stored.gamesAlreadyStored, 1);
+  assert.deepEqual(stored.alreadyStoredTeamIds, ['HOSTS_NBA', 'VISITORS_NBA']);
+
+  game.repositories.participants.listByExternalIds = async () => [];
+  const broken = await game.poll(fullGame(107, 106));
+  assert.equal(broken.gamesAlreadyStored, 0, 'a stored game whose link breaks is looked at again');
+  assert.equal(broken.eventsHeldForTeams.length, 1);
 });

@@ -8,6 +8,14 @@
 
 ---
 
+> **Scope note, 2026-12-16.** This contract covers **market-wide** line movement. It deliberately doesn't read
+> picks (§3), so it can't deliver the founder requirement of updates on published picks. That needs a further
+> step that links a saved change to a delivered pick. Its acceptance is in
+> `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` section 4.
+>
+> The routing in §8 to `discord:trader-insights` (VIP+) is for market-wide alerts only. An update about a
+> published pick must reach Trial and VIP at the same time.
+
 ## 1. Purpose
 
 Define the complete contract for detecting, classifying, persisting, and routing line movement signals in Unit Talk V2. This contract unblocks UTV2-59 (AlertAgent implementation) and any follow-on notification lanes.

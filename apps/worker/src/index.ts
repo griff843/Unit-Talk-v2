@@ -8,7 +8,7 @@ import {
 import { isProductionLikeRuntime, loadEnvironment } from '@unit-talk/config';
 import { createWorkerRuntimeDependencies } from './runtime.js';
 import { createDeliveryAdapter, createSimulationDeliveryAdapter } from './delivery-adapters.js';
-import { runWorkerCycles } from './runner.js';
+import { pickCardsEnabled, runWorkerCycles } from './runner.js';
 import { invalidateExpiredCertificationProofs } from './certification-runtime.js';
 import {
   assertLoopWatchdogCoversCycle,
@@ -96,13 +96,22 @@ function shutdown(code: number, liveness: WorkerLivenessMonitor | null): Promise
 }
 
 if (runtime.autorun) {
+  // WORK-2026121553: cards only ever follow a real Discord post.
+  const pickCards =
+    pickCardsEnabled(loadEnvironment()) &&
+    runtime.adapterKind === 'discord' &&
+    !runtime.dryRun &&
+    !runtime.simulationMode
+      ? await import('./pick-card.js')
+      : null;
   // Refuses to start on an invalid watchdog setting or a test injection in production.
   const loopWatchdogMs = resolveLoopWatchdogMs(process.env, {
     pollIntervalMs: runtime.pollIntervalMs,
     staleClaimMs: runtime.staleClaimMs,
   });
   assertLoopWatchdogCoversCycle(process.env, loopWatchdogMs, {
-    pollIntervalMs: runtime.pollIntervalMs,
+    // One card per cycle at most, so its time is added once.
+    pollIntervalMs: runtime.pollIntervalMs + (pickCards?.PICK_CARD_CYCLE_MS ?? 0),
     targetCount: runtime.distributionTargets.length,
     deliveryWatchdogMs: runtime.watchdogMs,
   });
@@ -141,6 +150,14 @@ if (runtime.autorun) {
         kind: runtime.adapterKind,
         dryRun: runtime.dryRun,
       });
+
+  const botToken = pickCards
+    ? (loadEnvironment().DISCORD_BOT_TOKEN ?? process.env['DISCORD_BOT_TOKEN'])
+    : undefined;
+  const afterSent = pickCards && botToken
+    ? pickCards.createPickCardStep({ repositories: runtime.repositories, botToken })
+    : undefined;
+  if (afterSent) console.log(JSON.stringify({ event: 'worker.pick-cards-on', workerId: runtime.workerId }));
 
   const certificationStartup = runtime.certificationRuntime === null
     ? Promise.resolve([] as string[])
@@ -195,6 +212,7 @@ if (runtime.autorun) {
     watchdogMs: runtime.watchdogMs,
     workerHeartbeatIntervalMs: runtime.workerHeartbeatIntervalMs,
     persistenceMode: runtime.persistenceMode,
+    afterSent,
       });
     })
     .then((cycles) => {
@@ -250,4 +268,16 @@ if (runtime.autorun) {
     });
 } else {
   console.log(JSON.stringify(createWorkerRuntimeSummary(), null, 2));
+  // Switched off on purpose: stay up and idle (WORK-2026121551). Nothing else holds
+  // this process open, and if it ends, `restart: unless-stopped` restarts it forever.
+  // The liveness file is the one the healthcheck already reads, with the identity
+  // fields its stale-worker kill needs. No outbox read, delivery or heartbeat row.
+  const parked = createWorkerLivenessMonitor({
+    filePath: resolveLivenessFile(process.env),
+    loopWatchdogMs: 0,
+    onStall: () => {},
+  });
+  logger.info('worker is switched off; staying up idle', { event: 'worker.parked' });
+  // The probe's window can be set as low as 60 seconds, and it kills on a stale file.
+  setInterval(() => parked.cycleStarted(0), 15_000);
 }

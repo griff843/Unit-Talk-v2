@@ -51,7 +51,7 @@ export function CommandPalette({ entries, open, onClose }: CommandPaletteProps) 
     if (open) {
       setQuery('');
       setActiveIndex(0);
-      window.setTimeout(() => inputRef.current?.focus(), 0);
+      inputRef.current?.focus();
     }
   }, [open]);
 
@@ -87,7 +87,7 @@ export function CommandPalette({ entries, open, onClose }: CommandPaletteProps) 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-cc-canvas/70 px-4 pt-[12vh] backdrop-blur-sm"
+      className="cc-palette fixed inset-0 z-50 flex items-start justify-center bg-cc-canvas/70 px-4 pt-[12vh] backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Jump to surface"
@@ -130,7 +130,7 @@ export function CommandPalette({ entries, open, onClose }: CommandPaletteProps) 
                 }`}
               >
                 <span className="min-w-0"><span className="block truncate">{result.label}</span>{result.detail && <span className="block text-xs text-cc-ink-3">{result.detail}</span>}</span>
-                <span className="flex shrink-0 items-center gap-2">
+                <span className="hidden shrink-0 items-center gap-2 sm:flex">
                   <span className="text-[10px] uppercase tracking-[0.2em] text-cc-ink-3">{result.group}</span>
                   <span className="font-mono text-[11px] text-cc-ink-3">{result.href}</span>
                 </span>

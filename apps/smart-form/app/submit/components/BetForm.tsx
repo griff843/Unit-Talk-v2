@@ -51,6 +51,7 @@ import {
 import {
   betFormSchema,
   clampUnits,
+  UNITS_PRESETS,
   UNITS_STEP,
   type BetFormValues,
   type MarketTypeId,
@@ -120,7 +121,6 @@ const LIVE_OFFER_RECENCY_HOURS = 6;
 const DEFAULT_OPERATOR_SPORTSBOOK_ID = 'fanatics';
 const PRIMARY_SPORTSBOOKS = ['fanatics', 'fanduel', 'draftkings', 'bet365', 'betmgm', 'pinnacle', 'bovada'] as const;
 const CONVICTION_PRESETS = [6, 7, 8, 9, 10] as const;
-const UNITS_PRESETS = [0.5, 1, 2, 3] as const;
 const SPORTSBOOK_SESSION_KEY = 'ut_last_sportsbook';
 const CAPPER_SESSION_KEY = 'ut_last_capper';
 const TEAM_SPORTS = new Set(['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'MLB', 'NHL', 'Soccer']);

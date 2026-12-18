@@ -605,9 +605,24 @@ export type ProviderOfferUpsertInput = ProviderOfferInsert;
 
 export interface ProviderOfferUpsertResult {
   insertedCount: number;
+  /** Includes rows that only refreshed the current offers. */
   updatedCount: number;
   totalProcessed: number;
+  /** Rows sent to history. Equal to totalProcessed unless `saveToHistory` left some out. */
+  historyCount: number;
 }
+
+export interface ProviderOfferUpsertOptions {
+  /** Return false to update the current offer without writing a history row. */
+  saveToHistory?: ((offer: ProviderOfferUpsertInput) => boolean) | undefined;
+}
+
+/** The parts of a history row that identify its line. */
+export type SavedOfferLine = Pick<
+  ProviderOfferInsert,
+  | 'providerEventId' | 'providerMarketKey' | 'providerParticipantId' | 'bookmakerKey'
+  | 'line' | 'overOdds' | 'underOdds' | 'idempotencyKey'
+>;
 
 export interface ProviderOfferStageInput extends ProviderOfferInsert {
   runId: string;
@@ -692,7 +707,29 @@ export interface ScopedProviderOfferLookup {
 }
 
 export interface ProviderOfferRepository {
-  upsertBatch(offers: ProviderOfferUpsertInput[]): Promise<ProviderOfferUpsertResult>;
+  upsertBatch(
+    offers: ProviderOfferUpsertInput[],
+    options?: ProviderOfferUpsertOptions,
+  ): Promise<ProviderOfferUpsertResult>;
+  /** The newest cycle whose offers were all stored. */
+  getLatestMergedCycleStatus(
+    providerKey: string,
+    league: string,
+  ): Promise<ProviderCycleStatusRow | null>;
+  /** Every history row of these events from `snapshotAtOrAfter` on, however many there are. */
+  listSavedOffers(input: {
+    providerKey: string;
+    providerEventIds: string[];
+    snapshotAtOrAfter: string;
+  }): Promise<SavedOfferLine[]>;
+  /**
+   * Copies one event's current offers from this inclusive snapshot window into history,
+   * keeping their snapshot time. Rows already in history are left as they are. `tooOld`
+   * counts rows left out because history no longer keeps their day.
+   */
+  saveSkippedOffers(
+    input: ProviderOfferEventScope & { providerKey: string },
+  ): Promise<{ saved: number; tooOld: number }>;
   stageBatch(offers: ProviderOfferStageInput[]): Promise<ProviderOfferStageResult>;
   mergeStagedCycle(input: ProviderOfferMergeInput): Promise<ProviderOfferMergeResult>;
   upsertCycleStatus(input: ProviderCycleStatusUpsertInput): Promise<ProviderCycleStatusRow>;
@@ -833,8 +870,11 @@ export interface ParticipantUpsertInput {
 
 export interface ParticipantRepository {
   upsertByExternalId(input: ParticipantUpsertInput): Promise<ParticipantRow>;
+  /** Same rules as `upsertByExternalId`, saved together: all of them or none. */
+  upsertManyByExternalId(inputs: ParticipantUpsertInput[]): Promise<ParticipantRow[]>;
   findById(participantId: string): Promise<ParticipantRow | null>;
   findByExternalId(externalId: string): Promise<ParticipantRow | null>;
+  listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]>;
   listByType(participantType: ParticipantType, sport?: string | undefined): Promise<ParticipantRow[]>;
   updateMetadata(participantId: string, metadata: Record<string, unknown>): Promise<ParticipantRow>;
 }
@@ -852,6 +892,12 @@ export interface EventRepository {
   upsertByExternalId(input: EventUpsertInput): Promise<EventRow>;
   findById(eventId: string): Promise<EventRow | null>;
   findByExternalId(externalId: string): Promise<EventRow | null>;
+  /**
+   * The events with these ids, in the order given. Repeated ids come back once
+   * and unknown ids are left out. Use this, not findById in a loop: a team's
+   * games grow without limit.
+   */
+  listByIds(eventIds: readonly string[]): Promise<EventRow[]>;
   listUpcoming(sportId?: string, windowDays?: number): Promise<EventRow[]>;
   /** Returns all events whose event_name matches the given name (case-insensitive). */
   listByName(eventName: string): Promise<EventRow[]>;
@@ -870,6 +916,8 @@ export interface EventParticipantUpsertInput {
 
 export interface EventParticipantRepository {
   upsert(input: EventParticipantUpsertInput): Promise<EventParticipantRow>;
+  /** Same rules as `upsert`, saved together: all of them or none. */
+  upsertMany(inputs: EventParticipantUpsertInput[]): Promise<EventParticipantRow[]>;
   listByEvent(eventId: string): Promise<EventParticipantRow[]>;
   listByParticipant(participantId: string): Promise<EventParticipantRow[]>;
 }
@@ -891,6 +939,16 @@ export interface GradeResultLookupCriteria {
 
 export interface GradeResultRepository {
   insert(input: GradeResultInsertInput): Promise<GradeResultRecord>;
+  /**
+   * Inserts many new results. Never changes a stored row. Returns the rows that another
+   * writer had already stored, so the caller can compare them.
+   * A row that breaks a constraint does not cost the others. It is passed to `onRefused`,
+   * or reported as an error after the others are saved when there is none.
+   */
+  insertMany(
+    inputs: GradeResultInsertInput[],
+    onRefused?: (input: GradeResultInsertInput, reason: string) => void,
+  ): Promise<GradeResultRecord[]>;
   findResult(criteria: GradeResultLookupCriteria): Promise<GradeResultRecord | null>;
   listByEvent(eventId: string): Promise<GradeResultRecord[]>;
 }
