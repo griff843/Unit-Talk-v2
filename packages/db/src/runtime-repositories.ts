@@ -1,8 +1,11 @@
 import {
   compareClosingOffers,
+  isProviderClosingPrice,
   isProviderOpeningPrice,
+  parseStartTime,
   pickClosingOffer,
   readClosingOffer,
+  type ClosingHistoryRow,
 } from './closing-price.js';
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -27,6 +30,12 @@ import type {
   PickLifecycleState,
 } from '@unit-talk/contracts';
 import type {
+  ClosingDayRecord,
+  ClosingPriceCurrentRow,
+  ClosingPriceGame,
+  ClosingPriceRepository,
+  ClosingPriceUniverseRow,
+  SavedClosingStarts,
   AlertCooldownQuery,
   AlertDetectionCreateInput,
   AlertDetectionListOptions,
@@ -1740,11 +1749,24 @@ export class InMemorySettlementRepository implements SettlementRepository {
   }
 }
 
+/** WORK-2026121554: set by the in-memory classes' static blocks, for closing recovery only. */
+let inMemoryOfferMaps: (repo: InMemoryProviderOfferRepository) => {
+  history: Map<string, ProviderOfferRecord>;
+  current: Map<string, ProviderOfferRecord>;
+};
+let inMemoryEventRows: (repo: InMemoryEventRepository) => EventRow[];
+
 export class InMemoryProviderOfferRepository implements ProviderOfferRepository {
   private readonly offers = new Map<string, ProviderOfferRecord>();
   private readonly currentOffers = new Map<string, ProviderOfferRecord>();
   private readonly stagedOffers = new Map<string, ProviderOfferStagingRow>();
   private readonly cycleStatuses = new Map<string, ProviderCycleStatusRow>();
+
+  // WORK-2026121554: closing recovery reads and marks these maps. A static block, not a method,
+  // keeps them off the repository's surface.
+  static {
+    inMemoryOfferMaps = (repo) => ({ history: repo.offers, current: repo.currentOffers });
+  }
 
   async upsertBatch(
     offers: ProviderOfferUpsertInput[],
@@ -2027,7 +2049,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
           (offer) =>
             offer.provider_event_id === criteria.providerEventId &&
             offer.provider_market_key === criteria.providerMarketKey &&
-            (offer.snapshot_at ?? '') <= criteria.before &&
+            Date.parse(offer.snapshot_at ?? '') <= Date.parse(criteria.before) &&
             offer.provider_participant_id === providerParticipantId &&
             (criteria.bookmakerKey === undefined ||
               offer.bookmaker_key === criteria.bookmakerKey),
@@ -2392,6 +2414,11 @@ function resolveEventUpsertStatus(
 
 export class InMemoryEventRepository implements EventRepository {
   private readonly events = new Map<string, EventRow>();
+
+  // WORK-2026121554: closing recovery reads the games through this, not a method.
+  static {
+    inMemoryEventRows = (repo) => [...repo.events.values()];
+  }
 
   constructor(seed: EventRow[] = []) {
     for (const row of seed) {
@@ -9492,6 +9519,27 @@ export function createModelOpsRepositories(client?: SupabaseClient): {
 export class InMemoryMarketUniverseRepository implements IMarketUniverseRepository {
   private readonly rows = new Map<string, MarketUniverseRow>();
 
+  /** WORK-2026121554: every row, for closing recovery. */
+  allRows(): MarketUniverseRow[] {
+    return [...this.rows.values()].map((row) => ({ ...row }));
+  }
+
+  /** WORK-2026121554: recovery's write of the closing values. Changes a row that exists; never inserts. */
+  setClosingValues(update: Pick<
+    MarketUniverseRow,
+    'provider_key' | 'provider_event_id' | 'provider_market_key' | 'provider_participant_id' | 'closing_line' | 'closing_over_odds' | 'closing_under_odds'
+  >): void {
+    const key = [update.provider_key, update.provider_event_id, update.provider_participant_id ?? '', update.provider_market_key].join(':');
+    const existing = this.rows.get(key);
+    if (!existing) return;
+    this.rows.set(key, {
+      ...existing,
+      closing_line: update.closing_line,
+      closing_over_odds: update.closing_over_odds,
+      closing_under_odds: update.closing_under_odds,
+    });
+  }
+
   private naturalKey(row: MarketUniverseUpsertInput): string {
     return [
       row.provider_key,
@@ -9520,20 +9568,6 @@ export class InMemoryMarketUniverseRepository implements IMarketUniverseReposito
           existing.opening_under_odds !== null
             ? existing.opening_under_odds
             : row.opening_under_odds;
-        // Closing immutability: do not overwrite once set
-        const closing_line =
-          existing.closing_line !== null
-            ? existing.closing_line
-            : row.closing_line;
-        const closing_over_odds =
-          existing.closing_over_odds !== null
-            ? existing.closing_over_odds
-            : row.closing_over_odds;
-        const closing_under_odds =
-          existing.closing_under_odds !== null
-            ? existing.closing_under_odds
-            : row.closing_under_odds;
-
         this.rows.set(key, {
           ...existing,
           ...row,
@@ -9543,14 +9577,18 @@ export class InMemoryMarketUniverseRepository implements IMarketUniverseReposito
           opening_line,
           opening_over_odds,
           opening_under_odds,
-          closing_line,
-          closing_over_odds,
-          closing_under_odds,
+          // WORK-2026121554: only closing recovery writes these.
+          closing_line: existing.closing_line,
+          closing_over_odds: existing.closing_over_odds,
+          closing_under_odds: existing.closing_under_odds,
         });
       } else {
         // INSERT: generate id and timestamps; all other fields come from input
         this.rows.set(key, {
           ...row,
+          closing_line: null,
+          closing_over_odds: null,
+          closing_under_odds: null,
           id: crypto.randomUUID(),
           refreshed_at: now,
           created_at: now,
@@ -9649,7 +9687,8 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
   async upsertMarketUniverse(rows: MarketUniverseUpsertInput[]): Promise<void> {
     if (rows.length === 0) return;
 
-    // Fetch existing rows for the batch to enforce opening/closing immutability.
+    // Fetch existing rows for the batch to enforce opening immutability. The closing values are
+    // neither read nor written here: only closing recovery writes them (WORK-2026121554).
     // We match on (provider_key, provider_event_id, provider_market_key) and then
     // do provider_participant_id matching in JS (COALESCE semantics).
     const providerEventIds = [...new Set(rows.map((r) => r.provider_event_id))];
@@ -9661,9 +9700,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
       opening_line: number | null;
       opening_over_odds: number | null;
       opening_under_odds: number | null;
-      closing_line: number | null;
-      closing_over_odds: number | null;
-      closing_under_odds: number | null;
     }> = [];
     const FETCH_CHUNK_SIZE = 25;
 
@@ -9672,14 +9708,14 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
       const { data, error: fetchError } = await this.client
         .from('market_universe')
         .select(
-          'provider_key,provider_event_id,provider_participant_id,provider_market_key,opening_line,opening_over_odds,opening_under_odds,closing_line,closing_over_odds,closing_under_odds',
+          'provider_key,provider_event_id,provider_participant_id,provider_market_key,opening_line,opening_over_odds,opening_under_odds',
         )
         .in('provider_event_id', chunk);
 
       if (fetchError) {
         if (/statement timeout/i.test(fetchError.message)) {
           throw new Error(
-            `market_universe fetch for immutability check timed out; refusing to continue with partial closing data (${fetchError.message})`,
+            `market_universe fetch for immutability check timed out; refusing to continue with partial opening data (${fetchError.message})`,
           );
         }
         throw new Error(
@@ -9696,9 +9732,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
           opening_line: number | null;
           opening_over_odds: number | null;
           opening_under_odds: number | null;
-          closing_line: number | null;
-          closing_over_odds: number | null;
-          closing_under_odds: number | null;
         }>),
       );
     }
@@ -9710,9 +9743,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
         opening_line: number | null;
         opening_over_odds: number | null;
         opening_under_odds: number | null;
-        closing_line: number | null;
-        closing_over_odds: number | null;
-        closing_under_odds: number | null;
       }
     >();
 
@@ -9727,9 +9757,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
         opening_line: existing.opening_line as number | null,
         opening_over_odds: existing.opening_over_odds as number | null,
         opening_under_odds: existing.opening_under_odds as number | null,
-        closing_line: existing.closing_line as number | null,
-        closing_over_odds: existing.closing_over_odds as number | null,
-        closing_under_odds: existing.closing_under_odds as number | null,
       });
     }
 
@@ -9754,17 +9781,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
         ex && ex.opening_under_odds !== null
           ? ex.opening_under_odds
           : row.opening_under_odds;
-      // Apply closing immutability: keep existing non-null values
-      const closing_line =
-        ex && ex.closing_line !== null ? ex.closing_line : row.closing_line;
-      const closing_over_odds =
-        ex && ex.closing_over_odds !== null
-          ? ex.closing_over_odds
-          : row.closing_over_odds;
-      const closing_under_odds =
-        ex && ex.closing_under_odds !== null
-          ? ex.closing_under_odds
-          : row.closing_under_odds;
 
       return {
         sport_key: row.sport_key,
@@ -9783,9 +9799,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
         opening_line,
         opening_over_odds,
         opening_under_odds,
-        closing_line,
-        closing_over_odds,
-        closing_under_odds,
         fair_over_prob: row.fair_over_prob,
         fair_under_prob: row.fair_under_prob,
         is_stale: row.is_stale,
@@ -10244,6 +10257,473 @@ function qaReferenceSeedingEnabled(): boolean {
   }
 }
 
+// ---------------------------------------------------------------------------
+// ClosingPriceRepository (WORK-2026121554): recovery's own reads and writes
+// ---------------------------------------------------------------------------
+
+/** `system_runs` run types for closing recovery. One row per game, and one per UTC day. */
+export const CLOSING_STARTS_RUN_TYPE = 'closing_price.starts';
+export const CLOSING_DAY_RUN_TYPE = 'closing_price.day';
+const closingStartsKey = (eventId: string) => `closing-starts:${eventId}`;
+const closingDayKey = (day: string) => `closing-day:${day}`;
+const CLOSING_PAGE = 1000;
+const CLOSING_CHUNK = 100;
+
+function gameFromEvent(row: Pick<EventRow, 'id' | 'external_id' | 'metadata'>): ClosingPriceGame | null {
+  if (!row.external_id) return null;
+  const metadata = isRecord(row.metadata) ? row.metadata : {};
+  return { eventId: row.id, providerEventId: row.external_id, startsAt: parseStartTime(metadata['starts_at']) };
+}
+
+/** A game read with only the columns recovery needs: its start comes out of metadata in the query. */
+function gameFromStartRow(row: { id: string; external_id: string | null; starts_at: unknown }): ClosingPriceGame | null {
+  if (!row.external_id) return null;
+  return { eventId: row.id, providerEventId: row.external_id, startsAt: parseStartTime(row.starts_at) };
+}
+
+/** Only the id, the provider id and the start: not the whole metadata of every game (bytes per run). */
+const GAME_COLUMNS = 'id, external_id, starts_at:metadata->>starts_at';
+
+function addUtcDays(iso: string, days: number): string {
+  return new Date(Date.parse(iso) + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function savedStartsFromDetails(details: unknown): SavedClosingStarts | null {
+  if (!isRecord(details) || typeof details['eventId'] !== 'string') return null;
+  return {
+    eventId: details['eventId'],
+    providerEventId: typeof details['providerEventId'] === 'string' ? details['providerEventId'] : '',
+    version: typeof details['version'] === 'number' ? details['version'] : 0,
+    starts: Array.isArray(details['starts'])
+      ? (details['starts'] as unknown[]).flatMap((entry) =>
+          isRecord(entry) && typeof entry['startsAt'] === 'string' && typeof entry['lastUsedAt'] === 'string'
+            ? [{ startsAt: entry['startsAt'], lastUsedAt: entry['lastUsedAt'] }]
+            : [],
+        )
+      : [],
+    checkedStart: typeof details['checkedStart'] === 'string' ? details['checkedStart'] : null,
+    checks: typeof details['checks'] === 'number' ? details['checks'] : 0,
+    lastCheckedAt: typeof details['lastCheckedAt'] === 'string' ? details['lastCheckedAt'] : null,
+  };
+}
+
+function dayFromDetails(details: unknown): ClosingDayRecord | null {
+  if (!isRecord(details) || typeof details['day'] !== 'string') return null;
+  const count = (key: string) => (typeof details[key] === 'number' ? (details[key] as number) : 0);
+  return {
+    day: details['day'],
+    version: count('version'),
+    finished: details['finished'] === true,
+    finishedAt: typeof details['finishedAt'] === 'string' ? details['finishedAt'] : null,
+    games: count('games'),
+    closes: count('closes'),
+    gamesWithoutClose: count('gamesWithoutClose'),
+    marketsWithoutUniverseRow: count('marketsWithoutUniverseRow'),
+    changes: Array.isArray(details['changes'])
+      ? (details['changes'] as unknown[]).flatMap((entry) =>
+          isRecord(entry) && typeof entry['at'] === 'string'
+            ? [{ at: entry['at'], eventId: String(entry['eventId'] ?? ''), reason: String(entry['reason'] ?? '') }]
+            : [],
+        )
+      : [],
+  };
+}
+
+const HISTORY_COLUMNS =
+  'provider_key, provider_event_id, provider_market_key, provider_participant_id, bookmaker_key, snapshot_at, idempotency_key, is_closing, line, over_odds, under_odds';
+
+export class InMemoryClosingPriceRepository implements ClosingPriceRepository {
+  private readonly savedStarts = new Map<string, SavedClosingStarts>();
+  /** When each saved-starts row was first written, like started_at in the database. */
+  private readonly savedAt = new Map<string, string>();
+  private readonly days = new Map<string, ClosingDayRecord>();
+
+  constructor(
+    private readonly offers: InMemoryProviderOfferRepository,
+    private readonly events: InMemoryEventRepository,
+    private readonly universe: InMemoryMarketUniverseRepository,
+  ) {}
+
+  async listGamesStartingBetween(fromIso: string, toIso: string): Promise<ClosingPriceGame[]> {
+    return inMemoryEventRows(this.events)
+      .flatMap((row) => {
+        const game = gameFromEvent(row);
+        return game?.startsAt && game.startsAt >= fromIso && game.startsAt <= toIso ? [game] : [];
+      });
+  }
+
+  async findGames(eventIds: readonly string[]): Promise<ClosingPriceGame[]> {
+    const rows = await this.events.listByIds(eventIds);
+    return rows.flatMap((row) => gameFromEvent(row) ?? []);
+  }
+
+  async readHistoryWindow(providerEventId: string, fromIso: string, toIso: string): Promise<ClosingHistoryRow[]> {
+    return [...inMemoryOfferMaps(this.offers).history.values()]
+      .map((row) => ({ ...row }))
+      .filter(
+        (row) =>
+          row.provider_event_id === providerEventId &&
+          Date.parse(row.snapshot_at ?? '') >= Date.parse(fromIso) &&
+          Date.parse(row.snapshot_at ?? '') <= Date.parse(toIso),
+      )
+      .map((row) => row as ClosingHistoryRow);
+  }
+
+  async setHistoryMarks(
+    marks: ReadonlyArray<{ idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void> {
+    const { history } = inMemoryOfferMaps(this.offers);
+    for (const mark of marks) {
+      const row = history.get(mark.idempotencyKey);
+      // A copy, so a history row and the current row never share one object.
+      if (row && Date.parse(row.snapshot_at ?? '') === Date.parse(mark.snapshotAt)) {
+        history.set(mark.idempotencyKey, { ...row, is_closing: mark.isClosing });
+      }
+    }
+  }
+
+  async readCurrentRows(identityKeys: readonly string[]): Promise<ClosingPriceCurrentRow[]> {
+    return identityKeys.flatMap((identityKey) => {
+      const row = inMemoryOfferMaps(this.offers).current.get(identityKey);
+      return row
+        ? [{ identity_key: identityKey, provider_key: row.provider_key ?? '', idempotency_key: row.idempotency_key ?? '', snapshot_at: row.snapshot_at ?? '', is_closing: row.is_closing === true }]
+        : [];
+    });
+  }
+
+  async setCurrentMarks(
+    marks: ReadonlyArray<{ identityKey: string; idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void> {
+    const { current } = inMemoryOfferMaps(this.offers);
+    for (const mark of marks) {
+      const row = current.get(mark.identityKey);
+      if (
+        row &&
+        !isProviderClosingPrice(row) &&
+        row.idempotency_key === mark.idempotencyKey &&
+        Date.parse(row.snapshot_at ?? '') === Date.parse(mark.snapshotAt)
+      ) {
+        current.set(mark.identityKey, { ...row, is_closing: mark.isClosing });
+      }
+    }
+  }
+
+  async listUniverseCloses(providerEventId: string): Promise<ClosingPriceUniverseRow[]> {
+    return this.universe
+      .allRows()
+      .filter((row) => row.provider_event_id === providerEventId)
+      .map((row) => ({
+        provider_key: row.provider_key,
+        provider_event_id: row.provider_event_id,
+        provider_market_key: row.provider_market_key,
+        provider_participant_id: row.provider_participant_id,
+        closing_line: row.closing_line,
+        closing_over_odds: row.closing_over_odds,
+        closing_under_odds: row.closing_under_odds,
+      }));
+  }
+
+  async setUniverseCloses(rows: readonly ClosingPriceUniverseRow[]): Promise<void> {
+    for (const update of rows) this.universe.setClosingValues(update);
+  }
+
+  /** For tests: every saved history row, copied. */
+  historyRows(): ProviderOfferRecord[] {
+    return [...inMemoryOfferMaps(this.offers).history.values()].map((row) => ({ ...row }));
+  }
+
+  /** For tests: the current row for one market, player and book, copied. */
+  currentRow(identityKey: string): ProviderOfferRecord | null {
+    const row = inMemoryOfferMaps(this.offers).current.get(identityKey);
+    return row ? { ...row } : null;
+  }
+
+  async readSavedStarts(eventId: string): Promise<SavedClosingStarts | null> {
+    const saved = this.savedStarts.get(eventId);
+    return saved ? structuredClone(saved) : null;
+  }
+
+  async listSavedStartsSince(sinceIso: string): Promise<SavedClosingStarts[]> {
+    return [...this.savedStarts.values()]
+      .filter((saved) => Date.parse(this.savedAt.get(saved.eventId) ?? '') >= Date.parse(sinceIso))
+      .map((saved) => structuredClone(saved));
+  }
+
+  async writeSavedStarts(next: SavedClosingStarts, expectedVersion: number | null): Promise<boolean> {
+    const stored = this.savedStarts.get(next.eventId);
+    if ((stored?.version ?? null) !== expectedVersion) return false;
+    if (!stored) this.savedAt.set(next.eventId, next.starts[0]?.lastUsedAt ?? new Date().toISOString());
+    this.savedStarts.set(next.eventId, structuredClone(next));
+    return true;
+  }
+
+  async readDay(day: string): Promise<ClosingDayRecord | null> {
+    const record = this.days.get(day);
+    return record ? structuredClone(record) : null;
+  }
+
+  async writeDay(next: ClosingDayRecord, expectedVersion: number | null): Promise<boolean> {
+    const stored = this.days.get(next.day);
+    if ((stored?.version ?? null) !== expectedVersion) return false;
+    this.days.set(next.day, structuredClone(next));
+    return true;
+  }
+}
+
+export class DatabaseClosingPriceRepository implements ClosingPriceRepository {
+  private readonly client: UnitTalkSupabaseClient;
+
+  constructor(connection: DatabaseConnectionConfig) {
+    this.client = createDatabaseClientFromConnection(connection);
+  }
+
+  async listGamesStartingBetween(fromIso: string, toIso: string): Promise<ClosingPriceGame[]> {
+    // event_date is the game's local date, so read one day either side and filter on the start.
+    const games: ClosingPriceGame[] = [];
+    for (let from = 0; ; from += CLOSING_PAGE) {
+      const { data, error } = await this.client
+        .from('events')
+        .select(GAME_COLUMNS)
+        .gte('event_date', addUtcDays(fromIso, -1))
+        .lte('event_date', addUtcDays(toIso, 1))
+        .order('id', { ascending: true })
+        .range(from, from + CLOSING_PAGE - 1);
+      if (error) throw new Error(`Failed to list games for closing recovery: ${error.message}`);
+      for (const row of data ?? []) {
+        const game = gameFromStartRow(row as unknown as { id: string; external_id: string | null; starts_at: unknown });
+        if (game?.startsAt && game.startsAt >= fromIso && game.startsAt <= toIso) games.push(game);
+      }
+      if ((data ?? []).length < CLOSING_PAGE) return games;
+    }
+  }
+
+  async findGames(eventIds: readonly string[]): Promise<ClosingPriceGame[]> {
+    const games: ClosingPriceGame[] = [];
+    const ids = [...new Set(eventIds)];
+    for (let i = 0; i < ids.length; i += CLOSING_CHUNK) {
+      const { data, error } = await this.client
+        .from('events')
+        .select(GAME_COLUMNS)
+        .in('id', ids.slice(i, i + CLOSING_CHUNK));
+      if (error) throw new Error(`Failed to read games for closing recovery: ${error.message}`);
+      for (const row of data ?? []) {
+        const game = gameFromStartRow(row as unknown as { id: string; external_id: string | null; starts_at: unknown });
+        if (game) games.push(game);
+      }
+    }
+    return games;
+  }
+
+  async readHistoryWindow(providerEventId: string, fromIso: string, toIso: string): Promise<ClosingHistoryRow[]> {
+    // Bounded by snapshot_at, the partition key, so only the one or two daily partitions the
+    // window falls in are searched. It never depends on the game-and-time index on each partition.
+    const rows: ClosingHistoryRow[] = [];
+    for (let from = 0; ; from += CLOSING_PAGE) {
+      const { data, error } = await (fromUntyped(this.client, 'provider_offer_history')
+        .select(HISTORY_COLUMNS)
+        .eq('provider_event_id', providerEventId)
+        .gte('snapshot_at', fromIso)
+        .lte('snapshot_at', toIso)
+        .order('snapshot_at', { ascending: false })
+        .order('idempotency_key', { ascending: true })
+        .range(from, from + CLOSING_PAGE - 1) as unknown as Promise<{
+        data: ClosingHistoryRow[] | null;
+        error: { message: string } | null;
+      }>);
+      if (error) throw new Error(`Failed to read saved prices for closing recovery: ${error.message}`);
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < CLOSING_PAGE) return rows;
+    }
+  }
+
+  async setHistoryMarks(
+    marks: ReadonlyArray<{ idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void> {
+    // Grouped by time, the partition key, so each update reaches one partition.
+    const groups = new Map<string, { snapshotAt: string; isClosing: boolean; keys: string[] }>();
+    for (const mark of marks) {
+      const key = `${mark.snapshotAt}|${mark.isClosing}`;
+      const group = groups.get(key) ?? { snapshotAt: mark.snapshotAt, isClosing: mark.isClosing, keys: [] };
+      group.keys.push(mark.idempotencyKey);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      for (let i = 0; i < group.keys.length; i += CLOSING_CHUNK) {
+        const { error } = await (fromUntyped(this.client, 'provider_offer_history')
+          .update({ is_closing: group.isClosing })
+          .eq('snapshot_at', group.snapshotAt)
+          .in('idempotency_key', group.keys.slice(i, i + CLOSING_CHUNK)) as unknown as Promise<{
+          error: { message: string } | null;
+        }>);
+        if (error) throw new Error(`Failed to update closing marks: ${error.message}`);
+      }
+    }
+  }
+
+  async readCurrentRows(identityKeys: readonly string[]): Promise<ClosingPriceCurrentRow[]> {
+    const rows: ClosingPriceCurrentRow[] = [];
+    const keys = [...new Set(identityKeys)];
+    for (let i = 0; i < keys.length; i += CLOSING_CHUNK) {
+      const { data, error } = await this.client
+        .from('provider_offer_current')
+        .select('identity_key, provider_key, idempotency_key, snapshot_at, is_closing')
+        .in('identity_key', keys.slice(i, i + CLOSING_CHUNK));
+      if (error) throw new Error(`Failed to read current prices for closing recovery: ${error.message}`);
+      rows.push(...(data ?? []));
+    }
+    return rows;
+  }
+
+  async setCurrentMarks(
+    marks: ReadonlyArray<{ identityKey: string; idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void> {
+    // Each update names the exact price row, so a newer price saved since the read is never changed.
+    const groups = new Map<string, typeof marks[number][]>();
+    for (const mark of marks) {
+      const key = `${mark.snapshotAt}|${mark.isClosing}`;
+      groups.set(key, [...(groups.get(key) ?? []), mark]);
+    }
+    for (const group of groups.values()) {
+      for (let i = 0; i < group.length; i += CLOSING_CHUNK) {
+        const chunk = group.slice(i, i + CLOSING_CHUNK);
+        const { error } = await this.client
+          .from('provider_offer_current')
+          .update({ is_closing: chunk[0]!.isClosing })
+          .eq('snapshot_at', chunk[0]!.snapshotAt)
+          .in('identity_key', chunk.map((mark) => mark.identityKey))
+          .in('idempotency_key', chunk.map((mark) => mark.idempotencyKey))
+          .not('idempotency_key', 'like', '%:close');
+        if (error) throw new Error(`Failed to update current closing marks: ${error.message}`);
+      }
+    }
+  }
+
+  async listUniverseCloses(providerEventId: string): Promise<ClosingPriceUniverseRow[]> {
+    const rows: ClosingPriceUniverseRow[] = [];
+    for (let from = 0; ; from += CLOSING_PAGE) {
+      const { data, error } = await this.client
+        .from('market_universe')
+        .select(
+          'provider_key, provider_event_id, provider_market_key, provider_participant_id, closing_line, closing_over_odds, closing_under_odds',
+        )
+        .eq('provider_event_id', providerEventId)
+        .order('id', { ascending: true })
+        .range(from, from + CLOSING_PAGE - 1);
+      if (error) throw new Error(`Failed to read market_universe closes: ${error.message}`);
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < CLOSING_PAGE) return rows;
+    }
+  }
+
+  async setUniverseCloses(rows: readonly ClosingPriceUniverseRow[]): Promise<void> {
+    // An update by the natural key: it changes a row that exists and never inserts one.
+    for (let i = 0; i < rows.length; i += 10) {
+      await Promise.all(
+        rows.slice(i, i + 10).map(async (row) => {
+          let query = this.client
+            .from('market_universe')
+            .update({
+              closing_line: row.closing_line,
+              closing_over_odds: row.closing_over_odds,
+              closing_under_odds: row.closing_under_odds,
+            })
+            .eq('provider_key', row.provider_key)
+            .eq('provider_event_id', row.provider_event_id)
+            .eq('provider_market_key', row.provider_market_key);
+          query =
+            row.provider_participant_id === null
+              ? query.is('provider_participant_id', null)
+              : query.eq('provider_participant_id', row.provider_participant_id);
+          const { error } = await query;
+          if (error) throw new Error(`Failed to update market_universe closes: ${error.message}`);
+        }),
+      );
+    }
+  }
+
+  async readSavedStarts(eventId: string): Promise<SavedClosingStarts | null> {
+    const { data, error } = await this.client
+      .from('system_runs')
+      .select('details')
+      .eq('idempotency_key', closingStartsKey(eventId))
+      .maybeSingle();
+    if (error) throw new Error(`Failed to read saved starts: ${error.message}`);
+    return data ? savedStartsFromDetails(data.details) : null;
+  }
+
+  async listSavedStartsSince(sinceIso: string): Promise<SavedClosingStarts[]> {
+    const saved: SavedClosingStarts[] = [];
+    for (let from = 0; ; from += CLOSING_PAGE) {
+      const { data, error } = await this.client
+        .from('system_runs')
+        .select('details')
+        .eq('run_type', CLOSING_STARTS_RUN_TYPE)
+        .gte('started_at', sinceIso)
+        .order('id', { ascending: true })
+        .range(from, from + CLOSING_PAGE - 1);
+      if (error) throw new Error(`Failed to list saved starts: ${error.message}`);
+      for (const row of data ?? []) {
+        const entry = savedStartsFromDetails(row.details);
+        if (entry) saved.push(entry);
+      }
+      if ((data ?? []).length < CLOSING_PAGE) return saved;
+    }
+  }
+
+  async writeSavedStarts(next: SavedClosingStarts, expectedVersion: number | null): Promise<boolean> {
+    return this.writeVersioned(
+      CLOSING_STARTS_RUN_TYPE,
+      closingStartsKey(next.eventId),
+      next as unknown as Record<string, Json>,
+      expectedVersion,
+    );
+  }
+
+  async readDay(day: string): Promise<ClosingDayRecord | null> {
+    const { data, error } = await this.client
+      .from('system_runs')
+      .select('details')
+      .eq('idempotency_key', closingDayKey(day))
+      .maybeSingle();
+    if (error) throw new Error(`Failed to read closing day record: ${error.message}`);
+    return data ? dayFromDetails(data.details) : null;
+  }
+
+  async writeDay(next: ClosingDayRecord, expectedVersion: number | null): Promise<boolean> {
+    return this.writeVersioned(
+      CLOSING_DAY_RUN_TYPE,
+      closingDayKey(next.day),
+      next as unknown as Record<string, Json>,
+      expectedVersion,
+    );
+  }
+
+  /** Insert when there is no row yet, else update only while the stored version is unchanged. */
+  private async writeVersioned(
+    runType: string,
+    idempotencyKey: string,
+    details: Record<string, Json>,
+    expectedVersion: number | null,
+  ): Promise<boolean> {
+    if (expectedVersion === null) {
+      const { error } = await this.client
+        .from('system_runs')
+        .insert({ run_type: runType, status: 'succeeded', idempotency_key: idempotencyKey, details });
+      if (!error) return true;
+      if (error.code === '23505') return false;
+      throw new Error(`Failed to save ${runType}: ${error.message}`);
+    }
+    const { data, error } = await this.client
+      .from('system_runs')
+      .update({ details })
+      .eq('idempotency_key', idempotencyKey)
+      .eq('details->>version', String(expectedVersion))
+      .select('id');
+    if (error) throw new Error(`Failed to save ${runType}: ${error.message}`);
+    return (data ?? []).length === 1;
+  }
+}
+
 export function createInMemoryRepositoryBundle(): RepositoryBundle {
   const seededTeams = createSeededTeamParticipants();
   const seededPlayers = qaReferenceSeedingEnabled()
@@ -10259,6 +10739,7 @@ export function createInMemoryRepositoryBundle(): RepositoryBundle {
   const events = new InMemoryEventRepository();
   const eventParticipants = new InMemoryEventParticipantRepository();
   const picks = new InMemoryPickRepository();
+  const marketUniverse = new InMemoryMarketUniverseRepository();
   return {
     submissions: new InMemorySubmissionRepository(),
     picks,
@@ -10285,7 +10766,8 @@ export function createInMemoryRepositoryBundle(): RepositoryBundle {
     }),
     tiers: new InMemoryMemberTierRepository(),
     reviews: new InMemoryPickReviewRepository(),
-    marketUniverse: new InMemoryMarketUniverseRepository(),
+    marketUniverse,
+    closingPrices: new InMemoryClosingPriceRepository(providerOffers, events, marketUniverse),
     pickCandidates: new InMemoryPickCandidateRepository(),
     syndicateBoard: new InMemorySyndicateBoardRepository(),
     marketFamilyTrust: new InMemoryMarketFamilyTrustRepository(),
@@ -10320,6 +10802,7 @@ export function createDatabaseRepositoryBundle(
     tiers: new DatabaseMemberTierRepository(connection),
     reviews: new DatabasePickReviewRepository(connection),
     marketUniverse: new DatabaseMarketUniverseRepository(connection),
+    closingPrices: new DatabaseClosingPriceRepository(connection),
     pickCandidates: new DatabasePickCandidateRepository(connection),
     syndicateBoard: new DatabaseSyndicateBoardRepository(connection),
     marketFamilyTrust: new DatabaseMarketFamilyTrustRepository(connection),

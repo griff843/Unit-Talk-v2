@@ -21,7 +21,9 @@ import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
   isApprovedLiveProofTarget,
+  type ClosingPriceRepository,
 } from '@unit-talk/db';
+import { runClosingLineRecovery } from './closing-line-recovery-service.js';
 import { submitPickController } from './controllers/submit-pick-controller.js';
 import { recordEvidenceSettlement } from './settlement-service.js';
 
@@ -178,4 +180,121 @@ test('real database: grading saves one-sided and two-sided evidence, and no othe
     });
     assert.match(refused.error?.message ?? '', /pick_offer_snapshots_devig_mode_check/);
   }
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026121554: recovery on real saves. It sees only this test's own games and writes no
+// day record, so no other row in the database is read for marking or changed.
+// ---------------------------------------------------------------------------
+
+function ownGamesOnly(repo: ClosingPriceRepository, eventIds: () => string[]): ClosingPriceRepository {
+  const own = (id: string) => eventIds().includes(id);
+  return {
+    ...bindAll(repo),
+    listGamesStartingBetween: async (from, to) => (await repo.listGamesStartingBetween(from, to)).filter((game) => own(game.eventId)),
+    findGames: async (ids) => repo.findGames(ids.filter(own)),
+    listSavedStartsSince: async (since) => (await repo.listSavedStartsSince(since)).filter((saved) => own(saved.eventId)),
+    // Pretend every day is finished, so the test never records a real day.
+    readDay: async (day) => ({ day, version: 1, finished: true, finishedAt: null, games: 0, closes: 0, gamesWithoutClose: 0, marketsWithoutUniverseRow: 0, changes: [] }),
+    writeDay: async () => false,
+  };
+}
+
+function bindAll(repo: ClosingPriceRepository): ClosingPriceRepository {
+  const bound = {} as Record<string, unknown>;
+  for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(repo))) {
+    const value = (repo as unknown as Record<string, unknown>)[name];
+    if (name !== 'constructor' && typeof value === 'function') bound[name] = (value as (...a: unknown[]) => unknown).bind(repo);
+  }
+  return bound as unknown as ClosingPriceRepository;
+}
+
+test('real database: recovery marks the trusted close on real saves, writes nothing twice, and follows a moved start', options, async (t) => {
+  const { client, repositories } = await connect();
+  assert.ok(repositories.closingPrices, 'the database bundle has the closing repository');
+  const prefix = `work1554-${run}-${randomUUID().slice(0, 8)}`;
+  const external = `${prefix}-game`;
+  const sports = await client.from('sports').select('id').limit(1);
+  assert.equal(sports.error, null);
+  // Today's game, started 2 minutes ago, so its window lies in today's partition or yesterday's.
+  const start = Date.now() - 2 * 60 * 1000;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const game = await repositories.events.upsertByExternalId({
+    externalId: external, sportId: sports.data![0]!.id, eventName: `WORK-2026121554 PROOF ${prefix}`,
+    eventDate: iso(start).slice(0, 10), status: 'scheduled', metadata: { starts_at: iso(start), proof_issue: 'WORK-2026121554' },
+  });
+  const ids = [game.id];
+  const window = [iso(start - 3 * 60 * 60 * 1000), iso(start + 60 * 60 * 1000)] as const;
+
+  t.after(async () => {
+    const results = await Promise.all([
+      client.from('provider_offer_history').delete().eq('provider_event_id', external).gte('snapshot_at', window[0]).lte('snapshot_at', window[1]),
+      client.from('provider_offer_current').delete().eq('provider_event_id', external),
+      client.from('market_universe').delete().eq('provider_event_id', external),
+      client.from('system_runs').delete().eq('idempotency_key', `closing-starts:${game.id}`),
+    ]);
+    assert.deepEqual(results.map((result) => result.error), [null, null, null, null]);
+    const removed = await client.from('events').delete().eq('id', game.id);
+    assert.equal(removed.error, null);
+  });
+
+  const save = (minutesBefore: number, over: number, startMs = start) => ({
+    providerKey: 'sgo', providerEventId: external, providerMarketKey: MARKET, providerParticipantId: null, sportKey: 'NBA',
+    line: 8.5, overOdds: over, underOdds: -110, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
+    snapshotAt: iso(startMs - minutesBefore * 60 * 1000), bookmakerKey: 'draftkings',
+    idempotencyKey: `${external}:draftkings:${startMs - minutesBefore * 60 * 1000}`,
+  });
+  // The normal save path, not rows inserted by the test.
+  await repositories.providerOffers.upsertBatch([save(20, -105), save(5, -125)]);
+  const universe = await client.from('market_universe').insert({
+    provider_key: 'sgo', provider_event_id: external, provider_participant_id: null, provider_market_key: MARKET,
+    sport_key: 'NBA', league_key: 'NBA', canonical_market_key: MARKET, last_offer_snapshot_at: iso(start),
+    closing_line: 99, closing_over_odds: 999, closing_under_odds: 999,
+  });
+  assert.equal(universe.error, null);
+
+  const closingPrices = ownGamesOnly(repositories.closingPrices!, () => ids);
+  const markedKeys = async () => {
+    const rows = await client.from('provider_offer_history').select('idempotency_key')
+      .eq('provider_event_id', external).gte('snapshot_at', window[0]).lte('snapshot_at', window[1]).eq('is_closing', true);
+    assert.equal(rows.error, null);
+    return (rows.data ?? []).map((row) => row.idempotency_key).sort();
+  };
+  const current = async () => {
+    const rows = await client.from('provider_offer_current').select('idempotency_key, is_closing').eq('provider_event_id', external);
+    assert.equal(rows.error, null);
+    return rows.data;
+  };
+  const closingOver = async () => {
+    const rows = await client.from('market_universe').select('closing_line, closing_over_odds').eq('provider_event_id', external);
+    assert.equal(rows.error, null);
+    return rows.data;
+  };
+
+  await runClosingLineRecovery({ closingPrices }, { now: () => new Date(start + 60 * 1000) });
+  assert.deepEqual(await markedKeys(), [save(5, -125).idempotencyKey]);
+  assert.deepEqual(await current(), [{ idempotency_key: save(5, -125).idempotencyKey, is_closing: true }]);
+  assert.deepEqual(await closingOver(), [{ closing_line: 8.5, closing_over_odds: -125 }], 'a wrong value from before is replaced');
+
+  let writes = 0;
+  const counting = new Proxy(closingPrices, {
+    get(target, prop) {
+      const value = target[prop as keyof ClosingPriceRepository] as (...a: unknown[]) => unknown;
+      if (/^set/.test(String(prop))) return (...args: unknown[]) => { writes += 1; return value(...args); };
+      return value;
+    },
+  });
+  await runClosingLineRecovery({ closingPrices: counting }, { now: () => new Date(start + 16 * 60 * 1000) });
+  assert.equal(writes, 0, 'a second run writes no mark');
+
+  // The start moves 45 minutes later and polls continue.
+  const moved = start + 45 * 60 * 1000;
+  await repositories.events.upsertByExternalId({
+    externalId: external, sportId: sports.data![0]!.id, eventName: `WORK-2026121554 PROOF ${prefix}`,
+    eventDate: iso(moved).slice(0, 10), status: 'scheduled', metadata: { starts_at: iso(moved), proof_issue: 'WORK-2026121554' },
+  });
+  await repositories.providerOffers.upsertBatch([save(4, -140, moved)]);
+  await runClosingLineRecovery({ closingPrices }, { now: () => new Date(moved + 60 * 1000) });
+  assert.deepEqual(await markedKeys(), [save(4, -140, moved).idempotencyKey], 'only the new close is marked');
+  assert.deepEqual(await closingOver(), [{ closing_line: 8.5, closing_over_odds: -140 }]);
 });

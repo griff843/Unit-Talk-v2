@@ -14,6 +14,7 @@
  */
 
 import type { PickRepository, SettlementRecord, SettlementRepository } from '@unit-talk/db';
+import { readTrustedClvPercent } from '@unit-talk/db';
 import { resolveEffectiveSettlement, type SettlementInput } from '@unit-talk/domain';
 
 // ---------------------------------------------------------------------------
@@ -277,8 +278,7 @@ export async function getModelPerformanceReport(
     const settlement = settlementMap.get(pick.id) ?? null;
     if (settlement) totalSettledPicks++;
 
-    const payload = settlement ? asRecord(settlement.payload) : {};
-    const clvPercent = settlement ? readFiniteNumber(payload['clvPercent']) : null;
+    const clvPercent = settlement ? readTrustedClvPercent(settlement.payload) : null;
     const result = settlement?.result ?? null;
 
     return {

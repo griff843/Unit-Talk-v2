@@ -1,7 +1,15 @@
 /**
- * Which stored price is the closing price. Grading, the closing marker and the pick audit
- * all use this file, so they cannot disagree.
+ * Which stored price is the closing price. Grading, the closing marker, market_universe and
+ * the pick audit all use this file, so they cannot disagree.
+ *
+ * This file has no imports. The Command Center reads its built copy directly.
  */
+
+/**
+ * A trusted close was seen at or before the start and no more than this long before it.
+ * One lost poll on a slow day leaves prices 23 minutes apart; two in a row is an outage.
+ */
+export const MAX_TRUSTED_PRICE_AGE_MS = 30 * 60 * 1000;
 
 export interface ClosingPriceCandidate {
   provider_key: string | null;
@@ -31,6 +39,74 @@ export function isProviderOpeningPrice(
 }
 
 /**
+ * SGO's own closing price. In the database it carries the same `is_closing` flag as our own
+ * mark; only the key's ending tells them apart. It is never a price we saw, whatever its time.
+ */
+export function isProviderClosingPrice(
+  offer: Pick<ClosingPriceCandidate, 'provider_key' | 'idempotency_key'>,
+): boolean {
+  return offer.provider_key === 'sgo' && (offer.idempotency_key ?? '').endsWith(':close');
+}
+
+export type ClosingPriceLabel = 'sgo_closing' | 'pinnacle_closing' | 'consensus_closing';
+
+/** Names where a closing price came from. SGO's own is never called ours. */
+export function closingPriceLabel(
+  offer: Pick<ClosingPriceCandidate, 'provider_key' | 'idempotency_key' | 'bookmaker_key'>,
+): ClosingPriceLabel {
+  if (isProviderClosingPrice(offer)) return 'sgo_closing';
+  return offer.bookmaker_key === 'pinnacle' ? 'pinnacle_closing' : 'consensus_closing';
+}
+
+/**
+ * A game's start as an ISO time, or null. A date alone is never a start: guessing the end of
+ * the day would let a price from during the game count as the close.
+ */
+export function parseStartTime(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value.trim())) return null;
+  const ms = Date.parse(value.trim());
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+/** How long before the start this price was seen. Negative when it was seen after the start. */
+export function closeAgeMs(snapshotAt: string | null, startsAt: string): number {
+  return Date.parse(startsAt) - Date.parse(snapshotAt ?? '');
+}
+
+/** Whether a price seen at this time can be the trusted close for this start. */
+export function isTrustedCloseTime(snapshotAt: string | null, startsAt: string): boolean {
+  const age = closeAgeMs(snapshotAt, startsAt);
+  return age >= 0 && age <= MAX_TRUSTED_PRICE_AGE_MS;
+}
+
+/**
+ * The trusted close among one market's offers: Pinnacle's, or the newest of any book. An old
+ * Pinnacle price does not block a fresh one from another book.
+ */
+export function chooseTrustedClose<T extends ClosingPriceCandidate>(
+  offers: readonly T[],
+  startsAt: string,
+): T | null {
+  const fresh = offers.filter((offer) => isTrustedCloseTime(offer.snapshot_at, startsAt));
+  return (
+    pickClosingOffer(fresh.filter((offer) => offer.bookmaker_key === 'pinnacle')) ??
+    pickClosingOffer(fresh)
+  );
+}
+
+/**
+ * The CLV saved with a settlement, or null unless it came from a trusted close. Settlements
+ * from before WORK-2026121554 have no `closeTrusted`, so their CLV never counts.
+ */
+export function readTrustedClvPercent(payload: unknown): number | null {
+  if (typeof payload !== 'object' || payload === null) return null;
+  const { closeTrusted, clvPercent } = payload as Record<string, unknown>;
+  return closeTrusted === true && typeof clvPercent === 'number' && Number.isFinite(clvPercent)
+    ? clvPercent
+    : null;
+}
+
+/**
  * The closing price comes first. The order never depends on how the database returns rows:
  * 1. the latest time;
  * 2. both sides priced, before one side only;
@@ -54,15 +130,20 @@ function rank(offer: ClosingPriceCandidate): number[] {
   return [
     -(Date.parse(offer.snapshot_at ?? '') || 0),
     Number(!isAmericanPrice(offer.over_odds) || !isAmericanPrice(offer.under_odds)),
-    Number(offer.provider_key === 'sgo' && (offer.idempotency_key ?? '').endsWith(':close')),
+    Number(isProviderClosingPrice(offer)),
     Number(offer.bookmaker_key !== null),
   ];
 }
 
-/** The closing price among offers from before the start, or null when only opening prices exist. */
+/**
+ * The last live price among offers from before the start, whatever its age. Null when there
+ * are only SGO's own opening and closing prices.
+ */
 export function pickClosingOffer<T extends ClosingPriceCandidate>(offers: readonly T[]): T | null {
   return (
-    offers.filter((offer) => !isProviderOpeningPrice(offer)).sort(compareClosingOffers)[0] ?? null
+    offers
+      .filter((offer) => !isProviderOpeningPrice(offer) && !isProviderClosingPrice(offer))
+      .sort(compareClosingOffers)[0] ?? null
   );
 }
 
@@ -83,4 +164,105 @@ export async function readClosingOffer<T extends ClosingPriceCandidate>(
     const certain = closing !== null && oldest < Date.parse(closing.snapshot_at ?? '');
     if (certain || page.length < PAGE) return closing;
   }
+}
+
+/** One saved price row, as recovery reads it from `provider_offer_history`. */
+export interface ClosingHistoryRow extends ClosingPriceCandidate {
+  provider_key: string;
+  provider_event_id: string;
+  provider_market_key: string;
+  provider_participant_id: string | null;
+  snapshot_at: string;
+  idempotency_key: string;
+  is_closing: boolean;
+  line: number | null;
+}
+
+/** The key of `provider_offer_current`: one row per market, player and book. */
+export function closingIdentityKey(
+  row: Pick<
+    ClosingHistoryRow,
+    'provider_key' | 'provider_event_id' | 'provider_market_key' | 'provider_participant_id' | 'bookmaker_key'
+  >,
+): string {
+  return [
+    row.provider_key,
+    row.provider_event_id,
+    row.provider_market_key,
+    row.provider_participant_id ?? '',
+    row.bookmaker_key ?? '',
+  ].join(':');
+}
+
+/** The key of a `market_universe` row: one row per market and player, whatever the book. */
+export function closingUniverseKey(
+  row: Pick<ClosingHistoryRow, 'provider_key' | 'provider_event_id' | 'provider_market_key' | 'provider_participant_id'>,
+): string {
+  return [row.provider_key, row.provider_event_id, row.provider_participant_id ?? '', row.provider_market_key].join(':');
+}
+
+/** A mark of ours: set by recovery, never SGO's own closing price. */
+export function isOurClosingMark(row: Pick<ClosingHistoryRow, 'is_closing' | 'provider_key' | 'idempotency_key'>): boolean {
+  return row.is_closing && !isProviderClosingPrice(row);
+}
+
+export interface ClosingMarkPlan<T extends ClosingHistoryRow> {
+  /** The trusted close for each market, player and book that has one. */
+  closes: Map<string, T>;
+  /** Every identity key seen in the window, with or without a close. */
+  identityKeys: string[];
+  /** Rows to mark: trusted closes not yet marked. */
+  setMarks: T[];
+  /** Rows to unmark: our marks that are not the trusted close. SGO's own rows are never here. */
+  clearMarks: T[];
+  /** The closing value for each `market_universe` key seen: Pinnacle first, then any book; null for none. */
+  universe: Map<string, T | null>;
+}
+
+/**
+ * What recovery should leave marked for one game, from the rows saved in the 30 minutes before
+ * its start. Exactly one mark per market, player and book, on the trusted close, or none.
+ */
+export function planClosingMarks<T extends ClosingHistoryRow>(rows: readonly T[], startsAt: string): ClosingMarkPlan<T> {
+  const byIdentity = new Map<string, T[]>();
+  const byUniverse = new Map<string, T[]>();
+  for (const row of rows) {
+    const identity = closingIdentityKey(row);
+    byIdentity.set(identity, [...(byIdentity.get(identity) ?? []), row]);
+    const universe = closingUniverseKey(row);
+    byUniverse.set(universe, [...(byUniverse.get(universe) ?? []), row]);
+  }
+  const closes = new Map<string, T>();
+  const setMarks: T[] = [];
+  const clearMarks: T[] = [];
+  for (const [identity, group] of byIdentity) {
+    const close = chooseTrustedClose(group, startsAt);
+    if (close) closes.set(identity, close);
+    for (const row of group) {
+      if (row === close) {
+        if (!row.is_closing) setMarks.push(row);
+      } else if (isOurClosingMark(row)) {
+        clearMarks.push(row);
+      }
+    }
+  }
+  const universe = new Map<string, T | null>();
+  for (const [key, group] of byUniverse) universe.set(key, chooseTrustedClose(group, startsAt));
+  return { closes, identityKeys: [...byIdentity.keys()], setMarks, clearMarks, universe };
+}
+
+/** Rows to unmark in the window of a start recovery no longer uses: every mark of ours there. */
+export function planClearedMarks<T extends ClosingHistoryRow>(rows: readonly T[]): T[] {
+  return rows.filter(isOurClosingMark);
+}
+
+/**
+ * The UTC days whose saved prices a game's close can lie in: the day of its start, and the day
+ * before when it starts in the first 30 minutes of a day.
+ */
+export function closingDaysForStart(startsAt: string): string[] {
+  const start = Date.parse(startsAt);
+  const days = new Set([new Date(start).toISOString().slice(0, 10)]);
+  days.add(new Date(start - MAX_TRUSTED_PRICE_AGE_MS).toISOString().slice(0, 10));
+  return [...days].sort();
 }
