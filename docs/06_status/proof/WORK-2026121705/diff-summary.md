@@ -18,5 +18,5 @@ No migration, data change, deploy, post or switch release. Outbox rows and recei
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 9ad3e6fa154ca8c22849358698f7f48f23304d22
 Verified source commit: 7c0871453a1ccf51b9e050649dc10500200821ea

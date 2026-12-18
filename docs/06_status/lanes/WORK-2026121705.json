@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121705-art-replaces-text",
   "branch": "claude/work-2026121705-art-replaces-text",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "9ad3e6fa154ca8c22849358698f7f48f23304d22",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1971",
   "files_changed": [],
   "file_scope_lock": [
@@ -26,14 +26,22 @@
     "docs/06_status/proof/WORK-2026121705/evidence.json",
     "docs/06_status/proof/WORK-2026121705/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-18T12:37:09.934Z",
-  "heartbeat_at": "2026-12-18T12:40:40.622Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-18T13:59:50.877Z",
+  "closed_at": "2026-12-18T13:59:50.877Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121705-art-replaces-text.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-18T13:59:48.321Z",
+      "verdict": "pass",
+      "merge_sha": "9ad3e6fa154ca8c22849358698f7f48f23304d22",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

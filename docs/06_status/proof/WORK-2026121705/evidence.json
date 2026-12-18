@@ -8,7 +8,7 @@
   "pr_number": 1971,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1971",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "9ad3e6fa154ca8c22849358698f7f48f23304d22",
     "verified_source_sha": "7c0871453a1ccf51b9e050649dc10500200821ea",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
@@ -16,7 +16,8 @@
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
     },
-    "sha_type": "merge_sha"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T13:59:46.528Z"
   },
   "source_sha256": {
     ".ops/work/WORK-2026121705.md": "ab7222c59cd8c832efc060cea6a5874f2519f26d097710453575da852cccda58",
@@ -33,8 +34,18 @@
     "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50297054228",
     "note": "verify job 155143136093 passed on 7c0871453. Locally, in a clean copy with no env file, every verify:static step but env:check ran and passed, except one Windows-only healthcheck test that fails the same way without this change and passes in CI. See verification.md.",
     "focused_tests": [
-      { "suite": "apps/api/src/recap-service.test.ts", "tests": 120, "pass": 120, "fail": 0 },
-      { "suite": "apps/worker/src/worker-runtime.test.ts", "tests": 139, "pass": 139, "fail": 0 }
+      {
+        "suite": "apps/api/src/recap-service.test.ts",
+        "tests": 120,
+        "pass": 120,
+        "fail": 0
+      },
+      {
+        "suite": "apps/worker/src/worker-runtime.test.ts",
+        "tests": 139,
+        "pass": 139,
+        "fail": 0
+      }
     ],
     "type_check": "pass",
     "eslint": "pass"
@@ -46,14 +57,44 @@
     "target": "the temporary loopback database on the GitHub runner (run 50297054228) and the API and worker tests with in-memory data and a fake Discord; not staging, production or real Discord",
     "note": "No container check or live Discord run. Discord's handling of embeds: [], image-only embeds and DELETE is shown against the fake Discord only.",
     "queries": [
-      { "target": "CI disposable database, run 50297054228", "query": "Fresh install + live suites (job 155141340608)" },
-      { "target": "CI disposable database, run 50297054228", "query": "Upgrade from production schema + live suites (job 155141340598)" },
-      { "target": "in-memory repositories, fake Discord", "query": "postRecapSummary with recap-cards released, one and several messages, cards on and off" }
+      {
+        "target": "CI disposable database, run 50297054228",
+        "query": "Fresh install + live suites (job 155141340608)"
+      },
+      {
+        "target": "CI disposable database, run 50297054228",
+        "query": "Upgrade from production schema + live suites (job 155141340598)"
+      },
+      {
+        "target": "in-memory repositories, fake Discord",
+        "query": "postRecapSummary with recap-cards released, one and several messages, cards on and off"
+      }
     ],
     "row_counts": [
-      { "target": "CI disposable database, run 50297054228", "table": "gated baseline suites", "filter": "fresh install", "count": 38, "status": "pass", "source": "job 155141340608 log: PASS: all 38 gated baseline suites pass on the disposable database." },
-      { "target": "CI disposable database, run 50297054228", "table": "gated baseline suites", "filter": "upgrade from production schema", "count": 38, "status": "pass", "source": "job 155141340598 log: PASS: all 38 gated baseline suites pass on the disposable database." },
-      { "target": "local clean copy, in-memory", "table": "recap-service tests", "filter": "apps/api/src/recap-service.test.ts", "count": 120, "status": "pass", "source": "tsx --test output: tests 120 pass 120 fail 0" }
+      {
+        "target": "CI disposable database, run 50297054228",
+        "table": "gated baseline suites",
+        "filter": "fresh install",
+        "count": 38,
+        "status": "pass",
+        "source": "job 155141340608 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "CI disposable database, run 50297054228",
+        "table": "gated baseline suites",
+        "filter": "upgrade from production schema",
+        "count": 38,
+        "status": "pass",
+        "source": "job 155141340598 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "local clean copy, in-memory",
+        "table": "recap-service tests",
+        "filter": "apps/api/src/recap-service.test.ts",
+        "count": 120,
+        "status": "pass",
+        "source": "tsx --test output: tests 120 pass 120 fail 0"
+      }
     ]
   },
   "generated_at": "2026-12-18T12:53:49Z"
