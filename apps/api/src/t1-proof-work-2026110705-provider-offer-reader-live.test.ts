@@ -27,6 +27,7 @@ import {
   createDatabaseClientFromConnection,
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  expandTeamSideOffers,
   fetchCurrentEventOffers,
   isApprovedLiveProofTarget,
 } from '@unit-talk/db';
@@ -356,5 +357,83 @@ test(
         elapsedMs: Math.round(elapsedMs),
       }),
     );
+  },
+);
+
+test(
+  'WORK-2026121522 live: only live prices reach provider_offer_current, and a stored spread reads back as one offer per team',
+  { skip, timeout: 120_000 },
+  async (t) => {
+    const environment = loadEnvironment();
+    const url = environment.SUPABASE_URL ?? '';
+    assert.equal(process.env['CI'], 'true', 'writable proof runs through CI only');
+    assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
+
+    const connection = createServiceRoleDatabaseConnectionConfig(environment);
+    const client = createDatabaseClientFromConnection(connection);
+    const repositories = createDatabaseRepositoryBundle(connection);
+    const eventId = `work1522-${fixtureRun}-${randomUUID().slice(0, 8)}`;
+    const snapshotAt = new Date().toISOString();
+    const since = new Date(Date.parse(snapshotAt) - 60_000).toISOString();
+    const until = new Date(Date.parse(snapshotAt) + 60_000).toISOString();
+    const offer = (market: string, participant: string | null, line: number, over: number, under: number, source = '') => ({
+      providerKey: 'sgo',
+      providerEventId: eventId,
+      providerMarketKey: market,
+      providerParticipantId: participant,
+      sportKey: 'NBA',
+      line,
+      overOdds: over,
+      underOdds: under,
+      devigMode: 'PAIRED' as const,
+      isOpening: source === ':open',
+      isClosing: source === ':close',
+      snapshotAt,
+      idempotencyKey: `sgo:${eventId}:${market}:${participant ?? 'all'}:${line}:${snapshotAt}:draftkings${source}`,
+      bookmakerKey: 'draftkings',
+    });
+    const batch = [
+      offer('points-all-game-ou', 'WORK1522_PLAYER_1_NBA', 27.5, -110, -112),
+      offer('points-all-game-ou', 'WORK1522_PLAYER_1_NBA', 25.5, -125, 105, ':open'),
+      offer('points-all-game-ou', 'WORK1522_PLAYER_1_NBA', 24.5, -130, 110, ':close'),
+      offer('points-all-game-sp', null, -2.5, -112, -108),
+      offer('points-all-game-sp', null, -1.5, -105, -115, ':open'),
+    ];
+
+    try {
+      await repositories.providerOffers.upsertBatch(batch);
+      const history = await client
+        .from('provider_offer_history')
+        .select('line')
+        .eq('provider_event_id', eventId)
+        .gte('snapshot_at', since)
+        .lte('snapshot_at', until);
+      assert.equal(history.error, null);
+      assert.equal(history.data?.length, batch.length, 'history keeps the live, open and close prices');
+
+      const read = await fetchCurrentEventOffers(client, eventId, since);
+      assert.deepEqual(
+        read.rows.map((row) => [row.provider_market_key, Number(row.line)]).sort(),
+        [['points-all-game-ou', 27.5], ['points-all-game-sp', -2.5]],
+      );
+      const team = (participantId: string, role: string) => ({
+        participantId, canonicalId: null, participantType: 'team' as const, displayName: participantId, role, teamId: null, teamName: null,
+      });
+      const spread = expandTeamSideOffers(read.rows, [team('home-team', 'home'), team('away-team', 'away')])
+        .filter((row) => row.provider_market_key === 'points-all-game-sp')
+        .map((row) => [row.teamSideParticipantId, Number(row.line), row.over_odds]);
+      assert.deepEqual(spread, [['home-team', -2.5, -112], ['away-team', 2.5, -108]]);
+      t.diagnostic(JSON.stringify({ eventId, historyRows: history.data?.length, currentRows: read.rows.length, spread }));
+    } finally {
+      const removedHistory = await client
+        .from('provider_offer_history')
+        .delete()
+        .eq('provider_event_id', eventId)
+        .gte('snapshot_at', since)
+        .lte('snapshot_at', until);
+      const removedCurrent = await client.from('provider_offer_current').delete().eq('provider_event_id', eventId);
+      assert.equal(removedHistory.error, null, `history cleanup failed: ${removedHistory.error?.message}`);
+      assert.equal(removedCurrent.error, null, `current cleanup failed: ${removedCurrent.error?.message}`);
+    }
   },
 );

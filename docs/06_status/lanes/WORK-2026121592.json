@@ -1,0 +1,74 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121592",
+  "lane_type": "runtime",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121592-recap-cards",
+  "branch": "claude/work-2026121592-recap-cards",
+  "base_branch": "main",
+  "commit_sha": "bba61924e7f88688910bdc86f95a9e7819553028",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1961",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121592.md",
+    "apps/api/package.json",
+    "apps/api/src/recap-card-cases.ts",
+    "apps/api/src/recap-card-step.ts",
+    "apps/api/src/recap-service.test.ts",
+    "apps/api/src/recap-service.ts",
+    "apps/api/src/routes/kill-switch.ts",
+    "apps/api/tsconfig.json",
+    "Dockerfile",
+    "docs/05_operations/RECAP_CONTRACT.md",
+    "docs/06_status/proof/WORK-2026121592/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121592/evidence.json",
+    "docs/06_status/proof/WORK-2026121592/runtime-health.json",
+    "docs/06_status/proof/WORK-2026121592/verification.md",
+    "packages/presentation-cards/src/index.ts",
+    "packages/presentation-cards/src/official-pick.ts",
+    "packages/presentation-cards/src/pick-facts.test.ts",
+    "packages/presentation-cards/src/pick-facts.ts",
+    "packages/presentation-cards/src/recap-cards.test.ts",
+    "packages/presentation-cards/src/recap-cards.ts",
+    "pnpm-lock.yaml"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121592/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121592/evidence.json",
+    "docs/06_status/proof/WORK-2026121592/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-17T06:47:55.933Z",
+  "heartbeat_at": "2026-12-17T12:28:59.591Z",
+  "closed_at": "2026-12-17T12:28:59.591Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121592-recap-cards.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-17T12:12:16.190Z",
+      "verdict": "fail",
+      "merge_sha": "bba61924e7f88688910bdc86f95a9e7819553028",
+      "failures": [
+        "ghost lane: PR https://github.com/griff843/Unit-Talk-v2/pull/1961 merged while manifest status was \"in_review\"; merge binding reconciled from GitHub and locks released. NOT closed — closing still requires a passing ops:truth-check."
+      ],
+      "runner": "ops:reconcile"
+    },
+    {
+      "checked_at": "2026-12-17T12:28:57.273Z",
+      "verdict": "pass",
+      "merge_sha": "bba61924e7f88688910bdc86f95a9e7819553028",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121592-recap-cards",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}

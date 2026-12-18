@@ -213,7 +213,7 @@ test('population_exempt narrows only the population requirement, never the gate'
 
 test('committed baseline enforces every live suite on both legs with no excusal', () => {
   const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
-  assert.equal(baseline.must_pass.length, 36);
+  assert.equal(baseline.must_pass.length, 38);
   assert.deepEqual(baseline.known_gaps, {});
   assert.deepEqual(baseline.populated_known_gaps ?? {}, {});
   for (const f of Object.keys(baseline.population_exempt ?? {})) assert.ok(baseline.must_pass.includes(f), `${f} must be in must_pass`);
@@ -362,7 +362,7 @@ test('ephemeral receipt: a missing, extra or duplicated suite is refused', () =>
 // requires the shared staging proof. `dbProofBindingProblems` reads ci.yml; the
 // mutation controls below remove each binding in turn and must fail.
 
-type Job = { if?: string; uses?: string; needs?: string | string[]; permissions?: Record<string, string>; steps?: Array<{ name?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }> };
+type Job = { if?: string; uses?: string; needs?: string | string[]; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: Array<{ name?: string; id?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }> };
 
 function dbProofBindingProblems(ciYaml: string, ephemeralYaml: string): string[] {
   const problems: string[] = [];
@@ -373,7 +373,13 @@ function dbProofBindingProblems(ciYaml: string, ephemeralYaml: string): string[]
   if (!eph || eph.uses !== './.github/workflows/ephemeral-db-proof.yml') problems.push('no ephemeral-db-proof job calling the ephemeral workflow');
   if (eph?.if !== "github.event_name == 'pull_request'") problems.push('ephemeral-db-proof is not bound to pull_request');
   if (eph?.permissions?.['actions'] !== 'read') problems.push('ephemeral-db-proof does not grant actions: read to the upgrade leg');
-  if (staging?.if !== "github.event_name == 'push'") problems.push('staging-db-proof is not bound to push');
+  // WORK-2026121532: a push runs the staging proof unless the lane-record check says skip.
+  if (staging?.if !== "${{ !cancelled() && github.event_name == 'push' && needs.lane-record-push.outputs.skip != 'true' }}") problems.push('staging-db-proof is not bound to push');
+  if (![staging?.needs ?? []].flat().includes('lane-record-push')) problems.push('staging-db-proof does not wait for the lane-record check');
+  const laneCheck = jobs['lane-record-push'];
+  const decide = laneCheck?.steps?.find((s) => s.id === 'check');
+  if (laneCheck?.if !== "github.event_name == 'push'" || laneCheck.outputs?.['skip'] !== '${{ steps.check.outputs.skip }}') problems.push('the lane-record check does not decide the skip on push');
+  if (decide?.run !== 'node scripts/ci/lane-record-push.mjs') problems.push('the lane-record check does not run its script');
   const needs = [verify?.needs ?? []].flat();
   if (!needs.includes('ephemeral-db-proof')) problems.push('verify does not need ephemeral-db-proof');
   if (!needs.includes('staging-db-proof')) problems.push('verify does not need staging-db-proof');
@@ -387,6 +393,13 @@ function dbProofBindingProblems(ciYaml: string, ephemeralYaml: string): string[]
   if (!/push\)\s+required="\$STAGING"/u.test(script)) problems.push('push does not require the staging result');
   if (!/\*\)[^\n]*exit 1/u.test(script)) problems.push('an unknown event does not fail closed');
   if (!/"\$required" != "success"/u.test(script)) problems.push('the required result is not compared with success');
+  const confirm = steps.find((s) => s.id === 'lane_records');
+  if (assertStep && (assertStep as { id?: string }).id !== 'producer') problems.push('the first verify step does not publish its result');
+  if (confirm?.if !== "steps.producer.outputs.staging_skipped == 'true'" || confirm.run !== 'node scripts/ci/lane-record-push.mjs --require') problems.push('verify does not confirm a skipped staging proof itself');
+  for (const step of [decide, confirm]) {
+    if (step?.env?.['PUSH_BEFORE'] !== '${{ github.event.before }}' || step.env['PUSH_AFTER'] !== '${{ github.sha }}' || step.env['PUSH_FORCED'] !== '${{ github.event.forced }}') problems.push('a lane-record step does not read the whole push');
+    if (step?.env?.['GITHUB_TOKEN'] !== '${{ github.token }}') problems.push('a lane-record step cannot read the product commit checks');
+  }
   const ephVerify = steps.find((s) => /verify-receipt/u.test(s.run ?? ''));
   if (!ephVerify || ephVerify.if !== "github.event_name == 'pull_request'") problems.push('no pull_request step runs verify-receipt');
   for (const leg of ['fresh', 'upgrade']) {
@@ -394,7 +407,10 @@ function dbProofBindingProblems(ciYaml: string, ephemeralYaml: string): string[]
     if (!dl || dl.if !== "github.event_name == 'pull_request'") problems.push(`verify does not download this run's ${leg} artifact on pull_request`);
   }
   const stagingVerify = steps.find((s) => /verify-db-proof-receipt\.ts/u.test(s.run ?? ''));
-  if (!stagingVerify || stagingVerify.if !== "github.event_name == 'push'") problems.push('no push step verifies the staging receipt');
+  const stagingDownload = steps.find((s) => s.with?.['name']?.startsWith('utv2-1630-db-proof-receipt-'));
+  for (const step of [stagingDownload, stagingVerify]) {
+    if (!step || step.if !== "github.event_name == 'push' && steps.lane_records.outputs.skip != 'true'") problems.push('no push step verifies the staging receipt');
+  }
   const ephOn = (parseYaml(ephemeralYaml) as { on: Record<string, unknown> }).on;
   if (!('workflow_call' in ephOn)) problems.push('the ephemeral workflow is not callable');
   if ('pull_request' in ephOn) problems.push('the ephemeral workflow also runs standalone on pull_request (a duplicate run)');
@@ -414,7 +430,16 @@ test('mutation: removing either binding, or loosening one, fails the binding che
     ['drop staging from needs', 'needs: [staging-db-proof, ephemeral-db-proof]', 'needs: [ephemeral-db-proof]', /verify does not need staging-db-proof/u],
     ['PR requires staging', 'pull_request) required="$EPHEMERAL"', 'pull_request) required="$STAGING"', /pull_request does not require the ephemeral result/u],
     ['push requires ephemeral', 'push)         required="$STAGING"', 'push)         required="$EPHEMERAL"', /push does not require the staging result/u],
-    ['staging also on PRs', "    if: github.event_name == 'push'\n    runs-on", '    runs-on', /staging-db-proof is not bound to push/u],
+    ['staging also on PRs', "!cancelled() && github.event_name == 'push' && needs", '!cancelled() && needs', /staging-db-proof is not bound to push/u],
+    ['staging dropped when the lane check fails', '!cancelled() && github', 'github', /staging-db-proof is not bound to push/u],
+    ['staging does not wait', '    needs: [lane-record-push]\n', '', /does not wait for the lane-record check/u],
+    ['lane check always skips', 'skip: ${{ steps.check.outputs.skip }}', "skip: 'true'", /does not decide the skip/u],
+    ['verify trusts the skip', 'lane-record-push.mjs --require', 'lane-record-push.mjs', /does not confirm a skipped staging proof itself/u],
+    ['verify confirms nothing', "        if: steps.producer.outputs.staging_skipped == 'true'\n", '        if: false\n', /does not confirm a skipped staging proof itself/u],
+    ['force push ignored', 'PUSH_FORCED: ${{ github.event.forced }}', "PUSH_FORCED: 'false'", /does not read the whole push/u],
+    ['only the last commit', 'PUSH_BEFORE: ${{ github.event.before }}', 'PUSH_BEFORE: ${{ github.sha }}~1', /does not read the whole push/u],
+    ['checks unreadable', '          GITHUB_TOKEN: ${{ github.token }}\n        run: node scripts/ci/lane-record-push.mjs --require', '        run: node scripts/ci/lane-record-push.mjs --require', /cannot read the product commit checks/u],
+    ['receipt never checked', "Verify staging DB proof receipt\n        if: github.event_name == 'push' && steps.lane_records.outputs.skip != 'true'", 'Verify staging DB proof receipt\n        if: false', /no push step verifies the staging receipt/u],
     ['ephemeral not on PRs', "    if: github.event_name == 'pull_request'\n    permissions:", '    permissions:', /ephemeral-db-proof is not bound to pull_request/u],
     ['verify not always()', 'ephemeral-db-proof]\n    if: always()', 'ephemeral-db-proof]\n    if: success()', /if: always\(\)/u],
     ['no receipt re-check', 'ephemeral-proof.ts verify-receipt', 'ephemeral-proof.ts assert', /no pull_request step runs verify-receipt/u],

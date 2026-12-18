@@ -10,14 +10,15 @@ test('overview shows exact scoped counts and stays usable when runtime health is
   });
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/', { waitUntil: 'commit' });
-  const metrics = page.getByRole('region', { name: 'Operator counts', exact: true });
+  const metrics = page.getByRole('region', { name: 'Operator record', exact: true });
   await expect(metrics).toBeVisible({ timeout: 4_000 });
-  const count = metrics.locator('article').filter({ has: page.getByText('Governed picks', { exact: true }) });
+  const count = metrics.locator('dl > div').filter({ has: page.getByText('Governed picks', { exact: true }) });
   await expect(count.getByText(Number(total).toLocaleString('en-US'), { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Recent lifecycle activity', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Delivery queue', exact: true })).toBeVisible();
   await expect(page.getByText('No unsent operator delivery records.', { exact: false })).toBeVisible();
-  await expect(page.getByText('Unknown — the configured runtime health endpoint could not be verified.', { exact: true })).toBeVisible({ timeout: 10_000 });
+  const runtimeSignal = page.getByRole('region', { name: 'System and containment signals' }).locator(':scope > div').filter({ has: page.getByRole('link', { name: 'Runtime API', exact: true }) });
+  await expect(runtimeSignal.getByText('Unknown', { exact: true })).toBeVisible({ timeout: 10_000 });
   await expect(metrics).toBeVisible();
   await expect(page.locator('main')).not.toContainText('UTV2-');
   await expect(page.locator('main')).not.toContainText('PROOF');

@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121518",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "bda33ad1ff41bce113f80afecadff8812b0d9586",
+  "scope_note": "No running service was measured. Nothing was deployed and neither staging nor production was read or changed by this lane before the merge.",
+  "measured_on": {
+    "target": "temporary database on the GitHub runner (loopback, run 49825711696), not staging or production",
+    "all_jobs": "success",
+    "fresh": "37 suites, 305 tests, all pass, none skipped",
+    "upgrade": "37 suites, 305 tests, all pass, none skipped"
+  },
+  "containment": {
+    "migrations_added": 0,
+    "deploy_dispatched": false,
+    "sgo_calls_made": 0,
+    "delivery_settings_changed": false,
+    "secrets_read_or_set": 0
+  },
+  "not_measured": [
+    "hosted staging",
+    "production",
+    "real SGO replies",
+    "the ops webhook"
+  ],
+  "before_deploy": [
+    "ingest_database_bytes() must exist in production. Needs Griff's approval."
+  ],
+  "before_live_data": [
+    "One message marked TEST reaches the ops channel, and Griff confirms it arrived (1524-AC3).",
+    "The grading-cron container is recreated when ingestion is turned on (1524-AC4)."
+  ]
+}

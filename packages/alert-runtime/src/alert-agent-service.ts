@@ -183,6 +183,7 @@ export function detectLineMovement(
     currentOffer.provider_event_id !== baselineOffer.provider_event_id ||
     currentOffer.provider_market_key !== baselineOffer.provider_market_key ||
     currentOffer.provider_key !== baselineOffer.provider_key ||
+    (currentOffer.bookmaker_key ?? null) !== (baselineOffer.bookmaker_key ?? null) ||
     (currentOffer.provider_participant_id ?? null) !==
       (baselineOffer.provider_participant_id ?? null)
   ) {
@@ -223,6 +224,7 @@ export function detectLineMovement(
         dominantSide: dominantSide.side,
         participantId: currentOffer.provider_participant_id,
         sport: currentOffer.sport_key,
+        bookmaker: currentOffer.bookmaker_key ?? null,
       },
     };
   }
@@ -255,6 +257,7 @@ export function detectLineMovement(
     metadata: {
       participantId: currentOffer.provider_participant_id,
       sport: currentOffer.sport_key,
+      bookmaker: currentOffer.bookmaker_key ?? null,
     },
   };
 }
@@ -657,18 +660,25 @@ function buildIdempotencyKey(eventId: string, signal: AlertSignal) {
     .slice(0, 32);
 }
 
+/** An SGO opening or closing price is stored beside the live one, but is not a live price. */
+function isHistoricalPriceOffer(offer: ProviderOfferRecord) {
+  return offer.provider_key === 'sgo' && /:(open|close)$/.test(offer.idempotency_key ?? '');
+}
+
 function groupOffersByTuple(offers: ProviderOfferRecord[]) {
   const groups = new Map<string, ProviderOfferRecord[]>();
 
   for (const offer of offers) {
-    if (!isAlertComparableOffer(offer)) {
+    if (!isAlertComparableOffer(offer) || isHistoricalPriceOffer(offer)) {
       continue;
     }
 
+    // Each book has its own line, so a difference between two books is not a move.
     const key = [
       offer.provider_event_id,
       offer.provider_market_key,
       offer.provider_key,
+      offer.bookmaker_key ?? 'none',
       offer.provider_participant_id ?? 'all',
     ].join(':');
     const group = groups.get(key) ?? [];

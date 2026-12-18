@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121522",
+  "lane_type": "runtime",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121522-sgo-offer-lines",
+  "branch": "claude/work-2026121522-sgo-offer-lines",
+  "base_branch": "main",
+  "commit_sha": "dcbf09bf44a91380261dbea4c81361a637a5b027",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1943",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121522.md",
+    "apps/api/src/alert-agent-service.test.ts",
+    "apps/api/src/smart-form-validation.test.ts",
+    "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts",
+    "apps/ingestor/src/index.ts",
+    "apps/ingestor/src/ingest-league.ts",
+    "apps/ingestor/src/ingestor-runner.ts",
+    "apps/ingestor/src/ingestor.test.ts",
+    "apps/ingestor/src/line-drop-alerter.ts",
+    "apps/ingestor/src/provider-offer-staging.ts",
+    "apps/ingestor/src/sgo-fetcher.ts",
+    "docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md",
+    "docs/06_status/proof/WORK-2026121522/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121522/evidence.json",
+    "docs/06_status/proof/WORK-2026121522/runtime-health.json",
+    "docs/06_status/proof/WORK-2026121522/verification.md",
+    "packages/alert-runtime/src/alert-agent-service.ts",
+    "packages/db/src/provider-offer-readers.test.ts",
+    "packages/db/src/runtime-repositories.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121522/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121522/evidence.json",
+    "docs/06_status/proof/WORK-2026121522/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-16T00:37:12.841Z",
+  "heartbeat_at": "2026-12-16T03:09:09.999Z",
+  "closed_at": "2026-12-16T03:09:09.999Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121522-sgo-offer-lines.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-16T03:09:07.956Z",
+      "verdict": "pass",
+      "merge_sha": "dcbf09bf44a91380261dbea4c81361a637a5b027",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121522-sgo-offer-lines",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}

@@ -9,7 +9,7 @@ This file defines how Unit Talk V2 documentation is ranked, what is current auth
 | Owner        | Program Owner                    |
 | Status       | Ratified                         |
 | Ratified     | 2026-03-20                       |
-| Last Updated | 2026-10-23 truth-order reconciliation (WORK-2026102301) |
+| Last Updated | 2026-12-16 founder reconciliation (WORK-2026121548) |
 
 ## Truth Rules
 
@@ -47,17 +47,40 @@ If a status doc says something is green but a live command fails, the live comma
 
 | File                                              | Purpose                                       | Owner        |
 | ------------------------------------------------- | --------------------------------------------- | ------------ |
-| `docs/03_product/PLATFORM_SURFACES_AUTHORITY.md`  | Primary platform surface registry             | Product      |
+| `docs/03_product/PLATFORM_SURFACES_AUTHORITY.md`  | Platform surface registry. Partly superseded: its LIVE labels are from March 2026 | Product      |
+| `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` | What is built, tested, deployed and accepted, with evidence; the competitor matrix | Product |
+| `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` | Purchase, trial, expiry, roles, refunds and referrals | Griff / Product |
 | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` | Canonical membership destination: tier entitlements, pricing authority, public settled transparency and activation rules; supersedes older conflicting tier promises | Griff / Product |
 | `docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md` | Canonical final Discord server architecture submitted under UTV2-1945: exact PM blueprint, channel jobs, permissions, capper forums and publishing boundaries. Target design, not proof of activation | Griff / Product |
 | `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md`  | **Sole product authority for Command Center** — purpose, users, launch scope and non-goals, information architecture, page catalog, data-truth rules, read/write boundaries, auth expectations, operator workflows, state terminology, UX behaviour, launch acceptance. No other Command Center document is product or operations authority. | Product      |
-| `docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md` | Primary member tier and role access authority | Product      |
-| `docs/03_product/DISCORD_COMMAND_CATALOG.md`      | Live Discord command registry                 | Product      |
+| `docs/05_operations/MEMBER_TIER_MODEL_CONTRACT.md` | Mechanics of the tier table and role sync. Entitlements come from the membership contract | Platform     |
+| `docs/03_product/DISCORD_COMMAND_CATALOG.md`      | March 2026 command list, out of date. The code is the list until it is rebuilt | Product      |
 | `docs/03_product/*CONTRACT.md`                    | Product-surface contracts                     | Product      |
-| `docs/mission/intent.md`, `spec.md`, `plan.md` | Mission set. `intent.md` is Griff-owned (current intent ratified 2026-10-13: quantity-first, Milestone 1 historical, SGO a separate gate); `spec.md` is an outcome and contract index; `plan.md` is Claude-owned live state rebuilt from runtime evidence. Introduce no readiness threshold; `T1_PRODUCTION_READINESS_CONTRACT.md` stays the sole definition. | Griff / Claude |
+| `docs/mission/intent.md`, `spec.md`, `plan.md` | Mission set. `intent.md` is Griff-owned (founder direction of 2026-12-16 governs the current goal); `spec.md` is an outcome and contract index; `plan.md` is the one roadmap, owned by Claude. Introduce no readiness threshold; `T1_PRODUCTION_READINESS_CONTRACT.md` stays the sole definition. | Griff / Claude |
 | `docs/03_product/*/intent.md`                     | Product intent — what a product is for and must do; indexes the canonical contracts that govern it, reconciles contradictions by correcting them in place, and marks gaps. Not a contract, not a gate, introduces no threshold. Where it disagrees with a canonical contract, the contract wins. | Product      |
 | `docs/discord/*.md`                               | Discord message, embed, and cadence contracts | Product      |
 | `docs/03_contracts/*.md`                          | Domain consumer contracts                     | Architecture |
+
+### Archived or superseded on 2026-12-16
+
+Each archived path keeps a short pointer file. Originals stay in Git history; no second copy is kept.
+
+| Old document | Use instead | Original |
+| --- | --- | --- |
+| `docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md` | Membership contract; `MEMBER_TIER_MODEL_CONTRACT.md` for mechanics | [original](https://github.com/griff843/Unit-Talk-v2/blob/7e18cef6fb3fe23da50b705a34b32822a969f2b8/docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md) |
+| `docs/03_product/MEMBER_ROLE_ACCESS_READINESS_AUDIT.md` | Feature ledger | [original](https://github.com/griff843/Unit-Talk-v2/blob/7e18cef6fb3fe23da50b705a34b32822a969f2b8/docs/03_product/MEMBER_ROLE_ACCESS_READINESS_AUDIT.md) |
+| `docs/05_operations/PS_M1_COMMERCIAL_FOUNDATION_CONTRACT.md` | Membership and Whop contracts | [original](https://github.com/griff843/Unit-Talk-v2/blob/7e18cef6fb3fe23da50b705a34b32822a969f2b8/docs/05_operations/PS_M1_COMMERCIAL_FOUNDATION_CONTRACT.md) |
+| `docs/05_operations/DB_SCALING_STRATEGY.md` | `DB_MAINTENANCE_RETENTION_SPEC.md` (a draft, not approved), `WAREHOUSE_ARCHIVE_CONTRACT.md` | [original](https://github.com/griff843/Unit-Talk-v2/blob/7e18cef6fb3fe23da50b705a34b32822a969f2b8/docs/05_operations/DB_SCALING_STRATEGY.md) |
+| `docs/05_operations/EXECUTION_MAP.md` | `docs/mission/plan.md` | [original](https://github.com/griff843/Unit-Talk-v2/blob/7e18cef6fb3fe23da50b705a34b32822a969f2b8/docs/05_operations/EXECUTION_MAP.md) |
+| June edition of `docs/06_status/CURRENT_STATE.md` | The same path, rewritten | [original](https://github.com/griff843/Unit-Talk-v2/blob/7e18cef6fb3fe23da50b705a34b32822a969f2b8/docs/06_status/CURRENT_STATE.md) |
+| November edition of `docs/mission/plan.md` | The same path, rebuilt | [original](https://github.com/griff843/Unit-Talk-v2/blob/7e18cef6fb3fe23da50b705a34b32822a969f2b8/docs/mission/plan.md) |
+
+Superseded where they are, because their folders are outside that change:
+
+| Document | Why |
+| --- | --- |
+| `docs/discord/daily_cadence_spec.md` | Recap times and cadence come from `docs/05_operations/RECAP_CONTRACT.md` |
+| `docs/discord/specs/ONBOARDING_CONTENT_ARCHITECTURE.md` | Trial and tier wording comes from the membership contract |
 
 Removed historical product files are intentionally absent from this checkout. Do not cite old filenames such as `program_surfaces.md`, `ROLE_ACCESS_MATRIX.md`, or `command_center_truth_surface_prd.md` as active references.
 

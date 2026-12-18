@@ -79,13 +79,16 @@ function makeProviderOffersRepo(
       return offers;
     },
     // Satisfy interface — unused in these tests
-    upsertBatch: async () => ({ insertedCount: 0, updatedCount: 0, totalProcessed: 0 }),
+    upsertBatch: async () => ({ insertedCount: 0, updatedCount: 0, totalProcessed: 0, historyCount: 0 }),
     stageBatch: async () => ({ stagedCount: 0, duplicateCount: 0, totalProcessed: 0 }),
     mergeStagedCycle: async () => ({ processedCount: 0, mergedCount: 0, duplicateCount: 0 }),
     upsertCycleStatus: async () => cycleStatus,
     getCycleStatus: async () => null,
     listStagedOffers: async () => [],
     findClosingLine: async () => null,
+    getLatestMergedCycleStatus: async () => null,
+    listSavedOffers: async () => [],
+    saveSkippedOffers: async () => ({ saved: 0, tooOld: 0 }),
     findOpeningLine: async () => null,
     findLatestScopedOffer: async () => null,
     listAll: async () => [],
@@ -169,6 +172,9 @@ function makeEventRepo(events: EventRow[] = []): EventRepository {
     },
     async findByExternalId(externalId: string) {
       return events.find((event) => event.external_id === externalId) ?? null;
+    },
+    async listByIds(eventIds: readonly string[]) {
+      return events.filter((event) => eventIds.includes(event.id));
     },
     async listUpcoming() {
       return events;
@@ -761,6 +767,50 @@ test('materializer: multiple is_closing offers for same natural key — earliest
   const row = marketUniverse.listAll()[0]!;
   assert.equal(row.closing_line, 24.5, 'earliest is_closing offer wins for closing_line');
   assert.equal(row.closing_over_odds, -110);
+});
+
+// WORK-2026121528: the closing line, over and under are one price that one book offered.
+async function closingAfterRuns(...runs: Array<Array<Partial<ProviderOfferRecord>>>) {
+  const marketUniverse = new InMemoryMarketUniverseRepository();
+  for (const rows of runs) {
+    const offers = rows.map((row) => {
+      const key = `${row.bookmaker_key}:${row.line}:close`;
+      return makeOffer({ id: key, idempotency_key: key, is_opening: false, is_closing: true, snapshot_at: CLOSING_POLL, ...row });
+    });
+    await new MarketUniverseMaterializer({
+      providerOffers: makeProviderOffersRepo(offers), marketUniverse, events: makeEventRepo(),
+    }).run();
+  }
+  const [row] = marketUniverse.listAll();
+  return [row!.closing_line, row!.closing_over_odds, row!.closing_under_odds];
+}
+const CLOSING_POLL = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+const ONE_SIDED = { bookmaker_key: 'draftkings', line: 24.5, over_odds: -115, under_odds: null };
+const COMPLETE = { bookmaker_key: 'fanduel', line: 27.5, over_odds: -105, under_odds: -125 };
+
+test('materializer: a closing price is never put together from two books', async () => {
+  const expected = [27.5, -105, -125];
+  assert.deepEqual(await closingAfterRuns([ONE_SIDED, COMPLETE], [COMPLETE, ONE_SIDED]), expected);
+  // The incomplete row comes first and alone, then the complete one.
+  assert.deepEqual(await closingAfterRuns([ONE_SIDED], [COMPLETE]), expected);
+  // An earlier incomplete row does not block or fill a later complete one.
+  const earlier = { ...ONE_SIDED, snapshot_at: new Date(Date.parse(CLOSING_POLL) - 60_000).toISOString() };
+  assert.deepEqual(await closingAfterRuns([earlier, COMPLETE]), expected);
+});
+
+test('materializer: books of one poll give the same closing price in any order, and it stays', async () => {
+  const other = { bookmaker_key: 'draftkings', line: 24.5, over_odds: -110, under_odds: -110 };
+  const first = await closingAfterRuns([other, COMPLETE]);
+  assert.deepEqual(await closingAfterRuns([COMPLETE, other]), first);
+  assert.deepEqual(first, [24.5, -110, -110]);
+  assert.deepEqual(await closingAfterRuns([other], [COMPLETE], [COMPLETE, other]), first);
+});
+
+test('materializer: without one complete closing row, the closing price stays missing', async () => {
+  const under = { ...ONE_SIDED, bookmaker_key: 'fanduel', over_odds: null, under_odds: -125 };
+  const noLine = { ...COMPLETE, line: null };
+  const zero = { ...COMPLETE, over_odds: 0 };
+  assert.deepEqual(await closingAfterRuns([ONE_SIDED, under, noLine, zero], [zero, noLine, under, ONE_SIDED]), [null, null, null]);
 });
 
 test('materializer: MLB sport_key — closing_line set correctly from separate closing fetch', async () => {

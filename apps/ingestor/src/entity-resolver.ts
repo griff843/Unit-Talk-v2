@@ -20,6 +20,9 @@ function toEasternDate(utcIso: string): string {
  */
 export const DEFAULT_ENTITY_RESOLUTION_CONCURRENCY = 8;
 
+/** Players saved per request (WORK-2026121527). One at a time, a full slate ran out of time. */
+export const ENTITY_BATCH_SIZE = 50;
+
 /**
  * Default total attempt count per participant/event-participant upsert call (UTV2-1373).
  * 3 total = 1 initial attempt + 2 retries, per PM requirement.
@@ -71,8 +74,12 @@ export interface ResolveEntityOptions {
   ingestionCycleRunId?: string;
   snapshotAt?: string;
   historical?: boolean;
-  /** Bounded per-event player-upsert concurrency. Overrides env. 1 = sequential. */
+  /** Batches of players saved at once, per event. Overrides env. 1 = sequential. */
   concurrency?: number;
+  /** Checked before every game and batch of players, so a timed-out cycle really stops. (WORK-2026121527) */
+  signal?: AbortSignal | undefined;
+  /** Share between calls to load each sport's teams once. */
+  teamCache?: Map<string, ParticipantRow[]>;
   /** Total per-call attempt count for participant/event-participant upserts. Overrides env. 1 = no retry. */
   upsertAttempts?: number;
 }
@@ -87,6 +94,8 @@ export interface EntityResolutionTimings {
   concurrency: number;
   events: number;
   teamLinks: number;
+  /** Feed teams with no single catalog team carrying their feed id. Never linked by name (WORK-2026121512). */
+  teamLinksUnmatched: number;
   players: number;
   eventParticipants: number;
   errors: number;
@@ -94,11 +103,20 @@ export interface EntityResolutionTimings {
   transientRetryCount: number;
 }
 
+/** What a poll showed about the feed's team ids and our catalog. (WORK-2026121511) */
+export interface TeamIdReport {
+  /** Feed team ids our catalog has. */
+  matched: string[];
+  /** Feed team ids our catalog does not have, with the feed's name for each. */
+  unmatched: Record<string, string>;
+}
+
 export interface EntityResolutionSummary {
   resolvedEventsCount: number;
   resolvedParticipantsCount: number;
   /** Present when entity resolution actually ran; omitted on skip/default paths. */
   timings?: EntityResolutionTimings;
+  teams?: TeamIdReport;
 }
 
 export async function resolveSgoEntities(
@@ -111,7 +129,8 @@ export async function resolveSgoEntities(
 ): Promise<EntityResolutionSummary> {
   const resolvedEventIds = new Set<string>();
   const resolvedParticipantIds = new Set<string>();
-  const teamCache = new Map<string, ParticipantRow[]>();
+  const teamCache = options.teamCache ?? new Map<string, ParticipantRow[]>();
+  const teams: TeamIdReport = { matched: [], unmatched: {} };
   const concurrency = resolveEntityConcurrency(options);
   const upsertAttempts = resolveEntityUpsertAttempts(options);
 
@@ -125,6 +144,7 @@ export async function resolveSgoEntities(
     eventParticipantMs: 0,
     events: 0,
     teamLinks: 0,
+    teamLinksUnmatched: 0,
     players: 0,
     eventParticipants: 0,
     errors: 0,
@@ -133,6 +153,7 @@ export async function resolveSgoEntities(
   const startedAt = performance.now();
 
   for (const event of events) {
+    options.signal?.throwIfAborted();
     const sportId = normalizeSportId(event.leagueKey ?? event.sportKey);
     const startsAt = event.startsAt;
     if (!sportId || !startsAt) {
@@ -187,6 +208,12 @@ export async function resolveSgoEntities(
         options,
       );
       t.eventParticipants += linkedEventParticipants;
+      if (team && linkedEventParticipants === 0) {
+        t.teamLinksUnmatched += 1;
+        teams.unmatched[team.teamId?.trim() || `no id for ${team.displayName}`] = team.displayName;
+      } else if (team?.teamId) {
+        teams.matched.push(team.teamId.trim());
+      }
     }
     t.teamLinkMs += performance.now() - teamLinkStart;
 
@@ -209,66 +236,73 @@ export async function resolveSgoEntities(
       }
     }
 
-    // Players are independent within an event; resolve them with bounded concurrency.
-    // Each player's (participant upsert → eventParticipant link) stays ordered; the
-    // upserts are idempotent (onConflict) so concurrent distinct entities are safe.
+    // Players are independent within an event, so they are saved in batches with bounded
+    // concurrency. Each batch saves its players before it links them to the event.
     const players = [...playerMap.values()];
-    await mapWithConcurrency(players, concurrency, async (player) => {
+    const batches: SGOResolvedPlayer[][] = [];
+    for (let i = 0; i < players.length; i += ENTITY_BATCH_SIZE) {
+      batches.push(players.slice(i, i + ENTITY_BATCH_SIZE));
+    }
+    const retry = {
+      attempts: upsertAttempts,
+      baseDelayMs: 100,
+      maxDelayMs: 1500,
+      isRetryable: isTransientParticipantUpsertTimeout,
+      onRetry: () => { t.transientRetryCount += 1; },
+    };
+    await mapWithConcurrency(batches, concurrency, async (batch) => {
+      options.signal?.throwIfAborted();
       const participantStart = performance.now();
-      const participant = await withRetry(
+      const participants = await withRetry(
         () =>
-          repositories.participants.upsertByExternalId({
-            externalId: player.playerId,
-            displayName:
-              player.displayName.length > 0
-                ? player.displayName
-                : deriveDisplayNameFromProviderId(player.playerId),
-            participantType: 'player',
-            sport: sportId,
-            league: event.leagueKey ?? null,
-            metadata: {
-              headshot_url: null,
-              position: null,
-              jersey_number: null,
-              team_external_id: player.teamId ?? null,
-            },
-          }),
-        {
-          attempts: upsertAttempts,
-          baseDelayMs: 100,
-          maxDelayMs: 1500,
-          isRetryable: isTransientParticipantUpsertTimeout,
-          onRetry: () => { t.transientRetryCount += 1; },
-        },
+          repositories.participants.upsertManyByExternalId(
+            batch.map((player) => ({
+              externalId: player.playerId,
+              displayName:
+                player.displayName.length > 0
+                  ? player.displayName
+                  : deriveDisplayNameFromProviderId(player.playerId),
+              participantType: 'player' as const,
+              sport: sportId,
+              league: event.leagueKey ?? null,
+              metadata: {
+                headshot_url: null,
+                position: null,
+                jersey_number: null,
+                team_external_id: player.teamId ?? null,
+              },
+            })),
+          ),
+        retry,
       );
       t.playerUpsertMs += performance.now() - participantStart;
-      t.players += 1;
-      resolvedParticipantIds.add(participant.id);
+      t.players += participants.length;
+      for (const participant of participants) {
+        resolvedParticipantIds.add(participant.id);
+      }
 
+      options.signal?.throwIfAborted();
       const linkStart = performance.now();
       await withRetry(
         () =>
-          repositories.eventParticipants.upsert({
-            eventId: resolvedEvent.id,
-            participantId: participant.id,
-            role: 'competitor',
-          }),
-        {
-          attempts: upsertAttempts,
-          baseDelayMs: 100,
-          maxDelayMs: 1500,
-          isRetryable: isTransientParticipantUpsertTimeout,
-          onRetry: () => { t.transientRetryCount += 1; },
-        },
+          repositories.eventParticipants.upsertMany(
+            participants.map((participant) => ({
+              eventId: resolvedEvent.id,
+              participantId: participant.id,
+              role: 'competitor' as const,
+            })),
+          ),
+        retry,
       );
       t.eventParticipantMs += performance.now() - linkStart;
-      t.eventParticipants += 1;
+      t.eventParticipants += participants.length;
     });
   }
 
   return {
     resolvedEventsCount: resolvedEventIds.size,
     resolvedParticipantsCount: resolvedParticipantIds.size,
+    teams,
     timings: {
       totalMs: Math.round(performance.now() - startedAt),
       eventUpsertMs: Math.round(t.eventUpsertMs),
@@ -278,6 +312,7 @@ export async function resolveSgoEntities(
       concurrency,
       events: t.events,
       teamLinks: t.teamLinks,
+      teamLinksUnmatched: t.teamLinksUnmatched,
       players: t.players,
       eventParticipants: t.eventParticipants,
       errors: t.errors,
@@ -309,13 +344,20 @@ async function linkResolvedTeam(
   }
 
   const existingTeams = await getTeamsForSport(sportId, repositories, teamCache);
-  const match = existingTeams.find(
-    (row) => namesMatch(row.display_name, team.displayName),
-  );
+  // WORK-2026121512: the feed's own team id is the only identity. Matching on how a
+  // name ends never linked "Philadelphia 76ers" to "Sixers", and linked "Charlotte
+  // Hornets" to the Nets whenever the Nets loaded first. No id match means no link:
+  // a pick left open is recoverable, a result credited to the wrong team is not.
+  const teamId = team.teamId?.trim();
+  const matches = teamId
+    ? existingTeams.filter((row) => row.external_id === teamId)
+    : [];
+  const match = matches.length === 1 ? matches[0] : undefined;
 
   if (!match) {
     options.logger?.warn?.(
-      `Unable to match team "${team.displayName}" for sport ${sportId}; skipping team link`,
+      `Unable to match team "${team.displayName}" (feed id ${teamId || 'none'}, ` +
+        `${matches.length} catalog matches) for sport ${sportId}; skipping team link`,
     );
     return 0;
   }
@@ -348,20 +390,6 @@ function normalizeSportId(value: string | null) {
   return value ? value.toUpperCase() : null;
 }
 
-function normalizeName(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
-function namesMatch(left: string, right: string) {
-  const normalizedLeft = normalizeName(left);
-  const normalizedRight = normalizeName(right);
-  return (
-    normalizedLeft === normalizedRight ||
-    normalizedLeft.endsWith(normalizedRight) ||
-    normalizedRight.endsWith(normalizedLeft)
-  );
-}
-
 function isReservedSideParticipantId(value: string) {
   const normalized = value.trim().toLowerCase();
   return /^(player[-_])?(home|away)$/.test(normalized);
@@ -370,6 +398,16 @@ function isReservedSideParticipantId(value: string) {
 export function mapSGOStatus(status: SGOEventStatus | null | undefined) {
   if (!status) {
     return 'scheduled';
+  }
+  // WORK-2026121512: checked before `finalized`, so a cancelled game that the feed
+  // also marks final can never open the results gate.
+  if (status.cancelled) {
+    return 'cancelled';
+  }
+  // Also before `finalized`: a game that never started has no result to settle on. The
+  // event store keeps `postponed` until the game is played and final.
+  if (status.delayed && !status.started) {
+    return 'postponed';
   }
   // SGO uses status.finalized (not status.completed) as the authoritative completion signal.
   // status.completed is unreliable — SGO does not set it consistently across all event types

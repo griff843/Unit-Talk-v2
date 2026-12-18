@@ -9,6 +9,7 @@
  */
 
 import { pathToFileURL } from 'node:url';
+import { isAmericanPrice, pickClosingOffer, readClosingOffer } from '../../packages/db/src/closing-price.js';
 
 const ISSUE_ID = 'UTV2-1745';
 const DEFAULT_PROJECT_REF = 'zfzdnfwdarxucxtaojxm';
@@ -103,6 +104,7 @@ export interface ClosingOfferRow {
   over_odds: number | null;
   under_odds: number | null;
   snapshot_at: string | null;
+  idempotency_key: string | null;
 }
 
 export interface ProviderMarketAliasRow {
@@ -1011,21 +1013,15 @@ function increment(counts: Record<string, number>, key: string): void {
 }
 
 /**
- * Deterministic latest-eligible selection. Production's findClosingLine issues
- * `.order('snapshot_at', {ascending:false}).limit(1)`, so the newest eligible
- * snapshot wins; the id tie-break keeps the audit deterministic when two rows
- * share a timestamp. It deliberately does NOT require is_closing: production
- * does not filter on it either, and requiring it would make the audit report
- * CLV unavailable where production would resolve it.
+ * Picks the closing price with production's own rule (packages/db/src/closing-price.ts):
+ * never SGO's opening price, then a fixed order for rows that share a time. It deliberately
+ * does NOT require is_closing: production does not filter on it either, and requiring it
+ * would make the audit report CLV unavailable where production would resolve it.
  */
 export function selectLatestClosingOffer(
   offers: readonly ClosingOfferRow[],
 ): ClosingOfferRow | null {
-  return [...offers].sort((left, right) => {
-    const bySnapshot = (right.snapshot_at ?? '').localeCompare(left.snapshot_at ?? '');
-    if (bySnapshot !== 0) return bySnapshot;
-    return (left.id ?? '').localeCompare(right.id ?? '');
-  })[0] ?? null;
+  return pickClosingOffer(offers);
 }
 
 /**
@@ -1060,14 +1056,8 @@ function pricedSideAvailable(
   underOdds: number | null,
 ): boolean {
   const value = side === 'over' ? overOdds : underOdds;
-  // `readClosingSideOdds` (apps/api/src/clv-service.ts) does gate on
-  // Number.isFinite alone -- but it RETURNS the raw number, and both of its
-  // callers test it for truthiness: `const pricedSide = readClosingSideOdds(...)
-  // ; if (!pricedSide) return 'missing_priced_side'` at clv-service.ts:415 and
-  // the same falsy check at :542. Zero is falsy, so production reports
-  // missing_priced_side on zero odds. Reading readClosingSideOdds in isolation
-  // says the opposite; the callers are the semantics.
-  return typeof value === 'number' && Number.isFinite(value) && value !== 0;
+  // Production reports missing_priced_side by the same rule (readClosingSideOdds in clv-service.ts).
+  return isAmericanPrice(value);
 }
 
 export async function buildPickTruthAuditReport(
@@ -1985,7 +1975,7 @@ export async function loadAuditDataset(
  *   .eq('provider_event_id')      .eq('provider_market_key')
  *   .lte('snapshot_at', before)   participant: eq / is null
  *   bookmaker_key: only filtered when the criteria declare it
- *   .order('snapshot_at', desc).limit(1)
+ *   read newest first by readClosingOffer, which production also uses
  *
  * Note production applies no provider_key filter and does not require
  * is_closing; neither does this lookup.
@@ -2013,15 +2003,16 @@ export function createClosingOfferLookup(
         ? 'is.null'
         : `eq.${criteria.bookmakerKey}`;
     }
-    const response = await client.read<ClosingOfferRow>({
+    const closing = await readClosingOffer(async (from, to) => (await client.read<ClosingOfferRow>({
       table: CLOSING_LINE_TABLE,
       select:
-        'id,provider_event_id,provider_market_key,provider_participant_id,provider_key,bookmaker_key,is_closing,line,over_odds,under_odds,snapshot_at',
+        'id,provider_event_id,provider_market_key,provider_participant_id,provider_key,bookmaker_key,is_closing,line,over_odds,under_odds,snapshot_at,idempotency_key',
       filters,
-      order: 'snapshot_at.desc',
-      limit: 1,
-    });
-    return response.rows;
+      order: 'snapshot_at.desc,idempotency_key.asc',
+      limit: to - from + 1,
+      offset: from,
+    })).rows);
+    return closing ? [closing] : [];
   };
 }
 

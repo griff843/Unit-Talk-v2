@@ -221,21 +221,22 @@ Services receive a `RepositoryBundle` or individual repos — they never create 
 
 **Library:** discord.js ^14.25.1 [CONFIRMED — apps/discord-bot/package.json]
 
-**Live targets:** [CONFIRMED — AGENTS.md, CLAUDE.md]
+**Targets:** the registry is `docs/02_architecture/DISTRIBUTION_TARGETS.md`. Corrected 2026-12-16: no pick target is live.
 
 | Target | Channel ID | Status |
 |---|---|---|
 | `discord:canary` | `1296531122234327100` | Live |
-| `discord:best-bets` | `1288613037539852329` | Live |
-| `discord:trader-insights` | `1356613995175481405` | Live |
-| `discord:recaps` | `1300411261854547968` | Live |
-| `discord:exclusive-insights` | `1288613114815840466` | Code merged — activation deferred |
-| `discord:game-threads` | — | Not implemented |
+| `discord:official-picks` | Set per capper | Kill-switched |
+| `discord:best-bets` | `1288613037539852329` | Kill-switched |
+| `discord:trader-insights` | `1356613995175481405` | Kill-switched |
+| `discord:recaps` | `1300411261854547968` | Switched off outside approved windows |
+| `discord:exclusive-insights` | `1288613114815840466` | Kill-switched — activation deferred |
+| `discord:game-threads` | — | Not implemented; planned for launch |
 | `discord:strategy-room` | — | Not implemented |
 
 **Delivery adapter:** `apps/worker/src/delivery-adapters.ts` — HTTP POST to Discord channel. Also provides simulation (mock receipt) and dry-run (logs only) adapters. [CONFIRMED — apps/worker/CLAUDE.md]
 
-**Bot commands (9):** alerts-setup, heat-signal, help, leaderboard, pick, recap, stats, trial-status, upgrade. [CONFIRMED — apps/discord-bot/CLAUDE.md]
+**Bot commands (14):** alerts-setup, heat-signal, help, leaderboard, live, my-picks, ops-restart, pick, recap, results, stats, today, trial-status, upgrade. [Read in `apps/discord-bot/src/commands`, 2026-12-16]
 
 ---
 

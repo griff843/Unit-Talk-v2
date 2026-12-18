@@ -71,6 +71,20 @@ milestone; they remain the canonical contracts for Smart Form submission and Tra
 
 No competing readiness threshold may be introduced anywhere else.
 
+## Product and commercial
+
+| Concern | Canonical doc |
+|---|---|
+| Founder direction, 2026-12-16 | `docs/mission/intent.md` |
+| Tiers, entitlements, customer promises | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` |
+| Purchase, trial, expiry, roles, refunds, referrals | `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` |
+| What is built, tested, deployed and accepted; competitors | `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` |
+| Discord areas, access and game-day threads | `docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md` |
+| Command Center and owner research | `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` |
+| Smart Form product intent | `docs/03_product/smart-form/intent.md` |
+| Recaps | `docs/05_operations/RECAP_CONTRACT.md` |
+| Capper program | `docs/05_operations/T1_CAPPER_ONBOARDING_CONTRACT.md` |
+
 ## Milestone 1 — Smart Form "Track Only" pilot
 
 | Concern | Canonical doc |
@@ -104,6 +118,7 @@ No competing readiness threshold may be introduced anywhere else.
 | Architecture reference | `docs/CODEBASE_GUIDE.md` |
 | DB architecture | `docs/05_operations/DB_ARCHITECTURE_SPEC.md` |
 | Migration workflow | `docs/05_operations/DB_MIGRATION_WORKFLOW.md` |
+| Retention and archive | `docs/05_operations/DB_MAINTENANCE_RETENTION_SPEC.md` (draft), `WAREHOUSE_ARCHIVE_CONTRACT.md` |
 | Postgres roles / privileges | `docs/05_operations/POSTGRES_ROLE_MODEL.md` |
 | Live schema types | `packages/db/src/database.types.ts` (generated — `pnpm supabase:types`) |
 
@@ -124,7 +139,7 @@ ratifies a replacement.
 | Evidence bundle template | `docs/05_operations/EVIDENCE_BUNDLE_TEMPLATE.md` |
 | R-level evidence rule | `docs/05_operations/R1_R5_OPERATING_RULE.md`, `r1-r5-rules.json` |
 | Lane concurrency limits | `docs/governance/LANE_CONCURRENCY_POLICY.md` |
-| Master execution map | `docs/05_operations/EXECUTION_MAP.md` |
+| The one roadmap | `docs/mission/plan.md` (replaced `EXECUTION_MAP.md`, archived 2026-12-16) |
 | Modeling sequence | `docs/05_operations/MODELING_SEQUENCE.md` |
 | Docs authority map | `docs/05_operations/docs_authority_map.md` |
 

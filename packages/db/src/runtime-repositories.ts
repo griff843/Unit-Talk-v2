@@ -1,3 +1,9 @@
+import {
+  compareClosingOffers,
+  isProviderOpeningPrice,
+  pickClosingOffer,
+  readClosingOffer,
+} from './closing-price.js';
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadEnvironment } from '@unit-talk/config';
@@ -92,7 +98,9 @@ import type {
   ProviderOfferStageInput,
   ProviderOfferStageResult,
   ProviderOfferUpsertInput,
+  ProviderOfferUpsertOptions,
   ProviderOfferUpsertResult,
+  SavedOfferLine,
   PromotionBoardStateQuery,
   PromotionBoardStateSnapshot,
   PromotionDecisionPersistenceInput,
@@ -1593,6 +1601,20 @@ export class InMemoryGradeResultRepository implements GradeResultRepository {
     return record;
   }
 
+  async insertMany(
+    inputs: GradeResultInsertInput[],
+  ): Promise<GradeResultRecord[]> {
+    const alreadyStored: GradeResultRecord[] = [];
+    for (const input of inputs) {
+      const before = this.records.length;
+      const record = await this.insert(input);
+      if (this.records.length === before) {
+        alreadyStored.push(record);
+      }
+    }
+    return alreadyStored;
+  }
+
   async findResult(
     criteria: GradeResultLookupCriteria,
   ): Promise<GradeResultRecord | null> {
@@ -1726,11 +1748,19 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
 
   async upsertBatch(
     offers: ProviderOfferUpsertInput[],
+    options?: ProviderOfferUpsertOptions,
   ): Promise<ProviderOfferUpsertResult> {
     let insertedCount = 0;
     let updatedCount = 0;
+    let historyCount = 0;
 
     for (const offer of offers) {
+      if (options?.saveToHistory && !options.saveToHistory(offer)) {
+        this.upsertCurrentOffer(mapProviderOfferInsertToRecord(offer));
+        updatedCount += 1;
+        continue;
+      }
+      historyCount += 1;
       const existing = this.offers.get(offer.idempotencyKey);
       const next = existing
         ? mapProviderOfferInsertToRecord(
@@ -1753,7 +1783,61 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       insertedCount,
       updatedCount,
       totalProcessed: offers.length,
+      historyCount,
     };
+  }
+
+  async getLatestMergedCycleStatus(
+    providerKey: string,
+    league: string,
+  ): Promise<ProviderCycleStatusRow | null> {
+    return (
+      Array.from(this.cycleStatuses.values())
+        .filter(
+          (row) =>
+            row.provider_key === providerKey &&
+            row.league === league &&
+            row.stage_status === 'merged',
+        )
+        .sort(
+          (left, right) =>
+            Date.parse(right.cycle_snapshot_at) - Date.parse(left.cycle_snapshot_at),
+        )[0] ?? null
+    );
+  }
+
+  async listSavedOffers(input: {
+    providerKey: string;
+    providerEventIds: string[];
+    snapshotAtOrAfter: string;
+  }): Promise<SavedOfferLine[]> {
+    return Array.from(this.offers.values())
+      .filter(
+        (row) =>
+          row.provider_key === input.providerKey &&
+          input.providerEventIds.includes(row.provider_event_id ?? '') &&
+          Date.parse(row.snapshot_at ?? '') >= Date.parse(input.snapshotAtOrAfter),
+      )
+      .map((row) => mapHistoryRowToSavedOfferLine(row as unknown as SavedOfferRow));
+  }
+
+  async saveSkippedOffers(
+    input: ProviderOfferEventScope & { providerKey: string },
+  ): Promise<{ saved: number; tooOld: number }> {
+    const rows = Array.from(this.currentOffers.values()).filter((row) => {
+      const at = Date.parse(row.snapshot_at ?? '');
+      return (
+        row.provider_key === input.providerKey &&
+        row.provider_event_id === input.providerEventId &&
+        at >= Date.parse(input.snapshotAtOrAfter) &&
+        at <= Date.parse(input.snapshotAtOrBefore)
+      );
+    });
+    for (const row of rows) {
+      const key = row.idempotency_key ?? '';
+      if (!this.offers.has(key)) this.offers.set(key, row);
+    }
+    return { saved: rows.length, tooOld: 0 };
   }
 
   async stageBatch(
@@ -1937,7 +2021,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
         ? null
         : criteria.providerParticipantId;
 
-    return (
+    return pickClosingOffer(
       Array.from(this.offers.values())
         .filter(
           (offer) =>
@@ -1947,10 +2031,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
             offer.provider_participant_id === providerParticipantId &&
             (criteria.bookmakerKey === undefined ||
               offer.bookmaker_key === criteria.bookmakerKey),
-        )
-        .sort((left, right) =>
-          compareProviderOfferRecordsDescending(left, right),
-        )[0] ?? null
+        ),
     );
   }
 
@@ -2025,7 +2106,8 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       const candidates = Array.from(this.offers.values()).filter(
         (o) =>
           o.provider_event_id === providerEventId &&
-          (o.snapshot_at ?? '') < commenceTime,
+          (o.snapshot_at ?? '') < commenceTime &&
+          !isProviderOpeningPrice(o),
       );
 
       // Group by combination key, keep latest per group
@@ -2041,7 +2123,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
         const existing = latestByKey.get(key);
         if (
           !existing ||
-          compareProviderOfferRecordsDescending(offer, existing) < 0
+          compareClosingOffers(offer, existing) < 0
         ) {
           latestByKey.set(key, offer);
         }
@@ -2152,6 +2234,9 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
   }
 
   private upsertCurrentOffer(offer: ProviderOfferRecord) {
+    if (isHistoricalPriceOffer(offer)) {
+      return;
+    }
     const identityKey = buildProviderOfferCurrentIdentityKey({
       providerKey: offer.provider_key ?? '',
       providerEventId: offer.provider_event_id ?? '',
@@ -2212,11 +2297,28 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
     return record;
   }
 
+  async upsertManyByExternalId(
+    inputs: ParticipantUpsertInput[],
+  ): Promise<ParticipantRow[]> {
+    const rows: ParticipantRow[] = [];
+    for (const input of inputs) {
+      rows.push(await this.upsertByExternalId(input));
+    }
+    return rows;
+  }
+
   async findByExternalId(externalId: string): Promise<ParticipantRow | null> {
     return (
       Array.from(this.participants.values()).find(
         (row) => row.external_id === externalId,
       ) ?? null
+    );
+  }
+
+  async listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]> {
+    const wanted = new Set(externalIds);
+    return Array.from(this.participants.values()).filter(
+      (row) => row.external_id !== null && wanted.has(row.external_id),
     );
   }
 
@@ -2333,6 +2435,13 @@ export class InMemoryEventRepository implements EventRepository {
     return this.events.get(eventId) ?? null;
   }
 
+  async listByIds(eventIds: readonly string[]): Promise<EventRow[]> {
+    return [...new Set(eventIds)].flatMap((eventId) => {
+      const row = this.events.get(eventId);
+      return row ? [row] : [];
+    });
+  }
+
   async listUpcoming(sportId?: string, windowDays = 7): Promise<EventRow[]> {
     const now = new Date();
     const start = toIsoDate(addDays(now, -windowDays));
@@ -2390,6 +2499,16 @@ export class InMemoryEventParticipantRepository implements EventParticipantRepos
 
     this.rows.set(key, row);
     return row;
+  }
+
+  async upsertMany(
+    inputs: EventParticipantUpsertInput[],
+  ): Promise<EventParticipantRow[]> {
+    const rows: EventParticipantRow[] = [];
+    for (const input of inputs) {
+      rows.push(await this.upsert(input));
+    }
+    return rows;
   }
 
   async listByEvent(eventId: string): Promise<EventParticipantRow[]> {
@@ -5394,10 +5513,65 @@ export class DatabaseGradeResultRepository implements GradeResultRepository {
     if (error || !data) {
       throw new Error(
         `Failed to insert game result: ${error?.message ?? 'unknown error'}`,
+        { cause: error },
       );
     }
 
     return data;
+  }
+
+  async insertMany(
+    inputs: GradeResultInsertInput[],
+    onRefused?: (input: GradeResultInsertInput, reason: string) => void,
+  ): Promise<GradeResultRecord[]> {
+    const alreadyStored: GradeResultRecord[] = [];
+    let unreported: unknown;
+    const INSERT_CHUNK_SIZE = 500;
+    for (let i = 0; i < inputs.length; i += INSERT_CHUNK_SIZE) {
+      const chunk = inputs.slice(i, i + INSERT_CHUNK_SIZE);
+      const { error } = await this.client.from('game_results').insert(
+        chunk.map((input) => ({
+          event_id: input.eventId,
+          participant_id: input.participantId,
+          market_key: input.marketKey,
+          actual_value: input.actualValue,
+          source: input.source,
+          sourced_at: input.sourcedAt,
+        })),
+      );
+      if (!error) {
+        continue;
+      }
+      // Class 23: one row broke a constraint, so Postgres refused the whole chunk.
+      // Insert them one at a time, so only that row is refused.
+      if (!error.code?.startsWith('23')) {
+        throw new Error(`Failed to insert game results: ${error.message}`);
+      }
+      for (const input of chunk) {
+        let record: GradeResultRecord;
+        try {
+          record = await this.insert(input);
+        } catch (refusal) {
+          const { message, cause } = refusal as Error & { cause?: { code?: string } };
+          if (!cause?.code?.startsWith('23')) {
+            throw refusal;
+          }
+          if (onRefused) {
+            onRefused(input, message);
+          } else {
+            unreported ??= refusal;
+          }
+          continue;
+        }
+        if (Date.parse(record.sourced_at) !== Date.parse(input.sourcedAt)) {
+          alreadyStored.push(record);
+        }
+      }
+    }
+    if (unreported) {
+      throw unreported;
+    }
+    return alreadyStored;
   }
 
   async findResult(
@@ -5429,17 +5603,28 @@ export class DatabaseGradeResultRepository implements GradeResultRepository {
   }
 
   async listByEvent(eventId: string): Promise<GradeResultRecord[]> {
-    const { data, error } = await this.client
-      .from('game_results')
-      .select('*')
-      .eq('event_id', eventId)
-      .order('sourced_at', { ascending: false });
+    // PostgREST returns at most 1000 rows, and a baseball game can have more results.
+    const PAGE_SIZE = 1000;
+    const rows: GradeResultRecord[] = [];
+    while (true) {
+      const { data, error } = await this.client
+        .from('game_results')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('sourced_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(rows.length, rows.length + PAGE_SIZE - 1);
 
-    if (error) {
-      throw new Error(`Failed to list game results: ${error.message}`);
+      if (error) {
+        throw new Error(`Failed to list game results: ${error.message}`);
+      }
+
+      const page = data ?? [];
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) {
+        return rows;
+      }
     }
-
-    return data ?? [];
   }
 
 }
@@ -5557,84 +5742,47 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
 
   async upsertBatch(
     offers: ProviderOfferUpsertInput[],
+    options?: ProviderOfferUpsertOptions,
   ): Promise<ProviderOfferUpsertResult> {
     if (offers.length === 0) {
       return {
         insertedCount: 0,
         updatedCount: 0,
         totalProcessed: 0,
+        historyCount: 0,
       };
     }
-
-    // Dedup pre-load scoped to this batch's snapshot_at partition(s). provider_offer_history
-    // is RANGE(snapshot_at) partitioned and its only idempotency_key index is the composite
-    // unique (snapshot_at, idempotency_key). Filtering on snapshot_at lets Postgres prune
-    // partitions and seek that index; without it the idempotency_key-only lookup scans every
-    // partition (60+/1.39M rows) and trips the 120s statement_timeout on the hot MLB odds
-    // path (UTV2-1296). Existence is keyed on the composite (snapshot_at, idempotency_key)
-    // pair, which also fixes the inserted/updated counts — a key that exists only in a prior
-    // snapshot is no longer miscounted as an update of this snapshot. The upsert below is
-    // already idempotent via onConflict: 'snapshot_at,idempotency_key', so this changes only
-    // the existence probe, not write semantics.
-    const compositeExistenceKey = (
-      snapshotAt: string,
-      idempotencyKey: string,
-    ): string => `${snapshotAt} ${idempotencyKey}`;
-    const snapshotAts = [...new Set(offers.map((offer) => offer.snapshotAt))];
-    const batchExistenceKeys = new Set(
-      offers.map((offer) =>
-        compositeExistenceKey(offer.snapshotAt, offer.idempotencyKey),
-      ),
+    const saveToHistory = options?.saveToHistory ?? (() => true);
+    const savedKeys = new Set(
+      offers.filter((offer) => saveToHistory(offer)).map((offer) => offer.idempotencyKey),
     );
-    const idempotencyKeys = [
-      ...new Set(offers.map((offer) => offer.idempotencyKey)),
-    ];
-    const existingKeys = new Set<string>();
-    for (let i = 0; i < idempotencyKeys.length; i += 100) {
-      const chunk = idempotencyKeys.slice(i, i + 100);
-      const { data: chunkRows, error: existingError } = await fromUntyped(
-        this.client,
-        'provider_offer_history',
-      )
-        .select('snapshot_at,idempotency_key')
-        .in('snapshot_at', snapshotAts)
-        .in('idempotency_key', chunk);
-      if (existingError) {
-        throw new Error(
-          `Failed to load existing provider offer history: ${existingError.message}`,
-        );
-      }
-      for (const row of (chunkRows as Array<{
-        snapshot_at: string;
-        idempotency_key: string;
-      }> | null) ?? []) {
-        const key = compositeExistenceKey(row.snapshot_at, row.idempotency_key);
-        if (batchExistenceKeys.has(key)) {
-          existingKeys.add(key);
-        }
-      }
-    }
+
     // Deduplicate by idempotency_key before upsert — includeAltLine=true can produce
     // multiple entries with the same key in one batch, which Postgres rejects.
     const deduped = [
       ...new Map(offers.map((o) => [o.idempotencyKey, o])).values(),
     ];
-    const historyRows = deduped.map((offer) =>
+    const rows = deduped.map((offer) =>
       mapProviderOfferInsertToHistoryRow(offer),
     );
-    const currentRows = buildProviderOfferCurrentRows(historyRows);
+    const currentRows = buildProviderOfferCurrentRows(rows);
+    const historyRows = rows.filter((row) => savedKeys.has(row.idempotency_key));
 
+    // WORK-2026121527: the save itself reports how many rows were new. Reading the stored
+    // keys first cost one request per 100 rows, and a full slate ran out of time.
+    let insertedCount = 0;
     const UPSERT_CHUNK_SIZE = 500;
     for (let i = 0; i < historyRows.length; i += UPSERT_CHUNK_SIZE) {
       const chunk = historyRows.slice(i, i + UPSERT_CHUNK_SIZE);
-      const { error } = await (fromUntyped(
+      const { error, count } = await (fromUntyped(
         this.client,
         'provider_offer_history',
       ).upsert(chunk, {
         onConflict: 'snapshot_at,idempotency_key',
         ignoreDuplicates: true,
+        count: 'exact',
       }) as unknown as Promise<{
-        data: unknown;
+        count: number | null;
         error: { message: string } | null;
       }>);
       if (error) {
@@ -5642,6 +5790,10 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
           `Failed to upsert provider offer history: ${error.message}`,
         );
       }
+      if (count === null) {
+        throw new Error('Provider offer history upsert returned no row count');
+      }
+      insertedCount += count;
     }
 
     for (let i = 0; i < currentRows.length; i += UPSERT_CHUNK_SIZE) {
@@ -5664,10 +5816,124 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     }
 
     return {
-      insertedCount: historyRows.length - existingKeys.size,
-      updatedCount: existingKeys.size,
-      totalProcessed: historyRows.length,
+      insertedCount,
+      updatedCount: rows.length - insertedCount,
+      totalProcessed: rows.length,
+      historyCount: historyRows.length,
     };
+  }
+
+  async getLatestMergedCycleStatus(
+    providerKey: string,
+    league: string,
+  ): Promise<ProviderCycleStatusRow | null> {
+    const { data, error } = await (fromUntyped(
+      this.client,
+      'provider_cycle_status',
+    )
+      .select('*')
+      .eq('provider_key', providerKey)
+      .eq('league', league)
+      .eq('stage_status', 'merged')
+      .order('cycle_snapshot_at', { ascending: false })
+      .limit(1)
+      .maybeSingle() as unknown as Promise<{
+      data: ProviderCycleStatusRow | null;
+      error: { message: string } | null;
+    }>);
+    if (error) {
+      throw new Error(`Failed to load the latest merged cycle: ${error.message}`);
+    }
+    return data;
+  }
+
+  async listSavedOffers(input: {
+    providerKey: string;
+    providerEventIds: string[];
+    snapshotAtOrAfter: string;
+  }): Promise<SavedOfferLine[]> {
+    const lines: SavedOfferLine[] = [];
+    for (let i = 0; i < input.providerEventIds.length; i += 100) {
+      const events = input.providerEventIds.slice(i, i + 100);
+      // PostgREST cuts every response at 1000 rows without saying so. The bound on
+      // snapshot_at prunes partitions and uses the (snapshot_at, idempotency_key) index.
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await (fromUntyped(this.client, 'provider_offer_history')
+          .select(
+            'provider_event_id, provider_market_key, provider_participant_id, bookmaker_key, line, over_odds, under_odds, idempotency_key',
+          )
+          .eq('provider_key', input.providerKey)
+          .in('provider_event_id', events)
+          .gte('snapshot_at', input.snapshotAtOrAfter)
+          .order('snapshot_at', { ascending: true })
+          .order('idempotency_key', { ascending: true })
+          .range(from, from + 999) as unknown as Promise<{
+          data: SavedOfferRow[] | null;
+          error: { message: string } | null;
+        }>);
+        if (error) {
+          throw new Error(`Failed to list saved provider offers: ${error.message}`);
+        }
+        const page = data ?? [];
+        for (const row of page) lines.push(mapHistoryRowToSavedOfferLine(row));
+        if (page.length < 1000) break;
+      }
+    }
+    return lines;
+  }
+
+  async saveSkippedOffers(
+    input: ProviderOfferEventScope & { providerKey: string },
+  ): Promise<{ saved: number; tooOld: number }> {
+    const write = async (rows: Array<Record<string, unknown>>) => {
+      const { error } = await (fromUntyped(this.client, 'provider_offer_history').upsert(rows, {
+        onConflict: 'snapshot_at,idempotency_key',
+        ignoreDuplicates: true,
+      }) as unknown as Promise<{ data: unknown; error: { message: string } | null }>);
+      return error?.message ?? null;
+    };
+    // History has one partition per UTC day, and old ones are dropped. Postgres then refuses
+    // the whole statement, so the rows are written again one day at a time.
+    const dayIsGone = (message: string) => message.includes('no partition of relation');
+    let saved = 0;
+    let tooOld = 0;
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+        .select('*')
+        .eq('provider_key', input.providerKey)
+        .eq('provider_event_id', input.providerEventId)
+        .gte('snapshot_at', input.snapshotAtOrAfter)
+        .lte('snapshot_at', input.snapshotAtOrBefore)
+        .order('identity_key', { ascending: true })
+        .range(from, from + 499) as unknown as Promise<{
+        data: Array<Record<string, unknown>> | null;
+        error: { message: string } | null;
+      }>);
+      if (error) {
+        throw new Error(`Failed to load skipped provider offers: ${error.message}`);
+      }
+      const page = data ?? [];
+      const rows = page.map(({ identity_key: _identityKey, updated_at: _updatedAt, ...row }) => row);
+      const refused = rows.length > 0 ? await write(rows) : null;
+      if (refused === null) {
+        saved += rows.length;
+      } else if (dayIsGone(refused)) {
+        const days = new Map<string, Array<Record<string, unknown>>>();
+        for (const row of rows) {
+          const day = new Date(String(row['snapshot_at'])).toISOString().slice(0, 10);
+          days.set(day, [...(days.get(day) ?? []), row]);
+        }
+        for (const dayRows of days.values()) {
+          const dayRefused = await write(dayRows);
+          if (dayRefused === null) saved += dayRows.length;
+          else if (dayIsGone(dayRefused)) tooOld += dayRows.length;
+          else throw new Error(`Failed to save skipped provider offers: ${dayRefused}`);
+        }
+      } else {
+        throw new Error(`Failed to save skipped provider offers: ${refused}`);
+      }
+      if (page.length < 500) return { saved, tooOld };
+    }
   }
 
   async stageBatch(
@@ -6027,45 +6293,46 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
   async findClosingLine(
     criteria: ClosingLineLookupCriteria,
   ): Promise<ProviderOfferRecord | null> {
-    let query = fromUntyped(this.client, 'provider_offer_history')
-      .select('*')
-      .eq('provider_event_id', criteria.providerEventId)
-      .eq('provider_market_key', criteria.providerMarketKey)
-      .lte('snapshot_at', criteria.before);
+    return readClosingOffer(async (from, to) => {
+      let query = fromUntyped(this.client, 'provider_offer_history')
+        .select('*')
+        .eq('provider_event_id', criteria.providerEventId)
+        .eq('provider_market_key', criteria.providerMarketKey)
+        .lte('snapshot_at', criteria.before);
 
-    if (
-      criteria.providerParticipantId === undefined ||
-      criteria.providerParticipantId === null
-    ) {
-      query = query.is('provider_participant_id', null);
-    } else {
-      query = query.eq(
-        'provider_participant_id',
-        criteria.providerParticipantId,
-      );
-    }
-
-    if (criteria.bookmakerKey !== undefined) {
-      if (criteria.bookmakerKey === null) {
-        query = query.is('bookmaker_key', null);
+      if (
+        criteria.providerParticipantId === undefined ||
+        criteria.providerParticipantId === null
+      ) {
+        query = query.is('provider_participant_id', null);
       } else {
-        query = query.eq('bookmaker_key', criteria.bookmakerKey);
+        query = query.eq(
+          'provider_participant_id',
+          criteria.providerParticipantId,
+        );
       }
-    }
 
-    const { data, error } = await (query
-      .order('snapshot_at', { ascending: false })
-      .limit(1)
-      .maybeSingle() as unknown as Promise<{
-      data: ProviderOfferRecord | null;
-      error: { message: string } | null;
-    }>);
+      if (criteria.bookmakerKey !== undefined) {
+        if (criteria.bookmakerKey === null) {
+          query = query.is('bookmaker_key', null);
+        } else {
+          query = query.eq('bookmaker_key', criteria.bookmakerKey);
+        }
+      }
 
-    if (error) {
-      throw new Error(`Failed to find closing line: ${error.message}`);
-    }
+      const { data, error } = await (query
+        .order('snapshot_at', { ascending: false })
+        .order('idempotency_key', { ascending: true })
+        .range(from, to) as unknown as Promise<{
+        data: ProviderOfferRecord[] | null;
+        error: { message: string } | null;
+      }>);
 
-    return data;
+      if (error) {
+        throw new Error(`Failed to find closing line: ${error.message}`);
+      }
+      return data ?? [];
+    });
   }
 
   async findOpeningLine(
@@ -6238,7 +6505,9 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
         );
       }
 
-      const rows = data ?? [];
+      const rows = (data ?? [])
+        .filter((row) => !isProviderOpeningPrice(row))
+        .sort(compareClosingOffers);
       if (rows.length === 0) continue;
 
       // Find the latest snapshot per combination key
@@ -6260,7 +6529,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
           ? `${row.provider_key}:${row.provider_market_key}:${participantKey}:${bookmakerKey}`
           : `${row.provider_key}:${row.provider_market_key}:${participantKey}`;
         if (!latestByKey.has(key)) {
-          // rows are ordered descending — first seen is latest
+          // rows are in closing order — first seen is the closing price
           latestByKey.set(key, {
             snapshotId: row.snapshot_id,
             idempotencyKey: row.idempotency_key,
@@ -6715,6 +6984,32 @@ export class DatabaseDeliveryKillSwitchRepository implements DeliveryKillSwitchR
   }
 }
 
+// Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
+// service. The ingestor passes null for these — do not overwrite a previously enriched
+// value with null.
+function participantUpsertRow(
+  input: ParticipantUpsertInput,
+  existing: ParticipantRow | null,
+) {
+  const incomingMeta = input.metadata as Record<string, unknown>;
+  const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
+  const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+  for (const field of ['headshot_url', 'logo_url']) {
+    if (mergedMeta[field] == null && existingMeta[field] != null) {
+      mergedMeta[field] = existingMeta[field];
+    }
+  }
+  return {
+    external_id: input.externalId,
+    display_name: input.displayName,
+    participant_type: input.participantType,
+    sport: input.sport ?? null,
+    league: input.league ?? null,
+    metadata: toJsonObject(mergedMeta),
+    updated_at: new Date().toISOString(),
+  };
+}
+
 export class DatabaseParticipantRepository implements ParticipantRepository {
   private readonly client: UnitTalkSupabaseClient;
 
@@ -6725,28 +7020,8 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   async upsertByExternalId(
     input: ParticipantUpsertInput,
   ): Promise<ParticipantRow> {
-    // Preserve enrichment-only fields (headshot_url, logo_url) managed by the
-    // enrichment service. The ingestor passes null for these — do not overwrite
-    // a previously enriched value with null.
     const existing = await this.findByExternalId(input.externalId);
-    const incomingMeta = input.metadata as Record<string, unknown>;
-    const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-    const mergedMeta: Record<string, unknown> = { ...incomingMeta };
-    for (const field of ['headshot_url', 'logo_url']) {
-      if (mergedMeta[field] == null && existingMeta[field] != null) {
-        mergedMeta[field] = existingMeta[field];
-      }
-    }
-
-    const row = {
-      external_id: input.externalId,
-      display_name: input.displayName,
-      participant_type: input.participantType,
-      sport: input.sport ?? null,
-      league: input.league ?? null,
-      metadata: toJsonObject(mergedMeta),
-      updated_at: new Date().toISOString(),
-    };
+    const row = participantUpsertRow(input, existing);
 
     const { data, error } = await this.client
       .from('participants')
@@ -6757,6 +7032,39 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     if (error || !data) {
       throw new Error(
         `Failed to upsert participant: ${error?.message ?? 'unknown error'}`,
+      );
+    }
+
+    return data;
+  }
+
+  async upsertManyByExternalId(
+    inputs: ParticipantUpsertInput[],
+  ): Promise<ParticipantRow[]> {
+    const unique = [
+      ...new Map(inputs.map((input) => [input.externalId, input])).values(),
+    ];
+    const existing = new Map(
+      (await this.listByExternalIds(unique.map((input) => input.externalId))).map(
+        (row) => [row.external_id, row],
+      ),
+    );
+    if (unique.length === 0) {
+      return [];
+    }
+    const { data, error } = await this.client
+      .from('participants')
+      .upsert(
+        unique.map((input) =>
+          participantUpsertRow(input, existing.get(input.externalId) ?? null),
+        ),
+        { onConflict: 'external_id' },
+      )
+      .select();
+
+    if (error || data?.length !== unique.length) {
+      throw new Error(
+        `Failed to upsert participants: ${error?.message ?? `${data?.length ?? 0} of ${unique.length} rows returned`}`,
       );
     }
 
@@ -6777,6 +7085,25 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     }
 
     return data;
+  }
+
+  async listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]> {
+    const ids = [...new Set(externalIds)];
+    const rows: ParticipantRow[] = [];
+    // `external_id` is unique, so a chunk can never reach PostgREST's 1000-row limit.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*')
+        .in('external_id', ids.slice(i, i + 100));
+      if (error) {
+        throw new Error(
+          `Failed to load participants by external_id: ${error.message}`,
+        );
+      }
+      rows.push(...(data ?? []));
+    }
+    return rows;
   }
 
   async findById(participantId: string): Promise<ParticipantRow | null> {
@@ -6943,6 +7270,26 @@ export class DatabaseEventRepository implements EventRepository {
     return data;
   }
 
+  async listByIds(eventIds: readonly string[]): Promise<EventRow[]> {
+    const ids = [...new Set(eventIds)];
+    const byId = new Map<string, EventRow>();
+    // 100 ids per request, as elsewhere in this file, so the URL stays short.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await this.client
+        .from('events')
+        .select('*')
+        .in('id', ids.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load events by id: ${error.message}`);
+      }
+      for (const row of data ?? []) byId.set(row.id, row);
+    }
+    return ids.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [row] : [];
+    });
+  }
+
   async listUpcoming(sportId?: string, windowDays = 7): Promise<EventRow[]> {
     const today = new Date();
     const start = toIsoDate(addDays(today, -windowDays));
@@ -7026,6 +7373,33 @@ export class DatabaseEventParticipantRepository implements EventParticipantRepos
     return data;
   }
 
+  async upsertMany(
+    inputs: EventParticipantUpsertInput[],
+  ): Promise<EventParticipantRow[]> {
+    if (inputs.length === 0) {
+      return [];
+    }
+    const { data, error } = await this.client
+      .from('event_participants')
+      .upsert(
+        inputs.map((input) => ({
+          event_id: input.eventId,
+          participant_id: input.participantId,
+          role: input.role,
+        })),
+        { onConflict: 'event_id,participant_id', ignoreDuplicates: false },
+      )
+      .select();
+
+    if (error || data?.length !== inputs.length) {
+      throw new Error(
+        `Failed to upsert event participant links: ${error?.message ?? `${data?.length ?? 0} of ${inputs.length} rows returned`}`,
+      );
+    }
+
+    return data;
+  }
+
   async listByEvent(eventId: string): Promise<EventParticipantRow[]> {
     const { data, error } = await this.client
       .from('event_participants')
@@ -7042,18 +7416,27 @@ export class DatabaseEventParticipantRepository implements EventParticipantRepos
   async listByParticipant(
     participantId: string,
   ): Promise<EventParticipantRow[]> {
-    const { data, error } = await this.client
-      .from('event_participants')
-      .select('*')
-      .eq('participant_id', participantId);
-
-    if (error) {
+    // Paged: one response stops at POSTGREST_MAX_ROWS without saying so, and a
+    // missing link would make a real game look as if it did not exist.
+    try {
+      return await readAllOrderedPages<EventParticipantRow>(
+        async (from, to, cursor) => {
+          let query = this.client
+            .from('event_participants')
+            .select('*')
+            .eq('participant_id', participantId)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(0, to - from);
+          if (cursor) query = applyOrderedPageCursor(query, cursor);
+          return query;
+        },
+      );
+    } catch (error) {
       throw new Error(
-        `Failed to list participant event links: ${error.message}`,
+        `Failed to list participant event links: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-
-    return data ?? [];
   }
 }
 
@@ -8050,7 +8433,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       recentSince,
     );
     const state = current.state;
-    const offers = current.rows;
+    const offers = expandTeamSideOffers(current.rows, participants);
 
     if (offers.length === 0) {
       return { offers: [], state };
@@ -8226,7 +8609,10 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
       const participantId =
-        entityAlias?.player_id ?? entityAlias?.team_id ?? null;
+        offer.teamSideParticipantId ??
+        entityAlias?.player_id ??
+        entityAlias?.team_id ??
+        null;
       const key = [
         sportsbookId ?? providerKey,
         marketAlias?.market_type_id ?? providerMarketKey,
@@ -8288,6 +8674,61 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
 }
 
 export type CurrentOfferRow = Database['public']['Tables']['provider_offer_current']['Row'];
+
+/**
+ * SGO spreads and moneylines are stored as one row per book from the home team's
+ * side: home price as `over`, away price as `under`, and for a spread the home line.
+ * A capper picks a team, so each row becomes one offer per team, each with its own
+ * line and its price in `over_odds`. If home and away cannot be told apart, or a
+ * spread has no line, nothing is offered. (WORK-2026121522)
+ */
+export function expandTeamSideOffers(
+  rows: CurrentOfferRow[],
+  participants: EventParticipantBrowseResult[],
+): Array<CurrentOfferRow & { teamSideParticipantId?: string }> {
+  const teamFor = (role: 'home' | 'away') => {
+    const matches = participants.filter(
+      (participant) =>
+        participant.participantType === 'team' &&
+        participant.role.trim().toLowerCase() === role,
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const home = teamFor('home');
+  const away = teamFor('away');
+
+  return rows.flatMap((row) => {
+    const betType = row.provider_market_key.split('-').at(-1);
+    if (
+      row.provider_key !== 'sgo' ||
+      row.provider_participant_id !== null ||
+      (betType !== 'sp' && betType !== 'ml')
+    ) {
+      return [row];
+    }
+    if (!home || !away || (betType === 'sp' && row.line === null)) {
+      return [];
+    }
+    const homeLine = betType === 'sp' ? row.line : null;
+    const awayLine = homeLine === null ? null : homeLine === 0 ? 0 : -homeLine;
+    return [
+      { team: home, line: homeLine, odds: row.over_odds },
+      { team: away, line: awayLine, odds: row.under_odds },
+    ].flatMap(({ team, line, odds }) =>
+      odds === null
+        ? []
+        : [
+            {
+              ...row,
+              line,
+              over_odds: odds,
+              under_odds: null,
+              teamSideParticipantId: team.canonicalId ?? team.participantId,
+            },
+          ],
+    );
+  });
+}
 
 /**
  * Reads CURRENT offers for one provider event from `provider_offer_current`
@@ -10714,6 +11155,30 @@ function mapProviderOfferInsertToRow(offer: ProviderOfferInsert) {
   };
 }
 
+interface SavedOfferRow {
+  provider_event_id: string;
+  provider_market_key: string;
+  provider_participant_id: string | null;
+  bookmaker_key: string | null;
+  line: number | null;
+  over_odds: number | null;
+  under_odds: number | null;
+  idempotency_key: string;
+}
+
+function mapHistoryRowToSavedOfferLine(row: SavedOfferRow): SavedOfferLine {
+  return {
+    providerEventId: row.provider_event_id,
+    providerMarketKey: row.provider_market_key,
+    providerParticipantId: row.provider_participant_id,
+    bookmakerKey: row.bookmaker_key,
+    line: row.line,
+    overOdds: row.over_odds,
+    underOdds: row.under_odds,
+    idempotencyKey: row.idempotency_key,
+  };
+}
+
 function mapProviderOfferInsertToHistoryRow(
   offer: ProviderOfferInsert,
   sourceRunId?: string,
@@ -10740,6 +11205,23 @@ function buildProviderOfferCurrentIdentityKey(offer: {
     offer.providerParticipantId ?? '',
     offer.bookmakerKey ?? '',
   ].join(':');
+}
+
+/**
+ * True for SGO's explicit open and close prices. They belong in history only: the
+ * current projection holds one row per game, market, participant and book, and they
+ * carry the same snapshot time as the live price they would replace. The price type
+ * is the last part of the idempotency key; `is_opening` cannot be used because a
+ * first-seen live price carries it too. (WORK-2026121522)
+ */
+function isHistoricalPriceOffer(offer: {
+  provider_key: string | null;
+  idempotency_key: string | null;
+}) {
+  return (
+    offer.provider_key === 'sgo' &&
+    /:(open|close)$/.test(offer.idempotency_key ?? '')
+  );
 }
 
 function compareProviderOfferRecords(
@@ -10786,6 +11268,9 @@ function buildProviderOfferCurrentRows(
   >();
 
   for (const row of rows) {
+    if (isHistoricalPriceOffer(row)) {
+      continue;
+    }
     const now = new Date().toISOString();
     const currentRow = {
       identity_key: buildProviderOfferCurrentIdentityKey({

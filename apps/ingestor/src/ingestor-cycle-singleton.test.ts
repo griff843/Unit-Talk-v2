@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import test, { after } from 'node:test';
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 import { runIngestorCycles } from './ingestor-runner.js';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 /*
  * UTV2-1282 — MLB offer persistence: per-league singleton + terminal timeout +

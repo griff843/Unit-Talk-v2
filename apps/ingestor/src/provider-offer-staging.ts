@@ -63,6 +63,22 @@ export function parseProviderOfferStagingMode(
   return 'off';
 }
 
+/**
+ * The staging merge database function keeps one row per game, market, participant
+ * and book, and breaks a tie on time by random id, so an opening price can replace
+ * the live one. Until a migration fixes it, the daemon refuses to start with
+ * staging on. That migration's change removes this check. (WORK-2026121522)
+ */
+export function assertProviderOfferStagingModeAllowed(
+  mode: ProviderOfferStagingMode,
+): void {
+  if (mode !== 'off') {
+    throw new Error(
+      `UNIT_TALK_PROVIDER_OFFER_STAGING_MODE=${mode} is refused: the staging merge database function can save an opening price as the live one. Set it to off.`,
+    );
+  }
+}
+
 export function evaluateProviderOfferFreshnessGate(
   input: ProviderOfferFreshnessGateInput,
 ): ProviderOfferFreshnessGateResult {

@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121804",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121804-rerun-single-job",
+  "branch": "claude/work-2026121804-rerun-single-job",
+  "base_branch": "main",
+  "commit_sha": "7880b427737196a9cbff214c0b95a55f3c1b56a2",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1977",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".claude/commands/lane-management.md",
+    ".claude/commands/pr-unblock.md",
+    ".ops/work/WORK-2026121804.md"
+  ],
+  "expected_proof_paths": [],
+  "status": "done",
+  "started_at": "2026-12-18T17:14:19.078Z",
+  "heartbeat_at": "2026-12-18T18:02:04.170Z",
+  "closed_at": "2026-12-18T18:02:04.170Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121804-rerun-single-job.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-18T18:02:02.057Z",
+      "verdict": "pass",
+      "merge_sha": "7880b427737196a9cbff214c0b95a55f3c1b56a2",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121804-rerun-single-job",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=governance; preserved_head=4d83408f76ef8413b63cfc0cda2218c5bc920330; open_pr=1977"
+}

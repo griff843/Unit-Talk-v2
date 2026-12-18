@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { EventBrowseResult, ReferenceDataRepository } from '@unit-talk/db';
+import {
+  expandTeamSideOffers,
+  type CurrentOfferRow,
+  type EventBrowseResult,
+  type ReferenceDataRepository,
+} from '@unit-talk/db';
 import type { SubmissionPayload } from '@unit-talk/contracts';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import {
@@ -1604,21 +1609,24 @@ test('UTV2-1853: a stake above the contract maximum is refused', async () => {
   // The shape a modified client produces: 500u at long odds.
   const err = await guardrailError(numericPayload({ stakeUnits: 500 }));
   assert.equal(err.code, 'SMART_FORM_GUARDRAIL_INVALID');
-  assert.match(err.message, /stakeUnits must be between/);
+  assert.match(err.message, /stakeUnits must be between 1 and 5, in steps of 0\.5/);
 });
 
 test('UTV2-1853: a stake below the contract minimum is refused', async () => {
-  const err = await guardrailError(numericPayload({ stakeUnits: 0.25 }));
-  assert.match(err.message, /stakeUnits must be between/);
+  for (const stakeUnits of [0.25, 0.5]) {
+    const err = await guardrailError(numericPayload({ stakeUnits }));
+    assert.equal(err.code, 'SMART_FORM_GUARDRAIL_INVALID');
+    assert.match(err.message, /stakeUnits must be between/);
+  }
 });
 
 test('UTV2-1853: a stake off the 0.5 step is refused', async () => {
   const err = await guardrailError(numericPayload({ stakeUnits: 2.3 }));
-  assert.match(err.message, /multiple of/);
+  assert.match(err.message, /in steps of 0\.5/);
 });
 
-test('UTV2-1853: every legal 0.5 step from 0.5 to 5.0 is accepted', async () => {
-  for (let units = 0.5; units <= 5.0000001; units += 0.5) {
+test('UTV2-1853: every legal 0.5 step from 1 to 5 is accepted', async () => {
+  for (let units = 1; units <= 5.0000001; units += 0.5) {
     const outcome = await validateSmartFormRelationships(
       numericPayload({ stakeUnits: Number(units.toFixed(1)) }),
       referenceData(),
@@ -1685,16 +1693,12 @@ test('UTV2-1853: the API bounds have not drifted from the client form schema', a
   const {
     SMART_FORM_ODDS_MIN_MAGNITUDE,
     SMART_FORM_ODDS_MAX_MAGNITUDE,
-    SMART_FORM_UNITS_MIN,
-    SMART_FORM_UNITS_MAX,
     SMART_FORM_CONVICTION_MIN,
     SMART_FORM_CONVICTION_MAX,
   } = await import('./smart-form-validation.js');
 
   assert.ok(schema.includes(String(SMART_FORM_ODDS_MIN_MAGNITUDE)), 'odds min drifted');
   assert.ok(schema.includes(String(SMART_FORM_ODDS_MAX_MAGNITUDE)), 'odds max drifted');
-  assert.ok(schema.includes(`min(${SMART_FORM_UNITS_MIN}`), 'units min drifted');
-  assert.ok(schema.includes(`max(${SMART_FORM_UNITS_MAX.toFixed(1)}`), 'units max drifted');
   assert.ok(schema.includes(`min(${SMART_FORM_CONVICTION_MIN}`), 'conviction min drifted');
   assert.ok(schema.includes(`max(${SMART_FORM_CONVICTION_MAX}`), 'conviction max drifted');
 });
@@ -3984,6 +3988,8 @@ test('Codex review r5: legitimate team-market picks stay accepted, incidental pl
   const period = payload();
   period.market = '1h_spread';
   period.selection = 'TCU first half';
+  // WORK-2026121511: a spread needs a line. This test is about the selection's wording.
+  period.line = -3.5;
   await validateSmartFormRelationships(period, referenceData());
 });
 
@@ -4465,4 +4471,188 @@ test('PM ruling: neither the current nor the legacy stamp lets a manual player r
     if (!refused.body.ok) assert.equal(refused.body.error.code, 'SMART_FORM_MANUAL_PLAYER_TRACK_ONLY_REQUIRED');
     assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], `${playerProvenance}: no pick written`);
   }
+});
+
+// --- WORK-2026121522: an SGO offer becomes a pick with exactly its team, line and price ---
+
+test('WORK-2026121522: team and total offers submitted as the form sends them keep team, line and price', async () => {
+  const { buildSubmissionPayload } = (await import(
+    new URL('../../smart-form/lib/form-utils.ts', import.meta.url).href
+  )) as { buildSubmissionPayload: (values: unknown, context: unknown) => SubmissionPayload };
+  // TCU is away, UNC is home (see `event`). One stored row per market, home side first.
+  const stored = (provider_market_key: string, line: number | null, over_odds: number, under_odds: number) =>
+    ({
+      provider_key: 'sgo',
+      provider_market_key,
+      provider_participant_id: null,
+      bookmaker_key: 'draftkings',
+      line,
+      over_odds,
+      under_odds,
+      snapshot_at: '2026-08-30T20:00:00.000Z',
+    }) as CurrentOfferRow;
+  const offers = expandTeamSideOffers(
+    [
+      stored('points-all-game-sp', -2.5, -112, -108),
+      stored('points-all-game-ml', null, -140, 120),
+      stored('points-all-game-ou', 213.5, -115, -105),
+    ],
+    event.participants,
+  );
+  const teamOffer = (marketKey: string, teamId: string) =>
+    offers.find((offer) => offer.provider_market_key === marketKey && offer.teamSideParticipantId === teamId);
+
+  const cases = [
+    { offer: teamOffer('points-all-game-sp', 'team-tcu'), marketType: 'spread', team: 'TCU', expected: ['TCU +2.5', 2.5, -108] },
+    { offer: teamOffer('points-all-game-sp', 'team-unc'), marketType: 'spread', team: 'UNC', expected: ['UNC -2.5', -2.5, -112] },
+    { offer: teamOffer('points-all-game-ml', 'team-tcu'), marketType: 'moneyline', team: 'TCU', expected: ['TCU', null, 120] },
+    { offer: offers.find((offer) => offer.provider_market_key === 'points-all-game-ou'), marketType: 'total', team: undefined, expected: ['O 213.5', 213.5, -115] },
+  ];
+  for (const { offer, marketType, team, expected } of cases) {
+    assert.ok(offer, `an offer exists for ${marketType} ${team ?? ''}`);
+    // The fields applyLiveOfferSelection copies from a tapped offer (BetForm.tsx).
+    const body = buildSubmissionPayload(
+      {
+        sport: 'NCAAF',
+        marketType,
+        eventName: event.eventName,
+        team,
+        line: offer.line ?? undefined,
+        odds: offer.over_odds,
+        direction: marketType === 'total' ? 'over' : undefined,
+        units: 1,
+        capperConviction: 7,
+        capper: 'griff843',
+        gameDate: '2026-08-30',
+        sportsbook: 'draftkings',
+        trackOnly: true,
+      },
+      {
+        submissionMode: 'live-offer',
+        eventId: event.eventId,
+        teamId: offer.teamSideParticipantId ?? null,
+        participantResolution: {
+          ...(payload().metadata?.['participantResolution'] as Record<string, unknown>),
+          team: team
+            ? { participantId: offer.teamSideParticipantId, displayName: team, participantType: 'team' }
+            : undefined,
+        },
+      },
+    );
+    const repositories = { ...createInMemoryRepositoryBundle(), referenceData: referenceData() };
+    const response = await handleSubmitPick({ body }, repositories);
+    assert.ok(response.body.ok, JSON.stringify(response.body));
+    if (!response.body.ok) return;
+    const pick = await repositories.picks.findPickById(response.body.data.pickId);
+    assert.deepEqual([pick?.selection, pick?.line, pick?.odds], expected);
+  }
+});
+
+// WORK-2026121511 rule 6: a bet that needs a line is refused without one.
+
+const LINE_MARKETS: Array<[market: string, selection: string, line: number]> = [
+  ['spread', 'TCU -3.5', -3.5],
+  ['game_spread', 'TCU -3.5', -3.5],
+  ['1h_spread', 'TCU -1.5', -1.5],
+  ['game_total', 'O 41.5', 41.5],
+  ['1h_total_ou', 'O 20.5', 20.5],
+  ['spread_1h', 'TCU -1.5', -1.5],
+  ['run_line', 'TCU -1.5', -1.5],
+  ['over/under', 'O 41.5', 41.5],
+  ['team-total', 'TCU Over 21.5', 21.5],
+];
+
+type LinePath = 'listed game' | 'built from teams' | 'typed teams';
+
+function linePick(path: LinePath, market: string, selection: string): SubmissionPayload {
+  const built =
+    path === 'listed game'
+      ? payload()
+      : path === 'built from teams'
+        ? structuredNoEventPayload(null)
+        : manualPayload(
+            [
+              { role: 'away', displayName: 'TCU', canonicalParticipantId: null },
+              { role: 'home', displayName: 'Ghost UNC', canonicalParticipantId: null },
+            ],
+            'NCAAF',
+          );
+  built.market = market;
+  built.selection = selection;
+  return built;
+}
+
+function lineRepository(path: LinePath): ReferenceDataRepository {
+  return path === 'built from teams'
+    ? structuredNoEventRepository()
+    : path === 'typed teams'
+      ? r6EmptyCatalogRepository()
+      : referenceData();
+}
+
+const isMissingLine = (error: unknown) => {
+  assert.ok(error instanceof ApiError, String(error));
+  assert.equal(error.status, 422);
+  assert.equal(error.code, 'SMART_FORM_GUARDRAIL_INVALID');
+  assert.match(error.message, /line is required/);
+  return true;
+};
+
+for (const path of ['listed game', 'built from teams', 'typed teams'] as const) {
+  test(`WORK-2026121511 line check (${path}): spreads and totals need a line`, async () => {
+    for (const [market, selection, line] of LINE_MARKETS) {
+      // The full-game totals are already refused by the selection check, with its own message.
+      const refusedEarlier = market === 'game_total' || market === 'team-total';
+      await assert.rejects(
+        () => validateSmartFormRelationships(linePick(path, market, selection), lineRepository(path)),
+        refusedEarlier ? ApiError : isMissingLine,
+        market,
+      );
+      await validateSmartFormRelationships(
+        { ...linePick(path, market, selection), line },
+        lineRepository(path),
+      );
+    }
+    await validateSmartFormRelationships(
+      { ...linePick(path, 'spread', 'TCU PK'), line: 0 },
+      lineRepository(path),
+    );
+    for (const market of ['moneyline', '1h_moneyline']) {
+      await validateSmartFormRelationships(linePick(path, market, 'TCU'), lineRepository(path));
+    }
+  });
+}
+
+test('WORK-2026121511 line check: an over/under player prop needs a line on every path', async () => {
+  const listed = eventPlayerProp();
+  const teams = canonicalPlayerPropPayload();
+  const typed = manualPlayerPayload(herroShape);
+  for (const [label, pick, repository] of [
+    ['listed game', listed, referenceData()],
+    ['built from teams', teams, manualPlayerRepository().repository],
+    ['typed player', typed, manualPlayerRepository().repository],
+  ] as const) {
+    assert.equal(typeof pick.line, 'number', `${label}: precondition`);
+    await validateSmartFormRelationships(pick, repository);
+    const withoutLine = { ...pick };
+    delete withoutLine.line;
+    // With the number still in the selection, an older check refuses it with its own message.
+    await assert.rejects(() => validateSmartFormRelationships(withoutLine, repository), ApiError, label);
+    withoutLine.selection = pick.selection.replace(/ [\d.]+$/u, '');
+    await assert.rejects(() => validateSmartFormRelationships(withoutLine, repository), isMissingLine, label);
+  }
+});
+
+test('WORK-2026121511 line check: a refused pick leaves nothing saved, and other sources are unchanged', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  (repositories as { referenceData: ReferenceDataRepository }).referenceData = referenceData();
+  const refused = await handleSubmitPick({ body: linePick('listed game', 'spread', 'TCU -3.5') }, repositories);
+  assert.equal(refused.status, 422);
+  assert.deepEqual(await repositories.picks.listBySource('smart-form'), []);
+
+  const other = await handleSubmitPick(
+    { body: { source: 'api', market: 'spread', selection: 'TCU -3.5', odds: -110, stakeUnits: 1, eventName: 'TCU @ UNC' } },
+    repositories,
+  );
+  assert.equal(other.status, 201, JSON.stringify(other.body));
 });

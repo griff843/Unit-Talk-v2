@@ -719,6 +719,56 @@ test('recordEvidenceSettlement succeeds even when pickOfferSnapshots.insert thro
   assert.equal(result.finalLifecycleState, 'awaiting_approval');
 });
 
+test('the saved result and the saved evidence both say when the closing price had one side', async () => {
+  for (const [under, oneSided, mode] of [[null, true, 'FALLBACK_SINGLE_SIDED'], [-110, undefined, 'PAIRED']] as const) {
+    const { repositories, pick } = await createPickInAwaitingApproval();
+    const read = repositories.picks.findPickById.bind(repositories.picks);
+    repositories.picks.findPickById = async (id) => {
+      const found = await read(id);
+      return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu' } };
+    };
+    repositories.marketUniverse = {
+      findByIds: async () => [{
+        closing_line: 8.5, closing_over_odds: -120, closing_under_odds: under, last_offer_snapshot_at: '2026-06-01T22:00:00Z',
+        provider_key: 'sgo', provider_market_key: 'm', provider_event_id: 'evt', provider_participant_id: null,
+      }],
+    } as never;
+    const saved: string[] = [];
+    repositories.pickOfferSnapshots = {
+      insert: async (input) => { saved.push(input.devig_mode); return {} as never; },
+      existsForPick: async () => false,
+      countByKind: async () => 0,
+    };
+    const { settlementRecord } = await recordEvidenceSettlement(pick.id, 'win', EVIDENCE_GRADING_CONTEXT, repositories);
+    await new Promise((done) => setImmediate(done));
+    assert.equal((settlementRecord.payload as { clv: { isSingleSideDevig?: boolean } }).clv.isSingleSideDevig, oneSided);
+    assert.deepEqual(saved, [mode]);
+
+    // If the evidence cannot be saved, the grade is kept and the failure is logged.
+    repositories.pickOfferSnapshots.insert = async () => { throw new Error('rejected by the database'); };
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (line: string) => void logged.push(line);
+    try {
+      const second = await createPickInAwaitingApproval();
+      Object.assign(second.repositories, { marketUniverse: repositories.marketUniverse, pickOfferSnapshots: repositories.pickOfferSnapshots });
+      const readSecond = second.repositories.picks.findPickById.bind(second.repositories.picks);
+      second.repositories.picks.findPickById = async (id) => {
+        const found = await readSecond(id);
+        return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu' } };
+      };
+      const kept = await recordEvidenceSettlement(second.pick.id, 'win', EVIDENCE_GRADING_CONTEXT, second.repositories);
+      await new Promise((done) => setImmediate(done));
+      assert.equal(kept.settlementRecord.result, 'win');
+      const entry = logged.map((line) => JSON.parse(line) as Record<string, unknown>).find((line) => line['event'] === 'closing_evidence_save_failed');
+      assert.equal(entry?.['pickId'], second.pick.id);
+      assert.equal(entry?.['error'], 'rejected by the database');
+    } finally {
+      console.error = original;
+    }
+  }
+});
+
 test('recordEvidenceSettlement does not write snapshot when no closing line resolved', async () => {
   const { repositories, pick } = await createPickInAwaitingApproval();
   // InMemory repos have no seeded closing line data → CLV returns null → no snapshot
@@ -752,7 +802,7 @@ test('InMemoryPickOfferSnapshotRepository insert and existsForPick work correctl
     under_odds: -110,
     captured_at: '2026-06-01T22:00:00Z',
     identity_key: 'sgo:evt-001:turnovers-all-game-ou:null:pinnacle:closing_for_clv',
-    devig_mode: 'proportional',
+    devig_mode: 'PAIRED',
     payload: { writer: 'test', issue: 'UTV2-1262' },
   });
 
@@ -1263,3 +1313,120 @@ test('UTV2-1919: a duplicate-key race is refused, never reported as a successful
   const all = await realFindLatest(pick.id);
   assert.equal(all?.result, 'win', 'the pre-existing settlement is untouched by the refusal');
 });
+
+test('WORK-2026121529: a settled pick with no result can be given one by hand, once', async () => {
+  const { repositories, pick } = await createPostedPick();
+  await transitionPickLifecycle(repositories.picks, pick.id, 'settled', 'claimed, then the save failed', 'settler');
+  const request = {
+    status: 'settled' as const,
+    result: 'win' as const,
+    source: 'api' as const,
+    confidence: 'confirmed' as const,
+    evidenceRef: 'boxscore://repair',
+    settledBy: 'griff843',
+  };
+  const repaired = await recordPickSettlement(pick.id, request, repositories);
+  assert.equal(repaired.settlementRecord.result, 'win');
+  assert.equal(repaired.settlementRecord.corrects_id, null, 'it is an original, not a correction');
+  assert.equal(repaired.settlementRecord.source, 'operator');
+  assert.equal(repaired.auditRecords[0]?.action, 'settlement.repaired');
+  assert.equal(repaired.lifecycleEvent?.from_state, 'settled');
+  assert.equal(repaired.finalLifecycleState, 'settled');
+
+  // Once a result exists, the same request can only correct it.
+  const corrected = await recordPickSettlement(pick.id, { ...request, result: 'loss' }, repositories);
+  assert.equal(corrected.settlementRecord.corrects_id, repaired.settlementRecord.id);
+  assert.equal(corrected.auditRecords[0]?.action, 'settlement.corrected');
+  const original = (await repositories.settlements.listByPick(pick.id)).find(
+    (row) => row.id === repaired.settlementRecord.id,
+  );
+  assert.equal(original?.result, 'win');
+});
+
+for (const [name, state] of [
+  ['two repairs of the same stuck pick', 'settled'],
+  ['two people settling the same posted pick', 'posted'],
+] as const) {
+  test(`WORK-2026121529: ${name} save one result, and the loser is refused`, async () => {
+    const { repositories, pick } = await createPostedPick();
+    if (state === 'settled') {
+      await transitionPickLifecycle(repositories.picks, pick.id, 'settled', 'stuck', 'settler');
+    }
+    // As `settle_pick_atomic` answers when another request saved its row first.
+    const settlePickAtomic = repositories.settlements.settlePickAtomic.bind(repositories.settlements);
+    repositories.settlements.settlePickAtomic = async (input) => {
+      repositories.settlements.settlePickAtomic = settlePickAtomic;
+      const settlement = await repositories.settlements.record({ ...input.settlement, result: 'win' });
+      const current = await repositories.picks.findPickById(pick.id);
+      assert.ok(current);
+      return { settlement, pick: current, lifecycleEvent: null, duplicate: true };
+    };
+    await assert.rejects(
+      recordPickSettlement(
+        pick.id,
+        { status: 'settled', result: 'loss', source: 'operator', confidence: 'confirmed', evidenceRef: 'e', settledBy: 'second' },
+        repositories,
+      ),
+      { code: 'SETTLEMENT_ALREADY_RECORDED' },
+    );
+    const rows = await repositories.settlements.listByPick(pick.id);
+    assert.deepEqual(rows.map((row) => row.result), ['win']);
+  });
+}
+
+test('WORK-2026121529: a result that loses the race for the pick is refused, and saves nothing', async () => {
+  const { repositories, pick } = await createPostedPick();
+  const settle = (result: 'win' | 'loss') =>
+    recordPickSettlement(
+      pick.id,
+      { status: 'settled', result, source: 'operator', confidence: 'confirmed', evidenceRef: 'e', settledBy: 'griff843' },
+      repositories,
+    );
+  const settlePickAtomic = repositories.settlements.settlePickAtomic.bind(repositories.settlements);
+  repositories.settlements.settlePickAtomic = async () => {
+    repositories.settlements.settlePickAtomic = settlePickAtomic;
+    await settle('win');
+    throw new Error('settle_pick_atomic failed: INVALID_SETTLEMENT_TRANSITION expected_state=posted');
+  };
+  await assert.rejects(settle('loss'), { code: 'SETTLEMENT_ALREADY_RECORDED' });
+  const rows = await repositories.settlements.listByPick(pick.id);
+  assert.deepEqual(rows.map((row) => row.result), ['win']);
+});
+
+async function reviewedPick(reviewSource: 'operator' | 'api', source: 'operator' | 'api') {
+  const { repositories, pick } = await createPostedPick();
+  const review = await recordPickSettlement(
+    pick.id,
+    { status: 'manual_review', source: reviewSource, confidence: 'pending', evidenceRef: 'e', reviewReason: 'unclear', settledBy: 'griff843' },
+    repositories,
+  );
+  const settle = (result: 'win' | 'loss') =>
+    recordPickSettlement(
+      pick.id,
+      { status: 'settled', result, source, confidence: 'confirmed', evidenceRef: 'e', settledBy: 'griff843' },
+      repositories,
+    );
+  return { repositories, pick, review: review.settlementRecord, settle };
+}
+
+for (const [reviewSource, source, savedAs] of [
+  ['operator', 'operator', 'api'],
+  ['api', 'api', 'operator'],
+  ['api', 'operator', 'operator'],
+  ['operator', 'api', 'api'],
+] as const) {
+  test(`WORK-2026121535: a result (${source}) entered after a manual review (${reviewSource}) is saved in one chain`, async () => {
+    const { repositories, pick, review, settle } = await reviewedPick(reviewSource, source);
+    const saved = await settle('loss');
+    assert.equal(saved.settlementRecord.corrects_id, review.id);
+    // The store keeps one original per pick and source, so this must differ from the review's.
+    assert.equal(saved.settlementRecord.source, savedAs);
+    assert.equal((saved.settlementRecord.payload as Record<string, unknown>)['requestSource'], source);
+    assert.equal(saved.settlementRecord.result, 'loss');
+    assert.equal((await repositories.picks.findPickById(pick.id))?.status, 'settled');
+    assert.equal(saved.downstream.effectiveSettlement?.result, 'loss');
+    const corrected = await settle('win');
+    assert.equal(corrected.settlementRecord.corrects_id, saved.settlementRecord.id);
+    assert.equal(corrected.downstream.effectiveSettlement?.result, 'win');
+  });
+}

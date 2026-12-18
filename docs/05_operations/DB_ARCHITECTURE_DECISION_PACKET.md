@@ -74,7 +74,7 @@ The recurring incident classes are not all “database capacity” failures:
 
 The durable response is workload classification and isolation, not merely a larger database. The existing architecture already classifies lifecycle/settlement writes as fail-closed and telemetry/archive writes as fail-open.
 
-Sources: [DB maintenance and retention spec](DB_MAINTENANCE_RETENTION_SPEC.md), [DB scaling strategy](DB_SCALING_STRATEGY.md), and Linear UTV2-1560.
+Sources: [DB maintenance and retention spec](DB_MAINTENANCE_RETENTION_SPEC.md), [DB scaling strategy](DB_SCALING_STRATEGY.md) (archived 2026-12-16, history only), and Linear UTV2-1560.
 
 ### Recovery truth
 

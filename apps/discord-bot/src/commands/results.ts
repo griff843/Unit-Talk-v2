@@ -98,13 +98,25 @@ function formatSettlementLine(
   const profitLossUnits = computeProfitLossUnits(settlement.result, pick);
 
   return [
-    `[${String(settlement.result ?? settlement.status).toUpperCase()}]`,
+    `[${resultLabel(settlement.result) ?? settlement.status.toUpperCase()}]`,
+    formatCorrection(settlement),
     `**${selection}**`,
     market ? `(${market})` : '',
     profitLossUnits != null ? `- ${formatUnits(profitLossUnits)}` : '',
   ]
     .filter(Boolean)
     .join(' ');
+}
+
+function resultLabel(result: string | null | undefined) {
+  if (!result) return null;
+  return result === 'cancelled' ? 'VOID' : result.toUpperCase();
+}
+
+function formatCorrection(settlement: RecentSettlement) {
+  if (!settlement.corrected) return '';
+  const previous = resultLabel(settlement.previous_result);
+  return previous ? `Corrected, was ${previous}:` : 'Corrected:';
 }
 
 function computeProfitLossUnits(
@@ -121,7 +133,7 @@ function computeProfitLossUnits(
       : null;
   if (stake === null) return null;
 
-  if (result === 'push') {
+  if (result === 'push' || result === 'void' || result === 'cancelled') {
     return 0;
   }
 

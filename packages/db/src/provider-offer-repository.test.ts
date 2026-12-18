@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DatabaseProviderOfferRepository } from './runtime-repositories.js';
+import { pickClosingOffer } from './closing-price.js';
+import { DatabaseProviderOfferRepository, InMemoryProviderOfferRepository } from './runtime-repositories.js';
 import type {
   ProviderCycleStatusUpsertInput,
   ProviderOfferMergeResult,
@@ -14,24 +15,11 @@ import type {
 type ProviderOfferRepositoryHarness = {
   client: {
     from(table: string): {
-      select(columns: string): {
-        in(
-          snapshotColumn: string,
-          snapshotValues: string[],
-        ): {
-          in(
-            column: string,
-            values: string[],
-          ): Promise<{
-            data: Array<{ snapshot_at: string; idempotency_key: string }>;
-            error: null;
-          }>;
-        };
-      };
+      select(): never;
       upsert(
         rows: Array<Record<string, unknown>>,
         options: Record<string, unknown>,
-      ): Promise<{ error: null }>;
+      ): Promise<{ error: null; count?: number | null }>;
     };
   };
   upsertBatch(offers: ProviderOfferUpsertInput[]): Promise<ProviderOfferUpsertResult>;
@@ -118,8 +106,6 @@ type CycleStatusHarness = {
 };
 
 test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to preserve first-write flags', async () => {
-  const selectCalls: string[][] = [];
-  const snapshotFilters: string[][] = [];
   const historyUpsertCalls: Array<{
     rows: Array<Record<string, unknown>>;
     options: Record<string, unknown>;
@@ -133,36 +119,14 @@ test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to prese
     from(table: string) {
       if (table === 'provider_offer_history') {
         return {
-          select(columns: string) {
-            // UTV2-1296: dedup pre-load must filter snapshot_at (partition pruning) and
-            // select the composite (snapshot_at, idempotency_key) pair.
-            assert.equal(columns, 'snapshot_at,idempotency_key');
-            return {
-              in(snapshotColumn: string, snapshotValues: string[]) {
-                assert.equal(snapshotColumn, 'snapshot_at');
-                snapshotFilters.push(snapshotValues);
-                return {
-                  async in(column: string, values: string[]) {
-                    assert.equal(column, 'idempotency_key');
-                    selectCalls.push(values);
-                    return {
-                      data: [
-                        {
-                          snapshot_at: '2026-04-06T17:15:06.008Z',
-                          idempotency_key: 'dup-key',
-                        },
-                      ],
-                      error: null,
-                    };
-                  },
-                };
-              },
-            };
+          select() {
+            throw new Error('provider_offer_history select should not be called in upsertBatch');
           },
           async upsert(rows: Array<Record<string, unknown>>, options: Record<string, unknown>) {
             historyUpsertCalls.push({ rows, options });
             return {
               error: null,
+              count: 0,
             };
           },
         };
@@ -225,14 +189,11 @@ test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to prese
 
   const result = await repository.upsertBatch(offers);
 
-  assert.deepEqual(selectCalls, [['dup-key']]);
-  // UTV2-1296: the dedup pre-load is scoped to the batch's distinct snapshot_at so the query
-  // prunes provider_offer_history's RANGE(snapshot_at) partitions and seeks the composite index.
-  assert.deepEqual(snapshotFilters, [['2026-04-06T17:15:06.008Z']]);
   assert.equal(historyUpsertCalls.length, 1);
   assert.deepEqual(historyUpsertCalls[0]?.options, {
     onConflict: 'snapshot_at,idempotency_key',
     ignoreDuplicates: true,
+    count: 'exact',
   });
   assert.equal(historyUpsertCalls[0]?.rows.length, 1);
   assert.equal(historyUpsertCalls[0]?.rows[0]?.idempotency_key, 'dup-key');
@@ -250,98 +211,56 @@ test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to prese
     insertedCount: 0,
     updatedCount: 1,
     totalProcessed: 1,
+    historyCount: 1,
   });
 });
 
-test('DatabaseProviderOfferRepository.upsertBatch scopes dedup pre-load to all distinct batch snapshot_ats (UTV2-1296 partition pruning)', async () => {
-  const snapshotFilters: string[][] = [];
-  const idempotencyFilters: string[][] = [];
-
-  const fakeClient = {
-    from(table: string) {
-      if (table === 'provider_offer_history') {
+test('WORK-2026121527: the counts come from the history save, 500 rows at a time', async () => {
+  const save = async (counts: Array<number | null>) => {
+    const sizes: number[] = [];
+    const repository = Object.create(
+      DatabaseProviderOfferRepository.prototype,
+    ) as unknown as ProviderOfferRepositoryHarness;
+    repository.client = {
+      from(table: string) {
         return {
-          select(columns: string) {
-            assert.equal(columns, 'snapshot_at,idempotency_key');
-            return {
-              in(snapshotColumn: string, snapshotValues: string[]) {
-                assert.equal(snapshotColumn, 'snapshot_at');
-                snapshotFilters.push(snapshotValues);
-                return {
-                  async in(column: string, values: string[]) {
-                    assert.equal(column, 'idempotency_key');
-                    idempotencyFilters.push(values);
-                    // No existing rows: every offer is a fresh insert.
-                    return { data: [], error: null };
-                  },
-                };
-              },
-            };
+          select() {
+            throw new Error('no row is read before it is saved');
           },
-          async upsert() {
-            return { error: null };
+          async upsert(rows: Array<Record<string, unknown>>) {
+            if (table !== 'provider_offer_history') return { error: null, count: null };
+            sizes.push(rows.length);
+            return { error: null, count: counts[sizes.length - 1] ?? null };
           },
         };
-      }
-
-      assert.equal(table, 'provider_offer_current');
-      return {
-        select() {
-          throw new Error('provider_offer_current select should not be called in upsertBatch');
-        },
-        async upsert() {
-          return { error: null };
-        },
-      };
-    },
+      },
+    };
+    const result = await repository.upsertBatch(
+      Array.from({ length: 600 }, (_, i) => ({
+        providerKey: 'sgo',
+        providerEventId: 'evt-1',
+        providerMarketKey: `market-${i}`,
+        providerParticipantId: null,
+        sportKey: 'NBA',
+        line: 220.5,
+        overOdds: -110,
+        underOdds: -110,
+        devigMode: 'PAIRED' as const,
+        isOpening: false,
+        isClosing: false,
+        snapshotAt: '2026-04-06T17:15:06.008Z',
+        idempotencyKey: `key-${i}`,
+        bookmakerKey: 'pinnacle',
+      })),
+    );
+    return { sizes, result };
   };
 
-  const repository = Object.create(
-    DatabaseProviderOfferRepository.prototype,
-  ) as unknown as ProviderOfferRepositoryHarness;
-  repository.client = fakeClient;
-
-  const baseOffer = {
-    providerKey: 'sgo',
-    providerEventId: 'evt-1',
-    providerMarketKey: 'points-all-game-ou',
-    providerParticipantId: null,
-    sportKey: 'NBA',
-    line: 220.5,
-    overOdds: -110,
-    underOdds: -110,
-    devigMode: 'PAIRED' as const,
-    isOpening: true,
-    isClosing: false,
-    bookmakerKey: 'pinnacle',
-  };
-  const offers: ProviderOfferUpsertInput[] = [
-    {
-      ...baseOffer,
-      snapshotAt: '2026-04-06T17:15:06.008Z',
-      idempotencyKey: 'key-a',
-    },
-    {
-      ...baseOffer,
-      snapshotAt: '2026-04-06T17:30:06.008Z',
-      idempotencyKey: 'key-b',
-    },
-  ];
-
-  const result = await repository.upsertBatch(offers);
-
-  // Both distinct snapshot_ats are passed so Postgres can prune to exactly those partitions.
-  assert.equal(snapshotFilters.length, 1);
-  assert.deepEqual(
-    [...(snapshotFilters[0] ?? [])].sort(),
-    ['2026-04-06T17:15:06.008Z', '2026-04-06T17:30:06.008Z'],
-  );
-  assert.deepEqual(idempotencyFilters, [['key-a', 'key-b']]);
-  assert.deepEqual(result, {
-    insertedCount: 2,
-    updatedCount: 0,
-    totalProcessed: 2,
-  });
+  const { sizes, result } = await save([480, 100]);
+  assert.deepEqual(sizes, [500, 100]);
+  assert.deepEqual(result, { insertedCount: 580, updatedCount: 20, totalProcessed: 600, historyCount: 600 });
+  // A count that is missing is an error, never a guess.
+  await assert.rejects(save([500, null]), /returned no row count/);
 });
 
 test('DatabaseProviderOfferRepository.listClosingOffers paginates windowed results', async () => {
@@ -679,4 +598,301 @@ test('DatabaseProviderOfferRepository.upsertCycleStatus persists freshness and p
   });
   assert.equal(result.run_id, 'run-status-1');
   assert.equal(result.stage_status, 'merge_blocked');
+});
+
+// ── Closing price: never SGO's opening price, and one fixed order for ties ──────────────
+
+const START = '2026-12-15T23:00:00.000Z';
+const CLOSE_CRITERIA = { providerEventId: 'evt', providerMarketKey: 'points', providerParticipantId: 'p1', before: START };
+
+interface StoredPrice { key: string; at?: string; over?: number | null; book?: string | null; provider?: string; opening?: boolean }
+
+function priceRow({ key, at = '22:55', over = -110, book = 'pinnacle', provider = 'sgo', opening = false }: StoredPrice) {
+  return {
+    providerKey: provider, providerEventId: 'evt', providerMarketKey: 'points', providerParticipantId: 'p1', sportKey: 'NBA',
+    line: 20.5, overOdds: over, underOdds: -110, devigMode: 'PAIRED' as const, isOpening: opening, isClosing: false,
+    snapshotAt: `2026-12-15T${at}:00.000Z`, idempotencyKey: key, bookmakerKey: book,
+  };
+}
+
+/** Asks both repositories, with the rows stored in both orders, and expects one answer. */
+async function closingKey(prices: StoredPrice[], bookmakerKey?: string | null): Promise<string | null> {
+  const criteria = { ...CLOSE_CRITERIA, ...(bookmakerKey === undefined ? {} : { bookmakerKey }) };
+  const answers = new Set<string | null>();
+  for (const order of [prices, [...prices].reverse()]) {
+    const memory = new InMemoryProviderOfferRepository();
+    for (const price of order) await memory.upsertBatch([priceRow(price)]);
+    answers.add((await memory.findClosingLine(criteria))?.idempotency_key ?? null);
+    const stored = order.map(priceRow).map((row) => ({
+      provider_key: row.providerKey, idempotency_key: row.idempotencyKey, snapshot_at: row.snapshotAt,
+      bookmaker_key: row.bookmakerKey, over_odds: row.overOdds, under_odds: row.underOdds,
+    }));
+    answers.add((await closingFromDatabase(stored, bookmakerKey)).row?.idempotency_key ?? null);
+  }
+  assert.equal(answers.size, 1, `the answer depended on the repository or the row order: ${[...answers].join(', ')}`);
+  return [...answers][0]!;
+}
+
+type ClosingRow = { provider_key: string; idempotency_key: string; snapshot_at: string; bookmaker_key: string | null; over_odds: number | null; under_odds: number | null };
+
+/** A stand-in for PostgREST that filters by book, sorts by time only, and serves one range at a time. */
+async function closingFromDatabase(rows: ClosingRow[], bookmakerKey?: string | null, error: { message: string } | null = null) {
+  const calls: string[] = [];
+  const filters: string[] = [];
+  let seen = rows;
+  const query = {
+    select: () => query,
+    eq: (column: string, value: string) => {
+      filters.push(`${column}=${value}`);
+      if (column === 'bookmaker_key') seen = seen.filter((row) => row.bookmaker_key === value);
+      return query;
+    },
+    is: (column: string) => {
+      filters.push(`${column} is null`);
+      if (column === 'bookmaker_key') seen = seen.filter((row) => row.bookmaker_key === null);
+      return query;
+    },
+    lte: (column: string, value: string) => {
+      filters.push(`${column}<=${value}`);
+      seen = seen.filter((row) => row.snapshot_at <= value);
+      return query;
+    },
+    order: () => query,
+    range: async (from: number, to: number) => {
+      calls.push(`${from}-${to}`);
+      const sorted = [...seen].sort((a, b) => (a.snapshot_at < b.snapshot_at ? 1 : a.snapshot_at > b.snapshot_at ? -1 : 0));
+      return { data: error ? null : sorted.slice(from, to + 1), error };
+    },
+  };
+  const client = { from: (table: string) => { filters.push(table); seen = rows; return query; } };
+  const repository = Object.assign(Object.create(DatabaseProviderOfferRepository.prototype), { client }) as DatabaseProviderOfferRepository;
+  const row = await repository.findClosingLine({ ...CLOSE_CRITERIA, ...(bookmakerKey === undefined ? {} : { bookmakerKey }) });
+  return { row, calls, filters };
+}
+
+test('the closing price is the live price, never the opening price sent at the same time', async () => {
+  assert.equal(await closingKey([{ key: 'a:open', over: 150, opening: true }, { key: 'z' }], 'pinnacle'), 'z');
+  assert.equal(await closingKey([{ key: 'a:open', over: 150, opening: true }, { key: 'z' }]), 'z');
+});
+
+test('an opening price that is newer than the last live price is still not the closing price', async () => {
+  assert.equal(await closingKey([{ key: 'live', at: '20:00' }, { key: 'x:open', at: '22:55', opening: true }]), 'live');
+});
+
+test('there is no closing price when only opening prices exist', async () => {
+  assert.equal(await closingKey([{ key: 'x:open', at: '20:00', opening: true }, { key: 'y:open', opening: true }]), null);
+});
+
+test('a live price that is also the first one seen can be the closing price', async () => {
+  assert.equal(await closingKey([{ key: 'first', opening: true }]), 'first');
+});
+
+test('the opening rule is for SGO only: other providers are chosen as before', async () => {
+  assert.equal(await closingKey([{ key: 'odds-api:evt:open', provider: 'odds-api', opening: true }]), 'odds-api:evt:open');
+});
+
+test('prices at the same time are chosen by the written order', async () => {
+  // Each winner's key sorts last, so only the named rule can choose it.
+  assert.equal(await closingKey([{ key: 'a', at: '22:50' }, { key: 'z', at: '22:55' }]), 'z', 'the latest time');
+  for (const over of [null, 0, 50]) {
+    assert.equal(await closingKey([{ key: 'a', over, book: null }, { key: 'z' }]), 'z', 'both sides priced');
+  }
+  assert.equal(await closingKey([{ key: 'a:close', book: null }, { key: 'z' }]), 'z', 'a live price');
+  assert.equal(await closingKey([{ key: 'a' }, { key: 'z', book: null }]), 'z', 'the consensus price');
+  assert.equal(await closingKey([{ key: 'b' }, { key: 'a' }, { key: 'c' }]), 'a', 'the key');
+  assert.equal(pickClosingOffer([]), null);
+});
+
+test('the database lookup reads on until the closing price is certain, and no further', async () => {
+  const row = (key: string, minute: number): ClosingRow => ({
+    provider_key: 'sgo', idempotency_key: key, snapshot_at: new Date(Date.parse(START) - minute * 60_000).toISOString(),
+    bookmaker_key: 'pinnacle', over_odds: -110, under_odds: -110,
+  });
+  const openings = Array.from({ length: 450 }, (_, index) => row(`${index}:open`, 5 + index));
+  const deep = await closingFromDatabase([...openings, row('live', 600), row('older', 700)]);
+  assert.equal(deep.row?.idempotency_key, 'live');
+  assert.deepEqual(deep.calls, ['0-199', '200-399', '400-599']);
+
+  // 250 prices at one time: the winner by key is on the second page.
+  const tie = [...Array.from({ length: 249 }, (_, index) => row(`b${index}`, 5)), row('a', 5), ...Array.from({ length: 300 }, (_, index) => row(`old${index}`, 9))];
+  const tied = await closingFromDatabase(tie);
+  assert.equal(tied.row?.idempotency_key, 'a');
+  assert.deepEqual(tied.calls, ['0-199', '200-399']);
+
+  const quick = await closingFromDatabase([row('now', 5), ...Array.from({ length: 900 }, (_, index) => row(`old${index}`, 9))], 'pinnacle');
+  assert.deepEqual(quick.calls, ['0-199']);
+  assert.deepEqual(quick.filters, [
+    'provider_offer_history', 'provider_event_id=evt', 'provider_market_key=points', `snapshot_at<=${START}`,
+    'provider_participant_id=p1', 'bookmaker_key=pinnacle',
+  ]);
+  assert.ok((await closingFromDatabase([], null)).filters.includes('bookmaker_key is null'));
+  await assert.rejects(closingFromDatabase([], undefined, { message: 'timeout' }), /Failed to find closing line: timeout/);
+});
+
+test('the closing marker never marks an opening price', async () => {
+  const marked = async (prices: StoredPrice[]) => {
+    const memory = new InMemoryProviderOfferRepository();
+    for (const price of prices) await memory.upsertBatch([priceRow(price)]);
+    await memory.markClosingLines([{ providerEventId: 'evt', commenceTime: START }], START, { includeBookmakerKey: true });
+    const inMemory = (await memory.listAll()).filter((row) => row.is_closing).map((row) => row.idempotency_key);
+
+    const updates: string[] = [];
+    const rows = prices.map(priceRow).map((row) => ({
+      snapshot_id: row.idempotencyKey, provider_key: row.providerKey, provider_market_key: 'points', provider_participant_id: 'p1',
+      bookmaker_key: row.bookmakerKey, snapshot_at: row.snapshotAt, is_closing: false, identity_key: 'id', idempotency_key: row.idempotencyKey,
+    }));
+    const client = {
+      from: (table: string) => {
+        const query: Record<string, unknown> = {};
+        const chain = (column?: string, value?: unknown) => {
+          if (table === 'provider_offer_history' && updating && /idempotency_key/.test(String(column))) updates.push(...[value].flat().map(String));
+          return query;
+        };
+        let updating = false;
+        for (const name of ['select', 'eq', 'in', 'gte', 'lt', 'lte', 'order', 'limit']) query[name] = chain;
+        query['update'] = () => { updating = true; return query; };
+        query['then'] = (resolve: (value: unknown) => unknown) => resolve({ data: updating ? [] : rows, error: null, count: 1 });
+        return query;
+      },
+    };
+    const repository = Object.assign(Object.create(DatabaseProviderOfferRepository.prototype), { client }) as DatabaseProviderOfferRepository;
+    await repository.markClosingLines([{ providerEventId: 'evt', commenceTime: START }], START, { includeBookmakerKey: true });
+    assert.deepEqual([...new Set(updates)].sort(), [...inMemory].sort(), 'both repositories mark the same rows');
+    return inMemory;
+  };
+  assert.deepEqual(await marked([{ key: 'a:open', opening: true }, { key: 'z' }]), ['z']);
+  assert.deepEqual(await marked([{ key: 'z' }, { key: 'a:open', opening: true }]), ['z']);
+  assert.deepEqual(await marked([{ key: 'b' }, { key: 'a' }]), ['a']);
+  assert.deepEqual(await marked([{ key: 'a:open', opening: true }]), []);
+});
+
+// ── WORK-2026121528: history can be thinned without touching the current offers ──
+
+type Call = { table: string; steps: Array<[string, ...unknown[]]> };
+
+/** Records every query. `reply` answers it once it is awaited. */
+function recordingRepository(reply: (call: Call) => unknown[] | Record<string, unknown> | null, error: { message: string } | null = null) {
+  const calls: Call[] = [];
+  // Every row sent to the database counts as new.
+  const written = (call: Call) => (call.steps.find(([step]) => step === 'upsert')?.[1] as unknown[] | undefined)?.length ?? null;
+  const client = {
+    from(table: string) {
+      const call: Call = { table, steps: [] };
+      calls.push(call);
+      const chain: object = new Proxy({}, {
+        get(_target, name: string) {
+          if (name === 'then') {
+            return (resolve: (value: unknown) => void) => resolve(error ? { data: null, error } : { data: reply(call), error: null, count: written(call) });
+          }
+          return (...args: unknown[]) => { call.steps.push([name, ...args]); return chain; };
+        },
+      });
+      return chain;
+    },
+  };
+  const repository = Object.create(DatabaseProviderOfferRepository.prototype) as DatabaseProviderOfferRepository;
+  (repository as unknown as { client: unknown }).client = client;
+  const step = (call: Call, name: string) => call.steps.filter(([step]) => step === name).map(([, ...args]) => args);
+  return { repository, calls, step };
+}
+
+const thinOffer = (market: string, type = ''): ProviderOfferUpsertInput => ({
+  providerKey: 'sgo', providerEventId: 'e1', providerMarketKey: market, providerParticipantId: null, sportKey: 'NBA',
+  line: 1.5, overOdds: -110, underOdds: -110, devigMode: 'PAIRED', isOpening: false, isClosing: false,
+  snapshotAt: '2026-12-15T12:00:00.000Z', idempotencyKey: `sgo:e1:${market}${type}`, bookmakerKey: 'fanduel',
+});
+
+test('upsertBatch leaves a row out of history but still updates its current offer', async () => {
+  const { repository, calls, step } = recordingRepository(() => []);
+  const result = await repository.upsertBatch([thinOffer('a'), thinOffer('b'), thinOffer('c', ':open')], {
+    saveToHistory: (offer) => offer.providerMarketKey === 'a',
+  });
+  assert.deepEqual(result, { insertedCount: 1, updatedCount: 2, totalProcessed: 3, historyCount: 1 });
+  const written = (table: string) => calls.filter((call) => call.table === table)
+    .flatMap((call) => step(call, 'upsert')).flatMap(([rows]) => rows as Array<Record<string, unknown>>)
+    .map((row) => row['provider_market_key']);
+  assert.deepEqual(written('provider_offer_history'), ['a']);
+  assert.deepEqual(written('provider_offer_current'), ['a', 'b']);
+  // The count covers only the rows it sent to history, and no row is read first.
+  assert.deepEqual(calls.map((call) => call.steps.map(([name]) => name)), [['upsert'], ['upsert']]);
+});
+
+test('upsertBatch reads and writes no history when every row is left out', async () => {
+  const { repository, calls } = recordingRepository(() => []);
+  assert.equal((await repository.upsertBatch([thinOffer('a')], { saveToHistory: () => false })).historyCount, 0);
+  assert.deepEqual(calls.map((call) => call.table), ['provider_offer_current']);
+});
+
+test('listSavedOffers reads past the 1000-row limit, within the window and the events asked for', async () => {
+  const row = { provider_event_id: 'e1', provider_market_key: 'm', provider_participant_id: null, bookmaker_key: 'b', line: 1, over_odds: 2, under_odds: 3, idempotency_key: 'k' };
+  const { repository, calls, step } = recordingRepository((call) => Array.from({ length: step(call, 'range')[0]![0] === 0 ? 1000 : 3 }, () => row));
+  const lines = await repository.listSavedOffers({ providerKey: 'sgo', providerEventIds: ['e1'], snapshotAtOrAfter: '2026-12-15T12:00:00.000Z' });
+  assert.equal(lines.length, 1003);
+  assert.deepEqual(lines[0], { providerEventId: 'e1', providerMarketKey: 'm', providerParticipantId: null, bookmakerKey: 'b', line: 1, overOdds: 2, underOdds: 3, idempotencyKey: 'k' });
+  assert.deepEqual(calls.map((call) => step(call, 'range')[0]), [[0, 999], [1000, 1999]]);
+  for (const call of calls) {
+    assert.equal(call.table, 'provider_offer_history');
+    assert.deepEqual(step(call, 'gte'), [['snapshot_at', '2026-12-15T12:00:00.000Z']]);
+    assert.deepEqual(step(call, 'in'), [['provider_event_id', ['e1']]]);
+    assert.equal(step(call, 'order').length, 2, 'pages need a fixed order');
+  }
+});
+
+test('saveSkippedOffers copies every page of current offers in the window, with their own time', async () => {
+  const row = (index: number) => ({ identity_key: `i${index}`, updated_at: 'now', id: `id${index}`, snapshot_at: '2026-12-15T12:05:00.000Z', idempotency_key: `k${index}`, over_odds: -105 });
+  const { repository, calls, step } = recordingRepository((call) => {
+    if (call.table !== 'provider_offer_current') return [];
+    return step(call, 'range')[0]![0] === 0 ? Array.from({ length: 500 }, (_, index) => row(index)) : [row(500)];
+  });
+  const saved = await repository.saveSkippedOffers({ providerKey: 'sgo', providerEventId: 'e1', snapshotAtOrAfter: 'A', snapshotAtOrBefore: 'B' });
+  assert.deepEqual(saved, { saved: 501, tooOld: 0 });
+  const reads = calls.filter((call) => call.table === 'provider_offer_current');
+  assert.equal(reads.length, 2);
+  for (const call of reads) {
+    assert.deepEqual(step(call, 'eq'), [['provider_key', 'sgo'], ['provider_event_id', 'e1']]);
+    assert.deepEqual([step(call, 'gte'), step(call, 'lte')], [[['snapshot_at', 'A']], [['snapshot_at', 'B']]]);
+  }
+  const writes = calls.filter((call) => call.table === 'provider_offer_history').flatMap((call) => step(call, 'upsert'));
+  assert.equal(writes.length, 2);
+  assert.deepEqual((writes[1]![0] as unknown[])[0], { id: 'id500', snapshot_at: '2026-12-15T12:05:00.000Z', idempotency_key: 'k500', over_odds: -105 });
+  assert.deepEqual(writes[1]![1], { onConflict: 'snapshot_at,idempotency_key', ignoreDuplicates: true });
+});
+
+test('saveSkippedOffers leaves out only the days history no longer keeps, and still raises other errors', async () => {
+  const row = (key: string, day: string) => ({ identity_key: key, updated_at: 'now', snapshot_at: `2026-12-${day}T23:30:00+00:00`, idempotency_key: key });
+  const rows = [row('a', '01'), row('b', '09'), row('c', '01'), row('d', '10')];
+  for (const [kept, broken] of [['2026-12-05', false], ['2026-12-05', true], ['2026-12-31', false]] as const) {
+    const written: string[] = [];
+    const { repository } = recordingRepository((call) => call.table === 'provider_offer_current' ? rows : []);
+    const client = (repository as unknown as { client: { from(table: string): unknown } }).client;
+    const from = client.from.bind(client);
+    client.from = (table) => table !== 'provider_offer_history' ? from(table) : {
+      upsert: async (batch: Array<{ snapshot_at: string; idempotency_key: string }>) => {
+        if (batch.some((item) => item.snapshot_at < kept)) return { error: { message: 'no partition of relation "provider_offer_history" found for row' } };
+        if (broken) return { error: { message: 'down' } };
+        written.push(...batch.map((item) => item.idempotency_key));
+        return { error: null };
+      },
+    };
+    const copy = repository.saveSkippedOffers({ providerKey: 'sgo', providerEventId: 'e1', snapshotAtOrAfter: 'A', snapshotAtOrBefore: 'B' });
+    if (broken) { await assert.rejects(copy, /down/); continue; }
+    const all = kept === '2026-12-31';
+    assert.deepEqual(await copy, all ? { saved: 0, tooOld: 4 } : { saved: 2, tooOld: 2 });
+    assert.deepEqual(written, all ? [] : ['b', 'd']);
+  }
+});
+
+test('getLatestMergedCycleStatus asks for the newest stored cycle of one league', async () => {
+  const { repository, calls, step } = recordingRepository(() => ({ run_id: 'r' }));
+  assert.equal((await repository.getLatestMergedCycleStatus('sgo', 'NBA'))?.run_id, 'r');
+  assert.deepEqual(step(calls[0]!, 'eq'), [['provider_key', 'sgo'], ['league', 'NBA'], ['stage_status', 'merged']]);
+  assert.deepEqual(step(calls[0]!, 'order'), [['cycle_snapshot_at', { ascending: false }]]);
+});
+
+test('a database error in any of the history calls is raised, never read as no rows', async () => {
+  const { repository } = recordingRepository(() => [], { message: 'down' });
+  const window = { providerKey: 'sgo', providerEventId: 'e1', snapshotAtOrAfter: 'A', snapshotAtOrBefore: 'B' };
+  await assert.rejects(repository.saveSkippedOffers(window), /down/);
+  await assert.rejects(repository.listSavedOffers({ providerKey: 'sgo', providerEventIds: ['e1'], snapshotAtOrAfter: 'A' }), /down/);
+  await assert.rejects(repository.getLatestMergedCycleStatus('sgo', 'NBA'), /down/);
 });

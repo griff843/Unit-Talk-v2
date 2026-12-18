@@ -38,14 +38,28 @@ jobs:
         run: pnpm exec tsx --test scripts/ci/ingestor-alert-wiring.test.ts
 
       - name: Run one alerting pass
-        run: pnpm ingestor:alert-check -- --run-alerting-pass
+        # WORK-2026121520: line-movement posts are off unless the repository
+        # variable UNIT_TALK_LINE_ALERTS_LIVE is exactly 'true'. Until then the
+        # pass runs and records its run, but saves no move. Decided here rather
+        # than in a workflow expression, because `==` there ignores case. The
+        # freshness alarms below are a separate job and stay live. Before
+        # switching this on, read "Turning line-movement alerts on" in
+        # INGESTOR_RUNTIME_SUPERVISION.md.
+        run: |
+          if [ "${LINE_ALERTS_LIVE:-}" = 'true' ]; then
+            export ALERT_DRY_RUN='false'
+          else
+            export ALERT_DRY_RUN='true'
+          fi
+          echo "line-movement alerts: ALERT_DRY_RUN=$ALERT_DRY_RUN"
+          pnpm ingestor:alert-check -- --run-alerting-pass
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           ALERT_AGENT_ENABLED: 'true'
-          ALERT_DRY_RUN: 'false'
+          LINE_ALERTS_LIVE: ${{ vars.UNIT_TALK_LINE_ALERTS_LIVE }}
           SYSTEM_PICKS_ENABLED: 'false'
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           UNIT_TALK_DISCORD_TARGET_MAP: ${{ secrets.UNIT_TALK_DISCORD_TARGET_MAP }}
@@ -93,6 +107,10 @@ jobs:
           # as PARKED (annotated, not paged); fresh data while parked is
           # CRITICAL; the alert-system checks are never relabelled.
           PROVIDER_INGESTION_POSTURE: ${{ vars.PROVIDER_INGESTION_POSTURE }}
+          # WORK-2026121520: only the results check is skipped, and only while
+          # data-only mode is on with results off. Odds checks never change.
+          UNIT_TALK_SGO_INGESTION_ENABLED: ${{ vars.UNIT_TALK_SGO_INGESTION_ENABLED }}
+          UNIT_TALK_SGO_RESULTS_ENABLED: ${{ vars.UNIT_TALK_SGO_RESULTS_ENABLED }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           UNIT_TALK_DISCORD_TARGET_MAP: ${{ secrets.UNIT_TALK_DISCORD_TARGET_MAP }}

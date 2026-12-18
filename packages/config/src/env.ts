@@ -69,6 +69,8 @@ export interface AppEnv {
   UNIT_TALK_SGO_BUDGET_HEADROOM?: string | undefined;
   UNIT_TALK_SGO_STOP_FRACTION?: string | undefined;
   UNIT_TALK_SGO_STOP_CLEAR_ID?: string | undefined;
+  UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES?: string | undefined;
+  UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES?: string | undefined;
   /** History retention drops partitions. Runs only when exactly 'true'. */
   UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED?: string | undefined;
   INGESTOR_ALERT_OFFERS_THRESHOLD_MINUTES?: string | undefined;
@@ -94,6 +96,8 @@ export interface AppEnv {
   UNIT_TALK_INGESTOR_RUNTIME_MODE?: string | undefined;
   UNIT_TALK_API_RUNTIME_MODE?: string | undefined;
   UNIT_TALK_WORKER_RUNTIME_MODE?: string | undefined;
+  /** Cards on official picks. On only when exactly 'true'. */
+  UNIT_TALK_PICK_CARDS_ENABLED?: string | undefined;
   UNIT_TALK_DISCORD_BOT_RUNTIME_MODE?: string | undefined;
   UNIT_TALK_ALERT_AGENT_RUNTIME_MODE?: string | undefined;
   UNIT_TALK_GIT_SHA?: string | undefined;
@@ -274,6 +278,8 @@ export function loadEnvironment(rootDir = process.cwd()): AppEnv {
     UNIT_TALK_SGO_BUDGET_HEADROOM: optionalEnv('UNIT_TALK_SGO_BUDGET_HEADROOM', merged),
     UNIT_TALK_SGO_STOP_FRACTION: optionalEnv('UNIT_TALK_SGO_STOP_FRACTION', merged),
     UNIT_TALK_SGO_STOP_CLEAR_ID: optionalEnv('UNIT_TALK_SGO_STOP_CLEAR_ID', merged),
+    UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES: optionalEnv('UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES', merged),
+    UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES: optionalEnv('UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES', merged),
     UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED: optionalEnv('UNIT_TALK_INGESTOR_HISTORY_RETENTION_ENABLED', merged),
     INGESTOR_ALERT_OFFERS_THRESHOLD_MINUTES: optionalEnv('INGESTOR_ALERT_OFFERS_THRESHOLD_MINUTES', merged),
     INGESTOR_ALERT_RESULTS_THRESHOLD_MINUTES: optionalEnv('INGESTOR_ALERT_RESULTS_THRESHOLD_MINUTES', merged),
@@ -304,6 +310,7 @@ export function loadEnvironment(rootDir = process.cwd()): AppEnv {
     UNIT_TALK_INGESTOR_RUNTIME_MODE: optionalEnv('UNIT_TALK_INGESTOR_RUNTIME_MODE', merged),
     UNIT_TALK_API_RUNTIME_MODE: optionalEnv('UNIT_TALK_API_RUNTIME_MODE', merged),
     UNIT_TALK_WORKER_RUNTIME_MODE: optionalEnv('UNIT_TALK_WORKER_RUNTIME_MODE', merged),
+    UNIT_TALK_PICK_CARDS_ENABLED: optionalEnv('UNIT_TALK_PICK_CARDS_ENABLED', merged),
     UNIT_TALK_DISCORD_BOT_RUNTIME_MODE: optionalEnv(
       'UNIT_TALK_DISCORD_BOT_RUNTIME_MODE',
       merged,

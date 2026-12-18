@@ -6,7 +6,9 @@ Read this before touching any code. Estimated time: 10 minutes.
 
 ## Mission
 
-Unit Talk V2 is a **contract-first, fail-closed sports-betting pick pipeline**. It accepts picks from users, scores and promotes qualified picks, routes them to Discord, grades settled bets against game results, and provides an operator dashboard.
+Unit Talk is a **human-led sports intelligence business**: cappers publish picks, and Unit Talk keeps watching each one and tells members what changed. The founder direction is in `docs/mission/intent.md`.
+
+Unit Talk V2, the software, is a **contract-first, fail-closed sports-betting pick pipeline**. It accepts picks from users, scores and promotes qualified picks, routes them to Discord, grades settled bets against game results, and provides an operator dashboard.
 
 Claude Code is the execution orchestrator: discover the work from the live mission, current code, runtime and database evidence (`docs/mission/`), run safe work in parallel in isolated lanes, and merge only through the tier, review and approval controls. Linear is workflow intent, not the authoritative priority queue. Keep execution truth mechanical rather than narrative.
 
@@ -15,9 +17,9 @@ Claude Code is the execution orchestrator: discover the work from the live missi
 ## Where to Look First (read in this order)
 
 1. **`CLAUDE.md`** — root invariants, commands, tier policy, skill table. Read this first, every session.
-   Then the mission set it imports: `docs/mission/intent.md` (Griff-owned intent, including the 2026-10-13 quantity-first current intent), `docs/mission/spec.md`, and `docs/mission/plan.md` (live state, rebuilt from runtime evidence).
+   Then the mission set it imports: `docs/mission/intent.md` (Griff-owned intent; start with "Founder direction — 2026-12-16"), `docs/mission/spec.md`, and `docs/mission/plan.md` (the one roadmap: order of work, owners and open decisions).
 2. **`docs/CODEBASE_GUIDE.md`** — monorepo structure, package DAG, tech stack, DB schema facts.
-3. **`docs/05_operations/EXECUTION_MAP.md`** — master phase map, what is shipped, what is next.
+3. **`docs/03_product/COMMERCIAL_FEATURE_LEDGER.md`** — what is built, tested, deployed and accepted.
 4. **Relevant skill** — see Skills Quick-Reference below. Invoke before touching the relevant subsystem.
 5. **`docs/05_operations/docs_authority_map.md`** — ranked doc authority; resolves conflicts between docs.
 
@@ -29,7 +31,8 @@ Run these steps at the start of every fresh session, in order.
 
 ```bash
 # 1. Sync local main with remote (stale local state = false premises)
-git fetch origin && git pull --ff-only origin main
+#    `main` itself is synced only through `pnpm ops:merge-wrapper`; a raw pull bypasses the merge lock
+git fetch origin && git status -sb
 
 # 2. Check active lanes — know what is in flight before starting anything
 ls docs/06_status/lanes/*.json | xargs grep -l '"status": "in_progress"'
@@ -133,9 +136,11 @@ PR title, body, and commit messages must not mention other `UTV2-###` IDs. Write
 
 | Tier | Verification required | Proof | Merge authority |
 |------|-----------------------|-------|-----------------|
-| T1 | type-check + test + test:db + runtime proof | Evidence bundle v1, SHA-tied | PM `t1-approved` label |
-| T2 | type-check + test + issue-specific checks | Diff summary + verification log | Orchestrator on green |
-| T3 | type-check + test | Green CI on merge SHA | Orchestrator on green |
+| T1 | type-check + test + test:db + runtime proof | Evidence bundle v1, SHA-tied | `t1-approved` label **and** a `pm-verdict/v1` APPROVED comment |
+| T2 | type-check + test + issue-specific checks | Diff summary + verification log | PR review approval, `pm-verdict/v1`, or `executor-result/v1` |
+| T3 | type-check + test | Green CI on merge SHA | Green CI and a valid executor result |
+
+`.github/workflows/merge-gate.yml` decides this. If the table differs, the workflow is right.
 
 `pnpm verify:quick` is sufficient for pre-commit checks. `pnpm verify` is required before merge. `pnpm test:db` is required for T1 only.
 
@@ -147,7 +152,10 @@ PR title, body, and commit messages must not mention other `UTV2-###` IDs. Write
 |----------|---------|
 | `CLAUDE.md` | Mission, commands, invariants, tier policy, skills list |
 | `docs/CODEBASE_GUIDE.md` | Monorepo layout, package DAG, tech stack, DB schema facts |
-| `docs/05_operations/EXECUTION_MAP.md` | Master phase map (phases 1–8), what is shipped, what is next |
+| `docs/mission/plan.md` | The one roadmap: what is next, who owns it, what Griff must decide |
+| `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` | What is built, tested, deployed and accepted; comparison with competitors |
+| `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` | Tiers, entitlements and customer promises |
+| `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` | Purchase, trial, expiry, roles, refunds and referrals |
 | `docs/05_operations/MODELING_SEQUENCE.md` | Elite-core / human-like-core modeling sequence |
 | `docs/05_operations/WORKFLOW_SPEC.md` | Three-lane workflow spec |
 | `docs/05_operations/EXECUTION_TRUTH_MODEL.md` | Full truth hierarchy; resolves "what is real" disputes |

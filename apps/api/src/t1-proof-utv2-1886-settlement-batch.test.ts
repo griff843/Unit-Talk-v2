@@ -357,6 +357,7 @@ test('UTV2-1605: real grading run persists the live input-freshness read', { ski
     ...repositories,
     gradeResults: {
       insert: (input) => repositories.gradeResults.insert(input),
+      insertMany: (inputs) => repositories.gradeResults.insertMany(inputs),
       findResult: (criteria) => repositories.gradeResults.findResult(criteria),
       listByEvent: (eventId) => repositories.gradeResults.listByEvent(eventId),
       findLatestSourcedAt: async () => {
@@ -399,4 +400,301 @@ test('UTV2-1605: real grading run persists the live input-freshness read', { ski
   assert.equal(details['error_count'], 0);
   assert.equal(details['newest_game_result_sourced_at'], observedTimestamp);
   assert.equal(details['freshness_threshold_ms'], 6 * 60 * 60 * 1000);
+});
+
+// WORK-2026121511: grading finds the right game and the right market, on real Postgres.
+
+async function saveProofPick(input: {
+  market: string;
+  selection: string;
+  line: number | null;
+  lifecycleState: CanonicalPick['lifecycleState'];
+  metadata: Record<string, unknown>;
+}): Promise<string> {
+  const now = new Date().toISOString();
+  const submissionId = randomUUID();
+  const shared = {
+    source: 'smart-form' as const,
+    market: input.market,
+    selection: input.selection,
+    ...(input.line === null ? {} : { line: input.line }),
+    odds: -110,
+    stakeUnits: 1,
+    confidence: 60,
+    metadata: { proofRun: RUN_ID, ...input.metadata },
+  };
+  await repositories.submissions.saveSubmission({ id: submissionId, payload: shared, receivedAt: now });
+  const pick: CanonicalPick = {
+    ...shared,
+    id: randomUUID(),
+    submissionId,
+    submittedBy: `grading-proof-${RUN_ID}`,
+    approvalStatus: 'approved',
+    promotionStatus: 'not_eligible',
+    lifecycleState: input.lifecycleState,
+    createdAt: now,
+  };
+  await repositories.picks.savePick(pick);
+  return pick.id;
+}
+
+/** Two invented teams and a player, a finished 107-106 game per date, and one posted pick. */
+async function seedPostedPick(input: {
+  label: string;
+  dates: string[];
+  bet?: { market: string; selection: string; line: number | null; onPlayer?: boolean };
+  metadata?: Record<string, unknown>;
+}) {
+  const key = `${input.label}-${RUN_ID}`;
+  const add = async (name: string, participantType: 'team' | 'player') =>
+    (
+      await repositories.participants.upsertByExternalId({
+        externalId: `GRADING-PROOF-${name}-${key}`,
+        displayName: `Proof ${name} ${key}`,
+        participantType,
+        sport: 'NBA',
+        league: 'NBA',
+        metadata: {},
+      })
+    ).id;
+  const home = await add('HOME', 'team');
+  const away = await add('AWAY', 'team');
+  const player = await add('PLAYER', 'player');
+  const eventIds: string[] = [];
+  for (const [index, date] of input.dates.entries()) {
+    const event = await repositories.events.upsertByExternalId({
+      externalId: `GRADING-PROOF-${index}-${key}`,
+      sportId: 'NBA',
+      eventName: `Proof City Away ${key} vs. Proof City Home ${key}`,
+      eventDate: date,
+      status: 'completed',
+      metadata: {
+        starts_at: `${date}T23:30:00.000Z`,
+        source: 'sgo',
+        providerKey: 'sgo',
+        ingestionSource: 'ingestor.cycle',
+        ingestionCycleRunId: `grading-proof-${RUN_ID}`,
+      },
+    });
+    eventIds.push(event.id);
+    for (const [participantId, role] of [
+      [home, 'home'],
+      [away, 'away'],
+      [player, 'competitor'],
+    ] as const) {
+      await repositories.eventParticipants.upsert({ eventId: event.id, participantId, role });
+    }
+    for (const [participantId, marketKey, actualValue] of [
+      [null, 'game_total_ou', 213],
+      [home, 'game_moneyline_win', 1],
+      [away, 'game_moneyline_win', 0],
+      [player, 'player_3pm_ou', 4],
+    ] as const) {
+      await repositories.gradeResults.insert({
+        eventId: event.id,
+        participantId,
+        marketKey,
+        actualValue,
+        source: 'sgo',
+        sourcedAt: `${date}T23:59:00.000Z`,
+      });
+    }
+  }
+  const bet = input.bet ?? { market: 'game_total_ou', selection: 'Over 212.5', line: 212.5 };
+  const pickId = await saveProofPick({
+    ...bet,
+    lifecycleState: 'posted',
+    metadata: {
+      sport: 'NBA',
+      date: input.dates[0],
+      eventName: `Away ${key} @ Home ${key}`,
+      ...(bet.market.includes('moneyline') ? { teamId: home } : {}),
+      ...(bet.onPlayer ? { playerId: player } : {}),
+      participantResolution: {
+        resolution: 'canonical',
+        sportId: 'NBA',
+        eventId: null,
+        home: { participantId: home, displayName: `Home ${key}` },
+        away: { participantId: away, displayName: `Away ${key}` },
+      },
+      ...input.metadata,
+    },
+  });
+  return { pickId, eventIds };
+}
+
+async function gradeOnly(pickId: string, bundle: RepositoryBundle = repositories) {
+  const { runGradingPass } = await import('./grading-service.js');
+  const result = await runGradingPass(bundle, { restrictToPickIds: new Set([pickId]) });
+  return { result, detail: result.details.find((entry) => entry.pickId === pickId) };
+}
+
+test('WORK-2026121511 live: a pick built from two teams settles on their game that day', { skip: skipReason }, async () => {
+  const { pickId, eventIds } = await seedPostedPick({
+    label: 'teams',
+    dates: ['2026-12-20', '2026-12-22'],
+  });
+  const { result } = await gradeOnly(pickId);
+  assert.equal(result.graded, 1);
+  const settlement = await repositories.settlements.findLatestForPick(pickId);
+  assert.equal(settlement?.result, 'win');
+  const context = (settlement?.payload as { gradingContext?: Record<string, unknown> }).gradingContext;
+  assert.equal(context?.['eventId'], eventIds[0]);
+  assert.equal(context?.['eventMatchedBy'], 'teams_and_date');
+  assert.equal((await repositories.picks.findPickById(pickId))?.status, 'settled');
+});
+
+test('WORK-2026121511 live: two games that day settle nothing', { skip: skipReason }, async () => {
+  const { pickId } = await seedPostedPick({ label: 'double', dates: ['2026-12-20', '2026-12-20'] });
+  const { detail } = await gradeOnly(pickId);
+  assert.equal(detail?.reason, 'event_match_ambiguous');
+  assert.equal(await repositories.settlements.findLatestForPick(pickId), null);
+  assert.equal((await repositories.picks.findPickById(pickId))?.status, 'posted');
+});
+
+test('WORK-2026121511 live: a threes prop settles, and a first-half moneyline is held', { skip: skipReason }, async () => {
+  const threes = await seedPostedPick({
+    label: 'threes',
+    dates: ['2026-12-20'],
+    bet: { market: 'threes-all-game-ou', selection: 'Over 3.5', line: 3.5, onPlayer: true },
+  });
+  const graded = await gradeOnly(threes.pickId);
+  assert.equal(graded.detail?.outcome, 'graded', JSON.stringify(graded.detail));
+  assert.equal((await repositories.settlements.findLatestForPick(threes.pickId))?.result, 'win');
+
+  const half = await seedPostedPick({
+    label: 'half',
+    dates: ['2026-12-20'],
+    bet: { market: '1h_moneyline', selection: 'Home', line: null },
+  });
+  const held = await gradeOnly(half.pickId);
+  assert.equal(held.detail?.outcome, 'skipped');
+  assert.equal(await repositories.settlements.findLatestForPick(half.pickId), null);
+});
+
+// WORK-2026121529: the result and the status are saved together, on real Postgres.
+
+async function settlementsOf(pickId: string) {
+  return repositories.settlements.listByPick(pickId);
+}
+
+/** The real repositories, with one change made just before grading saves its result. */
+function beforeSaving(act: () => Promise<void>): RepositoryBundle {
+  const settlements = Object.create(repositories.settlements) as RepositoryBundle['settlements'];
+  settlements.settlePickAtomic = async (input) => {
+    await act();
+    return repositories.settlements.settlePickAtomic(input);
+  };
+  return { ...repositories, settlements };
+}
+
+const byHand = {
+  status: 'settled' as const,
+  result: 'loss' as const,
+  source: 'operator' as const,
+  confidence: 'confirmed' as const,
+  evidenceRef: `by-hand-${RUN_ID}`,
+  settledBy: 'grading-proof',
+};
+
+test('WORK-2026121529 live: a failed save leaves the pick posted, and the next pass settles it once', { skip: skipReason }, async () => {
+  const { pickId } = await seedPostedPick({ label: 'retry', dates: ['2026-12-20'] });
+  const failed = await gradeOnly(
+    pickId,
+    beforeSaving(async () => {
+      throw new Error('invented outage');
+    }),
+  );
+  assert.equal(failed.detail?.outcome, 'error');
+  assert.equal((await repositories.picks.findPickById(pickId))?.status, 'posted');
+  assert.equal((await settlementsOf(pickId)).length, 0);
+
+  assert.equal((await gradeOnly(pickId)).detail?.outcome, 'graded');
+  await gradeOnly(pickId);
+  const rows = await settlementsOf(pickId);
+  assert.deepEqual(rows.map((row) => [row.source, row.result]), [['grading', 'win']]);
+  const pick = await repositories.picks.findPickById(pickId);
+  assert.equal(pick?.status, 'settled');
+  assert.ok(pick?.settled_at);
+});
+
+test('WORK-2026121529 live: a pick settled by hand first is never overwritten by grading', { skip: skipReason }, async () => {
+  const { recordPickSettlement } = await import('./settlement-service.js');
+  const { pickId } = await seedPostedPick({ label: 'by-hand', dates: ['2026-12-20'] });
+  const { detail } = await gradeOnly(
+    pickId,
+    beforeSaving(async () => {
+      await recordPickSettlement(pickId, byHand, repositories);
+    }),
+  );
+  assert.equal(detail?.outcome, 'skipped');
+  assert.deepEqual((await settlementsOf(pickId)).map((row) => [row.source, row.result]), [['operator', 'loss']]);
+});
+
+test('WORK-2026121529 live: by hand and by grading at the same moment save one result', { skip: skipReason }, async () => {
+  const { recordPickSettlement } = await import('./settlement-service.js');
+  const { pickId } = await seedPostedPick({ label: 'same-moment', dates: ['2026-12-20'] });
+  // Grading is held at its save until the hand settlement starts its own.
+  let byHandDone: Promise<unknown> = Promise.resolve();
+  await gradeOnly(
+    pickId,
+    beforeSaving(async () => {
+      byHandDone = Promise.allSettled([recordPickSettlement(pickId, byHand, repositories)]);
+    }),
+  );
+  await byHandDone;
+  const originals = (await settlementsOf(pickId)).filter((row) => row.corrects_id === null);
+  assert.equal(originals.length, 1);
+  assert.equal((await repositories.picks.findPickById(pickId))?.status, 'settled');
+});
+
+test('WORK-2026121529 live: a stuck pick is repaired once, even when two repairs run together', { skip: skipReason }, async () => {
+  const { recordPickSettlement } = await import('./settlement-service.js');
+  const pickId = await saveProofPick({
+    market: 'game_total_ou',
+    selection: 'Over 212.5',
+    line: 212.5,
+    lifecycleState: 'settled',
+    metadata: { label: 'stuck' },
+  });
+  const repairs = await Promise.allSettled([
+    recordPickSettlement(pickId, byHand, repositories),
+    recordPickSettlement(pickId, byHand, repositories),
+  ]);
+  assert.ok(repairs.some((repair) => repair.status === 'fulfilled'));
+  for (const repair of repairs) {
+    if (repair.status === 'rejected') {
+      assert.equal((repair.reason as { code?: string }).code, 'SETTLEMENT_ALREADY_RECORDED');
+    }
+  }
+  const originals = (await settlementsOf(pickId)).filter((row) => row.corrects_id === null);
+  assert.equal(originals.length, 1);
+  assert.equal(originals[0]?.source, 'operator');
+  const { data, error } = await client
+    .from('audit_log')
+    .select('action')
+    .eq('entity_ref', pickId)
+    .eq('action', 'settlement.repaired');
+  assert.equal(error, null);
+  assert.equal(data.length, 1, 'the repair is audited once');
+});
+
+test('WORK-2026121535 live: a result entered after a manual review is saved once, with its status', { skip: skipReason }, async () => {
+  const { recordPickSettlement } = await import('./settlement-service.js');
+  const { pickId } = await seedPostedPick({ label: 'reviewed', dates: ['2026-12-20'] });
+  const { settlementRecord: review } = await recordPickSettlement(
+    pickId,
+    { ...byHand, status: 'manual_review', result: undefined, confidence: 'pending', reviewReason: 'unclear' },
+    repositories,
+  );
+  const settledAtOnce = await Promise.allSettled([
+    recordPickSettlement(pickId, byHand, repositories),
+    recordPickSettlement(pickId, byHand, repositories),
+  ]);
+  assert.ok(settledAtOnce.some((attempt) => attempt.status === 'fulfilled'));
+  const answers = (await settlementsOf(pickId)).filter((row) => row.corrects_id === review.id);
+  assert.deepEqual(answers.map((row) => [row.status, row.result]), [['settled', 'loss']]);
+  const pick = await repositories.picks.findPickById(pickId);
+  assert.equal(pick?.status, 'settled');
+  assert.ok(pick?.settled_at);
 });

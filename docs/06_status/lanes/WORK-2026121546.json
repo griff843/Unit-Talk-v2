@@ -1,0 +1,50 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121546",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121546-close-work-migration-lanes",
+  "branch": "claude/work-2026121546-close-work-migration-lanes",
+  "base_branch": "main",
+  "commit_sha": "5582ecf027af0bb0cc0ba97281380a299a759387",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1947",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121546.md",
+    "docs/06_status/proof/WORK-2026121546/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121546/evidence.json",
+    "docs/06_status/proof/WORK-2026121546/verification.md",
+    "scripts/ops/proof-schema.test.ts",
+    "scripts/ops/proof-schema.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121546/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121546/evidence.json",
+    "docs/06_status/proof/WORK-2026121546/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-16T14:20:58.026Z",
+  "heartbeat_at": "2026-12-16T15:22:13.644Z",
+  "closed_at": "2026-12-16T15:22:13.644Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121546-close-work-migration-lanes.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-16T15:22:11.568Z",
+      "verdict": "pass",
+      "merge_sha": "5582ecf027af0bb0cc0ba97281380a299a759387",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121546-close-work-migration-lanes",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

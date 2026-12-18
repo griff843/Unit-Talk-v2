@@ -329,3 +329,79 @@ test('an incomplete result is refused rather than guessed, against staging', { s
   );
   assert.equal(halfReport.journeyCompletes, false);
 });
+
+test('WORK-2026121512 live: each team gets a signed margin, and a changed score is recorded once', { skip: skipReason }, async () => {
+  const { RESULT_SCORE_CHANGED_RUN_TYPE, resolveAndInsertResults } = await import(
+    '../../../apps/ingestor/src/results-resolver.js'
+  );
+  const providerEventId = `WORK-2026121512-${RUN_NAMESPACE}`;
+  const event = await repositories.events.upsertByExternalId({
+    externalId: providerEventId,
+    sportId: 'NBA',
+    eventName: `Visitors vs. Hosts ${RUN_NAMESPACE}`,
+    eventDate: '2026-12-20',
+    status: 'completed',
+    metadata: { home_team_external_id: `${providerEventId}-home`, away_team_external_id: `${providerEventId}-away` },
+  });
+  const teams: Record<string, string> = {};
+  for (const role of ['home', 'away'] as const) {
+    const team = await repositories.participants.upsertByExternalId({
+      externalId: `${providerEventId}-${role}`,
+      displayName: `Proof ${role} ${RUN_NAMESPACE}`,
+      participantType: 'team',
+      sport: 'NBA',
+      league: 'NBA',
+      metadata: {},
+    });
+    teams[role] = team.id;
+    await repositories.eventParticipants.upsert({ eventId: event.id, participantId: team.id, role });
+  }
+  const poll = (home: number, away: number, homeId?: string) =>
+    resolveAndInsertResults(
+      [
+        {
+          providerEventId,
+          status: { finalized: true },
+          playerStats: [],
+          resolvedEvent: homeId ? { teams: { home: { teamId: homeId } } } : null,
+          scoredMarkets: (['sp', 'ml'] as const).flatMap((bet) =>
+            ([['home', home], ['away', away]] as const).map(([side, score]) => ({
+              oddId: `points-${side}-game-${bet}-${side}`,
+              baseMarketKey: `points-all-game-${bet}`,
+              providerParticipantId: null,
+              providerSide: side,
+              score,
+              scoringSupported: true,
+            })),
+          ),
+        },
+      ] as unknown as Parameters<typeof resolveAndInsertResults>[0],
+      repositories,
+    );
+  const margins = async () =>
+    Object.fromEntries(
+      (await repositories.gradeResults.listByEvent(event.id))
+        .filter((row) => row.market_key === 'game_spread_margin')
+        .map((row) => [row.participant_id, Number(row.actual_value)]),
+    );
+  const changes = async () =>
+    (await repositories.runs.listByType(RESULT_SCORE_CHANGED_RUN_TYPE, 100)).filter(
+      (run) => (run.details as Record<string, unknown>)['providerEventId'] === providerEventId,
+    );
+  const expected = { [teams['home']!]: 1, [teams['away']!]: -1 };
+
+  // WORK-2026121511: an id the catalog does not have holds every team and game result.
+  const held = await poll(107, 106, `${providerEventId}-renamed`);
+  assert.deepEqual(held.eventsHeldForTeams.map((game) => game.reason), ['unknown_team']);
+  assert.equal((await repositories.gradeResults.listByEvent(event.id)).length, 0);
+
+  await poll(107, 106);
+  await poll(107, 106);
+  assert.deepEqual(await margins(), expected);
+  assert.equal((await changes()).length, 0);
+
+  await poll(107, 109);
+  await poll(107, 109);
+  assert.deepEqual(await margins(), expected, 'the stored result is kept');
+  assert.equal((await changes()).length, 1, 'the change is recorded once, not once per poll');
+});

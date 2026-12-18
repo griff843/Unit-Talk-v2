@@ -76,6 +76,54 @@ export function resolveProviderPayloadArchivePolicy(
   };
 }
 
+// ── Storage limits (WORK-2026121518) ─────────────────────────────────────────
+
+export interface StorageLimits {
+  totalBytes: number;
+  dailyGrowthBytes: number;
+}
+
+export interface StorageLimitsEnv {
+  UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES?: string | undefined;
+  UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES?: string | undefined;
+}
+
+/** A setting may lower this and never raise it. */
+export const MAX_DATABASE_BYTES = 45_000_000_000;
+export const DEFAULT_DAILY_GROWTH_BYTES = 4_000_000_000;
+/** The most the daily setting may be raised to. (PM, 2026-12-15) */
+export const MAX_DAILY_GROWTH_BYTES = 6_000_000_000;
+
+export function resolveStorageLimits(
+  env: StorageLimitsEnv,
+): { limits: StorageLimits; errors: [] } | { limits: null; errors: string[] } {
+  const errors: string[] = [];
+  const bytes = (name: keyof StorageLimitsEnv, fallback: number, ceiling: number) => {
+    const raw = env[name]?.trim();
+    if (!raw) {
+      return fallback;
+    }
+    const parsed = Number(raw);
+    if (!/^[1-9]\d*$/.test(raw) || parsed > ceiling) {
+      errors.push(`${name} must be a positive whole number, at most ${ceiling}`);
+    }
+    return parsed;
+  };
+  const limits = {
+    totalBytes: bytes(
+      'UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES',
+      MAX_DATABASE_BYTES,
+      MAX_DATABASE_BYTES,
+    ),
+    dailyGrowthBytes: bytes(
+      'UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES',
+      DEFAULT_DAILY_GROWTH_BYTES,
+      MAX_DAILY_GROWTH_BYTES,
+    ),
+  };
+  return errors.length > 0 ? { limits: null, errors } : { limits, errors: [] };
+}
+
 // ── SGO usage budget (WORK-2026121119) ───────────────────────────────────────
 
 export interface SgoUsageLimits {

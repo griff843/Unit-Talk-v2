@@ -32,6 +32,8 @@ async function startFakes(t: TestContext) {
     runs: [] as Row[],
     usedToday: 0,
     hangEvents: false,
+    /** null means the function does not exist yet. */
+    databaseBytes: 10_000_000_000 as number | null,
     sgo: () => fakes.calls.filter((call) => call.includes('/sgo/')),
     eventRequests: () => fakes.calls.filter((call) => call.includes('/sgo/v2/events')),
     drops: () => fakes.calls.filter((call) => call.includes(DROP)),
@@ -60,6 +62,11 @@ async function startFakes(t: TestContext) {
       }
       if (url.pathname === '/sgo/v2/events') {
         return fakes.hangEvents ? undefined : send(200, { data: [] });
+      }
+      if (url.pathname === '/rest/v1/rpc/ingest_database_bytes') {
+        return fakes.databaseBytes === null
+          ? send(404, { code: 'PGRST202', message: 'Could not find the function public.ingest_database_bytes' })
+          : send(200, fakes.databaseBytes);
       }
       const single = String(req.headers.accept).includes('vnd.pgrst.object');
       const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
@@ -249,7 +256,7 @@ test('retention step: anything but exactly true, or a stop, or no database, does
   assert.equal(runs, 1);
 });
 
-test('startup refuses without limits, leagues or a database, and sends SGO nothing', async (t) => {
+test('startup refuses without limits, leagues or a database, and sends SGO nothing', { timeout: 120_000 }, async (t) => {
   const fakes = await startFakes(t);
   const cases: Array<[Record<string, string | undefined>, RegExp]> = [
     [{ UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: undefined }, /UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE must be/],
@@ -259,6 +266,8 @@ test('startup refuses without limits, leagues or a database, and sends SGO nothi
     [{ UNIT_TALK_OPS_ALERT_WEBHOOK_URL: undefined }, /UNIT_TALK_OPS_ALERT_WEBHOOK_URL must be set/],
     [{ UNIT_TALK_INGESTOR_LEAGUES: undefined }, /UNIT_TALK_INGESTOR_LEAGUES must be set explicitly/],
     [{ UNIT_TALK_INGESTOR_LEAGUES: '' }, /UNIT_TALK_INGESTOR_LEAGUES must be set explicitly/],
+    [{ UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES: '45000000001' }, /UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES must be/],
+    [{ UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES: '6000000001' }, /UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES must be/],
     [{ SUPABASE_SERVICE_ROLE_KEY: undefined }, /needs database persistence/],
     [{ SGO_API_KEYS: 'a,b,c,d,e', UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '5' }, /SGO keys are configured, more than the enforced/],
   ];
@@ -272,7 +281,9 @@ test('startup refuses without limits, leagues or a database, and sends SGO nothi
   const parked = launch(t, fakes, {
     UNIT_TALK_INGESTOR_AUTORUN: 'false', UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: undefined, UNIT_TALK_INGESTOR_LEAGUES: undefined,
   });
-  assert.equal((await parked.exited).code, 0, parked.output());
+  await until('the switched-off line', () => parked.output().includes('ingestor.parked'), parked.output);
+  await pause(500);
+  assert.equal(parked.child.exitCode, null, `a switched-off ingestor must stay up\n${parked.output()}`);
   assert.deepEqual(fakes.sgo(), []);
 });
 
@@ -295,3 +306,29 @@ test('a second live instance is refused and sends SGO nothing', async (t) => {
   assert.match(second.output(), /single_instance_refused/);
   assert.equal(fakes.sgo().length, sent);
 });
+
+for (const [name, bytes, reason] of [
+  ['the size function does not exist yet', null, 'storage_unreadable'],
+  ['the database is over the limit', 45_000_000_001, 'storage_total'],
+] as const) {
+  test(`storage stop: ${name}: no odds request, one alert, alive and idle, also after a restart`, async (t) => {
+    const fakes = await startFakes(t);
+    fakes.databaseBytes = bytes;
+    const run = launch(t, fakes);
+    const stops = () => fakes.runs.filter((row) => row.run_type === 'ingestor.budget_stop');
+    const alerts = () => fakes.calls.filter((call) => call === 'POST /ops-alert');
+    await until('the stop and its alert', () => stops().length === 1 && alerts().length === 1, run.output);
+    assert.equal(stops()[0]?.details?.reason, reason);
+    const before = lastCycle(run.heartbeat);
+    await until('later idle cycles', () => lastCycle(run.heartbeat) > before + 5, run.output);
+    assert.equal(fakes.sgo().length, 1, 'only the startup key probe');
+    assert.deepEqual(fakes.eventRequests(), []);
+    run.child.kill('SIGKILL');
+    await run.exited;
+    for (const row of fakes.runs) if (row.details?.leaseExpiresAt) row.details.leaseExpiresAt = 0;
+    const again = launch(t, fakes);
+    await until('idle cycles after restart', () => lastCycle(again.heartbeat) > 3, again.output);
+    assert.equal(fakes.sgo().length, 1);
+    assert.equal(stops().length, 1);
+  });
+}

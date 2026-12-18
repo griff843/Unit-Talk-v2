@@ -110,10 +110,32 @@ export async function recordPickSettlement(
   }
 
   if (pick.status === 'posted') {
-    return recordInitialSettlement(pick, request, repositories);
+    const reviews = (await repositories.settlements.listByPick(pick.id)).filter(
+      (record) => record.status === 'manual_review' && record.corrects_id === null,
+    );
+    const review =
+      reviews.find((record) => record.source === request.source) ?? reviews[0];
+    return recordInitialSettlement(
+      pick,
+      request,
+      repositories,
+      'settlement.recorded',
+      review,
+    );
   }
 
   if (pick.status === 'settled') {
+    // WORK-2026121529: a settled pick with no settlement record has nothing to correct.
+    // Its first result is recorded as an original. The source is fixed, so the unique
+    // index on pick and source lets only one of two repairs through.
+    if (!(await repositories.settlements.findLatestForPick(pick.id))) {
+      return recordInitialSettlement(
+        pick,
+        { ...request, source: 'operator' },
+        repositories,
+        'settlement.repaired',
+      );
+    }
     return recordSettlementCorrection(pick, request, repositories);
   }
 
@@ -150,37 +172,52 @@ export async function recordGradedSettlement(
     throw new Error(`Pick not found for graded settlement: ${pickId}`);
   }
 
-  // Allow both 'posted' (normal path) and 'settled' (when atomicClaimForTransition
-  // has already transitioned the pick before this function is called).
-  if (pick.status !== 'posted' && pick.status !== 'settled') {
-    throw new Error(
-      `Pick ${pickId} must be in posted or settled state for graded settlement; found ${pick.status}`,
-    );
+  // WORK-2026121529: only a posted pick is graded. One settled since the pass read it
+  // (by a person or another pass) comes back unchanged, with a null lifecycle event.
+  if (pick.status !== 'posted') {
+    return readExistingSettlement(pick, repositories);
   }
 
   // Resolve CLV context from the grading event directly so CLV uses the same event
   // that grading resolved — not a re-resolved event that could pick a different game
   // due to proximity-only matching (the root cause of null CLV on auto-graded picks).
-  const clvContext = await buildCLVContextFromGradingEvent(
-    gradingContext.eventId,
-    pick,
-    repositories,
-  );
-  const clvOutcome = await computeCLVOutcome(pick, repositories, {
-    ...(clvContext ? { preResolvedContext: clvContext } : {}),
-  });
+  //
+  // WORK-2026121529: the result never waits on this lookup. If it fails, the settlement
+  // says the closing-line value is unavailable and why.
+  let clvOutcome: CLVComputationOutcome | null = null;
+  let clvLookupError: string | null = null;
+  try {
+    const clvContext = await buildCLVContextFromGradingEvent(
+      gradingContext.eventId,
+      pick,
+      repositories,
+    );
+    clvOutcome = await computeCLVOutcome(pick, repositories, {
+      ...(clvContext ? { preResolvedContext: clvContext } : {}),
+    });
+  } catch (err: unknown) {
+    clvLookupError = err instanceof Error ? err.message : String(err);
+  }
   // Non-blocking: audit failure must never break settlement (observability-only path).
-  emitClvFallbackAuditIfNeeded(clvOutcome, pick, repositories.audit).catch(() => undefined);
+  if (clvOutcome) {
+    emitClvFallbackAuditIfNeeded(clvOutcome, pick, repositories.audit).catch(() => undefined);
+  }
   // Non-blocking: snapshot write failure must never break settlement (UTV2-1262).
   // Will be called below after settlementRecord is obtained.
-  const clv = clvOutcome.result;
+  const clv = clvOutcome?.result ?? null;
   const payload: Record<string, unknown> = {
     gradingContext,
     correction: false,
     ...buildPickProvenancePayload(pick),
     ...buildStakeIntegrityPayload(pick.stake_units),
     clv: clv ?? null,
-    ...buildClvDiagnosticPayload(clvOutcome),
+    ...(clvOutcome
+      ? buildClvDiagnosticPayload(clvOutcome)
+      : {
+          clvStatus: 'lookup_failed',
+          clvUnavailableReason: 'lookup_failed',
+          clvSkipReason: `Closing-line lookup failed: ${clvLookupError ?? 'unknown error'}`,
+        }),
   };
 
   if (clv) {
@@ -196,21 +233,74 @@ export async function recordGradedSettlement(
 
   const settledAt = new Date().toISOString();
 
+  const settlementInput = {
+    pickId: pick.id,
+    status: 'settled' as const,
+    result,
+    source: 'grading' as const,
+    confidence: 'confirmed' as const,
+    evidenceRef: `game-result:${gradingContext.gameResultId}`,
+    notes: null,
+    reviewReason: null,
+    settledBy: 'grading-service',
+    settledAt,
+    payload,
+  };
+
+  // WORK-2026121529: the result, the status, the event and the audit row are one
+  // transaction, so a failure leaves the pick `posted` and the next pass retries it.
+  try {
+    const atomic = await repositories.settlements.settlePickAtomic({
+      pickId: pick.id,
+      settlement: settlementInput,
+      lifecycleFromState: 'posted',
+      lifecycleToState: 'settled',
+      lifecycleWriterRole: 'settler',
+      lifecycleReason: 'graded settlement recorded',
+      auditAction: 'settlement.graded',
+      auditActor: 'grading-service',
+      auditPayload: {
+        pickId: pick.id,
+        result,
+        source: 'grading',
+        gradingContext,
+      },
+    });
+    if (!atomic.duplicate) {
+      writeClosingClvSnapshot(
+        pick.id,
+        atomic.settlement.id,
+        clvOutcome?.resolvedClosingLine,
+        repositories.pickOfferSnapshots,
+        repositories.audit,
+        { context: 'graded', pickId: pick.id, settlementRecordId: atomic.settlement.id },
+      ).catch(() => undefined);
+    }
+    return {
+      pickRecord: atomic.pick,
+      settlementRecord: atomic.settlement,
+      lifecycleEvent: atomic.duplicate ? null : atomic.lifecycleEvent,
+      auditRecords: [],
+      finalLifecycleState: atomic.pick.status,
+      downstream: await computeSettlementDownstreamBundle(
+        atomic.pick,
+        repositories.settlements,
+      ),
+    };
+  } catch (err: unknown) {
+    if (!isInMemoryAtomicSettlementFallback(err)) {
+      const current = await repositories.picks.findPickById(pick.id);
+      if (current && current.status !== 'posted') {
+        return readExistingSettlement(current, repositories);
+      }
+      throw err;
+    }
+    // Sequential fallback is only for InMemory mode.
+  }
+
   let settlementRecord: SettlementRecord;
   try {
-    settlementRecord = await repositories.settlements.record({
-      pickId: pick.id,
-      status: 'settled',
-      result,
-      source: 'grading',
-      confidence: 'confirmed',
-      evidenceRef: `game-result:${gradingContext.gameResultId}`,
-      notes: null,
-      reviewReason: null,
-      settledBy: 'grading-service',
-      settledAt,
-      payload,
-    });
+    settlementRecord = await repositories.settlements.record(settlementInput);
   } catch (err: unknown) {
     // Handle unique constraint violation (duplicate settlement for same pick+source).
     // Postgres error code 23505 = unique_violation.
@@ -240,15 +330,12 @@ export async function recordGradedSettlement(
   writeClosingClvSnapshot(
     pick.id,
     settlementRecord.id,
-    clvOutcome.resolvedClosingLine,
+    clvOutcome?.resolvedClosingLine,
     repositories.pickOfferSnapshots,
     repositories.audit,
     { context: 'graded', pickId: pick.id, settlementRecordId: settlementRecord.id },
   ).catch(() => undefined);
 
-  // Use ensurePickLifecycleState instead of transitionPickLifecycle so that
-  // if atomicClaimForTransition already moved the pick to 'settled', we
-  // skip the redundant transition gracefully.
   const transitioned = await ensurePickLifecycleState(
     repositories.picks,
     pick.id,
@@ -290,6 +377,27 @@ export async function recordGradedSettlement(
     auditRecords: [audit],
     finalLifecycleState: updatedPick.status,
     downstream,
+  };
+}
+
+/** The result a pick already has. Never writes, and fails if there is none to return. */
+async function readExistingSettlement(
+  pick: PickRecord,
+  repositories: { settlements: SettlementRepository },
+): Promise<RecordSettlementResult> {
+  const existing = await repositories.settlements.findLatestForPick(pick.id);
+  if (!existing) {
+    throw new Error(
+      `Pick ${pick.id} cannot be graded: it is ${pick.status} and has no settlement record`,
+    );
+  }
+  return {
+    pickRecord: pick,
+    settlementRecord: existing,
+    lifecycleEvent: null,
+    auditRecords: [],
+    finalLifecycleState: pick.status,
+    downstream: await computeSettlementDownstreamBundle(pick, repositories.settlements),
   };
 }
 
@@ -607,11 +715,7 @@ async function recordOperatorEvidenceSettlement(
       // insert. It must NOT be reported as success. The row that exists is not
       // the one this request asked for, so returning it told the operator their
       // grade had persisted when a different grade had.
-      throw new ApiError(
-        409,
-        'SETTLEMENT_ALREADY_RECORDED',
-        `Pick ${pick.id} already carries a settlement for source ${request.source} that this request did not write. Re-read the current settlement and resubmit.`,
-      );
+      throw settlementAlreadyRecorded(pick.id, request.source);
     }
     throw err;
   }
@@ -732,6 +836,18 @@ async function recordManualReview(
   };
 }
 
+/**
+ * The store kept another request's row, so this one saved nothing. Reporting it as a
+ * success would show the operator a result that was never stored and post a second notice.
+ */
+function settlementAlreadyRecorded(pickId: string, source: string): ApiError {
+  return new ApiError(
+    409,
+    'SETTLEMENT_ALREADY_RECORDED',
+    `Pick ${pickId} already carries a settlement for source ${source} that this request did not write. Re-read the current settlement and resubmit.`,
+  );
+}
+
 async function recordInitialSettlement(
   pick: PickRecord,
   request: SettlementRequest,
@@ -745,8 +861,28 @@ async function recordInitialSettlement(
     eventParticipants?: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
   },
+  auditAction: 'settlement.recorded' | 'settlement.repaired' = 'settlement.recorded',
+  /** The manual review this result answers, whoever recorded it. */
+  review?: SettlementRecord,
 ): Promise<RecordSettlementResult> {
   const settledAt = new Date().toISOString();
+  // WORK-2026121535: the result points at the review, so the pick keeps one chain of records.
+  // `settle_pick_atomic` saves nothing when the pick already has an original from the same
+  // source. If the review is that original, the result is saved under the other by-hand
+  // source, and `requestSource` keeps the real one.
+  const source =
+    review?.source !== request.source
+      ? request.source
+      : request.source === 'api'
+        ? 'operator'
+        : 'api';
+  const reviewed = review
+    ? { requestSource: request.source, priorSettlementRecordId: review.id }
+    : {};
+  const lifecycleReason =
+    auditAction === 'settlement.repaired'
+      ? 'missing settlement recorded'
+      : 'settlement recorded';
 
   // CLV computation (fail-open) — same logic as recordGradedSettlement
   let clvOutcome: CLVComputationOutcome | null = null;
@@ -775,6 +911,7 @@ async function recordInitialSettlement(
   const payload: Record<string, unknown> = {
     requestStatus: request.status,
     correction: false,
+    ...reviewed,
     ...buildPickProvenancePayload(pick),
     ...buildStakeIntegrityPayload(pick.stake_units),
     clv: clv ?? null,
@@ -791,7 +928,8 @@ async function recordInitialSettlement(
     pickId: pick.id,
     status: 'settled' as const,
     result: request.result ?? null,
-    source: request.source,
+    source,
+    ...(review ? { correctsId: review.id } : {}),
     confidence: request.confidence,
     evidenceRef: request.evidenceRef,
     notes: request.notes ?? null,
@@ -810,32 +948,21 @@ async function recordInitialSettlement(
       lifecycleFromState: pick.status,
       lifecycleToState: 'settled',
       lifecycleWriterRole: 'settler',
-      lifecycleReason: 'settlement recorded',
-      auditAction: 'settlement.recorded',
+      lifecycleReason,
+      auditAction,
       auditActor: request.settledBy,
       auditPayload: {
         pickId: pick.id,
         result: request.result,
-        source: request.source,
+        source,
+        ...reviewed,
         confidence: request.confidence,
         evidenceRef: request.evidenceRef,
       },
     });
 
     if (atomicResult.duplicate) {
-      const currentPick = atomicResult.pick;
-      const downstream = await computeSettlementDownstreamBundle(
-        currentPick,
-        repositories.settlements,
-      );
-      return {
-        pickRecord: currentPick,
-        settlementRecord: atomicResult.settlement,
-        lifecycleEvent: null,
-        auditRecords: [],
-        finalLifecycleState: currentPick.status,
-        downstream,
-      };
+      throw settlementAlreadyRecorded(pick.id, request.source);
     }
 
     const downstream = await computeSettlementDownstreamBundle(
@@ -853,6 +980,14 @@ async function recordInitialSettlement(
     };
   } catch (err) {
     if (!isInMemoryAtomicSettlementFallback(err)) {
+      // Another request settled the pick while this one waited for it.
+      if (
+        err instanceof Error &&
+        err.message.includes('INVALID_SETTLEMENT_TRANSITION') &&
+        (await repositories.picks.findPickById(pick.id))?.status !== pick.status
+      ) {
+        throw settlementAlreadyRecorded(pick.id, request.source);
+      }
       throw err;
     }
     // Sequential fallback is only for InMemory mode.
@@ -863,33 +998,25 @@ async function recordInitialSettlement(
     settlementRecord = await repositories.settlements.record(settlementInput);
   } catch (err: unknown) {
     if (isDuplicateSettlementError(err)) {
-      const existing = await repositories.settlements.findLatestForPick(pick.id);
-      if (existing) {
-        const currentPick = await repositories.picks.findPickById(pick.id);
-        const downstream = await computeSettlementDownstreamBundle(
-          currentPick ?? pick,
-          repositories.settlements,
-        );
-        return {
-          pickRecord: currentPick ?? pick,
-          settlementRecord: existing,
-          lifecycleEvent: null,
-          auditRecords: [],
-          finalLifecycleState: currentPick?.status ?? pick.status,
-          downstream,
-        };
-      }
+      throw settlementAlreadyRecorded(pick.id, request.source);
     }
     throw err;
   }
 
-  const transitioned = await transitionPickLifecycle(
-    repositories.picks,
-    pick.id,
-    'settled',
-    'settlement recorded',
-    'settler',
-  );
+  const lifecycleEvent =
+    pick.status === 'settled'
+      ? await repositories.picks.saveLifecycleEvent(
+          createLifecycleEvent(pick.id, 'settled', 'settler', lifecycleReason, 'settled'),
+        )
+      : (
+          await transitionPickLifecycle(
+            repositories.picks,
+            pick.id,
+            'settled',
+            lifecycleReason,
+            'settler',
+          )
+        ).lifecycleEvent;
   const updatedPick = await repositories.picks.findPickById(pick.id);
   if (!updatedPick) {
     throw new ApiError(500, 'PICK_NOT_FOUND_AFTER_SETTLEMENT', pick.id);
@@ -904,16 +1031,17 @@ async function recordInitialSettlement(
     entityType: 'settlement_records',
     entityId: settlementRecord.id,
     entityRef: pick.id,
-    action: 'settlement.recorded',
+    action: auditAction,
     actor: request.settledBy,
     payload: {
       pickId: pick.id,
       settlementRecordId: settlementRecord.id,
       result: request.result,
-      source: request.source,
+      source,
+      ...reviewed,
       confidence: request.confidence,
       evidenceRef: request.evidenceRef,
-      settledLifecycleEventId: transitioned.lifecycleEvent.id,
+      settledLifecycleEventId: lifecycleEvent.id,
       downstream,
     },
   });
@@ -921,7 +1049,7 @@ async function recordInitialSettlement(
   return {
     pickRecord: updatedPick,
     settlementRecord,
-    lifecycleEvent: transitioned.lifecycleEvent,
+    lifecycleEvent,
     auditRecords: [audit],
     finalLifecycleState: updatedPick.status,
     downstream,
@@ -1367,6 +1495,13 @@ async function writeClosingClvSnapshot(
   } catch (err: unknown) {
     // Fail-open: log the failure but never propagate — settlement is already committed.
     const message = err instanceof Error ? err.message : String(err);
+    console.error(JSON.stringify({
+      service: 'settlement-service',
+      event: 'closing_evidence_save_failed',
+      pickId,
+      settlementRecordId,
+      error: message,
+    }));
     await audit.record({
       entityType: 'pick_offer_snapshot_write_failure',
       entityId: pickId,

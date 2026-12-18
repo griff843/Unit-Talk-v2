@@ -2,14 +2,15 @@ import {
   buildPresentationPages,
   type PresentationEmbed,
 } from '@unit-talk/domain';
-import type { PickRecord, RepositoryBundle } from '@unit-talk/db';
-import {
-  isHumanCapperDeliveryAuthorized,
-  isTrackOnlyPickMetadata,
-} from '@unit-talk/contracts';
+import type { PickRecord, RepositoryBundle, SettlementRecord } from '@unit-talk/db';
+import { isTrackOnlyPickMetadata } from '@unit-talk/contracts';
 import { recordDistributionReceipt } from './distribution-receipt-service.js';
-import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
-import { filterMemberVisibleDeliveryPicks } from './capper-delivery-authorization.js';
+import {
+  readRecapHolds,
+  recapDeliveryStops,
+  type RecapLeftOutReason,
+} from './human-capper-recap-gate.js';
+import { readReplacedResult } from './settlement-correction.js';
 
 export type RecapPeriod = 'daily' | 'weekly' | 'monthly';
 
@@ -19,25 +20,35 @@ export interface RecapWindow {
   label: string;
 }
 
-export interface RecapTopPlay {
+/** A result a recap can publish. A cancelled bet is shown as a void. */
+export type RecapResult = 'win' | 'loss' | 'push' | 'void';
+
+/** Set when this result replaced an earlier one. */
+interface RecapCorrection {
+  corrected?: boolean;
+  /** The result it replaced, when that was a result too. */
+  previousResult?: RecapResult | null;
+}
+
+export interface RecapTopPlay extends RecapCorrection {
   pickId: string;
   market: string;
   selection: string;
   submittedBy: string;
   stakeUnits: number | null;
   odds: number | null;
-  result: 'win' | 'loss' | 'push';
+  result: RecapResult;
   profitLossUnits: number;
   confidence: number | null;
   sport: string | null;
 }
 
-export interface RecapPickLine {
+export interface RecapPickLine extends RecapCorrection {
   stakeUnits?: number | null;
   odds?: number | null;
   selection: string;
   market: string;
-  result: 'win' | 'loss' | 'push';
+  result: RecapResult;
   profitLossUnits: number | null;
   confidence: number | null;
   sport: string | null;
@@ -53,6 +64,8 @@ export interface RecapSummary {
   wins: number;
   losses: number;
   pushes: number;
+  voids: number;
+  /** Wins-losses-pushes. Voids are counted separately in `voids`. */
   record: string;
   netUnits: number;
   roiPercent: number;
@@ -87,23 +100,15 @@ type RecapComputeRepositories = Pick<
   'settlements' | 'picks' | 'killSwitch' | 'outbox'
 >;
 
-/**
- * UTV2-1923: whether the governed human-cap member-delivery target is stopped.
- *
- * `killSwitch` is optional on the bundle, so its absence has to mean something.
- * It means stopped. A caller that cannot ask whether delivery is permitted has
- * not established that it is, and this is a member-facing publication path.
- */
-async function isHumanDeliveryStopped(
-  repositories: Pick<RepositoryBundle, 'killSwitch'>,
-): Promise<boolean> {
-  // WORK-2026092901: official-picks AND the separate recap control.
-  return isHumanCapperRecapStopped(repositories);
-}
+/** How many settled picks a recap left out, by reason. */
+export type RecapLeftOut = Partial<Record<RecapLeftOutReason, number>>;
 
-/** Settled picks left out of a recap because the delivery stop was engaged. */
+/** Settled picks left out of a recap. */
 export interface RecapExclusions {
+  /** Those left out because a delivery switch was off or could not be checked. */
   deliveryStop: number;
+  /** All of them, by reason (WORK-2026121526). */
+  leftOut?: RecapLeftOut;
 }
 
 export type PostRecapResult =
@@ -111,6 +116,8 @@ export type PostRecapResult =
       ok: true;
       /** Picks left out because the delivery stop was on; absent when none. */
       excludedByDeliveryStop?: number;
+      /** Every pick left out, by reason; absent when none. */
+      leftOut?: RecapLeftOut;
       postsCount: number;
       channel: string;
       summary: RecapSummary;
@@ -122,6 +129,8 @@ export type PostRecapResult =
       cause?: string;
       /** Picks left out because the delivery stop was on; absent when none. */
       excludedByDeliveryStop?: number;
+      /** Every pick left out, by reason; absent when none. */
+      leftOut?: RecapLeftOut;
       reason:
         | 'no settled picks in window'
         | 'DISCORD_BOT_TOKEN not configured'
@@ -332,6 +341,45 @@ function easternCalendarDateAsUtc(instant: Date) {
   return createUtcDate(et.year, et.month - 1, et.day);
 }
 
+function toRecapResult(result: string | null): RecapResult | null {
+  if (result === 'cancelled') return 'void';
+  return result === 'win' ||
+    result === 'loss' ||
+    result === 'push' ||
+    result === 'void'
+    ? result
+    : null;
+}
+
+function hasRecapResult(row: SettlementRecord): boolean {
+  return toRecapResult(row.result) !== null;
+}
+
+/**
+ * Whether a recap of this period that ended before this window covered the pick: at that
+ * recap's cutoff, its newest settled row was a result. A void is a result too.
+ */
+function shownInEarlierRecap(
+  period: RecapPeriod,
+  window: RecapWindow,
+  history: readonly SettlementRecord[],
+): boolean {
+  const settled = history
+    .filter((row) => row.status === 'settled')
+    .map((row) => ({ row, at: Date.parse(row.created_at) }))
+    .sort((left, right) => right.at - left.at);
+  const oldest = settled.at(-1)?.at ?? Infinity;
+  for (
+    let cutoff = Date.parse(window.startsAt);
+    cutoff > oldest;
+    cutoff = Date.parse(getRecapWindow(period, new Date(cutoff - 1)).endsAt)
+  ) {
+    const newest = settled.find((entry) => entry.at < cutoff);
+    if (newest && hasRecapResult(newest.row)) return true;
+  }
+  return false;
+}
+
 export async function computeRecapSummary(
   period: RecapPeriod,
   repositories: RecapComputeRepositories,
@@ -339,51 +387,98 @@ export async function computeRecapSummary(
   window: RecapWindow = getRecapWindow(period, now),
   exclusions?: RecapExclusions,
 ): Promise<RecapSummary | null> {
-  // UTV2-1923: resolved once per recap rather than per row. One answer for the
-  // whole window is also the honest one -- a recap is a single publication, and
-  // a stop that took effect halfway through building it would otherwise produce
-  // an aggregate that is partly stopped and partly not.
-  const humanDeliveryStopped = await isHumanDeliveryStopped(repositories);
+  return (
+    (await computeRecapDetail(period, repositories, now, window, exclusions))
+      ?.summary ?? null
+  );
+}
+
+/** WORK-2026121592: one shown pick, with its result in unrounded units. */
+export interface RecapDetailRow {
+  pick: PickRecord;
+  result: RecapResult;
+  stakeUnits: number | null;
+  profitLossUnits: number | null;
+}
+/** The summary, plus what the recap cards need to check it and draw it. */
+export interface RecapDetail {
+  summary: RecapSummary;
+  rows: RecapDetailRow[];
+  /** Every settlement read for the window, so the cards can find what the text leaves out. */
+  windowSettlements: SettlementRecord[];
+  /** True when the read hit its limit, so a settlement may be missing. */
+  limitReached: boolean;
+}
+
+export async function computeRecapDetail(
+  period: RecapPeriod,
+  repositories: RecapComputeRepositories,
+  now: Date = new Date(),
+  window: RecapWindow = getRecapWindow(period, now),
+  exclusions?: RecapExclusions,
+): Promise<RecapDetail | null> {
   // Pass window.startsAt as the since lower bound to avoid full-table ORDER BY scan (UTV2-1355)
   const settlements = await repositories.settlements.listRecent(
     RECENT_SETTLEMENT_LIMIT,
     window.startsAt,
   );
-  const relevantSettlements = settlements.filter((settlement) => {
-    if (settlement.status !== 'settled') {
-      return false;
+  const leftOut = new Map<string, RecapLeftOutReason>();
+  // A correction is a new row beside the one it replaces. A pick belongs to the window of
+  // its first result, and always shows its newest one. So a correction made after a recap
+  // posted is not a new pick in the next one. Rows come newest first.
+  const rowsByPick = new Map<string, SettlementRecord[]>();
+  for (const settlement of settlements) {
+    if (settlement.created_at < window.startsAt) continue;
+    const rows = rowsByPick.get(settlement.pick_id);
+    if (rows) rows.push(settlement);
+    else rowsByPick.set(settlement.pick_id, [settlement]);
+  }
+  const relevantSettlements: SettlementRecord[] = [];
+  const corrections = new Map<string, RecapCorrection>();
+  for (const [pickId, rows] of rowsByPick) {
+    if (!rows.some((row) => row.created_at < window.endsAt)) continue;
+    const settled = rows.filter((row) => row.status === 'settled');
+    const latest = settled[0];
+    const first = settled.filter(hasRecapResult).at(-1);
+    if (!latest || !first || !hasRecapResult(latest) || first.created_at >= window.endsAt) {
+      leftOut.set(pickId, 'no-final-result');
+      continue;
     }
-
-    if (
-      settlement.result !== 'win' &&
-      settlement.result !== 'loss' &&
-      settlement.result !== 'push'
-    ) {
-      return false;
+    if (isEvidencePlaneSettlement(latest.payload)) {
+      leftOut.set(pickId, 'evidence-only');
+      continue;
     }
-
-    if (isEvidencePlaneSettlement(settlement.payload)) {
-      return false;
+    let history = rows;
+    if (settled.at(-1)?.corrects_id) {
+      try {
+        history = await repositories.settlements.listByPick(pickId);
+        if (shownInEarlierRecap(period, window, history)) {
+          leftOut.set(pickId, 'earlier-recap');
+          continue;
+        }
+      } catch {
+        leftOut.set(pickId, 'settlement-history-unreadable');
+        continue;
+      }
     }
-
-    return (
-      settlement.created_at >= window.startsAt &&
-      settlement.created_at < window.endsAt
-    );
-  });
-
-  if (relevantSettlements.length === 0) {
-    return null;
+    const replaced = readReplacedResult(latest, history);
+    if (replaced.corrected) {
+      corrections.set(pickId, {
+        corrected: true,
+        previousResult: toRecapResult(replaced.previousResult),
+      });
+    }
+    relevantSettlements.push(latest);
   }
 
   const pickIds = [...new Set(relevantSettlements.map((s) => s.pick_id))];
   const picksMap = await repositories.picks.findPicksByIds(pickIds);
-  const memberVisible = new Set((await filterMemberVisibleDeliveryPicks([...picksMap.values()], repositories.outbox)).map((pick) => pick.id));
+  const holds = await readRecapHolds([...picksMap.values()], repositories);
 
   const joinedRows = relevantSettlements
     .map((settlement) => {
       const pick = picksMap.get(settlement.pick_id);
-      if (!pick || !memberVisible.has(pick.id)) {
+      if (!pick) {
         return null;
       }
 
@@ -407,35 +502,30 @@ export async function computeRecapSummary(
       // one pick. Excluding it here also keeps Track Only results out of the
       // member-facing W/L and ROI totals, which is the product answer anyway.
       if (isTrackOnlyPickMetadata(pickMetadata)) {
+        leftOut.set(pick.id, 'track-only');
         return null;
       }
       // UTV2-1672 RECAP_TRACK_ONLY_EXCLUSION_GUARD_END
 
       // UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_START
-      // The immediate per-pick recap checks the kill switch in
-      // settle-pick-controller, but the scheduled aggregate never did, and it
-      // publishes the same results to the same members a day later. Without
-      // this the stop would suppress the immediate recap and then let the
-      // daily/weekly/monthly one say it anyway.
-      //
-      // Scoped deliberately to authorized human-cap picks. A stopped human
-      // delivery posture is not a reason to stop recapping everything else, so
-      // non-human rows fall through untouched and Track Only stays excluded
-      // above for its own, separate reason.
-      if (
-        humanDeliveryStopped &&
-        isHumanCapperDeliveryAuthorized(pickMetadata)
-      ) {
-        if (exclusions) exclusions.deliveryStop += 1;
+      // The result notice waits on the switch of the place the pick was delivered.
+      // A recap publishes the same result a day later, so it waits on the same
+      // switch (WORK-2026121526), for every pick and not only authorized ones.
+      // A pick that was never delivered has nothing to recap.
+      const hold = holds.get(pick.id);
+      if (hold) {
+        leftOut.set(pick.id, hold);
         return null;
       }
       // UTV2-1923 RECAP_HUMAN_DELIVERY_STOP_GUARD_END
 
-      const result = settlement.result as 'win' | 'loss' | 'push';
+      const result = toRecapResult(settlement.result);
+      if (result === null) return null;
       const stakeUnits = readStakeUnits(pick);
       return {
         pick,
         result,
+        correction: corrections.get(pick.id) ?? {},
         stakeUnits,
         profitLossUnits: computeProfitLossUnits(result, stakeUnits, pick.odds),
       };
@@ -445,11 +535,25 @@ export async function computeRecapSummary(
         row,
       ): row is {
         pick: PickRecord;
-        result: 'win' | 'loss' | 'push';
+        result: RecapResult;
+        correction: RecapCorrection;
         stakeUnits: number | null;
         profitLossUnits: number | null;
       } => row !== null,
     );
+
+  if (exclusions) {
+    // Counted by pick, so one settled twice in the window counts once.
+    const included = new Set(joinedRows.map((row) => row.pick.id));
+    for (const [pickId, reason] of leftOut) {
+      if (included.has(pickId)) continue;
+      exclusions.leftOut ??= {};
+      exclusions.leftOut[reason] = (exclusions.leftOut[reason] ?? 0) + 1;
+      if ((recapDeliveryStops as readonly string[]).includes(reason)) {
+        exclusions.deliveryStop += 1;
+      }
+    }
+  }
 
   if (joinedRows.length === 0) {
     return null;
@@ -458,6 +562,7 @@ export async function computeRecapSummary(
   const wins = joinedRows.filter((row) => row.result === 'win').length;
   const losses = joinedRows.filter((row) => row.result === 'loss').length;
   const pushes = joinedRows.filter((row) => row.result === 'push').length;
+  const voids = joinedRows.filter((row) => row.result === 'void').length;
   const knownStakeRows = joinedRows.filter(
     (
       row,
@@ -465,18 +570,32 @@ export async function computeRecapSummary(
       row.stakeUnits !== null && row.profitLossUnits !== null,
   );
   const unknownStakeCount = joinedRows.length - knownStakeRows.length;
-  const netUnits = roundToTwoDecimals(
-    knownStakeRows.reduce((sum, row) => sum + row.profitLossUnits, 0),
+  // WORK-2026121592: added up unrounded and rounded once, so the text and the
+  // recap cards show the same ROI.
+  const exactNetUnits = knownStakeRows.reduce(
+    (sum, row) => sum + row.profitLossUnits,
+    0,
   );
-  const totalRiskedUnits = roundToTwoDecimals(
-    knownStakeRows.reduce((sum, row) => sum + row.stakeUnits, 0),
+  // A voided bet is refunded, so its stake was never at risk.
+  const exactRiskedUnits = knownStakeRows.reduce(
+    (sum, row) => sum + (row.result === 'void' ? 0 : row.stakeUnits),
+    0,
   );
+  const netUnits = roundToTwoDecimals(exactNetUnits);
+  const totalRiskedUnits = roundToTwoDecimals(exactRiskedUnits);
   const roiPercent =
-    totalRiskedUnits > 0
-      ? roundToTwoDecimals((netUnits / totalRiskedUnits) * 100)
+    exactRiskedUnits > 0
+      ? roundToTwoDecimals((exactNetUnits / exactRiskedUnits) * 100)
       : 0;
   const topPlayRow =
     [...knownStakeRows].sort((left, right) => {
+      // A refunded bet is the top play only when there is nothing else.
+      const voidCompare =
+        Number(left.result === 'void') - Number(right.result === 'void');
+      if (voidCompare !== 0) {
+        return voidCompare;
+      }
+
       const profitCompare = right.profitLossUnits - left.profitLossUnits;
       if (profitCompare !== 0) {
         return profitCompare;
@@ -498,7 +617,7 @@ export async function computeRecapSummary(
   const windowDescription = buildWindowDescription(period, window);
   const sampleContext = buildSampleContext(totalPicks, period, window);
 
-  return {
+  const summary: RecapSummary = {
     period,
     window,
     settledCount: joinedRows.length,
@@ -507,6 +626,7 @@ export async function computeRecapSummary(
     wins,
     losses,
     pushes,
+    voids,
     record: `${wins}-${losses}-${pushes}`,
     netUnits,
     roiPercent,
@@ -522,6 +642,7 @@ export async function computeRecapSummary(
       stakeUnits: readStakeUnits(topPlayRow.pick),
       odds: topPlayRow.pick.odds,
       result: topPlayRow.result,
+      ...topPlayRow.correction,
       profitLossUnits: roundToTwoDecimals(topPlayRow.profitLossUnits),
       confidence: readConfidence(topPlayRow.pick),
       sport: readSport(topPlayRow.pick),
@@ -532,6 +653,7 @@ export async function computeRecapSummary(
       selection: row.pick.selection,
       market: row.pick.market,
       result: row.result,
+      ...row.correction,
       profitLossUnits:
         row.profitLossUnits === null
           ? null
@@ -541,6 +663,16 @@ export async function computeRecapSummary(
       submittedBy: readSubmittedBy(row.pick),
     })),
   };
+  return {
+    summary,
+    rows: joinedRows,
+    windowSettlements: settlements.filter(
+      (settlement) =>
+        settlement.created_at >= window.startsAt &&
+        settlement.created_at < window.endsAt,
+    ),
+    limitReached: settlements.length >= RECENT_SETTLEMENT_LIMIT,
+  };
 }
 
 export async function postRecapSummary(
@@ -549,33 +681,62 @@ export async function postRecapSummary(
   options: PostRecapOptions = {},
 ): Promise<PostRecapResult> {
   const exclusions: RecapExclusions = { deliveryStop: 0 };
-  const summary = await computeRecapSummary(
+  const detail = await computeRecapDetail(
     period,
     repositories,
     options.now,
     options.window,
     exclusions,
   );
-  const excluded =
-    exclusions.deliveryStop > 0
+  const summary = detail?.summary ?? null;
+  const excluded = {
+    ...(exclusions.deliveryStop > 0
       ? { excludedByDeliveryStop: exclusions.deliveryStop }
-      : {};
+      : {}),
+    ...(exclusions.leftOut ? { leftOut: exclusions.leftOut } : {}),
+  };
   if (!summary) {
     return { ok: false, reason: 'no settled picks in window', ...excluded };
   }
 
   const dryRun = options.dryRun ?? readRecapDryRun();
   let postsCount = 0;
-  for (const [pageIndex, embed] of buildRecapEmbeds(summary).entries()) {
+  const pages = buildRecapEmbeds(summary);
+  const sent: SentRecapPage[] = [];
+  for (const [pageIndex, embed] of pages.entries()) {
     const result = await postRecapPage(
       summary,
       repositories,
       options,
       embed,
       pageIndex,
+      sent,
     );
     if (!result.ok) return { ...result, ...excluded };
     postsCount += result.postsCount;
+  }
+  // WORK-2026121592: cards only when this run posted the whole recap, after
+  // the text is recorded as sent, and never in the way of the text. Steps run
+  // one after another in this process. No card code loads while the switch is off.
+  const first = sent[0];
+  if (detail && first && sent.length === pages.length) {
+    const { fetchImpl } = options;
+    recapCardsQueue = recapCardsQueue
+      .then(async () => {
+        if (!(await recapCardsReleased(repositories))) return;
+        recapCardStepLoads += 1;
+        const { addRecapCards } = await import('./recap-card-step.js');
+        await addRecapCards({
+          detail,
+          message: first,
+          // WORK-2026121705: deleted once the images replace page 1.
+          laterPages: sent.slice(1),
+          repositories,
+          ...(fetchImpl ? { fetchImpl } : {}),
+          ...recapCardsTestHooks,
+        });
+      })
+      .catch(() => undefined);
   }
   return {
     ok: true,
@@ -587,12 +748,52 @@ export async function postRecapSummary(
   };
 }
 
+/** WORK-2026121592: a recap message this run posted, for the card step's edit. */
+export interface SentRecapPage {
+  channelId: string;
+  messageId: string;
+  embed: PresentationEmbed;
+}
+
+/**
+ * WORK-2026121592: the recap cards switch, a row in the live switch table.
+ * Cards run only when the row exists and says not killed: a missing row, a
+ * failed read or no switch repository all mean text only.
+ */
+export const RECAP_CARDS_CONTROL = 'recap-cards' as const;
+
+export async function recapCardsReleased(
+  repositories: Partial<Pick<RepositoryBundle, 'killSwitch'>>,
+): Promise<boolean> {
+  try {
+    return (
+      (await repositories.killSwitch?.isKilled(RECAP_CARDS_CONTROL)) === false
+    );
+  } catch {
+    return false;
+  }
+}
+
+let recapCardsQueue: Promise<void> = Promise.resolve();
+/** Settles once every card step queued so far has finished. For tests. */
+export function recapCardsSettled(): Promise<void> {
+  return recapCardsQueue;
+}
+/** How often the card step was loaded. For tests: it stays 0 while the switch is off. */
+export let recapCardStepLoads = 0;
+/** For tests only: a card loader and time limits passed to the card step. */
+export const recapCardsTestHooks: {
+  loadCards?: () => Promise<typeof import('@unit-talk/presentation-cards')>;
+  limits?: Partial<Record<'makeMs' | 'editMs' | 'deleteMs' | 'hangMs', number>>;
+} = {};
+
 async function postRecapPage(
   summary: RecapSummary,
   repositories: RecapDeliveryRepositories,
   options: PostRecapOptions,
   embed: PresentationEmbed,
   pageIndex: number,
+  sent: SentRecapPage[],
 ): Promise<PostRecapResult> {
   const period = summary.period;
   const dryRun = options.dryRun ?? readRecapDryRun();
@@ -726,6 +927,8 @@ async function postRecapPage(
     },
   });
   await repositories.outbox.markSent(outbox.id);
+  if (typeof body?.id === 'string' && /^\d+$/u.test(body.id))
+    sent.push({ channelId, messageId: body.id, embed });
 
   return {
     ok: true,
@@ -756,7 +959,7 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
       : summary.sampleContext;
   const pickLines = summary.picks.map((pick) =>
     [
-      `${capitalize(pick.result)} · **${pick.selection}** (${pick.market})`,
+      `${capitalize(pick.result)}${formatCorrection(pick)} · **${pick.selection}** (${pick.market})`,
       pick.odds != null ? `Odds: ${pick.odds > 0 ? '+' : ''}${pick.odds}` : '',
       pick.stakeUnits != null ? `Stake: ${pick.stakeUnits}u` : '',
       pick.profitLossUnits != null
@@ -770,7 +973,15 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
   return buildPresentationPages(`${summary.period}-recap`, {
     title: summary.window.label,
     fields: [
-      { name: 'Record', value: summary.record, inline: true },
+      {
+        // In the same field, so a void never pushes the recap onto a second post.
+        name: 'Record',
+        value:
+          summary.voids > 0
+            ? `${summary.record} (${summary.voids} ${summary.voids === 1 ? 'void' : 'voids'})`
+            : summary.record,
+        inline: true,
+      },
       {
         name: 'Net Units',
         value:
@@ -797,20 +1008,31 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
       },
       {
         name: 'Top Play',
-        value: [
-          `**${summary.topPlay.selection}** (${summary.topPlay.market})`,
-          `Result: ${capitalize(summary.topPlay.result)} · P/L: ${formatUnits(summary.topPlay.profitLossUnits)}`,
-          summary.topPlay.submittedBy
-            ? `Capper: ${summary.topPlay.submittedBy}`
-            : '',
-        ]
-          .filter(Boolean)
-          .join('\n'),
+        value:
+          summary.topPlay.result === 'void'
+            ? undefined
+            : [
+                `**${summary.topPlay.selection}** (${summary.topPlay.market})`,
+                `Result: ${capitalize(summary.topPlay.result)}${formatCorrection(summary.topPlay)} · P/L: ${formatUnits(summary.topPlay.profitLossUnits)}`,
+                summary.topPlay.submittedBy
+                  ? `Capper: ${summary.topPlay.submittedBy}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join('\n'),
       },
       { name: 'Settled Picks', value: pickLines.join('\n') },
     ],
   });
 }
+
+function formatCorrection(pick: RecapCorrection): string {
+  if (!pick.corrected) return '';
+  return pick.previousResult
+    ? ` (corrected, was ${capitalize(pick.previousResult)})`
+    : ' (corrected)';
+}
+
 function buildRecapOutboxPayload(
   summary: RecapSummary,
   channel: string,
@@ -949,7 +1171,7 @@ function readSubmittedBy(pick: PickRecord) {
 }
 
 function computeProfitLossUnits(
-  result: 'win' | 'loss' | 'push',
+  result: RecapResult,
   stakeUnits: number | null,
   odds: number | null,
 ) {
@@ -958,7 +1180,7 @@ function computeProfitLossUnits(
   }
   const stake = stakeUnits;
 
-  if (result === 'push') {
+  if (result === 'push' || result === 'void') {
     return 0;
   }
 

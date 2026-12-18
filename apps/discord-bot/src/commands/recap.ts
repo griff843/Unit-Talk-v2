@@ -13,15 +13,22 @@ import {
   createApiClient,
   type ApiClient,
 } from '../api-client.js';
+import { DISCORD_FAMILIES } from '@unit-talk/domain';
 import { loadBotConfig } from '../config.js';
 import type { CommandHandler } from '../command-registry.js';
 import { buildRecapEmbedData } from '../embeds/recap-embed.js';
 
+export type CapperRecapResult = 'win' | 'loss' | 'push' | 'void';
+
 export interface CapperRecapPick {
   market: string;
   selection: string;
-  result: 'win' | 'loss' | 'push';
-  profitLossUnits: number;
+  result: CapperRecapResult;
+  /** True when this result replaced an earlier one. */
+  corrected?: boolean;
+  previousResult?: CapperRecapResult | null;
+  /** Null when the stake or the winning price is not recorded. */
+  profitLossUnits: number | null;
   clvPercent: number | null;
   stakeUnits: number | null;
   settledAt: string;
@@ -98,6 +105,15 @@ export function buildCapperRecapEmbeds(recap: CapperRecapResponse) {
         ...pick,
         submittedBy: recap.submittedBy,
         settledAt: pick.settledAt,
+        ...(pick.corrected
+          ? {
+              result: 'correction' as const,
+              correctedResult: pick.result,
+              previousResult: pick.previousResult
+                ? DISCORD_FAMILIES[pick.previousResult]
+                : undefined,
+            }
+          : {}),
       });
       const values = data.fields
         .filter((field) => field.name !== 'Capper')
@@ -106,7 +122,7 @@ export function buildCapperRecapEmbeds(recap: CapperRecapResponse) {
             `${field.name === 'CLV% (vs SGO close)' ? 'CLV' : field.name}: ${field.value}`,
         );
       return {
-        name: `${mapResultToToken(pick.result)} · ${formatSettledAt(pick.settledAt)}`,
+        name: `${mapResultToToken(pick.result)}${pick.corrected ? ' (corrected)' : ''} · ${formatSettledAt(pick.settledAt)}`,
         value: values.join('\n'),
       };
     }),
@@ -144,7 +160,7 @@ function mapResultToToken(result: CapperRecapPick['result']) {
   if (result === 'loss') {
     return 'L';
   }
-  return 'P';
+  return result === 'void' ? 'V' : 'P';
 }
 
 function formatSettledAt(value: string) {

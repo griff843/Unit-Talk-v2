@@ -1,0 +1,152 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121551",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1953,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1953",
+  "sha_binding": {
+    "merge_sha": "010c7ac0a726fbdf2584bf1a82ea34a0a496aa1e",
+    "verified_source_sha": "00ed770b63fb5e8cc30a3fe236c8f956401ff089",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-17T00:09:05.568Z"
+  },
+  "source_sha256": {
+    ".github/workflows/deploy.yml": "612796707eb20665cb075913018594752af54da53dd92d5c5def80432aaa724b",
+    "apps/ingestor/src/heartbeat.test.ts": "bc40d7ee9591bd00b9faa763888a9295d33fca819d9a5d3347186ad50066d5e4",
+    "apps/ingestor/src/index.ts": "36e7b188cc5f388860e94ad5a0ff4653591d2b2594920ae3a505b0706983030e",
+    "apps/ingestor/src/ingest-fail-closed.test.ts": "7ff4368af5bce503722809972032a3e4c861f13babdf749b00fa8aae78b1864d",
+    "apps/ingestor/src/ingestor-exit-retention.test.ts": "0c2bb007e16c6de908eb116683e7b9b63ef49ca786a6fd25e3148785452cc168",
+    "apps/worker/src/healthcheck.test.ts": "ed720b07353d9cef8ffc902993f1de411e380471a5942ffefadb23633106a573",
+    "apps/worker/src/index.ts": "a70d61fc0f9ef8faff2a0c688c5d4b016febe89848c1e92a1dfcf93351cd01a6",
+    "docs/05_operations/db-writer-classification.json": "ff9e5685366a5f0be06ac1610f423a9c8d80f8ce64518be6fa301a8f81797eb4",
+    "scripts/ci/deploy-parked-mode.test.ts": "7dde7eeca9a0de43574de1ff1876ed489070e1e9fb3e3fc92359665be35185c7"
+  },
+  "static_proof": {
+    "status": "RUNS_IN_PR_CI",
+    "head_sha": "00ed770b63fb5e8cc30a3fe236c8f956401ff089",
+    "command": "pnpm verify",
+    "note": "pnpm verify was not run locally. pnpm verify:static passed in a clean copy with the same nine files. Type-check, ESLint and focused tests passed on this commit.",
+    "focused_tests": [
+      {
+        "suite": "apps/ingestor/src/heartbeat.test.ts",
+        "tests": 9,
+        "pass": 9,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/worker/src/healthcheck.test.ts",
+        "tests": 16,
+        "pass": 16,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "scripts/ci/deploy-parked-mode.test.ts",
+        "tests": 79,
+        "pass": 79,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "scripts/ops/workflow-hardening.test.ts",
+        "tests": 120,
+        "pass": 120,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/ingestor/src/ingest-fail-closed.test.ts",
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/ingestor/src/ingestor-exit-retention.test.ts",
+        "tests": 12,
+        "pass": 12,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "mutation": {
+      "named_in_the_order": {
+        "breaks": 9,
+        "caught": 9
+      },
+      "extra_not_caught": [
+        "removing only the ingestor's first health write"
+      ]
+    }
+  },
+  "runtime_proof": {
+    "target": "temporary database on the GitHub runner (loopback, run 49928892224), not staging or production",
+    "queries": [
+      {
+        "target": "real service images on a GitHub runner with made-up settings (run 49889423395), not staging or production",
+        "query": "docker inspect of both switched-off services during a 10-minute run: restart count, state, health and start time"
+      },
+      {
+        "target": "real service images on a GitHub runner with made-up settings (run 49889423395), not staging or production",
+        "query": "requests received by the recording stand-in for the database and providers during that run"
+      },
+      {
+        "target": "temporary database on the GitHub runner (loopback, run 49928892224), not staging or production",
+        "query": "every live suite in the fresh-install and upgrade jobs"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "real service images on a GitHub runner with made-up settings (run 49889423395), not staging or production",
+        "table": "restarts, fixed images (not a database table)",
+        "filter": "worker and ingestor, 10 minutes",
+        "count": 0,
+        "source": "docker inspect in the job log"
+      },
+      {
+        "target": "real service images on a GitHub runner with made-up settings (run 49889423395), not staging or production",
+        "table": "restarts, images from main (not a database table)",
+        "filter": "worker and ingestor, each, 3 minutes",
+        "count": 11,
+        "source": "docker inspect in the job log"
+      },
+      {
+        "target": "real service images on a GitHub runner with made-up settings (run 49889423395), not staging or production",
+        "table": "database and provider requests (not a database table)",
+        "filter": "recorded while both services were switched off",
+        "count": 0,
+        "source": "the recording stand-in"
+      }
+    ],
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/49928892224",
+      "event": "workflow_dispatch",
+      "head_sha": "00ed770b63fb5e8cc30a3fe236c8f956401ff089",
+      "job": [
+        "Fresh install + live suites",
+        "Upgrade from production schema + live suites"
+      ],
+      "all_suites": {
+        "fresh": "37 suites, 305 tests, all pass, none skipped",
+        "upgrade": "37 suites, 305 tests, all pass, none skipped"
+      }
+    },
+    "hosted_staging": "NOT RUN. Runs on main after the merge.",
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "RUNS_IN_PR_CI",
+      "target": "temporary database"
+    }
+  },
+  "generated_at": "2026-12-16T23:16:02.468Z"
+}

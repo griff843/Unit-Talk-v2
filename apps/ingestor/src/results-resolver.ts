@@ -1,4 +1,10 @@
-import type { IngestorRepositoryBundle } from '@unit-talk/db';
+import type {
+  GradeResultInsertInput,
+  GradeResultRecord,
+  IngestorRepositoryBundle,
+} from '@unit-talk/db';
+import { mapSGOStatus } from './entity-resolver.js';
+import type { SGOResolvedEvent } from './sgo-fetcher.js';
 import type { SGOEventResult } from './results-fetcher.js';
 
 // SGO_MARKET_KEY_TO_STAT_FIELDS removed (UTV2-448).
@@ -35,6 +41,115 @@ export const SGO_MONEYLINE_BASE_MARKET_KEY = 'points-all-game-ml';
  * equal, so a change to either copy alone fails the suite.
  */
 export const SGO_MONEYLINE_RESULT_MARKET_KEY = 'game_moneyline_win';
+
+/** The normalized SGO market key carrying each team's raw full-game score. */
+export const SGO_SPREAD_BASE_MARKET_KEY = 'points-all-game-sp';
+
+/**
+ * The canonical key a team's signed full-game margin is stored under. Duplicates
+ * `SPREAD_RESULT_MARKET_KEY` in `apps/api/src/grading-service.ts`, because an app may
+ * not import another app (core invariant 8). Raw scores keep their own key.
+ */
+export const SGO_SPREAD_RESULT_MARKET_KEY = 'game_spread_margin';
+
+/** `system_runs.run_type` of the record written when a stored score later changes. */
+export const RESULT_SCORE_CHANGED_RUN_TYPE = 'results.score_changed';
+
+const SCORE_CHANGE_LOOKBACK_ROWS = 1000;
+
+export type FullGameTeamScores =
+  | { status: 'ok'; home: number; away: number }
+  /** A side has no score. */
+  | { status: 'missing' }
+  /** The feed contradicts itself about a score. */
+  | { status: 'conflict' };
+
+/**
+ * Both teams' full-game scores, from every full-game market that states one.
+ *
+ * WORK-2026121512: the spread and the moneyline each carry both teams' scores, and the
+ * game total carries their sum. If any two disagree, none is trusted. Period scores are
+ * never read: a finalized game has been seen with a regulation score that could not be
+ * reconciled with its full-game score.
+ */
+export function resolveFullGameTeamScores(
+  scoredMarkets: SGOEventResult['scoredMarkets'],
+): FullGameTeamScores {
+  const scores: Record<'home' | 'away', Set<number>> = {
+    home: new Set(),
+    away: new Set(),
+  };
+  const totals = new Set<number>();
+  for (const market of scoredMarkets) {
+    if (
+      market.providerParticipantId !== null ||
+      !Number.isFinite(market.score)
+    ) {
+      continue;
+    }
+    if (
+      (market.baseMarketKey === SGO_SPREAD_BASE_MARKET_KEY ||
+        market.baseMarketKey === SGO_MONEYLINE_BASE_MARKET_KEY) &&
+      (market.providerSide === 'home' || market.providerSide === 'away')
+    ) {
+      scores[market.providerSide].add(market.score);
+    } else if (
+      market.baseMarketKey === 'points-all-game-ou' &&
+      market.providerSide === null
+    ) {
+      totals.add(market.score);
+    }
+  }
+
+  if (scores.home.size > 1 || scores.away.size > 1) {
+    return { status: 'conflict' };
+  }
+  const [home] = scores.home;
+  const [away] = scores.away;
+  if (home === undefined || away === undefined) {
+    return { status: 'missing' };
+  }
+  if ([...totals].some((total) => total !== home + away)) {
+    return { status: 'conflict' };
+  }
+  return { status: 'ok', home, away };
+}
+
+/** Results that settle full-game team bets: total, moneyline and spread. */
+const FULL_GAME_TEAM_RESULT_KEYS = new Set([
+  'game_total_ou',
+  SGO_MONEYLINE_RESULT_MARKET_KEY,
+  SGO_SPREAD_RESULT_MARKET_KEY,
+]);
+
+/**
+ * SGO's full-game score adds every shootout goal, while the official score adds one to the
+ * winner. A 2-2 game won 2-0 in the shootout can arrive as 4-2, so the final margin proves
+ * nothing. An NHL game is settled only when the feed shows it was decided in regulation:
+ * a regulation score that is not level and equals the full-game score. Every other NHL
+ * game, overtime included, is held for hand settlement.
+ */
+function couldBeShootout(
+  sportId: string | null,
+  scores: FullGameTeamScores,
+  regulation: SGOEventResult['regulationScore'],
+) {
+  if (sportId !== 'NHL') return false;
+  return (
+    scores.status !== 'ok' ||
+    !regulation ||
+    regulation.home === regulation.away ||
+    regulation.home !== scores.home ||
+    regulation.away !== scores.away
+  );
+}
+
+interface ResultScoreChange {
+  marketKey: string;
+  participantId: string | null;
+  stored: number;
+  reported: number;
+}
 
 /**
  * Maps normalized SGO game-line market keys to canonical market_type_ids
@@ -125,6 +240,9 @@ export function computeMoneylineOutcomeBySide(
  * Key format: exact SGO baseMarketKey values as returned in the results feed
  * (verified against live provider_offers.provider_market_key).
  *
+ * Full-game keys only. A half or quarter keeps its own key (WORK-2026121512): stored under
+ * the full-game key, it would settle a full-game prop on part of a game.
+ *
  * Keep in sync with: provider_market_aliases WHERE provider='sgo'
  * Related issue: UTV2-384 (auto-settle E2E proof), UTV2-385 (game-line grading schema)
  */
@@ -138,11 +256,7 @@ export const SGO_MARKET_KEY_TO_CANONICAL_ID: Record<string, string> = {
   'turnovers-all-game-ou': 'player_turnovers_ou',
   // NBA / NCAAB — combo and special (+ format, camelCase as in live feed)
   'threePointersMade-all-game-ou': 'player_3pm_ou',
-  'threePointersMade-all-1h-ou': 'player_3pm_ou',
-  'threePointersMade-all-1q-ou': 'player_3pm_ou',
   'points+rebounds+assists-all-game-ou': 'player_pra_ou',
-  'points+rebounds+assists-all-1h-ou': 'player_pra_ou',
-  'points+rebounds+assists-all-1q-ou': 'player_pra_ou',
   'points+rebounds-all-game-ou': 'player_pts_rebs_ou',
   'points+assists-all-game-ou': 'player_pts_asts_ou',
   'rebounds+assists-all-game-ou': 'player_rebs_asts_ou',
@@ -173,6 +287,14 @@ export const SGO_MARKET_KEY_TO_CANONICAL_ID: Record<string, string> = {
   'receiving_yards-all-game-ou': 'player_receiving_yards_ou',
   'receiving_receptions-all-game-ou': 'player_receptions_ou',
 };
+
+/** In hockey, SGO's `points` is goals. Goals + assists is `goals+assists`. */
+function playerResultKey(sportId: string | null, baseMarketKey: string): string {
+  if (sportId === 'NHL' && baseMarketKey === 'points-all-game-ou') {
+    return 'player_goals_ou';
+  }
+  return SGO_MARKET_KEY_TO_CANONICAL_ID[baseMarketKey] ?? baseMarketKey;
+}
 
 export interface ResultsResolutionSummary {
   /** Finalized event-results SGO returned (the input set — already filtered to status.finalized upstream). */
@@ -208,13 +330,38 @@ export interface ResultsResolutionSummary {
    * written with a raw score under an outcome key.
    */
   skippedMoneylineOutcomeUnresolved: number;
+  /** WORK-2026121512: finalized games whose full-game scores contradict each other. */
+  eventsWithConflictingScores: number;
+  /** NHL games held for hand settlement because the feed doesn't show a win in regulation. */
+  eventsHeldForShootout: number;
+  /**
+   * WORK-2026121511: finalized games whose linked teams are not the two the feed names.
+   * Only player results are saved for them.
+   */
+  eventsHeldForTeams: { providerEventId: string; eventName: string; reason: Exclude<TeamCheck, 'confirmed'> }[];
+  /**
+   * Feed team ids of the games skipped because everything was stored. Both teams of such a
+   * game are confirmed, and nothing else in the cycle looks them up. (WORK-2026121527)
+   */
+  alreadyStoredTeamIds: string[];
+  /** Stored results the feed now reports with a different value. The stored one is kept. */
+  changedResults: number;
+  /** New `results.score_changed` records written; a repeat of the same change adds none. */
+  scoreChangeRecords: number;
+  /**
+   * Games whose every result was already stored. Nothing was written for them, and their
+   * teams and players were not looked up again. (WORK-2026121527)
+   */
+  gamesAlreadyStored: number;
+  /** Rows actually written. `insertedResults` also counts rows that were already there. */
+  newResults: number;
   errors: number;
   /**
    * UTV2-1297 per-step phase timing breakdown (ms) for the results-resolve path.
    * Accumulated across all candidates so a slow step is visible at the cycle level.
    *  - resultsEventLookup:       total time in events.findByExternalId across all candidates
-   *  - resultsParticipantLookup: total time in participants.findByExternalId (cache misses only)
-   *  - resultsInsertGameResults: total time in gradeResults.insert across all rows
+   *  - resultsParticipantLookup: total time in participants.listByExternalIds (cache misses only)
+   *  - resultsInsertGameResults: total time in gradeResults.insertMany across all games
    *  - resultsPerCandidateTotal: wall-clock time for the entire per-candidate loop
    */
   phaseTimings: {
@@ -225,13 +372,59 @@ export interface ResultsResolutionSummary {
   };
 }
 
+export interface ResolveResultsOptions {
+  /** Stops the work between games. Each game's results are written in one step. */
+  signal?: AbortSignal | undefined;
+  /**
+   * Stores the game, its teams and its players. Called only for a game with something
+   * left to save. An error here fails the cycle. (WORK-2026121527)
+   */
+  resolveEntities?: (event: SGOResolvedEvent) => Promise<void>;
+}
+
+/** Whether the two linked teams are the two the feed names. (WORK-2026121511) */
+type TeamCheck = 'confirmed' | 'unknown_team' | 'wrong_link';
+
+interface PlannedResult {
+  row: GradeResultInsertInput;
+  /** The game's scores or teams are in doubt: compare with what is stored, write nothing. */
+  held: boolean;
+}
+
+interface PlannableEvent {
+  id: string;
+  event_name: string;
+  sport_id: string | null;
+  status: string;
+  metadata: unknown;
+}
+
+/** What one finished game should have stored, worked out without writing anything. */
+interface GamePlan {
+  event: { id: string; event_name: string };
+  results: PlannedResult[];
+  /** Rows that are not stored yet. */
+  missing: GradeResultInsertInput[];
+  changes: ResultScoreChange[];
+  heldBecause: 'conflicting_scores' | 'possible_shootout' | null;
+  teamCheck: TeamCheck;
+  /** A team or player was not found, or a team link is wrong. Storing them again may fix it. */
+  unresolved: boolean;
+  skippedResults: number;
+  skippedTeamSideUnresolved: number;
+  skippedMoneylineOutcomeUnresolved: number;
+  warnings: string[];
+}
+
 export async function resolveAndInsertResults(
   eventResults: SGOEventResult[],
   repositories: Pick<
     IngestorRepositoryBundle,
     'events' | 'participants' | 'gradeResults' | 'eventParticipants'
-  >,
+  > &
+    Partial<Pick<IngestorRepositoryBundle, 'runs'>>,
   logger?: Pick<Console, 'warn' | 'info'>,
+  options: ResolveResultsOptions = {},
 ): Promise<ResultsResolutionSummary> {
   // UTV2-1297: per-step timing accumulators for the results-resolve path.
   // Accumulated across all candidates so the phase timings log in ingest-league.ts
@@ -252,13 +445,21 @@ export async function resolveAndInsertResults(
     skippedEventNotCompleted: 0,
     skippedTeamSideUnresolved: 0,
     skippedMoneylineOutcomeUnresolved: 0,
+    eventsWithConflictingScores: 0,
+    eventsHeldForShootout: 0,
+    eventsHeldForTeams: [],
+    alreadyStoredTeamIds: [],
+    changedResults: 0,
+    scoreChangeRecords: 0,
+    gamesAlreadyStored: 0,
+    newResults: 0,
     errors: 0,
     phaseTimings: innerTimings,
   };
 
   const participantByProviderId = new Map<
     string,
-    Awaited<ReturnType<typeof repositories.participants.findByExternalId>>
+    { id: string; participant_type: string } | null
   >();
 
   // UTV2-1868: per-event home/away participant ids, resolved lazily from
@@ -274,25 +475,439 @@ export async function resolveAndInsertResults(
     let sides = sideParticipantsByEventId.get(eventId);
     if (sides === undefined) {
       const rows = await repositories.eventParticipants.listByEvent(eventId);
-      sides = {
-        home: rows.find((row) => row.role === 'home')?.participant_id ?? null,
-        away: rows.find((row) => row.role === 'away')?.participant_id ?? null,
+      // WORK-2026121512: an old wrong link is never removed when the right team is
+      // linked later, so a side with two teams has no known team. Nor does a game
+      // whose two sides are one team.
+      const teamOn = (role: 'home' | 'away') => {
+        const ids = new Set(
+          rows.filter((row) => row.role === role).map((row) => row.participant_id),
+        );
+        const [id] = ids;
+        return ids.size === 1 && id ? id : null;
       };
+      const home = teamOn('home');
+      const away = teamOn('away');
+      sides = home === away ? { home: null, away: null } : { home, away };
       sideParticipantsByEventId.set(eventId, sides);
     }
     return sides[side];
   };
 
+  const teamIdOn = (
+    event: PlannableEvent,
+    eventResult: SGOEventResult,
+    side: 'home' | 'away',
+  ): string => {
+    const metadata = event.metadata as Record<string, unknown> | null | undefined;
+    const reported =
+      eventResult.resolvedEvent?.teams[side]?.teamId ?? metadata?.[`${side}_team_external_id`];
+    return typeof reported === 'string' ? reported.trim() : '';
+  };
+
+  // WORK-2026121511: an old wrong link would receive this game's result, and a total
+  // settles through the same links. So each side's one linked team must be the catalog
+  // team that carries the feed's own id. Call after `loadParticipants`.
+  const checkTeams = async (
+    event: PlannableEvent,
+    eventResult: SGOEventResult,
+  ): Promise<TeamCheck> => {
+    let outcome: TeamCheck = 'confirmed';
+    for (const side of ['home', 'away'] as const) {
+      const teamId = teamIdOn(event, eventResult, side);
+      const team = teamId ? participantByProviderId.get(teamId) : null;
+      if (teamId && team?.participant_type !== 'team') {
+        return 'unknown_team';
+      }
+      if (!team || team.id !== (await resolveSideParticipantId(event.id, side))) {
+        outcome = 'wrong_link';
+      }
+    }
+    return outcome;
+  };
+
+  // WORK-2026121512: a corrected score never rewrites the stored result and never
+  // resettles a pick. It leaves one record naming the game, for a person to act on.
+  // Each change is recorded once, however often it is polled. A record whose run never
+  // reached `succeeded` still counts: it already names the game.
+  let knownScoreChanges: Set<string> | undefined;
+  const recordScoreChange = async (
+    event: { id: string; event_name: string },
+    providerEventId: string,
+    changes: ResultScoreChange[],
+    heldBecause: 'teams_not_confirmed' | 'conflicting_scores' | 'possible_shootout' | null,
+  ): Promise<boolean> => {
+    if (!repositories.runs) {
+      logger?.warn?.(
+        `[results-resolver] score changed for event ${providerEventId}, but no run store was supplied to record it`,
+      );
+      return false;
+    }
+    const ordered = [...changes].sort((left, right) =>
+      `${left.marketKey}|${left.participantId ?? ''}`.localeCompare(
+        `${right.marketKey}|${right.participantId ?? ''}`,
+      ),
+    );
+    const keyOf = (change: ResultScoreChange) =>
+      `${event.id}|${change.marketKey}|${change.participantId ?? ''}|${change.reported}`;
+    if (!knownScoreChanges) {
+      const runs = await repositories.runs.listByType(
+        RESULT_SCORE_CHANGED_RUN_TYPE,
+        SCORE_CHANGE_LOOKBACK_ROWS,
+      );
+      knownScoreChanges = new Set(
+        runs
+          .flatMap((run) => {
+            const keys = (run.details as { changeKeys?: unknown } | null)?.changeKeys;
+            return Array.isArray(keys) ? (keys as unknown[]) : [];
+          })
+          .filter((key): key is string => typeof key === 'string'),
+      );
+    }
+    const known = knownScoreChanges;
+    const unrecorded = ordered.filter((change) => !known.has(keyOf(change)));
+    if (unrecorded.length === 0) {
+      return false;
+    }
+    const details = {
+      eventId: event.id,
+      providerEventId,
+      eventName: event.event_name,
+      changeKeys: unrecorded.map(keyOf),
+      changes: unrecorded,
+      // Set when the feed's own scores were in doubt, so the change may not be real.
+      heldBecause,
+      action: 'stored results kept; check any settled picks by hand',
+    };
+    const run = await repositories.runs.startRun({
+      runType: RESULT_SCORE_CHANGED_RUN_TYPE,
+      actor: 'results-resolver',
+      details,
+    });
+    for (const change of unrecorded) {
+      known.add(keyOf(change));
+    }
+    await repositories.runs.completeRun({
+      runId: run.id,
+      status: 'succeeded',
+      details,
+    });
+    logger?.warn?.(
+      `[results-resolver] score changed after it was stored: ${event.event_name} ` +
+        `(${providerEventId}), ${unrecorded.length} results; stored values kept`,
+    );
+    return true;
+  };
+
+  const storedByEventId = new Map<string, GradeResultRecord[]>();
+  const loadStored = async (eventId: string): Promise<GradeResultRecord[]> => {
+    let stored = storedByEventId.get(eventId);
+    if (!stored) {
+      stored = await repositories.gradeResults.listByEvent(eventId);
+      storedByEventId.set(eventId, stored);
+    }
+    return stored;
+  };
+
+  /** Finds the teams and players this game needs that are not known yet, in one request. */
+  const loadParticipants = async (event: PlannableEvent, eventResult: SGOEventResult) => {
+    const unknown = new Set<string>();
+    for (const providerParticipantId of [
+      teamIdOn(event, eventResult, 'home'),
+      teamIdOn(event, eventResult, 'away'),
+      ...eventResult.scoredMarkets.map((market) => market.providerParticipantId),
+    ]) {
+      if (
+        typeof providerParticipantId === 'string' &&
+        providerParticipantId.length > 0 &&
+        !participantByProviderId.has(providerParticipantId)
+      ) {
+        unknown.add(providerParticipantId);
+      }
+    }
+    if (unknown.size === 0) {
+      return;
+    }
+    const startMs = Date.now();
+    const rows = await repositories.participants.listByExternalIds([...unknown]);
+    innerTimings.resultsParticipantLookup += Date.now() - startMs;
+    for (const id of unknown) {
+      participantByProviderId.set(id, null);
+    }
+    for (const row of rows) {
+      if (row.external_id !== null) {
+        participantByProviderId.set(row.external_id, {
+          id: row.id,
+          participant_type: row.participant_type,
+        });
+      }
+    }
+  };
+
+  const findEvent = async (providerEventId: string) => {
+    const startMs = Date.now();
+    const event = await repositories.events.findByExternalId(providerEventId);
+    innerTimings.resultsEventLookup += Date.now() - startMs;
+    return event;
+  };
+
+  const planGame = async (
+    eventResult: SGOEventResult,
+    event: PlannableEvent,
+  ): Promise<GamePlan> => {
+    const now = new Date().toISOString();
+    // UTV2-1889: derived once per event — the outcome is a property of the pair of
+    // sides, not of either scored market, so it cannot be computed inside the loop.
+    const moneylineOutcomeBySide = computeMoneylineOutcomeBySide(
+      eventResult.scoredMarkets,
+    );
+    const teamScores = resolveFullGameTeamScores(eventResult.scoredMarkets);
+    const heldBecause =
+      teamScores.status === 'conflict'
+        ? ('conflicting_scores' as const)
+        : couldBeShootout(
+              event.sport_id?.toUpperCase() ?? null,
+              teamScores,
+              eventResult.regulationScore,
+            )
+          ? ('possible_shootout' as const)
+          : null;
+    await loadParticipants(event, eventResult);
+    const teamCheck = await checkTeams(event, eventResult);
+
+    const plan: GamePlan = {
+      event,
+      results: [],
+      missing: [],
+      changes: [],
+      heldBecause,
+      teamCheck,
+      // A held game is never treated as already stored, so its teams are linked again.
+      unresolved: teamCheck !== 'confirmed',
+      skippedResults: 0,
+      skippedTeamSideUnresolved: 0,
+      skippedMoneylineOutcomeUnresolved: 0,
+      warnings: [],
+    };
+    if (heldBecause === 'conflicting_scores') {
+      plan.warnings.push(
+        `[results-resolver] full-game scores disagree for event ` +
+          `${eventResult.providerEventId}; writing no total, moneyline or spread result`,
+      );
+    }
+    if (teamCheck !== 'confirmed') {
+      plan.warnings.push(
+        `[results-resolver] teams not confirmed (${teamCheck}) for event ` +
+          `${eventResult.providerEventId}; writing player results only`,
+      );
+    }
+    const planLogger = {
+      warn: (message: string) => {
+        plan.warnings.push(message);
+      },
+      info: () => {},
+    };
+    const addResult = (
+      participantId: string | null,
+      marketKey: string,
+      actualValue: number,
+      isPlayerResult = false,
+    ) => {
+      plan.results.push({
+        row: {
+          eventId: event.id,
+          participantId,
+          marketKey,
+          actualValue,
+          source: 'sgo',
+          sourcedAt: now,
+        },
+        held:
+          !isPlayerResult &&
+          (teamCheck !== 'confirmed' ||
+            (heldBecause !== null && FULL_GAME_TEAM_RESULT_KEYS.has(marketKey))),
+      });
+    };
+
+    for (const scoredMarket of eventResult.scoredMarkets) {
+      if (
+        !isValidScoredMarket(
+          scoredMarket,
+          eventResult.providerEventId,
+          planLogger,
+        )
+      ) {
+        plan.skippedResults += 1;
+        continue;
+      }
+
+      if (scoredMarket.providerParticipantId === null) {
+        const canonicalMarketKey =
+          SGO_GAME_LINE_CANONICAL_ID[scoredMarket.baseMarketKey] ??
+          scoredMarket.baseMarketKey;
+
+        // UTV2-1868: a game-line market whose SGO stat entity is `home` or `away`
+        // is one team's score, not the game's. Writing it with participant_id NULL
+        // makes it indistinguishable from the other side and collides with it under
+        // game_results_game_line_unique_idx — where the duplicate is swallowed and
+        // the second team's score is lost. Resolve the side, or skip: an ambiguous
+        // NULL row is worse than no row, because grading cannot detect it.
+        let participantId: string | null = null;
+        if (scoredMarket.providerSide) {
+          participantId = await resolveSideParticipantId(
+            event.id,
+            scoredMarket.providerSide,
+          );
+          if (!participantId) {
+            plan.warnings.push(
+              `[results-resolver] unresolved ${scoredMarket.providerSide} participant ` +
+                `for event ${eventResult.providerEventId} market ${scoredMarket.oddId}; ` +
+                'skipping rather than writing a participant-less game-line row',
+            );
+            plan.skippedTeamSideUnresolved += 1;
+            plan.unresolved = true;
+            continue;
+          }
+        }
+
+        // UTV2-1889: a moneyline is stored as an outcome, never as a score. Both
+        // preconditions below are refusals rather than fallbacks — an unattributed
+        // or unresolved moneyline row is exactly the shape grading cannot detect as
+        // wrong, because 1 and 0 are also plausible scores.
+        let actualValue = scoredMarket.score;
+        if (canonicalMarketKey === SGO_MONEYLINE_RESULT_MARKET_KEY) {
+          if (!scoredMarket.providerSide || !participantId) {
+            plan.warnings.push(
+              `[results-resolver] moneyline market ${scoredMarket.oddId} for event ` +
+                `${eventResult.providerEventId} carries no resolved side; skipping ` +
+                'rather than storing a raw score under an outcome key',
+            );
+            plan.skippedMoneylineOutcomeUnresolved += 1;
+            continue;
+          }
+          if (!moneylineOutcomeBySide) {
+            plan.warnings.push(
+              `[results-resolver] no moneyline outcome derivable for event ` +
+                `${eventResult.providerEventId} (both sides' scores are required ` +
+                `and must agree); skipping ${scoredMarket.oddId}`,
+            );
+            plan.skippedMoneylineOutcomeUnresolved += 1;
+            continue;
+          }
+          actualValue = moneylineOutcomeBySide[scoredMarket.providerSide];
+        }
+
+        addResult(participantId, canonicalMarketKey, actualValue);
+        continue;
+      }
+
+      const participant = participantByProviderId.get(
+        scoredMarket.providerParticipantId,
+      );
+      if (!participant) {
+        plan.skippedResults += 1;
+        plan.unresolved = true;
+        continue;
+      }
+
+      addResult(
+        participant.id,
+        playerResultKey(event.sport_id?.toUpperCase() ?? null, scoredMarket.baseMarketKey),
+        scoredMarket.score,
+        true,
+      );
+    }
+
+    if (teamScores.status === 'ok') {
+      const homeId = await resolveSideParticipantId(event.id, 'home');
+      const awayId = await resolveSideParticipantId(event.id, 'away');
+      const homeMargin = teamScores.home - teamScores.away;
+      for (const [participantId, actualValue] of [
+        [homeId, homeMargin],
+        // `0 - x` rather than `-x`, so a level game stores 0 and not -0.
+        [awayId, 0 - homeMargin],
+      ] as const) {
+        if (!participantId) {
+          plan.unresolved = true;
+          continue;
+        }
+        addResult(participantId, SGO_SPREAD_RESULT_MARKET_KEY, actualValue);
+      }
+    }
+
+    // Compare the whole game with what is stored. This is how a corrected score is
+    // noticed, and how a game that was only partly saved is finished.
+    const keyOf = (participantId: string | null, marketKey: string) =>
+      `${participantId ?? ''}|${marketKey}`;
+    const latest = new Map<string, { source: string; actual_value: unknown }>();
+    const storedHere = new Set<string>();
+    for (const record of await loadStored(event.id)) {
+      const key = keyOf(record.participant_id, record.market_key);
+      if (!latest.has(key)) {
+        latest.set(key, record);
+      }
+      if (record.source === 'sgo') {
+        storedHere.add(key);
+      }
+    }
+    for (const { row, held } of plan.results) {
+      const key = keyOf(row.participantId, row.marketKey);
+      if (!held && !storedHere.has(key)) {
+        plan.missing.push(row);
+        storedHere.add(key);
+        latest.set(key, { source: row.source, actual_value: row.actualValue });
+      }
+      noteChange(plan.changes, row, latest.get(key));
+    }
+    return plan;
+  };
+
   const loopStartMs = Date.now();
   for (const eventResult of eventResults) {
-    try {
-      const eventLookupStartMs = Date.now();
-      const event = await repositories.events.findByExternalId(
-        eventResult.providerEventId,
-      );
-      innerTimings.resultsEventLookup += Date.now() - eventLookupStartMs;
+    options.signal?.throwIfAborted();
 
-      if (!event || event.status !== 'completed') {
+    let ready: { event: PlannableEvent; plan: GamePlan } | null = null;
+    if (eventResult.resolvedEvent && options.resolveEntities) {
+      if (mapSGOStatus(eventResult.status) === 'completed') {
+        try {
+          const event = await findEvent(eventResult.providerEventId);
+          if (event?.status === 'completed') {
+            const plan = await planGame(eventResult, event);
+            if (!plan.unresolved && plan.missing.length === 0) {
+              ready = { event, plan };
+            }
+          }
+        } catch {
+          // Not known to be stored, so it is processed in full below.
+        }
+      }
+      if (ready) {
+        summary.gamesAlreadyStored += 1;
+        summary.alreadyStoredTeamIds.push(
+          teamIdOn(ready.event, eventResult, 'home'),
+          teamIdOn(ready.event, eventResult, 'away'),
+        );
+      } else {
+        options.signal?.throwIfAborted();
+        await options.resolveEntities(eventResult.resolvedEvent);
+        // Teams and players may exist now that did not before.
+        sideParticipantsByEventId.clear();
+        for (const [id, participant] of participantByProviderId) {
+          if (participant === null) participantByProviderId.delete(id);
+        }
+      }
+    }
+
+    try {
+      const event =
+        ready?.event ?? (await findEvent(eventResult.providerEventId));
+
+      if (
+        !event ||
+        event.status !== 'completed' ||
+        eventResult.status?.cancelled === true ||
+        // Delayed and never started: no result, even if the row is already completed.
+        (eventResult.status?.delayed === true && !eventResult.status.started)
+      ) {
         // UTV2-1287: attribute the skip so the funnel log can distinguish a
         // mapping miss (no events row) from a status-transition gap (row exists
         // but never reached 'completed'). Both still count toward skippedResults.
@@ -306,128 +921,68 @@ export async function resolveAndInsertResults(
       }
 
       summary.completedEvents += 1;
-      const now = new Date().toISOString();
-      // UTV2-1889: derived once per event — the outcome is a property of the pair of
-      // sides, not of either scored market, so it cannot be computed inside the loop.
-      const moneylineOutcomeBySide = computeMoneylineOutcomeBySide(
-        eventResult.scoredMarkets,
-      );
+      const plan = ready?.plan ?? (await planGame(eventResult, event));
+      for (const warning of plan.warnings) {
+        logger?.warn?.(warning);
+      }
+      if (plan.heldBecause === 'conflicting_scores') {
+        summary.eventsWithConflictingScores += 1;
+      } else if (plan.heldBecause === 'possible_shootout') {
+        summary.eventsHeldForShootout += 1;
+      }
+      if (plan.teamCheck !== 'confirmed') {
+        summary.eventsHeldForTeams.push({
+          providerEventId: eventResult.providerEventId,
+          eventName: event.event_name,
+          reason: plan.teamCheck,
+        });
+      }
+      summary.skippedResults +=
+        plan.skippedResults + plan.results.filter(({ held }) => held).length;
+      summary.skippedTeamSideUnresolved += plan.skippedTeamSideUnresolved;
+      summary.skippedMoneylineOutcomeUnresolved +=
+        plan.skippedMoneylineOutcomeUnresolved;
 
-      for (const scoredMarket of eventResult.scoredMarkets) {
+      let refused = 0;
+      if (plan.missing.length > 0) {
+        const insertStartMs = Date.now();
+        const alreadyThere = await repositories.gradeResults.insertMany(
+          plan.missing,
+          (row, reason) => {
+            refused += 1;
+            logger?.warn?.(
+              `[results-resolver] result refused for event ${eventResult.providerEventId}: ` +
+                `market=${row.marketKey} participant=${row.participantId ?? 'none'} value=${row.actualValue}: ${reason}`,
+            );
+          },
+        );
+        innerTimings.resultsInsertGameResults += Date.now() - insertStartMs;
+        summary.newResults += plan.missing.length - alreadyThere.length - refused;
+        summary.errors += refused;
+        // Another writer stored these first, so compare with its values.
+        for (const record of alreadyThere) {
+          const row = plan.missing.find(
+            (candidate) =>
+              candidate.marketKey === record.market_key &&
+              candidate.participantId === record.participant_id,
+          );
+          if (row) noteChange(plan.changes, row, record);
+        }
+      }
+      summary.insertedResults += plan.results.filter(({ held }) => !held).length - refused;
+
+      if (plan.changes.length > 0) {
+        summary.changedResults += plan.changes.length;
         if (
-          !isValidScoredMarket(
-            scoredMarket,
+          await recordScoreChange(
+            event,
             eventResult.providerEventId,
-            logger,
+            plan.changes,
+            plan.teamCheck !== 'confirmed' ? 'teams_not_confirmed' : plan.heldBecause,
           )
         ) {
-          summary.skippedResults += 1;
-          continue;
+          summary.scoreChangeRecords += 1;
         }
-
-        if (scoredMarket.providerParticipantId === null) {
-          const canonicalMarketKey =
-            SGO_GAME_LINE_CANONICAL_ID[scoredMarket.baseMarketKey] ??
-            scoredMarket.baseMarketKey;
-
-          // UTV2-1868: a game-line market whose SGO stat entity is `home` or `away`
-          // is one team's score, not the game's. Writing it with participant_id NULL
-          // makes it indistinguishable from the other side and collides with it under
-          // game_results_game_line_unique_idx — where the duplicate is swallowed and
-          // the second team's score is lost. Resolve the side, or skip: an ambiguous
-          // NULL row is worse than no row, because grading cannot detect it.
-          let participantId: string | null = null;
-          if (scoredMarket.providerSide) {
-            participantId = await resolveSideParticipantId(
-              event.id,
-              scoredMarket.providerSide,
-            );
-            if (!participantId) {
-              logger?.warn?.(
-                `[results-resolver] unresolved ${scoredMarket.providerSide} participant ` +
-                  `for event ${eventResult.providerEventId} market ${scoredMarket.oddId}; ` +
-                  'skipping rather than writing a participant-less game-line row',
-              );
-              summary.skippedTeamSideUnresolved += 1;
-              continue;
-            }
-          }
-
-          // UTV2-1889: a moneyline is stored as an outcome, never as a score. Both
-          // preconditions below are refusals rather than fallbacks — an unattributed
-          // or unresolved moneyline row is exactly the shape grading cannot detect as
-          // wrong, because 1 and 0 are also plausible scores.
-          let actualValue = scoredMarket.score;
-          if (canonicalMarketKey === SGO_MONEYLINE_RESULT_MARKET_KEY) {
-            if (!scoredMarket.providerSide || !participantId) {
-              logger?.warn?.(
-                `[results-resolver] moneyline market ${scoredMarket.oddId} for event ` +
-                  `${eventResult.providerEventId} carries no resolved side; skipping ` +
-                  'rather than storing a raw score under an outcome key',
-              );
-              summary.skippedMoneylineOutcomeUnresolved += 1;
-              continue;
-            }
-            if (!moneylineOutcomeBySide) {
-              logger?.warn?.(
-                `[results-resolver] no moneyline outcome derivable for event ` +
-                  `${eventResult.providerEventId} (both sides' scores are required ` +
-                  `and must agree); skipping ${scoredMarket.oddId}`,
-              );
-              summary.skippedMoneylineOutcomeUnresolved += 1;
-              continue;
-            }
-            actualValue = moneylineOutcomeBySide[scoredMarket.providerSide];
-          }
-
-          const insertStartMs = Date.now();
-          await repositories.gradeResults.insert({
-            eventId: event.id,
-            participantId,
-            marketKey: canonicalMarketKey,
-            actualValue,
-            source: 'sgo',
-            sourcedAt: now,
-          });
-          innerTimings.resultsInsertGameResults += Date.now() - insertStartMs;
-          summary.insertedResults += 1;
-          continue;
-        }
-
-        let participant = participantByProviderId.get(
-          scoredMarket.providerParticipantId,
-        );
-        if (participant === undefined) {
-          const participantLookupStartMs = Date.now();
-          participant = await repositories.participants.findByExternalId(
-            scoredMarket.providerParticipantId,
-          );
-          innerTimings.resultsParticipantLookup += Date.now() - participantLookupStartMs;
-          participantByProviderId.set(
-            scoredMarket.providerParticipantId,
-            participant,
-          );
-        }
-        if (!participant) {
-          summary.skippedResults += 1;
-          continue;
-        }
-
-        const canonicalMarketKey =
-          SGO_MARKET_KEY_TO_CANONICAL_ID[scoredMarket.baseMarketKey] ??
-          scoredMarket.baseMarketKey;
-
-        const insertStartMs = Date.now();
-        await repositories.gradeResults.insert({
-          eventId: event.id,
-          participantId: participant.id,
-          marketKey: canonicalMarketKey,
-          actualValue: scoredMarket.score,
-          source: 'sgo',
-          sourcedAt: now,
-        });
-        innerTimings.resultsInsertGameResults += Date.now() - insertStartMs;
-        summary.insertedResults += 1;
       }
     } catch (error) {
       summary.errors += 1;
@@ -436,6 +991,8 @@ export async function resolveAndInsertResults(
           error instanceof Error ? error.message : 'unknown error'
         }`,
       );
+    } finally {
+      storedByEventId.clear();
     }
   }
   innerTimings.resultsPerCandidateTotal = Date.now() - loopStartMs;
@@ -458,11 +1015,44 @@ export async function resolveAndInsertResults(
       `skipped_markets=${summary.skippedResults} ` +
       `skipped_team_side_unresolved=${summary.skippedTeamSideUnresolved} ` +
       `skipped_moneyline_outcome_unresolved=${summary.skippedMoneylineOutcomeUnresolved} ` +
+      `events_conflicting_scores=${summary.eventsWithConflictingScores} ` +
+      `events_held_for_shootout=${summary.eventsHeldForShootout} ` +
+      `events_held_for_teams=${summary.eventsHeldForTeams.length} ` +
+      `changed_results=${summary.changedResults} ` +
+      `games_already_stored=${summary.gamesAlreadyStored} ` +
+      `new_results=${summary.newResults} ` +
       `errors=${summary.errors} ` +
       `phase_timings_ms=${JSON.stringify(innerTimings)}`,
   );
 
   return summary;
+}
+
+function noteChange(
+  changes: ResultScoreChange[],
+  row: GradeResultInsertInput,
+  stored: { source: string; actual_value: unknown } | undefined,
+) {
+  const storedValue = Number(stored?.actual_value ?? Number.NaN);
+  if (
+    stored?.source === row.source &&
+    Number.isFinite(storedValue) &&
+    storedValue !== row.actualValue &&
+    // Over and under name the same result.
+    !changes.some(
+      (change) =>
+        change.marketKey === row.marketKey &&
+        change.participantId === row.participantId &&
+        change.reported === row.actualValue,
+    )
+  ) {
+    changes.push({
+      marketKey: row.marketKey,
+      participantId: row.participantId,
+      stored: storedValue,
+      reported: row.actualValue,
+    });
+  }
 }
 
 function isValidScoredMarket(

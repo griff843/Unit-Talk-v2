@@ -2,7 +2,10 @@
 
 **Status:** RATIFIED  
 **Authority:** Runtime (`apps/api/src/recap-service.ts`)  
-**Updated:** 2026-12-12 (WORK-2026121254: US Eastern schedule)
+**Updated:** 2026-12-17 (WORK-2026121592: ROI from unrounded units, recap cards); 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
+
+> **Owner decision, 2026-12-16** (GitHub issue #1747): daily at 11:00 AM, weekly on Monday at 6:00 PM, monthly on
+> the 1st at 8:00 PM ET. Moving a post time never moves the reporting window: every window ends at 11:00 AM ET.
 
 ---
 
@@ -27,11 +30,11 @@ The scheduler ticks every minute. Each period posts at its own slot, as its own 
 | Recap | Posts at (ET) | Constant |
 |-------|---------------|----------|
 | `daily` | 11:00 every day, Mondays and the 1st included | `RECAP_DAILY_POST_HOUR_ET` |
-| `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (owner: tentative, change here only) |
-| `monthly` | 11:00 on the 1st of the month | `RECAP_MONTHLY_POST_HOUR_ET` |
+| `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
+| `monthly` | 20:00 on the 1st of the month | `RECAP_MONTHLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
 
 - A Monday has two posts: the daily at 11:00 and the weekly at 18:00.
-- The 1st of a month has the daily and the monthly at 11:00, posted separately.
+- The 1st of a month has the daily at 11:00 and the monthly at 20:00. When it is a Monday, the weekly posts between them.
 - Outside these minutes nothing fires.
 - On a DST change day the slot is still the ET wall-clock hour. DST changes at 02:00 ET, never at a recap hour.
 
@@ -63,7 +66,7 @@ Every window is `[startsAt, endsAt)` on settlement `created_at`, with both bound
 ### Monthly
 
 - `startsAt`: the 1st of the previous ET month at 11:00 ET
-- `endsAt`: the 1st of this ET month at 11:00 ET
+- `endsAt`: the 1st of this ET month at 11:00 ET. The monthly posts at 20:00 the same day.
 - The window is exactly the union of that month's daily windows.
 - Label: `Monthly Recap - <Month Year>`
 
@@ -71,11 +74,22 @@ Every window is `[startsAt, endsAt)` on settlement `created_at`, with both bound
 
 ## 4. Settlement Inclusion Criteria
 
-A settlement record is included in a recap window if and only if:
+Each pick counts once, however many settlement records it has.
 
-1. `status = 'settled'`
-2. `result IN ('win', 'loss', 'push')` — voids and other statuses are excluded
-3. `created_at >= startsAt AND created_at < endsAt`
+1. **Which recap:** the one whose window holds the pick's first result, by `created_at`. A pick already covered by an earlier recap of the same period is not added again.
+2. **Which result:** the newest settled one when the recap is built. A correction is a new record that points at the one it replaces (`corrects_id`), so it takes over.
+3. **Results that count:** `win`, `loss`, `push`, `void` and `cancelled`. A cancelled bet is shown as a void.
+4. **Corrections are labelled:** `(corrected, was <old result>)`. The first result after a manual review, and a new row that keeps the same result, are not labelled.
+
+So a result corrected after its daily was posted is not a new pick in the next daily. The weekly and monthly recaps that cover its first result show the corrected one, with the label. A recap already posted is not edited.
+
+**What may post.** Recaps and single result notices follow the same switches:
+
+- A pick waits on the switch of the channel it was delivered to. Official and authorized picks also wait on `human-capper-recaps`. A switch that is missing or can't be read counts as off.
+- A pick in the official channel without a delivery authorization never posts, even with every switch on.
+- An authorized pick held while a switch was off can still appear in a later weekly or monthly recap that covers it.
+
+**No closing-line value.** A result notice never shows one, even when one is saved on the settlement record. It comes back only for closing prices marked as trusted (WORK-2026121554), and Griff decides when.
 
 Recap eligibility guards (Track Only, member-visible audience, human-capper recap gate, stake required) are applied after this window filter; see `computeRecapSummary`.
 
@@ -87,9 +101,10 @@ Up to 5,000 most recent settlement records are scanned per recap computation (`R
 
 Top play = the settlement row with highest `profitLossUnits`. Tie-breaking:
 
-1. Higher `profitLossUnits` first
-2. Higher `stake_units` first (default 1u if null)
-3. Later `created_at` first
+1. Any other result before a void. If every pick is a void, the recap has no Top Play field
+2. Higher `profitLossUnits` first
+3. Higher `stake_units` first (default 1u if null)
+4. Later `created_at` first
 
 ---
 
@@ -98,12 +113,18 @@ Top play = the settlement row with highest `profitLossUnits`. Tie-breaking:
 | Result | Formula |
 |--------|---------|
 | `push` | 0 |
+| `void` | 0. The stake is also left out of the units risked, so a void doesn't change ROI |
 | `loss` | −stake |
 | `win` (positive odds) | stake × (odds / 100) |
 | `win` (negative odds) | stake × (100 / |odds|) |
 | `win` (null/invalid odds) | stake (1:1 fallback) |
 
 Stake defaults to 1u when `stake_units` is null or non-finite.
+
+**ROI** is net units divided by units risked, times 100, worked out from the unrounded sums and rounded once
+to two decimals (WORK-2026121592). Rounding the units first can move the figure: for the five picks of
+December 16, 2026 it gave −64.06% where the unrounded figure is −64.09%. Net units and units risked are
+still shown rounded to two decimals.
 
 ---
 
@@ -115,7 +136,7 @@ Every recap embed (Discord rich embed) must include all of the following:
 |-------|---------|
 | `title` | `<Period> Recap - <date range>` |
 | `color` | `0x2f855a` (green) if `netUnits ≥ 0`; `0xc53030` (red) otherwise |
-| `Record` (inline) | `W-L-P` format |
+| `Record` (inline) | `W-L-P` format, followed by the number of voids when there are any: `3-1-0 (1 void)` |
 | `Net Units` (inline) | `+X.XXu` format with sign |
 | `ROI` (inline) | `+X.XX%` format with sign |
 | `Sample` (inline) | `N picks over D days` |
@@ -164,6 +185,10 @@ If a row exists in `pending` or `processing`, it is reused rather than creating 
 
 Default channel: `discord:recaps` (channel ID `1300411261854547968`).
 
+**Temporary exception, this week's test only.** Griff approved a private channel for the recap test on
+2026-12-16 (02:07Z). It doesn't change the members' destination. Scheduled recaps for members stay off until
+WORK-2026121526 is live in production; after that, the members' recap channel is the destination.
+
 Channel may be overridden via `options.channel` (manual trigger) or `UNIT_TALK_DISCORD_TARGET_MAP` env variable for named target resolution.
 
 Receipt type recorded: `discord.message`  
@@ -189,8 +214,70 @@ No separate dev channel routing is implemented in the runtime. Dev isolation is 
 
 ---
 
-## 12. What This Contract Does Not Cover
+## 12. Recap Cards
+
+WORK-2026121592. Picture cards added to a recap that has already posted, in the look Griff approved on
+2026-12-16.
+
+**Switch.** A row named `recap-cards` in the live switch table (`delivery_kill_switch`), read through
+`isKilled`. Cards run only when that row exists and says not killed. A missing row, a failed read or no
+switch repository all mean text only, so cards are off until the row is released. The name is a constant
+in `recap-service.ts`. It is changed through `POST /api/discord/kill-switch` like `human-capper-recaps`,
+which records who changed it and needs a reason to release it. Turning it on is Griff's decision, and
+needs the production API's highest memory, plus the cards' extra from the WORK-2026121592 container
+check, to stay within 80% of 512 MB.
+
+**What is added.**
+
+| Recap | Cards |
+|-------|-------|
+| Daily, one capper | One card: name, record, units, ROI and each pick |
+| Daily, several cappers | A summary with one row per capper, best units first, then one card per capper in that order |
+| Weekly and monthly | The summary card only, also for one capper |
+
+Cappers are grouped by `picks.capper_id` and named by `cappers.display_name`. A card holds 10 picks;
+a capper with more gets further cards ("Picks 11-14 of 14"). Every figure comes from the same picks
+and results as the text.
+
+**Order, all or nothing.**
+
+1. The text posts and is recorded as sent exactly as without cards, page by page.
+2. Only when this run posted every page: the switch and both stops (`official-picks`,
+   `human-capper-recaps`) are read, then every settlement row of every pick in the recap.
+3. The cards are drawn one at a time. In one API process, card steps run one after another.
+4. The switch and stops are read again, then one edit adds every image to the recap's first message.
+   The text embed keeps its words; the first image goes in it, and each further image gets its own
+   embed, so there are at most 10.
+5. One try. A failure, a refusal or a timeout leaves the text as it is and is never retried. A later
+   run finds the recap already sent and posts and edits nothing.
+
+**Text only** when any of these holds, logged with a fixed word and no names or pick contents:
+
+- a pick in the recap has a settlement row with `corrects_id`, more than one row, or a newest row that
+  isn't a win, loss or push. All rows count, whenever saved, also after the window closed
+- a void or cancelled pick in the window, unless members never see that pick (Track Only)
+- a pick without a saved stake, odds or capper, or a capper without a saved name, or two cappers with
+  the same shown name
+- the 5,000 settlement read limit was reached
+- for a daily card, a pick whose bet, line or teams can't be read with certainty by the pick card's rules
+  (parlays among them)
+- more than 12 cappers on a summary, or more than 10 images
+- a name or bet that doesn't fit, or an image over 800 KB
+- part of the recap was posted by an earlier run
+- the switch is off or unreadable, or a stop is on
+- more than 45 seconds for the reads and drawing, or more than 20 seconds for the last checks and
+  the edit
+
+If image work is still running 90 seconds after a card step started, cards stay off until the API
+restarts.
+
+**Fonts.** The API image sets `FONTCONFIG_FILE` to the card package's `fonts.conf` before the process
+starts, as the worker image does.
+
+---
+
+## 13. What This Contract Does Not Cover
 
 - Manual recap triggers via API (`POST /api/recap/:period`) — covered in route-level docs
 - Recap content policy (what qualifies a pick for inclusion beyond settlement status) — governed by settlement-service
-- Retroactive recap correction — settlement records are immutable; corrections use `corrects_id` chain and produce new settlement records which will appear in future windows
+- Retroactive recap correction — settlement records are immutable; section 4 says which recaps show a correction. A recap already posted is not edited
