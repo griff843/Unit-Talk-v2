@@ -9,7 +9,15 @@
   "base_branch": "main",
   "commit_sha": "89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1968",
-  "files_changed": [],
+  "files_changed": [
+    ".ops/work/WORK-2026121703.md",
+    "apps/smart-form/lib/form-schema.ts",
+    "apps/smart-form/test/form-schema.test.ts",
+    "docs/06_status/proof/WORK-2026121703/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121703/evidence.json",
+    "docs/06_status/proof/WORK-2026121703/verification.md",
+    "packages/contracts/package.json"
+  ],
   "file_scope_lock": [
     ".ops/work/WORK-2026121703.md",
     "apps/smart-form/lib/form-schema.ts",
@@ -24,14 +32,22 @@
     "docs/06_status/proof/WORK-2026121703/evidence.json",
     "docs/06_status/proof/WORK-2026121703/verification.md"
   ],
-  "status": "merged",
+  "status": "done",
   "started_at": "2026-12-17T21:04:57.954Z",
-  "heartbeat_at": "2026-12-17T21:29:33.735Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-18T16:45:21.117Z",
+  "closed_at": "2026-12-18T16:45:21.117Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121703-smart-form-build.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-18T16:45:18.512Z",
+      "verdict": "pass",
+      "merge_sha": "89a5fb933764ff70f1475bdd7fa4b8f5aa05b0f9",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
