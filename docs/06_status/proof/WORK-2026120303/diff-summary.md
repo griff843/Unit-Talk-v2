@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026120303
 
-MERGE_SHA: pending merge
+MERGE_SHA: 8c483f73274f55358228b2535490b884dd95bbdb
 
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1871
 Verified source commit: 72c141c584569b0338a261c80626a37401451dff
@@ -25,5 +25,5 @@ Lane records (`docs/06_status/lanes/WORK-2026120303.json`, `.ops/sync/WORK-20261
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 8c483f73274f55358228b2535490b884dd95bbdb
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1871

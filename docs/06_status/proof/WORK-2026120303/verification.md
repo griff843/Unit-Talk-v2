@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120303
 
-MERGE_SHA: pending merge
+MERGE_SHA: 8c483f73274f55358228b2535490b884dd95bbdb
 
 Issue: WORK-2026120303
 Tier: T1
@@ -168,5 +168,5 @@ On the final code (72c141c58, and 180cc100e, whose source is identical): the foc
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `8c483f73274f55358228b2535490b884dd95bbdb`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1871

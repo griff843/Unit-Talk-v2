@@ -4,12 +4,14 @@
   "tier": "T2",
   "lane_type": "delivery-ui",
   "proof_profile": "app-runtime",
-  "status": "pre_merge",
+  "status": "merged",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "3067c967d99d5500e23a68c80b9aabae74033a55",
     "verified_source_sha": "2c2486d6e66ccb77a9116390c2c2db0b4edec4d7",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T20:12:31.695Z"
   },
   "generated_at": "2026-12-18T18:49:43.411860+00:00",
   "source_sha256": {

@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/projects/Unit-Talk-v2/.out/worktrees/claude__work-2026120303-required-check-refresh",
   "branch": "claude/work-2026120303-required-check-refresh",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "8c483f73274f55358228b2535490b884dd95bbdb",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1871",
   "files_changed": [],
   "file_scope_lock": [
@@ -20,14 +20,22 @@
     "docs/06_status/proof/WORK-2026120303/evidence.json",
     "docs/06_status/proof/WORK-2026120303/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-18T01:21:52.193Z",
-  "heartbeat_at": "2026-12-18T01:54:03.845Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-18T20:56:52.240Z",
+  "closed_at": "2026-12-18T20:56:52.240Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026120303-required-check-refresh.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-18T20:56:49.224Z",
+      "verdict": "pass",
+      "merge_sha": "8c483f73274f55358228b2535490b884dd95bbdb",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "t1_live_db_precondition": "deferred_to_ci",
   "execution_location": {
