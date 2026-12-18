@@ -1,7 +1,6 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import Link from '@/components/OperatorLink';
 import { useEffect, useMemo, useState } from 'react';
 import { CommandPalette } from '@/components/CommandPalette';
 import { TopBar } from '@/components/TopBar';
@@ -80,11 +79,9 @@ function titleize(pathname: string) {
 
 function resolveChrome(pathname: string, routeEntry: CommandCenterRoute | null) {
   const primaryHref = getPrimaryRouteForPath(pathname);
-  const primary = primaryHref ? getRouteMeta(primaryHref) : null;
   const title = routeEntry?.label ?? titleize(pathname);
   return {
     activeRoute: primaryHref ?? '',
-    breadcrumb: ['Command Center', ...(primary && primary.href !== routeEntry?.href ? [primary.label] : []), title],
     title,
   };
 }
@@ -96,14 +93,12 @@ function displayHealth(health: GlobalHealth | null): { status: SidebarHealthStat
   return { status: 'warning', label: health ? 'unknown' : 'unavailable' };
 }
 
-function useGlobalHealth(initialHealth: GlobalHealth | null): { status: SidebarHealthStatus; label: string; pending: boolean } {
+function useGlobalHealth(initialHealth: GlobalHealth | null): { status: SidebarHealthStatus; label: string } {
   const [health, setHealth] = useState<GlobalHealth | null>(initialHealth);
-  const [pending, setPending] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      setPending(true);
       try {
         const response = await fetch('/api/health', { cache: 'no-store' });
         const body: unknown = await response.json();
@@ -118,8 +113,6 @@ function useGlobalHealth(initialHealth: GlobalHealth | null): { status: SidebarH
       } catch (error) {
         console.error('Command Center health refresh failed', error);
         if (!cancelled) setHealth(null);
-      } finally {
-        if (!cancelled) setPending(false);
       }
     };
     void load();
@@ -130,7 +123,7 @@ function useGlobalHealth(initialHealth: GlobalHealth | null): { status: SidebarH
     };
   }, []);
 
-  return { ...displayHealth(health), pending };
+  return displayHealth(health);
 }
 
 function RouteDispositionNotice({ routeEntry }: { routeEntry: CommandCenterRoute | null }) {
@@ -150,7 +143,6 @@ function RouteDispositionNotice({ routeEntry }: { routeEntry: CommandCenterRoute
 
 export function CommandCenterShell({ children, initialHealth, actor, canSignOut }: CommandCenterShellProps) {
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const navigation = useMemo(() => buildNavigation(pathname), [pathname]);
@@ -166,9 +158,13 @@ export function CommandCenterShell({ children, initialHealth, actor, canSignOut 
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        setMobileOpen(false);
         setPaletteOpen((current) => !current);
       }
-      if (event.key === 'Escape') setMobileOpen(false);
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        setPaletteOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -182,32 +178,30 @@ export function CommandCenterShell({ children, initialHealth, actor, canSignOut 
         navGroups={navigation.groups}
         activeRoute={chrome.activeRoute}
         healthStatus={health.status}
-        healthLabel={health.pending ? `${health.label} ·` : health.label}
-        collapsed={collapsed}
+        healthLabel={health.label}
         mobileOpen={mobileOpen}
-        onToggle={() => setCollapsed((current) => !current)}
         onCloseMobile={() => setMobileOpen(false)}
       />
-      <main id="main-content" className="min-w-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-6">
-        <nav aria-label="Workspaces" className="mb-4 grid grid-cols-2 gap-2 md:hidden">
-          {COMMAND_CENTER_WORKSPACES.map((workspace) => workspace.available ? (
-            <Link key={workspace.id} href={workspace.href} aria-current={getActiveWorkspace(pathname) === workspace.id ? 'location' : undefined}
-              className={`rounded-lg border px-3 py-2 text-sm ${getActiveWorkspace(pathname) === workspace.id ? 'border-blue-400 bg-blue-500/10 text-blue-100' : 'border-gray-700 text-gray-300'}`}>
-              {workspace.label}
-            </Link>
-          ) : (
-            <span key={workspace.id} aria-disabled="true" className="rounded-lg border border-gray-800 px-3 py-2 text-sm text-gray-500">{workspace.label} · Future</span>
-          ))}
-        </nav>
+      <div className="cc-stage">
         <TopBar
+          groups={navigation.groups}
+          activeRoute={chrome.activeRoute}
           title={chrome.title}
-          breadcrumb={chrome.breadcrumb}
+          healthLabel={health.label}
+          healthStatus={health.status}
           onOpenNavigation={() => setMobileOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
         />
-        <RouteDispositionNotice routeEntry={routeEntry} />
-        {children}
-      </main>
+        <main id="main-content" className="cc-content" tabIndex={-1}>
+          {pathname !== '/' && (
+            <header className="cc-page-heading">
+              <h1>{chrome.title}</h1>
+            </header>
+          )}
+          <RouteDispositionNotice routeEntry={routeEntry} />
+          {children}
+        </main>
+      </div>
       <CommandPalette entries={navigation.commands} open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </>
   );

@@ -1,0 +1,181 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121791
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121791
+  objective: WORK-2026121791 — Shared Command Center design and responsive navigation
+  acceptance_criteria:
+    - Use the shared workspace and page navigation on desktop and phone,
+      including keyboard search, active page and operator identity.
+    - Apply the prototype layout, typography, brand and health strip while
+      preserving current route and access boundaries.
+    - Exercise desktop and phone navigation including the Delivery to Outbox
+      transition and verify narrow layouts.
+    - Preserve delivery containment. No Discord activation, production changes
+      or Performance chart.
+    - Run full verification and open a draft PR with measured evidence.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121791 — Shared Command Center design and responsive navigation
+
+      Tier: T2 · Lane type: delivery-ui · Executor: codex
+
+
+      ## Authority
+
+
+      Griff authorized the shared Command Center redesign, work order
+      registration, governed admission, full verification and a draft PR.
+
+
+      ## Scope
+
+
+      Apply the Unit Talk prototype navigation, visual hierarchy, local fonts
+      and responsive shell to the existing authenticated Command Center. Retain
+      existing operator data and actions.
+
+
+      ## File scope
+
+
+      - .ops/work/WORK-2026121791.md
+
+      - apps/command-center/e2e/command-center.spec.ts
+
+      - apps/command-center/src/app/brand/Barlow-OFL.txt
+
+      - apps/command-center/src/app/brand/DM-Mono-OFL.txt
+
+      - apps/command-center/src/app/brand/barlow-condensed-bold.woff2
+
+      - apps/command-center/src/app/brand/barlow-semibold.woff2
+
+      - apps/command-center/src/app/brand/barlow.woff2
+
+      - apps/command-center/src/app/brand/dm-mono.woff2
+
+      - apps/command-center/src/app/brand/unit-talk.svg
+
+      - apps/command-center/src/app/globals.css
+
+      - apps/command-center/src/app/loading.tsx
+
+      - apps/command-center/src/app/operations/loading.tsx
+
+      - apps/command-center/src/app/page.tsx
+
+      - apps/command-center/src/components/CommandCenterShell.tsx
+
+      - apps/command-center/src/components/CommandPalette.tsx
+
+      - apps/command-center/src/components/TopBar.tsx
+
+      - apps/command-center/src/components/WorkspaceSidebar.tsx
+
+      - apps/command-center/src/components/ui/Button.tsx
+
+      - apps/command-center/src/hooks/useAutoRefresh.ts
+
+      - docs/06_status/proof/WORK-2026121791/**
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121791.md
+    title: WORK-2026121791 — Shared Command Center design and responsive navigation
+    description: >-
+      # WORK-2026121791 — Shared Command Center design and responsive navigation
+
+
+      Tier: T2 · Lane type: delivery-ui · Executor: codex
+
+
+      ## Authority
+
+
+      Griff authorized the shared Command Center redesign, work order
+      registration, governed admission, full verification and a draft PR.
+
+
+      ## Scope
+
+
+      Apply the Unit Talk prototype navigation, visual hierarchy, local fonts
+      and responsive shell to the existing authenticated Command Center. Retain
+      existing operator data and actions.
+
+
+      ## Acceptance Criteria
+
+
+      - Use the shared workspace and page navigation on desktop and phone,
+      including keyboard search, active page and operator identity.
+
+      - Apply the prototype layout, typography, brand and health strip while
+      preserving current route and access boundaries.
+
+      - Exercise desktop and phone navigation including the Delivery to Outbox
+      transition and verify narrow layouts.
+
+      - Preserve delivery containment. No Discord activation, production changes
+      or Performance chart.
+
+      - Run full verification and open a draft PR with measured evidence.
+
+
+      ## File scope
+
+
+      - .ops/work/WORK-2026121791.md
+
+      - apps/command-center/e2e/command-center.spec.ts
+
+      - apps/command-center/src/app/brand/Barlow-OFL.txt
+
+      - apps/command-center/src/app/brand/DM-Mono-OFL.txt
+
+      - apps/command-center/src/app/brand/barlow-condensed-bold.woff2
+
+      - apps/command-center/src/app/brand/barlow-semibold.woff2
+
+      - apps/command-center/src/app/brand/barlow.woff2
+
+      - apps/command-center/src/app/brand/dm-mono.woff2
+
+      - apps/command-center/src/app/brand/unit-talk.svg
+
+      - apps/command-center/src/app/globals.css
+
+      - apps/command-center/src/app/loading.tsx
+
+      - apps/command-center/src/app/operations/loading.tsx
+
+      - apps/command-center/src/app/page.tsx
+
+      - apps/command-center/src/components/CommandCenterShell.tsx
+
+      - apps/command-center/src/components/CommandPalette.tsx
+
+      - apps/command-center/src/components/TopBar.tsx
+
+      - apps/command-center/src/components/WorkspaceSidebar.tsx
+
+      - apps/command-center/src/components/ui/Button.tsx
+
+      - apps/command-center/src/hooks/useAutoRefresh.ts
+
+      - docs/06_status/proof/WORK-2026121791/**
+    captured_at: 2026-12-18T11:13:07.281Z
+    description_sha256: 5a8cea2a69ca04b64cbd8701c004968199fe06fa02f9f9f9709bcddc9f59b09b
+  contract_hash: 4c0341e1e4b9c82f52d8c5836068a9c507e8c12908c35c096e4a572f8d1a86e2
