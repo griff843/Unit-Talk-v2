@@ -645,6 +645,8 @@ export async function postRecapSummary(
         await addRecapCards({
           detail,
           message: first,
+          // WORK-2026121705: deleted once the images replace page 1.
+          laterPages: sent.slice(1),
           repositories,
           ...(fetchImpl ? { fetchImpl } : {}),
           ...recapCardsTestHooks,
@@ -698,7 +700,7 @@ export let recapCardStepLoads = 0;
 /** For tests only: a card loader and time limits passed to the card step. */
 export const recapCardsTestHooks: {
   loadCards?: () => Promise<typeof import('@unit-talk/presentation-cards')>;
-  limits?: Partial<Record<'makeMs' | 'editMs' | 'hangMs', number>>;
+  limits?: Partial<Record<'makeMs' | 'editMs' | 'deleteMs' | 'hangMs', number>>;
 } = {};
 
 async function postRecapPage(
