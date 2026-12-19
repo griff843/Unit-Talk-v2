@@ -17,6 +17,11 @@ task_contract:
     Show where the time goes, then remove the part caused by the test's own
     cleanup order.
   acceptance_criteria:
+    - The amended test must pass two complete sequential CI runs on identical
+      final code. Both fresh and upgraded legs in each run must leave zero rows,
+      delete the runs in under 30 seconds and finish cleanup including VACUUM in
+      under 24 seconds. Stop and report any miss without adding another
+      optimization.
     - Commit 1 has a green CI run with the new timings in the fresh install and
       after-upgrade AC10 logs. It is pushed and measured before commit 2.
     - The population copy runs the production version of the test, so it prints
@@ -116,6 +121,15 @@ task_contract:
       The filters stay the same.
 
 
+      - Claude PM approved a bounded amendment on 2026-12-19 after the repeat
+      upgrade deletion took 31.153 seconds in run 50544456849. In AC10's cleanup
+      hook, after both price deletes and before deleting runs, issue one plain
+      VACUUM on the disposable evening partition only. Time it separately and
+      report partition bytes before and after. Keep the loopback and opt-in
+      checks. No VACUUM FULL, parent table, other partition, DDL, setting
+      changes or new files.
+
+
       ## File scope
 
       - .ops/work/WORK-2026121994.md
@@ -193,7 +207,22 @@ task_contract:
       The filters stay the same.
 
 
+      - Claude PM approved a bounded amendment on 2026-12-19 after the repeat
+      upgrade deletion took 31.153 seconds in run 50544456849. In AC10's cleanup
+      hook, after both price deletes and before deleting runs, issue one plain
+      VACUUM on the disposable evening partition only. Time it separately and
+      report partition bytes before and after. Keep the loopback and opt-in
+      checks. No VACUUM FULL, parent table, other partition, DDL, setting
+      changes or new files.
+
+
       ## Acceptance Criteria
+
+      - The amended test must pass two complete sequential CI runs on identical
+      final code. Both fresh and upgraded legs in each run must leave zero rows,
+      delete the runs in under 30 seconds and finish cleanup including VACUUM in
+      under 24 seconds. Stop and report any miss without adding another
+      optimization.
 
       - Commit 1 has a green CI run with the new timings in the fresh install
       and after-upgrade AC10 logs. It is pushed and measured before commit 2.
@@ -271,6 +300,21 @@ task_contract:
       - apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
 
       - docs/06_status/proof/WORK-2026121994/**
-    captured_at: 2026-12-19T21:26:48.604Z
-    description_sha256: 6259083a24e702b50f181acb57131997a60275664552fc1251cbd20b00080bc3
-  contract_hash: eb7f75141c5d27614f040cbc353da64a4082c5951d8aa80558e195f29eb58207
+    captured_at: 2026-12-19T22:09:32.255Z
+    description_sha256: 970b388daed068c0395cc4a43389365e323f529e15cfb5c65ea6222de4aef615
+  contract_hash: c43a7e480c36acd84a45988c44a8771f6c0ff48b12c950e956f16ff62e57f622
+task_contract_amendments:
+  - amended_at: 2026-12-19T22:09:32.255Z
+    previous_contract_hash: eb7f75141c5d27614f040cbc353da64a4082c5951d8aa80558e195f29eb58207
+    contract_hash: c43a7e480c36acd84a45988c44a8771f6c0ff48b12c950e956f16ff62e57f622
+    previous_description_sha256: 6259083a24e702b50f181acb57131997a60275664552fc1251cbd20b00080bc3
+    description_sha256: 970b388daed068c0395cc4a43389365e323f529e15cfb5c65ea6222de4aef615
+    source_ref:
+      branch: codex/work-2026121994-ac10-cleanup-timing
+      commit_sha: 755a0230ce879ad49477b0834f67c0164551cd4f
+      path: .ops/work/WORK-2026121994.md
+    reason: Upgrade deletion took 31.153s in run 50544456849; add one timed VACUUM
+      of the disposable evening partition
+    authority: Claude PM scope decision 2026-12-19 under Griff's DB optimization
+      direction, relayed by Codex
+    actor: operator@DESKTOP-GP6RM0V
