@@ -1,0 +1,74 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121893",
+  "lane_type": "delivery-ui",
+  "executor": "codex-cli",
+  "tier": "T2",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121893-cc-home-reads",
+  "branch": "codex/work-2026121893-cc-home-reads",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1982",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121893.md",
+    "apps/command-center/e2e/recovery/overview-truth.spec.ts",
+    "apps/command-center/src/app/page.tsx",
+    "apps/command-center/src/lib/data/operations-home.test.ts",
+    "apps/command-center/src/lib/data/operations-home.ts",
+    "docs/06_status/proof/WORK-2026121893/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121893/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121893/evidence.json",
+    "docs/06_status/proof/WORK-2026121893/verification.md",
+    "docs/06_status/proof/WORK-2026121893/model-routing.json"
+  ],
+  "status": "started",
+  "started_at": "2026-12-18T21:48:42.476Z",
+  "heartbeat_at": "2026-12-19T01:15:19.951Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121893-cc-home-reads.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-desktop",
+    "model": "GPT-6",
+    "reasoning_effort": "unavailable",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1982#issuecomment-7858143819",
+      "at": "2026-12-19T01:15:19.951Z",
+      "declared": {
+        "profile": "codex-luna-medium",
+        "model": "gpt-6-luna",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop session model report",
+        "unavailable_fields": [
+          "reasoning_effort"
+        ]
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1982#issuecomment-7858143819",
+        "reviewer": "griff843",
+        "pr_number": 1982,
+        "head_sha": "4fe772cb76987603d62cc4389927a0e3e51e32d5"
+      }
+    }
+  },
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121893-cc-home-reads",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
