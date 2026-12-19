@@ -35,7 +35,9 @@ class Fixture:
         if self.case == "changed-approval":
             request["sha"] = "d" * 40
         recovery = self.case.startswith("recover-")
-        return dict(request=request, retire_rollback="44-1" if self.case == "recover-wrong" else "43-1",
+        attempt = "42-1" if self.case.startswith("interrupted-") else "43-1"
+        return dict(request=request, retire_attempt="44-1" if self.case == "recover-wrong" else attempt,
+                    reconcile_actual=after if self.case.startswith("interrupted-split") else before,
                     writer_quiescent=self.case != "recover-busy",
                     allow_restarts=recovery and self.case != "recover-unapproved-restart", compatible=self.case != "incompatible",
                     provenance=True, cc_only=True, allow_restore=self.case != "unauthorized",
@@ -120,6 +122,10 @@ class Fixture:
     def replace(self, digest):
         assert self.pins[-2:] == [req["prior"], req["target"]]
         self.calls.append(digest)
+        if self.case in {"interrupted-prior", "interrupted-split", "interrupted-split-rollback"} and req["operation"] == "deploy":
+            if self.case.startswith("interrupted-split"):
+                self.live = after
+            raise KeyboardInterrupt()
         if self.case in {"compose-unchanged", "compose-changed"}:
             raise subprocess.CalledProcessError(1, "compose")
         if self.case == "compose-timeout":
@@ -134,6 +140,8 @@ class Fixture:
 
     def smoke(self, digest):
         assert self.live == digest
+        if self.case == "interrupted-api" and self.calls:
+            raise RuntimeError("API down during deploy")
         if self.case.startswith("recover-") and req["operation"] != "deploy":
             raise RuntimeError("API down")
         if req["operation"] == "rollback" and (self.case == "bad-target" or
@@ -152,6 +160,8 @@ def host_contract(root, case):
     host.now, host.wait = clock.now, clock.wait
     bindings = host.approval.__globals__
 
+    endpoint = dict(NetworkID="network", EndpointID="one", IPAddress="1", Aliases=["api"])
+
     def command(*args):
         if args[:2] == ("docker", "inspect"):
             if "{{json .State}}" in args:
@@ -160,7 +170,7 @@ def host_contract(root, case):
                 return "image-id"
             return json.dumps([dict(Id="api-id", Image="api-version", State={"StartedAt": "origin"},
                                    Config={"Labels": {"com.docker.compose.service": "api"}},
-                                   HostConfig={}, Mounts=[], NetworkSettings={"Networks": {}})])
+                                   HostConfig={}, Mounts=[], NetworkSettings={"Networks": {"app": endpoint}})])
         if "ps" in args:
             return "cc-id" if "command-center" == args[-1] else "api-id"
         if args[:3] == ("docker", "image", "inspect"):
@@ -213,6 +223,18 @@ def host_contract(root, case):
     bindings["http"].client.HTTPConnection = Health
     host.command = command
     expected = host.inventory()
+    if case == "network":
+        stable = host.inventory(allow_restarts=True)
+        endpoint.update(EndpointID="two", IPAddress="2", MacAddress="changed")
+        assert expected != host.inventory()
+        assert stable == host.inventory(allow_restarts=True)
+        for key in ("NetworkID", "Aliases", "IPAMConfig", "DriverOpts"):
+            old = endpoint.copy()
+            endpoint[key] = "drift"
+            assert stable != host.inventory(allow_restarts=True)
+            endpoint.clear()
+            endpoint.update(old)
+        return dict(result="ok")
     try:
         engine["run"](host, req)
     except engine["Hold"]:
@@ -222,7 +244,7 @@ def host_contract(root, case):
 
 
 def exercise(case, root):
-    if case in ("adapter", "edge"):
+    if case in ("adapter", "edge", "network"):
         return host_contract(root, case)
     if case == "host":
         # Exercise the real argument builder. Read the short-lived override
@@ -254,7 +276,20 @@ def exercise(case, root):
     if case == "full-writer":
         (root / ".unit-talk-full-writer").mkdir()
     try:
-        if case == "busy":
+        if case.startswith("interrupted-"):
+            try:
+                engine["run"](host, req)
+            except KeyboardInterrupt:
+                assert case != "interrupted-api"
+            except RuntimeError as exc:
+                assert case == "interrupted-api" and str(exc) == "API down during deploy"
+                assert host.calls == [after, before]
+            req.update(operation="reconcile", id="43-1", prior=after, target=before)
+            engine["run"](host, req)
+            if case == "interrupted-split-rollback":
+                req.update(operation="rollback", id="44-1")
+                engine["run"](host, req)
+        elif case == "busy":
             with engine["locked"](root):
                 engine["run"](host, req)
         else:

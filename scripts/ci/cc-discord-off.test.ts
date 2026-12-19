@@ -448,3 +448,32 @@ test('API down after rollback needs separate metadata-only retirement of the pin
     assert.equal(run.actual, 'b');
   }
 });
+
+test('interrupted deployments can settle only to a verified stack or a fenced split', () => {
+  for (const scenario of [
+    'interrupted-prior',
+    'interrupted-split',
+    'interrupted-split-rollback',
+  ]) {
+    const run = exercise(scenario);
+    assert.equal(run.result, 'ok');
+    assert.equal(run.pending, false);
+    assert.equal(run.actual, scenario === 'interrupted-split' ? 'b' : null);
+    assert.deepEqual(
+      run.calls,
+      scenario.endsWith('rollback') ? ['b', 'a'] : ['b'],
+    );
+  }
+});
+
+test('restart allowance ignores dynamic endpoint leases and binds network configuration', () => {
+  assert.equal(exercise('network').result, 'ok');
+});
+
+test('API outage during deploy and restore permits metadata recovery only after stack return', () => {
+  const run = exercise('interrupted-api');
+  assert.deepEqual(run.calls, ['b', 'a']);
+  assert.equal(run.receipt, 'reconciled');
+  assert.equal(run.pending, false);
+  assert.equal(run.actual, null);
+});

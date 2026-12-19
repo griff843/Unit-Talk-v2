@@ -37,6 +37,17 @@ def evidence(name):
     return json.loads(path.read_bytes())
 
 
+def network_inventory(networks, allow_restarts):
+    # Keep membership, network IDs, aliases, static IPAM and driver settings.
+    # Docker regenerates the endpoint and lease addresses on reconnect.
+    if not allow_restarts:
+        return networks
+    volatile = {"EndpointID", "IPAddress", "IPPrefixLen", "Gateway", "MacAddress",
+                "GlobalIPv6Address", "GlobalIPv6PrefixLen", "IPv6Gateway"}
+    return {name: {k: v for k, v in data.items() if k not in volatile}
+            for name, data in networks.items()}
+
+
 class Host:
     def __init__(self):
         self.root = Path.cwd()
@@ -83,7 +94,8 @@ class Host:
                 services[container["Id"]] = [service, container["Image"],
                     None if allow_restarts else container["State"]["StartedAt"], sha(json.dumps(
                         [config, container["HostConfig"], container["Mounts"],
-                         container["NetworkSettings"]["Networks"]], sort_keys=True).encode())]
+                         network_inventory(container["NetworkSettings"]["Networks"], allow_restarts)],
+                        sort_keys=True).encode())]
         require("api" in {v[0] for v in services.values()}, "missing API")
         files = {str(p): sha(p.read_bytes()) for pattern in
                  (".unit-talk-release", ".env*", "docker-compose.yml", "Caddyfile",

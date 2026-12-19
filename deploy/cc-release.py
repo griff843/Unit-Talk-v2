@@ -123,15 +123,23 @@ def transact(host, req, record, current, journal, check):
     reconcile = req["operation"] == "reconcile"
     interrupted = json.loads(journal.read_text()) if reconcile else None
     current_present = current.exists()
-    if current_present or reconcile:
-        # A crash can land between removal of the split marker and the
-        # pending marker. Preserve the original split in the rollback journal.
-        live = json.loads(current.read_text()) if current_present else interrupted["split"]
+    live = json.loads(current.read_text()) if current_present else None
+    if reconcile:
+        # The request always names split -> stack. The interrupted operation
+        # may have been in either direction. No new digest can enter history.
+        previous = interrupted["request"]
+        validate(previous)
+        require(previous["operation"] in ("deploy", "rollback"), "invalid journal")
+        pair = (previous["prior"], previous["target"])
+        if previous["operation"] == "deploy":
+            pair = pair[::-1]
+        require(pair == (prior, target), "unrelated transaction")
+        if live is not None:
+            require((live["actual"], live["previous"]) == pair, "conflicting split")
+    elif current_present:
         require(live["actual"] == prior, "release drift")
-        require(req["operation"] == "rollback" or reconcile, "reconcile the split release first")
+        require(req["operation"] == "rollback", "reconcile the split release first")
         require(live["previous"] == target, "rollback not pinned")
-        # A restart between transactions can change container IDs. The new
-        # approval must name the current inventory, never inherit the old one.
         record["split"] = live
     else:
         require(req["operation"] == "deploy", "missing rollback history")
@@ -182,13 +190,11 @@ def transact(host, req, record, current, journal, check):
         record["observed_until"] = gate(expected)
 
     if reconcile:
-        # A rollback may have put the right image back while the wider
-        # stack was down. This separate request can retire metadata only.
-        previous = interrupted["request"]
-        validate(previous)
-        require(previous["operation"] == "rollback" and previous["prior"] == prior
-                and previous["target"] == target and previous["id"] != req["id"]
-                and approval["retire_rollback"] == previous["id"]
+        # Independently attest settled engine state after an interruption.
+        # Never use this path to start, stop, pull or replace a container.
+        expected = approval["reconcile_actual"]
+        require(expected in (prior, target) and previous["id"] != req["id"]
+                and approval["retire_attempt"] == previous["id"]
                 and approval["writer_quiescent"] is True, "unapproved reconciliation")
         instance = host.instance()
         require(instance[2] is True, "stack image stopped")
@@ -196,17 +202,21 @@ def transact(host, req, record, current, journal, check):
         while True:
             host.check_stack_image(target)
             require(host.instance() == instance, "stack image restarted")
-            if gate(target) >= deadline:
+            if gate(expected) >= deadline:
                 break
             host.wait()
         require(current.exists() == current_present and
                 (not current_present or json.loads(current.read_text()) == live) and
                 json.loads(journal.read_text()) == interrupted, "release state changed")
         check()
-        record.update(outcome="reconciled", actual=target, retired=previous["id"],
+        record.update(outcome="reconciled", actual=expected, retired=previous["id"],
                       health_verified=False)
         write(current.parent / (req["id"] + ".json"), record)
-        if current_present:
+        if expected == prior:
+            # Interrupted activation reached the split. Retain its fence
+            # and rollback history. Only the pending marker may be retired.
+            write(current, dict(record, previous=target, outcome="split-unverified"))
+        elif current_present:
             current.unlink()
         journal.unlink()
         return
