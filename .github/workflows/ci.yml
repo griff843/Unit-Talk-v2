@@ -219,6 +219,7 @@ jobs:
   # Run static checks while the four disposable DB jobs are running.
   # The required verify job below is the only consumer of these outputs.
   pr-static:
+    timeout-minutes: 1 # WORK-2026121993 cancellation trial only
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
