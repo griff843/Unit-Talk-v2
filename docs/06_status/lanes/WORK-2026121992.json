@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121992",
+  "lane_type": "governance",
+  "executor": "codex-cli",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/cc-off-1992/control/.out/worktrees/codex__work-2026121992-cc-discord-off",
+  "branch": "codex/work-2026121992-cc-discord-off",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/cc-discord-off.yml",
+    ".github/workflows/deploy.yml",
+    ".ops/work/WORK-2026121992.md",
+    "deploy/cc-host.py",
+    "deploy/cc-release.py",
+    "deploy/rollback.sh",
+    "docs/06_status/proof/WORK-2026121992/**",
+    "scripts/ci/cc-discord-off.test.ts",
+    "scripts/ci/cc-release-test.py",
+    "scripts/deploy.sh"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121992/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121992/evidence.json",
+    "docs/06_status/proof/WORK-2026121992/verification.md",
+    "docs/06_status/proof/WORK-2026121992/model-routing.json"
+  ],
+  "status": "started",
+  "started_at": "2026-12-19T14:18:02.434Z",
+  "heartbeat_at": "2026-12-19T14:18:02.434Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121992-cc-discord-off.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-sol-high",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "high",
+    "selected_by": "three-brain",
+    "policy_version": "3.0.0"
+  },
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/cc-off-1992/control/.out/worktrees/codex__work-2026121992-cc-discord-off",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
