@@ -7,11 +7,11 @@
   "status": "pre_merge",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "3ceef9bb2ca2ed590b5d899579f8e60355d8ed0d",
+    "verified_source_sha": "fb4ad63bf7c118feaa2131bef953cf6269eada01",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
-  "generated_at": "2026-12-19T07:04:46.837897+00:00",
+  "generated_at": "2026-12-19T12:25:08.573423+00:00",
   "source_sha256": {
     "apps/command-center/e2e/recovery/settlement-truth.spec.ts": "2cc3f652f11bf9ec010c3367265bf29aacf90d5172aa5bc4778534860fbb352f",
     "apps/command-center/src/app/picks/[id]/page.tsx": "8c0d9d4c3f7119a02982488c953d454f5a1d425f65ac26f3a0f7a362efd0016f",
@@ -23,14 +23,14 @@
   },
   "static_proof": {
     "status": "PASS",
-    "head_sha": "3ceef9bb2ca2ed590b5d899579f8e60355d8ed0d",
+    "head_sha": "fb4ad63bf7c118feaa2131bef953cf6269eada01",
     "command": "pnpm verify:static",
     "environment": "local Node 22.24.0"
   },
   "runtime_proof": {
     "kind": "authenticated-loopback-browser",
     "environment": "synthetic read-only fixture",
-    "source_commit": "3ceef9bb2ca2ed590b5d899579f8e60355d8ed0d",
+    "source_commit": "fb4ad63bf7c118feaa2131bef953cf6269eada01",
     "queries": [
       {
         "surface": "Settlement and pick detail",
@@ -64,12 +64,21 @@
       ],
       "pass": 1,
       "fail": 0,
-      "additional_route_checks": 14
+      "additional_route_checks": 14,
+      "execution": "local only",
+      "fixture_variable": "CC_REVIEW_ONLY_SPREAD_FIXTURE_ID",
+      "submitted": false
+    },
+    "fixture_methods": {
+      "GET": 202,
+      "HEAD": 36
     }
   },
   "limitations": [
     "pnpm verify stopped at ci:assert-staging on loopback",
-    "Advisory daily_ops failed dashboard shell selectors lifecycleCard and workerStatus"
+    "Advisory daily_ops failed dashboard shell selectors lifecycleCard and workerStatus",
+    "CI does not supply the review-only fixture. No live settlement submission was attempted.",
+    "The pre-refresh dependency audit reported 32 findings including 3 critical and 13 high."
   ],
   "pr_number": 1985,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1985"

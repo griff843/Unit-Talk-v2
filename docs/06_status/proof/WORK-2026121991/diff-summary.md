@@ -14,8 +14,10 @@ A manual review is a request for an outcome. It does not establish a result. A v
 
 The work packet, sync record, lane manifest, model routing and proof belong to this lane. No queue redesign, additional reader, schema, writer, provider, delivery or deployment change.
 
+The governed update incorporated #1983 and its lane closure at 9d6826c8c. The seven Command Center files retain the hashes reviewed at 4f814eda1. This follow-up changes proof only.
+
 ## SHA Binding
 
-Execution SHA: 3ceef9bb2ca2ed590b5d899579f8e60355d8ed0d
+Execution SHA: fb4ad63bf7c118feaa2131bef953cf6269eada01
 Merge SHA: pending merge
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1985
