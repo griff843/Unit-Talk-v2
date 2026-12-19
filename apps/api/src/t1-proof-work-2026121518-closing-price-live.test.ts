@@ -785,6 +785,8 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
     // Keep the deletes in a single psql session and measure each on the database clock.
     // Save the keys before deleting events. Clear price history first so each
     // system run's foreign key check has fewer visible price rows to examine.
+    const eveningPartition = `public.provider_offer_history_p${eveningDay.replace(/-/g, '')}`;
+    const cleanupStarted = Date.now();
     const cleanup = psql(`
       select array(select 'closing-starts:' || id from public.events
         where external_id like ${sqlText(`${prefix}-%`)}) as run_keys \\gset
@@ -795,6 +797,12 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
       delete from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)}
         and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))};
       select extract(epoch from clock_timestamp()) * 1000;
+      select pg_relation_size('${eveningPartition}');
+      select extract(epoch from clock_timestamp()) * 1000;
+      vacuum ${eveningPartition};
+      select extract(epoch from clock_timestamp()) * 1000;
+      select pg_relation_size('${eveningPartition}');
+      select extract(epoch from clock_timestamp()) * 1000;
       delete from public.system_runs where idempotency_key in (
         select 'closing-starts:' || id from public.events where external_id like ${sqlText(`${prefix}-%`)});
       select extract(epoch from clock_timestamp()) * 1000;
@@ -803,15 +811,19 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
       select count(*) from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)};
       select count(*) from public.system_runs where idempotency_key = any(:'run_keys'::text[]);
       select count(*) from public.events where external_id like ${sqlText(`${prefix}-%`)};`);
+    const total = Date.now() - cleanupStarted;
     const values = cleanup.trim().split(/\s+/).map(Number);
-    assert.ok(values.length === 8 && values.every(Number.isFinite), 'expected five cleanup timestamps and three counts');
-    const remaining = values.slice(5);
+    assert.ok(values.length === 13 && values.every(Number.isFinite), 'expected eight times, two sizes and three counts');
+    const [start, postponed, eveningDone, beforeBytes, vacuumStart, vacuumEnd, afterBytes,
+      runsStart, runsEnd, eventsEnd, ...remaining] = values;
     console.log(JSON.stringify({ ac10CleanupMs: {
-      postponedPrices: values[1]! - values[0]!,
-      eveningPrices: values[2]! - values[1]!,
-      systemRuns: values[3]! - values[2]!,
-      events: values[4]! - values[3]!,
-    }, remaining }));
+      postponedPrices: postponed! - start!,
+      eveningPrices: eveningDone! - postponed!,
+      vacuum: vacuumEnd! - vacuumStart!,
+      systemRuns: runsEnd! - runsStart!,
+      events: eventsEnd! - runsEnd!,
+      total,
+    }, beforeBytes, afterBytes, remaining }));
     assert.deepEqual(remaining, [0, 0, 0], 'no AC10 prices, system runs or events remain');
   });
 

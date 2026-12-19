@@ -4,12 +4,12 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026121994
 Tier: T2
-Verified source commit: cd97e595da41784f68b9d83c3795d09b2c0e8332
+Original reorder source commit: cd97e595da41784f68b9d83c3795d09b2c0e8332
 
 ## ASSERTIONS:
 
 - [x] Original cleanup spent most of its time deleting system runs in both disposable databases.
-- [x] Deleting price rows first preserved the filters and left both run deletions below 30 seconds.
+- [x] Deleting price rows first preserved the filters and left both run deletions below 30 seconds in the first comparison only.
 - [x] AC10 checked all three remaining counts after cleanup on both databases.
 
 ## EVIDENCE:
@@ -29,6 +29,10 @@ The unmeasured time is the test duration less every recorded phase including cle
 Fresh and upgraded AC10 passed with 662,400 evening rows each and all original assertions. The two jobs run concurrently. The post-upgrade AC10 saved 251 seconds in this pair. Total workflow duration changed from 16m02s to 7m45s, including a 187-second drop in the unchanged population test. These observations do not guarantee future run times. The 30-second deletion target needs manual inspection on each candidate.
 
 Use the eventual squash merge of #1988 as the boundary for the parallel CI 20-run comparison. Keep the samples before and after it separate. No merge has occurred at measurement time.
+
+[Repeat run](https://github.com/griff843/Unit-Talk-v2/actions/runs/50544456849) at c0bb32e8cf772fff1172be121a62c4188eeac029 passed CI in 11m50s but missed the 30-second target after upgrade. Fresh AC10 took 85.462s including 28.771s deleting runs and 0.416s unmeasured. Upgraded AC10 took 80.215s including 31.153s deleting runs and 0.465s unmeasured. Both reported zero leftover prices, runs and events. Population AC10 took 347.820s.
+
+The PM amendment requires two full runs on the revised test. Check total cleanup including the evening partition vacuum against 24 seconds and run deletion against 30 seconds on both disposable legs.
 
 ## Verification
 
