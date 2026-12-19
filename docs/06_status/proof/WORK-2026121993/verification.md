@@ -2,27 +2,58 @@
 
 MERGE_SHA: pending merge
 
-> Scaffolded by `ops:lane-start`. Nothing below has been run. Record each command
-> actually executed and its real result before review. `post-merge-lane-close.yml`
-> binds the merge SHA; never write one here by hand.
-
 Issue: WORK-2026121993
 Tier: T1
-result: not_run
+result: pending hosted verification of the clean head
 
 ## ASSERTIONS:
 
-- [ ] (state each behavior this lane proves, and the test that proves it)
+- [x] PR static work starts independently. The first hosted static job started at 17:58:18 UTC on December 19, one second after the upgrade job. Static finished in 486 seconds, overlapping the 685-second upgrade job.
+- [x] Both routes keep their checks. The test “PR static checks start independently, match main and feed the required gate” compares the ordered step lists and the push conditions.
+- [x] “mutations cannot detach, skip, privilege or silently change static checks” rejects removing needs, always(), output mappings, comparisons or push steps, conditional push steps, command drift, secrets, environments and write access.
+- [x] “static gate rejects stale or missing evidence and unexpected job results” runs the actual Bash gate with mutated events, outcomes and identifiers. Existing DB producer and lane-record tests remain in place.
 
 ## EVIDENCE:
 
-(paste measured output here, in fenced blocks)
+| Draft trial | Expected rejection | Hosted run |
+| --- | --- | --- |
+| Failed fresh DB harness | DB producer assertion | [attempt 1](https://github.com/griff843/Unit-Talk-v2/actions/runs/50520460929/attempts/1) |
+| Retry only failed jobs | Old static attempt rejected after the fresh leg passed | [attempt 2](https://github.com/griff843/Unit-Talk-v2/actions/runs/50520460929/attempts/2) |
+| Timeout on pr-static only | Cancelled static job rejected after all four DB legs passed | [cancelled job](https://github.com/griff843/Unit-Talk-v2/actions/runs/50522588073) |
+| Failing static test | Static failure rejected | [failed test](https://github.com/griff843/Unit-Talk-v2/actions/runs/50523774650) |
+
+The negative controls are absent from the review diff. Rerun the whole workflow for ordinary retries.
+
+Baseline on 20 successful first attempts as of December 19 was 785 seconds median and 1030 seconds p90. The median DB span was 226 seconds. The median verify job was 456.5 seconds including 406.5 seconds of static work. Summed job time was 18.7 minutes at baseline. The draft failure runs establish concurrency only. Compare 20 successful first attempts after merge, including runner minutes and retry frequency. Target median at most 665 seconds with no p90 or flake regression.
 
 ## Verification
 
-(record every verification command run on the final code commit, with its real result)
+```
+pnpm exec tsx --test scripts/ci/staging-path-enforcement.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts
+# tests 104
+# pass 104
+# fail 0
+# skipped 0
+
+pnpm exec eslint scripts/ci/staging-path-enforcement.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts
+exit=0
+git diff --check
+exit=0
+pnpm verify
+> verify:commands
+> test:live-db
+> test:db
+> ci:assert-staging
+[assert-staging] REFUSED: target identity could not be resolved from its URL (host=127.0.0.1).
+pnpm test:db
+[assert-staging] REFUSED: target identity could not be resolved from its URL (host=127.0.0.1).
+pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
+Verdict: PASS
+```
+
+Node 22.24.0 in Ubuntu. The static phase passed before the staging guard stopped the local run. The lane manifest defers writable proof to hosted CI. The PR tracks final run and review status. After merge check the staging producer, inline static steps, receipt and lane close.
 
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1987
