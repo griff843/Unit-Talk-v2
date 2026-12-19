@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121994",
+  "tier": "T2",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "cd97e595da41784f68b9d83c3795d09b2c0e8332",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-19T21:53:30.248095+00:00",
+  "source_sha256": {
+    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts": "68524ad2e35073c2963acd54d7d6419694816f60e601d82749a764584a020b80"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "command": "pnpm verify:static",
+    "head_sha": "cd97e595da41784f68b9d83c3795d09b2c0e8332",
+    "environment": "Ubuntu Node 22.24.0",
+    "local_note": "Static stage passed. Full pnpm verify stopped at the staging guard."
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "source_commit": "cd97e595da41784f68b9d83c3795d09b2c0e8332",
+    "baseline_run": 50541886415,
+    "run": 50543527244,
+    "remaining": {
+      "fresh": [
+        0,
+        0,
+        0
+      ],
+      "upgrade": [
+        0,
+        0,
+        0
+      ]
+    },
+    "system_runs_delete_ms": {
+      "fresh": 26004.245,
+      "upgrade": 22835.311
+    }
+  },
+  "pr_number": 1988,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1988"
+}

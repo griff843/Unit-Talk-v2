@@ -1,12 +1,13 @@
 # Diff summary: WORK-2026121994
 
-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
-> and why. Until then this file records nothing.
-
 | File | Change |
-|---|---|
+| --- | --- |
+| apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts | Time the AC10 fixture phases, clear prices before runs, then assert no fixture rows remain. |
+| .ops/work/WORK-2026121994.md | Bound the test-only work, evidence and stop conditions. |
+| docs/06_status/lanes/WORK-2026121994.json and .ops/sync/WORK-2026121994.yml | Register the lane and link PR #1988. |
+| docs/06_status/proof/WORK-2026121994/ | Record timings, checks and limitations. |
 
 ## SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1988
