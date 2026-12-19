@@ -15,12 +15,12 @@ result: blocked
 
 ## EVIDENCE:
 
-Source commit `e2252a6fd25969924158eaacc3f14590d0cf9dbe`. Final isolated run on 2026-12-19.
+Source commit `33e0a68e11bc6fb32838857eab04c62c7948fed5`. Final isolated run on 2026-12-19.
 
 ```text
-# tests 270
+# tests 272
 # suites 0
-# pass 270
+# pass 272
 # fail 0
 # cancelled 0
 # skipped 0
@@ -29,17 +29,24 @@ Source commit `e2252a6fd25969924158eaacc3f14590d0cf9dbe`. Final isolated run on 
 
 ## Verification
 
-- PASS ? `pnpm exec tsx --test scripts/ci/{cc-discord-off,deploy-config-rollback,deploy-discord-commands,deploy-parked-mode,nextjs-deploy-wiring,workflow-production-credential-guard}.test.ts` in Bash. This includes 43 CC-specific tests and 227 existing regressions.
-- PASS ? `pnpm exec eslint scripts/ci/cc-discord-off.test.ts` and `git diff --check origin/main...HEAD`.
-- PASS ? `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`. No matched rules.
-- BLOCKED ? `pnpm verify` passed its entire static stage, including type-check, build, tests and local command manifest validation. The subsequent `pnpm test:db` and the standalone attempt both stopped at `ci:assert-staging`. The loopback placeholder 127.0.0.1 is not an approved writable staging target. The T1 admission receipt defers this proof to CI. No DB smoke or T1 live suite ran.
+- PASS - `pnpm exec tsx --test scripts/ci/{cc-discord-off,deploy-config-rollback,deploy-discord-commands,deploy-parked-mode,nextjs-deploy-wiring,workflow-production-credential-guard}.test.ts` in Bash. This includes 45 CC-specific tests and 227 existing regressions.
+- PASS - `pnpm exec eslint scripts/ci/cc-discord-off.test.ts` and `git diff --check origin/main...HEAD`.
+- PASS - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`. Matched operator-ui.
+- Previous local baseline only. `pnpm verify` passed its entire static stage, including type-check, build, tests and local command manifest validation. The subsequent `pnpm test:db` and the standalone attempt both stopped at `ci:assert-staging`. The loopback placeholder 127.0.0.1 is not an approved writable staging target. The T1 admission receipt defers this proof to CI. No DB smoke or T1 live suite ran.
 
 ## Isolation and release boundaries
 
-- Reviewed baseline `24f1d87215e092510cd48cda24f7776e70042c13`. No changes to WORK-2026121514, the application, live targets, schemas, data, auth, edge or credentials. No remote workflow run, service mutation or live probe.
+- Reviewed baseline `24f1d87215e092510cd48cda24f7776e70042c13`. No changes to WORK-2026121514, the application, live targets, schemas, data, auth, edge or credentials. No production workflow, mutation or live probe.
 - Manual dispatch defaults to hold. The proposed request is bound to the main SHA, operation, prior digest, target digest and unique run/attempt. The workflow contains no push trigger. A separate isolated rehearsal precedes the restricted runner. The host accepts a pre-staged image only and invokes Compose for Command Center with no dependencies, builds or pulls. The global stack tag is unchanged.
 - The full workflow and restricted workflow share production concurrency. On the host the full writer holds a run/attempt claim through smoke. Cancellation leaves a claim for manual reconciliation. A split release or unresolved journal blocks standard release, cleanup and rollback. The alternate local script rejects a governed host.
 - A failed mutation can restore only the already pinned prior digest and only with separate preauthorization, unchanged inventory, valid ownership and an intact independent deny. An unverified restoration remains unresolved. An independent rollback request requires recorded history. No failover to full-stack scripts.
+
+## Recovery boundaries
+
+- Full deployment cancellation retains an atomic claim. After confirming no remote process remains, a separately authorized operator can use the recovery-only mode of deploy/rollback.sh with --reconcile-writer RUN-ATTEMPT and --confirmed-idle. The command checks GitHub completion for that Deploy attempt and matches the host claim under flock. It preserves the in-flight marker and snapshots. Retry from canary or request a separate rollback. Never infer idle from time.
+- Only one split is allowed. An independently approved CC rollback must restore the exact recorded stack image under matching inventory and complete observation. Only then does the helper retire current.json. Receipts stay private. An uncertain journal remains on hold.
+- A failed final gate before replacement clears its own pending marker only with unchanged ownership, prior digest and inventory. Other writers can inspect marker existence under private umask without reading receipts.
+- Separate staging-only commit 20c80bf05 scopes the existing operator assertion to visible identities and preserves strict matching. Earlier staging failed before writes. See PR #1986 for CI evidence on the revised head.
 
 ## Evidence contract and remaining limits
 
@@ -54,4 +61,4 @@ All inputs below are deployment prerequisites, unprovisioned and unverified in t
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #1986

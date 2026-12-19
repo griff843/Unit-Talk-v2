@@ -6,9 +6,11 @@
 | deploy/cc-release.py and deploy/cc-host.py | Fenced transaction, evidence validation, CC-only activation and restricted recovery |
 | .github/workflows/deploy.yml, deploy/rollback.sh and scripts/deploy.sh | Full writer serialization and refusal on unreconciled CC state |
 | scripts/ci/cc-discord-off.test.ts and scripts/ci/cc-release-test.py | Node tests plus isolated observer and service fixtures |
+| package.json | Include the focused suite in test:ops |
+| apps/command-center/e2e/staging/operator-writes.spec.ts | Separate test-only visible identity selector |
 | WORK-2026121992 lane, sync, work order and proof | Bounded scope and local evidence. T1 staging proof pending |
 
 ## SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #1986

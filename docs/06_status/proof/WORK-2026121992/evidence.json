@@ -5,32 +5,34 @@
   "lane_type": "governance",
   "proof_profile": "static",
   "status": "blocked",
-  "generated_at": "2026-12-19T14:34:43.904983+00:00",
+  "generated_at": "2026-12-19T18:55:42.423797+00:00",
   "sha_binding": {
-    "verified_source_sha": "e2252a6fd25969924158eaacc3f14590d0cf9dbe",
+    "verified_source_sha": "33e0a68e11bc6fb32838857eab04c62c7948fed5",
     "merge_sha": null,
     "current_pr_head_sha": "set-by-ci",
     "evidence_commit_sha": "set-by-ci"
   },
   "source_sha256": {
     ".github/workflows/cc-discord-off.yml": "93ebd8098de4ffcf973192ee406ccc0232206480a482691e074b40cd9178158d",
-    ".github/workflows/deploy.yml": "8c1c7fe7825df516089237425269d43c67fa0386c72fdb4d5b87435405fd9d13",
-    "deploy/cc-host.py": "4b6520d6cde6e9a669fbc8f6c6b6fc8d00c4a8da75b844aaded7a6f771a8d5cb",
-    "deploy/cc-release.py": "84cd34d9ab750307f70bc2e2786b366f97d72587647375d2a402437eb6c88649",
-    "deploy/rollback.sh": "257bae0079acfa161f859d396ceaf2d1ddea1968254fa8059880237eaa6969f5",
-    "scripts/ci/cc-discord-off.test.ts": "3fa078a30907a4b6a84b48355a82eaec8601330fca405d4478a8421320ace7d0",
-    "scripts/ci/cc-release-test.py": "3b04ed2361a91b8f8b1f221be2706318d11c6edeeedfb065c52bf0c91a695ccb",
-    "scripts/deploy.sh": "6fb0be1f39d0e99f8aec409e1e74cc043970e079a5ce6ab4fcca8d6ab2aaadaf"
+    ".github/workflows/deploy.yml": "c330a271e3f18b0ed795c4d6d67c3897bf733bf9dac344f66ba18cb17af5830c",
+    "deploy/cc-host.py": "d653512af4eadaf180ec3a5f76c873826c65be1f913e3cd8c93678fa1b15a97a",
+    "deploy/cc-release.py": "1b56d651881611aa0b1d6aa40b9585aa791f89314f770972e7090551d19dc702",
+    "deploy/rollback.sh": "e32869c11e2010c4e15e1515401a99e53d70c7937825b5684a8f985143cced06",
+    "scripts/ci/cc-discord-off.test.ts": "e11fed472cd0857eb518381c740011eb892618d44e2586048fc431465436438b",
+    "scripts/ci/cc-release-test.py": "dfdb43ec067df308516c5907d4a8adf4b5c8ce9036761b0289e2547c329aab26",
+    "scripts/deploy.sh": "6fb0be1f39d0e99f8aec409e1e74cc043970e079a5ce6ab4fcca8d6ab2aaadaf",
+    "package.json": "89df8b7bea32f16880446e41acb08f4453bff0b5850bcbdf2ce0d5f64f1e9582",
+    "apps/command-center/e2e/staging/operator-writes.spec.ts": "55333ab55345c4b570060088de7d6a997c3621acd7091441eebbec0ab9ae7411"
   },
   "static_proof": {
     "status": "PASS",
-    "head_sha": "e2252a6fd25969924158eaacc3f14590d0cf9dbe",
-    "command": "pnpm verify:static (via pnpm verify)",
+    "head_sha": "33e0a68e11bc6fb32838857eab04c62c7948fed5",
+    "command": "Isolated deployment regression suite plus focused ESLint and R-level check",
     "focused_tests": [
       {
         "suite": "CC-only release",
-        "tests": 43,
-        "passed": 43
+        "tests": 45,
+        "passed": 45
       },
       {
         "suite": "deployment regressions",
@@ -41,6 +43,6 @@
   },
   "verify": {
     "status": "BLOCKED",
-    "detail": "ci:assert-staging refused containment loopback. No live tests executed."
+    "detail": "T1 pnpm verify and test:db delegated to staging CI. See PR #1986 for results bound to the final head."
   }
 }
