@@ -1,0 +1,298 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121588
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121588
+  objective: WORK-2026121588 — remove the second way to collect odds
+  acceptance_criteria:
+    - The file is gone from main, and the secrets list no longer names it.
+    - The secrets list is still valid JSON, and `ci-doctor.test.ts` passes.
+    - "`pnpm verify` passes in PR CI."
+    - It is merged before any SGO key is active or NBA goes on. Until then,
+      nobody starts the workflow.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121588 — remove the second way to collect odds
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      Status: DRAFT 1, 2026-12-16. Patch built and tested in a separate copy.
+      Not reviewed, not registered.
+
+
+      Patch: `WORK-2026121588.patch`, sha256
+      `1c0cd202e7488a40872a11236a11b46dc77fcef3e5de4ee574155b4b0a1ba5ea`. Base:
+      main `fbebe6791`. It also applies on top of the queue with 1586 and 1579.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: delete the workflow, with no approval step in its place,
+      and correct the secrets list.
+
+      - It's a workflow file, so Griff approves it by name. The PM asks him once
+      for this order and WORK-2026121587 together.
+
+      - It approves no merge, deploy, key use, spend or NBA activation.
+
+
+      ## Problem
+
+
+      `.github/workflows/ingestor-scheduled-run.yml` runs the odds collector on
+      a GitHub machine, with the production database key and the SGO key. Anyone
+      with write access can start it from any branch, with no approval. The
+      collector on the server replaced it in May.
+
+
+      - Today's code on main refuses the run, because the workflow sets no
+      leagues or limits. A run from an older branch wouldn't be refused.
+
+      - WORK-2026121587 stops only the collector on the server, so it wouldn't
+      stop this one.
+
+      - GitHub lists the workflow as active, and the repository holds an
+      `SGO_API_KEY`. The last runs, on 2026-06-07, failed.
+
+
+      ## What it does
+
+
+      1. Deletes the workflow.
+
+      2. Takes its name out of the two lists in
+      `docs/05_operations/REQUIRED_SECRETS.md`. The keys themselves stay listed,
+      because the deploy uses them.
+
+
+      **This closes it for every branch.** GitHub's documentation says a manual
+      start only works while the file is on the default branch. Of the branches
+      and tags we have, 1,237 still hold a copy. None has an automatic trigger
+      other than the old schedule, and a schedule only runs from the default
+      branch. GitHub allows re-runs for 30 days, and the last run is six months
+      old.
+
+
+      ## After the merge
+
+
+      Both checks only read, and the results go in the proof:
+
+
+      1. `git ls-tree origin/main .github/workflows/ingestor-scheduled-run.yml`
+      returns nothing.
+
+      2. GitHub no longer lists the workflow as `active`. Its Actions page shows
+      no "Run workflow" button.
+
+
+      **Don't test it by trying to start it from an old branch.** If that
+      worked, it would collect real odds into production. If GitHub still lists
+      it as `active` a day later, stop and tell the PM. Disabling it on GitHub
+      would be the next step.
+
+
+      ## Checked so far
+
+
+      In a copy without `local.env`:
+
+      - `ci-doctor.test.ts` passes, and the secrets list is valid JSON.
+
+      - 1,605 tests that read our workflows or the secrets list pass. One timing
+      test in `preflight.test.ts` failed, as it did for 1587. It passed there
+      three times on its own, and it doesn't use these files.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121588.md`
+
+      - `.github/workflows/ingestor-scheduled-run.yml` (deleted)
+
+      - `docs/05_operations/REQUIRED_SECRETS.md` (two lines removed)
+
+      - `docs/06_status/proof/WORK-2026121588/**`
+
+
+      ## Not in this order
+
+
+      - `docs/governance/GOVERNANCE_CONVERGENCE_AUDIT.md` names the workflow at
+      line 159. It's an audit dated 2026-05-15, so it stays as it was. Old
+      proof, lane and order records stay too.
+
+      - The SGO keys and their GitHub secrets.
+
+      - `ops-fix-ingestor-api-key.yml`. It writes the repository's SGO key to
+      the server and restarts the collector, which also starts one that was
+      stopped. It asks for a typed confirmation, but not for Griff's approval.
+      It can undo an emergency stop, so the PM should decide on it separately.
+
+
+      ## Undo
+
+
+      Revert the PR. That brings the risk back.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121588.md
+    title: WORK-2026121588 — remove the second way to collect odds
+    description: >-
+      # WORK-2026121588 — remove the second way to collect odds
+
+
+      Tier: T1 · Lane type: governance · Executor: claude
+
+
+      Status: DRAFT 1, 2026-12-16. Patch built and tested in a separate copy.
+      Not reviewed, not registered.
+
+
+      Patch: `WORK-2026121588.patch`, sha256
+      `1c0cd202e7488a40872a11236a11b46dc77fcef3e5de4ee574155b4b0a1ba5ea`. Base:
+      main `fbebe6791`. It also applies on top of the queue with 1586 and 1579.
+
+
+      ## Authority
+
+
+      - PM, 2026-12-16: delete the workflow, with no approval step in its place,
+      and correct the secrets list.
+
+      - It's a workflow file, so Griff approves it by name. The PM asks him once
+      for this order and WORK-2026121587 together.
+
+      - It approves no merge, deploy, key use, spend or NBA activation.
+
+
+      ## Problem
+
+
+      `.github/workflows/ingestor-scheduled-run.yml` runs the odds collector on
+      a GitHub machine, with the production database key and the SGO key. Anyone
+      with write access can start it from any branch, with no approval. The
+      collector on the server replaced it in May.
+
+
+      - Today's code on main refuses the run, because the workflow sets no
+      leagues or limits. A run from an older branch wouldn't be refused.
+
+      - WORK-2026121587 stops only the collector on the server, so it wouldn't
+      stop this one.
+
+      - GitHub lists the workflow as active, and the repository holds an
+      `SGO_API_KEY`. The last runs, on 2026-06-07, failed.
+
+
+      ## What it does
+
+
+      1. Deletes the workflow.
+
+      2. Takes its name out of the two lists in
+      `docs/05_operations/REQUIRED_SECRETS.md`. The keys themselves stay listed,
+      because the deploy uses them.
+
+
+      **This closes it for every branch.** GitHub's documentation says a manual
+      start only works while the file is on the default branch. Of the branches
+      and tags we have, 1,237 still hold a copy. None has an automatic trigger
+      other than the old schedule, and a schedule only runs from the default
+      branch. GitHub allows re-runs for 30 days, and the last run is six months
+      old.
+
+
+      ## Acceptance Criteria
+
+
+      - The file is gone from main, and the secrets list no longer names it.
+
+      - The secrets list is still valid JSON, and `ci-doctor.test.ts` passes.
+
+      - `pnpm verify` passes in PR CI.
+
+      - It is merged before any SGO key is active or NBA goes on. Until then,
+      nobody starts the workflow.
+
+
+      ## After the merge
+
+
+      Both checks only read, and the results go in the proof:
+
+
+      1. `git ls-tree origin/main .github/workflows/ingestor-scheduled-run.yml`
+      returns nothing.
+
+      2. GitHub no longer lists the workflow as `active`. Its Actions page shows
+      no "Run workflow" button.
+
+
+      **Don't test it by trying to start it from an old branch.** If that
+      worked, it would collect real odds into production. If GitHub still lists
+      it as `active` a day later, stop and tell the PM. Disabling it on GitHub
+      would be the next step.
+
+
+      ## Checked so far
+
+
+      In a copy without `local.env`:
+
+      - `ci-doctor.test.ts` passes, and the secrets list is valid JSON.
+
+      - 1,605 tests that read our workflows or the secrets list pass. One timing
+      test in `preflight.test.ts` failed, as it did for 1587. It passed there
+      three times on its own, and it doesn't use these files.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121588.md`
+
+      - `.github/workflows/ingestor-scheduled-run.yml` (deleted)
+
+      - `docs/05_operations/REQUIRED_SECRETS.md` (two lines removed)
+
+      - `docs/06_status/proof/WORK-2026121588/**`
+
+
+      ## Not in this order
+
+
+      - `docs/governance/GOVERNANCE_CONVERGENCE_AUDIT.md` names the workflow at
+      line 159. It's an audit dated 2026-05-15, so it stays as it was. Old
+      proof, lane and order records stay too.
+
+      - The SGO keys and their GitHub secrets.
+
+      - `ops-fix-ingestor-api-key.yml`. It writes the repository's SGO key to
+      the server and restarts the collector, which also starts one that was
+      stopped. It asks for a typed confirmation, but not for Griff's approval.
+      It can undo an emergency stop, so the PM should decide on it separately.
+
+
+      ## Undo
+
+
+      Revert the PR. That brings the risk back.
+    captured_at: 2026-12-19T02:19:04.307Z
+    description_sha256: d839ca1e9767c11f919a125e4e02cb51ebc7f3a07b66f2d7cec54b684a72330e
+  contract_hash: c74e310a8fba1100f00ca82044f057ec1ed5799901c8bf6670a191b8b9d69b45
