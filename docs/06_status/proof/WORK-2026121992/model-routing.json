@@ -1,0 +1,14 @@
+{
+  "issue_id": "WORK-2026121992",
+  "manifest_schema_version": 2,
+  "model_profile": "codex-sol-high",
+  "model": "gpt-6.1-sol",
+  "reasoning_effort": "high",
+  "policy_version": "3.0.0",
+  "override_used": false,
+  "routing_source": "lane-manifest-declaration",
+  "execution_verification": "unverified-external-session",
+  "note": "Lane routing declaration only. Desktop execution identity was not independently attested.",
+  "execution_sha": "e2252a6fd25969924158eaacc3f14590d0cf9dbe",
+  "generated_at": "2026-12-19T14:34:43.904983+00:00"
+}

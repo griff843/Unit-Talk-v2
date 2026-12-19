@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121992",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "blocked",
+  "generated_at": "2026-12-19T14:34:43.904983+00:00",
+  "sha_binding": {
+    "verified_source_sha": "e2252a6fd25969924158eaacc3f14590d0cf9dbe",
+    "merge_sha": null,
+    "current_pr_head_sha": "set-by-ci",
+    "evidence_commit_sha": "set-by-ci"
+  },
+  "source_sha256": {
+    ".github/workflows/cc-discord-off.yml": "93ebd8098de4ffcf973192ee406ccc0232206480a482691e074b40cd9178158d",
+    ".github/workflows/deploy.yml": "8c1c7fe7825df516089237425269d43c67fa0386c72fdb4d5b87435405fd9d13",
+    "deploy/cc-host.py": "4b6520d6cde6e9a669fbc8f6c6b6fc8d00c4a8da75b844aaded7a6f771a8d5cb",
+    "deploy/cc-release.py": "84cd34d9ab750307f70bc2e2786b366f97d72587647375d2a402437eb6c88649",
+    "deploy/rollback.sh": "257bae0079acfa161f859d396ceaf2d1ddea1968254fa8059880237eaa6969f5",
+    "scripts/ci/cc-discord-off.test.ts": "3fa078a30907a4b6a84b48355a82eaec8601330fca405d4478a8421320ace7d0",
+    "scripts/ci/cc-release-test.py": "3b04ed2361a91b8f8b1f221be2706318d11c6edeeedfb065c52bf0c91a695ccb",
+    "scripts/deploy.sh": "6fb0be1f39d0e99f8aec409e1e74cc043970e079a5ce6ab4fcca8d6ab2aaadaf"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "e2252a6fd25969924158eaacc3f14590d0cf9dbe",
+    "command": "pnpm verify:static (via pnpm verify)",
+    "focused_tests": [
+      {
+        "suite": "CC-only release",
+        "tests": 43,
+        "passed": 43
+      },
+      {
+        "suite": "deployment regressions",
+        "tests": 227,
+        "passed": 227
+      }
+    ]
+  },
+  "verify": {
+    "status": "BLOCKED",
+    "detail": "ci:assert-staging refused containment loopback. No live tests executed."
+  }
+}

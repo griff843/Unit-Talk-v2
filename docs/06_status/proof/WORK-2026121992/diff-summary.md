@@ -1,10 +1,12 @@
 # Diff summary: WORK-2026121992
 
-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
-> and why. Until then this file records nothing.
-
 | File | Change |
 |---|---|
+| .github/workflows/cc-discord-off.yml | Manual request, isolated rehearsal, approval boundary and exact host receipt |
+| deploy/cc-release.py and deploy/cc-host.py | Fenced transaction, evidence validation, CC-only activation and restricted recovery |
+| .github/workflows/deploy.yml, deploy/rollback.sh and scripts/deploy.sh | Full writer serialization and refusal on unreconciled CC state |
+| scripts/ci/cc-discord-off.test.ts and scripts/ci/cc-release-test.py | Node tests plus isolated observer and service fixtures |
+| WORK-2026121992 lane, sync, work order and proof | Bounded scope and local evidence. T1 staging proof pending |
 
 ## SHA Binding
 
