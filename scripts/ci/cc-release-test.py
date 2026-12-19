@@ -105,7 +105,85 @@ class Fixture:
             raise RuntimeError("unhealthy")
 
 
+def host_contract(root, case):
+    """Run real host checks with synthetic observer, Docker and HTTP transports."""
+    clock = Fixture(root, case)
+    events = []
+    host = adapter["Host"].__new__(adapter["Host"])
+    host.root, host.stack, host.version = root, "0" * 40, "1" * 64
+    host.now, host.wait = clock.now, clock.wait
+    bindings = host.approval.__globals__
+
+    def command(*args):
+        if args[:2] == ("docker", "inspect"):
+            if "-f" in args:
+                return "image-id"
+            return json.dumps([dict(Id="api-id", Image="api-version", State={"StartedAt": "origin"},
+                                   Config={"Labels": {"com.docker.compose.service": "api"}},
+                                   HostConfig={}, Mounts=[], NetworkSettings={"Networks": {}})])
+        if "ps" in args:
+            return "cc-id" if "command-center" == args[-1] else "api-id"
+        if args[:3] == ("docker", "image", "inspect"):
+            return json.dumps([adapter["IMAGE"] + clock.live])
+        if args[:2] == ("docker", "tag"):
+            return ""
+        if "up" in args:
+            override = json.loads(Path(args[args.index("up") - 1]).read_text())
+            clock.live = override["services"]["command-center"]["image"].split("@")[1]
+            events.append(clock.live[7])
+            return ""
+        raise AssertionError("unexpected command")
+
+    class Health:
+        status = 200
+
+        def __init__(self, address, port, timeout):
+            assert (address, port) == ("127.0.0.1", 4300)
+
+        def request(self, method, path):
+            assert (method, path) == ("GET", "/api/health")
+
+        def getresponse(self):
+            return self
+
+        def read(self, size):
+            return b'{"ok":true,"service":"command-center"}'
+
+        def close(self):
+            pass
+
+    def report(name):
+        base = dict(timestamp=clock.now(), request=req)
+        if name == "platform.json":
+            return dict(base, stack=host.stack, networks="net", volumes="vol", api="api",
+                        schema="schema", edge="edge", auth="auth")
+        if name == "approval.json":
+            return dict(clock.approval(), helper=host.version, stack=host.stack,
+                        root=str(root), inventory=expected)
+        if name == "isolation.json":
+            return dict(base, independent_deny=True, lease_held=True, job_active=True)
+        if name == "activity.json":
+            return dict(base, **clock.telemetry(req))
+        if name == "smoke.json":
+            return dict(base, digest=clock.live, signin=not (case == "edge" and clock.live == after),
+                        page=True, api_compatible=True, schema_compatible=True)
+        raise AssertionError("unexpected evidence source")
+
+    bindings["evidence"] = report
+    bindings["http"].client.HTTPConnection = Health
+    host.command = command
+    expected = host.inventory()
+    try:
+        engine["run"](host, req)
+    except engine["Hold"]:
+        pass
+    receipt = json.loads((root / ".cc-release" / "42-1.json").read_text())
+    return dict(calls=events, receipt=receipt["outcome"])
+
+
 def exercise(case, root):
+    if case in ("adapter", "edge"):
+        return host_contract(root, case)
     if case == "host":
         # Exercise the real argument builder. Read the short-lived override
         # while it exists, without spawning a process or loading a live file.

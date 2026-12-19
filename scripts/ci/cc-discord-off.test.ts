@@ -303,3 +303,8 @@ test('full-stack claim and release serialize with the same host directory', () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('host adapter uses read-only smoke and restores on a failed sign-in boundary', () => {
+  assert.deepEqual(exercise('adapter'), { calls: ['b'], receipt: 'success' });
+  assert.deepEqual(exercise('edge'), { calls: ['b', 'a'], receipt: 'restored' });
+});
