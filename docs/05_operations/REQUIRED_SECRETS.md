@@ -224,7 +224,6 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
       "scope": "repo",
       "used_by": [
         ".github/workflows/deploy.yml",
-        ".github/workflows/ingestor-scheduled-run.yml",
         ".github/workflows/ops-fix-ingestor-api-key.yml"
       ],
       "purpose": "SportsGameOdds primary API key for ingestor runtime and scheduled operations."
@@ -236,7 +235,6 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
       "scope": "repo",
       "used_by": [
         ".github/workflows/deploy.yml",
-        ".github/workflows/ingestor-scheduled-run.yml",
         ".github/workflows/ops-fix-ingestor-api-key.yml"
       ],
       "purpose": "SportsGameOdds fallback API key for ingestor runtime and repair workflows."
