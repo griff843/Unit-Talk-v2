@@ -15,12 +15,12 @@ result: blocked
 
 ## EVIDENCE:
 
-Source commit `33e0a68e11bc6fb32838857eab04c62c7948fed5`. Final isolated run on 2026-12-19.
+Source commit `a0a46ecbf47c86f18e4814f204ecd929e1017fa3`. Final isolated run on 2026-12-19.
 
 ```text
-# tests 272
+# tests 275
 # suites 0
-# pass 272
+# pass 275
 # fail 0
 # cancelled 0
 # skipped 0
@@ -29,7 +29,7 @@ Source commit `33e0a68e11bc6fb32838857eab04c62c7948fed5`. Final isolated run on 
 
 ## Verification
 
-- PASS - `pnpm exec tsx --test scripts/ci/{cc-discord-off,deploy-config-rollback,deploy-discord-commands,deploy-parked-mode,nextjs-deploy-wiring,workflow-production-credential-guard}.test.ts` in Bash. This includes 45 CC-specific tests and 227 existing regressions.
+- PASS - `pnpm exec tsx --test scripts/ci/{cc-discord-off,deploy-config-rollback,deploy-discord-commands,deploy-parked-mode,nextjs-deploy-wiring,workflow-production-credential-guard}.test.ts` in Bash. This includes 48 CC-specific tests and 227 existing regressions.
 - PASS - `pnpm exec eslint scripts/ci/cc-discord-off.test.ts` and `git diff --check origin/main...HEAD`.
 - PASS - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`. Matched operator-ui.
 - Previous local baseline only. `pnpm verify` passed its entire static stage, including type-check, build, tests and local command manifest validation. The subsequent `pnpm test:db` and the standalone attempt both stopped at `ci:assert-staging`. The loopback placeholder 127.0.0.1 is not an approved writable staging target. The T1 admission receipt defers this proof to CI. No DB smoke or T1 live suite ran.
@@ -44,9 +44,15 @@ Source commit `33e0a68e11bc6fb32838857eab04c62c7948fed5`. Final isolated run on 
 ## Recovery boundaries
 
 - Full deployment cancellation retains an atomic claim. After confirming no remote process remains, a separately authorized operator can use the recovery-only mode of deploy/rollback.sh with --reconcile-writer RUN-ATTEMPT and --confirmed-idle. The command checks GitHub completion for that Deploy attempt and matches the host claim under flock. It preserves the in-flight marker and snapshots. Retry from canary or request a separate rollback. Never infer idle from time.
-- Only one split is allowed. An independently approved CC rollback must restore the exact recorded stack image under matching inventory and complete observation. Only then does the helper retire current.json. Receipts stay private. An uncertain journal remains on hold.
+- Only one split is allowed. An independently approved CC rollback must restore the exact recorded stack image under matching inventory and complete observation. That is the normal path to retire current.json. Receipts stay private. An uncertain journal remains on hold.
 - A failed final gate before replacement clears its own pending marker only with unchanged ownership, prior digest and inventory. Other writers can inspect marker existence under private umask without reading receipts.
 - Separate staging-only commit 20c80bf05 scopes the existing operator assertion to visible identities and preserves strict matching. Earlier staging failed before writes. See PR #1986 for CI evidence on the revised head.
+
+### Degraded recovery
+
+- An unhealthy outgoing image does not have to pass smoke before an authorized rollback. The destination must pass. A rollback never automatically reinstalls a broken split. A definite Compose rejection clears pending only when the same running container, start time, digest, inventory, isolation and lock are confirmed. Timeouts are uncertain.
+- For a rollback that actually reached the pinned stack image but failed verification, a separate reconcile request uses the split digest as prior and the stack digest as target. Independent approval must bind the fresh request, name the interrupted ID in retire_rollback and attest writer_quiescent. The helper checks stack image alignment, a stable running CC instance and continuous Discord-off evidence over the full interval. It only retires metadata and records health_verified=false. It never starts a stack rollback.
+- A new rollback or reconciliation approval can explicitly set allow_restarts with an inventory hash omitting non-CC start times only. Container IDs, images, configuration, networks, API, schema, edge and auth remain bound. Unknown state stays fenced. Provisioning must separately demonstrate access to the required private configuration fingerprints without exposing credentials.
 
 ## Evidence contract and remaining limits
 
