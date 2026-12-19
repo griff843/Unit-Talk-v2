@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121554-closing-price-rebuild",
   "branch": "claude/work-2026121554-closing-price-rebuild",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "fbeedcd31037012f13841f9618ac31a5964456d3",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1983",
   "files_changed": [],
   "file_scope_lock": [
@@ -54,14 +54,22 @@
     "docs/06_status/proof/WORK-2026121554/evidence.json",
     "docs/06_status/proof/WORK-2026121554/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-18T22:34:14.298Z",
-  "heartbeat_at": "2026-12-18T23:35:23.544Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-19T12:16:52.765Z",
+  "closed_at": "2026-12-19T12:16:52.765Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121554-closing-price-rebuild.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-19T12:16:50.093Z",
+      "verdict": "pass",
+      "merge_sha": "fbeedcd31037012f13841f9618ac31a5964456d3",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

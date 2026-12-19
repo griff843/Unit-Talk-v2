@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121554
 
-MERGE_SHA: pending merge
+MERGE_SHA: fbeedcd31037012f13841f9618ac31a5964456d3
 
 Issue: WORK-2026121554
 Tier: T1
@@ -203,5 +203,5 @@ On 096b4752d0b71a3c35d4f719bf407da4b6b5493f: the disposable-database run above, 
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `fbeedcd31037012f13841f9618ac31a5964456d3`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1983

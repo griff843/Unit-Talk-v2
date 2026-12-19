@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026121554
 
-MERGE_SHA: pending merge
+MERGE_SHA: fbeedcd31037012f13841f9618ac31a5964456d3
 
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1983
 Verified source commit: 096b4752d0b71a3c35d4f719bf407da4b6b5493f
@@ -26,5 +26,5 @@ No migration, setting, delivery or provider change. No SGO call.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: fbeedcd31037012f13841f9618ac31a5964456d3
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1983
