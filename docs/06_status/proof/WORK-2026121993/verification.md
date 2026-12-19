@@ -4,7 +4,8 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026121993
 Tier: T1
-result: pending hosted verification of the clean head
+Verified source commit: 5355ab1db513216521f190b8a884519a733b91b2
+Local result: static PASS. Writable DB verification deferred to hosted CI. See the PR checks on each head.
 
 ## ASSERTIONS:
 
@@ -27,6 +28,8 @@ The negative controls are absent from the review diff. Rerun the whole workflow 
 Baseline on 20 successful first attempts as of December 19 was 785 seconds median and 1030 seconds p90. The median DB span was 226 seconds. The median verify job was 456.5 seconds including 406.5 seconds of static work. Summed job time was 18.7 minutes at baseline. The draft failure runs establish concurrency only. Compare 20 successful first attempts after merge, including runner minutes and retry frequency. Target median at most 665 seconds with no p90 or flake regression.
 
 ## Verification
+
+Local verification repeated on 5b32f7421bae47be00e3bf391771ce9a3dbc5fd1 with the same result. The first [hosted attempt](https://github.com/griff843/Unit-Talk-v2/actions/runs/50525078536/attempts/1) passed static checks but failed to bind port 54322 during disposable upgrade setup. Record that as a runner failure separately from the intentional trials.
 
 ```
 pnpm exec tsx --test scripts/ci/staging-path-enforcement.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts
