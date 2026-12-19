@@ -8,7 +8,7 @@
   "pr_number": 1980,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1980",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "ac3012b20c389452e13ab3e813a19e32ea74f9ba",
     "verified_source_sha": "1868b2e2417439155b4ac05f965a0af16722a47a",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
@@ -16,7 +16,8 @@
       "evidence_commit_sha": "set-by-ci",
       "current_pr_head_sha": "set-by-ci"
     },
-    "sha_type": "merge_sha"
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-18T21:44:32.518Z"
   },
   "source_sha256": {
     "apps/api/src/grading-service.test.ts": "d7f5335f047a9e67e679900ea6f61912390fc92833453dcfb8c3295afd95ed8f",

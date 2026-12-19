@@ -3,8 +3,7 @@ import { HomeSection } from '@/components/HomeSection';
 import { DegradedState } from '@/components/ui';
 import { AutoRefreshStatusBar } from '@/hooks/useAutoRefresh';
 import { getDeliveryKillSwitchStatuses } from '@/lib/data/discord-ops';
-import { getOperationsActivity, getOperationsMetrics, getOperationsWorkerHeartbeat } from '@/lib/data/operations-home';
-import { getOutboxSummary } from '@/lib/data/outbox';
+import { getOperationsActivity, getHomeMetrics, getOperationsWorkerHeartbeat, getHomeOutbox } from '@/lib/data/operations-home';
 import { getRuntimeHealth } from '@/lib/data/runtime-truth';
 import { buildHomeOverview, formatHomeTime, type HomeSignal } from '@/lib/operations-home-model';
 import { resolveActorOrRefusal } from '@/lib/require-actor';
@@ -41,9 +40,8 @@ export default async function DashboardPage({ searchParams }: {
   const intervalMs = Number.isFinite(refresh) && refresh > 0 ? Math.min(Math.max(refresh, 5), 300) * 1000 : 30_000;
   const observedAt = new Date().toISOString();
   const reads = {
-    observedAt,
-    metrics: read('operator counts', getOperationsMetrics),
-    outbox: read('delivery queue', getOutboxSummary),
+    metrics: read('operator counts', getHomeMetrics),
+    outbox: read('delivery queue', getHomeOutbox),
     health: read('runtime API', getRuntimeHealth),
     heartbeat: read('worker heartbeat', getOperationsWorkerHeartbeat),
     controls: read('Discord channel settings', getDeliveryKillSwitchStatuses),
@@ -71,14 +69,12 @@ export default async function DashboardPage({ searchParams }: {
 type Observation<T> = Promise<T | null>;
 
 async function Overview(reads: {
-  observedAt: string;
-  metrics: Observation<Awaited<ReturnType<typeof getOperationsMetrics>>>;
-  outbox: Observation<Awaited<ReturnType<typeof getOutboxSummary>>>;
+  metrics: Observation<Awaited<ReturnType<typeof getHomeMetrics>>>;
+  outbox: Observation<Awaited<ReturnType<typeof getHomeOutbox>>>;
   health: Observation<Awaited<ReturnType<typeof getRuntimeHealth>>>;
   heartbeat: Observation<string>;
   controls: Observation<Awaited<ReturnType<typeof getDeliveryKillSwitchStatuses>>>;
 }) {
-  const { observedAt } = reads;
   const [metrics, outbox, health, heartbeatAt, controls] = await Promise.all([
     reads.metrics, reads.outbox, reads.health, reads.heartbeat, reads.controls,
   ]);
@@ -87,7 +83,9 @@ async function Overview(reads: {
     total: governedDeliveryTargets.length,
   };
   const { signals, attention } = buildHomeOverview({
-    observedAt,
+    // A worker can finish a beat after the request starts, while these reads
+    // are in flight. Check freshness when the panel has its data.
+    observedAt: new Date().toISOString(),
     api: health?.apiStatus ?? null,
     heartbeatAt,
     discord,
