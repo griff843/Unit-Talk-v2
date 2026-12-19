@@ -14,7 +14,7 @@ Closing prices are recovered from saved history by one writer, past days can be 
 | `packages/db/src/market-universe-repository.ts` | The materializer's write no longer sets, changes or clears a closing value |
 | `apps/api/src/closing-line-recovery-service.ts` | Recovery and the late pass: marks closes, follows moved starts, and records a day as finished only when it is |
 | `apps/api/src/clv-service.ts`, `settlement-service.ts`, `clv-feedback.ts`, `model-performance-service.ts`, `alert-query-service.ts`, `apps/command-center/src/lib/data/analytics.ts` | Grading uses the shared rule and the game's own start; a CLV counts only when its close was trusted |
-| `apps/ingestor/src/ingest-league.ts` | A collector cycle no longer calls `listStartedBySnapshot` or `markClosingLines` |
+| `apps/ingestor/src/ingest-league.ts` | The SGO collector no longer calls `listStartedBySnapshot` or `markClosingLines`. The results repoll in `ingestor-runner.ts` still calls `listStartedBySnapshot`, outside this order |
 | `apps/api/src/market-universe-materializer.ts` | No longer reads closing offers |
 | `apps/api/src/index.ts` | Recovery runs in every mode, one run at a time per process, as the only writer of closing marks |
 | `scripts/ops/closing-price-rebuild.ts`, `package.json` | The late pass as a package command (`ops:closing-price-rebuild`, approved addendum f49c161e…) |

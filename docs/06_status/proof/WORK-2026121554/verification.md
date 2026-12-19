@@ -12,21 +12,21 @@ Deploy: NOT RUN
 
 ## Summary
 
-Closing prices are now chosen only by recovery, from saved price history, with one rule: the last price we saw ourselves, at most 30 minutes before a known start, Pinnacle first. A collector cycle no longer marks closes. A late pass rebuilds past days and records a day as finished only when every game in it has been checked. A CLV saved before trusted closes counts in no rating or average.
+For SGO prices, closing prices are now chosen only by recovery, from saved price history, with one rule: the last price we saw ourselves, at most 30 minutes before a known start, Pinnacle first. The SGO collector no longer marks closes. A late pass rebuilds past days and records a day as finished only when every game in it has been checked. A CLV saved before trusted closes counts in no rating or average.
 
 ## ASSERTIONS:
 
 - [x] AC1. An old price gives no CLV, and the settlement records how old it was.
 - [ ] **AC2, steady line: NOT PROVEN BY A NAMED UNIT TEST.** The real-database test "the late pass gives the same closes … after a stop halfway" includes a market whose price never changes, and it passes on both legs. No mutation was run against it (the live suite is barred on the laptop), and no unit test is named for AC2. The PM has put a unit-level test on the WORK-2026121563 list.
 - [x] AC3. 30 minutes passes and 31 does not, and a price after the start never counts. No test names the one-lost-poll case separately; it is covered only through the 30-minute limit.
-- [x] AC4. Recovery marks real saves in history and in the current row, a second run writes nothing, and today's game is found among more than 1,000 older games (real database). A newer price after the start leaves the current row unmarked.
+- [x] AC4. Recovery marks real saves in history and in the current row, a second run writes no mark (it rewrites only the game's saved-starts record in `system_runs`), and today's game is found among more than 1,000 older games (real database). A newer price after the start leaves the current row unmarked.
 - [x] AC5. The late pass gives the same closes, row for row, as running on time, in memory and on the real database after a stop halfway. It records a day as finished only after 3 days, and only when every game in it has had its 3 checks at its current start.
 - [x] AC6. `market_universe` is set, a wrong value replaced, cleared without a trusted close, and never inserted. A pick linked to the row gets the same CLV as one that is not.
 - [x] AC7. No start, or a date alone, gives no trusted close. The start on the game wins over the one saved with the pick. A start moved 45 minutes, a game postponed three weeks, and a crash after the start is saved each end with only the new close marked.
 - [x] AC8. Pinnacle first. SGO's own closing price is never a price we saw and is never marked, cleared or used.
 - [x] AC9. A CLV saved before trusted closes counts in no rating or average, through the real functions in `clv-feedback.ts`.
-- [x] AC10. On the disposable database: one full evening (662,400 rows in one partition), one day of the late pass, and the postponed case across 45 daily partitions, each timed with its query plans. Each search reads at most two partitions. A collector cycle no longer marks closes.
-- [x] AC11. Recovery and the late pass at once, two recoveries at once, and two recoveries across a start change each leave one mark. The materializer's write after recovery, and after the late pass, leaves the close in place.
+- [x] AC10. On the disposable database: one full evening (662,400 rows in one partition), one day of the late pass, and the postponed case across 45 daily partitions, each timed. The query plans are for hand-written SQL equivalent to the history read, not the request the app actually sends; in those plans each search reads at most two partitions. `ingest-league.ts` no longer calls `listStartedBySnapshot` or `markClosingLines`.
+- [x] AC11. Recovery and the late pass at once, two recoveries at once, and two recoveries across a start change each leave one mark. That no day is recorded as finished too early while such runs are midway is not asserted separately. The materializer's write after recovery, and after the late pass, leaves the close in place.
 - [x] AC12. 16 mutations, one rule each, and each makes a named test fail.
 - [x] AC13, PR-head half. The real-database tests pass on both disposable-database legs at the verified source commit.
 - [ ] **AC13, staging half: NOT RUN.** Shared staging runs on `main` after the merge.
@@ -85,7 +85,7 @@ postponedNew    0.019 / 0.025 ms      0.053 / 0.030 ms      p20270129
 acrossMidnight  0.053 / 0.047 ms      0.048 / 0.056 ms      p20261224 + p20261223
 ```
 
-Without the index, the evening search reads the whole partition's primary key (fresh: Bitmap Index Scan, rows=95590) to return 2,400 rows. The full plans are in each leg's artifact, `ephemeral-db-proof-{fresh,upgrade}-50445775975-1`, in the closing-price suite's log. These times are from CI's disposable database. On H1b (run 50434639948) the same report gave a late-pass day of 7822 / 9439 ms and an evening recovery of 4620 / 4929 ms: the times vary between runners. Nothing was timed on staging or production.
+These plans are of hand-written SQL equivalent to the repository's history read (`readHistoryWindow`), not of the request PostgREST actually sends, so the partition claim is about that SQL. Without the index, the evening search reads the whole partition's primary key (fresh: Bitmap Index Scan, rows=95590) to return 2,400 rows. The full plans are in each leg's artifact, `ephemeral-db-proof-{fresh,upgrade}-50445775975-1`, in the closing-price suite's log. These times are from CI's disposable database. On H1b (run 50434639948) the same report gave a late-pass day of 7822 / 9439 ms and an evening recovery of 4620 / 4929 ms: the times vary between runners. Nothing was timed on staging or production.
 
 ### AC12: mutations
 
@@ -195,6 +195,11 @@ On 096b4752d0b71a3c35d4f719bf407da4b6b5493f: the disposable-database run above, 
 - **A crash between marking a close and the second save of a start** is repaired only through the next run's check of saved starts. No test crashes at exactly that point.
 - **Speed** was measured only on CI's disposable database, not on staging or production data.
 - **AC13's staging half and AC14** run after the merge.
+- **Collector calls outside this order.** The finalized-results repoll in `apps/ingestor/src/ingestor-runner.ts` (line 628) still calls `listStartedBySnapshot` every cycle, to find games for results. The Odds API path still calls `markClosingLines` (`apps/ingestor/src/ingest-odds-api.ts`, line 232), which the order leaves as it is. Only the SGO collector (`ingest-league.ts`) stopped marking closes.
+- **Paging assumes PostgREST returns at least 1,000 rows a page.** The paged reads stop at the first page with fewer than 1,000 rows. If `max_rows` were set below 1,000, reads would stop early without an error. That holds on the disposable database; staging and production settings were not checked.
+- **`setHistoryMarks` has no exclusion of its own for SGO's `:close` rows.** It relies on the planning functions, which never select them. `setCurrentMarks` does exclude them.
+- **The AC10 helper can read `SUPABASE_DB_URL` from a `local.env`** up to two folders above the working folder. It uses it only after the loopback check, so a non-loopback URL is refused.
+- **The order file on the branch is stale.** `.ops/work/WORK-2026121554.md` still says "DRAFT 6 … Not registered" and "No new test file, so `package.json` stays unchanged", and does not list `package.json` in its file scope. Griff's approvals of the singleton patch (sha256 d2e4fcb7…) and of addendum 2 (sha256 f49c161e…), and the scope override for `package.json` on the PR, supersede it.
 
 ## Merge SHA Binding
 
