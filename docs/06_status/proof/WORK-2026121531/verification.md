@@ -110,6 +110,10 @@ The live suite was not run from the laptop.
 
 Since that run, the branch took a merge from `main` (`2a6e6cb2f`) and the order amendment (`1e7dda6c4`, `3fd96c636`). Neither changes this lane's proof tooling. CI at `3fd96c6366e90022fe0fa802e6a98aae7035c50a` is the run for that head: `verify`, both `ephemeral-db-proof` legs (fresh install and upgrade from the production schema, with their live suites), the mutation leg, the cancellation-recovery drill, the Proof Auditor Gate and the Runtime Verifier Gate all pass (run 50429359799).
 
+## Known gaps
+
+- **"Check issue references" fails on this PR, by PM decision (2026-12-18, option b).** The message of commit `6a3a4561d4fac4884dafe32e6883e77765a4f694` (the proof correction) names two other work orders in full. `branch-discipline-guard` reads every commit message in the PR and requires one issue id, so it fails with `multiple_issue_references`. Rewriting that message would need a force push, which this lane does not use, so the commit stays as it is. The check is not one of the required checks on `main` (`verify`, Executor Result Validation, Merge Gate and P0 Protocol). The proof's content is not affected: only the commit message names the other orders.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge
