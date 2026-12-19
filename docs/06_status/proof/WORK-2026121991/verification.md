@@ -17,6 +17,12 @@ result: settlement checks passed, local writable verification blocked and adviso
 ## EVIDENCE:
 
 ```text
+$ pnpm type-check
+Passed in pnpm verify:static.
+
+$ pnpm test
+Passed in pnpm verify:static, including 782 Command Center tests with 0 failures and 0 skipped.
+
 $ pnpm ops:preflight (existing branch, delivery-ui, T2)
 PASS, 56 checks
 
