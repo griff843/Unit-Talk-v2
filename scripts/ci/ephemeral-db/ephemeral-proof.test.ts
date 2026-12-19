@@ -452,3 +452,10 @@ test('mutation: removing either binding, or loosening one, fails the binding che
   const dup = dbProofBindingProblems(CI_TEXT, EPH_TEXT.replace('on:\n  push:', 'on:\n  pull_request:\n  push:'));
   assert.ok(dup.some((p) => /duplicate run/u.test(p)));
 });
+
+// WORK-2026121993 draft trial only. Remove before review.
+test('negative control for the first fresh DB attempt', () => {
+  if (process.env.GITHUB_JOB === 'fresh' && process.env.GITHUB_RUN_ATTEMPT === '1') {
+    assert.fail('WORK-2026121993 deliberate failure before disposable DB setup');
+  }
+});
