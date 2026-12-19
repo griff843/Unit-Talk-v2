@@ -15,12 +15,12 @@ result: blocked
 
 ## EVIDENCE:
 
-Source commit `a0a46ecbf47c86f18e4814f204ecd929e1017fa3`. Final isolated run on 2026-12-19.
+Source commit `967aad332e4d2ca8e2678e5a6e351bb48986446e`. Final isolated run on 2026-12-19.
 
 ```text
-# tests 275
+# tests 278
 # suites 0
-# pass 275
+# pass 278
 # fail 0
 # cancelled 0
 # skipped 0
@@ -29,7 +29,7 @@ Source commit `a0a46ecbf47c86f18e4814f204ecd929e1017fa3`. Final isolated run on 
 
 ## Verification
 
-- PASS - `pnpm exec tsx --test scripts/ci/{cc-discord-off,deploy-config-rollback,deploy-discord-commands,deploy-parked-mode,nextjs-deploy-wiring,workflow-production-credential-guard}.test.ts` in Bash. This includes 48 CC-specific tests and 227 existing regressions.
+- PASS - `pnpm exec tsx --test scripts/ci/{cc-discord-off,deploy-config-rollback,deploy-discord-commands,deploy-parked-mode,nextjs-deploy-wiring,workflow-production-credential-guard}.test.ts` in Bash. This includes 51 CC-specific tests and 227 existing regressions.
 - PASS - `pnpm exec eslint scripts/ci/cc-discord-off.test.ts` and `git diff --check origin/main...HEAD`.
 - PASS - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`. Matched operator-ui.
 - Previous local baseline only. `pnpm verify` passed its entire static stage, including type-check, build, tests and local command manifest validation. The subsequent `pnpm test:db` and the standalone attempt both stopped at `ci:assert-staging`. The loopback placeholder 127.0.0.1 is not an approved writable staging target. The T1 admission receipt defers this proof to CI. No DB smoke or T1 live suite ran.
@@ -51,8 +51,8 @@ Source commit `a0a46ecbf47c86f18e4814f204ecd929e1017fa3`. Final isolated run on 
 ### Degraded recovery
 
 - An unhealthy outgoing image does not have to pass smoke before an authorized rollback. The destination must pass. A rollback never automatically reinstalls a broken split. A definite Compose rejection clears pending only when the same running container, start time, digest, inventory, isolation and lock are confirmed. Timeouts are uncertain.
-- For a rollback that actually reached the pinned stack image but failed verification, a separate reconcile request uses the split digest as prior and the stack digest as target. Independent approval must bind the fresh request, name the interrupted ID in retire_rollback and attest writer_quiescent. The helper checks stack image alignment, a stable running CC instance and continuous Discord-off evidence over the full interval. It only retires metadata and records health_verified=false. It never starts a stack rollback.
-- A new rollback or reconciliation approval can explicitly set allow_restarts with an inventory hash omitting non-CC start times only. Container IDs, images, configuration, networks, API, schema, edge and auth remain bound. Unknown state stays fenced. Provisioning must separately demonstrate access to the required private configuration fingerprints without exposing credentials.
+- For an interrupted deployment or rollback, a separate reconcile request uses the split digest as prior and the stack digest as target. Independent approval must bind the fresh request, name the interrupted ID in retire_attempt, bind the expected running digest in reconcile_actual and attest writer_quiescent. The helper checks stack image alignment, a stable running CC instance and continuous Discord-off evidence over the full interval. It only reconciles metadata and records health_verified=false. A confirmed stack digest permits release of the split fence. A confirmed split digest retains the fence and pinned history for a separately approved rollback. Unknown images, moving containers and missing quiescence proof require a hold. It never starts a stack rollback.
+- A new rollback or reconciliation approval can explicitly set allow_restarts with an inventory hash omitting non-CC start times and dynamic Docker endpoint lease fields. Container IDs, images, configuration, network membership, network IDs, aliases, IPAM configuration, API, schema, edge and auth remain bound. Unknown state stays fenced. Provisioning must separately demonstrate access to the required private configuration fingerprints without exposing credentials.
 
 ## Evidence contract and remaining limits
 
