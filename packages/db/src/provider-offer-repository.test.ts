@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createClient } from '@supabase/supabase-js';
+import { createPrivilegedClient } from './privileged-client-boundary.js';
 
 import { chunkForUrl, pickClosingOffer, URL_LIST_BUDGET, urlChunkNote, urlListBytes } from './closing-price.js';
 import {
@@ -914,7 +914,7 @@ function urlRecordingClosingRepository() {
       ? new Response('URI too long', { status: 414 })
       : new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
   };
-  const client = createClient('http://127.0.0.1:9', 'unit-test-key', {
+  const client = createPrivilegedClient('http://127.0.0.1:9', 'unit-test-key', {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { fetch: recordingFetch },
   });
