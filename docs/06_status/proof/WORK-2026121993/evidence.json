@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121993",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "5355ab1db513216521f190b8a884519a733b91b2",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "command": "pnpm verify:static",
+    "environment": "Ubuntu Node 22.24.0",
+    "type_check": {
+      "command": "pnpm type-check",
+      "status": "PASS"
+    },
+    "focused_test": {
+      "status": "PASS",
+      "command": "pnpm exec tsx --test scripts/ci/staging-path-enforcement.test.ts scripts/ci/ephemeral-db/ephemeral-proof.test.ts",
+      "tests": 104,
+      "pass_count": 104,
+      "failures": 0
+    },
+    "local_note": "Static checks completed in pnpm verify. Staging guard refused local loopback. Hosted DB proof required.",
+    "negative_trials": [
+      "50520460929/attempts/1",
+      "50520460929/attempts/2",
+      "50522588073",
+      "50523774650"
+    ]
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Hosted CI binds proof to the current PR head. No live local database writes."
+  }
+}

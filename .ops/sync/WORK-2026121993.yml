@@ -1,0 +1,356 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121993
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121993
+  objective: On pull requests, `verify` waits for the ephemeral DB proof before it
+    starts the static checks. Run both at once and keep `verify` as the
+    required, fail-closed result.
+  acceptance_criteria:
+    - On `pull_request`, `verify` passes only when `ephemeral-db-proof` and
+      `pr-static` are both `success`, `staging-db-proof` is `skipped`, and the
+      static outputs equal this run's id, attempt and `github.sha`.
+    - On `push`, `verify` requires `pr-static` to be `skipped`, and the staging
+      proof, lane-record exception, inline static steps and receipt checks
+      behave as before.
+    - Every required static step outcome must be exactly `success`. An empty,
+      missing or unknown value fails. The audit outcome is reported and not
+      required, as now.
+    - Job outputs reach the shell through `env:` only. No expression is
+      interpolated into a `run:` script for these checks.
+    - The ephemeral DB artifacts, their names and their `verify-receipt` checks
+      are unchanged, and `.github/workflows/ephemeral-db-proof.yml` is not
+      edited.
+    - Tests execute the real `verify` script and show it fails for each producer
+      being failed, cancelled, skipped or empty; for a producer that runs on the
+      wrong event; for an unknown event; and for each output being empty, wrong
+      or from an older attempt.
+    - "Mutation tests catch: `pr-static` dropped from `needs`; `always()`
+      removed; an output mapping or comparison removed; a push static step
+      removed or made conditional; the two static step lists differing; and a
+      secret, environment or write permission added to `pr-static`. Every
+      existing binding mutation is still caught."
+    - The draft PR shows, with run links, `verify` red for a failing static
+      check, a cancelled static job, a failed DB leg, and a "re-run failed jobs"
+      attempt that carries outputs from the older attempt. The demonstration
+      commits are removed before review, and the final head is green.
+    - The PR runs the same tests as before, with the same counts apart from
+      tests this lane adds.
+    - "`docs/05_operations/REQUIRED_CI_CHECKS.md` section 4.1 describes the new
+      job split. The machine-readable inventory still names `verify` as the
+      required check."
+    - "The evidence records the baseline and the first measurements. Baseline:
+      20 successful first-attempt PR runs, wall median 785s, p90 1030s, DB span
+      226s, `verify` 456.5s including 406.5s static (measured by Codex on
+      2026-12-19)."
+  guardrails:
+    - If another file is needed, stop and report it. Do not widen the scope.
+    - Rerun a whole CI run, never failed jobs only, except for the one
+      demonstration above.
+    - No production, staging-credential, deploy or Discord action. T1 live-DB
+      proof comes from CI.
+    - One executor and one worktree. No commit on `main` and no branch switch in
+      the main checkout.
+  non_goals:
+    - Test sharding, caching changes, or any edit to `package.json` or the
+      lockfile.
+    - Any change to the merge gate, branch protection, required check names,
+      CODEOWNERS, labels, secrets, deploy files or health monitors.
+    - "Agent-OS #138, the #38 client bug and the Agent-OS consumer upgrade."
+  required_evidence:
+    - "`pnpm verify` output, or the staging-guard refusal if it is blocked
+      locally, plus the CI run on the final head."
+    - "`pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head
+      HEAD`."
+    - The named negative and mutation tests, with the failing test for each
+      mutation.
+    - Run links for the four red demonstrations.
+  exit_criteria:
+    - The PR is ready for Griff with green CI on the exact head. It is not
+      merged by the executor.
+    - "After merge, the first push to `main` is watched: staging proof, inline
+      static steps and lane close all complete."
+    - "After at least 20 comparable first-attempt PR runs: wall median at least
+      120s lower, p90 no worse than 1030s and no rise in flakes, with runner
+      minutes reported. If a target is missed, propose reverting `ci.yml`
+      through a normal PR."
+  unmapped_sections:
+    - >-
+      WORK-2026121993 - Run pull-request static checks in parallel with the
+      ephemeral DB proof
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: codex-cli
+
+      Model profile: codex-sol-medium
+
+      Base: 24f1d87215e092510cd48cda24f7776e70042c13
+
+
+      ## Authority
+
+      - Griff approved this T1 plan, with native job outputs, and its priority
+      over the Agent-OS December 18 advice against new Unit Talk governance
+      lanes. The approval was relayed by Codex in the PM session on 2026-12-19.
+
+      - It covers one lane through normal admission. It does not cover merge,
+      deploy, production access, secrets, labels, merge authority, the Agent-OS
+      consumer upgrade, or any change to existing holds. Merge needs the
+      `t1-approved` label and a `pm-verdict/v1` APPROVED comment on the exact
+      head.
+
+      - WORK-2026121514, WORK-2026121992 and the production and Discord holds
+      stay as they are.
+
+
+      ## Design
+
+      - Add one job, id `pr-static`, with no `needs`, bound to
+      `github.event_name == 'pull_request'`. It has `permissions: contents:
+      read`, no secret and no environment. Its check name must not be `verify`.
+
+      - `pr-static` runs the static steps that `verify` runs today, in the same
+      order and with the same commands: checkout, pnpm, Node, frozen install, CI
+      local env, privileged DB client boundary, DB writer classification,
+      production dependency audit (advisory), `pnpm verify:static` and `pnpm
+      test:command-center`.
+
+      - `pr-static` publishes job outputs: run id, run attempt, the SHA from
+      `git rev-parse HEAD` after checkout, and the `outcome` of each static
+      step. There is no receipt file, artifact or new script.
+
+      - `verify` keeps its id, `if: always()` and event binding, and adds
+      `pr-static` to `needs`. On `pull_request` it checks the job result and
+      outputs, then the existing ephemeral artifacts. On `push` it runs the
+      static steps inline exactly as now, because `ops:proof-generate` reads the
+      merge commit's `verify` job as static proof.
+
+
+      ## Accepted tradeoffs
+
+      - Static checks run even when the DB proof fails, which uses more runner
+      minutes.
+
+      - "Re-run failed jobs" fails closed, because a job that is not rerun keeps
+      its older attempt number.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026121993.md
+
+      - .github/workflows/ci.yml
+
+      - scripts/ci/ephemeral-db/ephemeral-proof.test.ts
+
+      - scripts/ci/staging-path-enforcement.test.ts
+
+      - docs/05_operations/REQUIRED_CI_CHECKS.md
+
+      - docs/06_status/proof/WORK-2026121993/**
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121993.md
+    title: WORK-2026121993 - Run pull-request static checks in parallel with the
+      ephemeral DB proof
+    description: >-
+      # WORK-2026121993 - Run pull-request static checks in parallel with the
+      ephemeral DB proof
+
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: codex-cli
+
+      Model profile: codex-sol-medium
+
+      Base: 24f1d87215e092510cd48cda24f7776e70042c13
+
+
+      ## Authority
+
+      - Griff approved this T1 plan, with native job outputs, and its priority
+      over the Agent-OS December 18 advice against new Unit Talk governance
+      lanes. The approval was relayed by Codex in the PM session on 2026-12-19.
+
+      - It covers one lane through normal admission. It does not cover merge,
+      deploy, production access, secrets, labels, merge authority, the Agent-OS
+      consumer upgrade, or any change to existing holds. Merge needs the
+      `t1-approved` label and a `pm-verdict/v1` APPROVED comment on the exact
+      head.
+
+      - WORK-2026121514, WORK-2026121992 and the production and Discord holds
+      stay as they are.
+
+
+      ## Objective
+
+      On pull requests, `verify` waits for the ephemeral DB proof before it
+      starts the static checks. Run both at once and keep `verify` as the
+      required, fail-closed result.
+
+
+      ## Design
+
+      - Add one job, id `pr-static`, with no `needs`, bound to
+      `github.event_name == 'pull_request'`. It has `permissions: contents:
+      read`, no secret and no environment. Its check name must not be `verify`.
+
+      - `pr-static` runs the static steps that `verify` runs today, in the same
+      order and with the same commands: checkout, pnpm, Node, frozen install, CI
+      local env, privileged DB client boundary, DB writer classification,
+      production dependency audit (advisory), `pnpm verify:static` and `pnpm
+      test:command-center`.
+
+      - `pr-static` publishes job outputs: run id, run attempt, the SHA from
+      `git rev-parse HEAD` after checkout, and the `outcome` of each static
+      step. There is no receipt file, artifact or new script.
+
+      - `verify` keeps its id, `if: always()` and event binding, and adds
+      `pr-static` to `needs`. On `pull_request` it checks the job result and
+      outputs, then the existing ephemeral artifacts. On `push` it runs the
+      static steps inline exactly as now, because `ops:proof-generate` reads the
+      merge commit's `verify` job as static proof.
+
+
+      ## Acceptance Criteria
+
+      - On `pull_request`, `verify` passes only when `ephemeral-db-proof` and
+      `pr-static` are both `success`, `staging-db-proof` is `skipped`, and the
+      static outputs equal this run's id, attempt and `github.sha`.
+
+      - On `push`, `verify` requires `pr-static` to be `skipped`, and the
+      staging proof, lane-record exception, inline static steps and receipt
+      checks behave as before.
+
+      - Every required static step outcome must be exactly `success`. An empty,
+      missing or unknown value fails. The audit outcome is reported and not
+      required, as now.
+
+      - Job outputs reach the shell through `env:` only. No expression is
+      interpolated into a `run:` script for these checks.
+
+      - The ephemeral DB artifacts, their names and their `verify-receipt`
+      checks are unchanged, and `.github/workflows/ephemeral-db-proof.yml` is
+      not edited.
+
+      - Tests execute the real `verify` script and show it fails for each
+      producer being failed, cancelled, skipped or empty; for a producer that
+      runs on the wrong event; for an unknown event; and for each output being
+      empty, wrong or from an older attempt.
+
+      - Mutation tests catch: `pr-static` dropped from `needs`; `always()`
+      removed; an output mapping or comparison removed; a push static step
+      removed or made conditional; the two static step lists differing; and a
+      secret, environment or write permission added to `pr-static`. Every
+      existing binding mutation is still caught.
+
+      - The draft PR shows, with run links, `verify` red for a failing static
+      check, a cancelled static job, a failed DB leg, and a "re-run failed jobs"
+      attempt that carries outputs from the older attempt. The demonstration
+      commits are removed before review, and the final head is green.
+
+      - The PR runs the same tests as before, with the same counts apart from
+      tests this lane adds.
+
+      - `docs/05_operations/REQUIRED_CI_CHECKS.md` section 4.1 describes the new
+      job split. The machine-readable inventory still names `verify` as the
+      required check.
+
+      - The evidence records the baseline and the first measurements. Baseline:
+      20 successful first-attempt PR runs, wall median 785s, p90 1030s, DB span
+      226s, `verify` 456.5s including 406.5s static (measured by Codex on
+      2026-12-19).
+
+
+      ## Non-goals
+
+      - Test sharding, caching changes, or any edit to `package.json` or the
+      lockfile.
+
+      - Any change to the merge gate, branch protection, required check names,
+      CODEOWNERS, labels, secrets, deploy files or health monitors.
+
+      - Agent-OS #138, the #38 client bug and the Agent-OS consumer upgrade.
+
+
+      ## Guardrails
+
+      - If another file is needed, stop and report it. Do not widen the scope.
+
+      - Rerun a whole CI run, never failed jobs only, except for the one
+      demonstration above.
+
+      - No production, staging-credential, deploy or Discord action. T1 live-DB
+      proof comes from CI.
+
+      - One executor and one worktree. No commit on `main` and no branch switch
+      in the main checkout.
+
+
+      ## Required evidence
+
+      - `pnpm verify` output, or the staging-guard refusal if it is blocked
+      locally, plus the CI run on the final head.
+
+      - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head
+      HEAD`.
+
+      - The named negative and mutation tests, with the failing test for each
+      mutation.
+
+      - Run links for the four red demonstrations.
+
+
+      ## Exit criteria
+
+      - The PR is ready for Griff with green CI on the exact head. It is not
+      merged by the executor.
+
+      - After merge, the first push to `main` is watched: staging proof, inline
+      static steps and lane close all complete.
+
+      - After at least 20 comparable first-attempt PR runs: wall median at least
+      120s lower, p90 no worse than 1030s and no rise in flakes, with runner
+      minutes reported. If a target is missed, propose reverting `ci.yml`
+      through a normal PR.
+
+
+      ## Accepted tradeoffs
+
+      - Static checks run even when the DB proof fails, which uses more runner
+      minutes.
+
+      - "Re-run failed jobs" fails closed, because a job that is not rerun keeps
+      its older attempt number.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026121993.md
+
+      - .github/workflows/ci.yml
+
+      - scripts/ci/ephemeral-db/ephemeral-proof.test.ts
+
+      - scripts/ci/staging-path-enforcement.test.ts
+
+      - docs/05_operations/REQUIRED_CI_CHECKS.md
+
+      - docs/06_status/proof/WORK-2026121993/**
+    captured_at: 2026-12-19T17:47:28.105Z
+    description_sha256: 3637c086f4d56f1cd033e1e62b978fb848f7600be8d86ab4d3257201f2236680
+  contract_hash: e51c8aab8305ded969642399b2c0d649771a30c8b7067fd78b64915fd84d6093
