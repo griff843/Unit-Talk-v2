@@ -353,6 +353,52 @@ test('AC5: the late pass gives the same closes as running on time, and finishes 
   assert.equal((await late.closingPrices.readDay('2026-04-10'))?.version, (await late.closingPrices.readDay('2026-04-10'))?.version);
 });
 
+test('AC5: a game that fails during the late pass keeps its day unfinished until it has had its 3 checks', async () => {
+  const g1Start = '2026-04-10T19:00:00.000Z';
+  const g2Start = '2026-04-10T21:00:00.000Z';
+  const { offers, closingPrices } = setup([eventRow('e1', 'g1', g1Start), eventRow('e2', 'g2', g2Start)]);
+  await offers.upsertBatch([
+    offer({ event: 'g1', at: Date.parse(g1Start) - 5 * MIN }),
+    offer({ event: 'g2', at: Date.parse(g2Start) - 5 * MIN }),
+  ]);
+  // g1 fails once, after its close is marked and before its checks are recorded: the re-read of
+  // its start. Its marks are then in place, so only the missing checks can keep the day open.
+  let failedOnce = false;
+  const failing = new Proxy(closingPrices, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as (...a: unknown[]) => unknown;
+      if (prop === 'findGames') {
+        return (ids: string[], ...rest: unknown[]) => {
+          if (!failedOnce && ids.length === 1 && ids[0] === 'e1') {
+            failedOnce = true;
+            throw new Error('statement timeout');
+          }
+          return value.apply(target, [ids, ...rest]);
+        };
+      }
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const now = at(Date.parse('2026-04-20T00:00:00.000Z'));
+  const days = { fromDay: '2026-04-10', toDay: '2026-04-10' };
+
+  const stopped = await runClosingPriceRebuild({ closingPrices: failing }, days, { now });
+  assert.equal(stopped.gamesFailed, 1, 'the first game failed');
+  assert.ok(failedOnce, 'the failure happened');
+  assert.equal((await marked(closingPrices)).length, 2, 'both closes are marked, so nothing is pending');
+  assert.deepEqual(stopped.daysFinished, [], 'a day with a failed game is not finished');
+  assert.notEqual((await closingPrices.readDay('2026-04-10'))?.finished, true, 'and is not recorded as finished');
+  const savedAfterFailure = await closingPrices.readSavedStarts('e1');
+  assert.ok((savedAfterFailure?.checks ?? 0) < 3, 'the failed game has not had its checks');
+
+  const finished = await runClosingPriceRebuild({ closingPrices }, days, { now });
+  assert.deepEqual(finished.daysFinished, ['2026-04-10'], 'it finishes once that game has been checked');
+  const saved = await closingPrices.readSavedStarts('e1');
+  assert.equal(saved?.checkedStart, g1Start, 'checked at the same start');
+  assert.equal(saved?.checks, 3, 'with all 3 checks');
+  assert.equal((await closingPrices.readDay('2026-04-10'))?.finished, true);
+});
+
 test('AC7: no start, or only a date, gives no trusted close', async () => {
   const { offers, closingPrices } = setup([
     eventRow('e1', 'g1', null),
