@@ -783,10 +783,11 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
   const newStart = oldStart + 40 * DAY_MS;
   t.after(() => {
     // Keep the deletes in a single psql session and measure each on the database clock.
+    // Save the keys before deleting events. Clear price history first so each
+    // system run's foreign key check has fewer visible price rows to examine.
     const cleanup = psql(`
-      select extract(epoch from clock_timestamp()) * 1000;
-      delete from public.system_runs where idempotency_key in (
-        select 'closing-starts:' || id from public.events where external_id like ${sqlText(`${prefix}-%`)});
+      select array(select 'closing-starts:' || id from public.events
+        where external_id like ${sqlText(`${prefix}-%`)}) as run_keys \\gset
       select extract(epoch from clock_timestamp()) * 1000;
       delete from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)}
         and snapshot_at >= ${sqlText(isoAt(midnightIn(1)))} and snapshot_at < ${sqlText(isoAt(midnightIn(2)))};
@@ -794,16 +795,24 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
       delete from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)}
         and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))};
       select extract(epoch from clock_timestamp()) * 1000;
+      delete from public.system_runs where idempotency_key in (
+        select 'closing-starts:' || id from public.events where external_id like ${sqlText(`${prefix}-%`)});
+      select extract(epoch from clock_timestamp()) * 1000;
       delete from public.events where external_id like ${sqlText(`${prefix}-%`)};
-      select extract(epoch from clock_timestamp()) * 1000;`);
-    const times = cleanup.trim().split(/\s+/).map(Number);
-    assert.ok(times.length === 5 && times.every(Number.isFinite), 'expected five cleanup timestamps');
+      select extract(epoch from clock_timestamp()) * 1000;
+      select count(*) from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)};
+      select count(*) from public.system_runs where idempotency_key = any(:'run_keys'::text[]);
+      select count(*) from public.events where external_id like ${sqlText(`${prefix}-%`)};`);
+    const values = cleanup.trim().split(/\s+/).map(Number);
+    assert.ok(values.length === 8 && values.every(Number.isFinite), 'expected five cleanup timestamps and three counts');
+    const remaining = values.slice(5);
     console.log(JSON.stringify({ ac10CleanupMs: {
-      systemRuns: times[1]! - times[0]!,
-      postponedPrices: times[2]! - times[1]!,
-      eveningPrices: times[3]! - times[2]!,
-      events: times[4]! - times[3]!,
-    } }));
+      postponedPrices: values[1]! - values[0]!,
+      eveningPrices: values[2]! - values[1]!,
+      systemRuns: values[3]! - values[2]!,
+      events: values[4]! - values[3]!,
+    }, remaining }));
+    assert.deepEqual(remaining, [0, 0, 0], 'no AC10 prices, system runs or events remain');
   });
 
   report['statementLimits'] = psql(`
