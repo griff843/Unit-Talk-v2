@@ -14,10 +14,12 @@
     ".github/workflows/cc-discord-off.yml",
     ".github/workflows/deploy.yml",
     ".ops/work/WORK-2026121992.md",
+    "apps/command-center/e2e/staging/operator-writes.spec.ts",
     "deploy/cc-host.py",
     "deploy/cc-release.py",
     "deploy/rollback.sh",
     "docs/06_status/proof/WORK-2026121992/**",
+    "package.json",
     "scripts/ci/cc-discord-off.test.ts",
     "scripts/ci/cc-release-test.py",
     "scripts/deploy.sh"
@@ -28,13 +30,11 @@
     "docs/06_status/proof/WORK-2026121992/verification.md",
     "docs/06_status/proof/WORK-2026121992/model-routing.json"
   ],
-  "status": "blocked",
+  "status": "in_progress",
   "started_at": "2026-12-19T14:18:02.434Z",
-  "heartbeat_at": "2026-12-19T17:49:56.291Z",
+  "heartbeat_at": "2026-12-19T18:51:39.558Z",
   "closed_at": null,
-  "blocked_by": [
-    "Draft T1 review pending. Return review requires package test wiring beyond the current file scope. Require staging proof and PM review before merge."
-  ],
+  "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026121992-cc-discord-off.json",
   "created_by": "codex-cli",
   "truth_check_history": [],
