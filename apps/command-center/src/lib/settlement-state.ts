@@ -1,26 +1,55 @@
-/**
- * Whether a pick already carries settlement truth.
- *
- * Two operator surfaces ask this question — `/settlement` and `/picks/[id]` —
- * and they had drifted. `/settlement` derived it; `/picks/[id]` passed a
- * literal `false`. The predicate lives here so they cannot disagree again.
- *
- * **Lifecycle status alone is not sufficient, and that is the whole point.**
- * A Track Only pick is never `posted` — non-delivery is enforced at eight
- * independent chokepoints — and `settlement-service` requires `posted` before
- * it will advance a pick to `settled`. So a Track Only pick stays `validated`
- * permanently while carrying a real, correct settlement record. Reading only
- * `status` reports every settled internal pick as unsettled, which is the
- * normal internal case rather than an edge case.
- *
- * The settlement plane is the authority. This predicate reads it.
- */
-export function isPickAlreadySettled(pickStatus: string | null | undefined, settlementCount: number): boolean {
-  if (pickStatus === 'settled') return true;
-  // A count that is not a real non-negative number is not evidence of
-  // anything. Fail closed to "not settled" rather than inventing a settlement
-  // — the caller's remedy for an unreadable count is to show no claim, not a
-  // confident wrong one.
-  if (!Number.isFinite(settlementCount)) return false;
-  return settlementCount > 0;
+import { resolveEffectiveSettlement, type SettlementInput } from '@unit-talk/domain';
+import type { PickIdentityRead } from './data/pick-identity.js';
+import { isMemberVisibleDeliveryAudience } from '@unit-talk/contracts';
+import type { PickDetailViewResponse, SettlementRow } from './data/queues.js';
+import { getAllowedActions } from './pick-actions.js';
+
+type HistoryRow = Pick<SettlementRow, 'id' | 'status' | 'result' | 'correctsId' | 'confidence' | 'settledAt'>;
+type Target = Pick<PickIdentityRead, 'id' | 'status' | 'settlement'>;
+
+// null means the operator must reload. The identity reader checks the exact
+// history count; compare its current result with the independent detail read.
+export function isPickAlreadySettled(
+  pick: { id: string; status: string },
+  history: HistoryRow[],
+  target: Target | null,
+): boolean | null {
+  if (!target || target.id !== pick.id || target.status !== pick.status) return null;
+  const actions = getAllowedActions(pick.status);
+  if (!actions.length) return null;
+  const current = target.settlement;
+  if (!history.length) return !current && actions.includes('settle') ? false : null;
+  if (!current) return null;
+
+  const records: SettlementInput[] = [];
+  for (const row of history) {
+    if (row.status !== 'settled' && row.status !== 'manual_review') return null;
+    if (row.status === 'manual_review' ? row.result !== null : !row.result) return null;
+    records.push({
+      id: row.id, pick_id: pick.id, status: row.status, result: row.result,
+      corrects_id: row.correctsId, confidence: row.confidence ?? '', settled_at: row.settledAt ?? '',
+    });
+  }
+  const resolved = resolveEffectiveSettlement(records);
+  if ((history.length === 1 && history[0]?.correctsId) || !resolved.ok || resolved.settlement.correction_depth !== records.length - 1) return null;
+  const effective = resolved.settlement;
+  const tip = history.find(row => row.id === effective.effective_record_id);
+  if (!tip || tip.correctsId !== current.correctsId || effective.status !== current.status) return null;
+  if (effective.status === 'manual_review') {
+    return pick.status === 'posted' && history.length === 1 && !tip.correctsId ? false : null;
+  }
+  // Track Only can have a final result without advancing its lifecycle.
+  if (pick.status === 'posted' || current.result !== effective.result || current.result === 'unknown') return null;
+  return true;
+}
+
+export function settlementFormContext({ pick, outboxRows }: PickDetailViewResponse) {
+  return {
+    memberVisible: isMemberVisibleDeliveryAudience(pick.metadata, outboxRows.map(row => row.payload)),
+    eventName: pick.matchup,
+    market: pick.market,
+    selection: pick.selection,
+    line: pick.line,
+    odds: pick.odds,
+  };
 }

@@ -1,0 +1,85 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121991",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "pre_merge",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "fb4ad63bf7c118feaa2131bef953cf6269eada01",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-19T12:25:08.573423+00:00",
+  "source_sha256": {
+    "apps/command-center/e2e/recovery/settlement-truth.spec.ts": "2cc3f652f11bf9ec010c3367265bf29aacf90d5172aa5bc4778534860fbb352f",
+    "apps/command-center/src/app/picks/[id]/page.tsx": "8c0d9d4c3f7119a02982488c953d454f5a1d425f65ac26f3a0f7a362efd0016f",
+    "apps/command-center/src/app/settlement/page.tsx": "28706f2def1240d95f50dc64b7d93c7c7e9215950d95720cda43795294ba8e7c",
+    "apps/command-center/src/components/SettlementForm.tsx": "914db5a8dd3744d2539582e258f1c6223563ec861e53adf88bfe8748918d6be8",
+    "apps/command-center/src/components/SettlementWorkbench.tsx": "5517cc77c1cb7446ebebbe96b88e82589318dfeb2bdda368703ae57adcdecb54",
+    "apps/command-center/src/lib/settlement-state.test.ts": "48603145d2da92c36238a629e25ec4b293fa3f25998960f8a396633f1a3a4808",
+    "apps/command-center/src/lib/settlement-state.ts": "1707da59e80af836edf8592f736421abbae035fe929e85e237e8937a86f32b80"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "fb4ad63bf7c118feaa2131bef953cf6269eada01",
+    "command": "pnpm verify:static",
+    "environment": "local Node 22.24.0"
+  },
+  "runtime_proof": {
+    "kind": "authenticated-loopback-browser",
+    "environment": "synthetic read-only fixture",
+    "source_commit": "fb4ad63bf7c118feaa2131bef953cf6269eada01",
+    "queries": [
+      {
+        "surface": "Settlement and pick detail",
+        "fixture": "GET /rest/v1/picks_current_state",
+        "result": "Posted Wichita State -6.5"
+      },
+      {
+        "surface": "Settlement history",
+        "fixture": "GET /rest/v1/settlement_records",
+        "result": "Open manual review offers initial settlement"
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "selected synthetic pick",
+        "count": 1
+      },
+      {
+        "population": "open manual review",
+        "count": 1
+      },
+      {
+        "population": "fixture writes",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "viewports": [
+        "1440x900",
+        "390x844"
+      ],
+      "pass": 1,
+      "fail": 0,
+      "additional_route_checks": 14,
+      "execution": "local only",
+      "fixture_variable": "CC_REVIEW_ONLY_SPREAD_FIXTURE_ID",
+      "submitted": false
+    },
+    "fixture_methods": {
+      "GET": 202,
+      "HEAD": 36
+    }
+  },
+  "limitations": [
+    "pnpm verify stopped at ci:assert-staging on loopback",
+    "Advisory daily_ops failed dashboard shell selectors lifecycleCard and workerStatus",
+    "CI does not supply the review-only fixture. No live settlement submission was attempted.",
+    "The pre-refresh dependency audit reported 32 findings including 3 critical and 13 high."
+  ],
+  "pr_number": 1985,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1985"
+}

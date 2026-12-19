@@ -7,7 +7,8 @@ import { SettlementWorkbench } from '@/components/SettlementWorkbench';
 import { getPickDetail } from '@/lib/data';
 import { getDeliveryKillSwitchStatuses } from '@/lib/data/discord-ops';
 import { predictRecapDelivery } from '@/lib/human-capper-recap';
-import { isPickAlreadySettled } from '@/lib/settlement-state';
+import { getPickIdentity, type PickIdentityRead } from '@/lib/data/pick-identity';
+import { isPickAlreadySettled, settlementFormContext } from '@/lib/settlement-state';
 
 export const metadata = { title: 'Settlement — Unit Talk Command Center' };
 
@@ -250,6 +251,8 @@ export default async function SettlementPage({
     officialPicksKilled = null;
   }
 
+  let target: PickIdentityRead | null = null;
+  let context: ReturnType<typeof settlementFormContext> | null = null;
   let isAlreadySettled: boolean | null = null;
   let pickLoadError: string | null = null;
   if (snapshot && requestedPickId) {
@@ -258,7 +261,13 @@ export default async function SettlementPage({
       if (!detail) {
         pickLoadError = 'Canonical pick was not found.';
       } else {
-        isAlreadySettled = isPickAlreadySettled(detail.pick.status, detail.settlements.length);
+        target = await getPickIdentity(requestedPickId);
+        isAlreadySettled = isPickAlreadySettled(detail.pick, detail.settlements, target);
+        if (isAlreadySettled === null) {
+          pickLoadError = 'Settlement state could not be verified for this pick. Reload before acting.';
+        } else {
+          context = settlementFormContext(detail);
+        }
       }
     } catch (error) {
       console.error('command_center.settlement_pick_read_failed', error);
@@ -286,6 +295,9 @@ export default async function SettlementPage({
       ) : snapshot ? (
         <>
           <SettlementWorkbench
+            key={requestedPickId}
+            target={target}
+            context={context}
             pickId={requestedPickId}
             isAlreadySettled={isAlreadySettled}
             pickLoadError={pickLoadError}
