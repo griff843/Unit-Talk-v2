@@ -34,12 +34,25 @@ Use the eventual squash merge of #1988 as the boundary for the parallel CI 20-ru
 
 The PM amendment requires two full runs on the revised test. Check total cleanup including the evening partition vacuum against 24 seconds and run deletion against 30 seconds on both disposable legs.
 
+## Final test code and independent repeat
+
+Claude PM reviewed commit 44bd2cdbafb7faa9672f7e91f0b19c3eb8850243. It runs one ordinary VACUUM on the opted-in disposable evening partition between price deletion and run deletion. [Attempt 1](https://github.com/griff843/Unit-Talk-v2/actions/runs/50546078926/attempts/1) passed in 9m49s and [attempt 2](https://github.com/griff843/Unit-Talk-v2/actions/runs/50546078926/attempts/2) passed in 10m17s on that same commit. Each seeded 662,400 evening rows. Times are seconds. Total cleanup includes VACUUM, startup and leftover queries.
+
+| Attempt and leg | AC10 | Cleanup | VACUUM | Run deletion | Unmeasured | Partition bytes before → after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 fresh | 56.176 | 4.309 | 0.722 | 2.505 | 0.339 | 180355072 → 0 |
+| 1 upgraded | 59.857 | 8.123 | 3.679 | 2.464 | 0.306 | 189038592 → 0 |
+| 2 fresh | 44.411 | 3.898 | 1.189 | 1.497 | 0.220 | 180338688 → 0 |
+| 2 upgraded | 43.966 | 6.100 | 3.152 | 1.465 | 0.245 | 189071360 → 0 |
+
+All four checks returned zero prices, runs and events. Cleanup stayed under 24 seconds and run deletion under 30 seconds. Production-revision population took 246.198s and 279.454s. No change to that code is included. On attempt 2 static checks finished 55 seconds after the upgrade job. End-to-end changes also reflect runner variation. Parallel jobs overlap, so savings cannot be added.
+
 ## Verification
 
 - Preflight passed 39 checks. Claude PM reviewed the source revision and confirmed the baseline.
-- Ubuntu Node 22.24.0 ran pnpm verify on each code revision. The static stage passed including pnpm type-check and pnpm test. The command then exited 1 because ci:assert-staging rejected the credential-free local target. The work order excludes staging and production. No live database was contacted locally.
-- pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD passed on each code revision with no matching rules.
-- The hosted CI workflow ran the database tests on both heads. Separate merge checks and owner approval are still required.
+- Ubuntu Node 22.24.0 ran pnpm verify on all three code revisions. The static stage passed including pnpm type-check and pnpm test. The command then exited 1 because ci:assert-staging rejected the credential-free local target. The work order excludes staging and production. No live database was contacted locally.
+- pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD passed on all three code revisions with no matching rules.
+- The hosted CI workflow ran the database tests on the three code revisions and the reorder repeat. Separate merge checks and owner approval are still required.
 
 ## Merge SHA Binding
 

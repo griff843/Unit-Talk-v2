@@ -7,42 +7,82 @@
   "status": "ready_for_review",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "cd97e595da41784f68b9d83c3795d09b2c0e8332",
+    "verified_source_sha": "44bd2cdbafb7faa9672f7e91f0b19c3eb8850243",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
-  "generated_at": "2026-12-19T21:53:30.248095+00:00",
+  "generated_at": "2026-12-19T22:30:59.532979+00:00",
   "source_sha256": {
-    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts": "68524ad2e35073c2963acd54d7d6419694816f60e601d82749a764584a020b80"
+    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts": "c263311c88dcf283e77776ee697fee60c677af802dfb3eaf324d9c316203faf4"
   },
   "static_proof": {
     "status": "PASS",
     "command": "pnpm verify:static",
-    "head_sha": "cd97e595da41784f68b9d83c3795d09b2c0e8332",
+    "head_sha": "44bd2cdbafb7faa9672f7e91f0b19c3eb8850243",
     "environment": "Ubuntu Node 22.24.0",
     "local_note": "Static stage passed. Full pnpm verify stopped at the staging guard."
   },
   "runtime_proof": {
+    "source_commit": "44bd2cdbafb7faa9672f7e91f0b19c3eb8850243",
     "kind": "ci-ephemeral-db",
-    "source_commit": "cd97e595da41784f68b9d83c3795d09b2c0e8332",
     "baseline_run": 50541886415,
-    "run": 50543527244,
-    "remaining": {
-      "fresh": [
-        0,
-        0,
-        0
-      ],
-      "upgrade": [
-        0,
-        0,
-        0
-      ]
-    },
-    "system_runs_delete_ms": {
-      "fresh": 26004.245,
-      "upgrade": 22835.311
-    }
+    "reorder_runs": [
+      50543527244,
+      50544456849
+    ],
+    "run": 50546078926,
+    "legs": [
+      "fresh",
+      "upgraded"
+    ],
+    "attempts": [
+      {
+        "attempt": 1,
+        "remaining": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "total_cleanup_ms": [
+          4309,
+          8123
+        ],
+        "system_runs_delete_ms": [
+          2505.37,
+          2464.33
+        ]
+      },
+      {
+        "attempt": 2,
+        "remaining": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "total_cleanup_ms": [
+          3898,
+          6100
+        ],
+        "system_runs_delete_ms": [
+          1496.843,
+          1465.433
+        ]
+      }
+    ]
   },
   "pr_number": 1988,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1988"
