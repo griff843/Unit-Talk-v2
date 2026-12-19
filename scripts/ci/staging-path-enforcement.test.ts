@@ -1467,10 +1467,3 @@ test('static gate rejects stale or missing evidence and unexpected job results',
     assert.equal(run(mutant, { [key]: wrong }), 0, key);
   }
 });
-
-// WORK-2026121993 draft static failure trial only.
-test('negative control for PR static checks', () => {
-  if (process.env.GITHUB_JOB === 'pr-static') {
-    assert.fail('WORK-2026121993 deliberate failure in static tests');
-  }
-});
