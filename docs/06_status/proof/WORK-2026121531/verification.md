@@ -30,7 +30,7 @@ Fixture odds now go through the real ingestion code, are read back from the data
 - [ ] **ON HOLD, not tested: objective 4, closing recovery.** It depends on WORK-2026121554's closing-price changes, which are not on `main`. The PM decided (2026-12-18) to merge this verification with it recorded as on hold, not passed.
 - [ ] **ON HOLD, not tested: objective 9, stale close.** It depends on WORK-2026121554's closing-price changes, which are not on `main`. The PM decided (2026-12-18) to merge this verification with it recorded as on hold, not passed.
 - [ ] **Later check:** test objectives 4 and 9 through this same staging path right after WORK-2026121554 merges, and record the result against that merge SHA.
-- [ ] **Final run:** needs the product fix, WORK-2026121527 and WORK-2026121528 on `main`. Anything before that is a progress check.
+- [x] The evidence head contains the price-saving changes, as the order amended on 2026-12-18 requires: WORK-2026121527 (`0813a9709`), and WORK-2026121528, which has no lane of its own (its storage half was folded into WORK-2026121527, and its closing-price half into WORK-2026121518, #1948). The 1554 product fix is no longer required for this PR; objectives 4 and 9 wait for it, in their later check.
 
 ## EVIDENCE:
 
@@ -107,6 +107,8 @@ npx tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD   PASS, rules
 `env:check` was left out because it fails without a `local.env`, and local test runs here must not have one. A first run of the whole command stopped at that step. CI `verify` runs it.
 
 The live suite was not run from the laptop.
+
+Since that run, the branch took a merge from `main` (`2a6e6cb2f`) and the order amendment (`1e7dda6c4`, `3fd96c636`). Neither changes this lane's proof tooling. CI at `3fd96c6366e90022fe0fa802e6a98aae7035c50a` is the run for that head: `verify`, both `ephemeral-db-proof` legs (fresh install and upgrade from the production schema, with their live suites), the mutation leg, the cancellation-recovery drill, the Proof Auditor Gate and the Runtime Verifier Gate all pass (run 50429359799).
 
 ## Merge SHA Binding
 
