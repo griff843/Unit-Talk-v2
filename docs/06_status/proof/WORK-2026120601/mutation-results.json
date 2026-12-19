@@ -1,0 +1,195 @@
+{
+  "issue_id": "WORK-2026120601",
+  "source_sha": "4dbd2105b6239f5f4649fa83ec903c37764fec66",
+  "wrapper_command": "pnpm exec tsx --test scripts/ops/merge-wrapper.test.ts scripts/ops/ops-merge-wrapper.test.ts",
+  "repair_command": "pnpm exec tsx --test --test-name-pattern='already-done repair' scripts/ops/lane-close.test.ts",
+  "method": "Remove one argument or forwarding step at a time, run the tests, require a named assertion failure, restore original bytes in finally. No mutations retained.",
+  "wrapper_detected": 9,
+  "repair_detected": 4,
+  "results": [
+    {
+      "file": "scripts/ops/merge-wrapper.ts",
+      "line": 550,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 52 - dry-run for git-merge-main does not run the command and releases the lock"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-merge-wrapper-550.log"
+    },
+    {
+      "file": "scripts/ops/merge-wrapper.ts",
+      "line": 639,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 81 - UTV2-1790: an in-progress merge is refused before the autostash, and the mutex is released",
+        "not ok 82 - UTV2-1790: without a residue probe the SYNC is refused rather than run over an unmeasured tree",
+        "not ok 84 - UTV2-1790: a residue probe that throws fails closed rather than escaping",
+        "not ok 86 - UTV2-1790: main-sync refuses over a mid-rebase worktree instead of advancing a detached HEAD",
+        "not ok 87 - UTV2-1790: main-sync refuses over a resolved-but-uncommitted cherry-pick",
+        "not ok 88 - UTV2-1790: a pre-flight that cannot measure the worktree refuses the sync",
+        "not ok 91 - UTV2-1790: a probe-less caller does not strand the repo-wide merge mutex",
+        "not ok 92 - UTV2-1790: main-sync refuses over a bisecting worktree instead of advancing a detached HEAD",
+        "not ok 95 - UTV2-1790: main-sync refuses over a paused cherry-pick SEQUENCE, on the branch",
+        "not ok 96 - UTV2-1790: main-sync refuses on a bare detached HEAD, which leaves no state to enumerate",
+        "not ok 98 - UTV2-1790: main-sync refuses when HEAD is attached to a DIFFERENT branch than the lane",
+        "not ok 100 - UTV2-1790: a detached HEAD DURING a bisect is refused by both terms independently",
+        "not ok 101 - UTV2-1790: EVERY recognized operation state is refused with branch and HEAD unmoved"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-merge-wrapper-639.log"
+    },
+    {
+      "file": "scripts/ops/merge-wrapper.ts",
+      "line": 699,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 6 - main-sync: a failed stash over a clean tree releases its own acquisition"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-merge-wrapper-699.log"
+    },
+    {
+      "file": "scripts/ops/merge-wrapper.ts",
+      "line": 753,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 99 - UTV2-1790: the tree going bad BETWEEN the pre-flight and the merge is caught (TOCTOU)"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-merge-wrapper-753.log"
+    },
+    {
+      "file": "scripts/ops/merge-wrapper.ts",
+      "line": 813,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 13 - UTV2-1592: pr-merge refuses to invoke the merge runner when pre-merge authorization fails"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-merge-wrapper-813.log"
+    },
+    {
+      "file": "scripts/ops/merge-wrapper.ts",
+      "line": 937,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 80 - UTV2-1790: a NON-conflicting autostash pop failure releases the mutex over a clean tree",
+        "not ok 83 - UTV2-1790: main-sync gets the residue probe too, so a clean refused pop releases the mutex"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-merge-wrapper-937.log"
+    },
+    {
+      "file": "scripts/ops/merge-wrapper.ts",
+      "line": 968,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 5 - wrapper releases the lock after command failure",
+        "not ok 7 - main-sync: nothing to stash runs the pull with no pop",
+        "not ok 8 - main-sync: untracked lane files are stashed, pulled, then popped in order",
+        "not ok 9 - main-sync: stash is still popped for cleanup when the pull fails",
+        "not ok 11 - wrapper records deferred auto-merge after releasing the lock",
+        "not ok 12 - UTV2-1592: pr-merge invokes the merge runner when pre-merge authorization succeeds",
+        "not ok 14 - UTV2-1592: pre-merge authorization gate does not apply to pr-update-branch or main-sync",
+        "not ok 23 - wrapper cleanup proves its own acquisition when the same lane acquires a replacement",
+        "not ok 31 - main-sync succeeds on fast-forward without rebase",
+        "not ok 32 - UTV2-1678: main-sync refuses on divergence and never invokes the rebase verb",
+        "not ok 33 - UTV2-1678: a sync that drops a proof bundle is refused and the tree restored",
+        "not ok 34 - UTV2-1678: a sync that drops only non-governance paths succeeds with a warning",
+        "not ok 42 - main-sync does not fall back to rebase on non-divergence error",
+        "not ok 46 - git-merge-main releases the lock after command failure",
+        "not ok 47 - git-rebase-main releases the lock after command failure",
+        "not ok 48 - pr-merge releases the lock after command failure",
+        "not ok 49 - deferred auto-merge records deferred state and releases the lock",
+        "not ok 50 - git-merge-main completes successfully and releases the lock",
+        "not ok 51 - git-rebase-main completes successfully and releases the lock",
+        "not ok 70 - UTV2-1790: git-merge-main merges a genuinely diverged branch (real git)",
+        "not ok 71 - UTV2-1790: a real conflict fails, aborts the merge, restores the stash, and only then releases the mutex",
+        "not ok 73 - UTV2-1790: --no-ff still records a merge commit when the branch is merely behind",
+        "not ok 76 - UTV2-1790: a real rebase conflict is aborted with the REBASE verb, not the merge verb",
+        "not ok 77 - UTV2-1790: unmerged entries alone block the nothing-to-abort early return",
+        "not ok 102 - UTV2-1790: the VALID attached-expected-branch path still syncs over a dirty tree"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-merge-wrapper-968.log"
+    },
+    {
+      "file": "scripts/ops/ops-merge-wrapper.ts",
+      "line": 1462,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 68 - merge-train: dry-run plans the batch, executes no commands, and still releases the lock"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-ops-merge-wrapper-1462.log"
+    },
+    {
+      "file": "scripts/ops/ops-merge-wrapper.ts",
+      "line": 1538,
+      "mutation": "remove expected: lock.lock",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 59 - merge-train: happy path drains all candidates and releases the lock",
+        "not ok 61 - UTV2-1592: merge-train authorization denial for a candidate prevents its merge runner from being called and stops the drain",
+        "not ok 63 - merge-train: a failed PR mid-train stops the drain, leaves earlier merges intact, and releases the lock",
+        "not ok 64 - merge-train: an unexpected exception from a dependency is caught, releases the lock, and stops the drain",
+        "not ok 65 - merge-train: a merge failure (not update-branch) still stops the drain cleanly",
+        "not ok 69 - merge-train timing: a 3-PR batch completes in under half the simulated serial baseline (real measured wall-clock)",
+        "not ok 104 - merge train cleanup cannot release a replacement for its primary lane"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-ops-merge-wrapper-1538.log"
+    },
+    {
+      "file": "scripts/ops/lane-close.ts",
+      "mutation": "repair-acquisition",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 1 - already-done repair releases the acquisition obtained by ensureCloseoutMergeLock",
+        "not ok 2 - already-done repair CLI releases its own lock and reports refusal for a pre-held lock"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-repair-acquisition.log"
+    },
+    {
+      "file": "scripts/ops/lane-close.ts",
+      "mutation": "repair-warnings",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 2 - already-done repair CLI releases its own lock and reports refusal for a pre-held lock",
+        "not ok 3 - already-done repair reports a refused release and preserves the held acquisition"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-repair-warnings.log"
+    },
+    {
+      "file": "scripts/ops/lane-close.ts",
+      "mutation": "caller-acquisition",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 2 - already-done repair CLI releases its own lock and reports refusal for a pre-held lock"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-caller-acquisition.log"
+    },
+    {
+      "file": "scripts/ops/lane-close.ts",
+      "mutation": "caller-warnings",
+      "exit_code": 1,
+      "detected": true,
+      "failures": [
+        "not ok 2 - already-done repair CLI releases its own lock and reports refusal for a pre-held lock"
+      ],
+      "log": "/tmp/WORK-2026120601-mutation-caller-warnings.log"
+    }
+  ]
+}

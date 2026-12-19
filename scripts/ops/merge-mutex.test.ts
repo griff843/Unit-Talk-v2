@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import {
   type MergeLockOwner,
   acquireMergeLock,
@@ -20,6 +23,8 @@ const OWNER: MergeLockOwner = {
   pid: 1002,
   session_id: 'merge-session-a',
 };
+
+const tsxImport = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
 
 function withTempLock(run: (lockPath: string) => void): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'utv2-merge-lock-'));
@@ -145,7 +150,7 @@ test('release fails when the holder does not match', () => {
   withTempLock((lockPath) => {
     acquire(lockPath, 'UTV2-1055');
     const result = releaseMergeLock(
-      { issue_id: 'UTV2-1056', branch: 'codex/utv2-1056-merge-lock' },
+      { issue_id: 'UTV2-1056', branch: 'codex/utv2-1056-merge-lock', expected: readMergeLock(lockPath).lock },
       { lockPath },
     );
 
@@ -158,7 +163,7 @@ test('release marks the lock released for the owning issue and branch', () => {
   withTempLock((lockPath) => {
     acquire(lockPath, 'UTV2-1055');
     const result = releaseMergeLock(
-      { issue_id: 'UTV2-1055', branch: 'codex/utv2-1055-merge-lock' },
+      { issue_id: 'UTV2-1055', branch: 'codex/utv2-1055-merge-lock', expected: readMergeLock(lockPath).lock },
       { lockPath, now: new Date('2026-05-18T12:30:00.000Z') },
     );
     const loaded = readMergeLock(lockPath);
@@ -173,7 +178,7 @@ test('acquire can reuse a released lock file without manual deletion', () => {
   withTempLock((lockPath) => {
     acquire(lockPath, 'UTV2-1055');
     releaseMergeLock(
-      { issue_id: 'UTV2-1055', branch: 'codex/utv2-1055-merge-lock' },
+      { issue_id: 'UTV2-1055', branch: 'codex/utv2-1055-merge-lock', expected: readMergeLock(lockPath).lock },
       { lockPath, now: new Date('2026-05-18T12:30:00.000Z') },
     );
     const result = acquire(lockPath, 'UTV2-1056');
@@ -436,5 +441,151 @@ test('end-to-end: a lock owned by a real exited process on this host is detected
 
     assert.strictEqual(attempt.ok, false);
     assert.strictEqual(attempt.code, 'merge_lock_stale_reclaim_required');
+  });
+});
+
+function placeFence(registry: string): string {
+  fs.mkdirSync(registry, { recursive: true });
+  const fence = path.join(registry, '.local-admission-closed');
+  // A malformed marker still means handover ownership is unknown.
+  fs.writeFileSync(fence, 'null');
+  return fence;
+}
+
+test('a fenced mutex refuses acquisition, reclaim and held checks while owner release can drain', () => {
+  withTempLock(lockPath => {
+    const issue_id = 'UTV2-1055';
+    const held = acquire(lockPath, issue_id);
+    assert.equal(held.code, 'merge_lock_acquired');
+    assert(held.ok);
+    const fence = placeFence(path.join(path.dirname(lockPath), 'leases'));
+    const later = { lockPath, now: new Date('2026-05-18T14:00:00.000Z') };
+    assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_admission_closed');
+    assert.equal(reclaimMergeLock({ issue_id }, later).code, 'merge_lock_admission_closed');
+    assert.equal(requireMergeLockHeld({ issue_id }, later).code, 'merge_lock_admission_closed');
+    assert.deepEqual(readMergeLock(lockPath).lock, held.lock);
+    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1056', expected: held.lock }, later).code, 'merge_lock_owner_mismatch');
+    assert.equal(releaseMergeLock({ issue_id, expected: held.lock }, later).code, 'merge_lock_released');
+    assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_admission_closed');
+    fs.unlinkSync(fence);
+    assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_acquired');
+  });
+});
+
+test('registry binding follows the authority and malformed or missing bindings fail closed', () => {
+  withTempLock(lockPath => {
+    const root = path.dirname(lockPath);
+    placeFence(path.join(root, 'leases'));
+    const alternate = path.join(root, 'designated-leases');
+    fs.mkdirSync(alternate);
+    const guard = `${lockPath}.guard`;
+    fs.mkdirSync(guard);
+    const binding = path.join(guard, 'registries.json');
+    for (const invalid of ['null', '[]', '["relative"]', JSON.stringify([path.join(root, 'missing')])]) {
+      fs.writeFileSync(binding, invalid);
+      assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_admission_closed');
+      assert.equal(fs.existsSync(lockPath), false);
+    }
+    fs.writeFileSync(binding, JSON.stringify([alternate]));
+    assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_acquired');
+    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1055', expected: readMergeLock(lockPath).lock }, { lockPath }).code, 'merge_lock_released');
+    placeFence(alternate);
+    assert.equal(acquire(lockPath, 'UTV2-1056').code, 'merge_lock_admission_closed');
+  });
+});
+
+test('recovery of a dead local guard preserves the persisted handover fence', () => {
+  withTempLock(lockPath => {
+    placeFence(path.join(path.dirname(lockPath), 'leases'));
+    const guard = `${lockPath}.guard`;
+    const guardFile = path.join(guard, '.registry.lock');
+    fs.mkdirSync(guard);
+    const child = spawnSync(process.execPath, ['--import', tsxImport, '--input-type=module', '-e', `
+      const registryLock = await import(process.argv[1]);
+      const { withRegistryLock } = registryLock.default ?? registryLock;
+      withRegistryLock(process.argv[2], () => process.exit(0));
+    `, new URL('../../.agent-os/vendor/registry-lock.ts', import.meta.url).href, guard]);
+    assert.equal(child.status, 0, child.stderr.toString());
+    assert.equal(fs.existsSync(guardFile), true);
+    assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_admission_closed');
+    assert.equal(fs.existsSync(guardFile), false);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+});
+
+test('a late cleanup cannot release a replacement acquisition for the same issue and branch', () => {
+  withTempLock(lockPath => {
+    const issue_id = 'UTV2-1055';
+    const first = acquire(lockPath, issue_id);
+    assert(first.ok);
+    assert.equal(releaseMergeLock({ issue_id, expected: first.lock }, { lockPath }).code, 'merge_lock_released');
+    const replacement = acquireMergeLock({ ...first.lock, acquired_at: undefined, expires_at: undefined, owner: { ...OWNER, session_id: 'replacement' } }, { lockPath });
+    assert(replacement.ok);
+    assert.equal(releaseMergeLock({ issue_id, expected: first.lock }, { lockPath }).code, 'merge_lock_owner_mismatch');
+    assert.deepEqual(readMergeLock(lockPath).lock, replacement.lock);
+  });
+});
+
+test('a contender sees the fence written while the writer holds the same process guard', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'utv2-writer-guard-'));
+  const lockPath = path.join(root, 'merge-lock.json');
+  const guard = `${lockPath}.guard`;
+  const registry = path.join(root, 'leases');
+  fs.mkdirSync(guard);
+  fs.mkdirSync(registry);
+  const guardFile = path.join(guard, '.registry.lock');
+  const fence = path.join(registry, '.local-admission-closed');
+  const child = spawn(process.execPath, ['--import', tsxImport, '--input-type=module', '-e', `
+    import fs from 'node:fs';
+    const registryLock = await import(process.argv[1]);
+    const { withRegistryLock } = registryLock.default ?? registryLock;
+    const [guard, fence] = process.argv.slice(2);
+    withRegistryLock(guard, () => {
+      process.stdout.write('ready');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      fs.writeFileSync(fence, '{}');
+    });
+  `, new URL('../../.agent-os/vendor/registry-lock.ts', import.meta.url).href, guard, fence], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const result = once(child, 'exit');
+  try {
+    const ready = once(child.stdout, 'data');
+    assert.equal(String(await Promise.race([ready.then(([data]) => data), result.then(() => '')])), 'ready');
+    assert.equal(acquire(lockPath, 'UTV2-1055').code, 'merge_lock_admission_closed');
+    assert.equal((await result)[0], 0);
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.equal(fs.existsSync(guardFile), false);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await result;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('non-force release refuses missing acquisition identity and force remains explicit', () => {
+  withTempLock(lockPath => {
+    const held = acquire(lockPath, 'UTV2-1055');
+    assert(held.ok);
+    const result = releaseMergeLock({ issue_id: held.lock.issue_id, branch: held.lock.branch }, { lockPath });
+    assert.equal(result.code, 'merge_lock_identity_required');
+    assert.deepEqual(readMergeLock(lockPath).lock, held.lock);
+    assert.equal(releaseMergeLock({ issue_id: 'UTV2-1056', force: true }, { lockPath }).code, 'merge_lock_released');
+  });
+});
+
+test('release compares every acquisition identity field independently', () => {
+  withTempLock(lockPath => {
+    const held = acquire(lockPath, 'UTV2-1055');
+    assert(held.ok);
+    const identities = [
+      { ...held.lock, acquired_at: '2026-05-18T12:00:01.000Z' },
+      ...[{ host: 'other-host' }, { pid: OWNER.pid + 1 }, { session_id: 'other-session' }].map(
+        owner => ({ ...held.lock, owner: { ...held.lock.owner, ...owner } }),
+      ),
+    ];
+    for (const expected of identities) {
+      assert.equal(releaseMergeLock({ issue_id: held.lock.issue_id, branch: held.lock.branch, expected }, { lockPath }).code, 'merge_lock_owner_mismatch');
+      assert.deepEqual(readMergeLock(lockPath).lock, held.lock);
+    }
   });
 });
