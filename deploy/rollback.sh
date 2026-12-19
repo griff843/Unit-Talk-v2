@@ -92,9 +92,18 @@ fi
 # release's own restored configuration -- see the profile block inside the
 # remote script below.
 
+writer_id="${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}"
+[[ "$writer_id" =~ ^[0-9]+-[0-9]+$ ]] || exit 2
 REMOTE_COMMAND=$(cat <<EOF
 set -eu
 cd '$DEPLOY_PATH'
+exec 9>>.unit-talk-writer.lock
+flock -n 9
+test ! -e .cc-release || test -x .cc-release || exit 1
+test ! -e .cc-release/pending.json && test ! -e .cc-release/current.json || exit 1
+if [ -d .unit-talk-full-writer ]; then
+  test "\$(cat .unit-talk-full-writer/owner)" = '$writer_id' || exit 1
+fi
 if [ -f .unit-talk-release ]; then cp .unit-talk-release .unit-talk-release.failed; fi
 # UTV2-1922: .env.edge carries the three hostnames Caddy needs to parse its own
 # config, so a rollback that skipped it restored an edge configured by the

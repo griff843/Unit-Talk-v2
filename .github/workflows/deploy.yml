@@ -641,6 +641,21 @@ jobs:
       # tag is what lets `deploy/rollback.sh --tag <outgoing>` restore the exact
       # configuration that actually ran with the image it restores. Without it a
       # rollback produces old image + new config, a pairing never deployed.
+      # GitHub serializes the jobs. The durable host claim fences direct writers
+      # and survives cancellation until an operator reconciles the interrupted run.
+      - name: Fence other release writers
+        run: |
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'" <<'WRITER'
+          set -eu
+          cd "$1"
+          exec 9>>.unit-talk-writer.lock
+          flock -n 9
+          test ! -e .cc-release || test -x .cc-release || exit 1
+          test ! -e .cc-release/pending.json && test ! -e .cc-release/current.json || exit 1
+          mkdir .unit-talk-full-writer
+          printf '%s' "$2" > .unit-talk-full-writer/owner
+          WRITER
+
       - name: Snapshot outgoing configuration for rollback
         run: |
           ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$GITHUB_RUN_ID'" <<'SNAPSHOT_REMOTE'
@@ -1582,6 +1597,20 @@ jobs:
       # tag is what lets `deploy/rollback.sh --tag <outgoing>` restore the exact
       # configuration that actually ran with the image it restores. Without it a
       # rollback produces old image + new config, a pairing never deployed.
+      # GitHub serializes the jobs. The durable host claim fences direct writers
+      # and survives cancellation until an operator reconciles the interrupted run.
+      - name: Fence other release writers
+        run: |
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'" <<'WRITER'
+          set -eu
+          cd "$1"
+          exec 9>>.unit-talk-writer.lock
+          flock -n 9
+          test ! -e .cc-release || test -x .cc-release || exit 1
+          test ! -e .cc-release/pending.json && test ! -e .cc-release/current.json || exit 1
+          test "$(cat .unit-talk-full-writer/owner)" = "$2"
+          WRITER
+
       - name: Snapshot outgoing configuration for rollback
         run: |
           ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$GITHUB_RUN_ID'" <<'SNAPSHOT_REMOTE'
@@ -3141,6 +3170,8 @@ jobs:
           ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$IMAGE_NAMESPACE'" <<'RECLAIM_REMOTE'
           set -u
           cd "$1"
+          test ! -e .cc-release || test -x .cc-release || exit 1
+          test ! -e .cc-release/pending.json && test ! -e .cc-release/current.json || exit 1
           NAMESPACE="$2"
           keep="$(
             { cat .unit-talk-release .unit-talk-release.previous 2>/dev/null || true
@@ -3209,3 +3240,15 @@ jobs:
           name: smoke-result-${{ github.run_id }}.json
           path: smoke-result.json
           retention-days: 30
+
+      - name: Release full-stack writer after smoke
+        run: |
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'" <<'WRITER'
+          set -eu
+          cd "$1"
+          exec 9>>.unit-talk-writer.lock
+          flock -n 9
+          test "$(cat .unit-talk-full-writer/owner)" = "$2"
+          rm .unit-talk-full-writer/owner
+          rmdir .unit-talk-full-writer
+          WRITER
