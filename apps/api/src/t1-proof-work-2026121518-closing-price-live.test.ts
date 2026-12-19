@@ -782,14 +782,28 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
   const oldStart = midnightIn(1) + 20 * HOUR;
   const newStart = oldStart + 40 * DAY_MS;
   t.after(() => {
-    psql(`
+    // Keep the deletes in a single psql session and measure each on the database clock.
+    const cleanup = psql(`
+      select extract(epoch from clock_timestamp()) * 1000;
       delete from public.system_runs where idempotency_key in (
         select 'closing-starts:' || id from public.events where external_id like ${sqlText(`${prefix}-%`)});
+      select extract(epoch from clock_timestamp()) * 1000;
       delete from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)}
         and snapshot_at >= ${sqlText(isoAt(midnightIn(1)))} and snapshot_at < ${sqlText(isoAt(midnightIn(2)))};
+      select extract(epoch from clock_timestamp()) * 1000;
       delete from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-%`)}
         and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))};
-      delete from public.events where external_id like ${sqlText(`${prefix}-%`)};`);
+      select extract(epoch from clock_timestamp()) * 1000;
+      delete from public.events where external_id like ${sqlText(`${prefix}-%`)};
+      select extract(epoch from clock_timestamp()) * 1000;`);
+    const times = cleanup.trim().split(/\s+/).map(Number);
+    assert.ok(times.length === 5 && times.every(Number.isFinite), 'expected five cleanup timestamps');
+    console.log(JSON.stringify({ ac10CleanupMs: {
+      systemRuns: times[1]! - times[0]!,
+      postponedPrices: times[2]! - times[1]!,
+      eveningPrices: times[3]! - times[2]!,
+      events: times[4]! - times[3]!,
+    } }));
   });
 
   report['statementLimits'] = psql(`
@@ -821,9 +835,14 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
   report['eveningRows'] = Number(seeded.value.trim());
   report['seedMs'] = seeded.ms;
   report['partitionBytes'] = Number(psql(`select pg_relation_size('public.provider_offer_history_p${eveningDay.replace(/-/g, '')}');`).trim());
-  const eveningMarks = () => Number(psql(`select count(*) from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-e%`)}
-    and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))} and is_closing;`).trim());
-
+  let markCountMs = 0;
+  const eveningMarks = () => {
+    const started = Date.now();
+    const count = Number(psql(`select count(*) from public.provider_offer_history where provider_event_id like ${sqlText(`${prefix}-e%`)}
+      and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))} and is_closing;`).trim());
+    markCountMs += Date.now() - started;
+    return count;
+  };
   // One day of the late pass, with nothing marked.
   const lateStore = ownGamesWithDays(repositories.closingPrices!, () => eveningIds);
   const late = await timed(() => runClosingPriceRebuild({ closingPrices: lateStore.closingPrices }, { fromDay: eveningDay, toDay: eveningDay }, { now: clockAt(evening + 5 * DAY_MS), logger }));
@@ -832,9 +851,11 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
   report['latePassDayMs'] = late.ms;
 
   // A full evening of recovery, from nothing marked.
+  const eveningResetStarted = Date.now();
   psql(`update public.provider_offer_history set is_closing = false where provider_event_id like ${sqlText(`${prefix}-e%`)}
       and snapshot_at >= ${sqlText(isoAt(midnightIn(5)))} and snapshot_at < ${sqlText(isoAt(midnightIn(6)))} and is_closing;
     delete from public.system_runs where idempotency_key in (select 'closing-starts:' || id from public.events where external_id like ${sqlText(`${prefix}-e%`)});`);
+  report['eveningResetMs'] = Date.now() - eveningResetStarted;
   assert.equal(eveningMarks(), 0);
   const recoveryStore = ownGamesWithDays(repositories.closingPrices!, () => eveningIds);
   const recovery = await timed(() => runClosingLineRecovery({ closingPrices: recoveryStore.closingPrices }, { now: clockAt(evening + 4 * HOUR), logger }));
@@ -845,6 +866,7 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
   report['recoveryEveningMs'] = recovery.ms;
 
   // The postponed case: the old mark is 40 days back, and 45 days of saved starts are compared.
+  const postponedSetupStarted = Date.now();
   psql(`
     insert into public.events (external_id, sport_id, event_name, event_date, status, metadata)
     select ${sqlText(`${prefix}-s`)} || g, (select id from public.sports order by id limit 1), 'WORK-2026121554 SAVED START ' || g,
@@ -875,6 +897,7 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
         false, true, ${sqlText(isoAt(oldStart - 5 * MIN))}, ${sqlText(`${prefix}-postponed:old-close`)}),
       (gen_random_uuid(), 'sgo', ${sqlText(`${prefix}-postponed`)}, 'speed-market-0', null, 'draftkings', 220.5, -115, -110, 'PAIRED',
         false, false, ${sqlText(isoAt(oldStart - 20 * MIN))}, ${sqlText(`${prefix}-postponed:old-earlier`)});`);
+  report['postponedSetupMs'] = Date.now() - postponedSetupStarted;
   const postponedIds = psql(`select id from public.events where external_id like ${sqlText(`${prefix}-s%`)} or external_id = ${sqlText(`${prefix}-postponed`)};`).trim().split('\n');
   assert.equal(postponedIds.length, 2071);
   const oldMark = () => psql(`select is_closing from public.provider_offer_history where idempotency_key = ${sqlText(`${prefix}-postponed:old-close`)}
@@ -907,6 +930,7 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
       and snapshot_at >= ${sqlText(isoAt(from))} and snapshot_at <= ${sqlText(isoAt(to))}
     order by snapshot_at desc, idempotency_key asc limit 1000;
     select '-----';`).join('\n');
+  const queryPlansStarted = Date.now();
   const indexesBefore = psql(EVENT_SNAPSHOT_INDEXES).trim();
   assert.ok(indexesBefore.length > 0, 'the game-and-time index exists before the check');
   const withIndex = psql(explain).split('-----');
@@ -918,6 +942,7 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
     ${explain}
     rollback;`).split('-----');
   assert.equal(psql(EVENT_SNAPSHOT_INDEXES).trim(), indexesBefore, 'the rollback left every index in place');
+  report['queryPlansMs'] = Date.now() - queryPlansStarted;
   const plans: Record<string, unknown> = {};
   Object.keys(searches).forEach((name, i) => {
     for (const [label, output] of [['withIndex', withIndex[i] ?? ''], ['withoutIndex', withoutIndex[i] ?? '']] as const) {
@@ -927,6 +952,7 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
     }
   });
   report['indexes'] = indexesBefore.split('\n');
+  report['closingMarkCountsMs'] = markCountMs;
   report['plans'] = plans;
   console.log(JSON.stringify(report, null, 1));
 });
