@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { InMemoryEventRepository, type PickRecord } from '@unit-talk/db';
+import {
+  chooseTrustedClose,
+  InMemoryEventRepository,
+  isTrustedCloseTime,
+  type PickRecord,
+} from '@unit-talk/db';
 import { cappedEventLinks } from './fixture-capped-links.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import { processSubmission } from './submission-service.js';
@@ -175,15 +180,24 @@ test('computeCLVOutcome uses marketUniverseId provenance before event resolution
       opening_line: 1.5,
       opening_over_odds: -110,
       opening_under_odds: -110,
-      closing_line: 1.5,
-      closing_over_odds: -135,
-      closing_under_odds: 115,
+      // Not what history says. The row names the market; its saved closing values are not trusted.
+      closing_line: 2.5,
+      closing_over_odds: -300,
+      closing_under_odds: 240,
       fair_over_prob: null,
       fair_under_prob: null,
       is_stale: false,
       last_offer_snapshot_at: '2026-04-24T18:55:00.000Z',
     },
   ]);
+  await repositories.events.upsertByExternalId({
+    externalId: 'mlb-event-754', sportId: 'MLB', eventName: 'Linked Game mlb-event-754', eventDate: '2026-04-24', status: 'scheduled', metadata: { starts_at: '2026-04-24T23:00:00.000Z' },
+  });
+  await repositories.providerOffers.upsertBatch([{
+    providerKey: 'sgo', providerEventId: 'mlb-event-754', providerMarketKey: 'batting-hits-all-game-ou', providerParticipantId: 'MLB_PLAYER_754',
+    sportKey: 'MLB', line: 1.5, overOdds: -135, underOdds: 115, devigMode: 'PAIRED', isOpening: false, isClosing: false,
+    snapshotAt: '2026-04-24T22:55:00.000Z', idempotencyKey: 'mlb-event-754:current', bookmakerKey: null,
+  }]);
   const [universe] = await repositories.marketUniverse.listForScan(1);
   assert.ok(universe);
 
@@ -251,7 +265,7 @@ test('computeCLVOutcome resolves provider market from market_type_id before lega
       devigMode: 'PAIRED',
       isOpening: false,
       isClosing: true,
-      snapshotAt: '2026-04-24T22:00:00.000Z',
+      snapshotAt: '2026-04-24T22:45:00.000Z',
       idempotencyKey: 'mlb-total-closing',
       bookmakerKey: null,
     },
@@ -785,24 +799,13 @@ test('UTV2-1264: game total fails closed when event-name linkage is ambiguous', 
   assert.equal(outcome.status, 'missing_event_context');
 });
 
-test('UTV2-1264: game total uses verified market-universe close when offer history is absent', async () => {
+test('UTV2-1264: without a price in history, a saved market-universe close is not used', async () => {
   const repositories = createInMemoryRepositoryBundle();
   repositories.providerOffers.resolveProviderMarketKey = async () => 'points-all-game-ou';
   repositories.providerOffers.findClosingLine = async () => null;
-  repositories.marketUniverse.findClosingLineByProviderKey = async (criteria) => {
-    assert.deepEqual(criteria, {
-      providerEventId: 'sgo-market-universe-event',
-      providerMarketKey: 'points-all-game-ou',
-      providerParticipantId: null,
-    });
-    return {
-      closing_line: 219.5,
-      closing_over_odds: -104,
-      closing_under_odds: -116,
-      provider_key: 'sgo',
-      last_offer_snapshot_at: '2026-06-22T22:55:00.000Z',
-    };
-  };
+  repositories.marketUniverse.findClosingLineByProviderKey = async () => ({
+    closing_line: 219.5, closing_over_odds: -104, closing_under_odds: -116, provider_key: 'sgo', last_offer_snapshot_at: '2026-06-22T22:55:00.000Z',
+  });
 
   const event = await repositories.events.upsertByExternalId({
     externalId: 'sgo-market-universe-event',
@@ -820,10 +823,8 @@ test('UTV2-1264: game total uses verified market-universe close when offer histo
     repositories,
   );
 
-  assert.equal(outcome.status, 'computed');
-  assert.equal(outcome.result?.closingOdds, -104);
-  assert.equal(outcome.closingSourceVerification?.sourceType, 'market_universe_fallback');
-  assert.equal(outcome.closingSourceVerification?.isVerified, true);
+  assert.equal(outcome.status, 'missing_closing_line');
+  assert.equal(outcome.result, null);
 });
 
 test('UTV2-1264: points-all-game player prop is not reinterpreted as a game total', async () => {
@@ -960,7 +961,7 @@ test('computeAndAttachCLV returns a positive CLV result when pick beats the clos
   assert.ok(result.clvRaw > 0);
 });
 
-test('computeAndAttachCLV falls back to event_date cutoff when starts_at is missing', async () => {
+test('computeAndAttachCLV gives no CLV when only the date of the game is known', async () => {
   const repositories = createInMemoryRepositoryBundle();
   const participant = await repositories.participants.upsertByExternalId({
     externalId: 'PLAYER_2',
@@ -1037,8 +1038,8 @@ test('computeAndAttachCLV falls back to event_date cutoff when starts_at is miss
     repositories,
   );
 
-  assert.ok(result);
-  assert.equal(result.closingSnapshotAt, '2026-03-27T23:45:00.000Z');
+  // The end of the day used to stand in for the start, so a price from during the game could win.
+  assert.equal(result, null);
 });
 
 test('computeAndAttachCLV logs market mismatches and returns null', async () => {
@@ -2648,7 +2649,7 @@ const BASE_PICK = {
   updated_at: '2026-04-24T20:05:00.000Z',
 };
 
-test('INIT-4.3.1: market_universe_provenance resolves as rank 1, isVerified=true', async () => {
+test('INIT-4.3.1: a pick linked to market_universe names the source that was used', async () => {
   const repositories = createInMemoryRepositoryBundle();
   await repositories.marketUniverse.upsertMarketUniverse([
     {
@@ -2677,6 +2678,14 @@ test('INIT-4.3.1: market_universe_provenance resolves as rank 1, isVerified=true
       last_offer_snapshot_at: '2026-04-24T22:00:00.000Z',
     },
   ]);
+  await repositories.events.upsertByExternalId({
+    externalId: 'hierarchy-evt-1', sportId: 'MLB', eventName: 'Linked Game hierarchy-evt-1', eventDate: '2026-04-24', status: 'scheduled', metadata: { starts_at: '2026-04-24T23:00:00.000Z' },
+  });
+  await repositories.providerOffers.upsertBatch([{
+    providerKey: 'sgo', providerEventId: 'hierarchy-evt-1', providerMarketKey: 'hits-all-game-ou', providerParticipantId: 'PLAYER_H1',
+    sportKey: 'MLB', line: 1.5, overOdds: -140, underOdds: 120, devigMode: 'PAIRED', isOpening: false, isClosing: false,
+    snapshotAt: '2026-04-24T22:50:00.000Z', idempotencyKey: 'hierarchy-evt-1:current', bookmakerKey: 'pinnacle',
+  }]);
   const [universe] = await repositories.marketUniverse.listForScan(1);
   assert.ok(universe);
 
@@ -2687,12 +2696,12 @@ test('INIT-4.3.1: market_universe_provenance resolves as rank 1, isVerified=true
 
   assert.equal(outcome.status, 'computed');
   assert.ok(outcome.closingSourceVerification, 'closingSourceVerification must be set');
-  assert.equal(outcome.closingSourceVerification!.sourceType, 'market_universe_provenance');
-  assert.equal(outcome.closingSourceVerification!.rank, 1);
+  assert.equal(outcome.closingSourceVerification!.sourceType, 'pinnacle_closing');
+  assert.equal(outcome.closingSourceVerification!.rank, 2);
   assert.equal(outcome.closingSourceVerification!.isVerified, true);
   assert.equal(outcome.closingSourceVerification!.hierarchyVersion, CLOSING_SOURCE_HIERARCHY_VERSION);
   assert.ok(outcome.result?.closingSourceVerification, 'result.closingSourceVerification must be set');
-  assert.equal(outcome.result!.closingSourceVerification.sourceType, 'market_universe_provenance');
+  assert.equal(outcome.result!.closingSourceVerification.sourceType, 'pinnacle_closing');
 });
 
 test('INIT-4.3.1: pinnacle_closing resolves as rank 2, isVerified=true', async () => {
@@ -2710,7 +2719,7 @@ test('INIT-4.3.1: pinnacle_closing resolves as rank 2, isVerified=true', async (
       devigMode: 'PAIRED',
       isOpening: false,
       isClosing: true,
-      snapshotAt: '2026-04-24T21:00:00.000Z',
+      snapshotAt: '2026-04-24T22:45:00.000Z',
       idempotencyKey: 'pinnacle-offer-h2',
       bookmakerKey: 'pinnacle',
     },
@@ -2844,6 +2853,14 @@ test('INIT-4.3.1: CLV result always carries closingSourceVerification when compu
       last_offer_snapshot_at: '2026-04-24T22:30:00.000Z',
     },
   ]);
+  await repositories.events.upsertByExternalId({
+    externalId: 'hierarchy-evt-4', sportId: 'MLB', eventName: 'Linked Game hierarchy-evt-4', eventDate: '2026-04-24', status: 'scheduled', metadata: { starts_at: '2026-04-24T23:00:00.000Z' },
+  });
+  await repositories.providerOffers.upsertBatch([{
+    providerKey: 'sgo', providerEventId: 'hierarchy-evt-4', providerMarketKey: 'total-game-ou', providerParticipantId: null,
+    sportKey: 'MLB', line: 221, overOdds: -112, underOdds: -108, devigMode: 'PAIRED', isOpening: false, isClosing: false,
+    snapshotAt: '2026-04-24T22:50:00.000Z', idempotencyKey: 'hierarchy-evt-4:current', bookmakerKey: null,
+  }]);
   const [universe] = await repositories.marketUniverse.listForScan(1);
   assert.ok(universe);
 
@@ -3176,19 +3193,21 @@ test('WORK-2026121581: past 1,000 older games, the closing price still comes fro
 
 async function gradeBothWays(pickOdds: number, side: 'Over' | 'Under', over: unknown, under: unknown) {
   const start = '2026-06-20T23:30:00.000Z';
+  const price = async () => ({
+    line: 8.5, over_odds: over, under_odds: under, snapshot_at: start, provider_key: 'sgo',
+  } as never);
   const direct = createInMemoryRepositoryBundle();
+  direct.providerOffers.findClosingLine = price;
   direct.marketUniverse.findByIds = async () => [{
     closing_line: 8.5, closing_over_odds: over, closing_under_odds: under, last_offer_snapshot_at: start, provider_key: 'sgo',
     provider_market_key: 'points-all-game-ou', provider_event_id: 'evt', provider_participant_id: null,
   } as never];
   const lookup = createInMemoryRepositoryBundle();
-  lookup.providerOffers.findClosingLine = async () => ({
-    line: 8.5, over_odds: over, under_odds: under, snapshot_at: start, provider_key: 'sgo',
-  } as never);
+  lookup.providerOffers.findClosingLine = price;
   const pick = { odds: pickOdds, selection: `${side} 8.5` };
   const context = { preResolvedContext: { providerEventId: 'evt', eventStartTime: start, participantExternalId: null } };
   return [
-    await computeCLVOutcome(makeGameTotalPick({ ...pick, metadata: { marketUniverseId: 'mu' } }), direct),
+    await computeCLVOutcome(makeGameTotalPick({ ...pick, metadata: { marketUniverseId: 'mu', eventStartTime: start } }), direct),
     await computeCLVOutcome(makeGameTotalPick(pick), lookup, context),
   ];
 }
@@ -3361,4 +3380,105 @@ test('NHL Goals is compared with the goals price', async () => {
     }),
     180,
   );
+});
+
+// ── WORK-2026121554: only a fresh price counts as the closing price ──────────
+
+const TIP = '2026-06-20T23:30:00.000Z';
+const before = (minutes: number, start = TIP) => new Date(Date.parse(start) - minutes * 60_000).toISOString();
+
+async function totalWith(
+  prices: Array<{ at: string; line: number; book?: string | null; key?: string }>,
+  start: string | null = TIP,
+) {
+  const repositories = createInMemoryRepositoryBundle();
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'evt-fresh', sportId: 'NBA', eventName: 'Away vs. Home', eventDate: '2026-06-20', status: 'scheduled',
+    metadata: start === null ? {} : { starts_at: start },
+  });
+  await repositories.providerOffers.upsertBatch(prices.map(({ at, line, book = null, key = 'current' }, index) => ({
+    providerKey: 'sgo', providerEventId: 'evt-fresh', providerMarketKey: 'game_total_ou', providerParticipantId: null, sportKey: 'NBA',
+    line, overOdds: -110, underOdds: -110, devigMode: 'PAIRED' as const, isOpening: false, isClosing: key === 'close',
+    snapshotAt: at, idempotencyKey: `evt-fresh:${index}:${key}`, bookmakerKey: book,
+  })));
+  const grade = (metadata: Record<string, unknown> = {}) =>
+    computeCLVOutcome(makeGameTotalPick({ metadata: { eventId: event.id, ...metadata } }), repositories);
+  return { repositories, event, grade };
+}
+
+test('WORK-2026121554 AC3: 30 minutes is the limit, and a price after the start never counts', async () => {
+  for (const [minutes, status] of [
+    [0, 'computed'], [23, 'computed'], [29, 'computed'], [30, 'computed'],
+    [30 + 1 / 60, 'stale_closing_line'], [31, 'stale_closing_line'], [34.5, 'stale_closing_line'], [-1, 'missing_closing_line'],
+  ] as const) {
+    const { grade } = await totalWith([{ at: before(minutes), line: 220 }]);
+    assert.equal((await grade()).status, status, `${minutes} minutes before the start`);
+  }
+});
+
+test('WORK-2026121554 AC1: an old price gives no CLV, and says how old it was', async () => {
+  const { grade } = await totalWith([{ at: before(360), line: 220 }]);
+  const outcome = await grade();
+  assert.equal(outcome.status, 'stale_closing_line');
+  assert.equal(outcome.result, null);
+  assert.equal(outcome.resolvedClosingLine, undefined);
+  assert.deepEqual(outcome.close, {
+    trusted: false, source: 'consensus_closing', snapshotAt: before(360), startsAt: TIP, ageMs: 360 * 60_000,
+  });
+});
+
+test('WORK-2026121554 AC8: an old Pinnacle price does not block a fresh one, and the label names the source', async () => {
+  const old = { at: before(90), line: 210, book: 'pinnacle' };
+  const stale = await (await totalWith([old, { at: before(3), line: 220 }])).grade();
+  assert.deepEqual([stale.result?.closingLine, stale.close?.source, stale.resolvedClosingLine?.bookmaker_key], [220, 'consensus_closing', null]);
+  const fresh = await (await totalWith([{ ...old, at: before(8) }, { at: before(3), line: 220 }])).grade();
+  assert.deepEqual([fresh.result?.closingLine, fresh.close?.source, fresh.resolvedClosingLine?.bookmaker_key], [210, 'pinnacle_closing', 'pinnacle']);
+});
+
+test("WORK-2026121554 AC8: SGO's own closing price is never a price we saw", async () => {
+  const provider = { at: before(1), line: 199, key: 'close' };
+  assert.equal((await (await totalWith([provider])).grade()).status, 'missing_closing_line');
+  assert.equal((await (await totalWith([provider, { at: before(6), line: 220 }])).grade()).result?.closingLine, 220);
+  assert.equal((await (await totalWith([provider, { at: before(60), line: 220 }])).grade()).status, 'stale_closing_line');
+});
+
+test('WORK-2026121554 AC7: the start on the game wins over the one saved with the pick', async () => {
+  const prices = [{ at: before(5), line: 220 }, { at: before(-40), line: 230 }];
+  const later = await totalWith(prices, before(-45));
+  assert.equal((await later.grade({ eventStartTime: TIP })).result?.closingLine, 230, 'moved later');
+  const earlier = await totalWith([{ at: before(35), line: 220 }, { at: before(5), line: 230 }], before(30));
+  assert.equal((await earlier.grade({ eventStartTime: TIP })).result?.closingLine, 220, 'moved earlier: 23:25 is during the game');
+});
+
+test('WORK-2026121554 AC7: without a start there is no trusted close, and a date alone is not a start', async () => {
+  for (const start of [null, '2026-06-20', 'soon']) {
+    const { grade } = await totalWith([{ at: before(5), line: 220 }], start);
+    assert.equal((await grade({ date: '2026-06-20' })).status, 'missing_closing_line', String(start));
+    assert.equal((await grade({ eventStartTime: TIP })).result?.closingLine, 220, 'the saved start is used only then');
+  }
+});
+
+test('WORK-2026121554 AC6: a pick linked to market_universe gets the same CLV as one that is not', async () => {
+  for (const minutes of [5, 45]) {
+    const { repositories, grade } = await totalWith([{ at: before(minutes), line: 220 }]);
+    repositories.marketUniverse.findByIds = async () => [{
+      provider_key: 'sgo', provider_event_id: 'evt-fresh', provider_market_key: 'game_total_ou', provider_participant_id: null,
+      closing_line: 250, closing_over_odds: -500, closing_under_odds: 350, last_offer_snapshot_at: TIP,
+    } as never];
+    const [plain, linked] = [await grade(), await grade({ marketUniverseId: 'mu' })];
+    assert.deepEqual([linked.status, linked.result, linked.close], [plain.status, plain.result, plain.close]);
+  }
+});
+
+test('WORK-2026121554 rule 1: the shared choice refuses a price from after the start, or with no time', () => {
+  assert.deepEqual([0, 30, 30.1, -0.1].map((minutes) => isTrustedCloseTime(before(minutes), TIP)), [true, true, false, false]);
+  assert.deepEqual([isTrustedCloseTime(null, TIP), isTrustedCloseTime('', TIP)], [false, false]);
+  const offer = (name: string, minutes: number, book: string | null = null) => ({
+    provider_key: 'sgo', idempotency_key: name, snapshot_at: before(minutes), bookmaker_key: book, over_odds: -110, under_odds: -110,
+  });
+  const pick = (...offers: Array<ReturnType<typeof offer>>) => chooseTrustedClose(offers, TIP)?.idempotency_key ?? null;
+  assert.equal(pick(offer('during', -2), offer('last', 4), offer('earlier', 9)), 'last');
+  assert.equal(pick(offer('pin', 9, 'pinnacle'), offer('last', 4)), 'pin');
+  assert.equal(pick(offer('pin', 40, 'pinnacle'), offer('last', 4)), 'last');
+  assert.equal(pick(offer('x:open', 1), offer('x:close', 1), offer('during', -2), offer('old', 31)), null);
 });

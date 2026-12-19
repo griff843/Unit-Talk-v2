@@ -14,6 +14,6 @@ No `apps/**` or `packages/**` source changed. No suite, migration or workflow wa
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: a6f850f37b3555292cb03ae5a357a415d454f766
 Verified source SHA: f8639b184054bf56c612d1534134515ce90440fa
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1951

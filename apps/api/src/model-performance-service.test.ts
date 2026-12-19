@@ -84,7 +84,7 @@ async function seedSettlement(
     ...(opts.correctsId !== undefined ? { correctsId: opts.correctsId } : {}),
     payload:
       opts.clvPercent !== null && opts.clvPercent !== undefined
-        ? { clvPercent: opts.clvPercent, clvRaw: opts.clvPercent / 100 }
+        ? { clvPercent: opts.clvPercent, clvRaw: opts.clvPercent / 100, closeTrusted: true }
         : {},
   });
 }

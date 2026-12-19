@@ -18,6 +18,7 @@ import {
   type SettlementInput,
   type SettlementSummary,
 } from '@unit-talk/domain';
+import { parseStartTime } from '@unit-talk/db';
 import type {
   AuditLogRecord,
   AuditLogRepository,
@@ -1181,6 +1182,7 @@ const CLV_SKIP_REASON_MAP: Record<string, string> = {
   missing_selection_side: "Selection doesn't contain 'over' or 'under'",
   missing_event_context: 'Event could not be resolved from pick metadata',
   missing_closing_line: 'No closing line available for this market',
+  stale_closing_line: 'The last price was seen too long before the start to be the closing line',
   missing_priced_side: 'Closing line missing price for selected side',
   devig_failed: 'Probability devigging calculation failed',
 };
@@ -1191,6 +1193,16 @@ function buildClvDiagnosticPayload(outcome: CLVComputationOutcome): Record<strin
     clvUnavailableReason: outcome.result ? null : outcome.status,
     clvSkipReason: outcome.result ? null : (CLV_SKIP_REASON_MAP[outcome.status] ?? outcome.status),
     ...(outcome.closingSourceVerification ? { closingSourceType: outcome.closingSourceVerification.sourceType } : {}),
+    ...(outcome.close
+      ? {
+          closingSourceType: outcome.close.source,
+          closeSnapshotAt: outcome.close.snapshotAt,
+          closeStartsAt: outcome.close.startsAt,
+          closeAgeMs: outcome.close.ageMs,
+        }
+      : {}),
+    // readTrustedClvPercent counts a saved CLV only with this mark.
+    ...(outcome.result && outcome.close?.trusted ? { closeTrusted: true } : {}),
     ...(outcome.resolvedMarketKey ? { clvResolvedMarketKey: outcome.resolvedMarketKey } : {}),
     ...(outcome.availableMarkets.length > 0 ? { clvAvailableMarkets: outcome.availableMarkets } : {}),
   };
@@ -1349,12 +1361,12 @@ async function buildCLVContextFromGradingEvent(
     return null;
   }
 
-  const eventMeta = asRecord(event.metadata);
-  const startsAt = eventMeta?.['starts_at'];
+  // A date alone is never a start: a price from during the game could then be the close.
+  const pickMeta = asRecord(pick.metadata);
   const eventStartTime =
-    typeof startsAt === 'string' && startsAt.trim().length > 0
-      ? startsAt
-      : `${event.event_date}T23:59:59Z`;
+    parseStartTime(asRecord(event.metadata)?.['starts_at']) ??
+    parseStartTime(pickMeta?.['eventStartTime']) ??
+    parseStartTime(pickMeta?.['eventTime']);
 
   // For game-line markets there is no participant — CLV lookup uses null participant.
   if (!pick.participant_id && !asRecord(pick.metadata)?.['player']) {

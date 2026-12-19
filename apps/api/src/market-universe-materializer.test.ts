@@ -367,47 +367,6 @@ test('materializer: opening values are not overwritten on second run', async () 
   assert.equal(rowAfterSecond.opening_over_odds, -110, 'opening_over_odds must not be overwritten');
 });
 
-test('materializer: closing values are set from is_closing=true offer', async () => {
-  const snapshotAt1 = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const snapshotAt2 = new Date(Date.now() - 20 * 60 * 1000).toISOString();
-
-  const openingOffer = makeOffer({
-    id: 'o1',
-    idempotency_key: 'i1',
-    is_opening: true,
-    is_closing: false,
-    line: 24.5,
-    over_odds: -110,
-    under_odds: -110,
-    snapshot_at: snapshotAt1,
-  });
-  const closingOffer = makeOffer({
-    id: 'o2',
-    idempotency_key: 'i2',
-    is_opening: false,
-    is_closing: true,
-    line: 26.5,
-    over_odds: -120,
-    under_odds: -100,
-    snapshot_at: snapshotAt2,
-  });
-
-  const marketUniverse = new InMemoryMarketUniverseRepository();
-  const providerOffers = makeProviderOffersRepo([openingOffer, closingOffer]);
-
-  const materializer = new MarketUniverseMaterializer({
-    providerOffers,
-    marketUniverse,
-    events: makeEventRepo(),
-  });
-  await materializer.run();
-
-  const row = marketUniverse.listAll()[0]!;
-  assert.equal(row.closing_line, 26.5);
-  assert.equal(row.closing_over_odds, -120);
-  assert.equal(row.closing_under_odds, -100);
-});
-
 test('materializer: is_stale=true when last snapshot older than 2 hours', async () => {
   // Snapshot more than 2 hours ago
   const staleOffer = makeOffer({
@@ -628,314 +587,67 @@ test('materializer: SGO participant contract covers required, forbidden, and opt
 });
 
 // ---------------------------------------------------------------------------
-// UTV2-744: Historical CLV fidelity — provider-faithful closing line selection
+// WORK-2026121554: only closing recovery writes market_universe closing values
 // ---------------------------------------------------------------------------
 
-function makeProviderOffersRepoSplit(
-  recentOffers: ProviderOfferRecord[],
-  closingOffers: ProviderOfferRecord[],
-  aliasRows: ProviderMarketAliasRow[] = [],
-  participantAliasRows: ProviderEntityAliasRow[] = [],
-): ProviderOfferRepository {
-  const base = makeProviderOffersRepo(
-    recentOffers,
-    aliasRows,
-    participantAliasRows,
-  );
-  return {
-    ...base,
-    async listRecentOffers(_since: string, _limit?: number) {
-      return recentOffers;
-    },
-    async listClosingOffers(_since: string) {
-      return closingOffers;
-    },
-  };
-}
-
-test('materializer: pre-commence closing offer absent from listRecentOffers is fetched via listClosingOffers and sets closing_line', async () => {
-  // Key regression: SGO closing offers carry pre-commence timestamps — they sort
-  // behind live offers and get cut by the row cap in listRecentOffers.
-  // The materializer fetches them separately and must still set closing_line.
-  const liveOffer = makeOffer({
-    id: 'live-1',
-    idempotency_key: 'live-1',
+test('materializer: never sets a closing value and no longer reads closing rows', async () => {
+  const closingOffer = makeOffer({
+    id: 'c1',
+    idempotency_key: 'c1',
     is_opening: false,
-    is_closing: false,
+    is_closing: true,
     line: 26.5,
     over_odds: -120,
-    under_odds: 100,
-    snapshot_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(), // 5 min ago (recent)
+    under_odds: -100,
+    snapshot_at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
   });
-  // Closing offer has an OLD timestamp (pre-commence) — NOT in listRecentOffers
-  const closingOffer = makeOffer({
-    id: 'closing-precommence-1',
-    idempotency_key: 'closing-precommence-1',
-    is_opening: false,
-    is_closing: true,
-    line: 25.5,
-    over_odds: -108,
-    under_odds: -112,
-    snapshot_at: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(), // 6h ago (pre-commence)
-  });
-
-  const marketUniverse = new InMemoryMarketUniverseRepository();
-  // listRecentOffers returns only the live offer — closing offer excluded by row cap
-  const providerOffers = makeProviderOffersRepoSplit([liveOffer], [closingOffer]);
-
-  const materializer = new MarketUniverseMaterializer({
-    providerOffers,
-    marketUniverse,
-    events: makeEventRepo(),
-  });
-  await materializer.run();
-
-  const row = marketUniverse.listAll()[0]!;
-  assert.equal(row.current_line, 26.5, 'current_line from the live (recent) offer');
-  assert.equal(row.closing_line, 25.5, 'closing_line must be set from the separate closing-offers fetch');
-  assert.equal(row.closing_over_odds, -108);
-  assert.equal(row.closing_under_odds, -112);
-});
-
-test('materializer: closing offer appearing in both result sets is deduplicated by id', async () => {
-  const closingOffer = makeOffer({
-    id: 'closing-dup-1',
-    idempotency_key: 'closing-dup-1',
-    is_opening: false,
-    is_closing: true,
-    line: 23.5,
-    over_odds: -115,
-    under_odds: -105,
-    snapshot_at: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
-  });
-
-  const marketUniverse = new InMemoryMarketUniverseRepository();
-  // Same offer in both result sets — merged via offerById Map, so only one row
-  const providerOffers = makeProviderOffersRepoSplit([closingOffer], [closingOffer]);
-
-  const materializer = new MarketUniverseMaterializer({
-    providerOffers,
-    marketUniverse,
-    events: makeEventRepo(),
-  });
-  const result = await materializer.run();
-
-  assert.equal(result.upserted, 1, 'duplicate closing offer must not produce two market_universe rows');
-  assert.equal(marketUniverse.listAll().length, 1);
-  const row = marketUniverse.listAll()[0]!;
-  assert.equal(row.closing_line, 23.5);
-});
-
-test('materializer: multiple is_closing offers for same natural key — earliest snapshot_at wins', async () => {
-  const baseFields = {
-    provider_key: 'sgo',
-    provider_event_id: 'event-abc',
-    provider_market_key: 'points-all-game-ou',
-    provider_participant_id: 'player-1',
-    is_opening: false,
-    is_closing: true,
+  let closingReads = 0;
+  const providerOffers = {
+    ...makeProviderOffersRepo([closingOffer]),
+    async listClosingOffers(): Promise<ProviderOfferRecord[]> {
+      closingReads += 1;
+      return [closingOffer];
+    },
   };
-  const earlierClosing = makeOffer({
-    ...baseFields,
-    id: 'closing-a',
-    idempotency_key: 'closing-a',
+  const marketUniverse = new InMemoryMarketUniverseRepository();
+  await new MarketUniverseMaterializer({ providerOffers, marketUniverse, events: makeEventRepo() }).run();
+
+  const row = marketUniverse.listAll()[0]!;
+  assert.equal(row.current_line, 26.5);
+  assert.deepEqual([row.closing_line, row.closing_over_odds, row.closing_under_odds], [null, null, null]);
+  assert.equal(closingReads, 0);
+});
+
+test('materializer: a close saved by recovery between its read and its write survives', async () => {
+  const offer = makeOffer({
+    id: 'o1',
+    idempotency_key: 'o1',
     line: 24.5,
     over_odds: -110,
     under_odds: -110,
-    snapshot_at: new Date(Date.now() - 120 * 60 * 1000).toISOString(), // 2h ago — earliest
+    snapshot_at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
   });
-  const laterClosing = makeOffer({
-    ...baseFields,
-    id: 'closing-b',
-    idempotency_key: 'closing-b',
-    line: 25.5,
-    over_odds: -115,
-    under_odds: -105,
-    snapshot_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(), // 1h ago — later
-  });
-
   const marketUniverse = new InMemoryMarketUniverseRepository();
-  const providerOffers = makeProviderOffersRepoSplit([earlierClosing, laterClosing], []);
-
+  const base = makeProviderOffersRepo([offer]);
   const materializer = new MarketUniverseMaterializer({
-    providerOffers,
-    marketUniverse,
-    events: makeEventRepo(),
-  });
-  await materializer.run();
-
-  const row = marketUniverse.listAll()[0]!;
-  assert.equal(row.closing_line, 24.5, 'earliest is_closing offer wins for closing_line');
-  assert.equal(row.closing_over_odds, -110);
-});
-
-// WORK-2026121528: the closing line, over and under are one price that one book offered.
-async function closingAfterRuns(...runs: Array<Array<Partial<ProviderOfferRecord>>>) {
-  const marketUniverse = new InMemoryMarketUniverseRepository();
-  for (const rows of runs) {
-    const offers = rows.map((row) => {
-      const key = `${row.bookmaker_key}:${row.line}:close`;
-      return makeOffer({ id: key, idempotency_key: key, is_opening: false, is_closing: true, snapshot_at: CLOSING_POLL, ...row });
-    });
-    await new MarketUniverseMaterializer({
-      providerOffers: makeProviderOffersRepo(offers), marketUniverse, events: makeEventRepo(),
-    }).run();
-  }
-  const [row] = marketUniverse.listAll();
-  return [row!.closing_line, row!.closing_over_odds, row!.closing_under_odds];
-}
-const CLOSING_POLL = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-const ONE_SIDED = { bookmaker_key: 'draftkings', line: 24.5, over_odds: -115, under_odds: null };
-const COMPLETE = { bookmaker_key: 'fanduel', line: 27.5, over_odds: -105, under_odds: -125 };
-
-test('materializer: a closing price is never put together from two books', async () => {
-  const expected = [27.5, -105, -125];
-  assert.deepEqual(await closingAfterRuns([ONE_SIDED, COMPLETE], [COMPLETE, ONE_SIDED]), expected);
-  // The incomplete row comes first and alone, then the complete one.
-  assert.deepEqual(await closingAfterRuns([ONE_SIDED], [COMPLETE]), expected);
-  // An earlier incomplete row does not block or fill a later complete one.
-  const earlier = { ...ONE_SIDED, snapshot_at: new Date(Date.parse(CLOSING_POLL) - 60_000).toISOString() };
-  assert.deepEqual(await closingAfterRuns([earlier, COMPLETE]), expected);
-});
-
-test('materializer: books of one poll give the same closing price in any order, and it stays', async () => {
-  const other = { bookmaker_key: 'draftkings', line: 24.5, over_odds: -110, under_odds: -110 };
-  const first = await closingAfterRuns([other, COMPLETE]);
-  assert.deepEqual(await closingAfterRuns([COMPLETE, other]), first);
-  assert.deepEqual(first, [24.5, -110, -110]);
-  assert.deepEqual(await closingAfterRuns([other], [COMPLETE], [COMPLETE, other]), first);
-});
-
-test('materializer: without one complete closing row, the closing price stays missing', async () => {
-  const under = { ...ONE_SIDED, bookmaker_key: 'fanduel', over_odds: null, under_odds: -125 };
-  const noLine = { ...COMPLETE, line: null };
-  const zero = { ...COMPLETE, over_odds: 0 };
-  assert.deepEqual(await closingAfterRuns([ONE_SIDED, under, noLine, zero], [zero, noLine, under, ONE_SIDED]), [null, null, null]);
-});
-
-test('materializer: MLB sport_key — closing_line set correctly from separate closing fetch', async () => {
-  const mlbLive = makeOffer({
-    id: 'mlb-live-1',
-    idempotency_key: 'mlb-live-1',
-    provider_event_id: 'mlb-event-1',
-    provider_market_key: 'hits-all-game-ou',
-    provider_participant_id: 'MLB_PLAYER_1',
-    sport_key: 'mlb',
-    is_opening: false,
-    is_closing: false,
-    line: 1.5,
-    over_odds: -130,
-    under_odds: 110,
-    snapshot_at: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-  });
-  const mlbClosing = makeOffer({
-    id: 'mlb-closing-1',
-    idempotency_key: 'mlb-closing-1',
-    provider_event_id: 'mlb-event-1',
-    provider_market_key: 'hits-all-game-ou',
-    provider_participant_id: 'MLB_PLAYER_1',
-    sport_key: 'mlb',
-    is_opening: false,
-    is_closing: true,
-    line: 1.5,
-    over_odds: -140,
-    under_odds: 120,
-    snapshot_at: new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString(), // pre-commence
-  });
-
-  const marketUniverse = new InMemoryMarketUniverseRepository();
-  const providerOffers = makeProviderOffersRepoSplit([mlbLive], [mlbClosing]);
-
-  const materializer = new MarketUniverseMaterializer({
-    providerOffers,
-    marketUniverse,
-    events: makeEventRepo(),
-  });
-  await materializer.run();
-
-  const row = marketUniverse.listAll()[0]!;
-  assert.equal(row.sport_key, 'mlb');
-  assert.equal(row.closing_line, 1.5);
-  assert.equal(row.closing_over_odds, -140, 'MLB closing_over_odds from is_closing=true row');
-  assert.equal(row.closing_under_odds, 120);
-  assert.equal(row.current_over_odds, -130, 'current odds from live (most recent) row');
-});
-
-test('materializer: NHL sport_key — closing_line set correctly from separate closing fetch', async () => {
-  const nhlLive = makeOffer({
-    id: 'nhl-live-1',
-    idempotency_key: 'nhl-live-1',
-    provider_event_id: 'nhl-event-1',
-    provider_market_key: 'shots-all-game-ou',
-    provider_participant_id: 'NHL_PLAYER_1',
-    sport_key: 'nhl',
-    is_opening: false,
-    is_closing: false,
-    line: 2.5,
-    over_odds: -120,
-    under_odds: 100,
-    snapshot_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
-  });
-  const nhlClosing = makeOffer({
-    id: 'nhl-closing-1',
-    idempotency_key: 'nhl-closing-1',
-    provider_event_id: 'nhl-event-1',
-    provider_market_key: 'shots-all-game-ou',
-    provider_participant_id: 'NHL_PLAYER_1',
-    sport_key: 'nhl',
-    is_opening: false,
-    is_closing: true,
-    line: 2.5,
-    over_odds: -125,
-    under_odds: 105,
-    snapshot_at: new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString(), // pre-commence
-  });
-
-  const marketUniverse = new InMemoryMarketUniverseRepository();
-  const providerOffers = makeProviderOffersRepoSplit([nhlLive], [nhlClosing]);
-
-  const materializer = new MarketUniverseMaterializer({
-    providerOffers,
-    marketUniverse,
-    events: makeEventRepo(),
-  });
-  await materializer.run();
-
-  const row = marketUniverse.listAll()[0]!;
-  assert.equal(row.sport_key, 'nhl');
-  assert.equal(row.closing_line, 2.5);
-  assert.equal(row.closing_over_odds, -125, 'NHL closing_over_odds from is_closing=true row');
-});
-
-test('materializer: listClosingOffers failure throws — no silent CLV substitution', async () => {
-  const offer = makeOffer({
-    id: 'ok-1',
-    idempotency_key: 'ok-1',
-    is_opening: true,
-    is_closing: false,
-    line: 20.5,
-    over_odds: -110,
-    under_odds: -110,
-    snapshot_at: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-  });
-
-  const faultyRepo = {
-    ...makeProviderOffersRepo([offer]),
-    async listClosingOffers(): Promise<ProviderOfferRecord[]> {
-      throw new Error('closing offers fetch timeout');
+    providerOffers: {
+      ...base,
+      async listRecentOffers(since: string, limit?: number) {
+        const rows = await base.listRecentOffers(since, limit);
+        // Recovery saves a close after the materializer has read its rows.
+        const [existing] = marketUniverse.listAll();
+        if (existing) {
+          marketUniverse.setClosingValues({ ...existing, closing_line: 25.5, closing_over_odds: -115, closing_under_odds: -105 });
+        }
+        return rows;
+      },
     },
-  };
-
-  const marketUniverse = new InMemoryMarketUniverseRepository();
-  const materializer = new MarketUniverseMaterializer({
-    providerOffers: faultyRepo,
     marketUniverse,
     events: makeEventRepo(),
   });
+  await materializer.run();
+  await materializer.run();
 
-  await assert.rejects(
-    () => materializer.run(),
-    /closing offers fetch timeout/,
-    'materializer must throw when closing-offer fetch fails — no silent CLV substitution',
-  );
+  const row = marketUniverse.listAll()[0]!;
+  assert.deepEqual([row.closing_line, row.closing_over_odds, row.closing_under_odds], [25.5, -115, -105]);
 });
