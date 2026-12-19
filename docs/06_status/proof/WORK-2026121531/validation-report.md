@@ -2,7 +2,7 @@
 
 MERGE_SHA: pending merge
 
-Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 and 9 are on hold and untested: both depend on WORK-2026121554's closing-price changes. Objective 3 moved to WORK-2026121563. Merged by PM decision (2026-12-18) with these recorded as they are. **Later check:** test objectives 4 and 9 through this same staging path right after WORK-2026121554 merges, and record the result against that merge SHA.
+Verification lane for WORK-2026121501. Verdict: **not complete**. Objectives 4 and 9 are on hold and untested: both depend on WORK-2026121554's closing-price changes. Objective 3 moved to WORK-2026121563. It may merge by PM decision (2026-12-18), with these recorded as they are. It is not merged yet. **Later check:** test objectives 4 and 9 through this same staging path right after WORK-2026121554 merges, and record the result against that merge SHA.
 
 | Objective | State | Where it runs |
 |---|---|---|

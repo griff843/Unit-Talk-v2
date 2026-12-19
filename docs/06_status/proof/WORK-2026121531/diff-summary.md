@@ -2,7 +2,7 @@
 
 The existing staging journey proof now starts from odds. Before, it saved no prices and computed no CLV.
 
-**Not finished.** Objectives 4 (closing recovery) and 9 (stale close) are on hold until their product fix is on `main`. This pull request stays a draft until both pass.
+**Not finished.** Objectives 4 (closing recovery) and 9 (stale close) are on hold and untested until their product fix is on `main`. The order amended on 2026-12-18 lets this pull request merge with them recorded that way. They are tested in a later check, after WORK-2026121554 merges.
 
 | File | Change |
 |---|---|
@@ -16,4 +16,4 @@ No `apps/**` or `packages/**` source changed. No suite, migration or workflow wa
 
 Merge SHA: pending merge
 Verified source SHA: f8639b184054bf56c612d1534134515ce90440fa
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1951
