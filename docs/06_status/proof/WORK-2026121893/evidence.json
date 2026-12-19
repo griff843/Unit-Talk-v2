@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121893",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "merged",
+  "sha_binding": {
+    "merge_sha": "a7f87f2ed5ae3e3b657b69b8f9c66c9df0ee50b1",
+    "verified_source_sha": "3d1711b1867be0f696be0f80612c078e34e09fcd",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-19T03:36:21.944Z"
+  },
+  "generated_at": "2026-12-18T21:53:24.270573+00:00",
+  "source_sha256": {
+    "apps/command-center/e2e/recovery/overview-truth.spec.ts": "63f135143a15fc38e8556ec8827f605b307d90fe41643d6d8b951917dd290b78",
+    "apps/command-center/src/app/page.tsx": "d39752b0609499da3eb121a52d184fab93a3e2dda251f9ccabeb68af41ba05f7",
+    "apps/command-center/src/lib/data/operations-home.test.ts": "bcf6f1b7cc4d4df735f4098bb2c8644cbb5d9296d7dd6c0eed3c16f35a401a78",
+    "apps/command-center/src/lib/data/operations-home.ts": "7509a9b4e1b183e1b1274b49c704ade6e48e75bf27a26f3cd03abf358fe11d56"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "82450a1c515c0bbd2490344a826790ae2ea75b82",
+    "command": "pnpm verify:static",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50396230215"
+  },
+  "runtime_proof": {
+    "kind": "authenticated-loopback-browser",
+    "environment": "synthetic read-only fixture",
+    "source_commit": "3d1711b1867be0f696be0f80612c078e34e09fcd",
+    "queries": [
+      {
+        "surface": "Governed picks",
+        "fixture": "GET /rest/v1/picks_current_state",
+        "result": "31 displayed with runtime health unknown"
+      },
+      {
+        "surface": "Delivery queue",
+        "fixture": "GET /rest/v1/distribution_outbox",
+        "result": "Empty queue displayed"
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "synthetic governed picks",
+        "count": 31
+      },
+      {
+        "population": "synthetic outbox",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "viewports": [
+        "1440x900",
+        "390x844"
+      ],
+      "pass": 3,
+      "fail": 0
+    }
+  },
+  "pr_number": 1982,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1982"
+}
