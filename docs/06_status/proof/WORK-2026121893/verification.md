@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121893
 
-MERGE_SHA: pending merge
+MERGE_SHA: a7f87f2ed5ae3e3b657b69b8f9c66c9df0ee50b1
 
 Issue: WORK-2026121893
 Tier: T2
@@ -52,5 +52,5 @@ See refresh-timings.csv. Same-tab Chromium reloads at 1440x900 and 390x844 used 
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: #1982
+Merge SHA: `a7f87f2ed5ae3e3b657b69b8f9c66c9df0ee50b1`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1982

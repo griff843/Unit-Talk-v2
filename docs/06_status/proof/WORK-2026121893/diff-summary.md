@@ -8,5 +8,5 @@ Unchanged delivery controls and authentication. No chart or deployment. Above 10
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: a7f87f2ed5ae3e3b657b69b8f9c66c9df0ee50b1
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1982
