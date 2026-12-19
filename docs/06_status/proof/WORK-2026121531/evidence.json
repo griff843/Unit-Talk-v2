@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121531",
+  "tier": "T2",
+  "lane_type": "verification",
+  "proof_profile": "static",
+  "status": "in_progress",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "f8639b184054bf56c612d1534134515ce90440fa",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "held_objectives": [
+    4,
+    9
+  ],
+  "static_proof": {
+    "status": "PASS",
+    "in_memory_run": {
+      "tests": 22,
+      "pass": 22,
+      "failures": 0
+    },
+    "mutation": {
+      "caught": 8,
+      "missed": 1,
+      "missed_note": "One of nine abort checks removed. Removing all nine is caught."
+    }
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Objectives 4 and 9 are on hold, so no complete journey is claimed. Shared staging runs only on main."
+  },
+  "not_passed_objectives": [
+    3
+  ],
+  "head_ci_run": {
+    "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50445770239",
+    "head_sha": "82fd1e2b82bf5a881c77dc23c121b51512451602",
+    "suite": "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts",
+    "fresh": "22 of 22",
+    "upgrade": "22 of 22"
+  }
+}
