@@ -266,3 +266,53 @@ export function closingDaysForStart(startsAt: string): string[] {
   days.add(new Date(start - MAX_TRUSTED_PRICE_AGE_MS).toISOString().slice(0, 10));
   return [...days].sort();
 }
+
+/**
+ * The most the key lists of one request may add to its URL, in encoded bytes. API gateways refuse a
+ * URL past about 8 KB, so the key lists keep to half of that (WORK-2026121554).
+ */
+export const URL_LIST_BUDGET = 4000;
+
+/** The bytes one value adds to an `in` list in a URL, counting the quotes it may get and its comma. */
+export function urlListBytes(value: string): number {
+  return new URLSearchParams({ v: `"${value}",` }).toString().length - 2;
+}
+
+/**
+ * Splits items into requests whose key lists stay within the URL budget, with at most `maxCount`
+ * items each. An item over the budget on its own is sent alone, so only its request fails.
+ */
+export function chunkForUrl<T>(
+  items: readonly T[],
+  bytes: (item: T) => number,
+  maxCount: number,
+  budget: number = URL_LIST_BUDGET,
+): T[][] {
+  const chunks: T[][] = [];
+  let chunk: T[] = [];
+  let used = 0;
+  for (const item of items) {
+    const size = bytes(item);
+    if (chunk.length > 0 && (used + size > budget || chunk.length >= maxCount)) {
+      chunks.push(chunk);
+      chunk = [];
+      used = 0;
+    }
+    chunk.push(item);
+    used += size;
+  }
+  if (chunk.length > 0) chunks.push(chunk);
+  return chunks;
+}
+
+/** Words for an error about one request: its size, and a key over the budget when it went alone. */
+export function urlChunkNote<T>(
+  chunk: readonly T[],
+  bytes: (item: T) => number,
+  budget: number = URL_LIST_BUDGET,
+): string {
+  const total = chunk.reduce((sum, item) => sum + bytes(item), 0);
+  return chunk.length === 1 && total > budget
+    ? ` (a single key of ${total} encoded bytes, over the ${budget}-byte limit for one request)`
+    : ` (${chunk.length} keys, ${total} encoded bytes)`;
+}

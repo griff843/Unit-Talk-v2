@@ -1,4 +1,7 @@
 import {
+  chunkForUrl,
+  urlChunkNote,
+  urlListBytes,
   compareClosingOffers,
   isProviderClosingPrice,
   isProviderOpeningPrice,
@@ -10268,6 +10271,9 @@ const closingStartsKey = (eventId: string) => `closing-starts:${eventId}`;
 const closingDayKey = (day: string) => `closing-day:${day}`;
 const CLOSING_PAGE = 1000;
 const CLOSING_CHUNK = 100;
+/** A current-row mark names its row by two keys, and both travel in the URL. */
+const markUrlBytes = (mark: { identityKey: string; idempotencyKey: string }) =>
+  urlListBytes(mark.identityKey) + urlListBytes(mark.idempotencyKey);
 
 function gameFromEvent(row: Pick<EventRow, 'id' | 'external_id' | 'metadata'>): ClosingPriceGame | null {
   if (!row.external_id) return null;
@@ -10500,12 +10506,12 @@ export class DatabaseClosingPriceRepository implements ClosingPriceRepository {
   async findGames(eventIds: readonly string[]): Promise<ClosingPriceGame[]> {
     const games: ClosingPriceGame[] = [];
     const ids = [...new Set(eventIds)];
-    for (let i = 0; i < ids.length; i += CLOSING_CHUNK) {
+    for (const chunk of chunkForUrl(ids, urlListBytes, CLOSING_CHUNK)) {
       const { data, error } = await this.client
         .from('events')
         .select(GAME_COLUMNS)
-        .in('id', ids.slice(i, i + CLOSING_CHUNK));
-      if (error) throw new Error(`Failed to read games for closing recovery: ${error.message}`);
+        .in('id', chunk);
+      if (error) throw new Error(`Failed to read games for closing recovery: ${error.message}${urlChunkNote(chunk, urlListBytes)}`);
       for (const row of data ?? []) {
         const game = gameFromStartRow(row as unknown as { id: string; external_id: string | null; starts_at: unknown });
         if (game) games.push(game);
@@ -10548,14 +10554,14 @@ export class DatabaseClosingPriceRepository implements ClosingPriceRepository {
       groups.set(key, group);
     }
     for (const group of groups.values()) {
-      for (let i = 0; i < group.keys.length; i += CLOSING_CHUNK) {
+      for (const keys of chunkForUrl(group.keys, urlListBytes, CLOSING_CHUNK)) {
         const { error } = await (fromUntyped(this.client, 'provider_offer_history')
           .update({ is_closing: group.isClosing })
           .eq('snapshot_at', group.snapshotAt)
-          .in('idempotency_key', group.keys.slice(i, i + CLOSING_CHUNK)) as unknown as Promise<{
+          .in('idempotency_key', keys) as unknown as Promise<{
           error: { message: string } | null;
         }>);
-        if (error) throw new Error(`Failed to update closing marks: ${error.message}`);
+        if (error) throw new Error(`Failed to update closing marks: ${error.message}${urlChunkNote(keys, urlListBytes)}`);
       }
     }
   }
@@ -10563,12 +10569,12 @@ export class DatabaseClosingPriceRepository implements ClosingPriceRepository {
   async readCurrentRows(identityKeys: readonly string[]): Promise<ClosingPriceCurrentRow[]> {
     const rows: ClosingPriceCurrentRow[] = [];
     const keys = [...new Set(identityKeys)];
-    for (let i = 0; i < keys.length; i += CLOSING_CHUNK) {
+    for (const chunk of chunkForUrl(keys, urlListBytes, CLOSING_CHUNK)) {
       const { data, error } = await this.client
         .from('provider_offer_current')
         .select('identity_key, provider_key, idempotency_key, snapshot_at, is_closing')
-        .in('identity_key', keys.slice(i, i + CLOSING_CHUNK));
-      if (error) throw new Error(`Failed to read current prices for closing recovery: ${error.message}`);
+        .in('identity_key', chunk);
+      if (error) throw new Error(`Failed to read current prices for closing recovery: ${error.message}${urlChunkNote(chunk, urlListBytes)}`);
       rows.push(...(data ?? []));
     }
     return rows;
@@ -10584,8 +10590,7 @@ export class DatabaseClosingPriceRepository implements ClosingPriceRepository {
       groups.set(key, [...(groups.get(key) ?? []), mark]);
     }
     for (const group of groups.values()) {
-      for (let i = 0; i < group.length; i += CLOSING_CHUNK) {
-        const chunk = group.slice(i, i + CLOSING_CHUNK);
+      for (const chunk of chunkForUrl(group, markUrlBytes, CLOSING_CHUNK)) {
         const { error } = await this.client
           .from('provider_offer_current')
           .update({ is_closing: chunk[0]!.isClosing })
@@ -10593,7 +10598,7 @@ export class DatabaseClosingPriceRepository implements ClosingPriceRepository {
           .in('identity_key', chunk.map((mark) => mark.identityKey))
           .in('idempotency_key', chunk.map((mark) => mark.idempotencyKey))
           .not('idempotency_key', 'like', '%:close');
-        if (error) throw new Error(`Failed to update current closing marks: ${error.message}`);
+        if (error) throw new Error(`Failed to update current closing marks: ${error.message}${urlChunkNote(chunk, markUrlBytes)}`);
       }
     }
   }

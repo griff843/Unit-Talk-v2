@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { pickClosingOffer } from './closing-price.js';
-import { DatabaseProviderOfferRepository, InMemoryProviderOfferRepository } from './runtime-repositories.js';
+import { createClient } from '@supabase/supabase-js';
+
+import { chunkForUrl, pickClosingOffer, URL_LIST_BUDGET, urlChunkNote, urlListBytes } from './closing-price.js';
+import {
+  DatabaseClosingPriceRepository,
+  DatabaseProviderOfferRepository,
+  InMemoryProviderOfferRepository,
+} from './runtime-repositories.js';
 import type {
   ProviderCycleStatusUpsertInput,
   ProviderOfferMergeResult,
@@ -895,4 +901,95 @@ test('a database error in any of the history calls is raised, never read as no r
   await assert.rejects(repository.saveSkippedOffers(window), /down/);
   await assert.rejects(repository.listSavedOffers({ providerKey: 'sgo', providerEventIds: ['e1'], snapshotAtOrAfter: 'A' }), /down/);
   await assert.rejects(repository.getLatestMergedCycleStatus('sgo', 'NBA'), /down/);
+});
+
+// WORK-2026121554: recovery's key lists travel in the request URL, which gateways cap at about 8 KB.
+function urlRecordingClosingRepository() {
+  const urls: string[] = [];
+  const recordingFetch: typeof fetch = async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    urls.push(url);
+    // Like the gateway: a URL past 8 KB is refused.
+    return url.length > 8192
+      ? new Response('URI too long', { status: 414 })
+      : new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const client = createClient('http://127.0.0.1:9', 'unit-test-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: recordingFetch },
+  });
+  // Built without its constructor, so no real connection is ever opened.
+  const repo = Object.create(DatabaseClosingPriceRepository.prototype) as DatabaseClosingPriceRepository;
+  Object.assign(repo, { client });
+  return { repo, urls };
+}
+
+/** A realistic 130-character SGO key, unique by its number. */
+const longKey = (i: number) =>
+  `sgo:${String(i).padStart(4, '0')}Kx9fQ2mZpL7vRt3W:points-LEBRON_JAMES_1_NBA-game-ou-over:LEBRON_JAMES_1_NBA:225.5:2026-12-18T22:51:22.428Z:draftkings`
+    .padEnd(130, 'x')
+    .slice(0, 130);
+
+/** The values of an `in` filter in a URL. */
+function listed(url: string, column: string): string[] {
+  const value = new URL(url).searchParams.get(column) ?? '';
+  assert.match(value, /^in\.\(.*\)$/);
+  return value.slice(4, -1).split(',').map((entry) => entry.replace(/^"|"$/g, ''));
+}
+
+test('WORK-2026121554: 1,000 keys of 130 characters go in requests under the URL limit, each key exactly once', async () => {
+  const keys = Array.from({ length: 1000 }, (_, i) => longKey(i));
+  assert.ok(keys.every((key) => key.length === 130));
+  const snapshotAt = '2026-12-18T22:51:22.428Z';
+  const { repo, urls } = urlRecordingClosingRepository();
+
+  await repo.readCurrentRows(keys);
+  await repo.setHistoryMarks(keys.map((idempotencyKey) => ({ idempotencyKey, snapshotAt, isClosing: true })));
+  await repo.setCurrentMarks(keys.map((key) => ({ identityKey: key, idempotencyKey: `${key}:row`, snapshotAt, isClosing: true })));
+  const ids = Array.from({ length: 1000 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  await repo.findGames(ids);
+
+  const byTable = (table: string) => urls.filter((url) => new URL(url).pathname.endsWith(`/${table}`));
+  const checks: Array<[string, string, string[]]> = [
+    ['provider_offer_current', 'identity_key', keys],
+    ['provider_offer_history', 'idempotency_key', keys],
+    ['events', 'id', ids],
+  ];
+  for (const [table, column, expected] of checks) {
+    const requests = byTable(table).filter((url) => new URL(url).searchParams.has(column));
+    assert.ok(requests.length > 1, `${table} is split into several requests`);
+    const seen: string[] = [];
+    for (const url of requests) {
+      const values = listed(url, column);
+      assert.ok(values.length <= 100, `${table}: at most 100 keys a request`);
+      assert.ok(values.reduce((sum, value) => sum + urlListBytes(value), 0) <= URL_LIST_BUDGET, `${table}: the key list keeps to its budget`);
+      assert.ok(url.length < 8192, `${table}: a URL of ${url.length} bytes is under the gateway limit`);
+      seen.push(...values);
+    }
+    if (table !== 'provider_offer_current') assert.deepEqual([...seen].sort(), [...expected].sort(), `${table}: every key once`);
+  }
+  // The current table gets both the read and the marks; each lists every key exactly once.
+  const current = byTable('provider_offer_current');
+  const reads = current.filter((url) => !new URL(url).searchParams.has('idempotency_key'));
+  const marks = current.filter((url) => new URL(url).searchParams.has('idempotency_key'));
+  assert.deepEqual(reads.flatMap((url) => listed(url, 'identity_key')).sort(), [...keys].sort(), 'the read covers every key once');
+  assert.deepEqual(marks.flatMap((url) => listed(url, 'identity_key')).sort(), [...keys].sort(), 'the marks cover every key once');
+  for (const url of marks) {
+    const pairs = listed(url, 'identity_key').length;
+    assert.equal(listed(url, 'idempotency_key').length, pairs, 'each mark sends its two keys together');
+    assert.ok(url.length < 8192);
+  }
+  assert.ok(urls.every((url) => url.length < 8192), 'no request reaches the gateway limit');
+});
+
+test('WORK-2026121554: a single key over the budget goes alone, and its error says so', async () => {
+  const huge = 'k'.repeat(9000);
+  const chunks = chunkForUrl(['a', huge, 'b'], urlListBytes, 100);
+  assert.deepEqual(chunks.map((chunk) => chunk.length), [1, 1, 1]);
+  assert.deepEqual(chunks[1], [huge]);
+  assert.match(urlChunkNote([huge], urlListBytes), /a single key of \d+ encoded bytes, over the 4000-byte limit/);
+
+  const { repo, urls } = urlRecordingClosingRepository();
+  await assert.rejects(repo.readCurrentRows([longKey(1), huge, longKey(2)]), /Failed to read current prices for closing recovery: .*a single key of \d+ encoded bytes/);
+  assert.equal(urls.length, 2, 'the request before the long key went through, and the long key went alone');
 });
