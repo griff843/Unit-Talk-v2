@@ -16,5 +16,5 @@ No migration, data change or deploy. No workflow was started, and no secret or k
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 7048d91e3da6d629953e173780c9875ed2cadbb3
 Verified source commit: e584bfb89766fbd7e365363f50b69e7f722fa8a1

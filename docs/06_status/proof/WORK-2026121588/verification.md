@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121588
 
-MERGE_SHA: pending merge
+MERGE_SHA: 7048d91e3da6d629953e173780c9875ed2cadbb3
 ASSERTIONS: 6
 EVIDENCE: docs/06_status/proof/WORK-2026121588/verification.md, docs/06_status/proof/WORK-2026121588/diff-summary.md, docs/06_status/proof/WORK-2026121588/evidence.json
 
@@ -75,5 +75,5 @@ This lane deletes a workflow file and edits a document. Nothing runs differently
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `7048d91e3da6d629953e173780c9875ed2cadbb3`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1984
