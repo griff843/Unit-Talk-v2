@@ -10,10 +10,10 @@ on:
         required: true
       operation:
         type: choice
-        options: [deploy, rollback]
+        options: [deploy, rollback, reconcile]
         required: true
       prior:
-        description: Expected live CC digest (sha256)
+        description: Outgoing CC digest (split digest for metadata-only reconciliation)
         required: true
         type: string
       target:
@@ -64,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main && "$MODE" == discord-off ]]
-          [[ "$OP" == deploy || "$OP" == rollback ]]
+          [[ "$OP" == deploy || "$OP" == rollback || "$OP" == reconcile ]]
           [[ "$PRIOR" =~ ^sha256:[0-9a-f]{64}$ && "$TARGET" =~ ^sha256:[0-9a-f]{64}$ && "$PRIOR" != "$TARGET" ]]
           jq -n --arg mode "$MODE" --arg operation "$OP" --arg prior "$PRIOR" --arg target "$TARGET" \
             --arg sha "$GITHUB_SHA" --arg id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
@@ -88,4 +88,4 @@ jobs:
             cc-release < "$RUNNER_TEMP/request.json" > "$RUNNER_TEMP/receipt.json"
           jq -e -s --slurpfile sent "$RUNNER_TEMP/request.json" \
             'length == 1 and .[0].verified == $sent[0]' "$RUNNER_TEMP/receipt.json" > /dev/null
-          echo "Host verified the exact Command Center request." >> "$GITHUB_STEP_SUMMARY"
+          echo "Host verified the exact Command Center request. Reconciliation attests only stack alignment, never service health." >> "$GITHUB_STEP_SUMMARY"

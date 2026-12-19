@@ -70,7 +70,7 @@ class Host:
     def telemetry(self, req):
         return self.observed(req, "activity.json")
 
-    def inventory(self):
+    def inventory(self, *, allow_restarts=False):
         # Compare actual container identities as well as resolved host inputs.
         ids = self.command(*COMPOSE, "--profile", "command-center-public",
                            "ps", "--all", "--quiet").split()
@@ -81,7 +81,7 @@ class Host:
             service = config["Labels"]["com.docker.compose.service"]
             if service != "command-center":
                 services[container["Id"]] = [service, container["Image"],
-                    container["State"]["StartedAt"], sha(json.dumps(
+                    None if allow_restarts else container["State"]["StartedAt"], sha(json.dumps(
                         [config, container["HostConfig"], container["Mounts"],
                          container["NetworkSettings"]["Networks"]], sort_keys=True).encode())]
         require("api" in {v[0] for v in services.values()}, "missing API")

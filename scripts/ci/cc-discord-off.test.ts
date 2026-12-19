@@ -417,3 +417,34 @@ test('only a definitive Compose failure with the same running instance can relea
     assert.equal(run.receipt, run.pending ? 'unresolved' : 'refused');
   }
 });
+
+test('API down after rollback needs separate metadata-only retirement of the pinned running stack', () => {
+  for (const scenario of [
+    'recover-down',
+    'recover-restart',
+    'recover-interrupted',
+  ]) {
+    const run = exercise(scenario);
+    assert.equal(run.result, 'ok');
+    assert.deepEqual(run.calls, ['b', 'a']);
+    assert.equal(run.pending, false);
+    assert.equal(run.actual, null);
+    assert.equal(run.receipt, 'reconciled');
+    assert.equal(run.time, 1620);
+  }
+  for (const reason of [
+    'wrong',
+    'busy',
+    'stopped',
+    'wrong-image',
+    'unapproved-restart',
+    'drift',
+    'gap',
+  ]) {
+    const run = exercise('recover-' + reason);
+    assert.notEqual(run.result, 'ok', reason);
+    assert.deepEqual(run.calls, ['b', 'a']);
+    assert.equal(run.pending, true);
+    assert.equal(run.actual, 'b');
+  }
+});

@@ -3,8 +3,8 @@ import fcntl
 import json
 import os
 import re
-import tempfile
 import subprocess
+import tempfile
 from contextlib import contextmanager
 
 TARGETS = {"official-picks", "best-bets", "game-threads", "strategy-room",
@@ -26,7 +26,7 @@ def require(ok, reason):
 
 def validate(req):
     require(req.keys() == {"id", "mode", "operation", "sha", "prior", "target"}, "request keys")
-    require(req["mode"] == "discord-off" and req["operation"] in ("deploy", "rollback"),
+    require(req["mode"] == "discord-off" and req["operation"] in ("deploy", "rollback", "reconcile"),
             "invalid mode or operation")
     for key, pattern in (("id", r"[1-9][0-9]*-[1-9][0-9]*"), ("sha", r"[a-f0-9]{40}"),
                          ("target", DIGEST), ("prior", DIGEST)):
@@ -101,7 +101,7 @@ def run(host, req):
         journal = state / "pending.json"
         current = state / "current.json"
         receipt = state / (req["id"] + ".json")
-        require(not journal.exists(), "unresolved transaction")
+        require(journal.exists() == (req["operation"] == "reconcile"), "unexpected journal state")
         require(not receipt.exists(), "already attempted")
         record = dict(request=req, outcome="preflight")
         write(receipt, record)
@@ -120,14 +120,19 @@ def run(host, req):
 
 def transact(host, req, record, current, journal, check):
     prior, target = req["prior"], req["target"]
-    if current.exists():
-        live = json.loads(current.read_text())
+    reconcile = req["operation"] == "reconcile"
+    interrupted = json.loads(journal.read_text()) if reconcile else None
+    current_present = current.exists()
+    if current_present or reconcile:
+        # A crash can land between removal of the split marker and the
+        # pending marker. Preserve the original split in the rollback journal.
+        live = json.loads(current.read_text()) if current_present else interrupted["split"]
         require(live["actual"] == prior, "release drift")
-        require(req["operation"] == "rollback", "reconcile the split release first")
+        require(req["operation"] == "rollback" or reconcile, "reconcile the split release first")
         require(live["previous"] == target, "rollback not pinned")
         # A restart between transactions can change container IDs. The new
         # approval must name the current inventory, never inherit the old one.
-        record["split_inventory"] = live["inventory"]
+        record["split"] = live
     else:
         require(req["operation"] == "deploy", "missing rollback history")
     approval = host.approval()
@@ -138,14 +143,21 @@ def transact(host, req, record, current, journal, check):
     require(type(interval) is int and interval > 0, "unknown interval")
     window = max(300, interval)
     started = host.now()
-    baseline = host.inventory()
+    # Only a new, explicitly scoped approval can tolerate service restarts.
+    # IDs, images, configuration, networks and platform facts stay bound.
+    inventory = host.inventory
+    if req["operation"] != "deploy" and approval.get("allow_restarts") is True:
+        def inventory():
+            return host.inventory(allow_restarts=True)
+        record["allow_restarts"] = True
+    baseline = inventory()
     require(baseline == approval["inventory"], "unexpected baseline")
     record.update(start=started, inventory=baseline, window=window)
 
     def fence(expected):
         check()
         require(host.approval() == approval and host.now() < approval["expires"], "authorization")
-        require(host.inventory() == baseline, "non-CC drift")
+        require(inventory() == baseline, "non-CC drift")
         require(host.actual() == expected, "unexpected running digest")
         host.isolated(req)
         check()
@@ -169,6 +181,36 @@ def transact(host, req, record, current, journal, check):
         host.smoke(expected)
         record["observed_until"] = gate(expected)
 
+    if reconcile:
+        # A rollback may have put the right image back while the wider
+        # stack was down. This separate request can retire metadata only.
+        previous = interrupted["request"]
+        validate(previous)
+        require(previous["operation"] == "rollback" and previous["prior"] == prior
+                and previous["target"] == target and previous["id"] != req["id"]
+                and approval["retire_rollback"] == previous["id"]
+                and approval["writer_quiescent"] is True, "unapproved reconciliation")
+        instance = host.instance()
+        require(instance[2] is True, "stack image stopped")
+        deadline = host.now() + window
+        while True:
+            host.check_stack_image(target)
+            require(host.instance() == instance, "stack image restarted")
+            if gate(target) >= deadline:
+                break
+            host.wait()
+        require(current.exists() == current_present and
+                (not current_present or json.loads(current.read_text()) == live) and
+                json.loads(journal.read_text()) == interrupted, "release state changed")
+        check()
+        record.update(outcome="reconciled", actual=target, retired=previous["id"],
+                      health_verified=False)
+        write(current.parent / (req["id"] + ".json"), record)
+        if current_present:
+            current.unlink()
+        journal.unlink()
+        return
+
     # Preserve one reversible split. The only way back is an independently
     # authorized pinned rollback to the stack image, verified again at exit.
     rejoining = req["operation"] == "rollback"
@@ -190,7 +232,8 @@ def transact(host, req, record, current, journal, check):
         # No replacement issued. Only resolve our own journal under the same
         # lock with positive evidence that the original service is intact.
         check()
-        require(host.actual() == prior and host.inventory() == baseline, "uncertain prior")
+        require(host.actual() == prior and inventory() == baseline
+                and host.instance() == prior_instance, "uncertain prior")
         require(json.loads(journal.read_text()) == record, "journal changed")
         check()
         journal.unlink()

@@ -34,7 +34,10 @@ class Fixture:
         request = dict(req)
         if self.case == "changed-approval":
             request["sha"] = "d" * 40
-        return dict(request=request, compatible=self.case != "incompatible",
+        recovery = self.case.startswith("recover-")
+        return dict(request=request, retire_rollback="44-1" if self.case == "recover-wrong" else "43-1",
+                    writer_quiescent=self.case != "recover-busy",
+                    allow_restarts=recovery and self.case != "recover-unapproved-restart", compatible=self.case != "incompatible",
                     provenance=True, cc_only=True, allow_restore=self.case != "unauthorized",
                     inventory="restarted" if self.case == "fresh-restart" and req["operation"] == "rollback" else "baseline",
                     expires=999 if self.case == "expired" else 9999, longest_interval=310)
@@ -48,9 +51,15 @@ class Fixture:
             raise KeyboardInterrupt()
 
     def instance(self):
+        if req["operation"] == "reconcile":
+            return ("stack", 1000, self.case != "recover-stopped")
         return ("other" if self.case == "compose-changed" and self.calls else "id", 1000, True)
 
-    def inventory(self):
+    def inventory(self, *, allow_restarts=False):
+        if req["operation"] == "reconcile" and self.case in {"recover-restart", "recover-unapproved-restart"}:
+            return "baseline" if allow_restarts else "changing start time"
+        if req["operation"] == "reconcile" and self.case == "recover-drift":
+            return "changed image"
         if self.case in {"fresh-restart", "unapproved-restart"} and req["operation"] == "rollback":
             return "restarted"
         return "drift" if self.case == "drift" and self.calls else "baseline"
@@ -65,6 +74,8 @@ class Fixture:
             raise RuntimeError("lost independent deny")
 
     def telemetry(self, request):
+        if req["operation"] == "reconcile" and self.case == "recover-gap":
+            raise RuntimeError("observation lost")
         if self.case.startswith("pre-") and (self.root / ".cc-release/pending.json").exists():
             if self.case == "pre-drift":
                 self.live = after
@@ -123,6 +134,8 @@ class Fixture:
 
     def smoke(self, digest):
         assert self.live == digest
+        if self.case.startswith("recover-") and req["operation"] != "deploy":
+            raise RuntimeError("API down")
         if req["operation"] == "rollback" and (self.case == "bad-target" or
                 (self.case == "unhealthy-split" and digest == after)):
             raise RuntimeError("unhealthy")
@@ -245,6 +258,21 @@ def exercise(case, root):
             with engine["locked"](root):
                 engine["run"](host, req)
         else:
+            engine["run"](host, req)
+        if case.startswith("recover-"):
+            req.update(operation="rollback", id="43-1", prior=after, target=before)
+            try:
+                engine["run"](host, req)
+            except RuntimeError as error:
+                assert str(error) == "API down"
+            else:
+                raise AssertionError("unhealthy rollback passed")
+            assert host.calls == [after, before]
+            if case == "recover-interrupted":
+                (root / ".cc-release/current.json").unlink()
+            if case == "recover-wrong-image":
+                host.live = after
+            req.update(operation="reconcile", id="44-1")
             engine["run"](host, req)
         if case == "repeat":
             engine["run"](host, req)
