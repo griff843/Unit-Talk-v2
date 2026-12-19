@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121531
 
-MERGE_SHA: pending merge
+MERGE_SHA: a6f850f37b3555292cb03ae5a357a415d454f766
 
 Issue: WORK-2026121531
 Tier: T2
@@ -125,5 +125,5 @@ Since that run, the branch took a merge from `main` (`2a6e6cb2f`) and the order 
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `a6f850f37b3555292cb03ae5a357a415d454f766`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1951
