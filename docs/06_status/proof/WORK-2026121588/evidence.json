@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121588",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1984,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1984",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "e584bfb89766fbd7e365363f50b69e7f722fa8a1",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    "docs/05_operations/REQUIRED_SECRETS.md": "0a6be2453b8d0a8381f6376885302c73db73e3b170296d45ef96290534cdffee"
+  },
+  "deleted_sources": {
+    ".github/workflows/ingestor-scheduled-run.yml": {
+      "sha256_before": "fd54ef645003940b53de7278ec20df887aca411574d0fe15ec4e188d587aa2f6",
+      "base_sha": "ecdee6df43f89d60a94ff8e074554d1f9f59a06c"
+    }
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "e584bfb89766fbd7e365363f50b69e7f722fa8a1",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50431154114",
+    "note": "verify and all four database jobs passed in PR CI on e584bfb89. Type-check and focused tests passed locally on Linux. The workflow path returns 404 at e584bfb89, and the secrets list's JSON parses. See verification.md.",
+    "focused_tests": [
+      {
+        "suite": "scripts/ops/workflow-hardening.test.ts + scripts/ops/ci-doctor.test.ts",
+        "tests": 133,
+        "pass": 133,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "type_check": "pass",
+    "approved_patch_sha256": "1c0cd202e7488a40872a11236a11b46dc77fcef3e5de4ee574155b4b0a1ba5ea",
+    "approved_workflow_sha256_on_main": "fd54ef645003940b53de7278ec20df887aca411574d0fe15ec4e188d587aa2f6"
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "A workflow file deleted and a document edited. Nothing was deployed and no workflow was started."
+  },
+  "containment": {
+    "deploy_dispatched": false,
+    "workflow_started": false,
+    "keys_or_secrets_read_or_changed": 0,
+    "staging_or_production_read": false
+  },
+  "generated_at": "2026-12-19T02:48:06.492351Z"
+}
