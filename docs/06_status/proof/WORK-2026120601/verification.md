@@ -1,6 +1,6 @@
 # PROOF: WORK-2026120601
 
-MERGE_SHA: pending merge
+MERGE_SHA: 4808e7bd4fc856c0b5ca10ab5295213500aec306
 
 Issue: WORK-2026120601 · Tier: T1 · Profile: static governance
 Verified source: b3c1b59971889c2bcd16d821cafe266b7df83b72 (readmitted head; implementation unchanged since 4dbd2105b6239f5f4649fa83ec903c37764fec66)
@@ -9,9 +9,8 @@ Rework baseline: e9d4cdd9123ffa134b39abddb8103ac4fe46f57d
 
 ## Merge SHA Binding
 
+Merge SHA: `4808e7bd4fc856c0b5ca10ab5295213500aec306`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1899
-Merge SHA: pending merge
-
 ## ASSERTIONS:
 
 - [x] Already-done repair receives the acquisition obtained by ensureCloseoutMergeLock and releases that acquisition.

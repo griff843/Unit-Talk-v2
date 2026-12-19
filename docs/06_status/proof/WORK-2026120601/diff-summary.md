@@ -27,7 +27,7 @@ At d3ab7b313, the inherited implementation additionally checks the recorded acqu
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 4808e7bd4fc856c0b5ca10ab5295213500aec306
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1899
 
 ## Rework at baseline e9d4cdd91
