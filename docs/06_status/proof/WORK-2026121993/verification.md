@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121993
 
-MERGE_SHA: pending merge
+MERGE_SHA: d9e6abf7f584683c9011f633e50658ecefe2b436
 
 Issue: WORK-2026121993
 Tier: T1
@@ -58,5 +58,5 @@ Node 22.24.0 in Ubuntu. The static phase passed before the staging guard stopped
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `d9e6abf7f584683c9011f633e50658ecefe2b436`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1987
