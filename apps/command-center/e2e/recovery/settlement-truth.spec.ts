@@ -107,6 +107,10 @@ test('review-only spread uses initial settlement and rechecks overrides before c
       await page.goto(path);
       await expect(page.getByRole('heading', { name: 'Settle Pick', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Correct Settlement' })).toHaveCount(0);
+      if (path.startsWith('/settlement?')) {
+        await expect(page.getByText('Not settled', { exact: true })).toBeVisible();
+        await expect(page.getByText(/Manual review is open/)).toBeVisible();
+      }
       await page.getByRole('button', { name: 'Win', exact: true }).click();
       await page.getByLabel('Away score (Wichita State)').fill('78');
       await page.getByLabel('Home score (Kansas State)').fill('69');

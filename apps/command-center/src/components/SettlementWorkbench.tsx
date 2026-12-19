@@ -27,7 +27,10 @@ export function SettlementWorkbench({
         </div>
       ) : pickId && target && context && isAlreadySettled !== null ? (
         <div className="mb-6">
-          <SettlementTargetSummary target={target} />
+          <SettlementTargetSummary target={isAlreadySettled ? target : { ...target, settlement: null }} />
+          {target.settlement?.status === 'manual_review' && (
+            <p className="mb-2 text-sm text-amber-200">Manual review is open. Record the first outcome below.</p>
+          )}
           <p className="mb-3 text-xs cc-text-muted">
             Authoritative target: <span className="break-all font-mono text-gray-300">{pickId}</span>
           </p>
