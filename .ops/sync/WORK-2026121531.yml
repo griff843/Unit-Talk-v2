@@ -125,20 +125,23 @@ task_contract:
       head. The shared-staging Writable DB proof runs only on protected `main`,
       so it is required on the merge commit, not on the PR head. No PR-head
       staging receipt is claimed.
-    - "**Objectives 4 and 9 are required.** They are held until the product fix
-      for defects A and B is on `main`, and then must pass at the PR head. Until
-      then this order is not finished, the PR stays a draft, and no proof or
-      report may call the journey complete."
-    - The final evidence is produced on a head that contains the product fix,
-      WORK-2026121527 and WORK-2026121528. The last two change how prices are
-      saved, so earlier runs are progress checks only.
+    - "**Objectives 4 and 9 are on hold, not tested, in this PR.** They depend
+      on the closing-price changes in WORK-2026121554. This PR may merge with
+      them recorded as on hold and not tested. Objective 3, the value of CLV,
+      moved to WORK-2026121563. No proof or report may call the journey
+      complete, or call objective 4 or 9 passed."
+    - Objectives 4 and 9 are tested later, through the same staging path, right
+      after WORK-2026121554 merges, in their own order. That later check carries
+      their mutation checks and its own final evidence.
+    - The evidence for this PR is produced on a head that contains
+      WORK-2026121527 and WORK-2026121528, which change how prices are saved.
     - On shared staging, the budget row is the same before and after the run,
       and no row outside this run's fixture is marked closing, graded or
       settled.
-    - "Mutation checks: restoring the `row.line` fallback, or the first-seen
-      opener on backfill, fails a named DB read-back test. So does removing the
-      closing recovery mark (objective 4), and so does removing the stale-close
-      rule (objective 9)."
+    - "Mutation checks in this PR: restoring the `row.line` fallback, or the
+      first-seen opener on backfill, fails a named DB read-back test. The checks
+      for objective 4 (the closing recovery mark) and objective 9 (the
+      stale-close rule) belong to the later check."
     - "No change to the `apps/**` runtime source. If a test exposes a product
       defect, stop and report it: that becomes its own lane."
   guardrails: []
@@ -166,14 +169,18 @@ task_contract:
       scope is proof tooling only (no `apps/**` runtime source). Admission needs
       a T2 preflight with the staging key (PE4), run on the authorized laptop
       WSL runner under the current lane contract. No credential workaround.
-      Nothing here grants a lane.
+      Nothing here grants a lane. Amended 2026-12-18 by PM decision: the PR may
+      merge with objectives 4 and 9 on hold and untested; they move to their own
+      check right after WORK-2026121554 merges.
 
 
-      **Objectives 4 and 9 are held.** Reading the code on that main found two
-      product defects that this proof would stop on. They are fixed in their own
-      product order, not here. The other objectives can proceed, but this order
-      is not finished, and its PR does not merge, until that fix is on `main`
-      and objectives 4 and 9 pass against it.
+      **Objectives 4 and 9 are on hold and untested in this PR.** Reading the
+      code on that main found two product defects that this proof would stop on.
+      They are fixed in their own product order (WORK-2026121554), not here. The
+      PR may merge with objectives 4 and 9 recorded as on hold and untested.
+      They are tested in a later check, through the same staging path, right
+      after WORK-2026121554 merges. No proof or report may call the journey
+      complete, or call objective 4 or 9 passed.
 
 
       - **Defect A, stale close (objective 9).** `findClosingLine`
@@ -190,6 +197,10 @@ task_contract:
 
       ## Authority
 
+
+      - PM decision 2026-12-18 (Claude PM): merge #1951 with objectives 4 and 9
+      on hold and untested; they move to their own check right after
+      WORK-2026121554 merges.
 
       - PM disposition 7751932348 on #1897 (2026-12-15): "extend the existing
       journey proof to persist actual fixture offer open/close provenance, CLV
@@ -272,14 +283,18 @@ task_contract:
       scope is proof tooling only (no `apps/**` runtime source). Admission needs
       a T2 preflight with the staging key (PE4), run on the authorized laptop
       WSL runner under the current lane contract. No credential workaround.
-      Nothing here grants a lane.
+      Nothing here grants a lane. Amended 2026-12-18 by PM decision: the PR may
+      merge with objectives 4 and 9 on hold and untested; they move to their own
+      check right after WORK-2026121554 merges.
 
 
-      **Objectives 4 and 9 are held.** Reading the code on that main found two
-      product defects that this proof would stop on. They are fixed in their own
-      product order, not here. The other objectives can proceed, but this order
-      is not finished, and its PR does not merge, until that fix is on `main`
-      and objectives 4 and 9 pass against it.
+      **Objectives 4 and 9 are on hold and untested in this PR.** Reading the
+      code on that main found two product defects that this proof would stop on.
+      They are fixed in their own product order (WORK-2026121554), not here. The
+      PR may merge with objectives 4 and 9 recorded as on hold and untested.
+      They are tested in a later check, through the same staging path, right
+      after WORK-2026121554 merges. No proof or report may call the journey
+      complete, or call objective 4 or 9 passed.
 
 
       - **Defect A, stale close (objective 9).** `findClosingLine`
@@ -296,6 +311,10 @@ task_contract:
 
       ## Authority
 
+
+      - PM decision 2026-12-18 (Claude PM): merge #1951 with objectives 4 and 9
+      on hold and untested; they move to their own check right after
+      WORK-2026121554 merges.
 
       - PM disposition 7751932348 on #1897 (2026-12-15): "extend the existing
       journey proof to persist actual fixture offer open/close provenance, CLV
@@ -454,23 +473,27 @@ task_contract:
       so it is required on the merge commit, not on the PR head. No PR-head
       staging receipt is claimed.
 
-      - **Objectives 4 and 9 are required.** They are held until the product fix
-      for defects A and B is on `main`, and then must pass at the PR head. Until
-      then this order is not finished, the PR stays a draft, and no proof or
-      report may call the journey complete.
+      - **Objectives 4 and 9 are on hold, not tested, in this PR.** They depend
+      on the closing-price changes in WORK-2026121554. This PR may merge with
+      them recorded as on hold and not tested. Objective 3, the value of CLV,
+      moved to WORK-2026121563. No proof or report may call the journey
+      complete, or call objective 4 or 9 passed.
 
-      - The final evidence is produced on a head that contains the product fix,
-      WORK-2026121527 and WORK-2026121528. The last two change how prices are
-      saved, so earlier runs are progress checks only.
+      - Objectives 4 and 9 are tested later, through the same staging path,
+      right after WORK-2026121554 merges, in their own order. That later check
+      carries their mutation checks and its own final evidence.
+
+      - The evidence for this PR is produced on a head that contains
+      WORK-2026121527 and WORK-2026121528, which change how prices are saved.
 
       - On shared staging, the budget row is the same before and after the run,
       and no row outside this run's fixture is marked closing, graded or
       settled.
 
-      - Mutation checks: restoring the `row.line` fallback, or the first-seen
-      opener on backfill, fails a named DB read-back test. So does removing the
-      closing recovery mark (objective 4), and so does removing the stale-close
-      rule (objective 9).
+      - Mutation checks in this PR: restoring the `row.line` fallback, or the
+      first-seen opener on backfill, fails a named DB read-back test. The checks
+      for objective 4 (the closing recovery mark) and objective 9 (the
+      stale-close rule) belong to the later check.
 
       - No change to the `apps/**` runtime source. If a test exposes a product
       defect, stop and report it: that becomes its own lane.
@@ -499,9 +522,9 @@ task_contract:
       data and any delivery target. NBA team-id reconciliation against real data
       is a post-activation data-only check. The legacy undated-open-pick
       inventory is a separate production read that only the owner can authorize.
-    captured_at: 2026-12-16T21:10:26.343Z
-    description_sha256: 7c36b8b08dd5c0e4cf339c5b41290ed39295f03a8f4be9dbb9141180dd0c3958
-  contract_hash: e7755db19d3df02cec86e3d42664a1274226ac87f069ad1d656ddf7d615acba1
+    captured_at: 2026-12-19T02:05:03.093Z
+    description_sha256: e7b5d1e41c725d086938676f08c6302b8c38f04cbf6b8a4988e32b2280a451be
+  contract_hash: e60d7ada4c1df65b1077e8e07a6da75d19757970316f664a3dffca603393ab1d
 task_contract_amendments:
   - amended_at: 2026-12-16T21:10:26.343Z
     previous_contract_hash: 23a90f143caed10a1424cf0bccc7b15ca5a0fe2d58ec6408b79464dbd54eb94e
@@ -516,4 +539,17 @@ task_contract_amendments:
       wrongly. The value is not passed here and moved to the CLV correction
       order.
     authority: PM decision, 2026-12-16
+    actor: lane-steward
+  - amended_at: 2026-12-19T02:05:03.093Z
+    previous_contract_hash: e7755db19d3df02cec86e3d42664a1274226ac87f069ad1d656ddf7d615acba1
+    contract_hash: e60d7ada4c1df65b1077e8e07a6da75d19757970316f664a3dffca603393ab1d
+    previous_description_sha256: 7c36b8b08dd5c0e4cf339c5b41290ed39295f03a8f4be9dbb9141180dd0c3958
+    description_sha256: e7b5d1e41c725d086938676f08c6302b8c38f04cbf6b8a4988e32b2280a451be
+    source_ref:
+      branch: claude/work-2026121531-sgo-journey-proof
+      commit_sha: 1e7dda6c4b49a6bf3f918666291a47dcbd5bcc52
+      path: .ops/work/WORK-2026121531.md
+    reason: Objectives 4 and 9 are on hold and untested; this order may merge
+      without them, and they move to their own check later.
+    authority: PM decision 2026-12-18 (Claude PM)
     actor: lane-steward
