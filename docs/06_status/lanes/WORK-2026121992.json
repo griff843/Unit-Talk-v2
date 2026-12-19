@@ -8,7 +8,7 @@
   "branch": "codex/work-2026121992-cc-discord-off",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1986",
   "files_changed": [],
   "file_scope_lock": [
     ".github/workflows/cc-discord-off.yml",
@@ -30,10 +30,10 @@
   ],
   "status": "blocked",
   "started_at": "2026-12-19T14:18:02.434Z",
-  "heartbeat_at": "2026-12-19T14:34:55.594Z",
+  "heartbeat_at": "2026-12-19T17:49:56.291Z",
   "closed_at": null,
   "blocked_by": [
-    "T1 verification deferred to CI. Staging guard refused the isolated loopback target."
+    "Draft T1 review pending. Return review requires package test wiring beyond the current file scope. Require staging proof and PM review before merge."
   ],
   "preflight_token": ".out/ops/preflight/codex/work-2026121992-cc-discord-off.json",
   "created_by": "codex-cli",
