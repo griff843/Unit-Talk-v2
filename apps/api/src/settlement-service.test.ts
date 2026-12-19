@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readTrustedClvPercent } from '@unit-talk/db';
 import { createInMemoryRepositoryBundle, InMemoryPickOfferSnapshotRepository } from './persistence.js';
 import { processSubmission } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
@@ -725,7 +726,7 @@ test('the saved result and the saved evidence both say when the closing price ha
     const read = repositories.picks.findPickById.bind(repositories.picks);
     repositories.picks.findPickById = async (id) => {
       const found = await read(id);
-      return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu' } };
+      return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
     };
     repositories.marketUniverse = {
       findByIds: async () => [{
@@ -733,6 +734,10 @@ test('the saved result and the saved evidence both say when the closing price ha
         provider_key: 'sgo', provider_market_key: 'm', provider_event_id: 'evt', provider_participant_id: null,
       }],
     } as never;
+    const price = async () => ({
+      line: 8.5, over_odds: -120, under_odds: under, snapshot_at: '2026-06-01T22:00:00Z', provider_key: 'sgo', bookmaker_key: null,
+    }) as never;
+    repositories.providerOffers.findClosingLine = price;
     const saved: string[] = [];
     repositories.pickOfferSnapshots = {
       insert: async (input) => { saved.push(input.devig_mode); return {} as never; },
@@ -752,10 +757,11 @@ test('the saved result and the saved evidence both say when the closing price ha
     try {
       const second = await createPickInAwaitingApproval();
       Object.assign(second.repositories, { marketUniverse: repositories.marketUniverse, pickOfferSnapshots: repositories.pickOfferSnapshots });
+      second.repositories.providerOffers.findClosingLine = price;
       const readSecond = second.repositories.picks.findPickById.bind(second.repositories.picks);
       second.repositories.picks.findPickById = async (id) => {
         const found = await readSecond(id);
-        return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu' } };
+        return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
       };
       const kept = await recordEvidenceSettlement(second.pick.id, 'win', EVIDENCE_GRADING_CONTEXT, second.repositories);
       await new Promise((done) => setImmediate(done));
@@ -767,6 +773,55 @@ test('the saved result and the saved evidence both say when the closing price ha
       console.error = original;
     }
   }
+});
+
+test('WORK-2026121554: a settlement says whether its closing price can be trusted, and how old it was', async () => {
+  for (const [snapshotAt, trusted] of [['2026-06-01T22:00:00.000Z', true], ['2026-06-01T16:10:00.000Z', false]] as const) {
+    const { repositories, pick } = await createPickInAwaitingApproval();
+    const event = await repositories.events.upsertByExternalId({
+      externalId: 'evt-1554', sportId: 'NBA', eventName: 'Away vs. Home', eventDate: '2026-06-01', status: 'completed',
+      metadata: { starts_at: '2026-06-01T22:10:00.000Z' },
+    });
+    const read = repositories.picks.findPickById.bind(repositories.picks);
+    repositories.picks.findPickById = async (id) => {
+      const found = await read(id);
+      return found && { ...found, odds: -120, selection: 'Over 8.5', participant_id: null, metadata: {} };
+    };
+    repositories.providerOffers.findClosingLine = async () => ({
+      line: 8.5, over_odds: -110, under_odds: -110, snapshot_at: snapshotAt, provider_key: 'sgo', bookmaker_key: null,
+    }) as never;
+    const { settlementRecord } = await recordEvidenceSettlement(
+      pick.id, 'win', { ...EVIDENCE_GRADING_CONTEXT, eventId: event.id }, repositories,
+    );
+    const payload = settlementRecord.payload as Record<string, unknown>;
+    assert.equal(settlementRecord.result, 'win', 'the pick settles either way');
+    assert.deepEqual(
+      [payload['clvStatus'], payload['closeTrusted'], payload['closeSnapshotAt'], payload['closeStartsAt'], payload['closeAgeMs'], payload['closingSourceType']],
+      [trusted ? 'computed' : 'stale_closing_line', trusted ? true : undefined, snapshotAt, '2026-06-01T22:10:00.000Z', trusted ? 600_000 : 21_600_000, 'consensus_closing'],
+    );
+    assert.equal(payload['clv'] !== null, trusted);
+    for (const key of ['clvPercent', 'clvRaw', 'beatsClosingLine']) assert.equal(key in payload, trusted, key);
+    assert.equal(readTrustedClvPercent(payload), trusted ? payload['clvPercent'] : null);
+  }
+});
+
+test('WORK-2026121554: grading a game with only a date on record finds no trusted close', async () => {
+  const { repositories, pick } = await createPickInAwaitingApproval();
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'evt-1554-date', sportId: 'NBA', eventName: 'Away vs. Home', eventDate: '2026-06-01', status: 'completed', metadata: {},
+  });
+  const read = repositories.picks.findPickById.bind(repositories.picks);
+  repositories.picks.findPickById = async (id) => {
+    const found = await read(id);
+    return found && { ...found, odds: -120, selection: 'Over 8.5', participant_id: null, metadata: {} };
+  };
+  repositories.providerOffers.findClosingLine = async () => ({
+    line: 8.5, over_odds: -110, under_odds: -110, snapshot_at: '2026-06-01T23:50:00.000Z', provider_key: 'sgo', bookmaker_key: null,
+  }) as never;
+  const { settlementRecord } = await recordEvidenceSettlement(
+    pick.id, 'win', { ...EVIDENCE_GRADING_CONTEXT, eventId: event.id }, repositories,
+  );
+  assert.equal((settlementRecord.payload as Record<string, unknown>)['clvStatus'], 'missing_closing_line');
 });
 
 test('recordEvidenceSettlement does not write snapshot when no closing line resolved', async () => {

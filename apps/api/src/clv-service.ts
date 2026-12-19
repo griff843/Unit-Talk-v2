@@ -1,5 +1,11 @@
 import { isManualPlayerProvenance } from '@unit-talk/contracts';
-import { isAmericanPrice } from '@unit-talk/db';
+import {
+  closeAgeMs,
+  closingPriceLabel,
+  isAmericanPrice,
+  isTrustedCloseTime,
+  parseStartTime,
+} from '@unit-talk/db';
 import { americanToImplied, applyDevig } from '@unit-talk/domain';
 import type {
   EventParticipantRepository,
@@ -21,10 +27,10 @@ import { chooseEventForPick, comparePickDate, EVENT_ID_FROM_NAME } from './gradi
 export const CLOSING_SOURCE_HIERARCHY_VERSION = '1' as const;
 
 export type ClosingSourceType =
-  | 'market_universe_provenance'  // rank 1: direct from pick's market universe record (ingestor-written)
+  | 'market_universe_provenance'  // rank 1: only in old settlements, no longer used (WORK-2026121554)
   | 'pinnacle_closing'            // rank 2: Pinnacle closing line from provider_offers
   | 'consensus_closing'           // rank 3: any closing line from provider_offers (non-Pinnacle)
-  | 'market_universe_fallback';   // rank 4: market universe via provider key lookup (alias fallback)
+  | 'market_universe_fallback';   // rank 4: only in old settlements, no longer used (WORK-2026121554)
   // opening_line_proxy (rank 5, unverified) was removed by INIT-4.3.2 — CLV now quarantines without a verified close
 
 export interface ClosingSourceVerification {
@@ -118,6 +124,8 @@ export type CLVComputationStatus =
   | 'missing_selection_side'
   | 'missing_event_context'
   | 'missing_closing_line'
+  // The last live price was seen too long before the start, so there is no trusted close.
+  | 'stale_closing_line'
   | 'missing_priced_side'
   | 'devig_failed'
   // WORK-2026110802: the pick's player was entered by hand with an unverified identity (current
@@ -127,6 +135,14 @@ export type CLVComputationStatus =
   | 'manual_player_unverified_identity';
   // 'opening_line_fallback' removed by INIT-4.3.2 — CLV quarantines on missing close
 
+export interface ClosingPriceEvidence {
+  trusted: boolean;
+  source: ClosingSourceType;
+  snapshotAt: string;
+  startsAt: string;
+  ageMs: number;
+}
+
 export interface CLVComputationOutcome {
   result: CLVResult | null;
   status: CLVComputationStatus;
@@ -134,6 +150,8 @@ export interface CLVComputationOutcome {
   availableMarkets: string[];
   /** Set whenever a closing source was resolved, even if CLV computation failed after (INIT-4.3.1). */
   closingSourceVerification?: ClosingSourceVerification;
+  /** The closing price that was used, or the last one seen when it was too old to trust. */
+  close?: ClosingPriceEvidence;
   /** Populated when status='computed'. Raw closing line data for pick_offer_snapshots write (UTV2-1262). */
   resolvedClosingLine?: ResolvedClosingLine;
 }
@@ -146,7 +164,8 @@ export interface CLVComputationOutcome {
  */
 export interface CLVPreResolvedContext {
   providerEventId: string;
-  eventStartTime: string;
+  /** The game's start. Null when neither the game nor the pick has one: then nothing is a trusted close. */
+  eventStartTime: string | null;
   participantExternalId: string | null;
   /** Optional: participant home/away role for moneyline CLV side selection. */
   participantSide?: 'home' | 'away' | null;
@@ -160,7 +179,8 @@ export interface ComputeAndAttachClvOptions {
 
 interface PickEventContext {
   providerEventId: string;
-  eventStartTime: string;
+  /** The game's start. Null when neither the game nor the pick has one: then nothing is a trusted close. */
+  eventStartTime: string | null;
   participantExternalId: string | null;
   /** home/away role for the resolved participant. Used for moneyline CLV side selection. */
   participantSide: 'home' | 'away' | null;
@@ -283,57 +303,17 @@ export async function computeCLVOutcome(
       };
     }
 
-    const directUniverseLine = await resolveClosingLineFromPickProvenance(
-      pick,
-      repositories.marketUniverse,
-    );
-    if (directUniverseLine) {
-      const sourceVerification = makeClosingSourceVerification(
-        directUniverseLine.sourceType,
-        directUniverseLine.closingLine.provider_key,
-      );
-      const result = computeClvFromClosingLine(
-        pick,
-        directUniverseLine.closingLine,
-        selectionSide,
-        sourceVerification,
-      );
-      if (!result) {
-        return {
-          result: null,
-          status: 'missing_priced_side',
-          resolvedMarketKey: directUniverseLine.resolvedMarketKey,
-          availableMarkets: [],
-          closingSourceVerification: sourceVerification,
-        };
-      }
-
-      return {
-        result,
-        status: 'computed',
-        resolvedMarketKey: directUniverseLine.resolvedMarketKey,
-        availableMarkets: [],
-        closingSourceVerification: sourceVerification,
-        resolvedClosingLine: {
-          line: directUniverseLine.closingLine.line,
-          over_odds: directUniverseLine.closingLine.over_odds,
-          under_odds: directUniverseLine.closingLine.under_odds,
-          snapshot_at: directUniverseLine.closingLine.snapshot_at,
-          provider_key: directUniverseLine.closingLine.provider_key,
-          provider_event_id: directUniverseLine.providerEventId,
-          provider_market_key: directUniverseLine.resolvedMarketKey,
-          provider_participant_id: directUniverseLine.providerParticipantId,
-          bookmaker_key: null,
-          devig_mode: closingDevigMode(result),
-        },
-      };
-    }
   }
+
+  // A pick linked to a market_universe row names its own market. The row's saved closing
+  // values are not used: the price is looked up in history, like any other.
+  const linked = isMoneyline ? null : await resolveLinkedMarket(pick, repositories);
+  let found = linked ? await findClose(repositories.providerOffers, linked) : null;
 
   const eventContext: PickEventContext | null = options.preResolvedContext
     ? { ...options.preResolvedContext, participantSide: options.preResolvedContext.participantSide ?? null }
     : await resolvePickEventContext(pick, repositories);
-  if (!eventContext) {
+  if (!eventContext && !found) {
     return {
       result: null,
       status: 'missing_event_context',
@@ -360,62 +340,34 @@ export async function computeCLVOutcome(
   // the participant_id from a team-linked pick would produce zero rows from the offer lookup.
   const isParticipantForbiddenMarket = PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS.has(canonicalMarketKey);
 
-  const baseLineCriteria = {
-    providerEventId: eventContext.providerEventId,
-    providerMarketKey: resolvedMarketKey,
-    // Moneyline and event-level total markets are event-scoped — use null participant.
-    // Player-prop O/U markets are participant-scoped.
-    providerParticipantId: (isMoneyline || isParticipantForbiddenMarket) ? null : eventContext.participantExternalId,
-    before: eventContext.eventStartTime,
-  };
-
-  // Prefer Pinnacle closing line for highest-quality CLV; fall back to consensus
-  let closingLine: ClosingLineLike | null = asClosingLineLike(
-    await repositories.providerOffers.findClosingLine({
-      ...baseLineCriteria,
-      bookmakerKey: 'pinnacle',
-    }),
-  );
-  let resolvedSourceType: ClosingSourceType | null = closingLine ? 'pinnacle_closing' : null;
-  let usedBookmakerKey: string | null = closingLine ? 'pinnacle' : null;
-
-  if (!closingLine) {
-    closingLine = asClosingLineLike(
-      await repositories.providerOffers.findClosingLine(baseLineCriteria),
-    );
-    if (closingLine) { resolvedSourceType = 'consensus_closing'; usedBookmakerKey = null; }
+  let market: ClosingMarket | null = linked;
+  if (eventContext && !found?.close.trusted) {
+    const own: ClosingMarket = {
+      providerEventId: eventContext.providerEventId,
+      providerMarketKey: resolvedMarketKey,
+      // Moneyline and event-level total markets are event-scoped — use null participant.
+      // Player-prop O/U markets are participant-scoped.
+      providerParticipantId: (isMoneyline || isParticipantForbiddenMarket) ? null : eventContext.participantExternalId,
+      startsAt: eventContext.eventStartTime,
+    };
+    const ownFound = await findClose(repositories.providerOffers, own);
+    if (ownFound && (!found || ownFound.close.trusted)) {
+      found = ownFound;
+      market = own;
+    }
   }
 
   // Opening-line proxy path removed by INIT-4.3.2. CLV quarantines when no verified close exists.
 
-  // Fallback: read closing data from market_universe (materializer snapshot).
-  // market_universe stores the closing line written by the ingestor even when
-  // provider_offers has no closing snapshot (alias mismatch, delayed ingest, etc.).
-  if (!closingLine && repositories.marketUniverse) {
-    const muRow = await repositories.marketUniverse.findClosingLineByProviderKey({
-      providerEventId: baseLineCriteria.providerEventId,
-      providerMarketKey: baseLineCriteria.providerMarketKey,
-      providerParticipantId: baseLineCriteria.providerParticipantId,
-    });
-    if (muRow) {
-      closingLine = {
-        line: muRow.closing_line,
-        over_odds: muRow.closing_over_odds,
-        under_odds: muRow.closing_under_odds,
-        snapshot_at: muRow.last_offer_snapshot_at,
-        provider_key: muRow.provider_key,
-      };
-      resolvedSourceType = 'market_universe_fallback';
-    }
-  }
-
-  if (!closingLine || !resolvedSourceType) {
-    const availableMarkets = await logMarketMismatchIfNeeded(
-      pick,
-      eventContext,
-      repositories.providerOffers,
-      options.logger,
-    );
+  if (!found || !market) {
+    const availableMarkets = eventContext
+      ? await logMarketMismatchIfNeeded(
+          pick,
+          eventContext,
+          repositories.providerOffers,
+          options.logger,
+        )
+      : [];
     return {
       result: null,
       status: 'missing_closing_line',
@@ -424,14 +376,25 @@ export async function computeCLVOutcome(
     };
   }
 
-  const sourceVerification = makeClosingSourceVerification(resolvedSourceType, closingLine.provider_key);
+  if (!found.close.trusted) {
+    return {
+      result: null,
+      status: 'stale_closing_line',
+      resolvedMarketKey: market.providerMarketKey,
+      availableMarkets: [],
+      close: found.close,
+    };
+  }
+
+  const { line: closingLine, close } = found;
+  const sourceVerification = makeClosingSourceVerification(close.source, closingLine.provider_key);
 
   // Resolve final selection side for odds column mapping:
   // - O/U picks: 'over' or 'under' from selection string (already validated above)
   // - Moneyline: 'home' role → 'over' column, 'away' role → 'under' column
   let resolvedSide: 'over' | 'under';
   if (isMoneyline) {
-    const participantSide = eventContext.participantSide;
+    const participantSide = eventContext?.participantSide;
     if (!participantSide) {
       return {
         result: null,
@@ -460,65 +423,90 @@ export async function computeCLVOutcome(
   return {
     result,
     status: 'computed',
-    resolvedMarketKey,
+    resolvedMarketKey: market.providerMarketKey,
     availableMarkets: [],
     closingSourceVerification: sourceVerification,
+    close,
     resolvedClosingLine: {
       line: closingLine.line,
       over_odds: closingLine.over_odds,
       under_odds: closingLine.under_odds,
       snapshot_at: closingLine.snapshot_at,
       provider_key: closingLine.provider_key,
-      provider_event_id: baseLineCriteria.providerEventId,
-      provider_market_key: baseLineCriteria.providerMarketKey,
-      provider_participant_id: baseLineCriteria.providerParticipantId ?? null,
-      bookmaker_key: usedBookmakerKey,
+      provider_event_id: market.providerEventId,
+      provider_market_key: market.providerMarketKey,
+      provider_participant_id: market.providerParticipantId,
+      bookmaker_key: close.source === 'pinnacle_closing' ? 'pinnacle' : null,
       devig_mode: closingDevigMode(result),
     },
   };
 }
 
-async function resolveClosingLineFromPickProvenance(
-  pick: PickRecord,
-  marketUniverse: IMarketUniverseRepository | undefined,
-): Promise<{
-  closingLine: ClosingLineLike;
-  resolvedMarketKey: string;
-  sourceType: 'market_universe_provenance';
+/** One market of one game, as history stores it. */
+interface ClosingMarket {
   providerEventId: string;
+  providerMarketKey: string;
   providerParticipantId: string | null;
-} | null> {
-  if (!marketUniverse) {
+  startsAt: string | null;
+}
+
+/**
+ * The last live price before the start, and whether it is fresh enough to be the close.
+ * Pinnacle first, then any book. An old Pinnacle price does not block a fresh one.
+ */
+async function findClose(
+  providerOffers: ProviderOfferRepository,
+  market: ClosingMarket,
+): Promise<{ line: ClosingLineLike; close: ClosingPriceEvidence } | null> {
+  const { startsAt, ...keys } = market;
+  if (!startsAt) {
     return null;
   }
+  const criteria = { ...keys, before: startsAt };
+  const pinnacle = await providerOffers.findClosingLine({ ...criteria, bookmakerKey: 'pinnacle' });
+  const offer =
+    pinnacle && isTrustedCloseTime(pinnacle.snapshot_at, startsAt)
+      ? pinnacle
+      : await providerOffers.findClosingLine(criteria);
+  const line = asClosingLineLike(offer);
+  if (!offer || !line) {
+    return null;
+  }
+  return {
+    line,
+    close: {
+      trusted: isTrustedCloseTime(line.snapshot_at, startsAt),
+      source: closingPriceLabel(offer) === 'pinnacle_closing' ? 'pinnacle_closing' : 'consensus_closing',
+      snapshotAt: line.snapshot_at,
+      startsAt,
+      ageMs: closeAgeMs(line.snapshot_at, startsAt),
+    },
+  };
+}
 
+/** The market a pick is linked to by its market_universe row, or null. */
+async function resolveLinkedMarket(
+  pick: PickRecord,
+  repositories: { events: EventRepository; marketUniverse?: IMarketUniverseRepository },
+): Promise<ClosingMarket | null> {
   const metadata = asRecord(pick.metadata);
   const marketUniverseId = readString(metadata, 'marketUniverseId') ?? readString(metadata, 'universeId');
-  if (!marketUniverseId) {
+  if (!repositories.marketUniverse || !marketUniverseId) {
     return null;
   }
 
-  const [row] = await marketUniverse.findByIds([marketUniverseId]);
+  const [row] = await repositories.marketUniverse.findByIds([marketUniverseId]);
   if (!row) {
     console.warn({ marketUniverseId }, 'market_universe_row_not_found for CLV computation');
     return null;
   }
-  if (row.closing_line === null) {
-    return null;
-  }
-
+  const event = await repositories.events.findByExternalId(row.provider_event_id);
   return {
-    closingLine: {
-      line: row.closing_line,
-      over_odds: row.closing_over_odds,
-      under_odds: row.closing_under_odds,
-      snapshot_at: row.last_offer_snapshot_at,
-      provider_key: row.provider_key,
-    },
-    resolvedMarketKey: row.provider_market_key,
-    sourceType: 'market_universe_provenance',
     providerEventId: row.provider_event_id,
+    providerMarketKey: row.provider_market_key,
     providerParticipantId: row.provider_participant_id ?? null,
+    startsAt:
+      (event ? readGameStart(event) : null) ?? parseStartTime(readRetainedEventStartTime(metadata)),
   };
 }
 
@@ -600,7 +588,7 @@ async function resolvePickEventContext(
           link?.role === 'home' || link?.role === 'away' ? link.role : null;
         return {
           providerEventId: event.external_id,
-          eventStartTime: readEventStartTime(event),
+          eventStartTime: readGameStart(event) ?? parseStartTime(readRetainedEventStartTime(metadata)),
           participantExternalId: null,
           participantSide,
         };
@@ -639,7 +627,9 @@ async function resolvePickEventContext(
 
   return {
     providerEventId: matchedEvent.external_id,
-    eventStartTime: readEventStartTime(matchedEvent),
+    eventStartTime:
+      readGameStart(matchedEvent) ??
+      parseStartTime(readRetainedEventStartTime(asRecord(pick.metadata))),
     participantExternalId: participant.external_id,
     participantSide,
   };
@@ -675,7 +665,7 @@ async function resolveEventScopedTotalContext(
   return retainedEventStartTime
     ? {
         providerEventId,
-        eventStartTime: retainedEventStartTime,
+        eventStartTime: parseStartTime(retainedEventStartTime),
         participantExternalId: null,
         participantSide: null,
       }
@@ -723,7 +713,8 @@ function eventScopedContextFromEvent(
 
   return {
     providerEventId: event.external_id,
-    eventStartTime: retainedEventStartTime ?? readEventStartTime(event),
+    // The game's own start wins: the one saved with the pick misses a later correction.
+    eventStartTime: readGameStart(event) ?? parseStartTime(retainedEventStartTime),
     participantExternalId: null,
     participantSide: null,
   };
@@ -782,6 +773,12 @@ async function findOwnEvent(
   );
 }
 
+/** The latest start on the game's record, or null. Never guessed from the date. */
+function readGameStart(event: { metadata: unknown }): string | null {
+  return parseStartTime(asRecord(event.metadata)['starts_at']);
+}
+
+/** For telling two games apart only. Never the cut-off for a closing price. */
 function readEventStartTime(event: { event_date: string; metadata: Record<string, unknown> }) {
   const metadata = asRecord(event.metadata);
   const startsAt = metadata.starts_at;
@@ -805,7 +802,8 @@ async function logMarketMismatchIfNeeded(
   // Bounded to this event and a window ending at its start. The snapshot_at <=
   // eventStartTime predicate is the same one applied below; the lower bound lets
   // Postgres prune daily partitions instead of planning against all of them.
-  const eventStartMs = Date.parse(eventContext.eventStartTime);
+  const { eventStartTime } = eventContext;
+  const eventStartMs = Date.parse(eventStartTime ?? '');
   if (!Number.isFinite(eventStartMs)) {
     return [];
   }
@@ -820,7 +818,7 @@ async function logMarketMismatchIfNeeded(
     (offer): offer is ClvComparableOffer =>
       isClvComparableOffer(offer) &&
       offer.provider_event_id === eventContext.providerEventId &&
-      offer.snapshot_at <= eventContext.eventStartTime &&
+      Date.parse(offer.snapshot_at) <= eventStartMs &&
       offer.provider_participant_id === eventContext.participantExternalId,
   );
 

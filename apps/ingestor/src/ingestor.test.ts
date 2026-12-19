@@ -2006,8 +2006,22 @@ test('ingestLeague tracks consensus and bookmaker SGO rows independently for ope
   assert.equal(pinnacleRow?.is_opening, true);
 });
 
-test('ingestLeague marks latest pre-commence SGO snapshot as closing', async () => {
+test("WORK-2026121554: the ingestor's repository bundle has no closing repository", () => {
+  const repositories = createInMemoryIngestorRepositoryBundle() as unknown as Record<string, unknown>;
+  assert.equal('closingPrices' in repositories, false, "only the API's recovery writes closing marks");
+});
+
+test('WORK-2026121554: a collector cycle no longer marks closes', async () => {
   const repositories = createInMemoryIngestorRepositoryBundle();
+  const calls: string[] = [];
+  repositories.events.listStartedBySnapshot = async () => {
+    calls.push('listStartedBySnapshot');
+    return [];
+  };
+  repositories.providerOffers.markClosingLines = async () => {
+    calls.push('markClosingLines');
+    return 0;
+  };
   const fetchImpl = async () =>
     new Response(JSON.stringify({ data: [createSgoApiEvent()] }), {
       status: 200,
@@ -2019,73 +2033,23 @@ test('ingestLeague marks latest pre-commence SGO snapshot as closing', async () 
     skipResults: true,
     fetchImpl,
   });
-
   await ingestLeague('NBA', 'test-key', repositories, {
     snapshotAt: '2026-03-26T23:40:00.000Z',
     skipResults: true,
     fetchImpl,
   });
 
+  assert.deepEqual(calls, [], 'closing recovery in the API is the only writer of closing marks');
   const rows = await repositories.providerOffers.listByProvider('sgo');
-  const targetRows = rows
-    .filter(
-      (
-        row,
-      ): row is typeof row & {
-        snapshot_at: string;
-        provider_event_id: string;
-        provider_market_key: string;
-      } =>
-        row.provider_event_id === 'evt-entity-1' &&
-        row.provider_market_key === 'points-all-game-ou' &&
-        typeof row.snapshot_at === 'string' &&
-        row.provider_participant_id === 'JALEN_BRUNSON_1_NBA' &&
-        row.bookmaker_key === null,
-    )
-    .sort((left, right) => left.snapshot_at.localeCompare(right.snapshot_at));
-
-  assert.equal(targetRows.length, 2);
-  assert.equal(targetRows[0]?.snapshot_at, '2026-03-25T12:00:00.000Z');
-  assert.equal(targetRows[0]?.is_closing, true);
-  assert.equal(targetRows[1]?.snapshot_at, '2026-03-26T23:40:00.000Z');
-  assert.equal(targetRows[1]?.is_closing, false);
-});
-
-test('ingestLeague marks closing for started SGO events even when the current fetch returns no events', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
-
-  await ingestLeague('NBA', 'test-key', repositories, {
-    snapshotAt: '2026-03-25T12:00:00.000Z',
-    skipResults: true,
-    fetchImpl: async () =>
-      new Response(JSON.stringify({ data: [createSgoApiEvent()] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-  });
-
-  await ingestLeague('NBA', 'test-key', repositories, {
-    snapshotAt: '2026-03-26T23:40:00.000Z',
-    skipResults: true,
-    fetchImpl: async () =>
-      new Response(JSON.stringify({ data: [] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-  });
-
-  const rows = await repositories.providerOffers.listByProvider('sgo');
-  const targetRow = rows.find(
+  const target = rows.filter(
     (row) =>
       row.provider_event_id === 'evt-entity-1' &&
       row.provider_market_key === 'points-all-game-ou' &&
       row.provider_participant_id === 'JALEN_BRUNSON_1_NBA' &&
-      row.bookmaker_key === null &&
-      row.snapshot_at === '2026-03-25T12:00:00.000Z',
+      row.bookmaker_key === null,
   );
-
-  assert.ok(targetRow);
-  assert.equal(targetRow?.is_closing, true);
+  assert.equal(target.length, 2);
+  assert.deepEqual(target.map((row) => row.is_closing), [false, false]);
 });
 
 test('fetchSGOResults returns player stat rows for completed events only', async () => {

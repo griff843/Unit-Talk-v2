@@ -2154,6 +2154,7 @@ async function createSettledAlertAgentPick(
     settledAt: input.settledAt,
     payload: {
       clvPercent: input.clvPercent,
+      closeTrusted: true,
     },
   });
 }

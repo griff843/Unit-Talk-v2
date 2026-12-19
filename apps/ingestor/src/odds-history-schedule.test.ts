@@ -657,15 +657,18 @@ test('an ingest that keeps failing after the odds are stored keeps to the schedu
     if (empty) body.data[0]!.odds = {};
     return new Response(JSON.stringify(body));
   };
-  for (const failure of ['closing lines down', 'timed out'] as const) {
+  for (const failure of ['run record down', 'timed out'] as const) {
     const { repositories, run, status, times } = ingestor();
     await run(0, { fetchImpl: reply(false) });
-    const { providerOffers, runs } = repositories;
-    const markClosingLines = providerOffers.markClosingLines.bind(providerOffers);
+    const { runs } = repositories;
     const completeRun = runs.completeRun.bind(runs);
     let deadline = new AbortController();
-    if (failure === 'closing lines down') {
-      providerOffers.markClosingLines = async () => { throw new Error(failure); };
+    if (failure === 'run record down') {
+      // The odds are stored, then recording the successful run fails.
+      runs.completeRun = async (input) => {
+        if (input.status === 'succeeded') throw new Error(failure);
+        return completeRun(input);
+      };
     } else {
       // Success is recorded, but the answer arrives after the deadline.
       runs.completeRun = async (input) => {
@@ -680,7 +683,6 @@ test('an ingest that keeps failing after the odds are stored keeps to the schedu
     }
     assert.equal((await status()).cycle_snapshot_at, at(0), 'the database only knows the last good cycle');
     assert.deepEqual(await times(), [at(0), at(30)], failure);
-    providerOffers.markClosingLines = markClosingLines;
     runs.completeRun = completeRun;
     await run(37 * 60 + 5, { fetchImpl: reply(true) });
     assert.deepEqual(await times(), [at(0), at(30), at(40)], failure);
@@ -736,7 +738,13 @@ test('the polling loop uses the schedule', async () => {
 test('two leagues each keep their own schedule, also when they keep failing after the save', async () => {
   for (const fails of [true, false]) {
     const repositories = createInMemoryIngestorRepositoryBundle();
-    if (fails) repositories.providerOffers.markClosingLines = async () => { throw new Error('closing lines down'); };
+    if (fails) {
+      const completeRun = repositories.runs.completeRun.bind(repositories.runs);
+      repositories.runs.completeRun = async (input) => {
+        if (input.status === 'succeeded') throw new Error('run record down');
+        return completeRun(input);
+      };
+    }
     const start = new Date(Date.now() + 40 * HOUR).toISOString();
     await runIngestorCycles({
       repositories, leagues: ['NBA', 'NHL'], apiKey: 'test-key', maxCycles: 3, skipResults: true, sleep: async () => undefined,

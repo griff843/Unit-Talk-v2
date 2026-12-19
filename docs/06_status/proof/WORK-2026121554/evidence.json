@@ -1,0 +1,232 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121554",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 1983,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1983",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "096b4752d0b71a3c35d4f719bf407da4b6b5493f",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "verified_source_sha"
+  },
+  "source_sha256": {
+    "apps/api/src/alert-query-service.test.ts": "319e143e7404a2024acebefc9352b82b83c08ffa630c93f80f6ceaa84526fa12",
+    "apps/api/src/alert-query-service.ts": "54a37740e035a011f33501a5b62ce6accace8942e9930d73b2d4b233a38f4036",
+    "apps/api/src/closing-line-recovery-service.test.ts": "13e5bd62aec84b049fece82dea9f9b5a052d2bd9da687f77521121641390d147",
+    "apps/api/src/closing-line-recovery-service.ts": "6dbcf218c16292a1a098344d86cd7cc4602991e82c665fbba5130695fe2c9845",
+    "apps/api/src/clv-feedback.test.ts": "cd22bf2a6ca06a4b184303e220c76d75b0c8554bbb5f756051ade6779a2f1c1b",
+    "apps/api/src/clv-feedback.ts": "7fbf69d750bf8c4358bd9d913af447400366b0f06d3953f6be85dc5877cdb983",
+    "apps/api/src/clv-service.test.ts": "3df09d07a69c5255e2ed838a360c8c9f1de2edfb0009cdcf0e3b77846e9ce7a3",
+    "apps/api/src/clv-service.ts": "26e9d0f36dbe074bc6f03d60b12bfd81d13087378cc6d8dfc62ce7f27083fbb3",
+    "apps/api/src/index.ts": "c462bf02ae1bf0aaa3dfb66465ac3ecc2a7fc456c61fdb5dc0756c3f3c3897d8",
+    "apps/api/src/market-universe-materializer.test.ts": "16036b810cb858dd767475e40401af8485f98389200133340e1a68b82b23cb85",
+    "apps/api/src/market-universe-materializer.ts": "cabd7f1cea66ff68e590bbdc3864ba9e1d00015749c0ab338a9d72aab9f1cb16",
+    "apps/api/src/model-performance-service.test.ts": "98122a8be6c4c463c8e1d337b6a5c57e9e195f658d7dc0897630578bc70ea87c",
+    "apps/api/src/model-performance-service.ts": "4a29d9dab8faa4832d357c525f8d6d2e11c438f660b6792426263160f896f091",
+    "apps/api/src/promotion-edge-integration.test.ts": "5ce4da0d456a40d4b12743218142f89018813c34d2ca72b980b7cadec8af0b3b",
+    "apps/api/src/server.test.ts": "a44abfcf23595b3a22947feb951caa82ed7c72fe030e946bce1d1cc9d58629a3",
+    "apps/api/src/settlement-service.test.ts": "e63d0f4c9c4b1547e73eb86e83a62b0ad431359cf1e7cf679c30f3b2e97ff136",
+    "apps/api/src/settlement-service.ts": "addf77fbca2c1a3d3a3e5c323c50ba19ae80565439abc62b87cb5564247a1609",
+    "apps/api/src/t1-proof-utv2-1137-settlement-corrections.test.ts": "7b2345730a725972d38d495a38ebd985bc423b1535b2ca14e718eb269d547e97",
+    "apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts": "39c526c278d30f61376329ed73b9e8670a150a1519cd7e82699b5ad4d2c01a06",
+    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts": "87ad07c595602c396b952e6cd711c527b8c7a764e572cfdaf18ddda9fcbe8b7b",
+    "apps/command-center/src/lib/data/analytics.test.ts": "0e9584f63a3e73f7ecb1daf1b512f8df0e2a2245efb06ebb6eb14ad68b9d19a9",
+    "apps/command-center/src/lib/data/analytics.ts": "43080474de2332e2e898ae6588a6a8545aa267f457e40fbd2d51bdbf848b0e94",
+    "apps/ingestor/src/ingest-league.ts": "79af7278f1d4f7ee1b2f51e5c74a7c58e6dc445e832f4c38d6e75b537217eb2d",
+    "apps/ingestor/src/ingestor.test.ts": "3b051314bbe5ee007ae5d8c27271d22b72235057e90883e899f0e5246c57a3a7",
+    "apps/ingestor/src/odds-history-schedule.test.ts": "d6bf0daf641d5d770faeabe4fb48850ee966dd35bff30fd92aaf6f906347d50e",
+    "docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md": "2e243d1d39457fc120333f1beff4011c44276aa97225d159e5906c810ffd540a",
+    "package.json": "2ea06269a59c4574902833d4b923733e881fba355f5ee12ca500650f5416e36d",
+    "packages/db/src/closing-price.ts": "421e06e5bbad392cef686e63a6cba87254dbaae5cd688a5571ac248941cd5f4c",
+    "packages/db/src/market-universe-repository.ts": "65362951f17f393b0844eaa073716622b71c9e232e6f24a64ee846ee128d53c2",
+    "packages/db/src/provider-offer-repository.test.ts": "256738b5b4092920aebfd076243f4bbfd31d146c9cae5b2528232376d9908eac",
+    "packages/db/src/repositories.ts": "aaf565fe46772575bc25c8859bd93f88a68a91152b1fc98d2605c076569b27e6",
+    "packages/db/src/runtime-repositories.ts": "da996c7ed053ccbef77c5bb9f4aa22ae473e4b05fa5e3969422dabccc25408a9",
+    "scripts/ops/closing-price-rebuild.ts": "001037419942cc7b124ffa67e88e5dd6a8e52e0acf5ae456748b85f078fa8e79"
+  },
+  "static_proof": {
+    "status": "RUNS_IN_PR_CI",
+    "head_sha": "096b4752d0b71a3c35d4f719bf407da4b6b5493f",
+    "command": "pnpm verify",
+    "ci_verify": {
+      "run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50445775975",
+      "job": 155655168161,
+      "conclusion": "success"
+    },
+    "note": "pnpm verify, pnpm test and pnpm test:db were not run on the laptop (barred there). The static stages before pnpm test, ESLint and the focused tests passed on the same tree, with no local.env. Local runs used the tree of H1b 564f7d55ea095795935b74e3c9110e8d5b6ba1c1; the verified source commit differs from it only by this proof folder and the 11 files of the merged order WORK-2026121893, none of them this lane's or imported by these tests.",
+    "focused_tests": [
+      {
+        "suite": "apps/api/src/closing-line-recovery-service.test.ts",
+        "tests": 16,
+        "pass": 16,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/api/src/clv-service.test.ts",
+        "tests": 86,
+        "pass": 86,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/api/src/settlement-service.test.ts",
+        "tests": 49,
+        "pass": 49,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/api/src/clv-feedback.test.ts",
+        "tests": 16,
+        "pass": 16,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/ingestor/src/ingestor.test.ts",
+        "tests": 129,
+        "pass": 129,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "packages/db/src/provider-offer-repository.test.ts",
+        "tests": 24,
+        "pass": 24,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/api/src/market-universe-materializer.test.ts",
+        "tests": 16,
+        "pass": 16,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/api/src/alert-query-service.test.ts",
+        "tests": 7,
+        "pass": 7,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/api/src/model-performance-service.test.ts",
+        "tests": 13,
+        "pass": 13,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/api/src/promotion-edge-integration.test.ts",
+        "tests": 116,
+        "pass": 116,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/ingestor/src/odds-history-schedule.test.ts",
+        "tests": 40,
+        "pass": 40,
+        "fail": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "apps/command-center/src/lib/data/analytics.test.ts",
+        "tests": 30,
+        "pass": 30,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "mutation": {
+      "rules_broken": 16,
+      "caught": 16,
+      "baseline": "167 tests, 167 pass",
+      "notes": [
+        "AC7b's first try changed only the market_universe lookup and was not caught; changing all three start reads is caught",
+        "AC5's finish condition was not caught on 8ee3be8bf; the test added in 564f7d55e catches it"
+      ],
+      "not_run": [
+        "AC2: its only test is in the real-database suite, barred on the laptop"
+      ]
+    }
+  },
+  "runtime_proof": {
+    "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
+    "queries": [
+      {
+        "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
+        "query": "every live suite in the fresh-install and upgrade jobs"
+      },
+      {
+        "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
+        "query": "EXPLAIN ANALYZE of the four AC10 searches, with and without idx_provider_offer_history_event_snapshot"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
+        "table": "provider_offer_history",
+        "filter": "AC10 evening partition p20261224, fresh leg",
+        "count": 662400,
+        "source": "AC10 report, eveningRows"
+      },
+      {
+        "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
+        "table": "provider_offer_history",
+        "filter": "AC10 evening partition p20261224, upgrade leg",
+        "count": 662400,
+        "source": "AC10 report, eveningRows"
+      }
+    ],
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50445775975",
+      "event": "pull_request",
+      "head_sha": "096b4752d0b71a3c35d4f719bf407da4b6b5493f",
+      "job": [
+        "Fresh install + live suites",
+        "Upgrade from production schema + live suites"
+      ],
+      "all_suites": {
+        "fresh": "38 suites, 327 tests, all pass, none skipped",
+        "upgrade": "38 suites, 327 tests, all pass, none skipped"
+      },
+      "closing_price_suite": {
+        "fresh": "8 tests, 8 pass",
+        "upgrade": "8 tests, 8 pass"
+      }
+    },
+    "ac10": {
+      "fresh": {
+        "latePassDayMs": 12850,
+        "recoveryEveningMs": 7014,
+        "postponedRecoveryMs": 2002,
+        "dailyPartitionsSpanned": 45
+      },
+      "upgrade": {
+        "latePassDayMs": 10738,
+        "recoveryEveningMs": 6264,
+        "postponedRecoveryMs": 2435,
+        "dailyPartitionsSpanned": 45
+      }
+    },
+    "hosted_staging": "NOT RUN. Runs on main after the merge.",
+    "test_db": {
+      "command": "pnpm test:db",
+      "status": "RUNS_IN_PR_CI",
+      "target": "disposable database"
+    }
+  },
+  "generated_at": "2026-12-19T05:12:48.000Z"
+}

@@ -321,6 +321,7 @@ async function seedAlertAgentSettlement(
     settledAt: input.settledAt,
     payload: {
       clvPercent: input.clvPercent,
+      closeTrusted: true,
     },
   });
 }
