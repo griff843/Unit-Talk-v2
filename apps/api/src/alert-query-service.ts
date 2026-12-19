@@ -5,6 +5,7 @@ import {
   loadAlertAgentConfig,
   type AlertAgentConfig,
 } from './alert-agent-service.js';
+import { readTrustedClvPercent } from '@unit-talk/db';
 import type {
   AlertDetectionRepository,
   AuditLogRepository,
@@ -334,9 +335,7 @@ function summarizeBySport(
 }
 
 function readClvPercent(settlement: SettlementRecord) {
-  const payload = asRecord(settlement.payload);
-  const raw = payload.clvPercent;
-  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+  return readTrustedClvPercent(settlement.payload);
 }
 
 function readSportFromMetadata(metadata: unknown) {

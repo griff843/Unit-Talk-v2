@@ -329,7 +329,7 @@ test('T1 Proof 5 — model-performance report counts the correction, completing 
     evidenceRef: `ref-${RUN_ID}-mp-original`,
     settledBy: `test-${RUN_ID}`,
     settledAt: now,
-    payload: { testRun: RUN_ID, clvPercent: 2.5 },
+    payload: { testRun: RUN_ID, clvPercent: 2.5, closeTrusted: true },
   });
   const correction = await repositories.settlements.record({
     pickId,
@@ -341,7 +341,7 @@ test('T1 Proof 5 — model-performance report counts the correction, completing 
     settledBy: `test-${RUN_ID}`,
     settledAt: now,
     correctsId: original.id,
-    payload: { testRun: RUN_ID, correction: true, clvPercent: -1 },
+    payload: { testRun: RUN_ID, correction: true, clvPercent: -1, closeTrusted: true },
   });
 
   const pick = await repositories.picks.findPickById(pickId);

@@ -4,6 +4,7 @@ import {
   resolveEffectiveSettlement,
   type SettlementInput,
 } from '../../../../../packages/domain/dist/outcomes/settlement-downstream.js';
+import { readTrustedClvPercent } from '../../../../../packages/db/dist/closing-price.js';
 
 import { getDataClient, isTestFixturePick } from './client';
 import { applyPickPopulation, resolveGovernedPick } from '../governed-population';
@@ -270,7 +271,7 @@ export function computeStats(rows: Row[]): Stats {
     else if (result === 'push') pushes++;
 
     const payload = asRecord(row['payload']);
-    const clv = asNumber(payload['clvPercent']);
+    const clv = readTrustedClvPercent(payload);
     if (clv !== null) { clvSum += clv; clvCount++; }
 
     const score = asNumber(row['promotion_score']);
@@ -632,7 +633,7 @@ export async function getLeaderboard(days: number): Promise<LeaderboardResult> {
     // so it produces no leaderboard row at all -- it is not filed under a made-up
     // name derived from its intake `source`. Track Only picks are internal
     // evidence and are excluded from this published board.
-    const capperMap = new Map<string, { rows: Row[]; clvSum: number; clvCount: number }>();
+    const capperMap = new Map<string, { rows: Row[] }>();
 
     for (const sr of settlementRows) {
       const pickId = asString(sr['pick_id']) ?? '';
@@ -644,23 +645,19 @@ export async function getLeaderboard(days: number): Promise<LeaderboardResult> {
       if (isTrackOnlyPick(pick)) continue;
       const capperId = resolveCapperId(pick);
       if (capperId === null) continue;
-      const payload = asRecord(sr['payload']);
-      const clv = asNumber(payload['clvPercent']);
 
       if (!capperMap.has(capperId)) {
-        capperMap.set(capperId, { rows: [], clvSum: 0, clvCount: 0 });
+        capperMap.set(capperId, { rows: [] });
       }
       const entry = capperMap.get(capperId)!;
       // Carry the pick's real price and stake onto the settlement row so the
       // board's ROI is units-weighted rather than a flat -110 assumption.
       entry.rows.push({ ...sr, odds: asNumber(pick['odds']), stake_units: asNumber(pick['stake_units']) });
-      if (clv !== null) { entry.clvSum += clv; entry.clvCount++; }
     }
 
     const result: LeaderboardRow[] = [];
     for (const [capper, entry] of capperMap.entries()) {
       const stats = computeStats(entry.rows);
-      const avgClvPct = entry.clvCount > 0 ? entry.clvSum / entry.clvCount : null;
       result.push({
         capper,
         total: stats.total,
@@ -672,7 +669,7 @@ export async function getLeaderboard(days: number): Promise<LeaderboardResult> {
         unitsStaked: stats.unitsStaked,
         unitsNet: stats.unitsNet,
         unpriced: stats.unpriced,
-        avgClvPct,
+        avgClvPct: stats.avgClvPct,
       });
     }
 

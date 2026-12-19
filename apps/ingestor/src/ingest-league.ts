@@ -744,38 +744,7 @@ export async function ingestLeague(
         };
       }
 
-      const startedEvents =
-        await repositories.events.listStartedBySnapshot(snapshotAt);
-      const closingCandidates = new Map<
-        string,
-        { providerEventId: string; commenceTime: string }
-      >();
-      for (const event of fetched.events) {
-        if (typeof event.startsAt === 'string' && event.startsAt.length > 0) {
-          closingCandidates.set(event.providerEventId, {
-            providerEventId: event.providerEventId,
-            commenceTime: event.startsAt,
-          });
-        }
-      }
-      for (const event of startedEvents) {
-        if (!event.external_id) {
-          continue;
-        }
-        const commenceTime = event.metadata?.starts_at;
-        if (typeof commenceTime !== 'string' || commenceTime.length === 0) {
-          continue;
-        }
-        closingCandidates.set(event.external_id, {
-          providerEventId: event.external_id,
-          commenceTime,
-        });
-      }
-      await repositories.providerOffers.markClosingLines(
-        [...closingCandidates.values()],
-        snapshotAt,
-        { includeBookmakerKey: true },
-      );
+      // WORK-2026121554: closing marks are written only by the API's closing recovery.
       skippedCount = pairedCount - normalized.length;
     }
     const emptyResults = {

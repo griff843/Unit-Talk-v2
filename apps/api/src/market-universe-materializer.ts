@@ -19,7 +19,6 @@
  * - shadow_mode is NOT set false in Phase 2
  */
 
-import { compareClosingOffers, isAmericanPrice } from '@unit-talk/db';
 import { americanToImplied, applyDevig } from '@unit-talk/domain';
 import type {
   EventRepository,
@@ -34,8 +33,7 @@ import type {
 const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
 
 // How far back to look for provider_offers rows per run.
-// 72h ensures closing-line offers (marked after game start) are picked up even when
-// there is a multi-day gap between the ingest cycle and the materializer run.
+// 72h covers a multi-day gap between the ingest cycle and the materializer run.
 const DEFAULT_LOOKBACK_HOURS = 72;
 
 // Max rows to process per run as a safety cap
@@ -97,31 +95,10 @@ export class MarketUniverseMaterializer {
       return { upserted: 0, errors: 1, durationMs: Date.now() - startMs };
     }
 
-    // Fetch closing offers separately — they carry pre-commence timestamps so they
-    // sort behind live offers and get cut by the listRecentOffers row cap. Merge by
-    // id to deduplicate rows that appear in both result sets.
-    let closingOffers: typeof offers = [];
-    try {
-      closingOffers = await this.repos.providerOffers.listClosingOffers(since);
-    } catch (err) {
-      logger?.error?.(
-        JSON.stringify({
-          service: 'market-universe-materializer',
-          event: 'fetch_closing_offers_failed',
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
-      // Fail loudly — CLV settlement must not proceed with silently missing closing data.
-      throw err;
-    }
-
+    // Closing values are written only by closing recovery (WORK-2026121554), so closing rows
+    // are no longer read here.
     const offerById = new Map<string, (typeof offers)[0]>();
     for (const o of offers) {
-      if (typeof o.id === 'string' && o.id.length > 0) {
-        offerById.set(o.id, o);
-      }
-    }
-    for (const o of closingOffers) {
       if (typeof o.id === 'string' && o.id.length > 0) {
         offerById.set(o.id, o);
       }
@@ -195,11 +172,10 @@ export class MarketUniverseMaterializer {
       }
     }
 
-    // Group offers by natural key to find opening, closing, and current (latest) per group
+    // Group offers by natural key to find opening and current (latest) per group
     type NaturalKey = string;
     interface GroupedOffers {
       opening: MaterializableOffer | null;  // earliest is_opening=true by snapshot_at ASC
-      closing: MaterializableOffer | null;  // earliest complete closing row, see isEarlierClosing
       latest: MaterializableOffer;          // most recent snapshot_at
     }
 
@@ -217,7 +193,6 @@ export class MarketUniverseMaterializer {
       if (!existing) {
         groups.set(k, {
           opening: offer.is_opening ? offer : null,
-          closing: isEarlierClosing(offer, null) ? offer : null,
           latest: offer,
         });
       } else {
@@ -226,9 +201,6 @@ export class MarketUniverseMaterializer {
           if (!existing.opening || offer.snapshot_at < existing.opening.snapshot_at) {
             existing.opening = offer;
           }
-        }
-        if (isEarlierClosing(offer, existing.closing)) {
-          existing.closing = offer;
         }
         // Track latest: most recent snapshot_at
         if (offer.snapshot_at > existing.latest.snapshot_at) {
@@ -245,7 +217,7 @@ export class MarketUniverseMaterializer {
 
     for (const [, group] of groups) {
       try {
-        const { opening, closing, latest } = group;
+        const { opening, latest } = group;
 
         // Compute fair probabilities from the latest snapshot's odds
         // Null on failure — not a hard error (contract §4)
@@ -313,10 +285,10 @@ export class MarketUniverseMaterializer {
           opening_over_odds: opening?.over_odds ?? null,
           opening_under_odds: opening?.under_odds ?? null,
 
-          // Closing values: all three from one row of one book, or none (WORK-2026121528)
-          closing_line: closing?.line ?? null,
-          closing_over_odds: closing?.over_odds ?? null,
-          closing_under_odds: closing?.under_odds ?? null,
+          // Ignored by upsertMarketUniverse: only closing recovery writes these (WORK-2026121554)
+          closing_line: null,
+          closing_over_odds: null,
+          closing_under_odds: null,
 
           // Devigged fair probabilities
           fair_over_prob,
@@ -368,7 +340,6 @@ export class MarketUniverseMaterializer {
         service: 'market-universe-materializer',
         event: 'run.completed',
         recentOffersRead: offers.length,
-        closingOffersRead: closingOffers.length,
         totalOffersProcessed: allOffers.length,
         uniqueMarkets: groups.size,
         upserted: upsertBatch.length,
@@ -384,28 +355,6 @@ export class MarketUniverseMaterializer {
       durationMs,
     };
   }
-}
-
-/**
- * Whether this row replaces the closing row found so far.
- *
- * Only a row with a line and both prices counts. `market_universe` keeps each closing value
- * once it is set, so an incomplete row would be filled up later with another book's price.
- * All books of one poll share a time: compareClosingOffers then picks the same row whatever
- * order the database returns them in.
- */
-function isEarlierClosing(offer: MaterializableOffer, best: MaterializableOffer | null): boolean {
-  if (
-    !offer.is_closing ||
-    offer.line === null ||
-    !isAmericanPrice(offer.over_odds) ||
-    !isAmericanPrice(offer.under_odds)
-  ) {
-    return false;
-  }
-  if (best === null) return true;
-  const earlier = Date.parse(offer.snapshot_at) - Date.parse(best.snapshot_at);
-  return earlier < 0 || (earlier === 0 && compareClosingOffers(offer, best) < 0);
 }
 
 /**

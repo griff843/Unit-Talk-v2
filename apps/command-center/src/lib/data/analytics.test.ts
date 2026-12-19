@@ -151,7 +151,7 @@ test('computeStats reports an empty cohort as null ROI', () => {
 });
 
 test('CLV sample counts only observations with a recorded value', () => {
-  const stats = computeStats([{ result: 'win', payload: { clvPercent: 2 } }, { result: 'loss', payload: {} }]);
+  const stats = computeStats([{ result: 'win', payload: { clvPercent: 2, closeTrusted: true } }, { result: 'loss', payload: {} }, { result: 'loss', payload: { clvPercent: 9 } }]);
   assert.equal(stats.avgClvPct, 2);
   assert.equal(stats.clvSampleSize, 1);
 });
