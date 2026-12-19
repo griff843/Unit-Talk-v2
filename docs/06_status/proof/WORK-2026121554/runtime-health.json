@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121554",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "564f7d55ea095795935b74e3c9110e8d5b6ba1c1",
+  "scope_note": "No running production or staging service was measured. Nothing was deployed.",
+  "measured_on": {
+    "target": "disposable database on the GitHub runner (loopback, run 50434639948), not staging or production",
+    "fresh": "38 suites, 327 tests, all pass, none skipped",
+    "upgrade": "38 suites, 327 tests, all pass, none skipped",
+    "ac10_fresh_ms": {
+      "late_pass_day": 7822,
+      "recovery_evening": 4620,
+      "postponed_recovery": 1757
+    },
+    "ac10_upgrade_ms": {
+      "late_pass_day": 9439,
+      "recovery_evening": 4929,
+      "postponed_recovery": 2016
+    }
+  },
+  "containment": {
+    "migrations_added": 0,
+    "deploy_dispatched": false,
+    "sgo_calls_made": 0,
+    "delivery_settings_changed": false,
+    "secrets_read_or_set": 0
+  },
+  "not_measured": [
+    "hosted staging",
+    "production",
+    "speed on real data volumes outside the disposable database"
+  ]
+}
