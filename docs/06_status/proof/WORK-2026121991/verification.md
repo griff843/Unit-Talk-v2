@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121991
 
-MERGE_SHA: pending merge
+MERGE_SHA: 041b38a91c91e1b4fe94cd57d40027e0a2026aca
 
 Issue: WORK-2026121991
 Tier: T2
@@ -63,5 +63,5 @@ The hosted advisory tested Home and failed while reporting its result. It provid
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `041b38a91c91e1b4fe94cd57d40027e0a2026aca`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1985

@@ -19,5 +19,5 @@ The governed update incorporated #1983 and its lane closure at 9d6826c8c. The se
 ## SHA Binding
 
 Execution SHA: fb4ad63bf7c118feaa2131bef953cf6269eada01
-Merge SHA: pending merge
+Merge SHA: 041b38a91c91e1b4fe94cd57d40027e0a2026aca
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1985

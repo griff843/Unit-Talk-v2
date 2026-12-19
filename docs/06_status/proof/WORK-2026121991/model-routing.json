@@ -25,5 +25,11 @@
     "pr_number": 1985,
     "head_sha": "07fa960deeae6d2bb24ff3e6be106eabaf9bbb12"
   },
-  "generated_at": "2026-12-19T06:51:05.585Z"
+  "generated_at": "2026-12-19T06:51:05.585Z",
+  "closeout_binding": {
+    "sha_type": "merge_sha",
+    "merge_sha": "041b38a91c91e1b4fe94cd57d40027e0a2026aca",
+    "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1985",
+    "bound_at": "2026-12-19T13:58:25.005Z"
+  }
 }
