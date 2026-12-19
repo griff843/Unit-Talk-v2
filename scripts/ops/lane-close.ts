@@ -39,6 +39,10 @@ import {
   MERGE_LOCK_PATH,
   reclaimMergeLock,
   releaseMergeLock,
+  matchesMergeAcquisition,
+  recordMergeLockReleaseIdentity,
+  readMergeLockReleaseIdentity,
+  type MergeLock,
   requireMergeLockHeld,
   type MergeLockResult,
 } from './merge-mutex.js';
@@ -119,6 +123,7 @@ export interface RepairMergedPrInfo {
 
 export interface RepairMergedManifestResult {
   ok: boolean;
+  warnings?: string[];
   code: CloseoutFailureCode | 'already_closed' | 'already_repaired' | 'repaired';
   outcome: CloseoutOutcome | 'already_repaired' | 'repaired';
   manifest: LaneManifest;
@@ -414,6 +419,7 @@ export function releaseCloseoutLocks(
      * coordination state concurrently.
      */
     preserveMergeLock?: boolean;
+    expectedMergeLock?: MergeLock;
   } = {},
 ): { warnings: string[] } {
   const warnings: string[] = [];
@@ -439,9 +445,10 @@ export function releaseCloseoutLocks(
   const mergeLock = releaseMergeLock({
     issue_id: issueId,
     branch,
+    expected: options.expectedMergeLock ?? readMergeLockReleaseIdentity(issueId, branch, { lockPath: options.mergeLockPath ?? controlMergeLockPath() }),
   }, { lockPath: options.mergeLockPath ?? controlMergeLockPath() });
-  // `merge_lock_owner_mismatch` means the live lock belongs to a DIFFERENT
-  // lane. There is nothing of ours to release, and releasing it anyway would
+  // An absent or mismatched identity proves no ownership of this acquisition.
+  // There is nothing of ours to release, and releasing it anyway would
   // steal another lane's serialization slot -- so it is neither an error nor
   // an action, just a warning (UTV2-1613). Throwing here used to make an
   // otherwise-successful closeout fail *after* the manifest was already
@@ -449,13 +456,16 @@ export function releaseCloseoutLocks(
   if (
     !mergeLock.ok &&
     mergeLock.code !== 'merge_lock_missing' &&
-    mergeLock.code !== 'merge_lock_owner_mismatch'
+    mergeLock.code !== 'merge_lock_owner_mismatch' &&
+    mergeLock.code !== 'merge_lock_identity_required'
   ) {
     throw new Error(`Failed to release merge lock: ${mergeLock.code} ${mergeLock.message}`);
   }
   if (!mergeLock.ok) {
     warnings.push(
-      mergeLock.code === 'merge_lock_owner_mismatch'
+      mergeLock.code === 'merge_lock_identity_required'
+        ? `merge lock acquisition identity missing; left untouched: ${mergeLock.message}`
+        : mergeLock.code === 'merge_lock_owner_mismatch'
         ? `merge lock is held by another lane; left untouched: ${mergeLock.message}`
         : `merge lock already released or missing: ${mergeLock.message}`,
     );
@@ -659,6 +669,8 @@ export function repairMergedLaneManifest(
     leaseRegistryDir?: string;
     mergeLockPath?: string;
     releaseLocksIfAlreadyDone?: boolean;
+    expectedMergeLock?: MergeLock;
+    preserveMergeLock?: boolean;
     verifyHistoricalPreflight?: boolean;
   } = {},
 ): RepairMergedManifestResult {
@@ -672,16 +684,19 @@ export function repairMergedLaneManifest(
     // cleanup (a test, a future helper, a status check) must never touch the
     // real `.ops/leases`/`.ops/merge-lock.json` state or throw on an
     // unrelated live lock.
-    if (options.releaseLocksIfAlreadyDone) {
-      releaseCloseoutLocks(manifest.issue_id, manifest.branch, {
+    const cleanup = options.releaseLocksIfAlreadyDone
+      ? releaseCloseoutLocks(manifest.issue_id, manifest.branch, {
         leaseRegistryDir: options.leaseRegistryDir,
         mergeLockPath: options.mergeLockPath,
-      });
-    }
+        expectedMergeLock: options.expectedMergeLock,
+        preserveMergeLock: options.preserveMergeLock,
+      })
+      : { warnings: [] };
 
     return {
       ok: true,
       code: 'already_closed',
+      warnings: cleanup.warnings,
       outcome: 'already_closed',
       manifest,
       artifact_path: null,
@@ -1705,9 +1720,21 @@ export function ensureCloseoutMergeLock(
     mergeLockPath?: string;
     now?: Date;
     cwd?: string;
+    recordReleaseIdentity?: boolean;
   } = {},
 ): CloseoutMergeLockResult {
   const mergeLockPath = options.mergeLockPath ?? controlMergeLockPath();
+  const record = (result: CloseoutMergeLockResult): CloseoutMergeLockResult => {
+    if (result.ok && options.recordReleaseIdentity) {
+      try {
+        recordMergeLockReleaseIdentity(result.lock, { lockPath: mergeLockPath });
+      } catch (error) {
+        releaseSelfAcquiredMergeLock(result, manifest, { mergeLockPath });
+        throw error;
+      }
+    }
+    return result;
+  };
   const held = requireMergeLockHeld(
     {
       issue_id: manifest.issue_id,
@@ -1716,9 +1743,20 @@ export function ensureCloseoutMergeLock(
     },
     { lockPath: mergeLockPath, now: options.now },
   );
-  if (held.ok || !options.acquireLock) {
-    return held;
+  if (held.ok && options.recordReleaseIdentity) {
+    // A matching issue and branch alone never authorize a new workflow attempt
+    // to adopt a mutex. Only the attempt that recorded this acquisition can resume.
+    const receipt = readMergeLockReleaseIdentity(manifest.issue_id, manifest.branch, { lockPath: mergeLockPath });
+    if (!receipt || !matchesMergeAcquisition(held.lock, receipt)) {
+      return {
+        ok: false,
+        code: receipt ? 'merge_lock_owner_mismatch' : 'merge_lock_identity_required',
+        message: 'Existing merge lock does not belong to this workflow attempt',
+        lock_path: held.lock_path,
+      };
+    }
   }
+  if (held.ok || !options.acquireLock) return held;
 
   const lockInput = {
     issue_id: manifest.issue_id,
@@ -1738,7 +1776,7 @@ export function ensureCloseoutMergeLock(
       now: options.now,
     });
     if (reclaimed.ok) {
-      return reclaimed;
+      return record(reclaimed);
     }
     return {
       ok: false,
@@ -1751,10 +1789,10 @@ export function ensureCloseoutMergeLock(
     };
   }
 
-  return acquireMergeLock(lockInput, {
+  return record(acquireMergeLock(lockInput, {
     lockPath: mergeLockPath,
     now: options.now,
-  });
+  }));
 }
 
 /**
@@ -1773,7 +1811,7 @@ export function releaseSelfAcquiredMergeLock(
   if (lock.code !== 'merge_lock_acquired' && lock.code !== 'merge_lock_reclaimed') return;
   try {
     releaseMergeLock(
-      { issue_id: manifest.issue_id, branch: manifest.branch },
+      { issue_id: manifest.issue_id, branch: manifest.branch, expected: lock.lock },
       { lockPath: options.mergeLockPath ?? controlMergeLockPath() },
     );
   } catch {
@@ -1799,9 +1837,10 @@ interface FileSnapshot {
 
 /**
  * Snapshots every local persistence surface changed by trusted repair:
- * manifest, proof, sync registration, lease, and merge mutex. Restoring this
+ * manifest, proof, sync registration, and the lane lease. Restoring this
  * snapshot prevents a failed closeout from leaving only pr_url/commit_sha (or
- * partially rebound proof/cleanup state) persisted.
+ * partially rebound proof/cleanup state) persisted. The shared merge mutex is
+ * released through its owner-checked API, never restored from a snapshot.
  */
 export function createRepairRollbackTransaction(
   issueId: string,
@@ -1818,7 +1857,6 @@ export function createRepairRollbackTransaction(
     snapshotFile(manifestPath),
     snapshotFile(path.join(repoRoot, '.ops', 'sync', `${issueId}.yml`)),
     snapshotFile(leasePathForIssue(issueId, leaseRegistryDir)),
-    snapshotFile(path.join(coordinationRoot, '.ops', path.basename(MERGE_LOCK_PATH))),
   ];
   const proofFiles = snapshotDirectory(proofDir);
   let active = true;
@@ -1891,10 +1929,11 @@ export function completeAlreadyClosedLaneCleanup(
   options: {
     repoRoot?: string;
     preserveMergeLock?: boolean;
+    expectedMergeLock?: MergeLock;
     releaseLocks?: (
       issue: string,
       branch: string,
-      lockOptions?: { preserveMergeLock?: boolean },
+      lockOptions?: { preserveMergeLock?: boolean; expectedMergeLock?: MergeLock },
     ) => { warnings: string[] };
     cleanupWorktree?: (manifest: LaneManifest) => Exclude<LaneWorktreeCleanup, 'not_requested'>;
   } = {},
@@ -1911,7 +1950,7 @@ export function completeAlreadyClosedLaneCleanup(
   const closeoutLocks = (options.releaseLocks ?? releaseCloseoutLocks)(
     manifest.issue_id,
     manifest.branch,
-    { preserveMergeLock: options.preserveMergeLock },
+    { preserveMergeLock: options.preserveMergeLock, expectedMergeLock: options.expectedMergeLock },
   );
   const worktreeCleanup = (options.cleanupWorktree ?? cleanupClosedLaneWorktree)(manifest);
 
@@ -2103,11 +2142,12 @@ export async function completeSuccessfulLaneClose(
      * behavior.
      */
     preserveMergeLock?: boolean;
+    expectedMergeLock?: MergeLock;
     beginLeaseRelease?: (issue: string) => TerminalLeaseReleaseTransaction;
     releaseLocks?: (
       issue: string,
       branch: string,
-      lockOptions?: { preserveMergeLock?: boolean },
+      lockOptions?: { preserveMergeLock?: boolean; expectedMergeLock?: MergeLock },
     ) => { warnings: string[] };
     cleanupWorktree?: (manifest: LaneManifest) => Exclude<LaneWorktreeCleanup, 'not_requested'>;
   } = {},
@@ -2186,10 +2226,12 @@ export async function completeSuccessfulLaneClose(
   const closeoutLocks = options.releaseLocks
     ? options.releaseLocks(issueId, manifestBeforeClose.branch, {
         preserveMergeLock: options.preserveMergeLock,
+        expectedMergeLock: options.expectedMergeLock,
       })
     : releaseCloseoutLocks(issueId, manifestBeforeClose.branch, {
         leaseAlreadyReleased: true,
         preserveMergeLock: options.preserveMergeLock,
+        expectedMergeLock: options.expectedMergeLock,
       });
 
   // Worktree removal is deliberately last: every earlier fallible local
@@ -2471,20 +2513,13 @@ async function main(): Promise<void> {
       validatedPr = validation.pr;
     }
 
-    // Snapshot before auto-acquiring the merge mutex. If any later repair step
-    // fails, rollback must restore the caller's pre-invocation coordination
-    // state rather than preserve a mutex acquired only for this failed run.
-    if (repairMerged) {
-      transaction = createRepairRollbackTransaction(issueId);
-    }
 
     const lock = ensureCloseoutMergeLock(manifest, {
       acquireLock: !bools.has('no-acquire-lock'),
+      recordReleaseIdentity: trustedPostMerge,
     });
     heldLock = lock;
     if (!lock.ok) {
-      transaction?.rollback();
-      transaction = null;
       heldLock = null;
       emitJson({
         ok: false,
@@ -2497,6 +2532,12 @@ async function main(): Promise<void> {
         merge_lock: lock,
       });
       process.exit(1);
+    }
+
+    // Snapshot lane files before repair. A failed run releases only its own
+    // merge mutex through abandonSelfAcquiredLock.
+    if (repairMerged) {
+      transaction = createRepairRollbackTransaction(issueId);
     }
 
     if (!repairMerged) {
@@ -2519,6 +2560,8 @@ async function main(): Promise<void> {
     if (repairMerged) {
       const repair = repairMergedLaneManifest(manifest, {
         releaseLocksIfAlreadyDone: !validatedPr,
+        expectedMergeLock: lock.code === 'merge_lock_held' ? undefined : lock.lock,
+        preserveMergeLock: retainMergeLock,
         validatedPr,
         verifyHistoricalPreflight: true,
       });
@@ -2539,7 +2582,7 @@ async function main(): Promise<void> {
       if (repair.code === 'already_closed') {
         let cleanup: SuccessfulLaneCloseResult = {
           manifest,
-          warnings: [],
+          warnings: repair.warnings ?? [],
           sync_removed: false,
           worktree_cleanup: 'not_requested',
           issue_completed: false,
@@ -2558,6 +2601,7 @@ async function main(): Promise<void> {
         if (validatedPr) {
           cleanup = completeAlreadyClosedLaneCleanup(manifest, {
             preserveMergeLock: retainMergeLock,
+            expectedMergeLock: lock.code === 'merge_lock_held' ? undefined : lock.lock,
           });
         }
         transaction?.commit();
@@ -2711,6 +2755,7 @@ async function main(): Promise<void> {
         trustedBindingRepair: Boolean(validatedPr),
         trustedPostMergeCloseout: trustedPostMerge,
         preserveMergeLock: retainMergeLock,
+        expectedMergeLock: lock.code === 'merge_lock_held' ? undefined : lock.lock,
       },
     );
     manifest = completion.manifest;

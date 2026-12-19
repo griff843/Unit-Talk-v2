@@ -1459,7 +1459,7 @@ export async function runMergeTrain(
 
   if (input.dry_run) {
     const release = releaseMergeLock(
-      { issue_id: primary.issue_id, branch: primary.branch },
+      { issue_id: primary.issue_id, branch: primary.branch, expected: lock.lock },
       { lockPath: deps.lockPath, now },
     );
     return {
@@ -1535,7 +1535,7 @@ export async function runMergeTrain(
   }
 
   const release = releaseMergeLock(
-    { issue_id: primary.issue_id, branch: primary.branch },
+    { issue_id: primary.issue_id, branch: primary.branch, expected: lock.lock },
     { lockPath: deps.lockPath, now: new Date(now.getTime() + 1) },
   );
 
