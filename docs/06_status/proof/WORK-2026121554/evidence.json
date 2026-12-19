@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1983",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "564f7d55ea095795935b74e3c9110e8d5b6ba1c1",
+    "verified_source_sha": "096b4752d0b71a3c35d4f719bf407da4b6b5493f",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -55,14 +55,14 @@
   },
   "static_proof": {
     "status": "RUNS_IN_PR_CI",
-    "head_sha": "564f7d55ea095795935b74e3c9110e8d5b6ba1c1",
+    "head_sha": "096b4752d0b71a3c35d4f719bf407da4b6b5493f",
     "command": "pnpm verify",
     "ci_verify": {
-      "run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50434639948",
-      "job": 155618571061,
+      "run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50445775975",
+      "job": 155655168161,
       "conclusion": "success"
     },
-    "note": "pnpm verify, pnpm test and pnpm test:db were not run on the laptop (barred there). The static stages before pnpm test, ESLint and the focused tests passed on the same tree, with no local.env.",
+    "note": "pnpm verify, pnpm test and pnpm test:db were not run on the laptop (barred there). The static stages before pnpm test, ESLint and the focused tests passed on the same tree, with no local.env. Local runs used the tree of H1b 564f7d55ea095795935b74e3c9110e8d5b6ba1c1; the verified source commit differs from it only by this proof folder and the 11 files of the merged order WORK-2026121893, none of them this lane's or imported by these tests.",
     "focused_tests": [
       {
         "suite": "apps/api/src/closing-line-recovery-service.test.ts",
@@ -163,27 +163,27 @@
     }
   },
   "runtime_proof": {
-    "target": "disposable database on the GitHub runner (loopback, run 50434639948), not staging or production",
+    "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
     "queries": [
       {
-        "target": "disposable database on the GitHub runner (loopback, run 50434639948), not staging or production",
+        "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
         "query": "every live suite in the fresh-install and upgrade jobs"
       },
       {
-        "target": "disposable database on the GitHub runner (loopback, run 50434639948), not staging or production",
+        "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
         "query": "EXPLAIN ANALYZE of the four AC10 searches, with and without idx_provider_offer_history_event_snapshot"
       }
     ],
     "row_counts": [
       {
-        "target": "disposable database on the GitHub runner (loopback, run 50434639948), not staging or production",
+        "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
         "table": "provider_offer_history",
         "filter": "AC10 evening partition p20261224, fresh leg",
         "count": 662400,
         "source": "AC10 report, eveningRows"
       },
       {
-        "target": "disposable database on the GitHub runner (loopback, run 50434639948), not staging or production",
+        "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
         "table": "provider_offer_history",
         "filter": "AC10 evening partition p20261224, upgrade leg",
         "count": 662400,
@@ -191,9 +191,9 @@
       }
     ],
     "ci_run": {
-      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50434639948",
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50445775975",
       "event": "pull_request",
-      "head_sha": "564f7d55ea095795935b74e3c9110e8d5b6ba1c1",
+      "head_sha": "096b4752d0b71a3c35d4f719bf407da4b6b5493f",
       "job": [
         "Fresh install + live suites",
         "Upgrade from production schema + live suites"
@@ -209,15 +209,15 @@
     },
     "ac10": {
       "fresh": {
-        "latePassDayMs": 7822,
-        "recoveryEveningMs": 4620,
-        "postponedRecoveryMs": 1757,
+        "latePassDayMs": 12850,
+        "recoveryEveningMs": 7014,
+        "postponedRecoveryMs": 2002,
         "dailyPartitionsSpanned": 45
       },
       "upgrade": {
-        "latePassDayMs": 9439,
-        "recoveryEveningMs": 4929,
-        "postponedRecoveryMs": 2016,
+        "latePassDayMs": 10738,
+        "recoveryEveningMs": 6264,
+        "postponedRecoveryMs": 2435,
         "dailyPartitionsSpanned": 45
       }
     },
@@ -228,5 +228,5 @@
       "target": "disposable database"
     }
   },
-  "generated_at": "2026-12-19T04:42:56.000Z"
+  "generated_at": "2026-12-19T05:12:48.000Z"
 }

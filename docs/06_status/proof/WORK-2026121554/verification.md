@@ -5,7 +5,7 @@ MERGE_SHA: pending merge
 Issue: WORK-2026121554
 Tier: T1
 result: pass
-Verified source commit: 564f7d55ea095795935b74e3c9110e8d5b6ba1c1
+Verified source commit: 096b4752d0b71a3c35d4f719bf407da4b6b5493f
 Full test suite: NOT RUN on the laptop (barred there); `pnpm verify` runs in PR CI and passed on the verified source commit
 Hosted staging: NOT RUN (AC13's staging half runs on `main` after the merge)
 Deploy: NOT RUN
@@ -36,7 +36,7 @@ Closing prices are now chosen only by recovery, from saved price history, with o
 
 ### Disposable databases on a GitHub runner
 
-Run https://github.com/griff843/Unit-Talk-v2/actions/runs/50434639948 (pull_request, attempt 1) on 564f7d55ea095795935b74e3c9110e8d5b6ba1c1. The databases were on the runner. No staging, no production.
+Run https://github.com/griff843/Unit-Talk-v2/actions/runs/50445775975 (pull_request, attempt 1) on 096b4752d0b71a3c35d4f719bf407da4b6b5493f. The databases were on the runner. No staging, no production.
 
 ```text
 summary-fresh.md:   Suites: 38 · pass 38 · fail 0 (pinned to staging 0) · all-skipped 0 · partly-skipped 0
@@ -56,8 +56,8 @@ ok 5 - real database AC5: the late pass gives the same closes, row for row, as r
 ok 6 - real database AC11: recovery and the late pass at once, two recoveries at once, and two recoveries across a start change
 ok 7 - real database AC11: the materializer's write after recovery, and after the late pass, leaves the close in place
 ok 8 - real database AC10: recovery, the late pass and the postponed case stay fast, and each search reads at most two partitions
-fresh:   # tests 8 # pass 8 # fail 0 # skipped 0 # duration_ms 169678.559157
-upgrade: # tests 8 # pass 8 # fail 0 # skipped 0 # duration_ms 249338.515185
+fresh:   # tests 8 # pass 8 # fail 0 # skipped 0 # duration_ms 297007.677376
+upgrade: # tests 8 # pass 8 # fail 0 # skipped 0 # duration_ms 303709.47217
 ```
 
 ### AC10: times and plans
@@ -67,11 +67,11 @@ From the AC10 report each leg prints into its log.
 ```text
                           fresh        upgrade
 eveningRows               662400       662400
-seedMs                    15922        22042
+seedMs                    36349        23704
 partitionBytes            172253184    180649984
-latePassDayMs             7822         9439
-recoveryEveningMs         4620         4929
-postponedRecoveryMs       1757         2016
+latePassDayMs             12850        10738
+recoveryEveningMs         7014         6264
+postponedRecoveryMs       2002         2435
 savedStartsCompared       2071         2071
 dailyPartitionsSpanned    45           45
 indexes                   idx_provider_offer_history_event_snapshot
@@ -79,17 +79,17 @@ statementLimits           anon 3s, authenticated 8s, authenticator 8s, service_r
 
 Execution Time, with index / without index
 search          fresh                 upgrade               partitions read
-eveningGame     2.902 / 46.292 ms     2.865 / 50.715 ms     p20261224
-postponedOld    0.028 / 0.027 ms      0.029 / 0.028 ms      p20261220
-postponedNew    0.016 / 0.021 ms      0.019 / 0.026 ms      p20270129
-acrossMidnight  0.055 / 0.042 ms      0.041 / 0.044 ms      p20261224 + p20261223
+eveningGame     2.964 / 60.021 ms     3.290 / 67.988 ms     p20261224
+postponedOld    0.022 / 0.027 ms      0.031 / 0.030 ms      p20261220
+postponedNew    0.019 / 0.025 ms      0.053 / 0.030 ms      p20270129
+acrossMidnight  0.053 / 0.047 ms      0.048 / 0.056 ms      p20261224 + p20261223
 ```
 
-Without the index, the evening search reads the whole partition's primary key (fresh: Bitmap Index Scan, rows=95614) to return 2,400 rows. The full plans are in each leg's artifact, `ephemeral-db-proof-{fresh,upgrade}-50434639948-1`, in the closing-price suite's log. These times are from CI's disposable database. Nothing was timed on staging or production.
+Without the index, the evening search reads the whole partition's primary key (fresh: Bitmap Index Scan, rows=95590) to return 2,400 rows. The full plans are in each leg's artifact, `ephemeral-db-proof-{fresh,upgrade}-50445775975-1`, in the closing-price suite's log. These times are from CI's disposable database. On H1b (run 50434639948) the same report gave a late-pass day of 7822 / 9439 ms and an evening recovery of 4620 / 4929 ms: the times vary between runners. Nothing was timed on staging or production.
 
 ### AC12: mutations
 
-Each mutation changes one rule in the product code of a scratch copy whose tree equals 564f7d55ea095795935b74e3c9110e8d5b6ba1c1, then runs the four focused files (`closing-line-recovery-service`, `clv-service`, `settlement-service`, `clv-feedback`), and is restored from `HEAD`. Baseline: `# tests 167 # pass 167 # fail 0`. The tree was clean after the last one.
+Each mutation changes one rule in the product code of a scratch copy whose tree equals H1b, 564f7d55ea095795935b74e3c9110e8d5b6ba1c1, then runs the four focused files (`closing-line-recovery-service`, `clv-service`, `settlement-service`, `clv-feedback`), and is restored from `HEAD`. Baseline: `# tests 167 # pass 167 # fail 0`. The tree was clean after the last one.
 
 ```text
 rule broken                                                     failing tests  one named failing test
@@ -116,9 +116,13 @@ That is 15 lines for 16 mutations: AC7b was run twice.
 
 AC2 has no mutation. Its only test is in the real-database suite, which is barred on the laptop.
 
+### Which tree each local run used
+
+The mutations, focused tests and static stages ran on the tree of 564f7d55ea095795935b74e3c9110e8d5b6ba1c1 (H1b, tree 0eb4b289cae8279e9ff61fcabf60f0ee06fdfa0a). The verified source commit 096b4752d0b71a3c35d4f719bf407da4b6b5493f is a merge-wrapper refresh of the proof commit 5b68b8a7e from `main` be3f05846. Between H1b and it, the only changes outside this proof folder are the 11 files of the merged command-center order WORK-2026121893 (its page, data module, their tests, and its order, lane and proof files). No file of this lane changed, and none of the changed files is imported by the tests above. The sha256 of every one of this lane's 33 files is the same at both commits.
+
 ### Focused tests, lint and type-check
 
-Each file run alone with `npx tsx --test --test-reporter=tap <file>`, in a scratch copy whose tree equals 564f7d55ea095795935b74e3c9110e8d5b6ba1c1 (tree 0eb4b289cae8279e9ff61fcabf60f0ee06fdfa0a), with no `local.env`:
+Each file run alone with `npx tsx --test --test-reporter=tap <file>`, in a scratch copy whose tree equals H1b, 564f7d55ea095795935b74e3c9110e8d5b6ba1c1 (tree 0eb4b289cae8279e9ff61fcabf60f0ee06fdfa0a), with no `local.env`:
 
 ```text
 apps/api/src/closing-line-recovery-service.test.ts   # tests 16  # pass 16  # fail 0  # skipped 0
@@ -139,7 +143,7 @@ The two live-database helper tests the branch changes (`t1-proof-utv2-1137-settl
 
 ### Static stages
 
-The stages of `pnpm verify:static` before `pnpm test`, in a scratch copy whose tree equals 564f7d55ea095795935b74e3c9110e8d5b6ba1c1, with no `local.env`:
+The stages of `pnpm verify:static` before `pnpm test`, in a scratch copy whose tree equals H1b, 564f7d55ea095795935b74e3c9110e8d5b6ba1c1, with no `local.env`:
 
 ```text
 STAGE ci:db-client-boundary = 0      [db-client-boundary] OK: every site is classified and none is reachable from `pnpm test`
@@ -155,7 +159,7 @@ npx eslint apps/api/src/closing-line-recovery-service.test.ts   exit 0
 
 ### Approved singleton and package files
 
-Against `main` at ecdee6df43f89d60a94ff8e074554d1f9f59a06c (the merge base), the diffs of the three approved files hash the same as in the approved patch d2e4fcb79f45ee016d3f6453e4fd8cdfe1256707244b1d46d2f636207ee4f231:
+Against `main` at be3f05846fca7a5130914b5bfb0e6d57ace0248b (the merge base of the verified source commit), the diffs of the three approved files hash the same as in the approved patch d2e4fcb79f45ee016d3f6453e4fd8cdfe1256707244b1d46d2f636207ee4f231:
 
 ```text
 packages/db/src/repositories.ts          93a30f633dfad280   (sha256 of `git diff`, first 16 hex)
@@ -169,13 +173,13 @@ The `package.json` line is the one in the approved addendum f49c161ec2036112ef9e
 
 ## Verification
 
-- `pnpm verify` (verify job 155618571061): **success** on 564f7d55ea095795935b74e3c9110e8d5b6ba1c1, in PR CI run 50434639948.
+- `pnpm verify` (verify job 155655168161): **success** on 096b4752d0b71a3c35d4f719bf407da4b6b5493f, in PR CI run 50445775975.
 - `pnpm verify`, `pnpm test` and `pnpm test:db`: **not run on the laptop.** The full suite is barred there. PR CI runs `pnpm verify` and the disposable-database suites.
-- Run locally, on the same tree: the focused tests, ESLint, and the static stages before `pnpm test`, all above.
+- Run locally, on the H1b tree (see "Which tree each local run used"): the focused tests, ESLint, and the static stages before `pnpm test`, all above.
 
 ## Runtime Verification
 
-On 564f7d55ea095795935b74e3c9110e8d5b6ba1c1: the disposable-database run above, both legs. Nothing was deployed. No staging or production system was read or changed. No SGO call was made.
+On 096b4752d0b71a3c35d4f719bf407da4b6b5493f: the disposable-database run above, both legs. Nothing was deployed. No staging or production system was read or changed. No SGO call was made.
 
 ## Process breaches and disclosures
 

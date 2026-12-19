@@ -3,21 +3,21 @@
   "issue_id": "WORK-2026121554",
   "tier": "T1",
   "lane_type": "runtime",
-  "head_sha": "564f7d55ea095795935b74e3c9110e8d5b6ba1c1",
+  "head_sha": "096b4752d0b71a3c35d4f719bf407da4b6b5493f",
   "scope_note": "No running production or staging service was measured. Nothing was deployed.",
   "measured_on": {
-    "target": "disposable database on the GitHub runner (loopback, run 50434639948), not staging or production",
+    "target": "disposable database on the GitHub runner (loopback, run 50445775975), not staging or production",
     "fresh": "38 suites, 327 tests, all pass, none skipped",
     "upgrade": "38 suites, 327 tests, all pass, none skipped",
     "ac10_fresh_ms": {
-      "late_pass_day": 7822,
-      "recovery_evening": 4620,
-      "postponed_recovery": 1757
+      "late_pass_day": 12850,
+      "recovery_evening": 7014,
+      "postponed_recovery": 2002
     },
     "ac10_upgrade_ms": {
-      "late_pass_day": 9439,
-      "recovery_evening": 4929,
-      "postponed_recovery": 2016
+      "late_pass_day": 10738,
+      "recovery_evening": 6264,
+      "postponed_recovery": 2435
     }
   },
   "containment": {

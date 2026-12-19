@@ -3,9 +3,9 @@
 MERGE_SHA: pending merge
 
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1983
-Verified source commit: 564f7d55ea095795935b74e3c9110e8d5b6ba1c1
+Verified source commit: 096b4752d0b71a3c35d4f719bf407da4b6b5493f
 
-Closing prices are recovered from saved history by one writer, past days can be rebuilt, and an untrusted CLV counts nowhere. Against `main` at ecdee6df43f89d60a94ff8e074554d1f9f59a06c, not counting the order, lane, sync and proof files: 33 files changed, 3373 insertions(+), 969 deletions(-) (`git diff --stat ecdee6df4 564f7d55e -- . ':!docs/06_status' ':!.ops'`).
+Closing prices are recovered from saved history by one writer, past days can be rebuilt, and an untrusted CLV counts nowhere. Against `main` at be3f05846fca7a5130914b5bfb0e6d57ace0248b, not counting the order, lane, sync and proof files: 33 files changed, 3373 insertions(+), 969 deletions(-) (`git diff --stat be3f05846 096b4752d -- . ':!docs/06_status' ':!.ops'`).
 
 | File | Change |
 |---|---|
