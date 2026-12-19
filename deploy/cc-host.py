@@ -99,6 +99,13 @@ class Host:
                    ("networks", "volumes", "api", "schema", "edge", "auth")}],
                    sort_keys=True).encode())
 
+    def instance(self):
+        cid = self.command(*COMPOSE, "ps", "--all", "-q", "command-center")
+        require(cid and len(cid.split()) == 1, "ambiguous CC")
+        status = json.loads(self.command("docker", "inspect", "-f", "{{json .State}}", cid))
+        require(type(status["Running"]) is bool and status["StartedAt"], "unknown CC state")
+        return cid, status["StartedAt"], status["Running"]
+
     def actual(self):
         cid = self.command(*COMPOSE, "ps", "--all", "-q", "command-center")
         require(cid and len(cid.split()) == 1, "ambiguous CC")

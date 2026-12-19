@@ -4,6 +4,7 @@ import json
 import os
 import re
 import tempfile
+import subprocess
 from contextlib import contextmanager
 
 TARGETS = {"official-picks", "best-bets", "game-threads", "strategy-room",
@@ -124,7 +125,9 @@ def transact(host, req, record, current, journal, check):
         require(live["actual"] == prior, "release drift")
         require(req["operation"] == "rollback", "reconcile the split release first")
         require(live["previous"] == target, "rollback not pinned")
-        require(live["inventory"] == host.inventory(), "split baseline changed")
+        # A restart between transactions can change container IDs. The new
+        # approval must name the current inventory, never inherit the old one.
+        record["split_inventory"] = live["inventory"]
     else:
         require(req["operation"] == "deploy", "missing rollback history")
     approval = host.approval()
@@ -172,11 +175,13 @@ def transact(host, req, record, current, journal, check):
     stack_digest = target if rejoining else prior
     host.check_stack_image(stack_digest)
     gate(prior)
-    host.smoke(prior)
+    if not rejoining:
+        host.smoke(prior)
     for image in (prior, target):
         gate(prior)
         host.pin(image)
     gate(prior)
+    prior_instance = host.instance()
     record["outcome"] = "pending"
     write(journal, record)
     try:
@@ -196,7 +201,17 @@ def transact(host, req, record, current, journal, check):
     except Exception as cause:
         record["activation_error"] = type(cause).__name__
         # No blind retry. Unknown digest, isolation or lock means manual reconciliation.
-        if approval["allow_restore"] is True:
+        if isinstance(cause, subprocess.CalledProcessError) and host.actual() == prior:
+            # Compose can fail before touching CC. Do not infer that from
+            # digest alone. Require the same running container and start time.
+            gate(prior)
+            require(prior_instance[2] and host.instance() == prior_instance, "prior instance changed")
+            gate(prior)
+            journal.unlink()
+            raise
+        # Never automatically put a potentially broken split image back
+        # after a rollback. An unverified result stays fenced.
+        if not rejoining and approval["allow_restore"] is True:
             fence(target)
             record["outcome"] = "restoring"
             write(journal, record)

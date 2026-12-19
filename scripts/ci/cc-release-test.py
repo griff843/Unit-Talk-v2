@@ -1,7 +1,7 @@
 """In-memory observer and engine fixture. Nothing in this process may use the network."""
 import json
 import os
-os.umask(0o077)
+import subprocess
 import runpy
 import sys
 from pathlib import Path
@@ -12,6 +12,7 @@ def deny(event, _args):
         raise RuntimeError("external IO in fixture")
 
 
+os.umask(0o077)
 sys.addaudithook(deny)
 adapter = runpy.run_path("deploy/cc-host.py")
 engine = adapter["policy"]
@@ -35,7 +36,8 @@ class Fixture:
             request["sha"] = "d" * 40
         return dict(request=request, compatible=self.case != "incompatible",
                     provenance=True, cc_only=True, allow_restore=self.case != "unauthorized",
-                    inventory="baseline", expires=999 if self.case == "expired" else 9999, longest_interval=310)
+                    inventory="restarted" if self.case == "fresh-restart" and req["operation"] == "rollback" else "baseline",
+                    expires=999 if self.case == "expired" else 9999, longest_interval=310)
 
     def now(self):
         return self.time
@@ -45,7 +47,12 @@ class Fixture:
         if self.case == "cancel":
             raise KeyboardInterrupt()
 
+    def instance(self):
+        return ("other" if self.case == "compose-changed" and self.calls else "id", 1000, True)
+
     def inventory(self):
+        if self.case in {"fresh-restart", "unapproved-restart"} and req["operation"] == "rollback":
+            return "restarted"
         return "drift" if self.case == "drift" and self.calls else "baseline"
 
     def actual(self):
@@ -102,6 +109,10 @@ class Fixture:
     def replace(self, digest):
         assert self.pins[-2:] == [req["prior"], req["target"]]
         self.calls.append(digest)
+        if self.case in {"compose-unchanged", "compose-changed"}:
+            raise subprocess.CalledProcessError(1, "compose")
+        if self.case == "compose-timeout":
+            raise subprocess.TimeoutExpired("compose", 1)
         if self.case == "failed-restore" and digest == before:
             raise RuntimeError("restore failed")
         self.live = digest
@@ -112,6 +123,9 @@ class Fixture:
 
     def smoke(self, digest):
         assert self.live == digest
+        if req["operation"] == "rollback" and (self.case == "bad-target" or
+                (self.case == "unhealthy-split" and digest == after)):
+            raise RuntimeError("unhealthy")
         if self.case in {"smoke", "failed-restore", "unauthorized"} and digest == after:
             raise RuntimeError("unhealthy")
 
@@ -127,6 +141,8 @@ def host_contract(root, case):
 
     def command(*args):
         if args[:2] == ("docker", "inspect"):
+            if "{{json .State}}" in args:
+                return json.dumps(dict(Running=True, StartedAt="origin"))
             if "-f" in args:
                 return "image-id"
             return json.dumps([dict(Id="api-id", Image="api-version", State={"StartedAt": "origin"},
@@ -235,7 +251,7 @@ def exercise(case, root):
         if case == "stacked":
             req.update(id="44-1", prior=after, target="sha256:" + "c" * 64)
             engine["run"](host, req)
-        if case in {"rollback", "wrong-history", "stack-drift"}:
+        if case in {"rollback", "wrong-history", "stack-drift", "unhealthy-split", "fresh-restart", "unapproved-restart", "bad-target"}:
             req.update(operation="rollback", id="43-1", prior=after, target=before)
             if case == "wrong-history":
                 req["target"] = "sha256:" + "d" * 64

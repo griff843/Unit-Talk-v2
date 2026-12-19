@@ -387,3 +387,33 @@ test('recovery checks terminal attempt and host owner without starting a rollbac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('pinned rollback requires current approval and healthy destination even with a broken split', () => {
+  for (const scenario of ['unhealthy-split', 'fresh-restart']) {
+    const run = exercise(scenario);
+    assert.deepEqual(run.calls, ['b', 'a']);
+    assert.equal(run.receipt, 'rejoined');
+    assert.equal(run.pending, false);
+    assert.equal(run.actual, null);
+  }
+  const stale = exercise('unapproved-restart');
+  assert.deepEqual(stale.calls, ['b']);
+  assert.equal(stale.result, 'Hold');
+  const unhealthy = exercise('bad-target');
+  assert.deepEqual(unhealthy.calls, ['b', 'a']);
+  assert.equal(unhealthy.pending, true);
+  assert.equal(unhealthy.receipt, 'unresolved');
+});
+
+test('only a definitive Compose failure with the same running instance can release the marker', () => {
+  for (const scenario of [
+    'compose-unchanged',
+    'compose-changed',
+    'compose-timeout',
+  ]) {
+    const run = exercise(scenario);
+    assert.deepEqual(run.calls, ['b']);
+    assert.equal(run.pending, scenario !== 'compose-unchanged');
+    assert.equal(run.receipt, run.pending ? 'unresolved' : 'refused');
+  }
+});
