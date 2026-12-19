@@ -122,7 +122,7 @@ export function SettlementForm({
   }
 
   function handleSubmit() {
-    if (!selected) return;
+    if (!selected || !attestationComplete || isPending) return;
     const enteredScore = hasSupportedMarketContext && scoresEntered ? `Final score (away-home): ${awayScore.trim()}-${homeScore.trim()}` : '';
     const attestation: OperatorGradingContextInput = {
       outcomeBasis: [outcomeBasis.trim(), enteredScore].filter(Boolean).join(' • '),
@@ -247,6 +247,9 @@ export function SettlementForm({
               {scoreCheck?.result === 'unsupported' && (
                 <p className="text-xs text-amber-300">Score check unavailable: {scoreCheck.reason} The score is still recorded; confirm the result yourself.</p>
               )}
+              {scoreCheck && scoreCheck.result !== 'unsupported' && !scoreMismatch && (
+                <p role="status" className="text-xs text-gray-300">Score check suggests {scoreCheck.result}. Verify against your source.</p>
+              )}
               {scoreMismatch && (
                 <label className="flex flex-col gap-1 text-xs text-amber-300" htmlFor="settle-score-override">
                   The score implies <span className="font-semibold uppercase">{scoreCheck.result}</span>. Explain why you are overriding it.
@@ -355,11 +358,11 @@ export function SettlementForm({
             permanent settlement record.
           </p>
           <p className="text-xs text-gray-500">
-            Attested from <span className="font-mono text-gray-400">{resultSourceUrl}</span>, observed{' '}
+            Attested from <span className="break-all font-mono text-gray-400">{resultSourceUrl}</span>, observed{' '}
             <span className="font-mono text-gray-400">{observedAt}</span>.
           </p>
           <div className="flex gap-2">
-            <Button variant="primary" size="sm" loading={isPending} onClick={handleSubmit}>
+            <Button variant="primary" size="sm" loading={isPending} disabled={!attestationComplete} onClick={handleSubmit}>
               Confirm
             </Button>
             <Button variant="secondary" size="sm" disabled={isPending} onClick={handleCancel}>
