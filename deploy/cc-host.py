@@ -109,6 +109,13 @@ class Host:
         require(len(values) == 1, "ambiguous image")
         return values[0]
 
+    def check_stack_image(self, digest):
+        tag = IMAGE.rstrip("@") + ":" + self.stack
+        refs = json.loads(self.command("docker", "image", "inspect",
+                                       "-f", "{{json .RepoDigests}}", tag))
+        require([ref for ref in refs if ref.startswith(IMAGE)] == [IMAGE + digest],
+                "stack image mismatch")
+
     def pin(self, digest):
         # Require pre-staging. No registry pulls or implicit builds at activation.
         self.command("docker", "image", "inspect", IMAGE + digest)

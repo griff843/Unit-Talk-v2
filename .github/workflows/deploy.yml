@@ -648,12 +648,17 @@ jobs:
           ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'" <<'WRITER'
           set -eu
           cd "$1"
-          exec 9>>.unit-talk-writer.lock
+          (umask 022 && set -C && : > .unit-talk-writer.lock) 2>/dev/null || test -f .unit-talk-writer.lock
+          exec 9<.unit-talk-writer.lock
           flock -n 9
           test ! -e .cc-release || test -x .cc-release || exit 1
           test ! -e .cc-release/pending.json && test ! -e .cc-release/current.json || exit 1
-          mkdir .unit-talk-full-writer
-          printf '%s' "$2" > .unit-talk-full-writer/owner
+          # Publish the complete owner atomically. Even hard cancellation
+          # cannot leave an empty claim. See rollback.sh --reconcile-writer.
+          owner=$(mktemp .writer.XXXXXXXX)
+          trap 'rm -f "$owner"' EXIT
+          printf '%s' "$2" > "$owner"
+          ln -T "$owner" .unit-talk-full-writer
           WRITER
 
       - name: Snapshot outgoing configuration for rollback
@@ -1604,11 +1609,12 @@ jobs:
           ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'" <<'WRITER'
           set -eu
           cd "$1"
-          exec 9>>.unit-talk-writer.lock
+          (umask 022 && set -C && : > .unit-talk-writer.lock) 2>/dev/null || test -f .unit-talk-writer.lock
+          exec 9<.unit-talk-writer.lock
           flock -n 9
           test ! -e .cc-release || test -x .cc-release || exit 1
           test ! -e .cc-release/pending.json && test ! -e .cc-release/current.json || exit 1
-          test "$(cat .unit-talk-full-writer/owner)" = "$2"
+          test "$(cat .unit-talk-full-writer)" = "$2"
           WRITER
 
       - name: Snapshot outgoing configuration for rollback
@@ -3246,9 +3252,9 @@ jobs:
           ssh "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH' '$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'" <<'WRITER'
           set -eu
           cd "$1"
-          exec 9>>.unit-talk-writer.lock
+          (umask 022 && set -C && : > .unit-talk-writer.lock) 2>/dev/null || test -f .unit-talk-writer.lock
+          exec 9<.unit-talk-writer.lock
           flock -n 9
-          test "$(cat .unit-talk-full-writer/owner)" = "$2"
-          rm .unit-talk-full-writer/owner
-          rmdir .unit-talk-full-writer
+          test "$(cat .unit-talk-full-writer)" = "$2"
+          rm .unit-talk-full-writer
           WRITER

@@ -1,5 +1,7 @@
 """In-memory observer and engine fixture. Nothing in this process may use the network."""
 import json
+import os
+os.umask(0o077)
 import runpy
 import sys
 from pathlib import Path
@@ -56,6 +58,10 @@ class Fixture:
             raise RuntimeError("lost independent deny")
 
     def telemetry(self, request):
+        if self.case.startswith("pre-") and (self.root / ".cc-release/pending.json").exists():
+            if self.case == "pre-drift":
+                self.live = after
+            raise KeyboardInterrupt() if self.case == "pre-cancel" else RuntimeError()
         switches = dict.fromkeys(engine["TARGETS"], True)
         report = dict(start=650, end=self.time, continuous=True, all_routes_inventoried=True,
                       all_switches_read=True, human_capper=False, cards=False, threads=False,
@@ -82,6 +88,11 @@ class Fixture:
         elif self.case == "late-gap" and self.calls:
             report["continuous"] = False
         return report
+
+    def check_stack_image(self, digest):
+        if self.case == "stack-drift" and self.calls:
+            raise engine["Hold"]("unrelated stack")
+        assert digest == before
 
     def pin(self, image):
         if self.case == "pull":
@@ -221,7 +232,10 @@ def exercise(case, root):
             engine["run"](host, req)
         if case == "repeat":
             engine["run"](host, req)
-        if case in {"rollback", "wrong-history"}:
+        if case == "stacked":
+            req.update(id="44-1", prior=after, target="sha256:" + "c" * 64)
+            engine["run"](host, req)
+        if case in {"rollback", "wrong-history", "stack-drift"}:
             req.update(operation="rollback", id="43-1", prior=after, target=before)
             if case == "wrong-history":
                 req["target"] = "sha256:" + "d" * 64
@@ -230,6 +244,11 @@ def exercise(case, root):
     except (Exception, KeyboardInterrupt) as exc:
         outcome = type(exc).__name__
     folder = root / ".cc-release"
+    if folder.exists() and case != "pending":
+        assert folder.stat().st_mode & 0o777 == 0o711
+        assert all(p.stat().st_mode & 0o077 == 0 for p in folder.glob("*.json"))
+    if case not in {"lost-lock", "bad-sha", "hold"}:
+        assert (root / ".unit-talk-writer.lock").stat().st_mode & 0o004
     receipt = folder / (req["id"] + ".json")
     current = folder / "current.json"
     return dict(result=outcome, calls=[v[7] for v in host.calls],

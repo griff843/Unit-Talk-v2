@@ -2,6 +2,8 @@
 set -euo pipefail
 
 DRY_RUN=false
+RECONCILE=""
+IDLE=false
 # UTV2-1922: default false, so a rollback invoked without this flag emits the
 # byte-identical compose commands it always has.
 COMMAND_CENTER=false
@@ -12,6 +14,11 @@ DEPLOY_PATH="${UNIT_TALK_DEPLOY_PATH:-}"
 
 usage() {
   cat <<'USAGE'
+Recovery only: deploy/rollback.sh --reconcile-writer RUN-ATTEMPT --confirmed-idle --host HOST --user USER --path PATH
+After independently confirming all remote writers stopped, release only that completed
+Deploy attempt. This leaves snapshots and the in-flight marker intact. Retry the full
+workflow from canary or invoke a separately authorized rollback.
+
 Usage: deploy/rollback.sh --tag <image-tag> [--host <host>] [--user <user>] [--path <remote-path>] [--command-center] [--dry-run]
 
 --command-center selects the `command-center` compose profile, so a rollback to
@@ -26,6 +33,14 @@ USAGE
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --reconcile-writer)
+      RECONCILE="${2:?missing run-attempt}"
+      shift 2
+      ;;
+    --confirmed-idle)
+      IDLE=true
+      shift
+      ;;
     --dry-run)
       DRY_RUN=true
       shift
@@ -62,6 +77,29 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [[ -n "$RECONCILE" || "$IDLE" == true ]]; then
+  [[ "$RECONCILE" =~ ^[1-9][0-9]*-[1-9][0-9]*$ && "$IDLE" == true &&
+     -z "$TAG" && "$COMMAND_CENTER" == false && "$DRY_RUN" == false &&
+     -n "$HOST" && -n "$USER" && "$DEPLOY_PATH" =~ ^/[a-zA-Z0-9_./-]+$ ]] || exit 2
+  run=${RECONCILE%-*}
+  attempt=${RECONCILE#*-}
+  # Never infer abandonment from age. Check the exact workflow attempt.
+  gh api "repos/griff843/Unit-Talk-v2/actions/runs/$run/attempts/$attempt" |
+    jq -e --arg owner "$RECONCILE" '
+      .path == ".github/workflows/deploy.yml" and .status == "completed" and
+      ((.id|tostring) + "-" + (.run_attempt|tostring)) == $owner' >/dev/null
+  ssh "$USER@$HOST" "bash -s -- '$DEPLOY_PATH' '$RECONCILE'" <<'RECOVER'
+set -eu
+cd "$1"
+exec 9<.unit-talk-writer.lock
+flock -n 9
+test -f .unit-talk-full-writer
+test "$(cat .unit-talk-full-writer)" = "$2"
+rm .unit-talk-full-writer
+RECOVER
+  exit 0
+fi
+
 if [ -z "$TAG" ]; then
   echo "Rollback tag is required. Pass --tag <image-tag>." >&2
   exit 2
@@ -97,12 +135,13 @@ writer_id="${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}"
 REMOTE_COMMAND=$(cat <<EOF
 set -eu
 cd '$DEPLOY_PATH'
-exec 9>>.unit-talk-writer.lock
+(umask 022 && set -C && : > .unit-talk-writer.lock) 2>/dev/null || test -f .unit-talk-writer.lock
+exec 9<.unit-talk-writer.lock
 flock -n 9
 test ! -e .cc-release || test -x .cc-release || exit 1
 test ! -e .cc-release/pending.json && test ! -e .cc-release/current.json || exit 1
-if [ -d .unit-talk-full-writer ]; then
-  test "\$(cat .unit-talk-full-writer/owner)" = '$writer_id' || exit 1
+if [ -e .unit-talk-full-writer ]; then
+  test "\$(cat .unit-talk-full-writer)" = '$writer_id' || exit 1
 fi
 if [ -f .unit-talk-release ]; then cp .unit-talk-release .unit-talk-release.failed; fi
 # UTV2-1922: .env.edge carries the three hostnames Caddy needs to parse its own

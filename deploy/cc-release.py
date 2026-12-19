@@ -50,7 +50,15 @@ def write(path, value):
 @contextmanager
 def locked(root):
     path = root / ".unit-talk-writer.lock"
-    with path.open("a+") as stream:
+    # Linux flock works on a read-only descriptor. Never require the other
+    # account to write the lock, even under the host helper's private umask.
+    require(not path.is_symlink(), "invalid lock")
+    try:
+        with path.open("x") as created:
+            os.fchmod(created.fileno(), 0o644)
+    except FileExistsError:
+        pass
+    with path.open("r") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         def check():
             require(os.path.samestat(os.fstat(stream.fileno()), path.stat()), "lost lock")
@@ -85,7 +93,10 @@ def run(host, req):
     state = root / ".cc-release"
     with locked(root) as check:
         require(not state.is_symlink(), "invalid state directory")
-        state.mkdir(mode=0o700, exist_ok=True)
+        # Other writers need stat access to the two markers, never directory
+        # listing or receipt contents. chmod explicitly overrides umask 077.
+        state.mkdir(mode=0o711, exist_ok=True)
+        state.chmod(0o711)
         journal = state / "pending.json"
         current = state / "current.json"
         receipt = state / (req["id"] + ".json")
@@ -111,8 +122,9 @@ def transact(host, req, record, current, journal, check):
     if current.exists():
         live = json.loads(current.read_text())
         require(live["actual"] == prior, "release drift")
-        if req["operation"] == "rollback":
-            require(live["previous"] == target, "rollback not pinned")
+        require(req["operation"] == "rollback", "reconcile the split release first")
+        require(live["previous"] == target, "rollback not pinned")
+        require(live["inventory"] == host.inventory(), "split baseline changed")
     else:
         require(req["operation"] == "deploy", "missing rollback history")
     approval = host.approval()
@@ -154,6 +166,11 @@ def transact(host, req, record, current, journal, check):
         host.smoke(expected)
         record["observed_until"] = gate(expected)
 
+    # Preserve one reversible split. The only way back is an independently
+    # authorized pinned rollback to the stack image, verified again at exit.
+    rejoining = req["operation"] == "rollback"
+    stack_digest = target if rejoining else prior
+    host.check_stack_image(stack_digest)
     gate(prior)
     host.smoke(prior)
     for image in (prior, target):
@@ -164,6 +181,16 @@ def transact(host, req, record, current, journal, check):
     write(journal, record)
     try:
         gate(prior)
+    except BaseException:
+        # No replacement issued. Only resolve our own journal under the same
+        # lock with positive evidence that the original service is intact.
+        check()
+        require(host.actual() == prior and host.inventory() == baseline, "uncertain prior")
+        require(json.loads(journal.read_text()) == record, "journal changed")
+        check()
+        journal.unlink()
+        raise
+    try:
         host.replace(target)
         observe(target)
     except Exception as cause:
@@ -181,5 +208,12 @@ def transact(host, req, record, current, journal, check):
             journal.unlink()
         raise
     record.update(actual=target, previous=prior, outcome="success")
-    write(current, record)
+    if rejoining:
+        host.check_stack_image(target)
+        gate(target)
+        record["outcome"] = "rejoined"
+        write(journal, record)
+        current.unlink()
+    else:
+        write(current, record)
     journal.unlink()

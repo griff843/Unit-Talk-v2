@@ -41,9 +41,16 @@ test('CC activation and separate pinned reversal observe the longer retry interv
   assert.equal(forward.time, 1310);
   const back = exercise('rollback');
   assert.deepEqual(back.calls, ['b', 'a']);
-  assert.equal(back.actual, 'a');
+  assert.equal(back.actual, null);
+  assert.equal(back.pending, false);
+  assert.equal(back.receipt, 'rejoined');
   assert.equal(back.time, 1620);
-  for (const scenario of ['repeat', 'wrong-history']) {
+  for (const scenario of [
+    'repeat',
+    'wrong-history',
+    'stack-drift',
+    'stacked',
+  ]) {
     const refused = exercise(scenario);
     assert.equal(refused.result, 'Hold');
     assert.deepEqual(refused.calls, ['b']);
@@ -306,5 +313,77 @@ test('full-stack claim and release serialize with the same host directory', () =
 
 test('host adapter uses read-only smoke and restores on a failed sign-in boundary', () => {
   assert.deepEqual(exercise('adapter'), { calls: ['b'], receipt: 'success' });
-  assert.deepEqual(exercise('edge'), { calls: ['b', 'a'], receipt: 'restored' });
+  assert.deepEqual(exercise('edge'), {
+    calls: ['b', 'a'],
+    receipt: 'restored',
+  });
+});
+
+test('pre-activation failures release the fence only on a proven intact prior', () => {
+  for (const scenario of ['pre-failure', 'pre-cancel', 'pre-drift']) {
+    const run = exercise(scenario);
+    assert.notEqual(run.result, 'ok');
+    assert.deepEqual(run.calls, []);
+    assert.equal(run.pending, scenario === 'pre-drift');
+    assert.equal(run.receipt, run.pending ? 'unresolved' : 'refused');
+  }
+});
+
+test('recovery checks terminal attempt and host owner without starting a rollback', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cc-recover-'));
+  try {
+    const marker = join(dir, '.unit-talk-full-writer');
+    const inflight = join(dir, '.unit-talk-deploy-inflight');
+    writeFileSync(marker, '42-1');
+    writeFileSync(inflight, '42');
+    writeFileSync(join(dir, '.unit-talk-writer.lock'), '');
+    const recover = (status: string, owner: string, idle = true) =>
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          [
+            'gh() { echo "$RESPONSE"; }',
+            'ssh() { bash -s -- "$ROOT" "$OWNER"; }',
+            'source deploy/rollback.sh "$@"',
+          ].join('\n'),
+          'fixture',
+          '--reconcile-writer',
+          owner,
+          ...(idle ? ['--confirmed-idle'] : []),
+          '--host',
+          'fixture.invalid',
+          '--user',
+          'test',
+          '--path',
+          dir,
+        ],
+        {
+          env: {
+            PATH: process.env.PATH,
+            ROOT: dir,
+            OWNER: owner,
+            RESPONSE: JSON.stringify({
+              id: 42,
+              run_attempt: 1,
+              path: '.github/workflows/deploy.yml',
+              status,
+            }),
+          },
+        },
+      ).status;
+    assert.notEqual(recover('completed', '42-1', false), 0);
+    assert.notEqual(recover('in_progress', '42-1'), 0);
+    assert.notEqual(recover('completed', '42-2'), 0);
+    assert.equal(readFileSync(marker, 'utf8'), '42-1');
+    writeFileSync(marker, '43-1');
+    assert.notEqual(recover('completed', '42-1'), 0);
+    assert.equal(readFileSync(marker, 'utf8'), '43-1');
+    writeFileSync(marker, '42-1');
+    assert.equal(recover('completed', '42-1'), 0);
+    assert.equal(readFileSync(inflight, 'utf8'), '42');
+    assert.throws(() => readFileSync(marker), { code: 'ENOENT' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
