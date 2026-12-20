@@ -14,6 +14,15 @@ Original reorder source commit: cd97e595da41784f68b9d83c3795d09b2c0e8332
 
 ## EVIDENCE:
 
+AC10 cleanup output from [CI run 50582739600](https://github.com/griff843/Unit-Talk-v2/actions/runs/50582739600) at `6a6f27c238cf8f88a6e02e49066ed79405331739`. Times are milliseconds. Both disposable databases retained zero fixture rows.
+
+```text
+Fresh install
+# {"ac10CleanupMs":{"postponedPrices":12.758056640625,"eveningPrices":1232.346923828125,"vacuum":1059.669921875,"systemRuns":2155.37109375,"events":107.678955078125,"total":4642},"beforeBytes":180387840,"afterBytes":0,"remaining":[0,0,0]}
+Upgrade
+# {"ac10CleanupMs":{"postponedPrices":5.01806640625,"eveningPrices":1686.662109375,"vacuum":693.0771484375,"systemRuns":2495.060791015625,"events":206.735107421875,"total":5195},"beforeBytes":189038592,"afterBytes":0,"remaining":[0,0,0]}
+```
+
 ## Measured results for [Unit Talk #1988](https://github.com/griff843/Unit-Talk-v2/pull/1988)
 
 [Original order](https://github.com/griff843/Unit-Talk-v2/actions/runs/50541886415) at 324394c241833b81ad2c0fa18d270e30f434beb4 and [prices first](https://github.com/griff843/Unit-Talk-v2/actions/runs/50543527244) at cd97e595da41784f68b9d83c3795d09b2c0e8332 both passed CI. Times below are seconds from the disposable database logs.
