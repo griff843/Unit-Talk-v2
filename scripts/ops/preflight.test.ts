@@ -37,6 +37,7 @@ import {
   type WorkOrderReader,
   runLinearChecks,
   runT1Checks,
+  finishPreflight,
   runBaselineChecks,
   resolveWaivers,
   findNonWaivableSkips,
@@ -1115,8 +1116,16 @@ const runBaselineWith = async (
   waived: ReadonlySet<string>,
   cache: PreflightBaselineCache | null = null,
   fast = false,
+  options: {
+    issue?: string;
+    tier?: 'T1' | 'T2' | 'T3';
+    labels?: string[];
+    sink?: ReturnType<typeof collectChecks>;
+    laneFlags?: string[];
+    repoLaneType?: string | undefined;
+  } = {},
 ): Promise<BaselineRun> => {
-  const sink = collectChecks();
+  const sink = options.sink ?? collectChecks();
   const commands: string[] = [];
   let slotsAcquired = 0;
   let slotsReleased = 0;
@@ -1140,17 +1149,18 @@ const runBaselineWith = async (
     },
   };
   const result = await runBaselineChecks(
-    'WORK-2026121007',
+    options.issue ?? 'WORK-2026121007',
     'claude/work-2026121007-test',
-    'T3',
+    options.tier ?? 'T3',
     fast,
     false,
     'a'.repeat(40),
     cache,
-    [],
+    options.labels ?? [],
     sink.addCheck,
     waived,
     deps,
+    { checks: sink.checks, repoLaneType: options.repoLaneType, laneFlags: options.laneFlags ?? [] },
   );
   return { commands, slotsAcquired, slotsReleased, sink, result };
 };
@@ -1758,5 +1768,120 @@ test('WORK-2026121006: on a PB2 timeout the REAL verify slot is released and its
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const completeBaseline = { ...PB1_ONLY_CACHE, tests_passed_at: '2026-12-10T00:00:01.000Z' };
+const hygieneOrder = VALID_WORK_ORDER.replace(/^Tier:.*$/mu, 'Tier: T2\nLane type: hygiene');
+
+async function tryRepoBaseline(
+  order: string | null = hygieneOrder, files = ['README.md'], laneFlags: string[] = [],
+  waived = new Set<string>(), cache: PreflightBaselineCache | null = completeBaseline,
+) {
+  const sink = collectChecks();
+  let reads = 0;
+  const issue = 'WORK-2026099901';
+  const state = await runLinearChecks(issue, 'T2', null, files, true, sink.addCheck, false, '',
+    () => { reads += 1; return order; }, waived);
+  assert.equal(reads, 1);
+  return runBaselineWith(waived, cache, true, {
+    issue, sink, tier: 'T2', repoLaneType: state.repoLaneType, laneFlags,
+  });
+}
+
+test('WORK-2026121995: reuse a full baseline only for a safe committed T2 order', async () => {
+  for (const type of ['governance', 'hygiene', 'verification', 'delivery-ui']) {
+    const run = await tryRepoBaseline(hygieneOrder.replace('hygiene', type), ['README.md'], [type]);
+    assert.equal(run.result.cacheHit, true);
+    assert.equal(resolveVerdict(run.sink.checks), 'PASS');
+    assert.equal(run.slotsAcquired, 0);
+    assert.deepEqual(run.commands, []);
+  }
+  assert.equal((await tryRepoBaseline()).result.cacheHit, true);
+  const full = ['pnpm type-check', 'pnpm test'];
+  for (const order of [
+    null, VALID_WORK_ORDER, hygieneOrder.replace('Lane type: hygiene', ''),
+    hygieneOrder.replace('hygiene', 'unknown'), hygieneOrder.replace('hygiene', 'runtime'),
+    hygieneOrder.replace('hygiene', 'hygiene\nLane type: hygiene'),
+    hygieneOrder.replace('WORK-2026099901', 'WORK-2026099902'),
+    hygieneOrder.replace('Tier: T2', 'Tier: T1'), hygieneOrder.replace('- the thing is done', ''),
+  ]) {
+    assert.deepEqual((await tryRepoBaseline(order, ['README.md'], ['hygiene'])).commands, full);
+  }
+  for (const flags of [[''], ['governance'], ['hygiene', 'hygiene']]) {
+    assert.deepEqual((await tryRepoBaseline(hygieneOrder, ['README.md'], flags)).commands, full);
+  }
+  for (const files of [[], ['supabase/migrations/20261001000000_test.sql']]) {
+    assert.deepEqual((await tryRepoBaseline(hygieneOrder, files)).commands, full);
+  }
+  for (const id of ['PL1', 'PL2', 'PL4']) {
+    assert.deepEqual((await tryRepoBaseline(hygieneOrder, ['README.md'], [], new Set([id]))).commands, full);
+  }
+  for (const cache of [null, PB1_ONLY_CACHE, { ...completeBaseline, type_check_passed_at: '' },
+    { ...completeBaseline, head_sha: 'b'.repeat(40) }]) {
+    const run = await tryRepoBaseline(hygieneOrder, ['README.md'], [], new Set(), cache);
+    assert.equal(run.result.cacheHit, false);
+    for (const id of ['PB1', 'PB2']) assert.equal(run.sink.byId(id)?.status, 'fail');
+  }
+});
+
+test('WORK-2026121995: only repo T2 stops on missing environment, before a slot or cache lookup', async () => {
+  const issue = 'WORK-2026099901';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-env-'));
+  const token = path.join(dir, 'token.json');
+  try {
+    for (const id of ['PE1', 'PE3', 'PE4', 'PX1']) {
+      const sink = collectChecks();
+      sink.addCheck(id, id === 'PE1' ? 'infra_error' : 'fail', 'blocked');
+      sink.addCheck('PG2', 'pass', 'clean tree');
+      const state = await runLinearChecks(issue, 'T2', null, ['README.md'], true, sink.addCheck,
+        false, '', () => hygieneOrder);
+      const run = await runBaselineWith(new Set(), completeBaseline, id !== 'PX1',
+        { issue, tier: 'T2', sink, repoLaneType: state.repoLaneType });
+      assert.equal(run.result.cacheHit, false);
+      assert.equal(sink.byId('PG2')?.status, 'pass');
+      assert.equal(sink.byId('PL4')?.status, 'pass');
+      if (id === 'PX1') {
+        assert.deepEqual(run.commands, ['pnpm type-check', 'pnpm test']);
+      } else {
+        assert.deepEqual(run.commands, []);
+        assert.equal(run.slotsAcquired, 0);
+        assert.equal(run.result.updatedCache, null);
+        for (const pb of ['PB1', 'PB2']) {
+          assert.equal(sink.byId(pb)?.status, 'skip');
+          assert.ok(sink.byId(pb)?.detail.includes(id));
+        }
+      }
+      const verdict = resolveVerdict(sink.checks);
+      assert.equal(verdict, id === 'PE1' ? 'INFRA' : 'FAIL');
+      fs.writeFileSync(token, 'old');
+      for (const dry of [true, false]) {
+        const code = finishPreflight({ issue_id: issue, tier: 'T2', verdict, checks: sink.checks },
+          token, dry, false, () => assert.fail('no token or cache writes on failure'));
+        assert.equal(code, id === 'PE1' ? 3 : 1);
+        assert.equal(fs.existsSync(token), dry);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026121995: T1, T3 and tracker-backed rules remain independent of repo T2', async () => {
+  for (const [issue, tier, labels, hit] of [
+    ['WORK-2026099901', 'T1', ['hygiene'], false],
+    ['WORK-2026099901', 'T3', [], true],
+    ['UTV2-1851', 'T2', ['area:tooling'], true],
+    ['UTV2-1851', 'T2', [], false],
+  ] as const) {
+    const sink = collectChecks();
+    sink.addCheck('PE1', 'infra_error', 'missing file');
+    const options = { issue, tier, sink, labels: [...labels] };
+    const full = await runBaselineWith(new Set(), completeBaseline, false, options);
+    assert.deepEqual(full.commands, ['pnpm type-check', 'pnpm test']);
+    const fast = await runBaselineWith(new Set(), completeBaseline, true, options);
+    assert.equal(fast.result.cacheHit, hit);
+    assert.deepEqual(fast.commands, hit ? [] : full.commands);
+    assert.equal(resolveVerdict(sink.checks), 'INFRA');
   }
 });

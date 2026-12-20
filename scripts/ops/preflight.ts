@@ -513,6 +513,11 @@ async function main(): Promise<number> {
       pb1TimeoutMs: pb1Timeout.minutes * 60_000,
       pb2TimeoutMs: pb2Timeout.minutes * 60_000,
     },
+    {
+      checks,
+      repoLaneType: linearState.repoLaneType,
+      laneFlags: bools.has('lane-type') ? [''] : getFlags(flags, 'lane-type'),
+    },
   );
 
   const result: PreflightResult = {
@@ -530,35 +535,43 @@ async function main(): Promise<number> {
 
   writeSidecar(resultPath, result);
 
-  if (result.verdict === 'PASS') {
-    if (!dryRun) {
-      // WORK-2026121006: the token's generated_at/expires_at are stamped when
-      // the verdict is issued, not at run start, so a baseline that runs longer
-      // than the TTL cannot yield an already-expired token. run_at and waiver
-      // timestamps keep runAt.
-      const verdictIssuedAt = new Date().toISOString();
-      writeJsonFile(
-        tokenPath,
-        createToken(
-          issueId,
-          tier,
-          branch,
-          headSha,
-          verdictIssuedAt,
-          waivers,
-          baseline.cacheHit,
-          collectCheckedDocs(requireDocs, tier, linearState.labels),
-          readmissionContext,
-          checks.some(
-            (check) => check.id === 'PT1' && check.status === 'blocked_by_containment',
-          ),
+  const code = finishPreflight(result, tokenPath, dryRun, readmitExistingBranch, () => {
+    // WORK-2026121006: the token's generated_at/expires_at are stamped when
+    // the verdict is issued, not at run start, so a baseline that runs longer
+    // than the TTL cannot yield an already-expired token. run_at and waiver
+    // timestamps keep runAt.
+    const verdictIssuedAt = new Date().toISOString();
+    writeJsonFile(
+      tokenPath,
+      createToken(
+        issueId,
+        tier,
+        branch,
+        headSha,
+        verdictIssuedAt,
+        waivers,
+        baseline.cacheHit,
+        collectCheckedDocs(requireDocs, tier, linearState.labels),
+        readmissionContext,
+        checks.some(
+          (check) => check.id === 'PT1' && check.status === 'blocked_by_containment',
         ),
-      );
-      if (baseline.updatedCache) {
-        writePreflightBaselineCache(baseline.updatedCache);
-      }
+      ),
+    );
+    if (baseline.updatedCache) {
+      writePreflightBaselineCache(baseline.updatedCache);
     }
-    writeOutput(result, json);
+  });
+  writeOutput(result, json);
+  return code;
+}
+
+export function finishPreflight(
+  result: Pick<PreflightResult, 'issue_id' | 'tier' | 'checks' | 'verdict'>,
+  tokenPath: string, dryRun: boolean, readmitExistingBranch: boolean, savePass: () => void,
+): number {
+  if (result.verdict === 'PASS') {
+    if (!dryRun) savePass();
     return 0;
   }
 
@@ -566,20 +579,15 @@ async function main(): Promise<number> {
     if (!dryRun) {
       removeFileIfExists(tokenPath);
     }
-    writeOutput(result, json);
     return 1;
   }
 
-  // A prior passing readmission token must not survive a later terminal,
-  // non-startable, or infrastructure result. Lane-start deliberately does not
-  // call Linear again, so leaving that token in place would allow stale
-  // continuation authority to remain usable until its TTL expires. Preserve
-  // normal-mode behavior; this stricter invalidation belongs to the explicit
-  // readmission contract.
+  // Invalidate stale authority on readmission and on repo T2 environment failures.
   if (readmitExistingBranch && !dryRun) {
     removeFileIfExists(tokenPath);
+  } else if (!dryRun && baselineBlockers(result.issue_id, result.tier, result.checks).length) {
+    removeFileIfExists(tokenPath);
   }
-  writeOutput(result, json);
   return result.verdict === 'NOT_APPLICABLE' ? 2 : 3;
 }
 
@@ -1383,7 +1391,7 @@ export function runRepoOwnedWorkChecks(
   branch = '',
   readWorkOrder: WorkOrderReader = readCommittedWorkOrder,
   waivedChecks: ReadonlySet<string> = new Set(),
-): void {
+): string | undefined {
   const workPath = `.ops/work/${issueId}.md`;
   const floor = checkMechanicalFloor(tier, candidateFiles, addCheck, `repo-owned identity ${issueId} has no tracker issue`);
 
@@ -1433,6 +1441,12 @@ export function runRepoOwnedWorkChecks(
   }
 
   runManifestOwnershipChecks(issueId, candidateFiles, addCheck, readmitExistingBranch, branch);
+
+  // Reuse only the committed bytes just checked. Flags can veto this hint, never supply it.
+  if (tier !== 'T2' || source !== 'HEAD' || !workOrder || floor === 'T1' || !candidateFiles.length) return;
+  const declarations = workOrder.match(/Lane[ \t]+type[ \t]*:/giu);
+  if (declarations?.length !== 1) return;
+  return workOrder.match(/^Lane type:[ \t]*([a-z-]+)[ \t]*$/mu)?.[1];
 }
 
 /** PL5 (active manifest owns the issue) and PL6 (file-scope overlap). */
@@ -1489,15 +1503,15 @@ export async function runLinearChecks(
   branch = '',
   readWorkOrder: WorkOrderReader = readCommittedWorkOrder,
   waivedChecks: ReadonlySet<string> = new Set(),
-): Promise<{ labels: string[]; stateName: string }> {
+): Promise<{ labels: string[]; stateName: string; repoLaneType?: string }> {
   // WORK-2026092622: a repo-minted `WORK-###` names no tracker issue, so asking
   // the tracker about it can only answer "not found". That made PL1 fail for any
   // executor holding a Linear credential -- the credential-free path below was
   // the only way in. The identity is validated against its repo-owned contract
   // instead, and the decision does not depend on which credentials are present.
   if (isRepoOwnedWorkId(issueId)) {
-    runRepoOwnedWorkChecks(issueId, tier, candidateFiles, addCheck, readmitExistingBranch, branch, readWorkOrder, waivedChecks);
-    return { labels: [], stateName: '' };
+    const repoLaneType = runRepoOwnedWorkChecks(issueId, tier, candidateFiles, addCheck, readmitExistingBranch, branch, readWorkOrder, waivedChecks);
+    return { labels: [], stateName: '', ...(repoLaneType ? { repoLaneType } : {}) };
   }
 
   const token = env?.LINEAR_API_TOKEN?.trim() || process.env.LINEAR_API_KEY?.trim();
@@ -1740,6 +1754,7 @@ export async function runBaselineChecks(
   emitCheck: (id: string, status: CheckResult['status'], detail: string) => void,
   waivedChecks: ReadonlySet<string> = new Set(),
   depsOverride: Partial<BaselineExecutionDeps> = {},
+  context: BaselineContext = { checks: [] },
 ): Promise<{ cacheHit: boolean; updatedCache: PreflightBaselineCache | null }> {
   const deps: BaselineExecutionDeps = { ...defaultBaselineExecutionDeps(), ...depsOverride };
   let updatedCache: PreflightBaselineCache | null = null;
@@ -1761,7 +1776,15 @@ export async function runBaselineChecks(
     return { cacheHit, updatedCache };
   }
 
-  if (fast && fastBaselineAllowed(tier, linearLabels)) {
+  const blockers = baselineBlockers(issueId, tier, context.checks);
+  if (blockers.length) {
+    for (const id of ['PB1', 'PB2']) {
+      addCheck(id, 'skip', `${id} skipped because of ${blockers.join(', ')}`);
+    }
+    return { cacheHit, updatedCache };
+  }
+
+  if (fast && fastBaselineAllowed(issueId, tier, linearLabels, context, waivedChecks)) {
     // A waived PB2 is not executed, so it needs no cached test pass: a cache
     // entry for this HEAD with a type-check pass alone satisfies PB1. Without
     // the waiver both passes are still required.
@@ -2176,12 +2199,35 @@ export function isLaneRegistryPath(repoRelativePath: string): boolean {
   );
 }
 
-function fastBaselineAllowed(tier: LaneTier, linearLabels: string[]): boolean {
+interface BaselineContext {
+  checks: CheckResult[];
+  repoLaneType?: string | undefined;
+  laneFlags?: string[];
+}
+
+function baselineBlockers(issueId: string, tier: LaneTier, checks: CheckResult[]): string[] {
+  if (tier !== 'T2' || !isRepoOwnedWorkId(issueId)) return [];
+  return checks.filter(({ id, status }) =>
+    (id === 'PE1' && status === 'infra_error') ||
+    ((id === 'PE3' || id === 'PE4') && status === 'fail'),
+  ).map(({ id }) => id);
+}
+
+function fastBaselineAllowed(
+  issueId: string, tier: LaneTier, linearLabels: string[],
+  { checks, repoLaneType, laneFlags = [] }: BaselineContext, waived: ReadonlySet<string>,
+): boolean {
   if (tier === 'T3') {
     return true;
   }
   if (tier !== 'T2') {
     return false;
+  }
+  if (isRepoOwnedWorkId(issueId)) {
+    return !!repoLaneType && ['governance', 'hygiene', 'verification', 'delivery-ui'].includes(repoLaneType)
+      && (!laneFlags.length || (laneFlags.length === 1 && laneFlags[0] === repoLaneType))
+      && ['PL1', 'PL2', 'PL4'].every((id) => !waived.has(id)
+        && checks.some((check) => check.id === id && check.status === 'pass'));
   }
   const normalizedLabels = linearLabels.map((label) => label.toLowerCase().replace(/^area:/, '').replace(/^kind:/, '').replace(/^lane:/, ''));
   return normalizedLabels.some((label) =>
