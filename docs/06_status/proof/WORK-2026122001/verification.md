@@ -12,7 +12,7 @@ result: partial
 - [x] Tests 4–17 exercise the resource table, all eight workflow surfaces, pushed drafts, missing inputs, and heavy work.
 - [x] Tests 18–24 exercise original scope, readmissions, optional evidence, duplicate collection, two concurrent writers, missing signals, routine setup and light versus heavy work.
 - [x] Repeated replay produces the same bytes. The control checkout receives only the required ignored collection log.
-- [ ] Hosted CI and routing reconciliation remain separate from local verification.
+- [x] The routing-only record references https://github.com/griff843/Unit-Talk-v2/pull/1992#issuecomment-7894174879 at 7f9d30e6c. No merge approval. Hosted checks run separately.
 
 ## EVIDENCE:
 
@@ -38,9 +38,13 @@ Local source acca9997bcc0fb9bab1822d5b8a93b01baba7fdb. Claude PM reviewed cd8d63
 
 - `pnpm exec eslint scripts/ops/capacity-shadow.ts scripts/ops/capacity-shadow.test.ts` passed.
 - `pnpm verify` on the first implementation passed static checks including `pnpm type-check`, build and `pnpm test`, then exited 1 at the staging guard with the local CI fixture. No staging credentials or live database access.
-- On acca9997b, type-check passed and the full rerun is in progress. Hosted PR CI is required. The PM found no remaining source blockers on review of the delta. No merge or approval has been issued.
+- On acca9997b, the static stage of the full rerun passed, including pnpm type-check and pnpm test. Full pnpm verify again exited 1 at the staging guard. Hosted PR CI is required. The PM found no remaining source blockers on review of the delta. Only routing reconciliation is approved after start. No merge permission.
 
 ```text
+pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
+Verdict: PASS
+Changed files: 10
+Rules matched: (none) — no R-level artifacts required for this diff
 pnpm verify
 > tsx scripts/ci/assert-staging-target.ts
 [assert-staging] REFUSED: target identity could not be resolved from its URL (host=unparseable).
@@ -99,4 +103,4 @@ control exit 1 not ok 4 - disjoint files can still contend at integration
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1992
