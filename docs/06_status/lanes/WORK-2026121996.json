@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121996",
+  "lane_type": "governance",
+  "executor": "codex-cli",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/preflight-spec-t1/control/.out/worktrees/codex__work-2026121996-preflight-spec",
+  "branch": "codex/work-2026121996-preflight-spec",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121996.md",
+    "docs/05_operations/PREFLIGHT_SPEC.md",
+    "docs/06_status/proof/WORK-2026121996/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121996/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121996/evidence.json",
+    "docs/06_status/proof/WORK-2026121996/verification.md",
+    "docs/06_status/proof/WORK-2026121996/model-routing.json"
+  ],
+  "status": "started",
+  "started_at": "2026-12-20T13:31:06.837Z",
+  "heartbeat_at": "2026-12-20T13:31:06.837Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121996-preflight-spec.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-sol-medium",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "medium",
+    "selected_by": "three-brain",
+    "policy_version": "3.0.0"
+  },
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/preflight-spec-t1/control/.out/worktrees/codex__work-2026121996-preflight-spec",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

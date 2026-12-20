@@ -1,0 +1,286 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121996
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121996
+  objective: Make the spec describe the approved baseline rules, including the
+    WORK-2026121995 behaviour, and nothing more.
+  acceptance_criteria:
+    - Only the passages listed above change, and they match the merged policy
+      and the WORK-2026121995 code head reviewed by Claude PM.
+    - T1 still has no cached baseline anywhere in the spec.
+    - The HEAD-match rule and the cache shape are unchanged.
+    - No check ID, tier, waiver, token field or TTL changes.
+  guardrails:
+    - Merge this before WORK-2026121995. If that lane's reviewed behaviour
+      changes, update this text before merging.
+    - If another file is needed, stop and report it.
+    - Keep the placeholder database address in `local.env`. Preflight then
+      defers the live database check to CI. Do not supply staging credentials or
+      start a staging run.
+    - Merging to `main` starts the staging proof automatically, and this lane
+      cannot close without it. Griff's merge approval must allow that run
+      explicitly.
+    - One executor and one worktree. No commit on `main` and no branch switch in
+      the main checkout.
+  non_goals:
+    - Code, tests, workflows or any other document.
+    - "Other differences between the spec and the code. List them in
+      `diff-summary.md`: the token rule on INFRA (sections 5 and 8 disagree),
+      and the T2 waivers for PE3 and PL4."
+  required_evidence:
+    - "`pnpm type-check`, `pnpm test` and `pnpm verify` results, plus CI on the
+      final head."
+    - "`pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head
+      HEAD`."
+    - "`diff-summary.md` and `verification.md`, with a `## Verification`
+      section."
+  exit_criteria:
+    - The PR has green CI on the exact head, Claude PM's read-only review, and
+      Griff's T1 verdict, `t1-approved` label and merge approval.
+  unmapped_sections:
+    - >-
+      WORK-2026121996 - Bring the preflight spec in line with baseline reuse and
+      the missing-environment stop
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: codex-cli
+
+      Model profile: codex-sol-medium
+
+      Base: 49514023e6e8247c7db91d96314fabbaf3fc7fbb
+
+
+      ## Authority
+
+      - Codex asked the Claude PM session on 2026-12-20 (UTC) to reconcile
+      `docs/05_operations/PREFLIGHT_SPEC.md` with T2 baseline reuse.
+
+      - The spec is canonical and says T2 has no fast path. Griff approved
+      changing that in the Claude PM session on 2026-12-20 (UTC), answering
+      "Allow T2 reuse". The approval covers the policy below only.
+
+      - Griff approved starting this lane in the Claude PM session on 2026-12-20
+      (UTC), answering "Approve start": one isolated T1 lane with Codex as sole
+      executor, only after the closeout of WORK-2026121992 (#1986) is complete
+      and green, from the exact `main` at that time, and only if merge-risk and
+      preflight pass.
+
+      - These approvals do not cover merge, deploy, production or staging
+      access, credentials, secrets, labels, Discord or any change to existing
+      holds, including WORK-2026121514 and Agent-OS #138.
+
+
+      ## Approved policy
+
+      - T2 lanes of a safe type may reuse a baseline that passed on the same
+      HEAD in the same checkout. T1 may not.
+
+
+      ## Where to look
+
+      - `docs/05_operations/PREFLIGHT_SPEC.md` sections 2, 3.7, 4, 15 and 17
+
+      - `scripts/ops/preflight.ts`: `runBaselineChecks` and
+      `fastBaselineAllowed` (read only)
+
+
+      ## Design
+
+      Change only these passages.
+
+      - Section 2, optional flags: add `--fast`, which reuses a passing baseline
+      for the current HEAD where section 3.7 allows it.
+
+      - Section 3.7, replace the two "Default policy" bullets with:
+        - T1: `PB1` and `PB2` must run. No cached baseline is accepted.
+        - T2: `PB1` and `PB2` must run, unless `--fast` is passed, the lane is a safe type and the cache holds both passes for the current HEAD.
+        - T2 safe types, repo-owned `WORK-###` orders: the committed work order's single `Lane type:` line is `governance`, `hygiene`, `verification` or `delivery-ui`, with the eligibility conditions in WORK-2026121995.
+        - T2 safe types, tracker-backed issues: a label naming `governance`, `tooling`, `hygiene`, `verification`, `delivery-ui` or `proof`.
+        - T3: `--fast` may reuse both passes for the current HEAD. The docs-only fast path and the `PB2` waiver are unchanged.
+        - Where reuse is allowed, `--fast` without a valid cache fails `PB1` and `PB2`. Where it is not allowed, the full baseline runs.
+        - The cache is written only after an overall PASS.
+        - Repo-owned T2 orders: if PE1 is `infra_error`, or PE3 or PE4 is `fail`, `PB1` and `PB2` are skipped. Every other check still runs, no token or cache is written, and an older token for the branch is removed.
+      - Section 4, the PB1 and PB2 rows: T1 `required`; T2 `required (--fast
+      with cache for safe types)`; T3 `optional (--fast with cache)`.
+
+      - Section 15, last paragraph: a rerun is cheap where section 3.7 allows
+      the cache, and otherwise pays for the full baseline.
+
+      - Section 17, "One run must execute all checks": add the section 3.7
+      missing-environment stop as the only other exception.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026121996.md
+
+      - docs/05_operations/PREFLIGHT_SPEC.md
+
+      - docs/06_status/proof/WORK-2026121996/**
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121996.md
+    title: WORK-2026121996 - Bring the preflight spec in line with baseline reuse
+      and the missing-environment stop
+    description: >-
+      # WORK-2026121996 - Bring the preflight spec in line with baseline reuse
+      and the missing-environment stop
+
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: codex-cli
+
+      Model profile: codex-sol-medium
+
+      Base: 49514023e6e8247c7db91d96314fabbaf3fc7fbb
+
+
+      ## Authority
+
+      - Codex asked the Claude PM session on 2026-12-20 (UTC) to reconcile
+      `docs/05_operations/PREFLIGHT_SPEC.md` with T2 baseline reuse.
+
+      - The spec is canonical and says T2 has no fast path. Griff approved
+      changing that in the Claude PM session on 2026-12-20 (UTC), answering
+      "Allow T2 reuse". The approval covers the policy below only.
+
+      - Griff approved starting this lane in the Claude PM session on 2026-12-20
+      (UTC), answering "Approve start": one isolated T1 lane with Codex as sole
+      executor, only after the closeout of WORK-2026121992 (#1986) is complete
+      and green, from the exact `main` at that time, and only if merge-risk and
+      preflight pass.
+
+      - These approvals do not cover merge, deploy, production or staging
+      access, credentials, secrets, labels, Discord or any change to existing
+      holds, including WORK-2026121514 and Agent-OS #138.
+
+
+      ## Approved policy
+
+      - T2 lanes of a safe type may reuse a baseline that passed on the same
+      HEAD in the same checkout. T1 may not.
+
+
+      ## Objective
+
+      Make the spec describe the approved baseline rules, including the
+      WORK-2026121995 behaviour, and nothing more.
+
+
+      ## Where to look
+
+      - `docs/05_operations/PREFLIGHT_SPEC.md` sections 2, 3.7, 4, 15 and 17
+
+      - `scripts/ops/preflight.ts`: `runBaselineChecks` and
+      `fastBaselineAllowed` (read only)
+
+
+      ## Design
+
+      Change only these passages.
+
+      - Section 2, optional flags: add `--fast`, which reuses a passing baseline
+      for the current HEAD where section 3.7 allows it.
+
+      - Section 3.7, replace the two "Default policy" bullets with:
+        - T1: `PB1` and `PB2` must run. No cached baseline is accepted.
+        - T2: `PB1` and `PB2` must run, unless `--fast` is passed, the lane is a safe type and the cache holds both passes for the current HEAD.
+        - T2 safe types, repo-owned `WORK-###` orders: the committed work order's single `Lane type:` line is `governance`, `hygiene`, `verification` or `delivery-ui`, with the eligibility conditions in WORK-2026121995.
+        - T2 safe types, tracker-backed issues: a label naming `governance`, `tooling`, `hygiene`, `verification`, `delivery-ui` or `proof`.
+        - T3: `--fast` may reuse both passes for the current HEAD. The docs-only fast path and the `PB2` waiver are unchanged.
+        - Where reuse is allowed, `--fast` without a valid cache fails `PB1` and `PB2`. Where it is not allowed, the full baseline runs.
+        - The cache is written only after an overall PASS.
+        - Repo-owned T2 orders: if PE1 is `infra_error`, or PE3 or PE4 is `fail`, `PB1` and `PB2` are skipped. Every other check still runs, no token or cache is written, and an older token for the branch is removed.
+      - Section 4, the PB1 and PB2 rows: T1 `required`; T2 `required (--fast
+      with cache for safe types)`; T3 `optional (--fast with cache)`.
+
+      - Section 15, last paragraph: a rerun is cheap where section 3.7 allows
+      the cache, and otherwise pays for the full baseline.
+
+      - Section 17, "One run must execute all checks": add the section 3.7
+      missing-environment stop as the only other exception.
+
+
+      ## Acceptance Criteria
+
+      - Only the passages listed above change, and they match the merged policy
+      and the WORK-2026121995 code head reviewed by Claude PM.
+
+      - T1 still has no cached baseline anywhere in the spec.
+
+      - The HEAD-match rule and the cache shape are unchanged.
+
+      - No check ID, tier, waiver, token field or TTL changes.
+
+
+      ## Non-goals
+
+      - Code, tests, workflows or any other document.
+
+      - Other differences between the spec and the code. List them in
+      `diff-summary.md`: the token rule on INFRA (sections 5 and 8 disagree),
+      and the T2 waivers for PE3 and PL4.
+
+
+      ## Guardrails
+
+      - Merge this before WORK-2026121995. If that lane's reviewed behaviour
+      changes, update this text before merging.
+
+      - If another file is needed, stop and report it.
+
+      - Keep the placeholder database address in `local.env`. Preflight then
+      defers the live database check to CI. Do not supply staging credentials or
+      start a staging run.
+
+      - Merging to `main` starts the staging proof automatically, and this lane
+      cannot close without it. Griff's merge approval must allow that run
+      explicitly.
+
+      - One executor and one worktree. No commit on `main` and no branch switch
+      in the main checkout.
+
+
+      ## Required evidence
+
+      - `pnpm type-check`, `pnpm test` and `pnpm verify` results, plus CI on the
+      final head.
+
+      - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head
+      HEAD`.
+
+      - `diff-summary.md` and `verification.md`, with a `## Verification`
+      section.
+
+
+      ## Exit criteria
+
+      - The PR has green CI on the exact head, Claude PM's read-only review, and
+      Griff's T1 verdict, `t1-approved` label and merge approval.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026121996.md
+
+      - docs/05_operations/PREFLIGHT_SPEC.md
+
+      - docs/06_status/proof/WORK-2026121996/**
+    captured_at: 2026-12-20T13:30:57.974Z
+    description_sha256: f55731f5a40b4603868787750392c1c173802727ef589d7375cb56917153e677
+  contract_hash: e799808701a486c8c63f7f0a07a8fdc0e735064d99a928743feae492e1cf7192
