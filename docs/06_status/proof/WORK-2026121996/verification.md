@@ -16,6 +16,15 @@ Tier: T1
 
 The zero-context diff against 49514023e contains only the five requested spec passages at original lines 42, 179, 198, 493 and 512. The implementation reference is #1989. The source hash is in evidence.json.
 
+Checked at `99775ee73ff9464df5a099e1be6abd9d22f66174` before this evidence-only edit.
+
+```text
+$ pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD
+Verdict: PASS
+Changed files: 8
+Rules matched: (none) — no R-level artifacts required for this diff
+```
+
 ## Verification
 
 Source `9f31310d5b552dc8a23b94ee3c8863e48bb462ba`. Ubuntu, Node 22.24.0 and pnpm 10.29.3.
