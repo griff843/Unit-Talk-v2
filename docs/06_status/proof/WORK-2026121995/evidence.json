@@ -1,0 +1,47 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121995",
+  "tier": "T2",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "966af4b2b883a6b7ce5fb9ea300de5e86740c859",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-20T05:56:34.683838+00:00",
+  "source_sha256": {
+    "scripts/ops/preflight.ts": "985c1fd83f150cab09a5d4a7a18a3d662e83f5fe23271376737d4da0ca492fc0",
+    "scripts/ops/preflight.test.ts": "e22d8e95f98448c8f50b2e815663ab0089e69545a4ebae69b38418c9e5d13c8b"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "command": "pnpm verify:static",
+    "head_sha": "966af4b2b883a6b7ce5fb9ea300de5e86740c859",
+    "environment": "Ubuntu Node 22.24.0",
+    "local_note": "Static stage passed. Full pnpm verify stopped at the staging guard."
+  },
+  "measurements": {
+    "checkout_head": "e73ff22e5679d7ad1d8ccf7439962d99ac8db52e",
+    "missing_before_s": [
+      389.54,
+      327.19,
+      320.48
+    ],
+    "missing_after_s": [
+      8.15,
+      8.06,
+      8.05
+    ],
+    "full_s": 345.5,
+    "warm_s": [
+      9.96,
+      9.77,
+      9.88
+    ]
+  },
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1989",
+  "pr_number": 1989
+}
