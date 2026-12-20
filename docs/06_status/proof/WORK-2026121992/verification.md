@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121992
 
-MERGE_SHA: pending merge
+MERGE_SHA: 6eeb28dee5f7d11407242567375990e1f3c0bd7c
 
 Issue: WORK-2026121992
 Tier: T1
@@ -69,5 +69,5 @@ All inputs below are deployment prerequisites, unprovisioned and unverified in t
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: #1986
+Merge SHA: `6eeb28dee5f7d11407242567375990e1f3c0bd7c`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1986

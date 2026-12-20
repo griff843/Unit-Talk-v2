@@ -8,9 +8,11 @@
   "generated_at": "2026-12-20T05:02:29.292290+00:00",
   "sha_binding": {
     "verified_source_sha": "cc127e4be214d78ad547194b292cc59e11f7e28f",
-    "merge_sha": null,
+    "merge_sha": "6eeb28dee5f7d11407242567375990e1f3c0bd7c",
     "current_pr_head_sha": "set-by-ci",
-    "evidence_commit_sha": "set-by-ci"
+    "evidence_commit_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-20T06:24:01.087Z"
   },
   "source_sha256": {
     ".github/workflows/cc-discord-off.yml": "a782e2bb015c90bcbc1d66a71f3211d07835e7043e10b71f3e3c44440c5f983c",

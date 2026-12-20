@@ -12,5 +12,5 @@
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 6eeb28dee5f7d11407242567375990e1f3c0bd7c
 PR: #1986
