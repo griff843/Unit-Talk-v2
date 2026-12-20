@@ -1,0 +1,1578 @@
+{
+  "since": "2026-11-20",
+  "stdout_sha256": "4408bbf608dcf0a7fc5fa6b19aef8966de83289b622f85cd686e7c2d4dc3450e",
+  "main": "7422e825cd4150c4fcc526708d0c212569b67f21",
+  "unresolved_intervals": [
+    "WORK-2026102205"
+  ],
+  "fetch_failures": [],
+  "coverage": {
+    "found": 92,
+    "unique_standard": 82,
+    "only_alternate": 10,
+    "uncertain_intervals": [
+      "WORK-2026102205",
+      "WORK-2026120601"
+    ],
+    "standard": 82,
+    "alternate": 13,
+    "no_start_record": [],
+    "with_token": 0,
+    "with_sample": 0,
+    "refused_or_abandoned": "not_covered",
+    "unknown_board": false,
+    "incomplete_intervals": 0
+  },
+  "summary": {
+    "merged_with_changes": 87,
+    "admissions_with_changes": 90,
+    "without_changes": [
+      "WORK-2026121205",
+      "WORK-2026121251",
+      "WORK-2026121303",
+      "WORK-2026121704",
+      "WORK-2026121801"
+    ],
+    "pairs": 233,
+    "peak": 7,
+    "bothProtected": 58,
+    "workflowLanes": 16,
+    "alsoTest": 2,
+    "widened": [
+      "WORK-2026120601",
+      "WORK-2026121992"
+    ],
+    "escapes": [
+      {
+        "id": "WORK-2026120302",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026120602",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026120501",
+        "count": 2
+      },
+      {
+        "id": "WORK-2026120601",
+        "count": 4
+      },
+      {
+        "id": "WORK-2026121004",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026121006",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026121101",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026121121",
+        "count": 3
+      },
+      {
+        "id": "WORK-2026121111",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026121113",
+        "count": 6
+      },
+      {
+        "id": "WORK-2026120601",
+        "count": 4
+      },
+      {
+        "id": "WORK-2026121254",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026121119",
+        "count": 2
+      },
+      {
+        "id": "WORK-2026121520",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026121551",
+        "count": 3
+      },
+      {
+        "id": "WORK-2026121553",
+        "count": 5
+      },
+      {
+        "id": "WORK-2026121554",
+        "count": 1
+      },
+      {
+        "id": "WORK-2026121992",
+        "count": 2
+      }
+    ],
+    "pairs_with_overlap": [
+      {
+        "first": "WORK-2026120601",
+        "second": "WORK-2026121103",
+        "first_commit": "a84546e75dba89e321ace0dbd082b732503eb8f8",
+        "second_commit": "be06838e00aa72103ed6fa6c5364e4350f898d9b",
+        "uncertain": true,
+        "common": [
+          "scripts/ops/merge-wrapper.test.ts",
+          "scripts/ops/ops-merge-wrapper.test.ts"
+        ],
+        "surfaces": [],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": false,
+          "board": []
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        }
+      },
+      {
+        "first": "WORK-2026120601",
+        "second": "WORK-2026121121",
+        "first_commit": "a84546e75dba89e321ace0dbd082b732503eb8f8",
+        "second_commit": "75d0afbb4531ecc2dcd54ae36ac648b5cd507b0c",
+        "uncertain": true,
+        "common": [
+          "scripts/ops/lane-close.ts"
+        ],
+        "surfaces": [],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": false,
+          "board": []
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        }
+      },
+      {
+        "first": "WORK-2026121111",
+        "second": "WORK-2026121113",
+        "first_commit": "1c653f2b5efd10515997029d1023fc665ef46319",
+        "second_commit": "9f2cda047e47ccfbf2fe6bcef1b7702529dee70a",
+        "uncertain": false,
+        "common": [
+          "scripts/ci/ephemeral-db/ephemeral-proof.test.ts"
+        ],
+        "surfaces": [],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": true,
+          "board": [
+            {
+              "code": "TIER_C_CONFLICT",
+              "lanes": [
+                "WORK-2026121111",
+                "WORK-2026121113"
+              ],
+              "severity": "hard_fail"
+            }
+          ]
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "unclassified_protected_path"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "unclassified_protected_path"
+          ]
+        }
+      },
+      {
+        "first": "WORK-2026120601",
+        "second": "WORK-2026121520",
+        "first_commit": "baa8b224751a474328bdef192ba4c749b46e2e0c",
+        "second_commit": "17bd0fcf0651f72c9dff63c00934756fe0ff2529",
+        "uncertain": true,
+        "common": [],
+        "surfaces": [
+          "shared_write"
+        ],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": true,
+          "board": [
+            {
+              "code": "TIER_C_CONFLICT",
+              "lanes": [
+                "WORK-2026120601",
+                "WORK-2026121520"
+              ],
+              "severity": "hard_fail"
+            }
+          ]
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "shared_write"
+          ]
+        }
+      },
+      {
+        "first": "WORK-2026120601",
+        "second": "WORK-2026121551",
+        "first_commit": "baa8b224751a474328bdef192ba4c749b46e2e0c",
+        "second_commit": "112f34e42d427620b35f6c4184f1525de9243d16",
+        "uncertain": true,
+        "common": [],
+        "surfaces": [
+          "shared_write"
+        ],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": true,
+          "board": [
+            {
+              "code": "TIER_C_CONFLICT",
+              "lanes": [
+                "WORK-2026120601",
+                "WORK-2026121551"
+              ],
+              "severity": "hard_fail"
+            }
+          ]
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "unclassified_protected_path"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "shared_write",
+            "unclassified_protected_path"
+          ]
+        }
+      },
+      {
+        "first": "WORK-2026120601",
+        "second": "WORK-2026121566",
+        "first_commit": "baa8b224751a474328bdef192ba4c749b46e2e0c",
+        "second_commit": "4e1854b05221ffc59c17e7b94370b711f3c7eaca",
+        "uncertain": true,
+        "common": [],
+        "surfaces": [
+          "shared_write"
+        ],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": true,
+          "board": [
+            {
+              "code": "TIER_C_CONFLICT",
+              "lanes": [
+                "WORK-2026120601",
+                "WORK-2026121566"
+              ],
+              "severity": "hard_fail"
+            }
+          ]
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "shared_write"
+          ]
+        }
+      },
+      {
+        "first": "WORK-2026120601",
+        "second": "WORK-2026120303",
+        "first_commit": "baa8b224751a474328bdef192ba4c749b46e2e0c",
+        "second_commit": "4f1d928622f982ce7d49de87d1555d4ccf27719a",
+        "uncertain": true,
+        "common": [],
+        "surfaces": [
+          "shared_write",
+          "workflow-tests"
+        ],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": true,
+          "board": [
+            {
+              "code": "TIER_C_CONFLICT",
+              "lanes": [
+                "WORK-2026120601",
+                "WORK-2026120303"
+              ],
+              "severity": "hard_fail"
+            }
+          ]
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "shared_write",
+            "workflow-tests"
+          ]
+        }
+      },
+      {
+        "first": "WORK-2026121992",
+        "second": "WORK-2026121993",
+        "first_commit": "df1b6819b67ffac75a3883bd69aa987ead2d3e1e",
+        "second_commit": "50bbaae2d99b1642cf938e539a0086622df8bb2e",
+        "uncertain": false,
+        "common": [],
+        "surfaces": [
+          "shared_script",
+          "shared_secret",
+          "shared_test"
+        ],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": true,
+          "board": [
+            {
+              "code": "TIER_C_CONFLICT",
+              "lanes": [
+                "WORK-2026121992",
+                "WORK-2026121993"
+              ],
+              "severity": "hard_fail"
+            }
+          ]
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "shared_script",
+            "shared_secret",
+            "shared_test"
+          ]
+        }
+      }
+    ],
+    "misses": [],
+    "outcomes": {
+      "authoring": {
+        "admit": 35,
+        "hold": 0,
+        "serialize": 31,
+        "unknown": 29
+      },
+      "integration": {
+        "admit": 31,
+        "hold": 0,
+        "serialize": 31,
+        "unknown": 33
+      }
+    }
+  },
+  "appended": 0,
+  "records": [
+    {
+      "id": "WORK-2026113002",
+      "commit": "f217a98c9cacf185678d7638a7ab3b27d49f9f61",
+      "kind": "standard",
+      "at": "2026-12-01T13:02:28.158Z",
+      "transitions": [
+        {
+          "at": 1796130795000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026113001",
+      "commit": "3ef0c40a5799829816d1ccb8977e2efbe7354c12",
+      "kind": "standard",
+      "at": "2026-12-02T01:10:35.672Z",
+      "transitions": [
+        {
+          "at": 1796174306000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120202",
+      "commit": "6913defb80d4a9757fcc2af1724d0d4a048c63c9",
+      "kind": "standard",
+      "at": "2026-12-02T05:57:23.653Z",
+      "transitions": [
+        {
+          "at": 1796191537000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120301",
+      "commit": "b746d5c70729be073b1a56c571ef7c179c5b681d",
+      "kind": "standard",
+      "at": "2026-12-03T11:08:13.006Z",
+      "transitions": [
+        {
+          "at": 1796298869000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120201",
+      "commit": "ceb6aa6789bba6a3e71e1b1b256ddb8e08ecb46f",
+      "kind": "standard",
+      "at": "2026-12-03T12:24:46.116Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120302",
+      "commit": "a78017902cf1aa9f6bcd35a5d97707530523907a",
+      "kind": "standard",
+      "at": "2026-12-05T14:49:10.962Z",
+      "transitions": [
+        {
+          "at": 1796482499000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120602",
+      "commit": "14330f393359761039158c4774c98d9a57693369",
+      "kind": "standard",
+      "at": "2026-12-06T23:19:58.678Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120501",
+      "commit": "471166859fb9d0d010a45ac55466358f55c588d5",
+      "kind": "standard",
+      "at": "2026-12-07T00:52:43.346Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120704",
+      "commit": "2cfb7800a14205a6dc48c854c3801dd8d565e3bc",
+      "kind": "standard",
+      "at": "2026-12-07T14:35:05.192Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120705",
+      "commit": "24b447cdba46376e96e8c1e781957e130b55527f",
+      "kind": "standard",
+      "at": "2026-12-07T18:16:11.102Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026112101",
+      "commit": "2bf2cce7fb4252eec43402b59281c5d3037964ca",
+      "kind": "standard",
+      "at": "2026-12-07T21:47:46.479Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120603",
+      "commit": "ea1af4f678d9857ebcd49bee077d9cd269a0c9bd",
+      "kind": "standard",
+      "at": "2026-12-09T13:11:41.658Z",
+      "transitions": [
+        {
+          "at": 1796822283000,
+          "status": "started"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120601",
+      "commit": "a84546e75dba89e321ace0dbd082b732503eb8f8",
+      "kind": "standard",
+      "at": "2026-12-10T05:47:55.457Z",
+      "transitions": [],
+      "gap_before_next_start": true,
+      "scope_widened": true
+    },
+    {
+      "id": "WORK-2026121001",
+      "commit": "4d0704d5179bceba44414285dc4300d9c75b627b",
+      "kind": "standard",
+      "at": "2026-12-10T13:43:59.960Z",
+      "transitions": [
+        {
+          "at": 1796910799000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121003",
+      "commit": "e458fe86b2ae1c44a6d93683145c8c4fcfcd5895",
+      "kind": "standard",
+      "at": "2026-12-10T16:59:26.434Z",
+      "transitions": [
+        {
+          "at": 1796923083000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121004",
+      "commit": "6f86ab54cb9388523c4286dfd6cc8d338c5b41d9",
+      "kind": "standard",
+      "at": "2026-12-11T00:26:29.219Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121006",
+      "commit": "05deed00b8d267af7bd752aabfc1aca0998257ce",
+      "kind": "standard",
+      "at": "2026-12-11T12:53:09.472Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121008",
+      "commit": "230856d12a9ee632c189099ba3953db8d1c02314",
+      "kind": "standard",
+      "at": "2026-12-11T13:09:54.688Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121107",
+      "commit": "3a879091763e437c326094c640eda9c1cacb5ba4",
+      "kind": "combined",
+      "at": "2026-12-11T15:28:43.051Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121109",
+      "commit": "b726607b0d7d23505b2d7a3ab8c8119efaa59bb4",
+      "kind": "standard",
+      "at": "2026-12-11T16:16:40.739Z",
+      "transitions": [
+        {
+          "at": 1797006092000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121102",
+      "commit": "9e5c6a8fb875c3ce199220f1cb9bc70bc2f21de4",
+      "kind": "standard",
+      "at": "2026-12-11T16:27:51.043Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121112",
+      "commit": "fc7182c8906404406e32d80cac7bce5cba5dd50f",
+      "kind": "standard",
+      "at": "2026-12-11T17:36:18.297Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121101",
+      "commit": "b3d17eed90f131540cbfeec0abee662c5263639b",
+      "kind": "standard",
+      "at": "2026-12-11T20:46:26.299Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121117",
+      "commit": "cea5ed9895c3d7fd085b0d5f954fb0d7b1526059",
+      "kind": "standard",
+      "at": "2026-12-11T22:22:59.097Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121103",
+      "commit": "be06838e00aa72103ed6fa6c5364e4350f898d9b",
+      "kind": "standard",
+      "at": "2026-12-12T00:03:09.058Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121120",
+      "commit": "f16538c1301d7ad2860699a09b3519af57ad92fd",
+      "kind": "standard",
+      "at": "2026-12-12T01:01:47.626Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121121",
+      "commit": "75d0afbb4531ecc2dcd54ae36ac648b5cd507b0c",
+      "kind": "standard",
+      "at": "2026-12-12T02:28:27.619Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121111",
+      "commit": "1c653f2b5efd10515997029d1023fc665ef46319",
+      "kind": "standard",
+      "at": "2026-12-12T11:24:22.489Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121113",
+      "commit": "9f2cda047e47ccfbf2fe6bcef1b7702529dee70a",
+      "kind": "standard",
+      "at": "2026-12-12T11:31:30.527Z",
+      "transitions": [
+        {
+          "at": 1797089025000,
+          "status": "in_review"
+        },
+        {
+          "at": 1797089088000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121205",
+      "commit": "0e80d093114ea7477498d87b9726280548943415",
+      "kind": "standard",
+      "at": "2026-12-12T18:45:11.021Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121206",
+      "commit": "18917aff4c1653c6eb7e480de4d6511725c41487",
+      "kind": "standard",
+      "at": "2026-12-12T21:39:17.891Z",
+      "transitions": [
+        {
+          "at": 1797111875000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121204",
+      "commit": "3083d8a2e31b7a34ea709914e488135fd3d072a5",
+      "kind": "standard",
+      "at": "2026-12-12T21:45:03.655Z",
+      "transitions": [
+        {
+          "at": 1797113644000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121207",
+      "commit": "d4a1e34b6475ee92f0fab3cbf571130aeece7a58",
+      "kind": "standard",
+      "at": "2026-12-12T23:06:06.137Z",
+      "transitions": [
+        {
+          "at": 1797117077000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121251",
+      "commit": "41519b5c59086c37623c8c645335829e2aa9be1c",
+      "kind": "standard",
+      "at": "2026-12-13T01:42:09.245Z",
+      "transitions": [
+        {
+          "at": 1797126232000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121253",
+      "commit": "4018b7074027fb577c7522ad35f5252d466d780c",
+      "kind": "standard",
+      "at": "2026-12-13T01:52:01.080Z",
+      "transitions": [
+        {
+          "at": 1797127315000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026102205",
+      "commit": "8abdcef59426de1370e6f473e90e775a9ff8c39d",
+      "kind": "readmission",
+      "at": "2026-12-13T03:54:28.212Z",
+      "transitions": [
+        {
+          "at": 1797134481000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120601",
+      "commit": "ea19378c21b61e3500b5eda0248cc8542334ee37",
+      "kind": "readmission",
+      "at": "2026-12-13T04:15:58.208Z",
+      "transitions": [
+        {
+          "at": 1797136493000,
+          "status": "parked"
+        },
+        {
+          "at": 1797149923000,
+          "status": "parked"
+        },
+        {
+          "at": 1797150005000,
+          "status": "started"
+        }
+      ],
+      "gap_before_next_start": true,
+      "scope_widened": true
+    },
+    {
+      "id": "WORK-2026121252",
+      "commit": "66cb019376d853a5d463cf0fce1ece314aa846e1",
+      "kind": "standard",
+      "at": "2026-12-13T04:21:26.689Z",
+      "transitions": [
+        {
+          "at": 1797138918000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121255",
+      "commit": "07dd8b49288e4bfbd90e6769a14a98a2addc5330",
+      "kind": "standard",
+      "at": "2026-12-13T04:56:27.837Z",
+      "transitions": [
+        {
+          "at": 1797138630000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121303",
+      "commit": "a406255d540a829ef29ef0b7e77521e654c1c2dd",
+      "kind": "standard",
+      "at": "2026-12-13T07:52:14.144Z",
+      "transitions": [
+        {
+          "at": 1797149224000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121221",
+      "commit": "21e91ab1c788c56cbd245de99009949d68ed4e22",
+      "kind": "standard",
+      "at": "2026-12-13T12:02:27.339Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121302",
+      "commit": "7a536aec22fe1ba936d4f705760f8f700c507fdf",
+      "kind": "standard",
+      "at": "2026-12-13T12:08:52.157Z",
+      "transitions": [
+        {
+          "at": 1797166213000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120601",
+      "commit": "baa8b224751a474328bdef192ba4c749b46e2e0c",
+      "kind": "readmission",
+      "at": "2026-12-13T13:31:19.191Z",
+      "transitions": [
+        {
+          "at": 1797264260000,
+          "status": "started"
+        },
+        {
+          "at": 1797273329000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": true,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121301",
+      "commit": "74bdd9856e47eccfc4909a9fa1db08a8297f4f52",
+      "kind": "standard",
+      "at": "2026-12-15T01:13:17.226Z",
+      "transitions": [
+        {
+          "at": 1797300833000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121254",
+      "commit": "8b571bbb83791fc1a9cd60a2553f593e0ad60721",
+      "kind": "standard",
+      "at": "2026-12-15T15:44:04.404Z",
+      "transitions": [
+        {
+          "at": 1797350043000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121501",
+      "commit": "1cbd658992e9d2ed529f19f85ec19e54845fab4d",
+      "kind": "standard",
+      "at": "2026-12-15T16:18:10.384Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121131",
+      "commit": "38a6ee9a2a500074cb6fbec8ea4d9ead9e92d788",
+      "kind": "standard",
+      "at": "2026-12-15T16:45:41.700Z",
+      "transitions": [
+        {
+          "at": 1797354059000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121519",
+      "commit": "0904ae2fd0da33f5d713e9c08806e2f790a0cf81",
+      "kind": "standard",
+      "at": "2026-12-15T20:48:59.739Z",
+      "transitions": [
+        {
+          "at": 1797368266000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121119",
+      "commit": "a1c198365a5a90c3b1791227971633ff56b42f21",
+      "kind": "standard",
+      "at": "2026-12-15T22:41:11.651Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121532",
+      "commit": "a81cd671b484d0a84088fa6714c9e781a26175a5",
+      "kind": "standard",
+      "at": "2026-12-16T00:26:48.197Z",
+      "transitions": [
+        {
+          "at": 1797383662000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121522",
+      "commit": "14d4e315b998ec7a0fb1e944621e4653ca502d8b",
+      "kind": "standard",
+      "at": "2026-12-16T00:37:12.841Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121511",
+      "commit": "3b4c46104ff22ec5433aedf1de4424a67de8a3ea",
+      "kind": "standard",
+      "at": "2026-12-16T03:31:31.340Z",
+      "transitions": [
+        {
+          "at": 1797392586000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121533",
+      "commit": "451f6fe083afd5176925d47c5030c66a7b5f3080",
+      "kind": "standard",
+      "at": "2026-12-16T11:34:58.031Z",
+      "transitions": [
+        {
+          "at": 1797421022000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121546",
+      "commit": "60d1e1421d593508edebf0ea61e6e19654244d78",
+      "kind": "standard",
+      "at": "2026-12-16T14:20:58.026Z",
+      "transitions": [
+        {
+          "at": 1797430954000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121518",
+      "commit": "843495d7e2870c53f6529bbf155c05e800661a83",
+      "kind": "standard",
+      "at": "2026-12-16T14:54:45.463Z",
+      "transitions": [
+        {
+          "at": 1797433131000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121520",
+      "commit": "17bd0fcf0651f72c9dff63c00934756fe0ff2529",
+      "kind": "standard",
+      "at": "2026-12-16T17:19:24.163Z",
+      "transitions": [
+        {
+          "at": 1797441592000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121548",
+      "commit": "36b87017250983da8baa5fb6728da12a6976ff24",
+      "kind": "standard",
+      "at": "2026-12-16T18:02:42.423Z",
+      "transitions": [
+        {
+          "at": 1797445917000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121531",
+      "commit": "9521b14acd46fc694f9717e3f531767653b8078e",
+      "kind": "standard",
+      "at": "2026-12-16T20:21:00.556Z",
+      "transitions": [
+        {
+          "at": 1797454920000,
+          "status": "in_review"
+        },
+        {
+          "at": 1797455426000,
+          "status": "in_review"
+        },
+        {
+          "at": 1797645903000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121564",
+      "commit": "a1a214bae438ceec2f8c7fecca3e8666ef7668b8",
+      "kind": "standard",
+      "at": "2026-12-16T21:46:56.046Z",
+      "transitions": [
+        {
+          "at": 1797457796000,
+          "status": "in_review"
+        },
+        {
+          "at": 1797457889000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121551",
+      "commit": "112f34e42d427620b35f6c4184f1525de9243d16",
+      "kind": "standard",
+      "at": "2026-12-16T22:27:14.653Z",
+      "transitions": [
+        {
+          "at": 1797461298000,
+          "status": "in_review"
+        },
+        {
+          "at": 1797462391000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121557",
+      "commit": "a6036f77d0a55234ca09522f2e8f32eb2ddd2a59",
+      "kind": "standard",
+      "at": "2026-12-16T22:55:46.272Z",
+      "transitions": [
+        {
+          "at": 1797468153000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121570",
+      "commit": "74df6006cf32b9f7cbff8037819d30dc24d76e64",
+      "kind": "standard",
+      "at": "2026-12-16T23:57:35.947Z",
+      "transitions": [
+        {
+          "at": 1797465538000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121553",
+      "commit": "41e6abf0792aa50226c550cd4b2f284af157a7e1",
+      "kind": "standard",
+      "at": "2026-12-17T00:22:31.873Z",
+      "transitions": [
+        {
+          "at": 1797474590000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121571",
+      "commit": "40d7f89a27bfaa5373e2fc8f3a2b548e0127007b",
+      "kind": "standard",
+      "at": "2026-12-17T01:51:10.251Z",
+      "transitions": [
+        {
+          "at": 1797472535000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121581",
+      "commit": "bc838718aeec2ebf88f5a697935ceb20c8845a95",
+      "kind": "standard",
+      "at": "2026-12-17T05:32:42.938Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121594",
+      "commit": "a3292f94a55b4601e61a84299225dda38296e6fd",
+      "kind": "standard",
+      "at": "2026-12-17T05:41:40.371Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121592",
+      "commit": "896af2cf2afd66d082a4e328919a00f1fbe3f51a",
+      "kind": "standard",
+      "at": "2026-12-17T06:47:55.933Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121701",
+      "commit": "0d4c4ce816466fab6c4e4429234ae538ec6eafc1",
+      "kind": "standard",
+      "at": "2026-12-17T08:33:29.489Z",
+      "transitions": [
+        {
+          "at": 1797499900000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121580",
+      "commit": "14902b82add3e2945a4ea1a870be5d5e03fc3456",
+      "kind": "standard",
+      "at": "2026-12-17T12:39:17.444Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121590",
+      "commit": "f1e68fbe7970a5df4200733cf5b0dbc2d3983664",
+      "kind": "standard",
+      "at": "2026-12-17T13:55:28.860Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121566",
+      "commit": "4e1854b05221ffc59c17e7b94370b711f3c7eaca",
+      "kind": "standard",
+      "at": "2026-12-17T17:58:43.807Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121527",
+      "commit": "bb921bbb1088ad24cd4f1a762938228f55430371",
+      "kind": "standard",
+      "at": "2026-12-17T18:32:37.226Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121702",
+      "commit": "ec2d0efbe185bcf4d9f5fc9e05971e4b7df99dc2",
+      "kind": "standard",
+      "at": "2026-12-17T19:29:47.967Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121703",
+      "commit": "7c3f5f5d7576390141ccd6c0bbb33832b03441a4",
+      "kind": "readmission",
+      "at": "2026-12-17T21:04:57.954Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120303",
+      "commit": "4f1d928622f982ce7d49de87d1555d4ccf27719a",
+      "kind": "readmission",
+      "at": "2026-12-18T01:21:52.193Z",
+      "transitions": [
+        {
+          "at": 1797558843000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121704",
+      "commit": "b53b27b4dba39997ec4f35bf87be220054b4f529",
+      "kind": "readmission",
+      "at": "2026-12-18T01:31:00.617Z",
+      "transitions": [
+        {
+          "at": 1797557496000,
+          "status": "started"
+        },
+        {
+          "at": 1797559722000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121791",
+      "commit": "f0cd8023e9b38c5de5acc05b36ac26add7a23d8d",
+      "kind": "standard",
+      "at": "2026-12-18T11:13:24.842Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121705",
+      "commit": "7f2f6ba80ed0965b2fe24dc283c7526e870c5033",
+      "kind": "readmission",
+      "at": "2026-12-18T12:37:09.934Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121891",
+      "commit": "f8620f5c320b86317a29a4929668db28c10687cb",
+      "kind": "standard",
+      "at": "2026-12-18T14:28:47.459Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121582",
+      "commit": "7ee7e3652d0de0a93cc58774dbb9c2134a677683",
+      "kind": "readmission",
+      "at": "2026-12-18T14:44:09.932Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121801",
+      "commit": "448cdd414e21cda973c69ce8e11c45ba5308f977",
+      "kind": "readmission",
+      "at": "2026-12-18T15:10:55.954Z",
+      "transitions": [
+        {
+          "at": 1797606668000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121526",
+      "commit": "e6e92c02b22dc26266fbc81a968a774fb618479d",
+      "kind": "standard",
+      "at": "2026-12-18T16:01:27.859Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121804",
+      "commit": "578b50fffc131c53102acc4f2376cfe18e9363ed",
+      "kind": "readmission",
+      "at": "2026-12-18T17:14:19.078Z",
+      "transitions": [
+        {
+          "at": 1797614061000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121892",
+      "commit": "125d237c86e749f42935b1334a9a89aabce0eddb",
+      "kind": "standard",
+      "at": "2026-12-18T18:25:35.878Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121579",
+      "commit": "862f5e6d4b44fb8cd72c9aea9facb76f394f9b35",
+      "kind": "standard",
+      "at": "2026-12-18T19:03:31.478Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121893",
+      "commit": "d18de14295697b6743ca4cff659d97b50b33141b",
+      "kind": "standard",
+      "at": "2026-12-18T21:48:42.476Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121554",
+      "commit": "6c46467e51b80697ad915ee34493a308dbbe5b55",
+      "kind": "standard",
+      "at": "2026-12-18T22:34:14.298Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026120601",
+      "commit": "f0f8edd8f3056b26cbfc80d0e64392c3556e78f5",
+      "kind": "readmission",
+      "at": "2026-12-18T23:11:10.509Z",
+      "transitions": [
+        {
+          "at": 1797637525000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121588",
+      "commit": "52c900e75f5ff4961d69b34a8bf061b7a27743d9",
+      "kind": "standard",
+      "at": "2026-12-19T02:19:33.483Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121991",
+      "commit": "8a80ebc7578079a64df9afc3d046ac6ef0ddffe0",
+      "kind": "readmission",
+      "at": "2026-12-19T06:50:28.841Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121992",
+      "commit": "df1b6819b67ffac75a3883bd69aa987ead2d3e1e",
+      "kind": "standard",
+      "at": "2026-12-19T14:18:02.434Z",
+      "transitions": [
+        {
+          "at": 1797706338000,
+          "status": "in_progress"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": true
+    },
+    {
+      "id": "WORK-2026121993",
+      "commit": "50bbaae2d99b1642cf938e539a0086622df8bb2e",
+      "kind": "standard",
+      "at": "2026-12-19T17:47:38.008Z",
+      "transitions": [
+        {
+          "at": 1797705561000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121994",
+      "commit": "70cd9814c90eb791159fde2e01f0104d861c6b18",
+      "kind": "standard",
+      "at": "2026-12-19T21:27:00.073Z",
+      "transitions": [
+        {
+          "at": 1797718172000,
+          "status": "in_review"
+        }
+      ],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121995",
+      "commit": "bd57082b202a89c3f9694187fe1ef371c33a0720",
+      "kind": "standard",
+      "at": "2026-12-20T05:06:30.221Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    },
+    {
+      "id": "WORK-2026121996",
+      "commit": "715faf2e7fb0ac296eafec25d4b39ef0afdc3abd",
+      "kind": "standard",
+      "at": "2026-12-20T13:31:06.837Z",
+      "transitions": [],
+      "gap_before_next_start": false,
+      "scope_widened": false
+    }
+  ]
+}

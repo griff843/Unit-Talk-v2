@@ -1,0 +1,116 @@
+{
+  "since": "2026-12-19",
+  "main": "7422e825cd4150c4fcc526708d0c212569b67f21",
+  "unresolved_intervals": [
+    "UTV2-1980"
+  ],
+  "fetch_failures": [],
+  "coverage": {
+    "found": 9,
+    "unique_standard": 7,
+    "only_alternate": 1,
+    "uncertain_intervals": [
+      "WORK-2026120601"
+    ],
+    "standard": 7,
+    "alternate": 1,
+    "no_start_record": [
+      "WORK-2026122001"
+    ],
+    "with_token": 1,
+    "with_sample": 0,
+    "refused_or_abandoned": "not_covered",
+    "unknown_board": true,
+    "incomplete_intervals": 2
+  },
+  "summary": {
+    "merged_with_changes": 7,
+    "admissions_with_changes": 7,
+    "without_changes": [],
+    "pairs": 10,
+    "peak": 4,
+    "bothProtected": 2,
+    "workflowLanes": 3,
+    "alsoTest": 0,
+    "widened": [
+      "WORK-2026121992"
+    ],
+    "escapes": [
+      {
+        "id": "WORK-2026121992",
+        "count": 2
+      }
+    ],
+    "pairs_with_overlap": [
+      {
+        "first": "WORK-2026121992",
+        "second": "WORK-2026121993",
+        "first_commit": "df1b6819b67ffac75a3883bd69aa987ead2d3e1e",
+        "second_commit": "50bbaae2d99b1642cf938e539a0086622df8bb2e",
+        "uncertain": false,
+        "common": [],
+        "surfaces": [
+          "shared_script",
+          "shared_secret",
+          "shared_test"
+        ],
+        "current": {
+          "reasons": [],
+          "overlap": [],
+          "singletonApprovalRequired": true,
+          "board": [
+            {
+              "code": "TIER_C_CONFLICT",
+              "lanes": [
+                "WORK-2026121992",
+                "WORK-2026121993"
+              ],
+              "severity": "hard_fail"
+            }
+          ]
+        },
+        "authoring": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs"
+          ]
+        },
+        "integration": {
+          "outcome": "unknown",
+          "reasons": [
+            "incomplete_inputs",
+            "shared_script",
+            "shared_secret",
+            "shared_test"
+          ]
+        }
+      }
+    ],
+    "misses": [],
+    "outcomes": {
+      "authoring": {
+        "admit": 0,
+        "hold": 0,
+        "serialize": 0,
+        "unknown": 8
+      },
+      "integration": {
+        "admit": 0,
+        "hold": 0,
+        "serialize": 0,
+        "unknown": 8
+      }
+    }
+  },
+  "appended": 0,
+  "records": [
+    "WORK-2026121588",
+    "WORK-2026121991",
+    "WORK-2026121992",
+    "WORK-2026121993",
+    "WORK-2026121994",
+    "WORK-2026121995",
+    "WORK-2026121996",
+    "WORK-2026121998"
+  ]
+}
