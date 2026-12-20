@@ -28,4 +28,4 @@ Source `9f31310d5b552dc8a23b94ee3c8863e48bb462ba`. Ubuntu, Node 22.24.0 and pnpm
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1990

@@ -9,4 +9,4 @@ Sections 5 and 8 disagree on prior tokens after INFRA. Existing code also permit
 ## SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1990

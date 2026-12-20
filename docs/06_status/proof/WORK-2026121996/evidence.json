@@ -21,5 +21,7 @@
     "head_sha": "9f31310d5b552dc8a23b94ee3c8863e48bb462ba",
     "environment": "Ubuntu Node 22.24.0",
     "local_note": "Static verification passed. Staging guard stopped local live verification. Deferred staging proof required on merge."
-  }
+  },
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1990",
+  "pr_number": 1990
 }
