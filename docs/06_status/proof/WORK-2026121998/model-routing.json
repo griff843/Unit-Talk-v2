@@ -9,6 +9,6 @@
   "routing_source": "lane-manifest-declaration",
   "execution_verification": "unverified-external-session",
   "note": "The lane declares codex-sol-medium (gpt-6.1-sol / medium). Desktop list_threads reports gpt-6.3-astra / medium, an external session observation without independent attestation. Owner routing reconciliation is pending. No override claimed.",
-  "execution_sha": "10fc0d413f7fca90a2b21fe4453de6d7914cb389",
-  "generated_at": "2026-12-20T17:53:52.875545+00:00"
+  "execution_sha": "31e6c79acc72462dc01f25f470e9ebb4eb36e7e1",
+  "generated_at": "2026-12-20T18:07:51.392977+00:00"
 }
