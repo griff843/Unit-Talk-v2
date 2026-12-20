@@ -1885,3 +1885,10 @@ test('WORK-2026121995: T1, T3 and tracker-backed rules remain independent of rep
     assert.equal(resolveVerdict(sink.checks), 'INFRA');
   }
 });
+
+test('WORK-2026121995: prose naming a field is not a second declaration', async () => {
+  const example = hygieneOrder + '\n- Read the Lane type: field from the committed order.\n';
+  assert.equal((await tryRepoBaseline(example)).result.cacheHit, true);
+  const duplicate = example + '  Lane type: runtime\n';
+  assert.equal((await tryRepoBaseline(duplicate)).result.cacheHit, false);
+});

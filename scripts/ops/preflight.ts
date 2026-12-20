@@ -1444,7 +1444,7 @@ export function runRepoOwnedWorkChecks(
 
   // Reuse only the committed bytes just checked. Flags can veto this hint, never supply it.
   if (tier !== 'T2' || source !== 'HEAD' || !workOrder || floor === 'T1' || !candidateFiles.length) return;
-  const declarations = workOrder.match(/Lane[ \t]+type[ \t]*:/giu);
+  const declarations = workOrder.match(/^[ \t]*Lane[ \t]+type[ \t]*:/gimu);
   if (declarations?.length !== 1) return;
   return workOrder.match(/^Lane type:[ \t]*([a-z-]+)[ \t]*$/mu)?.[1];
 }
