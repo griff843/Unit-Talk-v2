@@ -24,7 +24,7 @@
   ],
   "status": "in_review",
   "started_at": "2026-12-20T05:06:30.221Z",
-  "heartbeat_at": "2026-12-20T05:57:00.042Z",
+  "heartbeat_at": "2026-12-20T13:21:46.033Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026121995-preflight-baseline-reuse.json",
@@ -32,11 +32,33 @@
   "truth_check_history": [],
   "reopen_history": [],
   "model_routing": {
-    "profile": "codex-sol-medium",
-    "model": "gpt-6.1-sol",
+    "profile": "codex-desktop",
+    "model": "gpt-6.3-astra",
     "reasoning_effort": "medium",
-    "selected_by": "three-brain",
-    "policy_version": "3.0.0"
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1989#issuecomment-7887450055",
+      "at": "2026-12-20T13:21:46.033Z",
+      "declared": {
+        "profile": "codex-sol-medium",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop list_threads model and reasoningEffort",
+        "unavailable_fields": []
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1989#issuecomment-7887450055",
+        "reviewer": "griff843",
+        "pr_number": 1989,
+        "head_sha": "62c09634de6aec91d92248ea271a27700f566689"
+      }
+    }
   },
   "execution_location": {
     "mode": "worktree",
