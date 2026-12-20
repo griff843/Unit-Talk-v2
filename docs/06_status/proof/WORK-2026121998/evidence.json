@@ -5,9 +5,9 @@
   "lane_type": "governance",
   "proof_profile": "static",
   "status": "blocked",
-  "generated_at": "2026-12-20T18:07:51.392977+00:00",
+  "generated_at": "2026-12-20T20:09:47.164799+00:00",
   "sha_binding": {
-    "verified_source_sha": "31e6c79acc72462dc01f25f470e9ebb4eb36e7e1",
+    "verified_source_sha": "afffba3812eb8da770f0c3767f63b1bfa8b9ee99",
     "merge_sha": null,
     "current_pr_head_sha": "set-by-ci",
     "evidence_commit_sha": "set-by-ci"
@@ -23,7 +23,7 @@
   },
   "static_proof": {
     "status": "PASS",
-    "head_sha": "31e6c79acc72462dc01f25f470e9ebb4eb36e7e1",
+    "head_sha": "afffba3812eb8da770f0c3767f63b1bfa8b9ee99",
     "command": "Isolated Command Center and deployment regression suites, workflow credential guard, focused ESLint and R-level check",
     "focused_tests": [
       {

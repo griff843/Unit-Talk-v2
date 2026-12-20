@@ -18,7 +18,7 @@ result: blocked
 
 ## EVIDENCE:
 
-Source `31e6c79acc72462dc01f25f470e9ebb4eb36e7e1`. The following output comes from the isolated release suite, combined deployment regressions, credential guard and R-level check in that order.
+Source `afffba3812eb8da770f0c3767f63b1bfa8b9ee99`. The following output comes from the isolated release suite, combined deployment regressions, credential guard and R-level check in that order.
 
 ```text
 1..61
@@ -29,7 +29,7 @@ Source `31e6c79acc72462dc01f25f470e9ebb4eb36e7e1`. The following output comes fr
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 12524.715701
+# duration_ms 17139.224974
 1..251
 # tests 251
 # suites 0
@@ -38,7 +38,7 @@ Source `31e6c79acc72462dc01f25f470e9ebb4eb36e7e1`. The following output comes fr
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 117605.208791
+# duration_ms 130333.137923
 1..37
 # tests 37
 # suites 0
@@ -47,7 +47,7 @@ Source `31e6c79acc72462dc01f25f470e9ebb4eb36e7e1`. The following output comes fr
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 902.359121
+# duration_ms 1039.512358
 Verdict: PASS
 Changed files: 15
 Rules matched: (none) — no R-level artifacts required for this diff
@@ -59,7 +59,7 @@ Rules matched: (none) — no R-level artifacts required for this diff
 - PASS - `pnpm exec tsx --test scripts/ci/cc-discord-off.test.ts` and focused ESLint.
 - PASS - `pnpm exec tsx --test scripts/ci/{cc-discord-off,deploy-config-rollback,deploy-discord-commands,deploy-parked-mode,nextjs-deploy-wiring}.test.ts` plus `pnpm exec tsx --test scripts/ci/workflow-production-credential-guard.test.ts` (288 total, including the 61 focused tests).
 - PASS - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` and `git diff --check origin/main...HEAD`.
-- The lane declares codex-sol-medium (gpt-6.1-sol / medium). Desktop list_threads reports gpt-6.3-astra / medium, an external session observation without independent attestation. Owner routing reconciliation is pending. No override claimed.
+- Owner [routing approval](https://github.com/griff843/Unit-Talk-v2/pull/1991#issuecomment-7892522257) covers original head 11e077f83f4bf0aec666232d4cfd08bfc7ba771f. Commit 1aaa94c55 reconciles the codex-sol-medium declaration with the Desktop observation of gpt-6.3-astra / medium. External execution remains independently unverified. No T1 verdict or merge approval.
 - See the draft PR for checks on the subsequent proof commit. All release and delivery holds remain.
 
 ## Merge SHA Binding
