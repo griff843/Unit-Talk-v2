@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121994
 
-MERGE_SHA: pending merge
+MERGE_SHA: bb8ebcfd3879d2f418fc0f24bd09213b1a8da90c
 
 Issue: WORK-2026121994
 Tier: T2
@@ -65,5 +65,5 @@ All four checks returned zero prices, runs and events. Cleanup stayed under 24 s
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `bb8ebcfd3879d2f418fc0f24bd09213b1a8da90c`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1988
