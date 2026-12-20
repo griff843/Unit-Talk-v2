@@ -32,7 +32,7 @@
   ],
   "status": "in_progress",
   "started_at": "2026-12-19T14:18:02.434Z",
-  "heartbeat_at": "2026-12-19T18:51:39.558Z",
+  "heartbeat_at": "2026-12-20T05:01:46.070Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026121992-cc-discord-off.json",
@@ -40,11 +40,33 @@
   "truth_check_history": [],
   "reopen_history": [],
   "model_routing": {
-    "profile": "codex-sol-high",
-    "model": "gpt-6.1-sol",
-    "reasoning_effort": "high",
-    "selected_by": "three-brain",
-    "policy_version": "3.0.0"
+    "profile": "codex-desktop",
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": "medium",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1986#issuecomment-7880852336",
+      "at": "2026-12-20T05:01:46.070Z",
+      "declared": {
+        "profile": "codex-sol-high",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "high",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop list_threads for 01a28c9e-25f6-7381-9182-ca9dc887b629 (session observation only)",
+        "unavailable_fields": []
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1986#issuecomment-7880852336",
+        "reviewer": "griff843",
+        "pr_number": 1986,
+        "head_sha": "cc127e4be214d78ad547194b292cc59e11f7e28f"
+      }
+    }
   },
   "t1_live_db_precondition": "deferred_to_ci",
   "execution_location": {

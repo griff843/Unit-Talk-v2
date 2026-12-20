@@ -4,14 +4,14 @@ MERGE_SHA: pending merge
 
 Issue: WORK-2026121992
 Tier: T1
-result: blocked
+result: CI and staging passed on the source below. Merge remains on hold.
 
 ## ASSERTIONS:
 
 - [x] Synthetic success, independent rollback and sign-in recovery use only the pinned Command Center image. Tests intercept HTTP, Compose and the release transport.
 - [x] Invalid authorization, unsafe activity, stale telemetry, lock conflicts, failed restoration and lost host state fail closed in the fixtures.
 - [x] Competing stack operations refuse a pending or split release in the guarded paths. The first regression run caught the cleanup step order. Writer release now follows smoke.
-- [ ] T1 staging database proof is deferred. No live compatibility or deployment claim.
+- [x] T1 staging database receipt passed independent verification. No live compatibility or deployment claim.
 
 ## EVIDENCE:
 
@@ -29,10 +29,13 @@ Source commit `967aad332e4d2ca8e2678e5a6e351bb48986446e`. Final isolated run on 
 
 ## Verification
 
+- Verified source `cc127e4be214d78ad547194b292cc59e11f7e28f` passed [CI](https://github.com/griff843/Unit-Talk-v2/actions/runs/50535512983) and [staging](https://github.com/griff843/Unit-Talk-v2/actions/runs/50535506244), including `pnpm verify`, `pnpm test:db`, operator browser 1/1 and independent database receipt 9/9. All ten source hashes match. Each subsequent proof commit needs its own PR checks and staging run.
+- [Routing reconciliation](https://github.com/griff843/Unit-Talk-v2/pull/1986#issuecomment-7880852336) records the Codex Desktop observation of gpt-6.3-astra / medium. Historical execution remains independently unverified. Scope and T1 merge approval remain separate.
+
 - PASS - `pnpm exec tsx --test scripts/ci/{cc-discord-off,deploy-config-rollback,deploy-discord-commands,deploy-parked-mode,nextjs-deploy-wiring,workflow-production-credential-guard}.test.ts` in Bash. This includes 51 CC-specific tests and 227 existing regressions.
 - PASS - `pnpm exec eslint scripts/ci/cc-discord-off.test.ts` and `git diff --check origin/main...HEAD`.
 - PASS - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`. Matched operator-ui.
-- Previous local baseline only. `pnpm verify` passed its entire static stage, including type-check, build, tests and local command manifest validation. The subsequent `pnpm test:db` and the standalone attempt both stopped at `ci:assert-staging`. The loopback placeholder 127.0.0.1 is not an approved writable staging target. The T1 admission receipt defers this proof to CI. No DB smoke or T1 live suite ran.
+- Previous local baseline only. `pnpm verify` passed its entire static stage, including type-check, build, tests and local command manifest validation. The subsequent `pnpm test:db` and the standalone attempt both stopped at `ci:assert-staging`. The loopback placeholder 127.0.0.1 is not an approved writable staging target. The T1 admission receipt defers this proof to CI. No local DB smoke or T1 live suite ran.
 
 ## Isolation and release boundaries
 

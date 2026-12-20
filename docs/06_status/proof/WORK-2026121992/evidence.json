@@ -4,10 +4,10 @@
   "tier": "T1",
   "lane_type": "governance",
   "proof_profile": "static",
-  "status": "blocked",
-  "generated_at": "2026-12-19T19:11:45.890031+00:00",
+  "status": "ready_for_review",
+  "generated_at": "2026-12-20T05:02:29.292290+00:00",
   "sha_binding": {
-    "verified_source_sha": "967aad332e4d2ca8e2678e5a6e351bb48986446e",
+    "verified_source_sha": "cc127e4be214d78ad547194b292cc59e11f7e28f",
     "merge_sha": null,
     "current_pr_head_sha": "set-by-ci",
     "evidence_commit_sha": "set-by-ci"
@@ -42,7 +42,10 @@
     ]
   },
   "verify": {
-    "status": "BLOCKED",
-    "detail": "T1 pnpm verify and test:db delegated to staging CI. See PR #1986 for results bound to the final head."
+    "status": "PASS",
+    "head_sha": "cc127e4be214d78ad547194b292cc59e11f7e28f",
+    "ci_run": 50535512983,
+    "staging_run": 50535506244,
+    "detail": "Hosted pnpm verify, staging test:db, operator browser 1/1 and independent receipt 9/9. Check the PR for subsequent proof-only revisions."
   }
 }
