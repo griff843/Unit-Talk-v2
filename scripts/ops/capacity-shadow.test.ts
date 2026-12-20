@@ -424,7 +424,13 @@ test('concurrent collectors append only complete unique records', async (t) => {
 test('readmission gaps block guesses, parked intervals release capacity', () => {
   const x = event(1),
     y = event(2);
+  y.start.started_at = new Date(Date.parse(time) + 1000).toISOString();
   const prior = { ...x, gapBeforeReadmission: true };
+  assert.equal(
+    report([prior, y], 0, []).decisions[1].authoring.outcome,
+    'admit',
+  );
+  y.start.file_scope_lock = x.start.file_scope_lock;
   const paused = {
     ...prior,
     transitions: [{ at: Date.parse(time), status: 'parked' as const }],
@@ -457,4 +463,35 @@ test('singleton alone and missing signal cases', () => {
     'admit',
     'unknown',
   );
+});
+test('routine setup and run-scoped tokens do not imply a shared project script', () => {
+  const token = 'env: { T: "${{ secrets.GITHUB_TOKEN }}" }';
+  for (const command of ['pnpm install', 'pnpm exec eslint']) {
+    const x = flow(token, 'pull_request', command);
+    check(workflows(x, x), 'admit');
+  }
+  check(
+    workflows(
+      flow('', 'workflow_dispatch', 'pnpm run test:ops'),
+      flow('', 'workflow_dispatch', 'pnpm run test:ops'),
+    ),
+    'admit',
+    'serialize',
+  );
+});
+test('only overlapping gaps block and heavy work has a separate answer', () => {
+  const t = Date.parse(time);
+  const assess = (from: number) =>
+    report(
+      [event(1)],
+      0,
+      ['WORK-2026122009'],
+      [{ ...idle, slots: 1 }],
+      new Map(),
+      false,
+      [{ from, to: t + 10 }],
+    ).decisions[0];
+  assert.equal(assess(t + 1).authoring.outcome, 'admit');
+  assert.equal(assess(t + 1).heavy_work.authoring.outcome, 'hold');
+  assert.equal(assess(t - 1).authoring.outcome, 'unknown');
 });

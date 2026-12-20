@@ -177,7 +177,8 @@ function inspectWorkflow(text: string) {
         for (const m of step.run.matchAll(
           /\b(?:npm run|pnpm|yarn)\s+(?:run\s+)?([\w:-]+)/g,
         ))
-          s.keys.add('script:' + m[1]);
+          if (!['install', 'exec', 'dlx', 'add', 'fetch', 'run'].includes(m[1]))
+            s.keys.add('script:' + m[1]);
       }
   }
   const data = JSON.stringify(doc);
@@ -186,7 +187,7 @@ function inspectWorkflow(text: string) {
   for (const [, name] of data.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/gi)) {
     const cls = secretClass(name.toUpperCase());
     if (!cls) s.unknown = true;
-    else s.keys.add('secret:' + cls);
+    else if (cls !== 'GITHUB_TOKEN') s.keys.add('secret:' + cls);
     if (cls === 'deploy') s.production = true;
     if (cls !== 'GITHUB_TOKEN') privileged = true;
   }
@@ -534,6 +535,7 @@ export function report(
   samples: Sample[] = [],
   tokens = new Map<string, Token>(),
   unknown = false,
+  gaps: { from: number; to: number }[] = [],
 ) {
   const sorted = events
     .slice()
@@ -562,6 +564,8 @@ export function report(
     leases: string;
     provisional: true;
     draft: ReturnType<typeof compare>['authoring'];
+    heavy_work: Pick<ReturnType<typeof compare>, 'authoring' | 'integration'>;
+    possible_active: string[];
   })[] = [];
   const pairs = [],
     escapes = [],
@@ -595,19 +599,38 @@ export function report(
         : prepared[j],
     );
     const sample = nearest(m.started_at, samples);
-    const observation = {
-      sample,
-      heavy: true,
-      unknown:
-        unknown ||
-        !!e.incomplete ||
-        earlier.some(({ x }) => x.incomplete || x.gapBeforeReadmission),
+    // A start can be certain even if a prior lane later needed readmission.
+    const uncertain = (x: Event) =>
+      !!x.incomplete ||
+      !!(
+        x.gapBeforeReadmission &&
+        time > (x.transitions?.at(-1)?.at ?? date(x.start.started_at))
+      );
+    const certain = active.filter((_, n) => !uncertain(earlier[n].x));
+    const assess = (extra: Observation = {}) => {
+      const obs = {
+        sample,
+        ...extra,
+        unknown:
+          unknown ||
+          !!e.incomplete ||
+          gaps.some((g) => g.from <= time && time < g.to),
+      };
+      const withAll = compare(prepared[i], active, obs);
+      if (certain.length === active.length) return withAll;
+      const without = compare(prepared[i], certain, obs);
+      for (const key of ['authoring', 'integration'] as const) {
+        if (withAll[key].outcome !== without[key].outcome)
+          withAll[key] = {
+            outcome: 'unknown',
+            reasons: unique([...withAll[key].reasons, 'uncertain_interval']),
+          };
+      }
+      return withAll;
     };
-    const result = compare(prepared[i], active, observation);
-    const draft = compare(prepared[i], active, {
-      ...observation,
-      pushed: true,
-    }).authoring;
+    const result = assess();
+    const draft = assess({ pushed: true }).authoring;
+    const heavy = assess({ heavy: true });
     const lower = compare(
       prepared[i],
       active.map((a) => ({
@@ -638,14 +661,14 @@ export function report(
           : [];
       if (!common.length && !surfaces.length) continue;
       const pairResult = compare(prepared[i], [prepared[j]], {
-        unknown: !!(x.incomplete || x.gapBeforeReadmission || e.incomplete),
+        unknown: uncertain(x) || !!e.incomplete,
       });
       const pair = {
         first: x.start.issue_id,
         second: id,
         first_commit: x.commit,
         second_commit: e.commit,
-        uncertain: !!(x.incomplete || x.gapBeforeReadmission || e.incomplete),
+        uncertain: uncertain(x) || !!e.incomplete,
         common,
         surfaces,
         current: pairResult.current,
@@ -666,6 +689,13 @@ export function report(
       at: m.started_at,
       head: e.open ? 'pr_head' : 'approximate_head',
       draft,
+      heavy_work: {
+        authoring: heavy.authoring,
+        integration: heavy.integration,
+      },
+      possible_active: earlier
+        .filter(({ x }) => uncertain(x))
+        .map(({ x }) => x.start.issue_id),
       transitions: e.transitions ?? [],
       gap_before_next_start: !!e.gapBeforeReadmission,
       scope_widened: widened.length > 0,
@@ -701,6 +731,7 @@ export function report(
         .length,
       refused_or_abandoned: 'not_covered',
       unknown_board: unknown,
+      incomplete_intervals: gaps.length,
     },
     summary: {
       merged_with_changes: unique(
@@ -1033,6 +1064,12 @@ function history(main: string, since: number, live: boolean) {
     missing: string[] = [],
     failures: string[] = [],
     gaps: string[] = [];
+  const intervals: { from: number; to: number }[] = [];
+  const missingAt = (m: LaneManifest, end: number) => {
+    missing.push(m.issue_id);
+    const from = date(m.started_at);
+    intervals.push({ from: Number.isFinite(from) ? from : -Infinity, to: end });
+  };
   const items: {
     m: LaneManifest;
     ref: string;
@@ -1068,7 +1105,7 @@ function history(main: string, since: number, live: boolean) {
       continue;
     const ref = m.commit_sha ?? '';
     let end = date(m.closed_at ?? '');
-    if (live && !Number.isFinite(end) && m.status === 'merged' && sha(ref)) {
+    if (!Number.isFinite(end) && m.status === 'merged' && sha(ref)) {
       try {
         end = date(git('show', '-s', '--format=%cI', ref));
       } catch {
@@ -1084,9 +1121,10 @@ function history(main: string, since: number, live: boolean) {
         gaps.push(m.issue_id);
       continue;
     }
+    if (!m.closed_at) gaps.push(m.issue_id);
     const pr = Number(m.pr_url?.match(/\/pull\/(\d+)$/)?.[1]);
     if (!pr || !sha(ref)) {
-      missing.push(m.issue_id);
+      missingAt(m, end);
       continue;
     }
     items.push({ m, ref, pr, end, open: false });
@@ -1100,8 +1138,7 @@ function history(main: string, since: number, live: boolean) {
         const p = pulls.find((row) => row.head.ref === m.branch);
         if (!p) {
           if (m.status !== 'parked') {
-            unknown = true;
-            missing.push(m.issue_id);
+            missingAt(m, Infinity);
           }
           continue;
         }
@@ -1134,11 +1171,13 @@ function history(main: string, since: number, live: boolean) {
           if (!id || !validId(id)) continue;
           const text = atCommit(p.head.sha, manifestPath(id));
           if (!text) {
+            unknown = true;
             missing.push(id);
             continue;
           }
           const m: LaneManifest = JSON.parse(text);
           if (m.issue_id !== id) {
+            unknown = true;
             missing.push(id);
             continue;
           }
@@ -1159,16 +1198,37 @@ function history(main: string, since: number, live: boolean) {
           break;
       }
       const leases = readAllLeases();
-      if (
-        leases.some(
-          (l) =>
-            l.status === 'stale_reclaim_required' ||
-            (l.status === 'active' &&
-              (date(l.expires_at) <= Date.now() ||
-                !items.some((i) => i.open && i.m.issue_id === l.issue_id))),
+      for (const l of leases) {
+        if (l.status !== 'active' && l.status !== 'stale_reclaim_required')
+          continue;
+        const m = lanes.manifests.find(
+          (x) => x.issue_id === l.issue_id && x.branch === l.branch,
+        );
+        if (!m) {
+          unknown = true;
+          continue;
+        }
+        if (l.status !== 'active' || !(date(l.expires_at) > Date.now()))
+          intervals.push({
+            from: date(m.started_at) || -Infinity,
+            to: Infinity,
+          });
+      }
+      for (const m of lanes.manifests) {
+        if (
+          m.status !== 'parked' &&
+          !leases.some(
+            (l) =>
+              l.status === 'active' &&
+              m.issue_id === l.issue_id &&
+              l.branch === m.branch,
+          )
         )
-      )
-        unknown = true;
+          intervals.push({
+            from: date(m.started_at) || -Infinity,
+            to: Infinity,
+          });
+      }
     } catch {
       unknown = true;
     }
@@ -1178,7 +1238,7 @@ function history(main: string, since: number, live: boolean) {
     try {
       const { records, missing: invalid } = fromPr(id, pr);
       if (!records.length || invalid.length) {
-        missing.push(id);
+        missingAt(m, end);
         continue;
       }
       const actual = open ? [] : filesAt(ref);
@@ -1204,7 +1264,7 @@ function history(main: string, since: number, live: boolean) {
       }
     } catch {
       failures.push(id);
-      missing.push(id);
+      missingAt(m, end);
     }
   }
   const tokens = new Map<string, Token>();
@@ -1226,7 +1286,8 @@ function history(main: string, since: number, live: boolean) {
     missing,
     samples,
     tokens,
-    unknown || failures.length > 0 || missing.length > 0,
+    unknown,
+    intervals,
   );
   return {
     main,
