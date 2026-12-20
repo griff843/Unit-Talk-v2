@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121998",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "blocked",
+  "generated_at": "2026-12-20T17:53:52.875545+00:00",
+  "sha_binding": {
+    "verified_source_sha": "10fc0d413f7fca90a2b21fe4453de6d7914cb389",
+    "merge_sha": null,
+    "current_pr_head_sha": "set-by-ci",
+    "evidence_commit_sha": "set-by-ci"
+  },
+  "source_sha256": {
+    ".github/workflows/cc-image.yml": "549be932450d62b3c289d579915859f4a0097bc1cb6c84a3903581b3670d5111",
+    "deploy/cc-host.py": "27bd72fe375ca8aa8aacaea0c3468d73dcc36a853e8e5df491f05f078d5f4c55",
+    "deploy/cc-release.py": "f007e907b55ebc511f3d2f39c94afe50b93d1a1a42b190bdd91d39a6f0466d57",
+    "deploy/cc-request.py": "348fdc363f753ad816be0dceca5596f13a09245733de9abc2491fad7137710e5",
+    "docs/05_operations/CC_RELEASE_RUNBOOK.md": "96099eeeae2bf99c022d30e64e2d3a66a347efbfd8787edb798291129b61def4",
+    "scripts/ci/cc-discord-off.test.ts": "a9e5e9347451e1c73e978bc4e88f479167fc7980d97a8b499c8fe69b034119e5",
+    "scripts/ci/cc-release-test.py": "dde4adbc7428d75a8cbbe6c27bf7f4e597331d72a76142043b91654c6afe2522"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "10fc0d413f7fca90a2b21fe4453de6d7914cb389",
+    "command": "Isolated Command Center and deployment regression suites, workflow credential guard, focused ESLint and R-level check",
+    "focused_tests": [
+      {
+        "suite": "CC-only release",
+        "tests": 61,
+        "passed": 61
+      },
+      {
+        "suite": "deployment and credential guard regressions",
+        "tests": 227,
+        "passed": 227
+      }
+    ]
+  },
+  "verify": {
+    "status": "BLOCKED",
+    "detail": "Local assertion refused the containment placeholder. Hosted PR checks use disposable databases. Staging proof remains deferred to separately authorized merge."
+  }
+}
