@@ -116,12 +116,12 @@ test('scope, singleton, forbidden, app, verification and unclassified protection
     compare(
       lane({
         ...make(3, undefined, 'verification'),
-        verification_target: 'fixture',
+        verification_target: 'UTV2-9876',
       }),
       [
         lane({
           ...make(1, undefined, 'verification'),
-          verification_target: 'fixture',
+          verification_target: 'UTV2-9876',
         }),
       ],
     ),
