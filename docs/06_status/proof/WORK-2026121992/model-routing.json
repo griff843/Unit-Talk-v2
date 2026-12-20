@@ -1,0 +1,33 @@
+{
+  "issue_id": "WORK-2026121992",
+  "manifest_schema_version": 2,
+  "model_profile": "codex-desktop",
+  "model": "gpt-6.3-astra",
+  "reasoning_effort": "medium",
+  "policy_version": "3.0.0",
+  "override_used": true,
+  "override_authorized_by": "griff843",
+  "execution_verification": "unverified-external-session",
+  "unavailable_fields": [],
+  "routing_source": "reconciled-observation",
+  "declared_routing": {
+    "profile": "codex-sol-high",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "high",
+    "selected_by": "three-brain"
+  },
+  "observation_source": "Codex Desktop list_threads for 01a28c9e-25f6-7381-9182-ca9dc887b629 (session observation only)",
+  "approval": {
+    "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1986#issuecomment-7880852336",
+    "reviewer": "griff843",
+    "pr_number": 1986,
+    "head_sha": "cc127e4be214d78ad547194b292cc59e11f7e28f"
+  },
+  "generated_at": "2026-12-20T05:01:56.805Z",
+  "closeout_binding": {
+    "sha_type": "merge_sha",
+    "merge_sha": "6eeb28dee5f7d11407242567375990e1f3c0bd7c",
+    "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1986",
+    "bound_at": "2026-12-20T06:24:02.408Z"
+  }
+}

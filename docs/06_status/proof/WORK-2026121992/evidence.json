@@ -1,0 +1,53 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121992",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "generated_at": "2026-12-20T05:02:29.292290+00:00",
+  "sha_binding": {
+    "verified_source_sha": "cc127e4be214d78ad547194b292cc59e11f7e28f",
+    "merge_sha": "6eeb28dee5f7d11407242567375990e1f3c0bd7c",
+    "current_pr_head_sha": "set-by-ci",
+    "evidence_commit_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-20T06:24:01.087Z"
+  },
+  "source_sha256": {
+    ".github/workflows/cc-discord-off.yml": "a782e2bb015c90bcbc1d66a71f3211d07835e7043e10b71f3e3c44440c5f983c",
+    ".github/workflows/deploy.yml": "c330a271e3f18b0ed795c4d6d67c3897bf733bf9dac344f66ba18cb17af5830c",
+    "deploy/cc-host.py": "46efbbd6d8b6630a1f3d0a5cca1dba449b4ae51d8c83ec2a3cb34b4e1bd8ab47",
+    "deploy/cc-release.py": "6ca5f609529d1dd182a897e683ce2f1fd0fed2f3ac709badbe5feeb6eccec951",
+    "deploy/rollback.sh": "e32869c11e2010c4e15e1515401a99e53d70c7937825b5684a8f985143cced06",
+    "scripts/ci/cc-discord-off.test.ts": "1d0d20db716b5915f5b161bd2a223da9daa7d45b2c3908d2ed8acc313551e20c",
+    "scripts/ci/cc-release-test.py": "3c21635364efcd588da140dcc90769b4a5f4d719a37f02dde475aef4af5ee2cc",
+    "scripts/deploy.sh": "6fb0be1f39d0e99f8aec409e1e74cc043970e079a5ce6ab4fcca8d6ab2aaadaf",
+    "package.json": "89df8b7bea32f16880446e41acb08f4453bff0b5850bcbdf2ce0d5f64f1e9582",
+    "apps/command-center/e2e/staging/operator-writes.spec.ts": "55333ab55345c4b570060088de7d6a997c3621acd7091441eebbec0ab9ae7411"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "967aad332e4d2ca8e2678e5a6e351bb48986446e",
+    "command": "Isolated deployment regression suite plus focused ESLint and R-level check",
+    "focused_tests": [
+      {
+        "suite": "CC-only release",
+        "tests": 51,
+        "passed": 51
+      },
+      {
+        "suite": "deployment regressions",
+        "tests": 227,
+        "passed": 227
+      }
+    ]
+  },
+  "verify": {
+    "status": "PASS",
+    "head_sha": "cc127e4be214d78ad547194b292cc59e11f7e28f",
+    "ci_run": 50535512983,
+    "staging_run": 50535506244,
+    "detail": "Hosted pnpm verify, staging test:db, operator browser 1/1 and independent receipt 9/9. Check the PR for subsequent proof-only revisions."
+  }
+}
