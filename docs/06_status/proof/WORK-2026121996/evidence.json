@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121996",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "generated_at": "2026-12-20T13:39:04.167559+00:00",
+  "sha_binding": {
+    "verified_source_sha": "9f31310d5b552dc8a23b94ee3c8863e48bb462ba",
+    "merge_sha": "0a623e31ca7419f02361bf2e9d9aa86f1bcd3d07",
+    "current_pr_head_sha": "set-by-ci",
+    "evidence_commit_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-20T14:45:23.057Z"
+  },
+  "source_sha256": {
+    "docs/05_operations/PREFLIGHT_SPEC.md": "ab8b3e98c8ea4fdcbb87473136222fad5f4b66a5970e180335d04dea933b0bde"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "command": "pnpm verify:static",
+    "head_sha": "9f31310d5b552dc8a23b94ee3c8863e48bb462ba",
+    "environment": "Ubuntu Node 22.24.0",
+    "local_note": "Static verification passed. Staging guard stopped local live verification. Deferred staging proof required on merge."
+  },
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1990",
+  "pr_number": 1990
+}

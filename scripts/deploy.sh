@@ -152,6 +152,15 @@ poll_health() {
 }
 
 echo "Running preflight deploy check..."
+# This alternate compose stack has no authoritative CC release inventory.
+# Never allow it to mutate the governed host or a reconciled split release.
+if [[ -n "${UNIT_TALK_DEPLOY_HOST:-}" || -e .unit-talk-release || -e .cc-release || -e .unit-talk-full-writer ]]; then
+  echo "Refusing legacy deployment on a governed host" >&2
+  exit 1
+fi
+exec 9>>.unit-talk-writer.lock
+flock -n 9
+[[ ! -e .cc-release && ! -e .unit-talk-full-writer && ! -e .unit-talk-release ]] || exit 1
 if ! node scripts/deploy-check.ts; then
   echo "Preflight deploy check failed." >&2
   exit 1

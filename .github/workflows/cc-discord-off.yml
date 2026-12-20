@@ -1,0 +1,91 @@
+name: Command Center isolated release
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Explicit Discord-off acknowledgement
+        type: choice
+        options: [hold, discord-off]
+        default: hold
+        required: true
+      operation:
+        type: choice
+        options: [deploy, rollback, reconcile]
+        required: true
+      prior:
+        description: Outgoing CC digest (split digest for metadata-only reconciliation)
+        required: true
+        type: string
+      target:
+        description: Pre-staged and approved CC digest (sha256)
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  rehearsal:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec tsx --test scripts/ci/cc-discord-off.test.ts
+
+  request:
+    needs: rehearsal
+    # Dedicated, ephemeral restricted runner. The group must allow only this
+    # workflow on protected main, with independent deny + egress observation.
+    if: github.ref == 'refs/heads/main'
+    runs-on:
+      group: unit-talk-cc-isolated
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - name: Validate pinned request
+        env:
+          MODE: ${{ inputs.mode }}
+          OP: ${{ inputs.operation }}
+          PRIOR: ${{ inputs.prior }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$MODE" == discord-off ]]
+          [[ "$OP" == deploy || "$OP" == rollback || "$OP" == reconcile ]]
+          [[ "$PRIOR" =~ ^sha256:[0-9a-f]{64}$ && "$TARGET" =~ ^sha256:[0-9a-f]{64}$ && "$PRIOR" != "$TARGET" ]]
+          jq -n --arg mode "$MODE" --arg operation "$OP" --arg prior "$PRIOR" --arg target "$TARGET" \
+            --arg sha "$GITHUB_SHA" --arg id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            '$ARGS.named' > "$RUNNER_TEMP/request.json"
+      - name: Submit to the preinstalled restricted CC command
+        env:
+          CC_HOST: ${{ vars.CC_RELEASE_HOST }}
+          CC_HOST_KEY: ${{ vars.CC_RELEASE_KNOWN_HOSTS }}
+          CC_KEY: ${{ secrets.CC_RELEASE_FORCED_COMMAND_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$CC_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]+$ && -n "$CC_HOST_KEY" && -n "$CC_KEY" ]]
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$CC_KEY" > "$key"
+          printf '%s\n' "$CC_HOST_KEY" > "$RUNNER_TEMP/known_hosts"
+          ssh -F /dev/null -T -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o ConnectTimeout=10 -o ServerAliveInterval=15 "cc-release@$CC_HOST" \
+            cc-release < "$RUNNER_TEMP/request.json" > "$RUNNER_TEMP/receipt.json"
+          jq -e -s --slurpfile sent "$RUNNER_TEMP/request.json" \
+            'length == 1 and .[0].verified == $sent[0]' "$RUNNER_TEMP/receipt.json" > /dev/null
+          echo "Host verified the exact Command Center request. Reconciliation records the observed digest only, never service health." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,78 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121995",
+  "lane_type": "hygiene",
+  "executor": "codex-cli",
+  "tier": "T2",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/preflight-repo-t2/control/.out/worktrees/codex__work-2026121995-preflight-baseline-reuse",
+  "branch": "codex/work-2026121995-preflight-baseline-reuse",
+  "base_branch": "main",
+  "commit_sha": "b49f8b36f7b44590ee8f3d5245221794bc4ce835",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1989",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121995.md",
+    "docs/06_status/proof/WORK-2026121995/**",
+    "scripts/ops/preflight.test.ts",
+    "scripts/ops/preflight.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121995/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121995/evidence.json",
+    "docs/06_status/proof/WORK-2026121995/verification.md",
+    "docs/06_status/proof/WORK-2026121995/model-routing.json"
+  ],
+  "status": "done",
+  "started_at": "2026-12-20T05:06:30.221Z",
+  "heartbeat_at": "2026-12-20T17:18:30.322Z",
+  "closed_at": "2026-12-20T17:18:30.322Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121995-preflight-baseline-reuse.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-20T17:18:28.447Z",
+      "verdict": "pass",
+      "merge_sha": "b49f8b36f7b44590ee8f3d5245221794bc4ce835",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-desktop",
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": "medium",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1989#issuecomment-7887450055",
+      "at": "2026-12-20T13:21:46.033Z",
+      "declared": {
+        "profile": "codex-sol-medium",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop list_threads model and reasoningEffort",
+        "unavailable_fields": []
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1989#issuecomment-7887450055",
+        "reviewer": "griff843",
+        "pr_number": 1989,
+        "head_sha": "62c09634de6aec91d92248ea271a27700f566689"
+      }
+    }
+  },
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/preflight-repo-t2/control/.out/worktrees/codex__work-2026121995-preflight-baseline-reuse",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
