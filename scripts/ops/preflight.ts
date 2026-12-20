@@ -535,33 +535,36 @@ async function main(): Promise<number> {
 
   writeSidecar(resultPath, result);
 
-  const code = finishPreflight(result, tokenPath, dryRun, readmitExistingBranch, () => {
-    // WORK-2026121006: the token's generated_at/expires_at are stamped when
-    // the verdict is issued, not at run start, so a baseline that runs longer
-    // than the TTL cannot yield an already-expired token. run_at and waiver
-    // timestamps keep runAt.
-    const verdictIssuedAt = new Date().toISOString();
-    writeJsonFile(
-      tokenPath,
-      createToken(
-        issueId,
-        tier,
-        branch,
-        headSha,
-        verdictIssuedAt,
-        waivers,
-        baseline.cacheHit,
-        collectCheckedDocs(requireDocs, tier, linearState.labels),
-        readmissionContext,
-        checks.some(
-          (check) => check.id === 'PT1' && check.status === 'blocked_by_containment',
+  const code = finishPreflight(
+    result, tokenPath, dryRun, readmitExistingBranch,
+    () => {
+      // WORK-2026121006: the token's generated_at/expires_at are stamped when
+      // the verdict is issued, not at run start, so a baseline that runs longer
+      // than the TTL cannot yield an already-expired token. run_at and waiver
+      // timestamps keep runAt.
+      const verdictIssuedAt = new Date().toISOString();
+      writeJsonFile(
+        tokenPath,
+        createToken(
+          issueId,
+          tier,
+          branch,
+          headSha,
+          verdictIssuedAt,
+          waivers,
+          baseline.cacheHit,
+          collectCheckedDocs(requireDocs, tier, linearState.labels),
+          readmissionContext,
+          checks.some(
+            (check) => check.id === 'PT1' && check.status === 'blocked_by_containment',
+          ),
         ),
-      ),
-    );
-    if (baseline.updatedCache) {
-      writePreflightBaselineCache(baseline.updatedCache);
-    }
-  });
+      );
+      if (baseline.updatedCache) {
+        writePreflightBaselineCache(baseline.updatedCache);
+      }
+    },
+  );
   writeOutput(result, json);
   return code;
 }
