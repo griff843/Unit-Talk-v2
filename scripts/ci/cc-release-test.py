@@ -295,10 +295,14 @@ def signed(payload, flags=5, namespace="unit-talk-cc-release"):
     return output.split(b"\n", 1)
 
 
-def refused(fn):
+def refused(fn, reason=None):
     try:
         fn()
-    except (engine["Hold"], OSError, subprocess.CalledProcessError, ValueError, KeyError):
+    except (engine["Hold"], OSError, subprocess.CalledProcessError, ValueError, KeyError) as exc:
+        if isinstance(reason, str):
+            assert isinstance(exc, engine["Hold"]) and str(exc) == reason, (reason, exc)
+        elif reason is not None:
+            assert isinstance(exc, reason), (reason, exc)
         return
     raise AssertionError("unexpected approval")
 
@@ -372,6 +376,10 @@ def secure(root, case):
                 data["off_host_quiet"] = False
         elif name == "activity.json":
             data.update(clock.telemetry(req), **routes)
+            if mode["error"] == "activity-sha":
+                data["main_sha"] = "0"*40
+            if mode["error"] == "activity-routes":
+                data["off_host_routes"] = ["external"]
             if mode["error"] in engine["SOURCES"]:
                 del data["sources"][mode["error"]]
             if mode["error"] == "runner":
@@ -420,13 +428,14 @@ def secure(root, case):
     keys = conf / "allowed_signers"
     win = control / "window.json"
     payload_file = control / "payload.json"
-    def prepare(number, operation="deploy", manifest=b"one", target=None, recovery=None):
+    def prepare(number, operation="deploy", manifest=b"one", target=None, recovery=None, **overrides):
         facts["live"] = clock.live
         inputs = dict(operation=operation, id=str(number)+"-1", sha="f"*40,
                       target=target or "sha256:"+hashlib.sha256(manifest).hexdigest(),
                       not_before=clock.now(), not_after=clock.now()+7200,
                       longest_interval=310, compatible=True, cc_only=True, allow_restore=True,
                       allow_restarts=False)
+        inputs.update(overrides)
         if recovery:
             inputs.update(recovery)
         data = tool["draft"](facts, inputs)
@@ -452,54 +461,88 @@ def secure(root, case):
     if case == "signed":
         raw = payload_file.read_bytes()
         key = keys.read_bytes()
-        for flags, ns in [(0, api["NAMESPACE"]), (1, api["NAMESPACE"]), (4, api["NAMESPACE"]), (5, "wrong")]:
-            candidate, sig = signed(raw, flags, ns)
+        signature = base64.b64decode(packet["signature"])
+        api["verify_signature"](raw, signature)
+        refused(lambda: api["verify_signature"](raw + b" ", signature), subprocess.CalledProcessError)
+        for flags in (0, 1, 4):
+            candidate, sig = signed(raw, flags)
             keys.write_bytes(candidate+b"\n")
-            refused(lambda: api["verify_signature"](raw, sig))
-        refused(call)
+            refused(lambda: api["verify_signature"](raw, sig),
+                    "authenticator presence and verification required")
+        candidate, sig = signed(raw, 5, "wrong")
+        keys.write_bytes(candidate+b"\n")
+        refused(lambda: api["verify_signature"](raw, sig), subprocess.CalledProcessError)
+        refused(call, subprocess.CalledProcessError)
         for bad in [key+key, b"", key.replace(api["KEY"], b"ssh-ed25519")]:
             keys.write_bytes(bad)
-            refused(call)
+            refused(call, "one owner security key required")
         keys.write_bytes(key)
         keys.chmod(0o666)
-        refused(call)
+        refused(call, "untrusted file")
         keys.chmod(0o600)
-        for item in (b'{"action":"facts","action":"facts"}', b'{"action":"facts","x":1}',
-                     b" "*262145, b'{"action":"release"}'):
-            refused(lambda: dispatch(item))
-        refused(lambda: engine["parse"](b'{"a":{"b":1,"b":1}}'))
-        refused(lambda: engine["validate_payload"](dict(json.loads(raw), extra=True)))
+        refused(lambda: dispatch(b'{"action":"facts","action":"facts"}'), "duplicate key")
+        refused(lambda: dispatch(b'{"action":"facts","x":1}'), "facts fields")
+        padded = b'{"action":"facts"}'.ljust(262144)
+        assert dispatch(padded) == facts
+        refused(lambda: dispatch(padded+b" "), "oversized object")
+        refused(lambda: dispatch(b'{"action":"release"}'), KeyError)
+        refused(lambda: engine["parse"](b'{"a":{"b":1,"b":1}}'), "duplicate key")
+        refused(lambda: engine["validate_payload"](dict(json.loads(raw), extra=True)), "payload fields")
+        changed = encode(dict(json.loads(raw), allow_restore=False))
+        altered = dict(packet, payload=base64.b64encode(changed).decode())
+        refused(lambda: dispatch(encode(altered)), subprocess.CalledProcessError)
         for name in ("stack", "helper", "root"):
             wrong = encode(dict(json.loads(raw), **{name: "2"*len(generic[name]) if name != "root" else "/other"}))
             other, sig = signed(wrong)
             keys.write_bytes(other+b"\n")
-            refused(lambda: dispatch(encode(tool["pack"](wrong, sig, b"one", b"bundle"))))
+            refused(lambda: dispatch(encode(tool["pack"](wrong, sig, b"one", b"bundle"))), "host binding")
         keys.write_bytes(key)
         for name in ("signature", "payload", "bundle", "manifest"):
             missing = packet.copy()
             del missing[name]
-            refused(lambda: dispatch(encode(missing)))
-            refused(lambda: dispatch(encode(dict(packet, **{name:"YQ=="}))))
+            refused(lambda: dispatch(encode(missing)), KeyError if name in ("signature", "payload")
+                    else "image fields")
+        refused(lambda: dispatch(encode(dict(packet, manifest="YQ=="))), "manifest or bundle")
+        refused(lambda: dispatch(encode(dict(packet, signature="YQ=="))), subprocess.CalledProcessError)
         bundle = json.loads(base64.b64decode(packet["bundle"]))
         for name in bundle:
             bad = dict(bundle, **{name:"wrong"})
-            refused(lambda: dispatch(encode(dict(packet, bundle=base64.b64encode(encode(bad)).decode()))))
+            refused(lambda: dispatch(encode(dict(packet, bundle=base64.b64encode(encode(bad)).decode()))),
+                    subprocess.CalledProcessError)
         verifier.unlink()
-        refused(call)
+        refused(call, FileNotFoundError)
         verifier.touch()
         window = json.loads(win.read_bytes())
         win.unlink()
-        refused(call)
-        for changes in [dict(opens=1001), dict(opens=0, closes=999), dict(closes=8201),
-                        dict(closes=2519), dict(payload_sha256="0"*64)]:
+        refused(call, FileNotFoundError)
+        for changes, reason in [(dict(opens=1001), "outside window"),
+                                (dict(opens=0, closes=999), "outside window"),
+                                (dict(closes=8201), "window"),
+                                (dict(closes=2519), "insufficient time"),
+                                (dict(payload_sha256="0"*64), "window")]:
             win.write_bytes(encode(dict(window, **changes)))
-            refused(call)
+            refused(call, reason)
         win.write_bytes(encode(window))
+        payload_file.write_bytes(raw+b" ")
+        refused(call, "window")
+        payload_file.write_bytes(raw)
+        packet = prepare(1, not_before=clock.now()+1)
+        refused(call, "outside window")
+        packet = prepare(1, not_before=clock.now()-120, not_after=clock.now()-1)
+        refused(call, "outside window")
+        packet = prepare(1, not_after=clock.now()+1519)
+        refused(call, "insufficient time")
+        packet = prepare(1)
+        with patch.object(Path, "cwd", return_value=root):
+            api["STORE"] = root / "wrong-store"
+            api["STORE"].mkdir()
+            refused(call, "ID store inside deployment")
+            api["STORE"] = store
         store.rmdir()
-        refused(call)
+        refused(call, FileNotFoundError)
         store.mkdir()
         store.chmod(0o777)
-        refused(call)
+        refused(call, "untrusted file")
         store.chmod(0o700)
         mode["missing"] = True
         refused(lambda: dispatch(b'{"action":"facts"}'))
@@ -511,12 +554,15 @@ def secure(root, case):
             dispatch(b'{"action":"revoke","id":"1-1"}')
         mode["missing"] = False
         packet = prepare(1)
-        refused(call)
+        refused(call, "revoked")
         assert not clock.calls
         packet = prepare(2)
         call()
+        assert (store / "used-2-1").exists()
+        refused(call, "already used")
         shutil.rmtree(root / ".cc-release")
-        refused(call)
+        clock.live = before
+        refused(call, "already used")
         assert len(clock.calls) == 1
     elif case == "split-guards":
         packet = prepare(1, "advance")
@@ -542,17 +588,22 @@ def secure(root, case):
         assert clock.calls == [split]
     elif case == "off-host":
         for i, error in enumerate(["old", "unknown", "moved", "missing-route", "extra-route",
-                                   "no-inventory", "loud", "absent", "other", "runner", *engine["SOURCES"]]):
+                                   "activity-sha", "activity-routes", "no-inventory", "loud", "absent", "other", "runner", *engine["SOURCES"]]):
             mode["error"] = error
             packet = prepare(i+2)
-            refused(call)
+            reasons = {"old": "stale main", "unknown": KeyError, "moved": "off-host inventory changed",
+                       "missing-route": "off-host inventory changed", "extra-route": "off-host inventory changed",
+                       "activity-sha": "off-host inventory changed", "activity-routes": "off-host inventory changed",
+                       "no-inventory": FileNotFoundError, "loud": "isolation lost", "absent": KeyError,
+                       "other": "stale observation"}
+            refused(call, reasons.get(error, "missing telemetry source"))
             assert not clock.calls
         mode["error"] = ""
         packet = prepare(20)
         def revoke_before(digest):
             dispatch(encode(dict(action="revoke", id=req["id"])))
         host.pin = revoke_before
-        refused(call)
+        refused(call, "revoked")
         assert not clock.calls
     elif case == "evidence-absent":
         mode["bound"] = False
@@ -566,7 +617,7 @@ def secure(root, case):
         assert not clock.calls
     elif case in ("post-revoke", "post-expire"):
         mode["error"] = case
-        refused(call)
+        refused(call, "revoked" if case == "post-revoke" else "outside window")
         assert len(clock.calls) == 1 and pending.exists()
     else:
         first = req["target"]
@@ -595,6 +646,9 @@ def secure(root, case):
                 packet = prepare(8, "reconcile", target="sha256:"+"8"*64, recovery=recovery)
                 refused(call)
                 assert pending.exists()
+            packet = prepare(9, "reconcile", target=second, recovery=recovery, sha="e"*40)
+            refused(call, "invalid journal")
+            assert pending.exists()
             packet = prepare(3, "reconcile", target=second, recovery=recovery)
             call()
             assert not pending.exists()
