@@ -1,10 +1,10 @@
-# Diff summary: WORK-2026121996
+# Diff summary for WORK-2026121996
 
-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
-> and why. Until then this file records nothing.
+The only policy file changed is `docs/05_operations/PREFLIGHT_SPEC.md`. Sections 2, 3.7, 4, 15 and 17 describe the optional flag, eligibility, cache failures, reruns and environment skips. The other files register the work order, scope and verification. No runtime change. This spec must land before #1989.
 
-| File | Change |
-|---|---|
+## Existing discrepancies outside scope
+
+Sections 5 and 8 disagree on prior tokens after INFRA. Existing code also permits T2 waivers for PE3 and PL4. Neither discrepancy is resolved here.
 
 ## SHA Binding
 
