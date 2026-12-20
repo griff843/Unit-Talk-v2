@@ -1,0 +1,987 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121998
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121998
+  objective: The host acts only on an exact request that Griff signed, inside a
+    short window Griff can revoke, for an image it can trace to a reviewed
+    commit. Until Package B supplies real Discord-off evidence, every operation
+    that depends on that evidence refuses.
+  acceptance_criteria:
+    - A correctly signed, in-window request with complete synthetic evidence
+      passes `deploy`, `advance`, `rollback` and `reconcile` in the offline
+      fixture.
+    - With no evidence directory, every operation except `revoke` refuses and
+      makes no Docker change.
+    - "`facts` succeeds with the two general observations and no request-bound
+      evidence. The same state refuses every release."
+    - A payload and `activity.json` that match each other but not the fresh
+      inventory refuse.
+    - A split can advance twice and still roll back to the original stack
+      digest. A standard release stays blocked until that rollback finishes.
+    - The old workflow, its runner group and its SSH key use are gone. No
+      workflow can submit a release.
+    - The build workflow cannot deploy, and its tag can never equal a stack tag.
+    - Every existing release test still passes. One may change only where this
+      order changes its input, and the PR lists each changed test with the
+      reason.
+    - "### Negative criteria Each case must refuse, with no container
+      replacement unless noted."
+    - "**Signature:** missing, altered payload, wrong key, wrong namespace,
+      software key, UP flag missing, UV flag missing, two allowed keys, unsafe
+      key file."
+    - "**Payload:** duplicate key, unknown key, oversized input, wrong helper,
+      stack or root."
+    - "**Window:** missing, other payload, not open, expired, longer than 2
+      hours, too little time left."
+    - "**Replay and revocation:** reused ID, also after `.cc-release` is
+      removed; missing or unsafe ID store; revoked before start; revoked before
+      replacement; revoked or expired after replacement, which keeps the journal
+      and does not restore."
+    - "**Provenance:** manifest mismatch, missing bundle, wrong repository,
+      workflow, branch or source SHA, self-hosted build, verifier missing."
+    - "**Discord-off:** each source missing, the old `runner` name, any non-zero
+      counter, a missing or extra off-host route, payload and `activity.json`
+      agreeing on the same stale `main_sha` or route list, `main` moved after
+      signing, `main_checked_at` missing or older than 60 seconds, inventory
+      file missing, evidence bound to another request, `off_host_quiet` false or
+      absent, deny rule lost mid-release."
+    - "**Split:** `deploy` during a split, `advance` without a split, `advance`
+      from `split-unverified`, `advance` to the stack or live digest, drifted
+      live digest, reconcile with an unrelated pair."
+    - "**Locking:** a full release or rollback already active, and a full
+      release started during a Command Center release, with no GitHub
+      concurrency group."
+    - "**Workflow:** fails its test if it gains another trigger, an environment,
+      another secret, an unpinned action, a bare SHA tag or a deploy step."
+  guardrails:
+    - Keep this separate from WORK-2026121994, 1995 and 1997. It has no file
+      overlap with them and does not change their order or approvals. Workflow
+      files are Tier C, so it must not run beside another active Tier C lane.
+    - Before start, set `Base:` to the exact current `main` and recheck this
+      order against it.
+    - Tests run offline with generated throwaway keys held only in memory and
+      synthetic evidence. Never commit a private key, real host fact or real
+      evidence.
+    - Do not dispatch `cc-image.yml`. The first build needs Griff's separate
+      approval because it publishes an image and a permanent public provenance
+      record.
+    - If another file is needed, stop and report it.
+    - Keep the placeholder database address in `local.env`. Do not supply
+      staging credentials or start a staging run by hand.
+    - Merging to `main` starts the staging proof automatically, and the lane
+      cannot close without it. Griff's merge approval must allow that run
+      explicitly.
+    - One executor and one worktree. No commit on `main` and no branch switch in
+      the main checkout.
+  non_goals:
+    - Package B evidence collection, production fact checks, host installation
+      (Package D), observe-only runs (Package E) or any release.
+    - Creating, storing or enrolling a signing key.
+    - Pausing, changing or silencing a scheduled workflow or alert. Griff
+      decides how off-host senders become quiet under Package B.
+    - Changing Command Center code, the Dockerfile, Compose, the database or the
+      standard release path.
+    - Protecting against someone who already has root on the production host.
+      State this limit in the runbook.
+  required_evidence:
+    - A focused result for each acceptance criterion and negative criteria group.
+    - "`pnpm type-check`, `pnpm test` and `pnpm verify` results, plus CI on the
+      final head."
+    - "`pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head
+      HEAD`."
+    - "`diff-summary.md` and `verification.md` with the template headings kept
+      and real command output in a fenced block under `EVIDENCE:`."
+    - A plain statement that provenance was tested with a stub, because no
+      signed image exists yet.
+  exit_criteria:
+    - The PR has green CI on the exact head, Claude PM's read-only review, and
+      Griff's T1 verdict, `t1-approved` label and merge approval.
+  unmapped_sections:
+    - >-
+      WORK-2026121998 - Signed Command Center release requests, a build-only
+      signed image and a way forward after a split release
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: codex-cli
+
+      Model profile: codex-sol-medium
+
+      Base: 7805b1f317a184cd14ee43d61948e7959de40ba2
+
+
+      ## Authority
+
+      - Griff approved writing this order in the Claude PM scratch folder only
+      (relayed by Codex on 2026-12-20 UTC). It is Package A of the plan that
+      follows #1986.
+
+      - Griff approved this design, including the signature decision below, in
+      the Claude PM session on 2026-12-20 (UTC) at SHA-256
+      `0745e871871917fa2aebea16830dd655a95fc0c34c7e4e9540361cb783566aa7`. This
+      start copy changes only the base, this section and that decision's status.
+
+      - Griff approved the lane start in the same session on the same day, to
+      follow the close of WORK-2026121996. That lane closed at
+      `b457a5275769d3e36ee1db83256ea4164adc866f`. The start covers work up to a
+      draft T1 PR only.
+
+      - WORK-2026121997 and WORK-2026121999 wait until this lane closes.
+
+      - The ID is provisional. Confirm it is unused at lane start.
+
+      - Nothing here approves a merge, label, image build, credential, host
+      setup, production or staging access, deployment, rollback, alert pause,
+      Discord contact or change to any hold, including WORK-2026121514 and
+      Agent-OS #138.
+
+
+      ## Proposed decision for Griff
+
+      - **Change:** the earlier direction was two signatures on the release
+      request. This order proposes one owner signature on the request plus a
+      GitHub attestation on the image.
+
+      - **Why:** the two checks answer different questions. The owner signature
+      shows who approved the release. The attestation shows which commit and
+      workflow built the image.
+
+      - **Trade-off:** the attestation is not a second approval. Only one key
+      approves a release, so misuse of that key is limited only by the host
+      window, revocation and the evidence checks.
+
+      - **Alternative:** require a second independent signature on the request
+      as well as the attestation. That needs a second key and holder, and a
+      change to section 1.
+
+      - **Status:** approved by Griff on 2026-12-20 (UTC): one owner signature
+      plus GitHub image attestation.
+
+
+      ## Problem
+
+      - #1986 needs a restricted self-hosted runner. None exists, and this
+      repository is public and personal, so a self-hosted runner is a poor fit.
+
+      - The host trusts a root-owned `approval.json`, but nothing ties that file
+      to Griff. Agents act as `griff843` on GitHub, so a GitHub approval does
+      not prove Griff approved either.
+
+      - Command Center images are built only by the full deploy workflow and
+      carry no signed provenance. The host accepts `provenance: true` as a
+      claim.
+
+      - After a split release, the only allowed step is rollback.
+
+
+      ## Design
+
+
+      ### 1. Signed request
+
+      - Standard input to the host command is one JSON object of at most 256 KiB
+      with `action` set to `facts`, `release` or `revoke`. Reject unknown or
+      duplicate keys anywhere.
+
+      - `release` carries base64 `payload`, `signature`, `manifest` and
+      `bundle`. The last two are required for `deploy` and `advance` and refused
+      otherwise.
+
+      - The payload replaces `approval.json`. It holds every field the engine
+      reads from the approval today except `provenance` and `expires`, plus
+      `schema: cc-release-request/v1`, `not_before`, `not_after`, `main_sha` and
+      `off_host_routes`. `not_after` replaces `expires`.
+
+      - Verify the signature over the exact payload bytes before parsing them.
+      Use `/usr/bin/ssh-keygen -Y verify` with the fixed identity `owner` and
+      namespace `unit-talk-cc-release`.
+
+      - Read the one allowed key from root-owned
+      `/etc/unit-talk-cc/allowed_signers`, with the same ownership, mode and
+      symlink checks as `evidence()`. Refuse zero or several entries and any
+      type other than `sk-ssh-ed25519@openssh.com`.
+
+      - Parse the signature and require both authenticator flags: user presence
+      (UP, `0x01`) and user verification (UV, `0x04`). `ssh-keygen -Y verify`
+      does not do this: in a scratch test it accepted a signature whose flags
+      were zero.
+
+      - UP means the authenticator registered a user's presence. UV means it
+      verified the user by a method it supports. Neither flag proves which
+      method was used, such as a PIN, so never describe it as PIN proof.
+
+      - The GitHub account, workflow, SSH transport key, deploy account and any
+      agent are never proof of owner approval.
+
+
+      ### 2. Revocable release window
+
+      - A release also needs root-owned `/run/unit-talk-cc/window.json` with
+      `payload_sha256`, `opens` and `closes`. Griff opens it on the host after
+      checking the payload there, and places the same payload bytes in
+      root-owned `/run/unit-talk-cc/payload.json` for the evidence collector. It
+      lasts at most 2 hours and disappears on reboot.
+
+      - The effective window is the overlap of the file and the signed
+      `not_before` and `not_after`.
+
+      - Refuse to start unless at least `2 * window + 900` seconds remain, where
+      `window` is the engine's observation window.
+
+      - Recheck the signature, allowed key, window file and revocation marker in
+      every `fence`. Any of these revokes the release: deleting the window file,
+      removing the key, or sending `revoke`.
+
+      - `revoke` takes a request ID, needs no signature and can only block. It
+      works while a release holds the lock.
+
+      - Before replacement, revocation stops the release with no service change.
+      After replacement, revocation or expiry stops all further action,
+      including automatic restore, and keeps the journal. A new signed
+      `reconcile` is then required.
+
+      - Record used and revoked IDs in `/var/lib/unit-talk-cc`, which must be
+      outside the deploy folder and not writable by the deploy account. Refuse
+      if it is missing or unsafe. Write the used ID before any other state
+      change.
+
+
+      ### 3. Transport and locking
+
+      - Delete `.github/workflows/cc-discord-off.yml`, including its runner,
+      `production` environment and SSH key use. Its tests already run in
+      `test:ops`.
+
+      - Griff sends the request over the existing restricted SSH command. No
+      GitHub job can submit one.
+
+      - The GitHub concurrency group goes away with the workflow. The host lock,
+      `.unit-talk-full-writer`, `.unit-talk-deploy-inflight` and the
+      `.cc-release` markers must be enough alone. Do not change `deploy.yml`,
+      `rollback.sh` or `scripts/deploy.sh`. If a gap needs that, stop and report
+      it.
+
+
+      ### 4. Read-only facts and request tool
+
+      - `facts` describes the current host before any request exists. It returns
+      the helper hash, stack SHA, root, live digest, baseline inventory hash,
+      observed `main` SHA and observed off-host routes.
+
+      - `facts` reads only host state and two general observations:
+      `platform.json` and `off-host-inventory.json`. Both are bound to the host,
+      stack and time, never to a request. It writes nothing and refuses if
+      either is missing or stale.
+
+      - `facts` must not need, read or return request-bound evidence. Its output
+      helps draft a request and never authorizes a release.
+
+      - Request-bound evidence is `activity.json`, `isolation.json` and
+      `smoke.json`. The collector writes it only after Griff has signed the
+      payload and opened the window, and each file names the exact request.
+
+      - The order is therefore one-way: general observations, `facts`, draft,
+      signature, window, request-bound evidence, release.
+
+      - Add `deploy/cc-request.py`, standard library only. `draft` combines host
+      facts with explicit operator inputs into a readable payload. `pack` joins
+      the payload with an existing signature, manifest and bundle.
+
+      - The tool never signs, reads or finds a private key, connects to a host
+      or calls an API. `compatible`, `cc_only`, `allow_restore`,
+      `allow_restarts` and the reconcile fields have no permissive default.
+
+
+      ### 5. Build-only signed image
+
+      - Add `.github/workflows/cc-image.yml`: `workflow_dispatch` only, `main`
+      only, GitHub-hosted runner, no `environment`.
+
+      - Permissions are `contents: read`, `packages: write`, `id-token: write`
+      and `attestations: write`. The only secrets are `GITHUB_TOKEN`,
+      `CADDY_DOMAIN` and `UNIT_TALK_WEB_DOMAIN`, which the current image build
+      already uses.
+
+      - Build only `apps/command-center` with the existing Dockerfile and the
+      same build arguments as `deploy.yml`.
+
+      - Push only the tag `cc-build-<sha>-<run id>-<attempt>`. Never write a
+      bare commit tag, because `check_stack_image` relies on it.
+
+      - Use no shared build cache. Turn off BuildKit's own provenance and SBOM
+      output so build arguments are not published and the digest names one image
+      manifest.
+
+      - Attest the pushed digest with GitHub build provenance. Upload the
+      manifest and bundle as artifacts, and print the digest and source SHA. Pin
+      every action to a full commit SHA.
+
+      - The workflow has no deploy, SSH, production, database or Discord step.
+
+
+      ### 6. Provenance on the host
+
+      - For `deploy` and `advance`, require the SHA-256 of the raw manifest to
+      equal `target`. Then verify it offline with a pinned `gh attestation
+      verify`, the supplied bundle and root-owned
+      `/etc/unit-talk-cc/trusted_root.jsonl`.
+
+      - Require this repository, signer workflow `cc-image.yml`,
+      `refs/heads/main`, source and signer digests equal to the request's `sha`,
+      and no self-hosted runner.
+
+      - For `rollback` and `reconcile`, `sha` must equal the one in the recorded
+      transaction. No new digest can enter.
+
+      - If `gh` cannot verify a manifest file offline this way, stop and report.
+      Do not fall back to a claim.
+
+
+      ### 7. Discord-off evidence stays independent
+
+      - The signature is never Discord-off evidence. `verify_off`, all its
+      counters, the five-second freshness rule and the 300-second minimum window
+      stay.
+
+      - Rename the `runner` telemetry source to `off-host`. All three sources
+      (`off-host`, `host`, `containers`) remain required with zero counts.
+      Refuse a report that still says `runner`.
+
+      - `off-host` covers senders that do not run on the production host: every
+      workflow that references a Discord or alert-webhook secret, plus any
+      non-GitHub sender. `draft` copies `main_sha` and `off_host_routes` from
+      `facts` and never builds its own list. At this order's base there are nine
+      such workflows, listed for reference only and not to be hard-coded:
+        - `deploy-monitoring.yml`, `deploy.yml`, `grading-staleness-check.yml`
+        - `ingestor-staleness-alert.yml`, `model-performance-monitor.yml`, `ops-burn-in-monitor.yml`
+        - `ops-daily-digest.yml`, `queue-grooming.yml`, `stale-lane-alerter.yml`
+      - `off-host-inventory.json` must come from an independent lookup. The
+      collector asks GitHub for the current `main` SHA, lists the matching
+      workflows at that commit itself, and adds non-GitHub senders from its own
+      root-owned inventory. It never takes the SHA or a route from the payload,
+      `draft` or an earlier result.
+
+      - The file records `main_sha`, `off_host_routes` and `main_checked_at`,
+      the time of the last successful GitHub lookup. A failed lookup must not
+      advance that time.
+
+      - In every `fence`, require `main_checked_at` to be no more than 60
+      seconds old, and require the payload and `activity.json` to match this
+      fresh inventory exactly. A match between the payload and `activity.json`
+      alone never passes.
+
+      - If `main` moved or a route appeared, disappeared or changed after
+      signing, refuse. A new request is needed.
+
+      - The engine can check freshness and equality but cannot prove how the
+      collector got its data. Package B's acceptance must prove that the lookup
+      is independent.
+
+      - In `isolation.json`, `independent_deny` and `lease_held` stay required.
+      `job_active` described the removed runner job. Replace it with
+      `off_host_quiet`, which must be true. The window and revocation checks
+      replace its job-loss protection.
+
+      - Only root-owned host files supply this evidence. The payload, request
+      tool and workflow never can. This lane adds no collector, sample evidence,
+      bypass or test mode to installed code.
+
+      - **Fail closed:** no collector exists until Package B. `facts`, `deploy`,
+      `advance`, `rollback` and `reconcile` therefore refuse on a real host
+      after this lane merges. `revoke` works once Package D installs the helper.
+
+
+      ### 8. Way forward after a split
+
+      - Add operation `advance`: from the verified split digest to a new
+      attested one. It keeps the original stack digest in `current.json` as the
+      only rollback target.
+
+      - `advance` requires the current record's outcome to be `success`, its
+      `actual` to equal `prior`, and `target` to differ from both the live and
+      stack digests. A `split-unverified` release must roll back first.
+
+      - `advance` uses the same gates, observation and smoke checks as `deploy`.
+      It retains all three images and checks the stack image before and after.
+
+      - If `advance` fails and `allow_restore` was signed, restore the previous
+      split digest and leave `current.json` unchanged.
+
+      - To reconcile an interrupted `advance`, the request names the same
+      `prior` and `target` as the journal:
+        - Old digest running: clear the journal and keep `current.json`.
+        - New digest running: record it as `split-unverified` with the original stack digest.
+        - Anything else: refuse.
+      - A standard full release stays blocked during a split. The route back is
+      a signed `rollback` to the stack image, then a separately approved
+      standard release. The standard deploy hold is unchanged.
+
+
+      ## Sequencing
+
+      1. Griff approves this revision, including the proposed decision, and
+      separately the lane start.
+
+      2. Build, test and review this lane, then merge with Griff's T1 approval.
+      Nothing is installed or released.
+
+      3. Package B (evidence collector) gets its own order.
+
+      4. Package D installs A and B on the host. Package E is observe-only: it
+      runs `facts` and the collector, and replaces nothing.
+
+      5. No release is considered until Package E passes. Every package, and any
+      release, needs its own approval.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026121998.md
+
+      - .github/workflows/cc-discord-off.yml
+
+      - .github/workflows/cc-image.yml
+
+      - deploy/cc-host.py
+
+      - deploy/cc-release.py
+
+      - deploy/cc-request.py
+
+      - docs/05_operations/CC_RELEASE_RUNBOOK.md
+
+      - docs/06_status/proof/WORK-2026121998/**
+
+      - scripts/ci/cc-discord-off.test.ts
+
+      - scripts/ci/cc-release-test.py
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121998.md
+    title: WORK-2026121998 - Signed Command Center release requests, a build-only
+      signed image and a way forward after a split release
+    description: >-
+      # WORK-2026121998 - Signed Command Center release requests, a build-only
+      signed image and a way forward after a split release
+
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: codex-cli
+
+      Model profile: codex-sol-medium
+
+      Base: 7805b1f317a184cd14ee43d61948e7959de40ba2
+
+
+      ## Authority
+
+      - Griff approved writing this order in the Claude PM scratch folder only
+      (relayed by Codex on 2026-12-20 UTC). It is Package A of the plan that
+      follows #1986.
+
+      - Griff approved this design, including the signature decision below, in
+      the Claude PM session on 2026-12-20 (UTC) at SHA-256
+      `0745e871871917fa2aebea16830dd655a95fc0c34c7e4e9540361cb783566aa7`. This
+      start copy changes only the base, this section and that decision's status.
+
+      - Griff approved the lane start in the same session on the same day, to
+      follow the close of WORK-2026121996. That lane closed at
+      `b457a5275769d3e36ee1db83256ea4164adc866f`. The start covers work up to a
+      draft T1 PR only.
+
+      - WORK-2026121997 and WORK-2026121999 wait until this lane closes.
+
+      - The ID is provisional. Confirm it is unused at lane start.
+
+      - Nothing here approves a merge, label, image build, credential, host
+      setup, production or staging access, deployment, rollback, alert pause,
+      Discord contact or change to any hold, including WORK-2026121514 and
+      Agent-OS #138.
+
+
+      ## Proposed decision for Griff
+
+      - **Change:** the earlier direction was two signatures on the release
+      request. This order proposes one owner signature on the request plus a
+      GitHub attestation on the image.
+
+      - **Why:** the two checks answer different questions. The owner signature
+      shows who approved the release. The attestation shows which commit and
+      workflow built the image.
+
+      - **Trade-off:** the attestation is not a second approval. Only one key
+      approves a release, so misuse of that key is limited only by the host
+      window, revocation and the evidence checks.
+
+      - **Alternative:** require a second independent signature on the request
+      as well as the attestation. That needs a second key and holder, and a
+      change to section 1.
+
+      - **Status:** approved by Griff on 2026-12-20 (UTC): one owner signature
+      plus GitHub image attestation.
+
+
+      ## Problem
+
+      - #1986 needs a restricted self-hosted runner. None exists, and this
+      repository is public and personal, so a self-hosted runner is a poor fit.
+
+      - The host trusts a root-owned `approval.json`, but nothing ties that file
+      to Griff. Agents act as `griff843` on GitHub, so a GitHub approval does
+      not prove Griff approved either.
+
+      - Command Center images are built only by the full deploy workflow and
+      carry no signed provenance. The host accepts `provenance: true` as a
+      claim.
+
+      - After a split release, the only allowed step is rollback.
+
+
+      ## Objective
+
+      The host acts only on an exact request that Griff signed, inside a short
+      window Griff can revoke, for an image it can trace to a reviewed commit.
+      Until Package B supplies real Discord-off evidence, every operation that
+      depends on that evidence refuses.
+
+
+      ## Design
+
+
+      ### 1. Signed request
+
+      - Standard input to the host command is one JSON object of at most 256 KiB
+      with `action` set to `facts`, `release` or `revoke`. Reject unknown or
+      duplicate keys anywhere.
+
+      - `release` carries base64 `payload`, `signature`, `manifest` and
+      `bundle`. The last two are required for `deploy` and `advance` and refused
+      otherwise.
+
+      - The payload replaces `approval.json`. It holds every field the engine
+      reads from the approval today except `provenance` and `expires`, plus
+      `schema: cc-release-request/v1`, `not_before`, `not_after`, `main_sha` and
+      `off_host_routes`. `not_after` replaces `expires`.
+
+      - Verify the signature over the exact payload bytes before parsing them.
+      Use `/usr/bin/ssh-keygen -Y verify` with the fixed identity `owner` and
+      namespace `unit-talk-cc-release`.
+
+      - Read the one allowed key from root-owned
+      `/etc/unit-talk-cc/allowed_signers`, with the same ownership, mode and
+      symlink checks as `evidence()`. Refuse zero or several entries and any
+      type other than `sk-ssh-ed25519@openssh.com`.
+
+      - Parse the signature and require both authenticator flags: user presence
+      (UP, `0x01`) and user verification (UV, `0x04`). `ssh-keygen -Y verify`
+      does not do this: in a scratch test it accepted a signature whose flags
+      were zero.
+
+      - UP means the authenticator registered a user's presence. UV means it
+      verified the user by a method it supports. Neither flag proves which
+      method was used, such as a PIN, so never describe it as PIN proof.
+
+      - The GitHub account, workflow, SSH transport key, deploy account and any
+      agent are never proof of owner approval.
+
+
+      ### 2. Revocable release window
+
+      - A release also needs root-owned `/run/unit-talk-cc/window.json` with
+      `payload_sha256`, `opens` and `closes`. Griff opens it on the host after
+      checking the payload there, and places the same payload bytes in
+      root-owned `/run/unit-talk-cc/payload.json` for the evidence collector. It
+      lasts at most 2 hours and disappears on reboot.
+
+      - The effective window is the overlap of the file and the signed
+      `not_before` and `not_after`.
+
+      - Refuse to start unless at least `2 * window + 900` seconds remain, where
+      `window` is the engine's observation window.
+
+      - Recheck the signature, allowed key, window file and revocation marker in
+      every `fence`. Any of these revokes the release: deleting the window file,
+      removing the key, or sending `revoke`.
+
+      - `revoke` takes a request ID, needs no signature and can only block. It
+      works while a release holds the lock.
+
+      - Before replacement, revocation stops the release with no service change.
+      After replacement, revocation or expiry stops all further action,
+      including automatic restore, and keeps the journal. A new signed
+      `reconcile` is then required.
+
+      - Record used and revoked IDs in `/var/lib/unit-talk-cc`, which must be
+      outside the deploy folder and not writable by the deploy account. Refuse
+      if it is missing or unsafe. Write the used ID before any other state
+      change.
+
+
+      ### 3. Transport and locking
+
+      - Delete `.github/workflows/cc-discord-off.yml`, including its runner,
+      `production` environment and SSH key use. Its tests already run in
+      `test:ops`.
+
+      - Griff sends the request over the existing restricted SSH command. No
+      GitHub job can submit one.
+
+      - The GitHub concurrency group goes away with the workflow. The host lock,
+      `.unit-talk-full-writer`, `.unit-talk-deploy-inflight` and the
+      `.cc-release` markers must be enough alone. Do not change `deploy.yml`,
+      `rollback.sh` or `scripts/deploy.sh`. If a gap needs that, stop and report
+      it.
+
+
+      ### 4. Read-only facts and request tool
+
+      - `facts` describes the current host before any request exists. It returns
+      the helper hash, stack SHA, root, live digest, baseline inventory hash,
+      observed `main` SHA and observed off-host routes.
+
+      - `facts` reads only host state and two general observations:
+      `platform.json` and `off-host-inventory.json`. Both are bound to the host,
+      stack and time, never to a request. It writes nothing and refuses if
+      either is missing or stale.
+
+      - `facts` must not need, read or return request-bound evidence. Its output
+      helps draft a request and never authorizes a release.
+
+      - Request-bound evidence is `activity.json`, `isolation.json` and
+      `smoke.json`. The collector writes it only after Griff has signed the
+      payload and opened the window, and each file names the exact request.
+
+      - The order is therefore one-way: general observations, `facts`, draft,
+      signature, window, request-bound evidence, release.
+
+      - Add `deploy/cc-request.py`, standard library only. `draft` combines host
+      facts with explicit operator inputs into a readable payload. `pack` joins
+      the payload with an existing signature, manifest and bundle.
+
+      - The tool never signs, reads or finds a private key, connects to a host
+      or calls an API. `compatible`, `cc_only`, `allow_restore`,
+      `allow_restarts` and the reconcile fields have no permissive default.
+
+
+      ### 5. Build-only signed image
+
+      - Add `.github/workflows/cc-image.yml`: `workflow_dispatch` only, `main`
+      only, GitHub-hosted runner, no `environment`.
+
+      - Permissions are `contents: read`, `packages: write`, `id-token: write`
+      and `attestations: write`. The only secrets are `GITHUB_TOKEN`,
+      `CADDY_DOMAIN` and `UNIT_TALK_WEB_DOMAIN`, which the current image build
+      already uses.
+
+      - Build only `apps/command-center` with the existing Dockerfile and the
+      same build arguments as `deploy.yml`.
+
+      - Push only the tag `cc-build-<sha>-<run id>-<attempt>`. Never write a
+      bare commit tag, because `check_stack_image` relies on it.
+
+      - Use no shared build cache. Turn off BuildKit's own provenance and SBOM
+      output so build arguments are not published and the digest names one image
+      manifest.
+
+      - Attest the pushed digest with GitHub build provenance. Upload the
+      manifest and bundle as artifacts, and print the digest and source SHA. Pin
+      every action to a full commit SHA.
+
+      - The workflow has no deploy, SSH, production, database or Discord step.
+
+
+      ### 6. Provenance on the host
+
+      - For `deploy` and `advance`, require the SHA-256 of the raw manifest to
+      equal `target`. Then verify it offline with a pinned `gh attestation
+      verify`, the supplied bundle and root-owned
+      `/etc/unit-talk-cc/trusted_root.jsonl`.
+
+      - Require this repository, signer workflow `cc-image.yml`,
+      `refs/heads/main`, source and signer digests equal to the request's `sha`,
+      and no self-hosted runner.
+
+      - For `rollback` and `reconcile`, `sha` must equal the one in the recorded
+      transaction. No new digest can enter.
+
+      - If `gh` cannot verify a manifest file offline this way, stop and report.
+      Do not fall back to a claim.
+
+
+      ### 7. Discord-off evidence stays independent
+
+      - The signature is never Discord-off evidence. `verify_off`, all its
+      counters, the five-second freshness rule and the 300-second minimum window
+      stay.
+
+      - Rename the `runner` telemetry source to `off-host`. All three sources
+      (`off-host`, `host`, `containers`) remain required with zero counts.
+      Refuse a report that still says `runner`.
+
+      - `off-host` covers senders that do not run on the production host: every
+      workflow that references a Discord or alert-webhook secret, plus any
+      non-GitHub sender. `draft` copies `main_sha` and `off_host_routes` from
+      `facts` and never builds its own list. At this order's base there are nine
+      such workflows, listed for reference only and not to be hard-coded:
+        - `deploy-monitoring.yml`, `deploy.yml`, `grading-staleness-check.yml`
+        - `ingestor-staleness-alert.yml`, `model-performance-monitor.yml`, `ops-burn-in-monitor.yml`
+        - `ops-daily-digest.yml`, `queue-grooming.yml`, `stale-lane-alerter.yml`
+      - `off-host-inventory.json` must come from an independent lookup. The
+      collector asks GitHub for the current `main` SHA, lists the matching
+      workflows at that commit itself, and adds non-GitHub senders from its own
+      root-owned inventory. It never takes the SHA or a route from the payload,
+      `draft` or an earlier result.
+
+      - The file records `main_sha`, `off_host_routes` and `main_checked_at`,
+      the time of the last successful GitHub lookup. A failed lookup must not
+      advance that time.
+
+      - In every `fence`, require `main_checked_at` to be no more than 60
+      seconds old, and require the payload and `activity.json` to match this
+      fresh inventory exactly. A match between the payload and `activity.json`
+      alone never passes.
+
+      - If `main` moved or a route appeared, disappeared or changed after
+      signing, refuse. A new request is needed.
+
+      - The engine can check freshness and equality but cannot prove how the
+      collector got its data. Package B's acceptance must prove that the lookup
+      is independent.
+
+      - In `isolation.json`, `independent_deny` and `lease_held` stay required.
+      `job_active` described the removed runner job. Replace it with
+      `off_host_quiet`, which must be true. The window and revocation checks
+      replace its job-loss protection.
+
+      - Only root-owned host files supply this evidence. The payload, request
+      tool and workflow never can. This lane adds no collector, sample evidence,
+      bypass or test mode to installed code.
+
+      - **Fail closed:** no collector exists until Package B. `facts`, `deploy`,
+      `advance`, `rollback` and `reconcile` therefore refuse on a real host
+      after this lane merges. `revoke` works once Package D installs the helper.
+
+
+      ### 8. Way forward after a split
+
+      - Add operation `advance`: from the verified split digest to a new
+      attested one. It keeps the original stack digest in `current.json` as the
+      only rollback target.
+
+      - `advance` requires the current record's outcome to be `success`, its
+      `actual` to equal `prior`, and `target` to differ from both the live and
+      stack digests. A `split-unverified` release must roll back first.
+
+      - `advance` uses the same gates, observation and smoke checks as `deploy`.
+      It retains all three images and checks the stack image before and after.
+
+      - If `advance` fails and `allow_restore` was signed, restore the previous
+      split digest and leave `current.json` unchanged.
+
+      - To reconcile an interrupted `advance`, the request names the same
+      `prior` and `target` as the journal:
+        - Old digest running: clear the journal and keep `current.json`.
+        - New digest running: record it as `split-unverified` with the original stack digest.
+        - Anything else: refuse.
+      - A standard full release stays blocked during a split. The route back is
+      a signed `rollback` to the stack image, then a separately approved
+      standard release. The standard deploy hold is unchanged.
+
+
+      ## Acceptance Criteria
+
+      - A correctly signed, in-window request with complete synthetic evidence
+      passes `deploy`, `advance`, `rollback` and `reconcile` in the offline
+      fixture.
+
+      - With no evidence directory, every operation except `revoke` refuses and
+      makes no Docker change.
+
+      - `facts` succeeds with the two general observations and no request-bound
+      evidence. The same state refuses every release.
+
+      - A payload and `activity.json` that match each other but not the fresh
+      inventory refuse.
+
+      - A split can advance twice and still roll back to the original stack
+      digest. A standard release stays blocked until that rollback finishes.
+
+      - The old workflow, its runner group and its SSH key use are gone. No
+      workflow can submit a release.
+
+      - The build workflow cannot deploy, and its tag can never equal a stack
+      tag.
+
+      - Every existing release test still passes. One may change only where this
+      order changes its input, and the PR lists each changed test with the
+      reason.
+
+
+      ### Negative criteria
+
+      Each case must refuse, with no container replacement unless noted.
+
+      - **Signature:** missing, altered payload, wrong key, wrong namespace,
+      software key, UP flag missing, UV flag missing, two allowed keys, unsafe
+      key file.
+
+      - **Payload:** duplicate key, unknown key, oversized input, wrong helper,
+      stack or root.
+
+      - **Window:** missing, other payload, not open, expired, longer than 2
+      hours, too little time left.
+
+      - **Replay and revocation:** reused ID, also after `.cc-release` is
+      removed; missing or unsafe ID store; revoked before start; revoked before
+      replacement; revoked or expired after replacement, which keeps the journal
+      and does not restore.
+
+      - **Provenance:** manifest mismatch, missing bundle, wrong repository,
+      workflow, branch or source SHA, self-hosted build, verifier missing.
+
+      - **Discord-off:** each source missing, the old `runner` name, any
+      non-zero counter, a missing or extra off-host route, payload and
+      `activity.json` agreeing on the same stale `main_sha` or route list,
+      `main` moved after signing, `main_checked_at` missing or older than 60
+      seconds, inventory file missing, evidence bound to another request,
+      `off_host_quiet` false or absent, deny rule lost mid-release.
+
+      - **Split:** `deploy` during a split, `advance` without a split, `advance`
+      from `split-unverified`, `advance` to the stack or live digest, drifted
+      live digest, reconcile with an unrelated pair.
+
+      - **Locking:** a full release or rollback already active, and a full
+      release started during a Command Center release, with no GitHub
+      concurrency group.
+
+      - **Workflow:** fails its test if it gains another trigger, an
+      environment, another secret, an unpinned action, a bare SHA tag or a
+      deploy step.
+
+
+      ## Non-goals
+
+      - Package B evidence collection, production fact checks, host installation
+      (Package D), observe-only runs (Package E) or any release.
+
+      - Creating, storing or enrolling a signing key.
+
+      - Pausing, changing or silencing a scheduled workflow or alert. Griff
+      decides how off-host senders become quiet under Package B.
+
+      - Changing Command Center code, the Dockerfile, Compose, the database or
+      the standard release path.
+
+      - Protecting against someone who already has root on the production host.
+      State this limit in the runbook.
+
+
+      ## Guardrails
+
+      - Keep this separate from WORK-2026121994, 1995 and 1997. It has no file
+      overlap with them and does not change their order or approvals. Workflow
+      files are Tier C, so it must not run beside another active Tier C lane.
+
+      - Before start, set `Base:` to the exact current `main` and recheck this
+      order against it.
+
+      - Tests run offline with generated throwaway keys held only in memory and
+      synthetic evidence. Never commit a private key, real host fact or real
+      evidence.
+
+      - Do not dispatch `cc-image.yml`. The first build needs Griff's separate
+      approval because it publishes an image and a permanent public provenance
+      record.
+
+      - If another file is needed, stop and report it.
+
+      - Keep the placeholder database address in `local.env`. Do not supply
+      staging credentials or start a staging run by hand.
+
+      - Merging to `main` starts the staging proof automatically, and the lane
+      cannot close without it. Griff's merge approval must allow that run
+      explicitly.
+
+      - One executor and one worktree. No commit on `main` and no branch switch
+      in the main checkout.
+
+
+      ## Sequencing
+
+      1. Griff approves this revision, including the proposed decision, and
+      separately the lane start.
+
+      2. Build, test and review this lane, then merge with Griff's T1 approval.
+      Nothing is installed or released.
+
+      3. Package B (evidence collector) gets its own order.
+
+      4. Package D installs A and B on the host. Package E is observe-only: it
+      runs `facts` and the collector, and replaces nothing.
+
+      5. No release is considered until Package E passes. Every package, and any
+      release, needs its own approval.
+
+
+      ## Required evidence
+
+      - A focused result for each acceptance criterion and negative criteria
+      group.
+
+      - `pnpm type-check`, `pnpm test` and `pnpm verify` results, plus CI on the
+      final head.
+
+      - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head
+      HEAD`.
+
+      - `diff-summary.md` and `verification.md` with the template headings kept
+      and real command output in a fenced block under `EVIDENCE:`.
+
+      - A plain statement that provenance was tested with a stub, because no
+      signed image exists yet.
+
+
+      ## Exit criteria
+
+      - The PR has green CI on the exact head, Claude PM's read-only review, and
+      Griff's T1 verdict, `t1-approved` label and merge approval.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026121998.md
+
+      - .github/workflows/cc-discord-off.yml
+
+      - .github/workflows/cc-image.yml
+
+      - deploy/cc-host.py
+
+      - deploy/cc-release.py
+
+      - deploy/cc-request.py
+
+      - docs/05_operations/CC_RELEASE_RUNBOOK.md
+
+      - docs/06_status/proof/WORK-2026121998/**
+
+      - scripts/ci/cc-discord-off.test.ts
+
+      - scripts/ci/cc-release-test.py
+    captured_at: 2026-12-20T17:42:13.233Z
+    description_sha256: 750b32b884cfc24fcf6109ef125975545a351302587f59a0b851ca3316d704f1
+  contract_hash: 4e077c64299ea98b482aac41f2bf56dfdb7bd2ebaed196282deb1cc04aae771e

@@ -11,7 +11,7 @@ TARGETS = {"official-picks", "best-bets", "game-threads", "strategy-room",
            "trader-insights", "exclusive-insights"}
 COUNTERS = {"gateway", "rest", "webhook", "proxy", "blocked", "enqueue",
             "retry", "claim", "send"}
-SOURCES = {"runner", "host", "containers"}
+SOURCES = {"off-host", "host", "containers"}
 DIGEST = r"sha256:[a-f0-9]{64}"
 
 
@@ -26,12 +26,55 @@ def require(ok, reason):
 
 def validate(req):
     require(req.keys() == {"id", "mode", "operation", "sha", "prior", "target"}, "request keys")
-    require(req["mode"] == "discord-off" and req["operation"] in ("deploy", "rollback", "reconcile"),
+    require(req["mode"] == "discord-off" and req["operation"] in ("deploy", "advance", "rollback", "reconcile"),
             "invalid mode or operation")
     for key, pattern in (("id", r"[1-9][0-9]*-[1-9][0-9]*"), ("sha", r"[a-f0-9]{40}"),
                          ("target", DIGEST), ("prior", DIGEST)):
         require(re.fullmatch(pattern, req[key]), "invalid " + key)
     require(req["prior"] != req["target"], "identical digests")
+
+
+LIMIT = 256 * 1024
+
+
+def parse(raw):
+    def strict(items):
+        obj = dict(items)
+        require(len(obj) == len(items), "duplicate key")
+        return obj
+    require(len(raw) <= LIMIT, "oversized object")
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=strict)
+    require(isinstance(value, dict), "expected object")
+    return value
+
+
+def validate_routes(data):
+    routes = data["off_host_routes"]
+    require(re.fullmatch("[0-9a-f]{40}", data["main_sha"]) and isinstance(routes, list)
+            and routes and all(isinstance(r, str) and r.strip() for r in routes)
+            and len(set(routes)) == len(routes), "off-host inventory")
+
+
+def validate_payload(data):
+    req = data["request"]
+    validate(req)
+    fields = {"schema", "request", "helper", "stack", "root", "inventory", "main_sha",
+              "off_host_routes", "longest_interval", "not_before", "not_after",
+              "allow_restarts", "allow_restore", "compatible", "cc_only"}
+    if req["operation"] == "reconcile":
+        fields.update({"reconcile_actual", "retire_attempt", "writer_quiescent"})
+        require(data["writer_quiescent"] is True and data["reconcile_actual"] in
+                (req["prior"], req["target"]) and re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*",
+                data["retire_attempt"]), "reconciliation inputs")
+    require(data.keys() == fields and data["schema"] == "cc-release-request/v1", "payload fields")
+    validate_routes(data)
+    require(all(type(data[k]) is bool for k in ("allow_restarts", "allow_restore", "compatible", "cc_only"))
+            and all(type(data[k]) is int for k in ("longest_interval", "not_before", "not_after"))
+            and data["longest_interval"] > 0 and data["not_before"] < data["not_after"]
+            and re.fullmatch("[a-f0-9]{64}", data["helper"])
+            and re.fullmatch("[a-f0-9]{64}", data["inventory"])
+            and re.fullmatch("[a-f0-9]{40}", data["stack"])
+            and isinstance(data["root"], str) and data["root"].startswith("/"), "payload values")
 
 
 def write(path, value):
@@ -92,6 +135,10 @@ def run(host, req):
     validate(req)
     root = host.root
     state = root / ".cc-release"
+    approval = host.approval()
+    require(approval["request"] == req and approval["compatible"] is True
+            and approval["cc_only"] is True, "unapproved build or compatibility")
+    host.consume(req)
     with locked(root) as check:
         require(not state.is_symlink(), "invalid state directory")
         # Other writers need stat access to the two markers, never directory
@@ -106,7 +153,7 @@ def run(host, req):
         record = dict(request=req, outcome="preflight")
         write(receipt, record)
         try:
-            transact(host, req, record, current, journal, check)
+            transact(host, req, record, current, journal, check, approval)
         except BaseException as exc:
             record["error"] = str(exc) if isinstance(exc, Hold) else type(exc).__name__
             if journal.exists():
@@ -118,35 +165,39 @@ def run(host, req):
             write(receipt, record)
 
 
-def transact(host, req, record, current, journal, check):
+def transact(host, req, record, current, journal, check, approval):
     prior, target = req["prior"], req["target"]
     reconcile = req["operation"] == "reconcile"
     interrupted = json.loads(journal.read_text()) if reconcile else None
     current_present = current.exists()
     live = json.loads(current.read_text()) if current_present else None
+    advancing = req["operation"] == "advance"
+    interrupted_advance = False
     if reconcile:
-        # The request always names split -> stack. The interrupted operation
-        # may have been in either direction. No new digest can enter history.
         previous = interrupted["request"]
         validate(previous)
-        require(previous["operation"] in ("deploy", "rollback"), "invalid journal")
+        require(previous["operation"] in ("deploy", "advance", "rollback")
+                and previous["sha"] == req["sha"], "invalid journal")
+        interrupted_advance = previous["operation"] == "advance"
         pair = (previous["prior"], previous["target"])
         if previous["operation"] == "deploy":
             pair = pair[::-1]
         require(pair == (prior, target), "unrelated transaction")
-        if live is not None:
+        if interrupted_advance:
+            require(live is not None and live["previous"] == interrupted["previous"]
+                    and live["actual"] in pair, "conflicting advance")
+        elif live is not None:
             require((live["actual"], live["previous"]) == pair, "conflicting split")
     elif current_present:
         require(live["actual"] == prior, "release drift")
-        require(req["operation"] == "rollback", "reconcile the split release first")
-        require(live["previous"] == target, "rollback not pinned")
-        record["split"] = live
+        if advancing:
+            require(live["outcome"] == "success" and target != live["previous"], "invalid advance")
+        else:
+            require(req["operation"] == "rollback" and live["previous"] == target
+                    and live["request"]["sha"] == req["sha"], "rollback not pinned")
+            record["split"] = live
     else:
         require(req["operation"] == "deploy", "missing rollback history")
-    approval = host.approval()
-    require(type(approval["expires"]) is int and approval["request"] == req and approval["compatible"] is True
-            and approval["provenance"] is True and approval["cc_only"] is True,
-            "unapproved build or compatibility")
     interval = approval["longest_interval"]
     require(type(interval) is int and interval > 0, "unknown interval")
     window = max(300, interval)
@@ -154,7 +205,7 @@ def transact(host, req, record, current, journal, check):
     # Only a new, explicitly scoped approval can tolerate service restarts.
     # IDs, images, configuration, networks and platform facts stay bound.
     inventory = host.inventory
-    if req["operation"] != "deploy" and approval.get("allow_restarts") is True:
+    if req["operation"] in ("rollback", "reconcile") and approval.get("allow_restarts") is True:
         def inventory():
             return host.inventory(allow_restarts=True)
         record["allow_restarts"] = True
@@ -164,11 +215,12 @@ def transact(host, req, record, current, journal, check):
 
     def fence(expected):
         check()
-        require(host.approval() == approval and host.now() < approval["expires"], "authorization")
+        require(host.approval() == approval and host.now() < approval["not_after"], "authorization")
         require(inventory() == baseline, "non-CC drift")
         require(host.actual() == expected, "unexpected running digest")
         host.isolated(req)
         check()
+        require(host.approval() == approval, "authorization changed")
 
     def gate(expected):
         report = host.telemetry(req)
@@ -200,7 +252,7 @@ def transact(host, req, record, current, journal, check):
         require(instance[2] is True, "stack image stopped")
         deadline = host.now() + window
         while True:
-            host.check_stack_image(target)
+            host.check_stack_image(interrupted["previous"] if interrupted_advance else target)
             require(host.instance() == instance, "stack image restarted")
             if gate(expected) >= deadline:
                 break
@@ -208,11 +260,16 @@ def transact(host, req, record, current, journal, check):
         require(current.exists() == current_present and
                 (not current_present or json.loads(current.read_text()) == live) and
                 json.loads(journal.read_text()) == interrupted, "release state changed")
-        check()
+        fence(expected)
         record.update(outcome="reconciled", actual=expected, retired=previous["id"],
                       health_verified=False)
         write(current.parent / (req["id"] + ".json"), record)
-        if expected == prior:
+        if interrupted_advance:
+            if expected == target:
+                write(current, dict(record, previous=interrupted["previous"], outcome="split-unverified"))
+            else:
+                require(live["actual"] == prior, "changed advance history")
+        elif expected == prior:
             # Interrupted activation reached the split. Retain its fence
             # and rollback history. Only the pending marker may be retired.
             write(current, dict(record, previous=target, outcome="split-unverified"))
@@ -224,12 +281,13 @@ def transact(host, req, record, current, journal, check):
     # Preserve one reversible split. The only way back is an independently
     # authorized pinned rollback to the stack image, verified again at exit.
     rejoining = req["operation"] == "rollback"
-    stack_digest = target if rejoining else prior
+    stack_digest = live["previous"] if advancing else (target if rejoining else prior)
+    record["previous"] = stack_digest
     host.check_stack_image(stack_digest)
     gate(prior)
     if not rejoining:
         host.smoke(prior)
-    for image in (prior, target):
+    for image in ((stack_digest, prior, target) if advancing else (prior, target)):
         gate(prior)
         host.pin(image)
     gate(prior)
@@ -251,6 +309,8 @@ def transact(host, req, record, current, journal, check):
     try:
         host.replace(target)
         observe(target)
+        host.check_stack_image(stack_digest)
+        gate(target)
     except Exception as cause:
         record["activation_error"] = type(cause).__name__
         # No blind retry. Unknown digest, isolation or lock means manual reconciliation.
@@ -271,11 +331,13 @@ def transact(host, req, record, current, journal, check):
             fence(target)
             host.replace(prior)
             observe(prior)
+            host.check_stack_image(stack_digest)
+            gate(prior)
             record.update(actual=prior, outcome="restored")
             write(journal, record)
             journal.unlink()
         raise
-    record.update(actual=target, previous=prior, outcome="success")
+    record.update(actual=target, outcome="success")
     if rejoining:
         host.check_stack_image(target)
         gate(target)
