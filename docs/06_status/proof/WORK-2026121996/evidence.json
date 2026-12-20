@@ -8,9 +8,11 @@
   "generated_at": "2026-12-20T13:39:04.167559+00:00",
   "sha_binding": {
     "verified_source_sha": "9f31310d5b552dc8a23b94ee3c8863e48bb462ba",
-    "merge_sha": null,
+    "merge_sha": "0a623e31ca7419f02361bf2e9d9aa86f1bcd3d07",
     "current_pr_head_sha": "set-by-ci",
-    "evidence_commit_sha": "set-by-ci"
+    "evidence_commit_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-20T14:45:23.057Z"
   },
   "source_sha256": {
     "docs/05_operations/PREFLIGHT_SPEC.md": "ab8b3e98c8ea4fdcbb87473136222fad5f4b66a5970e180335d04dea933b0bde"

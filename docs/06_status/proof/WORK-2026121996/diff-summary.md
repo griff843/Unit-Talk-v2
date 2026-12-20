@@ -8,5 +8,5 @@ Sections 5 and 8 disagree on prior tokens after INFRA. Existing code also permit
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 0a623e31ca7419f02361bf2e9d9aa86f1bcd3d07
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1990

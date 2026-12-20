@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121996
 
-MERGE_SHA: pending merge
+MERGE_SHA: 0a623e31ca7419f02361bf2e9d9aa86f1bcd3d07
 
 Issue: WORK-2026121996
 Tier: T1
@@ -36,5 +36,5 @@ Source `9f31310d5b552dc8a23b94ee3c8863e48bb462ba`. Ubuntu, Node 22.24.0 and pnpm
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `0a623e31ca7419f02361bf2e9d9aa86f1bcd3d07`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1990

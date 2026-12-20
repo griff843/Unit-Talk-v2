@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/preflight-spec-t1/control/.out/worktrees/codex__work-2026121996-preflight-spec",
   "branch": "codex/work-2026121996-preflight-spec",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "0a623e31ca7419f02361bf2e9d9aa86f1bcd3d07",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1990",
   "files_changed": [],
   "file_scope_lock": [
@@ -21,14 +21,22 @@
     "docs/06_status/proof/WORK-2026121996/verification.md",
     "docs/06_status/proof/WORK-2026121996/model-routing.json"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-20T13:31:06.837Z",
-  "heartbeat_at": "2026-12-20T13:42:38.373Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-20T14:45:26.783Z",
+  "closed_at": "2026-12-20T14:45:26.783Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026121996-preflight-spec.json",
   "created_by": "codex-cli",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-20T14:45:24.561Z",
+      "verdict": "pass",
+      "merge_sha": "0a623e31ca7419f02361bf2e9d9aa86f1bcd3d07",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "model_routing": {
     "profile": "codex-desktop",
