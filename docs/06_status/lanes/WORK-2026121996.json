@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121996",
+  "lane_type": "governance",
+  "executor": "codex-cli",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/preflight-spec-t1/control/.out/worktrees/codex__work-2026121996-preflight-spec",
+  "branch": "codex/work-2026121996-preflight-spec",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1990",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121996.md",
+    "docs/05_operations/PREFLIGHT_SPEC.md",
+    "docs/06_status/proof/WORK-2026121996/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121996/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121996/evidence.json",
+    "docs/06_status/proof/WORK-2026121996/verification.md",
+    "docs/06_status/proof/WORK-2026121996/model-routing.json"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-20T13:31:06.837Z",
+  "heartbeat_at": "2026-12-20T13:42:38.373Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121996-preflight-spec.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-desktop",
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": "medium",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1990#issuecomment-7887759591",
+      "at": "2026-12-20T13:42:38.373Z",
+      "declared": {
+        "profile": "codex-sol-medium",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop list_threads model and reasoningEffort",
+        "unavailable_fields": []
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1990#issuecomment-7887759591",
+        "reviewer": "griff843",
+        "pr_number": 1990,
+        "head_sha": "ded349cf90ee899b86fc6bf9d6a01428895da0c3"
+      }
+    }
+  },
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/preflight-spec-t1/control/.out/worktrees/codex__work-2026121996-preflight-spec",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
