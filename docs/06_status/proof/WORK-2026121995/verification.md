@@ -8,7 +8,7 @@ Source `966af4b2b883a6b7ce5fb9ea300de5e86740c859`. Ubuntu, Node 22.24.0, pnpm 10
 
 - `pnpm exec tsx --test scripts/ops/preflight.test.ts` passed all 96 tests.
 - `pnpm exec eslint scripts/ops/preflight.ts scripts/ops/preflight.test.ts` passed.
-- `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` passed with seven files and no matching rules.
+- `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` passed with seven files on the source revision and eight with evidence and no matching rules.
 - `pnpm verify` passed its static stage including `pnpm type-check` and `pnpm test`. Exit 1 at the staging guard with a local CI fixture. No staging access. Hosted checks must pass at the final PR head.
 
 ## Measurements
@@ -40,4 +40,4 @@ The first two rows had neither local.env nor .env. No token or baseline cache wa
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1989
