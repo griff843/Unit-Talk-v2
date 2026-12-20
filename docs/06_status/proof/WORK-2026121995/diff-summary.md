@@ -8,5 +8,5 @@ The tests extend the existing baseline harness. No existing assertions were rela
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: b49f8b36f7b44590ee8f3d5245221794bc4ce835
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1989

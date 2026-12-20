@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121995
 
-MERGE_SHA: pending merge
+MERGE_SHA: b49f8b36f7b44590ee8f3d5245221794bc4ce835
 
 Issue: WORK-2026121995
 Tier: T2
@@ -52,5 +52,5 @@ The first two rows had neither local.env nor .env. No token or baseline cache wa
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `b49f8b36f7b44590ee8f3d5245221794bc4ce835`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1989
