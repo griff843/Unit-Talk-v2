@@ -1,0 +1,89 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121994",
+  "tier": "T2",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "44bd2cdbafb7faa9672f7e91f0b19c3eb8850243",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-19T22:30:59.532979+00:00",
+  "source_sha256": {
+    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts": "c263311c88dcf283e77776ee697fee60c677af802dfb3eaf324d9c316203faf4"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "command": "pnpm verify:static",
+    "head_sha": "44bd2cdbafb7faa9672f7e91f0b19c3eb8850243",
+    "environment": "Ubuntu Node 22.24.0",
+    "local_note": "Static stage passed. Full pnpm verify stopped at the staging guard."
+  },
+  "runtime_proof": {
+    "source_commit": "44bd2cdbafb7faa9672f7e91f0b19c3eb8850243",
+    "kind": "ci-ephemeral-db",
+    "baseline_run": 50541886415,
+    "reorder_runs": [
+      50543527244,
+      50544456849
+    ],
+    "run": 50546078926,
+    "legs": [
+      "fresh",
+      "upgraded"
+    ],
+    "attempts": [
+      {
+        "attempt": 1,
+        "remaining": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "total_cleanup_ms": [
+          4309,
+          8123
+        ],
+        "system_runs_delete_ms": [
+          2505.37,
+          2464.33
+        ]
+      },
+      {
+        "attempt": 2,
+        "remaining": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "total_cleanup_ms": [
+          3898,
+          6100
+        ],
+        "system_runs_delete_ms": [
+          1496.843,
+          1465.433
+        ]
+      }
+    ]
+  },
+  "pr_number": 1988,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1988"
+}
