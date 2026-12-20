@@ -8,9 +8,11 @@
   "generated_at": "2026-12-20T20:09:47.164799+00:00",
   "sha_binding": {
     "verified_source_sha": "afffba3812eb8da770f0c3767f63b1bfa8b9ee99",
-    "merge_sha": null,
+    "merge_sha": "a2d7c04964a17f968759fcdaa0da06339d9ad4bd",
     "current_pr_head_sha": "set-by-ci",
-    "evidence_commit_sha": "set-by-ci"
+    "evidence_commit_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-20T21:19:08.914Z"
   },
   "source_sha256": {
     ".github/workflows/cc-image.yml": "549be932450d62b3c289d579915859f4a0097bc1cb6c84a3903581b3670d5111",

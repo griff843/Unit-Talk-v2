@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121998
 
-MERGE_SHA: pending merge
+MERGE_SHA: a2d7c04964a17f968759fcdaa0da06339d9ad4bd
 
 Issue: WORK-2026121998
 Tier: T1
@@ -64,5 +64,5 @@ Rules matched: (none) — no R-level artifacts required for this diff
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: #1991
+Merge SHA: `a2d7c04964a17f968759fcdaa0da06339d9ad4bd`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1991
