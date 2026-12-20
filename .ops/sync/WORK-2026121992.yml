@@ -1,0 +1,185 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121992
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121992
+  objective: WORK-2026121992 - Discord-off Command Center release and recovery
+  acceptance_criteria:
+    - Only replace Command Center under shared serialization and immutable
+      authorization. Require digest, API/schema compatibility, independent
+      isolation and continuous all-target evidence. Block unknowns, drift, stale
+      or missing evidence.
+    - Keep the shared release, auth and edge unchanged. Guard competing legacy
+      paths, retain both images, journal observed state, restore only
+      preauthorized CC under intact isolation and stop on uncertainty.
+    - Exercise synthetic success, rollback, cancellation, failures, lock
+      conflict and recovery with no external delivery. Record verification in
+      docs/06_status/proof/WORK-2026121992/.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121992 - Discord-off Command Center release and recovery
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: codex-cli
+
+
+      ## Authority
+
+      Griff approved the reviewed work order for governed workflow
+      implementation and isolated verification only. No production access,
+      deployment, rollback, Discord contact, activation or merge. Preserve
+      WORK-2026121514 and existing holds.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026121992.md
+
+      - .github/workflows/cc-discord-off.yml
+
+      - .github/workflows/deploy.yml
+
+      - deploy/rollback.sh
+
+      - scripts/deploy.sh
+
+      - deploy/cc-release.py
+
+      - deploy/cc-host.py
+
+      - scripts/ci/cc-discord-off.test.ts
+
+      - scripts/ci/cc-release-test.py
+
+      - docs/06_status/proof/WORK-2026121992/**
+
+      - package.json
+
+
+      ## Approved #1986 remediation
+
+      Griff authorized recovery of abandoned full writers, tested return from a
+      split release, safe pre-replacement refusal, shared state access and
+      standard test registration. CI and staging verification only. All release
+      holds remain in force.
+
+
+      ## Separate staging test scope
+
+      - apps/command-center/e2e/staging/operator-writes.spec.ts
+
+
+      Limit the separate test commit to disambiguating the signed-in operator in
+      the desktop sidebar before writes. Retain all identity, persistence and
+      containment assertions. No application changes.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121992.md
+    title: WORK-2026121992 - Discord-off Command Center release and recovery
+    description: >-
+      # WORK-2026121992 - Discord-off Command Center release and recovery
+
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: codex-cli
+
+
+      ## Authority
+
+      Griff approved the reviewed work order for governed workflow
+      implementation and isolated verification only. No production access,
+      deployment, rollback, Discord contact, activation or merge. Preserve
+      WORK-2026121514 and existing holds.
+
+
+      ## Acceptance Criteria
+
+      - Only replace Command Center under shared serialization and immutable
+      authorization. Require digest, API/schema compatibility, independent
+      isolation and continuous all-target evidence. Block unknowns, drift, stale
+      or missing evidence.
+
+      - Keep the shared release, auth and edge unchanged. Guard competing legacy
+      paths, retain both images, journal observed state, restore only
+      preauthorized CC under intact isolation and stop on uncertainty.
+
+      - Exercise synthetic success, rollback, cancellation, failures, lock
+      conflict and recovery with no external delivery. Record verification in
+      docs/06_status/proof/WORK-2026121992/.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026121992.md
+
+      - .github/workflows/cc-discord-off.yml
+
+      - .github/workflows/deploy.yml
+
+      - deploy/rollback.sh
+
+      - scripts/deploy.sh
+
+      - deploy/cc-release.py
+
+      - deploy/cc-host.py
+
+      - scripts/ci/cc-discord-off.test.ts
+
+      - scripts/ci/cc-release-test.py
+
+      - docs/06_status/proof/WORK-2026121992/**
+
+      - package.json
+
+
+      ## Approved #1986 remediation
+
+      Griff authorized recovery of abandoned full writers, tested return from a
+      split release, safe pre-replacement refusal, shared state access and
+      standard test registration. CI and staging verification only. All release
+      holds remain in force.
+
+
+      ## Separate staging test scope
+
+      - apps/command-center/e2e/staging/operator-writes.spec.ts
+
+
+      Limit the separate test commit to disambiguating the signed-in operator in
+      the desktop sidebar before writes. Retain all identity, persistence and
+      containment assertions. No application changes.
+    captured_at: 2026-12-19T18:52:18.208Z
+    description_sha256: 198d1ceaf5118c2514a0b5a71bdada8218db15974b9e4098e37f29c6af1095d1
+  contract_hash: c07cbb45e5b5e5b6e0c3a6bb9ea8e27d0ca3298460811644b04c4a052c817481
+task_contract_amendments:
+  - amended_at: 2026-12-19T18:52:18.208Z
+    previous_contract_hash: 82783eec8c3bd4389a0581a06b101af2f98df99ede1e3ae0d1d13f64a45b5930
+    contract_hash: c07cbb45e5b5e5b6e0c3a6bb9ea8e27d0ca3298460811644b04c4a052c817481
+    previous_description_sha256: b1ef606e6dd037e97d1ef16ce5cf0a681b871d138f55c66f3b693970ecc89aee
+    description_sha256: 198d1ceaf5118c2514a0b5a71bdada8218db15974b9e4098e37f29c6af1095d1
+    source_ref:
+      branch: codex/work-2026121992-cc-discord-off
+      commit_sha: 95eb2648779902820148221a18e630de3b85da9f
+      path: .ops/work/WORK-2026121992.md
+    reason: Register focused tests and isolate staging operator selector correction
+    authority: "Griff 2026-12-19 #1986 remediation approval"
+    actor: codex-cli
