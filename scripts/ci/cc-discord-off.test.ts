@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   readFileSync,
+  existsSync,
+  readdirSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -106,21 +108,61 @@ for (const scenario of [
   });
 }
 
-test('manual workflow shares concurrency and cannot run standard activation', () => {
-  const source = readFileSync('.github/workflows/cc-discord-off.yml', 'utf8');
+test('image workflow is manual, main-only, pinned and cannot submit a release', () => {
+  const source = readFileSync('.github/workflows/cc-image.yml', 'utf8');
   const flow = parse(source);
-  assert.deepEqual(Object.keys(flow.on), ['workflow_dispatch']);
-  assert.equal(flow.on.workflow_dispatch.inputs.mode.default, 'hold');
-  assert.deepEqual(
-    flow.concurrency,
-    parse(readFileSync('.github/workflows/deploy.yml', 'utf8')).concurrency,
+  assert.deepEqual(flow.on, { workflow_dispatch: null });
+  assert.deepEqual(Object.keys(flow.jobs), ['image']);
+  const job = flow.jobs.image;
+  assert.equal(
+    job.if,
+    "github.ref == 'refs/heads/main' && github.repository == 'griff843/Unit-Talk-v2'",
   );
-  assert.equal(flow.jobs.request.environment, 'production');
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.deepEqual(flow.permissions, {
+    contents: 'read',
+    packages: 'write',
+    'id-token': 'write',
+    attestations: 'write',
+  });
   assert.doesNotMatch(
     source,
-    /deploy-commands|discord-bot|webhook|docker compose|rollback.sh|ssh-keyscan/,
+    /environment:|ssh|compose|webhook|discord|cache-(from|to)|rollback|deploy(?!\/production\/Dockerfile.nextjs)/i,
   );
-  assert.match(source, /StrictHostKeyChecking=yes/);
+  assert.deepEqual(
+    [...source.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]).sort(),
+    ['CADDY_DOMAIN', 'CADDY_DOMAIN', 'GITHUB_TOKEN', 'UNIT_TALK_WEB_DOMAIN'],
+  );
+  assert.equal(source.match(/secrets/gi)?.length, 4);
+  assert.equal(job.steps.length, 9);
+  const actions: string[] = [];
+  for (const step of job.steps) {
+    if (step.uses) {
+      assert.match(step.uses, /^[\w-]+\/[\w-]+@[a-f0-9]{40}$/);
+      actions.push(step.uses.split('@')[0]);
+    }
+  }
+  assert.deepEqual(actions, [
+    'actions/checkout',
+    'docker/setup-buildx-action',
+    'docker/login-action',
+    'docker/build-push-action',
+    'actions/attest-build-provenance',
+    'actions/upload-artifact',
+  ]);
+  const build = job.steps[4].with;
+  assert.equal(
+    build.tags,
+    '${{ env.IMAGE }}:cc-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}',
+  );
+  assert.equal(build.provenance, false);
+  assert.equal(build.sbom, false);
+  assert.equal(build.file, 'deploy/production/Dockerfile.nextjs');
+  assert.match(build['build-args'], /^APP_DIR=apps\/command-center\n/);
+  assert.equal(
+    job.steps[6].with['subject-digest'],
+    '${{ steps.build.outputs.digest }}',
+  );
 });
 
 test('full-stack claim, restore and prune refuse a split or interrupted release', () => {
@@ -236,57 +278,34 @@ test('actual host command builder pins both images and only replaces CC in eithe
   }
 });
 
-test('workflow rejects bad request and mismatched host receipt using a local stub', () => {
-  const flow = parse(
-    readFileSync('.github/workflows/cc-discord-off.yml', 'utf8'),
-  );
-  const [validate, submit] = flow.jobs.request.steps as { run: string }[];
-  const dir = mkdtempSync(join(tmpdir(), 'cc-request-'));
-  try {
-    const env = {
-      PATH: dir + ':' + process.env.PATH,
-      RUNNER_TEMP: dir,
-      TMPDIR: dir,
-      MODE: 'discord-off',
-      OP: 'deploy',
-      GITHUB_SHA: 'a'.repeat(40),
-      GITHUB_REF: 'refs/heads/main',
-      GITHUB_RUN_ID: '42',
-      GITHUB_RUN_ATTEMPT: '1',
-      PRIOR: 'sha256:' + 'a'.repeat(64),
-      TARGET: 'sha256:' + 'b'.repeat(64),
-      CC_HOST: 'fixture.invalid',
-      CC_KEY: 'fixture',
-      CC_HOST_KEY: 'fixture',
-      GITHUB_STEP_SUMMARY: join(dir, 'summary'),
-    };
-    const run = (script: string, overrides = {}) =>
-      spawnSync('bash', ['-c', script], {
-        cwd: dir,
-        encoding: 'utf8',
-        env: { ...env, ...overrides },
-        timeout: 5000,
-      });
-    for (const bad of [
-      { MODE: 'hold' },
-      { PRIOR: env.TARGET },
-      { OP: 'activate' },
-      { TARGET: 'latest' },
-      { GITHUB_REF: 'refs/heads/other' },
-    ])
-      assert.notEqual(run(validate.run, bad).status, 0);
-    assert.equal(run(validate.run).status, 0);
-    // The test shell supplies a function, never the system SSH client.
-    const submitWithStub = (body: string) =>
-      run('ssh() { ' + body + '; }\n' + submit.run);
-    assert.notEqual(submitWithStub('true').status, 0);
-    assert.notEqual(submitWithStub("echo '{}'").status, 0);
-    const accepted = submitWithStub("jq '{verified:.}'");
-    assert.equal(accepted.status, 0, accepted.stderr);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test('no workflow submits host requests or uses the removed transport', () => {
+  assert.equal(existsSync('.github/workflows/cc-discord-off.yml'), false);
+  for (const name of readdirSync('.github/workflows').filter((n) =>
+    /\.ya?ml$/.test(n),
+  )) {
+    assert.doesNotMatch(
+      readFileSync(join('.github/workflows', name), 'utf8'),
+      /cc-host\.py|cc-request\.py|CC_RELEASE_FORCED_COMMAND_KEY|unit-talk-cc-isolated|unit-talk-cc-release/,
+    );
   }
 });
+
+for (const scenario of [
+  'signed',
+  'split-guards',
+  'evidence-absent',
+  'off-host',
+  'post-revoke',
+  'post-expire',
+  'advance',
+  'advance-restore',
+  'advance-reconcile-old',
+  'advance-reconcile-new',
+]) {
+  test('offline signed transaction ' + scenario, () => {
+    assert.equal(exercise(scenario).result, 'ok');
+  });
+}
 
 test('full-stack claim and release serialize with the same host directory', () => {
   const workflow = parse(readFileSync('.github/workflows/deploy.yml', 'utf8'));
@@ -299,6 +318,26 @@ test('full-stack claim and release serialize with the same host directory', () =
       const code = step.run.split("<<'WRITER'\n")[1].split('\nWRITER')[0];
       return spawnSync('bash', ['-c', code, 'fixture', dir, owner]).status;
     };
+    const lock = join(dir, '.unit-talk-writer.lock');
+    writeFileSync(lock, '');
+    const script = workflow.jobs.canary.steps
+      .find(
+        (step: { name: string }) => step.name === 'Fence other release writers',
+      )
+      .run.split("<<'WRITER'\n")[1]
+      .split('\nWRITER')[0];
+    const race = spawnSync('flock', [
+      '-n',
+      lock,
+      'bash',
+      '-c',
+      script,
+      'fixture',
+      dir,
+      '42-1',
+    ]);
+    assert.equal(race.status, 1);
+    assert.equal(existsSync(join(dir, '.unit-talk-full-writer')), false);
     assert.equal(run('canary', '42-1'), 0);
     assert.notEqual(run('canary', '43-1'), 0);
     assert.notEqual(run('promote', '43-1'), 0);

@@ -3,7 +3,9 @@
 Provision separately with a forced command, fixed working directory and trusted
 root-owned policy/observer files. Neither CI nor the deploy user issues evidence.
 """
+import base64
 import hashlib
+import re
 import http.client
 import json
 import os
@@ -27,14 +29,115 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+CONFIG = Path("/etc/unit-talk-cc")
+STORE = Path("/var/lib/unit-talk-cc")
+GH = "/usr/local/lib/unit-talk-cc/gh-2.108.0"
+REPO = "griff843/Unit-Talk-v2"
+KEY = b"sk-ssh-ed25519@openssh.com"
+NAMESPACE = "unit-talk-cc-release"
+
+
+def trusted(path, directory=False):
+    info = path.lstat()
+    require(info.st_uid == 0 and not info.st_mode & 0o022 and
+            (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode), "untrusted file")
+
+
+def read(directory, name):
+    trusted(directory, True)
+    trusted(directory / name)
+    return (directory / name).read_bytes()
+
+
 def evidence(name):
-    # No writable, symlinked or caller-selected evidence provider.
-    for path in (CONTROL, CONTROL / name):
-        info = path.lstat()
-        require(info.st_uid == 0 and not info.st_mode & 0o022 and
-                (stat.S_ISDIR(info.st_mode) if path == CONTROL else stat.S_ISREG(info.st_mode)),
-                "untrusted evidence")
-    return json.loads(path.read_bytes())
+    return policy["parse"](read(CONTROL, name))
+
+
+def marker(identifier, kind, create=False):
+    require(re.fullmatch("[1-9][0-9]*-[1-9][0-9]*", identifier), "request ID")
+    trusted(STORE, True)
+    require(not STORE.resolve().is_relative_to(Path.cwd().resolve()), "ID store inside deployment")
+    path = STORE / (kind + "-" + identifier)
+    if not create:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return
+        require(False, "revoked")
+    try:
+        with path.open("xb") as stream:
+            os.fsync(stream.fileno())
+    except FileExistsError:
+        require(kind == "revoked", "already used")
+    fd = os.open(STORE, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def field(buf):
+    size = int.from_bytes(buf[:4], "big")
+    require(len(buf) >= 4 + size, "truncated SSH field")
+    return buf[4:4+size], buf[4+size:]
+
+
+def verify_signature(payload, signature):
+    signers = read(CONFIG, "allowed_signers")
+    lines = [line.split() for line in signers.splitlines() if line.strip()]
+    require(len(lines) == 1 and len(lines[0]) >= 3 and lines[0][:2] == [b"owner", KEY],
+            "one owner security key required")
+    public_key = lines[0][2]
+    with tempfile.TemporaryDirectory() as tmp:
+        keyfile, sigfile = Path(tmp) / "allowed", Path(tmp) / "signature"
+        keyfile.write_bytes(signers)
+        sigfile.write_bytes(signature)
+        subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-I", "owner", "-n", NAMESPACE,
+                        "-f", str(keyfile), "-s", str(sigfile)], input=payload,
+                       env={}, capture_output=True, timeout=5, check=True)
+
+    # SSHSIG v1 wraps a public key, namespace, reserved field, hash and signature.
+    lines = signature.splitlines()
+    require(lines[0] == b"-----BEGIN SSH SIGNATURE-----" and
+            lines[-1] == b"-----END SSH SIGNATURE-----", "signature armor")
+    blob = base64.b64decode(b"".join(lines[1:-1]), validate=True)
+    require(blob[:10] == b"SSHSIG\x00\x00\x00\x01", "signature version")
+    key, rest = field(blob[10:])
+    namespace, rest = field(rest)
+    reserved, rest = field(rest)
+    algorithm, rest = field(rest)
+    signed, rest = field(rest)
+    require(key == base64.b64decode(public_key, validate=True)
+            and namespace == NAMESPACE.encode() and not reserved and not rest
+            and algorithm in (b"sha256", b"sha512"), "signature binding")
+    kind, body = field(signed)
+    value, flags = field(body)
+    require(kind == KEY and len(value) == 64 and len(flags) == 5
+            and flags[0] & 5 == 5, "authenticator presence and verification required")
+
+
+def provenance(req, manifest, bundle):
+    require("sha256:" + sha(manifest) == req["target"] and bundle, "manifest or bundle")
+    trusted(Path(GH).parent, True)
+    trusted(Path(GH))
+    with tempfile.TemporaryDirectory() as tmp:
+        artifact = Path(tmp) / "manifest"
+        artifact.write_bytes(manifest)
+        proof = Path(tmp) / "bundle.json"
+        proof.write_bytes(bundle)
+        root = Path(tmp) / "trusted_root.jsonl"
+        root.write_bytes(read(CONFIG, "trusted_root.jsonl"))
+        env = {"HOME": tmp, "GH_NO_UPDATE_NOTIFIER": "1", "PATH": "/usr/bin:/bin"}
+        version = subprocess.run([GH, "--version"], env=env, capture_output=True, timeout=5,
+                                 check=True).stdout.split()
+        require(version[:3] == [b"gh", b"version", b"2.108.0"], "verifier version")
+        subprocess.run([GH, "attestation", "verify", str(artifact), "--bundle", str(proof),
+                        "--custom-trusted-root", str(root), "--repo", REPO,
+                        "--signer-workflow", REPO + "/.github/workflows/cc-image.yml",
+                        "--source-ref", "refs/heads/main", "--source-digest", req["sha"],
+                        "--signer-digest", req["sha"], "--deny-self-hosted-runners",
+                        "--predicate-type", "https://slsa.dev/provenance/v1"],
+                       env=env, capture_output=True, timeout=30, check=True)
 
 
 def network_inventory(networks, allow_restarts):
@@ -61,22 +164,69 @@ class Host:
                               env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home()),
                                    "UNIT_TALK_IMAGE_TAG": self.stack}).stdout.strip()
 
+    def general(self, name):
+        data = evidence(name)
+        require(data["stack"] == self.stack and data["root"] == str(self.root)
+                and data["helper"] == self.version and type(data["timestamp"]) is int
+                and 0 <= self.now() - data["timestamp"] <= 5 and "request" not in data,
+                "stale or unrelated general observation")
+        return data
+
+    def routes(self):
+        data = self.general("off-host-inventory.json")
+        policy["validate_routes"](data)
+        require(type(data["main_checked_at"]) is int
+                and 0 <= self.now() - data["main_checked_at"] <= 60, "stale main")
+        return {k: data[k] for k in ("main_sha", "off_host_routes")}
+
+    def facts(self):
+        routes = self.routes()
+        live = self.actual()
+        inventory = self.inventory()
+        restart_inventory = self.inventory(allow_restarts=True)
+        require(self.routes() == routes, "inventory moved during facts")
+        return dict(helper=self.version, stack=self.stack, root=str(self.root),
+                    inventory=inventory, restart_inventory=restart_inventory, live=live, **routes)
+
     def approval(self):
-        approval = evidence("approval.json")
-        require(approval["helper"] == self.version and approval["stack"] == self.stack
-                and approval["root"] == str(self.root), "host binding")
-        return approval
+        verify_signature(self.payload, self.signature)
+        data = policy["parse"](self.payload)
+        policy["validate_payload"](data)
+        require(data["helper"] == self.version and data["stack"] == self.stack
+                and data["root"] == str(self.root) and
+                (self.root / ".unit-talk-release").read_text().strip() == self.stack, "host binding")
+        window = evidence("window.json")
+        require(window.keys() == {"payload_sha256", "opens", "closes"}
+                and window["payload_sha256"] == sha(self.payload)
+                and read(CONTROL, "payload.json") == self.payload
+                and type(window["opens"]) is int and type(window["closes"]) is int
+                and 0 < window["closes"] - window["opens"] <= 7200, "window")
+        self.end = min(window["closes"], data["not_after"])
+        require(max(window["opens"], data["not_before"]) <= self.now() < self.end, "outside window")
+        marker(data["request"]["id"], "revoked")
+        return data
+
+    def consume(self, req):
+        data = self.approval()
+        require(self.end - self.now() >= 2 * max(300, data["longest_interval"]) + 900,
+                "insufficient time")
+        marker(req["id"], "used", True)
 
     def observed(self, req, name):
         data = evidence(name)
-        require(data["request"] == req and 0 <= self.now() - data["timestamp"] <= 5,
+        require(data["request"] == req and type(data["timestamp"]) is int and 0 <= self.now() - data["timestamp"] <= 5,
                 "stale observation")
         return data
 
     def isolated(self, req):
         guard = self.observed(req, "isolation.json")
         require(guard["independent_deny"] is True and guard["lease_held"] is True
-                and guard["job_active"] is True, "isolation or job lost")
+                and guard["off_host_quiet"] is True, "isolation lost")
+        observed = self.routes()
+        activity = self.observed(req, "activity.json")
+        data = policy["parse"](self.payload)
+        require(all(data[k] == activity[k] == value for k, value in observed.items()),
+                "off-host inventory changed")
 
     def telemetry(self, req):
         return self.observed(req, "activity.json")
@@ -102,7 +252,7 @@ class Host:
                   "caddy-sites/*", "command-center-auth/*")
                  for p in self.root.glob(pattern) if p.is_file()}
         # Observer fingerprints network/volume definitions, auth, schema and edge.
-        facts = evidence("platform.json")
+        facts = self.general("platform.json")
         require(0 <= self.now() - facts["timestamp"] <= 5 and facts["stack"] == self.stack
                 and all(isinstance(facts[k], str) and facts[k].strip() for k in
                         ("networks", "volumes", "api", "schema", "edge", "auth")),
@@ -171,12 +321,36 @@ class Host:
         time.sleep(2)
 
 
+def dispatch(raw):
+    message = policy["parse"](raw)
+    action = message["action"]
+    if action == "revoke":
+        require(message.keys() == {"action", "id"}, "revocation fields")
+        marker(message["id"], "revoked", True)
+        return {"revoked": message["id"]}
+    if action == "facts":
+        require(message.keys() == {"action"}, "facts fields")
+        return Host().facts()
+    require(action == "release", "action")
+    host = Host()
+    host.payload = base64.b64decode(message["payload"], validate=True)
+    host.signature = base64.b64decode(message["signature"], validate=True)
+    req = host.approval()["request"]
+    fields = {"action", "payload", "signature"}
+    if req["operation"] in ("deploy", "advance"):
+        fields.update({"manifest", "bundle"})
+        require(message.keys() == fields, "image fields")
+        provenance(req, base64.b64decode(message["manifest"], validate=True),
+                   base64.b64decode(message["bundle"], validate=True))
+    require(message.keys() == fields, "release fields")
+    policy["run"](host, req)
+    return {"verified": req}
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        request = json.load(sys.stdin)
-        policy["run"](Host(), request)
-        print(json.dumps({"verified": request}, sort_keys=True))
+        print(json.dumps(dispatch(sys.stdin.buffer.read(policy["LIMIT"] + 1)), sort_keys=True))
     except BaseException as error:
         print("CC HOLD", type(error).__name__, file=sys.stderr)
         sys.exit(1)
