@@ -1,0 +1,14 @@
+{
+  "issue_id": "WORK-2026122101",
+  "manifest_schema_version": 2,
+  "model_profile": "codex-sol-medium",
+  "model": "gpt-6.1-sol",
+  "reasoning_effort": "medium",
+  "policy_version": "3.0.0",
+  "override_used": false,
+  "routing_source": "lane-manifest-declaration",
+  "execution_verification": "unverified-external-session",
+  "note": "The lane declares codex-sol-medium (gpt-6.1-sol / medium). Desktop list_threads reports gpt-6.3-astra / medium. This is an external observation without independent attestation. Owner routing reconciliation is pending. No override claimed.",
+  "execution_sha": "6d52a00e536f93a15f025545f7c1085b490b6802",
+  "generated_at": "2026-12-21T07:18:10.363792+00:00"
+}
