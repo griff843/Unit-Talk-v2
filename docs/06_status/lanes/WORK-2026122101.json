@@ -25,9 +25,9 @@
     "docs/06_status/proof/WORK-2026122101/verification.md",
     "docs/06_status/proof/WORK-2026122101/model-routing.json"
   ],
-  "status": "started",
+  "status": "in_progress",
   "started_at": "2026-12-21T06:51:38.640Z",
-  "heartbeat_at": "2026-12-21T06:51:38.640Z",
+  "heartbeat_at": "2026-12-21T06:56:19.546Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026122101-cc-collector.json",
