@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122001
 
-MERGE_SHA: pending merge
+MERGE_SHA: 5a114e9f9e1ab546040b4898b7ae3162341acc54
 
 Issue: WORK-2026122001
 Tier: T2
@@ -102,5 +102,5 @@ control exit 1 not ok 4 - disjoint files can still contend at integration
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `5a114e9f9e1ab546040b4898b7ae3162341acc54`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1992
