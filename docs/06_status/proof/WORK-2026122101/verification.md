@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122101
 
-MERGE_SHA: pending merge
+MERGE_SHA: f9db6fc0d303b6d77d0d59c2e353a6ccecfbe4d6
 
 Issue: WORK-2026122101
 Tier: T1
@@ -112,5 +112,5 @@ Each row covers missing, stale, null, boolean, negative, text, positive, hidden 
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: #1993
+Merge SHA: `f9db6fc0d303b6d77d0d59c2e353a6ccecfbe4d6`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1993
