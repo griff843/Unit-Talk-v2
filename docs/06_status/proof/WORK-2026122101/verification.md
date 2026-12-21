@@ -100,7 +100,7 @@ Each row covers missing, stale, null, boolean, negative, text, positive, hidden 
 - PASS - pnpm exec tsx --test scripts/ci/cc-collector.test.ts (472 scenarios) and pnpm exec tsx --test scripts/ci/cc-discord-off.test.ts (61 tests).
 - PASS - pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD and git diff --check origin/main...HEAD.
 - Local pnpm verify passed its static steps, including lint, type-check, build, test and test:ops. Static TAP totals were 9,911 passed, 0 failed and 19 skipped (database and Windows-only cases). Both pnpm verify and pnpm test:db then refused the loopback containment placeholder before writable tests. Hosted PR jobs use disposable databases. Staging remains due at a separately approved merge.
-- The lane declares codex-sol-medium (gpt-6.1-sol / medium). Desktop list_threads reports gpt-6.3-astra / medium. This is an external observation without independent attestation. Owner routing reconciliation is pending. No override claimed.
+- [Routing reconciliation](https://github.com/griff843/Unit-Talk-v2/pull/1993#issuecomment-7905654898) approved at cdac4b0ab1dbb890b4d9974627b642a4e3b94a24. Original declaration was codex-sol-medium (gpt-6.1-sol / medium). Codex Desktop reported gpt-6.3-astra / medium, recorded as an unverified external observation. A separate T1 verdict is still required.
 - Order SHA-256 18ab62cd702418e6d91e6ba6dfbee085dca2bac01116a47a189ab4ffd43c1d21. Original approved scratch hash ded55ae43eda8982ff559ca378e6cae15c2765d5b5cce17ef87e31fcc73e55f0. Only base, authority, queue status and final line ending changed. The seven paths and criteria are unchanged.
 - No external integration or host commands in the collector. No release, alert, delivery or hold changes.
 
