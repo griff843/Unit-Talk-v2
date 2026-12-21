@@ -1,0 +1,34 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122001",
+  "tier": "T2",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "acca9997bcc0fb9bab1822d5b8a93b01baba7fdb",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-20T20:40:31.654931+00:00",
+  "source_sha256": {
+    "package.json": "02e3a68ba128f3c98c406a80f3b61dd19752b1bb6970e3ebd3e425c3c4050bc4",
+    "scripts/ops/capacity-shadow.test.ts": "4b4eb8c041194d0d9a62f9fb48e4b342659e72fe4a7664b5be0ec96303322391",
+    "scripts/ops/capacity-shadow.ts": "81c310cb801820935d9b582ffb14702d37a1f064ed843e9bcb8b204dda17169c"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "command": "pnpm verify:static",
+    "head_sha": "acca9997bcc0fb9bab1822d5b8a93b01baba7fdb",
+    "environment": "Ubuntu Node v22.24.0",
+    "local_note": "Static stage of pnpm verify passed. Staging guard refused the local CI fixture."
+  },
+  "measurements": {
+    "focused_tests": 24,
+    "mutations_detected": 28,
+    "replay_sha256": "4408bbf608dcf0a7fc5fa6b19aef8966de83289b622f85cd686e7c2d4dc3450e",
+    "replay_summary": "replay.json",
+    "collection_coverage": "collect.json"
+  }
+}
