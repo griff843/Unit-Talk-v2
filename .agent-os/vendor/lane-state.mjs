@@ -1,15 +1,6 @@
-// Agent-OS lane-state kit, built from griff843/Agent-OS@ffefd6b791f0dc5bc48e7cbad0f6b63b9fe41aaf. Generated: do not edit.
+// Agent-OS lane-state kit, built from griff843/Agent-OS@fc204f87b329123bbaa5e5f016c16af84c6be2fd. Generated: do not edit.
 // Rebuild with: pnpm kit:build (scripts/lane-state-kit.mjs)
 const __agentOsKitModuleUrl = new URL('./.agent-os-kit-module', import.meta.url).href;
-
-// packages/core/src/agent-scoreboard.ts
-import fs4 from "node:fs";
-import path4 from "node:path";
-
-// packages/core/src/shared.ts
-import { spawnSync } from "node:child_process";
-import fs3 from "node:fs";
-import path3 from "node:path";
 
 // packages/core/src/config.ts
 import fs2 from "node:fs";
@@ -145,6 +136,9 @@ function defaultNextActions(code) {
 
 // packages/core/src/config.ts
 var DEFAULT_ISSUE_PATTERN = "[A-Z][A-Z0-9]*-\\d+[A-Z]?";
+function normalizeRoutingPath(filePath) {
+  return toPortablePath(filePath).replace(/^\.\//u, "");
+}
 var cachedConfig = null;
 var cachedRoot = null;
 function loadAgentOsConfig(root = findAgentOsRoot()) {
@@ -238,6 +232,21 @@ function validateAgentOsConfig(config) {
   if (!config.verification || !Array.isArray(config.verification.default)) {
     errors.push("verification.default must be an array");
   }
+  if (config.routing !== void 0) {
+    const routing = config.routing;
+    if (routing === null || typeof routing !== "object" || Array.isArray(routing)) {
+      errors.push("routing must be an object");
+    } else {
+      const requiredKeys = ["sensitive_prefixes", "sensitive_files", "design_prefixes"];
+      const optionalKeys = ["protected_prefixes", "singleton_prefixes", "singleton_files"];
+      for (const key of [...requiredKeys, ...optionalKeys.filter((key2) => Object.hasOwn(routing, key2))]) {
+        const entries = routing[key];
+        if (!Array.isArray(entries) || entries.some((entry) => typeof entry !== "string" || !entry.trim())) {
+          errors.push(`routing.${key} must be an array of non-empty strings`);
+        }
+      }
+    }
+  }
   try {
     if (config.issue_pattern) {
       new RegExp(`^(?:${config.issue_pattern})$`, "u");
@@ -248,687 +257,12 @@ function validateAgentOsConfig(config) {
   return errors;
 }
 
-// packages/core/src/shared.ts
-var CANONICAL_LANE_TYPES = [
-  "runtime",
-  "modeling",
-  "verification",
-  "hygiene",
-  "migration",
-  "governance",
-  "delivery-ui",
-  "data-canonical"
-];
-var LEGACY_LANE_TYPES = [
-  "claude",
-  "codex",
-  "codex-cli",
-  "codex-cloud"
-];
-var VALID_LANE_TYPES = [
-  ...CANONICAL_LANE_TYPES,
-  ...LEGACY_LANE_TYPES
-];
-var CANONICAL_LANE_TYPE_SET = new Set(CANONICAL_LANE_TYPES);
-var VALID_LANE_TYPE_SET = new Set(VALID_LANE_TYPES);
-var LANE_EXECUTORS = /* @__PURE__ */ new Set(["claude", "codex-cli", "codex-cloud"]);
-var ROOT = getRepoRoot();
-function agentOsConfig() {
-  return loadAgentOsConfig(ROOT);
-}
-function manifestDir() {
-  return resolveConfigPath(ROOT, agentOsConfig().manifest_dir);
-}
-var PREFLIGHT_DIR = path3.join(ROOT, ".out", "ops", "preflight");
-var PREFLIGHT_BASELINE_CACHE_PATH = path3.join(
-  PREFLIGHT_DIR,
-  ".baseline-cache.json"
-);
-var CI_DOCTOR_DIR = path3.join(ROOT, ".out", "ops", "ci-doctor");
-var BRANCH_PATTERN = /^(?<owner>[a-z][a-z0-9-]*)\/(?<issue>[a-z][a-z0-9]*-\d+[a-z]?)-(?<slug>[a-z0-9]+(?:-[a-z0-9]+)*)$/;
-var LEGACY_DISPATCH_AUTO_PREFLIGHT_TOKEN = "dispatch-auto";
-var ACTIVE_LOCK_STATUSES = /* @__PURE__ */ new Set([
-  "started",
-  "in_progress",
-  "in_review",
-  "blocked",
-  "reopened"
-]);
-var MANIFEST_STATUSES = /* @__PURE__ */ new Set([
-  "started",
-  "in_progress",
-  "in_review",
-  "merged",
-  "done",
-  "blocked",
-  "reopened"
-]);
-function getRepoRoot() {
-  const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
-    encoding: "utf8",
-    stdio: "pipe"
-  });
-  if (result.status !== 0) {
-    return findAgentOsRoot();
-  }
-  return canonicalizePath(result.stdout.trim());
-}
-function nowIso() {
-  return (/* @__PURE__ */ new Date()).toISOString();
-}
-function ensureDir(dirPath) {
-  fs3.mkdirSync(dirPath, { recursive: true });
-}
-function relativeToRoot(targetPath) {
-  return relativePortablePath(ROOT, targetPath);
-}
-function issueToManifestPath(issueId) {
-  return path3.join(manifestDir(), `${issueId.toUpperCase()}.json`);
-}
-function parseArgs(argv) {
-  const positionals = [];
-  const flags = /* @__PURE__ */ new Map();
-  const bools = /* @__PURE__ */ new Set();
-  for (let index = 0; index < argv.length; index += 1) {
-    const current = argv[index];
-    if (!current.startsWith("--")) {
-      positionals.push(current);
-      continue;
-    }
-    const keyValue = current.slice(2).split("=", 2);
-    const key = keyValue[0];
-    if (keyValue.length === 2) {
-      pushFlag(flags, key, keyValue[1] ?? "");
-      continue;
-    }
-    const next = argv[index + 1];
-    if (!next || next.startsWith("--")) {
-      bools.add(key);
-      continue;
-    }
-    pushFlag(flags, key, next);
-    index += 1;
-  }
-  return { positionals, flags, bools };
-}
-function pushFlag(flags, key, value) {
-  const existing = flags.get(key) ?? [];
-  existing.push(value);
-  flags.set(key, existing);
-}
-function getFlag(flags, key) {
-  return flags.get(key)?.at(-1);
-}
-function getFlags(flags, key) {
-  return [...flags.get(key) ?? []];
-}
-function requireIssueId(issueId) {
-  const normalized = issueId.toUpperCase();
-  if (!issueMatchesConfig(normalized, agentOsConfig())) {
-    throw new Error(`Invalid issue id: ${issueId}`);
-  }
-  return normalized;
-}
-function validateTier(tier) {
-  if (tier === "T1" || tier === "T2" || tier === "T3") {
-    return tier;
-  }
-  throw new Error(`Invalid tier: ${tier}`);
-}
-function isCanonicalLaneType(value) {
-  return CANONICAL_LANE_TYPE_SET.has(value);
-}
-function isValidLaneType(value) {
-  return VALID_LANE_TYPE_SET.has(value);
-}
-function parseCanonicalLaneType(value, field = "lane_type") {
-  if (isCanonicalLaneType(value)) {
-    return value;
-  }
-  throw invalidLaneTypeOperatorError({
-    lane_type: value,
-    field,
-    allowed: [...CANONICAL_LANE_TYPES]
-  });
-}
-function validateBranchName(branch) {
-  if (branch !== branch.toLowerCase()) {
-    throw new Error(`Branch must be lowercase: ${branch}`);
-  }
-  const match = branch.match(BRANCH_PATTERN);
-  if (!match?.groups) {
-    throw new Error(
-      `Branch must match <owner>/<issue-id-lowercase>-<slug>: ${branch}`
-    );
-  }
-  if (!issueMatchesConfig(match.groups.issue.toUpperCase(), agentOsConfig())) {
-    throw new Error(`Branch issue id does not match configured issue pattern: ${branch}`);
-  }
-}
-function worktreePathForBranch(branch) {
-  return path3.join(ROOT, ".out", "worktrees", branch.replaceAll("/", "__"));
-}
-function preflightTokenPathForBranch(branch) {
-  return path3.join(PREFLIGHT_DIR, `${branch}.json`);
-}
-function normalizeRepoRelativePath(input, options = {}) {
-  let normalized = input.trim().replaceAll("\\", "/");
-  normalized = normalized.replace(/^\.\/+/, "");
-  normalized = normalized.replace(/\/{2,}/g, "/");
-  if (!normalized) {
-    throw new Error("File scope path cannot be empty");
-  }
-  if (normalized.includes("../") || normalized.startsWith("..")) {
-    throw new Error(`Parent traversal is not allowed: ${input}`);
-  }
-  if (path3.posix.isAbsolute(normalized)) {
-    throw new Error(`Absolute paths are not allowed in file scope: ${input}`);
-  }
-  if (/[*?[\]{}]/.test(normalized)) {
-    throw new Error(`Glob patterns are not allowed in file scope: ${input}`);
-  }
-  if (options.requireExistingFile) {
-    const absolute = path3.join(options.root ?? ROOT, normalized);
-    if (!fs3.existsSync(absolute)) {
-      throw new Error(`File scope path does not exist: ${normalized}`);
-    }
-    if (!fs3.statSync(absolute).isFile()) {
-      throw new Error(`File scope must reference a file, not a directory: ${normalized}`);
-    }
-  }
-  return normalized;
-}
-function normalizeFileScopePath(input, options = {}) {
-  const normalized = normalizeRepoRelativePath(input, options);
-  if (normalized.endsWith("/")) {
-    throw new Error(`File scope must reference a concrete file, not a directory: ${normalized}`);
-  }
-  const absolute = path3.join(options.root ?? ROOT, normalized);
-  if (fs3.existsSync(absolute) && !fs3.statSync(absolute).isFile()) {
-    throw new Error(`File scope must reference a file, not a directory: ${normalized}`);
-  }
-  return normalized;
-}
-function normalizeFileScope(pathsToNormalize, options = {}) {
-  const seen = /* @__PURE__ */ new Set();
-  const normalized = pathsToNormalize.map((entry) => normalizeFileScopePath(entry, options));
-  for (const filePath of normalized) {
-    seen.add(filePath);
-  }
-  return [...seen].sort((left, right) => left.localeCompare(right));
-}
-function validatePreflightTokenPathValue(preflightToken, options = {}) {
-  if (preflightToken.trim() === LEGACY_DISPATCH_AUTO_PREFLIGHT_TOKEN) {
-    throw new Error("preflight_token must reference a real preflight token file, not dispatch-auto");
-  }
-  if (path3.win32.isAbsolute(preflightToken)) {
-    throw new Error(`preflight_token must be a repo-relative path: ${preflightToken}`);
-  }
-  const normalized = normalizeRepoRelativePath(preflightToken);
-  if (normalized !== preflightToken) {
-    throw new Error(`preflight_token must be canonical: ${preflightToken}`);
-  }
-  if (options.requireExistingFile) {
-    const absolute = path3.join(options.root ?? ROOT, normalized);
-    if (!fs3.existsSync(absolute)) {
-      throw new Error(`preflight_token file does not exist: ${normalized}`);
-    }
-    if (!fs3.statSync(absolute).isFile()) {
-      throw new Error(`preflight_token must reference a file, not a directory: ${normalized}`);
-    }
-  }
-  return normalized;
-}
-function defaultProofPaths(issueId, tier) {
-  const proofRoot = path3.posix.join(agentOsConfig().proof_dir.replaceAll("\\", "/"), issueId);
-  if (tier === "T1") {
-    return [`${proofRoot}/evidence.json`];
-  }
-  if (tier === "T2") {
-    return [`${proofRoot}/diff-summary.md`, `${proofRoot}/verification.md`];
-  }
-  return [];
-}
-function git(args, cwd = ROOT) {
-  const result = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    stdio: "pipe"
-  });
-  return {
-    ok: result.status === 0,
-    stdout: (result.stdout ?? "").trim(),
-    stderr: (result.stderr ?? "").trim()
-  };
-}
-function currentHeadSha(cwd = ROOT) {
-  const result = git(["rev-parse", "HEAD"], cwd);
-  if (!result.ok || !result.stdout) {
-    throw new Error(`Unable to determine HEAD SHA: ${result.stderr || "unknown error"}`);
-  }
-  return result.stdout;
-}
-function branchExists(branch) {
-  return git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
-}
-function worktreeExists(worktreePath) {
-  return fs3.existsSync(worktreePath);
-}
-function createBranchAndWorktree(branch, worktreePath) {
-  ensureDir(path3.dirname(worktreePath));
-  const result = git(["worktree", "add", worktreePath, "-b", branch, agentOsConfig().base_branch]);
-  if (!result.ok) {
-    throw new Error(`Failed to create worktree: ${result.stderr}`);
-  }
-}
-function parseJsonFile(filePath) {
-  return JSON.parse(fs3.readFileSync(filePath, "utf8"));
-}
-function writeJsonFile(filePath, value) {
-  ensureDir(path3.dirname(filePath));
-  fs3.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}
-`, "utf8");
-}
-function readManifest(issueId) {
-  return parseJsonFile(issueToManifestPath(issueId));
-}
-function manifestExists(issueId) {
-  return fs3.existsSync(issueToManifestPath(issueId));
-}
-function readAllManifestPaths() {
-  if (!fs3.existsSync(manifestDir())) {
-    return [];
-  }
-  return fs3.readdirSync(manifestDir()).filter((entry) => entry.endsWith(".json")).map((entry) => path3.join(manifestDir(), entry)).sort((left, right) => left.localeCompare(right));
-}
-function readAllManifests() {
-  return readAllManifestPaths().map((filePath) => parseJsonFile(filePath));
-}
-function validateManifest(manifest, filePath, options = {}) {
-  const errors = [];
-  const sourcePath = filePath ? relativeToRoot(filePath) : `${manifest.issue_id}.json`;
-  if (manifest.schema_version !== 1) {
-    errors.push(`${sourcePath}: schema_version must be 1`);
-  }
-  if (!issueMatchesConfig(manifest.issue_id, agentOsConfig())) {
-    errors.push(`${sourcePath}: issue_id must match configured issue pattern`);
-  }
-  if (!MANIFEST_STATUSES.has(manifest.status)) {
-    errors.push(`${sourcePath}: status is invalid`);
-  }
-  if (!isValidLaneType(manifest.lane_type)) {
-    errors.push(`${sourcePath}: lane_type is invalid`);
-  }
-  if (!["claude", "codex-cli", "pm"].includes(manifest.created_by)) {
-    errors.push(`${sourcePath}: created_by is invalid`);
-  }
-  if (!["T1", "T2", "T3"].includes(manifest.tier)) {
-    errors.push(`${sourcePath}: tier is invalid`);
-  }
-  if (!isPortableAbsolutePath(manifest.worktree_path)) {
-    errors.push(`${sourcePath}: worktree_path must be absolute`);
-  }
-  if (manifest.execution_location) {
-    if (!isPortableAbsolutePath(manifest.execution_location.cwd)) {
-      errors.push(`${sourcePath}: execution_location.cwd must be absolute`);
-    }
-    if (normalizePortableAbsolutePath(manifest.execution_location.cwd) !== normalizePortableAbsolutePath(manifest.worktree_path)) {
-      errors.push(`${sourcePath}: execution_location.cwd must match worktree_path`);
-    }
-    if (!["worktree", "main-control"].includes(manifest.execution_location.mode)) {
-      errors.push(`${sourcePath}: execution_location.mode is invalid`);
-    }
-    if (!["not_required", "required", "verified"].includes(
-      manifest.execution_location.package_install
-    )) {
-      errors.push(`${sourcePath}: execution_location.package_install is invalid`);
-    }
-    if (manifest.execution_location.dependency_policy) {
-      const policy = manifest.execution_location.dependency_policy;
-      if (!["not_required", "required", "verified"].includes(policy.package_install)) {
-        errors.push(`${sourcePath}: execution_location.dependency_policy.package_install is invalid`);
-      }
-      if (!["package_touching", "skip_install", "non_package_scope", "preverified"].includes(
-        policy.reason
-      )) {
-        errors.push(`${sourcePath}: execution_location.dependency_policy.reason is invalid`);
-      }
-      if (typeof policy.ran_install !== "boolean") {
-        errors.push(`${sourcePath}: execution_location.dependency_policy.ran_install is invalid`);
-      }
-    }
-  }
-  try {
-    validateBranchName(manifest.branch);
-  } catch (error) {
-    errors.push(`${sourcePath}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  if (manifest.base_branch !== agentOsConfig().base_branch) {
-    errors.push(`${sourcePath}: base_branch must be ${agentOsConfig().base_branch}`);
-  }
-  if (!Array.isArray(manifest.files_changed)) {
-    errors.push(`${sourcePath}: files_changed must be an array`);
-  }
-  if (!Array.isArray(manifest.file_scope_lock) || manifest.file_scope_lock.length === 0) {
-    errors.push(`${sourcePath}: file_scope_lock must contain at least one file`);
-  }
-  if (!Array.isArray(manifest.expected_proof_paths)) {
-    errors.push(`${sourcePath}: expected_proof_paths must be an array`);
-  }
-  if (!Array.isArray(manifest.blocked_by)) {
-    errors.push(`${sourcePath}: blocked_by must be an array`);
-  }
-  if (!Array.isArray(manifest.truth_check_history)) {
-    errors.push(`${sourcePath}: truth_check_history must be an array`);
-  }
-  if (!Array.isArray(manifest.reopen_history)) {
-    errors.push(`${sourcePath}: reopen_history must be an array`);
-  }
-  if (!manifest.preflight_token) {
-    errors.push(`${sourcePath}: preflight_token is required`);
-  } else {
-    try {
-      validatePreflightTokenPathValue(manifest.preflight_token, {
-        requireExistingFile: ACTIVE_LOCK_STATUSES.has(manifest.status),
-        root: options.root
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!(manifest.preflight_token === LEGACY_DISPATCH_AUTO_PREFLIGHT_TOKEN && (manifest.status === "merged" || manifest.status === "done"))) {
-        errors.push(`${sourcePath}: ${message}`);
-      }
-    }
-  }
-  if (!manifest.started_at || Number.isNaN(Date.parse(manifest.started_at))) {
-    errors.push(`${sourcePath}: started_at must be ISO-8601`);
-  }
-  if (!manifest.heartbeat_at || Number.isNaN(Date.parse(manifest.heartbeat_at))) {
-    errors.push(`${sourcePath}: heartbeat_at must be ISO-8601`);
-  }
-  if (manifest.closed_at !== null && Number.isNaN(Date.parse(manifest.closed_at))) {
-    errors.push(`${sourcePath}: closed_at must be null or ISO-8601`);
-  }
-  if (filePath && path3.basename(filePath, ".json") !== manifest.issue_id) {
-    errors.push(`${sourcePath}: filename must match issue_id`);
-  }
-  for (const entry of manifest.file_scope_lock ?? []) {
-    try {
-      const normalized = normalizeRepoRelativePath(entry);
-      if (normalized !== entry) {
-        errors.push(`${sourcePath}: file_scope_lock entry must be canonical: ${entry}`);
-      }
-    } catch (error) {
-      errors.push(
-        `${sourcePath}: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
-  }
-  return errors;
-}
-function isPortableAbsolutePath(value) {
-  return value === "." || path3.isAbsolute(value) || path3.win32.isAbsolute(value) || path3.posix.isAbsolute(value);
-}
-function normalizePortableAbsolutePath(value) {
-  const normalized = value.replaceAll("\\", "/");
-  if (path3.win32.isAbsolute(value)) {
-    return normalized.replace(/^([A-Z]):/, (_, drive) => `${drive.toLowerCase()}:`);
-  }
-  if (path3.posix.isAbsolute(value)) {
-    return path3.posix.normalize(normalized);
-  }
-  return path3.resolve(value).replaceAll("\\", "/");
-}
-function writeManifest(manifest) {
-  const manifestPath = issueToManifestPath(manifest.issue_id);
-  const errors = validateManifest(manifest, manifestPath);
-  if (errors.length > 0) {
-    throw new Error(errors.join("\n"));
-  }
-  writeJsonFile(manifestPath, manifest);
-}
-function normalizeLockPath(p) {
-  return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
-}
-function pathsOverlap(a, b) {
-  const na = normalizeLockPath(a);
-  const nb = normalizeLockPath(b);
-  return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
-}
-function activeManifestOverlap(issueId, requestedFiles) {
-  for (const manifest of readAllManifests()) {
-    if (manifest.issue_id === issueId) {
-      continue;
-    }
-    if (!ACTIVE_LOCK_STATUSES.has(manifest.status)) {
-      continue;
-    }
-    const overlappingFiles = requestedFiles.filter(
-      (requested) => manifest.file_scope_lock.some((locked) => pathsOverlap(requested, locked))
-    );
-    if (overlappingFiles.length > 0) {
-      return {
-        issue_id: manifest.issue_id,
-        overlapping_files: overlappingFiles
-      };
-    }
-  }
-  return null;
-}
-function validatePreflightToken(issueId, branch, currentHead) {
-  const tokenPath = preflightTokenPathForBranch(branch);
-  if (!fs3.existsSync(tokenPath)) {
-    throw new Error(`Missing preflight token: ${relativeToRoot(tokenPath)}`);
-  }
-  const tokenRelativePath = validatePreflightTokenPathValue(relativeToRoot(tokenPath), {
-    requireExistingFile: true
-  });
-  const token = parseJsonFile(tokenPath);
-  if (token.schema_version !== 1) {
-    throw new Error("Preflight token schema_version must be 1");
-  }
-  if (token.status !== "pass") {
-    throw new Error("Preflight token status must be pass");
-  }
-  if (token.issue_id !== issueId) {
-    throw new Error("Preflight token issue_id does not match requested issue");
-  }
-  if (token.branch !== branch) {
-    throw new Error("Preflight token branch does not match requested branch");
-  }
-  if (token.head_sha !== currentHead) {
-    throw new Error("Preflight token head_sha does not match current HEAD");
-  }
-  if (Number.isNaN(Date.parse(token.expires_at))) {
-    throw new Error("Preflight token expires_at must be ISO-8601");
-  }
-  if ((/* @__PURE__ */ new Date()).getTime() >= new Date(token.expires_at).getTime()) {
-    throw new Error("Preflight token is expired");
-  }
-  return {
-    token,
-    tokenPath,
-    tokenRelativePath
-  };
-}
-function emitJson(value) {
-  process.stdout.write(`${JSON.stringify(value, null, 2)}
-`);
-}
-function createManifest(input) {
-  const timestamp = input.now ?? nowIso();
-  const preflightToken = validatePreflightTokenPathValue(input.preflight_token, {
-    requireExistingFile: input.requireExistingPreflightToken
-  });
-  return {
-    schema_version: 1,
-    issue_id: input.issue_id,
-    lane_type: input.lane_type ?? "runtime",
-    executor: input.executor,
-    tier: input.tier,
-    worktree_path: input.worktree_path,
-    branch: input.branch,
-    base_branch: agentOsConfig().base_branch,
-    commit_sha: null,
-    pr_url: null,
-    files_changed: [],
-    file_scope_lock: input.file_scope_lock,
-    expected_proof_paths: input.expected_proof_paths,
-    status: input.status ?? "started",
-    started_at: timestamp,
-    heartbeat_at: timestamp,
-    closed_at: null,
-    blocked_by: [],
-    preflight_token: preflightToken,
-    created_by: input.created_by ?? "codex-cli",
-    truth_check_history: [],
-    reopen_history: []
-  };
-}
-
-// packages/core/src/agent-scoreboard.ts
-var DONE_STATUSES = /* @__PURE__ */ new Set(["done", "merged", "closed", "cancelled", "abandoned"]);
-var SUCCESS_STATUSES = /* @__PURE__ */ new Set(["done", "merged", "closed"]);
-var STALE_MS = 24 * 60 * 60 * 1e3;
-function agentName(lane) {
-  return lane.created_by?.trim() || lane.lane_type?.trim() || "unknown";
-}
-function isActive(lane) {
-  return !DONE_STATUSES.has(lane.status);
-}
-function parseTime(input) {
-  if (!input) return null;
-  const value = new Date(input).getTime();
-  return Number.isFinite(value) ? value : null;
-}
-function median(values) {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((left, right) => left - right);
-  const midpoint = Math.floor(sorted.length / 2);
-  if (sorted.length % 2 === 1) return sorted[midpoint];
-  return (sorted[midpoint - 1] + sorted[midpoint]) / 2;
-}
-function hasTruthFailure(lane) {
-  return (lane.truth_check_history ?? []).some((entry) => {
-    const verdict = entry.verdict?.toLowerCase();
-    return verdict === "fail" || entry.exit_code != null && entry.exit_code !== 0;
-  });
-}
-function buildAgentScoreboard(lanes, now = /* @__PURE__ */ new Date()) {
-  const nowMs = now.getTime();
-  const groups = /* @__PURE__ */ new Map();
-  for (const lane of lanes) {
-    const key = agentName(lane);
-    groups.set(key, [...groups.get(key) ?? [], lane]);
-  }
-  const agents = [];
-  let activeLaneCount = 0;
-  let staleLaneCount = 0;
-  let missingClosedAtCount = 0;
-  let truthFailureCount = 0;
-  for (const [agent, agentLanes] of [...groups.entries()].sort(
-    ([left], [right]) => left.localeCompare(right)
-  )) {
-    const cycleHours = [];
-    let activeLanes = 0;
-    let doneLanes = 0;
-    let staleLanes = 0;
-    let missingClosedAt = 0;
-    let truthFailures = 0;
-    for (const lane of agentLanes) {
-      const active = isActive(lane);
-      if (active) {
-        activeLanes += 1;
-        activeLaneCount += 1;
-        const heartbeat = parseTime(lane.heartbeat_at);
-        if (heartbeat == null || nowMs - heartbeat > STALE_MS) {
-          staleLanes += 1;
-          staleLaneCount += 1;
-        }
-      }
-      if (SUCCESS_STATUSES.has(lane.status)) {
-        doneLanes += 1;
-        if (!lane.closed_at) {
-          missingClosedAt += 1;
-          missingClosedAtCount += 1;
-        }
-      }
-      if (hasTruthFailure(lane)) {
-        truthFailures += 1;
-        truthFailureCount += 1;
-      }
-      const started = parseTime(lane.started_at);
-      const closed = parseTime(lane.closed_at);
-      if (started != null && closed != null && closed >= started) {
-        cycleHours.push((closed - started) / 36e5);
-      }
-    }
-    agents.push({
-      agent,
-      total_lanes: agentLanes.length,
-      active_lanes: activeLanes,
-      done_lanes: doneLanes,
-      stale_lanes: staleLanes,
-      missing_closed_at: missingClosedAt,
-      truth_failures: truthFailures,
-      stale_rate: activeLanes === 0 ? 0 : staleLanes / activeLanes,
-      missing_closed_at_rate: doneLanes === 0 ? 0 : missingClosedAt / doneLanes,
-      truth_failure_rate: agentLanes.length === 0 ? 0 : truthFailures / agentLanes.length,
-      median_cycle_hours: median(cycleHours)
-    });
-  }
-  return {
-    generated_at: now.toISOString(),
-    lane_count: lanes.length,
-    active_lane_count: activeLaneCount,
-    stale_lane_count: staleLaneCount,
-    missing_closed_at_count: missingClosedAtCount,
-    truth_failure_count: truthFailureCount,
-    agents
-  };
-}
-function readLanes(dir = path4.join(ROOT, "docs", "06_status", "lanes")) {
-  if (!fs4.existsSync(dir)) return [];
-  return fs4.readdirSync(dir).filter((entry) => entry.endsWith(".json")).map((entry) => {
-    const raw = fs4.readFileSync(path4.join(dir, entry), "utf8");
-    return JSON.parse(raw);
-  });
-}
-function formatPct(value) {
-  return `${(value * 100).toFixed(1)}%`;
-}
-function printHuman(report) {
-  console.log(`Agent Scoreboard - ${report.generated_at}`);
-  console.log("=".repeat(72));
-  console.log(
-    `lanes=${report.lane_count} active=${report.active_lane_count} stale=${report.stale_lane_count} missing_closed_at=${report.missing_closed_at_count} truth_failures=${report.truth_failure_count}`
-  );
-  console.log("");
-  for (const agent of report.agents) {
-    const cycle = agent.median_cycle_hours == null ? "n/a" : `${agent.median_cycle_hours.toFixed(1)}h`;
-    console.log(
-      `${agent.agent.padEnd(14)} total=${String(agent.total_lanes).padStart(3)} active=${String(agent.active_lanes).padStart(2)} stale=${formatPct(agent.stale_rate).padStart(6)} missing_closed_at=${formatPct(agent.missing_closed_at_rate).padStart(6)} truth_fail=${formatPct(agent.truth_failure_rate).padStart(6)} median_cycle=${cycle}`
-    );
-  }
-}
-function main() {
-  const { bools } = parseArgs(process.argv.slice(2));
-  const report = buildAgentScoreboard(readLanes());
-  if (bools.has("json")) {
-    emitJson(report);
-    return;
-  }
-  printHuman(report);
-}
-if (process.argv[1]?.endsWith("agent-scoreboard.ts")) {
-  main();
-}
-
 // packages/core/src/concurrency-config.ts
-import fs5 from "node:fs";
-import path5 from "node:path";
+import fs3 from "node:fs";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
-var SCRIPT_ROOT = findRepoRoot(path5.dirname(fileURLToPath(__agentOsKitModuleUrl)));
-var CONFIG_FILE_PATH = path5.join(
+var SCRIPT_ROOT = findRepoRoot(path3.dirname(fileURLToPath(__agentOsKitModuleUrl)));
+var CONFIG_FILE_PATH = path3.join(
   SCRIPT_ROOT,
   ".agent-os",
   "concurrency-config.json"
@@ -937,7 +271,7 @@ var _cached = null;
 function loadConcurrencyConfig() {
   if (_cached !== null) return _cached;
   try {
-    _cached = JSON.parse(fs5.readFileSync(CONFIG_FILE_PATH, "utf8"));
+    _cached = JSON.parse(fs3.readFileSync(CONFIG_FILE_PATH, "utf8"));
     return _cached;
   } catch (error) {
     throw missingConfigOperatorError({
@@ -947,12 +281,12 @@ function loadConcurrencyConfig() {
   }
 }
 function findRepoRoot(startDir) {
-  let current = path5.resolve(startDir);
+  let current = path3.resolve(startDir);
   while (true) {
-    if (fs5.existsSync(path5.join(current, ".git")) || fs5.existsSync(path5.join(current, ".agent-os"))) {
+    if (fs3.existsSync(path3.join(current, ".git")) || fs3.existsSync(path3.join(current, ".agent-os"))) {
       return current;
     }
-    const parent = path5.dirname(current);
+    const parent = path3.dirname(current);
     if (parent === current) {
       return process.cwd();
     }
@@ -1062,16 +396,558 @@ function isPackageTouchingPath(filePath) {
 }
 
 // packages/core/src/execution-packet.ts
-import fs7 from "node:fs";
-import path7 from "node:path";
+import fs6 from "node:fs";
+import path6 from "node:path";
 import { pathToFileURL } from "node:url";
 
 // packages/core/src/lane-execution.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs5 from "node:fs";
+import path5 from "node:path";
+
+// packages/core/src/shared.ts
+import { spawnSync } from "node:child_process";
+import fs4 from "node:fs";
+import path4 from "node:path";
+var CANONICAL_LANE_TYPES = [
+  "runtime",
+  "modeling",
+  "verification",
+  "hygiene",
+  "migration",
+  "governance",
+  "delivery-ui",
+  "data-canonical"
+];
+var LEGACY_LANE_TYPES = [
+  "claude",
+  "codex",
+  "codex-cli",
+  "codex-cloud"
+];
+var VALID_LANE_TYPES = [
+  ...CANONICAL_LANE_TYPES,
+  ...LEGACY_LANE_TYPES
+];
+var CANONICAL_LANE_TYPE_SET = new Set(CANONICAL_LANE_TYPES);
+var VALID_LANE_TYPE_SET = new Set(VALID_LANE_TYPES);
+var LANE_EXECUTORS = /* @__PURE__ */ new Set(["claude", "codex-cli", "codex-cloud"]);
+var ROOT = getRepoRoot();
+function agentOsConfig() {
+  return loadAgentOsConfig(ROOT);
+}
+function manifestDir() {
+  return resolveConfigPath(ROOT, agentOsConfig().manifest_dir);
+}
+var PREFLIGHT_DIR = path4.join(ROOT, ".out", "ops", "preflight");
+var PREFLIGHT_BASELINE_CACHE_PATH = path4.join(
+  PREFLIGHT_DIR,
+  ".baseline-cache.json"
+);
+var CI_DOCTOR_DIR = path4.join(ROOT, ".out", "ops", "ci-doctor");
+var BRANCH_PATTERN = /^(?<owner>[a-z][a-z0-9-]*)\/(?<issue>[a-z][a-z0-9]*-\d+[a-z]?)-(?<slug>[a-z0-9]+(?:-[a-z0-9]+)*)$/;
+var LEGACY_DISPATCH_AUTO_PREFLIGHT_TOKEN = "dispatch-auto";
+var ACTIVE_LOCK_STATUSES = /* @__PURE__ */ new Set([
+  "started",
+  "in_progress",
+  "in_review",
+  "blocked",
+  "reopened"
+]);
+var MANIFEST_STATUSES = /* @__PURE__ */ new Set([
+  "started",
+  "in_progress",
+  "in_review",
+  "merged",
+  "done",
+  "blocked",
+  "reopened"
+]);
+function getRepoRoot() {
+  const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+    encoding: "utf8",
+    stdio: "pipe"
+  });
+  if (result.status !== 0) {
+    return findAgentOsRoot();
+  }
+  return canonicalizePath(result.stdout.trim());
+}
+function nowIso() {
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+function ensureDir(dirPath) {
+  fs4.mkdirSync(dirPath, { recursive: true });
+}
+function relativeToRoot(targetPath) {
+  return relativePortablePath(ROOT, targetPath);
+}
+function issueToManifestPath(issueId) {
+  return path4.join(manifestDir(), `${issueId.toUpperCase()}.json`);
+}
+function parseArgs(argv) {
+  const positionals = [];
+  const flags = /* @__PURE__ */ new Map();
+  const bools = /* @__PURE__ */ new Set();
+  for (let index = 0; index < argv.length; index += 1) {
+    const current = argv[index];
+    if (!current.startsWith("--")) {
+      positionals.push(current);
+      continue;
+    }
+    const keyValue = current.slice(2).split("=", 2);
+    const key = keyValue[0];
+    if (keyValue.length === 2) {
+      pushFlag(flags, key, keyValue[1] ?? "");
+      continue;
+    }
+    const next = argv[index + 1];
+    if (!next || next.startsWith("--")) {
+      bools.add(key);
+      continue;
+    }
+    pushFlag(flags, key, next);
+    index += 1;
+  }
+  return { positionals, flags, bools };
+}
+function pushFlag(flags, key, value) {
+  const existing = flags.get(key) ?? [];
+  existing.push(value);
+  flags.set(key, existing);
+}
+function getFlag(flags, key) {
+  return flags.get(key)?.at(-1);
+}
+function getFlags(flags, key) {
+  return [...flags.get(key) ?? []];
+}
+function requireIssueId(issueId) {
+  const normalized = issueId.toUpperCase();
+  if (!issueMatchesConfig(normalized, agentOsConfig())) {
+    throw new Error(`Invalid issue id: ${issueId}`);
+  }
+  return normalized;
+}
+function validateTier(tier) {
+  if (tier === "T1" || tier === "T2" || tier === "T3") {
+    return tier;
+  }
+  throw new Error(`Invalid tier: ${tier}`);
+}
+function isCanonicalLaneType(value) {
+  return CANONICAL_LANE_TYPE_SET.has(value);
+}
+function isValidLaneType(value) {
+  return VALID_LANE_TYPE_SET.has(value);
+}
+function parseCanonicalLaneType(value, field = "lane_type") {
+  if (isCanonicalLaneType(value)) {
+    return value;
+  }
+  throw invalidLaneTypeOperatorError({
+    lane_type: value,
+    field,
+    allowed: [...CANONICAL_LANE_TYPES]
+  });
+}
+function validateBranchName(branch) {
+  if (branch !== branch.toLowerCase()) {
+    throw new Error(`Branch must be lowercase: ${branch}`);
+  }
+  const match = branch.match(BRANCH_PATTERN);
+  if (!match?.groups) {
+    throw new Error(
+      `Branch must match <owner>/<issue-id-lowercase>-<slug>: ${branch}`
+    );
+  }
+  if (!issueMatchesConfig(match.groups.issue.toUpperCase(), agentOsConfig())) {
+    throw new Error(`Branch issue id does not match configured issue pattern: ${branch}`);
+  }
+}
+function worktreePathForBranch(branch) {
+  return path4.join(ROOT, ".out", "worktrees", branch.replaceAll("/", "__"));
+}
+function preflightTokenPathForBranch(branch) {
+  return path4.join(PREFLIGHT_DIR, `${branch}.json`);
+}
+function normalizeRepoRelativePath(input, options = {}) {
+  let normalized = input.trim().replaceAll("\\", "/");
+  normalized = normalized.replace(/^\.\/+/, "");
+  normalized = normalized.replace(/\/{2,}/g, "/");
+  if (!normalized) {
+    throw new Error("File scope path cannot be empty");
+  }
+  if (normalized.includes("../") || normalized.startsWith("..")) {
+    throw new Error(`Parent traversal is not allowed: ${input}`);
+  }
+  if (path4.posix.isAbsolute(normalized)) {
+    throw new Error(`Absolute paths are not allowed in file scope: ${input}`);
+  }
+  if (/[*?[\]{}]/.test(normalized)) {
+    throw new Error(`Glob patterns are not allowed in file scope: ${input}`);
+  }
+  if (options.requireExistingFile) {
+    const absolute = path4.join(options.root ?? ROOT, normalized);
+    if (!fs4.existsSync(absolute)) {
+      throw new Error(`File scope path does not exist: ${normalized}`);
+    }
+    if (!fs4.statSync(absolute).isFile()) {
+      throw new Error(`File scope must reference a file, not a directory: ${normalized}`);
+    }
+  }
+  return normalized;
+}
+function normalizeFileScopePath(input, options = {}) {
+  const normalized = normalizeRepoRelativePath(input, options);
+  if (normalized.endsWith("/")) {
+    throw new Error(`File scope must reference a concrete file, not a directory: ${normalized}`);
+  }
+  const absolute = path4.join(options.root ?? ROOT, normalized);
+  if (fs4.existsSync(absolute) && !fs4.statSync(absolute).isFile()) {
+    throw new Error(`File scope must reference a file, not a directory: ${normalized}`);
+  }
+  return normalized;
+}
+function normalizeFileScope(pathsToNormalize, options = {}) {
+  const seen = /* @__PURE__ */ new Set();
+  const normalized = pathsToNormalize.map((entry) => normalizeFileScopePath(entry, options));
+  for (const filePath of normalized) {
+    seen.add(filePath);
+  }
+  return [...seen].sort((left, right) => left.localeCompare(right));
+}
+function validatePreflightTokenPathValue(preflightToken, options = {}) {
+  if (preflightToken.trim() === LEGACY_DISPATCH_AUTO_PREFLIGHT_TOKEN) {
+    throw new Error("preflight_token must reference a real preflight token file, not dispatch-auto");
+  }
+  if (path4.win32.isAbsolute(preflightToken)) {
+    throw new Error(`preflight_token must be a repo-relative path: ${preflightToken}`);
+  }
+  const normalized = normalizeRepoRelativePath(preflightToken);
+  if (normalized !== preflightToken) {
+    throw new Error(`preflight_token must be canonical: ${preflightToken}`);
+  }
+  if (options.requireExistingFile) {
+    const absolute = path4.join(options.root ?? ROOT, normalized);
+    if (!fs4.existsSync(absolute)) {
+      throw new Error(`preflight_token file does not exist: ${normalized}`);
+    }
+    if (!fs4.statSync(absolute).isFile()) {
+      throw new Error(`preflight_token must reference a file, not a directory: ${normalized}`);
+    }
+  }
+  return normalized;
+}
+function defaultProofPaths(issueId, tier) {
+  const proofRoot = path4.posix.join(agentOsConfig().proof_dir.replaceAll("\\", "/"), issueId);
+  if (tier === "T1") {
+    return [`${proofRoot}/evidence.json`];
+  }
+  if (tier === "T2") {
+    return [`${proofRoot}/diff-summary.md`, `${proofRoot}/verification.md`];
+  }
+  return [];
+}
+function git(args, cwd = ROOT) {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: "pipe"
+  });
+  return {
+    ok: result.status === 0,
+    stdout: (result.stdout ?? "").trim(),
+    stderr: (result.stderr ?? "").trim()
+  };
+}
+function currentHeadSha(cwd = ROOT) {
+  const result = git(["rev-parse", "HEAD"], cwd);
+  if (!result.ok || !result.stdout) {
+    throw new Error(`Unable to determine HEAD SHA: ${result.stderr || "unknown error"}`);
+  }
+  return result.stdout;
+}
+function branchExists(branch) {
+  return git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
+}
+function worktreeExists(worktreePath) {
+  return fs4.existsSync(worktreePath);
+}
+function createBranchAndWorktree(branch, worktreePath) {
+  ensureDir(path4.dirname(worktreePath));
+  const result = git(["worktree", "add", worktreePath, "-b", branch, agentOsConfig().base_branch]);
+  if (!result.ok) {
+    throw new Error(`Failed to create worktree: ${result.stderr}`);
+  }
+}
+function parseJsonFile(filePath) {
+  return JSON.parse(fs4.readFileSync(filePath, "utf8"));
+}
+function writeJsonFile(filePath, value) {
+  ensureDir(path4.dirname(filePath));
+  fs4.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}
+`, "utf8");
+}
+function readManifest(issueId) {
+  return parseJsonFile(issueToManifestPath(issueId));
+}
+function manifestExists(issueId) {
+  return fs4.existsSync(issueToManifestPath(issueId));
+}
+function readAllManifestPaths() {
+  if (!fs4.existsSync(manifestDir())) {
+    return [];
+  }
+  return fs4.readdirSync(manifestDir()).filter((entry) => entry.endsWith(".json")).map((entry) => path4.join(manifestDir(), entry)).sort((left, right) => left.localeCompare(right));
+}
+function readAllManifests() {
+  return readAllManifestPaths().map((filePath) => parseJsonFile(filePath));
+}
+function validateManifest(manifest, filePath, options = {}) {
+  const errors = [];
+  const sourcePath = filePath ? relativeToRoot(filePath) : `${manifest.issue_id}.json`;
+  if (manifest.schema_version !== 1) {
+    errors.push(`${sourcePath}: schema_version must be 1`);
+  }
+  if (!issueMatchesConfig(manifest.issue_id, agentOsConfig())) {
+    errors.push(`${sourcePath}: issue_id must match configured issue pattern`);
+  }
+  if (!MANIFEST_STATUSES.has(manifest.status)) {
+    errors.push(`${sourcePath}: status is invalid`);
+  }
+  if (!isValidLaneType(manifest.lane_type)) {
+    errors.push(`${sourcePath}: lane_type is invalid`);
+  }
+  if (!["claude", "codex-cli", "pm"].includes(manifest.created_by)) {
+    errors.push(`${sourcePath}: created_by is invalid`);
+  }
+  if (!["T1", "T2", "T3"].includes(manifest.tier)) {
+    errors.push(`${sourcePath}: tier is invalid`);
+  }
+  if (!isPortableAbsolutePath(manifest.worktree_path)) {
+    errors.push(`${sourcePath}: worktree_path must be absolute`);
+  }
+  if (manifest.execution_location) {
+    if (!isPortableAbsolutePath(manifest.execution_location.cwd)) {
+      errors.push(`${sourcePath}: execution_location.cwd must be absolute`);
+    }
+    if (normalizePortableAbsolutePath(manifest.execution_location.cwd) !== normalizePortableAbsolutePath(manifest.worktree_path)) {
+      errors.push(`${sourcePath}: execution_location.cwd must match worktree_path`);
+    }
+    if (!["worktree", "main-control"].includes(manifest.execution_location.mode)) {
+      errors.push(`${sourcePath}: execution_location.mode is invalid`);
+    }
+    if (!["not_required", "required", "verified"].includes(
+      manifest.execution_location.package_install
+    )) {
+      errors.push(`${sourcePath}: execution_location.package_install is invalid`);
+    }
+    if (manifest.execution_location.dependency_policy) {
+      const policy = manifest.execution_location.dependency_policy;
+      if (!["not_required", "required", "verified"].includes(policy.package_install)) {
+        errors.push(`${sourcePath}: execution_location.dependency_policy.package_install is invalid`);
+      }
+      if (!["package_touching", "skip_install", "non_package_scope", "preverified"].includes(
+        policy.reason
+      )) {
+        errors.push(`${sourcePath}: execution_location.dependency_policy.reason is invalid`);
+      }
+      if (typeof policy.ran_install !== "boolean") {
+        errors.push(`${sourcePath}: execution_location.dependency_policy.ran_install is invalid`);
+      }
+    }
+  }
+  try {
+    validateBranchName(manifest.branch);
+  } catch (error) {
+    errors.push(`${sourcePath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (manifest.base_branch !== agentOsConfig().base_branch) {
+    errors.push(`${sourcePath}: base_branch must be ${agentOsConfig().base_branch}`);
+  }
+  if (!Array.isArray(manifest.files_changed)) {
+    errors.push(`${sourcePath}: files_changed must be an array`);
+  }
+  if (!Array.isArray(manifest.file_scope_lock) || manifest.file_scope_lock.length === 0) {
+    errors.push(`${sourcePath}: file_scope_lock must contain at least one file`);
+  }
+  if (!Array.isArray(manifest.expected_proof_paths)) {
+    errors.push(`${sourcePath}: expected_proof_paths must be an array`);
+  }
+  if (!Array.isArray(manifest.blocked_by)) {
+    errors.push(`${sourcePath}: blocked_by must be an array`);
+  }
+  if (!Array.isArray(manifest.truth_check_history)) {
+    errors.push(`${sourcePath}: truth_check_history must be an array`);
+  }
+  if (!Array.isArray(manifest.reopen_history)) {
+    errors.push(`${sourcePath}: reopen_history must be an array`);
+  }
+  if (!manifest.preflight_token) {
+    errors.push(`${sourcePath}: preflight_token is required`);
+  } else {
+    try {
+      validatePreflightTokenPathValue(manifest.preflight_token, {
+        requireExistingFile: ACTIVE_LOCK_STATUSES.has(manifest.status),
+        root: options.root
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!(manifest.preflight_token === LEGACY_DISPATCH_AUTO_PREFLIGHT_TOKEN && (manifest.status === "merged" || manifest.status === "done"))) {
+        errors.push(`${sourcePath}: ${message}`);
+      }
+    }
+  }
+  if (!manifest.started_at || Number.isNaN(Date.parse(manifest.started_at))) {
+    errors.push(`${sourcePath}: started_at must be ISO-8601`);
+  }
+  if (!manifest.heartbeat_at || Number.isNaN(Date.parse(manifest.heartbeat_at))) {
+    errors.push(`${sourcePath}: heartbeat_at must be ISO-8601`);
+  }
+  if (manifest.closed_at !== null && Number.isNaN(Date.parse(manifest.closed_at))) {
+    errors.push(`${sourcePath}: closed_at must be null or ISO-8601`);
+  }
+  if (filePath && path4.basename(filePath, ".json") !== manifest.issue_id) {
+    errors.push(`${sourcePath}: filename must match issue_id`);
+  }
+  for (const entry of manifest.file_scope_lock ?? []) {
+    try {
+      const normalized = normalizeRepoRelativePath(entry);
+      if (normalized !== entry) {
+        errors.push(`${sourcePath}: file_scope_lock entry must be canonical: ${entry}`);
+      }
+    } catch (error) {
+      errors.push(
+        `${sourcePath}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+  return errors;
+}
+function isPortableAbsolutePath(value) {
+  return value === "." || path4.isAbsolute(value) || path4.win32.isAbsolute(value) || path4.posix.isAbsolute(value);
+}
+function normalizePortableAbsolutePath(value) {
+  const normalized = value.replaceAll("\\", "/");
+  if (path4.win32.isAbsolute(value)) {
+    return normalized.replace(/^([A-Z]):/, (_, drive) => `${drive.toLowerCase()}:`);
+  }
+  if (path4.posix.isAbsolute(value)) {
+    return path4.posix.normalize(normalized);
+  }
+  return path4.resolve(value).replaceAll("\\", "/");
+}
+function writeManifest(manifest) {
+  const manifestPath = issueToManifestPath(manifest.issue_id);
+  const errors = validateManifest(manifest, manifestPath);
+  if (errors.length > 0) {
+    throw new Error(errors.join("\n"));
+  }
+  writeJsonFile(manifestPath, manifest);
+}
+function normalizeLockPath(p) {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+}
+function pathsOverlap(a, b) {
+  const na = normalizeLockPath(a);
+  const nb = normalizeLockPath(b);
+  return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
+}
+function activeManifestOverlap(issueId, requestedFiles) {
+  for (const manifest of readAllManifests()) {
+    if (manifest.issue_id === issueId) {
+      continue;
+    }
+    if (!ACTIVE_LOCK_STATUSES.has(manifest.status)) {
+      continue;
+    }
+    const overlappingFiles = requestedFiles.filter(
+      (requested) => manifest.file_scope_lock.some((locked) => pathsOverlap(requested, locked))
+    );
+    if (overlappingFiles.length > 0) {
+      return {
+        issue_id: manifest.issue_id,
+        overlapping_files: overlappingFiles
+      };
+    }
+  }
+  return null;
+}
+function validatePreflightToken(issueId, branch, currentHead) {
+  const tokenPath = preflightTokenPathForBranch(branch);
+  if (!fs4.existsSync(tokenPath)) {
+    throw new Error(`Missing preflight token: ${relativeToRoot(tokenPath)}`);
+  }
+  const tokenRelativePath = validatePreflightTokenPathValue(relativeToRoot(tokenPath), {
+    requireExistingFile: true
+  });
+  const token = parseJsonFile(tokenPath);
+  if (token.schema_version !== 1) {
+    throw new Error("Preflight token schema_version must be 1");
+  }
+  if (token.status !== "pass") {
+    throw new Error("Preflight token status must be pass");
+  }
+  if (token.issue_id !== issueId) {
+    throw new Error("Preflight token issue_id does not match requested issue");
+  }
+  if (token.branch !== branch) {
+    throw new Error("Preflight token branch does not match requested branch");
+  }
+  if (token.head_sha !== currentHead) {
+    throw new Error("Preflight token head_sha does not match current HEAD");
+  }
+  if (Number.isNaN(Date.parse(token.expires_at))) {
+    throw new Error("Preflight token expires_at must be ISO-8601");
+  }
+  if ((/* @__PURE__ */ new Date()).getTime() >= new Date(token.expires_at).getTime()) {
+    throw new Error("Preflight token is expired");
+  }
+  return {
+    token,
+    tokenPath,
+    tokenRelativePath
+  };
+}
+function emitJson(value) {
+  process.stdout.write(`${JSON.stringify(value, null, 2)}
+`);
+}
+function createManifest(input) {
+  const timestamp = input.now ?? nowIso();
+  const preflightToken = validatePreflightTokenPathValue(input.preflight_token, {
+    requireExistingFile: input.requireExistingPreflightToken
+  });
+  return {
+    schema_version: 1,
+    issue_id: input.issue_id,
+    lane_type: input.lane_type ?? "runtime",
+    executor: input.executor,
+    tier: input.tier,
+    worktree_path: input.worktree_path,
+    branch: input.branch,
+    base_branch: agentOsConfig().base_branch,
+    commit_sha: null,
+    pr_url: null,
+    files_changed: [],
+    file_scope_lock: input.file_scope_lock,
+    expected_proof_paths: input.expected_proof_paths,
+    status: input.status ?? "started",
+    started_at: timestamp,
+    heartbeat_at: timestamp,
+    closed_at: null,
+    blocked_by: [],
+    preflight_token: preflightToken,
+    created_by: input.created_by ?? "codex-cli",
+    truth_check_history: [],
+    reopen_history: []
+  };
+}
+
+// packages/core/src/lane-execution.ts
 function normalizeExecutionCwd(input) {
-  return path6.resolve(input).replaceAll("\\", "/");
+  return path5.resolve(input).replaceAll("\\", "/");
 }
 function buildLaneExecutionLocation(cwd, fileScope, options = {}) {
   const policy = buildDependencyPolicy(fileScope, {
@@ -1108,10 +984,10 @@ function validateLeaseCwdCoherence(input) {
 function validateLaneCwd(input) {
   const errors = [];
   const cwd = normalizeExecutionCwd(input.cwd);
-  if (!fs6.existsSync(cwd)) {
+  if (!fs5.existsSync(cwd)) {
     return [`cwd does not exist: ${cwd}`];
   }
-  if (!fs6.statSync(cwd).isDirectory()) {
+  if (!fs5.statSync(cwd).isDirectory()) {
     return [`cwd is not a directory: ${cwd}`];
   }
   if (!policyRequiresIsolatedInstall(
@@ -1123,29 +999,29 @@ function validateLaneCwd(input) {
   ) || !laneRequiresIsolatedInstall(input.fileScope)) {
     return errors;
   }
-  const nodeModulesPath = path6.join(cwd, "node_modules");
-  if (!fs6.existsSync(nodeModulesPath)) {
+  const nodeModulesPath = path5.join(cwd, "node_modules");
+  if (!fs5.existsSync(nodeModulesPath)) {
     errors.push(
       `isolated install missing: ${relativeOrAbsolute(nodeModulesPath)}`
     );
     return errors;
   }
-  const nodeModulesStat = fs6.lstatSync(nodeModulesPath);
+  const nodeModulesStat = fs5.lstatSync(nodeModulesPath);
   if (nodeModulesStat.isSymbolicLink()) {
     errors.push(
       `node_modules must not be a symlink or junction: ${relativeOrAbsolute(nodeModulesPath)}`
     );
   }
-  const laneNodeModulesRealPath = fs6.realpathSync(nodeModulesPath);
-  const mainNodeModulesPath = path6.join(ROOT, "node_modules");
-  if (fs6.existsSync(mainNodeModulesPath) && fs6.realpathSync(mainNodeModulesPath) === laneNodeModulesRealPath && normalizeExecutionCwd(cwd) !== normalizeExecutionCwd(ROOT)) {
+  const laneNodeModulesRealPath = fs5.realpathSync(nodeModulesPath);
+  const mainNodeModulesPath = path5.join(ROOT, "node_modules");
+  if (fs5.existsSync(mainNodeModulesPath) && fs5.realpathSync(mainNodeModulesPath) === laneNodeModulesRealPath && normalizeExecutionCwd(cwd) !== normalizeExecutionCwd(ROOT)) {
     errors.push(
       "node_modules must not resolve to the main checkout node_modules"
     );
   }
   if (input.requireInstallVerified && errors.length === 0) {
-    const pnpmDir = path6.join(nodeModulesPath, ".pnpm");
-    if (!fs6.existsSync(pnpmDir)) {
+    const pnpmDir = path5.join(nodeModulesPath, ".pnpm");
+    if (!fs5.existsSync(pnpmDir)) {
       errors.push(
         `isolated pnpm install is not verified: ${relativeOrAbsolute(pnpmDir)} missing`
       );
@@ -1168,7 +1044,7 @@ function prepareLaneExecutionDirectory(input) {
     throw new Error(initialErrors.join("; "));
   }
   const isDetachedWorktree = normalizeExecutionCwd(executionLocation.cwd) !== normalizeExecutionCwd(ROOT);
-  const worktreeNeedsInstall = isDetachedWorktree && !fs6.existsSync(path6.join(executionLocation.cwd, "node_modules"));
+  const worktreeNeedsInstall = isDetachedWorktree && !fs5.existsSync(path5.join(executionLocation.cwd, "node_modules"));
   if (!worktreeNeedsInstall && executionLocation.package_install !== "required") {
     return {
       execution_location: executionLocation,
@@ -1219,15 +1095,14 @@ var EXECUTION_LOCATION_MAP = {
   "codex-cloud": "Codex Cloud (autonomous)"
 };
 var TIER_VERIFICATION_MAP = {
-  T1: ["type-check", "test", "test:db", "runtime-proof", "evidence-bundle"],
+  T1: ["type-check", "test"],
   T2: ["type-check", "test", "issue-specific verification"],
   T3: ["type-check", "test"]
 };
-function generateExecutionPacket(manifest) {
+function generateExecutionPacket(manifest, config = loadAgentOsConfig(ROOT)) {
   const issueId = manifest.issue_id;
   const tier = manifest.tier ?? "unknown";
   const expectedProofPaths = manifest.expected_proof_paths ?? [];
-  const config = loadAgentOsConfig(ROOT);
   const packageManager = config.package_manager;
   const dependencyPolicy = normalizeDependencyPolicy({
     fileScope: manifest.file_scope_lock ?? [],
@@ -1255,16 +1130,18 @@ function generateExecutionPacket(manifest) {
       main_checkout_control_only: manifest.execution_location?.main_checkout_control_only ?? true
     },
     allowed_file_scope: [...manifest.file_scope_lock ?? []],
-    tier_c_warnings: collectTierCWarnings(manifest.file_scope_lock ?? []),
+    assignment: manifest.assignment ?? null,
+    tier_c_warnings: collectTierCWarnings(manifest.file_scope_lock ?? [], config.routing?.protected_prefixes),
     blockers: [...manifest.blocked_by ?? []],
-    required_verification: buildRequiredVerification(tier, expectedProofPaths),
+    required_verification: buildRequiredVerification(tier, expectedProofPaths, config),
     expected_proof_paths: [...expectedProofPaths],
     closeout_instructions: [
       ...verificationCommandsForTier(tier, config).map((command) => `Run ${command} and ensure it passes`),
       `Open PR for ${issueId}`,
+      `Run agent-os review check --order ${issueId} --author <session> --head <sha> --review <file> (or use --patch <file> in place of --head <sha>)`,
       `After merge, close the lane with agent-os lane close --issue ${issueId}`
     ],
-    repo_brief: loadRepoBrief(),
+    repo_brief: loadRepoBrief(config),
     source_of_truth: {
       linear_url: config.issue_url_template?.replace("{issue}", issueId) ?? "N/A",
       branch: manifest.branch,
@@ -1285,25 +1162,22 @@ function deriveExecutionLocation(executor) {
   }
   return EXECUTION_LOCATION_MAP[executor] ?? "Unknown";
 }
-function collectTierCWarnings(fileScopeLock) {
+function collectTierCWarnings(fileScopeLock, protectedPrefixes = []) {
+  const prefixes = protectedPrefixes.map(normalizeRoutingPath);
   const warnings = [];
   for (const filePath of fileScopeLock) {
-    if (filePath.startsWith("packages/domain/")) {
-      warnings.push(`Tier C path requires PM approval before editing: ${filePath} (packages/domain/)`);
-      continue;
-    }
-    if (filePath.startsWith("packages/config/")) {
-      warnings.push(`Tier C path requires PM approval before editing: ${filePath} (packages/config/)`);
-      continue;
-    }
-    if (/^supabase\/migrations\/[^/]+\.sql$/u.test(filePath)) {
+    const normalized = normalizeRoutingPath(filePath);
+    const prefix = prefixes.find((prefix2) => normalized.startsWith(prefix2));
+    if (prefix === void 0) continue;
+    if (/(?:^|\/)migrations\/[^/]+\.sql$/u.test(normalized)) {
       warnings.push(`Tier C migration path requires PM approval before editing: ${filePath}`);
+    } else {
+      warnings.push(`Tier C path requires PM approval before editing: ${filePath} (${prefix})`);
     }
   }
   return warnings;
 }
-function buildRequiredVerification(tier, expectedProofPaths) {
-  const config = loadAgentOsConfig(ROOT);
+function buildRequiredVerification(tier, expectedProofPaths, config) {
   const configured = tier === "T1" ? config.verification.T1 : tier === "T2" ? config.verification.T2 : tier === "T3" ? config.verification.T3 : void 0;
   const values = [...configured ?? config.verification.default ?? TIER_VERIFICATION_MAP[tier] ?? ["type-check", "test"]];
   for (const proofPath of expectedProofPaths) {
@@ -1313,17 +1187,16 @@ function buildRequiredVerification(tier, expectedProofPaths) {
   }
   return values;
 }
-function loadRepoBrief() {
+function loadRepoBrief(config) {
   if (process.env.UNIT_TALK_TEST_MODE === "1" || process.env.NODE_ENV === "test") {
     return "[test-brief-stub]";
   }
-  const config = loadAgentOsConfig(ROOT);
   if (!config.agent_brief_path) {
     return "[agent brief not configured]";
   }
   try {
-    const briefPath = path7.join(ROOT, config.agent_brief_path);
-    return fs7.readFileSync(briefPath, "utf8");
+    const briefPath = path6.join(ROOT, config.agent_brief_path);
+    return fs6.readFileSync(briefPath, "utf8");
   } catch {
     return `[agent brief not found: ${config.agent_brief_path}]`;
   }
@@ -1340,7 +1213,7 @@ function packetTimestamp() {
   }
   return (/* @__PURE__ */ new Date()).toISOString();
 }
-function main2() {
+function main() {
   const { positionals, bools } = parseArgs(process.argv.slice(2));
   const issueId = positionals[0];
   if (!issueId) {
@@ -1353,9 +1226,9 @@ function main2() {
   emitJson(packet);
 }
 var argv1 = process.argv[1] ?? "";
-if (argv1 && __agentOsKitModuleUrl === pathToFileURL(path7.resolve(argv1)).href) {
+if (argv1 && __agentOsKitModuleUrl === pathToFileURL(path6.resolve(argv1)).href) {
   try {
-    main2();
+    main();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     emitJson({
@@ -1369,13 +1242,13 @@ if (argv1 && __agentOsKitModuleUrl === pathToFileURL(path7.resolve(argv1)).href)
 }
 
 // packages/core/src/registry-lock.ts
-import fs8 from "node:fs";
+import fs7 from "node:fs";
 import os from "node:os";
-import path8 from "node:path";
+import path7 from "node:path";
 var REGISTRY_LOCK_FILE = ".registry.lock";
 var heldLocks = /* @__PURE__ */ new Map();
 function withRegistryLock(registryDir, run, options = {}) {
-  const lockPath = path8.join(registryDir, REGISTRY_LOCK_FILE);
+  const lockPath = path7.join(registryDir, REGISTRY_LOCK_FILE);
   const depth = heldLocks.get(lockPath) ?? 0;
   if (depth > 0) {
     heldLocks.set(lockPath, depth + 1);
@@ -1385,20 +1258,20 @@ function withRegistryLock(registryDir, run, options = {}) {
       heldLocks.set(lockPath, depth);
     }
   }
-  fs8.mkdirSync(registryDir, { recursive: true });
+  fs7.mkdirSync(registryDir, { recursive: true });
   const timeoutMs = options.timeoutMs ?? 15e3;
   const pollMs = options.pollMs ?? 25;
   const deadline = Date.now() + timeoutMs;
   let fd = null;
   while (fd === null) {
     try {
-      fd = fs8.openSync(lockPath, "wx");
+      fd = fs7.openSync(lockPath, "wx");
     } catch (error) {
       const code = error.code;
       if (!isContention(code)) throw error;
       if (code === "EEXIST" && breakAbandonedLock(lockPath)) continue;
       if (Date.now() >= deadline) {
-        const recovering = fs8.existsSync(`${lockPath}.recover`) ? `; stale-lock recovery file ${lockPath}.recover is present (a process may have died while recovering; remove it only after checking no agent-os process is running)` : "";
+        const recovering = fs7.existsSync(`${lockPath}.recover`) ? `; stale-lock recovery file ${lockPath}.recover is present (a process may have died while recovering; remove it only after checking no agent-os process is running)` : "";
         const detail = code === "EEXIST" ? "" : ` (last error ${code})`;
         throw new Error(
           `Lease registry is locked by ${describeOwner(lockPath)} (${lockPath})${detail}; refusing to proceed after ${timeoutMs} ms${recovering}`
@@ -1409,16 +1282,16 @@ function withRegistryLock(registryDir, run, options = {}) {
   }
   const owner = { host: os.hostname(), pid: process.pid, acquired_at: (/* @__PURE__ */ new Date()).toISOString() };
   try {
-    fs8.writeSync(fd, JSON.stringify(owner));
+    fs7.writeSync(fd, JSON.stringify(owner));
   } finally {
-    fs8.closeSync(fd);
+    fs7.closeSync(fd);
   }
   heldLocks.set(lockPath, 1);
   try {
     return run();
   } finally {
     heldLocks.delete(lockPath);
-    fs8.rmSync(lockPath, { force: true });
+    fs7.rmSync(lockPath, { force: true });
   }
 }
 function breakAbandonedLock(lockPath) {
@@ -1429,22 +1302,22 @@ function breakAbandonedLock(lockPath) {
   const recoveryPath = `${lockPath}.recover`;
   let recoveryFd;
   try {
-    recoveryFd = fs8.openSync(recoveryPath, "wx");
+    recoveryFd = fs7.openSync(recoveryPath, "wx");
   } catch (error) {
     if (isContention(error.code)) return false;
     throw error;
   }
   try {
-    fs8.writeSync(recoveryFd, JSON.stringify({ host: os.hostname(), pid: process.pid }));
+    fs7.writeSync(recoveryFd, JSON.stringify({ host: os.hostname(), pid: process.pid }));
     const current = readOwner(lockPath);
     if (!current || current.host !== owner.host || current.pid !== owner.pid || current.acquired_at !== owner.acquired_at || processExists(current.pid)) {
       return false;
     }
-    fs8.rmSync(lockPath, { force: true });
+    fs7.rmSync(lockPath, { force: true });
     return true;
   } finally {
-    fs8.closeSync(recoveryFd);
-    fs8.rmSync(recoveryPath, { force: true });
+    fs7.closeSync(recoveryFd);
+    fs7.rmSync(recoveryPath, { force: true });
   }
 }
 function isContention(code, platform = process.platform) {
@@ -1453,7 +1326,7 @@ function isContention(code, platform = process.platform) {
 }
 function readOwner(lockPath) {
   try {
-    const parsed = JSON.parse(fs8.readFileSync(lockPath, "utf8"));
+    const parsed = JSON.parse(fs7.readFileSync(lockPath, "utf8"));
     return typeof parsed.pid === "number" && typeof parsed.host === "string" ? parsed : null;
   } catch {
     return null;
@@ -1476,9 +1349,9 @@ function sleepSync(ms) {
 }
 
 // packages/core/src/lease-registry.ts
-import fs9 from "node:fs";
+import fs8 from "node:fs";
 import os2 from "node:os";
-import path9 from "node:path";
+import path8 from "node:path";
 import { pathToFileURL as pathToFileURL2 } from "node:url";
 var DELEGATION_LEASE_PREFIX = "DELEGATION-";
 function isDelegationGuard(issueId) {
@@ -1493,10 +1366,10 @@ function delegationGuardRefusal(issueId) {
 }
 var LOCAL_ADMISSION_FENCE = ".local-admission-closed";
 function readLocalAdmissionFence(registryDir = LEASE_REGISTRY_DIR) {
-  const file = path9.join(registryDir, LOCAL_ADMISSION_FENCE);
-  if (!fs9.existsSync(file)) return null;
+  const file = path8.join(registryDir, LOCAL_ADMISSION_FENCE);
+  if (!fs8.existsSync(file)) return null;
   try {
-    return JSON.parse(fs9.readFileSync(file, "utf8"));
+    return JSON.parse(fs8.readFileSync(file, "utf8"));
   } catch {
     return { schema_version: 1, reason: `unreadable ${LOCAL_ADMISSION_FENCE}`, request_id: "", not_after: "", closed_at: "" };
   }
@@ -1515,7 +1388,7 @@ var VALID_STATUSES = /* @__PURE__ */ new Set([
   "reclaimed",
   "released"
 ]);
-var LEASE_REGISTRY_DIR = path9.join(ROOT, ".ops", "leases");
+var LEASE_REGISTRY_DIR = path8.join(ROOT, ".ops", "leases");
 function leaseTtlMsForExecutor(executor) {
   return EXECUTOR_TTL_MS[executor];
 }
@@ -1528,15 +1401,15 @@ function defaultLeaseOwner(sessionId = process.env.CODEX_SESSION_ID) {
   };
 }
 function leasePathForIssue(issueId, registryDir = LEASE_REGISTRY_DIR) {
-  return path9.join(registryDir, `${issueId.toUpperCase()}.json`);
+  return path8.join(registryDir, `${issueId.toUpperCase()}.json`);
 }
 function readAllLeases(registryDir = LEASE_REGISTRY_DIR) {
-  if (!fs9.existsSync(registryDir)) {
+  if (!fs8.existsSync(registryDir)) {
     return [];
   }
-  return fs9.readdirSync(registryDir).filter((entry) => entry.endsWith(".json")).sort((left, right) => left.localeCompare(right)).map((entry) => {
-    const leasePath = path9.join(registryDir, entry);
-    const lease = JSON.parse(fs9.readFileSync(leasePath, "utf8"));
+  return fs8.readdirSync(registryDir).filter((entry) => entry.endsWith(".json")).sort((left, right) => left.localeCompare(right)).map((entry) => {
+    const leasePath = path8.join(registryDir, entry);
+    const lease = JSON.parse(fs8.readFileSync(leasePath, "utf8"));
     const errors = validateLease(lease);
     if (errors.length > 0) {
       throw new Error(`${relativePathOrAbsolute(leasePath)}: ${errors.join("; ")}`);
@@ -1549,11 +1422,11 @@ function writeLeaseAtomic(leasePath, lease, tempSuffix = `${process.pid}.${Date.
   if (errors.length > 0) {
     throw new Error(errors.join("; "));
   }
-  ensureDir(path9.dirname(leasePath));
+  ensureDir(path8.dirname(leasePath));
   const tempPath = `${leasePath}.${tempSuffix}`;
-  fs9.writeFileSync(tempPath, `${JSON.stringify(lease, null, 2)}
+  fs8.writeFileSync(tempPath, `${JSON.stringify(lease, null, 2)}
 `, "utf8");
-  fs9.renameSync(tempPath, leasePath);
+  fs8.renameSync(tempPath, leasePath);
 }
 function reserveLeaseUnlocked(input, options = {}) {
   const registryDir = options.registryDir ?? LEASE_REGISTRY_DIR;
@@ -1725,7 +1598,7 @@ function heartbeatLeaseUnlocked(input, options = {}) {
   const issueId = requireIssueId(input.issue_id ?? "");
   if (isDelegationGuard(issueId)) return delegationGuardRefusal(issueId);
   const leasePath = leasePathForIssue(issueId, registryDir);
-  if (!fs9.existsSync(leasePath)) {
+  if (!fs8.existsSync(leasePath)) {
     return {
       ok: false,
       code: "lease_invalid_existing",
@@ -1734,7 +1607,7 @@ function heartbeatLeaseUnlocked(input, options = {}) {
   }
   let lease;
   try {
-    lease = JSON.parse(fs9.readFileSync(leasePath, "utf8"));
+    lease = JSON.parse(fs8.readFileSync(leasePath, "utf8"));
     const errors = validateLease(lease);
     if (errors.length > 0) {
       throw new Error(errors.join("; "));
@@ -1809,14 +1682,14 @@ function reclaimLeaseUnlocked(input, options = {}) {
     };
   }
   const leasePath = leasePathForIssue(issueId, registryDir);
-  if (!fs9.existsSync(leasePath)) {
+  if (!fs8.existsSync(leasePath)) {
     return {
       ok: false,
       code: "lease_invalid_existing",
       message: `Lease not found: ${issueId}`
     };
   }
-  const lease = JSON.parse(fs9.readFileSync(leasePath, "utf8"));
+  const lease = JSON.parse(fs8.readFileSync(leasePath, "utf8"));
   const errors = validateLease(lease);
   if (errors.length > 0) {
     return {
@@ -1880,14 +1753,14 @@ function releaseLeaseUnlocked(input, options = {}) {
     };
   }
   const leasePath = leasePathForIssue(issueId, registryDir);
-  if (!fs9.existsSync(leasePath)) {
+  if (!fs8.existsSync(leasePath)) {
     return {
       ok: false,
       code: "lease_invalid_existing",
       message: `Lease not found: ${issueId}`
     };
   }
-  const lease = JSON.parse(fs9.readFileSync(leasePath, "utf8"));
+  const lease = JSON.parse(fs8.readFileSync(leasePath, "utf8"));
   const errors = validateLease(lease);
   if (errors.length > 0) {
     return {
@@ -2045,7 +1918,7 @@ function missingReservationFields(input) {
   return missing;
 }
 function normalizeCwd(input) {
-  return normalizeExecutionCwd(path9.isAbsolute(input) ? input : path9.resolve(ROOT, input));
+  return normalizeExecutionCwd(path8.isAbsolute(input) ? input : path8.resolve(ROOT, input));
 }
 function normalizeFileScopeForLease(pathsToNormalize) {
   return normalizeFileScope(pathsToNormalize);
@@ -2060,7 +1933,7 @@ function overlappingScope(left, right) {
   return left.filter((leftPath) => right.some((rightPath) => overlapsPath(leftPath, rightPath)));
 }
 function normalizeLockPattern(input) {
-  let normalized = path9.posix.normalize(input.trim().replaceAll("\\", "/"));
+  let normalized = path8.posix.normalize(input.trim().replaceAll("\\", "/"));
   normalized = normalized.replace(/(?:\/\*\*)+$/, "").replace(/\/+$/, "");
   if (normalized === "." || normalized === "**") return "";
   return normalized.replace(/^\.\//, "");
@@ -2166,14 +2039,14 @@ function runCli() {
   }
 }
 var argv12 = process.argv[1] ?? "";
-if (argv12 && __agentOsKitModuleUrl === pathToFileURL2(path9.resolve(argv12)).href) {
+if (argv12 && __agentOsKitModuleUrl === pathToFileURL2(path8.resolve(argv12)).href) {
   runCli();
 }
 
 // packages/core/src/merge-mutex.ts
-import fs10 from "node:fs";
+import fs9 from "node:fs";
 import os3 from "node:os";
-import path10 from "node:path";
+import path9 from "node:path";
 import { pathToFileURL as pathToFileURL3 } from "node:url";
 var DEFAULT_TTL_MS2 = 60 * 60 * 1e3;
 var VALID_STATUSES2 = /* @__PURE__ */ new Set([
@@ -2181,7 +2054,7 @@ var VALID_STATUSES2 = /* @__PURE__ */ new Set([
   "stale_reclaim_required",
   "released"
 ]);
-var MERGE_LOCK_PATH = path10.join(ROOT, ".ops", "merge-lock.json");
+var MERGE_LOCK_PATH = path9.join(ROOT, ".ops", "merge-lock.json");
 function requireSupportedMergeSerialization() {
   const max = loadConcurrencyConfig().merge_serialized_max;
   if (max === 1) {
@@ -2210,10 +2083,10 @@ function withMergeAdmission(lockPath, registryDir, run) {
     let registries;
     try {
       const bound = readMergeLockRegistries(lockPath);
-      const fallback = lockPath === MERGE_LOCK_PATH ? LEASE_REGISTRY_DIR : path10.join(path10.dirname(lockPath), "leases");
+      const fallback = lockPath === MERGE_LOCK_PATH ? LEASE_REGISTRY_DIR : path9.join(path9.dirname(lockPath), "leases");
       registries = /* @__PURE__ */ new Set([
         ...bound,
-        ...registryDir ? [path10.resolve(registryDir)] : bound.length === 0 ? [path10.resolve(fallback)] : []
+        ...registryDir ? [path9.resolve(registryDir)] : bound.length === 0 ? [path9.resolve(fallback)] : []
       ]);
     } catch (error) {
       return {
@@ -2249,31 +2122,31 @@ function mergeLockGuardDir(lockPath = MERGE_LOCK_PATH) {
 }
 var MERGE_LOCK_REGISTRIES_FILE = "registries.json";
 function readMergeLockRegistries(lockPath = MERGE_LOCK_PATH) {
-  const file = path10.join(mergeLockGuardDir(lockPath), MERGE_LOCK_REGISTRIES_FILE);
-  if (!fs10.existsSync(file)) return [];
-  const parsed = JSON.parse(fs10.readFileSync(file, "utf8"));
+  const file = path9.join(mergeLockGuardDir(lockPath), MERGE_LOCK_REGISTRIES_FILE);
+  if (!fs9.existsSync(file)) return [];
+  const parsed = JSON.parse(fs9.readFileSync(file, "utf8"));
   if (!Array.isArray(parsed) || parsed.some((entry) => typeof entry !== "string")) {
     throw new Error(`${toPortablePath(file)} is not a list of registry paths`);
   }
-  return parsed.map((entry) => path10.resolve(entry));
+  return parsed.map((entry) => path9.resolve(entry));
 }
 function writeMergeLockRegistries(lockPath, registries) {
   const dir = mergeLockGuardDir(lockPath);
-  fs10.mkdirSync(dir, { recursive: true });
-  const file = path10.join(dir, MERGE_LOCK_REGISTRIES_FILE);
+  fs9.mkdirSync(dir, { recursive: true });
+  const file = path9.join(dir, MERGE_LOCK_REGISTRIES_FILE);
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs10.writeFileSync(temp, `${JSON.stringify(registries.map(toPortablePath), null, 2)}
+  fs9.writeFileSync(temp, `${JSON.stringify(registries.map(toPortablePath), null, 2)}
 `);
-  fs10.renameSync(temp, file);
+  fs9.renameSync(temp, file);
 }
 function bindMergeLockRegistry(lockPath, registryDir) {
   const current = readMergeLockRegistries(lockPath);
-  const resolved = path10.resolve(registryDir);
+  const resolved = path9.resolve(registryDir);
   if (current.includes(resolved)) return;
   writeMergeLockRegistries(lockPath, [...current, resolved]);
 }
 function rebindMergeLockToAuthority(lockPath, registryDir) {
-  withRegistryLock(mergeLockGuardDir(lockPath), () => writeMergeLockRegistries(lockPath, [path10.resolve(registryDir)]));
+  withRegistryLock(mergeLockGuardDir(lockPath), () => writeMergeLockRegistries(lockPath, [path9.resolve(registryDir)]));
 }
 function acquireUnfenced(input, options) {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
@@ -2449,7 +2322,7 @@ function requireMergeLockHeld(input, options = {}) {
   };
 }
 function readMergeLock(lockPath = MERGE_LOCK_PATH) {
-  if (!fs10.existsSync(lockPath)) {
+  if (!fs9.existsSync(lockPath)) {
     return {
       ok: false,
       code: "merge_lock_missing",
@@ -2459,7 +2332,7 @@ function readMergeLock(lockPath = MERGE_LOCK_PATH) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(fs10.readFileSync(lockPath, "utf8"));
+    parsed = JSON.parse(fs9.readFileSync(lockPath, "utf8"));
   } catch (error) {
     return {
       ok: false,
@@ -2490,11 +2363,11 @@ function writeLockAtomic(lockPath, lock) {
   if (errors.length > 0) {
     throw new Error(errors.join("; "));
   }
-  ensureDir(path10.dirname(lockPath));
+  ensureDir(path9.dirname(lockPath));
   const tempPath = `${lockPath}.${process.pid}.${Date.now()}.tmp`;
-  fs10.writeFileSync(tempPath, `${JSON.stringify(lock, null, 2)}
+  fs9.writeFileSync(tempPath, `${JSON.stringify(lock, null, 2)}
 `, "utf8");
-  fs10.renameSync(tempPath, lockPath);
+  fs9.renameSync(tempPath, lockPath);
 }
 function validateMergeLock(input) {
   const errors = [];
@@ -2541,7 +2414,7 @@ function buildLock(input, now) {
     issue_id: issueId,
     branch: input.branch,
     pr: input.pr?.trim() || null,
-    cwd: path10.resolve(ROOT, input.cwd).replaceAll("\\", "/"),
+    cwd: path9.resolve(ROOT, input.cwd).replaceAll("\\", "/"),
     reason: input.reason,
     acquired_at: acquiredAt,
     expires_at: expiresAt,
@@ -2550,13 +2423,13 @@ function buildLock(input, now) {
   };
 }
 function writeNewLockExclusive(lockPath, lock) {
-  ensureDir(path10.dirname(lockPath));
+  ensureDir(path9.dirname(lockPath));
   const payload = `${JSON.stringify(lock, null, 2)}
 `;
   let fd;
   try {
-    fd = fs10.openSync(lockPath, "wx");
-    fs10.writeFileSync(fd, payload, "utf8");
+    fd = fs9.openSync(lockPath, "wx");
+    fs9.writeFileSync(fd, payload, "utf8");
   } catch (error) {
     if (error.code === "EEXIST") {
       const existing = readMergeLock(lockPath);
@@ -2578,7 +2451,7 @@ function writeNewLockExclusive(lockPath, lock) {
     };
   } finally {
     if (fd !== void 0) {
-      fs10.closeSync(fd);
+      fs9.closeSync(fd);
     }
   }
   return {
@@ -2687,28 +2560,28 @@ function runCli2() {
   }
 }
 var argv13 = process.argv[1] ?? "";
-if (argv13 && __agentOsKitModuleUrl === pathToFileURL3(path10.resolve(argv13)).href) {
+if (argv13 && __agentOsKitModuleUrl === pathToFileURL3(path9.resolve(argv13)).href) {
   runCli2();
 }
 
 // packages/core/src/proof-generate.ts
-import fs11 from "node:fs";
-import path11 from "node:path";
+import fs10 from "node:fs";
+import path10 from "node:path";
 import { pathToFileURL as pathToFileURL4 } from "node:url";
 var STANDARD_PROOF_FILES = ["diff-summary.md", "runtime-verification.md"];
 var DEFAULT_VERIFICATION_COMMANDS = ["pnpm type-check", "pnpm test"];
 function standardProofPaths(issueId) {
-  const proofRoot = path11.posix.join(loadAgentOsConfig(ROOT).proof_dir.replaceAll("\\", "/"), issueId.toUpperCase());
+  const proofRoot = path10.posix.join(loadAgentOsConfig(ROOT).proof_dir.replaceAll("\\", "/"), issueId.toUpperCase());
   return {
-    "diff-summary.md": path11.posix.join(proofRoot, "diff-summary.md"),
-    "runtime-verification.md": path11.posix.join(proofRoot, "runtime-verification.md")
+    "diff-summary.md": path10.posix.join(proofRoot, "diff-summary.md"),
+    "runtime-verification.md": path10.posix.join(proofRoot, "runtime-verification.md")
   };
 }
 function collectProofGitTruth(manifest, options = {}) {
   const root = options.root ?? ROOT;
   const runGit = options.gitRunner ?? git;
-  const worktreePath = path11.resolve(root, manifest.worktree_path);
-  const hasWorktree = fs11.existsSync(worktreePath);
+  const worktreePath = path10.resolve(root, manifest.worktree_path);
+  const hasWorktree = fs10.existsSync(worktreePath);
   const cwd = hasWorktree ? worktreePath : root;
   const headSha = options.headSha?.trim() || firstGitStdout(
     hasWorktree ? [
@@ -2840,16 +2713,16 @@ function generateProofArtifacts(input, options = {}) {
     const proofPath = paths[proofFile];
     const absolutePath = safeRepoPath(root, proofPath);
     const nextContent = contentByFile[proofFile];
-    const exists = fs11.existsSync(absolutePath);
-    const previousContent = exists ? fs11.readFileSync(absolutePath, "utf8") : null;
+    const exists = fs10.existsSync(absolutePath);
+    const previousContent = exists ? fs10.readFileSync(absolutePath, "utf8") : null;
     const stale = previousContent !== null && requiredShas.some((sha) => !previousContent.includes(sha));
     if (previousContent === nextContent) {
       unchangedPaths.push(proofPath);
       continue;
     }
     if (shouldWrite) {
-      ensureDir(path11.dirname(absolutePath));
-      fs11.writeFileSync(absolutePath, nextContent, "utf8");
+      ensureDir(path10.dirname(absolutePath));
+      fs10.writeFileSync(absolutePath, nextContent, "utf8");
     }
     if (!exists) {
       generatedPaths.push(proofPath);
@@ -2894,14 +2767,14 @@ function isPresent(value) {
   return value !== null && value.trim() !== "";
 }
 function safeRepoPath(root, repoRelativePath) {
-  const resolvedRoot = path11.resolve(root);
-  const absolutePath = path11.resolve(resolvedRoot, repoRelativePath);
-  if (!absolutePath.startsWith(resolvedRoot + path11.sep)) {
+  const resolvedRoot = path10.resolve(root);
+  const absolutePath = path10.resolve(resolvedRoot, repoRelativePath);
+  if (!absolutePath.startsWith(resolvedRoot + path10.sep)) {
     throw new Error(`Proof path escapes repo root: ${repoRelativePath}`);
   }
   return absolutePath;
 }
-function main3(argv = process.argv.slice(2)) {
+function main2(argv = process.argv.slice(2)) {
   const { positionals, flags, bools } = parseArgs(argv);
   const issueId = requireIssueId(getFlag(flags, "issue") ?? positionals[0] ?? "");
   const detected = bools.has("current") ? detectCurrentProofContext() : { headSha: null };
@@ -2925,27 +2798,27 @@ function main3(argv = process.argv.slice(2)) {
     process.stdout.write(`Generated proof artifacts for ${result.issue_id}
 `);
     for (const generatedPath of result.generated_paths) {
-      process.stdout.write(`generated: ${relativeToRoot(path11.resolve(ROOT, generatedPath))}
+      process.stdout.write(`generated: ${relativeToRoot(path10.resolve(ROOT, generatedPath))}
 `);
     }
     for (const updatedPath of result.updated_paths) {
-      process.stdout.write(`updated: ${relativeToRoot(path11.resolve(ROOT, updatedPath))}
+      process.stdout.write(`updated: ${relativeToRoot(path10.resolve(ROOT, updatedPath))}
 `);
     }
     for (const unchangedPath of result.unchanged_paths) {
-      process.stdout.write(`unchanged: ${relativeToRoot(path11.resolve(ROOT, unchangedPath))}
+      process.stdout.write(`unchanged: ${relativeToRoot(path10.resolve(ROOT, unchangedPath))}
 `);
     }
   }
   return 0;
 }
 if (process.argv[1] && __agentOsKitModuleUrl === pathToFileURL4(process.argv[1]).href) {
-  process.exitCode = main3();
+  process.exitCode = main2();
 }
 
 // packages/core/src/routing.ts
-import path12 from "node:path";
-var MODEL_CLASSES_POLICY_PATH = path12.join(
+import path11 from "node:path";
+var MODEL_CLASSES_POLICY_PATH = path11.join(
   ROOT,
   ".agent-os",
   "policies",
@@ -2954,18 +2827,18 @@ var MODEL_CLASSES_POLICY_PATH = path12.join(
 
 // packages/core/src/lane-state.ts
 import { createHash } from "node:crypto";
-import path15 from "node:path";
+import path14 from "node:path";
 
 // packages/core/src/lane-start.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
-import fs13 from "node:fs";
-import path14 from "node:path";
+import fs12 from "node:fs";
+import path13 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // packages/core/src/substrate-guard.ts
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-import fs12 from "node:fs";
-import path13 from "node:path";
+import fs11 from "node:fs";
+import path12 from "node:path";
 import { spawnSync as spawnSync3 } from "node:child_process";
 function sleepMs(ms) {
   if (ms <= 0) return;
@@ -2974,7 +2847,7 @@ function sleepMs(ms) {
 function robustExists(targetPath, options = {}) {
   const retries = options.retries ?? 4;
   const delayMs = options.delayMs ?? 50;
-  const existsFn = options.existsFn ?? ((p) => fs12.existsSync(p));
+  const existsFn = options.existsFn ?? ((p) => fs11.existsSync(p));
   const sleepFn = options.sleepFn ?? sleepMs;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     if (existsFn(targetPath)) return true;
@@ -3065,7 +2938,7 @@ function evaluateSubstrate(facts) {
 }
 function absolutize(p) {
   if (!p) return p;
-  return path13.isAbsolute(p) ? p : path13.join(ROOT, p);
+  return path12.isAbsolute(p) ? p : path12.join(ROOT, p);
 }
 function listGitWorktrees() {
   const result = git(["worktree", "list", "--porcelain"]);
@@ -3073,7 +2946,7 @@ function listGitWorktrees() {
   return result.stdout.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length).trim()).filter(Boolean);
 }
 function gatherMergeRiskHardFails() {
-  const result = spawnSync3("npx", ["--no-install", "tsx", path13.join(ROOT, "scripts/ops/merge-risk.ts")], {
+  const result = spawnSync3("npx", ["--no-install", "tsx", path12.join(ROOT, "scripts/ops/merge-risk.ts")], {
     cwd: ROOT,
     encoding: "utf8",
     timeout: 9e4,
@@ -3112,7 +2985,7 @@ function gatherSubstrateFacts(options = {}) {
   let initializable = leaseExists;
   if (!leaseExists) {
     try {
-      fs12.mkdirSync(LEASE_REGISTRY_DIR, { recursive: true });
+      fs11.mkdirSync(LEASE_REGISTRY_DIR, { recursive: true });
       initializable = robustExists(LEASE_REGISTRY_DIR);
     } catch {
       initializable = false;
@@ -3146,7 +3019,7 @@ function gatherSubstrateFacts(options = {}) {
     worktree_exists: worktree_path ? robustExists(absolutize(worktree_path), { retries: 5, delayMs: 60 }) : false
   }));
   const activePaths = new Set(activeLanes.map((a) => absolutize(a.worktree_path)));
-  const orphanWorktrees = listGitWorktrees().filter((p) => p !== ROOT && !activePaths.has(p)).map((p) => ({ path: p, exists: fs12.existsSync(p) }));
+  const orphanWorktrees = listGitWorktrees().filter((p) => p !== ROOT && !activePaths.has(p)).map((p) => ({ path: p, exists: fs11.existsSync(p) }));
   const mergeRisk = includeMergeRisk ? gatherMergeRiskHardFails() : { included: false, available: false, hardFails: [], error: "skipped (--skip-merge-risk)" };
   const linear = options.checkLinear ? gatherLinearConflicts(activeManifests.map((m) => m.issue_id)) : {
     checked: false,
@@ -3188,7 +3061,7 @@ function runCli3() {
   process.exitCode = report.ok ? 0 : 1;
 }
 var argv14 = process.argv[1] ?? "";
-if (argv14 && fileURLToPath2(__agentOsKitModuleUrl) === path13.resolve(argv14)) {
+if (argv14 && fileURLToPath2(__agentOsKitModuleUrl) === path12.resolve(argv14)) {
   runCli3();
 }
 
@@ -3257,32 +3130,24 @@ var LEGACY_EXECUTOR_MAP = {
   "codex-cloud": "codex-cloud",
   codex: "codex-cli"
 };
-var SINGLETON_ONLY_PREFIXES = [
-  "supabase/migrations/",
-  "packages/contracts/src/",
-  "packages/domain/src/",
-  "apps/worker/",
-  ".github/workflows/"
-];
-var SINGLETON_ONLY_FILES = /* @__PURE__ */ new Set([
+var SINGLETON_ONLY_PREFIXES = [".github/workflows/"];
+var SINGLETON_ONLY_FILES = [
   "package.json",
   "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-  "packages/db/src/lifecycle.ts",
-  "packages/db/src/repositories.ts",
-  "packages/db/src/runtime-repositories.ts",
-  "apps/api/src/distribution-service.ts",
-  "apps/api/src/auth.ts",
-  "packages/db/src/database.types.ts"
-]);
-function isSingletonPath(filePath) {
-  const normalized = filePath.replaceAll("\\", "/").replace(/^\.\//, "");
-  return SINGLETON_ONLY_FILES.has(normalized) || SINGLETON_ONLY_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+  "pnpm-workspace.yaml"
+];
+function collectSingletonPaths(fileScope, routing) {
+  const prefixes = [...SINGLETON_ONLY_PREFIXES, ...(routing?.singleton_prefixes ?? []).map(normalizeRoutingPath)];
+  const files = /* @__PURE__ */ new Set([...SINGLETON_ONLY_FILES, ...(routing?.singleton_files ?? []).map(normalizeRoutingPath)]);
+  return fileScope.filter((filePath) => {
+    const normalized = normalizeRoutingPath(filePath);
+    return files.has(normalized) || prefixes.some((prefix) => normalized.startsWith(prefix));
+  });
 }
 function writeSyncFile(issueId, content) {
-  const syncDir = path14.join(ROOT, ".ops", "sync");
-  fs13.mkdirSync(syncDir, { recursive: true });
-  fs13.writeFileSync(path14.join(syncDir, `${issueId}.yml`), content, "utf8");
+  const syncDir = path13.join(ROOT, ".ops", "sync");
+  fs12.mkdirSync(syncDir, { recursive: true });
+  fs12.writeFileSync(path13.join(syncDir, `${issueId}.yml`), content, "utf8");
 }
 function buildSyncYml(issueId) {
   return [
@@ -3300,16 +3165,16 @@ function buildSyncYml(issueId) {
   ].join("\n");
 }
 function buildPnpmStateEnv(cwd) {
-  const stateRoot = path14.join(cwd, ".out", "pnpm-state");
+  const stateRoot = path13.join(cwd, ".out", "pnpm-state");
   const dirs = {
-    home: path14.join(stateRoot, "home"),
-    store: path14.join(stateRoot, "store"),
-    cache: path14.join(stateRoot, "cache"),
-    state: path14.join(stateRoot, "state"),
-    corepack: path14.join(stateRoot, "corepack")
+    home: path13.join(stateRoot, "home"),
+    store: path13.join(stateRoot, "store"),
+    cache: path13.join(stateRoot, "cache"),
+    state: path13.join(stateRoot, "state"),
+    corepack: path13.join(stateRoot, "corepack")
   };
   for (const dir of Object.values(dirs)) {
-    fs13.mkdirSync(dir, { recursive: true });
+    fs12.mkdirSync(dir, { recursive: true });
   }
   return {
     ...process.env,
@@ -3334,8 +3199,8 @@ function prepareLaneWithIsolatedPnpm(worktreePath, fileScope) {
   });
 }
 function linkWorktreeEnv(worktreePath) {
-  const scriptPath = path14.join(ROOT, "scripts", "link-worktree-env.ts");
-  if (!fs13.existsSync(scriptPath)) {
+  const scriptPath = path13.join(ROOT, "scripts", "link-worktree-env.ts");
+  if (!fs12.existsSync(scriptPath)) {
     process.stderr.write(`[lane-start] warn: link-worktree-env.ts not found at ${scriptPath}; skipping env link
 `);
     return;
@@ -3360,7 +3225,7 @@ ${result.stderr ?? ""}
     process.stdout.write(result.stdout);
   }
 }
-function main4() {
+function main3() {
   const { positionals, flags, bools } = parseArgs(process.argv.slice(2));
   const issueId = requireIssueId(positionals[0] ?? "");
   const tierInput = flags.get("tier")?.at(-1);
@@ -3408,7 +3273,7 @@ function main4() {
       );
     }
     const normalizedFiles = normalizeFileScope(fileArgs);
-    const singletonPaths = normalizedFiles.filter(isSingletonPath);
+    const singletonPaths = collectSingletonPaths(normalizedFiles, loadAgentOsConfig(ROOT).routing);
     const singletonApproved = flags.has("singleton-approved") || bools.has("singleton-approved");
     if (singletonPaths.length > 0 && !singletonApproved) {
       emitJson({
@@ -3551,14 +3416,14 @@ function main4() {
     manifest.execution_location = setup.execution_location;
     writeManifest(manifest);
     writeSyncFile(issueId, buildSyncYml(issueId));
-    const worktreeManifestDir = path14.join(worktreePath, "docs", "06_status", "lanes");
-    fs13.mkdirSync(worktreeManifestDir, { recursive: true });
-    fs13.copyFileSync(manifestPath, path14.join(worktreeManifestDir, `${issueId}.json`));
-    const worktreeSyncDir = path14.join(worktreePath, ".ops", "sync");
-    fs13.mkdirSync(worktreeSyncDir, { recursive: true });
-    fs13.copyFileSync(
-      path14.join(ROOT, ".ops", "sync", `${issueId}.yml`),
-      path14.join(worktreeSyncDir, `${issueId}.yml`)
+    const worktreeManifestDir = path13.join(worktreePath, "docs", "06_status", "lanes");
+    fs12.mkdirSync(worktreeManifestDir, { recursive: true });
+    fs12.copyFileSync(manifestPath, path13.join(worktreeManifestDir, `${issueId}.json`));
+    const worktreeSyncDir = path13.join(worktreePath, ".ops", "sync");
+    fs12.mkdirSync(worktreeSyncDir, { recursive: true });
+    fs12.copyFileSync(
+      path13.join(ROOT, ".ops", "sync", `${issueId}.yml`),
+      path13.join(worktreeSyncDir, `${issueId}.yml`)
     );
     spawnSync4(
       "git",
@@ -3605,7 +3470,7 @@ function main4() {
 }
 var isDirectRun = process.argv[1] != null && fileURLToPath3(__agentOsKitModuleUrl) === process.argv[1];
 if (isDirectRun) {
-  main4();
+  main3();
 }
 
 // packages/core/src/lane-state.ts
@@ -3678,7 +3543,16 @@ function acquireLane(input) {
           `attempt_id ${input.attempt_id} was admitted with different parameters; use a new attempt_id`
         );
       }
-      return { ok: true, next: null, value: sameAttempt };
+      return {
+        ...refuse(
+          "lane_attempt_already_held",
+          `attempt_id ${input.attempt_id} already holds ${sameAttempt.lane_key} (fence ${sameAttempt.fence} on ${sameAttempt.host.kind}:${sameAttempt.host.id}, acquired ${sameAttempt.acquired_at}); it was not acquired again. Reconcile with lanes status`
+        ),
+        conflicting_lane_key: sameAttempt.lane_key,
+        held_fence: sameAttempt.fence,
+        held_host: sameAttempt.host,
+        held_acquired_at: sameAttempt.acquired_at
+      };
     }
     const working = markExpired(doc, now);
     const locking = working.lanes.filter((lane2) => LOCKING_STATUSES.has(lane2.status));
@@ -4028,7 +3902,7 @@ function scopeOverlaps(left, right) {
   return lhs === rhs || lhs.startsWith(`${rhs}/`) || rhs.startsWith(`${lhs}/`);
 }
 function normalizeLockPattern2(input) {
-  let normalized = path15.posix.normalize(input.trim().replaceAll("\\", "/"));
+  let normalized = path14.posix.normalize(input.trim().replaceAll("\\", "/"));
   normalized = normalized.replace(/(?:\/\*\*)+$/, "").replace(/\/+$/, "");
   if (normalized === "." || normalized === "**") return "";
   return normalized.replace(/^\.\//, "");
@@ -4164,6 +4038,16 @@ var GitHubLaneStateError = class extends Error {
   }
   status;
 };
+var LaneStateRepositoryMismatchError = class extends GitHubLaneStateError {
+  constructor(requestedRepository, stateRepository, status) {
+    super(`lanes.json belongs to ${stateRepository}, not ${requestedRepository}`, status);
+    this.requestedRepository = requestedRepository;
+    this.stateRepository = stateRepository;
+    this.name = "LaneStateRepositoryMismatchError";
+  }
+  requestedRepository;
+  stateRepository;
+};
 var GitHubLaneStateStore = class {
   repository;
   branch;
@@ -4194,10 +4078,7 @@ var GitHubLaneStateStore = class {
     }
     const doc = JSON.parse(Buffer.from(fileBody.content, "base64").toString("utf8"));
     if (doc.repository !== this.repository) {
-      throw new GitHubLaneStateError(
-        `lanes.json belongs to ${String(doc.repository)}, not ${this.repository}`,
-        file.status
-      );
+      throw new LaneStateRepositoryMismatchError(this.repository, String(doc.repository), file.status);
     }
     return { doc, version: head };
   }
@@ -4485,7 +4366,10 @@ function runLaneOp(request, actor, doc, now, options) {
     default:
       return refusal("lane_state_invalid_input", `unknown lane operation ${request.op}`);
   }
-  if (!result.ok) return { ok: false, code: result.code, message: result.message };
+  if (!result.ok) {
+    const held = result.code === "lane_attempt_already_held" ? { value: { lane_key: result.conflicting_lane_key, fence: result.held_fence, host: result.held_host, acquired_at: result.held_acquired_at } } : {};
+    return { ok: false, code: result.code, message: result.message, ...held };
+  }
   return { ok: true, code: `${request.op}_ok`, value: result.value, next: result.next ?? void 0 };
 }
 function runAuthorityOp(request, doc, now) {
@@ -4929,21 +4813,21 @@ function githubWriterDispatch(options) {
 
 // packages/core/src/lane-state-handover.ts
 import { createHash as createHash3, randomUUID } from "node:crypto";
-import fs14 from "node:fs";
-import path16 from "node:path";
+import fs13 from "node:fs";
+import path15 from "node:path";
 var SHARED_IMPORT_RECORD = ".shared-authority-import";
 var LOCAL_REGISTRY_ID = ".registry-id";
 function localRegistryId(registryDir = LEASE_REGISTRY_DIR) {
-  const file = path16.join(registryDir, LOCAL_REGISTRY_ID);
+  const file = path15.join(registryDir, LOCAL_REGISTRY_ID);
   const read = () => {
-    const value = fs14.readFileSync(file, "utf8").trim();
+    const value = fs13.readFileSync(file, "utf8").trim();
     if (!/^[0-9a-f-]{36}$/.test(value)) throw new Error(`${file} does not hold a registry id`);
     return value;
   };
-  if (fs14.existsSync(file)) return read();
-  fs14.mkdirSync(registryDir, { recursive: true });
+  if (fs13.existsSync(file)) return read();
+  fs13.mkdirSync(registryDir, { recursive: true });
   try {
-    fs14.writeFileSync(file, `${randomUUID()}
+    fs13.writeFileSync(file, `${randomUUID()}
 `, { encoding: "utf8", flag: "wx" });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
@@ -4955,9 +4839,9 @@ function registryAuthorityName(label, registryDir = LEASE_REGISTRY_DIR) {
 }
 var HELD_LEASE_STATUSES = /* @__PURE__ */ new Set(["active", "stale_reclaim_required"]);
 function readSharedImportRecord(registryDir = LEASE_REGISTRY_DIR) {
-  const file = path16.join(registryDir, SHARED_IMPORT_RECORD);
-  if (!fs14.existsSync(file)) return null;
-  return JSON.parse(fs14.readFileSync(file, "utf8"));
+  const file = path15.join(registryDir, SHARED_IMPORT_RECORD);
+  if (!fs13.existsSync(file)) return null;
+  return JSON.parse(fs13.readFileSync(file, "utf8"));
 }
 async function importFrozenExport(options) {
   const registryDir = options.registryDir ?? LEASE_REGISTRY_DIR;
@@ -5052,12 +4936,12 @@ async function importFrozenExport(options) {
       imported_at: now().toISOString(),
       retired_attempts: doc.retired_attempts.length
     };
-    fs14.mkdirSync(registryDir, { recursive: true });
-    const file = path16.join(registryDir, SHARED_IMPORT_RECORD);
+    fs13.mkdirSync(registryDir, { recursive: true });
+    const file = path15.join(registryDir, SHARED_IMPORT_RECORD);
     const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    fs14.writeFileSync(temp, `${JSON.stringify(record, null, 2)}
+    fs13.writeFileSync(temp, `${JSON.stringify(record, null, 2)}
 `, "utf8");
-    fs14.renameSync(temp, file);
+    fs13.renameSync(temp, file);
     writeFence(registryDir, importFence(record.export_digest, now()));
     return { ok: true, record, already_imported: false };
   });
@@ -5074,15 +4958,15 @@ function importFence(exportDigest2, at) {
   };
 }
 function writeFence(registryDir, fence) {
-  fs14.mkdirSync(registryDir, { recursive: true });
-  const file = path16.join(registryDir, LOCAL_ADMISSION_FENCE);
+  fs13.mkdirSync(registryDir, { recursive: true });
+  const file = path15.join(registryDir, LOCAL_ADMISSION_FENCE);
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs14.writeFileSync(temp, `${JSON.stringify(fence, null, 2)}
+  fs13.writeFileSync(temp, `${JSON.stringify(fence, null, 2)}
 `, "utf8");
-  fs14.renameSync(temp, file);
+  fs13.renameSync(temp, file);
 }
 function mergeLockPathFor(registryDir, mergeLockPath) {
-  return mergeLockPath ?? (registryDir ? path16.join(path16.dirname(registryDir), "merge-lock.json") : MERGE_LOCK_PATH);
+  return mergeLockPath ?? (registryDir ? path15.join(path15.dirname(registryDir), "merge-lock.json") : MERGE_LOCK_PATH);
 }
 async function completeLocalHandover(options) {
   const registryDir = options.registryDir ?? LEASE_REGISTRY_DIR;
@@ -5111,7 +4995,7 @@ async function completeLocalHandover(options) {
     if (fence && (fence.kind !== "import" || fence.request_id !== `${IMPORT_FENCE_PREFIX}${record.export_digest}`)) {
       return { ok: false, code: "lease_admission_closed", message: `Local admission is closed for another reason: ${fence.reason}` };
     }
-    fs14.rmSync(path16.join(registryDir, LOCAL_ADMISSION_FENCE), { force: true });
+    fs13.rmSync(path15.join(registryDir, LOCAL_ADMISSION_FENCE), { force: true });
     rebindMergeLockToAuthority(mergeLockPathFor(options.registryDir, options.mergeLockPath), registryDir);
     return { ok: true, code: "local_admission_open", mode: doc.authority.mode };
   });
@@ -5180,12 +5064,12 @@ async function adoptInitialLocalAuthority(options) {
       imported_at: now().toISOString(),
       retired_attempts: doc.retired_attempts.length
     };
-    fs14.mkdirSync(registryDir, { recursive: true });
-    const file = path16.join(registryDir, SHARED_IMPORT_RECORD);
+    fs13.mkdirSync(registryDir, { recursive: true });
+    const file = path15.join(registryDir, SHARED_IMPORT_RECORD);
     const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    fs14.writeFileSync(temp, `${JSON.stringify(record, null, 2)}
+    fs13.writeFileSync(temp, `${JSON.stringify(record, null, 2)}
 `, "utf8");
-    fs14.renameSync(temp, file);
+    fs13.renameSync(temp, file);
     return { ok: true, record, already_adopted: false };
   });
 }
@@ -5265,7 +5149,7 @@ function reopenLocalAdmission(options) {
   const registryDir = options.registryDir ?? LEASE_REGISTRY_DIR;
   return withRegistryLock(registryDir, () => {
     if (!sameFence(readLocalAdmissionFence(registryDir), options.fence)) return false;
-    fs14.rmSync(path16.join(registryDir, LOCAL_ADMISSION_FENCE), { force: true });
+    fs13.rmSync(path15.join(registryDir, LOCAL_ADMISSION_FENCE), { force: true });
     return true;
   });
 }
@@ -5284,7 +5168,7 @@ function delegationLeaseId(delegationId) {
   return `${DELEGATION_LEASE_PREFIX}${delegationId}`.toUpperCase();
 }
 function delegationRecordPath(registryDir, delegationId) {
-  return path16.join(registryDir, `${DELEGATION_RECORD_PREFIX}${delegationId}`);
+  return path15.join(registryDir, `${DELEGATION_RECORD_PREFIX}${delegationId}`);
 }
 function beginLocalDelegation(options) {
   const registryDir = options.registryDir ?? LEASE_REGISTRY_DIR;
@@ -5304,9 +5188,9 @@ function beginLocalDelegation(options) {
     const issueId = delegationLeaseId(options.delegation_id);
     const leasePath = leasePathForIssue(issueId, registryDir);
     const recordPath = delegationRecordPath(registryDir, options.delegation_id);
-    if (fs14.existsSync(leasePath) || fs14.existsSync(recordPath)) {
-      const existingLease = fs14.existsSync(leasePath) ? JSON.parse(fs14.readFileSync(leasePath, "utf8")) : null;
-      const existing = fs14.existsSync(recordPath) ? JSON.parse(fs14.readFileSync(recordPath, "utf8")) : null;
+    if (fs13.existsSync(leasePath) || fs13.existsSync(recordPath)) {
+      const existingLease = fs13.existsSync(leasePath) ? JSON.parse(fs13.readFileSync(leasePath, "utf8")) : null;
+      const existing = fs13.existsSync(recordPath) ? JSON.parse(fs13.readFileSync(recordPath, "utf8")) : null;
       const same = existing !== null && existingLease !== null && HELD_LEASE_STATUSES.has(existingLease.status) && existing.repository === options.repository && canonicalJson(existing.partition) === canonicalJson(partition) && canonicalJson(existingLease.file_scope_lock) === canonicalJson(partition);
       if (same) return { ok: true, delegation: existing, lease_issue_id: issueId, reused: true };
       return {
@@ -5344,27 +5228,27 @@ function beginLocalDelegation(options) {
       not_after: options.not_after,
       started_at: now.toISOString()
     };
-    fs14.mkdirSync(registryDir, { recursive: true });
-    fs14.writeFileSync(recordPath, `${JSON.stringify(delegation, null, 2)}
+    fs13.mkdirSync(registryDir, { recursive: true });
+    fs13.writeFileSync(recordPath, `${JSON.stringify(delegation, null, 2)}
 `, "utf8");
     writeLeaseAtomic(leasePath, lease);
     return { ok: true, delegation, lease_issue_id: issueId, reused: false };
   });
 }
 function activeLocalDelegations(registryDir = LEASE_REGISTRY_DIR) {
-  if (!fs14.existsSync(registryDir)) return [];
+  if (!fs13.existsSync(registryDir)) return [];
   const held = new Set(
     readAllLeases(registryDir).filter((lease) => HELD_LEASE_STATUSES.has(lease.status) && lease.issue_id.startsWith(DELEGATION_LEASE_PREFIX)).map((lease) => lease.issue_id)
   );
-  return fs14.readdirSync(registryDir).filter((entry) => entry.startsWith(DELEGATION_RECORD_PREFIX)).map((entry) => JSON.parse(fs14.readFileSync(path16.join(registryDir, entry), "utf8"))).filter((delegation) => held.has(delegationLeaseId(delegation.delegation_id))).sort((a, b) => a.started_at.localeCompare(b.started_at));
+  return fs13.readdirSync(registryDir).filter((entry) => entry.startsWith(DELEGATION_RECORD_PREFIX)).map((entry) => JSON.parse(fs13.readFileSync(path15.join(registryDir, entry), "utf8"))).filter((delegation) => held.has(delegationLeaseId(delegation.delegation_id))).sort((a, b) => a.started_at.localeCompare(b.started_at));
 }
 function endLocalDelegation(options) {
   const registryDir = options.registryDir ?? LEASE_REGISTRY_DIR;
   const now = options.now ?? /* @__PURE__ */ new Date();
   return withRegistryLock(registryDir, () => {
     const leasePath = leasePathForIssue(delegationLeaseId(options.delegation_id), registryDir);
-    if (!fs14.existsSync(leasePath)) return false;
-    const lease = JSON.parse(fs14.readFileSync(leasePath, "utf8"));
+    if (!fs13.existsSync(leasePath)) return false;
+    const lease = JSON.parse(fs13.readFileSync(leasePath, "utf8"));
     if (!HELD_LEASE_STATUSES.has(lease.status)) return false;
     writeLeaseAtomic(leasePath, {
       ...lease,
@@ -5397,13 +5281,14 @@ function reconcileDelegation(doc, delegation, settledBeforeRead) {
 }
 
 // packages/core/src/lane-state-writer-run.ts
-import fs15 from "node:fs";
-import path17 from "node:path";
+import fs14 from "node:fs";
+import path16 from "node:path";
 var DEFAULT_POLICY_PATH = ".agent-os/concurrency-config.json";
-function readWriterConfig(cwd) {
+function readWriterConfig(cwd, options = {}) {
   let raw;
   try {
-    raw = JSON.parse(fs15.readFileSync(path17.join(cwd, ".agent-os", "config.json"), "utf8"));
+    const file = path16.join(cwd, ".agent-os", "config.json");
+    raw = options.allowMissing && !fs14.lstatSync(file, { throwIfNoEntry: false }) ? {} : JSON.parse(fs14.readFileSync(file, "utf8"));
   } catch (error) {
     return { ok: false, code: "writer_config_invalid", message: `.agent-os/config.json: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -5411,7 +5296,7 @@ function readWriterConfig(cwd) {
   const actors = laneState?.authority_actors;
   const authority_actors = Array.isArray(actors) ? actors.filter((value) => typeof value === "string" && value.length > 0) : [];
   const policyPath = laneState?.policy_path ?? DEFAULT_POLICY_PATH;
-  if (typeof policyPath !== "string" || policyPath.length === 0 || path17.isAbsolute(policyPath) || path17.win32.isAbsolute(policyPath) || policyPath.split(/[\\/]/).includes("..")) {
+  if (typeof policyPath !== "string" || policyPath.length === 0 || path16.isAbsolute(policyPath) || path16.win32.isAbsolute(policyPath) || policyPath.split(/[\\/]/).includes("..")) {
     return { ok: false, code: "writer_config_invalid", message: "lane_state.policy_path must be a relative path inside the repository" };
   }
   const initial = laneState?.initial_authority ?? { mode: "shared" };
@@ -5459,28 +5344,9 @@ async function runLaneStateWriter(env, options = {}) {
   }
   const writerConfig = readWriterConfig(cwd);
   if (!writerConfig.ok) return { ok: false, result: writerConfig };
-  let policyDocument;
-  try {
-    const root = fs15.realpathSync(cwd);
-    const resolved = fs15.realpathSync(path17.join(root, writerConfig.config.policy_path));
-    const relative = path17.relative(root, resolved);
-    if (relative === "" || relative.startsWith("..") || path17.isAbsolute(relative)) {
-      throw new Error("resolves outside the repository checkout");
-    }
-    policyDocument = JSON.parse(fs15.readFileSync(resolved, "utf8"));
-  } catch (error) {
-    return {
-      ok: false,
-      result: { ok: false, code: "writer_config_invalid", message: `${writerConfig.config.policy_path}: ${error instanceof Error ? error.message : String(error)}` }
-    };
-  }
-  if (!isPolicyShape(policyDocument)) {
-    return {
-      ok: false,
-      result: { ok: false, code: "writer_config_invalid", message: `${writerConfig.config.policy_path}: total, executors and merge_serialized_max are required` }
-    };
-  }
-  const policy = getEffectiveConfig(policyDocument);
+  const loaded = readLanePolicy(cwd, writerConfig.config);
+  if (!loaded.ok) return loaded;
+  const { policy } = loaded;
   const clock = new TrustedClock();
   const store = withInitialAuthority(
     new GitHubLaneStateStore({
@@ -5501,6 +5367,30 @@ async function runLaneStateWriter(env, options = {}) {
   });
   return { ok: result.ok && result.value.ok, result: { actor, request_id: request.request_id, op: request.op, result } };
 }
+function readLanePolicy(cwd, config) {
+  let policyDocument;
+  try {
+    const root = fs14.realpathSync(cwd);
+    const resolved = fs14.realpathSync(path16.join(root, config.policy_path));
+    const relative = path16.relative(root, resolved);
+    if (relative === "" || relative.startsWith("..") || path16.isAbsolute(relative)) {
+      throw new Error("resolves outside the repository checkout");
+    }
+    policyDocument = JSON.parse(fs14.readFileSync(resolved, "utf8"));
+  } catch (error) {
+    return {
+      ok: false,
+      result: { ok: false, code: "writer_config_invalid", message: `${config.policy_path}: ${error instanceof Error ? error.message : String(error)}` }
+    };
+  }
+  if (!isPolicyShape(policyDocument)) {
+    return {
+      ok: false,
+      result: { ok: false, code: "writer_config_invalid", message: `${config.policy_path}: total, executors and merge_serialized_max are required` }
+    };
+  }
+  return { ok: true, policy: getEffectiveConfig(policyDocument) };
+}
 function isPolicyShape(value) {
   const doc = value;
   return typeof doc === "object" && doc !== null && Number.isInteger(doc.total) && Number.isInteger(doc.merge_serialized_max) && typeof doc.executors === "object" && doc.executors !== null && Object.values(doc.executors).every((n) => Number.isInteger(n));
@@ -5510,7 +5400,7 @@ function reportWriterRun(output, env, write) {
   write(`${text}
 `);
   if (env.GITHUB_STEP_SUMMARY) {
-    fs15.appendFileSync(env.GITHUB_STEP_SUMMARY, `### Lane state writer
+    fs14.appendFileSync(env.GITHUB_STEP_SUMMARY, `### Lane state writer
 
 \`\`\`json
 ${text}
@@ -5524,6 +5414,10 @@ ${text}
 var DEFAULT_MAX_AGE_MS = 72 * 36e5;
 var DEFAULT_LEASE_MS = 90 * 6e4;
 var DEFAULT_SKEW_MS = 5 * 6e4;
+
+// packages/core/src/workforce.ts
+import path17 from "node:path";
+var WORKFORCE_REGISTRY_PATH = path17.join(".agent-os", "workforce.json");
 
 // packages/cli/src/lanes.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -5589,7 +5483,12 @@ async function runLanesCli(argv, io) {
   const now = io.now ?? (() => /* @__PURE__ */ new Date());
   const serverClock = new ServerClock(now);
   const serverNow = io.serverNow ?? (() => serverClock.now());
-  const store = io.store ?? withConfiguredInitialAuthority(githubStore(required("repo"), flag("branch-state"), io.env ?? process.env, serverClock));
+  const root = io.root ?? ROOT;
+  const config = readWriterConfig(root, { allowMissing: action === "acquire" });
+  const store = io.store ?? withConfiguredInitialAuthority(
+    githubStore(required("repo"), flag("branch-state"), io.env ?? process.env, serverClock),
+    config
+  );
   const options = { now };
   const requestDeadline = async () => {
     const windowMinutes = Number(flag("window-minutes") ?? 10);
@@ -5626,7 +5525,12 @@ async function runLanesCli(argv, io) {
     let dispatchedAfterGeneration = null;
     try {
       dispatchedAfterGeneration = (await store.read()).doc.generation;
-    } catch {
+    } catch (error) {
+      if (error instanceof LaneStateRepositoryMismatchError) {
+        throw new Error(
+          `lane_state_repository_mismatch: the shared lane state belongs to ${error.stateRepository}, not ${error.requestedRepository}; nothing was dispatched. Re-run with --repo ${error.stateRepository}`
+        );
+      }
       dispatchedAfterGeneration = null;
     }
     const submitted = await submitLaneRequest({
@@ -5930,6 +5834,15 @@ async function runLanesCli(argv, io) {
       if (!HOST_KINDS.has(hostKind)) throw new Error(`invalid --host-kind ${hostKind}`);
       const lane = required("lane");
       const attempt = flag("attempt") ?? randomUUID2();
+      if (!config.ok) {
+        result = config;
+        break;
+      }
+      const loaded = readLanePolicy(root, config.config);
+      if (!loaded.ok) {
+        result = loaded.result;
+        break;
+      }
       result = await transactLaneState(
         store,
         acquireLane({
@@ -5941,7 +5854,7 @@ async function runLanesCli(argv, io) {
           host: { kind: hostKind, id: flag("host-id") ?? defaultHostId() },
           file_scope_lock: flags.get("files") ?? [],
           ttl_ms: ttlMs,
-          policy: getEffectiveConfig(loadConcurrencyConfig())
+          policy: loaded.policy
         }),
         `acquire ${lane} (${attempt})`,
         options
@@ -5992,8 +5905,7 @@ function githubRequest(env) {
   }
   return fetchGitHubRequest({ token, apiUrl: env.GITHUB_API_URL });
 }
-function withConfiguredInitialAuthority(store) {
-  const config = readWriterConfig(ROOT);
+function withConfiguredInitialAuthority(store, config) {
   return config.ok ? withInitialAuthority(store, config.config.initial_authority) : store;
 }
 function githubStore(repository, branch, env, clock) {
