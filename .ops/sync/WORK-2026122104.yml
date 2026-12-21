@@ -1,0 +1,477 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122104
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122104
+  objective: Compare the running worker with an independent, reviewed statement of
+    what production should poll. Report drift in either direction. Make every
+    critical fail the run.
+  acceptance_criteria:
+    - "### Drift tests"
+    - "M01: declared `official-picks` with a fresh heartbeat for the same target
+      gives no policy critical and no mismatch."
+    - "M02: a heartbeat without `discord:official-picks` is critical and names
+      the missing target."
+    - "M03: an extra target is critical with zero pending rows. Cover
+      `best-bets`, `trader-insights`, `exclusive-insights`, `canary` and an
+      unknown target."
+    - "M04: a swapped target reports both the missing and the extra one. Order
+      and duplicates do not matter."
+    - "M05: a missing, malformed, empty or unknown declaration is critical. It
+      never falls back to `local`, the registry defaults or the heartbeat."
+    - "M06: a stale, malformed or missing heartbeat is unverified and critical,
+      even when the environment fallback matches the declaration."
+    - "M07: changing `UNIT_TALK_APP_ENV` or `UNIT_TALK_ENABLED_TARGETS` in the
+      monitor's environment does not change the policy result."
+    - "M08: a test reads `deploy.yml` and fails if either `human-capper` branch
+      sets a target other than the declared one, or if a branch cannot be
+      found."
+    - "### Existing failures stay visible"
+    - "M09: pending rows outside the worker's targets, true dead letters, stale
+      processing on polled targets, unreadable switches and incomplete reads
+      stay critical."
+    - "M10: the 32 canary `processing` rows stay a named warning."
+    - "M11: no printed or JSON advice for a target mismatch or an out-of-policy
+      pending row tells anyone to add, align or widen worker targets."
+    - "### Recap finding is not hidden"
+    - "M12: a receipt for `discord:recaps` stays `unrecognized` and critical,
+      including one shaped like the Dec 18 receipt."
+    - "M13: with healthy worker targets and that receipt as the only critical,
+      the script writes its JSON and exits non-zero."
+    - "M14: the recap receipt does not count as a pick delivery or refresh
+      delivery freshness."
+    - "M15: the change adds no exception for a channel, receipt, date or pick,
+      and leaves the 30-day window and `governedDeliveryTargets` unchanged."
+    - "M16: with no criticals, the script exits zero. Warnings alone do not fail
+      it."
+    - "### Proof the tests work"
+    - "M17: remove each new guard in turn: missing target, extra target,
+      declaration validation, heartbeat-only verification, and the exit rule. At
+      least one test must fail each time."
+    - "M18: M13 and M16 run the real script's exit path against synthetic data,
+      not only a helper. They must not load `local.env`, use real credentials or
+      contact production."
+    - "M19: the focused tests, type-check, lint, `pnpm test` and full verify
+      pass on the final head. Record blocked checks as blocked, not passed."
+  guardrails: []
+  non_goals:
+    - Workflows, `deploy/`, `packages/`, `apps/`, repository variables and
+      secrets.
+    - Alert routing, schedule and removing the Linear step. Those belong to
+      WORK-2026121115.
+    - Whether recaps become a governed destination, and who can view the recap
+      channel. Both are Griff's decisions.
+    - Clearing or changing any outbox, receipt or switch row, and any delivery,
+      requeue or provider change.
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122104 - Pipeline monitor checks the worker against declared
+      policy, and every critical fails the run
+
+      Tier: T2
+
+      Lane type: hygiene
+
+      Executor: codex-cli
+
+      Model profile: codex-sol-medium
+
+      Base: 35bab4b97b2d52de857d5bd271421c9d4e3b9fa3
+
+
+      ## Status
+
+      - Griff approved design and start in Codex after #1993 closeout. Stop at a
+      draft T2 PR. No merge, dispatch or deployment. Approved draft SHA-256
+      4d0b822866012e7696c43ff99a0abfca889558e04875721e4c640b2796af1d4f. Original
+      ID taken by #1994.
+
+      - The ID is provisional. Confirm it is unused before any start.
+
+      - Starts only after WORK-2026122101 (Package B) closes, and lands before
+      WORK-2026121115, which edits the same monitor files.
+
+      - Nothing here approves a deploy, host or Discord contact, switch change
+      or change to any hold, including WORK-2026121514 and Agent-OS #138.
+
+
+      ## Problem
+
+      Production runs in `human-capper` mode and its worker polls only
+      `discord:official-picks`. The daily monitor still reports two target
+      mismatches (run 50644801728).
+
+
+      1. **Wrong app mode.** The workflow does not set `UNIT_TALK_APP_ENV`, so
+      it defaults to `local`. `best-bets` and `trader-insights` both become
+      `discord:canary`.
+
+      2. **Wrong registry.** `UNIT_TALK_ENABLED_TARGETS` is not passed either,
+      so the code defaults apply. Setting production mode alone would still show
+      two mismatches.
+
+      3. **Unsafe advice.** The report says to align worker targets with enabled
+      targets. Following it would point the worker at held destinations.
+
+      4. **Missing check.** A worker polling an extra target is not reported
+      unless rows are pending.
+
+      5. **Criticals that do not fail the run.** `scripts/pipeline-health.ts`
+      sets a failing exit code for only some criticals. An unrecognised receipt
+      is listed as critical but does not fail the script. Today the false
+      mismatches do that instead.
+
+
+      Fixing 1 and 2 alone would therefore hide the recap finding: the report
+      step would pass with the receipt still critical, and the workflow would
+      continue to its Linear step, which has been skipped on red runs. Linear is
+      retired.
+
+
+      ## Design
+
+      1. **Declared policy.** Add `scripts/ops/deployed-delivery-policy.ts`,
+      holding one declaration: environment `production`, mode `human-capper`,
+      worker targets exactly `discord:official-picks`. A pure validator accepts
+      only `human-capper` and `human-capper-data`, each with that one target.
+      Anything else is invalid. It is never read from the heartbeat, a variable,
+      a secret or the registry defaults.
+
+      2. **Comparison.** A pure function in `pipeline-health-classification.ts`
+      compares the declaration with the resolved worker targets and returns
+      missing targets, extra targets, or unverified.
+         - Only a fresh heartbeat can verify the policy. Targets from the environment fallback, or an unknown target set, are unverified and critical.
+      3. **Replace the registry check.** Remove the `resolveTargetRegistry`
+      comparison from `pipeline-health.ts`. Report policy drift as its own
+      criticals, not through `evaluateQueueHealth`'s `targetMismatches`, whose
+      advice is unsafe here.
+
+      4. **Safe advice.** Drift text tells the operator to find out which of the
+      deployment or the declaration is wrong, and that changing targets,
+      switches or mode is Griff's decision. For pending rows outside the
+      worker's targets, replace the shared "add the target" or "align worker
+      targets" advice in both the printed report and the JSON.
+
+      5. **Exit rule.** The script exits non-zero whenever `criticals` is not
+      empty, as well as in every case that fails today.
+
+      6. **Report.** Add the declared mode, declared targets, observed targets,
+      their source and the policy result to the output and JSON. Keep existing
+      field names.
+
+
+      ## File scope
+
+      - `.ops/work/WORK-2026122104.md`
+
+      - `scripts/pipeline-health.ts`
+
+      - `scripts/ops/deployed-delivery-policy.ts`
+
+      - `scripts/ops/pipeline-health-classification.ts`
+
+      - `scripts/ops/pipeline-health-classification.test.ts`
+
+      - `docs/06_status/proof/WORK-2026122104/**`
+
+
+      Put new tests in the existing test file, which `test:ops` already runs, so
+      `package.json` does not change. If any other file is needed, stop and ask
+      for a scope amendment.
+
+
+      ## Rollout
+
+      - No deployment is needed. The next scheduled run after merge uses the new
+      code. Do not dispatch one by hand without separate approval.
+
+      - Expected first run: no target mismatches, the recap receipt still
+      critical, the 32-row warning still shown, and the run still red. With no
+      new events, that receipt leaves the 30-day window on about 2027-01-17.
+
+      - A green run while that receipt is inside the window is a failure of this
+      order, not a success.
+
+      - An approved mode change must update the declaration in a reviewed PR.
+      Until then the monitor stays red on purpose.
+
+      - Rollback is a revert PR. It changes nothing in production.
+
+
+      ## Known limits
+
+      - The monitor sees the worker's targets, not its mode, so it cannot tell
+      `human-capper` from `human-capper-data`.
+
+      - A reviewed declaration can still be wrong. M08 catches disagreement with
+      `deploy.yml`, not a mistake made in both places.
+
+
+      ## Stop conditions
+
+      Stop and report if the exit path cannot be tested without real
+      credentials, if a Tier C path or `package.json` is needed, or if
+      WORK-2026121115 has started.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122104.md
+    title: WORK-2026122104 - Pipeline monitor checks the worker against declared
+      policy, and every critical fails the run
+    description: >-
+      # WORK-2026122104 - Pipeline monitor checks the worker against declared
+      policy, and every critical fails the run
+
+
+      Tier: T2
+
+      Lane type: hygiene
+
+      Executor: codex-cli
+
+      Model profile: codex-sol-medium
+
+      Base: 35bab4b97b2d52de857d5bd271421c9d4e3b9fa3
+
+
+      ## Status
+
+      - Griff approved design and start in Codex after #1993 closeout. Stop at a
+      draft T2 PR. No merge, dispatch or deployment. Approved draft SHA-256
+      4d0b822866012e7696c43ff99a0abfca889558e04875721e4c640b2796af1d4f. Original
+      ID taken by #1994.
+
+      - The ID is provisional. Confirm it is unused before any start.
+
+      - Starts only after WORK-2026122101 (Package B) closes, and lands before
+      WORK-2026121115, which edits the same monitor files.
+
+      - Nothing here approves a deploy, host or Discord contact, switch change
+      or change to any hold, including WORK-2026121514 and Agent-OS #138.
+
+
+      ## Problem
+
+      Production runs in `human-capper` mode and its worker polls only
+      `discord:official-picks`. The daily monitor still reports two target
+      mismatches (run 50644801728).
+
+
+      1. **Wrong app mode.** The workflow does not set `UNIT_TALK_APP_ENV`, so
+      it defaults to `local`. `best-bets` and `trader-insights` both become
+      `discord:canary`.
+
+      2. **Wrong registry.** `UNIT_TALK_ENABLED_TARGETS` is not passed either,
+      so the code defaults apply. Setting production mode alone would still show
+      two mismatches.
+
+      3. **Unsafe advice.** The report says to align worker targets with enabled
+      targets. Following it would point the worker at held destinations.
+
+      4. **Missing check.** A worker polling an extra target is not reported
+      unless rows are pending.
+
+      5. **Criticals that do not fail the run.** `scripts/pipeline-health.ts`
+      sets a failing exit code for only some criticals. An unrecognised receipt
+      is listed as critical but does not fail the script. Today the false
+      mismatches do that instead.
+
+
+      Fixing 1 and 2 alone would therefore hide the recap finding: the report
+      step would pass with the receipt still critical, and the workflow would
+      continue to its Linear step, which has been skipped on red runs. Linear is
+      retired.
+
+
+      ## Objective
+
+      Compare the running worker with an independent, reviewed statement of what
+      production should poll. Report drift in either direction. Make every
+      critical fail the run.
+
+
+      ## Design
+
+      1. **Declared policy.** Add `scripts/ops/deployed-delivery-policy.ts`,
+      holding one declaration: environment `production`, mode `human-capper`,
+      worker targets exactly `discord:official-picks`. A pure validator accepts
+      only `human-capper` and `human-capper-data`, each with that one target.
+      Anything else is invalid. It is never read from the heartbeat, a variable,
+      a secret or the registry defaults.
+
+      2. **Comparison.** A pure function in `pipeline-health-classification.ts`
+      compares the declaration with the resolved worker targets and returns
+      missing targets, extra targets, or unverified.
+         - Only a fresh heartbeat can verify the policy. Targets from the environment fallback, or an unknown target set, are unverified and critical.
+      3. **Replace the registry check.** Remove the `resolveTargetRegistry`
+      comparison from `pipeline-health.ts`. Report policy drift as its own
+      criticals, not through `evaluateQueueHealth`'s `targetMismatches`, whose
+      advice is unsafe here.
+
+      4. **Safe advice.** Drift text tells the operator to find out which of the
+      deployment or the declaration is wrong, and that changing targets,
+      switches or mode is Griff's decision. For pending rows outside the
+      worker's targets, replace the shared "add the target" or "align worker
+      targets" advice in both the printed report and the JSON.
+
+      5. **Exit rule.** The script exits non-zero whenever `criticals` is not
+      empty, as well as in every case that fails today.
+
+      6. **Report.** Add the declared mode, declared targets, observed targets,
+      their source and the policy result to the output and JSON. Keep existing
+      field names.
+
+
+      ## Acceptance Criteria
+
+      ### Drift tests
+
+      - M01: declared `official-picks` with a fresh heartbeat for the same
+      target gives no policy critical and no mismatch.
+
+      - M02: a heartbeat without `discord:official-picks` is critical and names
+      the missing target.
+
+      - M03: an extra target is critical with zero pending rows. Cover
+      `best-bets`, `trader-insights`, `exclusive-insights`, `canary` and an
+      unknown target.
+
+      - M04: a swapped target reports both the missing and the extra one. Order
+      and duplicates do not matter.
+
+      - M05: a missing, malformed, empty or unknown declaration is critical. It
+      never falls back to `local`, the registry defaults or the heartbeat.
+
+      - M06: a stale, malformed or missing heartbeat is unverified and critical,
+      even when the environment fallback matches the declaration.
+
+      - M07: changing `UNIT_TALK_APP_ENV` or `UNIT_TALK_ENABLED_TARGETS` in the
+      monitor's environment does not change the policy result.
+
+      - M08: a test reads `deploy.yml` and fails if either `human-capper` branch
+      sets a target other than the declared one, or if a branch cannot be found.
+
+
+      ### Existing failures stay visible
+
+      - M09: pending rows outside the worker's targets, true dead letters, stale
+      processing on polled targets, unreadable switches and incomplete reads
+      stay critical.
+
+      - M10: the 32 canary `processing` rows stay a named warning.
+
+      - M11: no printed or JSON advice for a target mismatch or an out-of-policy
+      pending row tells anyone to add, align or widen worker targets.
+
+
+      ### Recap finding is not hidden
+
+      - M12: a receipt for `discord:recaps` stays `unrecognized` and critical,
+      including one shaped like the Dec 18 receipt.
+
+      - M13: with healthy worker targets and that receipt as the only critical,
+      the script writes its JSON and exits non-zero.
+
+      - M14: the recap receipt does not count as a pick delivery or refresh
+      delivery freshness.
+
+      - M15: the change adds no exception for a channel, receipt, date or pick,
+      and leaves the 30-day window and `governedDeliveryTargets` unchanged.
+
+      - M16: with no criticals, the script exits zero. Warnings alone do not
+      fail it.
+
+
+      ### Proof the tests work
+
+      - M17: remove each new guard in turn: missing target, extra target,
+      declaration validation, heartbeat-only verification, and the exit rule. At
+      least one test must fail each time.
+
+      - M18: M13 and M16 run the real script's exit path against synthetic data,
+      not only a helper. They must not load `local.env`, use real credentials or
+      contact production.
+
+      - M19: the focused tests, type-check, lint, `pnpm test` and full verify
+      pass on the final head. Record blocked checks as blocked, not passed.
+
+
+      ## File scope
+
+      - `.ops/work/WORK-2026122104.md`
+
+      - `scripts/pipeline-health.ts`
+
+      - `scripts/ops/deployed-delivery-policy.ts`
+
+      - `scripts/ops/pipeline-health-classification.ts`
+
+      - `scripts/ops/pipeline-health-classification.test.ts`
+
+      - `docs/06_status/proof/WORK-2026122104/**`
+
+
+      Put new tests in the existing test file, which `test:ops` already runs, so
+      `package.json` does not change. If any other file is needed, stop and ask
+      for a scope amendment.
+
+
+      ## Out of scope
+
+      - Workflows, `deploy/`, `packages/`, `apps/`, repository variables and
+      secrets.
+
+      - Alert routing, schedule and removing the Linear step. Those belong to
+      WORK-2026121115.
+
+      - Whether recaps become a governed destination, and who can view the recap
+      channel. Both are Griff's decisions.
+
+      - Clearing or changing any outbox, receipt or switch row, and any
+      delivery, requeue or provider change.
+
+
+      ## Rollout
+
+      - No deployment is needed. The next scheduled run after merge uses the new
+      code. Do not dispatch one by hand without separate approval.
+
+      - Expected first run: no target mismatches, the recap receipt still
+      critical, the 32-row warning still shown, and the run still red. With no
+      new events, that receipt leaves the 30-day window on about 2027-01-17.
+
+      - A green run while that receipt is inside the window is a failure of this
+      order, not a success.
+
+      - An approved mode change must update the declaration in a reviewed PR.
+      Until then the monitor stays red on purpose.
+
+      - Rollback is a revert PR. It changes nothing in production.
+
+
+      ## Known limits
+
+      - The monitor sees the worker's targets, not its mode, so it cannot tell
+      `human-capper` from `human-capper-data`.
+
+      - A reviewed declaration can still be wrong. M08 catches disagreement with
+      `deploy.yml`, not a mistake made in both places.
+
+
+      ## Stop conditions
+
+      Stop and report if the exit path cannot be tested without real
+      credentials, if a Tier C path or `package.json` is needed, or if
+      WORK-2026121115 has started.
+    captured_at: 2026-12-21T12:59:22.476Z
+    description_sha256: 871e23edd0397d91c20cb592b18571c83c5721a5142e8d9b95ec079cc321b9d1
+  contract_hash: e904da4e09ee44158e48646ef7cdf72261ed78cec3a390ea1b28996cd8cf992a
