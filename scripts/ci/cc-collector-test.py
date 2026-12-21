@@ -210,6 +210,12 @@ def discovery():
             assert sim.collector.last_scan == last
         rejected(kind + " cannot reuse", sim.tick)
 
+def withheld(name, sim, op):
+    assert set(sim.tick(op)) == {"platform.json", "off-host-inventory.json",
+                                 "isolation.json", "activity.json"}
+    record(name)
+
+
 def faults():
     warm = Simulation().history()
     # Copy independent, fully observed prehistories. Rebind the injected clock.
@@ -218,22 +224,27 @@ def faults():
         sim.collector.clock = lambda: sim.time
         return sim
 
+    policy = "Package A policy refusal"
+    sticky = "discard refused session"
     for field in ("continuous", "all_routes_inventoried", "all_switches_read", "monitoring",
                   "human_capper", "cards", "threads", "alerts", "gateway_connected",
                   "outstanding", "complete"):
         sim = fork()
         sim.change = lambda f: f.update({field: not f[field]})
-        rejected(field, lambda: sim.tick(sim.operation()))
+        reason = {"monitoring": "pending work", "outstanding": "pending work",
+                  "complete": "partial generation"}.get(field, policy)
+        rejected(field, lambda: sim.tick(sim.operation()), reason=reason)
     for field in ("enabled", "polling"):
         sim = fork()
         sim.change = lambda f: f.update({field: ["extra"]})
-        rejected(field, lambda: sim.tick(sim.operation()))
+        rejected(field, lambda: sim.tick(sim.operation()), reason=policy)
     for field in ("independent_deny", "lease_held", "off_host_quiet"):
         for key, value in (("value", False), ("issuer", "writer"), ("coverage", "other"),
                            ("policy", "old"), ("expires", warm.time+5), ("timestamp", 0), ("generation", "old")):
             sim = fork()
             sim.change = lambda f: f["guards"][field].update({key: value})
-            rejected(field + "/" + key, lambda: sim.tick(sim.operation()))
+            rejected(field + "/" + key, lambda: sim.tick(sim.operation()),
+                     reason="dependent guard" if key == "issuer" else "isolation unavailable")
     mutations = {
         "missing switch": lambda f: f["switches"].pop("game-threads"),
         "extra switch enabled": lambda f: f["switches"].update(extra=False),
@@ -263,16 +274,30 @@ def faults():
     for name, fn in mutations.items():
         sim = fork()
         sim.change = fn
-        rejected(name, lambda: sim.tick(sim.operation()))
+        if name in {"old instance", "wrong digest", "mixed generation", "late probe"}:
+            withheld(name, sim, sim.operation())
+            continue
+        reason = {
+            "missing switch": policy, "extra switch enabled": policy,
+            "unlisted route": "inventory drift", "source missing": "source inventory",
+            "interval missing": "unknown interval", "unknown interval": "unknown interval",
+            "wrong generation": "inventory drift", "discontinuous": "discontinuous stream",
+            "duplicate": "discontinuous stream", "watermark": "discontinuous stream",
+            "missing heartbeat": "source liveness", "restarted": "source liveness",
+            "platform drift": "inventory drift", "wrong platform": "missing platform observation",
+        }[name]
+        rejected(name, lambda: sim.tick(sim.operation()), reason=reason)
         sim.change = lambda _: None
-        rejected(name + " sticky", sim.tick)
+        rejected(name + " sticky", sim.tick, reason=sticky)
 
     for field, value in (("helper", "b"*64), ("inventory", "b"*64), ("root", "/other"),
                          ("stack", sha), ("main_sha", stack), ("off_host_routes", ["lie"]),
                          ("allow_restarts", True), ("cc_only", False), ("compatible", False), ("longest_interval", 299),
                          ("not_before", warm.time+1), ("not_after", warm.time+1499)):
         sim = fork()
-        rejected("payload " + field, lambda: sim.tick(sim.operation(**{field: value})))
+        reason = {"allow_restarts": "restart scope", "not_before": "closed window",
+                  "not_after": "insufficient time"}.get(field, "request mismatch")
+        rejected("payload " + field, lambda: sim.tick(sim.operation(**{field: value})), reason=reason)
     for name, mutate in {
         "changed bytes": lambda op: op.update(payload=op["payload"]+b" "),
         "bad hash": lambda op: op["window"].update(payload_sha256="0"*64),
@@ -286,18 +311,23 @@ def faults():
         sim = fork()
         op = sim.operation()
         mutate(op)
-        rejected(name, lambda: sim.tick(op))
+        reason = {"changed bytes": "window binding", "bad hash": "window binding",
+                  "expired": "closed window", "oversized": "closed window",
+                  "revoked": "unknown or revoked", "replay": "spent request",
+                  "unknown status": "unavailable or malformed input", "wrong operation": "request mismatch"}
+        rejected(name, lambda: sim.tick(op), reason=reason[name])
     for name, fn in {
         "substituted prior": lambda f: f["live"].update(digest=target),
         "old owner bytes": lambda f: f.update(host=b"other"),
     }.items():
         sim = fork()
         sim.change = fn
-        rejected(name, lambda: sim.tick(sim.operation()))
+        rejected(name, lambda: sim.tick(sim.operation()),
+                 reason="prior mismatch" if name == "substituted prior" else "inventory drift")
     for delta in (-1, 1):
         sim = fork()
         sim.time += delta
-        rejected("clock " + str(delta), sim.tick)
+        rejected("clock " + str(delta), sim.tick, reason="heartbeat gap")
     for age in (0, 5, 6, -1):
         sim = fork()
         sim.change = lambda f: f["smoke"].update(timestamp=sim.time-age)
@@ -305,7 +335,7 @@ def faults():
             assert sim.tick(sim.operation())["smoke.json"]["timestamp"] == warm.time-age
             record("age " + str(age))
         else:
-            rejected("age " + str(age), lambda: sim.tick(sim.operation()))
+            withheld("age " + str(age), sim, sim.operation())
     for interval, cold, valid in ((3150, False, True), (3151, False, False),
                                   (2100, True, True), (2101, True, False)):
         sim = Simulation(interval).history(interval)
@@ -317,17 +347,17 @@ def faults():
             assert len(sim.tick(op)) == 5
             record(name)
         else:
-            rejected(name, lambda: sim.tick(op))
+            rejected(name, lambda: sim.tick(op), reason="insufficient time")
     sim = Simulation().history(299)
-    rejected("insufficient prehistory", lambda: sim.tick(sim.operation()))
+    rejected("insufficient prehistory", lambda: sim.tick(sim.operation()), reason=policy)
     sim = fork()
     op = sim.operation()
     sim.tick(op)
     op["status"].update(active=True, used=True)
     sim.change = lambda f: f["guards"]["lease_held"].update(value=False)
-    rejected("lease loss within freshness", lambda: sim.tick(op))
+    rejected("lease loss within freshness", lambda: sim.tick(op), reason="isolation unavailable")
     sim.change = lambda _: None
-    rejected("lease loss sticky", lambda: sim.tick(op))
+    rejected("lease loss sticky", lambda: sim.tick(op), reason=sticky)
 
 
 class Reader(Host):
@@ -555,6 +585,10 @@ def transactions(reader):
     reader.prepare(3, "rollback", original)
     assert not (reader.control / "smoke.json").exists()
     record("rollback starts despite broken split")
+    reader.sim.change = lambda _: None
+    reader.wait()
+    assert not (reader.control / "smoke.json").exists()
+    record("healthy old split still withheld")
 
     reader.run()
     assert reader.outcome() == "rejoined"
@@ -564,11 +598,18 @@ def transactions(reader):
     reader.pending_fault = RuntimeError("synthetic post-replacement failure")
     rejected("restore after fault", reader.run, RuntimeError)
     assert reader.outcome() == "restored" and reader.actual() == original
-    for number, failure in ((40, "signin"), (41, "unready")):
+    for number, failure in ((40, "signin"), (41, "unready"), (42, "stale"),
+                            (43, "previous instance"), (44, "gap")):
         def broken_target(frame):
             if frame["live"]["digest"] == target:
                 if failure == "signin":
                     frame["smoke"]["signin"] = False
+                elif failure == "stale":
+                    frame["smoke"]["timestamp"] -= 6
+                elif failure == "previous instance":
+                    frame["smoke"]["live"].update(instance="old", digest=original)
+                elif failure == "gap" and frame["timestamp"] == frame["live"]["started"]:
+                    frame["live"] = {"running": False}
                 else:
                     frame.pop("smoke")
         reader.sim.change = broken_target
@@ -601,6 +642,41 @@ def transactions(reader):
 
 
 def boundaries():
+    for name, events in (("duplicate ID", [dict(id="1", type="request")]*2),
+                         ("wrong event", [dict(id="1", type="open")])):
+        cell = dict(events=events, count=len(events), through=10, complete=True)
+        rejected(name, lambda: B["measure_cell"]("rest", cell, 10), reason="invalid event")
+    sim = Simulation()
+    sim.tick()
+    sim.register.update(revision="r2")
+    sim.change = lambda f: f.update(changed=True)
+    rejected("registry revision", sim.tick, reason="discovery drift")
+    sim = Simulation()
+    sim.jobs.update(items=[dict(state="queued", sha="other", workflow="manual")])
+    rejected("bad job revision", sim.tick, reason="invalid job revision")
+    sim = Simulation()
+    sim.change = lambda f: f.update(timestamp=1)
+    rejected("frame timestamp", sim.tick, reason="partial generation")
+    sim = Simulation()
+    sim.tick()
+    sim.change = lambda f: setattr(sim, "time", sim.time+1)
+    rejected("overrun", sim.tick, reason="sample overrun")
+    sim = Simulation().history()
+    op = sim.operation()
+    sim.tick(op)
+    op["status"].update(active=True, used=True)
+    sim.live.update(digest=newer)
+    rejected("unapproved running digest", lambda: sim.tick(op), reason="unexpected digest")
+    sim = Simulation().history()
+    sim.live.update(digest=target)
+    op = sim.operation(6, "reconcile", original, reconcile_actual=target,
+                       retire_attempt="5-1", writer_quiescent=True)
+    sim.live.update(digest=newer)
+    rejected("reconcile mismatch", lambda: sim.tick(op), reason="reconciliation drift")
+    sim = Simulation().history()
+    sim.change = lambda f: f.update(live={"running": False})
+    rejected("missing before activation", lambda: sim.tick(sim.operation()), reason="missing running instance")
+
     for kind, events in B["EVENTS"].items():
         for event in events:
             cell = dict(events=[dict(id="dispatch-1", type=event)], count=1,
@@ -682,7 +758,7 @@ def boundaries():
 
     for case, reason in [
         ("future opening", "closed window"), ("other ID", "request mismatch"),
-        ("owner bytes", "window binding"), ("old instance time", "wrong smoke origin"),
+        ("owner bytes", "window binding"), ("old instance time", None),
         ("invalidated", "invalidated"), ("window changes", "transaction changed"),
         ("payload changes", "transaction changed"), ("dropped", "lost request"),
         ("regression", "phase regression"), ("active without used", "unknown phase")
@@ -698,6 +774,8 @@ def boundaries():
         elif case == "old instance time":
             sim.live["started"] = sim.time
             sim.change = lambda f: f["smoke"].update(timestamp=sim.time-1)
+            withheld(case, sim, op)
+            continue
         elif case == "invalidated":
             op["status"]["invalidated"] = True
         elif case == "active without used":

@@ -154,6 +154,8 @@ class Collector:
                       for name, value in result.items()}
         except Refusal as failure:
             reason = str(failure)
+        except self.policy["Hold"]:
+            reason = "Package A policy refusal"
         except Exception:
             reason = "unavailable or malformed input"
         else:
@@ -248,8 +250,8 @@ class Collector:
             reports["isolation.json"] = dict(guard, request=req, timestamp=now)
             # A deliberately skips health on a broken split before rollback
             # and throughout reconciliation. Never leave an old smoke report.
-            digest = frame["live"]["digest"]
-            if req["operation"] != "reconcile":
+            digest = frame["live"].get("digest")
+            if digest is not None and req["operation"] != "reconcile":
                 if digest == req["target"]:
                     self.seen_target = True
                 if req["operation"] != "rollback" or self.seen_target:
@@ -304,13 +306,6 @@ class Collector:
         check(integer(opens) and integer(closes) and 0 < closes - opens <= 7200
               and max(opens, data["not_before"]) <= now < min(closes, data["not_after"]),
               "closed window")
-        live = frame["live"]
-        if req["operation"] == "reconcile":
-            check(live["digest"] == data["reconcile_actual"], "reconciliation drift")
-        elif self.payload is None:
-            check(live["digest"] == req["prior"], "prior mismatch")
-        else:
-            check(live["digest"] in (req["prior"], req["target"]), "unexpected digest")
         check(not data["allow_restarts"] or req["operation"] in ("rollback", "reconcile"),
               "restart scope")
         status = operation["status"]
@@ -324,6 +319,18 @@ class Collector:
         if self.payload is None:
             check(phase == 0 and req["id"] not in self.sessions, "spent request")
             self.sessions.add(req["id"])
+        live = frame["live"]
+        if live.keys() == {"running"} and live["running"] is False:
+            check(phase == 2 and req["operation"] != "reconcile", "missing running instance")
+        else:
+            check(live.get("running", True) is True and identifier(live["instance"])
+                  and integer(live["started"]) and live["started"] <= now, "invalid running instance")
+            if req["operation"] == "reconcile":
+                check(live["digest"] == data["reconcile_actual"], "reconciliation drift")
+            elif phase < 2:
+                check(live["digest"] == req["prior"], "prior mismatch")
+            else:
+                check(live["digest"] in (req["prior"], req["target"]), "unexpected digest")
         if phase == 0:
             check(min(closes, data["not_after"]) - now >= 2 * max(300, longest) + 900,
                   "insufficient time")
@@ -342,12 +349,12 @@ class Collector:
         live = frame["live"]
         if probe is None:
             return None
-        fresh(now, probe["timestamp"])
-        check(live["digest"] in (req["prior"], req["target"])
-              and identifier(live["instance"]) and integer(live["started"])
-              and live["started"] <= probe["timestamp"]
-              and integer(probe["live"]["started"]) and probe["live"] == live and probe["generation"] == frame["generation"],
-              "wrong smoke origin")
+        timestamp = probe.get("timestamp")
+        if not (integer(timestamp) and 0 <= now - timestamp <= 5
+                and live["started"] <= timestamp and probe.get("live") == live
+                and integer(probe["live"]["started"])
+                and probe.get("generation") == frame["generation"]):
+            return None
         verdicts = {}
         for key in ("signin", "page", "api_compatible", "schema_compatible"):
             if probe.get(key) is not True:

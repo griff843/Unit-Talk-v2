@@ -107,14 +107,20 @@ with rolling history or 2,100 from a cold start before overhead. Allow margin.
 Do not shorten retry, reclaim or slow sender intervals to obtain a pass.
 
 Guard issuers must be distinct from interval and event sources. The lease must
-remain valid beyond the five-second freshness period.
+remain valid beyond the five-second freshness period. The synthetic frame
+checks distinct issuer labels only. Authenticating independent sources remains
+a live prerequisite. Queue backlog and delayed jobs share one outstanding
+flag and require complete upstream coverage.
 
 The probe owner must observe the routed instance and start time continuously
 at roughly one cycle per second, potentially 7,200 cycles per window. A reads
 smoke once after local health, with no retry. A missing or negative probe withholds only smoke, leaving the evidence
 needed for restoration. No smoke is issued for reconciliation or the broken
 split before rollback. After rollback, the restored digest must pass smoke.
-A stale or wrong-identity report refuses the session. The lack of a grace
+A stale probe or a mismatched generation, digest or instance also withholds
+only smoke. An explicit {"running": false} is tolerated only during an active
+replacement, with no smoke. Unexpected running digests refuse the session.
+The lack of a grace
 period remains a timing constraint for a real rollout. No approval exists here for a live smoke identity or probes.
 
 ## Limits and escalation

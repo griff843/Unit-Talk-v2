@@ -5,9 +5,9 @@ import test from 'node:test';
 const groups = {
   matrix: 243,
   discovery: 31,
-  faults: 109,
-  integration: 32,
-  boundaries: 45,
+  faults: 105,
+  integration: 39,
+  boundaries: 54,
 };
 
 for (const [group, count] of Object.entries(groups)) {
