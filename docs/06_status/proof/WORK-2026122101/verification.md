@@ -23,6 +23,12 @@ Source 6d52a00e536f93a15f025545f7c1085b490b6802. See evidence.json for every nam
 The following output is from the collector, A regression, R-level and local database guard checks.
 
 ```text
+> @unit-talk/v2@0.1.0 lint <isolated-worktree>
+> @unit-talk/v2@0.1.0 type-check <isolated-worktree>
+> @unit-talk/v2@0.1.0 build <isolated-worktree>
+> @unit-talk/v2@0.1.0 test <isolated-worktree>
+> @unit-talk/v2@0.1.0 test:ops <isolated-worktree>
+> @unit-talk/v2@0.1.0 test:live-db <isolated-worktree>
 # matrix: 243 named cases passed
 # discovery: 31 named cases passed
 # faults: 105 named cases passed
@@ -47,7 +53,7 @@ The following output is from the collector, A regression, R-level and local data
 # todo 0
 # duration_ms 13403.51766
 Verdict: PASS
-Changed files: 10
+Changed files: 12
 Rules matched: (none) — no R-level artifacts required for this diff
 [assert-staging] host=127.0.0.1 ref=unidentified expected=<staging-ref>
 [assert-staging] REFUSED: target identity could not be resolved from its URL (host=127.0.0.1). Writable DB verification requires <staging-ref>. Run it through the staging-ci GitHub environment with CI_SUPABASE_* credentials.
@@ -93,12 +99,18 @@ Each row covers missing, stale, null, boolean, negative, text, positive, hidden 
 
 - PASS - pnpm exec tsx --test scripts/ci/cc-collector.test.ts (472 scenarios) and pnpm exec tsx --test scripts/ci/cc-discord-off.test.ts (61 tests).
 - PASS - pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD and git diff --check origin/main...HEAD.
-- Local pnpm verify passed its static steps, including lint, type-check, build, test and test:ops. Both pnpm verify and pnpm test:db then refused the loopback containment placeholder before writable tests. Hosted PR jobs use disposable databases. Staging remains due at a separately approved merge.
+- Local pnpm verify passed its static steps, including lint, type-check, build, test and test:ops. Static TAP totals were 9,911 passed, 0 failed and 19 skipped (database and Windows-only cases). Both pnpm verify and pnpm test:db then refused the loopback containment placeholder before writable tests. Hosted PR jobs use disposable databases. Staging remains due at a separately approved merge.
 - The lane declares codex-sol-medium (gpt-6.1-sol / medium). Desktop list_threads reports gpt-6.3-astra / medium. This is an external observation without independent attestation. Owner routing reconciliation is pending. No override claimed.
 - Order SHA-256 18ab62cd702418e6d91e6ba6dfbee085dca2bac01116a47a189ab4ffd43c1d21. Original approved scratch hash ded55ae43eda8982ff559ca378e6cae15c2765d5b5cce17ef87e31fcc73e55f0. Only base, authority, queue status and final line ending changed. The seven paths and criteria are unchanged.
 - No external integration or host commands in the collector. No release, alert, delivery or hold changes.
 
+### Counts and remaining checks
+
+- [Main verify job](https://github.com/griff843/Unit-Talk-v2/actions/runs/50741704668/job/156578315205) at c367ae339 recorded test:ops totals of 4,290 + 19 = 4,309. Local final totals were 4,295 + 19 = 4,314, including 14 skips in each run and zero failures. The five additional tests wrap 472 scenarios. Script tokens increased from 168 to 169 and test paths from 162 to 163.
+- Claude PM reviewed 6d52a00e5 and proof 5b2855d0c. Four refusals lack dedicated cases. These cover a missing container during reconciliation, malformed running state, a future instance start and the target appearing between consumption and activation.
+- Record exact head, hosted results and final independent review in the PR receipt to avoid self-referencing the proof commit. No approval is implied.
+
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #1993
