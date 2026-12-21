@@ -726,7 +726,7 @@ test('the saved result and the saved evidence both say when the closing price ha
     const read = repositories.picks.findPickById.bind(repositories.picks);
     repositories.picks.findPickById = async (id) => {
       const found = await read(id);
-      return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
+      return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
     };
     repositories.marketUniverse = {
       findByIds: async () => [{
@@ -761,7 +761,7 @@ test('the saved result and the saved evidence both say when the closing price ha
       const readSecond = second.repositories.picks.findPickById.bind(second.repositories.picks);
       second.repositories.picks.findPickById = async (id) => {
         const found = await readSecond(id);
-        return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
+        return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
       };
       const kept = await recordEvidenceSettlement(second.pick.id, 'win', EVIDENCE_GRADING_CONTEXT, second.repositories);
       await new Promise((done) => setImmediate(done));
@@ -785,7 +785,7 @@ test('WORK-2026121554: a settlement says whether its closing price can be truste
     const read = repositories.picks.findPickById.bind(repositories.picks);
     repositories.picks.findPickById = async (id) => {
       const found = await read(id);
-      return found && { ...found, odds: -120, selection: 'Over 8.5', participant_id: null, metadata: {} };
+      return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, participant_id: null, metadata: {} };
     };
     repositories.providerOffers.findClosingLine = async () => ({
       line: 8.5, over_odds: -110, under_odds: -110, snapshot_at: snapshotAt, provider_key: 'sgo', bookmaker_key: null,
@@ -813,7 +813,7 @@ test('WORK-2026121554: grading a game with only a date on record finds no truste
   const read = repositories.picks.findPickById.bind(repositories.picks);
   repositories.picks.findPickById = async (id) => {
     const found = await read(id);
-    return found && { ...found, odds: -120, selection: 'Over 8.5', participant_id: null, metadata: {} };
+    return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, participant_id: null, metadata: {} };
   };
   repositories.providerOffers.findClosingLine = async () => ({
     line: 8.5, over_odds: -110, under_odds: -110, snapshot_at: '2026-06-01T23:50:00.000Z', provider_key: 'sgo', bookmaker_key: null,

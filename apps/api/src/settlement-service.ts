@@ -1184,6 +1184,7 @@ const CLV_SKIP_REASON_MAP: Record<string, string> = {
   missing_closing_line: 'No closing line available for this market',
   stale_closing_line: 'The last price was seen too long before the start to be the closing line',
   missing_priced_side: 'Closing line missing price for selected side',
+  closing_line_mismatch: "The closing price was at a different line from the pick's, or a line is missing",
   devig_failed: 'Probability devigging calculation failed',
 };
 

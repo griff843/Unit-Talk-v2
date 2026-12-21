@@ -142,7 +142,7 @@ export interface CLVResult {
   closingOdds: number;            // the odds from the latest provider offer
   closingLine: number | null;     // the line value from the latest provider offer
   closingSnapshotAt: string;      // when the closing line was captured
-  clvRaw: number;                 // raw CLV = pickImpliedProb - closingImpliedProb
+  clvRaw: number;                 // raw CLV = closingFairProb - pickImpliedProb (WORK-2026121563; positive = pick beat the close)
   clvPercent: number;             // as percentage
   beatsClosingLine: boolean;      // clvRaw > 0
   providerKey: string;            // which provider's closing line was used
@@ -155,7 +155,7 @@ export interface CLVResult {
 3. Call `ProviderOfferRepository.findClosingLine()` with the pick's market key, participant external_id, and event start time as cutoff
 4. If no closing line found: return `null` (skip CLV)
 5. Devig both sides using existing `devig()` from `packages/domain`
-6. Compute `clvRaw = pickImpliedProb - closingImpliedProb`
+6. Compute `clvRaw = closingFairProb - pickImpliedProb` (corrected by WORK-2026121563: positive means the pick was taken at a better price than the close; an over/under close at another line than the pick's is not used)
 7. Return `CLVResult`
 
 ### 3.6 Persist CLV to Settlement Record

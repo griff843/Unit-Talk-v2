@@ -127,6 +127,9 @@ export type CLVComputationStatus =
   // The last live price was seen too long before the start, so there is no trusted close.
   | 'stale_closing_line'
   | 'missing_priced_side'
+  // WORK-2026121563: the close was taken at a different line from the pick's, or the line of
+  // an over/under pick or its close is unknown. A close at another line is not this pick's close.
+  | 'closing_line_mismatch'
   | 'devig_failed'
   // WORK-2026110802: the pick's player was entered by hand with an unverified identity (current
   // or legacy provenance). No reference data backs that player, so no closing line can be
@@ -409,6 +412,17 @@ export async function computeCLVOutcome(
     resolvedSide = inferSelectionSide(pick.selection)!;
   }
 
+  if (!isMoneyline && !sameLine(pick.line, closingLine.line)) {
+    return {
+      result: null,
+      status: 'closing_line_mismatch',
+      resolvedMarketKey,
+      availableMarkets: [],
+      closingSourceVerification: sourceVerification,
+      close,
+    };
+  }
+
   const result = computeClvFromClosingLine(pick, closingLine, resolvedSide, sourceVerification);
   if (!result) {
     return {
@@ -535,7 +549,10 @@ function computeClvFromClosingLine(
   const fair = resolvedSide === 'over' ? devigged?.overFair : devigged?.underFair;
 
   const pickImpliedProb = americanToImplied(pick.odds as number);
-  const clvRaw = roundTo(pickImpliedProb - (fair ?? americanToImplied(pricedSide)), 6);
+  // WORK-2026121563: positive means the pick beat the close. A pick beats the close when the
+  // closing fair probability of its side is higher than the probability its own price implied,
+  // that is when the pick was taken at a better price than the market closed at.
+  const clvRaw = roundTo((fair ?? americanToImplied(pricedSide)) - pickImpliedProb, 6);
 
   return {
     pickOdds: pick.odds as number,
@@ -549,6 +566,20 @@ function computeClvFromClosingLine(
     closingSourceVerification: sourceVerification,
     ...(fair === undefined ? { isSingleSideDevig: true } : {}),
   };
+}
+
+/**
+ * WORK-2026121563: an over/under close is this pick's close only at the pick's own line.
+ * Both lines must be known finite numbers and equal. A missing line on either side fails closed.
+ */
+function sameLine(pickLine: number | null | undefined, closingLine: number | null | undefined): boolean {
+  return (
+    typeof pickLine === 'number' &&
+    typeof closingLine === 'number' &&
+    Number.isFinite(pickLine) &&
+    Number.isFinite(closingLine) &&
+    pickLine === closingLine
+  );
 }
 
 /** How the closing price in this result was made, in the words the database allows. */

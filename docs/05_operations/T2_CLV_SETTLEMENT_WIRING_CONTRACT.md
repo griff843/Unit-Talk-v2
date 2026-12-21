@@ -139,8 +139,9 @@ The `repositories` signature for `recordGradedSettlement` already includes `even
 ### settlement-service tests (≥4)
 
 1. `recordGradedSettlement` — pick with matching closing line → `payload.clvRaw` populated (number)
-2. `recordGradedSettlement` — pick with matching closing line → `payload.beatsClosingLine` is `true` when pick implied > closing implied
-3. `recordGradedSettlement` — pick with matching closing line → `payload.beatsClosingLine` is `false` when pick implied < closing implied
+2. `recordGradedSettlement` — pick with matching closing line → `payload.beatsClosingLine` is `true` when the closing fair probability of the pick's side is greater than the pick's implied probability (`clvRaw = closingFair − pickImplied > 0`: the pick was taken at a better price than the close). Corrected by WORK-2026121563; before it the inequality was reversed.
+3. `recordGradedSettlement` — pick with matching closing line → `payload.beatsClosingLine` is `false` when the closing fair probability is less than or equal to the pick's implied probability
+3a. (WORK-2026121563) An over/under close at a line other than the pick's own line, or with either line missing, is not the pick's close: CLV is not computed and the status is `closing_line_mismatch`. Moneylines have no line and are not compared.
 4. `recordGradedSettlement` — pick with no matching closing line → `clvRaw` absent from payload (graceful null case)
 
 **Note:** These require seeding `InMemoryProviderOfferRepository` with a closing line. Look at `clv-service.test.ts` for the seeding pattern — it already seeds provider offers for unit tests.

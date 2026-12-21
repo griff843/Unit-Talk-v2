@@ -1670,8 +1670,10 @@ test('recordGradedSettlement writes clvRaw and clvPercent as top-level payload k
 });
 
 test('recordGradedSettlement writes beatsClosingLine true when the pick beats the closing line', async () => {
+  // WORK-2026121563: Over 24.5 at +150 implies 0.4. The close (+110/-130) is fair at 0.4573 for
+  // the over, so the pick was taken at a better price than the market closed at.
   const { repositories, pickId, eventName } = await createPostedPickFixture({
-    odds: -105,
+    odds: 150,
   });
   const { participant, event } = await attachPlayerEventContext(
     repositories,
@@ -1711,8 +1713,9 @@ test('recordGradedSettlement writes beatsClosingLine true when the pick beats th
 });
 
 test('recordGradedSettlement writes beatsClosingLine false when the pick misses the closing line', async () => {
+  // WORK-2026121563: Over 24.5 at -105 implies 0.5122, more than the close's fair 0.4573.
   const { repositories, pickId, eventName } = await createPostedPickFixture({
-    odds: 150,
+    odds: -105,
   });
   const { participant, event } = await attachPlayerEventContext(
     repositories,
