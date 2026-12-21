@@ -11,4 +11,4 @@ The production monitor compares fresh worker heartbeats with a reviewed official
 ## SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #1996

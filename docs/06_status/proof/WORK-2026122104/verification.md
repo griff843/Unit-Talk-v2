@@ -35,7 +35,7 @@ exit 38, 39
 
 ## Verification
 
-Static verification, including lint, type-check, build and tests, passed at 4a96a8fc4. Full pnpm verify exited 1 at ci:assert-staging because the local fixture points to loopback. No writable live proof ran. M19 remains open. Desktop observation was gpt-6.3-astra / medium, declared codex-sol-medium (gpt-6.1-sol / medium). Routing reconciliation is pending.
+Static verification, including lint, type-check, build and tests, passed at 4a96a8fc4b6958cec1dd6393f0e107fb6c72abaa. Full pnpm verify exited 1 at ci:assert-staging because the local fixture points to loopback. No writable live proof ran. M19 remains open. Desktop observation was gpt-6.3-astra / medium, declared codex-sol-medium (gpt-6.1-sol / medium). Routing reconciliation is pending.
 
 ```text
 pnpm verify
@@ -70,4 +70,4 @@ Claude PM confirmed the provisional ID was taken by #1994. The approved order SH
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #1996
