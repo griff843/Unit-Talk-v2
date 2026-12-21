@@ -1,15 +1,15 @@
 {
   "schema_version": 2,
-  "generated_at": "2026-12-20T21:18:06.467Z",
+  "generated_at": "2026-12-21T04:50:20.310Z",
   "observation_window": {
-    "started_at": "2026-12-20T21:17:55.515Z",
-    "completed_at": "2026-12-20T21:18:06.467Z"
+    "started_at": "2026-12-21T04:50:12.013Z",
+    "completed_at": "2026-12-21T04:50:20.310Z"
   },
   "generator": {
     "script": "scripts/ops/readiness-refresh.ts",
     "generator_version": "1.2.0",
-    "git_head_sha": "a2d7c04964a17f968759fcdaa0da06339d9ad4bd",
-    "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50681134527"
+    "git_head_sha": "d742c0ede6579d329200e419843e9a605d378eed",
+    "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50730796421"
   },
   "freshness": {
     "max_age_hours": 24,
@@ -20,7 +20,7 @@
     "expected_production_project_ref": "zfzdnfwdarxucxtaojxm",
     "production_target_confirmed": true
   },
-  "main_sha": "a2d7c04964a17f968759fcdaa0da06339d9ad4bd",
+  "main_sha": "d742c0ede6579d329200e419843e9a605d378eed",
   "deployed_sha": "8d16020d0470d1747f03abb0c476bb12ac9ccbf3",
   "verdict": "RED",
   "observability": "degraded",
@@ -35,17 +35,17 @@
         "query": "latest successful run of deploy.yml on main (head_sha) vs commits/main (sha); compare base...head for commit distance"
       },
       "status": "fail",
-      "observed_at": "2026-12-20T21:17:55.515Z",
-      "evidence": "Last successful deploy (https://github.com/griff843/Unit-Talk-v2/actions/runs/50380898019, 2026-12-18T20:51:28Z, 48.4h ago) shipped 8d16020d0470d1747f03abb0c476bb12ac9ccbf3; main HEAD is a2d7c04964a17f968759fcdaa0da06339d9ad4bd, 26 commits ahead.",
+      "observed_at": "2026-12-21T04:50:12.013Z",
+      "evidence": "Last successful deploy (https://github.com/griff843/Unit-Talk-v2/actions/runs/50380898019, 2026-12-18T20:51:28Z, 56h ago) shipped 8d16020d0470d1747f03abb0c476bb12ac9ccbf3; main HEAD is d742c0ede6579d329200e419843e9a605d378eed, 27 commits ahead.",
       "measured": {
-        "main_sha": "a2d7c04964a17f968759fcdaa0da06339d9ad4bd",
-        "main_tip_sha": "a2d7c04964a17f968759fcdaa0da06339d9ad4bd",
+        "main_sha": "d742c0ede6579d329200e419843e9a605d378eed",
+        "main_tip_sha": "d742c0ede6579d329200e419843e9a605d378eed",
         "skipped_ledger_commits": [],
         "deployed_sha": "8d16020d0470d1747f03abb0c476bb12ac9ccbf3",
         "deploy_run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50380898019",
         "deploy_run_completed_at": "2026-12-18T20:51:28Z",
-        "deploy_age_hours": 48.4,
-        "commits_ahead": 26
+        "deploy_age_hours": 56,
+        "commits_ahead": 27
       },
       "unreadable_reason": null
     },
@@ -59,14 +59,14 @@
         "query": "system_runs where run_type='ingestor.cycle' order by started_at desc limit 1; provider_cycle_status where stage_status='merged' order by updated_at desc limit 1; game_results order by created_at desc limit 1"
       },
       "status": "fail",
-      "observed_at": "2026-12-20T21:17:55.515Z",
-      "evidence": "latest ingestor.cycle started 2026-06-30T12:55:01.189873+00:00 (249623m old, threshold 30m); latest ingestor.cycle status is \"failed\"; latest merged provider cycle updated 2026-06-30T12:24:44.890623+00:00 (249653m old, threshold 30m). Latest game_results row: 2026-06-30T07:27:28.089891+00:00. Read-only observation; no restart or mutation performed.",
+      "observed_at": "2026-12-21T04:50:12.013Z",
+      "evidence": "latest ingestor.cycle started 2026-06-30T12:55:01.189873+00:00 (250075m old, threshold 30m); latest ingestor.cycle status is \"failed\"; latest merged provider cycle updated 2026-06-30T12:24:44.890623+00:00 (250105m old, threshold 30m). Latest game_results row: 2026-06-30T07:27:28.089891+00:00. Read-only observation; no restart or mutation performed.",
       "measured": {
         "latest_cycle_started_at": "2026-06-30T12:55:01.189873+00:00",
         "latest_cycle_status": "failed",
-        "latest_cycle_age_minutes": 249623,
+        "latest_cycle_age_minutes": 250075,
         "latest_merged_cycle_at": "2026-06-30T12:24:44.890623+00:00",
-        "latest_merged_cycle_age_minutes": 249653,
+        "latest_merged_cycle_age_minutes": 250105,
         "latest_game_result_at": "2026-06-30T07:27:28.089891+00:00"
       },
       "unreadable_reason": null
@@ -81,12 +81,12 @@
         "query": "system_runs where run_type='grading.run' and status!='running' order by started_at desc limit 1; inspect details.outcome_class and details.input_freshness"
       },
       "status": "fail",
-      "observed_at": "2026-12-20T21:17:55.515Z",
+      "observed_at": "2026-12-21T04:50:12.013Z",
       "evidence": "latest grading.run reports degraded_stale_input. This is grading outcome/input health; cron recency alone cannot satisfy it.",
       "measured": {
         "run_status": "failed",
-        "started_at": "2026-12-20T21:14:15.271729+00:00",
-        "finished_at": "2026-12-20T21:14:17.188167+00:00",
+        "started_at": "2026-12-21T04:48:16.731161+00:00",
+        "finished_at": "2026-12-21T04:48:18.463484+00:00",
         "outcome_class": "degraded_stale_input",
         "rows_scanned": 3,
         "gradeable_rows": 0,
@@ -99,7 +99,7 @@
         "error_count": 0,
         "newest_game_result_sourced_at": "2026-06-30T07:21:43.163+00:00",
         "input_freshness_status": "stale",
-        "input_freshness_age_ms": 14997153908,
+        "input_freshness_age_ms": 15024395207,
         "input_freshness_threshold_hours": 6
       },
       "unreadable_reason": null
@@ -114,10 +114,10 @@
         "query": "system_runs where run_type='worker.heartbeat' order by started_at desc limit 1; select target from distribution_outbox where status='processing' and updated_at < now-5m, partitioned by isGovernedDeliveryTarget(target); count distribution_outbox where status='pending' and attempt_count>0 and updated_at < now-30m; count distribution_outbox where status in ('pending','processing')"
       },
       "status": "pass",
-      "observed_at": "2026-12-20T21:17:55.515Z",
-      "evidence": "Queue buckets per docs/05_operations/QUEUE_READINESS_SEMANTICS.md v1.2: pending=0, processing=32, stale_unknown=32 (claimable=0, unclaimable=32 on utv2-1497-canary-2d4eb56e, utv2-1497-canary-3a2ca3ff, utv2-1497-canary-adb6af4f, utv2-1497-canary-c0aae7fd), attempted-and-stuck=0. worker.heartbeat 2026-12-20T21:17:56.632389+00:00 (0m, status succeeded). No stuck rows.",
+      "observed_at": "2026-12-21T04:50:12.013Z",
+      "evidence": "Queue buckets per docs/05_operations/QUEUE_READINESS_SEMANTICS.md v1.2: pending=0, processing=32, stale_unknown=32 (claimable=0, unclaimable=32 on utv2-1497-canary-2d4eb56e, utv2-1497-canary-3a2ca3ff, utv2-1497-canary-adb6af4f, utv2-1497-canary-c0aae7fd), attempted-and-stuck=0. worker.heartbeat 2026-12-21T04:50:13.584437+00:00 (0m, status succeeded). No stuck rows.",
       "measured": {
-        "heartbeat_started_at": "2026-12-20T21:17:56.632389+00:00",
+        "heartbeat_started_at": "2026-12-21T04:50:13.584437+00:00",
         "heartbeat_status": "succeeded",
         "heartbeat_age_minutes": 0,
         "pending_count": 0,
@@ -145,7 +145,7 @@
         "query": "count distribution_outbox where status='dead_letter'; select attempt_count, last_error from distribution_outbox where status='dead_letter', bucketed by classifyDeadLetter(last_error) x attempt_count>0"
       },
       "status": "pass",
-      "observed_at": "2026-12-20T21:17:55.515Z",
+      "observed_at": "2026-12-21T04:50:12.013Z",
       "evidence": "0 dead_letter rows: 0 bucket:governance_hold (recognised disposition, any attempt_count) + 0 bucket:unattempted_unclassified (attempt_count=0, no recorded reason) + 0 bucket:true_failure (attempt_count>0 and no recognised reason). Only true delivery failures fail readiness under docs/05_operations/QUEUE_READINESS_SEMANTICS.md v1.2.",
       "measured": {
         "dead_letter_total": 0,
@@ -165,13 +165,13 @@
         "query": "latest completed run of db-health-tripwire.yml (conclusion, completed_at, failed steps)"
       },
       "status": "fail",
-      "observed_at": "2026-12-20T21:17:55.515Z",
-      "evidence": "db-health-tripwire.yml run https://github.com/griff843/Unit-Talk-v2/actions/runs/50678456936 executed its checks and failed only at \"Report DB health verdict\" at 2026-12-20T20:52:55Z (0.4h ago): at least one tripwire fired. The run's receipt artifact names the checks.",
+      "observed_at": "2026-12-21T04:50:12.013Z",
+      "evidence": "db-health-tripwire.yml run https://github.com/griff843/Unit-Talk-v2/actions/runs/50717875030 executed its checks and failed only at \"Report DB health verdict\" at 2026-12-21T02:58:59Z (1.9h ago): at least one tripwire fired. The run's receipt artifact names the checks.",
       "measured": {
-        "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50678456936",
+        "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50717875030",
         "conclusion": "failure",
-        "completed_at": "2026-12-20T20:52:55Z",
-        "age_hours": 0.4,
+        "completed_at": "2026-12-21T02:58:59Z",
+        "age_hours": 1.9,
         "failed_steps": [
           "Report DB health verdict"
         ]
@@ -187,11 +187,19 @@
         "source": "github:actions/runs/ci.yml",
         "query": "latest completed run of ci.yml on main (head_sha, conclusion) vs commits/main"
       },
-      "status": "unknown",
-      "observed_at": "2026-12-20T21:17:55.515Z",
-      "evidence": "UNREADABLE at 2026-12-20T21:17:55.515Z: latest ci.yml run on main is in_progress. Not scored as passing.",
-      "measured": null,
-      "unreadable_reason": "latest ci.yml run on main is in_progress"
+      "status": "pass",
+      "observed_at": "2026-12-21T04:50:12.013Z",
+      "evidence": "ci.yml run https://github.com/griff843/Unit-Talk-v2/actions/runs/50681340246 on d742c0ede6579d329200e419843e9a605d378eed concluded \"success\" at 2026-12-20T21:27:51Z (7.4h ago). That commit is main HEAD.",
+      "measured": {
+        "main_sha": "d742c0ede6579d329200e419843e9a605d378eed",
+        "main_tip_sha": "d742c0ede6579d329200e419843e9a605d378eed",
+        "skipped_ledger_commits": [],
+        "run_head_sha": "d742c0ede6579d329200e419843e9a605d378eed",
+        "conclusion": "success",
+        "completed_at": "2026-12-20T21:27:51Z",
+        "on_main_head": true
+      },
+      "unreadable_reason": null
     },
     {
       "id": "scheduled_observer_health",
@@ -203,16 +211,16 @@
         "query": "latest run of each of: ingestor-staleness-alert.yml, grading-staleness-check.yml, pipeline-health-monitor.yml, db-health-tripwire.yml, reconcile-stale-lanes.yml"
       },
       "status": "fail",
-      "observed_at": "2026-12-20T21:17:55.515Z",
+      "observed_at": "2026-12-21T04:50:12.013Z",
       "evidence": "Observer problems (these are observer failures, not by themselves product failures): ingestor-staleness-alert.yml concluded \"failure\" (failed step: Check ingestion and alert-system freshness); grading-staleness-check.yml concluded \"failure\" (failed step: Check grading staleness); pipeline-health-monitor.yml concluded \"failure\" (failed step: Generate pipeline health report); db-health-tripwire.yml concluded \"failure\" (failed step: Report DB health verdict).",
       "measured": {
         "observers": [
           {
             "workflow": "ingestor-staleness-alert.yml",
             "conclusion": "failure",
-            "completed_at": "2026-12-20T18:12:19Z",
-            "age_hours": 3.1,
-            "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50661358470",
+            "completed_at": "2026-12-21T00:43:19Z",
+            "age_hours": 4.1,
+            "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50702608813",
             "failed_steps": [
               "Check ingestion and alert-system freshness"
             ]
@@ -221,7 +229,7 @@
             "workflow": "grading-staleness-check.yml",
             "conclusion": "failure",
             "completed_at": "2026-12-20T11:46:47Z",
-            "age_hours": 9.5,
+            "age_hours": 17.1,
             "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50620930724",
             "failed_steps": [
               "Check grading staleness"
@@ -231,7 +239,7 @@
             "workflow": "pipeline-health-monitor.yml",
             "conclusion": "failure",
             "completed_at": "2026-12-20T15:36:50Z",
-            "age_hours": 5.7,
+            "age_hours": 13.2,
             "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50644801728",
             "failed_steps": [
               "Generate pipeline health report"
@@ -240,9 +248,9 @@
           {
             "workflow": "db-health-tripwire.yml",
             "conclusion": "failure",
-            "completed_at": "2026-12-20T20:52:55Z",
-            "age_hours": 0.4,
-            "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50678456936",
+            "completed_at": "2026-12-21T02:58:59Z",
+            "age_hours": 1.9,
+            "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50717875030",
             "failed_steps": [
               "Report DB health verdict"
             ]
@@ -250,9 +258,9 @@
           {
             "workflow": "reconcile-stale-lanes.yml",
             "conclusion": "success",
-            "completed_at": "2026-12-20T20:49:48Z",
-            "age_hours": 0.5,
-            "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50678148672",
+            "completed_at": "2026-12-21T02:50:35Z",
+            "age_hours": 2,
+            "run_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50716969779",
             "failed_steps": []
           }
         ]
@@ -269,11 +277,11 @@
         "query": "manifests with status=done and closed_at within 30d; verification.md must contain a merge SHA"
       },
       "status": "pass",
-      "observed_at": "2026-12-20T21:17:55.515Z",
-      "evidence": "93/93 lanes closed in the window carry a merge-SHA binding in verification.md.",
+      "observed_at": "2026-12-21T04:50:12.013Z",
+      "evidence": "94/94 lanes closed in the window carry a merge-SHA binding in verification.md.",
       "measured": {
-        "considered": 93,
-        "bound": 93,
+        "considered": 94,
+        "bound": 94,
         "unbound": []
       },
       "unreadable_reason": null
@@ -288,8 +296,8 @@
         "query": "no mechanical convergence measurement exists; constitution:check proves artifact preservation and structure only"
       },
       "status": "unknown",
-      "observed_at": "2026-12-20T21:17:55.515Z",
-      "evidence": "UNREADABLE at 2026-12-20T21:17:55.515Z: convergence percentage has no generator in this repo — previous ledgers carried a hand-entered \"~68%\", which this generator refuses to reproduce as a measurement. Not scored as passing.",
+      "observed_at": "2026-12-21T04:50:12.013Z",
+      "evidence": "UNREADABLE at 2026-12-21T04:50:12.013Z: convergence percentage has no generator in this repo — previous ledgers carried a hand-entered \"~68%\", which this generator refuses to reproduce as a measurement. Not scored as passing.",
       "measured": null,
       "unreadable_reason": "convergence percentage has no generator in this repo — previous ledgers carried a hand-entered \"~68%\", which this generator refuses to reproduce as a measurement"
     }
@@ -301,10 +309,9 @@
     "db_tripwires"
   ],
   "unreadable": [
-    "pnpm_verify",
     "constitution_convergence"
   ],
-  "open_gap_count": 7,
+  "open_gap_count": 6,
   "queue_semantics_version": "1.2",
   "queue_semantics_doc": "docs/05_operations/QUEUE_READINESS_SEMANTICS.md"
 }
