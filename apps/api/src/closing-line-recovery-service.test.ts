@@ -693,3 +693,42 @@ test('a game that first appears in a finished day is counted by the next rebuild
   const day = await closingPrices.readDay('2026-04-10');
   assert.deepEqual([day?.finished, day?.games], [true, 1]);
 });
+
+for (const failing of ['setHistoryMarks', 'setUniverseCloses'] as const) {
+  test(`a corrected start outside the recovery window is tried again when ${failing} fails, then left alone`, async () => {
+    const game = eventRow('e1', 'g1', iso(START));
+    const { offers, closingPrices, universe } = setup([game]);
+    await universe.upsertMarketUniverse([universeRow('g1')]);
+    const CORRECTED = START + 2 * DAYS;
+    await offers.upsertBatch([offer({ event: 'g1', at: CORRECTED - 5 * MIN, line: 224.5 })]);
+    await runClosingLineRecovery({ closingPrices }, { now: at(START + MIN) });
+    game.metadata = { starts_at: iso(START + 21 * DAYS) };
+    await runClosingLineRecovery({ closingPrices }, { now: at(START + 3 * DAYS) });
+    assert.deepEqual((await closingPrices.readSavedStarts('e1'))?.starts, [], 'no saved start is left');
+
+    game.metadata = { starts_at: iso(CORRECTED) };
+    const t1 = START + 3 * DAYS + 5 * MIN;
+    const broken = new Proxy(closingPrices, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver) as (...a: unknown[]) => unknown;
+        if (prop === failing) {
+          return () => {
+            throw new Error('statement timeout');
+          };
+        }
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const first = await runClosingLineRecovery({ closingPrices: broken }, { now: at(t1) });
+    assert.equal(first.gamesFailed, 1);
+    assert.equal(universe.allRows()[0]?.closing_line, null);
+
+    await runClosingLineRecovery({ closingPrices }, { now: at(t1 + 5 * MIN) });
+    assert.deepEqual(await marked(closingPrices), [offer({ event: 'g1', at: CORRECTED - 5 * MIN }).idempotencyKey]);
+    assert.equal(universe.allRows()[0]?.closing_line, 224.5);
+
+    const { repo, writes } = counted(closingPrices);
+    await runClosingLineRecovery({ closingPrices: repo }, { now: at(t1 + 10 * MIN) });
+    assert.deepEqual(writes, [], 'once applied, later runs write nothing');
+  });
+}
