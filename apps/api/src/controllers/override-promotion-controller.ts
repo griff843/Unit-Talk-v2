@@ -2,9 +2,14 @@ import { isHumanCapperDeliveryAuthorized } from '@unit-talk/contracts';
 import type { RepositoryBundle } from '@unit-talk/db';
 import type { ApiResponse } from '../http.js';
 import { successResponse, errorResponse } from '../http.js';
-import { applyPromotionOverride } from '../promotion-service.js';
+import {
+  applyPromotionOverride,
+  PromotionOverrideNotStorableError,
+  storedPromotionOverrideAction,
+} from '../promotion-service.js';
 
 const VALID_TARGETS = ['best-bets', 'trader-insights', 'exclusive-insights'];
+type OverrideTarget = 'best-bets' | 'trader-insights' | 'exclusive-insights';
 
 export interface OverridePromotionRequest {
   action: 'force_promote' | 'suppress';
@@ -41,7 +46,7 @@ export async function overridePromotionController(
   if (payload.action !== 'force_promote' && payload.action !== 'suppress') {
     return errorResponse(400, 'INVALID_ACTION', 'action must be force_promote or suppress');
   }
-  if (payload.action === 'force_promote' && payload.target && !VALID_TARGETS.includes(payload.target)) {
+  if (payload.target !== undefined && !VALID_TARGETS.includes(payload.target)) {
     return errorResponse(400, 'INVALID_TARGET', `target must be one of: ${VALID_TARGETS.join(', ')}`);
   }
 
@@ -72,12 +77,37 @@ export async function overridePromotionController(
   const previousStatus = pick.promotion_status;
   const previousTarget = pick.promotion_target;
 
+  // WORK-2026122106 repair: a suppress acts on the board the pick is on. With no
+  // target it takes the pick's current board (best-bets when it has none); a
+  // target naming another board is refused, because the evaluation would clear
+  // the pick's real board while the history row named a different one.
+  // force_promote keeps its existing best-bets default.
+  const target = (payload.target ??
+    (payload.action === 'suppress' ? previousTarget : null) ??
+    'best-bets') as OverrideTarget;
+  if (payload.action === 'suppress' && previousTarget && previousTarget !== target) {
+    return errorResponse(
+      409,
+      'OVERRIDE_TARGET_MISMATCH',
+      `Pick is on '${previousTarget}', not '${target}'; suppress names the board the pick is on`,
+    );
+  }
+  // Refuse, before any write, an override the history table cannot record.
+  try {
+    storedPromotionOverrideAction(payload.action, target);
+  } catch (error) {
+    if (error instanceof PromotionOverrideNotStorableError) {
+      return errorResponse(422, error.code, error.message);
+    }
+    throw error;
+  }
+
   await applyPromotionOverride({
     pickId,
     actor: payload.actor.trim(),
     action: payload.action,
     reason: payload.reason.trim(),
-    target: payload.target as 'best-bets' | 'trader-insights' | 'exclusive-insights' | undefined,
+    target,
   }, repositories.picks, repositories.audit);
 
   const updated = await repositories.picks.findPickById(pickId);
@@ -92,6 +122,7 @@ export async function overridePromotionController(
       reason: payload.reason.trim(),
       overrideAction: payload.action,
       target: payload.target ?? null,
+      resolvedTarget: target,
       before: { status: previousStatus, target: previousTarget },
       after: { status: updated?.promotion_status, target: updated?.promotion_target },
     },

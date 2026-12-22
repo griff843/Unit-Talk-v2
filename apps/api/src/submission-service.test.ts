@@ -11,6 +11,7 @@ import {
 } from '@unit-talk/domain';
 import { handleSubmitPick } from './handlers/index.js';
 import { applyPromotionOverride, checkExposureGate, PromotionOverrideNotStorableError } from './promotion-service.js';
+import { overridePromotionController } from './controllers/override-promotion-controller.js';
 import { recordDistributionReceipt } from './distribution-receipt-service.js';
 import { enqueueDistributionWork, isGovernanceBrakeSource } from './distribution-service.js';
 import {
@@ -1628,6 +1629,75 @@ test('an override with no recordable value is refused before the pick, history o
       `${action} on ${target}`,
     );
     assert.deepEqual(overrideSnapshot(repositories, pick.id), before, `${action} on ${target}`);
+  }
+});
+
+async function boardCandidateOn(target: 'best-bets' | 'trader-insights' | 'exclusive-insights' | null) {
+  const repositories = createInMemoryRepositoryBundle();
+  const pick = await submitBoardCandidate(repositories);
+  if (target) {
+    const placed = await overridePromotionController(
+      pick.id,
+      { action: 'force_promote', target, reason: 'place on board', actor: 'operator' },
+      repositories,
+    );
+    assert.equal(placed.status, 200, JSON.stringify(placed.body));
+  }
+  return { repositories, pick };
+}
+
+test('controller suppress with no target acts on the board the pick is on and records that board', async () => {
+  for (const board of ['best-bets', 'trader-insights'] as const) {
+    const { repositories, pick } = await boardCandidateOn(board);
+    assert.equal((await repositories.picks.findPickById(pick.id))?.promotion_target, board);
+    const before = overrideSnapshot(repositories, pick.id);
+
+    const response = await overridePromotionController(
+      pick.id,
+      { action: 'suppress', reason: 'operator pulled it', actor: 'operator' },
+      repositories,
+    );
+
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const history = (repositories.picks as unknown as {
+      promotionHistory: Array<{ pick_id: string; target: string; override_action: string | null }>;
+    }).promotionHistory.filter((row) => row.pick_id === pick.id);
+    const written = history.slice(before.history);
+    assert.equal(written.length, 1, board);
+    assert.equal(written[0]?.target, board);
+    assert.equal(
+      written[0]?.override_action,
+      board === 'best-bets' ? 'suppress_from_best_bets' : 'suppress_from_trader_insights',
+    );
+    assert.equal((await repositories.picks.findPickById(pick.id))?.promotion_target, null);
+    const audit = (repositories.audit as unknown as { records: Array<{ action: string; payload: Record<string, unknown> }> })
+      .records.slice(before.audit);
+    assert.deepEqual(audit.map((row) => row.action), ['promotion.suppress', 'promotion.override.suppress']);
+    assert.equal(audit[1]?.payload['resolvedTarget'], board);
+  }
+});
+
+test('controller refuses an unsupported, mismatched or unrecordable override with a clear response and no writes', async () => {
+  const cases = [
+    { on: 'exclusive-insights', target: undefined, status: 422, code: 'OVERRIDE_NOT_STORABLE' },
+    { on: null, target: 'exclusive-insights', status: 422, code: 'OVERRIDE_NOT_STORABLE' },
+    { on: 'trader-insights', target: 'best-bets', status: 409, code: 'OVERRIDE_TARGET_MISMATCH' },
+    { on: 'best-bets', target: 'trader-insights', status: 409, code: 'OVERRIDE_TARGET_MISMATCH' },
+    { on: null, target: 'not-a-board', status: 400, code: 'INVALID_TARGET' },
+  ] as const;
+  for (const c of cases) {
+    const label = `suppress ${c.target ?? '(no target)'} on ${c.on ?? '(no board)'}`;
+    const { repositories, pick } = await boardCandidateOn(c.on);
+    const before = overrideSnapshot(repositories, pick.id);
+    const response = await overridePromotionController(
+      pick.id,
+      { action: 'suppress', reason: 'operator', actor: 'operator', ...(c.target ? { target: c.target } : {}) },
+      repositories,
+    );
+    assert.equal(response.status, c.status, label);
+    assert.ok(!response.body.ok, label);
+    if (!response.body.ok) assert.equal(response.body.error.code, c.code, label);
+    assert.deepEqual(overrideSnapshot(repositories, pick.id), before, label);
   }
 });
 
