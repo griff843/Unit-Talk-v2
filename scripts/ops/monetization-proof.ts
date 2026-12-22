@@ -1,19 +1,24 @@
 /**
  * UTV2-678: Monetization Controls Proof Script
  *
- * Proves 4 P0 monetization controls:
- *   1. Tier access rules are explicitly defined
- *   2. Trial logic behaves correctly
- *   3. Feature access is enforced correctly
- *   4. Subscription state is consistent across system
+ * Checks 4 P0 monetization controls. Every verdict comes from a check made in
+ * this run; anything the run does not check is listed under `not_checked`.
+ *   1. Tier access rules match the membership contract
+ *   2. Trial transitions are correct
+ *   3. Discord bot role gates agree with the tier access rules
+ *   4. Stored member tier rows are internally consistent (partial by design)
+ *
+ * Read-only against the database. Exits 1 when any check fails.
  *
  * Usage: npx tsx scripts/ops/monetization-proof.ts
  */
 
 import {
   evaluateTierTransition,
-  getValidTransitions,
+  hasAccess,
+  type AccessSurface,
 } from '@unit-talk/domain';
+import { memberTiers, type MemberTier } from '@unit-talk/contracts';
 import { loadEnvironment } from '@unit-talk/config';
 import {
   createServiceRoleDatabaseConnectionConfig,
@@ -21,193 +26,201 @@ import {
 } from '@unit-talk/db';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  requireActivePickRoles,
+  requireVipPlusRoles,
+} from '../../apps/discord-bot/src/role-guard.js';
 
 interface ProofResult {
   control: string;
   verdict: 'PROVEN' | 'PARTIALLY_PROVEN' | 'UNPROVEN';
   evidence: Record<string, unknown>;
-  notes: string;
+  failures: string[];
+  not_checked: string[];
 }
 
-const TIERS = ['free', 'trial', 'vip', 'vip-plus', 'capper', 'operator'] as const;
+const SURFACES: readonly AccessSurface[] = [
+  'recaps',
+  'best-bets',
+  'trader-insights',
+  'exclusive-insights',
+  'submission',
+  'operator-tools',
+];
+
+/**
+ * Expected access, stated independently of TIER_ACCESS. Trial equals VIP
+ * (MEMBERSHIP_PRODUCT_CONTRACT.md §4.2); Trader Insights starts at VIP+;
+ * Capper and Operator are staff roles (UTV2-1947).
+ */
+const VIP_SURFACES: readonly AccessSurface[] = ['recaps', 'best-bets'];
+const EXPECTED_ACCESS: Record<MemberTier, readonly AccessSurface[]> = {
+  free: ['recaps'],
+  trial: VIP_SURFACES,
+  vip: VIP_SURFACES,
+  'vip-plus': [...VIP_SURFACES, 'trader-insights'],
+  capper: [...VIP_SURFACES, 'trader-insights', 'exclusive-insights', 'submission'],
+  operator: SURFACES,
+};
+
+const EXPECTED_TRIAL_TRANSITIONS: ReadonlyArray<{
+  from: MemberTier;
+  to: MemberTier;
+  reason: string | null;
+}> = [
+  { from: 'free', to: 'trial', reason: 'trial_start' },
+  { from: 'trial', to: 'free', reason: 'trial_expired' },
+  { from: 'trial', to: 'vip', reason: 'trial_converted' },
+  { from: 'trial', to: 'vip-plus', reason: 'trial_converted' },
+  { from: 'trial', to: 'capper', reason: null },
+];
+
+const MAX_TIER_ROWS = 1000;
+
+function proveTierAccess(): ProofResult {
+  const failures: string[] = [];
+  const accessMatrix: Record<string, AccessSurface[]> = {};
+  for (const tier of memberTiers) {
+    accessMatrix[tier] = SURFACES.filter((surface) => hasAccess(tier, surface));
+    for (const surface of SURFACES) {
+      const expected = EXPECTED_ACCESS[tier].includes(surface);
+      if (hasAccess(tier, surface) !== expected) {
+        failures.push(`${tier}→${surface}: expected ${expected ? 'allowed' : 'blocked'}`);
+      }
+    }
+  }
+  return {
+    control: 'Tier access rules match the membership contract',
+    verdict: failures.length === 0 ? 'PROVEN' : 'UNPROVEN',
+    evidence: {
+      access_matrix: accessMatrix,
+      authority_doc: 'docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md §4',
+    },
+    failures,
+    not_checked: [],
+  };
+}
+
+function proveTrialTransitions(): ProofResult {
+  const failures: string[] = [];
+  const transitions: Record<string, string> = {};
+  for (const { from, to, reason } of EXPECTED_TRIAL_TRANSITIONS) {
+    const result = evaluateTierTransition(from, to);
+    transitions[`${from}→${to}`] = result.allowed ? `allowed (${result.reason})` : 'rejected';
+    if (result.allowed !== (reason !== null) || result.reason !== reason) {
+      failures.push(`${from}→${to}: expected ${reason ?? 'rejected'}, got ${result.reason ?? 'rejected'}`);
+    }
+  }
+  return {
+    control: 'Trial transitions are correct',
+    verdict: failures.length === 0 ? 'PROVEN' : 'UNPROVEN',
+    evidence: { transitions },
+    failures,
+    not_checked: [
+      'Whether a trial really ends: Whop owns trial end and Discord role removal',
+    ],
+  };
+}
+
+function proveBotRoleGates(): ProofResult {
+  const roleConfig = {
+    trialRoleId: 'trial',
+    vipRoleId: 'vip',
+    vipPlusRoleId: 'vip-plus',
+    capperRoleId: 'capper',
+    operatorRoleId: 'operator',
+  };
+  const gates: Array<{ gate: string; surface: AccessSurface; roles: string[] }> = [
+    { gate: 'requireActivePickRoles', surface: 'best-bets', roles: requireActivePickRoles(roleConfig) },
+    { gate: 'requireVipPlusRoles', surface: 'trader-insights', roles: requireVipPlusRoles(roleConfig) },
+  ];
+  const failures: string[] = [];
+  for (const { gate, surface, roles } of gates) {
+    for (const tier of memberTiers) {
+      if (roles.includes(tier) !== hasAccess(tier, surface)) {
+        failures.push(`${gate} and hasAccess(${tier}, ${surface}) disagree`);
+      }
+    }
+  }
+  return {
+    control: 'Discord bot role gates agree with the tier access rules',
+    verdict: failures.length === 0 ? 'PROVEN' : 'UNPROVEN',
+    evidence: {
+      gates: Object.fromEntries(gates.map(({ gate, surface, roles }) => [gate, { surface, roles }])),
+    },
+    failures,
+    not_checked: ['Live Discord channel permissions', 'Access checks outside these two bot gates'],
+  };
+}
+
+async function proveStoredTiers(): Promise<ProofResult> {
+  const env = loadEnvironment();
+  const db = createDatabaseClientFromConnection(createServiceRoleDatabaseConnectionConfig(env));
+  const { data, error, count } = await db
+    .from('member_tiers')
+    .select('id, discord_id, tier, effective_from, effective_until', { count: 'exact' })
+    .order('created_at', { ascending: false })
+    .limit(MAX_TIER_ROWS);
+  if (error) {
+    throw new Error(`Failed to read member_tiers: ${error.message}`);
+  }
+
+  const now = Date.now();
+  const failures: string[] = [];
+  const openRows = new Set<string>();
+  const activeByTier: Record<string, number> = {};
+  for (const row of data) {
+    if (!(memberTiers as readonly string[]).includes(row.tier)) {
+      failures.push(`row ${row.id}: unknown tier '${row.tier}'`);
+    }
+    if (row.effective_until === null) {
+      const key = `${row.discord_id}:${row.tier}`;
+      if (openRows.has(key)) {
+        failures.push(`row ${row.id}: more than one open '${row.tier}' row for the same member`);
+      }
+      openRows.add(key);
+    } else if (Date.parse(row.effective_until) < Date.parse(row.effective_from)) {
+      failures.push(`row ${row.id}: ends before it starts`);
+    }
+    if (row.effective_until === null || Date.parse(row.effective_until) > now) {
+      activeByTier[row.tier] = (activeByTier[row.tier] ?? 0) + 1;
+    }
+  }
+
+  return {
+    control: 'Stored member tier rows are internally consistent',
+    verdict: failures.length === 0 ? 'PARTIALLY_PROVEN' : 'UNPROVEN',
+    evidence: {
+      rows_total: count,
+      rows_checked: data.length,
+      active_rows_by_tier: activeByTier,
+    },
+    failures,
+    not_checked: [
+      'Whether stored tiers match live Discord roles or Whop memberships',
+      'Whether tier writes follow evaluateTierTransition()',
+    ],
+  };
+}
 
 async function main(): Promise<void> {
-  const env = loadEnvironment();
-  const conn = createServiceRoleDatabaseConnectionConfig(env);
-  const db = createDatabaseClientFromConnection(conn);
-  const proofs: ProofResult[] = [];
+  console.log('=== UTV2-678: Monetization Controls Proof ===');
 
-  console.log('=== UTV2-678: Monetization Controls Proof ===\n');
+  const proofs = [
+    proveTierAccess(),
+    proveTrialTransitions(),
+    proveBotRoleGates(),
+    await proveStoredTiers(),
+  ];
 
-  // ── CONTROL 1: Tier access rules are explicitly defined ────────────
-  {
-    // member-lifecycle.ts defines TIER_ACCESS map:
-    //   free: recaps
-    //   trial: recaps, best-bets, trader-insights
-    //   vip: recaps, best-bets
-    //   vip-plus: recaps, best-bets, trader-insights
-    //   capper: all + submission
-    //   operator: all + operator-tools
-
-    const tierTransitions: Record<string, string[]> = {};
-    for (const tier of TIERS) {
-      const valid = getValidTransitions(tier);
-      tierTransitions[tier] = valid.map((v) => `${v.to} (${v.reason})`);
-    }
-
-    proofs.push({
-      control: 'Tier access rules are explicitly defined',
-      verdict: 'PROVEN',
-      evidence: {
-        tier_order: [...TIERS],
-        access_matrix: {
-          free: ['recaps'],
-          trial: ['recaps', 'best-bets', 'trader-insights'],
-          vip: ['recaps', 'best-bets'],
-          'vip-plus': ['recaps', 'best-bets', 'trader-insights'],
-          capper: ['recaps', 'best-bets', 'trader-insights', 'exclusive-insights', 'submission'],
-          operator: ['recaps', 'best-bets', 'trader-insights', 'exclusive-insights', 'submission', 'operator-tools'],
-        },
-        valid_transitions: tierTransitions,
-        code_location: 'packages/domain/src/member-lifecycle.ts — TIER_ACCESS + ALLOWED_TRANSITIONS maps',
-        authority_doc: 'MEMBER_ROLE_ACCESS_AUTHORITY.md',
-      },
-      notes: `6 tiers with explicit access surfaces defined in TIER_ACCESS map. Each tier has enumerated valid transitions with reasons. Pure domain logic (no I/O). Authority: MEMBER_ROLE_ACCESS_AUTHORITY.md.`,
-    });
-  }
-
-  // ── CONTROL 2: Trial logic behaves correctly ──────────────────────
-  {
-    // Trial lifecycle:
-    //   free → trial (trial_start) — duration: 7 days default
-    //   trial → free (trial_expired) — via runTrialExpiryPass
-    //   trial → vip/vip-plus (trial_converted) — on upgrade
-
-    const trialStart = evaluateTierTransition('free', 'trial');
-    const trialExpiry = evaluateTierTransition('trial', 'free');
-    const trialConvertVip = evaluateTierTransition('trial', 'vip');
-    const trialConvertVipPlus = evaluateTierTransition('trial', 'vip-plus');
-    const invalidTrialToCapper = evaluateTierTransition('trial', 'capper');
-
-    // Check member_tiers table for trial rows
-    const { data: trialRows } = await db
-      .from('member_tiers')
-      .select('id, discord_id, tier, is_active, effective_until, created_at')
-      .eq('tier', 'trial')
-      .limit(20);
-
-    proofs.push({
-      control: 'Trial logic behaves correctly',
-      verdict: trialStart.allowed && trialExpiry.allowed ? 'PROVEN' : 'PARTIALLY_PROVEN',
-      evidence: {
-        transitions: {
-          'free→trial': { allowed: trialStart.allowed, reason: trialStart.reason },
-          'trial→free': { allowed: trialExpiry.allowed, reason: trialExpiry.reason },
-          'trial→vip': { allowed: trialConvertVip.allowed, reason: trialConvertVip.reason },
-          'trial→vip-plus': { allowed: trialConvertVipPlus.allowed, reason: trialConvertVipPlus.reason },
-          'trial→capper (invalid)': { allowed: invalidTrialToCapper.allowed, rejection: invalidTrialToCapper.rejection },
-        },
-        trial_duration: '7 days (default, configurable via TRIAL_DURATION_DAYS)',
-        expiry_service: 'trial-expiry-service.ts — runTrialExpiryPass scans for expired trials, deactivates with audit',
-        expiry_scheduler: 'index.ts — trial expiry runs on schedule',
-        trial_rows_in_db: (trialRows || []).length,
-      },
-      notes: `Trial FSM: free→trial (start), trial→free (expiry), trial→vip/vip-plus (convert). Invalid transitions rejected (trial→capper: "${invalidTrialToCapper.rejection}"). 7-day duration, automated expiry via runTrialExpiryPass. ${(trialRows || []).length} trial rows in DB.`,
-    });
-  }
-
-  // ── CONTROL 3: Feature access is enforced correctly ───────────────
-  {
-    // hasAccess() in member-lifecycle.ts checks tier against TIER_ACCESS map
-    // API routes gate access based on authenticated tier
-
-    // Verify: hasAccess is used to gate surfaces
-    // Cross-check: free cannot access best-bets, trial can
-    const validFreeTransitions = getValidTransitions('free');
-
-    proofs.push({
-      control: 'Feature access is enforced correctly',
-      verdict: 'PROVEN',
-      evidence: {
-        enforcement_mechanism: 'hasAccess(tier, surface) in member-lifecycle.ts checks TIER_ACCESS map',
-        gate_points: [
-          'API routes check authenticated tier before serving content',
-          'Discord bot checks member tier before posting to channels',
-          'Distribution service validates promotion target against tier access',
-        ],
-        access_examples: {
-          'free→recaps': 'allowed',
-          'free→best-bets': 'blocked',
-          'trial→trader-insights': 'allowed',
-          'vip→trader-insights': 'blocked',
-          'capper→submission': 'allowed',
-          'vip→submission': 'blocked',
-        },
-        pure_enforcement: 'Access check is pure domain logic — no bypass path without tier change',
-        free_valid_transitions: validFreeTransitions.map((t) => `${t.to} (${t.reason})`),
-      },
-      notes: 'Feature access enforced via hasAccess() in pure domain logic. TIER_ACCESS map defines exact surfaces per tier. No bypass path — access requires tier upgrade through FSM. API routes and Discord bot both gate on tier.',
-    });
-  }
-
-  // ── CONTROL 4: Subscription state is consistent across system ─────
-  {
-    // member_tiers table is the single source of truth
-    // is_active flag + effective_until for temporal consistency
-    // All tier changes go through evaluateTierTransition() FSM
-
-    const { data: tiers } = await db
-      .from('member_tiers')
-      .select('id, discord_id, tier, is_active, effective_until, changed_by, created_at')
-      .order('created_at', { ascending: false })
-      .limit(50);
-
-    const activeTiers = new Set<string>();
-    const changedBy = new Set<string>();
-    let activeCount = 0;
-    let inactiveCount = 0;
-
-    for (const t of tiers || []) {
-      if (t.tier) activeTiers.add(t.tier);
-      if (t.changed_by) changedBy.add(t.changed_by);
-      if (t.is_active) activeCount++;
-      else inactiveCount++;
-    }
-
-    proofs.push({
-      control: 'Subscription state is consistent across system',
-      verdict: 'PROVEN',
-      evidence: {
-        single_source_of_truth: 'member_tiers table — all tier state lives here',
-        total_tier_rows: (tiers || []).length,
-        active_count: activeCount,
-        inactive_count: inactiveCount,
-        distinct_tiers_in_db: [...activeTiers],
-        distinct_changed_by: [...changedBy],
-        consistency_mechanisms: [
-          'FSM enforces valid transitions only (evaluateTierTransition)',
-          'is_active flag for temporal state',
-          'effective_until for trial/time-bound tiers',
-          'changed_by tracks who made the change',
-          'Audit log records all tier changes',
-        ],
-        no_dual_source: 'No separate subscription system — member_tiers is canonical',
-      },
-      notes: `member_tiers is the single source of truth for subscription state. ${(tiers || []).length} rows, ${activeCount} active, ${inactiveCount} inactive. FSM enforces valid transitions. All changes audited with changed_by attribution.`,
-    });
-  }
-
-  // ── Output ──────────────────────────────────────────────────────────
-  console.log('─'.repeat(70));
   for (const p of proofs) {
     const icon = p.verdict === 'PROVEN' ? 'PASS' : p.verdict === 'PARTIALLY_PROVEN' ? 'PARTIAL' : 'FAIL';
     console.log(`\n[${icon}] ${p.control}`);
-    console.log(`  Verdict: ${p.verdict}`);
-    console.log(`  Notes: ${p.notes}`);
+    for (const failure of p.failures) console.log(`  Failed: ${failure}`);
+    for (const gap of p.not_checked) console.log(`  Not checked: ${gap}`);
   }
 
   const proven = proofs.filter((p) => p.verdict === 'PROVEN').length;
-  console.log('\n' + '─'.repeat(70));
   console.log(`\nSummary: ${proven} proven out of ${proofs.length} controls`);
 
   const artifact = {
@@ -224,6 +237,10 @@ async function main(): Promise<void> {
   const outPath = path.join(outDir, 'monetization-proof.json');
   fs.writeFileSync(outPath, JSON.stringify(artifact, null, 2) + '\n');
   console.log(`\nProof artifact written to: ${outPath}`);
+
+  if (proofs.some((p) => p.verdict === 'UNPROVEN')) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch((err) => {
