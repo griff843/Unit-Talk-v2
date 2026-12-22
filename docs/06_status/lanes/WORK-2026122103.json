@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122103",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/kit-2103/control/.out/worktrees/claude__work-2026122103-lane-state-kit-pin",
+  "branch": "claude/work-2026122103-lane-state-kit-pin",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1997",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".agent-os/vendor/lane-state.mjs",
+    ".github/workflows/lane-state-writer.yml",
+    ".ops/work/WORK-2026122103.md",
+    "docs/06_status/proof/WORK-2026122103/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122103/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122103/evidence.json",
+    "docs/06_status/proof/WORK-2026122103/verification.md"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-22T00:20:48.249Z",
+  "heartbeat_at": "2026-12-22T00:31:43.547Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122103-lane-state-kit-pin.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/kit-2103/control/.out/worktrees/claude__work-2026122103-lane-state-kit-pin",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
