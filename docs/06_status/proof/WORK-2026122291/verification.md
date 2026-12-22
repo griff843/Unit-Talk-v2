@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122291
 
-MERGE_SHA: pending merge
+MERGE_SHA: b076a33a4c91a354e576e1cac104029bb6b4ec46
 
 Issue: WORK-2026122291
 Tier: T2
@@ -55,5 +55,5 @@ The full suite was not repeated locally on the final source commit. The only lat
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `b076a33a4c91a354e576e1cac104029bb6b4ec46`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2013

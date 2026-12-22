@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/linear-2291/control/.out/worktrees/claude__work-2026122291-retire-linear-guidance",
   "branch": "claude/work-2026122291-retire-linear-guidance",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "b076a33a4c91a354e576e1cac104029bb6b4ec46",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2013",
   "files_changed": [],
   "file_scope_lock": [
@@ -28,14 +28,22 @@
     "docs/06_status/proof/WORK-2026122291/evidence.json",
     "docs/06_status/proof/WORK-2026122291/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-22T14:21:36.679Z",
-  "heartbeat_at": "2026-12-22T14:35:22.065Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-22T15:18:06.085Z",
+  "closed_at": "2026-12-22T15:18:06.085Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122291-retire-linear-guidance.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-22T15:17:54.393Z",
+      "verdict": "pass",
+      "merge_sha": "b076a33a4c91a354e576e1cac104029bb6b4ec46",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
