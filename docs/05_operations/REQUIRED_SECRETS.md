@@ -585,7 +585,7 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
 ### 3.2 `LINEAR_API_TOKEN`
 
 - **Used by** the remaining workflows listed in the inventory above. WORK-2026122201 retired the automatic issue closer.
-- **Scope** remains repository CI. Individual consumers determine how a missing token affects legacy tracker operations. This change leaves the secret and its other consumers intact.
+- **Scope** remains repository CI. The required P0 Protocol check fails without this token when a PR title, body, or branch contains a `UTV2-` or `UNI-` issue number. This change leaves the secret and its other consumers intact.
 
 - **Rotation:** after rotation, re-run `pnpm ops:ci-doctor -- --scope secrets` locally to confirm the new secret existence.
 
