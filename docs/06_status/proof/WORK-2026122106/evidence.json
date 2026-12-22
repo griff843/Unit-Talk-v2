@@ -1,0 +1,90 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122106",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "in_review",
+  "pr_number": null,
+  "pr_url": null,
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "93d0ca7a4af59aa6f37f4fe08fb5d75e040024dc",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-22T12:19:47.268290+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026122106.md": "2349de493ab5439f8fd96646884702566f53f2311b3e8b9b8d533f78dd5d8f39",
+    "apps/api/src/controllers/override-promotion-controller.ts": "46df32b8d01b0f1fea39e88d87e4230ac826cd226f835e297c7491b088745ff5",
+    "apps/api/src/promotion-edge-integration.test.ts": "0f9d1f0b55cf191688aeb8fd47f4a9399bf0057e041a212db30ad855ad9c183e",
+    "apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts": "e37913edbfd4ef74563baae0d268789438a9e8f80667f48aa432723d2efba36a",
+    "apps/command-center/src/lib/promotion-presentation.ts": "04576c1301c12fb7e3570c47d212e4c3ddcf765fa099ed1c731de2a96a3ba253",
+    "apps/command-center/src/lib/promotion-presentation.test.ts": "01f7fcf9d2dc5a7fc4ccaa5089485928033e6b3135843b3b0e19ebdbb470a51d",
+    "apps/command-center/src/lib/track-only-pick-page.test.tsx": "d8f3d73ad26732a390694eae4fa211c240f2476fcc1494fb593bc075f0a35936"
+  },
+  "summary": "The server refuses force_promote on a Track Only pick with 409 TRACK_ONLY_PICK before any write. Command Center no longer offers the button and says why. Suppress and other picks are unchanged.",
+  "db_smoke": {
+    "command": "pnpm test:db",
+    "result": "BLOCKED",
+    "detail": "Run on the desktop. The staging identity guard refused loopback before any database access. CI covers it on disposable databases."
+  },
+  "static_proof": {
+    "command": "pnpm verify",
+    "head_sha": "93d0ca7a4af59aa6f37f4fe08fb5d75e040024dc",
+    "result": "Static phase PASS. The live database phase was BLOCKED locally by the staging identity guard, so the command as a whole exited non-zero.",
+    "node": "v22.24.0",
+    "static_chain": {
+      "tests": 9964,
+      "pass": 9944,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    },
+    "r_level": "Verdict: PASS. Rules matched: operator-ui",
+    "mutation_controls": [
+      {
+        "removed": "server Track Only check",
+        "failed": [
+          "F01 refusal (200 instead of 409)",
+          "F02 stored rows (new audit and history rows)",
+          "F02 no calls (persistPromotionDecision and audit.record were called)",
+          "F02 stored mode decides",
+          "F03 both markers"
+        ],
+        "pass": 119,
+        "fail": 5
+      },
+      {
+        "removed": "button rule in promotion-presentation.ts",
+        "failed": [
+          "F06 presentation",
+          "F07 two presentation tests",
+          "page: Track Only",
+          "page: earlier force promote",
+          "page: earlier score qualification"
+        ],
+        "pass": 11,
+        "fail": 6
+      },
+      {
+        "removed": "note rule in promotion-presentation.ts",
+        "failed": [
+          "F06 two presentation tests",
+          "page: Track Only"
+        ],
+        "pass": 14,
+        "fail": 3
+      }
+    ]
+  },
+  "runtime_proof": {
+    "status": "pending",
+    "detail": "Requires the disposable database jobs on the pull request."
+  },
+  "limits": [
+    "The R-level qa-experience requirement is met by an older tracked artifact unrelated to this change. It is weak evidence. track-only-pick-page.test.tsx renders the real pick page instead.",
+    "No browser session was run. The page was rendered in a test from synthetic rows.",
+    "Rerun Promotion has no Track Only check and is outside this scope. See verification.md."
+  ]
+}
