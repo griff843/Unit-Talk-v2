@@ -8,9 +8,11 @@
   "generated_at": "2026-12-21T07:20:41.105404+00:00",
   "sha_binding": {
     "verified_source_sha": "6d52a00e536f93a15f025545f7c1085b490b6802",
-    "merge_sha": null,
+    "merge_sha": "f9db6fc0d303b6d77d0d59c2e353a6ccecfbe4d6",
     "current_pr_head_sha": "set-by-ci",
-    "evidence_commit_sha": "set-by-ci"
+    "evidence_commit_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-21T12:30:00.507Z"
   },
   "source_sha256": {
     "deploy/cc-collector.py": "dac460e6b2301431d76a3c705359e00435852918fc476071fd5e3151ca857a04",
