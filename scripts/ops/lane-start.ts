@@ -1331,7 +1331,9 @@ function main(): void {
         heartbeat_at: new Date().toISOString(),
         file_scope_lock: normalizedFiles,
       },
-      active: activeManifests,
+      active: activeLaneDiscovery.lanes
+        .filter((lane) => lane.manifest.issue_id !== issueId)
+        .map((lane) => ({ ...lane.manifest, has_open_pr: lane.prNumber !== undefined })),
       config: concurrencyConfig,
     });
     const admissionViolations = runtimeCoadmission.violations;
@@ -1371,12 +1373,12 @@ function main(): void {
         message: effectiveViolations[0]!.message,
         violations: effectiveViolations,
         config_path: 'docs/governance/CONCURRENCY_CONFIG.json',
-        // Present only when the conflict-aware policy is on and still refused.
-        ...(runtimeCoadmission.proofs.length === 0
+        // Present only when the conflict-aware policy is on for this start.
+        ...(runtimeCoadmission.reason === 'policy_disabled'
           ? {}
           : {
               runtime_coadmission: {
-                applied: false,
+                applied: runtimeCoadmission.applied,
                 reason: runtimeCoadmission.reason,
                 proofs: runtimeCoadmission.proofs,
               },
