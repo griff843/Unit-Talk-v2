@@ -1,0 +1,220 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122103
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122103
+  objective: "Rebuild the kit from Agent-OS
+    fc204f87b329123bbaa5e5f016c16af84c6be2fd so the client and the writer read
+    the same configured policy. Nothing else changes: authority stays local, no
+    state branch is created by the change, no other policy moves."
+  acceptance_criteria:
+    - AC1. `.agent-os/vendor/lane-state.mjs` equals `pnpm kit:build` output at
+      Agent-OS fc204f8 byte for byte; sha256
+      `dcd3532a50c853b737f0539a3cba6f37066114ed84c59fc0e106d572f3880c37`.
+    - AC2. `.github/workflows/lane-state-writer.yml` differs from main only in
+      its generated-from comment and the sha256 it checks, and that check passes
+      against AC1's file.
+    - "AC3. With network refused, on this checkout: a direct `lanes acquire`
+      loads `docs/governance/CONCURRENCY_CONFIG.json` and stops only at the
+      refused state read (`lane_state_unreachable`); with the old kit it fails
+      on the default path; with `policy_path` pointing at a missing file it
+      fails closed (`writer_config_invalid`) before any request."
+    - AC4. With network refused, `write` under a simulated main-branch
+      `workflow_dispatch` reads config and policy and stops only at the refused
+      state read; on another ref it is refused (`writer_not_authorized`).
+    - "AC5. `.agent-os/config.json` is unchanged: `initial_authority.mode` stays
+      `local`."
+    - "AC6. Guard safety at the same Agent-OS commit, on a copy of this
+      checkout: a vendored reinstall with `--no-claude-skills` twice leaves
+      exactly one PreToolUse git-guard entry; rollback leaves one entry, keeps
+      `.claude/hooks/agent-os-git-guard.mjs`, and restores
+      `.claude/settings.json`. (Evidence only; this order does not repin
+      capabilities.)"
+    - "AC7. Full verification at the PR head and Codex PM exact-head review
+      (protected change: lane and merge controls)."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122103 — Pin the vendored Agent-OS lane-state kit to the
+      policy-loader fix
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: claude
+
+      Base: 35bab4b97 (origin/main when prepared, 2026-12-21)
+
+      Proposed branch: claude/work-2026122103-lane-state-kit-pin
+
+
+      ## Authority
+
+
+      - Agent-OS #38, PM 2026-12-20 (comment 7881176363): advance the governed
+      Unit Talk kit-adoption successor to the fixed pin with consumer-policy
+      regression proof, preserving local authority.
+
+      - Griff, 2026-12-21: commit Agent-OS hosted delivery under #38 (Agent-OS
+      #141, comment 7912077268) and get Unit Talk off the laptop. The PM
+      assigned implementation to Claude with Codex PM as independent reviewer.
+
+      - Not authorized: merge, authority transfer, delegation, shared-mode
+      cutover, the lane-fence check, deployment, permission or secret changes.
+      Griff merges.
+
+
+      ## Problem
+
+
+      The vendored kit from #1899 (built from Agent-OS ffefd6b) loads policy
+      only from `.agent-os/concurrency-config.json`. Unit Talk sets
+      `lane_state.policy_path` to `docs/governance/CONCURRENCY_CONFIG.json`,
+      which the writer honours, so every direct `lanes` call fails before
+      reading state (`Cannot load Agent-OS config:
+      .agent-os/concurrency-config.json`). Agent-OS #140 fixed the client; #138
+      is the last change on top.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026122103.md`
+
+      - `.agent-os/vendor/lane-state.mjs`
+
+      - `.github/workflows/lane-state-writer.yml`
+
+      - `docs/06_status/proof/WORK-2026122103/**`
+
+
+      ## Rollback
+
+
+      Revert the pull request. Unit Talk has no `agent-os/lane-state` branch, so
+      there is no state to undo.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122103.md
+    title: WORK-2026122103 — Pin the vendored Agent-OS lane-state kit to the
+      policy-loader fix
+    description: >-
+      # WORK-2026122103 — Pin the vendored Agent-OS lane-state kit to the
+      policy-loader fix
+
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: claude
+
+      Base: 35bab4b97 (origin/main when prepared, 2026-12-21)
+
+      Proposed branch: claude/work-2026122103-lane-state-kit-pin
+
+
+      ## Authority
+
+
+      - Agent-OS #38, PM 2026-12-20 (comment 7881176363): advance the governed
+      Unit Talk kit-adoption successor to the fixed pin with consumer-policy
+      regression proof, preserving local authority.
+
+      - Griff, 2026-12-21: commit Agent-OS hosted delivery under #38 (Agent-OS
+      #141, comment 7912077268) and get Unit Talk off the laptop. The PM
+      assigned implementation to Claude with Codex PM as independent reviewer.
+
+      - Not authorized: merge, authority transfer, delegation, shared-mode
+      cutover, the lane-fence check, deployment, permission or secret changes.
+      Griff merges.
+
+
+      ## Problem
+
+
+      The vendored kit from #1899 (built from Agent-OS ffefd6b) loads policy
+      only from `.agent-os/concurrency-config.json`. Unit Talk sets
+      `lane_state.policy_path` to `docs/governance/CONCURRENCY_CONFIG.json`,
+      which the writer honours, so every direct `lanes` call fails before
+      reading state (`Cannot load Agent-OS config:
+      .agent-os/concurrency-config.json`). Agent-OS #140 fixed the client; #138
+      is the last change on top.
+
+
+      ## Objective
+
+
+      Rebuild the kit from Agent-OS fc204f87b329123bbaa5e5f016c16af84c6be2fd so
+      the client and the writer read the same configured policy. Nothing else
+      changes: authority stays local, no state branch is created by the change,
+      no other policy moves.
+
+
+      ## Acceptance Criteria
+
+
+      - AC1. `.agent-os/vendor/lane-state.mjs` equals `pnpm kit:build` output at
+      Agent-OS fc204f8 byte for byte; sha256
+      `dcd3532a50c853b737f0539a3cba6f37066114ed84c59fc0e106d572f3880c37`.
+
+      - AC2. `.github/workflows/lane-state-writer.yml` differs from main only in
+      its generated-from comment and the sha256 it checks, and that check passes
+      against AC1's file.
+
+      - AC3. With network refused, on this checkout: a direct `lanes acquire`
+      loads `docs/governance/CONCURRENCY_CONFIG.json` and stops only at the
+      refused state read (`lane_state_unreachable`); with the old kit it fails
+      on the default path; with `policy_path` pointing at a missing file it
+      fails closed (`writer_config_invalid`) before any request.
+
+      - AC4. With network refused, `write` under a simulated main-branch
+      `workflow_dispatch` reads config and policy and stops only at the refused
+      state read; on another ref it is refused (`writer_not_authorized`).
+
+      - AC5. `.agent-os/config.json` is unchanged: `initial_authority.mode`
+      stays `local`.
+
+      - AC6. Guard safety at the same Agent-OS commit, on a copy of this
+      checkout: a vendored reinstall with `--no-claude-skills` twice leaves
+      exactly one PreToolUse git-guard entry; rollback leaves one entry, keeps
+      `.claude/hooks/agent-os-git-guard.mjs`, and restores
+      `.claude/settings.json`. (Evidence only; this order does not repin
+      capabilities.)
+
+      - AC7. Full verification at the PR head and Codex PM exact-head review
+      (protected change: lane and merge controls).
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026122103.md`
+
+      - `.agent-os/vendor/lane-state.mjs`
+
+      - `.github/workflows/lane-state-writer.yml`
+
+      - `docs/06_status/proof/WORK-2026122103/**`
+
+
+      ## Rollback
+
+
+      Revert the pull request. Unit Talk has no `agent-os/lane-state` branch, so
+      there is no state to undo.
+    captured_at: 2026-12-22T00:20:35.958Z
+    description_sha256: 30b44ab0019e0f819be1ee6fb822f6bd9bf82a4a004b3727416b2b311a2b87dd
+  contract_hash: 77703544349676a2dab2b7120958d063b39dc7af40861bb61ebaee7af1c1ef37
