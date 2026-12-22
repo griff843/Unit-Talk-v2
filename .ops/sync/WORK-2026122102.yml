@@ -1,0 +1,147 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122102
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122102
+  objective: Prove offline, through the real release path on in-memory
+    repositories, that a released human-capper pick reaches only its own
+    capper's channel, for that capper's audience, exactly once.
+  acceptance_criteria:
+    - "Two cappers released side by side: each outbox row is pinned to its own
+      capper id and picks channel, never the other capper's, the shared Official
+      Picks map or the global capper channel."
+    - A routing edit after release does not move a queued row; a repeated
+      release is refused.
+    - A staff-canary capper's pick is excluded from member reads
+      (`filterMemberVisibleDeliveryPicks`); a members capper's pick is included.
+    - Exactly one outbox row, target `discord:official-picks`, per released pick.
+    - "Mutation check: pinning the wrong channel or forcing `members` audience
+      in `run-audit-service.ts` makes the new tests fail."
+  guardrails: []
+  non_goals:
+    - Product code changes (only if a test exposes a defect, and then stop and
+      report first), migrations, workflow changes, live Discord or database
+      runs.
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122102 - Private capper routing: offline tests for destination
+      identity, audience and copies
+
+      Tier: T3
+
+      Lane type: runtime
+
+      Executor: claude
+
+      Base: f9db6fc0d
+
+      Proposed branch: claude/work-2026122102-private-capper-routing
+
+
+      ## Authority
+
+      - Griff directed this on 2026-12-21 in the Engineering Architecture &
+      Optimization project ("Advance private capper routing now against current
+      main using offline tests for destination identity, intended audience and
+      no unintended copies").
+
+      - It covers one test-only lane through normal admission and a PR. It does
+      not cover merge, deploy, staging or production access, Discord contact,
+      secrets, live providers, labels or any change to existing holds (delivery
+      kill switches, Track Only, #138, #141, Linear).
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122102.md
+
+      - apps/api/src/capper-delivery-authorization.test.ts
+
+      - docs/06_status/proof/WORK-2026122102/**
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122102.md
+    title: "WORK-2026122102 - Private capper routing: offline tests for destination
+      identity, audience and copies"
+    description: >-
+      # WORK-2026122102 - Private capper routing: offline tests for destination
+      identity, audience and copies
+
+
+      Tier: T3
+
+      Lane type: runtime
+
+      Executor: claude
+
+      Base: f9db6fc0d
+
+      Proposed branch: claude/work-2026122102-private-capper-routing
+
+
+      ## Authority
+
+      - Griff directed this on 2026-12-21 in the Engineering Architecture &
+      Optimization project ("Advance private capper routing now against current
+      main using offline tests for destination identity, intended audience and
+      no unintended copies").
+
+      - It covers one test-only lane through normal admission and a PR. It does
+      not cover merge, deploy, staging or production access, Discord contact,
+      secrets, live providers, labels or any change to existing holds (delivery
+      kill switches, Track Only, #138, #141, Linear).
+
+
+      ## Objective
+
+      Prove offline, through the real release path on in-memory repositories,
+      that a released human-capper pick reaches only its own capper's channel,
+      for that capper's audience, exactly once.
+
+
+      ## Acceptance Criteria
+
+      - Two cappers released side by side: each outbox row is pinned to its own
+      capper id and picks channel, never the other capper's, the shared Official
+      Picks map or the global capper channel.
+
+      - A routing edit after release does not move a queued row; a repeated
+      release is refused.
+
+      - A staff-canary capper's pick is excluded from member reads
+      (`filterMemberVisibleDeliveryPicks`); a members capper's pick is included.
+
+      - Exactly one outbox row, target `discord:official-picks`, per released
+      pick.
+
+      - Mutation check: pinning the wrong channel or forcing `members` audience
+      in `run-audit-service.ts` makes the new tests fail.
+
+
+      ## Non-goals
+
+      - Product code changes (only if a test exposes a defect, and then stop and
+      report first), migrations, workflow changes, live Discord or database
+      runs.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122102.md
+
+      - apps/api/src/capper-delivery-authorization.test.ts
+
+      - docs/06_status/proof/WORK-2026122102/**
+    captured_at: 2026-12-21T13:36:06.362Z
+    description_sha256: 5a1a15f4b0d77f026ff504ac7103bde616aa320d710c0051aef1745ab8f6cbaa
+  contract_hash: cf3e98784562e5363f9c28537284e49b8b08d8c3378085738b3a49090d01dde3
