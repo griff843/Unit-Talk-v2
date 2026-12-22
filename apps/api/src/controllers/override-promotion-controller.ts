@@ -1,4 +1,4 @@
-import { isHumanCapperDeliveryAuthorized } from '@unit-talk/contracts';
+import { isHumanCapperDeliveryAuthorized, isTrackOnlyPickMetadata } from '@unit-talk/contracts';
 import type { RepositoryBundle } from '@unit-talk/db';
 import type { ApiResponse } from '../http.js';
 import { successResponse, errorResponse } from '../http.js';
@@ -52,6 +52,20 @@ export async function overridePromotionController(
 
   if (pick.status === 'settled' || pick.status === 'voided') {
     return errorResponse(400, 'TERMINAL_STATE', `Pick is in terminal state '${pick.status}' — override not allowed`);
+  }
+
+  // WORK-2026122106: a Track Only pick is internal evidence and is never
+  // delivered, so a board target on it would be a false record. The stored mode
+  // decides, never the request. Suppress stays allowed.
+  if (
+    payload.action === 'force_promote' &&
+    isTrackOnlyPickMetadata(pick.metadata as Record<string, unknown> | null)
+  ) {
+    return errorResponse(
+      409,
+      'TRACK_ONLY_PICK',
+      'A Track Only pick has no board promotion lane; force_promote is not applicable',
+    );
   }
 
   // UTV2-1902: a human capper delivery pick reaches official-picks through its
