@@ -56,9 +56,19 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
       "source": "manual",
       "scope": "repo",
       "used_by": [
-        ".github/workflows/linear-auto-close.yml"
+        ".github/workflows/ci-dispatch-watchdog.yml",
+        ".github/workflows/lane-check.yml",
+        ".github/workflows/ops-daily-digest.yml",
+        ".github/workflows/p0-protocol.yml",
+        ".github/workflows/pipeline-health-monitor.yml",
+        ".github/workflows/post-merge-lane-close.yml",
+        ".github/workflows/proof-regression.yml",
+        ".github/workflows/qa-experience-regression.yml",
+        ".github/workflows/queue-grooming.yml",
+        ".github/workflows/stale-lane-alerter.yml",
+        ".github/workflows/track-a-monitor.yml"
       ],
-      "purpose": "Linear API write token used by linear-auto-close to transition referenced UTV2 issues to Done and post merge-SHA comments on push to main."
+      "purpose": "Legacy tracker integrations in monitoring and verification workflows."
     },
     {
       "name": "UNIT_TALK_OPS_ALERT_WEBHOOK_URL",
@@ -574,13 +584,9 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
 
 ### 3.2 `LINEAR_API_TOKEN`
 
-- **Required:** Yes for the Linear auto-close path to function. The repo merges to `main` will still succeed without it, but referenced UTV2 issues will not auto-transition.
-- **Scope:** Repo-level secret. Write scope on Linear (needed to update issue state and post comments).
-- **Used by:** `.github/workflows/linear-auto-close.yml` (steps that call the Linear API on `push` to `main`).
-- **Local vs CI:**
-  - **CI:** required; absence causes the `linear-auto-close` job to fail at runtime.
-  - **Local:** not required for normal development. Only required if an operator manually runs the auto-close script locally for replay/recovery.
-- **Fail-closed implications when missing:** `linear-auto-close` job fails; the workflow is not in main's required-check set, so this does not block merges. Linear drift accumulates silently until the token is restored, which is a known acceptable degradation (the close intent is derivable from merge SHA at any later point).
+- **Used by** the remaining workflows listed in the inventory above. WORK-2026122201 retired the automatic issue closer.
+- **Scope** remains repository CI. Individual consumers determine how a missing token affects legacy tracker operations. This change leaves the secret and its other consumers intact.
+
 - **Rotation:** after rotation, re-run `pnpm ops:ci-doctor -- --scope secrets` locally to confirm the new secret existence.
 
 ### 3.3 `SUPABASE_ACCESS_TOKEN`

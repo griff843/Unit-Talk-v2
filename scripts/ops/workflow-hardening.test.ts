@@ -3181,33 +3181,17 @@ test('UTV2-1722 supplemental shape: proof side effects are closeable-only and pe
   );
 });
 
-test('UTV2-1713: linear-auto-close is not queued behind the closeout mutex', () => {
-  // `cancel-in-progress: false` protects a RUNNING job, but GitHub keeps at
-  // most one PENDING run per concurrency group, so a run queued behind the
-  // mutex is cancelled when a newer run enters that group -- with no retry and
-  // no replacement run. Observed on UTV2-1690's closeout: run 31900689921 on
-  // 52b4878b was cancelled while queued, the manifest reached `done`, and the
-  // Linear issue stayed open until a human moved it.
-  const closeoutDoc = readWorkflowYaml('post-merge-lane-close.yml');
-  const closeout = objectField(objectField(objectField(closeoutDoc, 'jobs'), 'lane-close'), 'concurrency');
-  const linear = objectField(readWorkflowYaml('linear-auto-close.yml'), 'concurrency');
-
-  assert.strictEqual(
-    String(closeout.group),
-    'merge-closeout-mutex',
-    'the closeout writer keeps the shared mutex: it commits to main and must stay serialized',
-  );
-
-  assert.notStrictEqual(
-    String(linear.group),
-    String(closeout.group),
-    'linear-auto-close must not share the closeout mutex; a queued run there is cancelled outright',
-  );
-  assert.match(
-    String(linear.group),
-    /\$\{\{\s*github\.sha\s*\}\}/u,
-    'linear-auto-close must scope its concurrency group per commit so distinct merges never queue behind one another',
-  );
+test('WORK-2026122201: the repository closes lanes without the retired Linear workflow', () => {
+  const workflows = path.join(ROOT, '.github', 'workflows');
+  assert.equal(fs.existsSync(path.join(workflows, 'linear-auto-close.yml')), false);
+  assert.equal(fs.existsSync(path.join(workflows, 'linear-auto-close.test.sh')), false);
+  const doc = readWorkflowYaml('post-merge-lane-close.yml');
+  const close = objectField(objectField(doc, 'jobs'), 'lane-close');
+  assert.equal(objectField(close, 'concurrency').group, 'merge-closeout-mutex');
+  assert.ok(Array.isArray(close.steps));
+  assert.ok(close.steps.some((step: { run?: string }) =>
+    step.run?.split('\n').some(line => !line.trimStart().startsWith('#') && line.includes('pnpm ops:lane-close ')),
+  ));
 });
 
 // WORK-2026092501: Claude Code hands PreToolUse hooks absolute paths. The Tier C guard
@@ -4227,7 +4211,7 @@ test('hooks: the printed restore command brings back one file and leaves other u
 
 test('hooks: a failing reminder never blocks', () => {
   withFolders(({ project, unrelated }) => {
-    for (const name of ['session-start.sh', 'commit-msg-linear-check.sh', 'post-compact-reinjector.sh']) {
+    for (const name of ['session-start.sh', 'post-compact-reinjector.sh']) {
       const { command } = hookEntry(name);
       const script = path.join(project, '.claude', 'hooks', name);
       fs.writeFileSync(script, 'exit 2\n');
