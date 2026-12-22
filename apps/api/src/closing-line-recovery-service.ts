@@ -430,10 +430,11 @@ async function reconcileEntry(
     const current = game.startsAt;
     const oldStarts = entry.starts.filter((start) => !sameTime(start.startsAt, current));
     const started = current !== null && Date.parse(current) <= now;
-    // After a postponement every saved start may be gone. A game then given a start in the past is
-    // still handled here, since that start can be outside the recovery window.
-    const startNotSaved = started && !entry.starts.some((start) => sameTime(start.startsAt, current));
-    if (oldStarts.length === 0 && !startNotSaved) return;
+    // `checkedStart` becomes the current start only once its closes are applied. Until then the game
+    // is handled here on every run, even with no old start left: a failed write is tried again, and
+    // the game loop does not reach a start outside the recovery window.
+    const notApplied = started && !sameTime(entry.checkedStart, current);
+    if (oldStarts.length === 0 && !notApplied) return;
     // The current start's closes are kept where the two windows overlap, so a moved start does
     // not clear and set the same mark on every run. Then the current start is applied in full,
     // which also repairs a mark another run removed while working for an old start.
@@ -445,7 +446,7 @@ async function reconcileEntry(
     if (started) {
       // No finished day has counted the game at this start yet. Recorded before the start is saved,
       // so a run that stops here is repeated.
-      if (!sameTime(entry.checkedStart, current)) await recordChange(deps, entry.eventId, [current], now, 'start moved');
+      if (notApplied) await recordChange(deps, entry.eventId, [current], now, 'start moved');
       // Saved before anything is marked, as in processGame: a start outside the recovery window is
       // never saved by the game loop, and marks no saved start points to could not be cleared.
       await updateSavedStarts(deps, entry, (latest) => withStartUsed(latest, current, deps.stamp()));
@@ -476,13 +477,16 @@ async function reconcileEntry(
           now - Date.parse(start.lastUsedAt) < DROP_SAVED_START_AFTER_MS,
       );
       const resetChecks = oldStarts.some((old) => sameTime(old.startsAt, latest.checkedStart));
-      if (kept.length === latest.starts.length && !resetChecks) return null;
+      // Applied, with none of its three checks yet. Left alone if another run set a newer start.
+      const setApplied = notApplied && (resetChecks || latest.checkedStart === entry.checkedStart);
+      if (kept.length === latest.starts.length && !resetChecks && !setApplied) return null;
       latest.starts = kept;
-      if (resetChecks) {
-        latest.checkedStart = null;
+      if (resetChecks || setApplied) {
+        latest.checkedStart = setApplied ? iso(Date.parse(current)) : null;
         latest.checks = 0;
       }
-      return latest;
+      // Another run may have dropped the start meanwhile; its marks are in place, so keep it.
+      return setApplied ? withStartUsed(latest, current, deps.stamp()) : latest;
     });
   }
 }
