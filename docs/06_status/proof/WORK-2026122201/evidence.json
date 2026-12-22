@@ -9,11 +9,11 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1998",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "83fcc55c0c5051ddfd4e4e59e9a24e5f8f5b566f",
+    "verified_source_sha": "3cdd67db9a6ac9d936b567d22b620161a52da849",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
-  "generated_at": "2026-12-22T03:52:31.920602+00:00",
+  "generated_at": "2026-12-22T04:05:47.315800+00:00",
   "source_sha256": {
     ".claude/settings.json": "dc5652d1660f6ba7d1e5cd62d569fe10fb88533fcaec051634b0ab5e9fad510e",
     ".github/workflows/post-merge-lane-close.yml": "99de00dfdf519ab3bb026409b8a97d796d835bd92dd7811ff180efc70ebe36e3",
@@ -25,10 +25,17 @@
   },
   "static_proof": {
     "command": "pnpm verify",
-    "head_sha": "83fcc55c0c5051ddfd4e4e59e9a24e5f8f5b566f",
-    "result": "RUNS_IN_PR_CI",
+    "head_sha": "3cdd67db9a6ac9d936b567d22b620161a52da849",
+    "result": "PASS",
     "r_level": "Verdict: PASS\nChanged files: 14\nRules matched: (none) \u2014 no R-level artifacts required for this diff",
-    "focused_tests": 130
+    "focused_tests": 130,
+    "static_chain": {
+      "tests": 9935,
+      "pass": 9915,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
   },
   "db_smoke": {
     "command": "pnpm test:db",
@@ -36,14 +43,15 @@
     "detail": "Local staging identity guard refused loopback before database access."
   },
   "ci_run": {
-    "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50966328566",
-    "source_sha": "83fcc55c0c5051ddfd4e4e59e9a24e5f8f5b566f",
+    "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50966970867",
+    "source_sha": "3cdd67db9a6ac9d936b567d22b620161a52da849",
     "jobs": {
-      "pr-static": "in_progress",
-      "ephemeral-db-proof / Upgrade from production schema + live suites": "in_progress",
-      "ephemeral-db-proof / Cancellation-recovery drill": "failure",
+      "pr-static": "success",
+      "ephemeral-db-proof / Cancellation-recovery drill": "success",
+      "ephemeral-db-proof / Upgrade leg catches a breaking migration (mutation)": "success",
+      "ephemeral-db-proof / Upgrade from production schema + live suites": "success",
       "ephemeral-db-proof / Fresh install + live suites": "success",
-      "ephemeral-db-proof / Upgrade leg catches a breaking migration (mutation)": "success"
+      "verify": "success"
     }
   },
   "summary": "- The retired workflow and shell harness are absent. Restoring the YAML alone makes the WORK-2026122201 test fail.\n- The lane closer differs only in one comment. The dispatch command and merge-closeout mutex remain in place.\n- Only the obsolete reminder was removed from Claude settings. Required checks, secrets and other consumers are unchanged.\n- The first post-merge push must still demonstrate automatic repository closure and no Linear Auto-Close run."

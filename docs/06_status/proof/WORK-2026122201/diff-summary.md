@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026122201
 
-Source commit: 83fcc55c0c5051ddfd4e4e59e9a24e5f8f5b566f
+Source commit: 3cdd67db9a6ac9d936b567d22b620161a52da849
 
 - The retired workflow and shell harness are absent. Restoring the YAML alone makes the WORK-2026122201 test fail.
 - The lane closer differs only in one comment. The dispatch command and merge-closeout mutex remain in place.
@@ -22,11 +22,13 @@ See verification.md and evidence.json for the measured results.
  docs/05_operations/DELEGATION_POLICY.md            |    4 +-
  docs/05_operations/REQUIRED_CI_CHECKS.md           |    6 +-
  docs/05_operations/REQUIRED_SECRETS.md             |   24 +-
- docs/06_status/lanes/WORK-2026122201.json          |   56 +
- .../proof/WORK-2026122201/diff-summary.md          |   12 +
- .../proof/WORK-2026122201/verification.md          |   28 +
+ docs/06_status/lanes/WORK-2026122201.json          |   78 ++
+ .../proof/WORK-2026122201/diff-summary.md          |   35 +
+ docs/06_status/proof/WORK-2026122201/evidence.json |   50 +
+ .../proof/WORK-2026122201/model-routing.json       |   27 +
+ .../proof/WORK-2026122201/verification.md          |   52 +
  scripts/ops/workflow-hardening.test.ts             |   40 +-
- 14 files changed, 485 insertions(+), 1658 deletions(-)
+ 16 files changed, 631 insertions(+), 1658 deletions(-)
 ```
 
 ## Merge SHA Binding
