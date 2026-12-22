@@ -4270,6 +4270,11 @@ test('WORK-2026122291: dispatch limits Linear steps to legacy issues and accepts
   assert.match(dispatch, /mcp__claude_ai_Linear__get_issue\(/u);
   assert.match(dispatch, /mcp__claude_ai_Linear__save_comment\(/u);
   assert.match(dispatch, /Commit message must include the work ID\.\*\* Format: `feat\|fix\|chore\(scope\): WORK-#+ description`, or the legacy `UTV2-###`/u);
+  const prCreate = dispatch.split('\n').filter((line) => line.includes('open the PR via'));
+  assert.equal(prCreate.length, 1);
+  assert.match(prCreate[0]!, /Body must include \\`## R-level compliance\\`/u);
+  assert.match(prCreate[0]!, /Body or title must contain the work ID/u);
+  assert.match(prCreate[0]!, /`Closes\\` marker before it is an optional legacy alias/u);
 });
 
 test('hooks: a failing reminder never blocks', () => {

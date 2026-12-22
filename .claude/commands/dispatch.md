@@ -301,7 +301,7 @@ Do, in order:
 2. Run \`pnpm verify\` — must exit 0. Fix and re-run if it fails.
 3. Run \`tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD\`; generate any artifacts it flags as missing.
 ${tier === 'T1' ? "4. Run `pnpm test:db` and include the last 30 lines of output in the PR body under \"## Live-DB proof\" — a T1 PR must not open without this.\n" : ''}5. Commit with message format \`fix|feat|chore(scope): ${issue_id} description\`.
-6. Push the branch and open the PR via \`gh pr create\`. Body must include \`## R-level compliance\` (paste the PASS output) and \`Closes ${issue_id}\`.
+6. Push the branch and open the PR via \`gh pr create\`. Body must include \`## R-level compliance\` (paste the PASS output). Body or title must contain the work ID \`${issue_id}\`; a \`Closes\` marker before it is an optional legacy alias.
 7. Post an EXECUTOR_RESULT comment on the PR (schema: executor-result/v1) referencing the exact current head SHA and the proof artifact path.
 
 Return the PR URL and final head SHA as the last line of your output — the orchestrator reads this to start Phase 5 review.`
