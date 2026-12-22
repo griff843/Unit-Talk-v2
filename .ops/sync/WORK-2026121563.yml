@@ -1,0 +1,342 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026121563
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026121563
+  objective: WORK-2026121563 — CLV is positive when the pick beat the close, and
+    only at the pick's own line
+  acceptance_criteria:
+    - "AC1. Over 7.5 at +120 against a −112/−108 close: `clvRaw = +0.049785`,
+      `beatsClosingLine = true`. At −150: `−0.09567`, `false`. Named tests."
+    - AC2. A close at 8.5 for a pick at 7.5 (and the reverse, and a missing line
+      on either side) gives `closing_line_mismatch`, no result and no resolved
+      closing line. Named test.
+    - AC3. A moneyline pick still gets its CLV with no line, with the corrected
+      sign. Named test.
+    - AC4. Every test that pinned the reversed sign is re-derived from its odds
+      (the expected value worked out in a comment), not flipped blindly.
+      Fixtures that used a line different from the pick's only to tell games
+      apart now use the pick's line and tell games apart by id.
+    - "AC5. WORK-2026121554 AC2 at unit level: a price that never changes, seen
+      at every 5-minute poll for 6 hours up to 2 minutes before the start, is a
+      trusted close with the exact expected CLV."
+    - AC6. The three contracts state the corrected rule and the line rule.
+    - "AC7. Mutation checks: restoring `pickImplied − closingFair` fails named
+      tests in `clv-service.test.ts` and `grading-service.test.ts`; removing the
+      line check fails the AC2 test."
+    - AC8. `pnpm verify` green at the PR head, including both
+      disposable-database legs. The staging journey's CLV value assertion is not
+      changed here (proof and product stay in separate PRs).
+  guardrails: []
+  non_goals:
+    - Rewriting, re-grading or publishing CLV saved before this change. Old rows
+      stay as they are and stay unpublished. Telling old rows from new ones is
+      by settlement time against this order's merge; a stored method marker
+      would need its own order.
+    - "The staging journey assertion
+      (`scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts:649`,
+      finite-only): changed after this merges, in the journey proof's own
+      successor, to assert `clvRaw > 0` and `beatsClosingLine = true` for the
+      +120 fixture at 7.5."
+    - Line-adjusting a close at another line, alternate lines, and choosing the
+      close at the pick's line from history. A pick whose market moved off its
+      line before the close gets no CLV.
+    - Command Center and recap display of CLV (stays off until 1554 and 1563 are
+      live).
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026121563 — CLV is positive when the pick beat the close, and only
+      at the pick's own line
+
+      Tier: T1 (proposed; the classifier decides) · Lane type: runtime ·
+      Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT 1, 2026-12-21. Not admitted. Written in the cloud because no
+      order text for this ID exists on GitHub (no order file, branch, PR or lane
+      manifest on `main` `f9db6fc0d`). If an order for WORK-2026121563 already
+      exists in an operator checkout, that one keeps the ID (earliest claim, as
+      in #1906), and this draft is withdrawn or merged into it. Do not admit
+      both.
+
+
+      ## Authority
+
+
+      - The ID and its scope are named on `main`:
+      `docs/05_operations/LAUNCH_GATE_DEFINITION.md:184` and
+      `.ops/work/WORK-2026121564.md:28` ("No CLV figure may be published until
+      WORK-2026121554 and WORK-2026121563 are both live");
+      `docs/06_status/proof/WORK-2026121531/validation-report.md` (objective 3
+      moved here); `docs/06_status/proof/WORK-2026121554/verification.md` (AC2
+      unit test put on this order's list by the PM).
+
+      - The correction was specified on #1951 (Claude, Agent OS project,
+      2026-12-18; Codex reproduction on `db2b8165a`), and the PM asked on #1983
+      (2026-12-19) for the existing 1563 work to resume on the merged baseline,
+      subject to admission and reviewed scope.
+
+      - Griff, 2026-12-21 (portfolio PM assignment to the #1936 owner): advance
+      the first uncovered SGO readiness gap through existing governed work with
+      independent review, after checking ownership.
+
+      - Building or merging this authorises no deploy, production read or write,
+      repair of saved CLV, schema change, provider request or member post. CLV
+      saved before this change is never published
+      (`LAUNCH_GATE_DEFINITION.md:184`) and is not rewritten here.
+
+
+      ## Problem
+
+
+      Read on `main` `f9db6fc0d` (`apps/api/src/clv-service.ts`,
+      `computeClvFromClosingLine` and `computeCLVOutcome`):
+
+
+      1. **The sign is reversed.** `clvRaw = pickImplied − closingFair` and
+      `beatsClosingLine = clvRaw > 0`. A pick taken at a better price than the
+      close (lower implied probability) gets a negative CLV and `false`. Over
+      7.5 at +120 against a −112/−108 close gives −0.049785 and `false`; at −150
+      it gives +0.095670 and `true`.
+
+      2. **The line is never compared.** The close is the latest price for the
+      market before the start, whatever its line. A pick on Over 7.5 is graded
+      against an Over 8.5 close as if it were its own.
+
+      3. The written rule follows the code:
+      `docs/05_operations/T2_CLV_SETTLEMENT_WIRING_CONTRACT.md:142-143` ("true
+      when pick implied > closing implied"),
+      `T1_CLV_CLOSING_LINE_WIRING_CONTRACT.md:145,158` and
+      `PROVIDER_KNOWLEDGE_BASE.md:458`. Unit tests pin the reversed sign.
+
+
+      ## Rules
+
+
+      1. `clvRaw = closingFair − pickImplied`, where `closingFair` is the
+      no-margin probability of the pick's side when both sides are priced, and
+      the side's own implied probability when only one side is (unchanged, still
+      marked `isSingleSideDevig`). Positive means the pick was taken at a better
+      price than the close. `beatsClosingLine = clvRaw > 0`. `clvPercent =
+      clvRaw × 100` (unchanged).
+
+      2. For any market other than a moneyline, the close is the pick's close
+      only when the pick's line and the close's line are both finite numbers and
+      equal. Otherwise there is no CLV, the status is `closing_line_mismatch`,
+      and no resolved closing line is saved. A close at another line is not
+      line-adjusted. Moneylines have no line and are not compared.
+
+      3. Which price is the close (freshness, book order, start time) is
+      WORK-2026121554's rule and does not change here.
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121563.md`
+
+      - `apps/api/src/clv-service.ts`
+
+      - `apps/api/src/clv-service.test.ts`
+
+      - `apps/api/src/grading-service.test.ts`
+
+      - `apps/api/src/settlement-service.ts`
+
+      - `apps/api/src/settlement-service.test.ts`
+
+      - `docs/05_operations/T2_CLV_SETTLEMENT_WIRING_CONTRACT.md`
+
+      - `docs/05_operations/T1_CLV_CLOSING_LINE_WIRING_CONTRACT.md`
+
+      - `docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md`
+
+      - `docs/06_status/proof/WORK-2026121563/**`
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026121563.md
+    title: WORK-2026121563 — CLV is positive when the pick beat the close, and only
+      at the pick's own line
+    description: >-
+      # WORK-2026121563 — CLV is positive when the pick beat the close, and only
+      at the pick's own line
+
+
+      Tier: T1 (proposed; the classifier decides) · Lane type: runtime ·
+      Executor: claude
+
+
+      A repo-owned work order. No Linear issue exists for this ID by design.
+
+
+      Status: DRAFT 1, 2026-12-21. Not admitted. Written in the cloud because no
+      order text for this ID exists on GitHub (no order file, branch, PR or lane
+      manifest on `main` `f9db6fc0d`). If an order for WORK-2026121563 already
+      exists in an operator checkout, that one keeps the ID (earliest claim, as
+      in #1906), and this draft is withdrawn or merged into it. Do not admit
+      both.
+
+
+      ## Authority
+
+
+      - The ID and its scope are named on `main`:
+      `docs/05_operations/LAUNCH_GATE_DEFINITION.md:184` and
+      `.ops/work/WORK-2026121564.md:28` ("No CLV figure may be published until
+      WORK-2026121554 and WORK-2026121563 are both live");
+      `docs/06_status/proof/WORK-2026121531/validation-report.md` (objective 3
+      moved here); `docs/06_status/proof/WORK-2026121554/verification.md` (AC2
+      unit test put on this order's list by the PM).
+
+      - The correction was specified on #1951 (Claude, Agent OS project,
+      2026-12-18; Codex reproduction on `db2b8165a`), and the PM asked on #1983
+      (2026-12-19) for the existing 1563 work to resume on the merged baseline,
+      subject to admission and reviewed scope.
+
+      - Griff, 2026-12-21 (portfolio PM assignment to the #1936 owner): advance
+      the first uncovered SGO readiness gap through existing governed work with
+      independent review, after checking ownership.
+
+      - Building or merging this authorises no deploy, production read or write,
+      repair of saved CLV, schema change, provider request or member post. CLV
+      saved before this change is never published
+      (`LAUNCH_GATE_DEFINITION.md:184`) and is not rewritten here.
+
+
+      ## Problem
+
+
+      Read on `main` `f9db6fc0d` (`apps/api/src/clv-service.ts`,
+      `computeClvFromClosingLine` and `computeCLVOutcome`):
+
+
+      1. **The sign is reversed.** `clvRaw = pickImplied − closingFair` and
+      `beatsClosingLine = clvRaw > 0`. A pick taken at a better price than the
+      close (lower implied probability) gets a negative CLV and `false`. Over
+      7.5 at +120 against a −112/−108 close gives −0.049785 and `false`; at −150
+      it gives +0.095670 and `true`.
+
+      2. **The line is never compared.** The close is the latest price for the
+      market before the start, whatever its line. A pick on Over 7.5 is graded
+      against an Over 8.5 close as if it were its own.
+
+      3. The written rule follows the code:
+      `docs/05_operations/T2_CLV_SETTLEMENT_WIRING_CONTRACT.md:142-143` ("true
+      when pick implied > closing implied"),
+      `T1_CLV_CLOSING_LINE_WIRING_CONTRACT.md:145,158` and
+      `PROVIDER_KNOWLEDGE_BASE.md:458`. Unit tests pin the reversed sign.
+
+
+      ## Rules
+
+
+      1. `clvRaw = closingFair − pickImplied`, where `closingFair` is the
+      no-margin probability of the pick's side when both sides are priced, and
+      the side's own implied probability when only one side is (unchanged, still
+      marked `isSingleSideDevig`). Positive means the pick was taken at a better
+      price than the close. `beatsClosingLine = clvRaw > 0`. `clvPercent =
+      clvRaw × 100` (unchanged).
+
+      2. For any market other than a moneyline, the close is the pick's close
+      only when the pick's line and the close's line are both finite numbers and
+      equal. Otherwise there is no CLV, the status is `closing_line_mismatch`,
+      and no resolved closing line is saved. A close at another line is not
+      line-adjusted. Moneylines have no line and are not compared.
+
+      3. Which price is the close (freshness, book order, start time) is
+      WORK-2026121554's rule and does not change here.
+
+
+      ## Acceptance Criteria
+
+
+      - AC1. Over 7.5 at +120 against a −112/−108 close: `clvRaw = +0.049785`,
+      `beatsClosingLine = true`. At −150: `−0.09567`, `false`. Named tests.
+
+      - AC2. A close at 8.5 for a pick at 7.5 (and the reverse, and a missing
+      line on either side) gives `closing_line_mismatch`, no result and no
+      resolved closing line. Named test.
+
+      - AC3. A moneyline pick still gets its CLV with no line, with the
+      corrected sign. Named test.
+
+      - AC4. Every test that pinned the reversed sign is re-derived from its
+      odds (the expected value worked out in a comment), not flipped blindly.
+      Fixtures that used a line different from the pick's only to tell games
+      apart now use the pick's line and tell games apart by id.
+
+      - AC5. WORK-2026121554 AC2 at unit level: a price that never changes, seen
+      at every 5-minute poll for 6 hours up to 2 minutes before the start, is a
+      trusted close with the exact expected CLV.
+
+      - AC6. The three contracts state the corrected rule and the line rule.
+
+      - AC7. Mutation checks: restoring `pickImplied − closingFair` fails named
+      tests in `clv-service.test.ts` and `grading-service.test.ts`; removing the
+      line check fails the AC2 test.
+
+      - AC8. `pnpm verify` green at the PR head, including both
+      disposable-database legs. The staging journey's CLV value assertion is not
+      changed here (proof and product stay in separate PRs).
+
+
+      ## File scope
+
+
+      - `.ops/work/WORK-2026121563.md`
+
+      - `apps/api/src/clv-service.ts`
+
+      - `apps/api/src/clv-service.test.ts`
+
+      - `apps/api/src/grading-service.test.ts`
+
+      - `apps/api/src/settlement-service.ts`
+
+      - `apps/api/src/settlement-service.test.ts`
+
+      - `docs/05_operations/T2_CLV_SETTLEMENT_WIRING_CONTRACT.md`
+
+      - `docs/05_operations/T1_CLV_CLOSING_LINE_WIRING_CONTRACT.md`
+
+      - `docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md`
+
+      - `docs/06_status/proof/WORK-2026121563/**`
+
+
+      ## Out of scope
+
+
+      - Rewriting, re-grading or publishing CLV saved before this change. Old
+      rows stay as they are and stay unpublished. Telling old rows from new ones
+      is by settlement time against this order's merge; a stored method marker
+      would need its own order.
+
+      - The staging journey assertion
+      (`scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts:649`,
+      finite-only): changed after this merges, in the journey proof's own
+      successor, to assert `clvRaw > 0` and `beatsClosingLine = true` for the
+      +120 fixture at 7.5.
+
+      - Line-adjusting a close at another line, alternate lines, and choosing
+      the close at the pick's line from history. A pick whose market moved off
+      its line before the close gets no CLV.
+
+      - Command Center and recap display of CLV (stays off until 1554 and 1563
+      are live).
+    captured_at: 2026-12-22T03:37:44.672Z
+    description_sha256: 705c67e24b381df7f568ae569df273dbaaaf7518d25b0b2bc8b207c14659fbeb
+  contract_hash: 0dc4f0ce21d944f8f6fa60bf88184a25cb8deab246f5541d0153e5449e9f6c1e
