@@ -3986,6 +3986,8 @@ const hookEntries = Object.entries(hookSettings.hooks).flatMap(([event, groups])
   groups.flatMap((group) => group.hooks.map((hook) => ({ event, ...hook }))),
 );
 const GUARDS = ['bash-safety-guard.sh', 'pre-proof-validator.sh', 'tier-c-path-guard.sh', 'agent-os-git-guard.mjs'];
+const HOOK_HELPERS = ['hook-input.mjs', 'resolve-python.sh'];
+const hookScripts = [...new Set(hookEntries.flatMap(({ command }) => command.match(/[\w-]+\.(?:sh|mjs)/gu) ?? []))].sort();
 const hookEntry = (name: string) => {
   const found = hookEntries.filter((entry) => entry.command.includes(name));
   assert.equal(found.length, 1, `${name} must be configured exactly once`);
@@ -4207,6 +4209,54 @@ test('hooks: the printed restore command brings back one file and leaves other u
     }
     assert.equal(runConfigured(command, { project, cwd: unrelated, payload: bashPayload('ls') }).status, ALLOW);
   });
+});
+
+test('WORK-2026122291: every registered hook script exists, and the Linear reminder is gone', () => {
+  assert.ok(hookScripts.length > GUARDS.length);
+  for (const name of hookScripts) assert.ok(fs.existsSync(path.join(HOOKS_DIR, name)), `${name} is registered but missing`);
+  assert.equal(fs.existsSync(path.join(HOOKS_DIR, 'linear-sync-reminder.sh')), false);
+  assert.ok(!hookScripts.some((name) => name.includes('linear')), hookScripts.join(', '));
+});
+
+test('WORK-2026122291: the hook doc lists the registered hooks and which of them block', () => {
+  const doc = fs.readFileSync(path.join(ROOT, 'docs', '05_operations', 'hook-orchestration-layer.md'), 'utf8');
+  const section = (from: string, to: string) => doc.slice(doc.indexOf(from), doc.indexOf(to));
+  const rows = (text: string) => [...text.matchAll(/^\| `([\w-]+\.(?:sh|mjs))` \|.*$/gmu)].map((m) => ({ name: m[1]!, row: m[0] }));
+  const registered = hookScripts.filter((name) => !HOOK_HELPERS.includes(name));
+  const tables = [['## 1. ', '## 2. '], ['## 3. ', '## 4. '], ['## 5. ', '## 6. ']] as const;
+  for (const [from, to] of tables) {
+    assert.deepEqual(rows(section(from, to)).map(({ name }) => name).sort(), registered, `table in section ${from}`);
+  }
+  const blocking = rows(section('## 1. ', '## 2. ')).filter(({ row }) => / \| Blocking\b/u.test(row)).map(({ name }) => name);
+  assert.deepEqual(blocking.sort(), [...GUARDS].sort());
+});
+
+test('WORK-2026122291: artifact-drift-check keeps both warnings and points to repository state', () => {
+  assert.doesNotMatch(fs.readFileSync(path.join(HOOKS_DIR, 'artifact-drift-check.sh'), 'utf8'), /linear/iu);
+  const run = (file: string) => {
+    const r = spawnSync('bash', [path.join(HOOKS_DIR, 'artifact-drift-check.sh')], {
+      input: JSON.stringify({ tool_input: { file_path: file } }), encoding: 'utf8',
+    });
+    return { status: r.status, stderr: r.stderr };
+  };
+  const generated = run('/x/apps/api/src/server.js');
+  assert.equal(generated.status, 2);
+  assert.match(generated.stderr, /WARNING: Generated artifact written under src\//u);
+  const status = run('/x/docs/06_status/PROGRAM_STATUS.md');
+  assert.equal(status.status, 2);
+  assert.match(status.stderr, /REMINDER: PROGRAM_STATUS\.md was updated\./u);
+  assert.match(status.stderr, /docs\/06_status\/lanes/u);
+  assert.doesNotMatch(status.stderr, /linear/iu);
+  assert.deepEqual(run('/x/README.md'), { status: 0, stderr: '' });
+});
+
+test('WORK-2026122291: active commands and agents do not claim that auto-close runs', () => {
+  for (const folder of ['commands', 'agents']) {
+    const dir = path.join(ROOT, '.claude', folder);
+    for (const name of fs.readdirSync(dir).filter((file) => file.endsWith('.md'))) {
+      assert.doesNotMatch(fs.readFileSync(path.join(dir, name), 'utf8'), /auto-?close/iu, `${folder}/${name}`);
+    }
+  }
 });
 
 test('hooks: a failing reminder never blocks', () => {

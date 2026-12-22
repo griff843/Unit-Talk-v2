@@ -171,7 +171,7 @@ For each validated target:
    ```bash
    pnpm ops:lane-start UTV2-{number} --tier T3 --branch {branch} --docs-only-fast-path --files {file_scope[0]} --files {file_scope[1]}
    ```
-   A successful `code: "docs_only_fast_path"` response means lane-start intentionally created no worktree, manifest, lease, sync file, or proof scaffold. Continue on a normal PR branch and rely on CI, branch discipline, lane authority, merge gate, tier label, and Linear auto-close.
+   A successful `code: "docs_only_fast_path"` response means lane-start intentionally created no worktree, manifest, lease, sync file, or proof scaffold. Continue on a normal PR branch and rely on CI, branch discipline, lane authority, merge gate, and tier label.
 4. Update Linear issue state to "In Claude" or "In Codex" via MCP
 5. Confirm `ops:lane-start` created the lane manifest and per-issue sync file, then commit both to the branch:
    ```bash
@@ -395,7 +395,7 @@ Claude: UTV2-651 [T3] → PR #372 opened
 Codex:  UTV2-609 [T2] → dispatched, in progress
 Codex:  UTV2-612 [T2] → dispatched, in progress
 
-Next: merge T3 PR (auto-close fires), then review Codex returns
+Next: merge T3 PR, then review Codex returns
 ```
 
 ---
@@ -408,7 +408,7 @@ Next: merge T3 PR (auto-close fires), then review Codex returns
 - **Never start a lane if file scope overlaps with an active lane.** Check manifests first.
 - **Fail closed.** If any prerequisite is unclear, skip the issue and report why.
 - **Commit message must include issue ID.** Format: `feat|fix|chore(scope): UTV2-### description`
-- **PR must include close marker.** Body or title must contain `Closes UTV2-###` for auto-close chain.
+- **PR must name its work ID.** Body or title must contain the `WORK-##########` ID, or the legacy `UTV2-###` or `UNI-###` ID. A `Closes` marker is an optional alias.
 - **CI should confirm, not discover.** Run local preflight before opening a PR — see `docs/05_operations/OPERATING_MODEL_SONNET5.md`.
 - **Runtime validation is tier-scoped, not universal.** T1: required when runtime/product behavior is affected. T2: issue-specific/conditional. T3: N/A unless the issue says otherwise.
 - **Outcome Contracts are planning artifacts only.** They never replace the lane manifest, `file_scope_lock`, `expected_proof_paths`, R-level checks, or PM gates.
