@@ -110,6 +110,12 @@
       "cause": "override_action 'suppress' is not allowed by pick_promotion_history_override_action_check",
       "pre_existing": true,
       "partial_write": "From code reading only: promotion fields on picks are nulled, not restored, and no history or audit row is written."
+    },
+    "upgrade_job": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51055807129/job/157639212188",
+      "job_result": "failure",
+      "track_only_live": "10/11",
+      "same_error": true
     }
   },
   "limits": [

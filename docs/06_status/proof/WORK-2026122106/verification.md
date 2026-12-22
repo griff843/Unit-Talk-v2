@@ -39,7 +39,7 @@ not ok 10 - WORK-2026122106 live: force promote on a Track Only pick is refused 
   error: 'Failed to persist promotion history: new row for relation "pick_promotion_history" violates check constraint "pick_promotion_history_override_action_check"'
 ```
 
-Every other live file in that job passed. The failing assertion is kept as written.
+Every other live file in that job passed. The [upgrade database](https://github.com/griff843/Unit-Talk-v2/actions/runs/51055807129/job/157639212188), built from the production schema, failed the same test with the same error, also 10 of 11. `pr-static` passed. The failing assertion is kept as written.
 
 ## Open gap: suppress fails on a real database
 
