@@ -337,6 +337,12 @@ export interface OutboxRepository {
     statuses?: readonly string[] | undefined,
   ): Promise<OutboxRecord | null>;
   claimNext(target: string, workerId: string): Promise<OutboxRecord | null>;
+  /**
+   * Claim one known row for a single send: pending -> processing, only if it is
+   * still pending and unclaimed. Returns null when another sender holds it or it
+   * is no longer pending. One conditional write, so two callers cannot both win.
+   */
+  claimForSend?(outboxId: string, claimedBy: string): Promise<OutboxRecord | null>;
   touchClaim(outboxId: string, workerId: string): Promise<OutboxRecord | null>;
   reapStaleClaims(
     target: string,

@@ -135,7 +135,9 @@ export type PostRecapResult =
         | 'no settled picks in window'
         | 'DISCORD_BOT_TOKEN not configured'
         | 'channel target could not be resolved'
-        | 'discord post failed';
+        | 'discord post failed'
+        | 'recap send claim unavailable'
+        | 'recap send in doubt';
     };
 
 const UTC_DAY_MS = 24 * 60 * 60 * 1000;
@@ -836,10 +838,15 @@ async function postRecapPage(
     };
   }
 
-  const outbox =
-    existingOutbox &&
-    (existingOutbox.status === 'pending' ||
-      existingOutbox.status === 'processing')
+  // RECAP_SEND_ONCE_GUARD_START
+  // A processing row means a send for this window is under way or stopped
+  // after Discord may have accepted it. It is never sent again from here.
+  if (existingOutbox?.status === 'processing') {
+    return resolveRecapSendInDoubt(repositories, existingOutbox.id, channel, summary);
+  }
+
+  const pendingOutbox =
+    existingOutbox?.status === 'pending'
       ? existingOutbox
       : await repositories.outbox.enqueue({
           pickId: summary.topPlay.pickId,
@@ -847,6 +854,20 @@ async function postRecapPage(
           idempotencyKey,
           payload: buildRecapOutboxPayload(summary, channel, channelId, embed),
         });
+
+  // Take the row before the send, in one conditional write, so that two
+  // senders cannot both post it and a stop after the post leaves a mark.
+  if (!repositories.outbox.claimForSend) {
+    return { ok: false, reason: 'recap send claim unavailable' };
+  }
+  const outbox = await repositories.outbox.claimForSend(
+    pendingOutbox.id,
+    RECAP_SENDER_ID,
+  );
+  if (!outbox) {
+    return resolveRecapSendInDoubt(repositories, pendingOutbox.id, channel, summary);
+  }
+  // RECAP_SEND_ONCE_GUARD_END
 
   let response: Response;
   try {
@@ -936,6 +957,37 @@ async function postRecapPage(
     channel,
     summary,
     dryRun: false,
+  };
+}
+
+/** The claimed_by value on a recap row this service is sending. */
+export const RECAP_SENDER_ID = 'recap-service';
+export const RECAP_SEND_IN_DOUBT_REASON = 'recap send in doubt' as const;
+
+/**
+ * Another sender holds this window's row, or an earlier send stopped after the
+ * post. With a recorded Discord receipt the post is known to have landed, so
+ * the row is finished. Without one nothing is posted: a second post cannot be
+ * taken back, and an operator can reset the row once Discord has been checked.
+ */
+async function resolveRecapSendInDoubt(
+  repositories: RecapDeliveryRepositories,
+  outboxId: string,
+  channel: string,
+  summary: RecapSummary,
+): Promise<PostRecapResult> {
+  const receipt = await repositories.receipts.findLatestByOutboxId(
+    outboxId,
+    'discord.message',
+  );
+  if (receipt) {
+    await repositories.outbox.markSent(outboxId);
+    return { ok: true, postsCount: 0, channel, summary, dryRun: false };
+  }
+  return {
+    ok: false,
+    reason: RECAP_SEND_IN_DOUBT_REASON,
+    cause: `outbox row ${outboxId} is already claimed for this window; it may have reached Discord, so it was not posted again`,
   };
 }
 
