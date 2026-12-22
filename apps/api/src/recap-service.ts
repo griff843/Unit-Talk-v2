@@ -845,6 +845,17 @@ async function postRecapPage(
     return resolveRecapSendInDoubt(repositories, existingOutbox.id, channel, summary);
   }
 
+  // A pending row that has been tried before is sent again only when this
+  // service recorded that Discord refused it. Anything else put it back
+  // (a stale-claim sweep, a manual reset), and the earlier post may have landed.
+  if (
+    existingOutbox?.status === 'pending' &&
+    existingOutbox.attempt_count > 0 &&
+    !existingOutbox.last_error?.startsWith(RECAP_REJECTED_PREFIX)
+  ) {
+    return resolveRecapSendInDoubt(repositories, existingOutbox.id, channel, summary);
+  }
+
   const pendingOutbox =
     existingOutbox?.status === 'pending'
       ? existingOutbox
@@ -903,6 +914,32 @@ async function postRecapPage(
     }
   } catch (error) {
     const errorMessage = describeDeliveryError(error, botToken);
+    // RECAP_TRANSPORT_DOUBT_GUARD_START
+    // No response is not a refusal. Unless the connection was never made,
+    // Discord may have taken the post, so the row keeps its claim.
+    if (!neverReachedDiscord(error)) {
+      await repositories.audit.record({
+        entityType: 'distribution_outbox',
+        entityId: outbox.id,
+        entityRef: summary.topPlay.pickId,
+        action: 'distribution.send_in_doubt',
+        actor: 'recap-service',
+        payload: {
+          outboxId: outbox.id,
+          target: channel,
+          channelId,
+          recapPeriod: summary.period,
+          windowEndsAt: summary.window.endsAt,
+          error: errorMessage,
+        },
+      });
+      return {
+        ok: false,
+        reason: RECAP_SEND_IN_DOUBT_REASON,
+        cause: errorMessage,
+      };
+    }
+    // RECAP_TRANSPORT_DOUBT_GUARD_END
     await recordRecapDeliveryFailure({
       repositories,
       outbox,
@@ -958,6 +995,26 @@ async function postRecapPage(
     summary,
     dryRun: false,
   };
+}
+
+/** Starts `last_error` on a recap row that Discord refused, which makes it safe to send again. */
+export const RECAP_REJECTED_PREFIX = 'recap post rejected: ';
+
+/** Connect-phase faults: the request never left, so nothing can have been posted. */
+const NEVER_CONNECTED_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+function neverReachedDiscord(error: unknown): boolean {
+  const codeOf = (value: unknown) =>
+    typeof value === 'object' && value !== null && 'code' in value
+      ? String((value as { code: unknown }).code)
+      : '';
+  const cause = error instanceof Error ? error.cause : undefined;
+  return NEVER_CONNECTED_CODES.has(codeOf(error)) || NEVER_CONNECTED_CODES.has(codeOf(cause));
 }
 
 /** The claimed_by value on a recap row this service is sending. */
@@ -1325,7 +1382,7 @@ async function recordRecapDeliveryFailure(input: {
 
   await input.repositories.outbox.markFailed(
     input.outbox.id,
-    input.errorMessage,
+    `${RECAP_REJECTED_PREFIX}${input.errorMessage}`,
     nextAttemptAt,
   );
   await input.repositories.audit.record({
