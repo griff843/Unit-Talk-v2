@@ -206,9 +206,43 @@
     "head_sha": "484ef4a577040b56c8053cbd9b5aae97e1383e08"
   },
   "runtime_proof": {
-    "target": "GitHub disposable databases",
-    "status": "RUNS_IN_PR_CI",
-    "hosted_staging": "Only after an approved merge",
-    "prior_run": 50965304188
+    "target": "Disposable GitHub database, fresh install, CI run 50969050632 job 157349661128",
+    "queries": [
+      {
+        "target": "Disposable GitHub database, fresh install, CI run 50969050632 job 157349661128",
+        "query": "repositories.outbox.findLatestByPick(id, [...outboxStatuses]) for each of the six Track Only picks in runSgoOddsJourney",
+        "source": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50969050632/job/157349661128"
+      },
+      {
+        "target": "Disposable GitHub database, fresh install, CI run 50969050632 job 157349661128",
+        "query": "repositories.settlements.findLatestForPick(id) on the positive, negative and moved-line fixtures. AC12 verified the three returned settlement payloads.",
+        "source": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50969050632/job/157349661128"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "Disposable GitHub database, fresh install, CI run 50969050632 job 157349661128",
+        "table": "distribution_outbox",
+        "filter": "latest matching delivery for each of six Track Only fixture picks, all outbox statuses",
+        "count": 0,
+        "source": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50969050632/job/157349661128 SGO objective 7 asserted [0, 0, 0, 0, 0, 0]"
+      },
+      {
+        "target": "Disposable GitHub database, fresh install, CI run 50969050632 job 157349661128",
+        "table": "settlement_records",
+        "filter": "latest settlement per pick for total, worsePrice and movedLine",
+        "count": 3,
+        "source": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50969050632/job/157349661128 SGO objective 3 and AC12 read all three settlement payloads"
+      }
+    ],
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50969050632/job/157349661128",
+      "head_sha": "aced115ffe313b3c556864bea8d191fabe3257fb",
+      "event": "pull_request",
+      "job_result": "success",
+      "sgo_journey": "23/23",
+      "closing_price_live": "8/8"
+    },
+    "hosted_staging": "Requires separate approved merge."
   }
 }

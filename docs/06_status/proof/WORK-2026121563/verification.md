@@ -20,7 +20,17 @@ Scope: focused review fixes. Prior hosted results below apply to the earlier imp
 - [x] No eligible settlement reports an unavailable rate. Zero wins among eligible settlements remains 0%.
 - [ ] Rerun the full suite and both disposable database legs on the updated PR head. Shared staging requires a separate merge.
 
+- [x] Current source on aced115ffe313b3c556864bea8d191fabe3257fb passed the [fresh database job](https://github.com/griff843/Unit-Talk-v2/actions/runs/50969050632/job/157349661128). Its SGO journey passed 23/23 and its closing-price suite passed 8/8.
+
 ## EVIDENCE:
+
+The SGO journey read back three latest settlements for the better, worse and moved-line fixtures. The latest delivery lookup across all statuses returned no row for any of six Track Only picks. See evidence.json for the repository calls and filters.
+
+```
+[ephemeral-proof] fresh pass        scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts (23/23, 5s)
+[ephemeral-proof] fresh pass        apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts (8/8, 60s)
+```
+
 
 ```
 # tests 384
