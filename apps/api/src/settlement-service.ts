@@ -1184,7 +1184,8 @@ const CLV_SKIP_REASON_MAP: Record<string, string> = {
   missing_closing_line: 'No closing line available for this market',
   stale_closing_line: 'The last price was seen too long before the start to be the closing line',
   missing_priced_side: 'Closing line missing price for selected side',
-  closing_line_mismatch: "The closing price was at a different line from the pick's, or a line is missing",
+  closing_line_moved: "The closing line differs from the pick's line",
+  line_unknown: "The pick or the close has no line, so they can't be compared",
   devig_failed: 'Probability devigging calculation failed',
 };
 
@@ -1202,8 +1203,26 @@ function buildClvDiagnosticPayload(outcome: CLVComputationOutcome): Record<strin
           closeAgeMs: outcome.close.ageMs,
         }
       : {}),
-    // readTrustedClvPercent counts a saved CLV only with this mark.
+    // readTrustedClvPercent counts a saved CLV only with this mark and version 2.
     ...(outcome.result && outcome.close?.trusted ? { closeTrusted: true } : {}),
+    // WORK-2026121563 rule 8: every new CLV carries its calculation version at the top level,
+    // in all four settlement writers (graded, Track Only, manual, correction).
+    ...(outcome.result ? { clvVersion: outcome.result.clvVersion } : {}),
+    // WORK-2026121563 rule 6: with a moved or unknown line, keep both lines and the close.
+    ...(!outcome.result && outcome.lineComparison
+      ? {
+          clvPickLine: outcome.lineComparison.pickLine,
+          clvClosingLine: outcome.lineComparison.closingLine,
+          ...(outcome.resolvedClosingLine
+            ? {
+                clvClosingOverOdds: outcome.resolvedClosingLine.over_odds,
+                clvClosingUnderOdds: outcome.resolvedClosingLine.under_odds,
+                clvClosingProviderKey: outcome.resolvedClosingLine.provider_key,
+                clvClosingBookmakerKey: outcome.resolvedClosingLine.bookmaker_key,
+              }
+            : {}),
+        }
+      : {}),
     ...(outcome.resolvedMarketKey ? { clvResolvedMarketKey: outcome.resolvedMarketKey } : {}),
     ...(outcome.availableMarkets.length > 0 ? { clvAvailableMarkets: outcome.availableMarkets } : {}),
   };

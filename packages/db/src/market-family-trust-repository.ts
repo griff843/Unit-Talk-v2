@@ -16,6 +16,14 @@ import crypto from 'node:crypto';
 import type { UnitTalkSupabaseClient } from './client.js';
 import { createDatabaseClientFromConnection, type DatabaseConnectionConfig } from './client.js';
 
+
+/**
+ * WORK-2026121563 rule 11: CLV feedback rows made by the corrected calculation carry this in
+ * their metadata. Rows without it may have the reversed sign. Nothing may read CLV from this
+ * table without checking it, and nothing may call the feedback writer until a reader does.
+ */
+export const CLV_FEEDBACK_VERSION = 2;
+
 export interface MarketFamilyTrustInsert {
   tuning_run_id: string;
   market_type_id: string;
@@ -168,7 +176,7 @@ export class InMemoryMarketFamilyTrustRepository implements IMarketFamilyTrustRe
         avg_model_score: null,
         confidence_band: null,
         computed_at: now,
-        metadata: { source: 'clv-feedback', avg_clv_percent: input.avg_clv_percent },
+        metadata: { source: 'clv-feedback', avg_clv_percent: input.avg_clv_percent, clvVersion: CLV_FEEDBACK_VERSION },
       });
     }
 
@@ -291,7 +299,7 @@ export class DatabaseMarketFamilyTrustRepository implements IMarketFamilyTrustRe
       avg_model_score: null,
       confidence_band: null,
       computed_at: now,
-      metadata: { source: 'clv-feedback', avg_clv_percent: input.avg_clv_percent },
+      metadata: { source: 'clv-feedback', avg_clv_percent: input.avg_clv_percent, clvVersion: CLV_FEEDBACK_VERSION },
     }));
 
     const { error } = await (fromUntyped(this.client, 'market_family_trust').insert(rows) as unknown as Promise<{ data: unknown; error: { message: string } | null }>);

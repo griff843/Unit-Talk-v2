@@ -1766,7 +1766,7 @@ function clvSettlement(pickId: string, clvPercent: number): StubSettlement {
     pick_id: pickId,
     source: 'grading',
     settled_at: new Date().toISOString(),
-    payload: { clvPercent, closeTrusted: true },
+    payload: { clvPercent, closeTrusted: true, clvVersion: 2 },
   };
 }
 
@@ -1973,7 +1973,7 @@ test('UTV2-1907: promotion reads the CLV history of the pick\'s capper, not of i
         pick_id: id,
         source: 'grading',
         settled_at: new Date().toISOString(),
-        payload: { clvPercent: 6, closeTrusted: true },
+        payload: { clvPercent: 6, closeTrusted: true, clvVersion: 2 },
       })),
   } as unknown as SettlementRepository;
 
@@ -2057,7 +2057,7 @@ test('UTV2-1907: a pick whose capper FK did not resolve gets no CLV adjustment',
         pick_id: id,
         source: 'grading',
         settled_at: new Date().toISOString(),
-        payload: { clvPercent: 6, closeTrusted: true },
+        payload: { clvPercent: 6, closeTrusted: true, clvVersion: 2 },
       })),
   } as unknown as SettlementRepository;
 

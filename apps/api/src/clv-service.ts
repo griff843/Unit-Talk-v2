@@ -6,7 +6,7 @@ import {
   isTrustedCloseTime,
   parseStartTime,
 } from '@unit-talk/db';
-import { americanToImplied, applyDevig } from '@unit-talk/domain';
+import { americanToImpliedProbability } from '@unit-talk/domain';
 import type {
   EventParticipantRepository,
   EventRepository,
@@ -93,7 +93,10 @@ export interface ResolvedClosingLine {
   provider_participant_id: string | null;
   /** Specific bookmaker (e.g. 'pinnacle') or null when consensus closing line was used. */
   bookmaker_key: string | null;
-  /** `PAIRED` when the margin was removed, `FALLBACK_SINGLE_SIDED` when only one side was priced. */
+  /**
+   * `PAIRED` when the close has a real price on both sides, `FALLBACK_SINGLE_SIDED` when only one
+   * side is priced. Read from the close itself (WORK-2026121563 rule 2), never from a CLV result.
+   */
   devig_mode: 'PAIRED' | 'FALLBACK_SINGLE_SIDED';
 }
 
@@ -112,11 +115,17 @@ export interface CLVResult {
   clvPercent: number;
   beatsClosingLine: boolean;
   providerKey: string;
-  /** True when only one side of the closing line was priced. Both prices then keep their margin, so this CLV is weaker. */
-  isSingleSideDevig?: boolean;
+  /** WORK-2026121563 rule 8: the calculation that made this CLV. Readers count only version 2. */
+  clvVersion: typeof CLV_CALCULATION_VERSION;
   /** Verified closing-source provenance — always present on a computed result (INIT-4.3.1). */
   closingSourceVerification: ClosingSourceVerification;
 }
+
+/**
+ * WORK-2026121563 rule 8. Version 2: the closing chance minus the pick's chance, on the same side,
+ * with the margin in both, at the pick's own line. Every CLV made by older code has no version.
+ */
+export const CLV_CALCULATION_VERSION = 2 as const;
 
 export type CLVComputationStatus =
   | 'computed'
@@ -127,9 +136,10 @@ export type CLVComputationStatus =
   // The last live price was seen too long before the start, so there is no trusted close.
   | 'stale_closing_line'
   | 'missing_priced_side'
-  // WORK-2026121563: the close was taken at a different line from the pick's, or the line of
-  // an over/under pick or its close is unknown. A close at another line is not this pick's close.
-  | 'closing_line_mismatch'
+  // WORK-2026121563 rule 4: the closing line differs from the pick's line.
+  | 'closing_line_moved'
+  // WORK-2026121563 rule 4: the pick or the close has no line, so they can't be compared.
+  | 'line_unknown'
   | 'devig_failed'
   // WORK-2026110802: the pick's player was entered by hand with an unverified identity (current
   // or legacy provenance). No reference data backs that player, so no closing line can be
@@ -155,8 +165,13 @@ export interface CLVComputationOutcome {
   closingSourceVerification?: ClosingSourceVerification;
   /** The closing price that was used, or the last one seen when it was too old to trust. */
   close?: ClosingPriceEvidence;
-  /** Populated when status='computed'. Raw closing line data for pick_offer_snapshots write (UTV2-1262). */
+  /**
+   * Raw closing line data for the pick_offer_snapshots write (UTV2-1262). Set when status is
+   * 'computed', and also for 'closing_line_moved' and 'line_unknown' (WORK-2026121563 rule 6).
+   */
   resolvedClosingLine?: ResolvedClosingLine;
+  /** WORK-2026121563 rule 6: both lines, set whenever a trusted close was compared by line. */
+  lineComparison?: { pickLine: number | null; closingLine: number | null };
 }
 
 /**
@@ -412,15 +427,36 @@ export async function computeCLVOutcome(
     resolvedSide = inferSelectionSide(pick.selection)!;
   }
 
-  if (!isMoneyline && !sameLine(pick.line, closingLine.line)) {
-    return {
-      result: null,
-      status: 'closing_line_mismatch',
-      resolvedMarketKey,
-      availableMarkets: [],
-      closingSourceVerification: sourceVerification,
-      close,
-    };
+  const resolvedClosingLine: ResolvedClosingLine = {
+    line: closingLine.line,
+    over_odds: closingLine.over_odds,
+    under_odds: closingLine.under_odds,
+    snapshot_at: closingLine.snapshot_at,
+    provider_key: closingLine.provider_key,
+    provider_event_id: market.providerEventId,
+    provider_market_key: market.providerMarketKey,
+    provider_participant_id: market.providerParticipantId,
+    bookmaker_key: close.source === 'pinnacle_closing' ? 'pinnacle' : null,
+    devig_mode: closingDevigMode(closingLine),
+  };
+
+  // WORK-2026121563 rule 4: every market but moneyline is this pick's close only at the pick's
+  // own line. Rule 5: no CLV is made in its place. Rule 6: the close and both lines are kept.
+  if (!isMoneyline) {
+    const lineComparison = { pickLine: readLine(pick.line), closingLine: readLine(closingLine.line) };
+    const lineStatus = compareLines(lineComparison.pickLine, lineComparison.closingLine);
+    if (lineStatus) {
+      return {
+        result: null,
+        status: lineStatus,
+        resolvedMarketKey: market.providerMarketKey,
+        availableMarkets: [],
+        closingSourceVerification: sourceVerification,
+        close,
+        resolvedClosingLine,
+        lineComparison,
+      };
+    }
   }
 
   const result = computeClvFromClosingLine(pick, closingLine, resolvedSide, sourceVerification);
@@ -441,19 +477,31 @@ export async function computeCLVOutcome(
     availableMarkets: [],
     closingSourceVerification: sourceVerification,
     close,
-    resolvedClosingLine: {
-      line: closingLine.line,
-      over_odds: closingLine.over_odds,
-      under_odds: closingLine.under_odds,
-      snapshot_at: closingLine.snapshot_at,
-      provider_key: closingLine.provider_key,
-      provider_event_id: market.providerEventId,
-      provider_market_key: market.providerMarketKey,
-      provider_participant_id: market.providerParticipantId,
-      bookmaker_key: close.source === 'pinnacle_closing' ? 'pinnacle' : null,
-      devig_mode: closingDevigMode(result),
-    },
+    resolvedClosingLine,
+    ...(isMoneyline
+      ? {}
+      : { lineComparison: { pickLine: readLine(pick.line), closingLine: readLine(closingLine.line) } }),
   };
+}
+
+/** A line as a finite number, or null. Never read from the pick's text (WORK-2026121563 rule 4). */
+function readLine(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    // The database returns numeric columns as strings; 8 and 8.0 are the same line.
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/** Null when the lines match, otherwise the status that says why there is no CLV. */
+export function compareLines(
+  pickLine: number | null,
+  closingLine: number | null,
+): 'closing_line_moved' | 'line_unknown' | null {
+  if (pickLine === null || closingLine === null) return 'line_unknown';
+  return pickLine === closingLine ? null : 'closing_line_moved';
 }
 
 /** One market of one game, as history stores it. */
@@ -527,9 +575,10 @@ async function resolveLinkedMarket(
 /**
  * The CLV against one closing line, or null when the pick's own side has no price.
  *
- * With both sides priced, the closing margin is removed. With one side, there is nothing to
- * remove it with, so the pick's price and the closing price are compared with the margin in
- * both, and the result is marked `isSingleSideDevig`.
+ * WORK-2026121563 rules 1 and 2: the closing chance minus the pick's chance, on the pick's side,
+ * both straight from the American prices with the margin in both. The other side's price never
+ * changes it, so one-sided and two-sided closes use the same sum. Same price gives exactly 0;
+ * a better price than the close is above 0 and beats it.
  */
 function computeClvFromClosingLine(
   pick: PickRecord,
@@ -542,17 +591,13 @@ function computeClvFromClosingLine(
     return null;
   }
 
-  const { over_odds: overOdds, under_odds: underOdds } = closingLine;
-  const devigged = isAmericanPrice(overOdds) && isAmericanPrice(underOdds)
-    ? applyDevig(americanToImplied(overOdds), americanToImplied(underOdds), 'proportional')
-    : null;
-  const fair = resolvedSide === 'over' ? devigged?.overFair : devigged?.underFair;
-
-  const pickImpliedProb = americanToImplied(pick.odds as number);
-  // WORK-2026121563: positive means the pick beat the close. A pick beats the close when the
-  // closing fair probability of its side is higher than the probability its own price implied,
-  // that is when the pick was taken at a better price than the market closed at.
-  const clvRaw = roundTo((fair ?? americanToImplied(pricedSide)) - pickImpliedProb, 6);
+  // Unrounded chances, so only the difference is rounded: +120 against -112 is 0.0737564, not 0.073757.
+  const pickImpliedProb = americanToImpliedProbability(pick.odds as number);
+  const closingImpliedProb = americanToImpliedProbability(pricedSide);
+  if (pickImpliedProb === null || closingImpliedProb === null) {
+    return null;
+  }
+  const clvRaw = roundTo(closingImpliedProb - pickImpliedProb, 6);
 
   return {
     pickOdds: pick.odds as number,
@@ -563,28 +608,16 @@ function computeClvFromClosingLine(
     clvPercent: roundTo(clvRaw * 100, 4),
     beatsClosingLine: clvRaw > 0,
     providerKey: closingLine.provider_key,
+    clvVersion: CLV_CALCULATION_VERSION,
     closingSourceVerification: sourceVerification,
-    ...(fair === undefined ? { isSingleSideDevig: true } : {}),
   };
 }
 
-/**
- * WORK-2026121563: an over/under close is this pick's close only at the pick's own line.
- * Both lines must be known finite numbers and equal. A missing line on either side fails closed.
- */
-function sameLine(pickLine: number | null | undefined, closingLine: number | null | undefined): boolean {
-  return (
-    typeof pickLine === 'number' &&
-    typeof closingLine === 'number' &&
-    Number.isFinite(pickLine) &&
-    Number.isFinite(closingLine) &&
-    pickLine === closingLine
-  );
-}
-
-/** How the closing price in this result was made, in the words the database allows. */
-function closingDevigMode(result: CLVResult): ResolvedClosingLine['devig_mode'] {
-  return result.isSingleSideDevig ? 'FALLBACK_SINGLE_SIDED' : 'PAIRED';
+/** WORK-2026121563 rule 2: how the close was priced, read from the close itself. */
+function closingDevigMode(closingLine: ClosingLineLike): ResolvedClosingLine['devig_mode'] {
+  return isAmericanPrice(closingLine.over_odds) && isAmericanPrice(closingLine.under_odds)
+    ? 'PAIRED'
+    : 'FALLBACK_SINGLE_SIDED';
 }
 
 async function resolvePickEventContext(

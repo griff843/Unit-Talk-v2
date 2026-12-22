@@ -232,7 +232,7 @@ function scriptFixture(): FakeRow[] {
       source: 'operator',
       settled_at: '2026-05-14T00:00:00.000Z',
       created_at: '2026-05-14T00:00:00.000Z',
-      payload: { clvStatus: 'computed', clvPercent: 2.5, clvRaw: 0.025, beatsClosingLine: true },
+      payload: { clvStatus: 'computed', clvPercent: 2.5, clvRaw: 0.025, beatsClosingLine: true, closeTrusted: true, clvVersion: 2 },
     }),
     rec({ id: 's-p0', pick_id: 'p-plain', result: 'win', settled_at: '2026-05-13T00:00:00.000Z', created_at: '2026-05-13T00:00:00.000Z' }),
     rec({ id: 's-x0', pick_id: 'p-partial', result: 'loss', settled_at: '2026-05-13T00:00:00.000Z', created_at: '2026-05-13T00:00:00.000Z' }),

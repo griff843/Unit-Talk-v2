@@ -1,6 +1,7 @@
 // Scoring provenance and CLV coverage CLI — UTV2-642
 // Run with: pnpm scoring:coverage
 // Reports score provenance mix, market-backed share, CLV coverage, auto-grade coverage.
+import { isCountedClvPayload, readTrustedBeatsClosingLine } from '@unit-talk/db'
 import { loadEnvironment } from '@unit-talk/config'
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
 import {
@@ -206,19 +207,13 @@ async function main() {
     const recs = settlements ?? []
     const clvCoverage = summarizeClvCoverage(recs)
     const withCLV = recs.filter(s => getActiveClvPayloadPaths(s).length > 0)
-    const beats = withCLV.filter(s => {
-      const p = s.payload as Record<string, unknown>
-      const nestedClv = p.clv && typeof p.clv === 'object' && !Array.isArray(p.clv)
-        ? p.clv as Record<string, unknown>
-        : null
-      return p.beatsClosingLine === true
-        || nestedClv?.beatsClosingLine === true
-        || (typeof p.clvRaw === 'number' && p.clvRaw > 0)
-        || (typeof nestedClv?.clvRaw === 'number' && nestedClv.clvRaw > 0)
-    })
+    // WORK-2026121563: the coverage count stays, but the share that beat the close is taken
+    // only over CLV from a trusted close and the corrected calculation.
+    const countedClv = withCLV.filter(s => isCountedClvPayload(s.payload))
+    const beats = countedClv.filter(s => readTrustedBeatsClosingLine(s.payload) === true)
     const clvPct = recs.length >= THRESHOLDS.minSampleForThreshold
       ? clvCoverage.coveragePct : -1
-    const beatsPct = withCLV.length > 0 ? Math.round((beats.length / withCLV.length) * 100) : 0
+    const beatsPct = countedClv.length > 0 ? Math.round((beats.length / countedClv.length) * 100) : 0
 
     const status: SignalStatus = clvPct < 0 ? 'UNKNOWN'
       : clvPct < THRESHOLDS.clvCoverageCritPct ? 'RED'

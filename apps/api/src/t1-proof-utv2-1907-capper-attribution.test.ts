@@ -211,7 +211,7 @@ async function seedGradingSettlement(pickId: string, clvPercent: number): Promis
       settled_by: 't1-proof-1907',
       settled_at: new Date().toISOString(),
       evidence_ref: `t1-proof:utv2-1907:${RUN_ID}`,
-      payload: { clvPercent, closeTrusted: true, proof_run: RUN_ID },
+      payload: { clvPercent, closeTrusted: true, clvVersion: 2, proof_run: RUN_ID },
     },
   ]);
   proofSettlementClv.set(pickId, clvPercent);

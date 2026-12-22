@@ -624,7 +624,7 @@ test('WORK-2026121531 objective 2: a backfill stores the opener SGO sent and nev
   assert.deepEqual(openers('points-all-game-sp'), [], 'SGO sent no opening spread');
 });
 
-test('WORK-2026121531 objective 3, in part: a CLV is saved for the right pick, against the right closing price, book and time', { skip: skipReason }, (t) => {
+test('WORK-2026121531 objective 3: a CLV is saved for the right pick, against the right closing price, book and time', { skip: skipReason }, (t) => {
   if (odds.aliasSource === 'stand-in') {
     t.diagnostic('this database has no SGO alias for game_total_ou, so the test supplied it');
   }
@@ -645,12 +645,30 @@ test('WORK-2026121531 objective 3, in part: a CLV is saved for the right pick, a
   assert.equal(payload['clvResolvedMarketKey'], 'points-all-game-ou');
   const grading = payload['gradingContext'] as Record<string, unknown>;
   assert.equal(grading['providerEventId'], odds.games.full.externalId);
-  // The CLV number itself is not checked: main works it out wrongly.
-  assert.ok(Number.isFinite(clv['clvRaw']));
-  t.diagnostic(
-    'NOT PASSED: the value of CLV. The sign is reversed, and the size compares a price with its ' +
-      'margin to one without. Known product fault, moved to its own product order.',
-  );
+  // WORK-2026121563 AC12: -112 closes at 0.528302, +120 was 0.454545, so the pick beat the close by 7.3756%.
+  assert.equal(Number(clv['clvRaw']), 0.073756);
+  assert.equal(Number(clv['clvPercent']), 7.3756);
+  assert.equal(clv['beatsClosingLine'], true);
+  assert.equal(payload['clvVersion'], 2);
+  assert.equal(payload['clvPercent'], 7.3756);
+});
+
+test('WORK-2026121563 AC12: a worse price than the close is below 0, and a moved line gives no CLV', { skip: skipReason }, () => {
+  const worse = odds.picks.worsePrice.settlement?.payload as Record<string, unknown>;
+  assert.equal(worse['clvStatus'], 'computed');
+  // -130 was 0.565217 against the same 0.528302 close: -0.036916.
+  assert.equal(Number((worse['clv'] as Record<string, unknown>)['clvRaw']), -0.036916);
+  assert.equal((worse['clv'] as Record<string, unknown>)['beatsClosingLine'], false);
+
+  const moved = odds.picks.movedLine.settlement;
+  assert.equal(moved?.result, 'win', 'the total was 8, over 6.5');
+  const payload = moved.payload as Record<string, unknown>;
+  assert.equal(payload['clvStatus'], 'closing_line_moved');
+  assert.equal(payload['clv'], null);
+  assert.equal(payload['profitLossUnits'], 1.2);
+  assert.equal(payload['clvSkipReason'], "The closing line differs from the pick's line");
+  for (const key of ['clvRaw', 'clvPercent', 'beatsClosingLine']) assert.equal(key in payload, false, key);
+  assert.deepEqual([Number(payload['clvPickLine']), Number(payload['clvClosingLine'])], [6.5, FULL_TOTAL_PRICES.line]);
 });
 
 test('WORK-2026121531 objective 3: an opening price alone gives no CLV', { skip: skipReason }, () => {
@@ -727,7 +745,7 @@ test('WORK-2026121531 objective 5: an abort part-way ends the run with nothing w
 });
 
 test('WORK-2026121531 objective 6: a pick settles on its own team and date only', { skip: skipReason }, () => {
-  assert.deepEqual(odds.grading, { attempted: 4, graded: 3, errors: 0 });
+  assert.deepEqual(odds.grading, { attempted: 6, graded: 5, errors: 0 });
   assert.equal(odds.picks.moneyline.settlement?.result, 'win');
   assert.equal(odds.picks.wrongDate.settlement, null, 'a pick for another date was settled');
 });
@@ -950,7 +968,7 @@ test('WORK-2026121531 objectives 5 and 10: a recorded stop is saved, and the rea
 test('WORK-2026121531 objective 7: no delivery row, and no call to any outside host', { skip: skipReason }, () => {
   assert.deepEqual(
     Object.values(odds.picks).map((pick) => pick.deliveryRows),
-    [0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0],
   );
   assert.deepEqual(network.refused, []);
 });

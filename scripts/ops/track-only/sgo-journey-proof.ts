@@ -1118,7 +1118,7 @@ export interface SgoOddsJourneyReport {
   resultsWhileOff: number;
   requestsWhileOff: string[];
   grading: { attempted: number; graded: number; errors: number };
-  picks: Record<'total' | 'moneyline' | 'wrongDate' | 'openOnlyTotal', OddsJourneyPick>;
+  picks: Record<'total' | 'worsePrice' | 'movedLine' | 'moneyline' | 'wrongDate' | 'openOnlyTotal', OddsJourneyPick>;
   aliasSource: 'database' | 'stand-in';
 }
 
@@ -1226,6 +1226,9 @@ export async function runSgoOddsJourney(input: {
   const awayWin = { market: 'moneyline', selection: games.full.awayName, teamId: teams.awayId };
   const pickIds = {
     total: await submit(games.full, { ...overTotal, odds: 120 }),
+    // WORK-2026121563 AC12: a worse price than the close, and a pick at a line the close is not at.
+    worsePrice: await submit(games.full, { ...overTotal, odds: -130 }),
+    movedLine: await submit(games.full, { market: 'game_total_ou', selection: 'Over 6.5', line: 6.5, odds: 120 }),
     moneyline: await submit(games.full, { ...awayWin, odds: 125 }),
     wrongDate: await submit(games.full, {
       ...awayWin,
@@ -1279,6 +1282,8 @@ export async function runSgoOddsJourney(input: {
     grading: { attempted: grading.attempted, graded: grading.graded, errors: grading.errors },
     picks: {
       total: await readPick(pickIds.total),
+      worsePrice: await readPick(pickIds.worsePrice),
+      movedLine: await readPick(pickIds.movedLine),
       moneyline: await readPick(pickIds.moneyline),
       wrongDate: await readPick(pickIds.wrongDate),
       openOnlyTotal: await readPick(pickIds.openOnlyTotal),

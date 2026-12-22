@@ -94,16 +94,35 @@ export function chooseTrustedClose<T extends ClosingPriceCandidate>(
   );
 }
 
+/** WORK-2026121563 rule 8: the only CLV calculation a reader may count. */
+export const COUNTED_CLV_VERSION = 2;
+
 /**
- * The CLV saved with a settlement, or null unless it came from a trusted close. Settlements
- * from before WORK-2026121554 have no `closeTrusted`, so their CLV never counts.
+ * True when a settlement payload holds a CLV a reader may count: it came from a trusted close
+ * (WORK-2026121554) and was made by the corrected calculation, `clvVersion: 2` (WORK-2026121563).
+ * Settlements from before either change lack the mark, so their CLV never counts.
  */
+export function isCountedClvPayload(payload: unknown): payload is Record<string, unknown> {
+  if (typeof payload !== 'object' || payload === null) return false;
+  const { closeTrusted, clvVersion, clvPercent } = payload as Record<string, unknown>;
+  return (
+    closeTrusted === true &&
+    clvVersion === COUNTED_CLV_VERSION &&
+    typeof clvPercent === 'number' &&
+    Number.isFinite(clvPercent)
+  );
+}
+
+/** The CLV saved with a settlement, or null unless `isCountedClvPayload` accepts it. */
 export function readTrustedClvPercent(payload: unknown): number | null {
-  if (typeof payload !== 'object' || payload === null) return null;
-  const { closeTrusted, clvPercent } = payload as Record<string, unknown>;
-  return closeTrusted === true && typeof clvPercent === 'number' && Number.isFinite(clvPercent)
-    ? clvPercent
-    : null;
+  return isCountedClvPayload(payload) ? (payload['clvPercent'] as number) : null;
+}
+
+/** Whether a counted CLV beat the close, or null unless `isCountedClvPayload` accepts it. */
+export function readTrustedBeatsClosingLine(payload: unknown): boolean | null {
+  if (!isCountedClvPayload(payload)) return null;
+  const beats = payload['beatsClosingLine'];
+  return typeof beats === 'boolean' ? beats : (payload['clvPercent'] as number) > 0;
 }
 
 /**
