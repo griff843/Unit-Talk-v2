@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122291",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "draft",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "d4f40dd277e2920420850d5b64ccec7556751556",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-22T14:34:35.587685+00:00",
+  "source_sha256": {
+    ".claude/agents/codex-return-reviewer.md": "b3fb3830d7dca557bc74e782faba29c827c494105133bd4421be9b7fc551abd4",
+    ".claude/commands/dispatch.md": "9983fed5db0f21acfcd6ff6622beab4ef367a4d66fdbf36d7520a64e4fe9cf80",
+    ".claude/commands/lane-management.md": "dba2354cc87c6279c179a99d1c68ab47c4976d2d8a4d26a904c6683357fa04eb",
+    ".claude/commands/lane-recovery.md": "76763e357c4668e7354a1397b6270fff14ed86ff33520d109ed6bcd02e4f1e08",
+    ".claude/hooks/artifact-drift-check.sh": "8b758963c58ced8b7c24262ff34b6c3eac456366089c2fbe8a9f434ab461f822",
+    ".claude/settings.json": "46f030f1d2be232e1f791ba771e4fb86a692e70a1e3fe761641b5aac9460f5cf",
+    ".ops/work/WORK-2026122291.md": "68687a949f01c5f0356757409f6b10d115d608caad5f37fb838ddf5032719f63",
+    "docs/05_operations/hook-orchestration-layer.md": "017e9561b22d9a6cf9be26d13a172ea768cc16da55cbea6def27bdf6471c66eb",
+    "scripts/ops/workflow-hardening.test.ts": "9916817f26e52d107e27f66b0aa921a122e0bac58209cab6454070ccc982c18e"
+  },
+  "static_proof": {
+    "command": "pnpm verify:agent",
+    "head_sha": "2f029bbb9694a816d1e3b77582517d203b1334a3",
+    "result": "Static phase PASS. The live database phase was BLOCKED locally by the staging identity guard, so the command exited 1.",
+    "node": "v22.24.0",
+    "static_chain": {
+      "tests": 9952,
+      "pass": 9932,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "final_source_checks": {
+    "head_sha": "d4f40dd277e2920420850d5b64ccec7556751556",
+    "type_check": "PASS",
+    "lint": "PASS",
+    "focused_tests": {
+      "pass": 162,
+      "fail": 0
+    },
+    "r_level": "Verdict: PASS. No rules matched.",
+    "full_suite": "Not repeated locally after the final wording change. CI covers it."
+  },
+  "db_smoke": {
+    "command": "pnpm test:db",
+    "result": "BLOCKED",
+    "detail": "The staging identity guard refused loopback before any database access."
+  },
+  "restore_controls_detected": 16,
+  "summary": "Removes the last Linear reminder hook and outdated auto-close guidance, limits Linear steps in dispatch.md to legacy issues, and matches the hook doc to the registered hooks."
+}
