@@ -5,6 +5,7 @@ import {
   classifyTransition,
   getValidTransitions,
   hasAccess,
+  type AccessSurface,
 } from './member-lifecycle.js';
 
 // ── evaluateTierTransition ─────────────────────────────────────────
@@ -97,11 +98,29 @@ test('free can access recaps only', () => {
   assert.equal(hasAccess('free', 'trader-insights'), false);
 });
 
-test('trial has full VIP surface set', () => {
+const ALL_SURFACES: readonly AccessSurface[] = [
+  'recaps',
+  'best-bets',
+  'trader-insights',
+  'exclusive-insights',
+  'submission',
+  'operator-tools',
+];
+
+test('trial has exactly the VIP surfaces and no Trader Insights', () => {
+  for (const surface of ALL_SURFACES) {
+    assert.equal(hasAccess('trial', surface), hasAccess('vip', surface), surface);
+  }
   assert.equal(hasAccess('trial', 'recaps'), true);
   assert.equal(hasAccess('trial', 'best-bets'), true);
-  assert.equal(hasAccess('trial', 'trader-insights'), true);
-  assert.equal(hasAccess('trial', 'exclusive-insights'), false);
+  assert.equal(hasAccess('trial', 'trader-insights'), false);
+});
+
+test('vip-plus adds Trader Insights to the VIP surfaces', () => {
+  assert.equal(hasAccess('vip', 'trader-insights'), false);
+  assert.equal(hasAccess('vip-plus', 'trader-insights'), true);
+  assert.equal(hasAccess('vip-plus', 'recaps'), true);
+  assert.equal(hasAccess('vip-plus', 'best-bets'), true);
 });
 
 test('operator has all access', () => {
@@ -114,6 +133,7 @@ test('operator has all access', () => {
 });
 
 test('capper has submission but not operator-tools', () => {
+  assert.equal(hasAccess('capper', 'trader-insights'), true);
   assert.equal(hasAccess('capper', 'submission'), true);
   assert.equal(hasAccess('capper', 'operator-tools'), false);
 });
