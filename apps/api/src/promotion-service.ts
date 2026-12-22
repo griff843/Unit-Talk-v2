@@ -31,6 +31,7 @@ import {
   initialBandAssignment,
 } from '@unit-talk/domain';
 import type { BandInput, PortfolioSlot } from '@unit-talk/domain';
+import { PromotionPersistenceError } from '@unit-talk/db';
 import type {
   AuditLogRecord,
   AuditLogRepository,
@@ -746,14 +747,57 @@ export async function applyPromotionOverride(
   pickRepository: PickRepository,
   auditLogRepository: AuditLogRepository,
 ): Promise<PromotionEvaluationResult> {
-  return persistPromotionDecisionForPick(
-    input.pickId,
-    input.actor,
-    pickRepository,
-    auditLogRepository,
-    resolvePromotionPolicyForTarget(input.target ?? 'best-bets'),
-    input,
-  );
+  const policy = resolvePromotionPolicyForTarget(input.target ?? 'best-bets');
+  try {
+    return await persistPromotionDecisionForPick(
+      input.pickId,
+      input.actor,
+      pickRepository,
+      auditLogRepository,
+      policy,
+      input,
+    );
+  } catch (error: unknown) {
+    if (!(error instanceof PromotionPersistenceError)) {
+      throw error;
+    }
+    // Codes only: database messages can quote row values.
+    const failure = {
+      stage: error.stage,
+      code: error.code,
+      causeCode: error.causeCode,
+      undoCauseCode: error.undoCauseCode,
+    };
+    try {
+      await auditLogRepository.record({
+        entityType: 'pick',
+        entityId: input.pickId,
+        entityRef: input.pickId,
+        action: 'promotion.override_failed',
+        actor: input.actor,
+        payload: {
+          pickId: input.pickId,
+          overrideAction: input.action,
+          target: input.target ?? null,
+          historyTarget: policy.target,
+          reason: input.reason,
+          cause: failure,
+          recovery: error.recovery,
+        },
+      });
+    } catch {
+      // The caller still needs the original failure, not this one.
+      console.error(JSON.stringify({
+        service: 'promotion-service',
+        event: 'promotion.override_failed_audit_not_recorded',
+        pickId: input.pickId,
+        overrideAction: input.action,
+        recovery: error.recovery,
+        cause: failure,
+      }));
+    }
+    throw error;
+  }
 }
 
 async function persistPromotionDecisionForPick(
