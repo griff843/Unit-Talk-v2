@@ -5,13 +5,15 @@
   "lane_type": "governance",
   "proof_profile": "static",
   "status": "draft",
+  "pr_number": 2013,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2013",
   "sha_binding": {
     "merge_sha": null,
     "verified_source_sha": "d4f40dd277e2920420850d5b64ccec7556751556",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
-  "generated_at": "2026-12-22T14:34:35.587685+00:00",
+  "generated_at": "2026-12-22T14:35:22.163433+00:00",
   "source_sha256": {
     ".claude/agents/codex-return-reviewer.md": "b3fb3830d7dca557bc74e782faba29c827c494105133bd4421be9b7fc551abd4",
     ".claude/commands/dispatch.md": "9983fed5db0f21acfcd6ff6622beab4ef367a4d66fdbf36d7520a64e4fe9cf80",
