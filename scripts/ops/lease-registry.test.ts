@@ -1051,3 +1051,97 @@ test('WORK-2026092608: an unreadable registry is a warning, never a throw', () =
     assert.match(sweep.warnings[0] ?? '', /registry unreadable/);
   });
 });
+
+// WORK-2026122208: legacy lane-start shares this registry with the vendored
+// lane-state kit (.agent-os/vendor/lane-state.mjs). The kit closes it with
+// `.local-admission-closed` while shared lane state holds authority (resume)
+// or a hand-over is pending (import); the kit's own reserve refuses then, and
+// the legacy reserve must too, or two writers admit lanes at once.
+test('WORK-2026122208: reserveLease refuses while the lane-state kit has closed local admission', () => {
+  withTempRegistry((registryDir) => {
+    fs.writeFileSync(
+      path.join(registryDir, '.local-admission-closed'),
+      `${JSON.stringify({
+        schema_version: 1,
+        reason: "resume-shared hands this registry's authority to shared lane state",
+        request_id: 'r-1',
+        not_after: '2026-12-22T14:15:00.000Z',
+        closed_at: '2026-12-22T14:00:00.000Z',
+      })}\n`,
+    );
+    const refused = reserve(registryDir, 'UTV2-2208', ['scripts/ops/lease-registry.ts']);
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, 'lease_admission_closed');
+    assert.equal(fs.existsSync(leasePathForIssue('UTV2-2208', registryDir)), false, 'no lease written');
+    assert.equal(fs.existsSync(path.join(registryDir, '.registry.lock')), false, 'lock released');
+
+    // An unreadable or odd-shaped fence still closes admission.
+    fs.rmSync(path.join(registryDir, '.local-admission-closed'));
+    fs.mkdirSync(path.join(registryDir, '.local-admission-closed'));
+    assert.equal(reserve(registryDir, 'UTV2-2208', ['scripts/ops/lease-registry.ts']).code, 'lease_admission_closed');
+
+    // Once the kit lifts the fence, admission is open again.
+    fs.rmSync(path.join(registryDir, '.local-admission-closed'), { recursive: true });
+    assert.equal(reserve(registryDir, 'UTV2-2208', ['scripts/ops/lease-registry.ts']).code, 'lease_reserved');
+  });
+});
+
+test('WORK-2026122208: a kit delegation guard blocks overlapping legacy scope only, and the kit bookkeeping files are ignored', () => {
+  withTempRegistry((registryDir) => {
+    // Shape written by `agent-os lanes delegate` (Agent-OS fc204f8) beside its own records.
+    const guard = {
+      schema_version: 1,
+      issue_id: 'DELEGATION-D2',
+      branch: 'agent-os/lane-state',
+      executor: 'claude',
+      cwd: process.cwd(),
+      file_scope_lock: ['scripts/ops'],
+      heartbeat_at: '2026-05-18T12:00:00.000Z',
+      expires_at: '2026-05-25T12:00:00.000Z',
+      owner: OWNER,
+      status: 'active',
+    };
+    fs.writeFileSync(path.join(registryDir, 'DELEGATION-D2.json'), `${JSON.stringify(guard, null, 2)}\n`);
+    fs.writeFileSync(path.join(registryDir, '.delegation-d2'), '{}\n');
+    fs.writeFileSync(path.join(registryDir, '.registry-id'), 'bd0d2d88-7191-4cff-a340-b26e86bb8319\n');
+    fs.writeFileSync(path.join(registryDir, '.shared-authority-import'), '{}\n');
+
+    const inside = reserve(registryDir, 'UTV2-2208', ['scripts/ops/lease-registry.ts']);
+    assert.equal(inside.ok, false);
+    assert.equal(inside.code, 'lease_conflict');
+    assert.equal(!inside.ok && inside.conflicting_lease?.issue_id, 'DELEGATION-D2');
+
+    assert.equal(reserve(registryDir, 'UTV2-2209', ['apps/api/src/server.ts']).code, 'lease_reserved');
+    // The legacy reclaim cannot take the partition back; only `lanes undelegate` ends it.
+    assert.throws(() => reclaimLease({ issue_id: 'DELEGATION-D2', actor: 'test', reason: 'test' }, { registryDir, laneStatusByIssue: new Map() }), /Invalid issue id/);
+  });
+});
+
+test('WORK-2026122208: reserveLease serializes on the registry lock the kit takes', () => {
+  withTempRegistry((registryDir) => {
+    // A lock held by a live process on this host: the reserve waits, then fails closed
+    // instead of reading and writing beside the kit.
+    fs.writeFileSync(
+      path.join(registryDir, '.registry.lock'),
+      JSON.stringify({ host: os.hostname(), pid: process.pid, acquired_at: new Date().toISOString() }),
+    );
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '-e',
+        `import('./scripts/ops/lease-registry.ts').then((m) => {
+          const r = (m.reserveLease ?? m.default.reserveLease)({ issue_id: 'UTV2-2210', branch: 'codex/utv2-2210', executor: 'codex-cli', cwd: process.cwd(),
+            file_scope_lock: ['scripts/ops/lease-registry.ts'], owner: ${JSON.stringify(OWNER)} }, { registryDir: ${JSON.stringify(registryDir)} });
+          process.stdout.write(JSON.stringify({ code: r.code, message: r.message }));
+        });`,
+      ],
+      { cwd: process.cwd(), encoding: 'utf8', timeout: 60_000 },
+    );
+    const result = JSON.parse(child.stdout || '{}') as { code?: string; message?: string };
+    assert.equal(result.code, 'lease_admission_closed', child.stderr);
+    assert.match(result.message ?? '', /Cannot verify local lease admission/);
+    assert.equal(fs.existsSync(leasePathForIssue('UTV2-2210', registryDir)), false);
+  });
+});
