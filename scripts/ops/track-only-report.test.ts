@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+
+import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
+
+import { HISTORY_STATE_KEY } from '../../apps/ingestor/src/odds-history-schedule.ts';
+import { runIngestorCycles } from '../../apps/ingestor/src/ingestor-runner.ts';
 
 import {
   buildPickReport,
@@ -22,8 +30,15 @@ import {
 } from './track-only/stats.ts';
 import {
   assertFixtureIsIdentifiable,
+  buildOddsEvent,
   buildStagingResultsPayload,
+  createFixtureSgo,
+  fixtureIngestOptions,
+  oddsFixtureGame,
+  readOffers,
   runSgoJourneyProof,
+  scopeIngestorToGames,
+  seedFixtureTeams,
   STAGING_FIXTURE_PREFIX,
 } from './track-only/sgo-journey-proof.ts';
 import {
@@ -670,6 +685,57 @@ test('the fixture is served without reaching the provider', async () => {
   const report = await runSgoJourneyProof({ pickMarket: 'moneyline' });
   assert.equal(report.parse.events.length, 1);
   assert.ok(report.fixtureEventId.startsWith(STAGING_FIXTURE_PREFIX));
+});
+
+test('fixture ingestion neither replaces nor acts on the real MLB history schedule', async (t) => {
+  const shared = createInMemoryIngestorRepositoryBundle();
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  // A real game inside 3 hours of its start, with prices still owed to history since `unsavedFrom`.
+  const real = { startsAt: at(60), savedAt: at(-60), seenAt: at(-5), unsavedFrom: at(-60) };
+  await shared.providerOffers.upsertCycleStatus({
+    runId: 'real-mlb-run',
+    providerKey: 'sgo',
+    league: 'MLB',
+    cycleSnapshotAt: at(-5),
+    stageStatus: 'merged',
+    metadata: { [HISTORY_STATE_KEY]: { 'real-mlb-game': real } },
+  });
+  const before = structuredClone(
+    await shared.providerOffers.getLatestMergedCycleStatus('sgo', 'MLB'),
+  );
+  const copied: string[] = [];
+  const saveSkipped = shared.providerOffers.saveSkippedOffers.bind(shared.providerOffers);
+  shared.providerOffers.saveSkippedOffers = async (input) => {
+    copied.push(input.providerEventId);
+    return saveSkipped(input);
+  };
+
+  const spoolDir = mkdtempSync(join(tmpdir(), 'sgo-journey-isolation-'));
+  t.after(() => rmSync(spoolDir, { recursive: true, force: true }));
+  const game = oddsFixtureGame('dataonly', 'isolation');
+  await seedFixtureTeams(shared.participants, game);
+  const scoped = scopeIngestorToGames(shared, [game]);
+  await runIngestorCycles({
+    ...fixtureIngestOptions(spoolDir),
+    repositories: scoped.repositories,
+    leagues: ['MLB'],
+    apiKey: 'fixture-key-not-a-credential',
+    maxCycles: 2,
+    skipResults: true,
+    fetchImpl: createFixtureSgo({ odds: [buildOddsEvent(game, at(24 * 60))] }).fetchImpl,
+  });
+
+  // The fixture really was polled and saved, with a schedule of its own.
+  const own = await scoped.repositories.providerOffers.getLatestMergedCycleStatus('sgo', 'MLB');
+  assert.deepEqual(Object.keys(own?.metadata[HISTORY_STATE_KEY] as object), [game.externalId]);
+  assert.ok((await readOffers(shared.providerOffers, game, new Date().toISOString())).length > 0);
+
+  assert.deepEqual(await shared.providerOffers.getLatestMergedCycleStatus('sgo', 'MLB'), before);
+  assert.equal(scoped.runIds.length, 2);
+  for (const runId of scoped.runIds) {
+    assert.equal(await shared.providerOffers.getCycleStatus(runId), null);
+  }
+  assert.ok(!copied.includes('real-mlb-game'), 'the fixture poll copied prices of a real game');
 });
 
 // ===========================================================================
