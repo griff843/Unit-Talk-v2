@@ -637,3 +637,59 @@ test('a finished day is reopened when a game without a close is moved into it', 
   assert.equal((await closingPrices.readDay('2026-04-12'))?.games, 1);
   assert.equal((await closingPrices.readDay('2026-04-12'))?.finished, true);
 });
+
+const THREE_DAYS = { fromDay: '2026-04-10', toDay: '2026-04-12' };
+
+// The second move comes while the first old start is still saved, and after it has been dropped.
+for (const { name, secondMove, dropRun } of [
+  { name: 'while the old start is still saved', secondMove: 6 * MIN, dropRun: false },
+  { name: 'after the old start was dropped', secondMove: 30 * MIN, dropRun: true },
+]) {
+  for (const priced of [false, true]) {
+    test(`a game postponed and then corrected into a finished day is counted there once, ${name}, ${priced ? 'with' : 'without'} a close`, async () => {
+      const first = Date.parse('2026-04-10T18:00:00.000Z');
+      const final = Date.parse('2026-04-12T18:00:00.000Z');
+      const t0 = Date.parse('2026-04-30T00:00:00.000Z');
+      const game = eventRow('e1', 'g1', iso(first));
+      const { offers, closingPrices, universe } = setup([game]);
+      await universe.upsertMarketUniverse([universeRow('g1')]);
+      if (priced) await offers.upsertBatch([offer({ event: 'g1', at: first - 5 * MIN }), offer({ event: 'g1', at: final - 5 * MIN })]);
+      await runClosingPriceRebuild({ closingPrices }, THREE_DAYS, { now: at(t0) });
+
+      game.metadata = { starts_at: '2026-05-01T18:00:00.000Z' };
+      await runClosingLineRecovery({ closingPrices }, { now: at(t0 + MIN) });
+      if (dropRun) {
+        await runClosingLineRecovery({ closingPrices }, { now: at(t0 + 20 * MIN) });
+        assert.deepEqual((await closingPrices.readSavedStarts('e1'))?.starts, []);
+      }
+      game.metadata = { starts_at: iso(final) };
+      await runClosingLineRecovery({ closingPrices }, { now: at(t0 + secondMove) });
+      assert.equal((await closingPrices.readDay('2026-04-12'))?.finished, false, 'the day it moved into is reopened at once');
+      const closes = priced ? [offer({ event: 'g1', at: final - 5 * MIN }).idempotencyKey] : [];
+      assert.deepEqual(await marked(closingPrices), closes);
+
+      await runClosingPriceRebuild({ closingPrices }, THREE_DAYS, { now: at(t0 + 60 * MIN) });
+      const days = async () => Promise.all(['2026-04-10', '2026-04-11', '2026-04-12'].map((day) => closingPrices.readDay(day)));
+      const settled = await days();
+      assert.deepEqual(settled.map((day) => [day?.finished, day?.games]), [[true, 0], [true, 0], [true, 1]]);
+      assert.equal(settled[2]?.closes, closes.length);
+      assert.deepEqual(await marked(closingPrices), closes);
+
+      await runClosingPriceRebuild({ closingPrices }, THREE_DAYS, { now: at(t0 + 65 * MIN) });
+      await runClosingLineRecovery({ closingPrices }, { now: at(t0 + 90 * MIN) });
+      assert.deepEqual(await days(), settled, 'running again changes nothing');
+      assert.deepEqual(await marked(closingPrices), closes);
+    });
+  }
+}
+
+test('a game that first appears in a finished day is counted by the next rebuild', async () => {
+  const game = eventRow('e1', 'g1', null);
+  const { closingPrices } = setup([game]);
+  await runClosingPriceRebuild({ closingPrices }, DAY_ONE, { now: at(START + 20 * DAYS) });
+  assert.equal((await closingPrices.readDay('2026-04-10'))?.finished, true);
+  game.metadata = { starts_at: iso(START) };
+  await runClosingPriceRebuild({ closingPrices }, DAY_ONE, { now: at(START + 21 * DAYS) });
+  const day = await closingPrices.readDay('2026-04-10');
+  assert.deepEqual([day?.finished, day?.games], [true, 1]);
+});

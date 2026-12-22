@@ -267,10 +267,11 @@ async function processGame(
   const outcome = await applyCloses(deps, game.providerEventId, startsAt);
   const [fresh] = await deps.closingPrices.findGames([game.eventId]);
   const stillCurrent = sameTime(fresh?.startsAt ?? null, startsAt);
-  // The start moved after this run compared saved starts: a finished day may have counted the old one.
-  const left = before?.checkedStart ?? null;
-  if (stillCurrent && left !== null && !sameTime(left, startsAt)) {
-    await recordChange(deps, game.eventId, [left, startsAt], now, 'start moved');
+  // A finished day counts a game only at its checked start. When that is about to become this start,
+  // a day finished before now holds wrong counts: this start's day, and the day it was counted in.
+  const counted = before?.checkedStart ?? null;
+  if (stillCurrent && !sameTime(counted, startsAt)) {
+    await recordChange(deps, game.eventId, counted === null ? [startsAt] : [counted, startsAt], now, 'start moved');
   }
   await updateSavedStarts(deps, game, (saved) => {
     // Another run may have dropped the start meanwhile; it is used again here, so keep it.
@@ -428,17 +429,23 @@ async function reconcileEntry(
   {
     const current = game.startsAt;
     const oldStarts = entry.starts.filter((start) => !sameTime(start.startsAt, current));
-    if (oldStarts.length === 0) return;
+    const started = current !== null && Date.parse(current) <= now;
+    // After a postponement every saved start may be gone. A game then given a start in the past is
+    // still handled here, since that start can be outside the recovery window.
+    const startNotSaved = started && !entry.starts.some((start) => sameTime(start.startsAt, current));
+    if (oldStarts.length === 0 && !startNotSaved) return;
     // The current start's closes are kept where the two windows overlap, so a moved start does
     // not clear and set the same mark on every run. Then the current start is applied in full,
     // which also repairs a mark another run removed while working for an old start.
-    const started = current !== null && Date.parse(current) <= now;
     const currentPlan = started ? (await readPlan(deps, entry.providerEventId, current)).plan : null;
     let changed = 0;
     for (const old of oldStarts) {
       changed += await clearStart(deps, entry.providerEventId, old.startsAt, currentPlan);
     }
     if (started) {
+      // No finished day has counted the game at this start yet. Recorded before the start is saved,
+      // so a run that stops here is repeated.
+      if (!sameTime(entry.checkedStart, current)) await recordChange(deps, entry.eventId, [current], now, 'start moved');
       // Saved before anything is marked, as in processGame: a start outside the recovery window is
       // never saved by the game loop, and marks no saved start points to could not be cleared.
       await updateSavedStarts(deps, entry, (latest) => withStartUsed(latest, current, deps.stamp()));
