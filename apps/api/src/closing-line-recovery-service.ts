@@ -263,10 +263,15 @@ async function processGame(
   mode: { fullCheck: boolean },
 ): Promise<GameOutcome> {
   const startsAt = game.startsAt!;
-  await updateSavedStarts(deps, game, (saved) => withStartUsed(saved, startsAt, deps.stamp()));
+  const before = await updateSavedStarts(deps, game, (saved) => withStartUsed(saved, startsAt, deps.stamp()));
   const outcome = await applyCloses(deps, game.providerEventId, startsAt);
   const [fresh] = await deps.closingPrices.findGames([game.eventId]);
   const stillCurrent = sameTime(fresh?.startsAt ?? null, startsAt);
+  // The start moved after this run compared saved starts: a finished day may have counted the old one.
+  const left = before?.checkedStart ?? null;
+  if (stillCurrent && left !== null && !sameTime(left, startsAt)) {
+    await recordChange(deps, game.eventId, [left, startsAt], now, 'start moved');
+  }
   await updateSavedStarts(deps, game, (saved) => {
     // Another run may have dropped the start meanwhile; it is used again here, so keep it.
     withStartUsed(saved, startsAt, deps.stamp());
@@ -282,7 +287,7 @@ async function processGame(
     saved.lastCheckedAt = deps.stamp();
     return saved;
   });
-  if (outcome.changed) await recordChange(deps, game.eventId, startsAt, now, 'close marked again');
+  if (outcome.changed) await recordChange(deps, game.eventId, [startsAt], now, 'close marked again');
   result.gamesChecked += 1;
   result.marksSet += outcome.marksSet;
   result.marksCleared += outcome.marksCleared;
@@ -434,6 +439,9 @@ async function reconcileEntry(
       changed += await clearStart(deps, entry.providerEventId, old.startsAt, currentPlan);
     }
     if (started) {
+      // Saved before anything is marked, as in processGame: a start outside the recovery window is
+      // never saved by the game loop, and marks no saved start points to could not be cleared.
+      await updateSavedStarts(deps, entry, (latest) => withStartUsed(latest, current, deps.stamp()));
       const outcome = await applyCloses(deps, entry.providerEventId, current);
       changed += outcome.changed ? 1 : 0;
       result.marksSet += outcome.marksSet;
@@ -443,9 +451,15 @@ async function reconcileEntry(
       changed += universe.changed;
       result.universeRowsChanged += universe.changed;
     }
-    if (changed > 0) {
+    // A finished day counted this game at its checked start, so moving that start makes the day's
+    // counts wrong even when no mark changed. The checked start is reset below, once this is
+    // recorded, so one move reopens a day once.
+    const countedStartMoved = oldStarts.some((old) => sameTime(old.startsAt, entry.checkedStart));
+    if (changed > 0 || countedStartMoved) {
       result.startsMoved += 1;
-      for (const old of oldStarts) await recordChange(deps, entry.eventId, old.startsAt, now, 'start moved');
+      const affected = oldStarts.map((old) => old.startsAt);
+      if (started) affected.push(current);
+      await recordChange(deps, entry.eventId, affected, now, 'start moved');
     }
     await updateSavedStarts(deps, entry, (latest) => {
       const kept = latest.starts.filter(
@@ -454,9 +468,10 @@ async function reconcileEntry(
           !oldStarts.some((old) => sameTime(old.startsAt, start.startsAt)) ||
           now - Date.parse(start.lastUsedAt) < DROP_SAVED_START_AFTER_MS,
       );
-      if (kept.length === latest.starts.length) return null;
+      const resetChecks = oldStarts.some((old) => sameTime(old.startsAt, latest.checkedStart));
+      if (kept.length === latest.starts.length && !resetChecks) return null;
       latest.starts = kept;
-      if (!kept.some((start) => sameTime(start.startsAt, latest.checkedStart))) {
+      if (resetChecks) {
         latest.checkedStart = null;
         latest.checks = 0;
       }
@@ -491,19 +506,19 @@ async function clearStart(
 }
 
 /**
- * Records a change to a day that is old enough to be finished. Its version always moves on, and
- * the record is created unfinished if there is none, so a finish that read the day before this
- * change fails to write and is tried again. A finished day counts as unfinished again, and the
- * change is listed on it.
+ * Records a change to each day of these starts that is old enough to be finished. The day's version
+ * always moves on, and the record is created unfinished if there is none, so a finish that read the
+ * day before this change fails to write and is tried again. A finished day counts as unfinished
+ * again, and the change is listed on it once.
  */
 async function recordChange(
   deps: Run,
   eventId: string,
-  startsAt: string,
+  starts: readonly string[],
   now: number,
   reason: string,
 ): Promise<void> {
-  for (const day of closingDaysForStart(startsAt)) {
+  for (const day of new Set(starts.flatMap((startsAt) => closingDaysForStart(startsAt)))) {
     if (now - dayEndMs(day) < DAY_SETTLE_MS) continue;
     let written = false;
     for (let attempt = 0; attempt < WRITE_ATTEMPTS && !written; attempt += 1) {
