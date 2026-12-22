@@ -1,0 +1,109 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122292",
+  "tier": "T1",
+  "lane_type": "migration",
+  "proof_profile": "db-runtime",
+  "status": "pending",
+  "pr_number": null,
+  "pr_url": null,
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "0fdc62149923bca5baada9d399f5f2d03333a618",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-22T15:06:52.391055+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026122292.md": "33ee3bf812698c5571ba67e8e2f7400a4868dab44e41ad205c20f0b3679c12f5",
+    "supabase/migrations/20261222090000_work_2026122292_allow_suppress_override.sql": "66391e0c4dd98e057f619c15c2d514fa49f26bf690c6271e2cf939218acce3a5",
+    "db/migrations-rollback/20261222090000_work_2026122292_allow_suppress_override.down.sql": "4654b9a1ff4bd68c1a4989d51ca86c1be9c22a49af7d87d1be2b02392adf1e00",
+    "packages/db/src/runtime-repositories.ts": "006152140385e02267f333db9a03f3673064e31414d630db64d21c53ed693bfb",
+    "apps/api/src/promotion-service.ts": "5503073252db232f9c4af714f1c4f55947190899c6de7a7a1f5e625dff511ecc",
+    "apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts": "bd81dbf02294f699b493a152b7f9da9e29efa0c5f6d876f5c7c0bdfa670c1634"
+  },
+  "summary": "Suppress is saved for every target. A rejected history row restores the earlier pick, newer changes are never overwritten, and failed overrides are audited.",
+  "db_smoke": {
+    "command": "pnpm test:db",
+    "result": "BLOCKED",
+    "detail": "The staging guard refused loopback. database-smoke.test.ts run directly on a local disposable database: 9 of 9."
+  },
+  "static_proof": {
+    "command": "pnpm verify",
+    "head_sha": "0fdc62149923bca5baada9d399f5f2d03333a618",
+    "result": "Static phase PASS. Live phase BLOCKED locally by the staging guard, so the command exited 1.",
+    "node": "v22.24.0",
+    "static_chain": {
+      "tests": 9947,
+      "pass": 9927,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    },
+    "r_level": "Verdict: PASS. Rules matched: promotion-scoring",
+    "mutation_controls": [
+      {
+        "removed": "migration",
+        "fail": 4
+      },
+      {
+        "removed": "restoring undo",
+        "fail": 2
+      },
+      {
+        "removed": "failure audit",
+        "fail": 7
+      },
+      {
+        "removed": "history lookup",
+        "fail": 2
+      },
+      {
+        "removed": "version guard on the first update",
+        "fail": 2
+      },
+      {
+        "removed": "version guard on the undo",
+        "fail": 1
+      }
+    ]
+  },
+  "runtime_proof": {
+    "status": "PASS_LOCAL_CI_PENDING",
+    "target": "Disposable databases only",
+    "queries": [
+      {
+        "target": "Local disposable database, fresh and upgraded",
+        "query": "select * from picks, pick_promotion_history, audit_log, pick_lifecycle, distribution_outbox and distribution_receipts for each pick, before and after each case",
+        "source": "apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "Local disposable database, fresh and upgraded",
+        "table": "distribution_outbox",
+        "filter": "each suppressed Track Only pick",
+        "count": 0,
+        "source": "S01"
+      },
+      {
+        "target": "Local disposable database, fresh and upgraded",
+        "table": "pick_promotion_history",
+        "filter": "rows added by each suppress",
+        "count": 1,
+        "source": "S01"
+      }
+    ],
+    "ci_jobs": [],
+    "ci_head_sha": null
+  },
+  "limits": [
+    "S01 wording: the order says \"suppressed status\". The product records an operator suppress as `not_eligible`; `suppressed` means a score below threshold. An existing test (`submission-service.test.ts`, generic suppression override) already asserts `not_eligible`. The tests here assert that value, and the domain code is unchanged.",
+    "The guard starts at the repository's own read. A promotion or metadata change that lands earlier, between the scoring code's first read and that read, is caught only when it changes approval. Closing this fully needs the read version passed through `repositories.ts`, which is outside this scope.",
+    "The pick update and history insert are still two writes. A crash between them can leave a pick without its history row.",
+    "`pnpm supabase:types` was not run. It prefers an access token that reaches the hosted project, and its local mode needs Docker, which is not available here. The schema comparison shows only a CHECK constraint changed, and generated types do not contain CHECK constraints.",
+    "`pnpm test:db` is BLOCKED locally by the staging guard. `database-smoke.test.ts` was run directly on the local disposable database instead: 9 of 9.",
+    "The live production constraint was not read. Condition 2 requires that comparison before any separately approved apply. The migration also refuses to run if the constraint is not the baseline one.",
+    "Pull requests do not touch staging, but a merge to `main` runs the staging proof job, which includes this test file. Staging needs this migration before or with the merge, or that job fails."
+  ]
+}
