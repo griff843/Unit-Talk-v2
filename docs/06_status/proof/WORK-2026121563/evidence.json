@@ -1,0 +1,150 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121563",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "pre_merge",
+  "pr_number": 1995,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1995",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "a845f541eed20d50b6bb1446603682a005365b6e",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-22T03:54:48.483327+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026121563.md": "6f666364d3337167ca6fd8a576fec775e051286c0fd08c05a522cf14e14aa715",
+    "apps/api/src/alert-query-service.test.ts": "86d9b4c9b6f1c466b552de3be50ed158ae9fc555d7686be52e6d54bbaf7f7cb9",
+    "apps/api/src/clv-feedback.test.ts": "b368237d20bfcf92674ba63e21e2427249cd5ad63d39848fd55395424ec9b95e",
+    "apps/api/src/clv-service.test.ts": "d4ddbcb48f501636720d934330780e8b7ea0376a0383c64f8d1db1f3c417041d",
+    "apps/api/src/clv-service.ts": "440edd1890fb0bd63e8ad9146ccca39059f07cd56c36da876cfbc8ceeb3c8abf",
+    "apps/api/src/grading-service.test.ts": "7178708d503ff7a609b04c40a3a61d1bb9f3642f23810b45be23830c358b54d5",
+    "apps/api/src/model-performance-service.test.ts": "eea130ff4de046885db33cf6440d2e7d8d526650017cba79cd9b2d5838dcdf01",
+    "apps/api/src/promotion-edge-integration.test.ts": "939746f9d0af685b8d55122dc8d88ec5d68d5fa2e7402092e5a73818e9d39a93",
+    "apps/api/src/server.test.ts": "cc8a1af9153b23b6f3713046c0fe3599457f0e604a379f8bc1940b65e2519cc6",
+    "apps/api/src/settlement-service.test.ts": "d212899e94545d2befe961130d6b3fae746dfe21c99c798b9e65ed9d807dc8e1",
+    "apps/api/src/settlement-service.ts": "222a57836b8c7b950bdd2d04359e7b266b7af2c83115fa89ca09bf31095fd3b0",
+    "apps/api/src/t1-proof-utv2-1137-settlement-corrections.test.ts": "afba3857abf2794b6bbfbce943fbcef598713b7cdf5b53c3f735ffe6a342683e",
+    "apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts": "774f7bef67b92155eee825687a3b0b84faf9d6f7de07208e1dc8689a533dcaae",
+    "apps/command-center/src/lib/data/analytics.test.ts": "f181cad5fee017bcbb0fc46a5af49e9a927ab5a394b846b1e755db72cd64aca2",
+    "docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md": "3f17dc46acb01ba6fa99c1a3990146eccdba78d21723cccff209b09ab40166c6",
+    "docs/05_operations/T1_CLV_CLOSING_LINE_WIRING_CONTRACT.md": "f319310f7f0ca1bf1ff61737e386b69fafd82d1c03ab8877be5392a2ee3468b3",
+    "docs/05_operations/T2_CLV_SETTLEMENT_WIRING_CONTRACT.md": "66a41ab4e5f2abaf64efd5e991499003bc6ed25b64a32665f67177e7b6d8c3c8",
+    "packages/db/src/closing-price.ts": "cb3eba06f9431c7abdf9cc0c981770bdc3bd31e67b4c70bf396fef111e5af746",
+    "packages/db/src/market-family-trust-repository.ts": "03a7e4ae77d4c5f0d0a3ad4943745fd9e333ead4d164eb1b84da936e8dda2604",
+    "scripts/mlb-clv-resettlement.ts": "2a8dba2fdae58a58354d3fdb107a5e19ee71ba6cab956a6392cc36c59569b505",
+    "scripts/ops/learning-ledger.ts": "7b010dec17dca84330f91dba4abf82ba915117e18234fff66e589eec61d2bd87",
+    "scripts/ops/track-only/sgo-journey-proof.ts": "0576b961e8c4b0c06ccc55397a9ed019eaf7fd6af3f13e60c4b3d25a65bde661",
+    "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts": "f9743fcb22ab5ad0b40bddcb7b6070eb18f9c9fa5f9d733b7d48c6d203155210",
+    "scripts/portfolio-review.ts": "1e7822d13c84ac1818a7bedc546a2d213f32a9cb905f3b13d85f9f99b69cf96e",
+    "scripts/roi-by-sport.test.ts": "b269e8e264c301b9e402a3ad220d51b5c93af6ad6eba1a53d76c9f71b27b3e40",
+    "scripts/scoring-provenance.ts": "585a6b094dac0cef4286502b948927d90465a580e6042326d8bb2b5714630055"
+  },
+  "static_proof": {
+    "command": "pnpm verify",
+    "head_sha": "a845f541eed20d50b6bb1446603682a005365b6e",
+    "result": "PASS",
+    "r_level": "Verdict: PASS\nChanged files: 30\nRules matched: settlement-grading, operator-ui",
+    "focused_tests": 382,
+    "static_chain": {
+      "tests": 9945,
+      "pass": 9925,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "db_smoke": {
+    "command": "pnpm test:db",
+    "result": "DEFERRED",
+    "detail": "Local staging identity guard refused loopback before database access."
+  },
+  "ci_run": {
+    "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50965304188",
+    "source_sha": "a845f541eed20d50b6bb1446603682a005365b6e",
+    "jobs": {
+      "pr-static": "success",
+      "ephemeral-db-proof / Upgrade from production schema + live suites": "success",
+      "ephemeral-db-proof / Upgrade leg catches a breaking migration (mutation)": "success",
+      "ephemeral-db-proof / Fresh install + live suites": "success",
+      "ephemeral-db-proof / Cancellation-recovery drill": "success",
+      "verify": "success"
+    }
+  },
+  "runtime_proof": {
+    "target": "GitHub disposable databases, fresh and upgraded, run 50965304188",
+    "queries": [
+      {
+        "target": "GitHub disposable databases, fresh and upgraded, run 50965304188",
+        "query": "Read latest settlement and delivery rows for each of six SGO fixture picks during the live journey."
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "GitHub disposable databases, fresh and upgraded, run 50965304188",
+        "table": "distribution_outbox",
+        "filter": "delivery rows for the six Track Only fixture picks",
+        "count": 0,
+        "source": "sgo-journey-staging.t1-proof.test.ts objective 7"
+      }
+    ],
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50965304188",
+      "event": "pull_request"
+    },
+    "hosted_staging": "Deferred until an approved merge.",
+    "mutation_controls": [
+      [
+        1,
+        0,
+        1,
+        [
+          "not ok 1 - WORK-2026121563 AC1/AC4: across -400..+400, CLV is the closing chance minus the pick chance, on both paths"
+        ]
+      ],
+      [
+        4,
+        0,
+        1,
+        [
+          "not ok 1 - WORK-2026121563 AC3/AC4: a different closing line gives no CLV, names both lines, and keeps the close"
+        ]
+      ],
+      [
+        5,
+        0,
+        1,
+        [
+          "not ok 23 - the saved result and the saved evidence both say when the closing price had one side"
+        ]
+      ],
+      [
+        8,
+        0,
+        1,
+        [
+          "not ok 1 - WORK-2026121563 AC6: a CLV without clvVersion 2 is left out, even from a trusted close"
+        ]
+      ],
+      [
+        10,
+        0,
+        1,
+        [
+          "not ok 1 - WORK-2026121563 AC7: trust uses only comparable, versioned settlements produced by grading"
+        ]
+      ],
+      [
+        12,
+        0,
+        1,
+        [
+          "not ok 1 - WORK-2026121563 AC9: the retired MLB script refuses before loading any database client"
+        ]
+      ]
+    ]
+  },
+  "summary": "- Same-line closing implied probability minus pick implied probability, including +7.3756% for +120 closing at -112. Moved lines preserve result, profit and evidence without CLV.\n- Trust uses real grading. Ten usable positive or negative results shift trust in the expected direction. Nine usable plus five unavailable produce no adjustment.\n- Isolated mutations to rules 1, 4, 5, 8, 10 and 12 each failed a named test after its unmodified control passed. See evidence.json.\n- Fresh and upgraded disposable database suites each passed 23/23 SGO journey checks and 8/8 live closing-price checks. Shared staging follows an approved merge."
+}
