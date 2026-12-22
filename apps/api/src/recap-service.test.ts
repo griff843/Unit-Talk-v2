@@ -98,6 +98,7 @@ import {
   postRecapSummary,
   buildRecapIdempotencyKey,
   easternWallTimeToUtc,
+  RECAP_SENDER_ID,
   type RecapPeriod,
 } from './recap-service.js';
 import { readReplacedResult } from './settlement-correction.js';
@@ -707,6 +708,241 @@ test('postRecapSummary does not enqueue a recap whose topPlay comes from an evid
       process.env.RECAP_DRY_RUN = previousDryRun;
     }
   }
+});
+
+// ---------------------------------------------------------------------------
+// Send once: one window is posted to Discord at most once (RECAP_SEND_ONCE_GUARD)
+// ---------------------------------------------------------------------------
+
+/** A seeded window, recap env, and a recorded stand-in for Discord. Nothing leaves the process. */
+async function sendOnceFixture(t: { after: (fn: () => void) => void }) {
+  const previous = {
+    DISCORD_BOT_TOKEN: process.env.DISCORD_BOT_TOKEN,
+    RECAP_DRY_RUN: process.env.RECAP_DRY_RUN,
+    UNIT_TALK_DISCORD_TARGET_MAP: process.env.UNIT_TALK_DISCORD_TARGET_MAP,
+  };
+  Object.assign(process.env, {
+    DISCORD_BOT_TOKEN: 'fixture-token',
+    RECAP_DRY_RUN: 'false',
+    UNIT_TALK_DISCORD_TARGET_MAP: JSON.stringify({ 'discord:recaps': '1300411261854547968' }),
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetRecapSchedulerStateForTests();
+  });
+  const repositories = createInMemoryRepositoryBundle();
+  const pickId = await createSettledPick(repositories, {
+    selection: 'Over 24.5',
+    market: 'points-all-game-ou',
+    odds: 150,
+    stakeUnits: 1,
+    submittedBy: 'griff843',
+    result: 'win',
+    settledAt: '2026-03-27T19:00:00.000Z',
+  });
+  const posts: string[] = [];
+  /** Runs while Discord is "handling" the post, before it answers. */
+  const hooks: { duringPost?: () => Promise<void> } = {};
+  const fetchImpl = async (_input: string | URL | Request, init?: RequestInit) => {
+    posts.push(String(init?.body ?? ''));
+    const duringPost = hooks.duringPost;
+    delete hooks.duringPost;
+    await duringPost?.();
+    return new Response(JSON.stringify({ id: `90000000000000000${posts.length}` }), {
+      status: 200,
+    });
+  };
+  return {
+    repositories,
+    pickId,
+    posts,
+    hooks,
+    fetchImpl,
+    options: { now: new Date('2026-03-28T15:00:00.000Z'), fetchImpl },
+  };
+}
+
+test('send once: a second sender that arrives while the first post is in flight does not post', async (t) => {
+  const f = await sendOnceFixture(t);
+  let second: Awaited<ReturnType<typeof postRecapSummary>> | undefined;
+  f.hooks.duringPost = async () => {
+    const [row] = await recapRows(f.repositories, f.pickId);
+    assert.equal(row?.status, 'processing');
+    assert.equal(row?.claimed_by, RECAP_SENDER_ID);
+    second = await postRecapSummary('daily', f.repositories, f.options);
+  };
+
+  const first = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(first.ok && first.postsCount, 1);
+  assert.equal(second?.ok, false);
+  assert.equal(second?.ok === false && second.reason, 'recap send in doubt');
+  assert.equal(f.posts.length, 1);
+  const rows = await recapRows(f.repositories, f.pickId);
+  assert.deepEqual(rows.map((row) => row.status), ['sent']);
+});
+
+test('send once: a row another sender already claimed is not posted, and the pick is not named in the cause', async (t) => {
+  const f = await sendOnceFixture(t);
+  // The first sender got as far as its claim and stopped there.
+  await assert.rejects(
+    postRecapSummary('daily', f.repositories, {
+      ...f.options,
+      fetchImpl: async () => {
+        throw Object.assign(new Error('process stopped'), { name: 'AbortError' });
+      },
+    }).then(async (result) => {
+      // A reported network failure releases the row; put the claim back to model a hard stop.
+      const [row] = await recapRows(f.repositories, f.pickId);
+      assert.equal(result.ok, false);
+      assert.equal(row?.status, 'pending');
+      await f.repositories.outbox.claimForSend!(row!.id, 'another-sender');
+      throw new Error('claimed');
+    }),
+    /claimed/,
+  );
+
+  const result = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(result.ok, false);
+  assert.equal(result.ok === false && result.reason, 'recap send in doubt');
+  assert.equal(f.posts.length, 0);
+  assert.ok(result.ok === false && !result.cause?.includes('Over 24.5'));
+});
+
+test('send once: Discord accepts, the receipt write fails, and no later attempt posts again', async (t) => {
+  const f = await sendOnceFixture(t);
+  const record = f.repositories.receipts.record.bind(f.repositories.receipts);
+  let failures = 1;
+  f.repositories.receipts.record = async (input) => {
+    if (failures-- > 0) throw new Error('receipt insert failed');
+    return record(input);
+  };
+
+  await assert.rejects(postRecapSummary('daily', f.repositories, f.options), /receipt insert failed/);
+  assert.equal(f.posts.length, 1);
+  const [stranded] = await recapRows(f.repositories, f.pickId);
+  assert.equal(stranded?.status, 'processing');
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const retry = await postRecapSummary('daily', f.repositories, f.options);
+    assert.equal(retry.ok === false && retry.reason, 'recap send in doubt');
+  }
+  assert.equal(f.posts.length, 1);
+});
+
+test('send once: Discord accepts and the receipt is recorded, but marking the row sent fails; the next attempt finishes the row without posting', async (t) => {
+  const f = await sendOnceFixture(t);
+  const markSent = f.repositories.outbox.markSent.bind(f.repositories.outbox);
+  let failures = 1;
+  f.repositories.outbox.markSent = async (id) => {
+    if (failures-- > 0) throw new Error('mark sent failed');
+    return markSent(id);
+  };
+
+  await assert.rejects(postRecapSummary('daily', f.repositories, f.options), /mark sent failed/);
+  const retry = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(retry.ok && retry.postsCount, 0);
+  assert.equal(f.posts.length, 1);
+  const rows = await recapRows(f.repositories, f.pickId);
+  assert.deepEqual(rows.map((row) => row.status), ['sent']);
+});
+
+test('send once: a post Discord refuses is still retried, and the retry posts once', async (t) => {
+  const f = await sendOnceFixture(t);
+  const refused = await postRecapSummary('daily', f.repositories, {
+    ...f.options,
+    fetchImpl: async () => new Response('unavailable', { status: 503 }),
+  });
+  assert.equal(refused.ok === false && refused.reason, 'discord post failed');
+
+  const retry = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(retry.ok && retry.postsCount, 1);
+  assert.equal(f.posts.length, 1);
+});
+
+test('send once: a repository without the claim refuses to send', async (t) => {
+  const f = await sendOnceFixture(t);
+  // An older repository without the method: shadow the class method on this instance.
+  Object.defineProperty(f.repositories.outbox, 'claimForSend', { value: undefined });
+
+  const result = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(result.ok === false && result.reason, 'recap send claim unavailable');
+  assert.equal(f.posts.length, 0);
+});
+
+test('send once, scheduler: after a receipt failure the tick records no run, and a restart does not post the window again', async (t) => {
+  const f = await sendOnceFixture(t);
+  t.mock.method(globalThis, 'fetch', f.fetchImpl as typeof fetch);
+  const record = f.repositories.receipts.record.bind(f.repositories.receipts);
+  let failures = 1;
+  f.repositories.receipts.record = async (input) => {
+    if (failures-- > 0) throw new Error('receipt insert failed');
+    return record(input);
+  };
+  const lines: Array<Record<string, unknown>> = [];
+  const logger = {
+    error: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>),
+    info: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>),
+  };
+  const dailyPosts = () => f.posts.filter((body) => body.includes('Daily')).length;
+  const dailyRuns = async () =>
+    (await f.repositories.runs.listByType('recap.post', 50)).filter(
+      (run) => (run.details as { period?: string } | null)?.period === 'daily',
+    ).length;
+
+  resetRecapSchedulerStateForTests();
+  await checkAndPostRecapsForTests(f.repositories, logger, () => new Date('2026-03-28T15:00:10.000Z'));
+  assert.equal(dailyPosts(), 1);
+  assert.equal(await dailyRuns(), 0);
+
+  // Restart: the in-memory guard is gone and the catch-up looks at the same window.
+  resetRecapSchedulerStateForTests();
+  await checkForMissedRecapsForTests(f.repositories, logger, () => new Date('2026-03-28T15:30:00.000Z'));
+
+  assert.equal(dailyPosts(), 1);
+  assert.equal(await dailyRuns(), 0);
+  const inDoubt = lines.find((line) => line.event === 'catchup.post_failed' && line.period === 'daily');
+  assert.equal(inDoubt?.reason, 'recap send in doubt');
+});
+
+test('mutation control: removing RECAP_SEND_ONCE_GUARD lets a second sender post the same window', async (t) => {
+  const sourcePath = fileURLToPath(new URL('./recap-service.ts', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
+  const guard = /\s*\/\/ RECAP_SEND_ONCE_GUARD_START[\s\S]*?\/\/ RECAP_SEND_ONCE_GUARD_END\r?\n/u;
+  assert.match(source, guard, 'RECAP_SEND_ONCE_GUARD markers are missing');
+  const mutated = source.replace(
+    guard,
+    `
+  const outbox =
+    existingOutbox && (existingOutbox.status === 'pending' || existingOutbox.status === 'processing')
+      ? existingOutbox
+      : await repositories.outbox.enqueue({
+          pickId: summary.topPlay.pickId,
+          target: channel,
+          idempotencyKey,
+          payload: buildRecapOutboxPayload(summary, channel, channelId, embed),
+        });
+`,
+  );
+  const mutatedPath = sourcePath.replace(/recap-service\.ts$/u, `recap-service.send-once-mutant-${process.pid}.ts`);
+  await writeFile(mutatedPath, mutated);
+  t.after(() => unlink(mutatedPath).catch(() => undefined));
+  const mutant = (await import(pathToFileURL(mutatedPath).href)) as typeof import('./recap-service.js');
+
+  const f = await sendOnceFixture(t);
+  f.hooks.duringPost = async () => {
+    await mutant.postRecapSummary('daily', f.repositories, f.options);
+  };
+  await mutant.postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(f.posts.length, 2, 'without the guard the window is posted twice');
 });
 
 test('shouldPostRecap suppresses reposts after the current window is marked as posted', () => {
