@@ -72,6 +72,7 @@ export async function recordPickSettlement(
     participants?: ParticipantRepository;
     events?: EventRepository;
     eventParticipants?: EventParticipantRepository;
+    pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
   },
 ): Promise<RecordSettlementResult> {
@@ -860,6 +861,7 @@ async function recordInitialSettlement(
     participants?: ParticipantRepository;
     events?: EventRepository;
     eventParticipants?: EventParticipantRepository;
+    pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
   },
   auditAction: 'settlement.recorded' | 'settlement.repaired' = 'settlement.recorded',
@@ -966,6 +968,11 @@ async function recordInitialSettlement(
       throw settlementAlreadyRecorded(pick.id, request.source);
     }
 
+    await writeClosingClvSnapshot(
+      pick.id, atomicResult.settlement.id, clvOutcome?.resolvedClosingLine,
+      repositories.pickOfferSnapshots, repositories.audit, { context: 'manual' },
+    );
+
     const downstream = await computeSettlementDownstreamBundle(
       atomicResult.pick,
       repositories.settlements,
@@ -1023,6 +1030,11 @@ async function recordInitialSettlement(
     throw new ApiError(500, 'PICK_NOT_FOUND_AFTER_SETTLEMENT', pick.id);
   }
 
+  await writeClosingClvSnapshot(
+    pick.id, settlementRecord.id, clvOutcome?.resolvedClosingLine,
+    repositories.pickOfferSnapshots, repositories.audit, { context: 'manual' },
+  );
+
   const downstream = await computeSettlementDownstreamBundle(
     updatedPick,
     repositories.settlements,
@@ -1068,6 +1080,7 @@ async function recordSettlementCorrection(
     participants?: ParticipantRepository;
     events?: EventRepository;
     eventParticipants?: EventParticipantRepository;
+    pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
   },
 ): Promise<RecordSettlementResult> {
@@ -1132,6 +1145,11 @@ async function recordSettlementCorrection(
       ...(profitLossUnits !== null ? { profitLossUnits } : {}),
     },
   });
+
+  await writeClosingClvSnapshot(
+    pick.id, settlementRecord.id, clvOutcome?.resolvedClosingLine,
+    repositories.pickOfferSnapshots, repositories.audit, { context: 'correction' },
+  );
 
   const correctionLifecycleEvent = await repositories.picks.saveLifecycleEvent(
     createLifecycleEvent(
@@ -1498,11 +1516,9 @@ async function writeClosingClvSnapshot(
     'closing_for_clv',
   ].join(':');
 
-  // Idempotency guard — do not insert a second row for the same pick+kind.
-  const alreadyExists = await repo.existsForPick(pickId, 'closing_for_clv').catch(() => false);
-  if (alreadyExists) return;
-
   try {
+    // A failed lookup cannot establish absence. Audit it instead of risking a duplicate.
+    if (await repo.existsForPick(pickId, 'closing_for_clv')) return;
     await repo.insert({
       pick_id: pickId,
       settlement_record_id: settlementRecordId,

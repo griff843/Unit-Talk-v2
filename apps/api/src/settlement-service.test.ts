@@ -1501,3 +1501,51 @@ for (const [reviewSource, source, savedAs] of [
     assert.equal(corrected.downstream.effectiveSettlement?.result, 'win');
   });
 }
+
+test('WORK-2026121563 AC8: manual results and corrections keep the first closing snapshot', async () => {
+  for (const firstHasClose of [true, false]) {
+    const { repositories, pick } = await createPostedPick();
+    const read = repositories.picks.findPickById.bind(repositories.picks);
+    repositories.picks.findPickById = async (id) => {
+      const row = await read(id);
+      return row && { ...row, odds: 120, selection: 'Over 8.5', line: 8.5,
+        metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
+    };
+    repositories.marketUniverse.findByIds = async () => [{
+      provider_key: 'sgo', provider_market_key: 'points-all-game-ou', provider_event_id: 'evt',
+      provider_participant_id: 'player', closing_line: 8.5,
+    } as never];
+    const snapshots = new InMemoryPickOfferSnapshotRepository();
+    const insert = snapshots.insert.bind(snapshots);
+    const saved: Awaited<ReturnType<typeof insert>>[] = [];
+    snapshots.insert = async (input) => {
+      const row = await insert(input);
+      saved.push(row);
+      return row;
+    };
+    repositories.pickOfferSnapshots = snapshots;
+    let line: number | null = firstHasClose ? 9.5 : null;
+    repositories.providerOffers.findClosingLine = async () => line === null ? null : ({
+      line, over_odds: -112, under_odds: -108, provider_key: 'sgo', snapshot_at: '2026-06-01T22:00:00Z',
+    } as never);
+    const record = (result: 'win' | 'loss', ref: string) => recordPickSettlement(pick.id, {
+      status: 'settled', result, source: 'operator', confidence: 'confirmed', evidenceRef: ref,
+      notes: 'Review of official result', settledBy: 'operator',
+    }, repositories);
+    const first = await record('win', 'boxscore://first');
+    assert.equal(saved.length, firstHasClose ? 1 : 0);
+    line = 10.5;
+    const second = await record('loss', 'boxscore://second');
+    assert.equal(second.settlementRecord.corrects_id, first.settlementRecord.id);
+    const payload = second.settlementRecord.payload as Record<string, unknown>;
+    assert.equal(payload.clvStatus, 'closing_line_moved');
+    assert.equal(payload.clv, null);
+    assert.equal(payload.clvClosingLine, 10.5);
+    assert.equal(await snapshots.countByKind('closing_for_clv'), 1);
+    assert.equal(saved[0]?.settlement_record_id, (firstHasClose ? first : second).settlementRecord.id);
+    assert.equal(saved[0]?.line, firstHasClose ? 9.5 : 10.5);
+    assert.equal(saved[0]?.devig_mode, 'PAIRED');
+    assert.equal(saved[0]?.over_odds, -112);
+    assert.equal(saved[0]?.captured_at, '2026-06-01T22:00:00Z');
+  }
+});

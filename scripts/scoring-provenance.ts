@@ -86,6 +86,10 @@ export function summarizeAutoGrade(recs: CoverageSettlementRecord[]): { bySrc: R
   return { bySrc, autoCount }
 }
 
+export function closingBeatRate(beats: number, eligible: number): string {
+  return eligible === 0 ? 'unavailable' : Math.round((beats / eligible) * 100) + '%'
+}
+
 async function main() {
   const env = loadEnvironment()
   const url = env.SUPABASE_URL ?? ''
@@ -213,7 +217,7 @@ async function main() {
     const beats = countedClv.filter(s => readTrustedBeatsClosingLine(s.payload) === true)
     const clvPct = recs.length >= THRESHOLDS.minSampleForThreshold
       ? clvCoverage.coveragePct : -1
-    const beatsPct = countedClv.length > 0 ? Math.round((beats.length / countedClv.length) * 100) : 0
+    const beatsPct = closingBeatRate(beats.length, countedClv.length)
 
     const status: SignalStatus = clvPct < 0 ? 'UNKNOWN'
       : clvPct < THRESHOLDS.clvCoverageCritPct ? 'RED'
@@ -222,8 +226,8 @@ async function main() {
     signals.push({
       name: 'CLV Coverage',
       status,
-      value: clvPct >= 0 ? `${clvPct}% settlements have CLV; ${beatsPct}% beat closing line` : `sample too small (${recs.length})`,
-      detail: `total_records=${clvCoverage.totalRecords}; with_clv=${clvCoverage.withClv}; beats_closing=${beats.length}; unresolved_chains=${unresolvedSummary}; payload_paths: ${formatClvPayloadPathCounts(clvCoverage.pathCounts)}`,
+      value: clvPct >= 0 ? `${clvPct}% settlements have CLV; beat rate ${beatsPct} (eligible ${countedClv.length})` : `sample too small (${recs.length})`,
+      detail: `total_records=${clvCoverage.totalRecords}; with_clv=${clvCoverage.withClv}; eligible_clv=${countedClv.length}; beats_closing=${beats.length}; beat_rate=${beatsPct}; unresolved_chains=${unresolvedSummary}; payload_paths: ${formatClvPayloadPathCounts(clvCoverage.pathCounts)}`,
     })
     if (status === 'RED') criticals.push(`CLV: only ${clvPct}% settled picks have CLV data`)
     if (status === 'YELLOW') warns.push(`CLV: ${clvPct}% coverage (threshold=${THRESHOLDS.clvCoverageWarnPct}%)`)

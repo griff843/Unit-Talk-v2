@@ -3528,7 +3528,7 @@ async function gradeAgainstClose(
   ];
 }
 
-const PRICE_GRID = [-400, -300, -200, -150, -120, -110, -100, 100, 110, 120, 150, 200, 300, 400];
+const PRICE_GRID = [-400, -300, -200, -150, -120, -110, -105, -100, 100, 105, 110, 120, 150, 200, 300, 400];
 
 test('WORK-2026121563 AC1/AC4: across -400..+400, CLV is the closing chance minus the pick chance, on both paths', async () => {
   for (const pickOdds of PRICE_GRID) {
@@ -3571,18 +3571,20 @@ test('WORK-2026121563 AC3/AC4: a different closing line gives no CLV, names both
     [7.5, 7, 'closing_line_moved'], [7.5, 8.5, 'closing_line_moved'], [8, '8.0', 'computed'], [8, 8, 'computed'],
     [null, 8.5, 'line_unknown'], [8.5, null, 'line_unknown'],
   ] as const) {
-    for (const outcome of await gradeAgainstClose({ odds: -110, side: 'Over', line: pickLine }, { line: closeLine, over: -120, under: -110 })) {
-      const label = `${String(pickLine)} vs ${String(closeLine)}`;
-      assert.equal(outcome.status, status, label);
-      if (status === 'computed') {
-        assert.equal(outcome.result?.clvRaw, 0.021645, label);
-        continue;
+    for (const side of ['Over', 'Under'] as const) {
+      for (const outcome of await gradeAgainstClose({ odds: -110, side, line: pickLine }, { line: closeLine, over: -120, under: -110 })) {
+        const label = `${String(pickLine)} vs ${String(closeLine)}`;
+        assert.equal(outcome.status, status, label);
+        if (status === 'computed') {
+          assert.equal(outcome.result?.clvRaw, side === 'Over' ? 0.021645 : 0, label);
+          continue;
+        }
+        assert.equal(outcome.result, null, label);
+        assert.equal(outcome.resolvedClosingLine?.over_odds, -120, label);
+        assert.deepEqual(outcome.lineComparison, {
+          pickLine, closingLine: typeof closeLine === 'string' ? Number(closeLine) : closeLine,
+        }, label);
       }
-      assert.equal(outcome.result, null, label);
-      assert.equal(outcome.resolvedClosingLine?.over_odds, -120, label);
-      assert.deepEqual(outcome.lineComparison, {
-        pickLine, closingLine: typeof closeLine === 'string' ? Number(closeLine) : closeLine,
-      }, label);
     }
   }
 });
@@ -3621,4 +3623,47 @@ test('WORK-2026121563 AC9: the retired MLB script refuses before loading any dat
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
   assert.equal(result.stderr.trim(), 'MLB CLV resettlement disabled by WORK-2026121563. No settlements were read or written.');
+});
+
+test('WORK-2026121563 AC3/AC4: both prop sides use the linked market identity or the event history', async () => {
+  const start = '2026-06-20T23:30:00.000Z';
+  for (const linked of [true, false]) {
+    for (const side of ['Over', 'Under']) {
+      for (const [pickLine, closeLine, status] of [
+        [24.5, 24.5, 'computed'], [24.5, 25.5, 'closing_line_moved'],
+        [24.5, null, 'line_unknown'], [null, 24.5, 'line_unknown'],
+      ] as const) {
+        const repositories = createInMemoryRepositoryBundle();
+        const pick = makeGameTotalPick({
+          market: 'player_points_ou', market_type_id: 'player_points_ou', participant_id: 'player-id',
+          selection: 'Player ' + side + ' 24.5', line: pickLine, odds: -105,
+          metadata: linked ? { marketUniverseId: 'mu', eventStartTime: start } : {},
+        });
+        // The linked identity wins. Its cached odds do not override the fresh price in history.
+        repositories.marketUniverse.findByIds = async () => [{
+          provider_key: 'sgo', provider_event_id: 'linked-event', provider_participant_id: 'linked-player',
+          provider_market_key: 'points-all-game-ou', closing_line: 99, closing_over_odds: -300,
+          closing_under_odds: -300, last_offer_snapshot_at: start,
+        } as never];
+        const lookups: string[] = [];
+        repositories.providerOffers.findClosingLine = async (query) => {
+          lookups.push(query.providerEventId + '/' + query.providerParticipantId);
+          const price = query.providerEventId === 'linked-event' ? 105 : -115;
+          return { line: closeLine, over_odds: price, under_odds: price, provider_key: 'sgo', snapshot_at: start } as never;
+        };
+        const outcome = await computeCLVOutcome(pick, repositories, {
+          preResolvedContext: { providerEventId: 'event', participantExternalId: 'player', eventStartTime: start },
+        });
+        assert.deepEqual(lookups, [linked ? 'linked-event/linked-player' : 'event/player']);
+        assert.equal(outcome.status, status);
+        if (status === 'computed') {
+          assert.equal(outcome.result?.closingOdds, linked ? 105 : -115);
+          assert.equal(outcome.result?.clvRaw, sixPlaces(impliedChance(linked ? 105 : -115) - impliedChance(-105)));
+        } else {
+          assert.equal(outcome.result, null);
+          assert.deepEqual(outcome.lineComparison, { pickLine, closingLine: closeLine });
+        }
+      }
+    }
+  }
 });
