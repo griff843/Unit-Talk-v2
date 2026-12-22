@@ -14,6 +14,10 @@ Source commit: 93d0ca7a4af59aa6f37f4fe08fb5d75e040024dc
 
 `package.json` and `page.tsx` are unchanged.
 
+## Open gap
+
+Suppress fails on a real database for every pick, on `main` as well as here. The live suppress control keeps failing by design until that is fixed under separate authority. See verification.md.
+
 ## Verification
 
 See verification.md and evidence.json.
@@ -36,4 +40,4 @@ See verification.md and evidence.json.
 ## SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: https://github.com/griff843/Unit-Talk-v2/pull/1999

@@ -4,9 +4,9 @@
   "tier": "T1",
   "lane_type": "runtime",
   "proof_profile": "app-runtime",
-  "status": "in_review",
-  "pr_number": null,
-  "pr_url": null,
+  "status": "blocked",
+  "pr_number": 1999,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1999",
   "sha_binding": {
     "merge_sha": null,
     "verified_source_sha": "93d0ca7a4af59aa6f37f4fe08fb5d75e040024dc",
@@ -23,7 +23,7 @@
     "apps/command-center/src/lib/promotion-presentation.test.ts": "01f7fcf9d2dc5a7fc4ccaa5089485928033e6b3135843b3b0e19ebdbb470a51d",
     "apps/command-center/src/lib/track-only-pick-page.test.tsx": "d8f3d73ad26732a390694eae4fa211c240f2476fcc1494fb593bc075f0a35936"
   },
-  "summary": "The server refuses force_promote on a Track Only pick with 409 TRACK_ONLY_PICK before any write. Command Center no longer offers the button and says why. Suppress and other picks are unchanged.",
+  "summary": "The server refuses force_promote on a Track Only pick with 409 TRACK_ONLY_PICK before any write, proven on a disposable database. F04 fails there: suppress is rejected by an existing database constraint, for every pick. That defect predates this change and needs separate authority.",
   "db_smoke": {
     "command": "pnpm test:db",
     "result": "BLOCKED",
@@ -79,8 +79,38 @@
     ]
   },
   "runtime_proof": {
-    "status": "pending",
-    "detail": "Requires the disposable database jobs on the pull request."
+    "status": "FAIL",
+    "target": "Disposable GitHub database, fresh install, run 51055807129 job 157639212796",
+    "queries": [
+      {
+        "target": "Disposable GitHub database, fresh install",
+        "query": "select * from picks, pick_promotion_history, audit_log and distribution_outbox for the pick, before and after each of four refusals",
+        "source": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51055807129/job/157639212796"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "Disposable GitHub database, fresh install",
+        "table": "distribution_outbox",
+        "filter": "the Track Only pick, before and after each refusal",
+        "count": 0,
+        "source": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51055807129/job/157639212796"
+      }
+    ],
+    "ci_run": {
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51055807129/job/157639212796",
+      "head_sha": "de6d521e1bc8ca19eea196d14214f7408b3153f7",
+      "event": "pull_request",
+      "job_result": "failure",
+      "track_only_live": "10/11"
+    },
+    "failure": {
+      "test": "suppress positive control (F04)",
+      "error": "Failed to persist promotion history: new row for relation \"pick_promotion_history\" violates check constraint \"pick_promotion_history_override_action_check\"",
+      "cause": "override_action 'suppress' is not allowed by pick_promotion_history_override_action_check",
+      "pre_existing": true,
+      "partial_write": "From code reading only: promotion fields on picks are nulled, not restored, and no history or audit row is written."
+    }
   },
   "limits": [
     "The R-level qa-experience requirement is met by an older tracked artifact unrelated to this change. It is weak evidence. track-only-pick-page.test.tsx renders the real pick page instead.",
