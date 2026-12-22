@@ -721,12 +721,15 @@ test('recordEvidenceSettlement succeeds even when pickOfferSnapshots.insert thro
 });
 
 test('the saved result and the saved evidence both say when the closing price had one side', async () => {
-  for (const [under, oneSided, mode] of [[null, true, 'FALLBACK_SINGLE_SIDED'], [-110, undefined, 'PAIRED']] as const) {
+  // WORK-2026121563 rule 2 / AC8: `devig_mode` comes from the close itself, also with a moved line.
+  for (const [under, closingLine, mode] of [
+    [null, 8.5, 'FALLBACK_SINGLE_SIDED'], [-110, 8.5, 'PAIRED'], [null, 9.5, 'FALLBACK_SINGLE_SIDED'], [-110, 9.5, 'PAIRED'],
+  ] as const) {
     const { repositories, pick } = await createPickInAwaitingApproval();
     const read = repositories.picks.findPickById.bind(repositories.picks);
     repositories.picks.findPickById = async (id) => {
       const found = await read(id);
-      return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
+      return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
     };
     repositories.marketUniverse = {
       findByIds: async () => [{
@@ -735,7 +738,7 @@ test('the saved result and the saved evidence both say when the closing price ha
       }],
     } as never;
     const price = async () => ({
-      line: 8.5, over_odds: -120, under_odds: under, snapshot_at: '2026-06-01T22:00:00Z', provider_key: 'sgo', bookmaker_key: null,
+      line: closingLine, over_odds: -120, under_odds: under, snapshot_at: '2026-06-01T22:00:00Z', provider_key: 'sgo', bookmaker_key: null,
     }) as never;
     repositories.providerOffers.findClosingLine = price;
     const saved: string[] = [];
@@ -746,7 +749,20 @@ test('the saved result and the saved evidence both say when the closing price ha
     };
     const { settlementRecord } = await recordEvidenceSettlement(pick.id, 'win', EVIDENCE_GRADING_CONTEXT, repositories);
     await new Promise((done) => setImmediate(done));
-    assert.equal((settlementRecord.payload as { clv: { isSingleSideDevig?: boolean } }).clv.isSingleSideDevig, oneSided);
+    const savedPayload = settlementRecord.payload as Record<string, unknown>;
+    if (closingLine === 8.5) {
+      // Same price, same line: exactly 0, one-sided or not.
+      assert.equal((savedPayload['clv'] as { clvRaw: number }).clvRaw, 0);
+      assert.equal(savedPayload['clvVersion'], 2);
+    } else {
+      // WORK-2026121563 rules 5 and 6: no CLV, the reason, both lines, and the result kept.
+      assert.equal(savedPayload['clv'], null);
+      assert.equal(savedPayload['clvStatus'], 'closing_line_moved');
+      assert.equal(savedPayload['clvSkipReason'], "The closing line differs from the pick's line");
+      assert.deepEqual([savedPayload['clvPickLine'], savedPayload['clvClosingLine']], [8.5, 9.5]);
+      for (const key of ['clvPercent', 'clvRaw', 'beatsClosingLine', 'clvVersion']) assert.equal(key in savedPayload, false, key);
+      assert.equal(settlementRecord.result, 'win');
+    }
     assert.deepEqual(saved, [mode]);
 
     // If the evidence cannot be saved, the grade is kept and the failure is logged.
@@ -761,7 +777,7 @@ test('the saved result and the saved evidence both say when the closing price ha
       const readSecond = second.repositories.picks.findPickById.bind(second.repositories.picks);
       second.repositories.picks.findPickById = async (id) => {
         const found = await readSecond(id);
-        return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
+        return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
       };
       const kept = await recordEvidenceSettlement(second.pick.id, 'win', EVIDENCE_GRADING_CONTEXT, second.repositories);
       await new Promise((done) => setImmediate(done));
@@ -785,7 +801,7 @@ test('WORK-2026121554: a settlement says whether its closing price can be truste
     const read = repositories.picks.findPickById.bind(repositories.picks);
     repositories.picks.findPickById = async (id) => {
       const found = await read(id);
-      return found && { ...found, odds: -120, selection: 'Over 8.5', participant_id: null, metadata: {} };
+      return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, participant_id: null, metadata: {} };
     };
     repositories.providerOffers.findClosingLine = async () => ({
       line: 8.5, over_odds: -110, under_odds: -110, snapshot_at: snapshotAt, provider_key: 'sgo', bookmaker_key: null,
@@ -813,7 +829,7 @@ test('WORK-2026121554: grading a game with only a date on record finds no truste
   const read = repositories.picks.findPickById.bind(repositories.picks);
   repositories.picks.findPickById = async (id) => {
     const found = await read(id);
-    return found && { ...found, odds: -120, selection: 'Over 8.5', participant_id: null, metadata: {} };
+    return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, participant_id: null, metadata: {} };
   };
   repositories.providerOffers.findClosingLine = async () => ({
     line: 8.5, over_odds: -110, under_odds: -110, snapshot_at: '2026-06-01T23:50:00.000Z', provider_key: 'sgo', bookmaker_key: null,
@@ -1485,3 +1501,51 @@ for (const [reviewSource, source, savedAs] of [
     assert.equal(corrected.downstream.effectiveSettlement?.result, 'win');
   });
 }
+
+test('WORK-2026121563 AC8: manual results and corrections keep the first closing snapshot', async () => {
+  for (const firstHasClose of [true, false]) {
+    const { repositories, pick } = await createPostedPick();
+    const read = repositories.picks.findPickById.bind(repositories.picks);
+    repositories.picks.findPickById = async (id) => {
+      const row = await read(id);
+      return row && { ...row, odds: 120, selection: 'Over 8.5', line: 8.5,
+        metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
+    };
+    repositories.marketUniverse.findByIds = async () => [{
+      provider_key: 'sgo', provider_market_key: 'points-all-game-ou', provider_event_id: 'evt',
+      provider_participant_id: 'player', closing_line: 8.5,
+    } as never];
+    const snapshots = new InMemoryPickOfferSnapshotRepository();
+    const insert = snapshots.insert.bind(snapshots);
+    const saved: Awaited<ReturnType<typeof insert>>[] = [];
+    snapshots.insert = async (input) => {
+      const row = await insert(input);
+      saved.push(row);
+      return row;
+    };
+    repositories.pickOfferSnapshots = snapshots;
+    let line: number | null = firstHasClose ? 9.5 : null;
+    repositories.providerOffers.findClosingLine = async () => line === null ? null : ({
+      line, over_odds: -112, under_odds: -108, provider_key: 'sgo', snapshot_at: '2026-06-01T22:00:00Z',
+    } as never);
+    const record = (result: 'win' | 'loss', ref: string) => recordPickSettlement(pick.id, {
+      status: 'settled', result, source: 'operator', confidence: 'confirmed', evidenceRef: ref,
+      notes: 'Review of official result', settledBy: 'operator',
+    }, repositories);
+    const first = await record('win', 'boxscore://first');
+    assert.equal(saved.length, firstHasClose ? 1 : 0);
+    line = 10.5;
+    const second = await record('loss', 'boxscore://second');
+    assert.equal(second.settlementRecord.corrects_id, first.settlementRecord.id);
+    const payload = second.settlementRecord.payload as Record<string, unknown>;
+    assert.equal(payload.clvStatus, 'closing_line_moved');
+    assert.equal(payload.clv, null);
+    assert.equal(payload.clvClosingLine, 10.5);
+    assert.equal(await snapshots.countByKind('closing_for_clv'), 1);
+    assert.equal(saved[0]?.settlement_record_id, (firstHasClose ? first : second).settlementRecord.id);
+    assert.equal(saved[0]?.line, firstHasClose ? 9.5 : 10.5);
+    assert.equal(saved[0]?.devig_mode, 'PAIRED');
+    assert.equal(saved[0]?.over_odds, -112);
+    assert.equal(saved[0]?.captured_at, '2026-06-01T22:00:00Z');
+  }
+});

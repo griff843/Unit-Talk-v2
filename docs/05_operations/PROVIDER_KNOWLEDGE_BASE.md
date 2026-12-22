@@ -455,11 +455,11 @@ Everything downstream (`real-edge-service`, `clv-service`, `alert-agent`, `promo
 Current (Odds API primary):
 1. At submission: record `provider_offers` row with `isOpening=true` for Pinnacle
 2. At settlement: find most recent Pinnacle row before game start (`isClosing=true`)
-3. CLV = (submission odds implied prob − closing odds implied prob) / closing odds implied prob
+3. CLV = closing odds implied prob − submission odds implied prob, same side, margin left in both, only when the close is at the pick's own line (moneyline excepted). Saved with `clvVersion: 2` (WORK-2026121563). Example: +120 against a -112 close is 0.528302 − 0.454545 = +7.3756%.
 
 Future (SGO Pro primary):
 1. At settlement: fetch `odds.<oddID>.openFairOdds` and `closeOdds` from SGO directly
-2. CLV = same formula using SGO's pre-computed values
+2. CLV = same formula; SGO's fair (margin-free) odds are not used for CLV (WORK-2026121563 rule 3)
 3. Eliminates need for Odds API entirely for CLV
 
 ### 3.4 Edge Source Priority Chain
