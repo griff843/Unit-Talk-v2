@@ -33,5 +33,5 @@ See verification.md and evidence.json for the measured results.
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `03d351bce00398db1897cb490825c519785c4b17`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1998

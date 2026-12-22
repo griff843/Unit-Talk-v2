@@ -4,14 +4,16 @@
   "tier": "T1",
   "lane_type": "governance",
   "proof_profile": "static",
-  "status": "pre_merge",
+  "status": "merged",
   "pr_number": 1998,
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1998",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "03d351bce00398db1897cb490825c519785c4b17",
     "verified_source_sha": "e1823f2b4717ab6c89a0abfe8fb2a3ec839e0b9e",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-22T12:59:04.002Z"
   },
   "generated_at": "2026-12-22T11:51:20.434540+00:00",
   "source_sha256": {
@@ -27,7 +29,7 @@
     "command": "pnpm verify",
     "head_sha": "e1823f2b4717ab6c89a0abfe8fb2a3ec839e0b9e",
     "result": "PASS",
-    "r_level": "Verdict: PASS\nChanged files: 16\nRules matched: (none) \u2014 no R-level artifacts required for this diff",
+    "r_level": "Verdict: PASS\nChanged files: 16\nRules matched: (none) — no R-level artifacts required for this diff",
     "focused_tests": 130,
     "static_chain": {
       "tests": 9947,
