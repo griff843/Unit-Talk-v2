@@ -3,17 +3,17 @@
   "issue_id": "WORK-2026122292",
   "tier": "T1",
   "lane_type": "migration",
-  "proof_profile": "db-runtime",
+  "proof_profile": "migration",
   "status": "pending",
-  "pr_number": null,
-  "pr_url": null,
+  "pr_number": 2014,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2014",
   "sha_binding": {
     "merge_sha": null,
     "verified_source_sha": "0fdc62149923bca5baada9d399f5f2d03333a618",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
-  "generated_at": "2026-12-22T15:06:52.391055+00:00",
+  "generated_at": "2026-12-22T15:07:13.052647+00:00",
   "source_sha256": {
     ".ops/work/WORK-2026122292.md": "33ee3bf812698c5571ba67e8e2f7400a4868dab44e41ad205c20f0b3679c12f5",
     "supabase/migrations/20261222090000_work_2026122292_allow_suppress_override.sql": "66391e0c4dd98e057f619c15c2d514fa49f26bf690c6271e2cf939218acce3a5",
