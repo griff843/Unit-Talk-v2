@@ -1198,16 +1198,16 @@ async function recordSettlementCorrection(
 /**
  * WORK-2026121530, T2_STALE_DATA_BEHAVIOR_CONTRACT §8A / AC-10: a pick made from stale data
  * settles as `estimated`, never `confirmed`, whatever the provider says about the result.
- * `fresh` or no marker (older picks) stays `confirmed`. Any other value fails closed to
- * `estimated`: an unknown freshness is not a confirmed one.
+ * `fresh` or no marker (older picks) stays `confirmed`. Any other value, an explicit null
+ * included, fails closed to `estimated`: an unknown freshness is not a confirmed one.
  */
 export function gradedSettlementConfidence(pick: Pick<PickRecord, 'metadata'>): 'confirmed' | 'estimated' {
   const metadata = pick.metadata;
-  const freshness =
-    metadata && typeof metadata === 'object' && !Array.isArray(metadata)
-      ? (metadata as Record<string, unknown>)['data_freshness']
-      : undefined;
-  return freshness === undefined || freshness === null || freshness === 'fresh' ? 'confirmed' : 'estimated';
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return 'confirmed';
+  const record = metadata as Record<string, unknown>;
+  // Only a missing key is "no marker". An explicit null is a marker with an unknown value.
+  if (!Object.hasOwn(record, 'data_freshness') || record['data_freshness'] === undefined) return 'confirmed';
+  return record['data_freshness'] === 'fresh' ? 'confirmed' : 'estimated';
 }
 
 const CLV_SKIP_REASON_MAP: Record<string, string> = {

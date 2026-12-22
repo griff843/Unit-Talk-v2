@@ -28,6 +28,7 @@ test('WORK-2026121530: an unknown freshness value fails closed to estimated', as
   assert.equal(await settleWith({ data_freshness: 'unknown' }, 'unknown'), 'estimated');
   assert.equal(await settleWith({ data_freshness: 'STALE' }, 'upper'), 'estimated');
   assert.equal(await settleWith({ data_freshness: false }, 'bool'), 'estimated');
+  assert.equal(await settleWith({ data_freshness: null }, 'null'), 'estimated');
 });
 
 test('WORK-2026121530: the rule itself, for both grading writers', () => {
@@ -36,7 +37,8 @@ test('WORK-2026121530: the rule itself, for both grading writers', () => {
     [{ data_freshness: 'fresh' }, 'confirmed'],
     [{ data_freshness: '' }, 'estimated'],
     [{ data_freshness: 0 }, 'estimated'],
-    [{ data_freshness: null }, 'confirmed'],
+    [{ data_freshness: null }, 'estimated'],
+    [{ data_freshness: undefined }, 'confirmed'],
     [{}, 'confirmed'],
     [null, 'confirmed'],
     [[], 'confirmed'],
