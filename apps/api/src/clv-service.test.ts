@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -16,6 +18,8 @@ import {
   CLOSING_SOURCE_HIERARCHY_VERSION,
   isManualPlayerUnverifiedIdentityPick,
   resolveParticipantId,
+  compareLines,
+  CLV_CALCULATION_VERSION,
 } from './clv-service.js';
 
 function makeGameTotalPick(overrides: Partial<PickRecord> = {}): PickRecord {
@@ -341,7 +345,7 @@ test('UTV2-1264: game total resolves event-scoped closing odds from metadata.eve
       providerMarketKey: 'points-all-game-ou',
       providerParticipantId: null,
       sportKey: 'NBA',
-      line: 222.5,
+      line: 220.5,
       overOdds: -115,
       underOdds: -105,
       devigMode: 'PAIRED',
@@ -361,7 +365,7 @@ test('UTV2-1264: game total resolves event-scoped closing odds from metadata.eve
   assert.equal(outcome.status, 'computed');
   assert.equal(outcome.resolvedMarketKey, 'points-all-game-ou');
   assert.equal(outcome.result?.closingOdds, -115);
-  assert.equal(outcome.result?.closingLine, 222.5);
+  assert.equal(outcome.result?.closingLine, 220.5);
   assert.equal(outcome.resolvedClosingLine?.provider_event_id, 'sgo-game-total-event');
   assert.equal(outcome.resolvedClosingLine?.provider_participant_id, null);
 });
@@ -376,7 +380,7 @@ test('UTV2-1264: game total resolves providerEventId without a local event row',
       providerMarketKey: 'points-all-game-ou',
       providerParticipantId: null,
       sportKey: 'NBA',
-      line: 221.5,
+      line: 220.5,
       overOdds: -107,
       underOdds: -113,
       devigMode: 'PAIRED',
@@ -576,8 +580,11 @@ test('UTV2-1264: legacy game-total thesis links to the exact matchup on its own 
 
   const outcome = await computeCLVOutcome(pickWith({ date: '2026-04-22' }), repositories);
 
-  assert.equal(outcome.status, 'computed');
-  assert.equal(outcome.result?.closingOdds, -102);
+  // WORK-2026121563 rule 4: the right game's close is found, but at 8.5 it is not the close of a 4.5 pick.
+  assert.equal(outcome.status, 'closing_line_moved');
+  assert.equal(outcome.result, null);
+  assert.equal(outcome.resolvedClosingLine?.over_odds, -102);
+  assert.deepEqual(outcome.lineComparison, { pickLine: 4.5, closingLine: 8.5 });
   assert.equal(
     outcome.resolvedClosingLine?.provider_event_id,
     'sgo-pirates-rangers-april-22',
@@ -957,8 +964,10 @@ test('computeAndAttachCLV returns a positive CLV result when pick beats the clos
   assert.ok(result);
   assert.equal(result.providerKey, 'sgo');
   assert.equal(result.closingOdds, 110);
-  assert.equal(result.beatsClosingLine, true);
-  assert.ok(result.clvRaw > 0);
+  // WORK-2026121563 rule 1: +110 closes at 0.476190, below the pick's 0.512195, so the pick did not beat it.
+  assert.equal(result.beatsClosingLine, false);
+  assert.equal(result.clvRaw, -0.036005);
+  assert.equal(result.clvVersion, 2);
 });
 
 test('computeAndAttachCLV gives no CLV when only the date of the game is known', async () => {
@@ -2002,7 +2011,7 @@ test('computeCLVOutcome computes CLV for smart-form abbreviated O/U selections',
 
 // ── UTV2-715: moneyline CLV ────────────────────────────────────────────────
 
-test('computeAndAttachCLV computes CLV for home-team moneyline pick using over_odds column', async () => {
+test('WORK-2026121563 AC2: computeAndAttachCLV computes CLV for home-team moneyline pick using over_odds column', async () => {
   const repositories = createInMemoryRepositoryBundle();
   const team = await repositories.participants.upsertByExternalId({
     externalId: 'TEAM_LAL',
@@ -2084,11 +2093,12 @@ test('computeAndAttachCLV computes CLV for home-team moneyline pick using over_o
   assert.ok(result, 'moneyline pick should produce a CLV result');
   // pick at -130 vs closing -150: closing overFair ~58% > pickImplied ~56.5% → negative CLV
   assert.equal(result.closingOdds, -150);
-  assert.equal(result.beatsClosingLine, false);
-  assert.ok(result.clvRaw < 0);
+  // WORK-2026121563 rule 1: Home -130 (0.565217) closing at -150 (0.600000) beat the close.
+  assert.equal(result.beatsClosingLine, true);
+  assert.equal(result.clvRaw, 0.034783);
 });
 
-test('computeAndAttachCLV computes CLV for away-team moneyline pick using under_odds column', async () => {
+test('WORK-2026121563 AC2: computeAndAttachCLV computes CLV for away-team moneyline pick using under_odds column', async () => {
   const repositories = createInMemoryRepositoryBundle();
   const team = await repositories.participants.upsertByExternalId({
     externalId: 'TEAM_MIA',
@@ -2169,8 +2179,9 @@ test('computeAndAttachCLV computes CLV for away-team moneyline pick using under_
   assert.ok(result, 'away moneyline pick should produce a CLV result');
   // pick at +115 vs closing +130: pickImplied ~46.5% > underFair ~42% → positive CLV
   assert.equal(result.closingOdds, 130);
-  assert.equal(result.beatsClosingLine, true);
-  assert.ok(result.clvRaw > 0);
+  // WORK-2026121563 rule 1: Away +115 (0.465116) closing at +130 (0.434783) did not beat the close.
+  assert.equal(result.beatsClosingLine, false);
+  assert.equal(result.clvRaw, -0.030334);
 });
 
 test('computeCLVOutcome returns missing_selection_side for moneyline pick without participant context', async () => {
@@ -2466,8 +2477,9 @@ test('computeAndAttachCLV computes CLV for NHL player prop (shots-all-game-ou)',
   // Under pick at -110 (implied ~52.4%) vs closing fair under (~48.9% after devig from -115/-105)
   // pickImplied > closingFair → clvRaw > 0 → beatsClosingLine = true
   assert.equal(result.closingOdds, -105);
-  assert.equal(result.beatsClosingLine, true);
-  assert.ok(result.clvRaw > 0);
+  // WORK-2026121563 rule 1: Under -110 (0.523810) closing at -105 (0.512195) did not beat the close.
+  assert.equal(result.beatsClosingLine, false);
+  assert.equal(result.clvRaw, -0.011614);
 });
 
 test('computeAndAttachCLV: pre-commence closing offer is used when available before game starts', async () => {
@@ -2844,7 +2856,7 @@ test('INIT-4.3.1: CLV result always carries closingSourceVerification when compu
       opening_line: 220.5,
       opening_over_odds: -110,
       opening_under_odds: -110,
-      closing_line: 221.0,
+      closing_line: 220.5,
       closing_over_odds: -112,
       closing_under_odds: -108,
       fair_over_prob: null,
@@ -2858,7 +2870,7 @@ test('INIT-4.3.1: CLV result always carries closingSourceVerification when compu
   });
   await repositories.providerOffers.upsertBatch([{
     providerKey: 'sgo', providerEventId: 'hierarchy-evt-4', providerMarketKey: 'total-game-ou', providerParticipantId: null,
-    sportKey: 'MLB', line: 221, overOdds: -112, underOdds: -108, devigMode: 'PAIRED', isOpening: false, isClosing: false,
+    sportKey: 'MLB', line: 220.5, overOdds: -112, underOdds: -108, devigMode: 'PAIRED', isOpening: false, isClosing: false,
     snapshotAt: '2026-04-24T22:50:00.000Z', idempotencyKey: 'hierarchy-evt-4:current', bookmakerKey: null,
   }]);
   const [universe] = await repositories.marketUniverse.listForScan(1);
@@ -2870,6 +2882,7 @@ test('INIT-4.3.1: CLV result always carries closingSourceVerification when compu
       id: 'pick-always-csv',
       market: 'game_total_ou',
       selection: 'Over 220.5',
+      line: 220.5,
       metadata: { marketUniverseId: universe.id },
     },
     repositories,
@@ -3204,7 +3217,7 @@ async function gradeBothWays(pickOdds: number, side: 'Over' | 'Under', over: unk
   } as never];
   const lookup = createInMemoryRepositoryBundle();
   lookup.providerOffers.findClosingLine = price;
-  const pick = { odds: pickOdds, selection: `${side} 8.5` };
+  const pick = { odds: pickOdds, selection: `${side} 8.5`, line: 8.5 };
   const context = { preResolvedContext: { providerEventId: 'evt', eventStartTime: start, participantExternalId: null } };
   return [
     await computeCLVOutcome(makeGameTotalPick({ ...pick, metadata: { marketUniverseId: 'mu', eventStartTime: start } }), direct),
@@ -3214,7 +3227,7 @@ async function gradeBothWays(pickOdds: number, side: 'Over' | 'Under', over: unk
 
 const MISSING_PRICES = [null, undefined, 0, 50, -99, Number.NaN, Number.POSITIVE_INFINITY];
 
-test('a one-sided closing price is compared with the margin left in both prices, and says so', async () => {
+test('WORK-2026121563 rule 2: a one-sided closing price uses the same sum, and the close says it had one side', async () => {
   for (const missing of MISSING_PRICES) {
     for (const [side, over, under] of [['Over', -120, missing], ['Under', missing, -120]] as const) {
       for (const outcome of await gradeBothWays(-120, side, over, under)) {
@@ -3222,11 +3235,12 @@ test('a one-sided closing price is compared with the margin left in both prices,
         assert.equal(outcome.result?.clvRaw, 0, `${side}, missing side ${String(missing)}`);
         assert.equal(outcome.result?.clvPercent, 0);
         assert.equal(outcome.result?.beatsClosingLine, false);
-        assert.equal(outcome.result?.isSingleSideDevig, true);
+        assert.equal(outcome.result !== null && 'isSingleSideDevig' in outcome.result, false);
+        assert.equal(outcome.result?.clvVersion, 2);
         assert.equal(outcome.resolvedClosingLine?.devig_mode, 'FALLBACK_SINGLE_SIDED');
       }
-      // -110 against -120: 0.523810 - 0.545455.
-      for (const outcome of await gradeBothWays(-110, side, over, under)) assert.equal(outcome.result?.clvRaw, -0.021645);
+      // WORK-2026121563 rule 1: closing implied minus pick implied, -120 close against a -110 pick: 0.545455 - 0.523810.
+      for (const outcome of await gradeBothWays(-110, side, over, under)) assert.equal(outcome.result?.clvRaw, 0.021645);
     }
   }
 });
@@ -3243,10 +3257,10 @@ test('a closing line with no real price on the side of the pick gives no CLV', a
   }
 });
 
-test('a two-sided closing price still has its margin removed, and is not marked as one-sided', async () => {
-  // Values from the calculation before one-sided prices were handled.
+test('WORK-2026121563 rules 1-3: a two-sided closing price keeps its margin, like the pick', async () => {
+  // Re-derived from Draft 3: closing implied minus pick implied, both straight from the American prices.
   for (const [pickOdds, side, over, under, expected] of [
-    [-120, 'Over', -120, 100, 0.023716], [-120, 'Under', -120, 100, 0.067194], [-110, 'Over', -110, -110, 0.02381], [150, 'Over', -100, 100, -0.1],
+    [-120, 'Over', -120, 100, 0], [-120, 'Under', -120, 100, -0.045455], [-110, 'Over', -110, -110, 0], [150, 'Over', -100, 100, 0.1],
   ] as const) {
     for (const outcome of await gradeBothWays(pickOdds, side, over, under)) {
       assert.equal(outcome.result?.clvRaw, expected);
@@ -3402,7 +3416,7 @@ async function totalWith(
     snapshotAt: at, idempotencyKey: `evt-fresh:${index}:${key}`, bookmakerKey: book,
   })));
   const grade = (metadata: Record<string, unknown> = {}) =>
-    computeCLVOutcome(makeGameTotalPick({ metadata: { eventId: event.id, ...metadata } }), repositories);
+    computeCLVOutcome(makeGameTotalPick({ selection: 'Over 220', line: 220, metadata: { eventId: event.id, ...metadata } }), repositories);
   return { repositories, event, grade };
 }
 
@@ -3430,31 +3444,31 @@ test('WORK-2026121554 AC1: an old price gives no CLV, and says how old it was', 
 test('WORK-2026121554 AC8: an old Pinnacle price does not block a fresh one, and the label names the source', async () => {
   const old = { at: before(90), line: 210, book: 'pinnacle' };
   const stale = await (await totalWith([old, { at: before(3), line: 220 }])).grade();
-  assert.deepEqual([stale.result?.closingLine, stale.close?.source, stale.resolvedClosingLine?.bookmaker_key], [220, 'consensus_closing', null]);
+  assert.deepEqual([stale.resolvedClosingLine?.line, stale.close?.source, stale.resolvedClosingLine?.bookmaker_key], [220, 'consensus_closing', null]);
   const fresh = await (await totalWith([{ ...old, at: before(8) }, { at: before(3), line: 220 }])).grade();
-  assert.deepEqual([fresh.result?.closingLine, fresh.close?.source, fresh.resolvedClosingLine?.bookmaker_key], [210, 'pinnacle_closing', 'pinnacle']);
+  assert.deepEqual([fresh.resolvedClosingLine?.line, fresh.close?.source, fresh.resolvedClosingLine?.bookmaker_key], [210, 'pinnacle_closing', 'pinnacle']);
 });
 
 test("WORK-2026121554 AC8: SGO's own closing price is never a price we saw", async () => {
   const provider = { at: before(1), line: 199, key: 'close' };
   assert.equal((await (await totalWith([provider])).grade()).status, 'missing_closing_line');
-  assert.equal((await (await totalWith([provider, { at: before(6), line: 220 }])).grade()).result?.closingLine, 220);
+  assert.equal((await (await totalWith([provider, { at: before(6), line: 220 }])).grade()).resolvedClosingLine?.line, 220);
   assert.equal((await (await totalWith([provider, { at: before(60), line: 220 }])).grade()).status, 'stale_closing_line');
 });
 
 test('WORK-2026121554 AC7: the start on the game wins over the one saved with the pick', async () => {
   const prices = [{ at: before(5), line: 220 }, { at: before(-40), line: 230 }];
   const later = await totalWith(prices, before(-45));
-  assert.equal((await later.grade({ eventStartTime: TIP })).result?.closingLine, 230, 'moved later');
+  assert.equal((await later.grade({ eventStartTime: TIP })).resolvedClosingLine?.line, 230, 'moved later');
   const earlier = await totalWith([{ at: before(35), line: 220 }, { at: before(5), line: 230 }], before(30));
-  assert.equal((await earlier.grade({ eventStartTime: TIP })).result?.closingLine, 220, 'moved earlier: 23:25 is during the game');
+  assert.equal((await earlier.grade({ eventStartTime: TIP })).resolvedClosingLine?.line, 220, 'moved earlier: 23:25 is during the game');
 });
 
 test('WORK-2026121554 AC7: without a start there is no trusted close, and a date alone is not a start', async () => {
   for (const start of [null, '2026-06-20', 'soon']) {
     const { grade } = await totalWith([{ at: before(5), line: 220 }], start);
     assert.equal((await grade({ date: '2026-06-20' })).status, 'missing_closing_line', String(start));
-    assert.equal((await grade({ eventStartTime: TIP })).result?.closingLine, 220, 'the saved start is used only then');
+    assert.equal((await grade({ eventStartTime: TIP })).resolvedClosingLine?.line, 220, 'the saved start is used only then');
   }
 });
 
@@ -3481,4 +3495,175 @@ test('WORK-2026121554 rule 1: the shared choice refuses a price from after the s
   assert.equal(pick(offer('pin', 9, 'pinnacle'), offer('last', 4)), 'pin');
   assert.equal(pick(offer('pin', 40, 'pinnacle'), offer('last', 4)), 'last');
   assert.equal(pick(offer('x:open', 1), offer('x:close', 1), offer('during', -2), offer('old', 31)), null);
+});
+
+// ── WORK-2026121563: CLV sign, line rule and calculation version ─────────────
+
+/** The pick's chance from its American price, margin left in. Written out here so the tests do not reuse the code under test. */
+const impliedChance = (price: number) => (price < 0 ? -price / (-price + 100) : 100 / (price + 100));
+const sixPlaces = (value: number) => Math.round(value * 1e6) / 1e6;
+
+/** Grades one pick on both paths (market_universe link and event lookup) against one close. */
+async function gradeAgainstClose(
+  pick: { odds: number; side: 'Over' | 'Under'; line: number | null },
+  close: { line: unknown; over: unknown; under: unknown },
+) {
+  const start = '2026-06-20T23:30:00.000Z';
+  const price = async () => ({
+    line: close.line, over_odds: close.over, under_odds: close.under, snapshot_at: start, provider_key: 'sgo',
+  } as never);
+  const direct = createInMemoryRepositoryBundle();
+  direct.providerOffers.findClosingLine = price;
+  direct.marketUniverse.findByIds = async () => [{
+    closing_line: close.line, closing_over_odds: close.over, closing_under_odds: close.under, last_offer_snapshot_at: start,
+    provider_key: 'sgo', provider_market_key: 'points-all-game-ou', provider_event_id: 'evt', provider_participant_id: null,
+  } as never];
+  const lookup = createInMemoryRepositoryBundle();
+  lookup.providerOffers.findClosingLine = price;
+  const fields = { odds: pick.odds, selection: `${pick.side} ${pick.line ?? ''}`.trim(), line: pick.line };
+  const context = { preResolvedContext: { providerEventId: 'evt', eventStartTime: start, participantExternalId: null } };
+  return [
+    await computeCLVOutcome(makeGameTotalPick({ ...fields, metadata: { marketUniverseId: 'mu', eventStartTime: start } }), direct),
+    await computeCLVOutcome(makeGameTotalPick(fields), lookup, context),
+  ];
+}
+
+const PRICE_GRID = [-400, -300, -200, -150, -120, -110, -105, -100, 100, 105, 110, 120, 150, 200, 300, 400];
+
+test('WORK-2026121563 AC1/AC4: across -400..+400, CLV is the closing chance minus the pick chance, on both paths', async () => {
+  for (const pickOdds of PRICE_GRID) {
+    for (const closing of PRICE_GRID) {
+      const expected = sixPlaces(impliedChance(closing) - impliedChance(pickOdds));
+      for (const side of ['Over', 'Under'] as const) {
+        // The other side present or missing changes nothing.
+        for (const other of [-110, null]) {
+          const close = side === 'Over' ? { line: 8.5, over: closing, under: other } : { line: 8.5, over: other, under: closing };
+          for (const outcome of await gradeAgainstClose({ odds: pickOdds, side, line: 8.5 }, close)) {
+            const label = `${side} ${pickOdds} vs ${closing}, other ${String(other)}`;
+            assert.equal(outcome.status, 'computed', label);
+            assert.equal(outcome.result?.clvRaw, expected, label);
+            assert.equal(outcome.result?.beatsClosingLine, expected > 0, label);
+            assert.equal(outcome.result?.clvVersion, CLV_CALCULATION_VERSION, label);
+            if (pickOdds === closing) assert.equal(outcome.result?.clvRaw, 0, label);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('WORK-2026121563 AC1b: +150 against a +100 close is +10%, and AC12: +120 against -112 is +7.3756%', async () => {
+  for (const outcome of await gradeAgainstClose({ odds: 150, side: 'Over', line: 8.5 }, { line: 8.5, over: 100, under: -120 })) {
+    assert.deepEqual([outcome.result?.clvRaw, outcome.result?.clvPercent, outcome.result?.beatsClosingLine], [0.1, 10, true]);
+  }
+  for (const outcome of await gradeAgainstClose({ odds: 120, side: 'Over', line: 7.5 }, { line: 7.5, over: -112, under: -108 })) {
+    assert.deepEqual([outcome.result?.clvRaw, outcome.result?.clvPercent, outcome.result?.beatsClosingLine], [0.073756, 7.3756, true]);
+  }
+  // A worse price than the close is below 0.
+  for (const outcome of await gradeAgainstClose({ odds: -130, side: 'Over', line: 7.5 }, { line: 7.5, over: -112, under: -108 })) {
+    assert.equal(outcome.result?.beatsClosingLine, false);
+    assert.ok((outcome.result?.clvRaw ?? 0) < 0);
+  }
+});
+
+test('WORK-2026121563 AC3/AC4: a different closing line gives no CLV, names both lines, and keeps the close', async () => {
+  for (const [pickLine, closeLine, status] of [
+    [7.5, 7, 'closing_line_moved'], [7.5, 8.5, 'closing_line_moved'], [8, '8.0', 'computed'], [8, 8, 'computed'],
+    [null, 8.5, 'line_unknown'], [8.5, null, 'line_unknown'],
+  ] as const) {
+    for (const side of ['Over', 'Under'] as const) {
+      for (const outcome of await gradeAgainstClose({ odds: -110, side, line: pickLine }, { line: closeLine, over: -120, under: -110 })) {
+        const label = `${String(pickLine)} vs ${String(closeLine)}`;
+        assert.equal(outcome.status, status, label);
+        if (status === 'computed') {
+          assert.equal(outcome.result?.clvRaw, side === 'Over' ? 0.021645 : 0, label);
+          continue;
+        }
+        assert.equal(outcome.result, null, label);
+        assert.equal(outcome.resolvedClosingLine?.over_odds, -120, label);
+        assert.deepEqual(outcome.lineComparison, {
+          pickLine, closingLine: typeof closeLine === 'string' ? Number(closeLine) : closeLine,
+        }, label);
+      }
+    }
+  }
+});
+
+test('WORK-2026121563 AC3/AC5: the line check covers props, spreads and team totals, and 8 equals 8.0', () => {
+  assert.equal(compareLines(8, Number('8.0')), null);
+  assert.equal(compareLines(24.5, 24.5), null, 'player prop at its own line');
+  assert.equal(compareLines(24.5, 25.5), 'closing_line_moved', 'player prop moved');
+  assert.equal(compareLines(-3.5, -3.5), null, 'home spread');
+  assert.equal(compareLines(-3.5, -4), 'closing_line_moved', 'home spread moved');
+  assert.equal(compareLines(3.5, 3), 'closing_line_moved', 'away spread moved');
+  assert.equal(compareLines(110.5, 111.5), 'closing_line_moved', 'team total moved');
+  assert.equal(compareLines(null, 3.5), 'line_unknown');
+  assert.equal(compareLines(3.5, null), 'line_unknown');
+});
+
+test('WORK-2026121563 AC8: devig_mode comes from the close itself, also when the line moved', async () => {
+  for (const [line, under, mode] of [
+    [8.5, -110, 'PAIRED'], [8.5, null, 'FALLBACK_SINGLE_SIDED'], [9.5, -110, 'PAIRED'], [9.5, null, 'FALLBACK_SINGLE_SIDED'],
+  ] as const) {
+    for (const outcome of await gradeAgainstClose({ odds: -120, side: 'Over', line: 8.5 }, { line, over: -120, under })) {
+      assert.equal(outcome.resolvedClosingLine?.devig_mode, mode, `${line} ${String(under)}`);
+      assert.equal(outcome.status, line === 8.5 ? 'computed' : 'closing_line_moved');
+    }
+  }
+});
+
+test('WORK-2026121563 AC9: the retired MLB script refuses before loading any database client', () => {
+  const script = fileURLToPath(new URL('../../../scripts/mlb-clv-resettlement.ts', import.meta.url));
+  const result = spawnSync(process.execPath, ['--import', 'tsx', script], {
+    cwd: fileURLToPath(new URL('../../../', import.meta.url)),
+    env: { PATH: process.env.PATH, SUPABASE_URL: 'http://127.0.0.1:1' },
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr.trim(), 'MLB CLV resettlement disabled by WORK-2026121563. No settlements were read or written.');
+});
+
+test('WORK-2026121563 AC3/AC4: both prop sides use the linked market identity or the event history', async () => {
+  const start = '2026-06-20T23:30:00.000Z';
+  for (const linked of [true, false]) {
+    for (const side of ['Over', 'Under']) {
+      for (const [pickLine, closeLine, status] of [
+        [24.5, 24.5, 'computed'], [24.5, 25.5, 'closing_line_moved'],
+        [24.5, null, 'line_unknown'], [null, 24.5, 'line_unknown'],
+      ] as const) {
+        const repositories = createInMemoryRepositoryBundle();
+        const pick = makeGameTotalPick({
+          market: 'player_points_ou', market_type_id: 'player_points_ou', participant_id: 'player-id',
+          selection: 'Player ' + side + ' 24.5', line: pickLine, odds: -105,
+          metadata: linked ? { marketUniverseId: 'mu', eventStartTime: start } : {},
+        });
+        // The linked identity wins. Its cached odds do not override the fresh price in history.
+        repositories.marketUniverse.findByIds = async () => [{
+          provider_key: 'sgo', provider_event_id: 'linked-event', provider_participant_id: 'linked-player',
+          provider_market_key: 'points-all-game-ou', closing_line: 99, closing_over_odds: -300,
+          closing_under_odds: -300, last_offer_snapshot_at: start,
+        } as never];
+        const lookups: string[] = [];
+        repositories.providerOffers.findClosingLine = async (query) => {
+          lookups.push(query.providerEventId + '/' + query.providerParticipantId);
+          const price = query.providerEventId === 'linked-event' ? 105 : -115;
+          return { line: closeLine, over_odds: price, under_odds: price, provider_key: 'sgo', snapshot_at: start } as never;
+        };
+        const outcome = await computeCLVOutcome(pick, repositories, {
+          preResolvedContext: { providerEventId: 'event', participantExternalId: 'player', eventStartTime: start },
+        });
+        assert.deepEqual(lookups, [linked ? 'linked-event/linked-player' : 'event/player']);
+        assert.equal(outcome.status, status);
+        if (status === 'computed') {
+          assert.equal(outcome.result?.closingOdds, linked ? 105 : -115);
+          assert.equal(outcome.result?.clvRaw, sixPlaces(impliedChance(linked ? 105 : -115) - impliedChance(-105)));
+        } else {
+          assert.equal(outcome.result, null);
+          assert.deepEqual(outcome.lineComparison, { pickLine, closingLine: closeLine });
+        }
+      }
+    }
+  }
 });

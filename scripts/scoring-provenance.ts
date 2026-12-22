@@ -1,6 +1,7 @@
 // Scoring provenance and CLV coverage CLI — UTV2-642
 // Run with: pnpm scoring:coverage
 // Reports score provenance mix, market-backed share, CLV coverage, auto-grade coverage.
+import { isCountedClvPayload, readTrustedBeatsClosingLine } from '@unit-talk/db'
 import { loadEnvironment } from '@unit-talk/config'
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
 import {
@@ -83,6 +84,10 @@ export function summarizeAutoGrade(recs: CoverageSettlementRecord[]): { bySrc: R
     .filter(([k]) => autoSources.some(a => k.toLowerCase().includes(a)))
     .reduce((sum, [, v]) => sum + v, 0)
   return { bySrc, autoCount }
+}
+
+export function closingBeatRate(beats: number, eligible: number): string {
+  return eligible === 0 ? 'unavailable' : Math.round((beats / eligible) * 100) + '%'
 }
 
 async function main() {
@@ -206,19 +211,13 @@ async function main() {
     const recs = settlements ?? []
     const clvCoverage = summarizeClvCoverage(recs)
     const withCLV = recs.filter(s => getActiveClvPayloadPaths(s).length > 0)
-    const beats = withCLV.filter(s => {
-      const p = s.payload as Record<string, unknown>
-      const nestedClv = p.clv && typeof p.clv === 'object' && !Array.isArray(p.clv)
-        ? p.clv as Record<string, unknown>
-        : null
-      return p.beatsClosingLine === true
-        || nestedClv?.beatsClosingLine === true
-        || (typeof p.clvRaw === 'number' && p.clvRaw > 0)
-        || (typeof nestedClv?.clvRaw === 'number' && nestedClv.clvRaw > 0)
-    })
+    // WORK-2026121563: the coverage count stays, but the share that beat the close is taken
+    // only over CLV from a trusted close and the corrected calculation.
+    const countedClv = withCLV.filter(s => isCountedClvPayload(s.payload))
+    const beats = countedClv.filter(s => readTrustedBeatsClosingLine(s.payload) === true)
     const clvPct = recs.length >= THRESHOLDS.minSampleForThreshold
       ? clvCoverage.coveragePct : -1
-    const beatsPct = withCLV.length > 0 ? Math.round((beats.length / withCLV.length) * 100) : 0
+    const beatsPct = closingBeatRate(beats.length, countedClv.length)
 
     const status: SignalStatus = clvPct < 0 ? 'UNKNOWN'
       : clvPct < THRESHOLDS.clvCoverageCritPct ? 'RED'
@@ -227,8 +226,8 @@ async function main() {
     signals.push({
       name: 'CLV Coverage',
       status,
-      value: clvPct >= 0 ? `${clvPct}% settlements have CLV; ${beatsPct}% beat closing line` : `sample too small (${recs.length})`,
-      detail: `total_records=${clvCoverage.totalRecords}; with_clv=${clvCoverage.withClv}; beats_closing=${beats.length}; unresolved_chains=${unresolvedSummary}; payload_paths: ${formatClvPayloadPathCounts(clvCoverage.pathCounts)}`,
+      value: clvPct >= 0 ? `${clvPct}% settlements have CLV; beat rate ${beatsPct} (eligible ${countedClv.length})` : `sample too small (${recs.length})`,
+      detail: `total_records=${clvCoverage.totalRecords}; with_clv=${clvCoverage.withClv}; eligible_clv=${countedClv.length}; beats_closing=${beats.length}; beat_rate=${beatsPct}; unresolved_chains=${unresolvedSummary}; payload_paths: ${formatClvPayloadPathCounts(clvCoverage.pathCounts)}`,
     })
     if (status === 'RED') criticals.push(`CLV: only ${clvPct}% settled picks have CLV data`)
     if (status === 'YELLOW') warns.push(`CLV: ${clvPct}% coverage (threshold=${THRESHOLDS.clvCoverageWarnPct}%)`)

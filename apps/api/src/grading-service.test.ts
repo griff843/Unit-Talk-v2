@@ -1,3 +1,4 @@
+import { computeClvTrustAdjustment } from './clv-feedback.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
@@ -1669,7 +1670,9 @@ test('recordGradedSettlement writes clvRaw and clvPercent as top-level payload k
   assert.equal(typeof payload.clvPercent, 'number');
 });
 
-test('recordGradedSettlement writes beatsClosingLine true when the pick beats the closing line', async () => {
+// WORK-2026121563: Over -105 against a close of Over +110. The close paid more, so the pick did
+// not beat it: 0.476190 - 0.512195 = -0.036005 (main said it beat the close).
+test('recordGradedSettlement writes beatsClosingLine false when the close paid more than the pick (-105 vs +110)', async () => {
   const { repositories, pickId, eventName } = await createPostedPickFixture({
     odds: -105,
   });
@@ -1707,10 +1710,14 @@ test('recordGradedSettlement writes beatsClosingLine true when the pick beats th
   );
 
   const payload = result.settlementRecord.payload as Record<string, unknown>;
-  assert.equal(payload.beatsClosingLine, true);
+  assert.equal(payload.beatsClosingLine, false);
+  assert.equal(payload.clvRaw, -0.036005);
+  assert.equal(payload.clvVersion, 2);
 });
 
-test('recordGradedSettlement writes beatsClosingLine false when the pick misses the closing line', async () => {
+// WORK-2026121563: Over +150 against a close of Over +110. The pick got the better price, so it
+// beat the close: 0.476190 - 0.400000 = +0.076190 (main said it did not).
+test('recordGradedSettlement writes beatsClosingLine true when the pick got a better price than the close (+150 vs +110)', async () => {
   const { repositories, pickId, eventName } = await createPostedPickFixture({
     odds: 150,
   });
@@ -1748,7 +1755,9 @@ test('recordGradedSettlement writes beatsClosingLine false when the pick misses 
   );
 
   const payload = result.settlementRecord.payload as Record<string, unknown>;
-  assert.equal(payload.beatsClosingLine, false);
+  assert.equal(payload.beatsClosingLine, true);
+  assert.equal(payload.clvRaw, 0.07619);
+  assert.equal(payload.clvVersion, 2);
 });
 
 test('recordGradedSettlement omits top-level CLV keys when no closing line exists', async () => {
@@ -6623,4 +6632,48 @@ test('a settlement with no final result posts nothing', async () => {
     h.settlementRecord.result = null;
   });
   assert.equal(posted.length, 0);
+});
+
+test('WORK-2026121563 AC7: trust uses only comparable, versioned settlements produced by grading', async () => {
+  const marketKey = 'points-all-game-ou';
+  for (const [odds, usable, moved, direction] of [[150, 10, 0, 1], [-150, 10, 0, -1], [150, 9, 5, 0]] as const) {
+    const repositories = createInMemoryRepositoryBundle();
+    const ids: string[] = [];
+    const capper = 'clv-grading-capper';
+    for (let i = 0; i < usable + moved; i++) {
+      const line = i < usable ? 24.5 : 23.5;
+      const { pickId, eventName } = await createPostedPickFixture({
+        repositories, odds, line, selection: 'Over ' + line, eventName: 'CLV fixture ' + i,
+      });
+      ids.push(pickId);
+      const { participant, event } = await attachPlayerEventContext(repositories, pickId, { eventName });
+      mutatePick(repositories, pickId, (pick) => ({ ...pick, capper_id: capper }));
+      await seedGameResult(repositories, { eventId: event.id, participantId: participant.id, marketKey, actualValue: 29 });
+      await seedClosingLine(repositories, {
+        providerEventId: 'evt-' + pickId, providerParticipantId: 'PLAYER_' + pickId, marketKey,
+      });
+    }
+    const pass = await runGradingPass(repositories);
+    assert.equal(pass.errors, 0);
+    assert.equal(pass.graded, ids.length);
+    for (const [i, pickId] of ids.entries()) {
+      const [settlement] = await repositories.settlements.listByPick(pickId);
+      assert.equal(settlement?.source, 'grading');
+      const payload = asRecord(settlement?.payload);
+      assert.equal(payload?.['clvStatus'], i < usable ? 'computed' : 'closing_line_moved');
+      if (i < usable) {
+        assert.equal(payload?.['clvVersion'], 2);
+        assert.equal(payload?.['closeTrusted'], true);
+      } else {
+        assert.equal(payload?.['clv'], null);
+        assert.equal(payload?.['clvPercent'], undefined);
+      }
+    }
+    const trust = await computeClvTrustAdjustment(capper, repositories.settlements, repositories.picks);
+    if (direction === 0) assert.equal(trust, null);
+    else {
+      assert.equal(trust?.sampleSize, 10);
+      assert.equal(Math.sign(trust.adjustment), direction);
+    }
+  }
 });
