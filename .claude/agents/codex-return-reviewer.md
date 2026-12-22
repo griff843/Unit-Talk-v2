@@ -116,9 +116,9 @@ All required CI checks must be passing. Any failing required check = REJECT.
 
 If pr-review-packet `ci_status_summary` is provided: use it, but also run the live check to confirm nothing has changed.
 
-### Check 10: Closes marker
+### Check 10: Work ID
 
-PR body or title must contain `Closes UTV2-###` or `Closes UNI-###`. Missing = flag (auto-close chain breaks).
+PR body or title must name the lane's work ID: `WORK-##########`, or the legacy `UTV2-###` or `UNI-###`. Missing = flag. A `Closes` marker before the ID is optional.
 
 ### Check 11: no hallucinated imports
 
