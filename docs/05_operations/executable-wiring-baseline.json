@@ -521,44 +521,12 @@
         "note": "Red without live database credentials; needs the staging-isolated proof path, not the static verify floor."
       },
       {
-        "path": "packages/alert-runtime/src/injury-cooldown.test.ts",
-        "disposition": "phase-b-wiring",
-        "owner": "codex-implementation",
-        "issue": "UTV2-1637",
-        "expiry": "2026-10-31",
-        "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
-      },
-      {
-        "path": "packages/alert-runtime/src/injury-detector.test.ts",
-        "disposition": "phase-b-wiring",
-        "owner": "codex-implementation",
-        "issue": "UTV2-1637",
-        "expiry": "2026-10-31",
-        "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
-      },
-      {
-        "path": "packages/alert-runtime/src/injury-notification-pass.test.ts",
-        "disposition": "phase-b-wiring",
-        "owner": "codex-implementation",
-        "issue": "UTV2-1637",
-        "expiry": "2026-10-31",
-        "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
-      },
-      {
         "path": "packages/alert-runtime/src/injury-notification-service.test.ts",
         "disposition": "phase-b-wiring",
         "owner": "codex-implementation",
         "issue": "UTV2-1637",
         "expiry": "2026-10-31",
-        "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
-      },
-      {
-        "path": "packages/alert-runtime/src/injury-staleness-guard.test.ts",
-        "disposition": "phase-b-wiring",
-        "owner": "codex-implementation",
-        "issue": "UTV2-1637",
-        "expiry": "2026-10-31",
-        "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
+        "note": "Left out of test:alert-runtime by WORK-2026122105: buildInjuryEmbed includes thumbnail when provided fails when run directly (2026-12-22). Fix the test or the embed, then wire it."
       },
       {
         "path": "packages/config/src/secret-presence.test.ts",
