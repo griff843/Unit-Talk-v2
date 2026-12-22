@@ -946,13 +946,35 @@ function runExistingBranchReadmissionChecks(input: {
   };
 }
 
-function readCurrentRepository(): string | null {
-  const result = spawnSync('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    stdio: 'pipe',
-  });
-  return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
+/**
+ * WORK-2026122207: the owner/name of a github.com remote URL (https, ssh or
+ * scp form), or null for anything else. Read from the local origin so the PR
+ * lookup needs no GraphQL: `gh repo view` is GraphQL, which cloud sessions
+ * refuse, while the lookup itself is REST.
+ */
+export function repositoryFromRemoteUrl(url: string): string | null {
+  const match = url
+    .trim()
+    .match(/^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/u);
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
+export function readCurrentRepository(
+  readOrigin: () => string | null = () => {
+    const result = git(['remote', 'get-url', 'origin']);
+    return result.ok ? result.stdout : null;
+  },
+  viewRepository: () => string | null = () => {
+    const result = spawnSync('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+    return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
+  },
+): string | null {
+  const origin = readOrigin();
+  return (origin ? repositoryFromRemoteUrl(origin) : null) ?? viewRepository();
 }
 
 function readOpenPullRequests(repository: string, branch: string): OpenPullRequest[] {
