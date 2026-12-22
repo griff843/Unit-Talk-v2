@@ -4259,6 +4259,19 @@ test('WORK-2026122291: active commands and agents do not claim that auto-close r
   }
 });
 
+test('WORK-2026122291: dispatch limits Linear steps to legacy issues and accepts WORK IDs', () => {
+  const dispatch = readClaudeCommand('dispatch.md');
+  const rule = dispatch.indexOf('**Never use Linear for a `WORK-##########` order.**');
+  assert.ok(rule > 0 && rule < dispatch.indexOf('## Execution flow'), 'the rule must come before the execution steps');
+  const steps = dispatch.split('\n').filter((line) =>
+    /\b(?:pull fresh|query|update|post|set|via a)\b.*Linear|Live Linear context pull/iu.test(line));
+  assert.equal(steps.length, 9, steps.join('\n'));
+  for (const step of steps) assert.match(step, /\blegacy\b/iu, step);
+  assert.match(dispatch, /mcp__claude_ai_Linear__get_issue\(/u);
+  assert.match(dispatch, /mcp__claude_ai_Linear__save_comment\(/u);
+  assert.match(dispatch, /Commit message must include the work ID\.\*\* Format: `feat\|fix\|chore\(scope\): WORK-#+ description`, or the legacy `UTV2-###`/u);
+});
+
 test('hooks: a failing reminder never blocks', () => {
   withFolders(({ project, unrelated }) => {
     for (const name of ['session-start.sh', 'post-compact-reinjector.sh']) {
