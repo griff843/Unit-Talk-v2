@@ -8,7 +8,7 @@
   "branch": "claude/work-2026122202-recap-diagnostics",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2011",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026122202.md",
@@ -16,9 +16,9 @@
     "docs/05_operations/SCHEDULED_TASKS_INVENTORY.md"
   ],
   "expected_proof_paths": [],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-22T13:44:11.853Z",
-  "heartbeat_at": "2026-12-22T13:44:11.853Z",
+  "heartbeat_at": "2026-12-22T13:47:46.013Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122202-recap-diagnostics.json",
