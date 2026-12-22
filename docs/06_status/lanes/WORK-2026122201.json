@@ -8,7 +8,7 @@
   "branch": "codex/work-2026122201-retire-linear-auto-close",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1998",
   "files_changed": [],
   "file_scope_lock": [
     ".claude/hooks/commit-msg-linear-check.sh",
@@ -29,9 +29,9 @@
     "docs/06_status/proof/WORK-2026122201/verification.md",
     "docs/06_status/proof/WORK-2026122201/model-routing.json"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-22T03:46:10.949Z",
-  "heartbeat_at": "2026-12-22T03:46:10.949Z",
+  "heartbeat_at": "2026-12-22T03:50:13.579Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026122201-retire-linear-auto-close.json",
@@ -39,11 +39,33 @@
   "truth_check_history": [],
   "reopen_history": [],
   "model_routing": {
-    "profile": "codex-sol-medium",
-    "model": "gpt-6.1-sol",
+    "profile": "codex-desktop",
+    "model": "gpt-6.3-astra",
     "reasoning_effort": "medium",
-    "selected_by": "three-brain",
-    "policy_version": "3.0.0"
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1998#issuecomment-7936203607",
+      "at": "2026-12-22T03:50:13.579Z",
+      "declared": {
+        "profile": "codex-sol-medium",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop list_threads (session observation only)",
+        "unavailable_fields": []
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1998#issuecomment-7936203607",
+        "reviewer": "griff843",
+        "pr_number": 1998,
+        "head_sha": "83fcc55c0c5051ddfd4e4e59e9a24e5f8f5b566f"
+      }
+    }
   },
   "t1_live_db_precondition": "deferred_to_ci",
   "execution_location": {
