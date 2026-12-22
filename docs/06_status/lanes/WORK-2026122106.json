@@ -25,9 +25,9 @@
     "docs/06_status/proof/WORK-2026122106/evidence.json",
     "docs/06_status/proof/WORK-2026122106/verification.md"
   ],
-  "status": "in_review",
+  "status": "parked",
   "started_at": "2026-12-22T12:08:30.714Z",
-  "heartbeat_at": "2026-12-22T12:20:16.504Z",
+  "heartbeat_at": "2026-12-22T14:13:56.432Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122106-track-only-force-promote.json",
