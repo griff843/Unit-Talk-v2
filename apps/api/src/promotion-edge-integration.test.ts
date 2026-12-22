@@ -2697,5 +2697,5 @@ test('UTV2-1954: an operator override row reproduces too', async () => {
   );
   assert.equal(suppressed.status, 200);
   const rows = assertEveryRowReproduces(repositories, result.pick.id);
-  assert.ok(rows.some((row) => row.override_action === 'suppress'), 'the override row was replayed');
+  assert.ok(rows.some((row) => row.override_action === 'suppress_from_best_bets'), 'the override row was replayed');
 });

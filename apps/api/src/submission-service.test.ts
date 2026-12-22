@@ -10,7 +10,7 @@ import {
   exclusiveInsightsPromotionPolicy,
 } from '@unit-talk/domain';
 import { handleSubmitPick } from './handlers/index.js';
-import { applyPromotionOverride, checkExposureGate } from './promotion-service.js';
+import { applyPromotionOverride, checkExposureGate, PromotionOverrideNotStorableError } from './promotion-service.js';
 import { recordDistributionReceipt } from './distribution-receipt-service.js';
 import { enqueueDistributionWork, isGovernanceBrakeSource } from './distribution-service.js';
 import {
@@ -1552,6 +1552,85 @@ test('suppression override persists and blocks best-bets routing', async () => {
   );
 });
 
+// WORK-2026122106 repair: the API action `suppress` is recorded under a value the
+// pick_promotion_history_override_action_check constraint accepts, and an override
+// with no such value is refused before the pick, its history or the audit log change.
+const STORED_OVERRIDE_ACTIONS = ['force_promote', 'suppress_from_best_bets', 'suppress_from_trader_insights'];
+
+function overrideSnapshot(repositories: ReturnType<typeof createInMemoryRepositoryBundle>, pickId: string) {
+  const picks = repositories.picks as unknown as {
+    picks: Map<string, unknown>;
+    promotionHistory: Array<{ pick_id: string }>;
+  };
+  const audit = repositories.audit as unknown as { records: unknown[] };
+  return {
+    pick: structuredClone(picks.picks.get(pickId)),
+    history: picks.promotionHistory.filter((row) => row.pick_id === pickId).length,
+    audit: audit.records.length,
+  };
+}
+
+async function submitBoardCandidate(repositories: ReturnType<typeof createInMemoryRepositoryBundle>) {
+  const { pick } = await processSubmission(
+    {
+      source: 'api',
+      market: 'NBA threes',
+      selection: 'Player Over 2.5',
+      confidence: 0.88,
+      metadata: {
+        sport: 'NBA',
+        eventName: 'Mavs vs Kings',
+        promotionScores: { edge: 92, trust: 88, readiness: 85, uniqueness: 85, boardFit: 90 },
+      },
+    },
+    repositories,
+  );
+  return pick;
+}
+
+test('suppress override is recorded as suppress_from_best_bets, the value the history table accepts', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const pick = await submitBoardCandidate(repositories);
+  const before = overrideSnapshot(repositories, pick.id);
+
+  const override = await applyPromotionOverride(
+    { pickId: pick.id, actor: 'operator', action: 'suppress', reason: 'operator pulled it from the board' },
+    repositories.picks,
+    repositories.audit,
+  );
+
+  assert.equal(override.history.override_action, 'suppress_from_best_bets');
+  assert.ok(STORED_OVERRIDE_ACTIONS.includes(override.history.override_action ?? ''));
+  assert.equal(override.audit.action, 'promotion.suppress');
+  assert.equal(override.pickRecord.promotion_target, null);
+  const after = overrideSnapshot(repositories, pick.id);
+  assert.equal(after.history, before.history + 1, 'exactly one history row');
+  assert.equal(after.audit, before.audit + 1, 'exactly one audit row');
+});
+
+test('an override with no recordable value is refused before the pick, history or audit change', async () => {
+  for (const [action, target] of [
+    ['suppress', 'exclusive-insights'],
+    ['suppress_from_best_bets', 'trader-insights'],
+  ] as const) {
+    const repositories = createInMemoryRepositoryBundle();
+    const pick = await submitBoardCandidate(repositories);
+    const before = overrideSnapshot(repositories, pick.id);
+
+    await assert.rejects(
+      () =>
+        applyPromotionOverride(
+          { pickId: pick.id, actor: 'operator', action, reason: 'operator', target },
+          repositories.picks,
+          repositories.audit,
+        ),
+      (error: unknown) => error instanceof PromotionOverrideNotStorableError && error.code === 'OVERRIDE_NOT_STORABLE',
+      `${action} on ${target}`,
+    );
+    assert.deepEqual(overrideSnapshot(repositories, pick.id), before, `${action} on ${target}`);
+  }
+});
+
 test('qualified picks are allowed to route to trader-insights', async () => {
   const repositories = createInMemoryRepositoryBundle();
   const result = await processSubmission(
@@ -1861,7 +1940,7 @@ test('generic suppression override persists and blocks trader-insights routing',
 
   assert.equal(override.pickRecord.promotion_status, 'not_eligible');
   assert.equal(override.pickRecord.promotion_target, null);
-  assert.equal(override.history.override_action, 'suppress');
+  assert.equal(override.history.override_action, 'suppress_from_trader_insights');
 
   await assert.rejects(
     () =>

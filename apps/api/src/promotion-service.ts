@@ -756,6 +756,45 @@ export async function applyPromotionOverride(
   );
 }
 
+/** The override values pick_promotion_history_override_action_check accepts. */
+export type StoredPromotionOverrideAction =
+  | 'force_promote'
+  | 'suppress_from_best_bets'
+  | 'suppress_from_trader_insights';
+
+export class PromotionOverrideNotStorableError extends Error {
+  readonly code = 'OVERRIDE_NOT_STORABLE';
+  constructor(
+    readonly action: PromotionOverrideAction,
+    readonly target: PromotionTarget,
+  ) {
+    super(`Promotion override '${action}' cannot be recorded for target '${target}'`);
+    this.name = 'PromotionOverrideNotStorableError';
+  }
+}
+
+/**
+ * WORK-2026122106 repair: the value an override is recorded under in
+ * pick_promotion_history.
+ *
+ * The request may name `suppress`, but the history table only accepts
+ * `force_promote`, `suppress_from_best_bets` and `suppress_from_trader_insights`.
+ * A suppress is recorded under the board it suppresses. An override with no
+ * accepted value (a suppress of exclusive-insights, or a best-bets suppress
+ * aimed at another board) is refused before the pick row is touched, instead
+ * of failing after the pick was already rewritten.
+ */
+export function storedPromotionOverrideAction(
+  action: PromotionOverrideAction,
+  target: PromotionTarget,
+): StoredPromotionOverrideAction {
+  if (action === 'force_promote') return 'force_promote';
+  if (action === 'suppress' && target === 'best-bets') return 'suppress_from_best_bets';
+  if (action === 'suppress' && target === 'trader-insights') return 'suppress_from_trader_insights';
+  if (action === 'suppress_from_best_bets' && target === 'best-bets') return 'suppress_from_best_bets';
+  throw new PromotionOverrideNotStorableError(action, target);
+}
+
 async function persistPromotionDecisionForPick(
   pickId: string,
   actor: string,
@@ -774,6 +813,11 @@ async function persistPromotionDecisionForPick(
   // primary eager evaluation path (evaluateAllPoliciesEagerAndPersist).
   providerOffers?: ProviderOfferRepository,
 ): Promise<PromotionEvaluationResult> {
+  // Decided before anything is read or written, so a refused override leaves
+  // the pick, its history and the audit log exactly as they were.
+  const storedOverrideAction = override
+    ? storedPromotionOverrideAction(override.action, policy.target)
+    : null;
   const pickRecord = await pickRepository.findPickById(pickId);
   if (!pickRecord) {
     throw new Error(`Cannot evaluate promotion for unknown pick: ${pickId}`);
@@ -896,7 +940,9 @@ async function persistPromotionDecisionForPick(
     promotionVersion: decision.version,
     promotionDecidedAt: decision.decidedAt,
     promotionDecidedBy: decision.decidedBy,
-    overrideAction: override?.action ?? null,
+    // The shared PromotionOverrideAction type still lists `suppress` and lacks
+    // `suppress_from_trader_insights`; the table is the authority for what is stored.
+    overrideAction: storedOverrideAction as PromotionOverrideAction | null,
     metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band }),
     payload: {
       ...snapshot,
