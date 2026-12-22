@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121563
 
-MERGE_SHA: pending merge
+MERGE_SHA: b8fe0918c6adf725333cc41259ac0261c9feb0c1
 
 Issue: WORK-2026121563
 Tier: T1
@@ -67,5 +67,5 @@ The final PR head needs fresh checks. No deployment was run.
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `b8fe0918c6adf725333cc41259ac0261c9feb0c1`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1995

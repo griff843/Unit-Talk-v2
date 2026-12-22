@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/routing-2102/control/.out/worktrees/claude__work-2026121563-clv-correctness",
   "branch": "claude/work-2026121563-clv-correctness",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "b8fe0918c6adf725333cc41259ac0261c9feb0c1",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1995",
   "files_changed": [],
   "file_scope_lock": [
@@ -46,14 +46,22 @@
     "docs/06_status/proof/WORK-2026121563/evidence.json",
     "docs/06_status/proof/WORK-2026121563/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-22T03:37:44.651Z",
-  "heartbeat_at": "2026-12-22T03:43:37.782Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-22T11:41:15.021Z",
+  "closed_at": "2026-12-22T11:41:15.021Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026121563-clv-correctness.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-22T11:41:12.537Z",
+      "verdict": "pass",
+      "merge_sha": "b8fe0918c6adf725333cc41259ac0261c9feb0c1",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "t1_live_db_precondition": "deferred_to_ci",
   "execution_location": {

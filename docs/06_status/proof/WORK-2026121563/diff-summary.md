@@ -50,5 +50,5 @@ Review changes include closing evidence for manual and corrected results, prop a
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `b8fe0918c6adf725333cc41259ac0261c9feb0c1`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1995
