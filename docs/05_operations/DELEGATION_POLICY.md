@@ -70,7 +70,7 @@ The orchestrator may plan, dispatch, review, merge, and update Linear state with
 
 **Required post-merge actions:**
 - Report merge SHA to PM in the next message
-- Update Linear state via the tooling (or rely on the `linear-auto-close.yml` workflow once the `LINEAR_API_TOKEN` secret is configured)
+- Repository lane closeout records completion. Linear is not updated automatically.
 - Confirm scanner quiescence and any other standing invariants are still in place
 
 ### Tier B — Review-before-merge
@@ -257,7 +257,7 @@ This policy should be reviewed when any of the following occur:
 - `.claude/agent-brief.md` — repo-specific gotchas and known debt
 - `docs/05_operations/docs_authority_map.md` — documentation authority tiers
 - `.github/workflows/proof-coverage-guard.yml` — enforces live-DB proof coverage on sensitive runtime paths
-- `.github/workflows/linear-auto-close.yml` — auto-closes Linear issues referenced in merge commits
+- Repository lane closeout records completion. Linear is not updated automatically.
 
 ## Acknowledgement
 
