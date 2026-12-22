@@ -9,29 +9,29 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1998",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "3cdd67db9a6ac9d936b567d22b620161a52da849",
+    "verified_source_sha": "e1823f2b4717ab6c89a0abfe8fb2a3ec839e0b9e",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
-  "generated_at": "2026-12-22T04:05:47.315800+00:00",
+  "generated_at": "2026-12-22T11:51:20.434540+00:00",
   "source_sha256": {
     ".claude/settings.json": "dc5652d1660f6ba7d1e5cd62d569fe10fb88533fcaec051634b0ab5e9fad510e",
     ".github/workflows/post-merge-lane-close.yml": "99de00dfdf519ab3bb026409b8a97d796d835bd92dd7811ff180efc70ebe36e3",
     ".ops/work/WORK-2026122201.md": "03f688c6d3b847c5768e9c7f1392a221b414fed1ab8667e0bf74789d28b58086",
     "docs/05_operations/DELEGATION_POLICY.md": "545a3a5487c00a98f84b6d0ef1c1f46e2c9cdcd21dd9615f2b52419d06902225",
     "docs/05_operations/REQUIRED_CI_CHECKS.md": "96a5ab9af3ed3ff39693b4abab50bf2ef21e037bf1f6e48652ab98c02a7e8e7f",
-    "docs/05_operations/REQUIRED_SECRETS.md": "61ca358635ce93cb8794bf8321d969488e2ebd8971c8c0904714c17a06f13521",
+    "docs/05_operations/REQUIRED_SECRETS.md": "a8bd3defbc938f5add703df25e584ac4362409d269ad73fae1937ba336c868ba",
     "scripts/ops/workflow-hardening.test.ts": "58f10735439644f03818f1be9f9c8717ac01af30e4f63c47ec23e954f8638c89"
   },
   "static_proof": {
     "command": "pnpm verify",
-    "head_sha": "3cdd67db9a6ac9d936b567d22b620161a52da849",
+    "head_sha": "e1823f2b4717ab6c89a0abfe8fb2a3ec839e0b9e",
     "result": "PASS",
-    "r_level": "Verdict: PASS\nChanged files: 14\nRules matched: (none) \u2014 no R-level artifacts required for this diff",
+    "r_level": "Verdict: PASS\nChanged files: 16\nRules matched: (none) \u2014 no R-level artifacts required for this diff",
     "focused_tests": 130,
     "static_chain": {
-      "tests": 9935,
-      "pass": 9915,
+      "tests": 9947,
+      "pass": 9927,
       "fail": 0,
       "skipped": 19,
       "todo": 1
@@ -43,8 +43,8 @@
     "detail": "Local staging identity guard refused loopback before database access."
   },
   "ci_run": {
-    "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/50966970867",
-    "source_sha": "3cdd67db9a6ac9d936b567d22b620161a52da849",
+    "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51048557111",
+    "source_sha": "e1823f2b4717ab6c89a0abfe8fb2a3ec839e0b9e",
     "jobs": {
       "pr-static": "success",
       "ephemeral-db-proof / Cancellation-recovery drill": "success",
@@ -54,5 +54,5 @@
       "verify": "success"
     }
   },
-  "summary": "- The retired workflow and shell harness are absent. Restoring the YAML alone makes the WORK-2026122201 test fail.\n- The lane closer differs only in one comment. The dispatch command and merge-closeout mutex remain in place.\n- Only the obsolete reminder was removed from Claude settings. Required checks, secrets and other consumers are unchanged.\n- The first post-merge push must still demonstrate automatic repository closure and no Linear Auto-Close run."
+  "summary": "- The retired workflow and shell harness are absent. Restoring the YAML alone makes the WORK-2026122201 test fail.\n- The lane closer differs only in one comment. The dispatch command and merge-closeout mutex remain in place.\n- Claude settings removed the commit reminder. The inventory now explains when P0 Protocol requires the token. Required checks, secrets and other consumers are unchanged.\n- The first post-merge push must still demonstrate automatic repository closure and no Linear Auto-Close run."
 }
