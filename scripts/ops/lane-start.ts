@@ -70,6 +70,7 @@ import { resolveModelProfile, type ModelRoutingBlock } from './model-routing.js'
 export { checkConcurrencyLimits } from './concurrency-rules.js';
 export type { ConcurrencyViolation, IncomingLaneScope } from './concurrency-rules.js';
 import { checkConcurrencyLimits } from './concurrency-rules.js';
+import { coadmissionReceiptPath, resolveRuntimeCoadmission } from './runtime-coadmission.js';
 import {
   persistTaskContractToRoots,
   resolveTaskContractAcrossRoots,
@@ -1313,10 +1314,44 @@ function main(): void {
     // violations (forbidden combinations, singleton conflicts, verification
     // target rules) are never suppressed; they are safety properties, not
     // capacity limits.
+    // Conflict-aware runtime admission. Inert unless `runtime_coadmission.enabled`
+    // is true in CONCURRENCY_CONFIG.json on `origin/main`: with the policy off this
+    // returns `concurrencyViolations` unchanged. With it on, the blanket
+    // runtime/runtime violations are dropped only when independence from every
+    // active runtime lane is proven. Everything else still refuses below.
+    const runtimeCoadmission = resolveRuntimeCoadmission({
+      cwd: ROOT,
+      violations: concurrencyViolations,
+      incoming: {
+        issue_id: issueId,
+        lane_type: canonicalLaneType,
+        status: 'started',
+        executor,
+        branch,
+        heartbeat_at: new Date().toISOString(),
+        file_scope_lock: normalizedFiles,
+      },
+      active: activeManifests,
+      config: concurrencyConfig,
+    });
+    const admissionViolations = runtimeCoadmission.violations;
+    const runtimeCoadmissionReceipt = runtimeCoadmission.applied
+      ? {
+          schema: 'runtime-coadmission-receipt/v1',
+          issue_id: issueId,
+          branch,
+          admitted_at: new Date().toISOString(),
+          policy_source: `main:docs/governance/CONCURRENCY_CONFIG.json`,
+          source_sha: runtimeCoadmission.source_sha,
+          policy_version: runtimeCoadmission.policy_version,
+          waived: runtimeCoadmission.waived,
+          proofs: runtimeCoadmission.proofs,
+        }
+      : null;
     let bootstrapAuthorization: BootstrapAuthorization | null = null;
-    let effectiveViolations = concurrencyViolations;
-    if (concurrencyViolations.length > 0) {
-      const { suppressible, blocking } = partitionViolations(concurrencyViolations);
+    let effectiveViolations = admissionViolations;
+    if (admissionViolations.length > 0) {
+      const { suppressible, blocking } = partitionViolations(admissionViolations);
       if (suppressible.length > 0) {
         const decision = evaluateBootstrapAuthorization({
           issueId,
@@ -1336,6 +1371,16 @@ function main(): void {
         message: effectiveViolations[0]!.message,
         violations: effectiveViolations,
         config_path: 'docs/governance/CONCURRENCY_CONFIG.json',
+        // Present only when the conflict-aware policy is on and still refused.
+        ...(runtimeCoadmission.proofs.length === 0
+          ? {}
+          : {
+              runtime_coadmission: {
+                applied: false,
+                reason: runtimeCoadmission.reason,
+                proofs: runtimeCoadmission.proofs,
+              },
+            }),
         // UTV2-1634: emit the exact board the decision was made against, so a
         // wrong refusal (or a wrong admission) is diagnosable after the fact
         // instead of requiring the state to be reconstructed by hand.
@@ -1719,6 +1764,13 @@ function main(): void {
           }),
         );
 
+        if (runtimeCoadmissionReceipt !== null) {
+          const receiptPath = path.join(worktreePath, coadmissionReceiptPath(issueId));
+          fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
+          fs.writeFileSync(receiptPath, `${JSON.stringify(runtimeCoadmissionReceipt, null, 2)}\n`, 'utf8');
+          metadataPaths.push(coadmissionReceiptPath(issueId));
+        }
+
         const add = git(['add', '--', ...metadataPaths], worktreePath);
         if (!add.ok) {
           throw new Error(`failed to stage readmission metadata: ${add.stderr}`);
@@ -1910,7 +1962,7 @@ function main(): void {
     // board the decision was made against.
     const bootstrapReceiptRelPath = `docs/06_status/proof/${issueId}/bootstrap-admission-receipt.json`;
     if (bootstrapAuthorization !== null) {
-      const suppressed = concurrencyViolations
+      const suppressed = admissionViolations
         .filter((violation) => !effectiveViolations.includes(violation))
         .map((violation) => ({ code: violation.code, message: violation.message }));
       const receipt = buildBootstrapAdmissionReceipt({
@@ -1938,12 +1990,21 @@ function main(): void {
       fs.writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
     }
 
+    // A co-admitted runtime lane carries a committed receipt, so the admission
+    // never looks like an ordinary one and can be rechecked later.
+    if (runtimeCoadmissionReceipt !== null) {
+      const receiptPath = path.join(worktreePath, coadmissionReceiptPath(issueId));
+      fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
+      fs.writeFileSync(receiptPath, `${JSON.stringify(runtimeCoadmissionReceipt, null, 2)}\n`, 'utf8');
+    }
+
     spawnSync(
       'git',
       [
         'add',
         `docs/06_status/lanes/${issueId}.json`,
         `.ops/sync/${issueId}.yml`,
+        ...(runtimeCoadmissionReceipt === null ? [] : [coadmissionReceiptPath(issueId)]),
         ...scaffoldedProofPaths,
         ...(bootstrapAuthorization === null ? [] : [bootstrapReceiptRelPath]),
       ],
@@ -1977,6 +2038,15 @@ function main(): void {
       scaffolded_proof_paths: scaffoldedProofPaths,
       lease_sweep: leaseSweep,
       tracker_transition: trackerTransition,
+      ...(runtimeCoadmissionReceipt === null
+        ? {}
+        : {
+            admitted_under_runtime_coadmission: {
+              receipt_path: coadmissionReceiptPath(issueId),
+              waived: runtimeCoadmissionReceipt.waived,
+              peers: runtimeCoadmissionReceipt.proofs.map((proof) => proof.peer),
+            },
+          }),
       // UTV2-1619 capability 18: an authorized admission must never look like an
       // ordinary one. Absent when the lane was admitted under the caps.
       ...(bootstrapAuthorization === null
@@ -1991,7 +2061,7 @@ function main(): void {
               milestone: bootstrapAuthorization.milestone,
               source: `main:${BOOTSTRAP_AUTHORIZATIONS_PATH}`,
               receipt_path: bootstrapReceiptRelPath,
-              suppressed_violations: concurrencyViolations
+              suppressed_violations: admissionViolations
                 .filter((violation) => !effectiveViolations.includes(violation))
                 .map((violation) => ({ code: violation.code, message: violation.message })),
             },
