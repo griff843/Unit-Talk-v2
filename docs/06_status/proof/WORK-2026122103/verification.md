@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122103
 
-MERGE_SHA: pending merge
+MERGE_SHA: 431d0826e63528dd40f2b83a14853d82a16cb846
 
 Issue: WORK-2026122103
 Tier: T1
@@ -39,5 +39,5 @@ Desktop Codex verified the approved patch SHA256 7672d3735f27f90d55e92fea2cadafb
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `431d0826e63528dd40f2b83a14853d82a16cb846`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1997

@@ -11,5 +11,5 @@ Source commit: 40f2c4b1d7675a78a54e67733b8213f61da51edf
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 431d0826e63528dd40f2b83a14853d82a16cb846
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1997
