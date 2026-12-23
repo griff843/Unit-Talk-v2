@@ -68,7 +68,7 @@ Usually means *ambiguous*, not absent — multiple PRs opened off one lane branc
 gh workflow run post-merge-lane-close.yml -f pr=<number>
 ```
 
-Then release the local lease (S1) and re-run Linear auto-close by hand if the issue is still in an executing state.
+Then release the local lease (S1).
 
 ### S5. Manifest missing `pr_url` or `commit_sha`
 

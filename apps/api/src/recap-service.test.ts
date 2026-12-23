@@ -3353,3 +3353,482 @@ test('the correction label names the result a settled row replaced, or says noth
     assert.deepEqual(readReplacedResult(latest, history), expected, name);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Delivery-stop diagnostics and receipt verification at the contract times
+// (RECAP_CONTRACT.md, #1747): daily 11:00 ET every day, weekly Monday 18:00 ET.
+// Synthetic fixtures only: in-memory repositories and a recorded fetch.
+// ---------------------------------------------------------------------------
+
+import { InMemoryCapperRepository } from '@unit-talk/db';
+import { readPinnedDeliveryDestination } from '@unit-talk/contracts';
+import { handleSubmitPick } from './handlers/submit-pick.js';
+import { settlePickController } from './controllers/settle-pick-controller.js';
+
+const elevenEt = (day: number) => `2026-12-${String(day).padStart(2, '0')}T16:00:00.000Z`;
+
+/** The scheduler with a recorded Discord; `posts` carries when each recap was posted. */
+async function withScheduledDiscord(
+  repositories: Repositories,
+  body: (world: {
+    posts: Array<{ at: string; title: string; text: string; channelId: string }>;
+    lines: Array<Record<string, unknown>>;
+    setNow: (iso: string) => void;
+    start: (iso: string) => Promise<void>;
+    ticks: (from: string, to: string) => Promise<void>;
+  }) => Promise<void>,
+) {
+  await withRecordedDiscord(async () => {
+    const posts: Array<{ at: string; title: string; text: string; channelId: string }> = [];
+    const lines: Array<Record<string, unknown>> = [];
+    let now = '';
+    globalThis.fetch = async (input, init) => {
+      const text = String(init?.body);
+      const payload = JSON.parse(text) as { embeds?: Array<{ title?: string }> };
+      const channelId = /channels\/(\d+)\//u.exec(String(input))?.[1] ?? '';
+      posts.push({ at: now, title: payload.embeds?.[0]?.title ?? '', text, channelId });
+      return new Response(JSON.stringify({ id: `${posts.length}00000000000000000` }), { status: 200 });
+    };
+    const logger = quietLogger(lines);
+    await body({
+      posts,
+      lines,
+      setNow: (iso) => { now = iso; },
+      /** A process start: in-memory state gone, then the startup catch-up. */
+      start: async (iso) => {
+        now = iso;
+        resetRecapSchedulerStateForTests();
+        await checkForMissedRecapsForTests(repositories, logger, () => new Date(iso));
+      },
+      ticks: async (from, to) => {
+        for (let ms = Date.parse(from); ms < Date.parse(to); ms += 60_000) {
+          now = new Date(ms).toISOString();
+          await checkAndPostRecapsForTests(repositories, logger, () => new Date(ms));
+        }
+      },
+    });
+  });
+}
+
+async function recapRunDetails(repositories: Repositories, period: RecapPeriod, windowEndsAt: string) {
+  return (await repositories.runs.listByType('recap.post', 1_000))
+    .map((run) => run.details as Record<string, unknown>)
+    .filter((details) => details['period'] === period && details['windowEndsAt'] === windowEndsAt);
+}
+
+async function steadyState(lastDaily: number) {
+  const repositories = createInMemoryRepositoryBundle();
+  await seedRun(repositories, 'daily', elevenEt(lastDaily));
+  await seedRun(repositories, 'weekly', elevenEt(14));
+  await seedRun(repositories, 'monthly', '2026-12-01T16:00:00.000Z');
+  return repositories;
+}
+
+test('existing times: daily 11:00 ET every day including Monday, weekly Monday 18:00 ET, monthly 20:00 ET on the 1st', () => {
+  assert.deepEqual(
+    [RECAP_DAILY_POST_HOUR_ET, RECAP_WEEKLY_POST_HOUR_ET, RECAP_MONTHLY_POST_HOUR_ET],
+    [11, 18, 20],
+  );
+  // Mon 2026-12-21 (EST).
+  assert.deepEqual(detectDueRecapPeriods(at('2026-12-21T16:00:00.000Z')), ['daily']);
+  assert.deepEqual(detectDueRecapPeriods(at('2026-12-21T23:00:00.000Z')), ['weekly']);
+  // Tue 2026-12-22: the daily at 11:00, nothing at 18:00.
+  assert.deepEqual(detectDueRecapPeriods(at('2026-12-22T16:00:00.000Z')), ['daily']);
+  assert.deepEqual(detectDueRecapPeriods(at('2026-12-22T23:00:00.000Z')), []);
+});
+
+test('reproduction, Mon 2026-12-21: with delivery stopped after the Dec 18 test, the 18:00 ET weekly skips its one eligible settlement and records why', async () => {
+  const repositories = await steadyState(20);
+  // The Dec 18 test pick: authorized, delivered, settled Fri Dec 18 22:00 EST.
+  await settle(repositories, 'DEC18-TEST-PICK', '2026-12-19T03:00:00.000Z', HUMAN_CAPPER_METADATA);
+  // Delivery was stopped again after the test.
+  await setSwitches(repositories, true);
+
+  await withScheduledDiscord(repositories, async ({ posts, lines, ticks, start }) => {
+    await ticks('2026-12-21T15:55:00.000Z', '2026-12-21T23:05:00.000Z');
+    assert.deepEqual(posts, [], 'nothing is posted');
+
+    const weekly = await recapRunDetails(repositories, 'weekly', elevenEt(21));
+    assert.equal(weekly.length, 1);
+    assert.equal(weekly[0]!['outcome'], 'skipped_delivery_stop');
+    assert.equal(weekly[0]!['excludedByDeliveryStop'], 1);
+    assert.deepEqual(weekly[0]!['leftOut'], { 'human-capper-recap-stopped': 1 });
+    assert.equal(weekly[0]!['windowStartsAt'], elevenEt(14));
+
+    const warned = lines.filter((line) => line['event'] === 'tick.picks_excluded_by_delivery_stop');
+    assert.deepEqual(
+      warned.map((line) => [line['period'], line['triggerTime'], line['excludedByDeliveryStop']]),
+      [['weekly', '2026-12-21T23:00:00.000Z', 1]],
+    );
+    assert.ok(!JSON.stringify(lines).includes('DEC18-TEST-PICK'), 'the log names no pick');
+
+    // That Monday's own daily was a quiet window, recorded differently.
+    const daily = await recapRunDetails(repositories, 'daily', elevenEt(21));
+    assert.equal(daily[0]!['outcome'], 'no_settled_picks');
+    assert.ok(!('excludedByDeliveryStop' in daily[0]!));
+
+    // Releasing the switches afterwards never publishes the skipped week.
+    await setSwitches(repositories, false);
+    await start('2026-12-22T00:30:00.000Z');
+    await ticks('2026-12-22T00:30:00.000Z', '2026-12-22T17:00:00.000Z');
+    assert.deepEqual(posts, []);
+    assert.equal((await recapRunDetails(repositories, 'weekly', elevenEt(21))).length, 1);
+  });
+});
+
+test('control for the reproduction: with both switches on, the same Monday posts that settlement in one weekly at 18:00 ET', async () => {
+  const repositories = await steadyState(20);
+  await settle(repositories, 'DEC18-TEST-PICK', '2026-12-19T03:00:00.000Z', HUMAN_CAPPER_METADATA);
+  await setSwitches(repositories, false);
+  await withScheduledDiscord(repositories, async ({ posts, lines, ticks }) => {
+    await ticks('2026-12-21T15:55:00.000Z', '2026-12-21T23:05:00.000Z');
+    assert.deepEqual(posts.map((post) => [post.at, post.title]), [
+      ['2026-12-21T23:00:00.000Z', 'Weekly Recap - Dec 14-Dec 20'],
+    ]);
+    assert.ok(posts[0]!.text.includes('DEC18-TEST-PICK'));
+    assert.equal((await recapRunDetails(repositories, 'weekly', elevenEt(21)))[0]!['outcome'], 'posted');
+    assert.ok(!lines.some((line) => String(line['event']).includes('delivery_stop')));
+  });
+});
+
+test('sent, quiet, partly held and skipped windows are recorded differently, for the Monday daily and the weekly', async () => {
+  const cases = [
+    { name: 'sent', picks: [['SHOWN', HUMAN_CAPPER_METADATA]], stop: false, outcome: 'posted', posts: 2, held: undefined },
+    { name: 'quiet', picks: [], stop: false, outcome: 'no_settled_picks', posts: 0, held: undefined },
+    { name: 'skipped', picks: [['HELD', HUMAN_CAPPER_METADATA]], stop: true, outcome: 'skipped_delivery_stop', posts: 0, held: 1 },
+    { name: 'partly held', picks: [['HELD', HUMAN_CAPPER_METADATA], ['SHOWN', {}]], stop: true, outcome: 'posted', posts: 2, held: 1 },
+  ] as const;
+  for (const scenario of cases) {
+    const repositories = await steadyState(20);
+    // Sun Dec 20 21:00 EST: in Monday's daily window and in the week that ends Monday.
+    for (const [selection, metadata] of scenario.picks) {
+      await settle(repositories, selection, '2026-12-21T02:00:00.000Z', metadata);
+    }
+    await setSwitches(repositories, scenario.stop);
+    await withScheduledDiscord(repositories, async ({ posts, lines, ticks }) => {
+      await ticks('2026-12-21T15:55:00.000Z', '2026-12-21T23:05:00.000Z');
+      for (const period of ['daily', 'weekly'] as const) {
+        const recorded = await recapRunDetails(repositories, period, elevenEt(21));
+        assert.equal(recorded.length, 1, `${scenario.name} ${period}`);
+        assert.equal(recorded[0]!['outcome'], scenario.outcome, `${scenario.name} ${period}`);
+        assert.equal(recorded[0]!['excludedByDeliveryStop'], scenario.held, `${scenario.name} ${period}`);
+        assert.equal(
+          lines.some((line) => line['event'] === 'tick.picks_excluded_by_delivery_stop' && line['period'] === period),
+          scenario.held !== undefined,
+          `${scenario.name} ${period}`,
+        );
+      }
+      // One daily at 11:00 ET and one weekly at 18:00 ET, or neither.
+      assert.deepEqual(
+        posts.map((post) => [post.at, post.title.split(' - ')[0]]),
+        scenario.posts
+          ? [['2026-12-21T16:00:00.000Z', 'Daily Recap'], ['2026-12-21T23:00:00.000Z', 'Weekly Recap']]
+          : [],
+        scenario.name,
+      );
+      assert.ok(posts.every((post) => !post.text.includes('HELD')), scenario.name);
+    });
+  }
+});
+
+test('Monday restarts around 11:00 and 18:00 ET never post a recap twice or lose one', async () => {
+  for (const scenario of ['down across both slots', 'weekly posted but not recorded', 'three starts'] as const) {
+    const repositories = await steadyState(20);
+    await setSwitches(repositories, false);
+    await settle(repositories, 'SUNDAY-NIGHT', '2026-12-21T02:00:00.000Z', HUMAN_CAPPER_METADATA);
+
+    await withScheduledDiscord(repositories, async ({ posts, setNow, start, ticks }) => {
+      if (scenario !== 'down across both slots') {
+        await ticks('2026-12-21T15:55:00.000Z', '2026-12-21T16:05:00.000Z');
+      }
+      if (scenario === 'weekly posted but not recorded') {
+        // The process died after Discord accepted the weekly, before its run row.
+        setNow('2026-12-21T23:00:05.000Z');
+        await postRecapSummary('weekly', repositories, { now: at('2026-12-21T23:00:00.000Z') });
+      }
+      await start('2026-12-21T23:07:00.000Z');
+      if (scenario === 'three starts') {
+        await start('2026-12-21T23:08:00.000Z');
+        await start('2026-12-22T03:00:00.000Z');
+      }
+      await ticks('2026-12-21T23:07:00.000Z', '2026-12-22T05:00:00.000Z');
+
+      assert.deepEqual(
+        posts.map((post) => post.title).sort(),
+        ['Daily Recap - Dec 20', 'Weekly Recap - Dec 14-Dec 20'],
+        scenario,
+      );
+      assert.equal((await recapRunDetails(repositories, 'daily', elevenEt(21))).length, 1, scenario);
+      assert.equal((await recapRunDetails(repositories, 'weekly', elevenEt(21))).length, 1, scenario);
+    });
+  }
+});
+
+test('a weekly that fails to post is not recorded as finished, and the next start posts it once', async () => {
+  const repositories = await steadyState(21);
+  await setSwitches(repositories, false);
+  await settle(repositories, 'SUNDAY-NIGHT', '2026-12-21T02:00:00.000Z', HUMAN_CAPPER_METADATA);
+
+  await withScheduledDiscord(repositories, async ({ posts, lines, start, ticks }) => {
+    const recorded = globalThis.fetch;
+    globalThis.fetch = async () => new Response('', { status: 429 });
+    await ticks('2026-12-21T22:58:00.000Z', '2026-12-21T23:30:00.000Z');
+    assert.equal(posts.length, 0);
+    assert.equal((await recapRunDetails(repositories, 'weekly', elevenEt(21))).length, 0);
+    const failed = lines.filter((line) => line['event'] === 'tick.post_failed');
+    assert.deepEqual(failed.map((line) => [line['period'], line['cause']]), [['weekly', 'HTTP 429']]);
+
+    globalThis.fetch = recorded;
+    await start('2026-12-22T00:10:00.000Z');
+    await start('2026-12-22T00:20:00.000Z');
+    assert.deepEqual(posts.map((post) => post.title), ['Weekly Recap - Dec 14-Dec 20']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Smart Form -> private capper routing -> manual settlement -> daily and
+// weekly receipts. Fixture ids only; none is a real guild, channel or capper.
+// ---------------------------------------------------------------------------
+
+const JOURNEY = {
+  capper: 'fixture-capper',
+  guildId: '200000000000000001',
+  picksChannelId: '200000000000000002',
+  discussionChannelId: '200000000000000003',
+  recapsChannelId: '100000000000000001',
+  env: {
+    UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
+    UNIT_TALK_HUMAN_CAPPER_DELIVERY_ALLOWLIST: 'fixture-capper',
+    UNIT_TALK_ENABLED_TARGETS: humanDeliveryTargets[0],
+    UNIT_TALK_APP_ENV: 'production',
+    DISCORD_GUILD_ID: '200000000000000001',
+    DISCORD_CAPPER_CHANNEL_ID: '200000000000000004',
+  } as Record<string, string>,
+};
+
+async function withJourneyEnv<T>(run: () => Promise<T>): Promise<T> {
+  const previous = Object.keys(JOURNEY.env).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, JOURNEY.env);
+  try {
+    return await run();
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+function journeySubmission(mode: 'delivery-eligible' | 'track-only') {
+  const eventName = `Northgate Foundry at Southport Ironworks (journey ${mode})`;
+  return {
+    source: 'smart-form',
+    market: 'NFL moneyline',
+    selection: `JOURNEY-${mode}`,
+    odds: -110,
+    stakeUnits: 1,
+    confidence: 0.7,
+    eventName,
+    metadata: {
+      sport: 'NFL',
+      distributionMode: mode,
+      participantResolution: {
+        resolution: 'manual',
+        sportId: 'NFL',
+        eventId: null,
+        manualOverride: true,
+        reason: 'canonical-coverage-gap',
+        enteredEventName: eventName,
+        enteredParticipants: [
+          { role: 'away', displayName: 'Northgate Foundry', canonicalParticipantId: null },
+          { role: 'home', displayName: 'Southport Ironworks', canonicalParticipantId: null },
+        ],
+      },
+    },
+  };
+}
+
+for (const audience of ['members', 'staff-canary'] as const) {
+  test(`journey, ${audience} routing: Smart Form pick -> the capper's own channel -> manual settlement -> daily and weekly ${audience === 'members' ? 'receipts' : 'leave it out and say why'}`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T23:00:00.000Z') });
+    const repositories = await steadyState(19);
+    await setSwitches(repositories, false);
+    (repositories.cappers as InMemoryCapperRepository).seed({
+      id: JOURNEY.capper,
+      display_name: 'Fixture Capper',
+      active: true,
+      metadata: {
+        discord: {
+          guildId: JOURNEY.guildId,
+          picksChannelId: JOURNEY.picksChannelId,
+          discussionChannelId: JOURNEY.discussionChannelId,
+          ...(audience === 'members' ? {} : { audience }),
+        },
+      },
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    await withScheduledDiscord(repositories, async ({ posts, setNow, ticks }) => {
+      // 1. Smart Form submission by the authenticated capper, Sat Dec 19 18:00 EST.
+      setNow('2026-12-19T23:00:00.000Z');
+      const submitted = await withJourneyEnv(() =>
+        handleSubmitPick(
+          {
+            body: journeySubmission('delivery-eligible'),
+            auth: { role: 'capper', capperId: JOURNEY.capper, identity: JOURNEY.capper },
+          },
+          repositories,
+        ),
+      );
+      assert.ok(submitted.body.ok, JSON.stringify(submitted.body));
+      if (!submitted.body.ok) return;
+      const pickId = submitted.body.data.pickId;
+      assert.equal(submitted.body.data.outboxEnqueued, true);
+
+      // 2. Private routing: one delivery row, pinned to that capper's own picks channel.
+      const deliveries = await repositories.outbox.listByPickId(pickId);
+      assert.equal(deliveries.length, 1);
+      assert.equal(deliveries[0]!.target, `discord:${humanDeliveryTargets[0]}`);
+      const pinned = readPinnedDeliveryDestination(deliveries[0]!.payload);
+      assert.equal(pinned?.channelId, JOURNEY.picksChannelId);
+      assert.equal(pinned?.capperId, JOURNEY.capper);
+      assert.equal(pinned?.audience, audience);
+      assert.ok(!JSON.stringify(deliveries[0]!.payload).includes(JOURNEY.discussionChannelId));
+
+      // The worker's part, stood in for here: claim, send, receipt.
+      const claimed = await repositories.outbox.claimNext(deliveries[0]!.target, 'journey-worker');
+      assert.equal(claimed?.id, deliveries[0]!.id);
+      await repositories.receipts.record({
+        outboxId: claimed!.id,
+        receiptType: 'discord.message',
+        status: 'sent',
+        channel: `discord:${JOURNEY.picksChannelId}`,
+        externalId: '300000000000000001',
+        idempotencyKey: `${claimed!.id}:discord:${JOURNEY.picksChannelId}:receipt`,
+        payload: {},
+      });
+      await repositories.outbox.markSent(claimed!.id);
+      await repositories.picks.updatePickLifecycleState(pickId, 'posted');
+
+      // 3. Manual settlement by the operator, Sun Dec 20 21:00 EST.
+      t.mock.timers.setTime(Date.parse('2026-12-21T02:00:00.000Z'));
+      setNow('2026-12-21T02:00:00.000Z');
+      const settled = await withJourneyEnv(() =>
+        settlePickController(
+          pickId,
+          {
+            status: 'settled',
+            result: 'win',
+            source: 'operator',
+            confidence: 'confirmed',
+            evidenceRef: 'fixture://journey-settlement',
+            settledBy: 'fixture-operator',
+            notes: 'synthetic journey settlement',
+          },
+          repositories,
+        ),
+      );
+      assert.ok(settled.body.ok, JSON.stringify(settled.body));
+      if (!settled.body.ok) return;
+      assert.equal(settled.body.data.settlementResult, 'win');
+      const resultNotices = posts.length;
+
+      // 4. Monday Dec 21: the daily at 11:00 ET and the weekly at 18:00 ET.
+      await ticks('2026-12-21T15:55:00.000Z', '2026-12-21T23:05:00.000Z');
+      const recaps = posts.slice(resultNotices);
+      const daily = (await recapRunDetails(repositories, 'daily', elevenEt(21)))[0]!;
+      const weekly = (await recapRunDetails(repositories, 'weekly', elevenEt(21)))[0]!;
+
+      if (audience === 'staff-canary') {
+        // A private-audience pick is never in a member recap, and the run says so.
+        assert.deepEqual(recaps, []);
+        for (const run of [daily, weekly]) {
+          assert.equal(run['outcome'], 'no_settled_picks');
+          assert.deepEqual(run['leftOut'], { 'private-audience': 1 });
+          assert.ok(!('excludedByDeliveryStop' in run));
+        }
+        return;
+      }
+
+      assert.deepEqual(
+        recaps.map((post) => [post.at, post.title, post.channelId]),
+        [
+          ['2026-12-21T16:00:00.000Z', 'Daily Recap - Dec 20', JOURNEY.recapsChannelId],
+          ['2026-12-21T23:00:00.000Z', 'Weekly Recap - Dec 14-Dec 20', JOURNEY.recapsChannelId],
+        ],
+      );
+      assert.ok(recaps.every((post) => post.text.includes('JOURNEY-delivery-eligible')));
+      assert.equal(daily['outcome'], 'posted');
+      assert.equal(weekly['outcome'], 'posted');
+
+      // Receipts: one sent recap row and one Discord receipt per period, and the
+      // pick's own delivery row is still the only delivery.
+      const rows = await repositories.outbox.listByPickId(pickId);
+      for (const period of ['daily', 'weekly'] as const) {
+        const key = buildRecapIdempotencyKey(period, 'discord:recaps', elevenEt(21));
+        const row = rows.filter((entry) => entry.idempotency_key === key);
+        assert.equal(row.length, 1, period);
+        assert.equal(row[0]!.status, 'sent', period);
+        const receipt = await repositories.receipts.findLatestByOutboxId(row[0]!.id, 'discord.message');
+        assert.equal(receipt?.status, 'sent', period);
+        assert.equal(receipt?.channel, `discord:${JOURNEY.recapsChannelId}`, period);
+        assert.deepEqual(
+          [(receipt?.payload as Record<string, unknown>)['recapPeriod'], (receipt?.payload as Record<string, unknown>)['windowEndsAt']],
+          [period, elevenEt(21)],
+        );
+      }
+      assert.equal(rows.filter((entry) => !entry.idempotency_key?.startsWith('recap:')).length, 1);
+    });
+  });
+}
+
+test('journey, Track Only: a Smart Form Track Only pick creates no delivery, and its settlement is left out of both recaps as evidence-only', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T23:00:00.000Z') });
+  const repositories = await steadyState(19);
+  await setSwitches(repositories, false);
+  await withScheduledDiscord(repositories, async ({ posts, ticks }) => {
+    const submitted = await withJourneyEnv(() =>
+      handleSubmitPick(
+        {
+          body: journeySubmission('track-only'),
+          auth: { role: 'capper', capperId: JOURNEY.capper, identity: JOURNEY.capper },
+        },
+        repositories,
+      ),
+    );
+    assert.ok(submitted.body.ok, JSON.stringify(submitted.body));
+    if (!submitted.body.ok) return;
+    const pickId = submitted.body.data.pickId;
+    assert.deepEqual(await repositories.outbox.listByPickId(pickId), []);
+
+    t.mock.timers.setTime(Date.parse('2026-12-21T02:00:00.000Z'));
+    const settled = await withJourneyEnv(() =>
+      settlePickController(
+        pickId,
+        {
+          status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed',
+          evidenceRef: 'fixture://journey-track-only', settledBy: 'fixture-operator',
+          operatorGradingContext: {
+            outcomeBasis: 'synthetic fixture result',
+            resultSourceUrl: 'https://fixture.invalid/result',
+            observedAt: '2026-12-21T01:55:00.000Z',
+          },
+        },
+        repositories,
+      ),
+    );
+    assert.ok(settled.body.ok, JSON.stringify(settled.body));
+
+    await ticks('2026-12-21T15:55:00.000Z', '2026-12-21T23:05:00.000Z');
+    assert.deepEqual(posts, []);
+    assert.deepEqual(await repositories.outbox.listByPickId(pickId), []);
+    for (const period of ['daily', 'weekly'] as const) {
+      const run = (await recapRunDetails(repositories, period, elevenEt(21)))[0]!;
+      assert.equal(run['outcome'], 'no_settled_picks', period);
+      // An operator settlement of a Track Only pick is an evidence-plane row,
+      // and that is the reason recorded (the Track Only guard sits behind it).
+      assert.deepEqual(run['leftOut'], { 'evidence-only': 1 }, period);
+    }
+  });
+});
