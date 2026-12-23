@@ -105,11 +105,12 @@ export type MergeWrapperResult =
         | 'merge_wrapper_worktree_changed_during_sync'
         | 'merge_wrapper_stash_pop_conflict'
         | 'merge_wrapper_authorization_failed'
-        // WORK-2026122301: the REST merge request exited cleanly but its response
-        // body did not confirm a merge (`merged` not true, no merge SHA, or not
-        // JSON). The PR's real state is UNKNOWN: it may or may not have merged.
+        // WORK-2026122301: the REST merge request did not end in a known outcome:
+        // a clean exit whose body did not confirm a merge, or a failure that does
+        // not rule out GitHub having accepted it. The PR's real state is UNKNOWN.
         // Distinct from `merge_wrapper_command_failed` so nothing reads it as
-        // "safe to retry", and never `ok`, so no closeout runs on it.
+        // "safe to retry", never `ok`, so no closeout runs on it, and the merge
+        // mutex is deliberately NOT released until the outcome is reconciled.
         | 'merge_wrapper_merge_unconfirmed'
         // UTV2-1678: `main-sync` used to silently re-invoke itself as
         // `git-rebase-main` when ff-only failed. A caller asking to *sync* got a
@@ -509,6 +510,46 @@ export function parseRestMergeResponse(stdout: string): RestMergeOutcome {
   return { confirmed: true, merge_sha: response.sha };
 }
 
+/**
+ * WORK-2026122301 -- reads a REST merge request that did NOT exit cleanly.
+ *
+ * `gh` exits 1 "for any reason", so a non-zero exit alone does not say GitHub
+ * rejected the merge: the PUT can be accepted and the response lost. The only
+ * outcome treated as a definitive rejection is `gh api` reporting that GitHub
+ * answered with a 4xx status (405 not mergeable, 409 head SHA mismatch, 403,
+ * 404, 422 ...), which it prints as `(HTTP 4xx)`. A spawn error, a timeout or
+ * signal, a 5xx, or a failure with no HTTP status at all leaves the outcome
+ * unknown.
+ */
+export function classifyRestMergeFailure(
+  run: Pick<SpawnSyncReturns<Buffer>, 'status' | 'stdout' | 'stderr' | 'error'>,
+): { definitive: true } | { definitive: false; reason: string } {
+  if (run.error) {
+    return {
+      definitive: false,
+      reason: `the merge request did not complete (${run.error.message})`,
+    };
+  }
+  if (run.status === null || run.status === undefined) {
+    return { definitive: false, reason: 'the merge request was terminated before it exited' };
+  }
+  const stderr = bufferToText(run.stderr);
+  const statuses = [...stderr.matchAll(/\(HTTP (\d{3})\)/g)].map((match) => Number(match[1]));
+  if (statuses.length === 0) {
+    return {
+      definitive: false,
+      reason: `the merge request failed (exit ${run.status}) without an HTTP status from GitHub`,
+    };
+  }
+  if (statuses.every((status) => status >= 400 && status <= 499)) {
+    return { definitive: true };
+  }
+  return {
+    definitive: false,
+    reason: `GitHub answered HTTP ${statuses.join(', ')}, which does not rule out an accepted merge`,
+  };
+}
+
 export interface RunAuthorizedPrMergeInput {
   pr: string;
   merge_method?: MergeMethod;
@@ -523,10 +564,12 @@ export interface RunAuthorizedPrMergeResult {
   command: MergeCommand;
   run?: Pick<SpawnSyncReturns<Buffer>, 'status' | 'stdout' | 'stderr' | 'error'>;
   /**
-   * WORK-2026122301: set only when the REST merge request itself exited
-   * cleanly. When `confirmed` is false, `run.status` has been forced non-zero so
-   * that no caller -- including merge-train, which only reads `run` -- can take
-   * an unconfirmed response for a merge.
+   * WORK-2026122301: set on the REST transport when the request confirmed a
+   * merge, or when its outcome is unknown (a clean exit without confirmation, or
+   * a failure that does not rule out an accepted merge). Absent on a definitive
+   * rejection. When `confirmed` is false, `run.status` is non-zero so that no
+   * caller -- including merge-train, which only reads `run` -- can take an
+   * unknown outcome for a merge.
    */
   rest?: RestMergeOutcome;
 }
@@ -596,8 +639,29 @@ export function runAuthorizedPrMerge(
     }
     const restRun = runner(restCommand.command, restCommand.args, { cwd });
     if (restRun.error || restRun.status !== 0) {
-      // GitHub refused or the request failed: an ordinary, known failure.
-      return { authorized: true, command: restCommand, run: restRun };
+      const failure = classifyRestMergeFailure(restRun);
+      if (failure.definitive) {
+        // GitHub itself answered with a client-error status: the merge did not
+        // happen. An ordinary, known failure.
+        return { authorized: true, command: restCommand, run: restRun };
+      }
+      // Anything else leaves the outcome open: the request may have reached
+      // GitHub and been accepted before the response was lost.
+      return {
+        authorized: true,
+        command: restCommand,
+        run: {
+          status: typeof restRun.status === 'number' && restRun.status !== 0 ? restRun.status : 1,
+          stdout: restRun.stdout,
+          stderr: Buffer.from(
+            `${bufferToText(restRun.stderr)}\nREST merge outcome UNKNOWN: ${failure.reason}. ` +
+              `The PR may or may not have merged. Do not retry and do not close out: read the ` +
+              `PR's state on GitHub first.`,
+          ),
+          error: restRun.error,
+        },
+        rest: { confirmed: false, reason: failure.reason },
+      };
     }
     const outcome = parseRestMergeResponse(bufferToText(restRun.stdout));
     if (!outcome.confirmed) {
@@ -1182,6 +1246,36 @@ export function runMergeWrapper(
     };
   }
 
+  // WORK-2026122301: the REST merge request did not end in a known outcome --
+  // either it exited cleanly without confirming a merge, or it failed in a way
+  // that does not rule out GitHub having accepted it (lost response, timeout,
+  // 5xx). The PR may be merged. Returned BEFORE the release on purpose: handing
+  // the serializing mutex to the next lane while `main` may have just moved
+  // under an unreconciled merge is the exact fail-open this lock exists to
+  // prevent. Never `ok` (so no closeout or post-merge hook runs) and never
+  // `merge_wrapper_command_failed` (so nothing reads it as safe to retry).
+  if (restOutcome && !restOutcome.confirmed) {
+    return {
+      ok: false,
+      code: 'merge_wrapper_merge_unconfirmed',
+      issue_id: issueId,
+      operation: input.operation,
+      command: commandVector,
+      lock,
+      stdout,
+      stderr,
+      message:
+        `The REST merge request did not end in a known outcome: ${restOutcome.reason}. ` +
+        `The PR may or may not have merged. Do not retry and do not run closeout. ` +
+        `The merge mutex was deliberately NOT released, so no other lane merges or ` +
+        `refreshes while this is unresolved. Read the PR's state on GitHub ` +
+        `(merged flag, merge commit, head SHA); once it is established, release the ` +
+        `mutex with 'pnpm ops:merge-lock release --issue ${issueId} --branch ${input.branch}'. ` +
+        `If the PR did merge, run closeout against the merge commit GitHub reports.`,
+      main_sync_stash: mainSyncStash,
+    };
+  }
+
   const release = releaseMergeLock(
     { issue_id: issueId, branch: input.branch, expected: lock.lock },
     { lockPath: options.lockPath, now: new Date(now.getTime() + 1) },
@@ -1199,28 +1293,6 @@ export function runMergeWrapper(
       stdout,
       stderr,
       message: release.message,
-      main_sync_stash: mainSyncStash,
-    };
-  }
-
-  // WORK-2026122301: a cleanly-exited REST merge whose body did not confirm the
-  // merge. Reported under its own code, never as completed and never as an
-  // ordinary command failure.
-  if (restOutcome && !restOutcome.confirmed) {
-    return {
-      ok: false,
-      code: 'merge_wrapper_merge_unconfirmed',
-      issue_id: issueId,
-      operation: input.operation,
-      command: commandVector,
-      lock,
-      release,
-      stdout,
-      stderr,
-      message:
-        `The REST merge request exited cleanly but did not confirm a merge: ${restOutcome.reason}. ` +
-        `The PR may or may not have merged. Do not retry and do not run closeout; read the PR's ` +
-        `state on GitHub first.`,
       main_sync_stash: mainSyncStash,
     };
   }

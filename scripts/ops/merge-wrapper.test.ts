@@ -8,6 +8,7 @@ import {
   buildMergeCommand,
   MERGE_TRANSPORT_ENV,
   buildRestPrMergeCommand,
+  classifyRestMergeFailure,
   parseRestMergeResponse,
   resolveMergeTransport,
   runAuthorizedPrMerge,
@@ -915,7 +916,13 @@ test('WORK-2026122301: an unconfirmed REST merge is reported as merge_unconfirme
           1,
           `${label}: exactly one merge request, no retry`,
         );
-        assert.strictEqual(result.release?.ok, true, `${label}: the merge lock is still released`);
+        assert.strictEqual(result.release, undefined, `${label}: no release is reported`);
+        assert.strictEqual(
+          readMergeLock(lockPath).lock?.status,
+          'held',
+          `${label}: the merge mutex stays held until the outcome is reconciled`,
+        );
+        assert.match(result.ok ? '' : (result.message ?? ''), /ops:merge-lock release/, label);
       });
     }
   } finally {
@@ -924,32 +931,127 @@ test('WORK-2026122301: an unconfirmed REST merge is reported as merge_unconfirme
   }
 });
 
-test('WORK-2026122301: a REST merge GitHub refuses (non-zero exit) stays an ordinary command failure', () => {
+function restFailureRunner(options: {
+  status: number | null;
+  stderr: string;
+  error?: Error;
+  calls: string[][];
+}): CommandRunner {
+  return (command, args) => {
+    options.calls.push([command, ...args]);
+    if (command === 'pnpm') {
+      return {
+        status: 0,
+        stdout: Buffer.from(JSON.stringify({ authorized: true, headSha: REST_HEAD })),
+        stderr: Buffer.from(''),
+        error: undefined,
+      };
+    }
+    return {
+      status: options.status,
+      stdout: Buffer.from(''),
+      stderr: Buffer.from(options.stderr),
+      error: options.error,
+    };
+  };
+}
+
+const DEFINITIVE_REJECTIONS: Array<[string, string]> = [
+  ['409 head moved', 'gh: Head branch was modified. Review and try the merge again. (HTTP 409)'],
+  ['405 not mergeable', 'gh: Pull Request is not mergeable (HTTP 405)'],
+  ['403 forbidden', 'gh: Resource not accessible by integration (HTTP 403)'],
+  ['422 validation', 'gh: Validation Failed (HTTP 422)'],
+];
+
+const UNKNOWN_FAILURES: Array<[string, { status: number | null; stderr: string; error?: Error }]> = [
+  ['connection dropped, no HTTP status', { status: 1, stderr: 'Put "https://api.github.com/...": unexpected EOF' }],
+  ['502 from GitHub', { status: 1, stderr: 'gh: Server Error (HTTP 502)' }],
+  ['504 gateway timeout', { status: 1, stderr: 'gh: (HTTP 504)' }],
+  ['mixed 409 and 502', { status: 1, stderr: 'gh: (HTTP 502)\ngh: (HTTP 409)' }],
+  ['cancelled (gh exit 2)', { status: 2, stderr: '' }],
+  ['killed by signal', { status: null, stderr: '' }],
+  ['spawn timeout', { status: null, stderr: '', error: new Error('spawnSync gh ETIMEDOUT') }],
+  ['empty stderr', { status: 1, stderr: '' }],
+];
+
+test('WORK-2026122301: classifyRestMergeFailure treats only a GitHub 4xx answer as a definitive rejection', () => {
+  for (const [label, stderr] of DEFINITIVE_REJECTIONS) {
+    const verdict = classifyRestMergeFailure({
+      status: 1,
+      stdout: Buffer.from(''),
+      stderr: Buffer.from(stderr),
+      error: undefined,
+    });
+    assert.strictEqual(verdict.definitive, true, label);
+  }
+  for (const [label, failure] of UNKNOWN_FAILURES) {
+    const verdict = classifyRestMergeFailure({
+      status: failure.status,
+      stdout: Buffer.from(''),
+      stderr: Buffer.from(failure.stderr),
+      error: failure.error,
+    });
+    assert.strictEqual(verdict.definitive, false, `${label} must not be read as a rejection`);
+  }
+});
+
+test('WORK-2026122301: a REST merge GitHub rejects with a 4xx stays an ordinary command failure and releases the lock', () => {
   const previous = process.env[MERGE_TRANSPORT_ENV];
   process.env[MERGE_TRANSPORT_ENV] = 'rest';
   try {
-    withTempOps(({ lockPath, deferredDir }) => {
-      const calls: string[][] = [];
-      const result = runMergeWrapper(
-        { ...BASE_INPUT, operation: 'pr-merge', merge_method: 'squash' },
-        {
-          lockPath,
-          deferredDir,
-          runner: restTransportRunner({
-            receipt: { authorized: true, headSha: REST_HEAD },
-            mergeStatus: 1,
-            mergeStdout: JSON.stringify({ message: 'Head branch was modified. Review and try the merge again.', status: '409' }),
-            calls,
-          }),
-        },
-      );
-      assert.strictEqual(result.ok, false);
-      assert.strictEqual(result.code, 'merge_wrapper_command_failed');
-    });
+    for (const [label, stderr] of DEFINITIVE_REJECTIONS) {
+      withTempOps(({ lockPath, deferredDir }) => {
+        const calls: string[][] = [];
+        const result = runMergeWrapper(
+          { ...BASE_INPUT, operation: 'pr-merge', merge_method: 'squash' },
+          { lockPath, deferredDir, runner: restFailureRunner({ status: 1, stderr, calls }) },
+        );
+        assert.strictEqual(result.ok, false, label);
+        assert.strictEqual(result.code, 'merge_wrapper_command_failed', label);
+        assert.strictEqual(readMergeLock(lockPath).lock?.status, 'released', label);
+      });
+    }
   } finally {
     if (previous === undefined) delete process.env[MERGE_TRANSPORT_ENV];
     else process.env[MERGE_TRANSPORT_ENV] = previous;
   }
+});
+
+test('WORK-2026122301: a REST merge that fails without a definitive rejection is unconfirmed and keeps the lock', () => {
+  const previous = process.env[MERGE_TRANSPORT_ENV];
+  process.env[MERGE_TRANSPORT_ENV] = 'rest';
+  try {
+    for (const [label, failure] of UNKNOWN_FAILURES) {
+      withTempOps(({ lockPath, deferredDir }) => {
+        const calls: string[][] = [];
+        const result = runMergeWrapper(
+          { ...BASE_INPUT, operation: 'pr-merge', merge_method: 'squash' },
+          { lockPath, deferredDir, runner: restFailureRunner({ ...failure, calls }) },
+        );
+        assert.strictEqual(result.ok, false, label);
+        assert.strictEqual(result.code, 'merge_wrapper_merge_unconfirmed', label);
+        assert.strictEqual(result.release, undefined, label);
+        assert.strictEqual(readMergeLock(lockPath).lock?.status, 'held', label);
+        assert.strictEqual(calls.filter((call) => call[0] === 'gh').length, 1, `${label}: no retry`);
+      });
+    }
+  } finally {
+    if (previous === undefined) delete process.env[MERGE_TRANSPORT_ENV];
+    else process.env[MERGE_TRANSPORT_ENV] = previous;
+  }
+});
+
+test('WORK-2026122301: on the default transport a failed gh pr merge is unchanged: command_failed, lock released', () => {
+  withTempOps(({ lockPath, deferredDir }) => {
+    const calls: string[][] = [];
+    const result = runMergeWrapper(
+      { ...BASE_INPUT, operation: 'pr-merge', merge_method: 'squash' },
+      { lockPath, deferredDir, runner: restFailureRunner({ status: 1, stderr: 'unexpected EOF', calls }) },
+    );
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.code, 'merge_wrapper_command_failed');
+    assert.strictEqual(readMergeLock(lockPath).lock?.status, 'released');
+  });
 });
 
 test('WORK-2026122301: a confirmed REST merge reports the merge SHA GitHub returned', () => {
