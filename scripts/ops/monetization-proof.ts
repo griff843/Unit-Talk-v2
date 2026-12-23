@@ -1,12 +1,13 @@
 /**
  * UTV2-678: Monetization Controls Proof Script
  *
- * Checks 4 P0 monetization controls. Every verdict comes from a check made in
+ * Checks the P0 monetization controls. Every verdict comes from a check made in
  * this run; anything the run does not check is listed under `not_checked`.
- *   1. Tier access rules match the membership contract
+ *   1. Customer tier access rules match the membership contract
  *   2. Trial transitions are correct
- *   3. Discord bot role gates agree with the tier access rules
- *   4. Stored member tier rows are internally consistent (partial by design)
+ *   3. Discord bot role gates agree with the customer tier access rules
+ *   4. Staff role capabilities are unchanged (partial by design)
+ *   5. Stored member tier rows are internally consistent (partial by design)
  *
  * Read-only against the database. Exits 1 when any check fails.
  *
@@ -48,10 +49,14 @@ const SURFACES: readonly AccessSurface[] = [
   'operator-tools',
 ];
 
+const CUSTOMER_TIERS = ['free', 'trial', 'vip', 'vip-plus'] as const satisfies readonly MemberTier[];
+const STAFF_ROLES = ['capper', 'operator'] as const satisfies readonly MemberTier[];
+
 /**
  * Expected access, stated independently of TIER_ACCESS. Trial equals VIP
- * (MEMBERSHIP_PRODUCT_CONTRACT.md §4.2); Trader Insights starts at VIP+;
- * Capper and Operator are staff roles (UTV2-1947).
+ * (MEMBERSHIP_PRODUCT_CONTRACT.md §4.2); Trader Insights starts at VIP+.
+ * Capper and Operator are staff capabilities as the code grants them today
+ * (UTV2-1947). They are never evidence of member access.
  */
 const VIP_SURFACES: readonly AccessSurface[] = ['recaps', 'best-bets'];
 const EXPECTED_ACCESS: Record<MemberTier, readonly AccessSurface[]> = {
@@ -77,10 +82,13 @@ const EXPECTED_TRIAL_TRANSITIONS: ReadonlyArray<{
 
 const MAX_TIER_ROWS = 1000;
 
-function proveTierAccess(): ProofResult {
+function compareAccess(tiers: readonly MemberTier[]): {
+  accessMatrix: Record<string, AccessSurface[]>;
+  failures: string[];
+} {
   const failures: string[] = [];
   const accessMatrix: Record<string, AccessSurface[]> = {};
-  for (const tier of memberTiers) {
+  for (const tier of tiers) {
     accessMatrix[tier] = SURFACES.filter((surface) => hasAccess(tier, surface));
     for (const surface of SURFACES) {
       const expected = EXPECTED_ACCESS[tier].includes(surface);
@@ -89,8 +97,13 @@ function proveTierAccess(): ProofResult {
       }
     }
   }
+  return { accessMatrix, failures };
+}
+
+function proveCustomerTierAccess(): ProofResult {
+  const { accessMatrix, failures } = compareAccess(CUSTOMER_TIERS);
   return {
-    control: 'Tier access rules match the membership contract',
+    control: 'Customer tier access rules match the membership contract',
     verdict: failures.length === 0 ? 'PROVEN' : 'UNPROVEN',
     evidence: {
       access_matrix: accessMatrix,
@@ -98,6 +111,19 @@ function proveTierAccess(): ProofResult {
     },
     failures,
     not_checked: [],
+  };
+}
+
+function proveStaffCapabilities(): ProofResult {
+  const { accessMatrix, failures } = compareAccess(STAFF_ROLES);
+  return {
+    control: 'Staff role capabilities are unchanged',
+    verdict: failures.length === 0 ? 'PARTIALLY_PROVEN' : 'UNPROVEN',
+    evidence: { capabilities: accessMatrix },
+    failures,
+    not_checked: [
+      'Whether a staff role should hold these surfaces: DISCORD_SERVER_ARCHITECTURE_CONTRACT.md §3 requires a Capper to have an independent entitlement outside the professional workspace',
+    ],
   };
 }
 
@@ -136,20 +162,24 @@ function proveBotRoleGates(): ProofResult {
   ];
   const failures: string[] = [];
   for (const { gate, surface, roles } of gates) {
-    for (const tier of memberTiers) {
+    for (const tier of CUSTOMER_TIERS) {
       if (roles.includes(tier) !== hasAccess(tier, surface)) {
         failures.push(`${gate} and hasAccess(${tier}, ${surface}) disagree`);
       }
     }
   }
   return {
-    control: 'Discord bot role gates agree with the tier access rules',
+    control: 'Discord bot role gates agree with the customer tier access rules',
     verdict: failures.length === 0 ? 'PROVEN' : 'UNPROVEN',
     evidence: {
       gates: Object.fromEntries(gates.map(({ gate, surface, roles }) => [gate, { surface, roles }])),
     },
     failures,
-    not_checked: ['Live Discord channel permissions', 'Access checks outside these two bot gates'],
+    not_checked: [
+      'Live Discord channel permissions',
+      'Access checks outside these two bot gates',
+      'Staff roles that these gates also admit',
+    ],
   };
 }
 
@@ -207,9 +237,10 @@ async function main(): Promise<void> {
   console.log('=== UTV2-678: Monetization Controls Proof ===');
 
   const proofs = [
-    proveTierAccess(),
+    proveCustomerTierAccess(),
     proveTrialTransitions(),
     proveBotRoleGates(),
+    proveStaffCapabilities(),
     await proveStoredTiers(),
   ];
 
