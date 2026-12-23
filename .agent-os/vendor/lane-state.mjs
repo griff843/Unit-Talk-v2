@@ -1,4 +1,4 @@
-// Agent-OS lane-state kit, built from griff843/Agent-OS@fc204f87b329123bbaa5e5f016c16af84c6be2fd. Generated: do not edit.
+// Agent-OS lane-state kit, built from griff843/Agent-OS@23a82b7c655643a63f5ecc42f8620e32f294552e. Generated: do not edit.
 // Rebuild with: pnpm kit:build (scripts/lane-state-kit.mjs)
 const __agentOsKitModuleUrl = new URL('./.agent-os-kit-module', import.meta.url).href;
 
@@ -3724,7 +3724,15 @@ function acquireSharedMergeLock(input) {
       return refuse("lane_fence_mismatch", `${input.lane_key} is ${lane.value.status}; merge lock refused`);
     }
     const existing = working.merge_locks.find((lock2) => lock2.attempt_id === input.attempt_id);
-    if (existing) return { ok: true, next: null, value: existing };
+    if (existing) {
+      if (input.holder !== void 0 && existing.holder !== input.holder) {
+        return {
+          ...refuse("merge_lock_held", `Merge lock for ${existing.lane_key} is held by another invocation of attempt ${existing.attempt_id}`),
+          conflicting_lane_key: existing.lane_key
+        };
+      }
+      return { ok: true, next: null, value: existing };
+    }
     const live = working.merge_locks.filter((lock2) => Date.parse(lock2.expires_at) > now.getTime());
     if (live.length >= Math.max(1, input.merge_serialized_max)) {
       return {
@@ -3744,7 +3752,8 @@ function acquireSharedMergeLock(input) {
       attempt_id: input.attempt_id,
       fence: input.fence,
       acquired_at: now.toISOString(),
-      expires_at: new Date(now.getTime() + input.ttl_ms).toISOString()
+      expires_at: new Date(now.getTime() + input.ttl_ms).toISOString(),
+      ...input.holder !== void 0 ? { holder: input.holder } : {}
     };
     return { ok: true, next: { ...working, merge_locks: [...working.merge_locks, lock] }, value: lock };
   };
@@ -3755,6 +3764,9 @@ function releaseSharedMergeLock(input) {
     if (!lock) return { ok: true, next: null, value: null };
     if (lock.fence !== input.fence || lock.lane_key !== input.lane_key) {
       return refuse("lane_fence_mismatch", `Merge lock for ${lock.lane_key} is held under fence ${lock.fence}`);
+    }
+    if (lock.holder !== input.holder) {
+      return refuse("merge_lock_holder_mismatch", `Merge lock for ${lock.lane_key} is held by another invocation`);
     }
     return {
       ok: true,
@@ -3832,6 +3844,9 @@ function validateLaneStateDocument(input) {
     }
   }
   for (const lock of doc.merge_locks) {
+    if (lock.holder !== void 0 && (typeof lock.holder !== "string" || lock.holder.length === 0)) {
+      errors.push(`merge lock for ${lock.lane_key} has an invalid holder`);
+    }
     const owner = locking.find((lane) => lane.attempt_id === lock.attempt_id);
     if (!owner || owner.fence !== lock.fence) {
       errors.push(`merge lock for ${lock.lane_key} does not match a held lane and fence`);
@@ -4645,8 +4660,8 @@ var PARAM_SCHEMA = {
     ["lane_key", true, isString, "a non-empty string"],
     ["reason", true, isString, "a non-empty string"]
   ],
-  "merge-lock-acquire": [...FENCED, ["ttl_ms", true, isFiniteNumber, "a number"]],
-  "merge-lock-release": FENCED,
+  "merge-lock-acquire": [...FENCED, ["ttl_ms", true, isFiniteNumber, "a number"], ["holder", false, isString, "a non-empty string"]],
+  "merge-lock-release": [...FENCED, ["holder", false, isString, "a non-empty string"]],
   "begin-drain": [],
   "abort-drain": [],
   "freeze-export": [],
