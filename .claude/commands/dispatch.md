@@ -6,6 +6,16 @@ description: "Use when asked to execute a specific issue or pick the next candid
 
 One-command lane execution. Pulls from the dispatch queue, routes to the right executor, and runs the full lane end-to-end.
 
+## Linear applies to legacy tracker-backed issues only
+
+**Never use Linear for a `WORK-##########` order.** Every Linear read, write, comment, state change and label step in this file applies only to a legacy `UTV2-###` or `UNI-###` issue that already exists in Linear. For a `WORK-` order, skip those steps and use the repository instead:
+
+- Tier, scope and acceptance criteria come from the committed `.ops/work/WORK-##########.md`.
+- Lane state comes from the lane manifest.
+- Plans go to Griff in the session. Review results and blocking comments go on the PR.
+
+The GitHub PR tier label is not a Linear label and still applies to both kinds of work.
+
 ## Mandatory merge wrapper
 
 Use `pnpm ops:merge-wrapper` for PR merge, PR branch refresh, and post-merge `main` sync operations. Do not call raw `gh pr merge`, `gh pr update-branch`, `git pull origin main`, `git merge origin/main`, or `git rebase origin/main`; those bypass the merge mutex.
@@ -82,11 +92,11 @@ Agent({
 })
 ```
 
-### Phase 0.5: Live Linear context pull
+### Phase 0.5: Live Linear context pull (legacy issues only)
 
-Before resolving targets, pull fresh Linear state for each candidate issue. Do not route from memory or stale manifests.
+Skip this phase for `WORK-` orders. Before resolving targets, pull fresh Linear state for each legacy candidate issue. Do not route from memory or stale manifests.
 
-For each candidate issue ID:
+For each legacy candidate issue ID:
 ```
 mcp__claude_ai_Linear__get_issue({"id": "<issue_id>"})
 ```
@@ -98,14 +108,14 @@ From the response, extract and record: current state, tier label, priority, bloc
 **Mandatory three-brain routing:** Call `/three-brain` for every candidate before assigning an executor. Do not assign from memory or prior session routing. Three-brain owns the routing decision; this skill owns the lane lifecycle. If `/three-brain` is not called for a candidate, do not dispatch that candidate.
 
 If no issue IDs provided:
-1. Run the daily digest dispatch query by executing: `source local.env && export LINEAR_API_TOKEN && npx tsx scripts/ops/daily-digest.ts --json`
+1. Run the daily digest dispatch query, which reads the legacy Linear queue (dispatch a `WORK-` order by its ID), by executing: `source local.env && export LINEAR_API_TOKEN && npx tsx scripts/ops/daily-digest.ts --json`
 2. Parse `dispatch_candidates` from the JSON output
-3. If empty: report "No dispatchable issues. Add tier labels to Ready issues in Linear." and stop.
+3. If empty: report "No dispatchable issues. Add tier labels to Ready issues in Linear." and stop. This message is about the legacy queue only.
 4. Pick candidates from `ops:lane-maximizer` recommendations up to the available executor slots reported by `ops:execution-state`; dangerous classes (Runtime, Migration, Modeling, Data/Canonical) remain singleton per config and policy.
 
 If issue IDs provided:
-1. For each issue ID, query Linear via MCP (`mcp__claude_ai_Linear__get_issue`) to get labels, state, description
-2. Determine tier from labels (tier:T1, tier:T2, tier:T3)
+1. For each legacy issue ID, query Linear via MCP (`mcp__claude_ai_Linear__get_issue`) to get labels, state, description. For a `WORK-` order, read its committed work order instead
+2. Determine tier from labels (tier:T1, tier:T2, tier:T3), or from the `Tier:` line of a `WORK-` order
 3. Call `/three-brain` for each candidate — the routing decision returned by `/three-brain` is authoritative. Apply routing defaults only if `/three-brain` is unavailable: T1→Claude, T2 clear-scope→Codex, T2 with migration/contract→Claude, T3→Claude
 
 ### Phase 1.5: Deterministic skill discovery
@@ -136,7 +146,7 @@ than citing them by number. An executor should not have to resolve a cross-docum
 learn what it must satisfy. This is packet content, not a gate: nothing checks for it, and no
 dispatch is blocked by its absence.
 
-Multiple skills may be selected when triggers genuinely overlap (e.g. a ghost lane whose PR is also head-mismatched selects both `/lane-recovery` and `/pr-unblock`). If the packet refuses with `INSUFFICIENT_TASK_CONTRACT`, the issue's Linear description is missing where-to-look, definition-of-done, or verification/self-check content — fix the issue description before dispatching; do not fabricate the missing section on the executor's behalf.
+Multiple skills may be selected when triggers genuinely overlap (e.g. a ghost lane whose PR is also head-mismatched selects both `/lane-recovery` and `/pr-unblock`). If the packet refuses with `INSUFFICIENT_TASK_CONTRACT`, the work order (or, for a legacy issue, its Linear description) is missing where-to-look, definition-of-done, or verification/self-check content — fix the issue description before dispatching; do not fabricate the missing section on the executor's behalf.
 
 ### Phase 2: Validate prerequisites (for each target)
 
@@ -171,8 +181,8 @@ For each validated target:
    ```bash
    pnpm ops:lane-start UTV2-{number} --tier T3 --branch {branch} --docs-only-fast-path --files {file_scope[0]} --files {file_scope[1]}
    ```
-   A successful `code: "docs_only_fast_path"` response means lane-start intentionally created no worktree, manifest, lease, sync file, or proof scaffold. Continue on a normal PR branch and rely on CI, branch discipline, lane authority, merge gate, tier label, and Linear auto-close.
-4. Update Linear issue state to "In Claude" or "In Codex" via MCP
+   A successful `code: "docs_only_fast_path"` response means lane-start intentionally created no worktree, manifest, lease, sync file, or proof scaffold. Continue on a normal PR branch and rely on CI, branch discipline, lane authority, merge gate, and tier label.
+4. Legacy issues only: update Linear issue state to "In Claude" or "In Codex" via MCP. Skip for `WORK-` orders
 5. Confirm `ops:lane-start` created the lane manifest and per-issue sync file, then commit both to the branch:
    ```bash
    git add docs/06_status/lanes/UTV2-{number}.json ".ops/sync/UTV2-{number}.yml"
@@ -259,15 +269,15 @@ Anything that warrants Griff review beyond the standard T1 gate.`
 
 Block on the planning result.
 
-**Deliver the plan to Linear for async PM review (mandatory for all T1):**
-After the planning subagent returns, immediately post the Outcome Contract as a Linear comment so Griff can review asynchronously without being in the same session:
+**Deliver the plan for PM review (mandatory for all T1):**
+For a `WORK-` order, give Griff the Outcome Contract in the session and do not post it to Linear. For a legacy issue, immediately post it as a Linear comment after the planning subagent returns, so Griff can review asynchronously without being in the same session:
 ```
 mcp__claude_ai_Linear__save_comment({
   issueId: "<issue_id>",
   body: "## T1 Outcome Contract — awaiting PM approval\n\n<paste full Outcome Contract here>\n\n---\nPlanning model: sonnet\nStatus: awaiting Griff review before implementation begins."
 })
 ```
-Do not begin implementation until Griff approves — either in-session or via a Linear reply/label change.
+Do not begin implementation until Griff approves — either in-session or, for a legacy issue only, via a Linear reply/label change.
 
 **Execution — background subagent, orchestrator stays control-plane:**
 
@@ -291,7 +301,7 @@ Do, in order:
 2. Run \`pnpm verify\` — must exit 0. Fix and re-run if it fails.
 3. Run \`tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD\`; generate any artifacts it flags as missing.
 ${tier === 'T1' ? "4. Run `pnpm test:db` and include the last 30 lines of output in the PR body under \"## Live-DB proof\" — a T1 PR must not open without this.\n" : ''}5. Commit with message format \`fix|feat|chore(scope): ${issue_id} description\`.
-6. Push the branch and open the PR via \`gh pr create\`. Body must include \`## R-level compliance\` (paste the PASS output) and \`Closes ${issue_id}\`.
+6. Push the branch and open the PR via \`gh pr create\`. Body must include \`## R-level compliance\` (paste the PASS output). Body or title must contain the work ID \`${issue_id}\`; a \`Closes\` marker before it is an optional legacy alias.
 7. Post an EXECUTOR_RESULT comment on the PR (schema: executor-result/v1) referencing the exact current head SHA and the proof artifact path.
 
 Return the PR URL and final head SHA as the last line of your output — the orchestrator reads this to start Phase 5 review.`
@@ -353,8 +363,8 @@ Steps:
 1. Read the diff via: gh pr diff ${pr_number}
 2. Run the codex-return-reviewer checks (file scope, Tier C paths, test existence, commit format, tier label, R-level) — these apply the same way regardless of which executor produced the diff
 3. Check if diff touches any Tier C path: packages/domain/, packages/contracts/, supabase/migrations/, packages/db/src/lifecycle.ts, apps/api/src/auth.ts
-4. Post review result as Linear comment on ${issue_id}
-5. If REJECT or Tier C violation found: post a blocking comment on the PR and set Linear state to Blocked
+4. Post the review result as a PR comment for a WORK- order, or as a Linear comment on ${issue_id} for a legacy issue
+5. If REJECT or Tier C violation found: post a blocking comment on the PR and, for a legacy issue only, set Linear state to Blocked
 
 Return: APPROVE or REJECT with findings.`
 })
@@ -395,7 +405,7 @@ Claude: UTV2-651 [T3] → PR #372 opened
 Codex:  UTV2-609 [T2] → dispatched, in progress
 Codex:  UTV2-612 [T2] → dispatched, in progress
 
-Next: merge T3 PR (auto-close fires), then review Codex returns
+Next: merge T3 PR, then review Codex returns
 ```
 
 ---
@@ -407,8 +417,8 @@ Next: merge T3 PR (auto-close fires), then review Codex returns
 - **Singleton and forbidden-combination rules are config-backed.** Runtime, migration, modeling, and data/canonical lanes remain singleton per the live governor model.
 - **Never start a lane if file scope overlaps with an active lane.** Check manifests first.
 - **Fail closed.** If any prerequisite is unclear, skip the issue and report why.
-- **Commit message must include issue ID.** Format: `feat|fix|chore(scope): UTV2-### description`
-- **PR must include close marker.** Body or title must contain `Closes UTV2-###` for auto-close chain.
+- **Commit message must include the work ID.** Format: `feat|fix|chore(scope): WORK-########## description`, or the legacy `UTV2-###` or `UNI-###` ID
+- **PR must name its work ID.** Body or title must contain the `WORK-##########` ID, or the legacy `UTV2-###` or `UNI-###` ID. A `Closes` marker is an optional alias.
 - **CI should confirm, not discover.** Run local preflight before opening a PR — see `docs/05_operations/OPERATING_MODEL_SONNET5.md`.
 - **Runtime validation is tier-scoped, not universal.** T1: required when runtime/product behavior is affected. T2: issue-specific/conditional. T3: N/A unless the issue says otherwise.
 - **Outcome Contracts are planning artifacts only.** They never replace the lane manifest, `file_scope_lock`, `expected_proof_paths`, R-level checks, or PM gates.
