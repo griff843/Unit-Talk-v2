@@ -1070,6 +1070,11 @@ test('WORK-2026122301: a confirmed REST merge reports the merge SHA GitHub retur
       );
       assert.strictEqual(result.ok && result.code, 'merge_wrapper_completed');
       assert.strictEqual(result.ok && result.merge_sha, REST_MERGE_SHA);
+      assert.deepStrictEqual(
+        result.command,
+        calls[1],
+        'the reported command is the REST request that ran, not the default gh pr merge vector',
+      );
     });
   } finally {
     if (previous === undefined) delete process.env[MERGE_TRANSPORT_ENV];

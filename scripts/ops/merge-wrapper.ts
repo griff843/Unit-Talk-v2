@@ -796,7 +796,7 @@ export function runMergeWrapper(
   const command = buildMergeCommand(input);
   // What we RUN is always `command`; what we REPORT may differ when the caller
   // bridged a different operation through this one. See `reportedCommand`.
-  const commandVector = options.reportedCommand ?? [command.command, ...command.args];
+  let commandVector = options.reportedCommand ?? [command.command, ...command.args];
   const lock = acquireMergeLock(
     {
       issue_id: issueId,
@@ -1109,6 +1109,11 @@ export function runMergeWrapper(
     }
     run = authorizedMerge.run;
     restOutcome = authorizedMerge.rest;
+    // WORK-2026122301: report the merge command that actually ran. On the REST
+    // transport it is not the `gh pr merge` vector built above.
+    if (!options.reportedCommand) {
+      commandVector = [authorizedMerge.command.command, ...authorizedMerge.command.args];
+    }
   } else {
     run = runner(command.command, command.args, { cwd });
   }
