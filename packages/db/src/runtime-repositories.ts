@@ -1089,11 +1089,13 @@ export class InMemoryOutboxRepository implements OutboxRepository {
   async claimForSend(
     outboxId: string,
     claimedBy: string,
+    expectedAttemptCount: number,
   ): Promise<OutboxRecord | null> {
     const existing = this.entries.find((entry) => entry.id === outboxId);
     if (
       !existing ||
       existing.status !== 'pending' ||
+      existing.attempt_count !== expectedAttemptCount ||
       existing.claimed_at !== null ||
       existing.claimed_by !== null
     ) {
@@ -4528,6 +4530,7 @@ export class DatabaseOutboxRepository implements OutboxRepository {
   async claimForSend(
     outboxId: string,
     claimedBy: string,
+    expectedAttemptCount: number,
   ): Promise<OutboxRecord | null> {
     const { data, error } = await this.client
       .from('distribution_outbox')
@@ -4538,6 +4541,7 @@ export class DatabaseOutboxRepository implements OutboxRepository {
       })
       .eq('id', outboxId)
       .eq('status', 'pending')
+      .eq('attempt_count', expectedAttemptCount)
       .is('claimed_at', null)
       .is('claimed_by', null)
       .select()

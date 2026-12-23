@@ -843,6 +843,42 @@ test('send once: a stale-claim sweep that puts the row back to pending does not 
   assert.equal(f.posts.length, 1);
 });
 
+test('send once: a delayed reader cannot post after another sender lost its response and the claim was swept', async (t) => {
+  const f = await sendOnceFixture(t);
+  const outbox = f.repositories.outbox;
+  assert.ok(outbox.claimForSend);
+  const claim = outbox.claimForSend.bind(outbox);
+  let delayFirst = true;
+  outbox.claimForSend = async (...args) => {
+    if (delayFirst) {
+      delayFirst = false;
+      // A has read pending attempt 0. B wins, Discord accepts, and the response is lost.
+      f.hooks.duringPost = async () => {
+        throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+      };
+      const b = await postRecapSummary('daily', f.repositories, f.options);
+      assert.equal(b.ok === false && b.reason, 'recap send in doubt');
+      assert.equal(f.posts.length, 1);
+      const swept = await outbox.reapStaleClaims(
+        'discord:recaps',
+        new Date(Date.now() + 60_000).toISOString(),
+        'stale claim reaped by worker-1',
+      );
+      assert.equal(swept.length, 1);
+      assert.equal(swept[0]?.attempt_count, 1);
+    }
+    return claim(...args);
+  };
+
+  const a = await postRecapSummary('daily', f.repositories, f.options);
+  assert.equal(f.posts.length, 1, 'the delayed claim must not trigger a second post');
+  assert.equal(a.ok === false && a.reason, 'recap send in doubt');
+  const [row] = await recapRows(f.repositories, f.pickId);
+  assert.equal(row?.status, 'pending');
+  assert.equal(row?.attempt_count, 1);
+  assert.equal(row?.claimed_by, null);
+});
+
 test('send once: a connection that was never made is a plain failure, and the retry posts once', async (t) => {
   const f = await sendOnceFixture(t);
   const refused = await postRecapSummary('daily', f.repositories, {

@@ -874,6 +874,7 @@ async function postRecapPage(
   const outbox = await repositories.outbox.claimForSend(
     pendingOutbox.id,
     RECAP_SENDER_ID,
+    pendingOutbox.attempt_count,
   );
   if (!outbox) {
     return resolveRecapSendInDoubt(repositories, pendingOutbox.id, channel, summary);

@@ -238,7 +238,7 @@ test(
 
     const senders = Array.from({ length: SENDER_COUNT }, (_, i) => `sender-${i}-${RUN_ID}`);
     const claims = await Promise.all(
-      senders.map((sender) => repositories.outbox.claimForSend!(outboxId, sender)),
+      senders.map((sender) => repositories.outbox.claimForSend!(outboxId, sender, 0)),
     );
 
     const winners = claims.filter((claim): claim is NonNullable<typeof claim> => claim !== null);
@@ -249,7 +249,7 @@ test(
     assert.ok(winners[0]?.claimed_at);
 
     // A processing row cannot be claimed again, by anyone.
-    assert.equal(await repositories.outbox.claimForSend!(outboxId, 'late-sender'), null);
+    assert.equal(await repositories.outbox.claimForSend!(outboxId, 'late-sender', 0), null);
     // A claim never picks up some other row of the same target.
     assert.equal(await repositories.outbox.claimNextAtomic(target, 'worker-after'), null);
   },
@@ -263,7 +263,7 @@ test(
 
     // Stale reclaim: processing -> pending, attempt counted, the sweep's reason recorded.
     const reclaimed = await createPickAndEnqueue(`reclaim-${RUN_ID}`, target);
-    assert.ok(await repositories.outbox.claimForSend!(reclaimed.outboxId, 'recap-service'));
+    assert.ok(await repositories.outbox.claimForSend!(reclaimed.outboxId, 'recap-service', 0));
     const reaped = await repositories.outbox.reapStaleClaims(
       target,
       new Date(Date.now() + 60_000).toISOString(),
@@ -275,10 +275,12 @@ test(
     assert.equal(reaped[0]?.attempt_count, 1);
     assert.equal(reaped[0]?.last_error, 'stale claim reaped by worker-1');
     assert.equal(reaped[0]?.claimed_by, null);
+    // The same id and pending status are back, but attempt 0 is no longer eligible.
+    assert.equal(await repositories.outbox.claimForSend!(reclaimed.outboxId, 'delayed-reader', 0), null);
 
     // A recorded rejection: pending again, with the sender's own reason.
     const rejected = await createPickAndEnqueue(`rejected-${RUN_ID}`, target);
-    assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service'));
+    assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service', 0));
     const failed = await repositories.outbox.markFailed(
       rejected.outboxId,
       'recap post rejected: HTTP 503',
@@ -287,13 +289,14 @@ test(
     assert.equal(failed.attempt_count, 1);
     assert.equal(failed.last_error, 'recap post rejected: HTTP 503');
     assert.equal(failed.claimed_by, null);
-    assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service'));
+    assert.equal(await repositories.outbox.claimForSend!(rejected.outboxId, 'delayed-reader', 0), null);
+    assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service', failed.attempt_count));
 
     // A sent row is finished.
     const sent = await createPickAndEnqueue(`sent-${RUN_ID}`, target);
-    assert.ok(await repositories.outbox.claimForSend!(sent.outboxId, 'recap-service'));
+    assert.ok(await repositories.outbox.claimForSend!(sent.outboxId, 'recap-service', 0));
     await repositories.outbox.markSent(sent.outboxId);
-    assert.equal(await repositories.outbox.claimForSend!(sent.outboxId, 'recap-service'), null);
+    assert.equal(await repositories.outbox.claimForSend!(sent.outboxId, 'recap-service', 0), null);
     const found = await repositories.outbox.findByIdempotencyKey?.(`utv2-1497-sent-${RUN_ID}-${RUN_ID}`);
     assert.equal(found?.status, 'sent');
   },
