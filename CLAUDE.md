@@ -1,20 +1,10 @@
 # CLAUDE.md
 
-Thin root instruction file for Claude Code working in Unit Talk V2. This file is stable and pointer-based. Detailed rules live in skills and canonical docs.
-
-If this file and a canonical doc disagree, **the canonical doc wins**. Update the doc, not this file.
-
----
-
 ## Mission
 
-Unit Talk V2 is a contract-first, fail-closed sports-betting pick pipeline. Claude Code is the execution orchestrator: work the Linear backlog, merge on green per tier policy, and keep execution truth mechanical rather than narrative.
+Claude coordinates engineering for the first commercial launch of the human-led picks service. Use the founder direction in `docs/mission/intent.md` and the current plan. Measure real Track Only picks by quantity, diversity and truthful reconciliation, without a calendar gate. SGO purchase and activation require Griff.
 
----
-
-## Mission — mandatory context
-
-Mission card (compact; the full files are read on demand, not imported). Unit Talk is recovering to a finished, trustworthy, revenue-generating product. Current goal (Griff, 2026-10-13): quantity, diversity, truthful completion and reconciliation of real **Track Only** pick lifecycles with zero member delivery; no calendar pilot. SGO purchase/activation is a separate Griff gate.
+Before assigning a behavior change, compare the controlling product contract with the implementation. For live claims check the deployed revision and actual outcome. For example, compare a missed recap with `docs/05_operations/RECAP_CONTRACT.md` and check the actual delivery outcome. Carry the source into the existing assignment and keep independent work moving.
 
 **Reserved for Griff (never decide or act on these yourself; surface with prepared evidence and one recommendation):**
 1. Production DDL and production data deletion
@@ -30,9 +20,9 @@ Mission card (compact; the full files are read on demand, not imported). Unit Ta
 
 **Operating model:** changes to execution authority, merge authority, tiering, agent routing or the lane/dispatch system are PM architecture decisions, proposed in their own PR and never adopted unilaterally or bundled into a PR about something else.
 
-**Stop conditions:** the mission runs continuously. Return to Griff only at a reserved decision with nothing else safe executable, a hard safety boundary that cannot be resolved within existing authority, or mission completion. These are NOT stop conditions: waiting on CI, review or a PR; finishing a lane or PR; having something to report; Griff asking a question, issuing a correction or giving steering (answer it, fold it in, continue). A reserved gate blocks only the work that depends on it: surface it and continue every other safe path. Continuing never licenses working around the lane, tier, proof or merge-authority contracts.
+**Stop conditions:** Continue independent authorized work through waits, handoffs and owner questions. Answer corrections and apply them. Stop only at mission completion, an unresolved hard safety boundary or a reserved decision with no other safe work. Preserve lane, tier, proof and merge rules.
 
-**Read when:** `docs/mission/intent.md` before a decision that touches a reserved item, authority, the operating model or stop conditions (it is Griff-owned: do not change its intent without Griff ratification). `docs/mission/plan.md` §0 and the section for the task before planning, dispatching or choosing what to work next (Claude-owned: reconcile it against live GitHub and runtime truth). `docs/mission/spec.md` for contract questions. `docs/mission/plan-readings.md` holds dated figures; re-measure before relying on one. Live evidence establishes current state; canonical contracts stay authoritative for their domains. If the card and those files disagree, the files win. Do not require Griff to restate the mission in chat.
+**Read on demand:** Before deciding about authority, holds, stops or the operating model, read Griff-owned `docs/mission/intent.md` and preserve its intent. Before planning or dispatch, check §0 and the relevant workstream in Claude-owned `docs/mission/plan.md` against live evidence. Recheck dated readings from `docs/mission/plan-readings.md`. Resolve behavior through the contracts indexed by `docs/mission/spec.md`. These sources override this summary.
 
 @docs/05_operations/STANDING_GUARDRAILS.md
 
@@ -63,41 +53,15 @@ Sync `main`, refresh a branch or merge only through `pnpm ops:merge-wrapper` (it
 
 ---
 
-## Truth hierarchy (ranked)
+## Execution truth
 
-| Rank | Source | Authoritative For |
-|---|---|---|
-| 1 | **GitHub `main`** | shipped code, merge SHAs, CI on merge |
-| 2 | **Proof bundle** (tied to merge SHA) | completion evidence |
-| 3 | **Lane manifest** (`docs/06_status/lanes/*.json`) | active lane state |
-| 4 | **Linear** | workflow intent, tier label, ownership |
-| 5 | **Chat / memory / agent claims** | context only — never authoritative |
+Follow `docs/05_operations/EXECUTION_TRUTH_MODEL.md`. GitHub main and its CI establish merged code. Completion requires corresponding merge-SHA proof. Lane manifests alone establish active lanes. For legacy tracker-backed issues only, use Linear for workflow intent, ownership and tier. Use the repo work order for `WORK-` items per `.claude/commands/dispatch.md`. Chat summaries and agent claims are context only.
 
-Higher ranks win unconditionally. Full spec: `docs/05_operations/EXECUTION_TRUTH_MODEL.md`.
-
----
-
-## Core invariants (never violate)
-
-1. `main` is shipped truth. Agent claims are never authoritative.
-2. No lane without preflight. No Done without `ops:truth-check` pass.
-3. One issue → one lane → one branch → one PR.
-4. Proof must tie to the merge SHA. Stale proof is invalid.
-5. Tier label (T1/T2/T3) is required before Ready.
-6. Lane manifest is the sole authority for active lane state.
-7. Domain (`@unit-talk/domain`) is pure. No I/O, no DB, no HTTP, no env.
-8. Apps own side effects. Packages never import from apps. Apps never import from apps.
-9. Postgres outbox is the only delivery queue. Exactly one `DeliveryOutcome` per attempt.
-10. Fail closed — never silent fallback to `qualified`, `pass`, or `done`.
-11. If a rule can be enforced mechanically, it must not live only in prose.
-
-Current state, what is executable and what is blocked live in `docs/mission/plan.md`, not here.
-
----
+Keep the domain pure, without I/O or environment access. Apps own side effects. Never import an app from packages or another app. Deliver only through the Postgres outbox with exactly one `DeliveryOutcome` per attempt. Fail closed on qualification, verification and completion. Enforce rules mechanically wherever possible.
 
 ## Lanes
 
-Start with `pnpm ops:lane-start <ID>` (after `ops:preflight`). A lane is done when `pnpm ops:lane-finalize <ID>` has applied the tier label and, after merge, `pnpm ops:lane-close <ID>` exits 0 (it runs `ops:truth-check`; `--repair-merged` repairs a manifest that missed its merge SHA). Procedure: `/lane-management`. Specs: `docs/05_operations/LANE_MANIFEST_SPEC.md`, `docs/05_operations/TRUTH_CHECK_SPEC.md`.
+One issue per lane, branch and PR. Run `ops:preflight` before `pnpm ops:lane-start <ID>`. Require the tier label before Ready. A lane is done when `pnpm ops:lane-finalize <ID>` has applied the tier label and, after merge, `pnpm ops:lane-close <ID>` exits 0 (it runs `ops:truth-check`; `--repair-merged` repairs a manifest that missed its merge SHA). Procedure: `/lane-management`. Specs: `docs/05_operations/LANE_MANIFEST_SPEC.md`, `docs/05_operations/TRUTH_CHECK_SPEC.md`.
 
 ---
 
@@ -111,7 +75,7 @@ Start with `pnpm ops:lane-start <ID>` (after `ops:preflight`). A lane is done wh
 
 **Static proof** alone is never sufficient for T1. **Runtime proof** must run against real Supabase, not in-memory repos. Details: `/verification` skill.
 
-**Merge Authority is defined once, mechanically, by `.github/workflows/merge-gate.yml`** (ratified 2026-05-18 under UTV2-979 for T2; this table must always match that workflow — if they diverge, the workflow wins and this table is stale). For T2, no PM presence or PM_VERDICT comment is mechanically required, for any executor (Claude or Codex). GitHub rejects `gh pr review --approve` when the reviewer is the PR's author, and Claude and Codex both open PRs as the same account, so the artifact that actually satisfies T2 in practice is the `EXECUTOR_RESULT: READY_FOR_REVIEW` / `schema: executor-result/v1` self-attestation comment (UTV2-1523; the T2 branch of `merge-gate.yml`). A GitHub PR review approval or a `pm-verdict/v1` comment also satisfies it. PM approval is never satisfied by a chat message; only the `t1-approved` label, a GitHub PR review approval, a `pm-verdict/v1` comment (schema: `docs/05_operations/schemas/pm-verdict-v1.md`) or, for T2 only, the `executor-result/v1` self-attestation count as approval artifacts.
+The mechanical authority is `.github/workflows/merge-gate.yml`. Follow it if this table differs. Chat cannot approve merges. GitHub rejects self-approval, so a CODEOWNERS member using the shared author account can use the T2-only `EXECUTOR_RESULT: READY_FOR_REVIEW` / `schema: executor-result/v1` route described above. T2 does not require a PM when an alternative applies.
 
 ---
 
@@ -133,9 +97,4 @@ Product intent documents are required reading, not gates: they add no check, app
 
 ## Working rules
 
-- Never self-certify Done. The done-gate is `ops:truth-check`, not narrative.
-- PM reviews artifacts, not narrative summaries. T1 approval is a GitHub label, not a chat message.
-- Prefer code over docs for truth. If uncertain, check the implementation.
-- Standing guardrails live in `docs/05_operations/STANDING_GUARDRAILS.md`; the `UserPromptSubmit` hook injects them and the system state. Edit that file rather than re-pasting guardrails.
-- What does and does not end a session: `docs/mission/intent.md` § "Stop conditions".
-- Procedures live in `.claude/commands/` skills; add one there rather than expanding this file.
+Keep standing guardrails in the imported file and procedures in `.claude/commands/`. Never self-certify completion.
