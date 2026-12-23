@@ -35,7 +35,7 @@ test('recap pages retain every loss and retry only unsent pages after a delivery
     fetchImpl: async (_input: string | URL | Request, init?: RequestInit) => {
       attempts++;
       if (attempts === 2)
-        return new Response('fixture failure', { status: 503 });
+        return new Response('rate limited', { status: 429 });
       successfulBodies.push(String(init?.body));
       return new Response(JSON.stringify({ id: `message-${attempts}` }), {
         status: 200,
@@ -983,11 +983,35 @@ test('send once: Discord accepts and the receipt is recorded, but marking the ro
   assert.deepEqual(rows.map((row) => row.status), ['sent']);
 });
 
-test('send once: a post Discord refuses is still retried, and the retry posts once', async (t) => {
+for (const status of [408, 500, 502, 503, 504]) {
+  test(`send once: HTTP ${status} after acceptance keeps the claim and prevents a second post`, async (t) => {
+    const f = await sendOnceFixture(t);
+    let accepted = 0;
+    const first = await postRecapSummary('daily', f.repositories, {
+      ...f.options,
+      fetchImpl: async () => {
+        accepted++;
+        return new Response('gateway failure', { status });
+      },
+    });
+
+    assert.equal(first.ok === false && first.reason, 'recap send in doubt');
+    assert.equal(first.ok === false && first.cause, `HTTP ${status}`);
+    const [row] = await recapRows(f.repositories, f.pickId);
+    assert.equal(row?.status, 'processing');
+    assert.equal(row?.attempt_count, 0);
+
+    const retry = await postRecapSummary('daily', f.repositories, f.options);
+    assert.equal(retry.ok === false && retry.reason, 'recap send in doubt');
+    assert.equal(accepted + f.posts.length, 1);
+  });
+}
+
+test('send once: HTTP 429 is retried and the retry posts once', async (t) => {
   const f = await sendOnceFixture(t);
   const refused = await postRecapSummary('daily', f.repositories, {
     ...f.options,
-    fetchImpl: async () => new Response('unavailable', { status: 503 }),
+    fetchImpl: async () => new Response('rate limited', { status: 429 }),
   });
   assert.equal(refused.ok === false && refused.reason, 'discord post failed');
 
