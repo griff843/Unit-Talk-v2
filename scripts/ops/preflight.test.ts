@@ -1949,22 +1949,51 @@ test('WORK-2026122207: a cloud checkout whose gh refuses GraphQL still resolves 
       // Before: the GraphQL-only lookup resolves nothing, so PRA14/15/17 fail.
       assert.equal(viewRepository(), null);
     }
-    // After: origin answers first, with no gh call at all.
+    // After: origin answers first, with no GraphQL call at all.
     fs.rmSync(path.join(bin, 'calls'), { force: true });
-    assert.equal(readCurrentRepository(readOrigin, viewRepository), 'griff843/Unit-Talk-v2');
+    assert.equal(readCurrentRepository(readOrigin, viewRepository, () => null), 'griff843/Unit-Talk-v2');
     assert.equal(fs.existsSync(path.join(bin, 'calls')), false);
     // A non-GitHub origin still falls back to gh, and fails closed when gh refuses.
     assert.equal(run('git', ['remote', 'set-url', 'origin', 'https://example.com/mirror.git']).status, 0);
     let fallbackCalls = 0;
     assert.equal(
-      readCurrentRepository(readOrigin, () => {
-        fallbackCalls += 1;
-        return null;
-      }),
+      readCurrentRepository(
+        readOrigin,
+        () => {
+          fallbackCalls += 1;
+          return null;
+        },
+        () => {
+          throw new Error('a non-GitHub origin is never canonicalized');
+        },
+      ),
       null,
     );
     assert.equal(fallbackCalls, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('WORK-2026122207: the origin repository is canonicalized for PRA15, and fails closed when it cannot be', () => {
+  const origin = () => 'https://github.com/griff843/unit-talk-v2.git';
+  const noGraphQl = () => {
+    throw new Error('gh repo view is not called for a github.com origin');
+  };
+  // GitHub's canonical full_name replaces the origin's spelling, so PRA15's exact
+  // comparison with the REST PR's repo.full_name still matches.
+  const asked: string[] = [];
+  assert.equal(
+    readCurrentRepository(origin, noGraphQl, (repository) => {
+      asked.push(repository);
+      return 'griff843/Unit-Talk-v2';
+    }),
+    'griff843/Unit-Talk-v2',
+  );
+  assert.deepEqual(asked, ['griff843/unit-talk-v2']);
+  // No canonical answer: the origin's spelling stays, and PRA15 refuses a case mismatch.
+  assert.equal(readCurrentRepository(origin, noGraphQl, () => null), 'griff843/unit-talk-v2');
+  // A different repository (rename redirect, wrong answer) is never adopted.
+  assert.equal(readCurrentRepository(origin, noGraphQl, () => 'someone-else/Unit-Talk-v2'), 'griff843/unit-talk-v2');
+  assert.equal(readCurrentRepository(origin, noGraphQl, () => 'griff843/Unit-Talk-v3'), 'griff843/unit-talk-v2');
 });

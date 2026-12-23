@@ -972,9 +972,22 @@ export function readCurrentRepository(
     });
     return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
   },
+  canonicalRepository: (repository: string) => string | null = (repository) => {
+    // REST, so cloud sessions can use it. GitHub matches owner/name case-insensitively
+    // and returns the canonical full_name that PRA15 compares exactly.
+    const result = spawnSync('gh', ['api', `repos/${repository}`, '--jq', '.full_name'], {
+      cwd: ROOT, encoding: 'utf8', stdio: 'pipe',
+    });
+    return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
+  },
 ): string | null {
   const origin = readOrigin();
-  return (origin ? repositoryFromRemoteUrl(origin) : null) ?? viewRepository();
+  const fromOrigin = origin ? repositoryFromRemoteUrl(origin) : null;
+  if (!fromOrigin) return viewRepository();
+  // Canonical name when GitHub resolves it. Otherwise the origin's spelling, which
+  // PRA15 still compares exactly, so a case difference refuses rather than admits.
+  const canonical = canonicalRepository(fromOrigin);
+  return canonical && canonical.toLowerCase() === fromOrigin.toLowerCase() ? canonical : fromOrigin;
 }
 
 function readOpenPullRequests(repository: string, branch: string): OpenPullRequest[] {
