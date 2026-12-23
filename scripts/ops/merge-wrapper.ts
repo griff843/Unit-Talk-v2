@@ -78,6 +78,12 @@ export type MergeWrapperResult =
       stdout?: string;
       stderr?: string;
       main_sync_stash?: MainSyncStashState;
+      /**
+       * WORK-2026122301: the merge commit SHA GitHub returned for a merge made
+       * over the REST transport. Present only on that transport, and only when
+       * the response body confirmed the merge.
+       */
+      merge_sha?: string;
     }
   | {
       ok: false;
@@ -99,6 +105,12 @@ export type MergeWrapperResult =
         | 'merge_wrapper_worktree_changed_during_sync'
         | 'merge_wrapper_stash_pop_conflict'
         | 'merge_wrapper_authorization_failed'
+        // WORK-2026122301: the REST merge request exited cleanly but its response
+        // body did not confirm a merge (`merged` not true, no merge SHA, or not
+        // JSON). The PR's real state is UNKNOWN: it may or may not have merged.
+        // Distinct from `merge_wrapper_command_failed` so nothing reads it as
+        // "safe to retry", and never `ok`, so no closeout runs on it.
+        | 'merge_wrapper_merge_unconfirmed'
         // UTV2-1678: `main-sync` used to silently re-invoke itself as
         // `git-rebase-main` when ff-only failed. A caller asking to *sync* got a
         // *history rewrite* -- which moves the head SHA and thereby invalidates
@@ -450,6 +462,53 @@ export function buildRestPrMergeCommand(input: {
   };
 }
 
+export type RestMergeOutcome =
+  | { confirmed: true; merge_sha: string }
+  | { confirmed: false; reason: string };
+
+/**
+ * WORK-2026122301 -- reads the body of `PUT /pulls/<n>/merge`.
+ *
+ * A zero exit from `gh api` only says the HTTP exchange succeeded. The merge is
+ * confirmed solely by a JSON object carrying `merged: true` AND a full merge
+ * commit SHA. Anything else -- `merged: false`, a missing or malformed SHA, an
+ * empty body, non-JSON output -- is NOT a merge and is NOT a known failure
+ * either, so the caller reports it as unconfirmed and neither closes out nor
+ * retries.
+ */
+export function parseRestMergeResponse(stdout: string): RestMergeOutcome {
+  const body = stdout.trim();
+  if (!body) {
+    return { confirmed: false, reason: 'the merge response body was empty' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return { confirmed: false, reason: 'the merge response body was not valid JSON' };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { confirmed: false, reason: 'the merge response body was not a JSON object' };
+  }
+  const response = parsed as { merged?: unknown; sha?: unknown; message?: unknown };
+  if (response.merged !== true) {
+    return {
+      confirmed: false,
+      reason:
+        `the merge response did not report merged:true (merged=${JSON.stringify(response.merged)}` +
+        (typeof response.message === 'string' ? `, message="${response.message}"` : '') +
+        ')',
+    };
+  }
+  if (typeof response.sha !== 'string' || !FULL_SHA_PATTERN.test(response.sha)) {
+    return {
+      confirmed: false,
+      reason: 'the merge response reported merged:true but carried no full merge commit SHA',
+    };
+  }
+  return { confirmed: true, merge_sha: response.sha };
+}
+
 export interface RunAuthorizedPrMergeInput {
   pr: string;
   merge_method?: MergeMethod;
@@ -463,6 +522,13 @@ export interface RunAuthorizedPrMergeResult {
   reason?: string;
   command: MergeCommand;
   run?: Pick<SpawnSyncReturns<Buffer>, 'status' | 'stdout' | 'stderr' | 'error'>;
+  /**
+   * WORK-2026122301: set only when the REST merge request itself exited
+   * cleanly. When `confirmed` is false, `run.status` has been forced non-zero so
+   * that no caller -- including merge-train, which only reads `run` -- can take
+   * an unconfirmed response for a merge.
+   */
+  rest?: RestMergeOutcome;
 }
 
 /**
@@ -529,7 +595,29 @@ export function runAuthorizedPrMerge(
       };
     }
     const restRun = runner(restCommand.command, restCommand.args, { cwd });
-    return { authorized: true, command: restCommand, run: restRun };
+    if (restRun.error || restRun.status !== 0) {
+      // GitHub refused or the request failed: an ordinary, known failure.
+      return { authorized: true, command: restCommand, run: restRun };
+    }
+    const outcome = parseRestMergeResponse(bufferToText(restRun.stdout));
+    if (!outcome.confirmed) {
+      return {
+        authorized: true,
+        command: restCommand,
+        run: {
+          status: 1,
+          stdout: restRun.stdout,
+          stderr: Buffer.from(
+            `REST merge NOT confirmed: ${outcome.reason}. The request exited cleanly, so the ` +
+              `PR may or may not have merged. Do not retry and do not close out: read the PR's ` +
+              `state on GitHub first.`,
+          ),
+          error: undefined,
+        },
+        rest: outcome,
+      };
+    }
+    return { authorized: true, command: restCommand, run: restRun, rest: outcome };
   }
 
   const run = runner(command.command, command.args, { cwd });
@@ -930,6 +1018,7 @@ export function runMergeWrapper(
   // merge-train's per-candidate merge step in ops-merge-wrapper.ts -- so this
   // is the only place in the codebase a `pr-merge` gh command can execute.
   let run: ReturnType<CommandRunner>;
+  let restOutcome: RestMergeOutcome | undefined;
   if (input.operation === 'pr-merge') {
     const authorizedMerge = runAuthorizedPrMerge(
       { pr: requirePr(input.pr), merge_method: input.merge_method, auto: input.auto },
@@ -955,6 +1044,7 @@ export function runMergeWrapper(
       };
     }
     run = authorizedMerge.run;
+    restOutcome = authorizedMerge.rest;
   } else {
     run = runner(command.command, command.args, { cwd });
   }
@@ -1113,6 +1203,28 @@ export function runMergeWrapper(
     };
   }
 
+  // WORK-2026122301: a cleanly-exited REST merge whose body did not confirm the
+  // merge. Reported under its own code, never as completed and never as an
+  // ordinary command failure.
+  if (restOutcome && !restOutcome.confirmed) {
+    return {
+      ok: false,
+      code: 'merge_wrapper_merge_unconfirmed',
+      issue_id: issueId,
+      operation: input.operation,
+      command: commandVector,
+      lock,
+      release,
+      stdout,
+      stderr,
+      message:
+        `The REST merge request exited cleanly but did not confirm a merge: ${restOutcome.reason}. ` +
+        `The PR may or may not have merged. Do not retry and do not run closeout; read the PR's ` +
+        `state on GitHub first.`,
+      main_sync_stash: mainSyncStash,
+    };
+  }
+
   if (run.error || run.status !== 0) {
     return {
       ok: false,
@@ -1167,6 +1279,7 @@ export function runMergeWrapper(
     stdout,
     stderr,
     main_sync_stash: mainSyncStash,
+    ...(restOutcome?.confirmed ? { merge_sha: restOutcome.merge_sha } : {}),
   };
 }
 
