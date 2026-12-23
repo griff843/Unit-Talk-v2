@@ -1949,10 +1949,30 @@ test('WORK-2026122207: a cloud checkout whose gh refuses GraphQL still resolves 
       // Before: the GraphQL-only lookup resolves nothing, so PRA14/15/17 fail.
       assert.equal(viewRepository(), null);
     }
-    // After: origin answers first, with no GraphQL call at all.
+    // After: origin answers first. The real canonical lookup runs against the same fake
+    // gh, which answers REST and refuses GraphQL; every call is recorded.
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      '#!/bin/sh\necho "$*" >> "$(dirname "$0")/calls"\n' +
+        'if [ "$1" = "api" ] && [ "$2" = "repos/griff843/Unit-Talk-v2" ]; then echo griff843/Unit-Talk-v2; exit 0; fi\n' +
+        'echo "HTTP 403: GitHub GraphQL is not available" >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
     fs.rmSync(path.join(bin, 'calls'), { force: true });
+    if (process.platform !== 'win32') {
+      const savedPath = process.env.PATH;
+      process.env.PATH = env.PATH;
+      try {
+        assert.equal(readCurrentRepository(readOrigin, viewRepository), 'griff843/Unit-Talk-v2');
+      } finally {
+        process.env.PATH = savedPath;
+      }
+      const calls = fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim().split('\n');
+      assert.deepEqual(calls, ['api repos/griff843/Unit-Talk-v2 --jq .full_name'], 'one REST call, no GraphQL');
+      assert.ok(calls.every((call) => !/^repo view|graphql/u.test(call)));
+    }
+    // A REST error leaves the origin's spelling.
     assert.equal(readCurrentRepository(readOrigin, viewRepository, () => null), 'griff843/Unit-Talk-v2');
-    assert.equal(fs.existsSync(path.join(bin, 'calls')), false);
     // A non-GitHub origin still falls back to gh, and fails closed when gh refuses.
     assert.equal(run('git', ['remote', 'set-url', 'origin', 'https://example.com/mirror.git']).status, 0);
     let fallbackCalls = 0;
