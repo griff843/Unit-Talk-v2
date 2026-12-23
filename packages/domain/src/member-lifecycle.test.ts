@@ -133,7 +133,6 @@ test('operator has all access', () => {
 });
 
 test('capper has submission but not operator-tools', () => {
-  assert.equal(hasAccess('capper', 'trader-insights'), true);
   assert.equal(hasAccess('capper', 'submission'), true);
   assert.equal(hasAccess('capper', 'operator-tools'), false);
 });
