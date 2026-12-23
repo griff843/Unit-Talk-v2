@@ -178,6 +178,12 @@ const PRE_MERGE_AUTHORIZATION_TIMEOUT_MS = 30_000;
 export interface PreMergeAuthorizationCheckResult {
   authorized: boolean;
   reason?: string;
+  /**
+   * WORK-2026122301: the live head SHA the receipt was evaluated against, when
+   * the receipt carries a well-formed one. Only the REST merge transport reads
+   * it, to pin the merge to exactly the head that was authorized.
+   */
+  headSha?: string;
 }
 
 export interface MainSyncStashState {
@@ -311,10 +317,10 @@ export function runPreMergeAuthorizationCheck(
   const stdout = bufferToText(run.stdout);
   const stderr = bufferToText(run.stderr);
 
-  let receipt: { authorized?: unknown; reason?: unknown } | null = null;
+  let receipt: { authorized?: unknown; reason?: unknown; headSha?: unknown } | null = null;
   if (stdout) {
     try {
-      receipt = JSON.parse(stdout) as { authorized?: unknown; reason?: unknown };
+      receipt = JSON.parse(stdout) as { authorized?: unknown; reason?: unknown; headSha?: unknown };
     } catch {
       receipt = null;
     }
@@ -349,6 +355,98 @@ export function runPreMergeAuthorizationCheck(
   return {
     authorized: receipt.authorized,
     reason: typeof receipt.reason === 'string' ? receipt.reason : undefined,
+    ...(typeof receipt.headSha === 'string' && FULL_SHA_PATTERN.test(receipt.headSha)
+      ? { headSha: receipt.headSha }
+      : {}),
+  };
+}
+
+const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+/**
+ * WORK-2026122301 -- how the authorized merge command reaches GitHub.
+ *
+ * `gh-pr-merge` is the default and is unchanged: `gh pr merge <pr> --<method>`.
+ * That porcelain command speaks GraphQL, which some authenticated environments
+ * refuse outright (a cloud session's `gh` answers "GitHub GraphQL is not
+ * available"), so the wrapper authorizes the merge and then cannot perform it.
+ *
+ * `rest` is an explicit opt-in (`UNIT_TALK_MERGE_TRANSPORT=rest`). It sends the
+ * same merge through the same authenticated `gh` binary over REST, the way
+ * `pr-update-branch` already does, and it is STRICTER than the default: the
+ * request carries `sha=<the head the authorization receipt evaluated>`, so
+ * GitHub itself refuses the merge (409) if the head moved after authorization.
+ * It adds no credential, reads no token and changes no gate: the pre-merge
+ * authorization check runs first on both transports, and branch protection is
+ * enforced by GitHub on both.
+ */
+export const MERGE_TRANSPORT_ENV = 'UNIT_TALK_MERGE_TRANSPORT';
+export type MergeTransport = 'gh-pr-merge' | 'rest';
+
+export function resolveMergeTransport(
+  env: Record<string, string | undefined> = process.env,
+): { ok: true; transport: MergeTransport } | { ok: false; reason: string } {
+  const raw = env[MERGE_TRANSPORT_ENV];
+  if (raw === undefined || raw.trim() === '') {
+    return { ok: true, transport: 'gh-pr-merge' };
+  }
+  const value = raw.trim();
+  if (value === 'gh-pr-merge' || value === 'rest') {
+    return { ok: true, transport: value };
+  }
+  // Fail closed: an unrecognised value is never read as "use the default".
+  return {
+    ok: false,
+    reason:
+      `${MERGE_TRANSPORT_ENV}="${value}" is not a recognised merge transport ` +
+      `(expected "gh-pr-merge" or "rest"); refusing to merge rather than guessing.`,
+  };
+}
+
+/**
+ * The REST form of the authorized merge. Throws (the caller turns that into a
+ * refusal, never into a merge) when it cannot be pinned to an authorized head
+ * or when asked for something REST cannot do.
+ */
+export function buildRestPrMergeCommand(input: {
+  pr: string;
+  merge_method?: MergeMethod;
+  auto?: boolean;
+  expected_head_sha: string | undefined;
+}): MergeCommand {
+  if (input.auto) {
+    throw new Error(
+      'the REST merge transport cannot defer a merge (--auto): auto-merge has no REST route here',
+    );
+  }
+  if (!input.expected_head_sha || !FULL_SHA_PATTERN.test(input.expected_head_sha)) {
+    throw new Error(
+      'the REST merge transport requires the authorization receipt to name the full head SHA it ' +
+        'evaluated, so the merge can be pinned to it; the receipt carried none',
+    );
+  }
+  const prNumber = requirePr(input.pr);
+  // The PR is interpolated into a request path, so it must be a bare number.
+  if (!/^[1-9]\d*$/.test(prNumber)) {
+    throw new Error(`the REST merge transport requires a numeric PR, got "${prNumber}"`);
+  }
+  const method = input.merge_method ?? 'squash';
+  if (method !== 'merge' && method !== 'squash' && method !== 'rebase') {
+    throw new Error(`unsupported merge method for the REST merge transport: ${String(method)}`);
+  }
+  return {
+    command: 'gh',
+    args: [
+      'api',
+      `repos/${PRE_MERGE_AUTHORIZATION_OWNER}/${PRE_MERGE_AUTHORIZATION_REPO}/pulls/${prNumber}/merge`,
+      '-X',
+      'PUT',
+      '-f',
+      `merge_method=${method}`,
+      '-f',
+      `sha=${input.expected_head_sha}`,
+    ],
+    deferred: false,
   };
 }
 
@@ -356,6 +454,8 @@ export interface RunAuthorizedPrMergeInput {
   pr: string;
   merge_method?: MergeMethod;
   auto?: boolean;
+  /** Test seam for the merge transport selection; defaults to `process.env`. */
+  env?: Record<string, string | undefined>;
 }
 
 export interface RunAuthorizedPrMergeResult {
@@ -393,6 +493,12 @@ export function runAuthorizedPrMerge(
     auto: input.auto,
   });
 
+  // WORK-2026122301: an unrecognised transport is refused BEFORE anything runs.
+  const transport = resolveMergeTransport(input.env);
+  if (!transport.ok) {
+    return { authorized: false, reason: transport.reason, command };
+  }
+
   const authorization = runPreMergeAuthorizationCheck(pr, runner, cwd);
   if (!authorization.authorized) {
     return {
@@ -402,6 +508,28 @@ export function runAuthorizedPrMerge(
         'pre-merge authorization check rejected this merge; see the authorization receipt for details.',
       command,
     };
+  }
+
+  if (transport.transport === 'rest') {
+    let restCommand: MergeCommand;
+    try {
+      restCommand = buildRestPrMergeCommand({
+        pr,
+        merge_method: input.merge_method,
+        auto: input.auto,
+        expected_head_sha: authorization.headSha,
+      });
+    } catch (error) {
+      // Authorized, but not mergeable over this transport: refuse, never fall
+      // back to the other transport on our own.
+      return {
+        authorized: false,
+        reason: `merge refused on the REST transport: ${error instanceof Error ? error.message : String(error)}`,
+        command,
+      };
+    }
+    const restRun = runner(restCommand.command, restCommand.args, { cwd });
+    return { authorized: true, command: restCommand, run: restRun };
   }
 
   const run = runner(command.command, command.args, { cwd });

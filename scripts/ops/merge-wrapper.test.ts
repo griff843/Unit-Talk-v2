@@ -6,6 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildMergeCommand,
+  MERGE_TRANSPORT_ENV,
+  buildRestPrMergeCommand,
+  resolveMergeTransport,
   runAuthorizedPrMerge,
   runMergeWrapper,
   runPreMergeAuthorizationCheck,
@@ -642,6 +645,193 @@ test('UTV2-1592 amendment: runAuthorizedPrMerge invokes the merge command only a
   assert.ok(result.run);
   assert.strictEqual(calls.length, 2);
   assert.deepStrictEqual(calls[1], ['gh', 'pr', 'merge', '761', '--squash']);
+});
+
+// WORK-2026122301 -- opt-in REST merge transport. Default behaviour is covered
+// by the UTV2-1592 tests above and must not move.
+const REST_HEAD = 'dc4132a5202321e35131d7d69a560b22e548e4fd';
+
+function restTransportRunner(options: {
+  receipt: Record<string, unknown>;
+  authorizationStatus?: number;
+  calls: string[][];
+}): CommandRunner {
+  return (command, args) => {
+    options.calls.push([command, ...args]);
+    if (command === 'pnpm') {
+      return {
+        status: options.authorizationStatus ?? 0,
+        stdout: Buffer.from(JSON.stringify(options.receipt)),
+        stderr: Buffer.from(''),
+        error: undefined,
+      };
+    }
+    return { status: 0, stdout: Buffer.from('{"merged":true}'), stderr: Buffer.from(''), error: undefined };
+  };
+}
+
+test('WORK-2026122301: resolveMergeTransport defaults to gh-pr-merge and refuses an unknown value', () => {
+  assert.deepStrictEqual(resolveMergeTransport({}), { ok: true, transport: 'gh-pr-merge' });
+  assert.deepStrictEqual(resolveMergeTransport({ [MERGE_TRANSPORT_ENV]: '  ' }), {
+    ok: true,
+    transport: 'gh-pr-merge',
+  });
+  assert.deepStrictEqual(resolveMergeTransport({ [MERGE_TRANSPORT_ENV]: 'rest' }), {
+    ok: true,
+    transport: 'rest',
+  });
+  for (const bad of ['REST', 'graphql', 'true', '1', 'rest,gh-pr-merge']) {
+    const resolved = resolveMergeTransport({ [MERGE_TRANSPORT_ENV]: bad });
+    assert.strictEqual(resolved.ok, false, `"${bad}" must be refused, not defaulted`);
+  }
+});
+
+test('WORK-2026122301: with no transport set the merge command is exactly the existing gh pr merge', () => {
+  const calls: string[][] = [];
+  const result = runAuthorizedPrMerge(
+    { pr: '761', merge_method: 'squash', env: {} },
+    restTransportRunner({ receipt: { authorized: true, headSha: REST_HEAD }, calls }),
+    process.cwd(),
+  );
+  assert.strictEqual(result.authorized, true);
+  assert.deepStrictEqual(calls[1], ['gh', 'pr', 'merge', '761', '--squash']);
+});
+
+test('WORK-2026122301: rest transport merges over gh api only after authorization, pinned to the authorized head', () => {
+  const calls: string[][] = [];
+  const result = runAuthorizedPrMerge(
+    { pr: '761', merge_method: 'squash', env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
+    restTransportRunner({ receipt: { authorized: true, headSha: REST_HEAD }, calls }),
+    process.cwd(),
+  );
+  assert.strictEqual(result.authorized, true);
+  assert.ok(result.run);
+  assert.strictEqual(calls.length, 2);
+  assert.deepStrictEqual(calls[0]?.slice(0, 3), ['pnpm', 'exec', 'tsx'], 'authorization runs first');
+  assert.deepStrictEqual(calls[1], [
+    'gh',
+    'api',
+    'repos/griff843/Unit-Talk-v2/pulls/761/merge',
+    '-X',
+    'PUT',
+    '-f',
+    'merge_method=squash',
+    '-f',
+    `sha=${REST_HEAD}`,
+  ]);
+  assert.deepStrictEqual(result.command.args, calls[1]?.slice(1), 'the reported command is the one that ran');
+});
+
+test('WORK-2026122301: rest transport never merges when authorization is denied', () => {
+  const calls: string[][] = [];
+  const result = runAuthorizedPrMerge(
+    { pr: '761', env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
+    restTransportRunner({
+      receipt: { authorized: false, reason: 'denied', headSha: REST_HEAD },
+      authorizationStatus: 1,
+      calls,
+    }),
+    process.cwd(),
+  );
+  assert.strictEqual(result.authorized, false);
+  assert.strictEqual(result.run, undefined);
+  assert.strictEqual(calls.length, 1);
+});
+
+test('WORK-2026122301: rest transport never merges on a clean-exit denial that still names a head SHA', () => {
+  const calls: string[][] = [];
+  const result = runAuthorizedPrMerge(
+    { pr: '761', env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
+    restTransportRunner({
+      receipt: { authorized: false, reason: 'required check failing', headSha: REST_HEAD },
+      authorizationStatus: 0,
+      calls,
+    }),
+    process.cwd(),
+  );
+  assert.strictEqual(result.authorized, false);
+  assert.strictEqual(result.run, undefined);
+  assert.strictEqual(calls.length, 1, 'only the authorization check ran');
+});
+
+test('WORK-2026122301: rest transport refuses an authorized receipt that names no usable head SHA', () => {
+  for (const headSha of [undefined, '', 'dc4132a', REST_HEAD.toUpperCase(), `${REST_HEAD}0`, 42, null]) {
+    const calls: string[][] = [];
+    const result = runAuthorizedPrMerge(
+      { pr: '761', env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
+      restTransportRunner({ receipt: { authorized: true, headSha }, calls }),
+      process.cwd(),
+    );
+    assert.strictEqual(result.authorized, false, `headSha=${String(headSha)} must be refused`);
+    assert.strictEqual(result.run, undefined);
+    assert.strictEqual(calls.length, 1, 'no merge command, and no fallback to gh pr merge');
+    assert.match(result.reason ?? '', /full head SHA/);
+  }
+});
+
+test('WORK-2026122301: rest transport refuses a deferred (--auto) merge instead of merging immediately', () => {
+  const calls: string[][] = [];
+  const result = runAuthorizedPrMerge(
+    { pr: '761', auto: true, env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
+    restTransportRunner({ receipt: { authorized: true, headSha: REST_HEAD }, calls }),
+    process.cwd(),
+  );
+  assert.strictEqual(result.authorized, false);
+  assert.strictEqual(result.run, undefined);
+  assert.strictEqual(calls.length, 1);
+  assert.match(result.reason ?? '', /--auto/);
+});
+
+test('WORK-2026122301: an unrecognised transport runs nothing at all, not even the authorization check', () => {
+  const calls: string[][] = [];
+  const result = runAuthorizedPrMerge(
+    { pr: '761', env: { [MERGE_TRANSPORT_ENV]: 'graphql' } },
+    restTransportRunner({ receipt: { authorized: true, headSha: REST_HEAD }, calls }),
+    process.cwd(),
+  );
+  assert.strictEqual(result.authorized, false);
+  assert.strictEqual(result.run, undefined);
+  assert.strictEqual(calls.length, 0);
+});
+
+test('WORK-2026122301: buildRestPrMergeCommand rejects a non-numeric PR and an unknown method', () => {
+  assert.throws(() =>
+    buildRestPrMergeCommand({ pr: '761/merge?x=1', expected_head_sha: REST_HEAD }),
+  );
+  assert.throws(() =>
+    buildRestPrMergeCommand({
+      pr: '761',
+      merge_method: 'fast-forward' as never,
+      expected_head_sha: REST_HEAD,
+    }),
+  );
+});
+
+test('WORK-2026122301: pr-merge through runMergeWrapper uses the rest transport and still releases the lock', () => {
+  const previous = process.env[MERGE_TRANSPORT_ENV];
+  process.env[MERGE_TRANSPORT_ENV] = 'rest';
+  try {
+    withTempOps(({ lockPath, deferredDir }) => {
+      const calls: string[][] = [];
+      const result = runMergeWrapper(
+        { ...BASE_INPUT, operation: 'pr-merge', merge_method: 'squash' },
+        {
+          lockPath,
+          deferredDir,
+          runner: restTransportRunner({ receipt: { authorized: true, headSha: REST_HEAD }, calls }),
+        },
+      );
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.ok && result.code, 'merge_wrapper_completed');
+      assert.strictEqual(calls.length, 2);
+      assert.ok(calls[1]?.includes(`sha=${REST_HEAD}`));
+      assert.ok(!calls.some((call) => call[1] === 'pr' && call[2] === 'merge'), 'gh pr merge never runs');
+      assert.strictEqual(result.ok && result.release?.ok, true, 'the merge lock is released');
+    });
+  } finally {
+    if (previous === undefined) delete process.env[MERGE_TRANSPORT_ENV];
+    else process.env[MERGE_TRANSPORT_ENV] = previous;
+  }
 });
 
 test('UTV2-1592: buildMergeCommand({ operation: "pr-merge" }) is never executed anywhere outside runAuthorizedPrMerge', () => {
