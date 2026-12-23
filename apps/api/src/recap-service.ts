@@ -898,6 +898,11 @@ async function postRecapPage(
     );
 
     if (!response.ok) {
+      // A gateway can fail after Discord accepted the post. Reuse the
+      // lost-response path, preserving the claim and the HTTP cause.
+      if (response.status >= 500 || response.status === 408 || response.status < 400) {
+        throw new Error(`HTTP ${response.status}`);
+      }
       const terminalFailure =
         response.status >= 400 &&
         response.status < 500 &&
