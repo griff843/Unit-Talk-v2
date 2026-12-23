@@ -218,6 +218,11 @@ jobs:
 
   # Run static checks while the four disposable DB jobs are running.
   # The required verify job below is the only consumer of these outputs.
+  #
+  # WORK-2026122302: on pull requests `pnpm verify:static` runs as three parts on
+  # three runners. This job runs every part of it that the two test jobs below do
+  # not. scripts/ci/static-shard.mjs reads the parts from package.json, so a new
+  # command always lands in one of them. Main still runs it whole, inside verify.
   pr-static:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -238,13 +243,15 @@ jobs:
       verify: ${{ steps.verify.outcome }}
       command_center: ${{ steps.command_center.outcome }}
     steps:
-      - name: Checkout
+      - &static_checkout
+        name: Checkout
         id: checkout
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Identify the tested revision before running project commands
+      - &static_identity
+        name: Identify the tested revision before running project commands
         id: identity
         run: |
           set -euo pipefail
@@ -337,11 +344,55 @@ jobs:
       # transient DB degradation cannot fail this gate as a code failure.
       - name: Verify (static)
         id: verify
-        run: pnpm verify:static
+        run: node scripts/ci/static-shard.mjs checks
 
       - name: Command Center tests
         id: command_center
         run: pnpm test:command-center
+
+  pr-static-apps:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run_id: ${{ steps.identity.outputs.run_id }}
+      attempt: ${{ steps.identity.outputs.attempt }}
+      sha: ${{ steps.identity.outputs.sha }}
+      tests: ${{ steps.tests.outcome }}
+    steps:
+      - *static_checkout
+      - *static_identity
+      - *setup_pnpm
+      - *setup_node
+      - *setup_install
+      - *setup_local_env
+
+      - name: App tests
+        id: tests
+        run: node scripts/ci/static-shard.mjs apps
+
+  pr-static-ops:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run_id: ${{ steps.identity.outputs.run_id }}
+      attempt: ${{ steps.identity.outputs.attempt }}
+      sha: ${{ steps.identity.outputs.sha }}
+      tests: ${{ steps.tests.outcome }}
+    steps:
+      - *static_checkout
+      - *static_identity
+      - *setup_pnpm
+      - *setup_node
+      - *setup_install
+      - *setup_local_env
+
+      - name: Operations tests
+        id: tests
+        run: node scripts/ci/static-shard.mjs ops
 
   verify:
     runs-on: ubuntu-latest
@@ -366,7 +417,7 @@ jobs:
     # WORK-2026121532: on push, a skipped staging proof is provisional. It is
     # accepted only when this job, at its own checkout, finds that the push closes
     # one finished lane and changes nothing else.
-    needs: [pr-static, staging-db-proof, ephemeral-db-proof]
+    needs: [pr-static, pr-static-apps, pr-static-ops, staging-db-proof, ephemeral-db-proof]
     if: always()
     steps:
       - name: Assert the DB proof producer succeeded
@@ -411,6 +462,16 @@ jobs:
           PR_DB_WRITER: ${{ needs.pr-static.outputs.db_writer }}
           PR_VERIFY: ${{ needs.pr-static.outputs.verify }}
           PR_COMMAND_CENTER: ${{ needs.pr-static.outputs.command_center }}
+          APPS_RESULT: ${{ needs.pr-static-apps.result }}
+          APPS_RUN_ID: ${{ needs.pr-static-apps.outputs.run_id }}
+          APPS_ATTEMPT: ${{ needs.pr-static-apps.outputs.attempt }}
+          APPS_SHA: ${{ needs.pr-static-apps.outputs.sha }}
+          APPS_TESTS: ${{ needs.pr-static-apps.outputs.tests }}
+          OPS_RESULT: ${{ needs.pr-static-ops.result }}
+          OPS_RUN_ID: ${{ needs.pr-static-ops.outputs.run_id }}
+          OPS_ATTEMPT: ${{ needs.pr-static-ops.outputs.attempt }}
+          OPS_SHA: ${{ needs.pr-static-ops.outputs.sha }}
+          OPS_TESTS: ${{ needs.pr-static-ops.outputs.tests }}
         run: |
           set -euo pipefail
           require() {
@@ -428,8 +489,22 @@ jobs:
               for step in PR_CHECKOUT PR_PNPM PR_NODE PR_INSTALL PR_LOCAL_ENV PR_DB_CLIENT_BOUNDARY PR_DB_WRITER PR_VERIFY PR_COMMAND_CENTER; do
                 require "$step" "${!step}" success
               done
+              require apps-result "$APPS_RESULT" success
+              require apps-run "$APPS_RUN_ID" "$GITHUB_RUN_ID"
+              require apps-attempt "$APPS_ATTEMPT" "$GITHUB_RUN_ATTEMPT"
+              require apps-sha "$APPS_SHA" "$GITHUB_SHA"
+              require apps-tests "$APPS_TESTS" success
+              require ops-result "$OPS_RESULT" success
+              require ops-run "$OPS_RUN_ID" "$GITHUB_RUN_ID"
+              require ops-attempt "$OPS_ATTEMPT" "$GITHUB_RUN_ATTEMPT"
+              require ops-sha "$OPS_SHA" "$GITHUB_SHA"
+              require ops-tests "$OPS_TESTS" success
               ;;
-            push) require result "$STATIC_RESULT" skipped ;;
+            push)
+              require result "$STATIC_RESULT" skipped
+              require apps-result "$APPS_RESULT" skipped
+              require ops-result "$OPS_RESULT" skipped
+              ;;
             *) echo "::error::Unknown event for pr-static"; exit 1 ;;
           esac
 
@@ -453,7 +528,8 @@ jobs:
       - *setup_install
       - *setup_local_env
 
-      # Keep these five steps in sync with pr-static. Only main executes them here.
+      # Keep these five steps in sync with pr-static. Only main executes them here,
+      # and only main runs `verify:static` whole rather than in parts.
       - name: Privileged DB client boundary
         if: github.event_name == 'push'
         id: db_client_boundary
