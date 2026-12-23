@@ -1,4 +1,4 @@
-// Agent-OS lane-state kit, built from griff843/Agent-OS@23a82b7c655643a63f5ecc42f8620e32f294552e. Generated: do not edit.
+// Agent-OS lane-state kit, built from griff843/Agent-OS@1a2c49f314269271b1fb6d0239dd881d27669023. Generated: do not edit.
 // Rebuild with: pnpm kit:build (scripts/lane-state-kit.mjs)
 const __agentOsKitModuleUrl = new URL('./.agent-os-kit-module', import.meta.url).href;
 
@@ -3623,6 +3623,17 @@ function acquireLane(input) {
     };
   };
 }
+function liveNamedLock(doc, attemptId, now) {
+  return doc.merge_locks.find(
+    (lock) => lock.attempt_id === attemptId && lock.holder !== void 0 && Date.parse(lock.expires_at) > now.getTime()
+  ) ?? null;
+}
+function namedLockRefusal(lock, action) {
+  return {
+    ...refuse("merge_lock_held", `${lock.lane_key} holds a named merge lock until ${lock.expires_at}; ${action} refused`),
+    conflicting_lane_key: lock.lane_key
+  };
+}
 function heartbeatLane(input) {
   return (doc, now) => {
     if (!isPositiveTtl(input.ttl_ms)) return refuse("lane_state_invalid_input", "ttl_ms must be positive");
@@ -3632,6 +3643,12 @@ function heartbeatLane(input) {
     return withFencedLane(markExpired(doc, now), input, (lane) => {
       if (lane.status !== "running" && lane.status !== "blocked") {
         return refuse("lane_fence_mismatch", `${lane.lane_key} is ${lane.status}; heartbeat refused`);
+      }
+      const named = liveNamedLock(doc, lane.attempt_id, now);
+      if (named) {
+        const nextExpiry = now.getTime() + input.ttl_ms;
+        if (nextExpiry < Date.parse(named.expires_at)) return namedLockRefusal(named, "shortening the lease");
+        if (input.status === "blocked") return namedLockRefusal(named, "blocking the lane");
       }
       return {
         ...lane,
@@ -3646,6 +3663,10 @@ function recordLanePr(input) {
   return (doc, now) => withFencedLane(markExpired(doc, now), input, (lane) => {
     if (lane.status !== "running" && lane.status !== "blocked") {
       return refuse("lane_fence_mismatch", `${lane.lane_key} is ${lane.status}; PR record refused`);
+    }
+    const named = liveNamedLock(doc, lane.attempt_id, now);
+    if (named && (lane.pr !== input.pr || lane.head_sha !== input.head_sha)) {
+      return namedLockRefusal(named, "rebinding the PR or head");
     }
     return { ...lane, pr: input.pr, head_sha: input.head_sha };
   });
@@ -3662,6 +3683,8 @@ function releaseLane(input) {
       if (lane.status !== "running" && lane.status !== "blocked") {
         return refuse("lane_fence_mismatch", `${lane.lane_key} is already ${lane.status}`);
       }
+      const named = liveNamedLock(doc, lane.attempt_id, now);
+      if (named) return namedLockRefusal(named, "releasing the lane");
       return { ...lane, status: "released" };
     });
     if (!result.ok || !result.next) return result;
@@ -3725,7 +3748,7 @@ function acquireSharedMergeLock(input) {
     }
     const existing = working.merge_locks.find((lock2) => lock2.attempt_id === input.attempt_id);
     if (existing) {
-      if (input.holder !== void 0 && existing.holder !== input.holder) {
+      if ((input.holder !== void 0 || existing.holder !== void 0) && existing.holder !== input.holder) {
         return {
           ...refuse("merge_lock_held", `Merge lock for ${existing.lane_key} is held by another invocation of attempt ${existing.attempt_id}`),
           conflicting_lane_key: existing.lane_key
