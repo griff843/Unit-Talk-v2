@@ -1,0 +1,76 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122305",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "draft",
+  "pr_number": 2019,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2019",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "e2622d19b779ed84005169f8e1123004184c2fc2",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-24T03:27:50.211893+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026122305.md": "acebaf005a35b3219a6cb641fcb16517de412cdf2c82410d1604685c813d15e5",
+    "docs/05_operations/policies/codex-model-routing.json": "01e1f9514a017aa7624acd3fcef6756192a4cfc3433ee94b5b8955afd39d30d1",
+    "scripts/ops/codex-exec.test.ts": "5931252969d3260b98cdfffcb15fb83a579d3e590a53294574e3a3343431d25b",
+    "scripts/ops/codex-exec.ts": "4ec1e04b05af146c3abe8c2c19ecf294d2649a19b6209c8b0648e64844edfc24",
+    "scripts/ops/model-routing.test.ts": "27119ad2855e6d7f0bb1d7e13a45f1d6234571146aa44f4958ba78ff68927271",
+    "scripts/ops/model-routing.ts": "2b2d1bffd1d030cbda14c48f2f0103980e0ef1e6c3ec9930c251272bfeb08d33"
+  },
+  "static_proof": {
+    "command": "pnpm verify",
+    "head_sha": "e2622d19b779ed84005169f8e1123004184c2fc2",
+    "node": "v22.24.0",
+    "exit_code": 1,
+    "result": "FAIL. Stopped in test:ops on one test outside this lane's file scope: scripts/codex-dispatch.test.ts:145 expects PROFILE_DISABLED for codex-astra-medium. The later static stages were run separately and exited 0.",
+    "test_ops": {
+      "tests": 4310,
+      "pass": 4295,
+      "fail": 1,
+      "skipped": 14
+    }
+  },
+  "focused_tests": {
+    "tests": 110,
+    "pass": 110,
+    "fail": 0
+  },
+  "smoke_runs": [
+    {
+      "codex_cli_version": "0.180.0",
+      "model": "gpt-6.3-astra",
+      "effort": "low",
+      "exit_code": 0,
+      "recorded_model": "gpt-6.3-astra",
+      "recorded_effort": "low"
+    },
+    {
+      "codex_cli_version": "0.180.0",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "exit_code": 0,
+      "recorded_model": "gpt-6.2-sol",
+      "recorded_effort": "low"
+    },
+    {
+      "codex_cli_version": "0.180.0",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "exit_code": 0,
+      "recorded_model": "gpt-6-luna",
+      "recorded_effort": "low"
+    }
+  ],
+  "db_smoke": {
+    "command": "pnpm test:live-db",
+    "result": "NOT_RUN",
+    "detail": "The staging identity guard refused: the configured database host is 127.0.0.1."
+  },
+  "r_level": "Verdict: PASS. No rules matched.",
+  "summary": "Codex routing policy 4.0.0 with three model tiers, approval-gated Astra high, Desktop observations matched to policy profiles, and effort passed with --effort."
+}
