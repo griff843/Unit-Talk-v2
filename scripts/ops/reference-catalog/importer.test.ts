@@ -135,6 +135,31 @@ test('a resumed import reports one journal that undoes both runs, or refuses', a
   assert.deepEqual(journal.rows.map((row) => [row.externalId, row.before?.team_external_id ?? null]), [['MOVER_1_NBA', HAWKS], ['NEW_1_NBA', null]]);
 });
 
+test('a resume uses the undo rows of the latest run, not of an earlier import that was rolled back', async () => {
+  const stored = player('NBA', 'MOVER_1_NBA', 'Mover', HAWKS);
+  const at = (position: string) => {
+    const mover = { ...stored, metadata: { ...stored.metadata, position } };
+    const baseline = baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics'), mover]);
+    const plan = planReferenceCatalog(baseline, snapshot([['MOVER_1_NBA', 'Mover', CELTICS], ['NEW_1_NBA', 'New', HAWKS]]));
+    return { baseline, plan, expectedPlanId: plan.planId, participants: new InMemoryParticipantRepository(structuredClone(baseline.participants) as unknown as ParticipantRow[]) };
+  };
+  const s = setup();
+  const [first, second] = [at('C'), at('F')];
+  assert.equal(first.plan.planId, second.plan.planId, 'the plan id does not depend on the replaced position');
+  await s.run(first);
+  const crashing = {
+    listByExternalIds: second.participants.listByExternalIds.bind(second.participants),
+    upsertManyByExternalId: async (inputs: ParticipantUpsertInput[]) => {
+      await second.participants.upsertManyByExternalId(inputs.slice(0, 1));
+      throw new Error('process died');
+    },
+  };
+  await assert.rejects(s.run({ ...second, participants: crashing, now: new Date(NOW.getTime() + 1), rollback: () => { throw new Error('process died'); } }), /could not be undone/);
+  const resumed = await s.run({ ...second, now: new Date(NOW.getTime() + 2) });
+  const journal = JSON.parse(fs.readFileSync(resumed.journal as string, 'utf8')) as Journal;
+  assert.equal(journal.rows[0]?.before?.position, 'F');
+});
+
 test('no database other than a loopback one can be opened', async () => {
   const pg = 'postgres://postgres@127.0.0.1:1/postgres';
   for (const env of [

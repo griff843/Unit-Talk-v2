@@ -82,10 +82,11 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
   const applied = plan.changes.map((change) => change.input.externalId).filter((id) => !waiting.has(id));
   const earlier = earlierJournals(options.journalDir, plan.planId);
   if (pending.length === 0) {
-    const complete = earlier.find(({ journal }) => applied.every((id) => journal.rows.some((row) => row.externalId === id)));
-    return { planId: plan.planId, written: 0, alreadyApplied, journal: complete?.file ?? null };
+    return { planId: plan.planId, written: 0, alreadyApplied, journal: earlier[0]?.file ?? null };
   }
-  const recorded = new Map(earlier.flatMap(({ journal }) => journal.rows.map((row) => [row.externalId, row])));
+  // Every journal covers its whole plan, so only the newest counts. An older one can belong to an
+  // import that was rolled back, and the rows may have changed since.
+  const recorded = new Map(earlier[0]?.journal.rows.map((row) => [row.externalId, row]));
   const unrecorded = applied.filter((id) => !recorded.has(id));
   if (unrecorded.length > 0) {
     throw new Error(
