@@ -1,0 +1,76 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122304",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "draft",
+  "pr_number": null,
+  "pr_url": null,
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "fd1ea7a0868a4c01b4896363b905e2c6c1409e35",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-24T03:27:43.321476+00:00",
+  "source_sha256": {
+    ".claude/agents/ci-triage.md": "53dcfdce6a6be418481ad9d91ae4f7ba19ba72ba9e50b9d5a018d9f803a42e9a",
+    ".claude/agents/codex-return-reviewer.md": "82e2f8f44ad4b95858b9eb5f0bc71363e921179e06abf81b47e567acac784238",
+    ".claude/agents/db-proof-reviewer.md": "e21be6e6ed4398443b0237c643be67afbf0e8a1310ac0b8cdbdefb064b589830",
+    ".claude/agents/lane-governor.md": "40c65b7e7dba7be8c1b85012a6405553a0103946930163bee40805eed7221f2b",
+    ".claude/agents/lane-reconciler.md": "0c3cbf4b3eaaab341ee273abcc226eef4816bacb913cdcb41b35e7d2e742b261",
+    ".claude/agents/pr-risk-reviewer.md": "27f0eb61ffd0d910ff76641f90db8bb3262021ccdd2c0f4ab480589f481812a0",
+    ".claude/agents/proof-auditor.md": "7ab5c2d56c88268e2f0a5ebea56e858db87efc965bb8f5c4077bc95d307b488e",
+    ".claude/agents/runtime-verifier.md": "200dffafd625e1209e1022059e209bf24a3e5d44b16bc3c7365d6f976f237f36",
+    ".claude/commands/dispatch.md": "1e0019959aa2a636dce6db940ad50c92eeda7dc31a6043185b472e03ee0f3758",
+    ".claude/commands/three-brain.md": "d785033b50e58107f9044460af2aabb21db4f06ca6c561684e32ae3d2139f1a7",
+    ".ops/work/WORK-2026122304.md": "39ecbc54ffce52ca2b99f9ad05f67114bdad07c52498cd807cf7de04c3213512",
+    "docs/05_operations/OPERATING_MODEL_SONNET5.md": "7194acf11e2f812199104eec563f9e87cee6b3cedc722de46bbcef20ae681fdc",
+    "docs/05_operations/agent-role-contracts.md": "fe96bdf2b6acb01e0c489a1619247f483d25ef6608565645d2459afa5cbc00c8",
+    "docs/governance/AGENT_SKILL_CONTRACTS.md": "6db629af0cbd4ace443e03aa0b193a5bf599ee4191513478c49efb39208a5182",
+    "scripts/ops/contract-validator.test.ts": "861f0c10219fa97fb6ec6cdb0f2d443be60b25868f76451d3e6016a8e12205e9",
+    "scripts/ops/contract-validator.ts": "bac0f5a65c173d735c25ca614818ed39bdba34b7a7163d1000c3f476c2440a29"
+  },
+  "static_proof": {
+    "command": "pnpm verify",
+    "head_sha": "fd1ea7a0868a4c01b4896363b905e2c6c1409e35",
+    "exit_code": 1,
+    "result": "Static phase PASS. The live database phase was refused locally by the staging identity guard, so the command exited 1.",
+    "node": "v22.24.0",
+    "static_chain": {
+      "tests": 9983,
+      "pass": 9963,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "test_ops": {
+    "command": "pnpm test:ops",
+    "head_sha": "fd1ea7a0868a4c01b4896363b905e2c6c1409e35",
+    "exit_code": 0,
+    "pass": 4327,
+    "fail": 0,
+    "skipped": 14
+  },
+  "db_smoke": {
+    "command": "pnpm test:db",
+    "result": "BLOCKED",
+    "detail": "The staging identity guard refused loopback before any database access."
+  },
+  "rule_9_sha256": {
+    "before": "7ba85f996795abcaff90384a152b4d67d3c0738d33726ffeae79b81f1acae4f7",
+    "after": "7ba85f996795abcaff90384a152b4d67d3c0738d33726ffeae79b81f1acae4f7",
+    "identical": true
+  },
+  "model_routing_record": {
+    "implementation": {
+      "model": "Claude Opus 5.6",
+      "effort": "high"
+    },
+    "reviewer": "pending independent review"
+  },
+  "r_level": "Verdict: PASS. No rules matched.",
+  "summary": "Routes Claude lanes by three model tiers, accepts model aliases and effort in the agent validator, and unpins the eight agent files. Rule 9 is unchanged."
+}
