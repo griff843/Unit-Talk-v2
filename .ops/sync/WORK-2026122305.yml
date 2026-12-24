@@ -1,0 +1,193 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122305
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122305
+  objective: WORK-2026122305 — bring Codex model routing in line with the current
+    lineup and three model tiers
+  acceptance_criteria:
+    - "AC1: each slug in the table passes a live `codex exec` smoke run on the
+      signed-in account at low effort, and the proof records the CLI version,
+      the exact command, the exit code and the model the run reported. A slug
+      that fails is not added, and the failure is reported."
+    - "AC2: `codex-model-routing.json` is version 4.0.0 with the table above,
+      `verified_against` refreshed to the CLI version and date of AC1, and
+      `reasoning_effort_catalog` matching `codex debug models` (including
+      `persistent` for `gpt-6.3-astra`). `codex-terra-medium` and
+      `codex-sol-max` keep their current state."
+    - "AC3: `resolveModelProfile` resolves `codex-astra-low` and
+      `codex-astra-medium` with no override and no approval. `codex-astra-high`
+      resolves only with an approval that `verifyRoutingApproval` accepts; a
+      caller-supplied `authorized_by` string still unlocks nothing. A disabled,
+      unknown or tier-forbidden profile is still rejected, with no silent
+      fallback."
+    - "AC4: a Codex Desktop session is a recognised execution surface. When the
+      observed model and effort equal an enabled profile permitted for the
+      lane's tier, routing records that profile with `selected_by: three-brain`,
+      keeps the observation and its `unverified-external-session` flag, and
+      needs no override or approval comment. A mismatch, or an unavailable model
+      or effort, still takes the manual-override path with a verified approval."
+    - "AC5: `codex-exec.ts` passes effort with `--effort` instead of `-c
+      model_reasoning_effort=...`, still passes `--model` explicitly, still
+      re-validates `model_routing` against policy before invoking Codex, and
+      never falls back silently. A test asserts the exact argument list."
+    - "AC6: `model-routing.test.ts` covers each new profile by tier, Astra high
+      without approval (rejected), Astra high with a verified approval
+      (accepted), a desktop observation matching a profile (no override), a
+      desktop observation mismatching (override required), and an unknown slug
+      (rejected). Existing fixtures are updated only where the policy change
+      requires it."
+    - "AC7: the lane manifest shape does not change. AC4 uses the existing
+      `model_routing` fields, and `docs/05_operations/LANE_MANIFEST_SPEC.md` is
+      untouched (it carries a T1 floor)."
+    - "AC8: `pnpm test:ops` and `pnpm verify` pass."
+    - "AC9: the proof records, for this lane itself, the model and effort of the
+      implementation agent and of the independent reviewer, and that the
+      reviewer is not the agent that implemented the change."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - |-
+      WORK-2026122305 — bring Codex model routing in line with the current lineup and three model tiers
+      Tier: T2
+      Lane type: governance
+      Executor: claude
+
+      ## Authority
+      - Griff approved this packet for admission and implementation on 2026-12-23, in session, under existing repository controls and without another design round. Direction, same day: "let Fable and Astra handle the hardest problems, Opus and Sol drive substantial implementation, and Sonnet and Luna handle high-volume routine work."
+      - Astra 6.3 at medium is authorized for eligible assignments without individual model-selection approval.
+      - Recovery routing: Astra low for bounded recovery, Astra medium for complex or systemic recovery. A cheaper model is not required to fail before an obviously difficult problem is assigned.
+      - The Codex CLI upgrade and compatibility verification are authorized. Existing authentication and configuration are preserved.
+      - No additional spending and no paid overage.
+      - Executor is Claude: Codex does not rewrite its own routing policy.
+      - This is an operating-model change (agent routing) and lands in its own PR.
+      - Not covered: Rules 1, 2 and 9, merge authority, the merge gate, CODEOWNERS, branch protection, workflows, Claude routing and `three-brain.md` (WORK-2026122304), `~/.codex/config.toml`.
+
+      ## Why
+      - `docs/05_operations/policies/codex-model-routing.json` is version 3.0.0, verified 2026-10-29 against Codex CLI 0.162.1. Its T1/T2 model is `gpt-6.1-sol`, which the catalog now calls "Previous generation".
+      - Its only Astra profile points at `gpt-6-astra`, is disabled, and `resolveModelProfile` rejects it unconditionally.
+      - Lanes run on Astra anyway. Of 21 Codex lanes started since 2026-11-15, 15 ran under manual override from a Codex Desktop session: 10 on `gpt-6.3-astra`, 5 recorded only as "GPT-6" with effort "unavailable". Each needed a `pm-verdict/v1 APPROVED` comment from Griff.
+      - `codex-desktop` appears in those manifests as a profile name but exists nowhere in the policy or the routing code.
+      - The CLI was upgraded to 0.180.0 on 2026-12-23. `codex debug models` now lists `gpt-6.3-astra` ("Our most capable and intuitive model", default medium) and `gpt-6.2-sol` ("Fast, go-to model for coding and everyday work", default low). 0.180.0 marks `-c/--config` deprecated and adds `--effort <LEVEL>`; `gpt-6.3-astra` adds an effort level `persistent`.
+
+      ## Evidence (OpenAI, read 2026-12-23)
+      - Model selection guide: "For most API workflows, start with GPT-6.2 Sol at medium reasoning effort." "Use GPT-6 Luna for small, repeatable tasks." https://developers.openai.com/api/docs/guides/model-selection
+      - Latest model guide: "GPT-6.3 Astra is our flagship model for coding, visual design, and professional work." https://developers.openai.com/api/docs/guides/latest-model
+      - Usage article: "Astra at Light effort (Low in the Codex CLI) can outperform Sol at High effort." Astra uses plan allowance several times faster than Sol. https://help.openai.com/en/articles/20001516-managing-usage-with-gpt-6-astra-in-chatgpt-and-codex
+
+      ## Routing (policy 4.0.0)
+      | Tier | Profile | Model | Effort | Lane tiers | Use |
+      |---|---|---|---|---|---|
+      | Hardest | `codex-astra-medium` | `gpt-6.3-astra` | medium | T1, T2 | Hardest-problem lanes; complex or systemic recovery |
+      | Hardest | `codex-astra-low` | `gpt-6.3-astra` | low | T1, T2 | Bounded recovery |
+      | Hardest | `codex-astra-high` | `gpt-6.3-astra` | high | T1 | Enabled, requires Griff's verified approval |
+      | Substantial | `codex-sol-medium` | `gpt-6.2-sol` | medium | T1, T2 | Guarded T1; T2 spanning several files or packages |
+      | Substantial | `codex-sol-high` | `gpt-6.2-sol` | high | T1, T2 | Deep analysis or demanding verification |
+      | Routine | `codex-luna-medium` | `gpt-6-luna` | medium | T2 | Clear-scope T2 from a complete packet |
+      | Routine | `codex-luna-low` | `gpt-6-luna` | low | T2 | Narrow deterministic edit |
+
+      ## Must not change
+      - Rules 1 and 2: no Codex model, Astra included, touches domain, contracts, migrations, lifecycle or auth. A model profile grants no merge, scope or tier authority.
+      - `ROUTING_APPROVAL_REVIEWERS`, `verifyRoutingApproval`'s trust rules, the merge gate and its policy inputs.
+      - `.claude/commands/three-brain.md` and `dispatch.md` (WORK-2026122304 owns them).
+      - `scripts/ops/lane-start.ts`, `scripts/ops/workflow-hardening.test.ts` and `docs/05_operations/LANE_MANIFEST_SPEC.md`.
+      - `~/.codex/config.toml`, Codex authentication, runtime code, schema, workflows, branch protection.
+
+      ## File scope
+      - .ops/work/WORK-2026122305.md
+      - docs/05_operations/policies/codex-model-routing.json
+      - scripts/ops/model-routing.ts
+      - scripts/ops/model-routing.test.ts
+      - scripts/ops/codex-exec.ts
+      - scripts/ops/codex-exec.test.ts
+      - docs/06_status/proof/WORK-2026122305/**
+
+      ## Rollback
+      Revert the PR. There is no data, secret or deployment to restore. The upgraded CLI stays; policy 3.0.0 models remain in its catalog.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122305.md
+    title: WORK-2026122305 — bring Codex model routing in line with the current
+      lineup and three model tiers
+    description: |-
+      # WORK-2026122305 — bring Codex model routing in line with the current lineup and three model tiers
+
+      Tier: T2
+      Lane type: governance
+      Executor: claude
+
+      ## Authority
+      - Griff approved this packet for admission and implementation on 2026-12-23, in session, under existing repository controls and without another design round. Direction, same day: "let Fable and Astra handle the hardest problems, Opus and Sol drive substantial implementation, and Sonnet and Luna handle high-volume routine work."
+      - Astra 6.3 at medium is authorized for eligible assignments without individual model-selection approval.
+      - Recovery routing: Astra low for bounded recovery, Astra medium for complex or systemic recovery. A cheaper model is not required to fail before an obviously difficult problem is assigned.
+      - The Codex CLI upgrade and compatibility verification are authorized. Existing authentication and configuration are preserved.
+      - No additional spending and no paid overage.
+      - Executor is Claude: Codex does not rewrite its own routing policy.
+      - This is an operating-model change (agent routing) and lands in its own PR.
+      - Not covered: Rules 1, 2 and 9, merge authority, the merge gate, CODEOWNERS, branch protection, workflows, Claude routing and `three-brain.md` (WORK-2026122304), `~/.codex/config.toml`.
+
+      ## Why
+      - `docs/05_operations/policies/codex-model-routing.json` is version 3.0.0, verified 2026-10-29 against Codex CLI 0.162.1. Its T1/T2 model is `gpt-6.1-sol`, which the catalog now calls "Previous generation".
+      - Its only Astra profile points at `gpt-6-astra`, is disabled, and `resolveModelProfile` rejects it unconditionally.
+      - Lanes run on Astra anyway. Of 21 Codex lanes started since 2026-11-15, 15 ran under manual override from a Codex Desktop session: 10 on `gpt-6.3-astra`, 5 recorded only as "GPT-6" with effort "unavailable". Each needed a `pm-verdict/v1 APPROVED` comment from Griff.
+      - `codex-desktop` appears in those manifests as a profile name but exists nowhere in the policy or the routing code.
+      - The CLI was upgraded to 0.180.0 on 2026-12-23. `codex debug models` now lists `gpt-6.3-astra` ("Our most capable and intuitive model", default medium) and `gpt-6.2-sol` ("Fast, go-to model for coding and everyday work", default low). 0.180.0 marks `-c/--config` deprecated and adds `--effort <LEVEL>`; `gpt-6.3-astra` adds an effort level `persistent`.
+
+      ## Evidence (OpenAI, read 2026-12-23)
+      - Model selection guide: "For most API workflows, start with GPT-6.2 Sol at medium reasoning effort." "Use GPT-6 Luna for small, repeatable tasks." https://developers.openai.com/api/docs/guides/model-selection
+      - Latest model guide: "GPT-6.3 Astra is our flagship model for coding, visual design, and professional work." https://developers.openai.com/api/docs/guides/latest-model
+      - Usage article: "Astra at Light effort (Low in the Codex CLI) can outperform Sol at High effort." Astra uses plan allowance several times faster than Sol. https://help.openai.com/en/articles/20001516-managing-usage-with-gpt-6-astra-in-chatgpt-and-codex
+
+      ## Routing (policy 4.0.0)
+      | Tier | Profile | Model | Effort | Lane tiers | Use |
+      |---|---|---|---|---|---|
+      | Hardest | `codex-astra-medium` | `gpt-6.3-astra` | medium | T1, T2 | Hardest-problem lanes; complex or systemic recovery |
+      | Hardest | `codex-astra-low` | `gpt-6.3-astra` | low | T1, T2 | Bounded recovery |
+      | Hardest | `codex-astra-high` | `gpt-6.3-astra` | high | T1 | Enabled, requires Griff's verified approval |
+      | Substantial | `codex-sol-medium` | `gpt-6.2-sol` | medium | T1, T2 | Guarded T1; T2 spanning several files or packages |
+      | Substantial | `codex-sol-high` | `gpt-6.2-sol` | high | T1, T2 | Deep analysis or demanding verification |
+      | Routine | `codex-luna-medium` | `gpt-6-luna` | medium | T2 | Clear-scope T2 from a complete packet |
+      | Routine | `codex-luna-low` | `gpt-6-luna` | low | T2 | Narrow deterministic edit |
+
+      ## Acceptance Criteria
+      - AC1: each slug in the table passes a live `codex exec` smoke run on the signed-in account at low effort, and the proof records the CLI version, the exact command, the exit code and the model the run reported. A slug that fails is not added, and the failure is reported.
+      - AC2: `codex-model-routing.json` is version 4.0.0 with the table above, `verified_against` refreshed to the CLI version and date of AC1, and `reasoning_effort_catalog` matching `codex debug models` (including `persistent` for `gpt-6.3-astra`). `codex-terra-medium` and `codex-sol-max` keep their current state.
+      - AC3: `resolveModelProfile` resolves `codex-astra-low` and `codex-astra-medium` with no override and no approval. `codex-astra-high` resolves only with an approval that `verifyRoutingApproval` accepts; a caller-supplied `authorized_by` string still unlocks nothing. A disabled, unknown or tier-forbidden profile is still rejected, with no silent fallback.
+      - AC4: a Codex Desktop session is a recognised execution surface. When the observed model and effort equal an enabled profile permitted for the lane's tier, routing records that profile with `selected_by: three-brain`, keeps the observation and its `unverified-external-session` flag, and needs no override or approval comment. A mismatch, or an unavailable model or effort, still takes the manual-override path with a verified approval.
+      - AC5: `codex-exec.ts` passes effort with `--effort` instead of `-c model_reasoning_effort=...`, still passes `--model` explicitly, still re-validates `model_routing` against policy before invoking Codex, and never falls back silently. A test asserts the exact argument list.
+      - AC6: `model-routing.test.ts` covers each new profile by tier, Astra high without approval (rejected), Astra high with a verified approval (accepted), a desktop observation matching a profile (no override), a desktop observation mismatching (override required), and an unknown slug (rejected). Existing fixtures are updated only where the policy change requires it.
+      - AC7: the lane manifest shape does not change. AC4 uses the existing `model_routing` fields, and `docs/05_operations/LANE_MANIFEST_SPEC.md` is untouched (it carries a T1 floor).
+      - AC8: `pnpm test:ops` and `pnpm verify` pass.
+      - AC9: the proof records, for this lane itself, the model and effort of the implementation agent and of the independent reviewer, and that the reviewer is not the agent that implemented the change.
+
+      ## Must not change
+      - Rules 1 and 2: no Codex model, Astra included, touches domain, contracts, migrations, lifecycle or auth. A model profile grants no merge, scope or tier authority.
+      - `ROUTING_APPROVAL_REVIEWERS`, `verifyRoutingApproval`'s trust rules, the merge gate and its policy inputs.
+      - `.claude/commands/three-brain.md` and `dispatch.md` (WORK-2026122304 owns them).
+      - `scripts/ops/lane-start.ts`, `scripts/ops/workflow-hardening.test.ts` and `docs/05_operations/LANE_MANIFEST_SPEC.md`.
+      - `~/.codex/config.toml`, Codex authentication, runtime code, schema, workflows, branch protection.
+
+      ## File scope
+      - .ops/work/WORK-2026122305.md
+      - docs/05_operations/policies/codex-model-routing.json
+      - scripts/ops/model-routing.ts
+      - scripts/ops/model-routing.test.ts
+      - scripts/ops/codex-exec.ts
+      - scripts/ops/codex-exec.test.ts
+      - docs/06_status/proof/WORK-2026122305/**
+
+      ## Rollback
+      Revert the PR. There is no data, secret or deployment to restore. The upgraded CLI stays; policy 3.0.0 models remain in its catalog.
+    captured_at: 2026-12-24T03:09:33.422Z
+    description_sha256: abd774741c617a37dade4423c2064c51649b155bdc2d49cc4e50abb8ad530c02
+  contract_hash: 20fcdceeda29100b8eafd38d1c99618b72141a932ad061fb1a5861727e2aad25
