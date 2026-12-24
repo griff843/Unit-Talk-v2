@@ -19,14 +19,35 @@ This document is the canonical source for the Sonnet-5-era operating model: what
 ## 1. Roles
 
 - **PM (Griff):** defines outcome, constraints, forbidden actions, proof requirements, and gates. Reviews artifacts (Outcome Contracts, proof bundles, diffs) — not narrative summaries.
-- **Claude (Sonnet 5):** owns diagnosis, implementation strategy, lane decomposition, preflight, and dispatch recommendations. Orchestrates; does not self-certify Done.
+- **Claude:** owns diagnosis, implementation strategy, lane decomposition, preflight, and dispatch recommendations. Orchestrates; does not self-certify Done.
 - **Codex:** implements scoped code lanes, constrained by the existing T1/Tier C rules in `three-brain.md` (Rule 1, Rule 2 remain absolute — Codex never touches `packages/domain/`, `packages/contracts/`, migrations, lifecycle, or auth, regardless of tier). Which concrete Codex model and reasoning effort execute a lane is a separate, deterministic decision (`three-brain.md`'s Codex model-profile routing table, canonical policy `docs/05_operations/policies/codex-model-routing.json`) — it selects execution strength only and never changes the tier/scope/merge gates in this document.
-- **Opus 4.8:** reserved for Tier C / adversarial review only (Codex-diff critique on Tier C paths, per `three-brain.md`'s existing Codex-critique-model table). Not used for routine T1 planning.
-- **Fable 5:** removed from active routing. It is no longer a valid `model` value for any agent, skill, or planning subagent. Work that would previously have escalated to Fable 5 (novel architecture, constitutional scope, unresolved ambiguity) now escalates to Griff per Rule 9 (scope ambiguity / Tier C triggers) instead of routing to a different model.
+
+### Claude model routing
+
+**Source:** WORK-2026122304, approved by Griff on 2026-12-23. This supersedes the UTV2-1390 (#1135) removal of Fable and its limit of Opus to Tier C review. Model names are aliases, which follow the current model of each family.
+
+| Tier | Use | Model | Effort |
+|---|---|---|---|
+| Hardest | T1 planning on a hardest-problem lane | `fable` | high |
+| Hardest | Recovery planning after a failed lane or a rejected plan | `fable` | high |
+| Hardest | `pr-risk-reviewer` on a hardest-problem lane | `fable` | high |
+| Substantial | T1 planning, standard scope | `opus` | high |
+| Substantial | Implementation subagent for T1 and for T2 spanning several files or packages | `opus` | high |
+| Substantial | Critique of a Codex diff touching a Tier C path | `opus` | high |
+| Substantial | `pr-risk-reviewer` (other lanes), `proof-auditor`, `db-proof-reviewer` | `opus` | high |
+| Routine | Implementation subagent for clear-scope T2 and all T3 | `sonnet` | medium |
+| Routine | Critique of a Codex diff, standard T2 | `sonnet` | medium |
+| Routine | `runtime-verifier`, `codex-return-reviewer`, `ci-triage`, `lane-governor`, `lane-reconciler` | `sonnet` | medium |
+
+- `three-brain.md` defines a hardest-problem lane and returns the tier at routing. A cheaper model is never required to fail first.
+- Rule 9 is unchanged and takes precedence. Fable takes an ambiguous technical boundary only where Rule 9 does not apply.
+- Fable runs within existing included usage only. If it is unavailable there, the step runs on `opus` at `xhigh` and records the substitution. Nothing here enables paid overage.
+- `haiku` stays available for very light scouting and classification. It is not a routing tier.
+- A model tier grants no scope, tier or merge authority.
 
 ## 2. Outcome Contract — planning artifact only
 
-For every new T1 lane, the planning subagent (Sonnet 5, per `three-brain.md`) produces an Outcome Contract before implementation begins:
+For every new T1 lane, the planning subagent (model per §1) produces an Outcome Contract before implementation begins:
 
 - Issue
 - Objective

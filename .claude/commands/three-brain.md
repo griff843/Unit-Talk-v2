@@ -26,31 +26,68 @@ description: |
 
 ## Model selection for Claude lanes
 
-Three-brain returns both an executor and a **planning model** for T1 Claude lanes. The orchestrator session stays on its current model; the planning subagent spawned in Phase 4 of `/dispatch` uses the model below.
+Three-brain returns an executor and a **model tier**. The orchestrator session stays on its current model; the subagents spawned by `/dispatch` use the models below. Use the aliases (`fable`, `opus`, `sonnet`), never a pinned model ID. Full model policy: `docs/05_operations/OPERATING_MODEL_SONNET5.md` §1.
 
-### T1 planning subagents
+| Model tier | When | Claude model | Effort |
+|---|---|---|---|
+| `hardest` | A hardest-problem lane, as defined below | `fable` | high |
+| `substantial` | T1, and T2 spanning several files or packages | `opus` | high |
+| `routine` | Clear-scope T2, and all T3 | `sonnet` | medium |
 
-| Condition | Planning model | Rationale |
+The tier sets the planning and risk-review model. Implementation never runs on `fable`: see the implementation table.
+
+### Hardest-problem lane
+
+A lane is a hardest-problem lane when any one of these applies:
+
+- novel architecture or a new bounded context
+- constitutional or governance-rule scope
+- a change crossing more than one app or package boundary with a shared contract
+- an ambiguous technical boundary the packet could not resolve
+- recovery after a failed lane (a Rule 6 rescue of one bounded failure inside a running lane is not a failed lane)
+- Griff names Fable
+
+Decide this at three-brain routing. Never wait for a cheaper model to fail first.
+
+**Rule 9 takes precedence.** An ambiguity that is a Rule 9 stop still escalates to Griff, including two equally defensible interpretations where the choice affects behavior. Fable takes an ambiguous technical boundary only where Rule 9 does not apply. No model tier replaces the T1 plan or T1 merge gate.
+
+**Fable fallback:** if `fable` is unavailable within included usage, run the same step on `opus` at `xhigh` effort and record the substitution. Never enable paid overage.
+
+### Planning subagents
+
+| Condition | Planning model | Effort |
 |---|---|---|
-| T1, all scopes (standard and novel/constitutional/governance) | `sonnet` (Sonnet 5) | Adaptive thinking + improved agentic bench make Sonnet 5 sufficient for T1 planning across scope types |
-| T2 / T3 Claude | *(none — no planning subagent)* | Bounded work; orchestrator session handles directly |
+| T1 on a hardest-problem lane | `fable` | high |
+| Recovery planning after a failed lane or a rejected plan | `fable` | high |
+| T1, standard scope | `opus` | high |
+| Other T2 / T3 Claude | *(none: no planning subagent)* | |
 
-**Default:** `sonnet`. There is no escalation tier above Sonnet 5 for planning — genuinely novel-architecture, constitutional-scope, or ambiguous-boundary T1 work is a Rule 9 Griff-escalation trigger (scope ambiguity / Tier C), not a model-routing decision. Full model policy: `docs/05_operations/OPERATING_MODEL_SONNET5.md`.
+### Implementation subagents (Claude lanes)
 
-### Codex lane critique model
-
-When reviewing a Codex-returned diff (Phase 5 of `/dispatch`), the critique step must use the correct model tier — Sonnet misses subtle invariant violations on Tier C paths.
-
-| Codex diff touches | Critique model | Rationale |
+| Condition | Model | Effort |
 |---|---|---|
-| Any Tier C path (see Rule 2) | `opus` — spawn a dedicated critique subagent | Invariant violations in domain/contracts/migrations are not always syntactically visible |
-| Standard T2 path, no Tier C | Sonnet (orchestrator session) | Sonnet is sufficient for bounded scope review |
+| T1, and T2 spanning several files or packages | `opus` | high |
+| Clear-scope T2, and all T3 | `sonnet` | medium |
 
-Spawn the Opus critique subagent the same way as the planning subagent — block on result before applying tier label or requesting merge.
+A T2 hardest-problem lane is not clear-scope, so it is implemented on `opus`.
+
+### Review models
+
+When reviewing a Codex-returned diff (Phase 5 of `/dispatch`), the critique step must use the correct model tier, because invariant violations on Tier C paths are not always syntactically visible.
+
+| Review | Model | Effort |
+|---|---|---|
+| Critique of a Codex diff touching any Tier C path (see Rule 2): dedicated critique subagent | `opus` | high |
+| Critique of a Codex diff, standard T2, no Tier C | `sonnet` | medium |
+| `pr-risk-reviewer` on a hardest-problem lane | `fable` | high |
+| `pr-risk-reviewer` on other lanes, `proof-auditor`, `db-proof-reviewer` | `opus` | high |
+| `runtime-verifier`, `codex-return-reviewer`, `ci-triage`, `lane-governor`, `lane-reconciler` | `sonnet` | medium |
+
+Block on the critique result before applying a tier label or requesting merge. The agent files in `.claude/agents/` carry the default model and effort; pass `model` and `effort` on the call where this table differs from the file.
 
 ### Optional assistance for reads and summaries
 
-Handle small file reads, log filtering, and status summaries directly. Delegate substantial independent analysis when it saves time or separates necessary review from implementation. Give a helper only relevant context and a bounded deliverable. Use supported model profiles under current policy; do not infer quality from historical model claims.
+Handle small file reads, log filtering, and status summaries directly. Delegate substantial independent analysis when it saves time or separates necessary review from implementation. Give a helper only relevant context and a bounded deliverable. Use supported model profiles under current policy; do not infer quality from historical model claims. `haiku` is available for very light scouting and classification. It is not a routing tier.
 
 ---
 
@@ -236,25 +273,23 @@ inputs (lane tier, package/file count touched, rescue status, verification stren
 
 | Condition (first match wins) | Profile |
 |---|---|
-| Ambiguous cross-system architecture, rescue after `codex-sol-high` failed, or explicit Griff authorization | `codex-astra-medium` — **mechanically unavailable**, see below |
-| Failure-rescue lane (Rule 6), deep analysis after `codex-sol-medium` failed, or unusually demanding verification | `codex-sol-high` |
-| Complex T2 spanning several files/packages, root-cause investigation, bounded T1 already permitted under Rule 1's guardrails, or governance-tool implementation after architecture approval | `codex-sol-medium` |
-| Normal clear-scope T2 with deterministic acceptance criteria, no Tier C path, no scope ambiguity, no repeated failure | `codex-luna-medium` |
+| Griff's verified approval for this lane names it. Never select it otherwise | `codex-astra-high` |
+| Bounded recovery, such as a Rule 6 rescue: the failing test, command or edit is known, and so are the files involved | `codex-astra-low` |
+| Hardest-problem lane (defined above), or complex or systemic recovery: a failed lane, an unknown root cause, or a failure spanning several files or packages | `codex-astra-medium` |
+| Deep analysis or unusually demanding verification | `codex-sol-high` |
+| T2 spanning several files or packages, root-cause investigation, bounded T1 already permitted under Rule 1's guardrails, or governance-tool implementation after architecture approval | `codex-sol-medium` |
+| Normal clear-scope T2 with deterministic acceptance criteria, no Tier C path, no scope ambiguity | `codex-luna-medium` |
 | Narrow deterministic T2 edit with straightforward verification | `codex-luna-low` |
 
-**`codex-astra-medium` is mechanically unavailable** (`enabled: false` in policy, and
-`scripts/ops/model-routing.ts#resolveModelProfile` unconditionally rejects any
-`requires_pm_authorization: true` profile regardless of any caller-supplied override). A
-caller-supplied `authorized_by`/`reason` string is self-asserted, not proof of PM
-authorization — the same self-certification loophole UTV2-1521 already closed for
-file-scope overrides. There is currently no way to route to `codex-astra-medium`; re-enabling
-it requires a trusted external authorization mechanism (e.g. an authenticated PR-comment
-scheme mirroring `docs/05_operations/schemas/scope-override-v1.md`, verified against
-CODEOWNERS) landing in a follow-up governance lane. Do not route to it, and do not add an
-override-based unlock without that mechanism shipping first. A model-profile selection
-never grants merge, scope, or tier authority by itself; it only determines which Codex
-model/effort executes a lane whose executor and tier gates have already been satisfied
-through the rules above.
+Choose the profile the problem needs at routing. No profile requires a cheaper profile to
+fail first. A caller-supplied `authorized_by`/`reason` string is self-asserted and is never
+proof of Griff's approval. A model-profile selection never grants merge, scope, or tier
+authority by itself; it only determines which Codex model/effort executes a lane whose
+executor and tier gates have already been satisfied through the rules above. Rules 1, 2
+and 9 apply to every profile.
+
+The policy file decides which profiles are enabled. If `ops:lane-start` rejects the selected
+profile, stop and report it. Do not switch to a cheaper profile to get past the check.
 
 Pass the resolved profile to lane-start explicitly (Codex lanes only):
 
@@ -267,14 +302,14 @@ pnpm ops:lane-start UTV2-{number} --tier T2 --branch codex/utv2-{number}-slug \
 `ops:lane-start` validates the profile against policy (enabled, permitted for this tier)
 and persists the resolved decision — concrete model, reasoning effort, and policy
 version — into the lane manifest's `model_routing` block. It rejects the lane if the
-profile is missing, unknown, disabled, not permitted for the tier, or requires PM
-authorization (no override flag exists to bypass this). **Claude lanes must never
+profile is missing, unknown, disabled, not permitted for the tier, or requires Griff's
+approval and none is verified (no override flag exists to bypass this). **Claude lanes must never
 receive `--model-profile`** —
 `ops:lane-start` rejects it if supplied for a non-Codex executor.
 
 `scripts/ops/codex-exec.ts` re-validates the manifest's `model_routing` against current
 policy immediately before invoking `codex exec`, and passes the model and reasoning effort
-explicitly (`--model`, `-c model_reasoning_effort=...`) — it never relies on the Codex
+explicitly — it never relies on the Codex
 CLI's own default and never falls back silently. Lane manifests created before this policy
 shipped simply have no `model_routing` block; `codex-exec.ts` resolves the documented
 legacy default (`codex-luna-medium`) for those, with a visible warning, and records that
@@ -290,11 +325,19 @@ must be one of the lane-start executor values:
 
 ```
 executor: claude | codex-cli | codex-cloud
+model_tier: hardest | substantial | routine
 model_profile: <profile-name> | null
 announce: true | false
 escalate_to_griff: true | false
 reason: <one line>
 ```
+
+`model_tier` is required for every implementation lane, chosen per "Model selection for
+Claude lanes" above. When the tier is `hardest`, name the matching condition in `reason`.
+For a Codex lane it matches the profile: astra profiles are `hardest`, sol profiles
+`substantial`, luna profiles `routine`.
+A bounded recovery on `codex-astra-low` is `hardest` by profile only. It is not a
+hardest-problem lane and gets no Fable planning or review.
 
 `model_profile` is required (non-null) whenever `executor` is `codex-cli` or
 `codex-cloud`, chosen per the routing table above. It must be `null` (or omitted) for
@@ -308,12 +351,13 @@ creating a malformed lane manifest.
 Examples:
 
 ```
-executor: codex-cli model_profile: codex-luna-medium  announce: false  escalate: false  reason: T2 clear-scope, health OK
-executor: claude   model_profile: null              announce: false  escalate: true   reason: T1 — Tier C, PM plan required
-executor: claude   model_profile: null              announce: false  escalate: false  reason: Codex unavailable, fallback
-executor: codex-cli model_profile: codex-sol-high     announce: true   escalate: false  reason: failure rescue — 2× same test
-executor: claude   model_profile: null              announce: false  escalate: false  reason: action: explore-scan — broad codebase scan before routing
-executor: claude   model_profile: null              announce: true   escalate: false  reason: action: qa-agent — surface regression verification required
+executor: codex-cli model_tier: routine      model_profile: codex-luna-medium  announce: false  escalate: false  reason: T2 clear-scope, health OK
+executor: claude    model_tier: substantial  model_profile: null               announce: false  escalate: true   reason: T1 — Tier C, PM plan required
+executor: claude    model_tier: hardest      model_profile: null               announce: false  escalate: true   reason: T1 — new bounded context, PM plan required
+executor: claude    model_tier: routine      model_profile: null               announce: false  escalate: false  reason: Codex unavailable, fallback
+executor: codex-cli model_tier: hardest      model_profile: codex-astra-low    announce: true   escalate: false  reason: failure rescue — 2× same test, bounded recovery
+executor: claude    model_tier: routine      model_profile: null               announce: false  escalate: false  reason: action: explore-scan — broad codebase scan before routing
+executor: claude    model_tier: routine      model_profile: null               announce: true   escalate: false  reason: action: qa-agent — surface regression verification required
 ```
 
 ---

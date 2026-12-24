@@ -218,13 +218,20 @@ For each validated target:
 
 **T1 lanes — mandatory planning phase before execution:**
 
-Spawn a planning subagent before touching any code. Use `model: "sonnet"` (Sonnet 5) for all T1 work — standard and novel/constitutional/governance scope alike. There is no higher planning-model tier: genuinely novel architecture, constitutional scope, or unresolved scope ambiguity is a Rule 9 Griff-escalation trigger, not a model-routing decision. Full policy: `docs/05_operations/OPERATING_MODEL_SONNET5.md`.
+Spawn a planning subagent before touching any code. `/three-brain` returns `model_tier`, and its "Model selection for Claude lanes" tables are the authority for every model and effort in this file:
+
+- **Planning:** `fable` on a hardest-problem lane (`model_tier: hardest`), and for recovery planning after a failed lane or a rejected plan. `opus` for standard T1 scope. Effort is `high` for both.
+- **Implementation:** `opus` at `high` for T1 and for T2 spanning several files or packages. `sonnet` at `medium` for clear-scope T2 and all T3.
+- **Fable fallback:** if `fable` is unavailable within included usage, run that step on `opus` at `xhigh` and record the substitution. Never enable paid overage.
+
+No model tier replaces a Rule 9 stop: those still go to Griff. Full policy: `docs/05_operations/OPERATING_MODEL_SONNET5.md` §1.
 
 The plan this subagent produces is an **Outcome Contract** — a planning artifact only. It does not replace the lane manifest, `file_scope_lock`, `expected_proof_paths`, R-level checks, or PM merge gates. Its "Scope" and proof-relevant sections must generate-or-match the lane manifest's `file_scope_lock`/`expected_proof_paths` at lane-start time. Any divergence discovered later (e.g. the PR touches files outside the declared scope) is itself a Rule 9 escalation trigger — do not silently patch the manifest and continue.
 
 ```typescript
 Agent({
-  model: "sonnet",
+  model: modelTier === "hardest" || isRecoveryPlan ? "fable" : "opus",
+  effort: "high",  // "xhigh" when opus substitutes for an unavailable fable
   description: `T1 planning: ${issue_id}`,
   prompt: `You are planning a T1 lane before implementation begins. Do not write code.
 
@@ -274,9 +281,11 @@ For a `WORK-` order, give Griff the Outcome Contract in the session and do not p
 ```
 mcp__claude_ai_Linear__save_comment({
   issueId: "<issue_id>",
-  body: "## T1 Outcome Contract — awaiting PM approval\n\n<paste full Outcome Contract here>\n\n---\nPlanning model: sonnet\nStatus: awaiting Griff review before implementation begins."
+  body: `## T1 Outcome Contract — awaiting PM approval\n\n<paste full Outcome Contract here>\n\n---\nPlanning model: ${planning_model_used} (effort ${planning_effort_used})\nStatus: awaiting Griff review before implementation begins.`
 })
 ```
+Every Outcome Contract ends with that footer, in the session too. Record the model and effort that actually ran, and name any Fable substitution.
+
 Do not begin implementation until Griff approves — either in-session or, for a legacy issue only, via a Linear reply/label change.
 
 **Execution — background subagent, orchestrator stays control-plane:**
@@ -284,8 +293,14 @@ Do not begin implementation until Griff approves — either in-session or, for a
 Every Claude lane (T1 after plan approval, T2, T3) implements via a background `Agent` call in the worktree `ops:lane-start` already created — the same pattern already used for Codex. The orchestrator session never edits lane implementation files, never runs `pnpm verify`/tests for the lane, and never pushes lane commits directly; it dispatches, waits for the completion notification, then reviews/merges/closes exactly like a returned Codex PR (Phase 5).
 
 ```typescript
+// opus: T1, and T2 spanning several files or packages. sonnet: clear-scope T2, and all T3.
+const implementation = tier === "T3" || modelTier === "routine"
+  ? { model: "sonnet", effort: "medium" }
+  : { model: "opus", effort: "high" };
+
 Agent({
-  model: "sonnet",
+  model: implementation.model,
+  effort: implementation.effort,
   description: `Claude lane: ${issue_id}`,
   prompt: `Implement ${issue_id} in the pre-created lane worktree at ${worktree_path}. This worktree already exists — cd into that exact path and work there; do not create a new worktree or touch the main checkout.
 
@@ -301,7 +316,7 @@ Do, in order:
 2. Run \`pnpm verify\` — must exit 0. Fix and re-run if it fails.
 3. Run \`tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD\`; generate any artifacts it flags as missing.
 ${tier === 'T1' ? "4. Run `pnpm test:db` and include the last 30 lines of output in the PR body under \"## Live-DB proof\" — a T1 PR must not open without this.\n" : ''}5. Commit with message format \`fix|feat|chore(scope): ${issue_id} description\`.
-6. Push the branch and open the PR via \`gh pr create\`. Body must include \`## R-level compliance\` (paste the PASS output). Body or title must contain the work ID \`${issue_id}\`; a \`Closes\` marker before it is an optional legacy alias.
+6. Push the branch and open the PR via \`gh pr create\`. Body must include \`## R-level compliance\` (paste the PASS output). Body or title must contain the work ID \`${issue_id}\`; a \`Closes\` marker before it is an optional legacy alias. Body must also include the line \`Model routing: implementation <model> (effort <effort>)\` with what actually ran; this run was requested as ${implementation.model} at ${implementation.effort}.
 7. Post an EXECUTOR_RESULT comment on the PR (schema: executor-result/v1) referencing the exact current head SHA and the proof artifact path.
 
 Return the PR URL and final head SHA as the last line of your output — the orchestrator reads this to start Phase 5 review.`
@@ -310,7 +325,7 @@ Return the PR URL and final head SHA as the last line of your output — the orc
 
 Multiple Claude lanes may be dispatched this way concurrently — one `Agent` call per lane, up to the Claude executor slots `ops:execution-state` reports. Each must already have a distinct worktree path and a disjoint `file_scope_lock` (Phase 3's parallel dispatch guard is unconditional, not just for Codex). This is what produces overlapping execution windows across lanes; the orchestrator's own timeline is just dispatch calls plus completion notifications, not lane implementation work.
 
-**T2/T3 Claude lanes:** No planning subagent — go straight to the background execution step above.
+**T2/T3 Claude lanes:** No planning subagent — go straight to the background execution step above. The one exception is recovery planning after a failed lane, which runs on `fable` first.
 
 The background agent's own instructions (steps 1–7 above) cover what used to be the separate "before opening PR" batch sequence for Claude lanes — `pnpm verify`, R-level check plus any flagged artifacts, `pnpm test:db` for T1, `gh pr create`, and the executor-result comment. Tier label is auto-applied by `ops:lane-finalize` — no manual `gh pr edit --add-label` needed; verify CI picks up the label before merge.
 
@@ -353,6 +368,7 @@ Claude lanes are no longer single-threaded. Both executors run their implementat
 ```typescript
 Agent({
   model: touchesTierC ? "opus" : "sonnet",  // tier C paths → opus critique
+  effort: touchesTierC ? "high" : "medium",
   subagent_type: "codex-return-reviewer",
   description: `Lane return review: ${issue_id}`,
   prompt: `Review the returned diff for ${issue_id} (executor: ${executor}).
@@ -370,7 +386,19 @@ Return: APPROVE or REJECT with findings.`
 })
 ```
 
-**Tier C detection:** Before spawning, check the PR diff with `gh pr diff --name-only <pr>`. If output contains any Tier C path, use `model: "opus"`. Otherwise `model: "sonnet"`.
+**Tier C detection:** Before spawning, check the PR diff with `gh pr diff --name-only <pr>`. If output contains any Tier C path, use `model: "opus"` with `effort: "high"`. Otherwise `model: "sonnet"` with `effort: "medium"`.
+
+**Hardest-problem lanes:** also spawn `pr-risk-reviewer` on `fable`, and read its result before step 5. On other lanes this review is optional: omit `model` and `effort`, and the agent file supplies `opus` at `high`. It is advisory on every lane.
+
+```typescript
+Agent({
+  model: "fable",  // hardest-problem lanes only; opus at xhigh if fable is unavailable
+  effort: "high",
+  subagent_type: "pr-risk-reviewer",
+  description: `PR risk review: ${issue_id}`,
+  prompt: `Score merge risk for ${pr_url} (${issue_id}, ${tier}). Return RISK: LOW, MEDIUM or HIGH with specific reasons.`
+})
+```
 
 5. On APPROVE (and, for T1, after PM_VERDICT): `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`, then acquire the closeout mutex and close: `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close` → `pnpm ops:lane-close UTV2-###`. **Merge and close stay fully serialized through the merge mutex regardless of how many lanes finished implementation concurrently** — if two lanes both want to merge around the same time, queue the second: wait for the first's `ops:lane-close` to exit before acquiring the mutex for the next. Concurrent execution windows are fine; concurrent merge/close attempts are not.
 6. If abandoning an active lane before work begins, release the lease explicitly:
