@@ -20,10 +20,13 @@ status in the same row, at `metadata.availability`. The parallel `teams`, `playe
 
 Two things to know before writing to these rows:
 
-- `upsertManyByExternalId` **replaces** metadata, except headshot and logo. The plan therefore
-  carries the whole stored metadata. The ordinary ingest cycle does not, so it erases
-  `metadata.availability` for each player it sees. The live test
-  keeps this case, marked `todo` until WORK-2026122402 lands.
+- `upsertManyByExternalId` **replaces** metadata, except headshot and logo, so the plan carries the
+  whole stored metadata. The ordinary ingest cycle does not. For each player in a game it erases
+  `metadata.availability`, `position` and `jersey_number`, and it erases `team_external_id` when the
+  game feed names no team. A player known only from odds also gets a name made from the provider id.
+  The live test keeps one case per rule, marked `todo` until the ingest repair lands.
+- Player search matches sport and `participant_type = 'player'` with a null `proofIssue`. The team is
+  looked up by sport, `participant_type = 'team'` and `external_id`.
 - A stored team link only says what was last observed. It is not proof of a current roster.
 
 ## Use

@@ -18,6 +18,7 @@ import {
   DatabaseParticipantRepository,
   DatabaseReferenceDataRepository,
 } from '../../../packages/db/src/runtime-repositories.js';
+import { resolveSgoEntities } from '../../../apps/ingestor/src/entity-resolver.js';
 import { planReferenceCatalog } from './planner.js';
 import type { CatalogBaseline, ProviderPlayer, ProviderSnapshot } from './types.js';
 
@@ -178,20 +179,80 @@ test('the plan reaches the Smart Form read path, keeps ids and metadata, and rep
   assert.equal(psql('-c', 'SELECT (SELECT count(*) FROM public.teams) + (SELECT count(*) FROM public.players) + (SELECT count(*) FROM public.player_team_assignments)').trim(), '0');
 });
 
-// Expected to fail until WORK-2026122402 lands; remove `todo` then.
-test('REGRESSION: an ordinary ingest upsert keeps stored injury status', { skip, todo: 'needs WORK-2026122402' }, async () => {
+/**
+ * What an ordinary game ingest may do to a stored player, field by field, through the real
+ * resolver. A null from the resolver means the game feed did not say, not that the value is gone.
+ * Expected to fail until the ingest repair lands; remove each `todo` then.
+ */
+const stored = {
+  headshot_url: 'https://example.test/p.png', position: 'G', jersey_number: '7',
+  team_external_id: 'BOSTON_CELTICS_NBA', availability: { status: 'out' },
+};
+const REPAIR = 'needs the ingest repair (WORK-2026122402)';
+
+async function ingestStoredPlayer(id: string, game: { teamId: string | null } | 'odds-only') {
+  const connection = { url: URL_, key: process.env.SUPABASE_SERVICE_ROLE_KEY ?? '', role: 'service_role' as const };
+  const participants = new DatabaseParticipantRepository(connection);
+  const displayName = `Test Refresh ${id}`;
+  const before = await participants.upsertByExternalId({
+    externalId: id, displayName, participantType: 'player', sport: 'NBA', league: 'NBA', metadata: stored,
+  });
+  await resolveSgoEntities(
+    [{
+      providerEventId: `event-${id}`, leagueKey: 'NBA', sportKey: 'BASKETBALL', eventName: 'A vs B',
+      startsAt: '2026-12-24T23:00:00.000Z', status: null, venue: null, broadcast: null,
+      teams: { home: null, away: null },
+      players: game === 'odds-only' ? [] : [{ playerId: id, teamId: game.teamId, displayName, firstName: null, lastName: null }],
+      providerParticipantIds: [id],
+    }],
+    {
+      participants,
+      events: { upsertByExternalId: async () => ({ id: 'event' }) },
+      eventParticipants: { upsertMany: async () => [] },
+    } as unknown as Parameters<typeof resolveSgoEntities>[1],
+  );
+  const after = await participants.findByExternalId(id);
+  assert.ok(after);
+  assert.equal(after.id, before.id);
+  const found = await new DatabaseReferenceDataRepository(connection).searchPlayers('NBA', after.display_name, 50);
+  const teamId = found.find((row) => row.participantId === before.id)?.teamId ?? null;
+  const team = teamId ? (await participants.findById(teamId))?.external_id : null;
+  return { metadata: after.metadata as Record<string, unknown>, displayName: after.display_name, before: displayName, team };
+}
+
+test('REGRESSION: a game that names no team for a player keeps every stored detail and the team link', { skip, todo: REPAIR }, async () => {
+  for (const [id, game] of [['T_noteam_1_NBA', { teamId: null }], ['T_oddsonly_1_NBA', 'odds-only']] as const) {
+    const result = await ingestStoredPlayer(id, game);
+    assert.equal(result.team, 'BOSTON_CELTICS_NBA', `${id}: Smart Form still finds the team`);
+    for (const [field, value] of Object.entries(stored)) assert.deepEqual(result.metadata[field], value, `${id} ${field}`);
+  }
+});
+
+test('REGRESSION: a player known only from odds keeps the stored name', { skip, todo: 'not covered by WORK-2026122402' }, async () => {
+  const result = await ingestStoredPlayer('T_name_1_NBA', 'odds-only');
+  assert.equal(result.displayName, result.before);
+});
+
+test('REGRESSION: a transfer seen in a game moves the team and keeps headshot, position and injury status', { skip, todo: REPAIR }, async () => {
+  const result = await ingestStoredPlayer('T_moved_1_NBA', { teamId: 'MIAMI_HEAT_NBA' });
+  assert.equal(result.metadata.team_external_id, 'MIAMI_HEAT_NBA');
+  assert.equal(result.team, 'MIAMI_HEAT_NBA');
+  for (const field of ['headshot_url', 'position', 'availability'] as const) assert.deepEqual(result.metadata[field], stored[field], field);
+  // jersey_number is left open: the old number belongs to the old team.
+});
+
+test('an explicit change to any field is saved, including clearing a jersey number', { skip }, async () => {
   const participants = new DatabaseParticipantRepository({
     url: URL_, key: process.env.SUPABASE_SERVICE_ROLE_KEY ?? '', role: 'service_role' as const,
   });
-  const base = { externalId: 'T_replace_1_NBA', displayName: 'Test Replace', participantType: 'player' as const, sport: 'NBA', league: 'NBA' };
-  const row = await participants.upsertByExternalId({ ...base, metadata: { team_external_id: 'BOSTON_CELTICS_NBA' } });
-  await participants.updateMetadata(row.id, { availability: { status: 'out' } });
-  // What resolveSgoEntities sends for every player in every game.
-  const after = await participants.upsertByExternalId({
-    ...base,
-    metadata: { headshot_url: null, position: null, jersey_number: null, team_external_id: 'BOSTON_CELTICS_NBA' },
-  });
-  assert.deepEqual((after.metadata as Record<string, unknown>).availability, { status: 'out' });
+  const base = { externalId: 'T_explicit_1_NBA', displayName: 'Test Explicit', participantType: 'player' as const, sport: 'NBA', league: 'NBA' };
+  await participants.upsertByExternalId({ ...base, metadata: stored });
+  const changed = {
+    headshot_url: 'https://example.test/new.png', position: 'F', jersey_number: null,
+    team_external_id: 'MIAMI_HEAT_NBA', availability: { status: 'active' },
+  };
+  const after = await participants.upsertByExternalId({ ...base, metadata: changed });
+  assert.deepEqual(after.metadata, changed);
 });
 
 function emptySnapshot(): ProviderSnapshot {
