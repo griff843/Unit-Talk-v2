@@ -272,6 +272,44 @@ test('validateAgent: the pinned model IDs accepted before the aliases are still 
   }
 });
 
+test('VALID_MODELS is exactly the four aliases and the five pinned IDs', () => {
+  assert.deepStrictEqual([...VALID_MODELS], [
+    'fable',
+    'opus',
+    'sonnet',
+    'haiku',
+    'claude-sonnet-5',
+    'claude-sonnet-4-6',
+    'claude-opus-4-8',
+    'claude-opus-4-7',
+    'claude-haiku-4-5-20251001',
+  ]);
+});
+
+// The second description holds an unquoted colon, which is invalid YAML even without a repeat.
+for (const description of ['Test agent.', 'Returns RISK: LOW or HIGH.']) {
+  for (const [key, fields] of [
+    ['model', 'model: inherit\nmodel: opus'],
+    ['model', '"model": inherit\nmodel: opus'],
+    ['effort', 'model: opus\neffort: ultra\neffort: high'],
+  ] as const) {
+    test(`validateAgent A9: duplicate ${key} is rejected (${JSON.stringify(fields)}, "${description}")`, () => {
+      const content = agentWith(fields).replace('Test agent.', description);
+      const result = validateAgent('/path/to/test-agent.md', content);
+      assert.strictEqual(result.valid, false);
+      assert.deepStrictEqual(
+        result.failures.filter((f) => f.code === 'A9').map((f) => f.message),
+        [`Duplicate field: ${key} must be declared once`],
+      );
+    });
+  }
+}
+
+test('validateAgent: a model line in the body is not a duplicate', () => {
+  const content = `${agentWith('model: opus\neffort: high')}\n\nmodel: inherit\neffort: ultra\n`;
+  assert.deepStrictEqual(validateAgent('/path/to/test-agent.md', content).failures, []);
+});
+
 test('validateAgent: effort accepts exactly low, medium, high, xhigh and max', () => {
   assert.deepStrictEqual([...VALID_EFFORTS], ['low', 'medium', 'high', 'xhigh', 'max']);
   for (const effort of VALID_EFFORTS) {

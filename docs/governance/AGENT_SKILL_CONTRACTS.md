@@ -55,6 +55,7 @@ type AgentEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 | A6 | `tools` is missing or an empty array |
 | A7 | A governance agent uses a mutating tool (Edit, Write, Agent) |
 | A8 | `effort` is present but is not one of the `AgentEffort` values above |
+| A9 | `model` or `effort` is declared more than once |
 
 ### Authority boundary
 

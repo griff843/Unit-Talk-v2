@@ -123,6 +123,16 @@ function parseFrontmatterFallback(block: string): Record<string, unknown> {
   return result;
 }
 
+/**
+ * A repeated key makes the YAML parser throw, and the fallback parser then keeps the last
+ * value. Count the keys in the raw block so a repeat fails whichever parser ran.
+ */
+function duplicateKeys(content: string, keys: readonly string[]): string[] {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1] ?? '';
+  const found = block.split(/\r?\n/).map((line) => /^(["']?)([\w-]+)\1\s*:/.exec(line)?.[2]);
+  return keys.filter((key) => found.filter((name) => name === key).length > 1);
+}
+
 export function validateAgent(filePath: string, content: string): AgentValidationResult {
   const frontmatter = parseFrontmatter(content);
   const failures: ValidationFailure[] = [];
@@ -171,6 +181,10 @@ export function validateAgent(filePath: string, content: string): AgentValidatio
         });
       }
     }
+  }
+
+  for (const key of duplicateKeys(content, ['model', 'effort'])) {
+    failures.push({ code: 'A9', message: `Duplicate field: ${key} must be declared once` });
   }
 
   // `effort` is optional, but an empty value is an error rather than an omission.
