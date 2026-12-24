@@ -84,6 +84,8 @@ pnpm verify, exit 1. `pnpm verify` is `verify:static && test:live-db`. The stati
 tests 9983  pass 9963  fail 0  cancelled 0  skipped 19  todo 1
 ```
 
+`pnpm lint`, `pnpm type-check`, `pnpm build` and `pnpm test` ran inside that phase, on the same commit. Each exited 0: the phase is one && chain and it reached its last step.
+
 The live phase then stopped before any database access:
 
 ```
