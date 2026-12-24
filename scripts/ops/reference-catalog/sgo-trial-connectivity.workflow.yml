@@ -1,0 +1,40 @@
+# PROPOSED. Not active: a workflow only runs from .github/workflows on main.
+# On admission, move this file to .github/workflows/sgo-trial-connectivity.yml unchanged.
+name: SGO trial connectivity (one time)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "run-the-one-time-sgo-check". It can run once, ever.'
+        required: true
+        type: string
+
+permissions: {}
+
+# Never cancelled: a cancelled run could have spent its request already.
+concurrency:
+  group: sgo-trial-connectivity
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # Reviewed main only. The environment's own branch rule says the same.
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'run-the-one-time-sgo-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: sgo-trial
+    permissions:
+      # To create refs/sgo-proof/claim-1 and outcome-1. No code branch is pushed.
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # No install step: the script uses Node alone, so no dependency can see the key.
+      - name: Check account usage once, then leagues once
+        env:
+          SGO_PROOF_ROUTE: hosted
+          SGO_TRIAL_API_KEY: ${{ secrets.SGO_TRIAL_API_KEY }}
+        run: node scripts/ops/reference-catalog/connectivity-proof.mjs

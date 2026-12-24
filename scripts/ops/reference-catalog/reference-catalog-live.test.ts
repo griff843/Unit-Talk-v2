@@ -9,64 +9,24 @@
  *   player_team_assignments, teams and players are not read here, and stay empty.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import {
   DatabaseParticipantRepository,
   DatabaseReferenceDataRepository,
 } from '../../../packages/db/src/runtime-repositories.js';
 import { resolveSgoEntities } from '../../../apps/ingestor/src/entity-resolver.js';
+import { openDisposableDatabase, seedGovernedTeams } from './disposable-db.js';
 import { planReferenceCatalog } from './planner.js';
-import type { CatalogBaseline, ProviderPlayer, ProviderSnapshot } from './types.js';
+import type { ProviderPlayer, ProviderSnapshot } from './types.js';
 
-const PG = process.env.REFERENCE_CATALOG_TEST_PG ?? '';
-const URL_ = process.env.SUPABASE_URL ?? '';
-const loopback = (value: string) => /^(https?|postgres(ql)?):\/\/([^@/]*@)?127\.0\.0\.1[:/]/.test(value);
-const skip = loopback(PG) && loopback(URL_) ? false : 'needs a disposable loopback database';
-const REPO = fileURLToPath(new URL('../../..', import.meta.url));
-const psql = (...args: string[]) =>
-  execFileSync('psql', [PG, '-XAtq', '-v', 'ON_ERROR_STOP=1', ...args], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-const readBaseline = () =>
-  JSON.parse(psql('-f', path.join(REPO, 'scripts/ops/reference-catalog/export-baseline.sql'))) as CatalogBaseline;
-
-/** The governed team seed and its re-key to SGO ids, taken from the archived migrations. */
-function seedGovernedTeams() {
-  const archive = path.join(REPO, 'supabase/migrations_archive');
-  const read = (name: string) => fs.readFileSync(path.join(archive, name), 'utf8');
-  const inserts = (sql: string, table: string) =>
-    (sql.match(new RegExp(`INSERT INTO public\\.${table} [\\s\\S]*?;`, 'g')) ?? []).join('\n');
-  const foundation = read('202603200008_reference_data_foundation.sql');
-  const rekey = fs.readdirSync(archive).find((name) => name.startsWith('202604230001_utv2_719')) as string;
-  const sports = inserts(foundation, 'sports').replace(/;$/, ' ON CONFLICT DO NOTHING;');
-  const file = path.join(fs.mkdtempSync('/tmp/reference-catalog-seed-'), 'seed.sql');
-  fs.writeFileSync(
-    file,
-    [
-      sports,
-      inserts(read('202604020001_canonical_reference_backbone.sql'), 'leagues'),
-      inserts(foundation, 'participants'),
-      read(rekey),
-    ].join('\n'),
-  );
-  psql('-f', file);
-}
+const skip = process.env.REFERENCE_CATALOG_TEST_PG && process.env.SUPABASE_URL ? false : 'needs a disposable loopback database';
 
 test('the plan reaches the Smart Form read path, keeps ids and metadata, and repeats cleanly', { skip }, async () => {
   // Shaped like production's aggregate: 1,497 linked players and 26 proof fixtures.
   const counts = { MLB: 951, NBA: 228, NHL: 318 } as const;
-  psql('-c', "DELETE FROM public.participants WHERE external_id LIKE 'T\\_%' OR metadata ? 'proofIssue' OR metadata ? 'reference_catalog'");
-  if (psql('-c', "SELECT count(*) FROM public.participants WHERE sport = 'NBA'").trim() === '0') seedGovernedTeams();
-  const connection = {
-    url: URL_,
-    key: process.env.SUPABASE_SERVICE_ROLE_KEY ?? '',
-    role: 'service_role' as const,
-  };
+  const db = openDisposableDatabase(process.env);
+  seedGovernedTeams(db);
+  const { connection, exportBaseline: readBaseline } = db;
   const participants = new DatabaseParticipantRepository(connection);
   const search = new DatabaseReferenceDataRepository(connection);
 
@@ -176,22 +136,21 @@ test('the plan reaches the Smart Form read path, keeps ids and metadata, and rep
   assert.ok(baseline.participants.every((row) => idOf.get(row.external_id) === row.id), 'no id changed or vanished');
   assert.equal(after.participants.length, baseline.participants.length + 1_760);
   assert.equal(planReferenceCatalog(after, snapshot).changes.length, 0, 'an identical second run changes nothing');
-  assert.equal(psql('-c', 'SELECT (SELECT count(*) FROM public.teams) + (SELECT count(*) FROM public.players) + (SELECT count(*) FROM public.player_team_assignments)').trim(), '0');
+  assert.equal(db.psql('SELECT (SELECT count(*) FROM public.teams) + (SELECT count(*) FROM public.players) + (SELECT count(*) FROM public.player_team_assignments)'), '0');
 });
 
 /**
  * What an ordinary game ingest may do to a stored player, field by field, through the real
  * resolver. A null from the resolver means the game feed did not say, not that the value is gone.
- * Expected to fail until the ingest repair lands; remove each `todo` then.
+ * Needs WORK-2026122402, which is applied on this branch.
  */
 const stored = {
   headshot_url: 'https://example.test/p.png', position: 'G', jersey_number: '7',
   team_external_id: 'BOSTON_CELTICS_NBA', availability: { status: 'out' },
 };
-const REPAIR = 'needs the ingest repair (WORK-2026122402)';
 
 async function ingestStoredPlayer(id: string, game: { teamId: string | null } | 'odds-only') {
-  const connection = { url: URL_, key: process.env.SUPABASE_SERVICE_ROLE_KEY ?? '', role: 'service_role' as const };
+  const { connection } = openDisposableDatabase(process.env);
   const participants = new DatabaseParticipantRepository(connection);
   const displayName = `Test Refresh ${id}`;
   const before = await participants.upsertByExternalId({
@@ -220,7 +179,7 @@ async function ingestStoredPlayer(id: string, game: { teamId: string | null } | 
   return { metadata: after.metadata as Record<string, unknown>, displayName: after.display_name, before: displayName, team };
 }
 
-test('REGRESSION: a game that names no team for a player keeps every stored detail and the team link', { skip, todo: REPAIR }, async () => {
+test('REGRESSION: a game that names no team for a player keeps every stored detail and the team link', { skip }, async () => {
   for (const [id, game] of [['T_noteam_1_NBA', { teamId: null }], ['T_oddsonly_1_NBA', 'odds-only']] as const) {
     const result = await ingestStoredPlayer(id, game);
     assert.equal(result.team, 'BOSTON_CELTICS_NBA', `${id}: Smart Form still finds the team`);
@@ -228,23 +187,21 @@ test('REGRESSION: a game that names no team for a player keeps every stored deta
   }
 });
 
-test('REGRESSION: a player known only from odds keeps the stored name', { skip, todo: 'not covered by WORK-2026122402' }, async () => {
+test('REGRESSION: a player known only from odds keeps the stored name', { skip, todo: 'needs WORK-2026122402 v5' }, async () => {
   const result = await ingestStoredPlayer('T_name_1_NBA', 'odds-only');
   assert.equal(result.displayName, result.before);
 });
 
-test('REGRESSION: a transfer seen in a game moves the team and keeps headshot, position and injury status', { skip, todo: REPAIR }, async () => {
+test('REGRESSION: a transfer seen in a game moves the team and keeps headshot, position and injury status, but not the old number', { skip }, async () => {
   const result = await ingestStoredPlayer('T_moved_1_NBA', { teamId: 'MIAMI_HEAT_NBA' });
   assert.equal(result.metadata.team_external_id, 'MIAMI_HEAT_NBA');
   assert.equal(result.team, 'MIAMI_HEAT_NBA');
   for (const field of ['headshot_url', 'position', 'availability'] as const) assert.deepEqual(result.metadata[field], stored[field], field);
-  // jersey_number is left open: the old number belongs to the old team.
+  assert.equal(result.metadata.jersey_number, null);
 });
 
 test('an explicit change to any field is saved, including clearing a jersey number', { skip }, async () => {
-  const participants = new DatabaseParticipantRepository({
-    url: URL_, key: process.env.SUPABASE_SERVICE_ROLE_KEY ?? '', role: 'service_role' as const,
-  });
+  const participants = new DatabaseParticipantRepository(openDisposableDatabase(process.env).connection);
   const base = { externalId: 'T_explicit_1_NBA', displayName: 'Test Explicit', participantType: 'player' as const, sport: 'NBA', league: 'NBA' };
   await participants.upsertByExternalId({ ...base, metadata: stored });
   const changed = {

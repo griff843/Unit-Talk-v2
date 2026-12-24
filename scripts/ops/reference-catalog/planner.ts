@@ -21,8 +21,9 @@ export interface PlannedChange {
   participantId: string | null;
   before: { teamExternalId: string | null } | null;
   /**
-   * The complete row for the existing participant upsert, which replaces metadata instead
-   * of merging it. Everything already stored is therefore carried here.
+   * For the existing participant upsert, which keeps the metadata keys it is not sent
+   * (WORK-2026122402). Only the keys this change owns are here, so a plan can never write
+   * back an old copy of an injury status or a headshot.
    */
   input: ParticipantUpsertInput;
 }
@@ -52,6 +53,8 @@ export interface LeagueCoverage {
 }
 
 export interface CatalogPlan {
+  /** Names exactly these changes. An import applies one reviewed plan id and nothing else. */
+  planId: string;
   baselineHash: string;
   snapshotHash: string;
   observedAt: string;
@@ -214,6 +217,7 @@ export function planReferenceCatalog(
       .sort((a, b) => a.playerID.localeCompare(b.playerID));
     const matched = matchPlayers(leaguePlayers, catalogPlayers, byExternalId, findings, note);
 
+    const leagueChanges: PlannedChange[] = [];
     const transferChanges: PlannedChange[] = [];
     const transferFindings: Finding[] = [];
     for (const player of leaguePlayers) {
@@ -236,7 +240,7 @@ export function planReferenceCatalog(
           continue;
         }
         row.newPlayers += 1;
-        changes.push({
+        leagueChanges.push({
           kind: 'new-player',
           sport,
           participantId: null,
@@ -248,7 +252,6 @@ export function planReferenceCatalog(
             sport,
             league: providerLeague,
             metadata: {
-              headshot_url: null,
               position: player.position,
               jersey_number: player.jerseyNumber,
               team_external_id: observed,
@@ -265,6 +268,14 @@ export function planReferenceCatalog(
         );
       }
       const stored = teamLink(existing);
+      const lastObserved = catalogBlock(existing)?.observed_at;
+      if (typeof lastObserved === 'string' && Date.parse(lastObserved) > Date.parse(snapshot.observedAt)) {
+        findings.conflicts.push(
+          note(player.playerID, existing.display_name, `the stored link was read ${lastObserved}, after this provider data`),
+        );
+        row.linksUnverified += 1;
+        continue;
+      }
       if (!observed) {
         findings.noProviderTeam.push(
           note(player.playerID, existing.display_name, `team ${player.teamID ?? 'none'} is not in the catalog; stored link ${stored ?? 'none'} stays`),
@@ -276,12 +287,11 @@ export function planReferenceCatalog(
         row.linksConfirmed += 1;
         const filled = fillDetails(existing, player);
         if (filled) {
-          changes.push(changeFor('detail-fill', existing, sport, stored, filled));
+          leagueChanges.push(changeFor('detail-fill', existing, sport, stored, filled));
         }
         continue;
       }
       const metadata = {
-        ...(existing.metadata ?? {}),
         position: player.position ?? existing.metadata?.position ?? null,
         // A number belongs to the old team, so an unknown one is cleared rather than kept.
         jersey_number: stored ? player.jerseyNumber : (player.jerseyNumber ?? existing.metadata?.jersey_number ?? null),
@@ -296,7 +306,7 @@ export function planReferenceCatalog(
         },
       };
       if (!stored) {
-        changes.push(changeFor('first-link', existing, sport, null, metadata));
+        leagueChanges.push(changeFor('first-link', existing, sport, null, metadata));
         continue;
       }
       row.transfers += 1;
@@ -304,7 +314,16 @@ export function planReferenceCatalog(
       transferChanges.push(changeFor('transfer', existing, sport, stored, metadata));
     }
     findings.transfers.push(...transferFindings);
-    if (
+    if (!allRostersRead) {
+      // Half a league can hide the other side of a move, and resuming a pull is cheap.
+      const count = leagueChanges.length + transferChanges.length;
+      if (count > 0) {
+        held.push({
+          transfers: transferFindings,
+          reason: `${sport}: ${rostersRead.length} of ${providerTeams.length} rosters were read, so ${count} changes wait for the rest`,
+        });
+      }
+    } else if (
       transferChanges.length > BULK_TRANSFER_LIMIT &&
       !options.approvedTransferSports?.includes(sport)
     ) {
@@ -313,8 +332,9 @@ export function planReferenceCatalog(
         reason: `${sport}: ${transferChanges.length} transfers is over ${BULK_TRANSFER_LIMIT}, so an operator must approve them`,
       });
     } else {
-      changes.push(...transferChanges);
+      leagueChanges.push(...transferChanges);
     }
+    if (allRostersRead) changes.push(...leagueChanges);
 
     const observedIds = new Set(
       [...matched.byProviderId.values()].flatMap((existing) => (existing ? [existing.id] : [])),
@@ -349,6 +369,7 @@ export function planReferenceCatalog(
     list.sort((a, b) => a.sport.localeCompare(b.sport) || a.key.localeCompare(b.key));
   }
   return {
+    planId: hashOf(changes),
     baselineHash: hashOf({ ...baseline, exportedAt: null }),
     snapshotHash: hashOf(snapshot),
     observedAt: snapshot.observedAt,
@@ -365,21 +386,21 @@ export function planReferenceCatalog(
 export function projectPlan(baseline: CatalogBaseline, plan: CatalogPlan): CatalogBaseline {
   const changed = new Map(plan.changes.map((change) => [change.input.externalId, change.input]));
   const known = new Set(baseline.participants.map((row) => row.external_id));
-  const toRow = (input: ParticipantUpsertInput, id: string): CatalogParticipant => ({
+  const toRow = (input: ParticipantUpsertInput, id: string, existing?: CatalogParticipant): CatalogParticipant => ({
     id,
     external_id: input.externalId,
     participant_type: input.participantType,
     sport: input.sport ?? null,
     league: input.league ?? null,
     display_name: input.displayName,
-    metadata: input.metadata,
+    metadata: { ...(existing?.metadata ?? {}), ...input.metadata },
   });
   return {
     ...baseline,
     participants: [
       ...baseline.participants.map((row) => {
         const input = row.external_id ? changed.get(row.external_id) : undefined;
-        return input ? toRow(input, row.id) : row;
+        return input ? toRow(input, row.id, row) : row;
       }),
       ...[...changed.values()]
         .filter((input) => !known.has(input.externalId))
@@ -540,7 +561,6 @@ function fillDetails(existing: CatalogParticipant, player: ProviderPlayer) {
   const jersey = metadata.jersey_number == null && player.jerseyNumber;
   if (!position && !jersey) return null;
   return {
-    ...metadata,
     ...(position ? { position } : {}),
     ...(jersey ? { jersey_number: jersey } : {}),
   };
@@ -557,8 +577,12 @@ function teamLink(row: CatalogParticipant): string | null {
 }
 
 function previousTeams(row: CatalogParticipant): unknown[] {
-  const block = row.metadata?.reference_catalog as { previous_teams?: unknown } | undefined;
-  return Array.isArray(block?.previous_teams) ? block.previous_teams : [];
+  const previous = catalogBlock(row)?.previous_teams;
+  return Array.isArray(previous) ? previous : [];
+}
+
+function catalogBlock(row: CatalogParticipant) {
+  return row.metadata?.reference_catalog as { previous_teams?: unknown; observed_at?: unknown } | null | undefined;
 }
 
 export function normalizeName(value: string): string {

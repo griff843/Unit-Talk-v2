@@ -97,9 +97,8 @@ test('confirmed, transferred, stale and new players are told apart, and ids neve
   assert.equal(transfer?.participantId, moves.id);
   assert.deepEqual(transfer?.before, { teamExternalId: HAWKS });
   assert.equal(transfer?.input.metadata.team_external_id, CELTICS);
-  // The upsert replaces metadata, so losing one of these here would erase it for real.
-  assert.deepEqual(transfer?.input.metadata.availability, { status: 'out' });
-  assert.equal(transfer?.input.metadata.headshot_url, 'https://example.test/a.png');
+  // The upsert keeps what it is not sent. Sending an old copy could undo a newer injury report.
+  assert.deepEqual(Object.keys(transfer?.input.metadata ?? {}).sort(), ['jersey_number', 'position', 'reference_catalog', 'team_external_id']);
   assert.deepEqual((transfer?.input.metadata.reference_catalog as { previous_teams: unknown }).previous_teams, [
     { team_external_id: HAWKS, replaced_at: '2026-12-24T12:00:00.000Z' },
   ]);

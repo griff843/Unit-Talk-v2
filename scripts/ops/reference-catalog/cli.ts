@@ -4,18 +4,25 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { resolveSgoUsagePolicy } from '../../../apps/ingestor/src/provider-ingestion-policy.js';
 import { SgoUsageBudget } from '../../../apps/ingestor/src/sgo-usage-budget.js';
+import { DatabaseParticipantRepository } from '../../../packages/db/src/runtime-repositories.js';
+import { openDisposableDatabase } from './disposable-db.js';
 import { estimatePull } from './estimate.js';
 import { createFileBudgetStore } from './file-budget-store.js';
-import { planReferenceCatalog, projectPlan } from './planner.js';
+import { importPlan, rollbackImport, type Journal } from './importer.js';
+import { planReferenceCatalog, projectPlan, type CatalogPlan } from './planner.js';
 import { renderReport } from './report.js';
 import { checkIsolatedEnvironment, loadSnapshot, pullReferenceSnapshot } from './sgo-reference-source.js';
 import { SGO_LEAGUE_BY_SPORT, type CatalogBaseline } from './types.js';
 
-const USAGE = `Reference catalog dry run. No command here writes to a database.
+const USAGE = `Reference catalog refresh. estimate, pull and plan never write to a database.
+import and rollback write only to a loopback database marked disposable.
 
   estimate --leagues NBA,NHL
   pull     --leagues NBA,NHL --out <dir> --max-objects <n> --live
   plan     --baseline <file> --snapshot <dir> --out <dir> [--team-map <file>] [--approve-transfers NBA]
+  export   --out <file>
+  import   --baseline <file> --plan <plan.json> --expect <plan id> --journal <dir>
+  rollback --undo <journal file>
 `;
 
 async function main() {
@@ -32,9 +39,13 @@ async function main() {
       snapshot: { type: 'string' },
       'team-map': { type: 'string' },
       'approve-transfers': { type: 'string' },
+      plan: { type: 'string' },
+      expect: { type: 'string' },
+      journal: { type: 'string' },
+      undo: { type: 'string' },
     },
   });
-  const need = (name: 'out' | 'baseline' | 'snapshot' | 'leagues' | 'max-objects') => {
+  const need = (name: 'out' | 'baseline' | 'snapshot' | 'leagues' | 'max-objects' | 'plan' | 'expect' | 'journal' | 'undo') => {
     const value = values[name];
     if (!value) throw new Error(`--${name} is required`);
     return value;
@@ -46,6 +57,8 @@ async function main() {
     if (unknown.length > 0) throw new Error(`unknown league ${unknown.join(', ')}; use ${known.join(', ')}`);
     return [...new Set(list)];
   };
+
+  const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
 
   if (positionals[0] === 'estimate') {
     const estimate = estimatePull(leagues());
@@ -98,7 +111,6 @@ async function main() {
   }
 
   if (positionals[0] === 'plan') {
-    const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
     const baseline = read(need('baseline')) as CatalogBaseline;
     const snapshot = loadSnapshot(need('snapshot'));
     const options = {
@@ -114,6 +126,33 @@ async function main() {
     fs.writeFileSync(path.join(outDir, 'report.md'), report);
     console.log(report.split('\n').slice(0, 28).join('\n'));
     if (second.changes.length > 0) throw new Error('the plan is not repeatable: a second run would change rows again');
+    return;
+  }
+
+  if (positionals[0] === 'export') {
+    const file = need('out');
+    fs.writeFileSync(file, JSON.stringify(openDisposableDatabase(process.env).exportBaseline()));
+    return;
+  }
+
+  if (positionals[0] === 'import') {
+    const db = openDisposableDatabase(process.env);
+    const result = await importPlan({
+      baseline: read(need('baseline')) as CatalogBaseline,
+      plan: read(need('plan')) as CatalogPlan,
+      expectedPlanId: need('expect'),
+      participants: new DatabaseParticipantRepository(db.connection),
+      rollback: (journal) => rollbackImport(db, journal),
+      journalDir: need('journal'),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
+  if (positionals[0] === 'rollback') {
+    const result = rollbackImport(openDisposableDatabase(process.env), read(need('undo')) as Journal);
+    console.log(JSON.stringify(result, null, 2));
+    if (result.kept.length > 0) process.exitCode = 2;
     return;
   }
 

@@ -24,6 +24,8 @@ export function renderReport(plan: CatalogPlan, secondRunChanges: number): strin
   const lines = [
     '# Reference catalog dry run',
     '',
+    `Plan ${plan.planId}`,
+    '',
     `Provider data read ${plan.observedAt}. Nothing was written.`,
     '',
     `- New players: ${count('new-player')}`,
