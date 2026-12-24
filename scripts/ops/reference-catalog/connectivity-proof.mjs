@@ -14,6 +14,13 @@ const TIMEOUT_MS = 20_000;
 // The object cost of /leagues is not documented. One per league is assumed, with room to spare.
 const MIN_OBJECTS_LEFT = 250;
 const INTERVALS = ['per-second', 'per-minute', 'per-hour', 'per-day', 'per-month'];
+// SGO documents both spellings: `maxRequestsPerInterval` and `max-requests`.
+const FIELDS = {
+  maxRequests: ['maxRequestsPerInterval', 'max-requests'],
+  usedRequests: ['currentIntervalRequests', 'current-requests'],
+  maxObjects: ['maxEntitiesPerInterval', 'max-entities'],
+  usedObjects: ['currentIntervalEntities', 'current-entities'],
+};
 
 const receipt = { startedAt: new Date().toISOString(), result: 'started', usage: null, leagues: null };
 
@@ -81,6 +88,9 @@ function remaining(max, used) {
   return typeof max === 'number' && typeof used === 'number' ? max - used : 'unknown';
 }
 
+const pick = (row, names) => names.map((name) => row[name]).find((value) => value !== undefined);
+const camel = (name) => name.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
+
 const enough = (left, need) => left === 'unlimited' || (typeof left === 'number' && left >= need);
 
 const key = readKey();
@@ -99,19 +109,20 @@ const usage = await getOnce('/v2/account/usage', key);
 receipt.usage = usage.entry;
 if (usage.entry.status !== 200) finish('blocked: the usage request did not return 200, so leagues was not requested');
 
-const windows = usage.body?.data?.rateLimits ?? {};
-receipt.usage.active = typeof usage.body?.data?.isActive === 'boolean' ? usage.body.data.isActive : 'unknown';
+const windows = usage.body?.data?.rateLimits ?? usage.body?.rateLimits ?? {};
+const active = pick(usage.body?.data ?? usage.body ?? {}, ['isActive', 'is-active']);
+receipt.usage.active = typeof active === 'boolean' ? active : 'unknown';
 receipt.usage.limits = {};
 for (const name of INTERVALS) {
-  const row = windows[name];
+  const row = windows[name] ?? windows[camel(name)];
   if (!row || typeof row !== 'object') continue;
-  const requests = limit(row.maxRequestsPerInterval);
-  const objects = limit(row.maxEntitiesPerInterval);
+  const requests = limit(pick(row, FIELDS.maxRequests));
+  const objects = limit(pick(row, FIELDS.maxObjects));
   receipt.usage.limits[name] = {
     requests,
-    requestsLeft: remaining(requests, row.currentIntervalRequests),
+    requestsLeft: remaining(requests, pick(row, FIELDS.usedRequests)),
     objects,
-    objectsLeft: remaining(objects, row.currentIntervalEntities),
+    objectsLeft: remaining(objects, pick(row, FIELDS.usedObjects)),
   };
 }
 
