@@ -2299,12 +2299,16 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
     // a previously enriched value with null.
     const incomingMeta = input.metadata as Record<string, unknown>;
     const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-    const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+    // Keep keys the caller did not send. Other writers own other keys (the availability
+    // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+    // A key the caller does send still replaces the stored value.
+    const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
     for (const field of ['headshot_url', 'logo_url']) {
       if (mergedMeta[field] == null && existingMeta[field] != null) {
         mergedMeta[field] = existingMeta[field];
       }
     }
+    applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
 
     const record: ParticipantRow = {
       id: existing?.id ?? crypto.randomUUID(),
@@ -7014,6 +7018,28 @@ export class DatabaseDeliveryKillSwitchRepository implements DeliveryKillSwitchR
   }
 }
 
+/**
+ * WORK-2026122402 coordinator default (2026-12-24, not an owner decision): when an upsert
+ * moves a player to a different team and does not send `jersey_number`, the old number is
+ * cleared, because it belonged to the old team. Set to false to keep the old number instead.
+ */
+const CLEAR_JERSEY_ON_TEAM_CHANGE = true;
+
+function applyTransferJerseyRule(
+  mergedMeta: Record<string, unknown>,
+  incomingMeta: Record<string, unknown>,
+  existingMeta: Record<string, unknown>,
+) {
+  if (!CLEAR_JERSEY_ON_TEAM_CHANGE) return;
+  const incomingTeam = incomingMeta['team_external_id'];
+  const storedTeam = existingMeta['team_external_id'];
+  const teamChanged =
+    'team_external_id' in incomingMeta && incomingTeam != null && storedTeam != null && incomingTeam !== storedTeam;
+  if (teamChanged && !('jersey_number' in incomingMeta) && mergedMeta['jersey_number'] != null) {
+    mergedMeta['jersey_number'] = null;
+  }
+}
+
 // Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
 // service. The ingestor passes null for these — do not overwrite a previously enriched
 // value with null.
@@ -7023,12 +7049,16 @@ function participantUpsertRow(
 ) {
   const incomingMeta = input.metadata as Record<string, unknown>;
   const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-  const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+  // Keep keys the caller did not send. Other writers own other keys (the availability
+  // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+  // A key the caller does send still replaces the stored value.
+  const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
   for (const field of ['headshot_url', 'logo_url']) {
     if (mergedMeta[field] == null && existingMeta[field] != null) {
       mergedMeta[field] = existingMeta[field];
     }
   }
+  applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
   return {
     external_id: input.externalId,
     display_name: input.displayName,

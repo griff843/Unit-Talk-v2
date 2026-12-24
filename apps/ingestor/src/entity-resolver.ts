@@ -266,10 +266,8 @@ export async function resolveSgoEntities(
               sport: sportId,
               league: event.leagueKey ?? null,
               metadata: {
-                headshot_url: null,
-                position: null,
-                jersey_number: null,
-                team_external_id: player.teamId ?? null,
+                // Send only what the game feed says. A null here would erase a stored value.
+                ...(player.teamId ? { team_external_id: player.teamId } : {}),
               },
             })),
           ),
