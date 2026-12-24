@@ -21,7 +21,7 @@ Scope: static checks and tests. This lane changes no runtime code.
 - [x] AC8: the operating model and both contract documents match the validator.
 - [x] AC9: the Rule 9 section is byte-identical. Hashes below.
 - [x] AC10: `pnpm test:ops` exits 0 and workflow-hardening.test.ts passes unedited. `pnpm verify` exits 1 locally, only at the staging identity guard. The required CI `verify` check passed on 9373d4265, before the review fixes, and must pass again on the final head.
-- [ ] AC11: both agents are recorded below. The re-review is pending.
+- [x] AC11: both agents are recorded below. The re-review returned APPROVE at 153dd2126.
 
 ## EVIDENCE:
 
@@ -78,7 +78,7 @@ add a model ID                exit 1  # fail 1   (review fixes)
 ## Model record (AC11)
 
 - implementation agent: Claude Opus 5.6, effort high, a subagent of the orchestrating session
-- reviewer: independent review by a separate adversarial-reviewer agent on Claude Fable 5.2 (claude-fable-5-2), not the implementing agent; findings M1, M3, m1, m2, m3, m7, m9 fixed in follow-up commits; re-review pending
+- reviewer: independent review by a separate adversarial-reviewer agent on Claude Fable 5.2 (claude-fable-5-2), not the implementing agent; findings M1, M3, m1, m2, m3, m7, m9 fixed in follow-up commits; re-review at 153dd2126badcac568ff7ab4c9bf6bc1926975b2 returned APPROVE on technical merits, with merge after WORK-2026122305 and the owner's decision on the M3 additions outstanding
 
 ## Verification
 
