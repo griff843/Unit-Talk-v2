@@ -28,22 +28,23 @@ This document is the canonical source for the Sonnet-5-era operating model: what
 
 | Tier | Use | Model | Effort |
 |---|---|---|---|
-| Hardest | T1 planning on a hardest-problem lane | `fable` | high |
+| Hardest | Planning on a hardest-problem lane, any tier | `fable` | high |
 | Hardest | Recovery planning after a failed lane or a rejected plan | `fable` | high |
-| Hardest | `pr-risk-reviewer` on a hardest-problem lane | `fable` | high |
+| Hardest | `pr-risk-reviewer` on a hardest-problem lane (required) | `fable` | high |
 | Substantial | T1 planning, standard scope | `opus` | high |
 | Substantial | Implementation subagent for T1 and for T2 spanning several files or packages | `opus` | high |
-| Substantial | Critique of a Codex diff touching a Tier C path | `opus` | high |
-| Substantial | `pr-risk-reviewer` (other lanes), `proof-auditor`, `db-proof-reviewer` | `opus` | high |
+| Substantial | Critique of a diff touching a Tier C path, or on a hardest-problem lane | `opus` | high |
+| Substantial | `pr-risk-reviewer` (other lanes, advisory), `proof-auditor`, `db-proof-reviewer` | `opus` | high |
 | Routine | Implementation subagent for clear-scope T2 and all T3 | `sonnet` | medium |
-| Routine | Critique of a Codex diff, standard T2 | `sonnet` | medium |
+| Routine | Critique of any other diff | `sonnet` | medium |
 | Routine | `runtime-verifier`, `codex-return-reviewer`, `ci-triage`, `lane-governor`, `lane-reconciler` | `sonnet` | medium |
 
-- `three-brain.md` defines a hardest-problem lane and returns the tier at routing. A cheaper model is never required to fail first.
+- `three-brain.md` defines a hardest-problem lane and returns `hardest_problem` and the tier at routing. That flag triggers the Fable steps, never the tier or the Codex profile. The only other Fable step is replanning after a rejected plan.
+- On a hardest-problem lane, `RISK: HIGH` blocks merge until the finding is fixed and re-reviewed, or Griff decides. T1 keeps its Griff plan gate; T2 and T3 record the Outcome Contract in the PR body. A cheaper model is never required to fail first.
 - Rule 9 is unchanged and takes precedence. Fable takes an ambiguous technical boundary only where Rule 9 does not apply.
 - Fable runs within existing included usage only. If it is unavailable there, the step runs on `opus` at `xhigh` and records the substitution. Nothing here enables paid overage.
 - `haiku` stays available for very light scouting and classification. It is not a routing tier.
-- A model tier grants no scope, tier or merge authority.
+- A model tier grants no scope, tier or merge authority. A change to execution authority, merge authority, tiering, agent routing or the lane/dispatch system still requires Griff's decision in its own PR.
 
 ## 2. Outcome Contract — planning artifact only
 
