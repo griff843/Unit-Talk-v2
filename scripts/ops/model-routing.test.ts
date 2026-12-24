@@ -792,10 +792,87 @@ test('a Desktop session on an enabled, permitted profile reconciles to it with n
   assert.strictEqual(validatePersistedModelRouting(result, 'T1').code, 'RECONCILED_OBSERVATION');
 });
 
-test('a Desktop session that ran exactly the declared profile keeps its observation; an alias never replaces the canonical profile', () => {
-  const same = reconcileObservedModelRouting(DECLARED_V4, { ...DESKTOP, model: 'gpt-6.2-sol' }, null, NOW, { tier: 'T2' });
-  assert.strictEqual(same.profile, 'codex-sol-medium');
-  assert.strictEqual(same.override?.observation?.verification, 'unverified-external-session');
+test('a Desktop session that ran exactly the declared routing is a no-op and the lane stays runnable', () => {
+  for (const approval of [null, APPROVAL]) {
+    const same = reconcileObservedModelRouting(DECLARED_V4, { ...DESKTOP, model: 'gpt-6.2-sol' }, approval, NOW, { tier: 'T2' });
+    assert.strictEqual(same, DECLARED_V4);
+    assert.strictEqual(validatePersistedModelRouting(same, 'T2').code, 'OK');
+  }
+  // The same model at an unreported effort is not the declared routing.
+  assert.throws(
+    () => reconcileObservedModelRouting(DECLARED_V4, { ...DESKTOP, model: 'gpt-6.2-sol', reasoning_effort: null }, null, NOW, { tier: 'T2' }),
+    /needs a verified pm-verdict/,
+  );
+});
+
+test('a disabled profile never matches, even when it needs no approval', () => {
+  const policy = fixturePolicy();
+  const observed = { ...DESKTOP, model: 'gpt-5.6-sol', reasoning_effort: 'high' };
+  const reconcile = () => reconcileObservedModelRouting(DECLARED, observed, null, NOW, { tier: 'T2', policy });
+  assert.strictEqual(reconcile().profile, 'codex-sol-high');
+  policy.profiles['codex-sol-high']!.enabled = false;
+  assert.strictEqual(policy.profiles['codex-sol-high']!.requires_pm_authorization, false);
+  assert.throws(reconcile, /needs a verified pm-verdict\/v1 approval/);
+});
+
+test("the lane's own profile wins over an alias listed before it in the policy", () => {
+  const base = fixturePolicy();
+  const policy: ModelRoutingPolicy = {
+    ...base,
+    policy_version: '2.0.0',
+    profiles: { 'codex-alias': { ...base.profiles['codex-sol-medium']! }, ...base.profiles },
+  };
+  // Pinned to an older model, so the observation differs from the declaration and is matched.
+  const pinned: ModelRoutingBlock = {
+    profile: 'codex-sol-medium',
+    model: 'gpt-5.5-sol',
+    reasoning_effort: 'medium',
+    selected_by: 'three-brain',
+    policy_version: '1.0.0',
+  };
+  const observed = { ...DESKTOP, model: 'gpt-5.6-sol' };
+  assert.strictEqual(reconcileObservedModelRouting(pinned, observed, null, NOW, { tier: 'T2', policy }).profile, 'codex-sol-medium');
+  assert.strictEqual(
+    reconcileObservedModelRouting({ ...pinned, profile: 'codex-luna-medium' }, observed, null, NOW, { tier: 'T2', policy }).profile,
+    'codex-alias',
+  );
+});
+
+// Pins a known gap, not a goal: sidecar support for matched blocks is the T1 follow-up.
+// No writer can produce a sidecar for a matched block today, so such a lane cannot close.
+test('a matched block has no sidecar path yet: codex-exec evidence and the reconciled writer are both refused', () => {
+  const matched = reconcileObservedModelRouting(DECLARED_V4, DESKTOP, null, NOW, { tier: 'T1' });
+  const plain = {
+    issue_id: 'WORK-1',
+    model_profile: matched.profile,
+    model: matched.model,
+    reasoning_effort: matched.reasoning_effort,
+    policy_version: matched.policy_version,
+    override_used: false,
+  };
+  const violations = (sidecar: unknown) =>
+    validatePreMergeModelRoutingEvidence(sidecar, { expectedIssueId: 'WORK-1', manifestRouting: matched }).violations;
+  assert.deepStrictEqual(violations(plain), [
+    'execution_verification must be "unverified-external-session" for a reconciled lane',
+    'unavailable_fields does not match manifest model_routing.override.observation',
+    'override_authorized_by does not match manifest model_routing.override.authorized_by',
+  ]);
+  // The reconciled writer always records override_used: true, which a three-brain block refuses.
+  const reconciledShape = {
+    ...plain,
+    override_used: true,
+    override_authorized_by: matched.override!.authorized_by,
+    execution_verification: 'unverified-external-session',
+    unavailable_fields: [],
+  };
+  assert.deepStrictEqual(violations(reconciledShape), ['override_used does not match manifest model_routing.selected_by']);
+  assert.throws(
+    () => buildReconciledModelRoutingSidecar({ issueId: 'WORK-1', manifestSchemaVersion: 2, routing: matched, now: NOW }),
+    /was not reconciled \(no declared routing, observation and approval/,
+  );
+});
+
+test('an alias never replaces the canonical profile in the shipped policy', () => {
   const luna = reconcileObservedModelRouting(DECLARED_V4, { ...DESKTOP, model: 'gpt-6-luna' }, null, NOW, { tier: 'T2' });
   assert.strictEqual(luna.profile, 'codex-luna-medium');
 });

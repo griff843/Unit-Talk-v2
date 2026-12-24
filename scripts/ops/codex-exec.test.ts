@@ -10,6 +10,7 @@ import {
   buildCodexExecArgs,
   buildCodexPrompt,
   buildModelRoutingEvidence,
+  codexCliVersionError,
   commitAndPushEvidence,
   evaluateExecutionTruth,
   findCodexRollouts,
@@ -1535,6 +1536,42 @@ test('codex-exec --dry-run executes to a rendered packet carrying the captured c
     'dry run must describe the invocation rather than perform it',
   );
   assert.match(run.stdout, /^codex exec --model \S+ --effort \S+ -s danger-full-access <prompt>$/m);
+  } finally {
+    fs.rmSync(lane.tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026122305: the CLI version guard accepts 0.180.0 and later and names the version it needs', () => {
+  for (const ok of ['codex-cli 0.180.0', 'codex-cli 0.180.1', 'codex-cli 0.181.0-alpha.1', 'codex-cli 1.0.0', 'v0.200.3']) {
+    assert.strictEqual(codexCliVersionError(ok), null, ok);
+  }
+  for (const old of ['codex-cli 0.179.0', 'codex-cli 0.162.1', 'codex-cli 0.99.999', 'codex-cli 0.180.0-alpha.3', 'codex-cli', '', null]) {
+    assert.match(codexCliVersionError(old) ?? '', /needs Codex CLI >= 0\.180\.0/, String(old));
+  }
+});
+
+test('WORK-2026122305: codex-exec refuses an older CLI before it invokes codex exec', () => {
+  const issueId = 'UTV2-999904';
+  const lane = buildLaneRoot(issueId, 'codex-cli');
+  try {
+    const invoked = path.join(lane.tempRoot, 'exec-invoked');
+    fs.writeFileSync(
+      path.join(lane.bin, 'codex'),
+      `#!/bin/sh\n[ "$1" = "--version" ] && echo "codex-cli 0.179.0" && exit 0\ntouch "${invoked}"\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    if (process.platform === 'win32') {
+      fs.writeFileSync(
+        path.join(lane.bin, 'codex.cmd'),
+        `@echo off\r\nif "%~1"=="--version" (echo codex-cli 0.179.0& exit /b 0)\r\ntype nul > "${invoked}"\r\nexit /b 0\r\n`,
+      );
+    }
+    const run = runExecutor('codex-exec.ts', lane, ['--issue', issueId]);
+    assert.equal(run.status, 1, `stderr: ${run.stderr}; stdout: ${run.stdout}`);
+    const parsed = parseLeadingJson(run.stdout);
+    assert.equal(parsed['code'], 'CODEX_UNAVAILABLE');
+    assert.match(String(parsed['message']), />= 0\.180\.0, but "codex-cli 0\.179\.0" is installed/);
+    assert.equal(fs.existsSync(invoked), false, 'codex must not be run past --version');
   } finally {
     fs.rmSync(lane.tempRoot, { recursive: true, force: true });
   }

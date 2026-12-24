@@ -1001,6 +1001,30 @@ function checkCodexHealth(): { healthy: boolean; version: string | null; error: 
   return { healthy: true, version: r.stdout.trim().split('\n')[0] ?? null, error: null };
 }
 
+/**
+ * First stable Codex CLI release whose `codex exec` accepts --effort: openai/codex commit
+ * 96954accd2 is in tag rust-v0.180.0 and not in rust-v0.179.0.
+ */
+export const MIN_CODEX_CLI_VERSION = '0.180.0';
+
+/**
+ * Null when the version can take the arguments buildCodexExecArgs produces, else the reason
+ * it cannot. A pre-release sorts before its release, and an unreadable version is refused.
+ */
+export function codexCliVersionError(reported: string | null): string | null {
+  const required = `codex exec --effort needs Codex CLI >= ${MIN_CODEX_CLI_VERSION}`;
+  const match = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(-\S+)?/.exec(reported ?? '');
+  if (!match) {
+    return `${required}, but the installed version could not be read from "${reported ?? ''}". Update codex-cli.`;
+  }
+  const minimum = MIN_CODEX_CLI_VERSION.split('.').map(Number);
+  const difference = minimum.map((part, index) => Number(match[index + 1]) - part).find((delta) => delta !== 0) ?? 0;
+  if (difference < 0 || (difference === 0 && match[4])) {
+    return `${required}, but "${reported}" is installed. Update codex-cli.`;
+  }
+  return null;
+}
+
 function checkExecSubcommand(): { available: boolean; error: string | null } {
   // Guard against future CLI drift: fail fast if `exec` subcommand is missing
   const r = spawnSync('codex', ['exec', '--help'], {
@@ -1104,6 +1128,18 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       issue_id: issueId,
       branch: manifest.branch,
       message: `Codex CLI unavailable: ${health.error}`,
+    } satisfies CodexExecResult);
+    process.exit(1);
+  }
+
+  const versionError = codexCliVersionError(health.version);
+  if (versionError) {
+    emitJson({
+      ok: false,
+      code: 'CODEX_UNAVAILABLE',
+      issue_id: issueId,
+      branch: manifest.branch,
+      message: versionError,
     } satisfies CodexExecResult);
     process.exit(1);
   }

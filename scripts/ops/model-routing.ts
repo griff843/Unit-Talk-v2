@@ -332,9 +332,12 @@ export function resolveModelProfile(input: {
   if (profile.requires_pm_authorization) {
     // PM review finding #3: a self-asserted authorized_by/reason string is not proof of
     // PM authorization -- it is a caller typing non-empty strings into its own request.
-    // Only the comment itself unlocks the profile: it is verified here, not taken as an
-    // already-verified RoutingApproval a caller could construct. The recorded override is
-    // built from that verified comment, never from input.override.
+    // Only an approval comment unlocks the profile, and the recorded override is built from
+    // that comment, never from input.override. verifyRoutingApproval checks the comment's
+    // content; it cannot tell a real GitHub comment from an object a caller made up. The
+    // trust boundary is therefore the authenticated fetch of the PR comment, which the
+    // caller must do itself. No production caller passes `approval` today, so nothing
+    // performs that fetch for this path yet; wiring it is a T1 follow-up.
     if (!input.approval) {
       return {
         ok: false,
@@ -579,6 +582,8 @@ function matchObservedProfile(
  * place the manifest shape has for an observation, so it holds the declaration and the
  * unverified observation, and authorized_by names the policy rather than a person. A
  * reconciliation already recorded under an approval is replaced only under an approval.
+ * An observation equal to a declaration that was never reconciled is a no-op: the block is
+ * returned as it is, so codex-exec can still run it.
  *
  * Otherwise a verified approval is required, and the result is a manual-override block
  * whose authorized_by is the verified approval's reviewer. It keeps the original declaration in override.declared (a repeated
@@ -628,6 +633,16 @@ export function reconcileObservedModelRouting(
     reasoning_effort: current.reasoning_effort,
     selected_by: current.selected_by,
   };
+
+  if (
+    lane &&
+    current.selected_by === 'three-brain' &&
+    !current.override &&
+    model === current.model &&
+    reasoningEffort === current.reasoning_effort
+  ) {
+    return current;
+  }
 
   if (lane && !current.override?.approval) {
     const policy = lane.policy ?? loadModelRoutingPolicy();
