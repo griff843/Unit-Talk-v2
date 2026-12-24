@@ -232,6 +232,11 @@ export interface PromotionDecisionPersistenceInput {
   overrideAction?: PromotionOverrideAction | null | undefined;
   metadataPatch?: Record<string, unknown> | undefined;
   payload: Record<string, unknown>;
+  /**
+   * The pick's updated_at when the caller decided. If the stored pick no longer
+   * has it, the save is refused as a conflict before anything is written.
+   */
+  expectedUpdatedAt?: string | undefined;
 }
 
 export interface PromotionPersistenceResult {

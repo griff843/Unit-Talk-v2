@@ -766,6 +766,9 @@ export class InMemoryPickRepository implements PickRepository {
     if (!existing) {
       throw new Error(`Pick not found: ${input.pickId}`);
     }
+    if (input.expectedUpdatedAt !== undefined && existing.updated_at !== input.expectedUpdatedAt) {
+      throw promotionConflict(input.pickId);
+    }
 
     const nextMetadata = {
       ...asJsonObjectRecord(existing.metadata),
@@ -4092,6 +4095,11 @@ export class DatabasePickRepository implements PickRepository {
     // No caller changes approval through a promotion decision. A difference means
     // approval moved after the decision was made, and writing would revert it.
     if (existing.approval_status !== input.approvalStatus) {
+      throw promotionConflict(input.pickId);
+    }
+    // The caller decided on an earlier read; any write since then (board,
+    // status, metadata) makes that decision stale.
+    if (input.expectedUpdatedAt !== undefined && existing.updated_at !== input.expectedUpdatedAt) {
       throw promotionConflict(input.pickId);
     }
 
