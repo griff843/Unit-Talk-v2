@@ -449,11 +449,20 @@ function assertFailureAudit(before: PickState, after: PickState, action: string,
   return payload['cause'] as Row;
 }
 
-test('WORK-2026122292 live-DB S01: suppress is saved for no target and for every target', { skip: skipReason }, async () => {
-  for (const target of [undefined, 'best-bets', 'trader-insights', 'exclusive-insights'] as const) {
-    const label = target ?? 'no target';
+test('WORK-2026122292 live-DB S01: suppress is saved on every board, with no target or the board it names', { skip: skipReason }, async () => {
+  const boards = ['best-bets', 'trader-insights', 'exclusive-insights'] as const;
+  for (const [board, target] of boards.flatMap((b) => [[b, undefined], [b, b]] as const)) {
+    const label = `${target ?? 'no target'} on ${board}`;
     const { pickId } = await submitQualified(`suppress ${label}`);
+    // Put the pick on the board first: a suppress acts on the board the pick is on.
+    const placed = await overridePromotionController(
+      pickId,
+      { action: 'force_promote', target: board, reason: `place ${RUN_ID}`, actor: `operator-${RUN_ID}` },
+      repositories,
+    );
+    assert.equal(placed.status, 200, `${label}: placing on ${board}: ${JSON.stringify(placed.body)}`);
     const before = await readState(pickId);
+    assert.equal(before.pick['promotion_target'], board, `${label}: the pick is on ${board}`);
     assert.notEqual(before.pick['promotion_target'], null, `${label}: the pick holds a target to clear`);
 
     const response = await overridePromotionController(
@@ -480,7 +489,7 @@ test('WORK-2026122292 live-DB S01: suppress is saved for no target and for every
     const saved = history[0]!;
     assert.equal(saved['override_action'], 'suppress', label);
     assert.equal(saved['status'], 'not_eligible', label);
-    assert.equal(saved['target'], target ?? 'best-bets', label);
+    assert.equal(saved['target'], board, label);
     assert.equal(saved['decided_by'], `operator-${RUN_ID}`, label);
     assert.match(String(saved['reason']), new RegExp(`reason ${RUN_ID}`), label);
 
