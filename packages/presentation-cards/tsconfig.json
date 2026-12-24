@@ -3,10 +3,7 @@
   "compilerOptions": {
     "composite": true,
     "rootDir": "src",
-    "outDir": "dist",
-    "paths": {
-      "sharp": ["./node_modules/sharp/lib/index.d.ts"]
-    }
+    "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
   "references": [
