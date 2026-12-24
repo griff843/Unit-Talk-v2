@@ -9,29 +9,29 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2019",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "9f3ee954b3914c71b3bc8a58e405fa6276782929",
+    "verified_source_sha": "12fe3a8691f16e43e1457b92499636fdc71f482e",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
-  "generated_at": "2026-12-24T03:37:16.063743+00:00",
+  "generated_at": "2026-12-24T04:06:28.903195+00:00",
   "source_sha256": {
     ".ops/work/WORK-2026122305.md": "acebaf005a35b3219a6cb641fcb16517de412cdf2c82410d1604685c813d15e5",
     "docs/05_operations/policies/codex-model-routing.json": "01e1f9514a017aa7624acd3fcef6756192a4cfc3433ee94b5b8955afd39d30d1",
-    "scripts/codex-dispatch.test.ts": "a95a1524a1648fe42991eb899f7fcf73046f832a38c5c805a8fd444210dfaa61",
-    "scripts/ops/codex-exec.test.ts": "5931252969d3260b98cdfffcb15fb83a579d3e590a53294574e3a3343431d25b",
-    "scripts/ops/codex-exec.ts": "4ec1e04b05af146c3abe8c2c19ecf294d2649a19b6209c8b0648e64844edfc24",
-    "scripts/ops/model-routing.test.ts": "27119ad2855e6d7f0bb1d7e13a45f1d6234571146aa44f4958ba78ff68927271",
-    "scripts/ops/model-routing.ts": "2b2d1bffd1d030cbda14c48f2f0103980e0ef1e6c3ec9930c251272bfeb08d33"
+    "scripts/codex-dispatch.test.ts": "02736eba2a7e5073a4175692a1c876afde35423d2781badacf9719d9e62b4502",
+    "scripts/ops/codex-exec.test.ts": "e89b2ecf5cbc755aaf74462aaa0c93613236ed4a51447bc951462504f589ad04",
+    "scripts/ops/codex-exec.ts": "0dfc25c1d12a1478e8ba7167aa09908a591aadbea623776ded5e5a0375138bb3",
+    "scripts/ops/model-routing.test.ts": "5b48c1fee321f024ac1d9ad6906834c8e5f1f11ce7db0825f6420f3fb3f000a6",
+    "scripts/ops/model-routing.ts": "359727e7a758b913b6eef2b6a38dbb73e54ca0b128c0634eb9799f2594edb615"
   },
   "static_proof": {
     "command": "pnpm verify",
-    "head_sha": "9f3ee954b3914c71b3bc8a58e405fa6276782929",
+    "head_sha": "12fe3a8691f16e43e1457b92499636fdc71f482e",
     "node": "v22.24.0",
     "exit_code": 1,
     "result": "Every static stage passed. The command exited 1 because its last stage, test:live-db, was refused by the staging guard.",
     "static_chain": {
-      "tests": 9971,
-      "pass": 9951,
+      "tests": 9977,
+      "pass": 9957,
       "fail": 0,
       "skipped": 19,
       "todo": 1
@@ -39,17 +39,17 @@
     "test_ops": {
       "command": "pnpm test:ops",
       "exit_code": 0,
-      "tests": 4329,
-      "pass": 4315,
+      "tests": 4335,
+      "pass": 4321,
       "fail": 0,
       "skipped": 14
     }
   },
   "focused_tests": {
-    "tests": 110,
-    "pass": 110,
+    "tests": 116,
+    "pass": 116,
     "fail": 0,
-    "head_sha": "e2622d19b779ed84005169f8e1123004184c2fc2"
+    "head_sha": "12fe3a8691f16e43e1457b92499636fdc71f482e"
   },
   "smoke_runs": [
     {
@@ -89,5 +89,10 @@
       "scripts/codex-dispatch.test.ts"
     ],
     "authorization": "awaiting scope-override/v1 comment from the owner"
+  },
+  "independent_review": {
+    "reviewer": "independent review by a separate adversarial-reviewer agent on Claude Fable 5.2 (claude-fable-5-2), not the implementing agent; no authorization bypass found; minor findings 5-8 fixed; AC4 command wiring and the Astra-high command path remain open pending the owner's decision",
+    "reviewer_effort": null,
+    "source": "reported by the orchestrating session"
   }
 }
