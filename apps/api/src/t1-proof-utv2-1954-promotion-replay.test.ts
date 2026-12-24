@@ -36,6 +36,8 @@ import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
   PromotionPersistenceError,
+  type PickRecord,
+  type PromotionPersistenceResult,
   type RepositoryBundle,
 } from '@unit-talk/db';
 import { replayRecordedPromotion } from '@unit-talk/domain';
@@ -619,6 +621,42 @@ test('WORK-2026122292 live-DB S05: a change made before our update is a conflict
     assert.deepEqual(after.history, before.history, kind);
     assertFailureAudit(before, after, 'suppress', 'unchanged');
   }
+});
+
+test('WORK-2026122292 live-DB S13: a decision made on a different row is refused even when updated_at matches', { skip: skipReason }, async () => {
+  const { pickId } = await submitQualified('same timestamp');
+  const found = await repositories.picks.findPickById(pickId);
+  assert.ok(found);
+  const read: PickRecord = found;
+  const before = await readState(pickId);
+  const save = (expectedPick: PickRecord): Promise<PromotionPersistenceResult> => repositories.picks.persistPromotionDecision({
+    pickId,
+    target: 'best-bets',
+    approvalStatus: 'approved',
+    promotionStatus: 'not_eligible',
+    promotionTarget: null,
+    promotionVersion: 'work-2026122292',
+    promotionDecidedAt: new Date().toISOString(),
+    promotionDecidedBy: `operator-${RUN_ID}`,
+    expectedPick,
+    payload: {},
+  });
+  const earlier: Record<string, Partial<PickRecord>> = {
+    'promotion status': { promotion_status: 'suppressed' },
+    'promotion target': { promotion_target: 'exclusive-insights' },
+    'promotion score': { promotion_score: 1.5 },
+    status: { status: 'voided' },
+    metadata: { metadata: { intervening: true } },
+  };
+  for (const [kind, difference] of Object.entries(earlier)) {
+    const { outcome, requests } = await withFault(() => undefined, () => save({ ...read, ...difference }));
+    assert.equal(rejection(outcome).code, 'PROMOTION_CONFLICT', kind);
+    assert.deepEqual(requests, ['GET picks'], `${kind}: read once, wrote nothing`);
+  }
+  assert.deepEqual(await readState(pickId), before);
+
+  // Control: the row exactly as read is accepted.
+  assert.equal((await save(read)).pick.promotion_status, 'not_eligible');
 });
 
 test('WORK-2026122292 live-DB S05: a change made after our update is never undone', { skip: skipReason }, async () => {

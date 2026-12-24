@@ -81,7 +81,7 @@ export async function overridePromotionController(
       action: payload.action,
       reason: payload.reason.trim(),
       target: payload.target as 'best-bets' | 'trader-insights' | 'exclusive-insights' | undefined,
-      expectedUpdatedAt: pick.updated_at,
+      expectedPick: pick,
     }, repositories.picks, repositories.audit);
   } catch (error) {
     if (error instanceof PromotionOverrideTargetError) {

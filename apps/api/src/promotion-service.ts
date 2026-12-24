@@ -32,7 +32,7 @@ import {
   initialBandAssignment,
 } from '@unit-talk/domain';
 import type { BandInput, PortfolioSlot } from '@unit-talk/domain';
-import { PromotionPersistenceError } from '@unit-talk/db';
+import { isSamePickRow, PromotionPersistenceError } from '@unit-talk/db';
 import type {
   AuditLogRecord,
   AuditLogRepository,
@@ -397,6 +397,7 @@ export async function evaluateAllPoliciesEagerAndPersist(
           promotionDecidedAt: decidedAt,
           promotionDecidedBy: actor,
           overrideAction: null,
+          expectedPick: pickRecord,
           metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band: 'SUPPRESS' }),
           payload: { staleDataBlock: true, code: 'STALE_DATA_AT_PROMOTION', universeId, band: 'SUPPRESS', qualified: false, score: 0 },
         });
@@ -588,6 +589,8 @@ export async function evaluateAllPoliciesEagerAndPersist(
     promotionDecidedAt: winnerDecision.decidedAt,
     promotionDecidedBy: winnerDecision.decidedBy,
     overrideAction: null,
+    // Scored from pickRecord; a write since then is a conflict.
+    expectedPick: pickRecord,
     metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band: winnerBand }),
     payload: {
       band: winnerBand,
@@ -744,8 +747,8 @@ export async function applyPromotionOverride(
     action: PromotionOverrideAction;
     reason: string;
     target?: PromotionTarget | undefined;
-    /** The pick's updated_at when the caller read it; a later write is a conflict. */
-    expectedUpdatedAt?: string | undefined;
+    /** The pick as the caller read it; any later write is a conflict. */
+    expectedPick?: PickRecord | undefined;
   },
   pickRepository: PickRepository,
   auditLogRepository: AuditLogRepository,
@@ -759,7 +762,7 @@ export async function applyPromotionOverride(
   if (!current) {
     throw new Error(`Cannot evaluate promotion for unknown pick: ${input.pickId}`);
   }
-  if (input.expectedUpdatedAt !== undefined && current.updated_at !== input.expectedUpdatedAt) {
+  if (input.expectedPick && !isSamePickRow(current, input.expectedPick)) {
     throw stalePickConflict(input.pickId);
   }
   const currentBoard = (current.promotion_target ?? null) as PromotionTarget | null;
@@ -772,7 +775,7 @@ export async function applyPromotionOverride(
   }
   const target: PromotionTarget = input.target ?? (isSuppress ? currentBoard : null) ?? 'best-bets';
   const policy = resolvePromotionPolicyForTarget(target);
-  input = { ...input, target, expectedUpdatedAt: current.updated_at };
+  input = { ...input, target, expectedPick: current };
   try {
     return await persistPromotionDecisionForPick(
       input.pickId,
@@ -852,7 +855,7 @@ async function persistPromotionDecisionForPick(
     | {
         action: PromotionOverrideAction;
         reason: string;
-        expectedUpdatedAt?: string | undefined;
+        expectedPick?: PickRecord | undefined;
       }
     | undefined,
   settlementRepository?: SettlementRepository,
@@ -865,7 +868,7 @@ async function persistPromotionDecisionForPick(
   if (!pickRecord) {
     throw new Error(`Cannot evaluate promotion for unknown pick: ${pickId}`);
   }
-  if (override?.expectedUpdatedAt !== undefined && pickRecord.updated_at !== override.expectedUpdatedAt) {
+  if (override?.expectedPick && !isSamePickRow(pickRecord, override.expectedPick)) {
     throw stalePickConflict(pickId);
   }
 
@@ -988,7 +991,7 @@ async function persistPromotionDecisionForPick(
     promotionDecidedBy: decision.decidedBy,
     overrideAction: override?.action ?? null,
     // The decision above was scored from pickRecord; a write since then is a conflict.
-    expectedUpdatedAt: pickRecord.updated_at,
+    expectedPick: pickRecord,
     metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band }),
     payload: {
       ...snapshot,
@@ -1782,6 +1785,7 @@ async function buildExposureSuppressedResult(
     promotionDecidedAt: decidedAt,
     promotionDecidedBy: actor,
     overrideAction: null,
+    expectedPick: pickRecord,
     metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band }),
     payload: { exposureGateRejection: reason, band, qualified: false, score: 0 },
   });

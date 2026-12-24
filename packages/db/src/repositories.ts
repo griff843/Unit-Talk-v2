@@ -233,10 +233,11 @@ export interface PromotionDecisionPersistenceInput {
   metadataPatch?: Record<string, unknown> | undefined;
   payload: Record<string, unknown>;
   /**
-   * The pick's updated_at when the caller decided. If the stored pick no longer
-   * has it, the save is refused as a conflict before anything is written.
+   * The pick row the caller decided on. If any column of the stored pick differs,
+   * the save is refused as a conflict before anything is written. The whole row is
+   * compared because `updated_at` is the writer's transaction start and can repeat.
    */
-  expectedUpdatedAt?: string | undefined;
+  expectedPick?: PickRecord | undefined;
 }
 
 export interface PromotionPersistenceResult {

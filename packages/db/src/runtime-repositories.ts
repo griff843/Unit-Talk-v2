@@ -766,7 +766,7 @@ export class InMemoryPickRepository implements PickRepository {
     if (!existing) {
       throw new Error(`Pick not found: ${input.pickId}`);
     }
-    if (input.expectedUpdatedAt !== undefined && existing.updated_at !== input.expectedUpdatedAt) {
+    if (input.expectedPick && !isSamePickRow(existing, input.expectedPick)) {
       throw promotionConflict(input.pickId);
     }
 
@@ -966,6 +966,18 @@ function promotionConflict(pickId: string): PromotionPersistenceError {
 }
 
 type VersionedPick = PickRecord & { xmin: string };
+
+/**
+ * True when two reads of a pick hold the same values in every column.
+ * `updated_at` alone cannot show this: it is the writer's transaction start, so
+ * two writes can carry the same one. The row version is ignored because plain
+ * reads do not select it.
+ */
+export function isSamePickRow(left: PickRecord, right: PickRecord): boolean {
+  const columns = (row: PickRecord) =>
+    Object.fromEntries(Object.entries(row).filter(([column]) => column !== 'xmin'));
+  return isDeepStrictEqual(columns(left), columns(right));
+}
 
 interface QueryError {
   message: string;
@@ -4098,8 +4110,9 @@ export class DatabasePickRepository implements PickRepository {
       throw promotionConflict(input.pickId);
     }
     // The caller decided on an earlier read; any write since then (board,
-    // status, metadata) makes that decision stale.
-    if (input.expectedUpdatedAt !== undefined && existing.updated_at !== input.expectedUpdatedAt) {
+    // status, metadata) makes that decision stale. The update below is held to
+    // the version read here, so together the two checks leave no gap.
+    if (input.expectedPick && !isSamePickRow(existing, input.expectedPick)) {
       throw promotionConflict(input.pickId);
     }
 
