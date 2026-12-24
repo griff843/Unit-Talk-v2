@@ -218,6 +218,8 @@ export async function resolveSgoEntities(
     t.teamLinkMs += performance.now() - teamLinkStart;
 
     const playerMap = new Map<string, SGOResolvedPlayer>();
+    // Players known only from odds get a name made from their provider id.
+    const placeholderNames = new Set<SGOResolvedPlayer>();
     for (const player of event.players) {
       playerMap.set(player.playerId, player);
     }
@@ -226,13 +228,15 @@ export async function resolveSgoEntities(
         continue;
       }
       if (!playerMap.has(providerParticipantId)) {
-        playerMap.set(providerParticipantId, {
+        const oddsOnlyPlayer: SGOResolvedPlayer = {
           playerId: providerParticipantId,
           teamId: null,
           displayName: deriveDisplayNameFromProviderId(providerParticipantId),
           firstName: null,
           lastName: null,
-        });
+        };
+        placeholderNames.add(oddsOnlyPlayer);
+        playerMap.set(providerParticipantId, oddsOnlyPlayer);
       }
     }
 
@@ -262,6 +266,9 @@ export async function resolveSgoEntities(
                 player.displayName.length > 0
                   ? player.displayName
                   : deriveDisplayNameFromProviderId(player.playerId),
+              // A name made from the provider id must not replace a stored real name.
+              displayNameIsPlaceholder:
+                player.displayName.length === 0 || placeholderNames.has(player),
               participantType: 'player' as const,
               sport: sportId,
               league: event.leagueKey ?? null,

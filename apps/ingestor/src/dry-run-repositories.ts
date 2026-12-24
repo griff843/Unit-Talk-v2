@@ -173,7 +173,8 @@ export function createDryRunIngestorRepositoryBundle(
         ...(existing ?? {}),
         id: existing?.id ?? syntheticId('participant', input.externalId),
         external_id: input.externalId,
-        display_name: input.displayName,
+        display_name:
+          input.displayNameIsPlaceholder && existing?.display_name ? existing.display_name : input.displayName,
         participant_type: input.participantType,
         sport: input.sport,
         league: input.league ?? null,

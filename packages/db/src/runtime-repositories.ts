@@ -2312,7 +2312,7 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
 
     const record: ParticipantRow = {
       id: existing?.id ?? crypto.randomUUID(),
-      display_name: input.displayName,
+      display_name: participantDisplayName(input, existing),
       external_id: input.externalId,
       league: input.league ?? null,
       metadata: toJsonObject(mergedMeta),
@@ -7043,6 +7043,16 @@ function applyTransferJerseyRule(
 // Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
 // service. The ingestor passes null for these — do not overwrite a previously enriched
 // value with null.
+// A placeholder name (made up by the caller because its source gave none) never
+// replaces a stored name. WORK-2026122402 v5.
+function participantDisplayName(
+  input: ParticipantUpsertInput,
+  existing: Pick<ParticipantRow, 'display_name'> | null | undefined,
+): string {
+  if (input.displayNameIsPlaceholder && existing?.display_name) return existing.display_name;
+  return input.displayName;
+}
+
 function participantUpsertRow(
   input: ParticipantUpsertInput,
   existing: ParticipantRow | null,
@@ -7061,7 +7071,7 @@ function participantUpsertRow(
   applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
   return {
     external_id: input.externalId,
-    display_name: input.displayName,
+    display_name: participantDisplayName(input, existing),
     participant_type: input.participantType,
     sport: input.sport ?? null,
     league: input.league ?? null,

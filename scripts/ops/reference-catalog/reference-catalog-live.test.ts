@@ -187,7 +187,7 @@ test('REGRESSION: a game that names no team for a player keeps every stored deta
   }
 });
 
-test('REGRESSION: a player known only from odds keeps the stored name', { skip, todo: 'needs WORK-2026122402 v5' }, async () => {
+test('REGRESSION: a player known only from odds keeps the stored name', { skip }, async () => {
   const result = await ingestStoredPlayer('T_name_1_NBA', 'odds-only');
   assert.equal(result.displayName, result.before);
 });

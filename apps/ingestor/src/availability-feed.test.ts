@@ -253,3 +253,30 @@ test('WORK-2026122402: a new availability report still replaces the stored one',
   assert.equal(availabilityOf(m), 'questionable');
   assert.equal(m['position'], 'PG');
 });
+
+test('WORK-2026122402 v5: a player seen only in odds keeps a stored real name', async () => {
+  const { participants } = await seededPlayer(enriched);
+  const oddsOnly: SGOResolvedEvent = { ...gameWith(null), players: [], providerParticipantIds: ['provider-player-1'] };
+  await resolveSgoEntities([oddsOnly], {
+    participants,
+    events: { async upsertByExternalId() { return { id: 'event-row-1' }; } },
+    eventParticipants: { async upsertMany() { return []; } },
+  } as unknown as Parameters<typeof resolveSgoEntities>[1]);
+  const row = await participants.findById('participant-1');
+  assert.equal(row?.display_name, 'Test Player', 'stored name kept');
+  assert.equal((row?.metadata as Record<string, unknown>)['team_external_id'], 'TEAM_A');
+});
+
+test('WORK-2026122402 v5: a new odds-only player still gets a name, and a real name still replaces', async () => {
+  const participants = new InMemoryParticipantRepository([]);
+  const repos = {
+    participants,
+    events: { async upsertByExternalId() { return { id: 'event-row-1' }; } },
+    eventParticipants: { async upsertMany() { return []; } },
+  } as unknown as Parameters<typeof resolveSgoEntities>[1];
+  await resolveSgoEntities([{ ...gameWith(null), players: [], providerParticipantIds: ['JANE_DOE_1_NBA'] }], repos);
+  const created = await participants.findByExternalId('JANE_DOE_1_NBA');
+  assert.ok(created && created.display_name.length > 0, 'a new player gets the made-up name');
+  await resolveSgoEntities([{ ...gameWith(null), players: [{ playerId: 'JANE_DOE_1_NBA', teamId: 'TEAM_A', displayName: 'Jane Doe-Smith', firstName: null, lastName: null }], providerParticipantIds: [] }], repos);
+  assert.equal((await participants.findByExternalId('JANE_DOE_1_NBA'))?.display_name, 'Jane Doe-Smith');
+});
