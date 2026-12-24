@@ -178,7 +178,8 @@ test('the plan reaches the Smart Form read path, keeps ids and metadata, and rep
   assert.equal(psql('-c', 'SELECT (SELECT count(*) FROM public.teams) + (SELECT count(*) FROM public.players) + (SELECT count(*) FROM public.player_team_assignments)').trim(), '0');
 });
 
-test('REGRESSION: an ordinary ingest upsert replaces player metadata, so the plan must carry it all', { skip }, async () => {
+// Expected to fail until WORK-2026122402 lands; remove `todo` then.
+test('REGRESSION: an ordinary ingest upsert keeps stored injury status', { skip, todo: 'needs WORK-2026122402' }, async () => {
   const participants = new DatabaseParticipantRepository({
     url: URL_, key: process.env.SUPABASE_SERVICE_ROLE_KEY ?? '', role: 'service_role' as const,
   });
@@ -190,7 +191,7 @@ test('REGRESSION: an ordinary ingest upsert replaces player metadata, so the pla
     ...base,
     metadata: { headshot_url: null, position: null, jersey_number: null, team_external_id: 'BOSTON_CELTICS_NBA' },
   });
-  assert.equal((after.metadata as Record<string, unknown>).availability, undefined);
+  assert.deepEqual((after.metadata as Record<string, unknown>).availability, { status: 'out' });
 });
 
 function emptySnapshot(): ProviderSnapshot {

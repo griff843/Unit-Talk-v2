@@ -22,7 +22,8 @@ Two things to know before writing to these rows:
 
 - `upsertManyByExternalId` **replaces** metadata, except headshot and logo. The plan therefore
   carries the whole stored metadata. The ordinary ingest cycle does not, so it erases
-  `metadata.availability` for each player it sees. The live test keeps this case.
+  `metadata.availability` for each player it sees. The live test
+  keeps this case, marked `todo` until WORK-2026122402 lands.
 - A stored team link only says what was last observed. It is not proof of a current roster.
 
 ## Use
