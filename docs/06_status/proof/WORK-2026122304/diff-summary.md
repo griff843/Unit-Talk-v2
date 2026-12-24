@@ -2,12 +2,12 @@
 
 | File | Change |
 |---|---|
-| scripts/ops/contract-validator.ts | Accepts the aliases fable, opus, sonnet and haiku. Accepts an optional effort field; any other value fails the new check A8. Pinned IDs stay accepted. Governance tool rules are unchanged |
-| scripts/ops/contract-validator.test.ts | Tests for each alias, rejected models including inherit, effort values, governance agents on opus with a forbidden tool, and the routed model and effort of all eight agent files |
+| scripts/ops/contract-validator.ts | Accepts the aliases fable, opus, sonnet and haiku. Accepts an optional effort field; any other value fails the new check A8. A repeated model or effort field fails A9. Pinned IDs stay accepted. Governance tool rules are unchanged |
+| scripts/ops/contract-validator.test.ts | Tests for each alias, rejected models including inherit, effort values, governance agents on opus with a forbidden tool, duplicate fields, the exact accepted model list, and the routed model and effort of all eight agent files |
 | .claude/agents/pr-risk-reviewer.md, proof-auditor.md, db-proof-reviewer.md | model opus, effort high |
 | .claude/agents/runtime-verifier.md, codex-return-reviewer.md, ci-triage.md, lane-governor.md, lane-reconciler.md | model sonnet, effort medium |
-| .claude/commands/three-brain.md | Three model tiers, hardest-problem definition, Fable fallback, planning, implementation and review tables, model_tier in the routing decision, and the Codex profile table. Rules 1, 2 and 9 are unchanged |
-| .claude/commands/dispatch.md | Planning, implementation, critique and risk-review calls follow the same tiers. The Outcome Contract footer and PR body record the model and effort that ran |
+| .claude/commands/three-brain.md | Three model tiers, hardest-problem definition, Fable fallback, planning, implementation and review tables, model_tier and hardest_problem in the routing decision, the plan, critique and risk-review requirements for hardest-problem lanes, and the Codex profile table. Rules 1, 2 and 9 are unchanged |
+| .claude/commands/dispatch.md | Planning, implementation, critique and risk-review calls follow the same tiers, and hardest-problem steps follow hardest_problem. The Outcome Contract footer and PR body record the model and effort that ran |
 | docs/05_operations/OPERATING_MODEL_SONNET5.md | Section 1 states the routing and that it supersedes the UTV2-1390 removal |
 | docs/governance/AGENT_SKILL_CONTRACTS.md, docs/05_operations/agent-role-contracts.md | Accepted model and effort values match the validator |
 | .ops/work/WORK-2026122304.md | Approved work order, copied byte for byte |

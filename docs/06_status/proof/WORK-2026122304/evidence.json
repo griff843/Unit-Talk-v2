@@ -9,11 +9,11 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2020",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "fd1ea7a0868a4c01b4896363b905e2c6c1409e35",
+    "verified_source_sha": "81199d8fa464fa6b43a6c5631dcd1fa8fec97bea",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
-  "generated_at": "2026-12-24T03:27:43.321476+00:00",
+  "generated_at": "2026-12-24T03:49:56.036510+00:00",
   "source_sha256": {
     ".claude/agents/ci-triage.md": "53dcfdce6a6be418481ad9d91ae4f7ba19ba72ba9e50b9d5a018d9f803a42e9a",
     ".claude/agents/codex-return-reviewer.md": "82e2f8f44ad4b95858b9eb5f0bc71363e921179e06abf81b47e567acac784238",
@@ -23,14 +23,14 @@
     ".claude/agents/pr-risk-reviewer.md": "27f0eb61ffd0d910ff76641f90db8bb3262021ccdd2c0f4ab480589f481812a0",
     ".claude/agents/proof-auditor.md": "7ab5c2d56c88268e2f0a5ebea56e858db87efc965bb8f5c4077bc95d307b488e",
     ".claude/agents/runtime-verifier.md": "200dffafd625e1209e1022059e209bf24a3e5d44b16bc3c7365d6f976f237f36",
-    ".claude/commands/dispatch.md": "1e0019959aa2a636dce6db940ad50c92eeda7dc31a6043185b472e03ee0f3758",
-    ".claude/commands/three-brain.md": "d785033b50e58107f9044460af2aabb21db4f06ca6c561684e32ae3d2139f1a7",
+    ".claude/commands/dispatch.md": "2337f535f6e337af78b21df44643ab71c78885771071df8d7d14d36c8aeef60c",
+    ".claude/commands/three-brain.md": "0c9ee412b9b651b26e9396aab2490926e3d2527551b59a99c13626373a8b2c0b",
     ".ops/work/WORK-2026122304.md": "39ecbc54ffce52ca2b99f9ad05f67114bdad07c52498cd807cf7de04c3213512",
-    "docs/05_operations/OPERATING_MODEL_SONNET5.md": "7194acf11e2f812199104eec563f9e87cee6b3cedc722de46bbcef20ae681fdc",
+    "docs/05_operations/OPERATING_MODEL_SONNET5.md": "d65d6ef46d5cd05d1dc8dd1c0c8c1ef578513edd9550e2c217622f4825ef726e",
     "docs/05_operations/agent-role-contracts.md": "fe96bdf2b6acb01e0c489a1619247f483d25ef6608565645d2459afa5cbc00c8",
-    "docs/governance/AGENT_SKILL_CONTRACTS.md": "6db629af0cbd4ace443e03aa0b193a5bf599ee4191513478c49efb39208a5182",
-    "scripts/ops/contract-validator.test.ts": "861f0c10219fa97fb6ec6cdb0f2d443be60b25868f76451d3e6016a8e12205e9",
-    "scripts/ops/contract-validator.ts": "bac0f5a65c173d735c25ca614818ed39bdba34b7a7163d1000c3f476c2440a29"
+    "docs/governance/AGENT_SKILL_CONTRACTS.md": "3746ab880f82411e7bde6f51190aa4631852becaca8f841df775c7a7a941c43a",
+    "scripts/ops/contract-validator.test.ts": "c29b45292d6ab54845db1604e5ded5cfba20584fe163601de0e31423ded3b201",
+    "scripts/ops/contract-validator.ts": "f83886a2c724f54d04d88964d1f9d76d0184de29b65dfded73850bd18fcec886"
   },
   "static_proof": {
     "command": "pnpm verify",
@@ -48,9 +48,9 @@
   },
   "test_ops": {
     "command": "pnpm test:ops",
-    "head_sha": "fd1ea7a0868a4c01b4896363b905e2c6c1409e35",
+    "head_sha": "81199d8fa464fa6b43a6c5631dcd1fa8fec97bea",
     "exit_code": 0,
-    "pass": 4327,
+    "pass": 4335,
     "fail": 0,
     "skipped": 14
   },
@@ -69,8 +69,21 @@
       "model": "Claude Opus 5.6",
       "effort": "high"
     },
-    "reviewer": "pending independent review"
+    "reviewer": "independent review by a separate adversarial-reviewer agent on Claude Fable 5.2 (claude-fable-5-2), not the implementing agent; findings M1, M3, m1, m2, m3, m7, m9 fixed in follow-up commits; re-review pending"
   },
   "r_level": "Verdict: PASS. No rules matched.",
-  "summary": "Routes Claude lanes by three model tiers, accepts model aliases and effort in the agent validator, and unpins the eight agent files. Rule 9 is unchanged."
+  "summary": "Routes Claude lanes by three model tiers, accepts model aliases and effort in the agent validator, and unpins the eight agent files. Rule 9 is unchanged.",
+  "final_source_checks": {
+    "head_sha": "81199d8fa464fa6b43a6c5631dcd1fa8fec97bea",
+    "type_check": "PASS",
+    "lint": "PASS",
+    "contract_validator_tests": {
+      "pass": 85,
+      "fail": 0
+    },
+    "workflow_hardening_tests": {
+      "pass": 135,
+      "fail": 0
+    }
+  }
 }
