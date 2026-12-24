@@ -142,7 +142,7 @@ test('codex-dispatch permits explicit Luna low for narrow T2 work', () => {
 });
 
 test('codex-dispatch fails closed when the resolved Astra profile is disabled', () => {
-  assert.throws(() => resolveDispatchModelProfile('T1', 'codex-astra-medium'), /PROFILE_DISABLED/);
+  assert.throws(() => resolveDispatchModelProfile('T1', 'codex-sol-max'), /PROFILE_DISABLED/);
 });
 
 test('UTV2-1526: codex-dispatch passes --model-profile through to ops:lane-start', () => {
