@@ -49,7 +49,8 @@ export interface ImportOptions {
 /**
  * Apply one reviewed plan through the existing participant upsert. Every row is checked before
  * the first write, each batch is one database statement, and any failure puts back what was
- * written. Rows already in their planned state are skipped, so a repeat run writes nothing.
+ * written. Rows already in their planned state are skipped, so a repeat run writes nothing. A
+ * resumed import carries the earlier run's undo rows over, so one journal undoes the whole plan.
  */
 export async function importPlan(options: ImportOptions): Promise<ImportResult> {
   const { plan, participants } = options;
@@ -77,12 +78,27 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
     throw new Error(`refused: the catalog changed after the plan was made. Export and plan again\n- ${problems.slice(0, 10).join('\n- ')}${problems.length > 10 ? `\n- ${problems.length - 10} more` : ''}`);
   }
   const alreadyApplied = plan.changes.length - pending.length;
-  if (pending.length === 0) return { planId: plan.planId, written: 0, alreadyApplied, journal: null };
+  const waiting = new Set(pending.map((change) => change.input.externalId));
+  const applied = plan.changes.map((change) => change.input.externalId).filter((id) => !waiting.has(id));
+  const earlier = earlierJournals(options.journalDir, plan.planId);
+  if (pending.length === 0) {
+    const complete = earlier.find(({ journal }) => applied.every((id) => journal.rows.some((row) => row.externalId === id)));
+    return { planId: plan.planId, written: 0, alreadyApplied, journal: complete?.file ?? null };
+  }
+  const recorded = new Map(earlier.flatMap(({ journal }) => journal.rows.map((row) => [row.externalId, row])));
+  const unrecorded = applied.filter((id) => !recorded.has(id));
+  if (unrecorded.length > 0) {
+    throw new Error(
+      `refused: ${unrecorded.length} rows are already in their planned state, but no journal in ${options.journalDir} can undo them. Use the first run's --journal folder, or export and plan again`,
+    );
+  }
 
   const journal: Journal = {
     planId: plan.planId,
     startedAt: now.toISOString(),
-    rows: pending.map((change) => {
+    rows: plan.changes.map((change) => {
+      const carried = waiting.has(change.input.externalId) ? undefined : recorded.get(change.input.externalId);
+      if (carried) return carried;
       const row = stored.get(change.input.externalId);
       return {
         externalId: change.input.externalId,
@@ -187,6 +203,26 @@ SELECT jsonb_build_object(
 );
 COMMIT;`),
   ) as RollbackResult;
+}
+
+/** Undo journals an earlier run of this plan left behind, newest first. */
+function earlierJournals(dir: string, planId: string): Array<{ file: string; journal: Journal }> {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.startsWith('import-') && name.endsWith('.json'))
+    .sort()
+    .reverse()
+    .flatMap((name) => {
+      const file = path.join(dir, name);
+      try {
+        const journal = JSON.parse(fs.readFileSync(file, 'utf8')) as Journal;
+        return journal.planId === planId ? [{ file, journal }] : [];
+      } catch {
+        // Cut off while being saved, which is before the first write, so there is nothing to undo.
+        return [];
+      }
+    });
 }
 
 async function load(participants: Participants, inputs: ParticipantUpsertInput[]) {

@@ -33,7 +33,7 @@ DELETE FROM public.participants p WHERE NOT EXISTS (SELECT 1 FROM f_participants
 async function main() {
   const out = process.argv[2];
   if (!out) throw new Error('usage: make-fixture.ts <out dir>');
-  const db = openDisposableDatabase(process.env);
+  const db = await openDisposableDatabase(process.env);
   const refresh = await startRefresh(db, tempDir('reference-fixture'));
   try {
     fs.mkdirSync(out, { recursive: true });

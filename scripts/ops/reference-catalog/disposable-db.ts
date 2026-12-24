@@ -6,8 +6,11 @@ import { fileURLToPath } from 'node:url';
 import type { DatabaseConnectionConfig } from '../../../packages/db/src/client.js';
 import type { CatalogBaseline } from './types.js';
 
-/** Set on the database itself. A loopback address alone could be a tunnel to a real one. */
-const MARKER = 'unit-talk disposable catalog';
+/**
+ * A loopback address alone could be a tunnel to a real database, so the database itself carries a
+ * marker. It is a table, because the API that receives the writes must be able to show it too.
+ */
+const MARKER_TABLE = 'unit_talk_disposable_catalog';
 const EXPORT_SQL = fileURLToPath(new URL('./export-baseline.sql', import.meta.url));
 
 export interface DisposableDatabase {
@@ -22,37 +25,81 @@ const isLoopback = (value: string, protocols: string[]) => {
   return protocols.includes(url.protocol) && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) && !/[?&]host/i.test(url.search);
 };
 
-/**
- * The only way this folder reaches a database it can write to. Refuses anything that is not
- * loopback, not marked disposable, or whose two addresses lead to different databases.
- */
-export function openDisposableDatabase(env: NodeJS.ProcessEnv): DisposableDatabase {
+function loopbackAddresses(env: NodeJS.ProcessEnv) {
   const pg = env.REFERENCE_CATALOG_TEST_PG ?? '';
   const url = env.SUPABASE_URL ?? '';
   if (!isLoopback(pg, ['postgres:', 'postgresql:']) || !isLoopback(url, ['http:'])) {
     throw new Error('refused: REFERENCE_CATALOG_TEST_PG and SUPABASE_URL must both be loopback addresses of a disposable database');
   }
-  const run = (args: string[], input?: string) =>
-    execFileSync('psql', [pg, '-XAtq', '-v', 'ON_ERROR_STOP=1', ...args], {
-      encoding: 'utf8',
-      input,
-      maxBuffer: 256 * 1024 * 1024,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      // PGHOST and friends must not be able to redirect the connection.
-      env: { PATH: env.PATH },
-    });
+  return { pg, url };
+}
+
+const psqlRunner = (env: NodeJS.ProcessEnv, pg: string) => (args: string[], input?: string) =>
+  execFileSync('psql', [pg, '-XAtq', '-v', 'ON_ERROR_STOP=1', ...args], {
+    encoding: 'utf8',
+    input,
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    // PGHOST and friends must not be able to redirect the connection.
+    env: { PATH: env.PATH },
+  });
+
+/**
+ * The explicit setup step for a new throwaway database. Nothing else ever adds the marker, so an
+ * import or a rollback cannot approve its own target.
+ */
+export function markDisposableDatabase(env: NodeJS.ProcessEnv): void {
+  const run = psqlRunner(env, loopbackAddresses(env).pg);
+  // Fresh migrations leave seeded teams, but no player and no pick. Anything else might be real.
+  run(
+    ['-f', '-'],
+    `BEGIN;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM public.participants WHERE participant_type = 'player') OR EXISTS (SELECT 1 FROM public.picks) THEN
+    RAISE EXCEPTION 'refused: this database already holds players or picks';
+  END IF;
+END $$;
+CREATE TABLE public.${MARKER_TABLE} (token uuid PRIMARY KEY DEFAULT gen_random_uuid());
+ALTER TABLE public.${MARKER_TABLE} ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.${MARKER_TABLE} FROM anon, authenticated;
+GRANT SELECT ON public.${MARKER_TABLE} TO service_role;
+INSERT INTO public.${MARKER_TABLE} DEFAULT VALUES;
+NOTIFY pgrst, 'reload schema';
+COMMIT;`,
+  );
+}
+
+/**
+ * The only way this folder reaches a database it can write to. Refuses anything that is not
+ * loopback, not marked disposable, or whose two addresses lead to different databases. It only reads.
+ */
+export async function openDisposableDatabase(env: NodeJS.ProcessEnv): Promise<DisposableDatabase> {
+  const { pg, url } = loopbackAddresses(env);
+  const run = psqlRunner(env, pg);
   const psql = (sql: string) => run(['-f', '-'], sql).trim();
-  if (psql("SELECT coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database WHERE datname = current_database();") !== MARKER) {
-    // Fresh migrations leave seeded teams, but no player and no pick. Anything else might be real.
-    const rows = psql("SELECT (SELECT count(*) FROM public.participants WHERE participant_type = 'player') + (SELECT count(*) FROM public.picks);");
-    if (rows !== '0') throw new Error('refused: this database is not marked disposable and already holds players or picks');
-    psql(`DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS %L', current_database(), '${MARKER}'); END $$;`);
+  const key = env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+  const token = psql(`SELECT to_regclass('public.${MARKER_TABLE}') IS NOT NULL;`) === 't' ? psql(`SELECT token FROM public.${MARKER_TABLE};`) : '';
+  if (!token) throw new Error('refused: this database is not marked disposable. For a new throwaway database, run mark-disposable once');
+  // Imports write through this address, so it has to show the same marker as the checked database.
+  if ((await markerThroughApi(url, key)) !== token) {
+    throw new Error('refused: SUPABASE_URL does not lead to the disposable database that REFERENCE_CATALOG_TEST_PG points at');
   }
   return {
-    connection: { url, key: env.SUPABASE_SERVICE_ROLE_KEY ?? '', role: 'service_role' },
+    connection: { url, key, role: 'service_role' },
     psql,
     exportBaseline: () => JSON.parse(run(['-f', EXPORT_SQL])) as CatalogBaseline,
   };
+}
+
+async function markerThroughApi(url: string, key: string): Promise<string | null> {
+  const response = await fetch(`${url.replace(/\/$/, '')}/rest/v1/${MARKER_TABLE}?select=token`, {
+    headers: { apikey: key, Authorization: `Bearer ${key}` },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  if (!response?.ok) return null;
+  const rows = (await response.json().catch(() => null)) as Array<{ token?: string }> | null;
+  return Array.isArray(rows) && rows.length === 1 ? (rows[0]?.token ?? null) : null;
 }
 
 /**

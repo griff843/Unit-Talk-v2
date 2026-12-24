@@ -63,6 +63,7 @@ nothing and can be repeated.
 
 ```sh
 export REFERENCE_CATALOG_TEST_PG=... SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=...   # loopback only
+$R mark-disposable   # once, on a new throwaway database
 $R export --out baseline.json
 $R plan --baseline baseline.json --snapshot trial/nba --out plan
 $R import --baseline baseline.json --plan plan/plan.json --expect <plan id from report.md> --journal journal
@@ -73,7 +74,8 @@ npx tsx scripts/ops/reference-catalog/make-fixture.ts <dir>   # before.sql and a
 Before the first write the import refuses if the plan is not the reviewed one, the provider data is
 over 24 hours old, a target team is missing, or a row changed since the export. It saves a journal,
 writes 200 rows at a time, reads every row back, and undoes everything if one step fails. Running it
-again skips finished rows, so a crash is fixed by the same command. Undo restores only the keys the
+again with the same `--journal` folder skips finished rows, so a crash is fixed by the same command,
+and the journal it reports undoes both runs. Undo restores only the keys the
 import changed. It removes a player it created only while nothing refers to that player; policy
 forbids deleting catalog rows in production, so a production undo would need its own decision.
 
@@ -112,5 +114,5 @@ One-time setup, by the owner: create the environment `sgo-trial`, require a revi
 
 Offline: `npx tsx --test` on `reference-catalog.test.ts`, `importer.test.ts` and
 `connectivity-proof.test.ts`. The two `*live.test.ts` files need a disposable loopback database with
-every migration applied and skip otherwise; run them with `--test-concurrency=1`, because they share
+every migration applied and `mark-disposable` run, and skip otherwise; run them with `--test-concurrency=1`, because they share
 it. None is in a `package.json` test command yet; that file is a singleton path.

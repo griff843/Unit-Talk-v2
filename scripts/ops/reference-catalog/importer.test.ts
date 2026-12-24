@@ -47,7 +47,7 @@ test('the reviewed plan is applied once, and a repeat writes nothing', async () 
   assert.deepEqual([first.written, first.alreadyApplied], [2, 0]);
   assert.equal((await s.meta('MOVER_1_NBA')).team_external_id, CELTICS);
   assert.deepEqual((await s.meta('MOVER_1_NBA')).availability, { status: 'out' });
-  assert.deepEqual(await s.run(), { planId: s.plan.planId, written: 0, alreadyApplied: 2, journal: null });
+  assert.deepEqual(await s.run(), { ...first, written: 0, alreadyApplied: 2 }, 'a repeat still names the journal that undoes it');
   assert.equal(fs.readdirSync(s.journalDir).length, 1);
 });
 
@@ -117,7 +117,25 @@ test('a failed write, or a writer that drops stored details, is undone from a jo
   await assert.rejects(s.run({ participants: failing, now: new Date(NOW.getTime() + 1), rollback: () => { throw new Error('down'); } }), /could not be undone\. Run rollback with/);
 });
 
-test('no database other than a loopback one can be opened', () => {
+test('a resumed import reports one journal that undoes both runs, or refuses', async () => {
+  const s = setup();
+  // The first run wrote one row and died before it could undo it.
+  const crashing = {
+    listByExternalIds: s.participants.listByExternalIds.bind(s.participants),
+    upsertManyByExternalId: async (inputs: ParticipantUpsertInput[]) => {
+      await s.participants.upsertManyByExternalId(inputs.slice(0, 1));
+      throw new Error('process died');
+    },
+  };
+  await assert.rejects(s.run({ participants: crashing, rollback: () => { throw new Error('process died'); } }), /could not be undone/);
+  await assert.rejects(s.run({ journalDir: tempDir('import-other') }), /1 rows are already in their planned state, but no journal/);
+  const resumed = await s.run({ now: new Date(NOW.getTime() + 1) });
+  assert.deepEqual([resumed.written, resumed.alreadyApplied], [1, 1]);
+  const journal = JSON.parse(fs.readFileSync(resumed.journal as string, 'utf8')) as Journal;
+  assert.deepEqual(journal.rows.map((row) => [row.externalId, row.before?.team_external_id ?? null]), [['MOVER_1_NBA', HAWKS], ['NEW_1_NBA', null]]);
+});
+
+test('no database other than a loopback one can be opened', async () => {
   const pg = 'postgres://postgres@127.0.0.1:1/postgres';
   for (const env of [
     {},
@@ -126,6 +144,6 @@ test('no database other than a loopback one can be opened', () => {
     { REFERENCE_CATALOG_TEST_PG: `${pg}?hostaddr=10.0.0.1`, SUPABASE_URL: 'http://127.0.0.1:1' },
     { REFERENCE_CATALOG_TEST_PG: 'postgres://127.0.0.1@db.example.test/postgres', SUPABASE_URL: 'http://127.0.0.1:1' },
   ]) {
-    assert.throws(() => openDisposableDatabase(env as NodeJS.ProcessEnv), /refused: .*loopback/);
+    await assert.rejects(openDisposableDatabase(env as NodeJS.ProcessEnv), /refused: .*loopback/);
   }
 });

@@ -1,14 +1,18 @@
 /**
  * The whole refresh against a real disposable database: pull, plan, import, repeat, undo.
- * Skipped unless REFERENCE_CATALOG_TEST_PG and SUPABASE_URL both point at loopback.
+ * Skipped unless REFERENCE_CATALOG_TEST_PG and SUPABASE_URL are set. The database must have been
+ * marked with `cli.ts mark-disposable`; these tests never mark it themselves.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
 import test from 'node:test';
 import { DatabaseReferenceDataRepository } from '../../../packages/db/src/runtime-repositories.js';
 import { CAST } from './disposable-dataset.js';
-import { openDisposableDatabase, tempDir, type DisposableDatabase } from './disposable-db.js';
+import { markDisposableDatabase, openDisposableDatabase, tempDir, type DisposableDatabase } from './disposable-db.js';
 import { startRefresh } from './disposable-run.js';
-import { rollbackImport, type Journal } from './importer.js';
+import { importPlan, rollbackImport, type Journal } from './importer.js';
 
 const skip = process.env.REFERENCE_CATALOG_TEST_PG && process.env.SUPABASE_URL ? false : 'needs a disposable loopback database';
 /** Everything except updated_at, which any write moves. */
@@ -17,7 +21,7 @@ const picture = (db: DisposableDatabase) =>
 const journalOf = (output: string) => (JSON.parse(output) as { journal: string }).journal;
 
 test('refresh, repeat and undo, with the Smart Form reading each result', { skip }, async () => {
-  const db = openDisposableDatabase(process.env);
+  const db = await openDisposableDatabase(process.env);
   const dir = tempDir('import-live');
   const refresh = await startRefresh(db, dir, { pageSize: 20 });
   try {
@@ -107,8 +111,9 @@ test('refresh, repeat and undo, with the Smart Form reading each result', { skip
 });
 
 test('a write that fails part way leaves the catalog as it was', { skip }, async () => {
-  const db = openDisposableDatabase(process.env);
-  const refresh = await startRefresh(db, tempDir('import-fail'));
+  const db = await openDisposableDatabase(process.env);
+  const dir = tempDir('import-fail');
+  const refresh = await startRefresh(db, dir);
   try {
     assert.equal((await refresh.pull()).code, 0);
     const plan = await refresh.plan('plan');
@@ -125,9 +130,29 @@ test('a write that fails part way leaves the catalog as it was', { skip }, async
     } finally {
       db.psql('DROP TRIGGER refuse_one ON public.participants; DROP FUNCTION public.refuse_one();');
     }
-    // A crash after the first batch: the same command finishes the rest.
-    await refresh.participants.upsertManyByExternalId(plan.changes.slice(0, 200).map((change) => change.input));
-    assert.match((await refresh.import('plan')).output, new RegExp(`"written": ${plan.changes.length - 200},\\s+"alreadyApplied": 200`));
+    // A crash after the first batch: its journal is on disk and nothing was undone.
+    let batches = 0;
+    const crashing = {
+      listByExternalIds: refresh.participants.listByExternalIds.bind(refresh.participants),
+      upsertManyByExternalId: async (inputs: Parameters<typeof refresh.participants.upsertManyByExternalId>[0]) => {
+        if (batches++ > 0) throw new Error('process died');
+        return refresh.participants.upsertManyByExternalId(inputs);
+      },
+    };
+    await assert.rejects(
+      importPlan({
+        baseline: JSON.parse(fs.readFileSync(path.join(dir, 'plan.baseline.json'), 'utf8')) as Parameters<typeof importPlan>[0]['baseline'],
+        plan, expectedPlanId: plan.planId, participants: crashing, journalDir: path.join(dir, 'journal'),
+        rollback: () => { throw new Error('process died'); },
+      }),
+      /could not be undone/,
+    );
+    // The same command finishes the rest, and the journal it reports undoes both runs.
+    const resumed = await refresh.import('plan');
+    assert.match(resumed.output, new RegExp(`"written": ${plan.changes.length - 200},\\s+"alreadyApplied": 200`));
+    const undone = await refresh.rollback(journalOf(resumed.output));
+    assert.equal(undone.code, 0, undone.output);
+    assert.equal(picture(db), original);
     // Undoing with a journal whose rows were never written changes nothing.
     const settled = picture(db);
     const journal: Journal = { planId: 'x', startedAt: '', rows: [{ externalId: CAST.stale.id, id: db.psql(`SELECT id FROM public.participants WHERE external_id = '${CAST.stale.id}'`), before: { team_external_id: CAST.stale.team }, after: { team_external_id: 'MIAMI_HEAT_NBA' } }] };
@@ -138,13 +163,29 @@ test('a write that fails part way leaves the catalog as it was', { skip }, async
   }
 });
 
-test('a database with real rows and no marker is refused', { skip }, () => {
-  const db = openDisposableDatabase(process.env);
-  const mark = (text: string) => db.psql(`DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS %L', current_database(), '${text}'); END $$;`);
-  mark('');
+test('an unmarked database is refused and stays unmarked', { skip }, async () => {
+  const db = await openDisposableDatabase(process.env);
+  db.psql('ALTER TABLE public.unit_talk_disposable_catalog RENAME TO marker_aside;');
   try {
-    assert.throws(() => openDisposableDatabase(process.env), /not marked disposable and already holds players/);
+    await assert.rejects(openDisposableDatabase(process.env), /not marked disposable/);
+    assert.equal(db.psql("SELECT to_regclass('public.unit_talk_disposable_catalog') IS NULL;"), 't', 'opening never adds the marker');
+    db.psql("INSERT INTO public.participants (external_id, display_name, participant_type, sport) VALUES ('T_real_1_NBA', 'Real', 'player', 'NBA') ON CONFLICT DO NOTHING;");
+    assert.throws(() => markDisposableDatabase(process.env), /already holds players or picks/);
   } finally {
-    mark('unit-talk disposable catalog');
+    db.psql("DELETE FROM public.participants WHERE external_id = 'T_real_1_NBA'; ALTER TABLE public.marker_aside RENAME TO unit_talk_disposable_catalog; NOTIFY pgrst, 'reload schema';");
+  }
+});
+
+test('a write address that leads to another database is refused', { skip }, async () => {
+  // Another local API: one without the marker, then one marked disposable in its own right.
+  for (const reply of [{ status: 404, body: '{}' }, { status: 200, body: '[{"token":"11111111-1111-4111-8111-111111111111"}]' }]) {
+    const other = http.createServer((_request, response) => { response.writeHead(reply.status, { 'content-type': 'application/json' }); response.end(reply.body); });
+    await new Promise<void>((done) => { other.listen(0, '127.0.0.1', done); });
+    const { port } = other.address() as { port: number };
+    try {
+      await assert.rejects(openDisposableDatabase({ ...process.env, SUPABASE_URL: `http://127.0.0.1:${port}` }), /does not lead to the disposable database/);
+    } finally {
+      other.close();
+    }
   }
 });

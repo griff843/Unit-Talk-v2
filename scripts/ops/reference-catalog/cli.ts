@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { resolveSgoUsagePolicy } from '../../../apps/ingestor/src/provider-ingestion-policy.js';
 import { SgoUsageBudget } from '../../../apps/ingestor/src/sgo-usage-budget.js';
 import { DatabaseParticipantRepository } from '../../../packages/db/src/runtime-repositories.js';
-import { openDisposableDatabase } from './disposable-db.js';
+import { markDisposableDatabase, openDisposableDatabase } from './disposable-db.js';
 import { estimatePull } from './estimate.js';
 import { createFileBudgetStore } from './file-budget-store.js';
 import { importPlan, rollbackImport, type Journal } from './importer.js';
@@ -16,10 +16,12 @@ import { SGO_LEAGUE_BY_SPORT, type CatalogBaseline } from './types.js';
 
 const USAGE = `Reference catalog refresh. estimate, pull and plan never write to a database.
 import and rollback write only to a loopback database marked disposable.
+Only mark-disposable adds that mark, once, to a new database with no players or picks.
 
   estimate --leagues NBA,NHL
   pull     --leagues NBA,NHL --out <dir> --max-objects <n> --live
   plan     --baseline <file> --snapshot <dir> --out <dir> [--team-map <file>] [--approve-transfers NBA]
+  mark-disposable
   export   --out <file>
   import   --baseline <file> --plan <plan.json> --expect <plan id> --journal <dir>
   rollback --undo <journal file>
@@ -129,14 +131,20 @@ async function main() {
     return;
   }
 
+  if (positionals[0] === 'mark-disposable') {
+    markDisposableDatabase(process.env);
+    console.log('marked disposable');
+    return;
+  }
+
   if (positionals[0] === 'export') {
     const file = need('out');
-    fs.writeFileSync(file, JSON.stringify(openDisposableDatabase(process.env).exportBaseline()));
+    fs.writeFileSync(file, JSON.stringify((await openDisposableDatabase(process.env)).exportBaseline()));
     return;
   }
 
   if (positionals[0] === 'import') {
-    const db = openDisposableDatabase(process.env);
+    const db = await openDisposableDatabase(process.env);
     const result = await importPlan({
       baseline: read(need('baseline')) as CatalogBaseline,
       plan: read(need('plan')) as CatalogPlan,
@@ -150,7 +158,7 @@ async function main() {
   }
 
   if (positionals[0] === 'rollback') {
-    const result = rollbackImport(openDisposableDatabase(process.env), read(need('undo')) as Journal);
+    const result = rollbackImport(await openDisposableDatabase(process.env), read(need('undo')) as Journal);
     console.log(JSON.stringify(result, null, 2));
     if (result.kept.length > 0) process.exitCode = 2;
     return;

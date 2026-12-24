@@ -24,7 +24,7 @@ const skip = process.env.REFERENCE_CATALOG_TEST_PG && process.env.SUPABASE_URL ?
 test('the plan reaches the Smart Form read path, keeps ids and metadata, and repeats cleanly', { skip }, async () => {
   // Shaped like production's aggregate: 1,497 linked players and 26 proof fixtures.
   const counts = { MLB: 951, NBA: 228, NHL: 318 } as const;
-  const db = openDisposableDatabase(process.env);
+  const db = await openDisposableDatabase(process.env);
   seedGovernedTeams(db);
   const { connection, exportBaseline: readBaseline } = db;
   const participants = new DatabaseParticipantRepository(connection);
@@ -150,7 +150,7 @@ const stored = {
 };
 
 async function ingestStoredPlayer(id: string, game: { teamId: string | null } | 'odds-only') {
-  const { connection } = openDisposableDatabase(process.env);
+  const { connection } = await openDisposableDatabase(process.env);
   const participants = new DatabaseParticipantRepository(connection);
   const displayName = `Test Refresh ${id}`;
   const before = await participants.upsertByExternalId({
@@ -201,7 +201,7 @@ test('REGRESSION: a transfer seen in a game moves the team and keeps headshot, p
 });
 
 test('an explicit change to any field is saved, including clearing a jersey number', { skip }, async () => {
-  const participants = new DatabaseParticipantRepository(openDisposableDatabase(process.env).connection);
+  const participants = new DatabaseParticipantRepository((await openDisposableDatabase(process.env)).connection);
   const base = { externalId: 'T_explicit_1_NBA', displayName: 'Test Explicit', participantType: 'player' as const, sport: 'NBA', league: 'NBA' };
   await participants.upsertByExternalId({ ...base, metadata: stored });
   const changed = {
