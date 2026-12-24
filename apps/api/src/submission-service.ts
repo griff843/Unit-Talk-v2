@@ -79,6 +79,17 @@ function nextSubmissionId() {
   return randomUUID();
 }
 
+const SUBMISSION_OCCASION_KEYS = ['date', 'eventId', 'participantId', 'teamId'] as const;
+
+function readSubmissionOccasion(metadata: Record<string, unknown>): Record<string, string> | null {
+  const occasion: Record<string, string> = {};
+  for (const key of SUBMISSION_OCCASION_KEYS) {
+    const value = metadata[key];
+    if (typeof value === 'string' && value.trim().length > 0) occasion[key] = value.trim();
+  }
+  return Object.keys(occasion).length > 0 ? occasion : null;
+}
+
 /**
  * Compute a deterministic idempotency key from the submission payload.
  * Preserve the legacy wager hash for unscoped automated submissions. Human retries
@@ -111,7 +122,12 @@ export function computeSubmissionIdempotencyKey(payload: SubmissionPayload): str
   // JSON preserves field boundaries even when an identity contains '|'. Omit the
   // suffix entirely for legacy producers, retaining their exact original bytes.
   if (submitter !== null || distributionMode !== null) {
-    parts.push(JSON.stringify({ submitter, distributionMode }));
+    // WORK-2026122403: the same wager text is a different pick on another game day or for
+    // another player or team (a repeat matchup, a transfer). Without these a later pick was
+    // answered with the earlier one and never saved. Added only when the payload carries
+    // them, so a retry of the same slip still finds its pick and older keys keep their bytes.
+    const occasion = readSubmissionOccasion(metadata);
+    parts.push(JSON.stringify(occasion ? { submitter, distributionMode, occasion } : { submitter, distributionMode }));
   }
   return createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 32);
 }
