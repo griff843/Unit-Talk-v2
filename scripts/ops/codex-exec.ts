@@ -17,7 +17,7 @@
  * Model routing (UTV2-1526): the manifest's `model_routing` block (or, for manifests that
  * predate that field, a documented legacy default) is validated against
  * docs/05_operations/policies/codex-model-routing.json and passed to `codex exec`
- * explicitly via --model / -c model_reasoning_effort=... — never the CLI's own default.
+ * explicitly via --model / --effort — never the CLI's own default.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -562,6 +562,14 @@ function buildExecutionSummary(
     timeout_clamped: policy.clamped,
     checkpoint_path: checkpointPathValue,
   };
+}
+
+/** The complete `codex` argument list for a lane run: model and effort are always explicit. */
+export function buildCodexExecArgs(
+  modelRouting: Pick<ModelRoutingBlock, 'model' | 'reasoning_effort'>,
+  prompt: string,
+): string[] {
+  return ['exec', ...buildCodexModelArgs(modelRouting), '-s', 'danger-full-access', prompt];
 }
 
 export interface ModelRoutingExecResolution {
@@ -1258,7 +1266,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     } satisfies CodexExecResult);
     process.stdout.write('\n--- CODEX INVOCATION (would run) ---\n');
     process.stdout.write(
-      `codex exec ${buildCodexModelArgs(modelRouting).join(' ')} -s danger-full-access <prompt>\n`,
+      `codex ${buildCodexExecArgs(modelRouting, '<prompt>').join(' ')}\n`,
     );
     process.stdout.write('\n--- PROMPT PREVIEW ---\n');
     process.stdout.write(prompt.slice(0, 500) + '\n...(truncated)\n');
@@ -1353,7 +1361,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
         : '\n'),
   );
 
-  const codexArgs = ['exec', ...buildCodexModelArgs(modelRouting), '-s', 'danger-full-access', prompt];
+  const codexArgs = buildCodexExecArgs(modelRouting, prompt);
   const executionStartedAt = Date.now();
   const child = spawnSync('codex', codexArgs, {
     cwd: resolvedCwd,
