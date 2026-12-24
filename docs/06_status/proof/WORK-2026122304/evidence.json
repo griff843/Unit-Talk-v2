@@ -5,8 +5,8 @@
   "lane_type": "governance",
   "proof_profile": "static",
   "status": "draft",
-  "pr_number": null,
-  "pr_url": null,
+  "pr_number": 2020,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2020",
   "sha_binding": {
     "merge_sha": null,
     "verified_source_sha": "fd1ea7a0868a4c01b4896363b905e2c6c1409e35",
