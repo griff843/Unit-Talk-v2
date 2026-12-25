@@ -7,10 +7,16 @@ pick and posts nothing. Every verdict it prints is `UNPROVEN`; certification sta
 ```bash
 tsx scripts/model-lab/cli.ts observations.jsonl results.jsonl
 SGO_API_KEY=... tsx scripts/model-lab/probe-cli.ts --confirm   # at most 3 SGO requests, counts only
+SGO_API_KEY=... tsx scripts/model-lab/history-cli.ts download <private folder> 2026-01-01 2026-12-24 --confirm
+tsx scripts/model-lab/history-cli.ts summary <private folder> 2026-01-01 2026-12-24   # counts only
 ```
 
 Input rows are described in `types.ts`. Keep the files out of git: they hold provider data that has to be deleted
-if the SGO subscription ends.
+if the SGO subscription ends. The downloader refuses a folder inside a repository or without `sgo` in its name.
+
+The probe ran on 2026-12-25, one NBA game per window. November 2026 had closing prices and lines by book on 788 of
+824 player sides. November 2024 and November 2025 had none, which fits SGO's statement that these began in January
+2026. Older games do carry results.
 
 ## Rules the code enforces
 
