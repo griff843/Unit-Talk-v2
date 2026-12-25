@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { overProbability } from './models.js';
+import { toGameRecord, NBA_MARKETS, type BookPrice, type GameRecord } from './nba-games.js';
+import { projectSeason } from './nba-projection.js';
+import { nbaObservations, runNbaTest } from './nba-test.js';
+
+const DAY = 86_400;
+const american = (implied: number) => { const p = Math.min(0.99, implied); return p >= 0.5 ? (-100 * p) / (1 - p) : (100 * (1 - p)) / p; };
+const START = Date.parse('2026-01-01T00:00:00Z') / 1000;
+
+/** A made-up league: 8 teams of 6, fixed skill, minutes that vary. `market` prices every player at the league average or at the truth. */
+function league(days: number, market: 'average' | 'truth', seed = 7): GameRecord[] {
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2 ** 32; };
+  const poisson = (mean: number) => { let k = 0; for (let p = random(); p > Math.exp(-mean); p *= random()) k += 1; return k; };
+  const skill = Array.from({ length: 48 }, (_, i) => 6 + 2 * (i % 6));
+  const games: GameRecord[] = [];
+  for (let d = 0; d < days; d += 1) {
+    for (let g = 0; g < 4; g += 1) {
+      const pair = [(g + d) % 8, (g + d + 4) % 8].map((t) => (d % 2 ? 7 - t : t));
+      const game: GameRecord = { eventId: `d${d}g${g}`, startsAt: START + d * DAY + g * 600, home: `t${pair[0]}`, away: `t${pair[1]}`, players: [], props: [] };
+      for (const t of pair) {
+        for (let p = 0; p < 6; p += 1) {
+          const id = `t${t}p${p}`;
+          const mean = skill[t * 6 + p]!;
+          const points = poisson(mean);
+          game.players.push({ id, team: `t${t}`, seconds: 1800, stats: { points, rebounds: 1, assists: 1, threePointersMade: 1 } });
+          const over = market === 'truth' ? overProbability(mean, mean, 10.5)! : 0.5;
+          const prices: BookPrice[] = ['a', 'b', 'c'].map((book) => [book, 10.5, american(over * 1.04), american((1 - over) * 1.04)]);
+          game.props.push({ player: id, market: 'points', actual: points, open: prices, close: prices });
+        }
+      }
+      games.push(game);
+    }
+  }
+  return games;
+}
+
+const projections = (games: GameRecord[]) => {
+  const made: Record<string, number | null> = {};
+  projectSeason(games, (game, project) => {
+    for (const line of game.players) for (const market of NBA_MARKETS) made[`${game.eventId}|${line.id}|${market}`] = project(line.id, market)?.overProbability(10.5) ?? null;
+  });
+  return made;
+};
+
+test('a projection never uses its own game, a game still being played, or a later one', () => {
+  const games = league(30, 'average');
+  const cut = games.findIndex((game) => game.eventId === 'd25g0');
+  const before = projections(games);
+  const changed = structuredClone(games);
+  for (const game of changed.slice(cut)) for (const line of game.players) { line.stats['points'] = 60; line.seconds = 300; }
+  const after = projections(changed);
+  // All of day 25 starts within minutes, so none of its games may inform another.
+  const same = Object.keys(before).filter((key) => Number(/^d(\d+)/.exec(key)![1]) <= 25);
+  assert.ok(same.some((key) => before[key] !== null));
+  for (const key of same) assert.equal(after[key], before[key], key);
+  assert.ok(Object.keys(before).some((key) => key.startsWith('d27') && after[key] !== before[key]));
+});
+
+test('it finds real skill that the price misses, and none when the price is right', () => {
+  const score = { at: 'close' as const, scoreFrom: START + 40 * DAY, scoreBefore: START + 80 * DAY };
+  const gain = (market: 'average' | 'truth') => {
+    const report = runNbaTest(league(80, market), score);
+    return report.models.find((model) => model.model === 'market-plus-nba')!.gainOverClose!;
+  };
+  assert.ok(gain('average').low > 0.05);
+  assert.ok(gain('truth').value < 0.01);
+});
+
+test('opening prices are judged with older history than closing prices', () => {
+  const games = league(30, 'average');
+  const seen = (at: 'open' | 'close') => nbaObservations(games, at).filter((o) => o.featuresAtLine?.(10.5)['nbaOver'] !== undefined);
+  assert.ok(seen('open')[0]!.startsAt > seen('close')[0]!.startsAt);
+  assert.ok(seen('open').every((o) => o.startsAt - o.decidedAt === 24 * 3600));
+});
+
+test('games on or after the end date are dropped, and earlier games are not scored', () => {
+  const report = runNbaTest(league(60, 'average'), { at: 'close', scoreFrom: START + 40 * DAY, scoreBefore: START + 50 * DAY });
+  assert.equal(report.games, 40);
+  assert.equal(report.from, new Date((START + 40 * DAY) * 1000).toISOString());
+  assert.ok(Date.parse(report.to!) / 1000 < START + 50 * DAY);
+});
+
+test('an SGO game is reduced to sportsbook prices with one line on both sides', () => {
+  const book = (line: string, odds: string) => ({ openOverUnder: '20.5', openOdds: '-105', closeOverUnder: line, closeOdds: odds });
+  const side = (sideID: string, books: object, score = 27) => ({ betTypeID: 'ou', periodID: 'game', statID: 'points', playerID: 'A', sideID, score, byBookmaker: books });
+  const event = {
+    eventID: 'e',
+    status: { startsAt: '2026-01-02T00:00:00.000Z' },
+    teams: { home: { teamID: 'H' }, away: { teamID: 'V' } },
+    players: { A: { teamID: 'H' }, B: { teamID: 'V' } },
+    results: { game: { A: { points: 27, rebounds: 4, secondsPlayed: 2100 }, B: { points: 0, secondsPlayed: 0 } } },
+    odds: {
+      over: side('over', { fanduel: book('24.5', '-115'), draftkings: book('24.5', '-110'), prizepicks: book('24.5', '-119'), betmgm: { closeOdds: '-110' } }),
+      under: side('under', { fanduel: book('24.5', '-105'), draftkings: book('25.5', '-110') }),
+      quarter: { ...side('over', { fanduel: book('6.5', '-110') }), periodID: '1q' },
+    },
+  };
+  const game = toGameRecord(event)!;
+  assert.deepEqual(game.players, [{ id: 'A', team: 'H', seconds: 2100, stats: { points: 27, rebounds: 4, assists: 0, threePointersMade: 0 } }]);
+  assert.equal(game.props.length, 1);
+  assert.deepEqual(game.props[0]!.close, [['fanduel', 24.5, -115, -105]]);
+  assert.equal(game.props[0]!.open.length, 2);
+  assert.equal(toGameRecord({ ...event, status: { ...event.status, cancelled: true } }), null);
+});

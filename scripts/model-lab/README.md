@@ -49,3 +49,24 @@ Zero is inside every range, so no model here has shown it beats the close. Seven
   fault, not an edge. The check may also miss smaller faults.
 - Overs came in less often than priced (hits 52% against 57%). Bench players who entered late may explain some of
   it. Lineups are not stored, so this is not a betting signal.
+
+## NBA player props
+
+```bash
+tsx scripts/model-lab/nba-cli.ts extract <private folder> 2026-01-01 2026-12-24
+tsx scripts/model-lab/nba-cli.ts test <private folder> 2026-02-01 2026-06-30 close   # or: open
+```
+
+`nba-projection` multiplies expected minutes, rate per minute and what the opponent allows, from finished games only.
+`market-plus-nba` starts at the sportsbooks' price and moves only as far as earlier results justify.
+
+The test was set before any result was seen:
+
+- **Development:** February 1 to June 30, 2026. The model may be changed here. January is history to learn from, and
+  only about half of its props have a closing price.
+- **Final test:** October 1 to December 24, 2026. Run once, after the model is fixed. The start date of the final test
+  comes more than 90 days after the last development game.
+- **Main measure:** gain over the closing price for `market-plus-nba` at `close`, for each of the four markets.
+- `open` compares with the opening price. Books open at different, unrecorded times, so the best opening price across
+  books was not necessarily on offer at one moment. Bets in that mode are not evidence of a return.
+- Pick'em apps and exchanges are left out of the price.

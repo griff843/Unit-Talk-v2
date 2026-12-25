@@ -1,0 +1,70 @@
+import { createReadStream, createWriteStream, existsSync, renameSync } from 'node:fs';
+import { once } from 'node:events';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { assertPrivateFolder, readHistory } from './history-download.js';
+import { toGameRecord, type GameRecord } from './nba-games.js';
+import { runNbaTest } from './nba-test.js';
+
+/**
+ * Offline. Reads the private NBA history folder and prints totals only.
+ *   nba-cli.ts extract <folder> <from> <to>            keeps what the models need, in the same folder
+ *   nba-cli.ts test <folder> <from> <to> open|close    scores games in that period (last day included)
+ */
+const day = (value: string, extraDays = 0) => {
+  const seconds = Date.parse(`${value}T00:00:00Z`) / 1000 + extraDays * 86_400;
+  if (!Number.isFinite(seconds)) throw new Error(`Not a date: ${value}`);
+  return seconds;
+};
+
+async function extract(folder: string, from: string, to: string): Promise<void> {
+  assertPrivateFolder(folder);
+  const target = join(folder, 'nba-games.jsonl');
+  const out = createWriteStream(`${target}.partial`, { mode: 0o600 });
+  const total = { games: 0, playerLines: 0, props: 0, skipped: 0, resultDiffersFromScore: 0, playerTeamNotInGame: 0 };
+  for (const event of readHistory(folder, from, to)) {
+    const game = toGameRecord(event);
+    if (!game) { total.skipped += 1; continue; }
+    total.games += 1;
+    total.playerLines += game.players.length;
+    total.props += game.props.length;
+    total.playerTeamNotInGame += game.players.filter((line) => line.team !== game.home && line.team !== game.away).length;
+    const lines = new Map(game.players.map((line) => [line.id, line]));
+    total.resultDiffersFromScore += game.props.filter((prop) => {
+      const line = lines.get(prop.player);
+      return line && prop.actual !== null && line.stats[prop.market] !== prop.actual;
+    }).length;
+    if (!out.write(`${JSON.stringify(game)}\n`)) await once(out, 'drain');
+  }
+  out.end();
+  await once(out, 'finish');
+  renameSync(`${target}.partial`, target);
+  console.log(JSON.stringify(total));
+}
+
+async function test(folder: string, from: string, to: string, at: 'open' | 'close'): Promise<void> {
+  const source = join(folder, 'nba-games.jsonl');
+  if (!existsSync(source)) throw new Error('Run extract first.');
+  const games: GameRecord[] = [];
+  const scoreBefore = day(to, 1);
+  for await (const line of createInterface({ input: createReadStream(source) })) {
+    const game = JSON.parse(line) as GameRecord;
+    if (game.startsAt < scoreBefore) games.push(game);
+  }
+  console.log(JSON.stringify({ at, ...runNbaTest(games, { at, scoreFrom: day(from), scoreBefore }) }, null, 1));
+}
+
+async function main(): Promise<void> {
+  const [mode, folder, from, to, at] = process.argv.slice(2);
+  if (folder && from && to && mode === 'extract') await extract(folder, from, to);
+  else if (folder && from && to && mode === 'test' && (at === 'open' || at === 'close')) await test(folder, from, to, at);
+  else {
+    console.error('Usage: nba-cli.ts extract <folder> <from> <to> | test <folder> <from> <to> open|close');
+    process.exitCode = 2;
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(`failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+  process.exitCode = 1;
+});

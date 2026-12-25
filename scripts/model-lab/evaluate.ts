@@ -16,6 +16,8 @@ export interface LabOptions {
   bootstrapRuns: number;
   /** Leave out markets where one book looks like it was stored on the wrong line. */
   dropLineMismatches: boolean;
+  /** Games before this (epoch seconds) are learned from but not scored. */
+  scoreFrom?: number;
 }
 
 export const DEFAULT_OPTIONS: LabOptions = {
@@ -77,8 +79,11 @@ export function runLab(
   models: readonly LabModel[],
   options: LabOptions = DEFAULT_OPTIONS,
 ): LabReport {
+  const scoreFrom = options.scoreFrom ?? Number.NEGATIVE_INFINITY;
   const excluded: Record<string, number> = {};
-  const exclude = (reason: string) => { excluded[reason] = (excluded[reason] ?? 0) + 1; };
+  const exclude = (source: Observation, reason: string) => {
+    if (source.startsAt >= scoreFrom) excluded[reason] = (excluded[reason] ?? 0) + 1;
+  };
   const usable: Array<{ input: ModelInput; source: Observation; actual: number }> = [];
   for (const source of observations) {
     if (source.decidedAt >= source.startsAt) throw new Error(`${source.eventId}: decision is not before the start`);
@@ -89,10 +94,10 @@ export function runLab(
       throw new Error(`${source.eventId}: a closing price is newer than the start`);
     }
     const fair = fairLine(source.decision);
-    if (fair === null || fair.books < options.minBooks) { exclude('too few two-sided books'); continue; }
-    if (options.dropLineMismatches && hasLineMismatch(source.decision)) { exclude('book price looks stored on the wrong line'); continue; }
-    if (source.actual === null) { exclude('no result recorded'); continue; }
-    if (source.actual === fair.line) { exclude('push'); continue; }
+    if (fair === null || fair.books < options.minBooks) { exclude(source, 'too few two-sided books'); continue; }
+    if (options.dropLineMismatches && hasLineMismatch(source.decision)) { exclude(source, 'book price looks stored on the wrong line'); continue; }
+    if (source.actual === null) { exclude(source, 'no result recorded'); continue; }
+    if (source.actual === fair.line) { exclude(source, 'push'); continue; }
     usable.push({
       source,
       actual: source.actual,
@@ -105,6 +110,7 @@ export function runLab(
         line: fair.line,
         decision: source.decision,
         marketProbability: fair.over,
+        ...(source.featuresAtLine ? { features: source.featuresAtLine(fair.line) } : {}),
       },
     });
   }
@@ -166,6 +172,7 @@ export function runLab(
       if (p === null) continue;
       if (!(p > 0 && p < 1)) throw new Error(`${model.id} returned ${p}, not a probability`);
       current[model.id] = p;
+      if (input.startsAt < scoreFrom) continue;
       scored.push({
         model: model.id, market: input.market, eventId: input.eventId, p,
         decision: input.marketProbability, close, over,
@@ -175,7 +182,8 @@ export function runLab(
     pending.push({ input, priorPredictions: { ...current }, over });
   }
 
-  const starts = usable.map((row) => row.input.startsAt);
+  const inPeriod = usable.filter((row) => row.input.startsAt >= scoreFrom);
+  const starts = inPeriod.map((row) => row.input.startsAt);
   const reports: ModelReport[] = [];
   for (const model of models) {
     const own = scored.filter((row) => row.model === model.id);
@@ -184,8 +192,8 @@ export function runLab(
     }
   }
   return {
-    observations: usable.length,
-    games: new Set(usable.map((row) => row.input.eventId)).size,
+    observations: inPeriod.length,
+    games: new Set(inPeriod.map((row) => row.input.eventId)).size,
     from: starts.length ? new Date(Math.min(...starts) * 1000).toISOString() : null,
     to: starts.length ? new Date(Math.max(...starts) * 1000).toISOString() : null,
     excluded,

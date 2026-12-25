@@ -21,6 +21,8 @@ export interface Observation {
   close: Quote[];
   /** Null when no result was recorded, for example when the player did not play. */
   actual: number | null;
+  /** Numbers worked out from earlier games only, for the line being priced. */
+  featuresAtLine?: (line: number) => Record<string, number>;
 }
 
 /** A finished stat line used only as history. */
@@ -42,6 +44,7 @@ export interface ModelInput {
   line: number;
   decision: Quote[];
   marketProbability: number;
+  features?: Record<string, number>;
 }
 
 /** Settled earlier observation, offered to models that learn from outcomes. */
