@@ -1,8 +1,8 @@
 # Diff summary: WORK-2026122402
 
-Code is at `580703eeb0d4001fc5edd10ae57a7170e2070ff7`. The verified source commit `6a8a59e5558ebeb29ff0924e5de2981c28858a2b` adds only the lane records.
+The product code is unchanged since `580703eeb0d4001fc5edd10ae57a7170e2070ff7`. The verified source commit `d71fdbda734e29528f7eb639ad44649da0f5f810` adds the lane records, one live-database test and its line in the work order.
 
-Figures from `git diff --stat origin/main...HEAD -- . ':!docs/06_status' ':!.ops'`: 7 files, 512 insertions, 74 deletions. Scope of this figure: code and tests only, without the lane records and this proof.
+Figures from `git diff --stat origin/main...HEAD -- . ':!docs/06_status' ':!.ops'`: 8 files, 581 insertions, 75 deletions. Scope of this figure: code and tests only, without the lane records and this proof.
 
 | File | Change |
 |---|---|
@@ -13,11 +13,12 @@ Figures from `git diff --stat origin/main...HEAD -- . ':!docs/06_status' ':!.ops
 | `apps/ingestor/src/availability-feed.test.ts` | Eight new tests, driven through the real `resolveSgoEntities` or a direct upsert. |
 | `packages/db/src/canonical-reference-schema.test.ts` | Four new tests with a second writer between the read and the write. |
 | `packages/db/src/grade-result-repository.test.ts` | One existing test changed: it asserted a single bulk write, and now asserts new rows in one request and a stored row only at the version that was read. |
+| `apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts` | One new test in an already gated live suite: the real game import and overlapping writers on a real database. |
 
 No migration, data change, provider call, deploy or member post.
 
 ## SHA Binding
 
 Merge SHA: pending merge
-Verified source commit: 6a8a59e5558ebeb29ff0924e5de2981c28858a2b
+Verified source commit: d71fdbda734e29528f7eb639ad44649da0f5f810
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2036

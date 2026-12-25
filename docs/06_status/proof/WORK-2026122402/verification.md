@@ -1,13 +1,13 @@
 # PROOF: WORK-2026122402
 
 MERGE_SHA: pending merge
-ASSERTIONS: 11
+ASSERTIONS: 12
 EVIDENCE: docs/06_status/proof/WORK-2026122402/verification.md, docs/06_status/proof/WORK-2026122402/diff-summary.md, docs/06_status/proof/WORK-2026122402/evidence.json
 
 Issue: WORK-2026122402
 Tier: T1
 result: pass
-Verified source commit: 6a8a59e5558ebeb29ff0924e5de2981c28858a2b
+Verified source commit: d71fdbda734e29528f7eb639ad44649da0f5f810
 Hosted staging: NOT RUN
 Production: NOT READ OR CHANGED. No roster was loaded, no provider was called, nothing was deployed.
 
@@ -28,15 +28,16 @@ Tests named here are in `apps/ingestor/src/availability-feed.test.ts` unless ano
 - [x] **AC7** The database repository gives the same results on a disposable Postgres: 7 of 7 cases, against 0 of 7 with main's code.
 - [x] **AC8** An odds-only sighting keeps the stored name and team, a new odds-only player gets a name, and a later real name replaces it. Tests: "v5: a player seen only in odds keeps a stored real name", "v5: a new odds-only player still gets a name, and a real name still replaces".
 - [x] **Two writers** A transfer and an injury report that overlap both survive, in either order; a player another writer creates first is merged; a row that never stops changing is reported and never overwritten; a repeat writes nothing. Four tests in `packages/db/src/canonical-reference-schema.test.ts`. Race on a disposable Postgres: 0 of 2,000 checks lost an update, against 1,950 with main's code.
+- [x] **Real database, in CI** The real `resolveSgoEntities` with the real repositories keeps ten players' details on a same-team import, an odds-only sighting and a transfer, and five rounds of overlapping import, injury and photo writes all survive. Test in `apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts`: "WORK-2026122402, real database: a game import keeps a player's stored details, and overlapping writers do not undo each other". It is in the gated list, so it ran on both CI databases.
 - [x] **Request shape** New rows go in one POST, and a stored row is changed with a PATCH filtered on its id and `xmin`. Test in `packages/db/src/grade-result-repository.test.ts`: "new players are saved in one request, and a stored player only at the version that was read".
 - [x] **Full checks** `pnpm verify` and all four disposable-database jobs passed in this PR's CI on the verified source commit.
 - [ ] **Not shown:** a run against staging, production or a live provider feed. A player the feed reports with no team keeps the old team link; the feed cannot tell that apart from "not named" (open point in the work order).
 
 ## EVIDENCE:
 
-### Focused tests at 6a8a59e55 (cloud container, no database, no env file)
+### Focused tests, run at 6a8a59e55 (cloud container, no database, no env file)
 
-`npx tsx --test <file>`, one run per file:
+These files and the code they test are unchanged at d71fdbda7. `npx tsx --test <file>`, one run per file:
 
 ```text
 apps/ingestor/src/availability-feed.test.ts         # tests 10  # pass 10  # fail 0  # skipped 0
@@ -44,6 +45,7 @@ apps/ingestor/src/entity-resolver.test.ts           # tests 13  # pass 13  # fai
 packages/db/src/canonical-reference-schema.test.ts  # tests 34  # pass 32  # fail 0  # skipped 2
 packages/db/src/grade-result-repository.test.ts     # tests 9   # pass 9   # fail 0  # skipped 0
 npx eslint <the seven changed .ts files>            rc=0
+npx eslint <the live test file>                     rc=0
 ```
 
 The two skipped tests are not from this change and need a database: "NCAAF rollback serializes concurrent references and refuses committed downstream use" and "WNBA rollback restores baselines and refuses every discovered downstream reference". A local `tsc -b` stops on a missing `sharp` package in this container, so type-check is taken from CI only.
@@ -87,24 +89,38 @@ old  checks: 2000  lost: 1950  errors: 0  sameIds: true  avgMs: 180
 
 A round where every row is contested takes about twice as long as before. With no other writer, a batch of 50 unchanged players took 6 ms (12 ms before) and a batch of 50 changed players 64 ms (14 ms before).
 
-### PR CI on 6a8a59e55 (run 51816907926)
+### Live test on a full local Supabase stack (all migrations, loopback, seeded by the CI script)
+
+`CI_FIXTURE_RUN_ID=<id> npx tsx --test apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts`. The two existing tests in the file passed in all three runs.
 
 ```text
-pr-static (job 160194620943):                                                  success
-verify (job 160198522965):                                                     success
-Fresh install + live suites (job 160194621736):                                success, PASS: all 38 gated baseline suites pass on the disposable database.
-Upgrade from production schema + live suites (job 160194621945):               success, PASS: all 38 gated baseline suites pass on the disposable database.
-Cancellation-recovery drill (job 160194621772):                                success
-Upgrade leg catches a breaking migration (mutation) (job 160194621481):        success
+this branch                 # tests 3  # pass 3  # fail 0  # skipped 0
+version check removed       # tests 3  # pass 2  # fail 1  error: overlapping writers, round 1
+main's code (two files)     # tests 3  # pass 2  # fail 1  error: the same team
+```
+
+The new test alone then passed 6 of 6 repeated runs, and left no participant or event behind.
+
+This file was added after the lane started, because the "Require live-DB proof for runtime changes" check asks for it. It is outside the lane's declared files, so the "File scope lock" check stays red until the owner posts a `scope-override/v1` comment.
+
+### PR CI on d71fdbda7 (run 51819041957)
+
+```text
+pr-static (job 160201607868):                                                  success
+verify (job 160205699542):                                                     success
+Fresh install + live suites (job 160201607804):                                success, PASS: all 38 gated baseline suites pass on the disposable database.
+Upgrade from production schema + live suites (job 160201607726):               success, PASS: all 38 gated baseline suites pass on the disposable database.
+Cancellation-recovery drill (job 160201607342):                                success
+Upgrade leg catches a breaking migration (mutation) (job 160201608088):        success
 ```
 
 ## Verification
 
-Command: pnpm verify. It passed in this PR's CI on Linux on 6a8a59e5558ebeb29ff0924e5de2981c28858a2b (run 51816907926, job 160198522965), together with all four disposable-database jobs. It was not run locally end to end; the local steps are listed above.
+Command: pnpm verify. It passed in this PR's CI on Linux on d71fdbda734e29528f7eb639ad44649da0f5f810 (run 51819041957, job 160205699542), together with all four disposable-database jobs. It was not run locally end to end; the local steps are listed above.
 
 ## Runtime Verification
 
-Runtime evidence is the CI disposable-database jobs on 6a8a59e5558ebeb29ff0924e5de2981c28858a2b and the two disposable Postgres runs above, which use the real database repository through PostgREST. Neither staging nor production was read or changed, and no service was deployed or restarted.
+Runtime evidence is the CI disposable-database jobs on d71fdbda734e29528f7eb639ad44649da0f5f810 and the disposable-database runs above, which use the real database repository through PostgREST. Neither staging nor production was read or changed, and no service was deployed or restarted.
 
 ## Merge SHA Binding
 

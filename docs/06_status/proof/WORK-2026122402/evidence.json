@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2036",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "6a8a59e5558ebeb29ff0924e5de2981c28858a2b",
+    "verified_source_sha": "d71fdbda734e29528f7eb639ad44649da0f5f810",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -19,10 +19,11 @@
     "sha_type": "merge_sha"
   },
   "source_sha256": {
-    ".ops/work/WORK-2026122402.md": "8c12baf15041e2495db6e92cf75b740ac08b637b2935be14ff2bfbb294e31645",
+    ".ops/work/WORK-2026122402.md": "4f7f668ae62794297bca57bda17eda8f511d8fc730c729d8f52ff6a240eb9e5e",
     "apps/ingestor/src/availability-feed.test.ts": "0be85ac26a7eaf5ff3284544e043035616f528b95001e9f6f08e666faf7a05d0",
     "apps/ingestor/src/dry-run-repositories.ts": "00ed1f8fc250db1d03d7f0834efc7ecf685396b681eb5b16a1feed91c726da27",
     "apps/ingestor/src/entity-resolver.ts": "1f3b95cf63d415ab862d4e35680a0c5ae7e89a1ee65ab7ffaa1caa645de12dba",
+    "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts": "21a6a06bedb6e120776fd68f25bf6cabff2ea3734ff20c9497cb69d09199fc70",
     "packages/db/src/canonical-reference-schema.test.ts": "3267a5b64250c0ed611603626c730f84c8ee062337bbb0fa91c02aec69b2a227",
     "packages/db/src/grade-result-repository.test.ts": "48cbc7379837fe7e4878196f1ccf6f6c7ed5c5a0be12011c6d69156b28566877",
     "packages/db/src/repositories.ts": "2c61f4c3b440c4c93638f2c8b1d125ce50a9eb383a918b8f46a07243cf61ac56",
@@ -30,10 +31,10 @@
   },
   "static_proof": {
     "status": "PASS_IN_PR_CI",
-    "head_sha": "6a8a59e5558ebeb29ff0924e5de2981c28858a2b",
+    "head_sha": "d71fdbda734e29528f7eb639ad44649da0f5f810",
     "command": "pnpm verify",
-    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51816907926",
-    "note": "pr-static job 160194620943 and verify job 160198522965 passed on 6a8a59e55. Not run locally end to end; see verification.md.",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51819041957",
+    "note": "pr-static job 160201607868 and verify job 160205699542 passed on d71fdbda7. Not run locally end to end; see verification.md.",
     "focused_tests": [
       {
         "suite": "apps/ingestor/src/availability-feed.test.ts",
@@ -65,19 +66,23 @@
     "eslint": "pass"
   },
   "runtime_proof": {
-    "kind": "ci-ephemeral-db plus disposable Postgres with PostgREST",
+    "kind": "ci-ephemeral-db plus disposable databases",
     "claimed": true,
-    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51816907926",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51819041957",
     "target": "the temporary loopback database on the GitHub runner, and a scratch Postgres 16 with PostgREST in a cloud container; not staging or production",
     "note": "No staging, production or provider run. The scratch database holds the participants table only.",
     "queries": [
       {
-        "target": "CI disposable database, run 51816907926",
-        "query": "Fresh install + live suites (job 160194621736)"
+        "target": "CI disposable database, run 51819041957",
+        "query": "WORK-2026122402 case in apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts: the real game import and overlapping writers, on both databases"
       },
       {
-        "target": "CI disposable database, run 51816907926",
-        "query": "Upgrade from production schema + live suites (job 160194621945)"
+        "target": "CI disposable database, run 51819041957",
+        "query": "Fresh install + live suites (job 160201607804)"
+      },
+      {
+        "target": "CI disposable database, run 51819041957",
+        "query": "Upgrade from production schema + live suites (job 160201607726)"
       },
       {
         "target": "loopback Postgres 16 with PostgREST, scratch database",
@@ -90,20 +95,20 @@
     ],
     "row_counts": [
       {
-        "target": "CI disposable database, run 51816907926",
+        "target": "CI disposable database, run 51819041957",
         "table": "gated baseline suites",
         "filter": "fresh install",
         "count": 38,
         "status": "pass",
-        "source": "job 160194621736 log: PASS: all 38 gated baseline suites pass on the disposable database."
+        "source": "job 160201607804 log: PASS: all 38 gated baseline suites pass on the disposable database."
       },
       {
-        "target": "CI disposable database, run 51816907926",
+        "target": "CI disposable database, run 51819041957",
         "table": "gated baseline suites",
         "filter": "upgrade from production schema",
         "count": 38,
         "status": "pass",
-        "source": "job 160194621945 log: PASS: all 38 gated baseline suites pass on the disposable database."
+        "source": "job 160201607726 log: PASS: all 38 gated baseline suites pass on the disposable database."
       },
       {
         "target": "loopback Postgres 16 with PostgREST, scratch database",
@@ -123,5 +128,5 @@
       }
     ]
   },
-  "generated_at": "2026-12-25T16:59:39Z"
+  "generated_at": "2026-12-25T17:17:10Z"
 }
