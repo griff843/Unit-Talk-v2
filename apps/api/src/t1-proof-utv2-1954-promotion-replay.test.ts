@@ -456,13 +456,13 @@ test('WORK-2026122292 live-DB S01: suppress is saved on every board, with no tar
   for (const [board, target] of boards.flatMap((b) => [[b, undefined], [b, b]] as const)) {
     const label = `${target ?? 'no target'} on ${board}`;
     const { pickId } = await submitQualified(`suppress ${label}`);
-    // Put the pick on the board first: a suppress acts on the board the pick is on.
-    const placed = await overridePromotionController(
-      pickId,
-      { action: 'force_promote', target: board, reason: `place ${RUN_ID}`, actor: `operator-${RUN_ID}` },
-      repositories,
+    // Put the pick on the board first: a suppress acts on the board the pick is on. This calls the
+    // service, because the controller refuses to force-promote a Track Only pick (WORK-2026122106).
+    await applyPromotionOverride(
+      { pickId, actor: `operator-${RUN_ID}`, action: 'force_promote', target: board, reason: `place ${RUN_ID}` },
+      repositories.picks,
+      repositories.audit,
     );
-    assert.equal(placed.status, 200, `${label}: placing on ${board}: ${JSON.stringify(placed.body)}`);
     const before = await readState(pickId);
     assert.equal(before.pick['promotion_target'], board, `${label}: the pick is on ${board}`);
     assert.notEqual(before.pick['promotion_target'], null, `${label}: the pick holds a target to clear`);
