@@ -22,6 +22,8 @@ on:
       - 'scripts/ci/privilege-only-view-drill.test.ts'
       - 'scripts/ci/participant-catalog-seed-drill.ts'
       - 'scripts/ci/participant-catalog-seed-drill.test.ts'
+      - 'scripts/ci/check-constraint-swap-drill.ts'
+      - 'scripts/ci/check-constraint-swap-drill.test.ts'
       - '.github/workflows/migration-reversibility-gate.yml'
 
 permissions:
@@ -427,6 +429,11 @@ jobs:
           PARTICIPANT_CATALOG_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: pnpm exec tsx --test scripts/ci/participant-catalog-seed-drill.test.ts
 
+      - name: Check-constraint swap drill adversarial tests (scratch only)
+        env:
+          CHECK_SWAP_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: pnpm exec tsx --test scripts/ci/check-constraint-swap-drill.test.ts
+
       - name: Privilege-only view drill adversarial tests (scratch only)
         env:
           PRIVILEGE_ONLY_VIEW_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
@@ -458,6 +465,23 @@ jobs:
                   FAIL=1
                 fi
                 if ! PGPASSWORD=postgres dropdb -h localhost -U postgres "$SEED_DB"; then
+                  FAIL=1
+                fi
+                continue
+                ;;
+              supabase/migrations/20261222090000_work_2026122292_allow_suppress_override.sql)
+                SWAP_DB="check_swap_drill_${GITHUB_RUN_ID}_${DRILLED}"
+                if ! PGPASSWORD=postgres createdb -h localhost -U postgres -T postgres "$SWAP_DB"; then
+                  FAIL=1
+                  continue
+                fi
+                if POSTGRES_URL="postgresql://postgres:postgres@localhost:5432/$SWAP_DB" \
+                  pnpm exec tsx scripts/ci/check-constraint-swap-drill.ts "$MIGRATION"; then
+                  DRILLED=$((DRILLED + 1))
+                else
+                  FAIL=1
+                fi
+                if ! PGPASSWORD=postgres dropdb -h localhost -U postgres "$SWAP_DB"; then
                   FAIL=1
                 fi
                 continue
