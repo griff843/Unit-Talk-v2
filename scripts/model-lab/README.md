@@ -86,3 +86,14 @@ The projection alone is clearly worse than the sportsbooks. Added to the price, 
 
 Taking one book's closing price when it beat the average by 3% or more gave 1,837 bets. They looked worth about +5% and
 returned about 0%. So distance from the plain average of books is not value by itself.
+
+### Version 2
+
+Set after seeing version 1 and a comparison of 22 books on the development games. No single sportsbook was clearly
+better than the average of the others. Two exchanges were, slightly.
+
+- One fair price from every sportsbook, including those on another line. A book more than 5 points from the middle is
+  set aside, where version 1 dropped the whole market.
+- Learned from earlier settled props in all four markets together: each market's lean to the over, how far to move
+  toward the exchanges, and how far toward our projection.
+- Bets may be at any sportsbook's line, priced without that book's own price.

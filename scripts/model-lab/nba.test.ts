@@ -3,6 +3,7 @@ import test from 'node:test';
 import { compareBooks } from './nba-books.js';
 import { overProbability } from './models.js';
 import { toGameRecord, NBA_MARKETS, type BookPrice, type GameRecord } from './nba-games.js';
+import { fairPrice } from './nba-price.js';
 import { projectSeason } from './nba-projection.js';
 import { nbaObservations, runNbaTest } from './nba-test.js';
 
@@ -119,4 +120,35 @@ test('the book comparison spots the accurate book and the one off the common lin
   assert.ok(close.find((row) => row.book === 'sharp')!.gainOverOthers!.low > 0);
   assert.equal(close.find((row) => row.book === 'odd')!.otherLine, 1);
   assert.deepEqual(close.find((row) => row.book === 'odd')!.lastUpdate, [90, 90, 90]);
+});
+
+test('one fair price is read from books on different lines, and an outlier is set aside', () => {
+  const variance = (mean: number) => mean * 1.5;
+  const at = (line: number): [number, number] => {
+    const p = overProbability(20, 30, line)!;
+    return [american(p * 1.04), american((1 - p) * 1.04)];
+  };
+  const quote = (book: string, line: number): BookPrice => [book, line, ...at(line)];
+  const prices = [quote('a', 19.5), quote('b', 19.5), quote('c', 20.5), quote('d', 21.5), ['stale', 19.5, 160, -200] as BookPrice, quote('novig', 20.5)];
+  const fair = fairPrice(prices, variance)!;
+  assert.deepEqual([...fair.suspects], ['stale']);
+  for (const line of [19.5, 20.5, 21.5]) {
+    const expected = overProbability(20, 30, line)!;
+    assert.ok(Math.abs(1 / (1 + Math.exp(-fair.books(line)!)) - expected) < 0.01);
+    assert.ok(Math.abs(1 / (1 + Math.exp(-fair.exchanges(line)!)) - expected) < 0.01);
+  }
+  assert.equal(fair.books(19.5, 'a') === null, false);
+  assert.equal(fairPrice(prices.slice(0, 2), variance), null);
+});
+
+test('version 2 bets the book on a wrong line only when that line is worth it', () => {
+  const games = league(80, 'truth').map((game) => ({
+    ...game,
+    // A fourth book hangs a line two points too low at the price of the main one.
+    props: game.props.map((prop) => ({ ...prop, close: [...prop.close, ['late', 9.5, prop.close[0]![2], prop.close[0]![3]] as BookPrice] })),
+  }));
+  const report = runNbaTest(games, { at: 'close', scoreFrom: START + 40 * DAY, scoreBefore: START + 80 * DAY });
+  const bets = report.models.find((model) => model.model === 'v2')!;
+  assert.ok(bets.bets > 50, `${bets.bets}`);
+  assert.ok(bets.closingValue!.low > 0.03);
 });

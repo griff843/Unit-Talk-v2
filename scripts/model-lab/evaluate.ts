@@ -5,7 +5,7 @@ import {
   computeReliabilityBuckets,
 } from '../../packages/domain/src/probability/calibration.js';
 import { CONSENSUS_BOOK, decimalOdds, fairLine, hasLineMismatch } from './quotes.js';
-import type { LabModel, ModelInput, Observation, PastResult, SettledExample } from './types.js';
+import type { LabModel, ModelInput, Observation, PastResult, Quote, SettledExample } from './types.js';
 
 export interface LabOptions {
   /** A game counts as finished, and its result as known, this long after its start. */
@@ -18,6 +18,8 @@ export interface LabOptions {
   dropLineMismatches: boolean;
   /** Games before this (epoch seconds) are learned from but not scored. */
   scoreFrom?: number;
+  /** Also bet books that sit on another line. The model prices each book without that book's own price. */
+  betEveryLine?: boolean;
 }
 
 export const DEFAULT_OPTIONS: LabOptions = {
@@ -176,7 +178,9 @@ export function runLab(
       scored.push({
         model: model.id, market: input.market, eventId: input.eventId, p,
         decision: input.marketProbability, close, over,
-        bet: placeBet(input, p, over, close, options),
+        bet: options.betEveryLine
+          ? placeBetOnAnyLine(row.source, input, (at) => model.predict(at, context), row.actual, options)
+          : placeBet(input, p, over, close, options),
       });
     }
     pending.push({ input, priorPredictions: { ...current }, over });
@@ -187,9 +191,9 @@ export function runLab(
   const reports: ModelReport[] = [];
   for (const model of models) {
     const own = scored.filter((row) => row.model === model.id);
-    for (const market of [...new Set(own.map((row) => row.market))].sort()) {
-      reports.push(report(model.id, market, own.filter((row) => row.market === market), options));
-    }
+    const markets = [...new Set(own.map((row) => row.market))].sort();
+    for (const market of markets) reports.push(report(model.id, market, own.filter((row) => row.market === market), options));
+    if (markets.length > 1) reports.push(report(model.id, 'all', own, options));
   }
   return {
     observations: inPeriod.length,
@@ -223,6 +227,30 @@ function placeBet(input: ModelInput, p: number, over: 0 | 1, close: number | nul
     profit: best.win ? best.decimal - 1 : -1,
     closingValue: best.closeP === null ? null : best.closeP * best.decimal - 1,
   };
+}
+
+function placeBetOnAnyLine(source: Observation, input: ModelInput, predict: (input: ModelInput) => number | null, actual: number, options: LabOptions): Scored['bet'] {
+  let best: { expected: number; quote: Quote; side: 'over' | 'under'; decimal: number } | null = null;
+  for (const quote of input.decision) {
+    if (quote.book === CONSENSUS_BOOK) continue;
+    const features = source.featuresAtLine?.(quote.line, quote.book);
+    if (!features || features['price'] === undefined) continue;
+    const p = predict({ ...input, line: quote.line, marketProbability: features['price'], features });
+    if (p === null) continue;
+    for (const side of ['over', 'under'] as const) {
+      const price = quote[side];
+      if (price === null) continue;
+      const decimal = decimalOdds(price);
+      const expected = (side === 'over' ? p : 1 - p) * decimal - 1;
+      if (expected >= options.minExpectedReturn && (best === null || expected > best.expected)) best = { expected, quote, side, decimal };
+    }
+  }
+  if (best === null) return null;
+  const { quote, side, decimal } = best;
+  const close = source.closeAtLine?.(quote.line) ?? null;
+  // On a whole line an exact hit returns the stake.
+  const profit = actual === quote.line ? 0 : (side === 'over') === actual > quote.line ? decimal - 1 : -1;
+  return { profit, closingValue: close === null ? null : (side === 'over' ? close : 1 - close) * decimal - 1 };
 }
 
 const loss = (p: number, over: 0 | 1) => -Math.log(over === 1 ? p : 1 - p);

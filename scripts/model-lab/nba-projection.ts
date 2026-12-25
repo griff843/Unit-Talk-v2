@@ -41,7 +41,7 @@ export type ProjectGame = (playerId: string, market: string) => Projection | nul
 /** Calls `visit` once per game in time order, with projections made from earlier games only. */
 export function projectSeason(
   games: readonly GameRecord[],
-  visit: (game: GameRecord, project: ProjectGame) => void,
+  visit: (game: GameRecord, project: ProjectGame, varianceAt: (market: string, mean: number) => number | null) => void,
   options: ProjectionOptions = DEFAULT_PROJECTION,
 ): void {
   const ordered = [...games].sort((a, b) => a.startsAt - b.startsAt || a.eventId.localeCompare(b.eventId));
@@ -134,7 +134,7 @@ export function projectSeason(
     };
     // Made for everyone who played, so the spread is learned from all of them and not just those with a price.
     for (const line of game.players) for (const market of NBA_MARKETS) project(line.id, market);
-    visit(game, project);
+    visit(game, project, (market, mean) => spread.get(market)?.variance(mean) ?? null);
     waiting.push({ game, made });
   }
 }

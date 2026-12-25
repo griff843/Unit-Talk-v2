@@ -5,7 +5,7 @@ export const NBA_MARKETS = ['points', 'rebounds', 'assists', 'threePointersMade'
 /** Pick'em apps with fixed payouts. Their "price" says nothing about the chance. */
 const PICKEM = new Set(['prizepicks', 'underdog', 'sleeper', 'fliff', 'unknown']);
 /** Their last quote may have had no money behind it, so it may inform a price but is never bet. */
-export const EXCHANGES = new Set(['kalshi', 'polymarket', 'novig', 'prophetexchange']);
+export const EXCHANGES = new Set(['kalshi', 'polymarket', 'novig', 'prophetexchange', 'sporttrade']);
 
 export interface PlayerLine {
   id: string;

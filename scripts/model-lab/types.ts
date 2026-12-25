@@ -22,7 +22,9 @@ export interface Observation {
   /** Null when no result was recorded, for example when the player did not play. */
   actual: number | null;
   /** Numbers worked out from earlier games only, for the line being priced. */
-  featuresAtLine?: (line: number) => Record<string, number>;
+  featuresAtLine?: (line: number, exceptBook?: string) => Record<string, number>;
+  /** Fair chance of the over at the close, on any line. Allows bets off the main line to be valued. */
+  closeAtLine?: (line: number) => number | null;
 }
 
 /** A finished stat line used only as history. */
