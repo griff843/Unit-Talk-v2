@@ -75,6 +75,9 @@ CREATE TABLE public.pick_promotion_history (
   decided_at timestamptz NOT NULL, decided_by text NOT NULL, override_action text,
   CONSTRAINT ${NAME} CHECK (override_action IS NULL OR override_action = ANY (ARRAY[${OLD}])));`;
 
+/** Roles belong to the whole server, so dropping the test database leaves them. */
+const EXTRA_ROLE = `check_swap_drill_role_${randomUUID().replaceAll('-', '')}`;
+
 const adminDsn = process.env['CHECK_SWAP_TEST_ADMIN_URL'];
 
 function drill(up: string, down: string): string[] {
@@ -99,7 +102,7 @@ function drill(up: string, down: string): string[] {
       'suppress',
     );
   } finally {
-    sql(adminDsn, `DROP DATABASE ${db};`);
+    sql(adminDsn, `DROP DATABASE ${db}; DROP ROLE IF EXISTS ${EXTRA_ROLE};`);
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -147,6 +150,21 @@ const mutations: ReadonlyArray<readonly [string, string, string, RegExp]> = [
   [
     'an unrelated grant',
     before(UP, 'GRANT SELECT ON public.unrelated TO PUBLIC;'),
+    DOWN,
+    /besides the one constraint/,
+  ],
+  [
+    'a new login role',
+    before(UP, `CREATE ROLE ${EXTRA_ROLE} LOGIN;`),
+    DOWN,
+    /besides the one constraint/,
+  ],
+  [
+    'a changed database setting',
+    before(
+      UP,
+      "DO $setting$ BEGIN EXECUTE format('ALTER DATABASE %I SET statement_timeout = 0', current_database()); END $setting$;",
+    ),
     DOWN,
     /besides the one constraint/,
   ],

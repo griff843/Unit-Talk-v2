@@ -113,15 +113,23 @@ function must(dsn: string, sql: string): string {
   return result.stdout;
 }
 
-/** Whole database: schema, grants and every row, so nothing can change unseen. */
+/**
+ * Whole database (settings, schema, grants and every row) plus what the server
+ * shares between databases, such as roles, so nothing can change unseen.
+ */
 function snapshot(dsn: string): string {
-  return normalizePgDumpSchemaDump(
-    execFileSync('pg_dump', [dsn, '--inserts'], {
-      encoding: 'utf8',
-      timeout: 60_000,
-      maxBuffer: 256 * 1024 * 1024,
-    }),
-  );
+  const dump = (command: string, args: string[]) =>
+    normalizePgDumpSchemaDump(
+      execFileSync(command, args, {
+        encoding: 'utf8',
+        timeout: 60_000,
+        maxBuffer: 256 * 1024 * 1024,
+      }),
+    );
+  return [
+    dump('pg_dumpall', ['--globals-only', '-d', dsn]),
+    dump('pg_dump', [dsn, '--create', '--inserts']),
+  ].join('\n');
 }
 
 function definition(dsn: string): string {
