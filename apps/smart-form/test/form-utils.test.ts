@@ -337,6 +337,12 @@ test('buildSubmissionPayload records canonical browse metadata for live-offer se
       providerMarketKey: 'nba-player-pa',
       providerParticipantId: 'provider-player-1',
       snapshotAt: '2026-04-02T18:30:00.000Z',
+      sportsbookId: 'fanatics',
+      marketTypeId: 'player.points_assists',
+      participantId: 'player-1',
+      side: 'over',
+      line: 30.5,
+      odds: -115,
     },
   });
 
@@ -353,6 +359,12 @@ test('buildSubmissionPayload records canonical browse metadata for live-offer se
     providerMarketKey: 'nba-player-pa',
     providerParticipantId: 'provider-player-1',
     snapshotAt: '2026-04-02T18:30:00.000Z',
+    sportsbookId: 'fanatics',
+    marketTypeId: 'player.points_assists',
+    participantId: 'player-1',
+    side: 'over',
+    line: 30.5,
+    odds: -115,
   });
 });
 
