@@ -683,7 +683,7 @@ request, this section says UNVERIFIED rather than assuming.
 
 | Question | Measured answer | Source on `main` |
 |---|---|---|
-| Which leagues can the ingestor request at all? | NBA, NFL, MLB, NHL — and nothing else. `validateLeagues` throws `Unsupported SGO league` on anything outside that set. | `apps/ingestor/src/ingestor-runner.ts` `SUPPORTED_SGO_LEAGUES`, `parseConfiguredLeagues`, `validateLeagues` |
+| Which leagues can the ingestor request at all? | NBA, NFL, MLB, NHL by default. UFC only when `UNIT_TALK_INGESTOR_LEAGUES` names it (WORK-2026122591, moneyline only, no results; the live event shape is UNVERIFIED). `validateLeagues` throws `Unsupported SGO league` on anything else. | `apps/ingestor/src/sgo-leagues.ts`; `apps/ingestor/src/ingestor-runner.ts` `parseConfiguredLeagues`, `validateLeagues` |
 | Are NCAAF / NCAAB ingestable? | **No.** They appear in no league list and nowhere in this knowledge base. A `--leagues=NCAAF` run throws. | same |
 | Which leagues get player props in a live cycle? | **MLB and NBA only.** `SGO_PLAYER_PROP_ODD_ID_PATTERNS` carries patterns for those two; NFL and NHL have none, so `leaguePlayerPropPatterns` returns `undefined` and those leagues fetch game lines only. | `apps/ingestor/src/sgo-request-contract.ts`, `ingestor-runner.ts` |
 | How far ahead does a fetch reach? | Game lines 7 days, player props 36 hours, live lookback 12 hours, results lookback 48 hours. | `apps/ingestor/src/sgo-request-contract.ts` |

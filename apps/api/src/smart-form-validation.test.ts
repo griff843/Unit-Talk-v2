@@ -470,6 +470,74 @@ test('non-team canonical identity without an event must use explicit manual prov
   );
 });
 
+// WORK-2026122591: two catalog fighters without a listed event.
+function fighterReferenceData(): ReferenceDataRepository {
+  const repository = createInMemoryRepositoryBundle().referenceData;
+  const fighters = [['fighter-a', 'Fighter A'], ['fighter-b', 'Fighter B'], ['fighter-c', 'Fighter C']];
+  repository.searchPlayers = async (sportId, query) =>
+    fighters
+      .filter(([, name]) => sportId === 'MMA' && name!.toLowerCase().includes(query.toLowerCase()))
+      .map(([participantId, displayName]) => ({ participantId, displayName, sport: 'MMA', teamId: null })) as never;
+  return repository;
+}
+
+function fightPayload(resolution: Record<string, unknown> = {}, top: Partial<SubmissionPayload> = {}): SubmissionPayload {
+  const fighter = (id: string, displayName: string) => ({ participantId: id, displayName, participantType: 'player' });
+  const eventName = 'Fighter A @ Fighter B';
+  return {
+    ...payload({
+      sport: 'MMA',
+      player: 'Fighter A',
+      playerId: 'fighter-a',
+      participantId: 'fighter-a',
+      participantResolution: {
+        resolution: 'canonical',
+        sportId: 'MMA',
+        eventId: null,
+        eventName,
+        away: fighter('fighter-a', 'Fighter A'),
+        home: fighter('fighter-b', 'Fighter B'),
+        team: null,
+        player: fighter('fighter-a', 'Fighter A'),
+        ...resolution,
+      },
+    }),
+    selection: 'Fighter A',
+    eventName,
+    ...top,
+  };
+}
+
+test('WORK-2026122591: a fight between two catalog fighters is accepted without a listed event', async () => {
+  const outcome = await validateSmartFormRelationships(fightPayload(), fighterReferenceData());
+  assert.equal(outcome.kind, 'structured-team-fallback');
+});
+
+test('WORK-2026122591: a fight is refused unless every name and side is proved', async () => {
+  const fighter = (id: string, displayName: string) => ({ participantId: id, displayName, participantType: 'player' });
+  const cases: Array<[SubmissionPayload, RegExp]> = [
+    [fightPayload({ home: fighter('fighter-a', 'Fighter A') }), /must be different/],
+    [fightPayload({ home: fighter('made-up', 'Fighter B') }), /made-up is not canonical for sport MMA/],
+    [fightPayload({ home: fighter('fighter-b', 'Fighter') }), /ID\/display mismatch for fighter-b/],
+    [fightPayload({ team: { participantId: 'fighter-a', displayName: 'Fighter A', participantType: 'team' } }), /names a fighter, not a team/],
+    [fightPayload({}, { selection: 'Fighter B' }), /selection on a fight must be the picked fighter, "Fighter A"/],
+    [fightPayload({}, { market: 'game_total_ou', selection: 'O 2.5', line: 2.5 }), /only a moneyline/],
+    [fightPayload({}, { eventName: 'Fighter A @ Fighter C' }), /does not match the verified structured matchup/],
+    [fightPayload({ home: null }), /use explicit manual override/],
+  ];
+  for (const [submission, expected] of cases) {
+    await assert.rejects(() => validateSmartFormRelationships(submission, fighterReferenceData()), expected);
+  }
+
+  const outsider = fightPayload({ player: fighter('fighter-c', 'Fighter C') });
+  Object.assign(outsider.metadata!, { player: 'Fighter C', playerId: 'fighter-c', participantId: 'fighter-c' });
+  await assert.rejects(() => validateSmartFormRelationships(outsider, fighterReferenceData()), /fighter-c is not part of the structured matchup/);
+
+  const nobody = fightPayload({ player: null });
+  for (const key of ['player', 'playerId', 'participantId']) delete nobody.metadata![key];
+  await assert.rejects(() => validateSmartFormRelationships(nobody, fighterReferenceData()), /use explicit manual override/);
+});
+
 // ---------------------------------------------------------------------------
 // UTV2-1672: the manual override must prove the coverage gap it claims.
 //

@@ -7,6 +7,7 @@ import {
   type IngestLeagueSummary,
 } from './ingest-league.js';
 import { SGO_PLAYER_PROP_ODD_ID_PATTERNS } from './sgo-request-contract.js';
+import { DEFAULT_SGO_LEAGUES, isReadableSgoLeague } from './sgo-leagues.js';
 import { ingestOddsApiLeague, type OddsApiIngestSummary } from './ingest-odds-api.js';
 import { ProviderQuarantineRegistry } from './provider-quarantine.js';
 import type {
@@ -33,8 +34,6 @@ import {
   type SgoBudgetGate,
   type SgoUsageBudget,
 } from './sgo-usage-budget.js';
-
-export const SUPPORTED_SGO_LEAGUES = ['NBA', 'NFL', 'MLB', 'NHL'] as const;
 
 export interface IngestorRunnerOptions {
   repositories: IngestorRepositoryBundle;
@@ -886,7 +885,7 @@ export async function triggerGradingRun(
 }
 
 export function parseConfiguredLeagues(value: string | undefined) {
-  const source = value ?? SUPPORTED_SGO_LEAGUES.join(',');
+  const source = value ?? DEFAULT_SGO_LEAGUES.join(',');
   return source
     .split(',')
     .map((league) => league.trim().toUpperCase())
@@ -895,7 +894,7 @@ export function parseConfiguredLeagues(value: string | undefined) {
 
 function validateLeagues(leagues: string[]) {
   for (const league of leagues) {
-    if (!SUPPORTED_SGO_LEAGUES.includes(league as (typeof SUPPORTED_SGO_LEAGUES)[number])) {
+    if (!isReadableSgoLeague(league)) {
       throw new Error(`Unsupported SGO league: ${league}`);
     }
   }

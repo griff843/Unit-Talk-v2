@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { IngestorRepositoryBundle } from '@unit-talk/db';
+import { createInMemoryIngestorRepositoryBundle, type IngestorRepositoryBundle } from '@unit-talk/db';
 import { ENTITY_BATCH_SIZE, resolveSgoEntities } from './entity-resolver.js';
+import { ingestLeague } from './ingest-league.js';
+import { parseConfiguredLeagues, runIngestorCycles } from './ingestor-runner.js';
 import type { SGOResolvedEvent } from './sgo-fetcher.js';
 
 /*
@@ -423,4 +425,115 @@ test('WORK-2026121527: a cycle that times out while saving a game saves none of 
   );
   assert.deepEqual(recorder.eventUpserts, ['E1']);
   assert.deepEqual(recorder.participantUpserts, []);
+});
+
+// WORK-2026122591: in a UFC event the feed puts one person in each team slot.
+function fight(overrides: Partial<SGOResolvedEvent> = {}): SGOResolvedEvent {
+  return {
+    ...makeEvent('bout', []),
+    leagueKey: 'UFC',
+    sportKey: 'MMA',
+    teams: { home: feedSide('HOME_FIGHTER_UFC', 'José Aldo'), away: feedSide('AWAY_FIGHTER_UFC', 'Max Holloway') },
+    ...overrides,
+  };
+}
+const feedSide = (teamId: string | null, displayName: string) => ({ teamId, displayName, abbreviation: null, city: null });
+const feedFighter = (playerId: string, displayName: string, teamId: string | null = null) => ({ playerId, teamId, displayName, firstName: null, lastName: null });
+
+async function resolveFight(event: SGOResolvedEvent) {
+  const saved: Array<{ externalId: string; displayName: string; displayNameIsPlaceholder?: boolean; participantType: string; sport: string; league: string | null; metadata: unknown }> = [];
+  const links: Record<string, string> = {};
+  const eventSports: string[] = [];
+  const summary = await resolveSgoEntities([event], {
+    events: { async upsertByExternalId(input: { sportId: string }) { eventSports.push(input.sportId); return { id: 'e' }; } },
+    participants: {
+      async upsertManyByExternalId(inputs: typeof saved) {
+        saved.push(...inputs);
+        return inputs.map((input) => ({ id: `id-${input.externalId}`, external_id: input.externalId }));
+      },
+      async listByType() { throw new Error('a fight must not look for teams'); },
+    },
+    eventParticipants: {
+      async upsertMany(inputs: Array<{ participantId: string; role: string }>) {
+        for (const input of inputs) links[input.participantId] = input.role;
+        return inputs;
+      },
+    },
+  } as never, { logger: { warn() {} } });
+  return { saved, links, eventSports, unmatched: summary.teams?.unmatched };
+}
+
+test('WORK-2026122591: fighters listed only as sides are saved as players of MMA with their side', async () => {
+  const { saved, links, eventSports, unmatched } = await resolveFight(fight());
+  assert.deepEqual(eventSports, ['MMA']);
+  assert.deepEqual(saved.map((row) => [row.externalId, row.displayName, row.participantType, row.sport, row.league, row.metadata]), [
+    ['HOME_FIGHTER_UFC', 'José Aldo', 'player', 'MMA', 'UFC', {}],
+    ['AWAY_FIGHTER_UFC', 'Max Holloway', 'player', 'MMA', 'UFC', {}],
+  ]);
+  assert.deepEqual(links, { 'id-HOME_FIGHTER_UFC': 'home', 'id-AWAY_FIGHTER_UFC': 'away' });
+  assert.deepEqual(unmatched, {});
+});
+
+test('WORK-2026122591: a listed fighter is matched by id, then by one exact name, and never saved twice', async () => {
+  const byOwnId = await resolveFight(fight({ providerParticipantIds: ['HOME_FIGHTER_UFC'] }));
+  assert.equal(byOwnId.saved.length, 2);
+  // The side's real name replaces the name made from the odds id.
+  assert.deepEqual([byOwnId.saved[0]?.displayName, byOwnId.saved[0]?.displayNameIsPlaceholder], ['José Aldo', false]);
+
+  const bySideId = await resolveFight(fight({ players: [feedFighter('ALDO_1', 'J. Aldo', 'HOME_FIGHTER_UFC'), feedFighter('MAX_1', 'Max Holloway')] }));
+  assert.deepEqual(bySideId.links, { 'id-ALDO_1': 'home', 'id-MAX_1': 'away' });
+  assert.deepEqual(bySideId.saved.map((row) => row.metadata), [{}, {}]);
+
+  const byName = await resolveFight(fight({ players: [feedFighter('ALDO_1', 'Jose Aldo'), feedFighter('MAX_1', 'Max Holloway')] }));
+  assert.deepEqual(byName.links, { 'id-ALDO_1': 'home', 'id-MAX_1': 'away' });
+});
+
+test('WORK-2026122591: a side that could be two people, or nobody, gets no side', async () => {
+  const twoNames = await resolveFight(fight({ players: [feedFighter('ALDO_1', 'Jose Aldo'), feedFighter('ALDO_2', 'José Aldo'), feedFighter('MAX_1', 'Max Holloway')] }));
+  assert.deepEqual(twoNames.links, { 'id-ALDO_1': 'competitor', 'id-ALDO_2': 'competitor', 'id-MAX_1': 'away' });
+  assert.deepEqual(twoNames.unmatched, { HOME_FIGHTER_UFC: 'José Aldo' });
+
+  const noId = await resolveFight(fight({ teams: { home: feedSide(null, 'José Aldo'), away: feedSide('AWAY_FIGHTER_UFC', 'Max Holloway') } }));
+  assert.deepEqual(noId.links, { 'id-AWAY_FIGHTER_UFC': 'away' });
+
+  const samePerson = await resolveFight(fight({ teams: { home: feedSide('ONE', 'José Aldo'), away: feedSide('ONE', 'José Aldo') } }));
+  assert.deepEqual(samePerson.links, {});
+});
+
+test('WORK-2026122591: a side spelled differently from a listed fighter never makes a second person', async () => {
+  const teams = { home: feedSide('JON_JONES_UFC', 'Jon Jones'), away: feedSide('STIPE_MIOCIC_UFC', 'Stipe Miocic') };
+  const stipe = feedFighter('P2', 'Stipe Miocic');
+  const spelledDifferently = await resolveFight(fight({ teams, players: [feedFighter('P1', 'Jonathan Jones'), stipe] }));
+  assert.deepEqual(spelledDifferently.saved.map((row) => row.externalId).sort(), ['P1', 'P2']);
+  assert.deepEqual(spelledDifferently.links, { 'id-P1': 'competitor', 'id-P2': 'away' });
+  assert.deepEqual(spelledDifferently.unmatched, { JON_JONES_UFC: 'Jon Jones' });
+
+  // When everyone listed is the other side, the missing fighter is still saved.
+  const onlyOpponentListed = await resolveFight(fight({ teams, players: [stipe] }));
+  assert.deepEqual(onlyOpponentListed.links, { 'id-JON_JONES_UFC': 'home', 'id-P2': 'away' });
+  assert.deepEqual(onlyOpponentListed.unmatched, {});
+});
+
+test('WORK-2026122591: UFC is read only when named, and unknown leagues are still refused', async () => {
+  assert.deepEqual(parseConfiguredLeagues(undefined), ['NBA', 'NFL', 'MLB', 'NHL']);
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const run = (league: string) => runIngestorCycles({ repositories, leagues: [league], maxCycles: 1, logger: { warn() {}, info() {} } });
+  await run('UFC');
+  await assert.rejects(run('CRICKET'), /Unsupported SGO league: CRICKET/);
+});
+
+test('WORK-2026122591: a UFC cycle never asks for results', async () => {
+  const urls: string[] = [];
+  await ingestLeague('UFC', 'test-key', createInMemoryIngestorRepositoryBundle(), {
+    snapshotAt: '2026-12-25T12:00:00.000Z',
+    sleep: async () => undefined,
+    logger: { warn() {}, info() {} },
+    fetchImpl: (async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+    }) as typeof fetch,
+  }).catch(() => undefined);
+  assert.ok(urls.length > 0);
+  assert.ok(urls.every((url) => url.includes('leagueID=UFC')));
+  assert.ok(!urls.some((url) => url.includes('finalized=true')), urls.join('\n'));
 });
