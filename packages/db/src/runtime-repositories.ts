@@ -1214,6 +1214,30 @@ export class InMemoryOutboxRepository implements OutboxRepository {
     return next;
   }
 
+  async claimForSend(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null> {
+    const existing = this.entries.find((entry) => entry.id === outboxId);
+    if (
+      !existing ||
+      existing.status !== 'pending' ||
+      existing.attempt_count !== expectedAttemptCount ||
+      existing.claimed_at !== null ||
+      existing.claimed_by !== null
+    ) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    existing.status = 'processing';
+    existing.claimed_at = now;
+    existing.claimed_by = claimedBy;
+    existing.updated_at = now;
+    return existing;
+  }
+
   async touchClaim(
     outboxId: string,
     workerId: string,
@@ -4708,6 +4732,33 @@ export class DatabaseOutboxRepository implements OutboxRepository {
 
     if (error) {
       throw new Error(`Failed to update outbox claim: ${error.message}`);
+    }
+
+    return (data as OutboxRecord | null) ?? null;
+  }
+
+  async claimForSend(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null> {
+    const { data, error } = await this.client
+      .from('distribution_outbox')
+      .update({
+        status: 'processing',
+        claimed_at: new Date().toISOString(),
+        claimed_by: claimedBy,
+      })
+      .eq('id', outboxId)
+      .eq('status', 'pending')
+      .eq('attempt_count', expectedAttemptCount)
+      .is('claimed_at', null)
+      .is('claimed_by', null)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Failed to claim outbox row for send: ${error.message}`);
     }
 
     return (data as OutboxRecord | null) ?? null;
