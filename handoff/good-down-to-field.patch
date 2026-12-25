@@ -1,0 +1,623 @@
+From faad091df9af64ed2455d3a7236cbbf106019154 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 14:22:19 +0000
+Subject: [PATCH] WORK-2026122541: let a capper save how far a pick is still
+ good
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCEzj6QhUrjHkceckGw1
+---
+ .ops/work/WORK-2026122541.md                  |  39 +++++++
+ .../app/submit/components/BetForm.tsx         |  72 +++++++++++++
+ .../app/submit/components/BetSlipPanel.tsx    |   4 +
+ .../app/submit/components/SuccessReceipt.tsx  |   3 +
+ apps/smart-form/e2e/good-down-to.spec.ts      | 100 ++++++++++++++++++
+ apps/smart-form/lib/bet-slip.ts               |   2 +
+ apps/smart-form/lib/form-schema.ts            |  39 ++++++-
+ apps/smart-form/lib/form-utils.ts             |   3 +
+ apps/smart-form/lib/good-down-to.ts           |  60 +++++++++++
+ apps/smart-form/package.json                  |   2 +-
+ apps/smart-form/test/good-down-to.test.ts     |  76 +++++++++++++
+ 11 files changed, 396 insertions(+), 4 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122541.md
+ create mode 100644 apps/smart-form/e2e/good-down-to.spec.ts
+ create mode 100644 apps/smart-form/lib/good-down-to.ts
+ create mode 100644 apps/smart-form/test/good-down-to.test.ts
+
+diff --git a/.ops/work/WORK-2026122541.md b/.ops/work/WORK-2026122541.md
+new file mode 100644
+index 0000000..7c608eb
+--- /dev/null
++++ b/.ops/work/WORK-2026122541.md
+@@ -0,0 +1,39 @@
++# WORK-2026122541 - A capper can say how far a pick is still good, and it is saved with the pick
++
++Tier: T2 (proposed; preflight's mechanical floor decides)
++Lane type: delivery-ui (`apps/smart-form`)
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a deploy, a Discord post or a provider request.
++
++## Authority
++- Griff, 2026-12-25, Unit Talk project: "I definitely would start with number one", choosing "Is it still good?" from the live-data shortlist. This is the limit that WORK-2026122531 (#2044) lists as missing.
++- That the capper sets the limit and that it is optional is the working choice, not yet confirmed by Griff.
++
++## Acceptance Criteria
++- Smart Form has an optional "Good down to" box: worst number and worst price. A moneyline has only a price.
++- The limit is saved as `metadata.goodDownTo` = `{ line, odds }`, in the shape of `PickQuote` in #2044: the line is from the pick's own side, and null for a moneyline.
++- Left blank, nothing is saved. If one half is blank, it is the pick's own number or price. No limit is ever calculated.
++- A limit easier than the pick is refused with a reason. Price is compared only when the number is the same.
++- Changing the game, market, team, player, stat or side clears the limit.
++- The slip and the receipt show what will be saved.
++
++## Not in scope
++- A server check of `goodDownTo` in the API (runtime lane). The reader must validate it before using it.
++- Reading the limit in the price check, and any member-facing use.
++
++## Order
++#2042 also edits `BetForm.tsx` and `form-utils.ts`. Only one Smart Form lane runs at a time.
++
++## File scope
++- .ops/work/WORK-2026122541.md
++- apps/smart-form/app/submit/components/BetForm.tsx
++- apps/smart-form/app/submit/components/BetSlipPanel.tsx
++- apps/smart-form/app/submit/components/SuccessReceipt.tsx
++- apps/smart-form/lib/good-down-to.ts
++- apps/smart-form/lib/form-schema.ts
++- apps/smart-form/lib/form-utils.ts
++- apps/smart-form/lib/bet-slip.ts
++- apps/smart-form/test/good-down-to.test.ts
++- apps/smart-form/e2e/good-down-to.spec.ts
++- apps/smart-form/package.json
+diff --git a/apps/smart-form/app/submit/components/BetForm.tsx b/apps/smart-form/app/submit/components/BetForm.tsx
+index fb1a5d1..02da77c 100644
+--- a/apps/smart-form/app/submit/components/BetForm.tsx
++++ b/apps/smart-form/app/submit/components/BetForm.tsx
+@@ -63,6 +63,7 @@ import {
+   isMoneylineMarketType,
+   isSpreadMarketType,
+   isTotalMarketType,
++  getMarketTypeFamily,
+ } from '@/lib/market-types';
+ import { Button } from '@/components/ui/button';
+ import {
+@@ -983,6 +984,8 @@ export function BetForm({
+       capperConviction: undefined,
+       units: 1.0,
+       odds: undefined,
++      goodDownToLine: undefined,
++      goodDownToOdds: undefined,
+       line: undefined,
+       gameDate: easternDateIso(new Date()),
+       trackOnly: true,
+@@ -996,6 +999,17 @@ export function BetForm({
+   const selectedMatchupRef = useRef(selectedMatchupId);
+   selectedMatchupRef.current = selectedMatchupId;
+ 
++  // A limit belongs to one pick. It never carries over to another game, market or side.
++  const limitScope = JSON.stringify([
++    watchedValues.sport, watchedValues.gameDate, watchedValues.marketType, watchedValues.eventName,
++    watchedValues.team, watchedValues.playerName, watchedValues.statType, watchedValues.direction,
++  ]);
++  useEffect(() => {
++    form.setValue('goodDownToLine', undefined);
++    form.setValue('goodDownToOdds', undefined);
++    form.clearErrors(['goodDownToLine', 'goodDownToOdds']);
++  }, [limitScope, form]);
++
+   const legSummaries = useMemo(() => summarizeSlip(slipLegs), [slipLegs]);
+   // Why a multi-leg slip cannot be submitted today, or null when it can. Held
+   // as a value rather than a thrown error so the panel renders the reason
+@@ -2486,6 +2500,8 @@ export function BetForm({
+               gameDate: easternDateIso(new Date()),
+               units: 1.0,
+               odds: undefined,
++              goodDownToLine: undefined,
++              goodDownToOdds: undefined,
+               line: undefined,
+               direction: undefined,
+               capper: effectiveCapper?.capperId,
+@@ -4636,6 +4652,62 @@ export function BetForm({
+                       </FormItem>
+                     )}
+                   />
++
++                  {selectedMarketType ? (
++                    <fieldset className="space-y-3 rounded-xl border border-border bg-background/60 p-4 md:col-span-2">
++                      <legend className="px-1 text-sm font-semibold text-foreground">Good down to (optional)</legend>
++                      <p className="text-xs leading-relaxed text-muted-foreground">
++                        {getMarketTypeFamily(selectedMarketType) === 'moneyline'
++                          ? 'The worst odds you would still take.'
++                          : 'The worst number you would still take. If you fill in only one box, the other comes from your pick.'}
++                      </p>
++                      <div className="grid gap-4 sm:grid-cols-2">
++                        {getMarketTypeFamily(selectedMarketType) !== 'moneyline' ? (
++                          <FormField
++                            control={form.control}
++                            name="goodDownToLine"
++                            render={({ field }) => (
++                              <FormItem>
++                                <FormLabel>Worst number</FormLabel>
++                                <FormControl>
++                                  <SignedNumberInput
++                                    placeholder={lineInputExample(selectedSport, getMarketTypeFamily(selectedMarketType), watchedValues.statType)}
++                                    name={field.name}
++                                    ref={field.ref}
++                                    onBlur={field.onBlur}
++                                    value={field.value ?? ''}
++                                    onValueChange={field.onChange}
++                                  />
++                                </FormControl>
++                                <FormMessage />
++                              </FormItem>
++                            )}
++                          />
++                        ) : null}
++                        <FormField
++                          control={form.control}
++                          name="goodDownToOdds"
++                          render={({ field }) => (
++                            <FormItem>
++                              <FormLabel>Worst price</FormLabel>
++                              <FormControl>
++                                <SignedNumberInput
++                                  integerOnly
++                                  placeholder="e.g. -120"
++                                  name={field.name}
++                                  ref={field.ref}
++                                  onBlur={field.onBlur}
++                                  value={typeof field.value === 'number' && field.value > 0 ? `+${field.value}` : (field.value ?? '')}
++                                  onValueChange={field.onChange}
++                                />
++                              </FormControl>
++                              <FormMessage />
++                            </FormItem>
++                          )}
++                        />
++                      </div>
++                    </fieldset>
++                  ) : null}
+                 </div>
+ 
+                 <div className="grid gap-4 md:grid-cols-3">
+diff --git a/apps/smart-form/app/submit/components/BetSlipPanel.tsx b/apps/smart-form/app/submit/components/BetSlipPanel.tsx
+index ab78a55..26571f6 100644
+--- a/apps/smart-form/app/submit/components/BetSlipPanel.tsx
++++ b/apps/smart-form/app/submit/components/BetSlipPanel.tsx
+@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
+ import { Spinner } from '@/components/ui/spinner';
+ import { betFormSchema, type BetFormValues } from '@/lib/form-schema';
+ import { calcPayout, buildSelectionString } from '@/lib/form-utils';
++import { formatGoodDownTo, resolveGoodDownTo } from '@/lib/good-down-to';
+ import { getMarketTypeLabel, type MarketTypeId } from '@/lib/market-types';
+ import type { LegSummary } from '@/lib/bet-slip';
+ import { ParticipantArtwork, type ParticipantArtworkProps } from './ParticipantArtwork';
+@@ -187,10 +188,12 @@ export function BetSlipPanel({
+   const validation = betFormSchema.safeParse(values);
+   const labels: Record<string, string> = {
+     sport: 'Sport', marketType: 'Market', eventName: 'Matchup or event',
++    goodDownToLine: 'Good down to number', goodDownToOdds: 'Good down to price',
+     odds: 'Odds', units: 'Units', capperConviction: 'Conviction',
+     team: 'Team', playerName: 'Player', statType: 'Stat', line: 'Line',
+     direction: 'Over or under', gameDate: 'Date', capper: 'Capper',
+   };
++  const goodDownTo = validation.success ? resolveGoodDownTo(validation.data) : null;
+   const remaining = validation.success ? [] : [...new Set(validation.error.issues.map(
+     issue => labels[String(issue.path[0])] ?? 'Selection',
+   ))];
+@@ -255,6 +258,7 @@ export function BetSlipPanel({
+               {manualPlayerName && <LineItem label="Player" value={`${manualPlayerName} (manually entered, unverified)`} />}
+               {values.sportsbook && <LineItem label="Book" value={values.sportsbook} />}
+               {values.odds && <LineItem label="Odds" value={Number(values.odds) > 0 ? `+${Number(values.odds)}` : Number(values.odds)} />}
++              {goodDownTo && validation.success && <LineItem label="Good down to" value={formatGoodDownTo(goodDownTo, validation.data.marketType)} />}
+               {values.units && <LineItem label="Units" value={`${values.units}u`} />}
+               {hasMinimum && (
+                 <LineItem label="Conviction" value={values.capperConviction ? `${values.capperConviction}/10` : 'Not selected'} />
+diff --git a/apps/smart-form/app/submit/components/SuccessReceipt.tsx b/apps/smart-form/app/submit/components/SuccessReceipt.tsx
+index 75db739..e1ea246 100644
+--- a/apps/smart-form/app/submit/components/SuccessReceipt.tsx
++++ b/apps/smart-form/app/submit/components/SuccessReceipt.tsx
+@@ -6,6 +6,7 @@ import type { SubmitPickResult } from '@/lib/api-client';
+ import type { BetFormValues } from '@/lib/form-schema';
+ import { resolveDeliveryDisposition } from '@/lib/delivery-disposition';
+ import { buildSelectionString, MANUAL_PLAYER_PROVENANCE } from '@/lib/form-utils';
++import { formatGoodDownTo, resolveGoodDownTo } from '@/lib/good-down-to';
+ import { getMarketTypeLabel } from '@/lib/market-types';
+ 
+ interface SuccessReceiptProps {
+@@ -50,6 +51,7 @@ export function SuccessReceipt({
+   const selection = buildSelectionString(v);
+   const marketLabel = getMarketTypeLabel(v.marketType);
+   const oddsDisplay = v.odds > 0 ? `+${v.odds}` : String(v.odds);
++  const goodDownTo = resolveGoodDownTo(v);
+   const unitsDisplay = `${v.units}u`;
+ 
+   return (
+@@ -86,6 +88,7 @@ export function SuccessReceipt({
+         {v.eventName && <Row label="Matchup" value={v.eventName} />}
+         {v.sportsbook && <Row label="Sportsbook" value={v.sportsbook} />}
+         <Row label="Odds" value={oddsDisplay} />
++        {goodDownTo && <Row label="Good down to" value={formatGoodDownTo(goodDownTo, v.marketType)} />}
+         <Row label="Units" value={unitsDisplay} />
+         <Row label="Conviction" value={`${v.capperConviction}/10`} />
+         <Row label="Date" value={v.gameDate} />
+diff --git a/apps/smart-form/e2e/good-down-to.spec.ts b/apps/smart-form/e2e/good-down-to.spec.ts
+new file mode 100644
+index 0000000..51d4fa2
+--- /dev/null
++++ b/apps/smart-form/e2e/good-down-to.spec.ts
+@@ -0,0 +1,100 @@
++import { expect, test, type Page } from '@playwright/test';
++
++// SYNTHETIC OFFLINE UI PROOF ONLY: every /api call is answered here. No SGO request,
++// database or delivery is involved, and no name below is a real team.
++test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
++
++const EVENT_ID = 'FIXTURE-LIMIT-EVENT';
++const teams = [
++  { participantId: 'FIXTURE-AWAY', teamId: 'FIXTURE-AWAY', displayName: 'Fixture Away', role: 'away' },
++  { participantId: 'FIXTURE-HOME', teamId: 'FIXTURE-HOME', displayName: 'Fixture Home', role: 'home' },
++];
++const event = {
++  eventId: EVENT_ID, externalId: 'FIXTURE-LIMIT-PROVIDER-EVENT', eventName: 'Fixture Away @ Fixture Home',
++  eventDate: '2030-01-01', startTime: '2030-01-01T20:25:00.000Z', status: 'scheduled', sportId: 'NFL', leagueId: 'nfl',
++};
++const spread = (teamIndex: 0 | 1, line: number) => ({
++  sportsbookId: 'fanatics', sportsbookName: 'Fanatics', marketTypeId: 'spread', marketDisplayName: 'Spread',
++  participantId: teams[teamIndex]!.teamId, participantName: teams[teamIndex]!.displayName, line, overOdds: -110, underOdds: null,
++  snapshotAt: new Date(Date.now() - 60_000).toISOString(), providerKey: 'sgo', providerMarketKey: 'points-all-game-sp', providerParticipantId: null,
++});
++
++async function openSpread(page: Page) {
++  const submitted: Array<{ line: number; odds: number; metadata: Record<string, unknown> }> = [];
++  await page.addInitScript(() => {
++    const encode = (value: Record<string, unknown>) => btoa(JSON.stringify(value)).replace(/=/g, '');
++    localStorage.setItem('ut_capper_token', `${encode({ alg: 'HS256' })}.${encode({ sub: 'griff843', capperId: 'griff843', displayName: 'Griff Test', role: 'capper', exp: Math.floor(Date.now() / 1000) + 3600 })}.test`);
++  });
++  await page.route('**/api/**', async (route) => {
++    const { pathname } = new URL(route.request().url());
++    const reply = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
++    if (pathname === '/api/auth/session') return reply({ user: { name: 'Griff Test' }, capperId: 'griff843', expires: '2030-01-01T00:00:00.000Z' });
++    if (pathname === '/api/reference-data/catalog') return reply({ data: {
++      sports: [{ id: 'NFL', name: 'NFL', marketTypes: ['moneyline', 'spread', 'total'], statTypes: [], teams: [] }],
++      sportsbooks: [{ id: 'fanatics', name: 'Fanatics' }], ticketTypes: [], cappers: [{ id: 'griff843', displayName: 'Griff Test' }],
++    } });
++    if (pathname === '/api/reference-data/availability') return reply({ data: { sportId: 'NFL', teamsAvailable: true, playersAvailable: true } });
++    if (pathname === '/api/reference-data/matchups') return reply({ data: [{ ...event, teams }] });
++    if (pathname === `/api/reference-data/events/${EVENT_ID}/browse`) {
++      return reply({ data: { ...event, offers: [spread(0, -3.5), spread(1, 3.5)], participants: teams.map((team) => ({ ...team, canonicalId: team.teamId, participantType: 'team', teamName: team.displayName })) } });
++    }
++    if (pathname.startsWith('/api/reference-data/')) return reply({ data: [] });
++    if (pathname === '/api/submissions') {
++      submitted.push(route.request().postDataJSON());
++      return reply({ data: { submissionId: 'FIXTURE-SUBMISSION', pickId: 'FIXTURE-PICK', lifecycleState: 'validated' } });
++    }
++    return reply({ error: { message: 'Offline fixture endpoint unavailable' } }, 501);
++  });
++  await page.goto('/submit');
++  await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
++  await page.getByRole('button', { name: 'NFL', exact: true }).click();
++  await page.getByRole('button', { name: /Fixture Away @ Fixture Home/ }).click();
++  await page.getByRole('button', { name: /Spread/ }).first().click();
++  return submitted;
++}
++
++const price = (page: Page, team: string) => page.getByRole('button', { name: new RegExp(`^${team} Fanatics`) });
++const limitLine = (page: Page) => page.getByLabel('Worst number', { exact: true });
++const limitOdds = (page: Page) => page.getByLabel('Worst price', { exact: true });
++async function submit(page: Page) {
++  await page.getByRole('button', { name: '8', exact: true }).click();
++  await page.getByRole('button', { name: 'Submit', exact: true }).click();
++}
++
++test('a limit is saved with the pick and shown on the receipt', async ({ page }) => {
++  const submitted = await openSpread(page);
++  await price(page, 'Fixture Away').click();
++  await limitLine(page).pressSequentially('-4.5');
++  await limitOdds(page).pressSequentially('-115');
++  await submit(page);
++  await expect.poll(() => submitted.length).toBe(1);
++  expect(submitted[0]).toMatchObject({ line: -3.5, odds: -110, metadata: { manualEntry: false, goodDownTo: { line: -4.5, odds: -115 } } });
++  await expect(page.getByText('-4.5 at -115')).toBeVisible();
++});
++
++test('a pick without a limit is saved without one', async ({ page }) => {
++  const submitted = await openSpread(page);
++  await price(page, 'Fixture Away').click();
++  await submit(page);
++  await expect.poll(() => submitted.length).toBe(1);
++  expect(submitted[0]!.metadata).not.toHaveProperty('goodDownTo');
++});
++
++test('a limit better than the pick blocks the submission and says why', async ({ page }) => {
++  const submitted = await openSpread(page);
++  await price(page, 'Fixture Away').click();
++  await limitLine(page).pressSequentially('4.5');
++  await submit(page);
++  await expect(page.getByText(/This line is better than your pick/)).toBeVisible();
++  expect(submitted).toHaveLength(0);
++});
++
++test('choosing the other team clears the limit', async ({ page }) => {
++  await openSpread(page);
++  await price(page, 'Fixture Away').click();
++  await limitLine(page).pressSequentially('-4.5');
++  await limitOdds(page).pressSequentially('-115');
++  await price(page, 'Fixture Home').click();
++  await expect(limitLine(page)).toHaveValue('');
++  await expect(limitOdds(page)).toHaveValue('');
++});
+diff --git a/apps/smart-form/lib/bet-slip.ts b/apps/smart-form/lib/bet-slip.ts
+index 3196109..5d5f99b 100644
+--- a/apps/smart-form/lib/bet-slip.ts
++++ b/apps/smart-form/lib/bet-slip.ts
+@@ -100,6 +100,8 @@ const FIELD_LABELS: Record<string, string> = {
+   marketType: 'Market',
+   eventName: 'Matchup or event',
+   odds: 'Odds',
++  goodDownToLine: 'Good down to number',
++  goodDownToOdds: 'Good down to price',
+   units: 'Units',
+   capperConviction: 'Conviction',
+   team: 'Team',
+diff --git a/apps/smart-form/lib/form-schema.ts b/apps/smart-form/lib/form-schema.ts
+index 10cd5a1..d3aec5a 100644
+--- a/apps/smart-form/lib/form-schema.ts
++++ b/apps/smart-form/lib/form-schema.ts
+@@ -1,4 +1,5 @@
+ import { z } from 'zod';
++import { goodDownToProblem } from './good-down-to';
+ import {
+   isValidPickUnits,
+   PICK_UNITS_MAX,
+@@ -38,6 +39,17 @@ export function clampUnits(value: number): number {
+   return Math.min(UNITS_MAX, Math.max(UNITS_MIN, snapped));
+ }
+ 
++const AMERICAN_ODDS_MESSAGE = 'American odds: integer, \xB1100 to \xB150000 (e.g. -110 or +150)';
++
++function isAmericanOdds(value: number): boolean {
++  return Math.abs(value) >= 100 && Math.abs(value) <= 50000;
++}
++
++/** A blank optional number stays blank. Plain coercion would read '' as 0. */
++function blankToUndefined(value: unknown): unknown {
++  return value === null || (typeof value === 'string' && value.trim() === '') ? undefined : value;
++}
++
+ export const betFormSchema = z
+   .object({
+     sport: z.string().min(1, 'Sport is required'),
+@@ -57,9 +69,24 @@ export const betFormSchema = z
+     odds: z.coerce
+       .number({ invalid_type_error: 'Odds must be a number' })
+       .int('Odds must be a whole number')
+-      .refine((v) => v !== 0 && ((v >= 100 && v <= 50000) || (v <= -100 && v >= -50000)), {
+-        message: 'American odds: integer, \xB1100 to \xB150000 (e.g. -110 or +150)',
+-      }),
++      .refine(isAmericanOdds, { message: AMERICAN_ODDS_MESSAGE }),
++    // The worst number the capper would still take. Optional, and only ever set by the capper.
++    goodDownToLine: z.preprocess(
++      blankToUndefined,
++      z.coerce
++        .number({ invalid_type_error: 'Line must be a number' })
++        .min(-999.5, 'Line must be between -999.5 and +999.5')
++        .max(999.5, 'Line must be between -999.5 and +999.5')
++        .optional(),
++    ),
++    goodDownToOdds: z.preprocess(
++      blankToUndefined,
++      z.coerce
++        .number({ invalid_type_error: 'Odds must be a number' })
++        .int('Odds must be a whole number')
++        .refine(isAmericanOdds, { message: AMERICAN_ODDS_MESSAGE })
++        .optional(),
++    ),
+     units: z.coerce
+       .number({ invalid_type_error: 'Units must be a number' })
+       .refine(isValidPickUnits, { message: `Units must be ${PICK_UNITS_RULE}` }),
+@@ -134,6 +161,12 @@ export const betFormSchema = z
+         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Team is required', path: ['team'] });
+       }
+     }
++
++    // Odds that already failed their own rule get that message only.
++    const limitProblem = isAmericanOdds(data.goodDownToOdds ?? data.odds) ? goodDownToProblem(data) : null;
++    if (limitProblem) {
++      ctx.addIssue({ code: z.ZodIssueCode.custom, message: limitProblem.message, path: [limitProblem.field] });
++    }
+   });
+ 
+ export type BetFormValues = z.infer<typeof betFormSchema>;
+diff --git a/apps/smart-form/lib/form-utils.ts b/apps/smart-form/lib/form-utils.ts
+index f28730b..52dd7a2 100644
+--- a/apps/smart-form/lib/form-utils.ts
++++ b/apps/smart-form/lib/form-utils.ts
+@@ -3,6 +3,7 @@ import type { EventOffersState } from './api-client';
+ export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
+ import { editedQuoteFields, type OfferQuote } from './offer-quote';
+ import type { BetFormValues } from './form-schema';
++import { resolveGoodDownTo } from './good-down-to';
+ import type { SubmitPickPayload } from './api-client';
+ import type {
+   CanonicalParticipantResolution,
+@@ -336,6 +337,7 @@ export function buildSubmissionPayload(
+         : []),
+     ]),
+   ];
++  const goodDownTo = resolveGoodDownTo(values);
+   return {
+     source: 'smart-form',
+     submittedBy: values.capper,
+@@ -383,6 +385,7 @@ export function buildSubmissionPayload(
+       manualEntry: manualOverrideFields.length > 0,
+       manualOverrideFields,
+       selectedOffer: context.selectedOffer ? { ...context.selectedOffer } : null,
++      ...(goodDownTo ? { goodDownTo } : {}),
+       capperConviction: values.capperConviction,
+       // UTV2-1379: explicit provenance — this confidence value is a linear
+       // mapping of the capper's self-reported conviction (1-10), not a
+diff --git a/apps/smart-form/lib/good-down-to.ts b/apps/smart-form/lib/good-down-to.ts
+new file mode 100644
+index 0000000..d200d09
+--- /dev/null
++++ b/apps/smart-form/lib/good-down-to.ts
+@@ -0,0 +1,60 @@
++import { getMarketTypeFamily, type MarketTypeId } from './market-types';
++
++/** The worst number the capper would still take, from the pick's own side. The line is null for a moneyline. */
++export interface GoodDownTo {
++  line: number | null;
++  odds: number;
++}
++
++export interface GoodDownToInput {
++  marketType: MarketTypeId;
++  direction?: 'over' | 'under';
++  line?: number;
++  odds: number;
++  goodDownToLine?: number;
++  goodDownToOdds?: number;
++}
++
++function decimalOdds(odds: number): number {
++  return odds > 0 ? 1 + odds / 100 : 1 + 100 / -odds;
++}
++
++/**
++ * The limit saved with the pick, or null when the capper entered none. A half left blank is the
++ * pick's own line or odds. Nothing else is ever filled in for the capper.
++ */
++export function resolveGoodDownTo(pick: GoodDownToInput): GoodDownTo | null {
++  const isMoneyline = getMarketTypeFamily(pick.marketType) === 'moneyline';
++  const line = isMoneyline ? undefined : pick.goodDownToLine;
++  if (line === undefined && pick.goodDownToOdds === undefined) return null;
++  return {
++    line: isMoneyline ? null : (line ?? pick.line ?? null),
++    odds: pick.goodDownToOdds ?? pick.odds,
++  };
++}
++
++/** Why the limit cannot be used, or null. A limit easier than the pick itself is a typing mistake. */
++export function goodDownToProblem(
++  pick: GoodDownToInput,
++): { field: 'goodDownToLine' | 'goodDownToOdds'; message: string } | null {
++  const limit = resolveGoodDownTo(pick);
++  if (!limit) return null;
++  if (limit.line !== null && pick.line !== undefined && limit.line !== pick.line) {
++    // An over wants a lower line. An under, and a spread from its own side, want a higher one.
++    const wantsLower = getMarketTypeFamily(pick.marketType) !== 'spread' && pick.direction === 'over';
++    const easier = wantsLower ? limit.line < pick.line : limit.line > pick.line;
++    return easier
++      ? { field: 'goodDownToLine', message: 'This line is better than your pick. Enter the worst line you would still take.' }
++      : null;
++  }
++  return decimalOdds(limit.odds) > decimalOdds(pick.odds)
++    ? { field: 'goodDownToOdds', message: 'These odds are better than your pick. Enter the worst odds you would still take.' }
++    : null;
++}
++
++export function formatGoodDownTo(limit: GoodDownTo, marketType: MarketTypeId): string {
++  const signed = (value: number) => (value > 0 ? `+${value}` : String(value));
++  if (limit.line === null) return signed(limit.odds);
++  const line = getMarketTypeFamily(marketType) === 'spread' ? signed(limit.line) : String(limit.line);
++  return `${line} at ${signed(limit.odds)}`;
++}
+diff --git a/apps/smart-form/package.json b/apps/smart-form/package.json
+index b9a155e..8ba660a 100644
+--- a/apps/smart-form/package.json
++++ b/apps/smart-form/package.json
+@@ -10,7 +10,7 @@
+     "verify": "pnpm type-check && pnpm test && node scripts/run-e2e-gate.mjs",
+     "type-check": "tsc --noEmit",
+     "lint": "next lint",
+-    "test": "tsx --test test/form-schema.test.ts test/form-utils.test.ts test/api-client.test.ts test/allowlist.test.ts test/auth-config.test.ts test/control-plane-boundary.test.ts test/e2e-gate.test.ts test/submission-guard.test.ts test/team-choice.test.ts test/bet-slip.test.ts test/input-examples.test.ts test/participant-media.test.ts test/offer-quote.test.ts test/offer-market.test.ts",
++    "test": "tsx --test test/form-schema.test.ts test/form-utils.test.ts test/api-client.test.ts test/allowlist.test.ts test/auth-config.test.ts test/control-plane-boundary.test.ts test/e2e-gate.test.ts test/submission-guard.test.ts test/team-choice.test.ts test/bet-slip.test.ts test/input-examples.test.ts test/participant-media.test.ts test/offer-quote.test.ts test/offer-market.test.ts test/good-down-to.test.ts",
+     "test:e2e": "playwright test -c playwright.config.ts",
+     "test:e2e:fixture": "node scripts/run-e2e-gate.mjs --fixture NEXT_PUBLIC_SMART_FORM_QA_AUTH_BYPASS=1",
+     "test:e2e:real-reference": "playwright test -c playwright.config.ts e2e/real-reference.spec.ts",
+diff --git a/apps/smart-form/test/good-down-to.test.ts b/apps/smart-form/test/good-down-to.test.ts
+new file mode 100644
+index 0000000..23c206d
+--- /dev/null
++++ b/apps/smart-form/test/good-down-to.test.ts
+@@ -0,0 +1,76 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { betFormSchema, type BetFormValues } from '../lib/form-schema.ts';
++import { buildSubmissionPayload } from '../lib/form-utils.ts';
++import { formatGoodDownTo, resolveGoodDownTo } from '../lib/good-down-to.ts';
++
++const base = {
++  sport: 'NBA', eventName: 'Knicks vs Heat', odds: -110, units: 1, capperConviction: 8,
++  capper: 'griff843', gameDate: '2026-12-25', sportsbook: 'DraftKings',
++};
++const over = { ...base, marketType: 'player-prop', playerName: 'Jalen Brunson', statType: 'Points', direction: 'over', line: 24.5 };
++const under = { ...over, direction: 'under' };
++const spread = { ...base, marketType: 'spread', team: 'Knicks', line: -3.5 };
++const moneyline = { ...base, marketType: 'moneyline', team: 'Knicks', odds: 130 };
++
++const parse = (values: Record<string, unknown>) => betFormSchema.safeParse(values);
++const saved = (values: Record<string, unknown>) =>
++  buildSubmissionPayload(betFormSchema.parse(values) as BetFormValues).metadata?.goodDownTo;
++const errorFields = (values: Record<string, unknown>) => {
++  const result = parse(values);
++  return result.success ? [] : result.error.issues.map((issue) => String(issue.path[0]));
++};
++
++test('a blank limit is valid, is never read as zero and is not saved', () => {
++  for (const blank of [undefined, null, '', ' ']) {
++    const values = { ...over, goodDownToLine: blank, goodDownToOdds: blank };
++    const parsed = betFormSchema.parse(values);
++    assert.equal(parsed.goodDownToLine, undefined);
++    assert.equal(parsed.goodDownToOdds, undefined);
++    assert.equal('goodDownTo' in (buildSubmissionPayload(parsed).metadata ?? {}), false);
++  }
++});
++
++test('the limit is saved as entered, and a blank half is the pick itself', () => {
++  assert.deepEqual(saved({ ...over, goodDownToLine: 25.5, goodDownToOdds: -120 }), { line: 25.5, odds: -120 });
++  assert.deepEqual(saved({ ...over, goodDownToLine: '25.5' }), { line: 25.5, odds: -110 });
++  assert.deepEqual(saved({ ...over, goodDownToOdds: -125 }), { line: 24.5, odds: -125 });
++  assert.deepEqual(saved({ ...spread, line: 1.5, goodDownToLine: 0 }), { line: 0, odds: -110 });
++  assert.deepEqual(saved({ ...moneyline, goodDownToOdds: 110 }), { line: null, odds: 110 });
++});
++
++test('a moneyline limit has no line, even if one is left over', () => {
++  assert.deepEqual(resolveGoodDownTo({ marketType: 'moneyline', odds: 130, goodDownToLine: 5, goodDownToOdds: 110 }), { line: null, odds: 110 });
++  assert.equal(resolveGoodDownTo({ marketType: 'moneyline', odds: 130, goodDownToLine: 5 }), null);
++});
++
++test('a limit line better than the pick is refused in the direction of the pick', () => {
++  assert.deepEqual(errorFields({ ...over, goodDownToLine: 23.5 }), ['goodDownToLine']);
++  assert.deepEqual(errorFields({ ...over, goodDownToLine: 25.5 }), []);
++  assert.deepEqual(errorFields({ ...under, goodDownToLine: 25.5 }), ['goodDownToLine']);
++  assert.deepEqual(errorFields({ ...under, goodDownToLine: 23.5 }), []);
++  assert.deepEqual(errorFields({ ...spread, goodDownToLine: -2.5 }), ['goodDownToLine']);
++  assert.deepEqual(errorFields({ ...spread, goodDownToLine: 4.5, goodDownToOdds: -120 }), ['goodDownToLine']);
++  assert.deepEqual(errorFields({ ...spread, goodDownToLine: -4.5 }), []);
++});
++
++test('limit odds better than the pick are refused only when the line is the same', () => {
++  assert.deepEqual(errorFields({ ...over, goodDownToOdds: 100 }), ['goodDownToOdds']);
++  assert.deepEqual(errorFields({ ...over, goodDownToLine: 25.5, goodDownToOdds: 100 }), []);
++  assert.deepEqual(errorFields({ ...moneyline, goodDownToOdds: 140 }), ['goodDownToOdds']);
++  assert.deepEqual(errorFields({ ...moneyline, goodDownToOdds: -105 }), []);
++  assert.deepEqual(errorFields({ ...over, odds: 100, goodDownToOdds: -100 }), []);
++});
++
++test('limit numbers follow the same ranges as the pick', () => {
++  assert.deepEqual(errorFields({ ...over, goodDownToOdds: -50 }), ['goodDownToOdds']);
++  assert.deepEqual(errorFields({ ...over, goodDownToOdds: -110.5 }), ['goodDownToOdds']);
++  assert.deepEqual(errorFields({ ...over, goodDownToOdds: '-' }), ['goodDownToOdds']);
++  assert.deepEqual(errorFields({ ...over, goodDownToLine: 1000 }), ['goodDownToLine']);
++});
++
++test('the limit is shown with signs where they matter', () => {
++  assert.equal(formatGoodDownTo({ line: 3.5, odds: 105 }, 'spread'), '+3.5 at +105');
++  assert.equal(formatGoodDownTo({ line: 25.5, odds: -120 }, 'player-prop'), '25.5 at -120');
++  assert.equal(formatGoodDownTo({ line: null, odds: 110 }, 'moneyline'), '+110');
++});
+-- 
+2.43.0
+
