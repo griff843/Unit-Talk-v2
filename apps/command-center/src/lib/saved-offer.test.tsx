@@ -39,6 +39,8 @@ test('historical age uses the same completed minute boundary as Smart Form', () 
   const at = (createdAt: string) => savedOffer({ ...pick(quote), createdAt });
   assert.equal(at('2026-12-24T22:30:59-05:00')?.stale, false);
   assert.equal(at(quote.snapshotAt)?.minutes, 0);
+  assert.equal(at('2026-12-25T02:59:59Z')?.observed, new Date(quote.snapshotAt).toISOString());
+  assert.equal(at('bad')?.observed, new Date(quote.snapshotAt).toISOString());
   for (const invalid of ['2026-12-25T02:59:59Z', 'not a date', '2026-12-25T03:31:00']) {
     assert.equal(at(invalid)?.minutes, null);
   }
@@ -52,6 +54,8 @@ test('legacy quotes preserve evidence without manufacturing odds, book or line',
   const output = html(pick({ providerKey, providerMarketKey, providerParticipantId, snapshotAt }));
   assert.match(output, /Partial source quote/);
   assert.match(output, /player-8/);
+  assert.equal(output.match(/Not recorded/g)?.length, 2);
+  assert.equal(savedOffer(pick({ ...quote, odds: null }))?.odds.change, null);
   assert.match(output, /Book ID<\/dt>.*Unknown/);
   assert.doesNotMatch(output, /example-book|Different|Edited/);
   assert.equal(savedOffer(pick({ ...quote, line: 0 }))?.line.original, '0');
@@ -63,13 +67,22 @@ test('legacy quotes preserve evidence without manufacturing odds, book or line',
 test('moneylines and game totals allow valid blanks and unrelated edits', () => {
   for (const [market, line] of [['moneyline', null], ['total', 215]] as const) {
     const row = pick({ ...quote, providerMarketKey: market, providerParticipantId: null,
-      side: line === null ? null : 'over', line });
+      participantId: line === null ? 'team-7' : null,
+      side: line === null ? 'side' : 'over', line });
     const output = html({ ...row, line, metadata: {
       ...row.metadata, manualOverrideFields: ['player', 'sportsbook'],
     } });
     assert.match(output, /Saved source quote/);
     assert.doesNotMatch(output, /Partial source quote|Provider participant|Edited/);
+    assert.equal(savedOffer({ ...row, line })?.line.change, null);
     assert.match(output, /Different/);
+    if (line === null) {
+      assert.match(output, /moneyline · Side/);
+      assert.match(output, /Unit Talk participant ID.*team-7/);
+      assert.equal(output.match(/No line/g)?.length, 2);
+    } else {
+      assert.doesNotMatch(output, /Unit Talk participant ID|No line/);
+    }
   }
 });
 

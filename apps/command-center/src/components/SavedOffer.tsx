@@ -16,8 +16,9 @@ export function SavedOffer({ pick }: { pick: SavedPick }) {
   const fields = [
     ['Provider', offer.provider],
     ['Book ID', offer.book ?? 'Unknown'],
-    ['Market', [offer.market, offer.side].filter(Boolean).join(' · ')],
+    ['Provider market key', [offer.market, offer.side].filter(Boolean).join(' · ')],
     ['Provider participant', offer.participant],
+    ['Unit Talk participant ID', offer.participant ? null : offer.participantId],
   ];
 
   return (
@@ -49,9 +50,9 @@ export function SavedOffer({ pick }: { pick: SavedPick }) {
             return (
               <tr key={field} className="border-t border-gray-800">
                 <th scope="row" className="py-2 font-medium">{field === 'line' ? 'Line' : 'Odds'}</th>
-                <td className="break-all">{original ?? '—'}</td>
+                <td className="break-all">{original ?? 'Not recorded'}</td>
                 <td className="break-all font-medium">
-                  {final ?? '—'}
+                  {final ?? 'Not recorded'}
                   {change && <span className="ml-1 inline-block text-xs text-[var(--cc-warning)]">{change}</span>}
                 </td>
               </tr>

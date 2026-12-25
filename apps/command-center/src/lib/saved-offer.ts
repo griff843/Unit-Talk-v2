@@ -23,10 +23,11 @@ function compare(field: 'line' | 'odds', quoted: unknown, saved: number | null, 
   const format = (n: unknown) => typeof n === 'number' && Number.isFinite(n)
     ? (field === 'odds' && n > 0 ? '+' : '') + String(n)
     : null;
-  const original = format(quoted);
-  const final = format(saved);
+  const display = (value: unknown) => field === 'line' && value === null ? 'No line' : format(value);
+  const original = display(quoted);
+  const final = display(saved);
   const edited = Array.isArray(overrides) && overrides.includes(field);
-  const differs = (original !== null || quoted === null) && (final !== null || saved === null) && quoted !== saved;
+  const differs = original !== null && final !== null && quoted !== saved;
   return { original, final, change: edited ? 'Edited' : differs ? 'Different' : null };
 }
 
@@ -38,6 +39,7 @@ export function savedOffer(pick: SavedPick) {
   const market = recorded(quote['providerMarketKey']);
   const book = recorded(quote['sportsbookId']);
   const participant = recorded(quote['providerParticipantId']);
+  const participantId = recorded(quote['participantId']);
   const side = recorded(quote['side']);
   const snapshot = instant(quote['snapshotAt']);
   const created = instant(pick.createdAt);
@@ -46,15 +48,14 @@ export function savedOffer(pick: SavedPick) {
   const overrides = pick.metadata?.['manualOverrideFields'];
   const line = compare('line', quote['line'], pick.line, overrides);
   const odds = compare('odds', quote['odds'], pick.odds, overrides);
-  if (!provider && !market && !book && !participant && snapshot === null && !line.original && !odds.original) return null;
+  if (!provider && !market && !book && !participant && !participantId && snapshot === null && !line.original && !odds.original) return null;
 
   return {
-    provider, market, participant, book, line, odds,
-    side: side === 'over' ? 'Over' : side === 'under' ? 'Under' : null,
-    observed: known ? new Date(snapshot).toISOString() : null,
+    provider, market, participant, participantId, book, line, odds,
+    side: side === 'over' ? 'Over' : side === 'under' ? 'Under' : side === 'side' ? 'Side' : null,
+    observed: snapshot !== null ? new Date(snapshot).toISOString() : null,
     minutes,
     stale: minutes !== null && minutes > STALE_MINUTES,
-    partial: !provider || !market || !book || !known || !odds.original ||
-      (quote['line'] !== null && !line.original),
+    partial: !provider || !market || !book || !known || !odds.original || !line.original,
   };
 }
