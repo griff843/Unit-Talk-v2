@@ -1,6 +1,7 @@
 import { DEFAULT_OPTIONS, gameInterval, runLab, type Interval, type LabReport } from './evaluate.js';
 import { createMarketAdjustedModel, fitLogistic, marketModel } from './models.js';
 import { comparable, NBA_MARKETS, toQuotes, type GameRecord } from './nba-games.js';
+import { shortGameRisk } from './nba-minutes.js';
 import { fairPrice } from './nba-price.js';
 import { DEFAULT_PROJECTION, projectSeason } from './nba-projection.js';
 import { decimalOdds, fairLine } from './quotes.js';
@@ -14,22 +15,25 @@ export const nbaModel: LabModel = {
 const logit = (p: number) => Math.log(p / (1 - p));
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 const REFIT_SECONDS = 86_400;
+const USUAL_SHORT_RISK = logit(0.05);
 
 /**
  * Version 2. Starts at the sportsbooks' average and learns, from settled earlier
  * props in all four markets together, how far to move toward the exchanges, toward
- * our projection, and against each market's lean to the over.
+ * our projection, and against each market's lean to the over. Version 3 drops the
+ * projection and learns how far to move for the chance of a short game.
  */
-export function createCombinedModel(id: string, use: { exchanges: boolean; projection: boolean; learnUntil?: number }): LabModel {
+export function createCombinedModel(id: string, use: { exchanges: boolean; projection: boolean; minutes?: boolean; learnUntil?: number }): LabModel {
   let fitted: { at: number; beta: number[] | null } | null = null;
   const row = (input: ModelInput): number[] => {
     const books = logit(input.marketProbability);
-    const { exchange, nbaOver } = input.features ?? {};
+    const { exchange, nbaOver, shortRisk } = input.features ?? {};
     return [
       ...NBA_MARKETS.map((market) => (market === input.market ? 1 : 0)),
       books,
       use.exchanges && exchange !== undefined ? logit(exchange) - books : 0,
       use.projection && nbaOver !== undefined ? logit(nbaOver) - books : 0,
+      use.minutes && shortRisk !== undefined ? logit(shortRisk) - USUAL_SHORT_RISK : 0,
     ];
   };
   return {
@@ -41,7 +45,7 @@ export function createCombinedModel(id: string, use: { exchanges: boolean; proje
         fitted = {
           at: input.decidedAt,
           beta: settled.length < 2_000 ? null
-            : fitLogistic(settled.map((example) => row(example.input)), settled.map((example) => example.over), [0, 0, 0, 0, 1, 0, 0], 50),
+            : fitLogistic(settled.map((example) => row(example.input)), settled.map((example) => example.over), [0, 0, 0, 0, 1, 0, 0, 0], 50),
         };
       }
       const { beta } = fitted;
@@ -90,15 +94,34 @@ export function flatBets(observations: readonly Observation[], scoreFrom: number
   }));
 }
 
+export interface ShortGameGroup { fifth: number; props: number; risk: number; short: number; over: number; priced: number }
+
+/** Props in five equal groups from least to most likely short game: did it happen, and did the price know? */
+export function shortGameGroups(games: readonly GameRecord[], observations: readonly Observation[], options: NbaTestOptions): ShortGameGroup[] {
+  const outcomes = shortGameRisk(games, DEFAULT_PROJECTION.gapSeconds, options.learnUntil);
+  const rows = observations.flatMap((o) => {
+    const fair = fairLine(o.decision);
+    if (o.startsAt < options.scoreFrom || o.actual === null || fair === null || fair.books < 3 || o.actual === fair.line) return [];
+    const risk = o.featuresAtLine?.(fair.line)['shortRisk'];
+    return risk === undefined ? [] : [{ risk, short: Number(outcomes.get(`${o.eventId}|${o.participantId}`)?.short ?? false), over: Number(o.actual > fair.line), priced: fair.over }];
+  }).sort((a, b) => a.risk - b.risk);
+  return [1, 2, 3, 4, 5].flatMap((fifth) => {
+    const group = rows.slice(Math.floor(((fifth - 1) * rows.length) / 5), Math.floor((fifth * rows.length) / 5));
+    const mean = (key: 'risk' | 'short' | 'over' | 'priced') => group.reduce((sum, row) => sum + row[key], 0) / group.length;
+    return group.length === 0 ? [] : [{ fifth, props: group.length, risk: mean('risk'), short: mean('short'), over: mean('over'), priced: mean('priced') }];
+  });
+}
+
 /**
  * Books post opening prices at different, unrecorded times. History for an
  * opening price therefore stops 30 hours before the game.
  */
 const OPEN_GAP_SECONDS = 30 * 3600;
 
-export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'close'): Observation[] {
+export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'close', learnUntil?: number): Observation[] {
   const observations: Observation[] = [];
   const gapSeconds = at === 'open' ? OPEN_GAP_SECONDS : DEFAULT_PROJECTION.gapSeconds;
+  const risks = shortGameRisk(games, gapSeconds, learnUntil);
   projectSeason(games, (game, project, varianceAt) => {
     const decidedAt = at === 'open' ? game.startsAt - OPEN_GAP_SECONDS + DEFAULT_OPTIONS.resultDelaySeconds : game.startsAt - 1;
     for (const prop of game.props) {
@@ -109,6 +132,7 @@ export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'clos
       const price = fairPrice(seen, spread);
       const closing = at === 'open' ? fairPrice(last, spread) : price;
       const trusted = (prices: typeof seen, from: typeof price) => prices.filter(([book]) => from?.trusted.has(book));
+      const shortRisk = risks.get(`${game.eventId}|${prop.player}`)?.risk ?? null;
       observations.push({
         eventId: game.eventId,
         startsAt: game.startsAt,
@@ -127,6 +151,7 @@ export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'clos
             ...(books === null ? {} : { price: sigmoid(books) }),
             ...(exchange === null ? {} : { exchange: sigmoid(exchange) }),
             ...(nbaOver === null ? {} : { nbaOver }),
+            ...(shortRisk === null ? {} : { shortRisk }),
           };
         },
         closeAtLine: (line) => {
@@ -139,10 +164,10 @@ export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'clos
   return observations;
 }
 
-export function runNbaTest(games: readonly GameRecord[], options: NbaTestOptions): LabReport & { flat: FlatBets[] } {
+export function runNbaTest(games: readonly GameRecord[], options: NbaTestOptions): LabReport & { flat: FlatBets[]; shortGames: ShortGameGroup[] } {
   // Later games are dropped before anything runs, so a development run cannot see the final test.
   const allowed = games.filter((game) => game.startsAt < options.scoreBefore);
-  const observations = nbaObservations(allowed, options.at);
+  const observations = nbaObservations(allowed, options.at, options.learnUntil);
   const learnUntil = options.learnUntil === undefined ? {} : { learnUntil: options.learnUntil };
   const report = runLab(
     observations,
@@ -154,8 +179,9 @@ export function runNbaTest(games: readonly GameRecord[], options: NbaTestOptions
       createCombinedModel('v2-lean-only', { exchanges: false, projection: false, ...learnUntil }),
       createCombinedModel('v2-no-projection', { exchanges: true, projection: false, ...learnUntil }),
       createCombinedModel('v2', { exchanges: true, projection: true, ...learnUntil }),
+      createCombinedModel('v3', { exchanges: true, projection: false, minutes: true, ...learnUntil }),
     ],
     { ...DEFAULT_OPTIONS, dropLineMismatches: false, betEveryLine: true, scoreFrom: options.scoreFrom },
   );
-  return { ...report, flat: flatBets(observations, options.scoreFrom) };
+  return { ...report, flat: flatBets(observations, options.scoreFrom), shortGames: shortGameGroups(allowed, observations, options) };
 }

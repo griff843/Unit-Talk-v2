@@ -3,6 +3,7 @@ import test from 'node:test';
 import { compareBooks } from './nba-books.js';
 import { overProbability } from './models.js';
 import { toGameRecord, NBA_MARKETS, type BookPrice, type GameRecord } from './nba-games.js';
+import { shortGameRisk } from './nba-minutes.js';
 import { fairPrice } from './nba-price.js';
 import { projectSeason } from './nba-projection.js';
 import { nbaObservations, runNbaTest } from './nba-test.js';
@@ -170,4 +171,51 @@ test('once learning stops, later results cannot change the model', () => {
 test('betting everything at a fair price loses the margin', () => {
   const { flat } = runNbaTest(league(80, 'truth'), { at: 'close', scoreFrom: START, scoreBefore: START + 80 * DAY });
   for (const row of flat.filter(({ market, price }) => market === 'all' && price === 'typical')) assert.ok(row.roi.low < -0.02 && row.roi.high > -0.08, JSON.stringify(row));
+});
+
+/** Every tenth game a player sits out, and plays only ten minutes when back. The price does not know. */
+function withShortGames(days: number): GameRecord[] {
+  return league(days, 'truth').map((game) => {
+    const day = Number(/^d(\d+)/.exec(game.eventId)![1]);
+    const phase = (id: string) => (day + Number(id[1]) * 6 + Number(id[3])) % 10;
+    const out = new Set(game.players.filter((line) => phase(line.id) === 0).map((line) => line.id));
+    const back = new Set(game.players.filter((line) => phase(line.id) === 1).map((line) => line.id));
+    return {
+      ...game,
+      players: game.players.filter((line) => !out.has(line.id)).map((line) =>
+        (back.has(line.id) ? { ...line, seconds: 600, stats: { ...line.stats, points: Math.floor(line.stats['points']! / 3) } } : line)),
+      props: game.props.filter((prop) => !out.has(prop.player)).map((prop) => (back.has(prop.player) ? { ...prop, actual: Math.floor(prop.actual! / 3) } : prop)),
+    };
+  });
+}
+
+test('short games are predicted from earlier games only', () => {
+  const games = withShortGames(120);
+  const gap = 6 * 3600;
+  const risks = shortGameRisk(games, gap);
+  const mean = (short: boolean) => {
+    const values = [...risks.values()].flatMap((entry) => (entry.risk !== null && entry.short === short ? [entry.risk] : []));
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  };
+  assert.ok(mean(true) > 5 * mean(false), `${mean(true)} ${mean(false)}`);
+
+  const changed = structuredClone(games);
+  const cut = START + 90 * DAY;
+  for (const game of changed) if (game.startsAt >= cut) for (const line of game.players) { line.seconds = 300; line.stats['points'] = 60; }
+  const after = shortGameRisk(changed, gap);
+  const frozen = shortGameRisk(changed, gap, cut);
+  const day = (key: string) => Number(/^d(\d+)/.exec(key)![1]);
+  for (const [key, { risk }] of risks) {
+    if (day(key) <= 90) assert.equal(after.get(key)!.risk, risk);
+    if (day(key) < 90) assert.equal(frozen.get(key)!.risk, risk);
+  }
+});
+
+test('version 3 gains when the price misses short games, and version 2 does not find them', () => {
+  const report = runNbaTest(withShortGames(120), { at: 'close', scoreFrom: START + 70 * DAY, scoreBefore: START + 120 * DAY });
+  const gain = (id: string) => report.models.find((model) => model.model === id)!.gainOverClose!;
+  assert.ok(gain('v3').low > 0.005, JSON.stringify(gain('v3')));
+  assert.ok(gain('v3').value > gain('v2').value + 0.005);
+  assert.equal(report.shortGames.length, 5);
+  assert.ok(report.shortGames[4]!.short > 0.3 && report.shortGames[0]!.short < 0.05, JSON.stringify(report.shortGames));
 });

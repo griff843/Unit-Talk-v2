@@ -51,6 +51,8 @@ export interface ModelReport {
   /** Expected return of the taken price at the closing no-vig probability. */
   closingValue: Interval | null;
   closingValueCoverage: number;
+  /** The same rule at the middle price on the main line, so it does not need the best of many books. */
+  typical: { bets: number; roi: Interval | null };
   verdict: 'UNPROVEN';
   reasons: string[];
 }
@@ -84,6 +86,7 @@ interface Scored {
   over: 0 | 1;
   month: string;
   bet: { profit: number; closingValue: number | null; book: string; side: 'over' | 'under'; mainLine: boolean } | null;
+  typicalProfit: number | null;
 }
 
 export function runLab(
@@ -193,6 +196,7 @@ export function runLab(
         bet: options.betEveryLine
           ? placeBetOnAnyLine(row.source, input, (at) => model.predict(at, context), row.actual, options)
           : placeBet(input, p, over, close, options),
+        typicalProfit: typicalBet(input, p, over, options),
       });
     }
     pending.push({ input, priorPredictions: { ...current }, over });
@@ -230,6 +234,19 @@ function groupBets(model: string, bets: Scored[], options: LabOptions): BetGroup
       const rows = bets.filter((row) => splits[by](row) === value);
       return { model, by, value, bets: rows.length, roi: gameInterval(rows, (row) => row.bet!.profit, options.bootstrapRuns) };
     }));
+}
+
+/** Profit of betting at the median price on the main line, or null when that price is not good enough. */
+function typicalBet(input: ModelInput, p: number, over: 0 | 1, options: LabOptions): number | null {
+  for (const side of ['over', 'under'] as const) {
+    const prices = input.decision
+      .flatMap((quote) => (quote.book === CONSENSUS_BOOK || quote.line !== input.line || quote[side] === null ? [] : [decimalOdds(quote[side])]))
+      .sort((a, b) => a - b);
+    const decimal = prices[Math.floor((prices.length - 1) / 2)];
+    if (decimal === undefined || (side === 'over' ? p : 1 - p) * decimal - 1 < options.minExpectedReturn) continue;
+    return (side === 'over') === (over === 1) ? decimal - 1 : -1;
+  }
+  return null;
 }
 
 function placeBet(input: ModelInput, p: number, over: 0 | 1, close: number | null, options: LabOptions): Scored['bet'] {
@@ -292,6 +309,7 @@ function report(model: string, market: string, rows: Scored[], options: LabOptio
   const bets = rows.filter((row) => row.bet !== null);
   const valued = bets.filter((row) => row.bet!.closingValue !== null);
   const interval = (data: Scored[], value: (row: Scored) => number) => gameInterval(data, value, options.bootstrapRuns);
+  const typical = rows.filter((row) => row.typicalProfit !== null);
   const reasons: string[] = [];
   // Out-of-sample minimums from MODEL_EDGE_ACCEPTANCE_STANDARD.md.
   if (bets.length < 100) reasons.push(`${bets.length} out-of-sample bets, 100 needed`);
@@ -313,6 +331,7 @@ function report(model: string, market: string, rows: Scored[], options: LabOptio
     roi: bets.length ? interval(bets, (row) => row.bet!.profit) : null,
     closingValue: valued.length ? interval(valued, (row) => row.bet!.closingValue!) : null,
     closingValueCoverage: bets.length ? valued.length / bets.length : 0,
+    typical: { bets: typical.length, roi: typical.length ? interval(typical, (row) => row.typicalProfit!) : null },
     verdict: 'UNPROVEN',
     reasons,
   };

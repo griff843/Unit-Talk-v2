@@ -106,12 +106,23 @@ over 8,644 bets. Do not read that as an edge:
 - A model with no opinion, which only takes a book that differs from the rest, returned more (+7.2%).
 - The best closing price among 15 books may not have been on offer to anyone at one moment.
 
-### Final test, fixed before it was run
+### Why version 2 did not go to the final test
 
-Version 2 as committed, without bet365 (see `nba-games.ts`), at `close`, bets at 3% or more, learning stopped at June 30.
+Betting every under returned -3.3% at the middle price and +1.3% at the best one, and `v2-lean-only` returned the same as
+`v2`. So version 2 is a lean toward unders at the best of many prices. The final test can be used once, and it is kept for
+a version that does better than that. Its result has not been looked at.
 
-1. **Prediction:** `v2`, all markets, gain over the closing price. Passes if the whole 95% range is above zero.
-2. **Return:** `v2`, all markets. Passes if the whole 95% range is above zero.
-3. **Is it more than the lean?** `v2` has to return more than betting every under at the best price.
+Props where the player got under 60% of their usual minutes went under 86% of the time, against 51% priced. They are 4% of
+props and hold most of the lean.
 
-Everything else in that output is description, not a result to pick from.
+### Version 3
+
+`v3` predicts the chance of such a short game from finished games and the schedule (`nba-minutes.ts`) and learns how far that
+should move the price. It leaves the stat projection out. Reports now also show the return at the middle price on the main
+line, which does not depend on catching the best of many books.
+
+### Final test, not run
+
+A version goes to the final test only if, on development games at `close`, its gain over the closing price and its return at
+the middle price both have a 95% range above zero. The same two measures then decide the final test, with learning stopped
+at June 30. Everything else in that output is description, not a result to pick from.
