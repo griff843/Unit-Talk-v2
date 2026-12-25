@@ -66,7 +66,8 @@ The test was set before any result was seen:
   only about half of its props have a closing price.
 - **Final test:** October 1 to December 24, 2026. Run once, after the model is fixed. The start date of the final test
   comes more than 90 days after the last development game.
-- **Main measure:** gain over the closing price for `market-plus-nba` at `close`, for each of the four markets.
+- **Main measure:** set for version 1 as the gain over the closing price for `market-plus-nba` at `close`. Version 2 has
+  its own measures, below, written down before the final test.
 - `open` compares with the opening price. Books open at different, unrecorded times, so the best opening price across
   books was not necessarily on offer at one moment. Bets in that mode are not evidence of a return.
 - Pick'em apps and exchanges are left out of the price.
@@ -97,3 +98,20 @@ better than the average of the others. Two exchanges were, slightly.
 - Learned from earlier settled props in all four markets together: each market's lean to the over, how far to move
   toward the exchanges, and how far toward our projection.
 - Bets may be at any sportsbook's line, priced without that book's own price.
+
+Development games at the closing price gave version 2 a gain of +0.0005 (+0.0001 to +0.0008) and +4.3% (+1.9% to +6.5%)
+over 8,644 bets. Do not read that as an edge:
+
+- 93% of the bets were unders. Our projection added nothing that shows.
+- A model with no opinion, which only takes a book that differs from the rest, returned more (+7.2%).
+- The best closing price among 15 books may not have been on offer to anyone at one moment.
+
+### Final test, fixed before it was run
+
+Version 2 as committed, without bet365 (see `nba-games.ts`), at `close`, bets at 3% or more, learning stopped at June 30.
+
+1. **Prediction:** `v2`, all markets, gain over the closing price. Passes if the whole 95% range is above zero.
+2. **Return:** `v2`, all markets. Passes if the whole 95% range is above zero.
+3. **Is it more than the lean?** `v2` has to return more than betting every under at the best price.
+
+Everything else in that output is description, not a result to pick from.

@@ -155,3 +155,19 @@ test('version 2 bets the book on a wrong line only when that line is worth it', 
   assert.equal(groups.filter((group) => group.by === 'side').reduce((sum, group) => sum + group.bets, 0), bets.bets);
   assert.ok(groups.some((group) => group.by === 'book' && group.value === 'late'));
 });
+
+test('once learning stops, later results cannot change the model', () => {
+  const games = league(80, 'average');
+  const learnUntil = START + 45 * DAY;
+  const run = (input: GameRecord[]) => runNbaTest(input, { at: 'close', scoreFrom: START + 50 * DAY, scoreBefore: START + 80 * DAY, learnUntil })
+    .models.find((model) => model.model === 'v2-lean-only')!;
+  const flipped = structuredClone(games);
+  for (const game of flipped) if (game.startsAt >= learnUntil) for (const prop of game.props) prop.actual = 0;
+  assert.equal(run(flipped).meanPredicted, run(games).meanPredicted);
+  assert.notEqual(run(flipped).actualRate, run(games).actualRate);
+});
+
+test('betting everything at a fair price loses the margin', () => {
+  const { flat } = runNbaTest(league(80, 'truth'), { at: 'close', scoreFrom: START, scoreBefore: START + 80 * DAY });
+  for (const row of flat.filter(({ market, price }) => market === 'all' && price === 'typical')) assert.ok(row.roi.low < -0.02 && row.roi.high > -0.08, JSON.stringify(row));
+});

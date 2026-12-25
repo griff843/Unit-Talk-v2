@@ -4,6 +4,12 @@ export const NBA_MARKETS = ['points', 'rebounds', 'assists', 'threePointersMade'
 
 /** Pick'em apps with fixed payouts. Their "price" says nothing about the chance. */
 const PICKEM = new Set(['prizepicks', 'underdog', 'sleeper', 'fliff', 'unknown']);
+/**
+ * bet365's closing price is usually its last update before the start, while the
+ * other books keep updating after it. It was also the least accurate at the close.
+ * Its "close" may be from another moment, so it is neither averaged nor bet.
+ */
+const OTHER_MOMENT = new Set(['bet365']);
 /** Their last quote may have had no money behind it, so it may inform a price but is never bet. */
 export const EXCHANGES = new Set(['kalshi', 'polymarket', 'novig', 'prophetexchange', 'sporttrade']);
 
@@ -107,6 +113,8 @@ function bookPrices(over: Json | undefined, under: Json | undefined, when: 'open
   }
   return prices;
 }
+
+export const comparable = (prices: readonly BookPrice[]): BookPrice[] => prices.filter(([book]) => !OTHER_MOMENT.has(book));
 
 /** Sportsbook prices only. */
 export const toQuotes = (prices: readonly BookPrice[], at: number): Quote[] =>

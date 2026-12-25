@@ -12,7 +12,7 @@ import { runNbaTest } from './nba-test.js';
  * Offline. Reads the private NBA history folder and prints totals only.
  *   nba-cli.ts extract <folder> <from> <to>            keeps what the models need, in the same folder
  *   nba-cli.ts books <folder> <from> <to>              compares each book with the others, counts and averages only
- *   nba-cli.ts test <folder> <from> <to> open|close    scores games in that period (last day included)
+ *   nba-cli.ts test <folder> <from> <to> open|close [last day to learn from]   scores games in that period (last day included)
  */
 const day = (value: string, extraDays = 0) => {
   const seconds = Date.parse(`${value}T00:00:00Z`) / 1000 + extraDays * 86_400;
@@ -56,11 +56,13 @@ async function load(folder: string, scoreBefore: number): Promise<GameRecord[]> 
   return games;
 }
 
-async function test(folder: string, from: string, to: string, at: 'open' | 'close'): Promise<void> {
+async function test(folder: string, from: string, to: string, at: 'open' | 'close', learnUntil?: string): Promise<void> {
   const scoreBefore = day(to, 1);
   const games = await load(folder, scoreBefore);
-  const { models, betGroups, ...summary } = runNbaTest(games, { at, scoreFrom: day(from), scoreBefore });
-  console.log(JSON.stringify({ at, ...summary }));
+  const { models, betGroups, flat, ...summary } = runNbaTest(games, {
+    at, scoreFrom: day(from), scoreBefore, ...(learnUntil ? { learnUntil: day(learnUntil, 1) } : {}),
+  });
+  console.log(JSON.stringify({ at, learnUntil: learnUntil ?? 'daily', ...summary }));
   const range = (value: Interval | null) => (value === null ? '-' : [value.value, value.low, value.high].map((v) => v.toFixed(4)).join(' '));
   console.log('model | market | n | log loss | calibration error | predicted | actual | gain over close | gain over seen price | bets | return | closing value | coverage');
   for (const m of models) {
@@ -73,18 +75,20 @@ async function test(folder: string, from: string, to: string, at: 'open' | 'clos
   for (const group of betGroups.filter(({ model }) => model === 'market' || model === 'v2')) {
     console.log([group.model, group.by, group.value, group.bets, range(group.roi)].join(' | '));
   }
+  console.log('bet every | market | price | bets | return');
+  for (const row of flat) console.log([row.side, row.market, row.price, row.bets, range(row.roi)].join(' | '));
 }
 
 async function main(): Promise<void> {
-  const [mode, folder, from, to, at] = process.argv.slice(2);
+  const [mode, folder, from, to, at, learnUntil] = process.argv.slice(2);
   if (folder && from && to && mode === 'extract') await extract(folder, from, to);
   else if (folder && from && to && mode === 'books') {
     const start = day(from);
     const games = (await load(folder, day(to, 1))).filter((game) => game.startsAt >= start);
     for (const row of compareBooks(games)) console.log(JSON.stringify(row));
-  } else if (folder && from && to && mode === 'test' && (at === 'open' || at === 'close')) await test(folder, from, to, at);
+  } else if (folder && from && to && mode === 'test' && (at === 'open' || at === 'close')) await test(folder, from, to, at, learnUntil);
   else {
-    console.error('Usage: nba-cli.ts extract <folder> <from> <to> | books <folder> <from> <to> | test <folder> <from> <to> open|close');
+    console.error('Usage: nba-cli.ts extract <folder> <from> <to> | books <folder> <from> <to> | test <folder> <from> <to> open|close [learn until]');
     process.exitCode = 2;
   }
 }
