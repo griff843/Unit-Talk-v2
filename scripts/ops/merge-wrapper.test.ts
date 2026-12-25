@@ -649,7 +649,7 @@ test('UTV2-1592 amendment: runAuthorizedPrMerge invokes the merge command only a
   assert.deepStrictEqual(calls[1], ['gh', 'pr', 'merge', '761', '--squash']);
 });
 
-// WORK-2026122301 -- opt-in REST merge transport. Default behaviour is covered
+// WORK-2026122306 -- opt-in REST merge transport. Default behaviour is covered
 // by the UTV2-1592 tests above and must not move.
 const REST_HEAD = 'dc4132a5202321e35131d7d69a560b22e548e4fd';
 
@@ -682,7 +682,7 @@ function restTransportRunner(options: {
   };
 }
 
-test('WORK-2026122301: resolveMergeTransport defaults to gh-pr-merge and refuses an unknown value', () => {
+test('WORK-2026122306: resolveMergeTransport defaults to gh-pr-merge and refuses an unknown value', () => {
   assert.deepStrictEqual(resolveMergeTransport({}), { ok: true, transport: 'gh-pr-merge' });
   assert.deepStrictEqual(resolveMergeTransport({ [MERGE_TRANSPORT_ENV]: '  ' }), {
     ok: true,
@@ -698,7 +698,7 @@ test('WORK-2026122301: resolveMergeTransport defaults to gh-pr-merge and refuses
   }
 });
 
-test('WORK-2026122301: with no transport set the merge command is exactly the existing gh pr merge', () => {
+test('WORK-2026122306: with no transport set the merge command is exactly the existing gh pr merge', () => {
   const calls: string[][] = [];
   const result = runAuthorizedPrMerge(
     { pr: '761', merge_method: 'squash', env: {} },
@@ -709,7 +709,7 @@ test('WORK-2026122301: with no transport set the merge command is exactly the ex
   assert.deepStrictEqual(calls[1], ['gh', 'pr', 'merge', '761', '--squash']);
 });
 
-test('WORK-2026122301: rest transport merges over gh api only after authorization, pinned to the authorized head', () => {
+test('WORK-2026122306: rest transport merges over gh api only after authorization, pinned to the authorized head', () => {
   const calls: string[][] = [];
   const result = runAuthorizedPrMerge(
     { pr: '761', merge_method: 'squash', env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
@@ -734,7 +734,7 @@ test('WORK-2026122301: rest transport merges over gh api only after authorizatio
   assert.deepStrictEqual(result.command.args, calls[1]?.slice(1), 'the reported command is the one that ran');
 });
 
-test('WORK-2026122301: rest transport never merges when authorization is denied', () => {
+test('WORK-2026122306: rest transport never merges when authorization is denied', () => {
   const calls: string[][] = [];
   const result = runAuthorizedPrMerge(
     { pr: '761', env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
@@ -750,7 +750,7 @@ test('WORK-2026122301: rest transport never merges when authorization is denied'
   assert.strictEqual(calls.length, 1);
 });
 
-test('WORK-2026122301: rest transport never merges on a clean-exit denial that still names a head SHA', () => {
+test('WORK-2026122306: rest transport never merges on a clean-exit denial that still names a head SHA', () => {
   const calls: string[][] = [];
   const result = runAuthorizedPrMerge(
     { pr: '761', env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
@@ -766,7 +766,7 @@ test('WORK-2026122301: rest transport never merges on a clean-exit denial that s
   assert.strictEqual(calls.length, 1, 'only the authorization check ran');
 });
 
-test('WORK-2026122301: rest transport refuses an authorized receipt that names no usable head SHA', () => {
+test('WORK-2026122306: rest transport refuses an authorized receipt that names no usable head SHA', () => {
   for (const headSha of [undefined, '', 'dc4132a', REST_HEAD.toUpperCase(), `${REST_HEAD}0`, 42, null]) {
     const calls: string[][] = [];
     const result = runAuthorizedPrMerge(
@@ -781,7 +781,7 @@ test('WORK-2026122301: rest transport refuses an authorized receipt that names n
   }
 });
 
-test('WORK-2026122301: rest transport refuses a deferred (--auto) merge instead of merging immediately', () => {
+test('WORK-2026122306: rest transport refuses a deferred (--auto) merge instead of merging immediately', () => {
   const calls: string[][] = [];
   const result = runAuthorizedPrMerge(
     { pr: '761', auto: true, env: { [MERGE_TRANSPORT_ENV]: 'rest' } },
@@ -794,7 +794,7 @@ test('WORK-2026122301: rest transport refuses a deferred (--auto) merge instead 
   assert.match(result.reason ?? '', /--auto/);
 });
 
-test('WORK-2026122301: an unrecognised transport runs nothing at all, not even the authorization check', () => {
+test('WORK-2026122306: an unrecognised transport runs nothing at all, not even the authorization check', () => {
   const calls: string[][] = [];
   const result = runAuthorizedPrMerge(
     { pr: '761', env: { [MERGE_TRANSPORT_ENV]: 'graphql' } },
@@ -806,7 +806,7 @@ test('WORK-2026122301: an unrecognised transport runs nothing at all, not even t
   assert.strictEqual(calls.length, 0);
 });
 
-test('WORK-2026122301: buildRestPrMergeCommand rejects a non-numeric PR and an unknown method', () => {
+test('WORK-2026122306: buildRestPrMergeCommand rejects a non-numeric PR and an unknown method', () => {
   assert.throws(() =>
     buildRestPrMergeCommand({ pr: '761/merge?x=1', expected_head_sha: REST_HEAD }),
   );
@@ -819,7 +819,7 @@ test('WORK-2026122301: buildRestPrMergeCommand rejects a non-numeric PR and an u
   );
 });
 
-test('WORK-2026122301: pr-merge through runMergeWrapper uses the rest transport and still releases the lock', () => {
+test('WORK-2026122306: pr-merge through runMergeWrapper uses the rest transport and still releases the lock', () => {
   const previous = process.env[MERGE_TRANSPORT_ENV];
   process.env[MERGE_TRANSPORT_ENV] = 'rest';
   try {
@@ -846,7 +846,7 @@ test('WORK-2026122301: pr-merge through runMergeWrapper uses the rest transport 
   }
 });
 
-// WORK-2026122301 (review of 9077bbd): the REST response body decides, not the
+// WORK-2026122306 (review of 9077bbd): the REST response body decides, not the
 // exit code.
 const UNCONFIRMED_BODIES: Array<[string, string]> = [
   ['merged:false', JSON.stringify({ merged: false, message: 'Base branch was modified' })],
@@ -862,7 +862,7 @@ const UNCONFIRMED_BODIES: Array<[string, string]> = [
   ['JSON null', 'null'],
 ];
 
-test('WORK-2026122301: parseRestMergeResponse confirms only merged:true with a full merge SHA', () => {
+test('WORK-2026122306: parseRestMergeResponse confirms only merged:true with a full merge SHA', () => {
   assert.deepStrictEqual(parseRestMergeResponse(REST_MERGED_BODY), {
     confirmed: true,
     merge_sha: REST_MERGE_SHA,
@@ -873,7 +873,7 @@ test('WORK-2026122301: parseRestMergeResponse confirms only merged:true with a f
   }
 });
 
-test('WORK-2026122301: a clean-exit REST response that does not confirm the merge is never a successful run', () => {
+test('WORK-2026122306: a clean-exit REST response that does not confirm the merge is never a successful run', () => {
   for (const [label, body] of UNCONFIRMED_BODIES) {
     const calls: string[][] = [];
     const result = runAuthorizedPrMerge(
@@ -888,7 +888,7 @@ test('WORK-2026122301: a clean-exit REST response that does not confirm the merg
   }
 });
 
-test('WORK-2026122301: an unconfirmed REST merge is reported as merge_unconfirmed, not completed and not command_failed', () => {
+test('WORK-2026122306: an unconfirmed REST merge is reported as merge_unconfirmed, not completed and not command_failed', () => {
   const previous = process.env[MERGE_TRANSPORT_ENV];
   process.env[MERGE_TRANSPORT_ENV] = 'rest';
   try {
@@ -974,7 +974,7 @@ const UNKNOWN_FAILURES: Array<[string, { status: number | null; stderr: string; 
   ['empty stderr', { status: 1, stderr: '' }],
 ];
 
-test('WORK-2026122301: classifyRestMergeFailure treats only a GitHub 4xx answer as a definitive rejection', () => {
+test('WORK-2026122306: classifyRestMergeFailure treats only a GitHub 4xx answer as a definitive rejection', () => {
   for (const [label, stderr] of DEFINITIVE_REJECTIONS) {
     const verdict = classifyRestMergeFailure({
       status: 1,
@@ -995,7 +995,7 @@ test('WORK-2026122301: classifyRestMergeFailure treats only a GitHub 4xx answer 
   }
 });
 
-test('WORK-2026122301: a REST merge GitHub rejects with a 4xx stays an ordinary command failure and releases the lock', () => {
+test('WORK-2026122306: a REST merge GitHub rejects with a 4xx stays an ordinary command failure and releases the lock', () => {
   const previous = process.env[MERGE_TRANSPORT_ENV];
   process.env[MERGE_TRANSPORT_ENV] = 'rest';
   try {
@@ -1017,7 +1017,7 @@ test('WORK-2026122301: a REST merge GitHub rejects with a 4xx stays an ordinary 
   }
 });
 
-test('WORK-2026122301: a REST merge that fails without a definitive rejection is unconfirmed and keeps the lock', () => {
+test('WORK-2026122306: a REST merge that fails without a definitive rejection is unconfirmed and keeps the lock', () => {
   const previous = process.env[MERGE_TRANSPORT_ENV];
   process.env[MERGE_TRANSPORT_ENV] = 'rest';
   try {
@@ -1041,7 +1041,7 @@ test('WORK-2026122301: a REST merge that fails without a definitive rejection is
   }
 });
 
-test('WORK-2026122301: on the default transport a failed gh pr merge is unchanged: command_failed, lock released', () => {
+test('WORK-2026122306: on the default transport a failed gh pr merge is unchanged: command_failed, lock released', () => {
   withTempOps(({ lockPath, deferredDir }) => {
     const calls: string[][] = [];
     const result = runMergeWrapper(
@@ -1054,7 +1054,7 @@ test('WORK-2026122301: on the default transport a failed gh pr merge is unchange
   });
 });
 
-test('WORK-2026122301: a confirmed REST merge reports the merge SHA GitHub returned', () => {
+test('WORK-2026122306: a confirmed REST merge reports the merge SHA GitHub returned', () => {
   const previous = process.env[MERGE_TRANSPORT_ENV];
   process.env[MERGE_TRANSPORT_ENV] = 'rest';
   try {
@@ -1082,7 +1082,7 @@ test('WORK-2026122301: a confirmed REST merge reports the merge SHA GitHub retur
   }
 });
 
-test('WORK-2026122301: the default transport never reports a merge_sha and ignores the response body', () => {
+test('WORK-2026122306: the default transport never reports a merge_sha and ignores the response body', () => {
   withTempOps(({ lockPath, deferredDir }) => {
     const calls: string[][] = [];
     const result = runMergeWrapper(

@@ -1741,7 +1741,7 @@ async function runCli(): Promise<void> {
   // Post-merge hooks: capture SHA, conditionally run supabase:types
   let postMergeExtras: Record<string, unknown> = {};
   if (result.ok && input.operation === 'pr-merge' && result.code !== 'merge_wrapper_deferred' && input.pr) {
-    // WORK-2026122301: a merge made over the REST transport already carries its
+    // WORK-2026122306: a merge made over the REST transport already carries its
     // merge SHA in the wrapper result. Use it, and stay on REST for the file
     // list, instead of the GraphQL-backed `gh pr view` / `gh pr diff`.
     postMergeExtras = runPostMergeHooks(input.pr, input.cwd, {
@@ -1767,7 +1767,7 @@ export function runPostMergeHooks(
   const spawn: PostMergeSpawn = options.spawn ?? ((command, args, opts) => spawnSync(command, args, opts));
   const hooks: string[] = [];
   let mergeSha: string | null = null;
-  // WORK-2026122301: set only when the merge itself went over REST and its
+  // WORK-2026122306: set only when the merge itself went over REST and its
   // response confirmed the merge SHA. Nothing here re-derives or guesses it.
   const overRest = typeof options.restMergeSha === 'string' && /^[0-9a-f]{40}$/.test(options.restMergeSha);
 

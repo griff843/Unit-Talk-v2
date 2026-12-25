@@ -79,7 +79,7 @@ export type MergeWrapperResult =
       stderr?: string;
       main_sync_stash?: MainSyncStashState;
       /**
-       * WORK-2026122301: the merge commit SHA GitHub returned for a merge made
+       * WORK-2026122306: the merge commit SHA GitHub returned for a merge made
        * over the REST transport. Present only on that transport, and only when
        * the response body confirmed the merge.
        */
@@ -105,7 +105,7 @@ export type MergeWrapperResult =
         | 'merge_wrapper_worktree_changed_during_sync'
         | 'merge_wrapper_stash_pop_conflict'
         | 'merge_wrapper_authorization_failed'
-        // WORK-2026122301: the REST merge request did not end in a known outcome:
+        // WORK-2026122306: the REST merge request did not end in a known outcome:
         // a clean exit whose body did not confirm a merge, or a failure that does
         // not rule out GitHub having accepted it. The PR's real state is UNKNOWN.
         // Distinct from `merge_wrapper_command_failed` so nothing reads it as
@@ -192,7 +192,7 @@ export interface PreMergeAuthorizationCheckResult {
   authorized: boolean;
   reason?: string;
   /**
-   * WORK-2026122301: the live head SHA the receipt was evaluated against, when
+   * WORK-2026122306: the live head SHA the receipt was evaluated against, when
    * the receipt carries a well-formed one. Only the REST merge transport reads
    * it, to pin the merge to exactly the head that was authorized.
    */
@@ -377,7 +377,7 @@ export function runPreMergeAuthorizationCheck(
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /**
- * WORK-2026122301 -- how the authorized merge command reaches GitHub.
+ * WORK-2026122306 -- how the authorized merge command reaches GitHub.
  *
  * `gh-pr-merge` is the default and is unchanged: `gh pr merge <pr> --<method>`.
  * That porcelain command speaks GraphQL, which some authenticated environments
@@ -468,7 +468,7 @@ export type RestMergeOutcome =
   | { confirmed: false; reason: string };
 
 /**
- * WORK-2026122301 -- reads the body of `PUT /pulls/<n>/merge`.
+ * WORK-2026122306 -- reads the body of `PUT /pulls/<n>/merge`.
  *
  * A zero exit from `gh api` only says the HTTP exchange succeeded. The merge is
  * confirmed solely by a JSON object carrying `merged: true` AND a full merge
@@ -511,7 +511,7 @@ export function parseRestMergeResponse(stdout: string): RestMergeOutcome {
 }
 
 /**
- * WORK-2026122301 -- reads a REST merge request that did NOT exit cleanly.
+ * WORK-2026122306 -- reads a REST merge request that did NOT exit cleanly.
  *
  * `gh` exits 1 "for any reason", so a non-zero exit alone does not say GitHub
  * rejected the merge: the PUT can be accepted and the response lost. The only
@@ -564,7 +564,7 @@ export interface RunAuthorizedPrMergeResult {
   command: MergeCommand;
   run?: Pick<SpawnSyncReturns<Buffer>, 'status' | 'stdout' | 'stderr' | 'error'>;
   /**
-   * WORK-2026122301: set on the REST transport when the request confirmed a
+   * WORK-2026122306: set on the REST transport when the request confirmed a
    * merge, or when its outcome is unknown (a clean exit without confirmation, or
    * a failure that does not rule out an accepted merge). Absent on a definitive
    * rejection. When `confirmed` is false, `run.status` is non-zero so that no
@@ -602,7 +602,7 @@ export function runAuthorizedPrMerge(
     auto: input.auto,
   });
 
-  // WORK-2026122301: an unrecognised transport is refused BEFORE anything runs.
+  // WORK-2026122306: an unrecognised transport is refused BEFORE anything runs.
   const transport = resolveMergeTransport(input.env);
   if (!transport.ok) {
     return { authorized: false, reason: transport.reason, command };
@@ -1109,7 +1109,7 @@ export function runMergeWrapper(
     }
     run = authorizedMerge.run;
     restOutcome = authorizedMerge.rest;
-    // WORK-2026122301: report the merge command that actually ran. On the REST
+    // WORK-2026122306: report the merge command that actually ran. On the REST
     // transport it is not the `gh pr merge` vector built above.
     if (!options.reportedCommand) {
       commandVector = [authorizedMerge.command.command, ...authorizedMerge.command.args];
@@ -1251,7 +1251,7 @@ export function runMergeWrapper(
     };
   }
 
-  // WORK-2026122301: the REST merge request did not end in a known outcome --
+  // WORK-2026122306: the REST merge request did not end in a known outcome --
   // either it exited cleanly without confirming a merge, or it failed in a way
   // that does not rule out GitHub having accepted it (lost response, timeout,
   // 5xx). The PR may be merged. Returned BEFORE the release on purpose: handing

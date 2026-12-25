@@ -4332,7 +4332,7 @@ test('merge train cleanup cannot release a replacement for its primary lane', as
 });
 
 // ---------------------------------------------------------------------------
-// WORK-2026122301 -- single-PR post-merge hooks after a REST merge
+// WORK-2026122306 -- single-PR post-merge hooks after a REST merge
 // ---------------------------------------------------------------------------
 
 const POST_MERGE_REST_SHA = '9cf9d2a0000000000000000000000000000000ab';
@@ -4347,7 +4347,7 @@ function recordingSpawn(
   };
 }
 
-test('WORK-2026122301: post-merge hooks take the merge SHA from the REST merge response and make no GraphQL-backed call', () => {
+test('WORK-2026122306: post-merge hooks take the merge SHA from the REST merge response and make no GraphQL-backed call', () => {
   const calls: string[][] = [];
   const result = runPostMergeHooks('761', process.cwd(), {
     restMergeSha: POST_MERGE_REST_SHA,
@@ -4360,7 +4360,7 @@ test('WORK-2026122301: post-merge hooks take the merge SHA from the REST merge r
   ]);
 });
 
-test('WORK-2026122301: post-merge hooks still regenerate types after a REST merge that touched migrations', () => {
+test('WORK-2026122306: post-merge hooks still regenerate types after a REST merge that touched migrations', () => {
   const calls: string[][] = [];
   const result = runPostMergeHooks('761', process.cwd(), {
     restMergeSha: POST_MERGE_REST_SHA,
@@ -4372,7 +4372,7 @@ test('WORK-2026122301: post-merge hooks still regenerate types after a REST merg
   assert.ok((result['post_merge_hooks'] as string[]).includes('supabase:types: regenerated'));
 });
 
-test('WORK-2026122301: a failed REST file listing is reported, not read as "no migrations"', () => {
+test('WORK-2026122306: a failed REST file listing is reported, not read as "no migrations"', () => {
   const calls: string[][] = [];
   const result = runPostMergeHooks('761', process.cwd(), {
     restMergeSha: POST_MERGE_REST_SHA,
@@ -4384,7 +4384,7 @@ test('WORK-2026122301: a failed REST file listing is reported, not read as "no m
   );
 });
 
-test('WORK-2026122301: a malformed REST merge SHA is not trusted; the hooks fall back to the existing lookup', () => {
+test('WORK-2026122306: a malformed REST merge SHA is not trusted; the hooks fall back to the existing lookup', () => {
   for (const bad of ['9cf9d2a', '', POST_MERGE_REST_SHA.toUpperCase()]) {
     const calls: string[][] = [];
     const result = runPostMergeHooks('761', process.cwd(), {
@@ -4396,7 +4396,7 @@ test('WORK-2026122301: a malformed REST merge SHA is not trusted; the hooks fall
   }
 });
 
-test('WORK-2026122301: without a REST merge SHA the post-merge hooks run the existing commands unchanged', () => {
+test('WORK-2026122306: without a REST merge SHA the post-merge hooks run the existing commands unchanged', () => {
   const calls: string[][] = [];
   runPostMergeHooks('761', process.cwd(), {
     spawn: recordingSpawn(calls, () => ({ status: 0, stdout: 'abc\n' })),
