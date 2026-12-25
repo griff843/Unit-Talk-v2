@@ -1,0 +1,306 @@
+diff --git a/scripts/model-lab/README.md b/scripts/model-lab/README.md
+index e9c2eace4..a0cdac895 100644
+--- a/scripts/model-lab/README.md
++++ b/scripts/model-lab/README.md
+@@ -72,6 +72,10 @@ The test was set before any result was seen:
+   books was not necessarily on offer at one moment. Bets in that mode are not evidence of a return.
+ - Pick'em apps and exchanges are left out of the price.
+ 
++The figures below were measured before two corrections: bets on other lines were dropped when the result landed exactly on
++the main line, and `market-plus-nba` used its main-line projection for bets on other lines. They are to be measured again
++before any version goes to the final test.
++
+ ### Version 1, development games
+ 
+ 580 games, February 1 to June 13, 2026, at the closing price. Gain is log loss, with a 95% range.
+diff --git a/scripts/model-lab/evaluate.ts b/scripts/model-lab/evaluate.ts
+index 4c7f4d4da..f3a571528 100644
+--- a/scripts/model-lab/evaluate.ts
++++ b/scripts/model-lab/evaluate.ts
+@@ -5,7 +5,7 @@ import {
+   computeReliabilityBuckets,
+ } from '../../packages/domain/src/probability/calibration.js';
+ import { CONSENSUS_BOOK, decimalOdds, fairLine, hasLineMismatch } from './quotes.js';
+-import type { LabModel, ModelInput, Observation, PastResult, Quote, SettledExample } from './types.js';
++import type { LabModel, ModelContext, ModelInput, Observation, PastResult, Quote, SettledExample } from './types.js';
+ 
+ export interface LabOptions {
+   /** A game counts as finished, and its result as known, this long after its start. */
+@@ -83,7 +83,8 @@ interface Scored {
+   p: number;
+   decision: number;
+   close: number | null;
+-  over: 0 | 1;
++  /** Null when the result landed exactly on the main line: bets still count, predictions do not. */
++  over: 0 | 1 | null;
+   month: string;
+   bet: { profit: number; closingValue: number | null; book: string; side: 'over' | 'under'; mainLine: boolean } | null;
+   typicalProfit: number | null;
+@@ -113,7 +114,11 @@ export function runLab(
+     if (fair === null || fair.books < options.minBooks) { exclude(source, 'too few two-sided books'); continue; }
+     if (options.dropLineMismatches && hasLineMismatch(source.decision)) { exclude(source, 'book price looks stored on the wrong line'); continue; }
+     if (source.actual === null) { exclude(source, 'no result recorded'); continue; }
+-    if (source.actual === fair.line) { exclude(source, 'push'); continue; }
++    if (source.actual === fair.line) {
++      exclude(source, 'push');
++      // Bets on other lines are still won or lost, so dropping them would pick bets by their result.
++      if (!options.betEveryLine) continue;
++    }
+     usable.push({
+       source,
+       actual: source.actual,
+@@ -180,34 +185,33 @@ export function runLab(
+       settled: (market: string) => settledByMarket.get(market) ?? empty,
+       current,
+     };
+-    const over: 0 | 1 = row.actual > input.line ? 1 : 0;
++    const over = row.actual === input.line ? null : row.actual > input.line ? 1 : 0;
+     const closing = fairLine(row.source.close);
+     const close = closing !== null && closing.line === input.line && closing.books >= options.minBooks ? closing.over : null;
++    predictAll(models, input, context);
++    const candidates = options.betEveryLine && input.startsAt >= scoreFrom ? priceEveryLine(row.source, input, models, context) : [];
+     for (const model of models) {
+-      const p = model.predict(input, context);
+-      if (p === null) continue;
+-      if (!(p > 0 && p < 1)) throw new Error(`${model.id} returned ${p}, not a probability`);
+-      current[model.id] = p;
+-      if (input.startsAt < scoreFrom) continue;
++      const p = current[model.id];
++      if (p === undefined || input.startsAt < scoreFrom) continue;
+       scored.push({
+         model: model.id, market: input.market, eventId: input.eventId, p,
+         decision: input.marketProbability, close, over,
+         month: new Date(input.startsAt * 1000).toISOString().slice(0, 7),
+         bet: options.betEveryLine
+-          ? placeBetOnAnyLine(row.source, input, (at) => model.predict(at, context), row.actual, options)
+-          : placeBet(input, p, over, close, options),
++          ? placeBetOnAnyLine(row.source, input, candidates, model.id, row.actual, options)
++          : over === null ? null : placeBet(input, p, over, close, options),
+         typicalProfit: typicalBet(input, p, over, options),
+       });
+     }
+-    pending.push({ input, priorPredictions: { ...current }, over });
++    if (over !== null) pending.push({ input, priorPredictions: { ...current }, over });
+   }
+ 
+-  const inPeriod = usable.filter((row) => row.input.startsAt >= scoreFrom);
++  const inPeriod = usable.filter((row) => row.input.startsAt >= scoreFrom && row.actual !== row.input.line);
+   const starts = inPeriod.map((row) => row.input.startsAt);
+   const reports: ModelReport[] = [];
+   for (const model of models) {
+     const own = scored.filter((row) => row.model === model.id);
+-    const markets = [...new Set(own.map((row) => row.market))].sort();
++    const markets = [...new Set(own.filter((row) => row.over !== null).map((row) => row.market))].sort();
+     for (const market of markets) reports.push(report(model.id, market, own.filter((row) => row.market === market), options));
+     if (markets.length > 1) reports.push(report(model.id, 'all', own, options));
+   }
+@@ -222,6 +226,30 @@ export function runLab(
+   };
+ }
+ 
++/** Runs the models in order, so one that builds on another sees that one's answer for this same line. */
++function predictAll(models: readonly LabModel[], input: ModelInput, context: ModelContext): void {
++  for (const model of models) {
++    const p = model.predict(input, context);
++    if (p === null) continue;
++    if (!(p > 0 && p < 1)) throw new Error(`${model.id} returned ${p}, not a probability`);
++    context.current[model.id] = p;
++  }
++}
++
++interface Candidate { quote: Quote; predictions: Record<string, number> }
++
++/** Every model's answer for each book's own line, leaving that book's price out. */
++function priceEveryLine(source: Observation, input: ModelInput, models: readonly LabModel[], context: ModelContext): Candidate[] {
++  return input.decision.flatMap((quote) => {
++    if (quote.book === CONSENSUS_BOOK) return [];
++    const features = source.featuresAtLine?.(quote.line, quote.book);
++    if (!features || features['price'] === undefined) return [];
++    const predictions: Record<string, number> = {};
++    predictAll(models, { ...input, line: quote.line, marketProbability: features['price'], features }, { ...context, current: predictions });
++    return [{ quote, predictions }];
++  });
++}
++
+ function groupBets(model: string, bets: Scored[], options: LabOptions): BetGroup[] {
+   const splits: Record<BetGroup['by'], (row: Scored) => string> = {
+     book: (row) => row.bet!.book,
+@@ -237,14 +265,14 @@ function groupBets(model: string, bets: Scored[], options: LabOptions): BetGroup
+ }
+ 
+ /** Profit of betting at the median price on the main line, or null when that price is not good enough. */
+-function typicalBet(input: ModelInput, p: number, over: 0 | 1, options: LabOptions): number | null {
++function typicalBet(input: ModelInput, p: number, over: 0 | 1 | null, options: LabOptions): number | null {
+   for (const side of ['over', 'under'] as const) {
+     const prices = input.decision
+       .flatMap((quote) => (quote.book === CONSENSUS_BOOK || quote.line !== input.line || quote[side] === null ? [] : [decimalOdds(quote[side])]))
+       .sort((a, b) => a - b);
+     const decimal = prices[Math.floor((prices.length - 1) / 2)];
+     if (decimal === undefined || (side === 'over' ? p : 1 - p) * decimal - 1 < options.minExpectedReturn) continue;
+-    return (side === 'over') === (over === 1) ? decimal - 1 : -1;
++    return over === null ? 0 : (side === 'over') === (over === 1) ? decimal - 1 : -1;
+   }
+   return null;
+ }
+@@ -274,14 +302,11 @@ function placeBet(input: ModelInput, p: number, over: 0 | 1, close: number | nul
+   };
+ }
+ 
+-function placeBetOnAnyLine(source: Observation, input: ModelInput, predict: (input: ModelInput) => number | null, actual: number, options: LabOptions): Scored['bet'] {
++function placeBetOnAnyLine(source: Observation, input: ModelInput, candidates: readonly Candidate[], model: string, actual: number, options: LabOptions): Scored['bet'] {
+   let best: { expected: number; quote: Quote; side: 'over' | 'under'; decimal: number } | null = null;
+-  for (const quote of input.decision) {
+-    if (quote.book === CONSENSUS_BOOK) continue;
+-    const features = source.featuresAtLine?.(quote.line, quote.book);
+-    if (!features || features['price'] === undefined) continue;
+-    const p = predict({ ...input, line: quote.line, marketProbability: features['price'], features });
+-    if (p === null) continue;
++  for (const { quote, predictions } of candidates) {
++    const p = predictions[model];
++    if (p === undefined) continue;
+     for (const side of ['over', 'under'] as const) {
+       const price = quote[side];
+       if (price === null) continue;
+@@ -303,13 +328,14 @@ function placeBetOnAnyLine(source: Observation, input: ModelInput, predict: (inp
+ 
+ const loss = (p: number, over: 0 | 1) => -Math.log(over === 1 ? p : 1 - p);
+ 
+-function report(model: string, market: string, rows: Scored[], options: LabOptions): ModelReport {
++function report(model: string, market: string, all: Scored[], options: LabOptions): ModelReport {
++  const rows = all.flatMap((row) => (row.over === null ? [] : [{ ...row, over: row.over }]));
+   const outcomes = rows.map((row) => ({ pFinal: row.p, outcome: row.over }));
+   const withClose = rows.filter((row) => row.close !== null);
+-  const bets = rows.filter((row) => row.bet !== null);
++  const bets = all.filter((row) => row.bet !== null);
+   const valued = bets.filter((row) => row.bet!.closingValue !== null);
+-  const interval = (data: Scored[], value: (row: Scored) => number) => gameInterval(data, value, options.bootstrapRuns);
+-  const typical = rows.filter((row) => row.typicalProfit !== null);
++  const interval = <T extends Scored>(data: T[], value: (row: T) => number) => gameInterval(data, value, options.bootstrapRuns);
++  const typical = all.filter((row) => row.typicalProfit !== null);
+   const reasons: string[] = [];
+   // Out-of-sample minimums from MODEL_EDGE_ACCEPTANCE_STANDARD.md.
+   if (bets.length < 100) reasons.push(`${bets.length} out-of-sample bets, 100 needed`);
+diff --git a/scripts/model-lab/model-lab.test.ts b/scripts/model-lab/model-lab.test.ts
+index b376a2031..454aae3cf 100644
+--- a/scripts/model-lab/model-lab.test.ts
++++ b/scripts/model-lab/model-lab.test.ts
+@@ -105,6 +105,49 @@ test('unusable rows are counted by reason', () => {
+   assert.deepEqual(report.excluded, { 'no result recorded': 1, 'too few two-sided books': 1, push: 1 });
+ });
+ 
++/** Three books on the main line of 6, one on 5 and one on 4. The feature `p` is the truth on each line. */
++function everyLine(overrides: Partial<Observation> = {}): Observation {
++  const truth: Record<string, number> = { 6: 0.5, 5: 0.6, 4: 0.7 };
++  const row = observation(overrides);
++  const at = row.decidedAt;
++  return {
++    ...row,
++    decision: [...quotes(at, -110, -110, 6), { book: 'd', line: 5, over: -110, under: -110, at }, { book: 'e', line: 4, over: -110, under: -110, at }],
++    featuresAtLine: (line) => ({ price: 0.5, p: truth[line]! }),
++  };
++}
++
++test('a model built on another one uses its answer for the line being bet, not for the main line', () => {
++  const base: LabModel = { id: 'base', predict: (input) => input.features!['p']! };
++  const seen: Array<[number, number]> = [];
++  const built: LabModel = {
++    id: 'built',
++    predict: (input, context) => { seen.push([input.line, context.current['base']!]); return context.current['base']!; },
++  };
++  const report = runLab([everyLine({ actual: 7 })], [], [base, built], { ...options, betEveryLine: true });
++  assert.deepEqual([...new Set(seen.map(String))].sort(), ['4,0.7', '5,0.6', '6,0.5']);
++  const books = report.betGroups.filter((group) => group.by === 'book').map((group) => [group.model, group.value]);
++  assert.deepEqual(books, [['base', 'e'], ['built', 'e']]);
++});
++
++test('a result on the main line keeps the bets on other lines and leaves the prediction out', () => {
++  const lines: LabModel = { id: 'lines', predict: (input) => input.features!['p']! };
++  const mainOnly: LabModel = { id: 'main-only', predict: (input) => (input.line === 6 ? 0.9 : 0.5) };
++  const settled: number[] = [];
++  const spy: LabModel = { id: 'spy', predict: (_, context) => { settled.push(context.settled('points').length); return 0.5; } };
++  const rows = [everyLine({ eventId: 'e1', actual: 6 }), everyLine({ eventId: 'e2', startsAt: 101 * DAY, actual: 3 })];
++  const report = runLab(rows, [], [lines, mainOnly, spy], { ...options, betEveryLine: true });
++  assert.deepEqual([report.observations, report.excluded], [1, { push: 1 }]);
++  const of = (id: string) => report.models.find((model) => model.model === id)!;
++  // At line 4 the exact hit of 6 wins and 3 loses.
++  assert.deepEqual([of('lines').predictions, of('lines').bets], [1, 2]);
++  assert.ok(Math.abs(of('lines').roi!.value - (100 / 110 - 1) / 2) < 1e-5);
++  // A bet on the main line itself gets its stake back.
++  assert.deepEqual([of('main-only').bets, of('main-only').roi!.value], [2, -0.5]);
++  assert.deepEqual([of('main-only').typical.bets, of('main-only').typical.roi!.value], [2, -0.5]);
++  assert.equal(Math.max(...settled), 0, 'an exact hit is not a result to learn from');
++});
++
+ test('count probabilities match known values', () => {
+   assert.ok(Math.abs(overProbability(1, 1, 0.5)! - (1 - Math.exp(-1))) < 1e-9);
+   // Negative binomial with mean 2, variance 4: r = 2, P(0) = 0.25.
+diff --git a/scripts/model-lab/models.ts b/scripts/model-lab/models.ts
+index 44f4a515d..ba12649b9 100644
+--- a/scripts/model-lab/models.ts
++++ b/scripts/model-lab/models.ts
+@@ -131,8 +131,9 @@ function solve(matrix: number[][], vector: number[]): number[] {
+ /**
+  * Starts as the market price and moves only as far as earlier settled results
+  * justify. With a second model it also learns how much weight that one earns.
++ * Games that start at or after `learnUntil` (epoch seconds) are never learned from.
+  */
+-export function createMarketAdjustedModel(id: string, withModel: string | null, minExamples = 300): LabModel {
++export function createMarketAdjustedModel(id: string, withModel: string | null, minExamples = 300, learnUntil = Number.POSITIVE_INFINITY): LabModel {
+   const cache = new WeakMap<readonly SettledExample[], number[] | null>();
+   const features = (market: number, other: number | undefined): number[] | null => {
+     if (withModel === null) return [1, logit(market)];
+@@ -147,6 +148,7 @@ export function createMarketAdjustedModel(id: string, withModel: string | null,
+         const rows: number[][] = [];
+         const outcomes: number[] = [];
+         for (const example of settled) {
++          if (example.input.startsAt >= learnUntil) continue;
+           const row = features(example.input.marketProbability, withModel === null ? undefined : example.priorPredictions[withModel]);
+           if (row === null) continue;
+           rows.push(row);
+diff --git a/scripts/model-lab/nba-test.ts b/scripts/model-lab/nba-test.ts
+index 91499f88f..bf130e94f 100644
+--- a/scripts/model-lab/nba-test.ts
++++ b/scripts/model-lab/nba-test.ts
+@@ -41,7 +41,8 @@ export function createCombinedModel(id: string, use: { exchanges: boolean; proje
+     predict(input, context) {
+       const frozen = fitted !== null && fitted.beta !== null && use.learnUntil !== undefined && input.decidedAt >= use.learnUntil;
+       if (fitted === null || (!frozen && input.decidedAt - fitted.at >= REFIT_SECONDS)) {
+-        const settled = NBA_MARKETS.flatMap((market) => context.settled(market));
++        const settled = NBA_MARKETS.flatMap((market) => context.settled(market))
++          .filter((example) => example.input.startsAt < (use.learnUntil ?? Number.POSITIVE_INFINITY));
+         fitted = {
+           at: input.decidedAt,
+           beta: settled.length < 2_000 ? null
+@@ -175,7 +176,7 @@ export function runNbaTest(games: readonly GameRecord[], options: NbaTestOptions
+     [
+       marketModel,
+       nbaModel,
+-      createMarketAdjustedModel('market-plus-nba', nbaModel.id),
++      createMarketAdjustedModel('market-plus-nba', nbaModel.id, 300, options.learnUntil),
+       createCombinedModel('v2-lean-only', { exchanges: false, projection: false, ...learnUntil }),
+       createCombinedModel('v2-no-projection', { exchanges: true, projection: false, ...learnUntil }),
+       createCombinedModel('v2', { exchanges: true, projection: true, ...learnUntil }),
+diff --git a/scripts/model-lab/nba.test.ts b/scripts/model-lab/nba.test.ts
+index 67f2ee75d..be8edf5aa 100644
+--- a/scripts/model-lab/nba.test.ts
++++ b/scripts/model-lab/nba.test.ts
+@@ -161,11 +161,16 @@ test('once learning stops, later results cannot change the model', () => {
+   const games = league(80, 'average');
+   const learnUntil = START + 45 * DAY;
+   const run = (input: GameRecord[]) => runNbaTest(input, { at: 'close', scoreFrom: START + 50 * DAY, scoreBefore: START + 80 * DAY, learnUntil })
+-    .models.find((model) => model.model === 'v2-lean-only')!;
++    .models.filter((model) => model.market === 'points');
+   const flipped = structuredClone(games);
+   for (const game of flipped) if (game.startsAt >= learnUntil) for (const prop of game.props) prop.actual = 0;
+-  assert.equal(run(flipped).meanPredicted, run(games).meanPredicted);
+-  assert.notEqual(run(flipped).actualRate, run(games).actualRate);
++  const before = run(games);
++  const after = run(flipped);
++  assert.ok(['market-plus-nba', 'v2-lean-only', 'v2', 'v3'].every((id) => before.some((model) => model.model === id)));
++  for (const [i, model] of before.entries()) {
++    assert.equal(after[i]!.meanPredicted, model.meanPredicted, model.model);
++    assert.notEqual(after[i]!.actualRate, model.actualRate, model.model);
++  }
+ });
+ 
+ test('betting everything at a fair price loses the margin', () => {
