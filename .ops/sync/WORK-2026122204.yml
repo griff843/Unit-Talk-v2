@@ -1,0 +1,177 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122204
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122204
+  objective: Fixture ingestion neither writes nor reads the shared cycle status.
+    Prices, games, runs, picks and settlements still go to the real database.
+  acceptance_criteria:
+    - "`scopeIngestorToGames` keeps cycle status in memory, one store per call."
+    - "Offline test: with a real MLB schedule stored, two fixture polls leave
+      that row unchanged, leave no row of their own and copy no price of the
+      real game. Removing either the write or the read isolation fails it."
+    - "Database test, both disposable legs: no `provider_cycle_status` row
+      exists for any ingest the suite started, and the newest MLB cycle carries
+      none of its games."
+    - No `apps/**` or `packages/**` change.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122204 - Keep the SGO journey fixture out of the shared MLB cycle
+      status
+
+      Tier: T3 (proposed: proof tooling and tests only)
+
+      Lane type: verification
+
+      Verification target: WORK-2026121531
+
+      Executor: claude
+
+      Base: 0e53e1307
+
+      Branch: claude/work-2026122204-sgo-journey-isolation
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane.
+
+
+      ## Authority
+
+      - Project chat direction, 2026-12-22 (agent/PM coordination, not an owner
+      approval by Griff): keep the staging isolation fix moving in parallel
+      where unowned. Deployment, activation, paid calls and real delivery stay
+      off.
+
+      - PM comment on #1951, 2026-12-19: route the smallest fixture isolation
+      correction for review finding `discussion_r4986561356`.
+
+
+      ## Problem
+
+      The staging journey proof ingests fixture games as `sgo`/`MLB`. Each
+      ingest wrote an ordinary `provider_cycle_status` row. The newest merged
+      row of a league also carries its odds-history schedule, which the next
+      real poll restores. So a fixture run replaced the real MLB schedule, and a
+      fixture poll could act on real games.
+
+
+      ## Not in scope
+
+      - The fixture's `system_runs` rows of type `ingestor.cycle`. The suite
+      reads them back, and monitoring readers can still see them.
+
+      - Closing recovery and stale-close checks (objectives 4 and 9 of
+      WORK-2026121531), product code, migrations, and any staging repair or
+      cleanup.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122204.md
+
+      - scripts/ops/track-only-report.test.ts
+
+      - scripts/ops/track-only/sgo-journey-proof.ts
+
+      - scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122204.md
+    title: WORK-2026122204 - Keep the SGO journey fixture out of the shared MLB
+      cycle status
+    description: >-
+      # WORK-2026122204 - Keep the SGO journey fixture out of the shared MLB
+      cycle status
+
+
+      Tier: T3 (proposed: proof tooling and tests only)
+
+      Lane type: verification
+
+      Verification target: WORK-2026121531
+
+      Executor: claude
+
+      Base: 0e53e1307
+
+      Branch: claude/work-2026122204-sgo-journey-isolation
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane.
+
+
+      ## Authority
+
+      - Project chat direction, 2026-12-22 (agent/PM coordination, not an owner
+      approval by Griff): keep the staging isolation fix moving in parallel
+      where unowned. Deployment, activation, paid calls and real delivery stay
+      off.
+
+      - PM comment on #1951, 2026-12-19: route the smallest fixture isolation
+      correction for review finding `discussion_r4986561356`.
+
+
+      ## Problem
+
+      The staging journey proof ingests fixture games as `sgo`/`MLB`. Each
+      ingest wrote an ordinary `provider_cycle_status` row. The newest merged
+      row of a league also carries its odds-history schedule, which the next
+      real poll restores. So a fixture run replaced the real MLB schedule, and a
+      fixture poll could act on real games.
+
+
+      ## Objective
+
+      Fixture ingestion neither writes nor reads the shared cycle status.
+      Prices, games, runs, picks and settlements still go to the real database.
+
+
+      ## Acceptance Criteria
+
+      - `scopeIngestorToGames` keeps cycle status in memory, one store per call.
+
+      - Offline test: with a real MLB schedule stored, two fixture polls leave
+      that row unchanged, leave no row of their own and copy no price of the
+      real game. Removing either the write or the read isolation fails it.
+
+      - Database test, both disposable legs: no `provider_cycle_status` row
+      exists for any ingest the suite started, and the newest MLB cycle carries
+      none of its games.
+
+      - No `apps/**` or `packages/**` change.
+
+
+      ## Not in scope
+
+      - The fixture's `system_runs` rows of type `ingestor.cycle`. The suite
+      reads them back, and monitoring readers can still see them.
+
+      - Closing recovery and stale-close checks (objectives 4 and 9 of
+      WORK-2026121531), product code, migrations, and any staging repair or
+      cleanup.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122204.md
+
+      - scripts/ops/track-only-report.test.ts
+
+      - scripts/ops/track-only/sgo-journey-proof.ts
+
+      - scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts
+    captured_at: 2026-12-25T04:42:38.182Z
+    description_sha256: 9b348dcdace57697566ceae3269498b944ae3a3301f5b04da513011f93513567
+  contract_hash: d086965043c37672a18d7d186d0977e2a63b1ec0197bbd4c6a0010a7ec9f101c
