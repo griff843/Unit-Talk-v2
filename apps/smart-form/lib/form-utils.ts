@@ -1,5 +1,6 @@
 import type { CatalogData } from './catalog';
-import type { EventOfferBrowseResult, EventOffersState } from './api-client';
+import type { EventOffersState } from './api-client';
+export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
 import { editedQuoteFields, type OfferQuote } from './offer-quote';
 import type { BetFormValues } from './form-schema';
 import type { SubmitPickPayload } from './api-client';
@@ -118,32 +119,6 @@ export function buildSelectionString(values: BetFormValues): string {
   }
 
   return '';
-}
-
-export function mapOfferToFormMarketType(offer: Pick<EventOfferBrowseResult, 'marketTypeId' | 'participantId' | 'providerParticipantId'>): MarketTypeId {
-  const marketTypeId = offer.marketTypeId?.toLowerCase() ?? '';
-  if (isMarketTypeId(marketTypeId)) {
-    return marketTypeId;
-  }
-  if (marketTypeId === 'moneyline') {
-    return 'moneyline';
-  }
-  if (marketTypeId.includes('spread')) {
-    return 'spread';
-  }
-  if (marketTypeId.includes('team-total') || marketTypeId.includes('team_total')) {
-    return 'team-total';
-  }
-  // Market type IDs starting with "player_" or "player." are player props regardless
-  // of whether a canonical entity alias exists (providerParticipantId may be set but
-  // participantId is null when provider_entity_aliases has no row for the player).
-  if (marketTypeId.startsWith('player_') || marketTypeId.startsWith('player.')) {
-    return 'player-prop';
-  }
-  if (offer.participantId || offer.providerParticipantId) {
-    return 'player-prop';
-  }
-  return 'total';
 }
 
 export function inferStatTypeFromMarketTypeId(

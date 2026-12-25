@@ -1,4 +1,5 @@
 import type { EventOfferBrowseResult } from './api-client';
+import { resolveOfferMarketTypeId } from './offer-market';
 
 /** Older than this, a price is labelled stale (T1_SMART_FORM_LIVE_OFFER_UX_CONTRACT.md §5, State 4). */
 export const OFFER_STALE_MINUTES = 30;
@@ -31,7 +32,7 @@ export function buildOfferQuote(offer: EventOfferBrowseResult, side: OfferSide):
     providerParticipantId: offer.providerParticipantId,
     snapshotAt: offer.snapshotAt,
     sportsbookId: offer.sportsbookId,
-    marketTypeId: offer.marketTypeId,
+    marketTypeId: resolveOfferMarketTypeId(offer),
     participantId: offer.participantId,
     side,
     line: offer.line,

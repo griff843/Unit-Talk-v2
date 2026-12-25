@@ -20,9 +20,11 @@ const spread = (line: number, odds: number, ageMinutes: number) => ({
   participantId: 'FIXTURE-AWAY', participantName: 'Fixture Away', line, overOdds: odds, underOdds: null,
   snapshotAt: minutesAgo(ageMinutes), providerKey: 'sgo', providerMarketKey: 'points-all-game-sp', providerParticipantId: null,
 });
-type Offer = ReturnType<typeof spread>;
+type Offer = Omit<ReturnType<typeof spread>, 'participantId' | 'participantName' | 'underOdds'> & {
+  participantId: string | null; participantName: string | null; underOdds: number | null;
+};
 
-async function openSpread(page: Page, replies: Array<Offer[] | 'error'>) {
+async function openSpread(page: Page, replies: Array<Offer[] | 'error'>, market = /Spread/) {
   const submitted: Array<{ odds: number; line: number; metadata: Record<string, unknown> }> = [];
   await page.addInitScript(() => {
     const encode = (value: Record<string, unknown>) => btoa(JSON.stringify(value)).replace(/=/g, '');
@@ -54,7 +56,7 @@ async function openSpread(page: Page, replies: Array<Offer[] | 'error'>) {
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
   await page.getByRole('button', { name: /Fixture Away @ Fixture Home/ }).click();
-  await page.getByRole('button', { name: /Spread/ }).first().click();
+  await page.getByRole('button', { name: market }).first().click();
   return submitted;
 }
 
@@ -112,5 +114,21 @@ test('a price older than 30 minutes is labelled stale, and an edited price is sa
   expect(submitted[0]).toMatchObject({
     odds: -120,
     metadata: { manualEntry: true, manualOverrideFields: ['odds'], selectedOffer: { line: -3.5, odds: -110 } },
+  });
+});
+
+test('a game total filed under player points is listed and saved as the game total', async ({ page }) => {
+  const base = { ...spread(226.5, -112, 2), participantId: null, participantName: null, underOdds: -108 };
+  const submitted = await openSpread(page, [[
+    { ...base, marketTypeId: 'player_points_ou', marketDisplayName: 'Player Points O/U', providerMarketKey: 'points-all-game-ou' },
+    { ...base, line: 210.5, marketTypeId: 'game_reg_total_ou', marketDisplayName: 'Regulation Total', providerMarketKey: 'points-all-reg-ou' },
+  ]], /Total/);
+  await expect(page.getByText('210.5')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Under -108$/ }).click();
+  await submit(page);
+  await expect.poll(() => submitted.length).toBe(1);
+  expect(submitted[0]).toMatchObject({
+    market: 'game_total_ou', selection: 'U 226.5', line: 226.5, odds: -108,
+    metadata: { marketType: 'total', selectedOffer: { marketTypeId: 'game_total_ou', side: 'under', line: 226.5, odds: -108 } },
   });
 });

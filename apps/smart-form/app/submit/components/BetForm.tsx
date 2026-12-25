@@ -41,6 +41,7 @@ import {
   inferStatTypeFromMarketTypeId,
   mapOfferToFormMarketType,
   MANUAL_PLAYER_PROVENANCE,
+  resolveOfferMarketTypeId,
   resolveSportsbookId,
   withManualPlayer,
   manualPlayerCandidateSide,
@@ -1115,7 +1116,11 @@ export function BetForm({
     }
 
     return Array.from(
-      new Set(eventBrowse.offers.map((offer) => mapOfferToFormMarketType(offer))),
+      new Set(
+        eventBrowse.offers
+          .map((offer) => mapOfferToFormMarketType(offer))
+          .filter((marketType) => marketType !== null),
+      ),
     );
   }, [eventBrowse]);
   const visibleMarketFamilies = useMemo(
@@ -1212,7 +1217,7 @@ export function BetForm({
   );
   const moneylineOfferMap = useMemo(() => {
     const offers = new Map<string, EventOfferBrowseResult>();
-    if (!eventBrowse || selectedMarketType !== 'moneyline') {
+    if (!eventBrowse || !isMoneylineMarketType(selectedMarketType)) {
       return offers;
     }
 
@@ -1909,7 +1914,7 @@ export function BetForm({
   function applyLiveOfferSelection(offer: EventOfferBrowseResult, side: OfferSelectionSide) {
     const derivedMarketType = mapOfferToFormMarketType(offer);
     const nextOdds = side === 'under' ? offer.underOdds : offer.overOdds;
-    if (nextOdds == null) {
+    if (nextOdds == null || !derivedMarketType) {
       return;
     }
 
@@ -2395,7 +2400,7 @@ export function BetForm({
         leagueId: eventBrowse?.leagueId ?? selectedMatchup?.leagueId ?? null,
         teamId: selectedTeamId,
         playerId: selectedPlayerId,
-        canonicalMarketTypeId: selectedOffer?.offer.marketTypeId ?? null,
+        canonicalMarketTypeId: selectedOffer ? resolveOfferMarketTypeId(selectedOffer.offer) : null,
         sportsbookId: resolvedSportsbookId,
         manualOverrideFields:
           values.sportsbook && !resolvedSportsbookId
