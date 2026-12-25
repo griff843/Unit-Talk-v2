@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122404-roster-change-message",
   "branch": "claude/work-2026122404-roster-change-message",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "10f50bd1cda13645b84211997266ab34d3bc6aea",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2022",
   "files_changed": [],
   "file_scope_lock": [
@@ -17,14 +17,22 @@
     "apps/smart-form/test/api-client.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-25T04:28:04.920Z",
-  "heartbeat_at": "2026-12-25T04:41:28.996Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-25T06:42:02.874Z",
+  "closed_at": "2026-12-25T06:42:02.874Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122404-roster-change-message.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-25T06:42:01.061Z",
+      "verdict": "pass",
+      "merge_sha": "10f50bd1cda13645b84211997266ab34d3bc6aea",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
