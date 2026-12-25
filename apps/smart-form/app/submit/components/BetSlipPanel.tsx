@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { betFormSchema, type BetFormValues } from '@/lib/form-schema';
 import { calcPayout, buildSelectionString } from '@/lib/form-utils';
+import { formatGoodDownTo, resolveGoodDownTo } from '@/lib/good-down-to';
 import { getMarketTypeLabel, type MarketTypeId } from '@/lib/market-types';
 import type { LegSummary } from '@/lib/bet-slip';
 import { ParticipantArtwork, type ParticipantArtworkProps } from './ParticipantArtwork';
@@ -187,10 +188,12 @@ export function BetSlipPanel({
   const validation = betFormSchema.safeParse(values);
   const labels: Record<string, string> = {
     sport: 'Sport', marketType: 'Market', eventName: 'Matchup or event',
+    goodDownToLine: 'Good down to number', goodDownToOdds: 'Good down to price',
     odds: 'Odds', units: 'Units', capperConviction: 'Conviction',
     team: 'Team', playerName: 'Player', statType: 'Stat', line: 'Line',
     direction: 'Over or under', gameDate: 'Date', capper: 'Capper',
   };
+  const goodDownTo = validation.success ? resolveGoodDownTo(validation.data) : null;
   const remaining = validation.success ? [] : [...new Set(validation.error.issues.map(
     issue => labels[String(issue.path[0])] ?? 'Selection',
   ))];
@@ -255,6 +258,7 @@ export function BetSlipPanel({
               {manualPlayerName && <LineItem label="Player" value={`${manualPlayerName} (manually entered, unverified)`} />}
               {values.sportsbook && <LineItem label="Book" value={values.sportsbook} />}
               {values.odds && <LineItem label="Odds" value={Number(values.odds) > 0 ? `+${Number(values.odds)}` : Number(values.odds)} />}
+              {goodDownTo && validation.success && <LineItem label="Good down to" value={formatGoodDownTo(goodDownTo, validation.data.marketType)} />}
               {values.units && <LineItem label="Units" value={`${values.units}u`} />}
               {hasMinimum && (
                 <LineItem label="Conviction" value={values.capperConviction ? `${values.capperConviction}/10` : 'Not selected'} />

@@ -6,6 +6,7 @@ import type { SubmitPickResult } from '@/lib/api-client';
 import type { BetFormValues } from '@/lib/form-schema';
 import { resolveDeliveryDisposition } from '@/lib/delivery-disposition';
 import { buildSelectionString, MANUAL_PLAYER_PROVENANCE } from '@/lib/form-utils';
+import { formatGoodDownTo, resolveGoodDownTo } from '@/lib/good-down-to';
 import { getMarketTypeLabel } from '@/lib/market-types';
 
 interface SuccessReceiptProps {
@@ -50,6 +51,7 @@ export function SuccessReceipt({
   const selection = buildSelectionString(v);
   const marketLabel = getMarketTypeLabel(v.marketType);
   const oddsDisplay = v.odds > 0 ? `+${v.odds}` : String(v.odds);
+  const goodDownTo = resolveGoodDownTo(v);
   const unitsDisplay = `${v.units}u`;
 
   return (
@@ -86,6 +88,7 @@ export function SuccessReceipt({
         {v.eventName && <Row label="Matchup" value={v.eventName} />}
         {v.sportsbook && <Row label="Sportsbook" value={v.sportsbook} />}
         <Row label="Odds" value={oddsDisplay} />
+        {goodDownTo && <Row label="Good down to" value={formatGoodDownTo(goodDownTo, v.marketType)} />}
         <Row label="Units" value={unitsDisplay} />
         <Row label="Conviction" value={`${v.capperConviction}/10`} />
         <Row label="Date" value={v.gameDate} />
