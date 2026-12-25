@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareBooks } from './nba-books.js';
 import { overProbability } from './models.js';
-import { toGameRecord, NBA_MARKETS, type BookPrice, type GameRecord } from './nba-games.js';
+import { LEAGUES, leagueOf } from './leagues.js';
+import { toGameRecord, type BookPrice, type GameRecord } from './nba-games.js';
 import { shortGameRisk } from './nba-minutes.js';
 import { fairPrice } from './nba-price.js';
 import { projectSeason } from './nba-projection.js';
@@ -43,7 +44,7 @@ function league(days: number, market: 'average' | 'truth', seed = 7): GameRecord
 const projections = (games: GameRecord[]) => {
   const made: Record<string, number | null> = {};
   projectSeason(games, (game, project) => {
-    for (const line of game.players) for (const market of NBA_MARKETS) made[`${game.eventId}|${line.id}|${market}`] = project(line.id, market)?.overProbability(10.5) ?? null;
+    for (const line of game.players) for (const market of LEAGUES.NBA.markets) made[`${game.eventId}|${line.id}|${market}`] = project(line.id, market)?.overProbability(10.5) ?? null;
   });
   return made;
 };
@@ -231,7 +232,7 @@ const fourBooks = (days: number, market: 'average' | 'truth') => league(days, ma
 }));
 
 test('an opener is bet only when our projection sees what it missed', () => {
-  const options = { scoreFrom: START + 50 * DAY, scoreBefore: START + 90 * DAY, maxExpectedReturn: 1 };
+  const options = { scoreFrom: START + 50 * DAY, scoreBefore: START + 90 * DAY, maxExpectedReturn: 1, maxClosingValue: 1 };
   const priced = fourBooks(90, 'truth');
   const flat = fourBooks(90, 'average');
   const soft = priced.map((game, g) => ({ ...game, props: game.props.map((prop, i) => ({ ...prop, open: flat[g]!.props[i]!.open })) }));
@@ -243,7 +244,7 @@ test('an opener is bet only when our projection sees what it missed', () => {
 });
 
 test('an opener never uses results or closing prices from inside the gap, or its own close', () => {
-  const options = { scoreFrom: START + 50 * DAY, scoreBefore: START + 61 * DAY, maxExpectedReturn: 1 };
+  const options = { scoreFrom: START + 50 * DAY, scoreBefore: START + 61 * DAY, maxExpectedReturn: 1, maxClosingValue: 1 };
   const games = fourBooks(61, 'average').map((game, g) => ({ ...game, props: game.props.map((prop) => ({ ...prop, close: g % 2 ? prop.close : prop.close.map(([book, line]) => [book, line, -150, 120] as BookPrice) })) }));
   const placed = (input: GameRecord[]) => {
     const report = testOpeners(input, options);
@@ -260,4 +261,46 @@ test('an opener never uses results or closing prices from inside the gap, or its
   const earlier = structuredClone(changed);
   for (const game of earlier) for (const prop of game.props) prop.close = prop.close.map(([book, line]) => [book, line, 300, -400]);
   assert.notDeepEqual(placed(earlier), placed(games));
+});
+
+test('an opener worth far more than the close is counted as cancelled, not won', () => {
+  const soft = fourBooks(90, 'truth').map((game, g, all) => ({ ...game, props: game.props.map((prop) => ({ ...prop, open: all[g]!.props[0]!.open })) }));
+  const options = { scoreFrom: START + 50 * DAY, scoreBefore: START + 90 * DAY, maxExpectedReturn: 9 };
+  const count = (maxClosingValue: number) => {
+    const report = testOpeners(soft, { ...options, maxClosingValue });
+    return { left: report.groups.find((group) => group.model === 'projection' && group.by === 'all')?.bets ?? 0, out: report.cancelled['projection']! };
+  };
+  assert.equal(count(99).out, 0);
+  assert.ok(count(0.25).out > 0);
+  assert.equal(count(0.25).left + count(0.25).out, count(99).left);
+});
+
+test('hockey and football games keep only the stats a player has a part in, and drop preseason', () => {
+  const event = (day: string, players: Record<string, object>, statID: string, playerID: string, score: number) => ({
+    eventID: 'e', status: { startsAt: `${day}T18:00:00.000Z` }, teams: { home: { teamID: 'H' }, away: { teamID: 'V' } },
+    players: Object.fromEntries(Object.keys(players).map((id) => [id, { teamID: 'H' }])), results: { game: players },
+    odds: { o: { betTypeID: 'ou', periodID: 'game', statID, playerID, sideID: 'over', score, byBookmaker: {} } },
+  });
+  const nhl = toGameRecord(event('2026-03-02', { S: { secondsPlayed: 900, shots_onGoal: 3, points: 1, assists: 0, blocks: 2 }, G: { secondsPlayed: 3600, shots_onGoal: 0, goalie_saves: 28 } }, 'goalie_saves', 'G', 28), LEAGUES.NHL)!;
+  assert.deepEqual(nhl.players.map((line) => line.stats), [{ shots_onGoal: 3, points: 1, assists: 0, blocks: 2 }, { goalie_saves: 28 }]);
+  const nfl = (day: string) => toGameRecord(event(day, { R: { rushing_yards: 40, rushing_attempts: 9 } }, 'receiving_yards', 'R', 0), LEAGUES.NFL);
+  assert.deepEqual(nfl('2026-10-04')!.players[0], { id: 'R', team: 'H', seconds: 3600, stats: { rushing_yards: 40, receiving_yards: 0 } });
+  assert.equal(nfl('2026-08-20'), null);
+});
+
+test('the other leagues run through both tests with their own markets', () => {
+  const rename = (stats: Record<string, number>) => ({ goalie_saves: stats['points']! });
+  const games = fourBooks(80, 'truth').map((game) => ({
+    ...game, players: game.players.map((line) => ({ ...line, stats: rename(line.stats) })), props: game.props.map((prop) => ({ ...prop, market: 'goalie_saves' })),
+  }));
+  const period = { league: LEAGUES.NHL, scoreFrom: START + 50 * DAY, scoreBefore: START + 80 * DAY };
+  const report = runNbaTest(games, { ...period, at: 'close' });
+  assert.ok(report.models.some((model) => model.market === 'goalie_saves' && model.model === 'v2'));
+  assert.ok(!report.models.some((model) => model.model === 'v3'));
+  assert.ok(testOpeners(games, period).openers > 0);
+});
+
+test('the league comes from the folder name', () => {
+  assert.equal(leagueOf('/data/sgo-nhl-history').id, 'NHL');
+  assert.throws(() => leagueOf('/data/sgo-history'), /nba, nhl or nfl/);
 });

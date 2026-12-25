@@ -1,6 +1,5 @@
+import { LEAGUES, type LeagueSetup } from './leagues.js';
 import type { Quote } from './types.js';
-
-export const NBA_MARKETS = ['points', 'rebounds', 'assists', 'threePointersMade'] as const;
 
 /** Pick'em apps with fixed payouts. Their "price" says nothing about the chance. */
 const PICKEM = new Set(['prizepicks', 'underdog', 'sleeper', 'fliff', 'unknown']);
@@ -47,21 +46,30 @@ const number = (value: unknown): number | null =>
   value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
 
-/** Keeps what the NBA models need from one finished SGO game. Null when it has no start time or was cancelled. */
-export function toGameRecord(event: Json): GameRecord | null {
+/** Keeps what the models need from one finished SGO game. Null when it has no start time or was cancelled. */
+export function toGameRecord(event: Json, league: LeagueSetup = LEAGUES.NBA): GameRecord | null {
   const status = child(event, 'status');
   const startsAt = Date.parse(String(status['startsAt'])) / 1000;
   const eventId = text(event['eventID']);
   if (!eventId || !Number.isFinite(startsAt) || status['cancelled'] === true) return null;
+  const date = new Date(startsAt * 1000).toISOString();
+  if (league.skip.some(([from, to]) => date >= from && date < to)) return null;
   const listed = child(event, 'players');
   const results = child(child(event, 'results'), 'game');
   const players: PlayerLine[] = [];
   for (const id of Object.keys(listed)) {
     const line = child(results, id);
-    const seconds = number(line['secondsPlayed']) ?? (number(line['minutesPlayed']) ?? 0) * 60;
+    const seconds = !league.hasPlayingTime ? (Object.keys(line).length > 0 ? 3600 : 0)
+      : number(line['secondsPlayed']) ?? (number(line['minutesPlayed']) ?? 0) * 60;
     if (seconds <= 0) continue;
     const stats: Record<string, number> = {};
-    for (const market of NBA_MARKETS) stats[market] = number(line[market]) ?? 0;
+    const goalie = number(line['goalie_saves']) !== null;
+    for (const market of league.markets) {
+      // A stat the player has no part in is left out, not zero: skaters make no saves.
+      const value = goalie && market !== 'goalie_saves' ? null : number(line[market]);
+      if (value !== null) stats[market] = value;
+      else if (league.id === 'NBA') stats[market] = 0;
+    }
     players.push({ id, team: text(child(listed, id)['teamID']), seconds, stats });
   }
 
@@ -71,10 +79,16 @@ export function toGameRecord(event: Json): GameRecord | null {
     const player = text(odd['playerID']);
     const market = text(odd['statID']);
     const side = odd['sideID'];
-    if (!player || !market || !(NBA_MARKETS as readonly string[]).includes(market) || (side !== 'over' && side !== 'under')) continue;
+    if (!player || !market || !league.markets.includes(market) || (side !== 'over' && side !== 'under')) continue;
     const entry = props.get(`${player}|${market}`) ?? { player, market };
     entry[side] = odd;
     props.set(`${player}|${market}`, entry);
+  }
+  // A receiver without a catch may have no receiving line, but the settled prop says zero.
+  for (const { player, market, over, under } of props.values()) {
+    const line = players.find(({ id }) => id === player);
+    const actual = number(over?.['score']) ?? number(under?.['score']);
+    if (line && line.stats[market] === undefined && actual !== null) line.stats[market] = actual;
   }
   return {
     eventId,

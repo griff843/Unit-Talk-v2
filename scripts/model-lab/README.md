@@ -146,29 +146,48 @@ price, which says far more per prop than one win or loss.
 - Passing earns one run on the final test with the same measure. It would still not show that the opener could be bet for a
   useful amount. Only the live recorder can show how long an opener stays up.
 
+**Result, development games: it did not earn the final test.** 582 games, about 329,000 opening prices.
+
+- The predicted move had a 0.20 correlation with the real one, against 0.05 for the control. The signal is real and small.
+- 436 bets on 165 props returned +13.8% (-5.4% to +36.2%), so zero is inside the range. The control placed no bets.
+- Closing value was +16.6%, but it came from openers at BetRivers, BetParx and SugarHouse that sat 50% or more away from the
+  close. Those look like bad prices. At the larger books closing value was about zero.
+- At 54 hours: +12.3% (-11.4% to +40.9%), with the same pattern.
+
+After this run, a bet worth more than 25% at the other books' close counts as cancelled by the book and is left out.
+
 ### Final test, not run
 
 A version goes to the final test only if, on development games at `close`, its gain over the closing price and its return at
 the middle price both have a 95% range above zero. The same two measures then decide the final test, with learning stopped
 at June 30. Everything else in that output is description, not a result to pick from.
 
-## NHL and NFL, planned
+## NHL and NFL
 
 ```bash
 SGO_API_KEY=... tsx scripts/model-lab/history-cli.ts download <folder named sgo-nhl-...> 2026-01-01 2026-12-24 NHL 250 --confirm
 SGO_API_KEY=... tsx scripts/model-lab/history-cli.ts download <folder named sgo-nfl-...> 2026-01-01 2026-12-24 NFL 100 --confirm
+tsx scripts/model-lab/nba-cli.ts extract|test|openers <folder> ...   # the same commands as the NBA, the league is read from the folder
 ```
 
-Not approved and not run. The last number is the most requests a run may send. Set before any of these games were seen:
+The owner approved the downloads on 2026-12-25. The last number is the most requests a run may send. In one week of each,
+98% of NHL and 99% of NFL prop sides had a closing price by book. `leagues.ts` holds what differs by league.
+
+Set before any result was seen:
 
 | | NHL | NFL |
 |---|---|---|
-| Develop on | February 1 to June 30, 2026 | September 9 to November 30, 2026 |
+| Develop on | February 1 to June 30, 2026 | September 20 to November 30, 2026 |
 | Final test, once | September 29 to December 24, 2026 | December 1, 2026 to the Super Bowl, February 14, 2027 |
-| First props | Shots on goal, goalie saves, points | Receptions, receiving, rushing and passing yards |
+| Props | Shots on goal, goalie saves, points, assists, blocks | Receptions, receiving, rushing and passing yards |
 
-Closing prices by book were only checked for the NBA, so the first weeks are downloaded and summarised before the rest.
-The NFL has about 180 development games and no gap before its final test, so it can give an early reading, not proof.
+- **At the close:** `v2`, all props. Its gain over the closing price and its return at the middle price must both have a 95%
+  range above zero.
+- **At the open:** `projection`, all props. Its return and closing value must both have a 95% range above zero.
+- That is four chances to pass by luck, so a single narrow pass is checked again on the other measure before it earns the
+  final test. The final test's own games stay out of reach: the commands refuse dates from `sealedFrom` on.
+- The NFL feed has no playing time, so a projection is per game. About 150 development games and no gap before the final
+  test make it an early reading, not proof. A starting goalie is not always known when saves open.
 
 ## Live prices
 

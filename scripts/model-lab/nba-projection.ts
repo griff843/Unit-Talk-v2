@@ -1,6 +1,6 @@
 import { overProbability } from './models.js';
+import { LEAGUES } from './leagues.js';
 import type { GameRecord } from './nba-games.js';
-import { NBA_MARKETS } from './nba-games.js';
 
 /**
  * Projects a player's stat from finished games only: expected minutes, times
@@ -13,6 +13,9 @@ export interface ProjectionOptions {
   rateHalfLife: number;
   opponentHalfLife: number;
   minGames: number;
+  /** Results needed in a market before its spread is trusted. */
+  minSpreadGames: number;
+  markets: readonly string[];
 }
 
 // Set from basketball judgement before any run, not fitted to results.
@@ -22,6 +25,8 @@ export const DEFAULT_PROJECTION: ProjectionOptions = {
   rateHalfLife: 25,
   opponentHalfLife: 15,
   minGames: 5,
+  minSpreadGames: 500,
+  markets: LEAGUES.NBA.markets,
 };
 
 const PRIOR_MINUTES_GAMES = 1.5; // weight of the player's long-run minutes against recent minutes
@@ -46,7 +51,7 @@ export function projectSeason(
 ): void {
   const ordered = [...games].sort((a, b) => a.startsAt - b.startsAt || a.eventId.localeCompare(b.eventId));
   const players = new Map<string, PlayerGame[]>();
-  const league = { seconds: 0, stats: {} as Record<string, number> };
+  const league = { seconds: {} as Record<string, number>, stats: {} as Record<string, number> };
   const allowed = new Map<string, number[]>(); // team|market -> actual over expected, newest last
   const spread = new Map<string, Spread>();
   const waiting: Array<{ game: GameRecord; made: Map<string, Projection> }> = [];
@@ -54,12 +59,13 @@ export function projectSeason(
   const learn = ({ game, made }: { game: GameRecord; made: Map<string, Projection> }) => {
     const ratio = new Map<string, { actual: number; expected: number }>();
     for (const line of game.players) {
-      for (const market of NBA_MARKETS) {
-        const actual = line.stats[market] ?? 0;
+      for (const market of options.markets) {
+        const actual = line.stats[market];
+        if (actual === undefined) continue;
         const projection = made.get(`${line.id}|${market}`);
         if (projection) {
           const key = market;
-          const s = spread.get(key) ?? new Spread();
+          const s = spread.get(key) ?? new Spread(options.minSpreadGames);
           s.add(projection.mean, actual);
           spread.set(key, s);
         }
@@ -72,8 +78,8 @@ export function projectSeason(
           ratio.set(`${opponent}|${market}`, total);
         }
         league.stats[market] = (league.stats[market] ?? 0) + actual;
+        league.seconds[market] = (league.seconds[market] ?? 0) + line.seconds;
       }
-      league.seconds += line.seconds;
     }
     for (const [key, { actual, expected }] of ratio) {
       if (expected > 0) allowed.set(key, [...(allowed.get(key) ?? []), actual / expected]);
@@ -88,9 +94,10 @@ export function projectSeason(
 
   const playerRate = (id: string, market: string): number | null => {
     const past = players.get(id);
-    if (!past?.length || league.seconds === 0) return null;
+    const leagueSeconds = league.seconds[market] ?? 0;
+    if (!past?.length || leagueSeconds === 0) return null;
     let seconds = PRIOR_RATE_SECONDS;
-    let total = PRIOR_RATE_SECONDS * ((league.stats[market] ?? 0) / league.seconds);
+    let total = PRIOR_RATE_SECONDS * ((league.stats[market] ?? 0) / leagueSeconds);
     forEachRecent(past, options.rateHalfLife, (game, weight) => {
       seconds += weight * game.seconds;
       total += weight * (game.stats[market] ?? 0);
@@ -133,7 +140,7 @@ export function projectSeason(
       return projection;
     };
     // Made for everyone who played, so the spread is learned from all of them and not just those with a price.
-    for (const line of game.players) for (const market of NBA_MARKETS) project(line.id, market);
+    for (const line of game.players) for (const market of options.markets) project(line.id, market);
     visit(game, project, (market, mean) => spread.get(market)?.variance(mean) ?? null);
     waiting.push({ game, made });
   }
@@ -153,6 +160,7 @@ class Spread {
   private mm = 0;
   private y = 0;
   private my = 0;
+  constructor(private readonly minGames: number) {}
 
   add(mean: number, actual: number): void {
     const y = (actual - mean) ** 2 / mean;
@@ -164,7 +172,7 @@ class Spread {
   }
 
   variance(mean: number): number | null {
-    if (this.n < 500) return null;
+    if (this.n < this.minGames) return null;
     const b = Math.max(0, (this.n * this.my - this.m * this.y) / (this.n * this.mm - this.m * this.m));
     const a = Math.max(0.5, (this.y - b * this.m) / this.n);
     return mean * a + mean * mean * b;
