@@ -1965,7 +1965,7 @@ test('WORK-2026122402: a row that never stops changing is reported, never overwr
   table.state.beforeWrite = keepChanging;
   await assert.rejects(
     table.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'B' })]),
-    /1 of 1 rows kept changing/,
+    /0 of 1 rows returned after 5 attempts/,
   );
   await assert.rejects(table.repository.updateMetadata('p1', { headshot_url: 'h' }), /kept changing/);
   assert.equal(table.state.writes, 0);
