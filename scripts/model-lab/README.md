@@ -121,8 +121,24 @@ props and hold most of the lean.
 should move the price. It leaves the stat projection out. Reports now also show the return at the middle price on the main
 line, which does not depend on catching the best of many books.
 
+Version 3 did not earn the final test either. The predicted risk was real (1.5% short games in the lowest fifth, 9.9% in
+the highest), but the over rate did not fall with it, so the under lean does not come from games we can see coming. At the
+middle price it found 15 bets in 579 games. Every positive return so far needs the best of many books' closing prices.
+
 ### Final test, not run
 
 A version goes to the final test only if, on development games at `close`, its gain over the closing price and its return at
 the middle price both have a 95% range above zero. The same two measures then decide the final test, with learning stopped
 at June 30. Everything else in that output is description, not a result to pick from.
+
+## Live prices
+
+```bash
+tsx scripts/model-lab/live-cli.ts record <private folder> <last day> --confirm
+tsx scripts/model-lab/live-cli.ts summary <private folder>
+```
+
+Past data has one opening and one closing price per book, at moments that can differ. It cannot show whether an outlying
+price could really be bet. The recorder looks at all books at once, once a minute, before the start, and saves changes only.
+That allows two questions to be tested: how long an outlying price lasts, and whether some books follow others late enough to
+act on. The folder has the same rules as the history: private, outside git, "sgo" in its name.
