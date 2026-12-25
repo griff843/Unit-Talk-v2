@@ -1,0 +1,164 @@
+diff --git a/.ops/work/WORK-2026122410.md b/.ops/work/WORK-2026122410.md
+index d85d4a77..3610c9f8 100644
+--- a/.ops/work/WORK-2026122410.md
++++ b/.ops/work/WORK-2026122410.md
+@@ -15,12 +15,12 @@ Proposed branch: claude/work-2026122410-team-search-reads-every-page
+ Main CI's "Writable DB proof (staging only)" has failed test 14 of the fallback-event-gate live suite since b076a33a4 (Dec 22): `participant <id> is not canonical for sport NBA`. `DatabaseReferenceDataRepository.searchTeams` reads all of a sport's teams in one request. PostgREST returns at most 1,000 rows, and shared staging holds more than 1,000 NBA team rows, so a new fixture team can be left out. `getCatalog` has the same fault: it reads the teams of all sports in one request.
+ 
+ ## Change
+-- `searchTeams` and `getCatalog` share one read that returns every team. Each page starts after the last id of the one before, so a team added or removed meanwhile cannot shift another out.
+-- Two new unit tests find a team at row 1,200, one through the search and one through the catalog.
++- `searchTeams` and `getCatalog` share one read that returns every team. Each page starts after the last id of the one before, so a team added or removed meanwhile cannot shift another out. It reads until a page is empty, so a server cap below our page size drops nothing, and it stops with an error if a page does not move past the last id.
++- New unit tests find a team at row 1,200 through the search and through the catalog, with a server cap of 1,000 and of 400, and refuse a page that does not advance.
+ - A new live test finds teams stored past the first 1,000 both ways on a real database.
+ 
+ ## Acceptance Criteria
+-- AC1: `canonical-reference-schema.test.ts` passes. With the read cut to one page, both new tests fail.
++- AC1: `canonical-reference-schema.test.ts` passes. With the read cut to one page, or stopped at the first short page, the new search and catalog tests fail.
+ - AC2: the fallback-event-gate live suite, with its new paging test, passes on both disposable CI databases. The new test fails on the unpaged read.
+ - AC3: `pnpm verify` passes in CI.
+ - AC4, after merge: the staging proof's test 14 passes on main.
+diff --git a/packages/db/src/canonical-reference-schema.test.ts b/packages/db/src/canonical-reference-schema.test.ts
+index c4fc7aa0..003451db 100644
+--- a/packages/db/src/canonical-reference-schema.test.ts
++++ b/packages/db/src/canonical-reference-schema.test.ts
+@@ -88,6 +88,7 @@ function harness(from: (table: string) => unknown): SearchHarness {
+ function recordingBuilder(
+   calls: Array<[string, unknown[]]>,
+   rows: Array<Record<string, unknown>>,
++  maxRows = 1000,
+ ): unknown {
+   // PostgREST semantics are emulated for exactly one predicate: the
+   // `metadata->>proofIssue IS NULL` proof-fixture exclusion. Recording the call
+@@ -113,13 +114,16 @@ function recordingBuilder(
+   ]) {
+     builder[method] = (...args: unknown[]) => {
+       calls.push([method, args]);
++      if (method === 'order' && args[0] === 'id') {
++        current = [...current].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
++      }
+       if (method === 'gt') {
+         const [column, after] = args as [string, string];
+         current = current.filter((row) => String(row[column]) > after);
+       }
+       if (method === 'range') {
+         const [from, to] = args as [number, number];
+-        current = current.slice(from, to + 1);
++        current = current.slice(from, Math.min(to + 1, from + maxRows));
+       }
+       if (
+         method === 'is' &&
+@@ -151,7 +155,8 @@ test('searchTeams reads participants scoped by sport and answers with participan
+ 
+   const results = await repository.searchTeams('NBA', 'knick', 10);
+ 
+-  assert.deepEqual(tables, ['participants']);
++  // Read until a page comes back empty, so more than once.
++  assert.deepEqual([...new Set(tables)], ['participants']);
+   assert.deepEqual(results, [
+     {
+       participantId: 'participant-knicks',
+@@ -1991,30 +1996,48 @@ const TEAMS_PAST_ONE_PAGE = Array.from({ length: 1500 }, (_, i) => ({
+   metadata: {},
+ }));
+ 
+-/** Each page must start after the last id of the one before, not at a row count. */
+-const pageStarts = (calls: Array<[string, unknown[]]>) =>
+-  calls.filter(([method]) => method === 'gt' || method === 'range').map(([method, args]) => [method, ...args]);
+-const TWO_PAGES = [['range', 0, 999], ['gt', 'id', 't-0999'], ['range', 0, 999]];
++/** The id each page after the first starts from: a position, never a row count. */
++const pageStarts = (calls: Array<[string, unknown[]]>) => {
++  assert.ok(calls.filter(([method]) => method === 'range').every(([, args]) => args[0] === 0));
++  return calls.filter(([method]) => method === 'gt').map(([, args]) => args);
++};
+ 
+-test('WORK-2026122410: searchTeams reads every page, so a team past the first 1000 rows is still found', async () => {
+-  const calls: Array<[string, unknown[]]> = [];
+-  const repository = harness(() => recordingBuilder(calls, TEAMS_PAST_ONE_PAGE));
++/** The search and the catalog over the teams above, on a server that returns at most `maxRows` rows at a time. */
++function teamReads(calls: Array<[string, unknown[]]>, maxRows: number) {
++  return harness((table) => {
++    if (table === 'participants') return recordingBuilder(calls, TEAMS_PAST_ONE_PAGE, maxRows);
++    return recordingBuilder([], table === 'sports' ? [{ id: 'NBA', display_name: 'NBA' }] : []);
++  }) as SearchHarness & Pick<DatabaseReferenceDataRepository, 'getCatalog'>;
++}
+ 
+-  const results = (await repository.searchTeams('NBA', 'late club', 25)) as Array<{ participantId: string }>;
++// 400 is a server cap below our own page size: every page comes back short, and none of them is the last.
++for (const [maxRows, starts] of [
++  [1000, ['t-0999', 't-1499']],
++  [400, ['t-0399', 't-0799', 't-1199', 't-1499']],
++] as const) {
++  const expected = starts.map((id) => ['id', id]);
++
++  test(`WORK-2026122410: searchTeams finds a team past the first page when the server returns ${maxRows} rows at a time`, async () => {
++    const calls: Array<[string, unknown[]]> = [];
++    const results = (await teamReads(calls, maxRows).searchTeams('NBA', 'late club', 25)) as Array<{ participantId: string }>;
++    assert.deepEqual(results.map((row) => row.participantId), ['t-1200']);
++    assert.deepEqual(pageStarts(calls), expected);
++  });
+ 
+-  assert.deepEqual(results.map((row) => row.participantId), ['t-1200']);
+-  assert.deepEqual(pageStarts(calls), TWO_PAGES);
+-});
++  test(`WORK-2026122410: the catalog lists every team when the server returns ${maxRows} rows at a time`, async () => {
++    const calls: Array<[string, unknown[]]> = [];
++    const { sports } = await teamReads(calls, maxRows).getCatalog();
++    assert.deepEqual(sports.map((sport) => sport.teams), [TEAMS_PAST_ONE_PAGE.map((team) => team.display_name)]);
++    assert.deepEqual(pageStarts(calls), expected);
++  });
++}
+ 
+-test('WORK-2026122410: the catalog lists every team of a sport, also past the first 1000 rows', async () => {
++test('WORK-2026122410: a page that does not move past the last team is an error, not an endless read', async () => {
+   const calls: Array<[string, unknown[]]> = [];
+-  const repository = harness((table) => {
+-    if (table === 'participants') return recordingBuilder(calls, TEAMS_PAST_ONE_PAGE);
+-    return recordingBuilder([], table === 'sports' ? [{ id: 'NBA', display_name: 'NBA' }] : []);
+-  }) as unknown as Pick<DatabaseReferenceDataRepository, 'getCatalog'>;
+-
+-  const { sports } = await repository.getCatalog();
+-
+-  assert.deepEqual(sports.map((sport) => sport.teams), [TEAMS_PAST_ONE_PAGE.map((team) => team.display_name)]);
+-  assert.deepEqual(pageStarts(calls), TWO_PAGES);
++  const stuck = () => {
++    const builder = recordingBuilder(calls, TEAMS_PAST_ONE_PAGE) as Record<string, unknown>;
++    builder['gt'] = () => builder; // the server ignores where to start
++    return builder;
++  };
++  await assert.rejects(harness(stuck).searchTeams('NBA', 'late club', 25), /did not move past team t-0999/);
+ });
+diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
+index f0c1fd7c..dddeefb8 100644
+--- a/packages/db/src/runtime-repositories.ts
++++ b/packages/db/src/runtime-repositories.ts
+@@ -458,7 +458,7 @@ async function resolvePickForeignKeys(
+   };
+ }
+ 
+-/** Rows per page when reading teams; at or below PostgREST's max_rows (1000 on Supabase). */
++/** Rows asked for per page when reading teams. The server may return fewer. */
+ const TEAM_PAGE_SIZE = 1000;
+ 
+ export class InMemorySubmissionRepository implements SubmissionRepository {
+@@ -7760,6 +7760,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+    * Every team row, of one sport or of all. PostgREST caps one response at max_rows,
+    * so a single read silently drops teams. Each page starts after the last id read,
+    * so a team added or removed between pages cannot shift another out of the result.
++   * Only an empty page ends it: a short one may just mean a lower cap than ours.
+    */
+   private async readAllTeams(action: string, sportId?: string) {
+     const teams: Array<{ id: string; display_name: string; external_id: string | null; sport: string | null; metadata: unknown }> = [];
+@@ -7773,8 +7774,10 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+       if (last) query = query.gt('id', last.id);
+       const { data, error } = await query.order('id', { ascending: true }).range(0, TEAM_PAGE_SIZE - 1);
+       if (error) throw new Error(`Failed to ${action}: ${error.message}`);
+-      teams.push(...(data ?? []));
+-      if ((data ?? []).length < TEAM_PAGE_SIZE) return teams;
++      const first = data?.[0];
++      if (!first) return teams;
++      if (last && first.id <= last.id) throw new Error(`Failed to ${action}: the next page did not move past team ${last.id}`);
++      teams.push(...data);
+     }
+   }
+ 
