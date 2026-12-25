@@ -1,0 +1,105 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122410",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 2050,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2050",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "29556ead5acf4391b16d3e963daadd38c85d7217",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    ".ops/work/WORK-2026122410.md": "a33f231546b9b828a6761b875a854f2a44f461d57f20e2754d70e6975c674521",
+    "apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts": "8c42def4af82000053bfa17d52bf3476ff404abaaecffce914633cf82e1d0524",
+    "packages/db/src/canonical-reference-schema.test.ts": "cb33797835f46bdfb10f8060669d558ef3062c15764d8b459fe9d1c0fbadeb54",
+    "packages/db/src/runtime-repositories.ts": "c2744029223aef96da66a95f61d6288c6f64921f3cf60222666d9e0de22df9a8"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "29556ead5acf4391b16d3e963daadd38c85d7217",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51845344786",
+    "note": "pr-static job 160285562117 and verify job 160288218482 passed. Not run locally end to end; see verification.md.",
+    "focused_tests": [
+      {
+        "suite": "packages/db/src/canonical-reference-schema.test.ts",
+        "tests": 39,
+        "pass": 37,
+        "fail": 0,
+        "skipped": 2
+      }
+    ],
+    "type_check": "pass in CI",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db plus a disposable local stack",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51845344786",
+    "target": "the temporary loopback database on the GitHub runner, and a local Supabase stack in a cloud container; not staging or production",
+    "note": "No staging, production or provider run.",
+    "queries": [
+      {
+        "target": "CI disposable database, run 51845344786",
+        "query": "WORK-2026122410 case in the fallback-event-gate live suite: searchTeams and getCatalog find teams stored past the first 1,000 rows, on both databases"
+      },
+      {
+        "target": "CI disposable database, run 51845344786",
+        "query": "Fresh install + live suites (job 160285562360)"
+      },
+      {
+        "target": "CI disposable database, run 51845344786",
+        "query": "Upgrade from production schema + live suites (job 160285562388)"
+      },
+      {
+        "target": "loopback Supabase stack in a cloud container",
+        "query": "the same case with the API capped at 250 rows, this change and the version that stopped at a short page"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI disposable database, run 51845344786",
+        "table": "gated baseline suites",
+        "filter": "fresh install",
+        "count": 38,
+        "status": "pass",
+        "source": "job 160285562360 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "CI disposable database, run 51845344786",
+        "table": "gated baseline suites",
+        "filter": "upgrade from production schema",
+        "count": 38,
+        "status": "pass",
+        "source": "job 160285562388 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "CI disposable database, run 51845344786",
+        "table": "fallback-event-gate live tests",
+        "filter": "each database",
+        "count": 16,
+        "status": "pass",
+        "source": "job logs: 16/16 on both"
+      },
+      {
+        "target": "loopback Supabase stack in a cloud container",
+        "table": "participants",
+        "filter": "fixture teams left after the test",
+        "count": 0,
+        "status": "pass",
+        "source": "the test asserts none are left"
+      }
+    ]
+  },
+  "generated_at": "2026-12-25T21:00:00Z"
+}
