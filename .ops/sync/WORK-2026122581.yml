@@ -1,0 +1,169 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122581
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122581
+  objective: WORK-2026122581 - The website states the membership rules that are
+    already decided
+  acceptance_criteria:
+    - The site states the trial, refund, cancellation and early-VIP rules as the
+      contracts have them.
+    - VIP+ shows its price, stays marked as not on sale, and has no checkout
+      link.
+    - Updates on published picks are listed under VIP, worded as not yet active.
+    - Terms and Privacy stay marked as drafts pending legal review.
+    - The website tests fail if any of these is lost.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122581 - The website states the membership rules that are already
+      decided
+
+      Tier: T3 proposed (public copy in one app; no price, checkout, entitlement
+      or data change)
+
+      Lane type: delivery-ui (`apps/web`)
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy, a sale
+      or legal sign-off.
+
+
+      ## Problem
+
+      Decisions of 2026-12-16 are in the contracts but not on the site (read
+      live at unit-talk.com/pricing on 2026-12-25):
+
+      - VIP+ says "Price not published". It is $99.99 a month
+      (MEMBERSHIP_PRODUCT_CONTRACT.md section 4.4).
+
+      - Trial end, renewal, cancellation and refunds are "not established". They
+      are decided (WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md sections 2, 3 and 6).
+
+      - Injury and line alerts are listed as VIP+ only. Updates on published
+      picks belong to Trial and VIP (section 3.4); VIP+ adds market-wide alerts.
+
+      - Terms and Privacy say the payment processor is not selected. It is Whop.
+
+
+      ## Not in scope
+
+      The checkout gate, Whop settings, a support contact, a Discord invite, and
+      final legal wording.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122581.md
+
+      - apps/web/src/app/how-it-works/page.tsx
+
+      - apps/web/src/app/page.tsx
+
+      - apps/web/src/app/pricing/page.tsx
+
+      - apps/web/src/app/privacy/page.tsx
+
+      - apps/web/src/app/terms/page.tsx
+
+      - apps/web/src/lib/faq.ts
+
+      - apps/web/src/lib/site-config.test.ts
+
+      - apps/web/src/lib/site-config.ts
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122581.md
+    title: WORK-2026122581 - The website states the membership rules that are
+      already decided
+    description: >-
+      # WORK-2026122581 - The website states the membership rules that are
+      already decided
+
+
+      Tier: T3 proposed (public copy in one app; no price, checkout, entitlement
+      or data change)
+
+      Lane type: delivery-ui (`apps/web`)
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy, a sale
+      or legal sign-off.
+
+
+      ## Problem
+
+      Decisions of 2026-12-16 are in the contracts but not on the site (read
+      live at unit-talk.com/pricing on 2026-12-25):
+
+      - VIP+ says "Price not published". It is $99.99 a month
+      (MEMBERSHIP_PRODUCT_CONTRACT.md section 4.4).
+
+      - Trial end, renewal, cancellation and refunds are "not established". They
+      are decided (WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md sections 2, 3 and 6).
+
+      - Injury and line alerts are listed as VIP+ only. Updates on published
+      picks belong to Trial and VIP (section 3.4); VIP+ adds market-wide alerts.
+
+      - Terms and Privacy say the payment processor is not selected. It is Whop.
+
+
+      ## Acceptance Criteria
+
+      - The site states the trial, refund, cancellation and early-VIP rules as
+      the contracts have them.
+
+      - VIP+ shows its price, stays marked as not on sale, and has no checkout
+      link.
+
+      - Updates on published picks are listed under VIP, worded as not yet
+      active.
+
+      - Terms and Privacy stay marked as drafts pending legal review.
+
+      - The website tests fail if any of these is lost.
+
+
+      ## Not in scope
+
+      The checkout gate, Whop settings, a support contact, a Discord invite, and
+      final legal wording.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122581.md
+
+      - apps/web/src/app/how-it-works/page.tsx
+
+      - apps/web/src/app/page.tsx
+
+      - apps/web/src/app/pricing/page.tsx
+
+      - apps/web/src/app/privacy/page.tsx
+
+      - apps/web/src/app/terms/page.tsx
+
+      - apps/web/src/lib/faq.ts
+
+      - apps/web/src/lib/site-config.test.ts
+
+      - apps/web/src/lib/site-config.ts
+    captured_at: 2026-12-25T17:08:06.580Z
+    description_sha256: 71146dd87795e63a64fee1fe06f256e2ecc1b8cf97366343d7c9b6335d99b4d2
+  contract_hash: 5e8496774beedeea95794ada034b9fe4b7921992d631fdad5bcc72589edcd8c2

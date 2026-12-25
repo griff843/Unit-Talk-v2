@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122581",
+  "lane_type": "delivery-ui",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122581-website-membership-rules",
+  "branch": "claude/work-2026122581-website-membership-rules",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122581.md",
+    "apps/web/src/app/how-it-works/page.tsx",
+    "apps/web/src/app/page.tsx",
+    "apps/web/src/app/pricing/page.tsx",
+    "apps/web/src/app/privacy/page.tsx",
+    "apps/web/src/app/terms/page.tsx",
+    "apps/web/src/lib/faq.ts",
+    "apps/web/src/lib/site-config.test.ts",
+    "apps/web/src/lib/site-config.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "started",
+  "started_at": "2026-12-25T17:08:06.561Z",
+  "heartbeat_at": "2026-12-25T17:08:06.561Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122581-website-membership-rules.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122581-website-membership-rules",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=delivery-ui; preserved_head=7e1238cb3990e34f230a11102ccac22f6cb40a86; open_pr=2047"
+}
