@@ -27,6 +27,8 @@ import {
   isProviderResultSource,
 } from './ingestor-alert-check.js';
 import { resolveProviderIngestionPosture } from './provider-ingestion-posture.js';
+import { describeSgoKeyStatus } from './sgo-key-status.js';
+import { resolveActiveSgoApiKey } from '../apps/ingestor/src/sgo-key-manager.js';
 
 test('ingestor alert thresholds prefer canonical provider-offer staleness env', () => {
   const thresholds = resolveIngestorAlertThresholds({
@@ -1200,4 +1202,41 @@ test('the read-only alert table saves nothing, refuses the two other writes and 
     assert.equal(await view[method]!(...args), `${method} answer`);
     assert.deepEqual(calls.pop(), [method, ...args], `${method} must pass every argument on`);
   }
+});
+
+// ── WORK-2026122407: the SGO status command ─────────────────────────────────
+
+const SGO_KEYS = [{ apiKey: 'fake-key', source: 'SGO_API_KEY', tag: 'fake' }];
+
+test('WORK-2026122407: a key our own guard kept back is reported as not tested', async (t) => {
+  const network = t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 200 }));
+  // Exactly the command's call: the real network and no usage budget.
+  const selection = await resolveActiveSgoApiKey(SGO_KEYS);
+  assert.equal(network.mock.callCount(), 0, 'SGO must not be asked without a budget');
+  const result = describeSgoKeyStatus(SGO_KEYS, selection);
+  assert.equal(result.status, 'not_tested');
+  assert.equal(result.exitCode, 2);
+});
+
+test('WORK-2026122407: only an answer from SGO can say a key works or fails', async () => {
+  const answer = (status: number, body: unknown = {}) => (async () => Response.json(body, { status })) as typeof fetch;
+  const statusFor = async (fetchImpl: typeof fetch) =>
+    describeSgoKeyStatus(SGO_KEYS, await resolveActiveSgoApiKey(SGO_KEYS, { fetchImpl }));
+
+  const refused = await statusFor(answer(403));
+  assert.deepEqual([refused.status, refused.exitCode], ['no_working_key', 1]);
+  const accepted = await statusFor(answer(200, { data: { isActive: true } }));
+  assert.deepEqual([accepted.status, accepted.exitCode], ['active', 0]);
+
+  const none = describeSgoKeyStatus([], { active: null, probes: [] });
+  assert.deepEqual([none.status, none.exitCode], ['not_configured', 1]);
+  // One key failed, the other was never sent: "no working key" is not established.
+  const mixed = describeSgoKeyStatus(SGO_KEYS, {
+    active: null,
+    probes: [
+      { source: 'a', tag: 'a', status: 'invalid', reason: '403' },
+      { source: 'b', tag: 'b', status: 'error', notSent: true },
+    ],
+  });
+  assert.equal(mixed.status, 'not_tested');
 });

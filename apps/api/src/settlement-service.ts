@@ -240,7 +240,7 @@ export async function recordGradedSettlement(
     status: 'settled' as const,
     result,
     source: 'grading' as const,
-    confidence: 'confirmed' as const,
+    confidence: gradedSettlementConfidence(pick),
     evidenceRef: `game-result:${gradingContext.gameResultId}`,
     notes: null,
     reviewReason: null,
@@ -523,7 +523,7 @@ export async function recordEvidenceSettlement(
       status: 'settled',
       result,
       source: 'grading',
-      confidence: 'confirmed',
+      confidence: gradedSettlementConfidence(pick),
       evidenceRef: `game-result:${gradingContext.gameResultId}`,
       notes: null,
       reviewReason: null,
@@ -1193,6 +1193,21 @@ async function recordSettlementCorrection(
     finalLifecycleState: pick.status,
     downstream,
   };
+}
+
+/**
+ * WORK-2026121530, T2_STALE_DATA_BEHAVIOR_CONTRACT §8A / AC-10: a pick made from stale data
+ * settles as `estimated`, never `confirmed`, whatever the provider says about the result.
+ * `fresh` or no marker (older picks) stays `confirmed`. Any other value, an explicit null
+ * included, fails closed to `estimated`: an unknown freshness is not a confirmed one.
+ */
+export function gradedSettlementConfidence(pick: Pick<PickRecord, 'metadata'>): 'confirmed' | 'estimated' {
+  const metadata = pick.metadata;
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return 'confirmed';
+  const record = metadata as Record<string, unknown>;
+  // Only a missing key is "no marker". An explicit null is a marker with an unknown value.
+  if (!Object.hasOwn(record, 'data_freshness') || record['data_freshness'] === undefined) return 'confirmed';
+  return record['data_freshness'] === 'fresh' ? 'confirmed' : 'estimated';
 }
 
 const CLV_SKIP_REASON_MAP: Record<string, string> = {

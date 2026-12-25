@@ -95,15 +95,19 @@ Every setting below is a GitHub repository variable, and **takes effect only on 
 
 ### Turning it on
 
-1. Set `UNIT_TALK_INGESTOR_LEAGUES`, `UNIT_TALK_INGESTOR_POLL_MS` and the six
+1. Check that production has migrations `20261021090000` (database size function) and
+   `20261021100000` (odds-history partitions). Without the first, the ingestor stops itself.
+   Without the second, no odds can be saved. Griff applies them, or authorizes the apply in the
+   session, as in [DB_MIGRATION_WORKFLOW.md](DB_MIGRATION_WORKFLOW.md). The deploy does not check this.
+2. Set `UNIT_TALK_INGESTOR_LEAGUES`, `UNIT_TALK_INGESTOR_POLL_MS` and the six
    `UNIT_TALK_SGO_MAX_*` limits. The limits are the account's real ones. The ingestor applies the
    headroom itself. Two storage limits are optional, in plain bytes: `UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES`
    (default 45000000000, which is also the most allowed) and
    `UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES` (default 4000000000, at most 6000000000).
-2. Set `PROVIDER_INGESTION_POSTURE` to `active`, so the freshness monitors expect new data. While
+3. Set `PROVIDER_INGESTION_POSTURE` to `active`, so the freshness monitors expect new data. While
    results are off, the ingestor monitor skips only its results check.
-3. Leave `UNIT_TALK_LINE_ALERTS_LIVE` and `UNIT_TALK_SGO_RESULTS_ENABLED` unset.
-4. Set `UNIT_TALK_SGO_INGESTION_ENABLED` to `true` and run the Deploy workflow. The base mode must
+4. Leave `UNIT_TALK_LINE_ALERTS_LIVE` and `UNIT_TALK_SGO_RESULTS_ENABLED` unset.
+5. Set `UNIT_TALK_SGO_INGESTION_ENABLED` to `true` and run the Deploy workflow. The base mode must
    be `human-capper`, and `image_tag` must be empty or the workflow's own commit.
 
 The deploy refuses a missing or invalid setting before it builds anything.
