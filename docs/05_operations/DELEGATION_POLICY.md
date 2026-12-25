@@ -37,7 +37,7 @@ The goal is to move from "ask PM every step" to "act within written bounds; esca
 - cleaning up test data in staging or a disposable database. Confirm that the target is not production first, and record what was removed;
 - merging a change that passes its required checks and a separate review, and touches no owner-reserved path.
 
-**How a merge is decided.** `scripts/ops/owner-reserved-paths.cjs` lists the reserved paths `.github/workflows/merge-gate.yml` enforces them, and `ops:merge-wrapper` decides again from `main` before it merges. A PR that touches one needs the owner's own approval of the exact head. Any other PR needs a passing `independent-review/v1` comment on the exact head (`docs/05_operations/schemas/independent-review-v1.md`). A T3 PR that changes only documentation or tests needs neither. Tiers still set the tests and proof a change must carry; they no longer decide who approves it.
+**How a merge is decided.** `scripts/ops/owner-reserved-paths.cjs` lists the reserved paths. `.github/workflows/merge-gate.yml` enforces them, and `ops:merge-wrapper` decides again from `main` before it merges. A PR that touches one needs the owner's own approval of the exact head. Any other PR needs a passing `independent-review/v1` comment on the exact head (`docs/05_operations/schemas/independent-review-v1.md`). A T3 PR that changes only documentation or tests needs neither. Tiers still set the tests and proof a change must carry; they no longer decide who approves it.
 
 **Judgement still applies.** The path list cannot see intent. If a change does something on the owner's list from a path that is not listed, it needs the owner, and the reviewer must return CHANGES_REQUIRED until it has that. Examples: a new delivery target, or a script that edits production rows. Real ambiguity about what the owner wants is still a question for the owner.
 
@@ -142,7 +142,7 @@ These carry the most risk. The PR must name each one that applies, and the revie
 
 - **Security or privacy posture changes** — authentication, authorization, data exposure, PII handling, audit retention, secret storage. Even a "small" change here is Tier C.
 - **Third-party integrations** — any new API key, new webhook, new outbound HTTP destination, new OAuth provider, new dependency on an external service.
-- **Data mutations against the production database outside the normal write path** — the owner approves each one. backfills, cleanups, corrections, migrations of existing rows. The UTV2-519 pre-merge Management-API apply would have been caught by this rule.
+- **Data mutations against the production database outside the normal write path** — the owner approves each one. This includes backfills, cleanups, corrections, migrations of existing rows. The UTV2-519 pre-merge Management-API apply would have been caught by this rule.
 - **Discord channel activation or new delivery targets** — explicitly deferred per current PM direction. The following targets are code-merged but **not cleared for live activation**: `discord:exclusive-insights`, `discord:game-threads`, `discord:strategy-room`. Do not enable, do not route traffic, do not create new channels.
 - **Member-visible behavior changes** — listed in the next deployment request, where the owner approves them. changes that will be observable to end users on Discord, smart-form, or via bot commands. Even bug fixes that change UX.
 - **Financial or compliance-sensitive logic** — settlement, CLV calculations, grading corrections, promotion eligibility thresholds.

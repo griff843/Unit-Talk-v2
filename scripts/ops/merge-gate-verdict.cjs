@@ -248,7 +248,8 @@ function isReviewExemptPath(filePath) {
  * parse. A refusal with a typo must never leave an older approval standing.
  */
 function latestDecision(comments, marker, parse) {
-  const opensLikeOne = new RegExp(`^${marker.replace('_', '[_ -]?')}\\b`, 'i');
+  // The colon separates a decision from prose such as "Independent review posted".
+  const opensLikeOne = new RegExp(`^${marker.replace('_', '[\\s_-]*')}\\w*[\\s*_\`]*:`, 'i');
   let latest = null;
   for (const comment of comments) {
     const parsed = parse(comment.body);
@@ -455,7 +456,7 @@ function evaluateMergeApproval(ctx) {
   if (approvedByVerdict || (!refused && hasOwnerReviewApproval(ctx.reviews, ctx))) {
     return { ...review, satisfied: true, basis: 'owner_approval', errors: [] };
   }
-  return { ...review, errors: [...review.errors, ...verdictErrors.map((e) => `Owner approval: ${e}`)] };
+  return { ...review, errors: [...review.errors, ...verdictErrors.map((e) => `Owner approval: ${e.replace(/^T1 /, '')}`)] };
 }
 
 module.exports = {

@@ -16,6 +16,8 @@
 // covered, except the one that posts to Discord: a reviewer must look for that
 // (see the schema doc).
 
+const PACKAGE_JSON = /^(?:.*\/)?package\.json$/u;
+
 const RESERVED_GROUPS = [
   {
     id: 'production_database',
@@ -30,7 +32,6 @@ const RESERVED_GROUPS = [
     prefixes: ['.github/', 'deploy/production/', 'scripts/warehouse/', 'packages/alert-runtime/'],
     files: [
       // What those workflows install and run. See isTestOnlyPackageJsonChange.
-      'package.json',
       'pnpm-lock.yaml',
       'pnpm-workspace.yaml',
       'scripts/ci/ingestor-alert-wiring.test.ts',
@@ -59,7 +60,13 @@ const RESERVED_GROUPS = [
       'scripts/ops/track-a-monitor.ts',
       'scripts/ops/track-a-triggers.ts',
     ],
-    patterns: [/^(?:.*\/)?(?:\.npmrc|\.?pnpmfile\.c?js)$/u],
+    patterns: [
+      // Installing runs every workspace project's lifecycle scripts, and tsx follows
+      // the root tsconfig's path aliases.
+      PACKAGE_JSON,
+      /^tsconfig[^/]*\.json$/u,
+      /^(?:.*\/)?(?:\.npmrc|\.?pnpmfile\.c?js)$/u,
+    ],
   },
   {
     id: 'member_posting_switches',
@@ -189,7 +196,7 @@ function findOwnerReservedPaths(files) {
     for (const name of [file.filename, file.previous_filename]) {
       const group = name ? reservedGroupFor(name) : null;
       if (!group) continue;
-      if (name === 'package.json' && !file.previous_filename && isTestOnlyPackageJsonChange(file.patch)) continue;
+      if (PACKAGE_JSON.test(name) && !file.previous_filename && isTestOnlyPackageJsonChange(file.patch)) continue;
       found.push({ path: normalizePath(name), group: group.id, reason: group.reason });
     }
   }

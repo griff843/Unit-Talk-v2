@@ -23,7 +23,8 @@ Findings: none, or what was found and why it does not block
 ## Validation rules
 
 1. The first two lines are exactly as shown. The latest review on the PR is the one that counts. A newer comment that
-   opens like a review or a PM verdict but does not follow the schema blocks until a valid one replaces it.
+   opens like a review or a PM verdict but does not follow the schema stops a review-based merge until a valid one
+   replaces it. (An owner-approved T1 merge ignores malformed comments, as before.)
 2. `Issue`, `PR` and `Head SHA` match the PR's lane, number and current head. A push needs a new review.
 3. The comment was posted by an account in the gate's authorized set, is not from a bot, and was never edited.
 4. The executor's session is named in at least one commit (`Claude-Session:` or `Codex-Session:`). The reviewer's session is

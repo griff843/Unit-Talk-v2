@@ -710,6 +710,8 @@ test('independent review: a malformed newer refusal blocks instead of leaving an
     '**INDEPENDENT_REVIEW: CHANGES_REQUIRED**\nschema: independent-review/v1',
     '```\nINDEPENDENT_REVIEW: CHANGES_REQUIRED\n```',
     'Independent review: changes required',
+    'INDEPENDENT_REVIEW_V1: CHANGES_REQUIRED',
+    'PM  VERDICT: CHANGES REQUIRED',
     `INDEPENDENT_REVIEW: CHANGES_REQUIRED\nIssue: ${WORK_ISSUE}\nschema: independent-review/v1`,
     'PM_VERDICT: CHANGES_REQUIRED\nDo not merge',
     `PM_VERDICT: CHANGES_REQUIRED\nschema: pm-verdict/v1\nPR: ${PR_NUMBER}\nIssue: ${WORK_ISSUE}`,
@@ -719,7 +721,7 @@ test('independent review: a malformed newer refusal blocks instead of leaving an
   // A later valid review clears a malformed one; talking about reviews is not one.
   assert.equal(
     evaluateIndependentReview(
-      reviewCtx({ comments: [posted('INDEPENDENT_REVIEW: FAIL'), posted(reviewBody()), posted('Waiting for PM_VERDICT.')] }),
+      reviewCtx({ comments: [posted('INDEPENDENT_REVIEW: FAIL'), posted(reviewBody()), posted('Waiting for PM_VERDICT.'), posted('Independent review posted; merging now')] }),
     ).satisfied,
     true,
   );

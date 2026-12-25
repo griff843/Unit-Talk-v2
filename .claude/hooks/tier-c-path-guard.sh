@@ -7,7 +7,7 @@
 # against its repository root is denied, not allowed.
 #
 # Tier C paths are defined in docs/05_operations/DELEGATION_POLICY.md sensitive-path matrix.
-# These paths require PM plan approval + PM merge approval before any change.
+# These paths require a recorded plan and an independent review, or the owner's merge approval for a reserved path before any change.
 #
 # MANIFEST-AUTHORIZED BYPASS (UTV2-961):
 # If the path is in an active lane manifest's file_scope_lock, the write is

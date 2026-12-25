@@ -614,6 +614,18 @@ test('WORK-2026122516: a green Merge Gate alone authorizes no tier, because a PR
   }
 });
 
+test('WORK-2026122516: at T2 and T3 an owner verdict does not outrank a refused merge decision', async () => {
+  for (const tier of ['T2', 'T3']) {
+    const receipt = await evaluatePreMergeAuthorization(INPUT, {
+      ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+      ...stateDeps([`tier:${tier}`], tier),
+      fetchComments: async () => [pmVerdictComment(approvedVerdictBody(CURRENT_HEAD_SHA))],
+    });
+    assert.strictEqual(receipt.pmVerdict.valid, true, tier);
+    assert.strictEqual(receipt.authorized, false, tier);
+  }
+});
+
 test('WORK-2026122516: P0 work is passed to the decision as P0', async () => {
   let p0: boolean | undefined;
   await evaluatePreMergeAuthorization(INPUT, {

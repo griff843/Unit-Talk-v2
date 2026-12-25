@@ -803,7 +803,10 @@ export async function evaluatePreMergeAuthorization(
     manifestTier === 'T1'
       ? labelTier === 'T1' && mergeGateGreenOnHead
       : !pmVerdictRequiredForTier({ manifestTier, labelTier, mergeGateGreenOnHead });
-  if (manifestTier && issueId && mayStandIn && !pmVerdict.valid) {
+  // T1's owner path (label, verdict, carry-forward) is judged below, so a valid
+  // verdict needs nothing more there. At T2/T3 the decision is the whole rule.
+  const decisionGoverns = mayStandIn && issueId !== null && manifestTier !== 'T1';
+  if (manifestTier && issueId && mayStandIn && (decisionGoverns || !pmVerdict.valid)) {
     try {
       mergeApproval = await evaluateApproval({ ...input, issueId, tier: manifestTier, headSha, p0Required });
     } catch (error) {
@@ -830,7 +833,7 @@ export async function evaluatePreMergeAuthorization(
     verdictCodes.length === verdictErrors.length &&
     verdictCodes.every((code) => code === 'stale_head');
 
-  if (verdictRequired && onlyStaleness && issueId) {
+  if (verdictRequired && !decisionGoverns && onlyStaleness && issueId) {
     try {
       const computed = (await collectCarryForward({ prNumber: input.prNumber, issueId })) as {
         schema?: unknown;
@@ -963,7 +966,9 @@ export async function evaluatePreMergeAuthorization(
   // diagnostics, but they are not merge-blocking reasons -- surfacing a
   // T1-only failure message on a T2 PR is the exact defect this lane fixes
   // (observed live on a T2 PR whose four required checks were all green).
-  if (verdictErrors.length > 0 && verdictRequired && !approvalCarryForward?.valid) {
+  if (decisionGoverns) {
+    if (mergeApproval && !mergeApproval.satisfied) reasons.push(...mergeApproval.errors);
+  } else if (verdictErrors.length > 0 && verdictRequired && !approvalCarryForward?.valid) {
     reasons.push(...verdictErrors);
     if (approvalCarryForward?.reason) reasons.push(approvalCarryForward.reason);
     if (mergeApproval) reasons.push(...mergeApproval.errors);
@@ -971,7 +976,9 @@ export async function evaluatePreMergeAuthorization(
 
   const authorized =
     requiredCheckResult.passed &&
-    (!verdictRequired || pmVerdict.valid || approvalCarryForward?.valid === true);
+    (decisionGoverns
+      ? mergeApproval?.satisfied === true
+      : !verdictRequired || pmVerdict.valid || approvalCarryForward?.valid === true);
 
   return {
     prNumber: input.prNumber,

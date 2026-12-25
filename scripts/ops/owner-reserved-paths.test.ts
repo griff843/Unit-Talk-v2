@@ -117,6 +117,13 @@ test('package.json is reserved unless only its test scripts change', () => {
   assert.equal(reserved([hunk, line('-', 'test:ops'), line('+', 'test:ops', 'tsx --test a.test.ts b.test.ts')].join('\n')), false);
   assert.equal(reserved([hunk, line('+', 'test:new')].join('\n')), false);
 
+  // Installing runs lifecycle scripts of every workspace project.
+  for (const filename of ['apps/web/package.json', 'packages/db/package.json']) {
+    assert.equal(findOwnerReservedPaths([{ filename, patch: [hunk, line('+', 'postinstall')].join('\n') }]).length, 1);
+    assert.equal(findOwnerReservedPaths([{ filename, patch: [hunk, line('+', 'test')].join('\n') }]).length, 0);
+  }
+  assert.equal(findOwnerReservedPaths(['tsconfig.json', 'tsconfig.base.json']).length, 2);
+
   assert.equal(reserved(), true, 'no patch to judge');
   assert.equal(reserved([hunk, line('+', 'ingestor:alert-check')].join('\n')), true);
   assert.equal(reserved([hunk, line('+', 'test:ops'), line('+', 'postinstall')].join('\n')), true);
