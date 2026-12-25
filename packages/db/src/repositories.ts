@@ -232,6 +232,12 @@ export interface PromotionDecisionPersistenceInput {
   overrideAction?: PromotionOverrideAction | null | undefined;
   metadataPatch?: Record<string, unknown> | undefined;
   payload: Record<string, unknown>;
+  /**
+   * The pick row the caller decided on. If any column of the stored pick differs,
+   * the save is refused as a conflict before anything is written. The whole row is
+   * compared because `updated_at` is the writer's transaction start and can repeat.
+   */
+  expectedPick?: PickRecord | undefined;
 }
 
 export interface PromotionPersistenceResult {

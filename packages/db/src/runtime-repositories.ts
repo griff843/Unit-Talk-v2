@@ -11,6 +11,7 @@ import {
   type ClosingHistoryRow,
 } from './closing-price.js';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadEnvironment } from '@unit-talk/config';
 import { InvalidTransitionError, InvalidPickStateError } from './lifecycle.js';
@@ -765,6 +766,9 @@ export class InMemoryPickRepository implements PickRepository {
     if (!existing) {
       throw new Error(`Pick not found: ${input.pickId}`);
     }
+    if (input.expectedPick && !isSamePickRow(existing, input.expectedPick)) {
+      throw promotionConflict(input.pickId);
+    }
 
     const nextMetadata = {
       ...asJsonObjectRecord(existing.metadata),
@@ -908,6 +912,127 @@ export class InMemoryPickRepository implements PickRepository {
     }
     return null;
   }
+}
+
+/**
+ * What a failed promotion write left behind.
+ * - `unchanged`: this attempt wrote nothing.
+ * - `restored`: the pick was updated, then put back to its earlier values.
+ * - `not_restored`: the pick was updated and could not be put back.
+ * - `unknown`: a reply was lost, so the write may or may not have happened.
+ */
+export type PromotionPersistenceRecovery =
+  | 'unchanged'
+  | 'restored'
+  | 'not_restored'
+  | 'unknown';
+
+export type PromotionPersistenceStage = 'pick_read' | 'pick_update' | 'history_insert';
+
+export class PromotionPersistenceError extends Error {
+  readonly code: 'PROMOTION_CONFLICT' | 'PROMOTION_PERSISTENCE_FAILED';
+  readonly stage: PromotionPersistenceStage;
+  readonly recovery: PromotionPersistenceRecovery;
+  /** Database or PostgREST error code of the failure, when it reported one. */
+  readonly causeCode: string | null;
+  /** Error code of a failed undo, when there was one. */
+  readonly undoCauseCode: string | null;
+
+  constructor(
+    message: string,
+    detail: {
+      code?: PromotionPersistenceError['code'];
+      stage: PromotionPersistenceStage;
+      recovery: PromotionPersistenceRecovery;
+      causeCode?: string | undefined;
+      undoCauseCode?: string | undefined;
+    },
+  ) {
+    super(message);
+    this.name = 'PromotionPersistenceError';
+    this.code = detail.code ?? 'PROMOTION_PERSISTENCE_FAILED';
+    this.stage = detail.stage;
+    this.recovery = detail.recovery;
+    this.causeCode = detail.causeCode || null;
+    this.undoCauseCode = detail.undoCauseCode || null;
+  }
+}
+
+function promotionConflict(pickId: string): PromotionPersistenceError {
+  return new PromotionPersistenceError(
+    `Failed to persist promotion state: pick ${pickId} changed while the decision was being saved`,
+    { code: 'PROMOTION_CONFLICT', stage: 'pick_update', recovery: 'unchanged' },
+  );
+}
+
+type VersionedPick = PickRecord & { xmin: string };
+
+/**
+ * True when two reads of a pick hold the same values in every column.
+ * `updated_at` alone cannot show this: it is the writer's transaction start, so
+ * two writes can carry the same one. The row version is ignored because plain
+ * reads do not select it.
+ */
+export function isSamePickRow(left: PickRecord, right: PickRecord): boolean {
+  const columns = (row: PickRecord) =>
+    Object.fromEntries(Object.entries(row).filter(([column]) => column !== 'xmin'));
+  return isDeepStrictEqual(columns(left), columns(right));
+}
+
+interface QueryError {
+  message: string;
+  code?: string | undefined;
+}
+
+/** Runs a query so that thrown and returned errors look the same. */
+async function settleQuery<T>(
+  run: () => PromiseLike<{ data: unknown; error: QueryError | null }>,
+): Promise<{ data: T | null; error: QueryError | null }> {
+  try {
+    const { data, error } = await run();
+    return { data: error ? null : (data as T | null), error };
+  } catch (error: unknown) {
+    return {
+      data: null,
+      error: { message: error instanceof Error ? error.message : String(error) },
+    };
+  }
+}
+
+/**
+ * True only when the reply proves the statement did not take effect: a Postgres
+ * SQLSTATE raised by the statement, or a PostgREST request error. Transport
+ * errors, gateway replies, lost connections and shutdowns prove nothing.
+ */
+function isDefiniteRejection(error: QueryError | null): boolean {
+  const code = error?.code ?? '';
+  if (/^PGRST[1-9]/.test(code)) return true;
+  return /^[0-9A-Z]{5}$/.test(code) && !/^(08|57P|58|XX|40003)/.test(code);
+}
+
+function isSamePromotionHistory(
+  found: PromotionHistoryRecord,
+  sent: {
+    pick_id: string;
+    target: string;
+    status: string;
+    version: string;
+    decided_at: string;
+    decided_by: string;
+    override_action: string | null;
+    payload: unknown;
+  },
+): boolean {
+  return (
+    found.pick_id === sent.pick_id &&
+    found.target === sent.target &&
+    found.status === sent.status &&
+    found.version === sent.version &&
+    Date.parse(found.decided_at) === Date.parse(sent.decided_at) &&
+    found.decided_by === sent.decided_by &&
+    found.override_action === sent.override_action &&
+    isDeepStrictEqual(found.payload, JSON.parse(JSON.stringify(sent.payload)))
+  );
 }
 
 /**
@@ -3952,87 +4077,165 @@ export class DatabasePickRepository implements PickRepository {
     return data ?? [];
   }
 
+  /**
+   * Saves a promotion decision: updates the pick, then inserts its history row.
+   *
+   * The two writes are not one transaction, so each is guarded by the pick's row
+   * version (Postgres `xmin`, which changes on every update; `updated_at` can
+   * collide). A pick that changed since it was read is never overwritten, and a
+   * failure throws PromotionPersistenceError saying what state the pick is in.
+   */
   async persistPromotionDecision(
     input: PromotionDecisionPersistenceInput,
   ): Promise<PromotionPersistenceResult> {
-    const existingPick = await this.findPickById(input.pickId);
-    if (!existingPick) {
-      throw new Error(
+    const read = await settleQuery<VersionedPick[]>(() =>
+      this.client.from('picks').select('*,xmin').eq('id', input.pickId),
+    );
+    if (read.error) {
+      throw new PromotionPersistenceError(
+        `Failed to persist promotion state: could not read pick: ${read.error.message}`,
+        { stage: 'pick_read', recovery: 'unchanged', causeCode: read.error.code },
+      );
+    }
+    const existing = read.data?.[0];
+    if (!existing) {
+      throw new PromotionPersistenceError(
         `Failed to persist promotion state: pick not found (${input.pickId})`,
+        { stage: 'pick_read', recovery: 'unchanged' },
       );
     }
-
-    const mergedMetadata = {
-      ...asJsonObjectRecord(existingPick.metadata),
-      ...(input.metadataPatch ?? {}),
-    };
-
-    const { data: pick, error: pickError } = await this.client
-      .from('picks')
-      .update({
-        approval_status: input.approvalStatus,
-        promotion_status: input.promotionStatus,
-        promotion_target: input.promotionTarget ?? null,
-        promotion_score: input.promotionScore ?? null,
-        promotion_reason: input.promotionReason ?? null,
-        promotion_version: input.promotionVersion,
-        promotion_decided_at: input.promotionDecidedAt,
-        promotion_decided_by: input.promotionDecidedBy,
-        metadata: toJsonObject(mergedMetadata),
-      })
-      .eq('id', input.pickId)
-      .select()
-      .single();
-
-    if (pickError || !pick) {
-      throw new Error(
-        `Failed to persist promotion state: ${pickError?.message ?? 'unknown error'}`,
-      );
+    // No caller changes approval through a promotion decision. A difference means
+    // approval moved after the decision was made, and writing would revert it.
+    if (existing.approval_status !== input.approvalStatus) {
+      throw promotionConflict(input.pickId);
+    }
+    // The caller decided on an earlier read; any write since then (board,
+    // status, metadata) makes that decision stale. The update below is held to
+    // the version read here, so together the two checks leave no gap.
+    if (input.expectedPick && !isSamePickRow(existing, input.expectedPick)) {
+      throw promotionConflict(input.pickId);
     }
 
-    const { data: history, error: historyError } = await this.client
-      .from('pick_promotion_history')
-      .insert({
-        pick_id: input.pickId,
-        target: input.target,
-        status: input.promotionStatus,
-        score: input.promotionScore ?? null,
-        reason: input.promotionReason ?? null,
-        version: input.promotionVersion,
-        decided_at: input.promotionDecidedAt,
-        decided_by: input.promotionDecidedBy,
-        override_action: input.overrideAction ?? null,
-        payload: toJsonObject(input.payload),
-      })
-      .select()
-      .single();
-
-    if (historyError || !history) {
-      // Compensating rollback: undo the picks update to prevent state-without-history.
-      // The UPDATE and INSERT are sequential non-atomic calls, so on INSERT failure we
-      // must reset promotion fields so the pick can be re-evaluated cleanly on retry.
-      await this.client
+    // PostgREST returns xmin from an update only when columns are named explicitly.
+    const columns = Object.keys(existing).join(',');
+    const update = await settleQuery<VersionedPick[]>(() =>
+      this.client
         .from('picks')
         .update({
-          metadata: existingPick.metadata,
-          promotion_status: null,
-          promotion_target: null,
-          promotion_score: null,
-          promotion_reason: null,
-          promotion_version: null,
-          promotion_decided_at: null,
-          promotion_decided_by: null,
+          approval_status: input.approvalStatus,
+          promotion_status: input.promotionStatus,
+          promotion_target: input.promotionTarget ?? null,
+          promotion_score: input.promotionScore ?? null,
+          promotion_reason: input.promotionReason ?? null,
+          promotion_version: input.promotionVersion,
+          promotion_decided_at: input.promotionDecidedAt,
+          promotion_decided_by: input.promotionDecidedBy,
+          metadata: toJsonObject({
+            ...asJsonObjectRecord(existing.metadata),
+            ...(input.metadataPatch ?? {}),
+          }),
         })
-        .eq('id', input.pickId);
-      throw new Error(
-        `Failed to persist promotion history: ${historyError?.message ?? 'unknown error'}`,
+        .eq('id', input.pickId)
+        .eq('xmin', existing.xmin)
+        .select(columns),
+    );
+    if (update.error || !update.data) {
+      const rejected = isDefiniteRejection(update.error);
+      throw new PromotionPersistenceError(
+        `Failed to persist promotion state: ${update.error?.message ?? 'no reply'}`,
+        {
+          stage: 'pick_update',
+          recovery: rejected ? 'unchanged' : 'unknown',
+          causeCode: update.error?.code,
+        },
+      );
+    }
+    const updated = update.data[0];
+    if (!updated) {
+      throw promotionConflict(input.pickId);
+    }
+    const { xmin: updatedVersion, ...pick } = updated;
+
+    // The ID is chosen here so that a lost reply can be looked up.
+    const historyId = crypto.randomUUID();
+    const row = {
+      id: historyId,
+      pick_id: input.pickId,
+      target: input.target,
+      status: input.promotionStatus,
+      score: input.promotionScore ?? null,
+      reason: input.promotionReason ?? null,
+      version: input.promotionVersion,
+      decided_at: input.promotionDecidedAt,
+      decided_by: input.promotionDecidedBy,
+      override_action: input.overrideAction ?? null,
+      payload: toJsonObject(input.payload),
+    };
+    const insert = await settleQuery<PromotionHistoryRecord[]>(() =>
+      this.client.from('pick_promotion_history').insert(row).select(),
+    );
+    const inserted = insert.data?.[0];
+    if (!insert.error && inserted) {
+      return { pick, history: inserted };
+    }
+
+    const insertFailure = `Failed to persist promotion history: ${insert.error?.message ?? 'no reply'}`;
+    // A duplicate of an ID generated a moment ago can only be our own row.
+    if (!isDefiniteRejection(insert.error) || insert.error?.code === '23505') {
+      const lookup = await settleQuery<PromotionHistoryRecord[]>(() =>
+        this.client.from('pick_promotion_history').select('*').eq('id', historyId),
+      );
+      const found = lookup.data?.[0];
+      if (!lookup.error && found && isSamePromotionHistory(found, row)) {
+        return { pick, history: found };
+      }
+      // A missing row may still commit later, so the pick is left as it is.
+      throw new PromotionPersistenceError(
+        `${insertFailure}; the history write could not be confirmed` +
+          (lookup.error ? ` (lookup failed: ${lookup.error.message})` : ''),
+        { stage: 'history_insert', recovery: 'unknown', causeCode: insert.error?.code },
       );
     }
 
-    return {
-      pick,
-      history,
-    };
+    // The database refused the history row: put back exactly what was replaced,
+    // unless something else has changed the pick since our update.
+    const undo = await settleQuery<Array<{ id: string }>>(() =>
+      this.client
+        .from('picks')
+        .update({
+          approval_status: existing.approval_status,
+          promotion_status: existing.promotion_status,
+          promotion_target: existing.promotion_target,
+          promotion_score: existing.promotion_score,
+          promotion_reason: existing.promotion_reason,
+          promotion_version: existing.promotion_version,
+          promotion_decided_at: existing.promotion_decided_at,
+          promotion_decided_by: existing.promotion_decided_by,
+          metadata: existing.metadata,
+        })
+        .eq('id', input.pickId)
+        .eq('xmin', updatedVersion)
+        .select('id'),
+    );
+    if (!undo.error && undo.data?.length === 1) {
+      throw new PromotionPersistenceError(insertFailure, {
+        stage: 'history_insert',
+        recovery: 'restored',
+        causeCode: insert.error?.code,
+      });
+    }
+    const changedSince = !undo.error && undo.data?.length === 0;
+    throw new PromotionPersistenceError(
+      `${insertFailure}; the pick was not restored: ${
+        changedSince ? 'it changed after this attempt' : (undo.error?.message ?? 'no reply')
+      }`,
+      {
+        stage: 'history_insert',
+        recovery: changedSince || isDefiniteRejection(undo.error) ? 'not_restored' : 'unknown',
+        causeCode: insert.error?.code,
+        undoCauseCode: undo.error?.code,
+      },
+    );
   }
 
   async insertPromotionHistoryRow(

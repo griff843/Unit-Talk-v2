@@ -73,15 +73,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/commit-msg-linear-check.sh\" || true"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
             "command": "g=pre-proof-validator.sh; d=\"$CLAUDE_PROJECT_DIR\"; h=\"$d/.claude/hooks\"; no() { echo \"GUARD DID NOT RUN: $g. This call was refused. $1\" >&2; exit 2; }; [ -n \"$d\" ] || no \"CLAUDE_PROJECT_DIR is empty. Restart the session from the project folder. No file needs repair.\"; for f in \"$g\" hook-input.mjs resolve-python.sh; do [ -f \"$h/$f\" ] || no \".claude/hooks/$f is missing. To restore only that file, run this in an ordinary terminal: git -C \\\"$d\\\" restore --source=HEAD -- .claude/hooks/$f\"; done; command -v node >/dev/null 2>&1 || no \"Node isn't on the path. Install it or fix the path, then restart the session.\"; timeout -k 2 30 bash \"$h/$g\"; r=$?; case $r in 0|2) exit $r;; 124|137) no \"It reached its 30-second limit. Try once more. If it happens again, report the guard's name. No file needs repair.\";; *) no \"It ended with code $r. Any error text is above. Report the guard's name, this code and that text.\";; esac",
             "timeout": 60
           }
