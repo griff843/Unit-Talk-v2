@@ -184,7 +184,7 @@ After each cycle, re-run `pnpm ops:execution-state`. If the next recommended exe
 Wait and re-check. Once a slot opens, resume.
 
 **PM gate — pause the lane, not the loop:**
-If `/dispatch-board` surfaces a T1 plan gate, a T1 merge gate, or any PM-visible gate (see the T2 risk-class matrix in `/dispatch-board`), `/loop-dispatch` surfaces it to PM identically and records `pm_gates_surfaced`. Never bypass, skip, or auto-approve a PM gate.
+If `/dispatch-board` surfaces an owner gate (see the Gate matrix in `/dispatch-board`), `/loop-dispatch` surfaces it to PM identically and records `pm_gates_surfaced`. Never bypass, skip, or auto-approve a PM gate.
 
 The gate pauses **only the gated lane** — it does not halt the loop — *unless* the gated lane holds a singleton / file-scope / runtime / migration / data-canonical lock or the merge mutex, in which case lanes it conflicts with also wait. Safe, unrelated lanes (docs/spec, hygiene, read-only monitor) continue to dispatch and close in the same and subsequent cycles. The gated lane sits in `awaiting PM` accounting until PM responds; the loop resumes full dispatch for it once a verdict lands and cycles remain.
 
@@ -355,7 +355,7 @@ When invoked as `/loop-dispatch --dry-run`:
 - **Substrate guard runs first.** `pnpm ops:substrate-guard --check-linear` gates Phase 0 and every cycle start, exactly as `/dispatch` runs it before a single lane. A `hard_fail` halts the loop.
 - **Harvest Codex returns before new dispatch.** Each cycle runs `/dispatch-board --check-codex` before `/dispatch-board`, because Codex lanes close only on the `--check-codex` re-entry. Dispatching Codex without harvesting is the bug that makes a working board look stalled.
 - **Progress is a vector, not a merge count.** STALL only when the whole progress vector is zero for two consecutive cycles. A cycle that harvested a Codex return, opened a PR, surfaced a PM gate, or reconciled drift made progress — never STALL it on `prs_merged = 0`.
-- **Never bypass a PM gate.** Surface T1 plan/merge gates and any PM-visible gate (per the `/dispatch-board` T2 risk-class matrix). A PM gate pauses **only the gated lane** unless it holds a singleton / file-scope / runtime / migration / data-canonical lock or the merge mutex; safe unrelated lanes keep moving.
+- **Never bypass a PM gate.** Surface every owner gate (per the `/dispatch-board` Gate matrix). A PM gate pauses **only the gated lane** unless it holds a singleton / file-scope / runtime / migration / data-canonical lock or the merge mutex; safe unrelated lanes keep moving.
 - **Loop-level Done is asserted, not assumed.** Before exit, every touched issue must land in exactly one terminal-or-running bucket (Done / awaiting-PM / blocked / external-gated / executing) and pass active-lane truth. `merged-but-not-closed` or unaccounted-for issues mean the loop is not Done — repair before reporting.
 - **Active-lane truth is strict.** Report a lane as *executing* only with Linear `In *` AND manifest AND lease AND worktree AND branch AND fresh heartbeat. Anything weaker is staged / diagnosed / drifted — a finding, not a running lane.
 - **Hard limit: 5 cycles per invocation (default).** `--cycles N` overrides up to 10. This is a hard cap — no exceptions. Autonomous amplification of drift is worse than manual execution.

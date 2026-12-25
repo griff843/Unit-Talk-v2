@@ -187,7 +187,7 @@ function validateT1Verdicts(verdicts, ctx) {
     .map((v) => v.parsed.bounce)
     .filter((n) => Number.isInteger(n) && n >= 1);
   const bounceState = declaredBounces.length > 0 ? Math.max(...declaredBounces) : 0;
-  if (bounceState >= 3) {
+  if (bounceState >= BOUNCE_LIMIT) {
     push(
       `Bounce limit exceeded (PM declared Bounce: ${bounceState}). Issue should be moved to Failed for PM triage.`,
     );
@@ -197,6 +197,7 @@ function validateT1Verdicts(verdicts, ctx) {
 }
 
 const STALE_HEAD = 'stale_head';
+const BOUNCE_LIMIT = 3;
 
 // ── WORK-2026122516: independent review ─────────────────────────────────────
 
@@ -233,7 +234,36 @@ function parseIndependentReview(body) {
 /** Documentation, tests and lane records: what a T3 change may merge without a review. */
 function isReviewExemptPath(filePath) {
   const p = String(filePath).replaceAll('\\', '/');
-  return p.startsWith('docs/') || p.startsWith('.ops/') || /\.test\.(?:ts|tsx|mjs|cjs)$/.test(p);
+  return (
+    // Prose only: other files under docs/ are read by checks.
+    /^(?:docs|\.ops)\/.*\.md$/.test(p) ||
+    /^(?:docs\/06_status\/(?:lanes|proof)|\.ops\/sync)\//.test(p) ||
+    /\.test\.(?:ts|tsx|mjs|cjs)$/.test(p)
+  );
+}
+
+/**
+ * The latest decision of one kind among authorized comments: `parsed`, or
+ * `malformed: true` when a newer comment opens like that decision but does not
+ * parse. A refusal with a typo must never leave an older approval standing.
+ */
+function latestDecision(comments, marker, parse) {
+  const opensLikeOne = new RegExp(`^${marker.replace('_', '[_ -]?')}\\b`, 'i');
+  let latest = null;
+  for (const comment of comments) {
+    const parsed = parse(comment.body);
+    if (parsed) {
+      latest = { comment, parsed, malformed: false };
+      continue;
+    }
+    const firstLine = String(comment.body ?? '')
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*(?:```|~~~)/.test(line))
+      .map((line) => line.replace(/^[^A-Za-z]+/, ''))
+      .find(Boolean);
+    if (firstLine && opensLikeOne.test(firstLine)) latest = { comment, parsed: null, malformed: true };
+  }
+  return latest;
 }
 
 /**
@@ -246,8 +276,9 @@ function isReviewExemptPath(filePath) {
  *
  * @param {object} ctx
  *   issueId, tier, prNumber, headSha, authorizedReviewers
- *   changedFiles   string[] (old and new names of renames) or null when the
- *                  list could not be read in full
+ *   p0Required     true when the lane manifest puts this work under the P0 protocol
+ *   changedFiles   GitHub's file entries ({ filename, previous_filename, patch })
+ *                  or null when the list could not be read in full
  *   commitMessages string[] or null when the list could not be read in full
  *   comments       [{ user, userType, body, createdAt, updatedAt }], oldest first
  * @returns {{ satisfied: boolean, ownerRequired: boolean, basis: string|null,
@@ -263,6 +294,7 @@ function evaluateIndependentReview(ctx) {
       { ownerRequired: true },
     );
   }
+  const changedPaths = ctx.changedFiles.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
   const reserved = findOwnerReservedPaths(ctx.changedFiles);
   if (reserved.length > 0) {
     return refuse(
@@ -271,23 +303,34 @@ function evaluateIndependentReview(ctx) {
     );
   }
 
+  if (ctx.p0Required) {
+    return refuse(['P0 work always needs the owner\'s approval.'], { ownerRequired: true });
+  }
+
   const authorized = ctx.comments.filter(
     (c) => c.userType !== 'Bot' && ctx.authorizedReviewers.has(c.user),
   );
-  const verdicts = authorized.map((c) => parseVerdict(c.body)).filter(Boolean);
-  if (verdicts.at(-1)?.verdict === 'CHANGES_REQUIRED') {
+  const ownerVerdict = latestDecision(authorized, 'PM_VERDICT', parseVerdict);
+  if (ownerVerdict && (ownerVerdict.malformed || ownerVerdict.parsed.verdict === 'CHANGES_REQUIRED')) {
     return refuse(
-      ['The latest PM verdict is CHANGES_REQUIRED. Only a newer PM verdict clears it, not a review.'],
+      [
+        `The latest PM verdict ${ownerVerdict.malformed ? 'could not be read' : 'is CHANGES_REQUIRED'}. ` +
+          'Only a newer PM verdict clears it, not a review.',
+      ],
       { ownerRequired: true },
     );
   }
+  const bounces = authorized.map((c) => parseVerdict(c.body)?.bounce ?? 0);
+  if (Math.max(0, ...bounces) >= BOUNCE_LIMIT) {
+    return refuse(['The PM\'s bounce limit was reached on this PR. A review cannot clear it.'], { ownerRequired: true });
+  }
 
-  const reviews = authorized
-    .map((c) => ({ comment: c, parsed: parseIndependentReview(c.body) }))
-    .filter((r) => r.parsed !== null);
-  const latest = reviews.at(-1);
+  const latest = latestDecision(authorized, 'INDEPENDENT_REVIEW', parseIndependentReview);
+  if (latest?.malformed) {
+    return refuse(['The latest independent review does not follow independent-review/v1. Post a valid one.']);
+  }
   if (!latest) {
-    if (ctx.tier === 'T3' && ctx.changedFiles.every(isReviewExemptPath)) {
+    if (ctx.tier === 'T3' && changedPaths.every(isReviewExemptPath)) {
       return { satisfied: true, ownerRequired: false, basis: 't3_docs_or_tests', reserved, errors: [] };
     }
     return refuse(['No independent-review/v1 comment was found on this PR.']);
@@ -315,14 +358,17 @@ function evaluateIndependentReview(ctx) {
   if (reviewer && reviewer === executor) push('the reviewer is the session that did the work.');
   if (!Array.isArray(ctx.commitMessages) || ctx.commitMessages.length === 0) {
     push('the PR\'s commits could not be read in full, so its authors are unknown.');
-  } else if (SESSION_RE.test(reviewer)) {
-    const wrote = ctx.commitMessages.some((message) =>
-      String(message).split(/\r?\n/).some(
-        (line) => /^(?:Claude|Codex)-Session:/i.test(line.trim()) &&
-          line.slice(line.indexOf(':') + 1).trim() === reviewer,
-      ),
-    );
-    if (wrote) push('the reviewer\'s session wrote a commit in this PR.');
+  } else {
+    // The executor must own up to the commits, or "someone else" means nothing.
+    const mentions = (session) => {
+      const id = session.replace(/^.*\//, '').replace(/^codex:/, '');
+      const word = new RegExp(`(?<![A-Za-z0-9_-])${id.replace(/[.]/g, '\\.')}(?![A-Za-z0-9_-])`);
+      return ctx.commitMessages.some((message) => word.test(String(message)));
+    };
+    if (SESSION_RE.test(executor) && !mentions(executor)) {
+      push('"Executor-Session:" is not named in any commit of this PR.');
+    }
+    if (SESSION_RE.test(reviewer) && mentions(reviewer)) push('the reviewer\'s session wrote a commit in this PR.');
   }
   return errors.length > 0
     ? refuse(errors)
@@ -340,14 +386,80 @@ function hasOwnerReviewApproval(reviews, ctx) {
     if (r.user?.type === 'Bot' || !ctx.authorizedReviewers.has(r.user?.login)) continue;
     if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) latest.set(r.user.login, r);
   }
-  const decisive = [...latest.values()];
+  const decisive = [...latest.values()].filter((r) => r.state !== 'DISMISSED');
   return (
     decisive.some((r) => r.state === 'APPROVED' && r.commit_id === ctx.headSha) &&
     decisive.every((r) => r.state === 'APPROVED')
   );
 }
 
+/**
+ * The one merge decision, shared by merge-gate.yml, the merge wrapper and
+ * truth-check. Takes GitHub's raw answers so that no caller can prepare them
+ * differently.
+ *
+ * T1 without a review is returned unsatisfied: its owner path (label, verdict,
+ * carry-forward) belongs to the callers that already implement it.
+ *
+ * @param {object} ctx
+ *   issueId, tier, prNumber, headSha, p0Required, authorizedReviewers
+ *   pull      { base: { ref }, changed_files, commits }
+ *   files, commits, comments, reviews   GitHub's complete lists, oldest first
+ */
+function evaluateMergeApproval(ctx) {
+  if (ctx.pull.base?.ref !== 'main') {
+    return {
+      satisfied: false,
+      ownerRequired: true,
+      basis: null,
+      reserved: [],
+      errors: [`This PR targets "${ctx.pull.base?.ref}", not main, so what it would merge cannot be judged.`],
+    };
+  }
+  const comments = ctx.comments.map((c) => ({
+    user: c.user?.login, userType: c.user?.type, body: c.body, createdAt: c.created_at, updatedAt: c.updated_at,
+  }));
+  // GitHub cuts long lists short without saying so. A list whose length is not
+  // the PR's own count is treated as unreadable.
+  const review = evaluateIndependentReview({
+    issueId: ctx.issueId,
+    tier: ctx.tier,
+    prNumber: ctx.prNumber,
+    headSha: ctx.headSha,
+    p0Required: ctx.p0Required,
+    authorizedReviewers: ctx.authorizedReviewers,
+    comments,
+    changedFiles: ctx.files.length === ctx.pull.changed_files ? ctx.files : null,
+    commitMessages: ctx.commits.length === ctx.pull.commits ? ctx.commits.map((c) => c.commit.message) : null,
+  });
+  const ownerReviews = ctx.reviews.filter(
+    (r) => r.user?.type !== 'Bot' && ctx.authorizedReviewers.has(r.user?.login) &&
+      ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state),
+  );
+  if (ownerReviews.at(-1)?.state === 'CHANGES_REQUESTED') {
+    return {
+      ...review, satisfied: false, ownerRequired: true, basis: null,
+      errors: [...review.errors, 'The owner requested changes in a GitHub review that is still open.'],
+    };
+  }
+  if (review.satisfied || ctx.tier === 'T1') return review;
+
+  const verdicts = comments
+    .map((c) => ({ ...c, parsed: parseVerdict(c.body) }))
+    .filter((v) => v.parsed !== null);
+  const verdictErrors = validateT1Verdicts(verdicts, ctx);
+  const authorized = comments.filter((c) => c.userType !== 'Bot' && ctx.authorizedReviewers.has(c.user));
+  const latest = latestDecision(authorized, 'PM_VERDICT', parseVerdict);
+  const approvedByVerdict = verdictErrors.length === 0 && !latest?.malformed;
+  const refused = latest?.malformed || latest?.parsed?.verdict === 'CHANGES_REQUIRED';
+  if (approvedByVerdict || (!refused && hasOwnerReviewApproval(ctx.reviews, ctx))) {
+    return { ...review, satisfied: true, basis: 'owner_approval', errors: [] };
+  }
+  return { ...review, errors: [...review.errors, ...verdictErrors.map((e) => `Owner approval: ${e}`)] };
+}
+
 module.exports = {
+  evaluateMergeApproval,
   parseVerdict,
   validateT1Verdicts,
   STALE_HEAD,

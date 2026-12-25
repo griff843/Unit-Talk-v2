@@ -100,8 +100,8 @@ Exit 0 = bundle conforms to v1 schema. Any other exit = stop and regenerate.
 
 If verdict is `READY FOR T1 CLOSE`:
 1. Attach bundle path to PR body
-2. Surface T1 merge gate (PM_VERDICT required) — see `/dispatch-board` Phase 5 or `/verification`
-3. After PM approval + merge: `ops:lane-close <UTV2-###>` (wraps `ops:truth-check`)
+2. Get the independent review, or surface the owner merge gate if a reserved path is touched — see `/dispatch-board` Phase 5 or `/verification`
+3. After the merge: `ops:lane-close <UTV2-###>` (wraps `ops:truth-check`)
 
 ---
 

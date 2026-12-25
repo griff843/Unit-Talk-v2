@@ -329,6 +329,7 @@ test('WORK-2026100801: Merge Gate publishes natively and its PR-controlled defin
     'opened',
     'synchronize',
     'reopened',
+      'edited',
     'labeled',
     'unlabeled',
     'ready_for_review',
@@ -2015,6 +2016,8 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     labels?: string[];
     files?: string[];
     reportedFiles?: number;
+    base?: string;
+    p0?: boolean;
     reviews?: Array<Record<string, unknown>>;
   } = {}) {
     const tier = options.tier ?? 'T1';
@@ -2030,7 +2033,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
       addCodeBlock(value: string) { summaries.push(value); return this; },
       async write() { return this; },
     };
-    const manifest = Buffer.from(JSON.stringify({ issue_id: issueId, tier })).toString('base64');
+    const manifest = Buffer.from(JSON.stringify({ issue_id: issueId, tier, p0_protocol: { required: options.p0 === true } })).toString('base64');
     const collectorStdout = typeof options.collector === 'string'
       ? options.collector
       : JSON.stringify(options.collector ?? validCollector);
@@ -2072,7 +2075,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
             commits: 1,
             title: `feat(ops): ${issueId} harden workflow safety`,
             head: { sha: headSha, ref: 'codex/work-2026100801-workflow-safety' },
-            base: { sha: '4'.repeat(40) },
+            base: { sha: '4'.repeat(40), ref: options.base ?? 'main' },
           },
         },
       },
@@ -2188,6 +2191,16 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     { name: 'self review', pass: false, tier: 'T2', comments: [review({ 'Reviewer-Session': executorSession })] },
     { name: 'edited review', pass: false, tier: 'T2', comments: [review({}, { updated: '2026-10-08T13:00:00Z' })] },
     { name: 'outsider review', pass: false, tier: 'T2', comments: [review({}, { login: 'outsider' })] },
+    { name: 'retargeted', pass: false, tier: 'T2', comments: [review()], base: 'claude/other' },
+    { name: 'T1 owner approved, retargeted', pass: false, tier: 'T1', comments: [headVerdict], base: 'claude/other' },
+    { name: 'P0 reviewed', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [review()], p0: true },
+    {
+      name: 'owner GitHub changes requested',
+      pass: false,
+      tier: 'T2',
+      comments: [review()],
+      reviews: [{ ...githubReview('griff843'), state: 'CHANGES_REQUESTED' }],
+    },
     { name: 'governance pause', pass: false, tier: 'T2', labels: ['tier:T2', 'governance:pause'], comments: [review()] },
   ] as const) {
     const { name, pass, ...options } = fixture;

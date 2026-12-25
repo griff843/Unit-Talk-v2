@@ -411,7 +411,7 @@ Next: merge T3 PR, then review Codex returns
 
 ## Rules
 
-- **Never dispatch T1 without PM confirmation.** T1 changes require plan approval before execution.
+- **Never dispatch T1 without a recorded plan.** The plan goes in the work order and needs no approval.
 - **Executor limits are config-backed.** Use `docs/governance/CONCURRENCY_CONFIG.json` through `ops:execution-state` and `ops:lane-maximizer`; do not self-authorize lane expansion or duplicate numeric caps in prose.
 - **Singleton and forbidden-combination rules are config-backed.** Runtime, migration, modeling, and data/canonical lanes remain singleton per the live governor model.
 - **Never start a lane if file scope overlaps with an active lane.** Check manifests first.

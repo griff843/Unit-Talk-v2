@@ -30,7 +30,7 @@ import {
   evaluateCloseEligibilityPreflight,
   finalizeWithManifest,
   evaluateTerminalLeaseInvariant,
-  fetchAndEvaluateIndependentReview,
+  fetchAndEvaluateMergeApproval,
   evaluateT1LiveDbPreconditionDeferral,
   T1_DEFERRAL_RECEIPT_CONTEXTS,
 } from './truth-check-lib.js';
@@ -3493,7 +3493,7 @@ test('WORK-2026092608: the proof paths lane-start declares satisfy P11 at T1 and
 
 // ── WORK-2026122516: L5 accepts an independent review for a T1 lane ─────────
 
-function reviewPages(overrides: { files?: string[]; changedFiles?: number; head?: string } = {}) {
+function reviewPages(overrides: { files?: string[]; changedFiles?: number; head?: string; base?: string } = {}) {
   const head = 'a'.repeat(40);
   const files = overrides.files ?? ['apps/api/src/a.ts'];
   const session = 'https://claude.ai/code/session_01';
@@ -3521,7 +3521,10 @@ function reviewPages(overrides: { files?: string[]; changedFiles?: number; head?
                 ].join('\n'),
               },
             ]
-          : {
+          : pathname.endsWith('/reviews')
+            ? []
+            : {
+              base: { ref: overrides.base ?? 'main' },
               changed_files: overrides.changedFiles ?? files.length,
               commits: 1,
               head: { sha: overrides.head ?? head },
@@ -3537,26 +3540,33 @@ const REVIEW_INPUT = {
   issueId: 'WORK-2026122516',
   tier: 'T1',
   headSha: 'a'.repeat(40),
+  p0Required: false,
   token: 'test-token',
 };
 
 test('WORK-2026122516: a merged T1 head with a passing independent review is accepted', async () => {
-  const decision = await fetchAndEvaluateIndependentReview(REVIEW_INPUT, reviewPages());
+  const decision = await fetchAndEvaluateMergeApproval(REVIEW_INPUT, reviewPages());
   assert.deepEqual(decision.errors, []);
   assert.equal(decision.satisfied, true);
 });
 
 test('WORK-2026122516: reserved paths, a short file list and a moved head are all refused', async () => {
-  const reserved = await fetchAndEvaluateIndependentReview(REVIEW_INPUT, reviewPages({ files: ['CLAUDE.md'] }));
+  const reserved = await fetchAndEvaluateMergeApproval(REVIEW_INPUT, reviewPages({ files: ['CLAUDE.md'] }));
   assert.equal(reserved.satisfied, false);
   assert.equal(reserved.ownerRequired, true);
 
-  const short = await fetchAndEvaluateIndependentReview(REVIEW_INPUT, reviewPages({ changedFiles: 400 }));
+  const short = await fetchAndEvaluateMergeApproval(REVIEW_INPUT, reviewPages({ changedFiles: 400 }));
   assert.equal(short.satisfied, false);
   assert.equal(short.ownerRequired, true);
 
+  const p0 = await fetchAndEvaluateMergeApproval({ ...REVIEW_INPUT, p0Required: true }, reviewPages());
+  assert.equal(p0.satisfied, false);
+
+  const retargeted = await fetchAndEvaluateMergeApproval(REVIEW_INPUT, reviewPages({ base: 'other' }));
+  assert.equal(retargeted.satisfied, false);
+
   await assert.rejects(
-    fetchAndEvaluateIndependentReview(REVIEW_INPUT, reviewPages({ head: 'b'.repeat(40) })),
+    fetchAndEvaluateMergeApproval(REVIEW_INPUT, reviewPages({ head: 'b'.repeat(40) })),
     /PR head is b+, not a+/,
   );
 });

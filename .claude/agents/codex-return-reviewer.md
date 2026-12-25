@@ -62,7 +62,7 @@ If pr-review-packet provides `tier_c_paths[]`: use it. Otherwise check manually 
 - `apps/worker/**`
 - `packages/db/src/database.types.ts`
 
-Any Tier C hit on a Codex lane = REJECT. Codex lanes require PM Tier C plan approval before touching these paths. If the task prompt did not include `"PM Tier C plan approval: Confirmed"`, escalate to PM before merge.
+Any Tier C hit on a Codex lane = REJECT. Codex lanes may touch these paths only when the task prompt names them. The owner is needed at merge only for a path in `scripts/ops/owner-reserved-paths.cjs`.
 
 ### Check 3: no new `any` casts
 

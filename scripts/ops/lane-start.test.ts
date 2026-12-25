@@ -816,6 +816,8 @@ test('singleton guard: only another active lane on the same singleton class refu
     { issue_id: 'WORK-2', singleton_paths: ['supabase/migrations/1_a.sql'] },
   );
 
+  assert.ok(findSingletonConflict(mine, ['pnpm-lock.yaml'], [held('WORK-1', 'package.json')]));
+
   // Different classes do not collide, and a lane never collides with itself.
   assert.equal(findSingletonConflict(mine, ['package.json'], [held('WORK-1', 'supabase/migrations/1_a.sql')]), null);
   assert.equal(findSingletonConflict(mine, ['package.json'], [held(mine, 'package.json')]), null);

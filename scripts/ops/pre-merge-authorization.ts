@@ -44,7 +44,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   evaluateRequiredChecksWithHeadFallback,
-  fetchAndEvaluateIndependentReview,
+  fetchAndEvaluateMergeApproval,
   fetchCommitChecks,
   fetchGitHubPullRequest,
   fetchGitHubPullRequestComments,
@@ -157,11 +157,11 @@ export interface PreMergeAuthorizationDeps {
   /** Lists the PR's changed file paths, for the phase-1 diff-scope constraint. */
   fetchChangedFiles?: (input: PreMergeAuthorizationInput) => Promise<string[]>;
   /**
-   * Decides from live GitHub evidence whether an independent review may stand
-   * in for the owner on this head (WORK-2026122516). Consulted for T1 only.
+   * Decides from live GitHub evidence, with this checkout's policy, whether the
+   * head may merge without a T1 owner verdict (WORK-2026122516).
    */
-  evaluateIndependentReview?: (
-    input: PreMergeAuthorizationInput & { issueId: string; tier: string; headSha: string },
+  evaluateMergeApproval?: (
+    input: PreMergeAuthorizationInput & { issueId: string; tier: string; headSha: string; p0Required: boolean },
   ) => Promise<IndependentReviewDecision>;
   /** Recomputes carry-forward from git/GitHub evidence; receipts are never inputs. */
   collectCarryForward?: (input: {
@@ -512,12 +512,9 @@ export function resolveTierFromManifest(manifest: { tier?: unknown } | null): Me
 }
 
 /**
- * Decides whether a schema-valid pm-verdict/v1 comment is REQUIRED.
- *
- * Per CLAUDE.md, only T1 requires a pm-verdict/v1 APPROVED comment; T2 is
- * satisfied by a GitHub review approval OR a verdict, and T3 by green CI plus a
- * valid executor result. "Merge Gate" is the ratified encoder of that per-tier
- * OR-logic, so re-requiring a verdict here double-gates T2/T3.
+ * Decides whether a T2/T3 merge may be judged without a pm-verdict/v1 comment.
+ * Relaxing only opens the way to the merge decision (WORK-2026122516), which
+ * must then be satisfied by an independent review or the owner's approval.
  *
  * Three independent conditions must ALL hold before the requirement relaxes:
  *
@@ -574,8 +571,8 @@ export interface PreMergeAuthorizationReceipt {
   pmVerdict: PmVerdictReceipt;
   /** Independently recomputed result; never populated from a posted receipt. */
   approvalCarryForward?: ApprovalCarryForwardReceipt;
-  /** Present when a T1 merge was evaluated without a valid owner verdict. */
-  independentReview?: IndependentReviewDecision;
+  /** Present when the merge was judged without a valid owner verdict comment. */
+  mergeApproval?: IndependentReviewDecision;
   /** Tier resolution and whether it required a pm-verdict. Diagnostic + auditable. */
   tier: TierReceipt;
   authorized: boolean;
@@ -684,7 +681,7 @@ export async function evaluatePreMergeAuthorization(
   const fetchBootstrapAuthorizations =
     deps.fetchBootstrapAuthorizations ?? defaultFetchBootstrapAuthorizations;
   const fetchChangedFiles = deps.fetchChangedFiles ?? defaultFetchChangedFiles;
-  const evaluateReview = deps.evaluateIndependentReview ?? fetchAndEvaluateIndependentReview;
+  const evaluateApproval = deps.evaluateMergeApproval ?? fetchAndEvaluateMergeApproval;
   const collectCarryForward =
     deps.collectCarryForward ??
     ((args: { prNumber: number; issueId: string }) => collectAndEvaluate(args));
@@ -749,13 +746,14 @@ export async function evaluatePreMergeAuthorization(
   // the mutable PR label. Any failure to read it leaves manifestTier null,
   // which fails closed to requiring a verdict.
   let manifestTier: MergeAuthorityTier | null = null;
+  let p0Required = false;
   let tierSource: TierReceipt['source'] = 'unresolved';
   const issueId = headRef ? issueIdFromHeadRef(headRef) : null;
   if (issueId) {
     try {
-      manifestTier = resolveTierFromManifest(
-        await fetchLaneManifestAtHead({ ...input, issueId, headSha }),
-      );
+      const manifest = await fetchLaneManifestAtHead({ ...input, issueId, headSha });
+      manifestTier = resolveTierFromManifest(manifest);
+      p0Required = (manifest as { p0_protocol?: { required?: unknown } } | null)?.p0_protocol?.required === true;
     } catch {
       manifestTier = null;
     }
@@ -796,30 +794,24 @@ export async function evaluatePreMergeAuthorization(
   }
 
   const mergeGateGreenOnHead = isMergeGateGreenOnHead(receiptChecks);
-  let verdictRequired = pmVerdictRequiredForTier({
-    manifestTier,
-    labelTier,
-    mergeGateGreenOnHead,
-  });
-  // WORK-2026122516: a T1 change that touches no owner-reserved path may merge
-  // on an independent review. The review is re-evaluated here, not inferred
-  // from a green Merge Gate, and the gate must be green on this head as well.
-  let independentReview: IndependentReviewDecision | undefined;
-  if (
-    manifestTier === 'T1' &&
-    labelTier === 'T1' &&
-    issueId &&
-    mergeGateGreenOnHead &&
-    !pmVerdict.valid
-  ) {
+  // WORK-2026122516: a green Merge Gate alone never authorizes, at any tier. A
+  // PR controls its own copy of merge-gate.yml, so the decision is made again
+  // here from this checkout's policy and live GitHub evidence.
+  let verdictRequired = true;
+  let mergeApproval: IndependentReviewDecision | undefined;
+  const mayStandIn =
+    manifestTier === 'T1'
+      ? labelTier === 'T1' && mergeGateGreenOnHead
+      : !pmVerdictRequiredForTier({ manifestTier, labelTier, mergeGateGreenOnHead });
+  if (manifestTier && issueId && mayStandIn && !pmVerdict.valid) {
     try {
-      independentReview = await evaluateReview({ ...input, issueId, tier: manifestTier, headSha });
+      mergeApproval = await evaluateApproval({ ...input, issueId, tier: manifestTier, headSha, p0Required });
     } catch (error) {
       reasons.push(
-        `independent review could not be evaluated: ${error instanceof Error ? error.message : String(error)}`,
+        `merge approval could not be evaluated: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    if (independentReview?.satisfied) verdictRequired = false;
+    if (mergeApproval?.satisfied) verdictRequired = false;
   }
   const tierReceipt: TierReceipt = {
     resolved: manifestTier,
@@ -974,7 +966,7 @@ export async function evaluatePreMergeAuthorization(
   if (verdictErrors.length > 0 && verdictRequired && !approvalCarryForward?.valid) {
     reasons.push(...verdictErrors);
     if (approvalCarryForward?.reason) reasons.push(approvalCarryForward.reason);
-    if (independentReview) reasons.push(...independentReview.errors);
+    if (mergeApproval) reasons.push(...mergeApproval.errors);
   }
 
   const authorized =
@@ -987,7 +979,7 @@ export async function evaluatePreMergeAuthorization(
     requiredChecks: receiptChecks,
     pmVerdict,
     ...(approvalCarryForward ? { approvalCarryForward } : {}),
-    ...(independentReview ? { independentReview } : {}),
+    ...(mergeApproval ? { mergeApproval } : {}),
     tier: tierReceipt,
     authorized,
     ...(reasons.length > 0 ? { reason: reasons.join(' | ') } : {}),

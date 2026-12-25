@@ -216,6 +216,8 @@ export function isSingletonPath(filePath: string): boolean {
 /** The singleton rule a path falls under: its prefix, or the file itself. */
 function singletonClass(filePath: string): string | null {
   const normalized = filePath.replaceAll('\\', '/').replace(/^\.\//, '');
+  // Two dependency changes collide whichever of these files each one names.
+  if (['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'].includes(normalized)) return 'package.json';
   if (SINGLETON_ONLY_FILES.has(normalized)) return normalized;
   return SINGLETON_ONLY_PREFIXES.find((prefix) => normalized.startsWith(prefix)) ?? null;
 }

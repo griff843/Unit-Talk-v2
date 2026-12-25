@@ -26,8 +26,9 @@ The goal is to move from "ask PM every step" to "act within written bounds; esca
 1. every production deployment;
 2. every change to the production database, and deleting real data;
 3. spending money, and secrets;
-4. anything members see. Merging puts nothing in front of members, so this approval is given at the deployment. The deployment request must list every member-visible change since the last one. The switches that allow posting, and prices and membership contents, are approved at merge as well;
-5. changes to these rules, to the merge gate, and to automation that runs with production credentials.
+4. anything members see. A merge does not deploy, so this approval is given at the deployment. The deployment request must list every member-visible change since the last one. The switches that allow posting, and prices and membership contents, are approved at merge as well;
+5. changes to these rules, to the merge gate, and to automation that runs with production credentials, including what it installs (`package.json` other than its test scripts, and the lockfile). That automation runs from `main`, so a merge there takes effect without a deployment;
+6. any merge of work under the P0 protocol.
 
 **The owner is not asked about:**
 
@@ -36,7 +37,7 @@ The goal is to move from "ask PM every step" to "act within written bounds; esca
 - cleaning up test data in staging or a disposable database. Confirm that the target is not production first, and record what was removed;
 - merging a change that passes its required checks and a separate review, and touches no owner-reserved path.
 
-**How a merge is decided.** `scripts/ops/owner-reserved-paths.cjs` lists the reserved paths and `.github/workflows/merge-gate.yml` enforces them, from the PR's base commit. A PR that touches one needs the owner's own approval of the exact head. Any other PR needs a passing `independent-review/v1` comment on the exact head (`docs/05_operations/schemas/independent-review-v1.md`). A T3 PR that changes only documentation or tests needs neither. Tiers still set the tests and proof a change must carry; they no longer decide who approves it.
+**How a merge is decided.** `scripts/ops/owner-reserved-paths.cjs` lists the reserved paths `.github/workflows/merge-gate.yml` enforces them, and `ops:merge-wrapper` decides again from `main` before it merges. A PR that touches one needs the owner's own approval of the exact head. Any other PR needs a passing `independent-review/v1` comment on the exact head (`docs/05_operations/schemas/independent-review-v1.md`). A T3 PR that changes only documentation or tests needs neither. Tiers still set the tests and proof a change must carry; they no longer decide who approves it.
 
 **Judgement still applies.** The path list cannot see intent. If a change does something on the owner's list from a path that is not listed, it needs the owner, and the reviewer must return CHANGES_REQUIRED until it has that. Examples: a new delivery target, or a script that edits production rows. Real ambiguity about what the owner wants is still a question for the owner.
 
@@ -74,7 +75,7 @@ All execution falls into one of three tiers. The tier is determined by the task'
 
 ### Tier A — Autonomous
 
-The orchestrator may plan, dispatch, review, merge, and update Linear state without PM confirmation. PM is notified via the post-merge report but is not in the decision loop.
+The orchestrator may plan, dispatch, merge and update Linear state without PM confirmation, once the merge gate is satisfied. PM is notified via the post-merge report but is not in the decision loop.
 
 **Eligible work:**
 - Any PR that touches **only** files under:
@@ -91,7 +92,7 @@ The orchestrator may plan, dispatch, review, merge, and update Linear state with
 - Dispatching Codex CLI lanes for work already classified as Tier A or Tier B by this policy
 - Running `pnpm type-check`, `pnpm test`, `pnpm test:db`, `pnpm lint`, `pnpm build` — any verification that does not mutate state
 
-**Merge policy:** Tier A PRs may be merged by the orchestrator on green CI without PM pre-approval. The orchestrator must still open a PR, wait for CI, and only merge on green.
+**Merge policy:** as in "When the owner is asked". Several of these paths are owner-reserved, and only a T3 change to documentation or tests merges on green CI alone.
 
 **Required post-merge actions:**
 - Report merge SHA to PM in the next message

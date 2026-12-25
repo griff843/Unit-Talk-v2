@@ -35,7 +35,7 @@ on:
     # tier label / lane manifest / PM verdict exists yet (see the "Tier
     # validation failed" and per-tier branches below), which is exactly the
     # BLOCKED status a truly fresh PR should show.
-    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
   pull_request_review:
     types: [submitted, edited, dismissed]
 
@@ -115,7 +115,7 @@ jobs:
             // UTV2-1543: T1 pm-verdict/v1 parsing + PR/head-SHA freshness
             // validation lives in a tested pure module, not duplicated here.
             const {
-              parseVerdict, validateT1Verdicts, evaluateIndependentReview, hasOwnerReviewApproval,
+              parseVerdict, validateT1Verdicts, evaluateMergeApproval,
             } = require('./scripts/ops/merge-gate-verdict.cjs');
 
             // ── 1. Resolve PR ──────────────────────────────────────────
@@ -128,6 +128,10 @@ jobs:
             prTitle = pr.title || '';
 
             const errors = [];
+            // A gate that passed against another base would stay green after a retarget.
+            if (pr.base.ref !== 'main') {
+              errors.push(`Merge Gate judges merges into main only; this PR targets "${pr.base.ref}".`);
+            }
             // UTV2-1619 capability 19: non-blocking facts the verdict depends on
             // and that a reviewer must see. A merge authorized under a bootstrap
             // governance identity would otherwise pass with the same "all
@@ -400,10 +404,6 @@ jobs:
                 const tier = authoritativeTier;
 
                 // ── 5. Evidence every tier is judged on (WORK-2026122516) ──
-                const toComment = c => ({
-                  user: c.user?.login, userType: c.user?.type, body: c.body,
-                  createdAt: c.created_at, updatedAt: c.updated_at, htmlUrl: c.html_url,
-                });
                 const comments = await github.paginate(github.rest.issues.listComments, {
                   owner, repo, issue_number: prNumber, per_page: 100,
                 });
@@ -413,51 +413,27 @@ jobs:
                 const commits = await github.paginate(github.rest.pulls.listCommits, {
                   owner, repo, pull_number: prNumber, per_page: 100,
                 });
-                // GitHub truncates long lists silently. A list whose length does
-                // not match the PR's own count is treated as unreadable.
-                const review = evaluateIndependentReview({
+                const reviews = await github.paginate(github.rest.pulls.listReviews, {
+                  owner, repo, pull_number: prNumber, per_page: 100,
+                });
+                const review = evaluateMergeApproval({
                   issueId, tier, prNumber, headSha,
+                  p0Required: manifest?.p0_protocol?.required === true,
                   authorizedReviewers: AUTHORIZED_REVIEWERS,
-                  comments: comments.map(toComment),
-                  changedFiles: files.length === pr.changed_files
-                    ? files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
-                    : null,
-                  commitMessages: commits.length === pr.commits
-                    ? commits.map(c => c.commit.message)
-                    : null,
+                  pull: pr, files, commits, comments, reviews,
                 });
                 if (review.satisfied) {
-                  notes.push(review.basis === 'independent_review'
-                    ? `${tier} merge rests on an independent review of ${headSha}; no owner-reserved path is touched.`
-                    : 'T3 change to documentation or tests only; no review required.');
+                  notes.push({
+                    independent_review: `${tier} merge rests on an independent review of ${headSha}; no owner-reserved path is touched.`,
+                    t3_docs_or_tests: 'T3 change to documentation or tests only; no review required.',
+                    owner_approval: `${tier} merge rests on the owner's approval of ${headSha}.`,
+                  }[review.basis]);
                 }
 
-                // ── 6. T2/T3 without a passing review: the owner's approval ──
-                // Bound to this PR and head by the same validator T1 uses. An
-                // executor-result self-attestation no longer authorizes a merge.
-                if (tier !== 'T1' && !review.satisfied) {
-                  const reviews = await github.paginate(github.rest.pulls.listReviews, {
-                    owner, repo, pull_number: prNumber, per_page: 100,
-                  });
-                  const ownerVerdicts = comments
-                    .map(toComment)
-                    .map(c => ({ ...c, parsed: parseVerdict(c.body) }))
-                    .filter(v => v.parsed !== null);
-                  const verdictErrors = validateT1Verdicts(ownerVerdicts, {
-                    prNumber, headSha, authorizedReviewers: AUTHORIZED_REVIEWERS,
-                  });
-                  const ownerBlocks = ownerVerdicts
-                    .filter(v => v.userType !== 'Bot' && AUTHORIZED_REVIEWERS.has(v.user))
-                    .at(-1)?.parsed.verdict === 'CHANGES_REQUIRED';
-                  const ownerApproved = verdictErrors.length === 0 ||
-                    (!ownerBlocks && hasOwnerReviewApproval(reviews, {
-                      headSha, authorizedReviewers: AUTHORIZED_REVIEWERS,
-                    }));
-                  if (!ownerApproved) {
-                    errors.push(...review.errors);
-                    errors.push(...verdictErrors.map(e => `Owner approval: ${e}`));
-                  }
-                }
+                // ── 6. T2/T3: the decision above is complete ─────────
+                // It already considered the owner's approval of this head. An
+                // executor-result self-attestation does not authorize a merge.
+                if (tier !== 'T1' && !review.satisfied) errors.push(...review.errors);
 
                 // ── 7. T1: PM verdict + t1-approved label ────────────
                 // Only when no independent review stands in for the owner.

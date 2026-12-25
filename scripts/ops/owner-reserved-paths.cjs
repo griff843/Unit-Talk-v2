@@ -7,13 +7,14 @@
 // independent-review/v1 comment (docs/05_operations/schemas/independent-review-v1.md).
 //
 // CommonJS for the same reason as merge-gate-verdict.cjs: merge-gate.yml loads
-// it with require() from the PR's BASE commit, so a PR can never shrink the
-// list it is judged by.
+// it with require() from the PR's BASE commit. A PR does control its own copy of
+// the workflow file, so the merge wrapper decides again from main's copy.
 //
 // `scripts/ops/owner-reserved-paths.test.ts` fails when an automatic workflow
-// that holds production credentials runs a script this list does not cover. It
-// covers the scripts themselves, not the packages they import: a reviewer must
-// look for that (see the schema doc).
+// that holds production credentials runs a script this list does not cover,
+// following relative imports. Workspace packages those scripts import are not
+// covered, except the one that posts to Discord: a reviewer must look for that
+// (see the schema doc).
 
 const RESERVED_GROUPS = [
   {
@@ -26,8 +27,22 @@ const RESERVED_GROUPS = [
     // Scheduled workflows run from main with production credentials, so a merge
     // here takes effect at once, without a deploy.
     reason: 'changes deployment or automation that runs with production credentials',
-    prefixes: ['.github/', 'deploy/production/', 'scripts/warehouse/'],
+    prefixes: ['.github/', 'deploy/production/', 'scripts/warehouse/', 'packages/alert-runtime/'],
     files: [
+      // What those workflows install and run. See isTestOnlyPackageJsonChange.
+      'package.json',
+      'pnpm-lock.yaml',
+      'pnpm-workspace.yaml',
+      'scripts/ci/ingestor-alert-wiring.test.ts',
+      'scripts/ci/isolated-proof-attestation.ts',
+      'scripts/ci/privilege-only-view-drill.ts',
+      'scripts/db-inspect/lib.ts',
+      'scripts/effective-settlements.ts',
+      'scripts/grading-alert-evaluate.ts',
+      'scripts/provider-ingestion-posture.ts',
+      'scripts/ops/db-health-checks.ts',
+      'scripts/ops/outbox-triage.ts',
+      'scripts/ops/pipeline-health-classification.ts',
       'scripts/deploy.sh',
       'scripts/grading-alert-check.ts',
       'scripts/ingestor-alert-check.ts',
@@ -44,6 +59,7 @@ const RESERVED_GROUPS = [
       'scripts/ops/track-a-monitor.ts',
       'scripts/ops/track-a-triggers.ts',
     ],
+    patterns: [/^(?:.*\/)?(?:\.npmrc|\.?pnpmfile\.c?js)$/u],
   },
   {
     id: 'member_posting_switches',
@@ -60,7 +76,11 @@ const RESERVED_GROUPS = [
   {
     id: 'pricing_and_access',
     reason: 'changes prices or what each membership includes',
+    // Every public page that states a price or what a membership includes.
+    prefixes: ['apps/web/src/app/pricing/', 'apps/web/src/app/faq/', 'apps/web/src/app/how-it-works/'],
     files: [
+      'apps/web/src/app/page.tsx',
+      'apps/web/src/lib/faq.ts',
       'apps/web/src/lib/site-config.ts',
       'packages/domain/src/member-lifecycle.ts',
       'apps/api/src/routes/member-tiers.ts',
@@ -80,11 +100,16 @@ const RESERVED_GROUPS = [
       'CLAUDE.md',
       'AGENTS.md',
       '.claude/commands/dispatch.md',
+      '.claude/commands/loop-dispatch.md',
       '.claude/commands/dispatch-board.md',
       '.claude/commands/three-brain.md',
       '.claude/commands/verification.md',
       'docs/mission/intent.md',
       'docs/05_operations/BREAK_GLASS_PROTOCOL.md',
+      'docs/05_operations/EXECUTION_TRUTH_MODEL.md',
+      'docs/05_operations/REQUIRED_CI_CHECKS.md',
+      'docs/05_operations/TRUTH_CHECK_SPEC.md',
+      'docs/05_operations/WORKFLOW_SPEC.md',
       'docs/05_operations/DELEGATION_POLICY.md',
       'docs/05_operations/DIRECT_MAIN_BYPASS_POLICY.md',
       'docs/05_operations/STANDING_GUARDRAILS.md',
@@ -94,7 +119,17 @@ const RESERVED_GROUPS = [
       'scripts/ops/bootstrap-authorization.ts',
       'scripts/ops/carry-forward-collect.ts',
       // These run with the token that can write to main.
+      'scripts/lane-contract.ts',
+      'scripts/ops/ci-db-proof-harvest.ts',
+      'scripts/ops/historical-closeout.ts',
+      'scripts/ops/lane-close-repair-packet.ts',
+      'scripts/ops/lane-close.test.ts',
       'scripts/ops/lane-close.ts',
+      'scripts/ops/lane-execution.ts',
+      'scripts/ops/lease-registry.ts',
+      'scripts/ops/model-routing.ts',
+      'scripts/ops/proof-rebind.ts',
+      'scripts/ops/shared.ts',
       'scripts/ops/lane-link-pr.ts',
       'scripts/ops/proof-generate.ts',
       'scripts/ops/proof-repair.ts',
@@ -106,6 +141,8 @@ const RESERVED_GROUPS = [
     ],
     patterns: [
       /^\.claude\/settings[^/]*\.json$/u,
+      // Rules that checks read, including the delegation switch.
+      /^docs\/05_operations\/[^/]*\.json$/u,
       /^scripts\/ops\/(?:concurrency|executor-result|merge|ops-merge|owner-reserved|p0|pre-merge|tier|truth-check)[^/]*\.(?:ts|cjs|mjs)$/u,
       /^scripts\/ci\/[^/]*(?:guard|gate|validator|parser|enforcement)[^/]*\.(?:ts|cjs|mjs)$/u,
     ],
@@ -129,12 +166,32 @@ function reservedGroupFor(filePath) {
   );
 }
 
-/** Every reserved path in `files`, with why it is reserved. */
+// Adding a test means editing package.json, and that must not need the owner.
+// Everything else in the file decides what runs with production credentials.
+const TEST_SCRIPT_LINE = /^[+-]\s*"test(?::[\w:-]+)?":\s*"(?:[^"\\]|\\.)*",?\s*$/u;
+
+/** True when every changed line of a package.json patch is a `test` or `test:*` script. */
+function isTestOnlyPackageJsonChange(patch) {
+  if (typeof patch !== 'string') return false;
+  const changed = patch.split('\n').filter((line) => /^[+-]/u.test(line));
+  return changed.length > 0 && changed.every((line) => TEST_SCRIPT_LINE.test(line));
+}
+
+/**
+ * Every reserved path in `files`, with why it is reserved. Accepts paths or
+ * GitHub's file entries; only an entry can show that a package.json change is
+ * limited to test scripts.
+ */
 function findOwnerReservedPaths(files) {
   const found = [];
-  for (const file of files) {
-    const group = reservedGroupFor(file);
-    if (group) found.push({ path: normalizePath(file), group: group.id, reason: group.reason });
+  for (const entry of files) {
+    const file = typeof entry === 'string' ? { filename: entry } : entry;
+    for (const name of [file.filename, file.previous_filename]) {
+      const group = name ? reservedGroupFor(name) : null;
+      if (!group) continue;
+      if (name === 'package.json' && !file.previous_filename && isTestOnlyPackageJsonChange(file.patch)) continue;
+      found.push({ path: normalizePath(name), group: group.id, reason: group.reason });
+    }
   }
   return found;
 }

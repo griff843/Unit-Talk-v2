@@ -1484,13 +1484,14 @@ export async function runTruthCheck(
         // merge on an independent review instead. Re-evaluated here from GitHub,
         // against the head that merged, by the module Merge Gate itself uses.
         try {
-          const review = await fetchAndEvaluateIndependentReview({
+          const review = await fetchAndEvaluateMergeApproval({
             owner: prRef.owner,
             repo: prRef.repo,
             prNumber: prRef.number,
             issueId,
             tier,
             headSha: pullRequest.head?.sha ?? '',
+            p0Required: manifest.p0_protocol?.required === true,
             token: githubToken,
           });
           addCheck(
@@ -2372,36 +2373,32 @@ const PM_VERDICT_CODEOWNERS = new Set(['griff843']);
 export interface IndependentReviewDecision {
   satisfied: boolean;
   ownerRequired: boolean;
-  basis: 'independent_review' | 't3_docs_or_tests' | null;
+  basis: 'independent_review' | 't3_docs_or_tests' | 'owner_approval' | null;
   reserved: Array<{ path: string; group: string; reason: string }>;
   errors: string[];
 }
 
-const { evaluateIndependentReview } = createRequire(import.meta.url)('./merge-gate-verdict.cjs') as {
-  evaluateIndependentReview: (ctx: {
+const { evaluateMergeApproval } = createRequire(import.meta.url)('./merge-gate-verdict.cjs') as {
+  evaluateMergeApproval: (ctx: {
     issueId: string;
     tier: string;
     prNumber: number;
     headSha: string;
+    p0Required: boolean;
     authorizedReviewers: ReadonlySet<string>;
-    changedFiles: string[] | null;
-    commitMessages: string[] | null;
-    comments: Array<{
-      user: string | undefined;
-      userType: string | undefined;
-      body: string | undefined;
-      createdAt: string | undefined;
-      updatedAt: string | undefined;
-    }>;
+    pull: unknown;
+    files: unknown[];
+    commits: unknown[];
+    comments: unknown[];
+    reviews: unknown[];
   }) => IndependentReviewDecision;
 };
 
 /**
- * Collects a PR's files, commits and comments from GitHub and applies the same
- * decision merge-gate.yml applies (WORK-2026122516). A list shorter than the
- * PR's own count is passed on as unreadable, which refuses.
+ * Collects a PR's files, commits, comments and reviews from GitHub and applies
+ * the same decision merge-gate.yml applies (WORK-2026122516).
  */
-export async function fetchAndEvaluateIndependentReview(
+export async function fetchAndEvaluateMergeApproval(
   input: {
     owner: string;
     repo: string;
@@ -2409,6 +2406,7 @@ export async function fetchAndEvaluateIndependentReview(
     issueId: string;
     tier: string;
     headSha: string;
+    p0Required: boolean;
     token: string;
   },
   fetchPage: JsonPageFetcher = fetchJson,
@@ -2422,41 +2420,27 @@ export async function fetchAndEvaluateIndependentReview(
       fetchPage,
       init,
     );
-  const files = (await list(`pulls/${input.prNumber}/files`)) as Array<{
-    filename: string;
-    previous_filename?: string;
-  }>;
-  const commits = (await list(`pulls/${input.prNumber}/commits`)) as Array<{ commit: { message: string } }>;
-  const comments = (await list(`issues/${input.prNumber}/comments`)) as Array<
-    GitHubIssueComment & { updated_at?: string }
-  >;
+  const files = await list(`pulls/${input.prNumber}/files`);
+  const commits = await list(`pulls/${input.prNumber}/commits`);
+  const comments = await list(`issues/${input.prNumber}/comments`);
+  const reviews = await list(`pulls/${input.prNumber}/reviews`);
   // Read last, so that evidence gathered while the head moved is refused.
-  const pull = await fetchPage<{
-    changed_files?: number;
-    commits?: number;
-    head?: { sha?: string };
-  }>(`${base}/pulls/${input.prNumber}`, init);
+  const pull = await fetchPage<{ head?: { sha?: string } }>(`${base}/pulls/${input.prNumber}`, init);
   if (!input.headSha || pull.head?.sha !== input.headSha) {
     throw new Error(`PR head is ${pull.head?.sha ?? 'unknown'}, not ${input.headSha || 'unknown'}`);
   }
-  return evaluateIndependentReview({
+  return evaluateMergeApproval({
     issueId: input.issueId,
     tier: input.tier,
     prNumber: input.prNumber,
     headSha: input.headSha,
+    p0Required: input.p0Required,
     authorizedReviewers: PM_VERDICT_CODEOWNERS,
-    changedFiles:
-      files.length === pull.changed_files
-        ? files.flatMap((file) => [file.filename, file.previous_filename]).filter((name) => name !== undefined)
-        : null,
-    commitMessages: commits.length === pull.commits ? commits.map((entry) => entry.commit.message) : null,
-    comments: comments.map((comment) => ({
-      user: comment.user?.login,
-      userType: comment.user?.type,
-      body: comment.body,
-      createdAt: comment.created_at,
-      updatedAt: comment.updated_at,
-    })),
+    pull,
+    files,
+    commits,
+    comments,
+    reviews,
   });
 }
 

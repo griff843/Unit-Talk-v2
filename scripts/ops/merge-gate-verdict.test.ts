@@ -582,6 +582,8 @@ function posted(body: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
+const entries = (...names: string[]) => names.map((filename) => ({ filename }));
+
 function reviewCtx(overrides: Record<string, unknown> = {}) {
   return {
     issueId: WORK_ISSUE,
@@ -589,7 +591,7 @@ function reviewCtx(overrides: Record<string, unknown> = {}) {
     prNumber: PR_NUMBER,
     headSha: HEAD_SHA,
     authorizedReviewers: REVIEWERS,
-    changedFiles: ['apps/api/src/submission-service.ts'],
+    changedFiles: [{ filename: 'apps/api/src/submission-service.ts' }] as Array<Record<string, string>>,
     commitMessages: [`fix: something\n\nClaude-Session: ${EXECUTOR}`],
     comments: [posted(reviewBody())],
     ...overrides,
@@ -661,7 +663,7 @@ test('independent review: an owner-reserved path always needs the owner, whateve
   ]) {
     for (const tier of ['T1', 'T2', 'T3']) {
       const decision = evaluateIndependentReview(
-        reviewCtx({ tier, changedFiles: ['docs/readme.md', file] }),
+        reviewCtx({ tier, changedFiles: entries('docs/readme.md', file) }),
       );
       assert.equal(decision.satisfied, false, `${tier} ${file}`);
       assert.equal(decision.ownerRequired, true, `${tier} ${file}`);
@@ -672,11 +674,11 @@ test('independent review: an owner-reserved path always needs the owner, whateve
 
 test('independent review: only a T3 change to documentation or tests needs no review', () => {
   const files = ['docs/a.md', '.ops/work/WORK-1.md', 'apps/api/src/a.test.ts'];
-  const none = { comments: [], changedFiles: files };
+  const none = { comments: [], changedFiles: entries(...files) };
   assert.equal(evaluateIndependentReview(reviewCtx({ ...none, tier: 'T3' })).satisfied, true);
   assert.equal(evaluateIndependentReview(reviewCtx({ ...none, tier: 'T2' })).satisfied, false);
   assert.equal(
-    evaluateIndependentReview(reviewCtx({ comments: [], tier: 'T3', changedFiles: [...files, 'apps/api/src/a.ts'] })).satisfied,
+    evaluateIndependentReview(reviewCtx({ comments: [], tier: 'T3', changedFiles: entries(...files, 'apps/api/src/a.ts') })).satisfied,
     false,
   );
 });
@@ -699,4 +701,64 @@ test('owner GitHub review: only the owner, only this head, and only the latest d
   assert.equal(hasOwnerReviewApproval([review('APPROVED', OLD_HEAD_SHA)], ctx), false);
   assert.equal(hasOwnerReviewApproval([review('APPROVED'), review('CHANGES_REQUESTED')], ctx), false);
   assert.equal(hasOwnerReviewApproval([review('APPROVED'), review('DISMISSED')], ctx), false);
+});
+
+test('independent review: a malformed newer refusal blocks instead of leaving an older PASS standing', () => {
+  for (const body of [
+    'INDEPENDENT_REVIEW: FAIL\nschema: independent-review/v1',
+    'INDEPENDENT_REVIEW: CHANGES REQUIRED\nschema: independent-review/v1',
+    '**INDEPENDENT_REVIEW: CHANGES_REQUIRED**\nschema: independent-review/v1',
+    '```\nINDEPENDENT_REVIEW: CHANGES_REQUIRED\n```',
+    'Independent review: changes required',
+    `INDEPENDENT_REVIEW: CHANGES_REQUIRED\nIssue: ${WORK_ISSUE}\nschema: independent-review/v1`,
+    'PM_VERDICT: CHANGES_REQUIRED\nDo not merge',
+    `PM_VERDICT: CHANGES_REQUIRED\nschema: pm-verdict/v1\nPR: ${PR_NUMBER}\nIssue: ${WORK_ISSUE}`,
+  ]) {
+    assert.equal(evaluateIndependentReview(reviewCtx({ comments: [posted(reviewBody()), posted(body)] })).satisfied, false, body);
+  }
+  // A later valid review clears a malformed one; talking about reviews is not one.
+  assert.equal(
+    evaluateIndependentReview(
+      reviewCtx({ comments: [posted('INDEPENDENT_REVIEW: FAIL'), posted(reviewBody()), posted('Waiting for PM_VERDICT.')] }),
+    ).satisfied,
+    true,
+  );
+});
+
+test('independent review: P0 work and a declared bounce limit still need the owner', () => {
+  assert.equal(evaluateIndependentReview(reviewCtx({ p0Required: true })).ownerRequired, true);
+  const verdict = (state: string, extra: string) =>
+    posted(`PM_VERDICT: ${state}\nschema: pm-verdict/v1\nIssue: ${WORK_ISSUE}\n${extra}`);
+  const bounced = evaluateIndependentReview(
+    reviewCtx({
+      comments: [
+        verdict('CHANGES_REQUIRED', 'Bounce: 3'),
+        verdict('APPROVED', `PR: ${PR_NUMBER}\nHead SHA: ${HEAD_SHA}`),
+        posted(reviewBody()),
+      ],
+    }),
+  );
+  assert.equal(bounced.satisfied, false);
+  assert.match(bounced.errors.join(' '), /bounce limit/);
+});
+
+test('independent review: the executor must be named in a commit, and the reviewer in none, however written', () => {
+  const cases: Array<[string, string[]]> = [
+    ['no trailer', ['fix: x']],
+    ['reviewer in brackets', [`x\n\nClaude-Session: ${EXECUTOR}`, `y\n\nClaude-Session: <${REVIEWER}>`]],
+    ['reviewer with a slash', [`x\n\nClaude-Session: ${EXECUTOR}`, `y\n\n* Claude-Session: ${REVIEWER}/`]],
+  ];
+  for (const [name, commitMessages] of cases) {
+    assert.equal(evaluateIndependentReview(reviewCtx({ commitMessages })).satisfied, false, name);
+  }
+});
+
+test('independent review: docs that checks read are not exempt from a T3 review', () => {
+  for (const file of ['docs/05_operations/r1-r5-rules.json', 'docs/anything.json', 'scripts/ci/ingestor-alert-wiring.test.ts']) {
+    assert.equal(
+      evaluateIndependentReview(reviewCtx({ tier: 'T3', comments: [], changedFiles: entries(file) })).satisfied,
+      false,
+      file,
+    );
+  }
 });

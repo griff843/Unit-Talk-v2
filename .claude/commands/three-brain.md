@@ -303,7 +303,7 @@ Examples:
 
 ```
 executor: codex-cli model_profile: codex-luna-medium  announce: false  escalate: false  reason: T2 clear-scope, health OK
-executor: claude   model_profile: null              announce: false  escalate: true   reason: T1 — Tier C, PM plan required
+executor: claude   model_profile: null              announce: false  escalate: true   reason: T1 — touches an owner-reserved path, owner approves the merge
 executor: claude   model_profile: null              announce: false  escalate: false  reason: Codex unavailable, fallback
 executor: codex-cli model_profile: codex-sol-high     announce: true   escalate: false  reason: failure rescue — 2× same test
 executor: claude   model_profile: null              announce: false  escalate: false  reason: action: explore-scan — broad codebase scan before routing

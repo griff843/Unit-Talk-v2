@@ -124,23 +124,23 @@ classify() {
   local file_path="$1"
   echo "$file_path" | "${tier_c_grep[@]}" '^supabase/migrations/' \
     && matched="$file_path" \
-    && reason="Migration — Tier C. PM plan approval + serial merge required (never merge two migrations in one deploy)."
+    && reason="Migration — Tier C. Owner approves the merge; serial merge required (never merge two migrations in one deploy)."
 
   echo "$file_path" | "${tier_c_grep[@]}" '^packages/contracts/src/' \
     && matched="$file_path" \
-    && reason="Cross-package contracts — Tier C. PM plan + merge approval required."
+    && reason="Cross-package contracts — Tier C. Record the plan; independent review required."
 
   echo "$file_path" | "${tier_c_grep[@]}" '^packages/domain/src/' \
     && matched="$file_path" \
-    && reason="Pure domain logic — Tier C. No I/O, no DB, no HTTP allowed. PM plan + merge approval required."
+    && reason="Pure domain logic — Tier C. No I/O, no DB, no HTTP allowed. Record the plan; independent review required."
 
   echo "$file_path" | "${tier_c_grep[@]}" '^apps/api/src/distribution-service\.ts$' \
     && matched="$file_path" \
-    && reason="Routing/gating/GOVERNANCE_BRAKE_SOURCES — Tier C. PM plan + merge approval required."
+    && reason="Routing/gating/GOVERNANCE_BRAKE_SOURCES — Tier C. The owner approves the merge."
 
   echo "$file_path" | "${tier_c_grep[@]}" '^apps/api/src/auth\.ts$' \
     && matched="$file_path" \
-    && reason="Auth/RBAC — Always escalate. Security posture change."
+    && reason="Auth/RBAC — Tier C. Security posture change; name it in the review."
 
   echo "$file_path" | "${tier_c_grep[@]}" '^apps/worker/' \
     && matched="$file_path" \

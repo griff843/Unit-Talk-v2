@@ -505,10 +505,8 @@ test('an unresolvable head SHA fails closed instead of skipping the check', asyn
 //
 // `authorized` used to unconditionally AND in `pmVerdict.valid`, which
 // double-gated T2/T3 PRs against a rule that only applies to T1. Per CLAUDE.md,
-// only T1 requires a pm-verdict/v1 comment; T2 is satisfied by a GitHub review
-// approval OR a verdict, and T3 by green CI alone -- and the "Merge Gate"
-// required check (already evaluated above) is the ratified encoder of that
-// per-tier OR-logic.
+// only T1 required a pm-verdict/v1 comment. Since WORK-2026122516 every tier also needs
+// a satisfied merge decision, which these tests inject.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const NO_REVIEW: IndependentReviewDecision = {
@@ -524,10 +522,10 @@ function stateDeps(
   manifestTier: string | null = null,
 ): Pick<
   PreMergeAuthorizationDeps,
-  'fetchPullRequestState' | 'fetchLaneManifestAtHead' | 'evaluateIndependentReview'
+  'fetchPullRequestState' | 'fetchLaneManifestAtHead' | 'evaluateMergeApproval'
 > {
   return {
-    evaluateIndependentReview: async () => NO_REVIEW,
+    evaluateMergeApproval: async () => NO_REVIEW,
     fetchPullRequestState: async () => ({
       headSha: CURRENT_HEAD_SHA,
       labels,
@@ -537,10 +535,11 @@ function stateDeps(
   };
 }
 
-test('UTV2-1661 regression: a T2 PR with all required checks green and NO pm-verdict is authorized', async () => {
+test('UTV2-1661 regression: a T2 PR with green checks and a satisfied merge decision needs NO pm-verdict', async () => {
   const receipt = await evaluatePreMergeAuthorization(INPUT, {
     ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
     ...stateDeps(['tier:T2'], 'T2'),
+    evaluateMergeApproval: async () => PASSING_REVIEW,
     fetchComments: async () => [],
   });
 
@@ -552,10 +551,11 @@ test('UTV2-1661 regression: a T2 PR with all required checks green and NO pm-ver
   assert.strictEqual(receipt.reason, undefined);
 });
 
-test('UTV2-1661: a T3 PR with all required checks green and no pm-verdict is authorized', async () => {
+test('UTV2-1661: a T3 PR with green checks and a satisfied merge decision needs no pm-verdict', async () => {
   const receipt = await evaluatePreMergeAuthorization(INPUT, {
     ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
     ...stateDeps(['tier:T3'], 'T3'),
+    evaluateMergeApproval: async () => PASSING_REVIEW,
     fetchComments: async () => [],
   });
 
@@ -590,7 +590,7 @@ test('WORK-2026122516: a T1 PR with a satisfied independent review needs no owne
     ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
     ...stateDeps(['tier:T1'], 'T1'),
     fetchComments: async () => [],
-    evaluateIndependentReview: async (input) => {
+    evaluateMergeApproval: async (input) => {
       seen.push(`${input.issueId} ${input.tier} ${input.headSha}`);
       return PASSING_REVIEW;
     },
@@ -598,8 +598,35 @@ test('WORK-2026122516: a T1 PR with a satisfied independent review needs no owne
 
   assert.strictEqual(receipt.authorized, true, receipt.reason);
   assert.strictEqual(receipt.tier.pmVerdictRequired, false);
-  assert.strictEqual(receipt.independentReview?.basis, 'independent_review');
+  assert.strictEqual(receipt.mergeApproval?.basis, 'independent_review');
   assert.deepStrictEqual(seen, [`UTV2-1661 T1 ${CURRENT_HEAD_SHA}`]);
+});
+
+test('WORK-2026122516: a green Merge Gate alone authorizes no tier, because a PR controls its own gate workflow', async () => {
+  for (const tier of ['T1', 'T2', 'T3']) {
+    const receipt = await evaluatePreMergeAuthorization(INPUT, {
+      ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+      ...stateDeps([`tier:${tier}`], tier),
+      fetchComments: async () => [],
+    });
+    assert.strictEqual(receipt.authorized, false, tier);
+    assert.match(receipt.reason ?? '', /No independent-review/, tier);
+  }
+});
+
+test('WORK-2026122516: P0 work is passed to the decision as P0', async () => {
+  let p0: boolean | undefined;
+  await evaluatePreMergeAuthorization(INPUT, {
+    ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+    ...stateDeps(['tier:T1'], 'T1'),
+    fetchLaneManifestAtHead: async () => ({ tier: 'T1', p0_protocol: { required: true } }),
+    fetchComments: async () => [],
+    evaluateMergeApproval: async (input) => {
+      p0 = input.p0Required;
+      return NO_REVIEW;
+    },
+  });
+  assert.strictEqual(p0, true);
 });
 
 test('WORK-2026122516: a T1 review never stands in when it is refused, unreadable, or the gate or labels disagree', async () => {
@@ -607,13 +634,13 @@ test('WORK-2026122516: a T1 review never stands in when it is refused, unreadabl
     ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
     ...stateDeps(['tier:T1'], 'T1'),
     fetchComments: async () => [],
-    evaluateIndependentReview: async () => PASSING_REVIEW,
+    evaluateMergeApproval: async () => PASSING_REVIEW,
   };
   const cases: Array<[string, Partial<PreMergeAuthorizationDeps>, RegExp?]> = [
     [
       'owner-reserved path',
       {
-        evaluateIndependentReview: async () => ({
+        evaluateMergeApproval: async () => ({
           ...NO_REVIEW,
           ownerRequired: true,
           errors: ['Owner approval is required: CLAUDE.md.'],
@@ -624,7 +651,7 @@ test('WORK-2026122516: a T1 review never stands in when it is refused, unreadabl
     [
       'review unreadable',
       {
-        evaluateIndependentReview: async () => {
+        evaluateMergeApproval: async () => {
           throw new Error('HTTP 502');
         },
       },
@@ -700,10 +727,11 @@ test('UTV2-1661: the legacy fetchHeadSha dep surfaces no labels, so it stays on 
   assert.strictEqual(receipt.tier.pmVerdictRequired, true);
 });
 
-test('UTV2-1661: a stale-SHA verdict on a T2 PR is recorded but is not merge-blocking', async () => {
+test('UTV2-1661: a stale-SHA verdict on a T2 PR is recorded but does not block a satisfied merge decision', async () => {
   const receipt = await evaluatePreMergeAuthorization(INPUT, {
     ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
     ...stateDeps(['tier:T2'], 'T2'),
+    evaluateMergeApproval: async () => PASSING_REVIEW,
     fetchComments: async () => [pmVerdictComment(approvedVerdictBody(STALE_HEAD_SHA))],
   });
 
@@ -790,10 +818,11 @@ test('UTV2-1661: a T2 manifest with a stale / non-current-head Merge Gate fails 
   assert.strictEqual(receipt.tier.pmVerdictRequired, true);
 });
 
-test('UTV2-1661: a T2 manifest with a current-head GREEN Merge Gate and no verdict is authorized', async () => {
+test('UTV2-1661: a T2 manifest with a current-head GREEN Merge Gate and a satisfied merge decision is authorized', async () => {
   const receipt = await evaluatePreMergeAuthorization(INPUT, {
     ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
     ...stateDeps(['tier:T2'], 'T2'),
+    evaluateMergeApproval: async () => PASSING_REVIEW,
     fetchComments: async () => [],
   });
 
@@ -980,6 +1009,7 @@ test('UTV2-1661 integration: the default path drives a real T2 authorization end
           labels: ['tier:T2'],
           headRef: 'codex/utv2-1661-tier-aware-merge-authorization',
         }),
+        evaluateMergeApproval: async () => PASSING_REVIEW,
         fetchComments: async () => [],
       }),
   );

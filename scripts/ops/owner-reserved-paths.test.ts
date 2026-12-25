@@ -14,17 +14,31 @@ const PACKAGE_SCRIPTS = (
 // Credentials that reach production data, production hosts, members, or main.
 const PRODUCTION_SECRET = /^(?:SUPABASE_|UNIT_TALK_WAREHOUSE_|UNIT_TALK_DEPLOY_SSH_KEY$|DISCORD_BOT_TOKEN$|SYNC_BOT_TOKEN$)/;
 
-/** Repository scripts a workflow runs, directly or through package.json. */
+/** Repository scripts a workflow runs, directly, through package.json, or by relative import. */
 function scriptsReachedBy(text: string, seen = new Set<string>()): Set<string> {
   const reached = new Set<string>();
   for (const [file] of text.matchAll(/scripts\/[\w./-]+\.(?:ts|mjs|cjs|js|sh)/g)) {
-    if (!/\.test\.ts$/.test(file) && fs.existsSync(path.join(ROOT, file))) reached.add(file);
+    if (fs.existsSync(path.join(ROOT, file))) reached.add(file);
   }
   for (const [, name = ''] of text.matchAll(/pnpm (?:run )?(?:-s |--silent )?([a-z][\w:-]*)/g)) {
     const command = PACKAGE_SCRIPTS[name];
     if (!command || seen.has(name)) continue;
     seen.add(name);
     for (const file of scriptsReachedBy(command, seen)) reached.add(file);
+  }
+  const queue = [...reached];
+  for (let file = queue.pop(); file; file = queue.pop()) {
+    const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    for (const [, specifier = ''] of source.matchAll(/(?:from|import|require)\s*\(?\s*['"](\.[^'"]+)['"]/g)) {
+      const target = path.posix.join(path.posix.dirname(file), specifier);
+      const found = [target, target.replace(/\.js$/, '.ts'), `${target}.ts`].find(
+        (candidate) => fs.existsSync(path.join(ROOT, candidate)) && fs.statSync(path.join(ROOT, candidate)).isFile(),
+      );
+      if (found && !reached.has(found)) {
+        reached.add(found);
+        queue.push(found);
+      }
+    }
   }
   return reached;
 }
@@ -84,7 +98,6 @@ test('ordinary work is not reserved, and environment files are', () => {
       'packages/db/src/repositories.ts',
       'docs/mission/plan.md',
       '.env.example',
-      'package.json',
     ]),
     [],
   );
@@ -93,4 +106,38 @@ test('ordinary work is not reserved, and environment files are', () => {
       .map((entry) => entry.group),
     ['secrets', 'secrets', 'secrets', 'approval_rules', 'deployment_and_automation'],
   );
+});
+
+test('package.json is reserved unless only its test scripts change', () => {
+  const reserved = (patch?: string) =>
+    findOwnerReservedPaths([{ filename: 'package.json', ...(patch === undefined ? {} : { patch }) }]).length > 0;
+  const line = (sign: string, name: string, value = 'tsx --test a.test.ts') => `${sign}    "${name}": "${value}",`;
+  const hunk = '@@ -186,7 +186,7 @@';
+
+  assert.equal(reserved([hunk, line('-', 'test:ops'), line('+', 'test:ops', 'tsx --test a.test.ts b.test.ts')].join('\n')), false);
+  assert.equal(reserved([hunk, line('+', 'test:new')].join('\n')), false);
+
+  assert.equal(reserved(), true, 'no patch to judge');
+  assert.equal(reserved([hunk, line('+', 'ingestor:alert-check')].join('\n')), true);
+  assert.equal(reserved([hunk, line('+', 'test:ops'), line('+', 'postinstall')].join('\n')), true);
+  assert.equal(reserved([hunk, line('+', 'pretest')].join('\n')), true);
+  assert.equal(reserved([hunk, `${line('+', 'test:ops')} "ops:reconcile": "x",`].join('\n')), true, 'two entries on one line');
+});
+
+test('no automatic production workflow runs a test script, the one part of package.json left open', () => {
+  for (const name of fs.readdirSync(WORKFLOWS).filter((file) => file.endsWith('.yml'))) {
+    const text = fs.readFileSync(path.join(WORKFLOWS, name), 'utf8');
+    if (![...text.matchAll(/secrets\.(\w+)/g)].some(([, secret = '']) => PRODUCTION_SECRET.test(secret))) continue;
+    assert.doesNotMatch(text, /pnpm (?:run )?test\b/, name);
+  }
+});
+
+test('every website file that states a membership price is reserved', () => {
+  const files = fs
+    .readdirSync(path.join(ROOT, 'apps/web/src'), { recursive: true, encoding: 'utf8' })
+    .map((file) => `apps/web/src/${file.replaceAll('\\', '/')}`)
+    .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file));
+  const stating = files.filter((file) => /\$(?:1|49\.99|99\.99)(?![\d{])/.test(fs.readFileSync(path.join(ROOT, file), 'utf8')));
+  assert.ok(stating.length >= 5, `only ${stating.length} files matched; the detection has broken`);
+  assert.deepEqual(stating.filter((file) => findOwnerReservedPaths([file]).length === 0), []);
 });
