@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   chunkForUrl,
   urlChunkNote,
@@ -7080,6 +7081,28 @@ function participantUpsertRow(
   };
 }
 
+type VersionedParticipant = ParticipantRow & { xmin: string };
+
+const PARTICIPANT_WRITE_ATTEMPTS = 5;
+const PARTICIPANT_WRITE_CONCURRENCY = 8;
+
+function withoutVersion({ xmin: _version, ...row }: VersionedParticipant): ParticipantRow {
+  return row;
+}
+
+function holdsParticipantValues(
+  existing: ParticipantRow,
+  row: ReturnType<typeof participantUpsertRow>,
+): boolean {
+  return (
+    existing.display_name === row.display_name &&
+    existing.participant_type === row.participant_type &&
+    existing.sport === row.sport &&
+    existing.league === row.league &&
+    isDeepStrictEqual(existing.metadata, row.metadata)
+  );
+}
+
 export class DatabaseParticipantRepository implements ParticipantRepository {
   private readonly client: UnitTalkSupabaseClient;
 
@@ -7090,55 +7113,106 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   async upsertByExternalId(
     input: ParticipantUpsertInput,
   ): Promise<ParticipantRow> {
-    const existing = await this.findByExternalId(input.externalId);
-    const row = participantUpsertRow(input, existing);
-
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(row, { onConflict: 'external_id' })
-      .select()
-      .single();
-
-    if (error || !data) {
-      throw new Error(
-        `Failed to upsert participant: ${error?.message ?? 'unknown error'}`,
-      );
-    }
-
-    return data;
+    const [row] = await this.upsertManyByExternalId([input]);
+    return row!;
   }
 
+  /**
+   * Several processes write these rows (the ingestor, the API's enrichment passes, the
+   * roster import) and each owns different `metadata` keys, but the column is saved whole.
+   * So a changed row is saved only at the version it was merged from (Postgres `xmin`),
+   * and is read and merged again if another writer got there first. A row that already
+   * holds everything sent is not written.
+   */
   async upsertManyByExternalId(
     inputs: ParticipantUpsertInput[],
   ): Promise<ParticipantRow[]> {
-    const unique = [
-      ...new Map(inputs.map((input) => [input.externalId, input])).values(),
-    ];
-    const existing = new Map(
-      (await this.listByExternalIds(unique.map((input) => input.externalId))).map(
-        (row) => [row.external_id, row],
-      ),
-    );
-    if (unique.length === 0) {
-      return [];
-    }
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(
-        unique.map((input) =>
-          participantUpsertRow(input, existing.get(input.externalId) ?? null),
+    const unique = new Map(inputs.map((input) => [input.externalId, input]));
+    const saved = new Map<string, ParticipantRow>();
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const pending = [...unique.values()].filter((input) => !saved.has(input.externalId));
+      if (pending.length === 0) break;
+      const stored = new Map(
+        (await this.listVersionedByExternalIds(pending.map((input) => input.externalId))).map(
+          (row) => [row.external_id, row],
         ),
-        { onConflict: 'external_id' },
-      )
-      .select();
+      );
 
-    if (error || data?.length !== unique.length) {
+      const created = pending.filter((input) => !stored.has(input.externalId));
+      if (created.length > 0) {
+        // A row another writer creates first is skipped here and merged on the next attempt.
+        const { data, error } = await this.client
+          .from('participants')
+          .upsert(
+            created.map((input) => participantUpsertRow(input, null)),
+            { onConflict: 'external_id', ignoreDuplicates: true },
+          )
+          .select();
+        if (error) {
+          throw new Error(`Failed to upsert participants: ${error.message}`);
+        }
+        for (const row of data ?? []) saved.set(row.external_id as string, row);
+      }
+
+      const changed: Array<{ existing: VersionedParticipant; row: ReturnType<typeof participantUpsertRow> }> = [];
+      for (const input of pending) {
+        const existing = stored.get(input.externalId);
+        if (!existing) continue;
+        const row = participantUpsertRow(input, existing);
+        if (holdsParticipantValues(existing, row)) {
+          saved.set(input.externalId, withoutVersion(existing));
+        } else {
+          changed.push({ existing, row });
+        }
+      }
+      for (let i = 0; i < changed.length; i += PARTICIPANT_WRITE_CONCURRENCY) {
+        const results = await Promise.all(
+          changed
+            .slice(i, i + PARTICIPANT_WRITE_CONCURRENCY)
+            .map(({ existing, row }) => this.updateAtVersion(existing, row)),
+        );
+        for (const row of results) if (row) saved.set(row.external_id as string, row);
+      }
+    }
+    if (saved.size !== unique.size) {
       throw new Error(
-        `Failed to upsert participants: ${error?.message ?? `${data?.length ?? 0} of ${unique.length} rows returned`}`,
+        `Failed to upsert participants: ${unique.size - saved.size} of ${unique.size} rows kept changing during ${PARTICIPANT_WRITE_ATTEMPTS} attempts`,
       );
     }
+    return [...unique.keys()].map((externalId) => saved.get(externalId)!);
+  }
 
-    return data;
+  /** Saves `values` only if the row is still the version that was read. Null means it changed. */
+  private async updateAtVersion(
+    existing: VersionedParticipant,
+    values: Partial<ReturnType<typeof participantUpsertRow>>,
+  ): Promise<ParticipantRow | null> {
+    const { data, error } = await this.client
+      .from('participants')
+      .update(values)
+      .eq('id', existing.id)
+      .eq('xmin', existing.xmin)
+      .select();
+    if (error) {
+      throw new Error(`Failed to update participant: ${error.message}`);
+    }
+    return data?.[0] ?? null;
+  }
+
+  private async listVersionedByExternalIds(externalIds: string[]): Promise<VersionedParticipant[]> {
+    const rows: VersionedParticipant[] = [];
+    // `external_id` is unique, so a chunk can never reach PostgREST's 1000-row limit.
+    for (let i = 0; i < externalIds.length; i += 100) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .in('external_id', externalIds.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load participants by external_id: ${error.message}`);
+      }
+      rows.push(...((data ?? []) as unknown as VersionedParticipant[]));
+    }
+    return rows;
   }
 
   async findByExternalId(externalId: string): Promise<ParticipantRow | null> {
@@ -7231,29 +7305,31 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     participantId: string,
     metadata: Record<string, unknown>,
   ): Promise<ParticipantRow> {
-    const existing = await this.findById(participantId);
-    if (!existing) {
-      throw new Error(`Participant not found: ${participantId}`);
-    }
-    const merged = {
-      ...((existing.metadata as Record<string, unknown>) ?? {}),
-      ...metadata,
-    };
-    const { data, error } = await this.client
-      .from('participants')
-      .update({
-        metadata: toJsonObject(merged),
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .eq('id', participantId)
+        .maybeSingle();
+      if (error) {
+        throw new Error(`Failed to load participant by id: ${error.message}`);
+      }
+      const existing = data as unknown as VersionedParticipant | null;
+      if (!existing) {
+        throw new Error(`Participant not found: ${participantId}`);
+      }
+      const updated = await this.updateAtVersion(existing, {
+        metadata: toJsonObject({
+          ...((existing.metadata as Record<string, unknown>) ?? {}),
+          ...metadata,
+        }),
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', participantId)
-      .select()
-      .single();
-    if (error || !data) {
-      throw new Error(
-        `Failed to update participant metadata: ${error?.message ?? 'unknown error'}`,
-      );
+      });
+      if (updated) return updated;
     }
-    return data;
+    throw new Error(
+      `Failed to update participant metadata: ${participantId} kept changing during ${PARTICIPANT_WRITE_ATTEMPTS} attempts`,
+    );
   }
 }
 
