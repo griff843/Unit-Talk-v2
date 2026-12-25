@@ -673,7 +673,7 @@ test('independent review: an owner-reserved path always needs the owner, whateve
 });
 
 test('independent review: only a T3 change to records or tests needs no review', () => {
-  const files = ['docs/06_status/a.md', 'docs/mission/plan.md', 'docs/06_status/proof/WORK-1/evidence.json', '.ops/work/WORK-1.md', 'apps/api/src/a.test.ts'];
+  const files = ['docs/06_status/a.md', 'docs/mission/plan.md', `docs/06_status/lanes/${WORK_ISSUE}.json`, `docs/06_status/proof/${WORK_ISSUE}/evidence.json`, '.ops/work/WORK-1.md', 'apps/api/src/a.test.ts'];
   const none = { comments: [], changedFiles: entries(...files) };
   assert.equal(evaluateIndependentReview(reviewCtx({ ...none, tier: 'T3' })).satisfied, true);
   assert.equal(evaluateIndependentReview(reviewCtx({ ...none, tier: 'T2' })).satisfied, false);
@@ -719,6 +719,10 @@ test('independent review: a malformed newer refusal blocks instead of leaving an
     `PM verdict for #${PR_NUMBER}: CHANGES_REQUIRED`,
     'Independent review of this head - FAILED',
     'PM verdict is not approved',
+    'INDEPENDENT_REVIEW - DO NOT MERGE',
+    'INDEPENDENT_REVIEW BLOCKING',
+    'INDEPENDENT_REVIEW\nCHANGES_REQUIRED',
+    'Independent review\n**Verdict: do not merge**',
     'PM_VERDICT: CHANGES_REQUIRED\nDo not merge',
     `PM_VERDICT: CHANGES_REQUIRED\nschema: pm-verdict/v1\nPR: ${PR_NUMBER}\nIssue: ${WORK_ISSUE}`,
   ]) {
@@ -727,7 +731,7 @@ test('independent review: a malformed newer refusal blocks instead of leaving an
   // A later valid review clears a malformed one; talking about reviews is not one.
   assert.equal(
     evaluateIndependentReview(
-      reviewCtx({ comments: [posted('INDEPENDENT_REVIEW: FAIL'), posted(reviewBody()), posted('Waiting for PM_VERDICT.'), posted('Independent review posted; merging now'), posted('Independent review done, nothing blocking')] }),
+      reviewCtx({ comments: [posted('INDEPENDENT_REVIEW: FAIL'), posted(reviewBody()), posted('Waiting for PM_VERDICT.'), posted('Independent review posted; merging now'), posted('Independent review done, nothing blocking'), posted('Independent review posted.\nNon-blocking findings only.')] }),
     ).satisfied,
     true,
   );
@@ -740,6 +744,13 @@ test('independent review: another session cannot pass a head that a reviewer ref
 
   assert.match(decide(refusal, posted(reviewBody({ 'Reviewer-Session': other }))).errors.join(' '), /refused this same head/);
   assert.equal(decide(refusal, posted(reviewBody())).satisfied, true, 'the same reviewer may pass it');
+  assert.equal(
+    decide(refusal, posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED', 'Reviewer-Session': other })), posted(reviewBody({ 'Reviewer-Session': other }))).satisfied,
+    false,
+    'every session that refused must pass it',
+  );
+  const edited = posted(reviewBody(), { updatedAt: '2026-12-25T21:00:00Z' });
+  assert.equal(decide(edited, posted(reviewBody({ 'Reviewer-Session': other }))).satisfied, false, 'an edited PASS may have been a refusal');
   const older = posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED', 'Head SHA': OLD_HEAD_SHA }));
   assert.equal(decide(older, posted(reviewBody({ 'Reviewer-Session': other }))).satisfied, true, 'the PR changed since');
 });
@@ -777,6 +788,9 @@ test('independent review: docs that checks read are not exempt from a T3 review'
     'docs/05_operations/r1-r5-rules.json',
     'docs/anything.json',
     'scripts/ci/ingestor-alert-wiring.test.ts',
+    // Another lane's record can hold its P0 flag.
+    'docs/06_status/lanes/WORK-1.json',
+    'docs/06_status/proof/WORK-1/evidence.json',
     // Contracts and product documents, reserved or not.
     'docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md',
     'docs/03_product/smart-form/intent.md',

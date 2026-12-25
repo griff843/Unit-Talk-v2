@@ -29,8 +29,8 @@ Findings: none, or what was found and why it does not block
 3. The comment was posted by an account in the gate's authorized set, is not from a bot, and was never edited.
 4. The executor's session is named in at least one commit (`Claude-Session:` or `Codex-Session:`). The reviewer's session is
    not the executor's and is named in none.
-5. `Findings:` is not empty. After a `CHANGES_REQUIRED` on a head, only the same reviewer session can pass that head;
-   another session can review the next one.
+5. `Findings:` is not empty. Every session that returned `CHANGES_REQUIRED` on a head must pass that head itself, or the
+   PR must change; another session can review the next head.
 6. A review never overrides the owner: an outstanding `PM_VERDICT: CHANGES_REQUIRED`, an open GitHub "Request changes", or
    a declared bounce limit still blocks.
 7. A review is not accepted for a PR that touches a path in `scripts/ops/owner-reserved-paths.cjs`, is under the P0

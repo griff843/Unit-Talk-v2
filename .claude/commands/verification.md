@@ -16,7 +16,7 @@ Run tier-aware verification before any merge claim or `ops:truth-check`. Fail-cl
 |---|---|---|---|
 | **T1** | `type-check` + `test` + `test:db` + runtime proof | Evidence bundle v1 (static + runtime), SHA-tied | Independent review, or the owner if a reserved path is touched |
 | **T2** | `type-check` + `test` + issue-specific | Diff summary + verification log | Independent review, or the owner if a reserved path is touched |
-| **T3** | `type-check` + `test` | Green CI on merge SHA | As above; none for tests, lane records or status documents only |
+| **T3** | `type-check` + `test` | Green CI on merge SHA | As above; none for tests, its own lane records or status documents only |
 
 Merge Authority is defined mechanically by `.github/workflows/merge-gate.yml` (WORK-2026122516). This table must always match that workflow — if they diverge, the workflow wins and this table is stale.
 

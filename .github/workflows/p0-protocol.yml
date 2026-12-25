@@ -54,12 +54,11 @@ jobs:
             const body = pr.body || '';
             const branch = pr.head?.ref || '';
             const pattern = /(?:UTV2|UNI|WORK)-\d+/i;
-            // The branch names the lane; a body may mention other issues.
+            // The branch names the lane; a title or body may mention other issues.
             const match =
-              (/work-\d+/i.test(branch) ? branch.match(pattern) : null) ||
+              branch.match(pattern) ||
               title.match(pattern) ||
-              body.match(pattern) ||
-              branch.match(pattern);
+              body.match(pattern);
             if (!match) {
               core.setOutput('issue_id', '');
               core.info('No UTV2-### / UNI-### / WORK-### identifier found in PR title, body, or branch — treating as non-P0.');

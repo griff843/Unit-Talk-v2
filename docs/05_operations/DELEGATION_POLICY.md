@@ -37,7 +37,7 @@ The goal is to move from "ask PM every step" to "act within written bounds; esca
 - cleaning up test data in staging or a disposable database. Confirm that the target is not production first, and record what was removed;
 - merging a change that passes its required checks and a separate review, and touches no owner-reserved path.
 
-**How a merge is decided.** `scripts/ops/owner-reserved-paths.cjs` lists the reserved paths. `.github/workflows/merge-gate.yml` enforces them, and `ops:merge-wrapper` decides again before it merges. The wrapper refuses to run from a checkout whose `scripts/ops` differs from `main`, so merge a PR that changes those files from an up-to-date `main` checkout. A PR that touches one needs the owner's own approval of the exact head. Any other PR needs a passing `independent-review/v1` comment on the exact head (`docs/05_operations/schemas/independent-review-v1.md`). A T3 PR that changes only tests, lane records or status documents (`docs/06_status/`, `docs/audits/`, `docs/archive/`, `docs/mission/plan*.md`, `.ops/`) needs neither; any other document needs a review. Tiers still set the tests and proof a change must carry; they no longer decide who approves it.
+**How a merge is decided.** `scripts/ops/owner-reserved-paths.cjs` lists the reserved paths. `.github/workflows/merge-gate.yml` enforces them, and `ops:merge-wrapper` decides again before it merges. The wrapper refuses to run from a checkout whose merge code (`MERGE_POLICY_PATHS` in `merge-wrapper.ts`) differs from `main`, so merge a PR that changes those files from an up-to-date `main` checkout. A PR that touches one needs the owner's own approval of the exact head. Any other PR needs a passing `independent-review/v1` comment on the exact head (`docs/05_operations/schemas/independent-review-v1.md`). A T3 PR that changes only tests, its own lane records or status documents (`docs/06_status/**/*.md`, `docs/audits/`, `docs/archive/`, `docs/mission/plan*.md`, `.ops/`) needs neither; any other document, and another lane's record, needs a review. Tiers still set the tests and proof a change must carry; they no longer decide who approves it.
 
 **Judgement still applies.** The path list cannot see intent. If a change does something on the owner's list from a path that is not listed, it needs the owner, and the reviewer must return CHANGES_REQUIRED until it has that. Examples: a new delivery target, or a script that edits production rows. Real ambiguity about what the owner wants is still a question for the owner.
 
@@ -92,7 +92,7 @@ The orchestrator may plan, dispatch, merge and update Linear state without PM co
 - Dispatching Codex CLI lanes for work already classified as Tier A or Tier B by this policy
 - Running `pnpm type-check`, `pnpm test`, `pnpm test:db`, `pnpm lint`, `pnpm build` — any verification that does not mutate state
 
-**Merge policy:** as in "When the owner is asked". Several of these paths are owner-reserved, and only a T3 change to tests, lane records or status documents merges on green CI alone.
+**Merge policy:** as in "When the owner is asked". Several of these paths are owner-reserved, and only a T3 change to tests, its own lane records or status documents merges on green CI alone.
 
 **Required post-merge actions:**
 - Report merge SHA to PM in the next message

@@ -2228,7 +2228,8 @@ test('WORK-2026122516: P0 Protocol reads a WORK order from its branch and its P0
     return issue;
   };
   assert.strictEqual(await resolve('claude/work-2026122516-x', 'Fix', 'Follows UTV2-948'), 'WORK-2026122516');
-  assert.strictEqual(await resolve('claude/utv2-948-x', 'UTV2-948 fix', ''), 'UTV2-948');
+  assert.strictEqual(await resolve('claude/utv2-948-x', 'Follow WORK-2026122516', ''), 'UTV2-948');
+  assert.strictEqual(await resolve('claude/unnamed', 'UTV2-948 fix', ''), 'UTV2-948');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p0-protocol-'));
   try {

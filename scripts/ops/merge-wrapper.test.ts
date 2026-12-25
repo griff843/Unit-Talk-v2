@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildMergeCommand,
   mergePolicyRefusal,
+  MERGE_POLICY_PATHS,
   runAuthorizedPrMerge,
   runMergeWrapper,
   runPreMergeAuthorizationCheck,
@@ -638,6 +639,31 @@ test('WORK-2026122516: a merge is refused unless scripts/ops matches main, befor
     assert.match(result.reason ?? '', reason, name);
     assert.ok(calls.every(([command]) => command === 'git'), `${name}: nothing else may run`);
   }
+});
+
+test('WORK-2026122516: the compared policy covers every file the merge decision imports', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const covered = (file: string) => MERGE_POLICY_PATHS.some((entry) => file === entry || file.startsWith(`${entry}/`));
+  const seen = new Set<string>();
+  const queue = ['scripts/ops/merge-wrapper.ts', 'scripts/ops/pre-merge-authorization.ts'];
+  for (let file = queue.pop(); file; file = queue.pop()) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    assert.ok(covered(file), file);
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const [, specifier = ''] of source.matchAll(/(?:from|import|require)\s*\(?\s*['"]([^'"\n]+)['"]/g)) {
+      const workspace = /^@unit-talk\/([\w-]+)$/.exec(specifier);
+      if (workspace) assert.ok(covered(`packages/${workspace[1]}/src`), specifier);
+      if (!specifier.startsWith('.')) continue;
+      const target = path.posix.join(path.posix.dirname(file), specifier);
+      const found = [target, target.replace(/\.js$/, '.ts'), `${target}.ts`].find((candidate) => {
+        const full = path.join(root, candidate);
+        return fs.existsSync(full) && fs.statSync(full).isFile();
+      });
+      if (found) queue.push(found);
+    }
+  }
+  assert.ok(seen.has('scripts/ci/file-scope-guard.ts'), 'the import walk has broken');
 });
 
 test('WORK-2026122516: the policy comparison sees an edited or committed change, and ignores tests', () => {

@@ -232,21 +232,30 @@ function parseIndependentReview(body) {
 }
 
 /**
- * What a T3 change may merge without a review: tests, lane records and status
- * documents. A list of what is safe, not of what is not: contracts, policies
- * and product documents instruct agents and capture decisions, so any document
- * not named here needs a review.
+ * What a T3 change may merge without a review: tests, status documents and the
+ * PR's own lane records. Another lane's record may hold its P0 flag. This lists
+ * what is safe, not what is not: contracts, policies and product documents
+ * instruct agents and capture decisions, so any document not named here needs a
+ * review.
  */
-function isReviewExemptPath(filePath) {
+function isReviewExemptPath(filePath, issueId) {
   const p = String(filePath).replaceAll('\\', '/');
   return (
     // Prose only: other files in these directories are read by checks.
     /^(?:docs\/(?:06_status|audits|archive)|\.ops)\/.*\.md$/.test(p) ||
     /^docs\/mission\/plan[\w-]*\.md$/.test(p) ||
-    /^(?:docs\/06_status\/(?:lanes|proof)|\.ops\/sync)\//.test(p) ||
+    p === `docs/06_status/lanes/${issueId}.json` ||
+    p === `.ops/sync/${issueId}.yml` ||
+    p.startsWith(`docs/06_status/proof/${issueId}/`) ||
     /\.test\.(?:ts|tsx|mjs|cjs)$/.test(p)
   );
 }
+
+// Words that make a comment a refusal, however it is laid out.
+const REFUSES =
+  '(?:CHANGES?[\\s_-]*(?:REQUIRED|REQUESTED|NEEDED)|FAIL(?:ED|S)?|REJECT(?:ED|S)?|REFUSED?|BLOCK(?:ED|S)|' +
+  '(?<!\\b(?:no|non|not|nothing|none)[\\s-]+)BLOCKING|NOT[\\s_-]+(?:APPROVED|PASS(?:ED)?)|DO[\\s_-]+NOT[\\s_-]+(?:MERGE|APPROVE))\\b';
+const REFUSING_LINE = new RegExp(`^(?:(?:verdict|result|decision|status)\\W+)?${REFUSES}`, 'i');
 
 /**
  * The latest decision of one kind among authorized comments: `parsed`, or
@@ -257,8 +266,9 @@ function latestDecision(comments, marker, parse) {
   // A colon, or a word that refuses, separates a decision from prose such as
   // "Independent review posted".
   const name = `^${marker.replace('_', '[\\s_-]*')}`;
+  const opensWithMarker = new RegExp(name, 'i');
   const opensLikeOne = new RegExp(
-    `${name}(?:\\w*[\\s*_\`]*:|.*\\b(?:CHANGES?[\\s_-]*(?:REQUIRED|REQUESTED|NEEDED)|FAIL(?:ED|S)?|REJECT(?:ED|S)?|REFUSED?|BLOCK(?:ED|S)|NOT[\\s_-]+(?:APPROVED|PASS(?:ED)?))\\b)`,
+    `${name}(?:\\w*[\\s*_\`]*:|.*\\b${REFUSES})`,
     'i',
   );
   let latest = null;
@@ -268,12 +278,15 @@ function latestDecision(comments, marker, parse) {
       latest = { comment, parsed, malformed: false };
       continue;
     }
-    const firstLine = String(comment.body ?? '')
+    const [firstLine, secondLine = ''] = String(comment.body ?? '')
       .split(/\r?\n/)
       .filter((line) => !/^\s*(?:```|~~~)/.test(line))
       .map((line) => line.replace(/^[^A-Za-z]+/, ''))
-      .find(Boolean);
-    if (firstLine && opensLikeOne.test(firstLine)) latest = { comment, parsed: null, malformed: true };
+      .filter(Boolean);
+    if (
+      firstLine &&
+      (opensLikeOne.test(firstLine) || (opensWithMarker.test(firstLine) && REFUSING_LINE.test(secondLine)))
+    ) latest = { comment, parsed: null, malformed: true };
   }
   return latest;
 }
@@ -342,7 +355,7 @@ function evaluateIndependentReview(ctx) {
     return refuse(['The latest independent review does not follow independent-review/v1. Post a valid one.']);
   }
   if (!latest) {
-    if (ctx.tier === 'T3' && changedPaths.every(isReviewExemptPath)) {
+    if (ctx.tier === 'T3' && changedPaths.every((p) => isReviewExemptPath(p, ctx.issueId))) {
       return { satisfied: true, ownerRequired: false, basis: 't3_docs_or_tests', reserved, errors: [] };
     }
     return refuse(['No independent-review/v1 comment was found on this PR.']);
@@ -364,14 +377,18 @@ function evaluateIndependentReview(ctx) {
   }
   if (!parsed.findings) push('"Findings:" is empty. Write what was found, or "none".');
   const reviewer = parsed.reviewerSession ?? '';
-  // Asking a second session until one passes is not a fix.
-  const refusal = authorized
-    .map((c) => parseIndependentReview(c.body))
-    .findLast(
-      (r) => r?.verdict === 'CHANGES_REQUIRED' && r.headSha?.toLowerCase() === ctx.headSha.toLowerCase(),
-    );
-  if (parsed.verdict === 'PASS' && refusal && refusal.reviewerSession !== reviewer) {
-    push(`${refusal.reviewerSession ?? 'another reviewer'} refused this same head. That reviewer must pass it, or the PR must change.`);
+  // Asking another session until one passes is not a fix: each session that
+  // refused this head must pass it. An edited PASS may have been a refusal.
+  const lastByReviewer = new Map();
+  for (const c of authorized) {
+    const r = parseIndependentReview(c.body);
+    if (r?.headSha?.toLowerCase() !== ctx.headSha.toLowerCase()) continue;
+    lastByReviewer.set(r.reviewerSession, r.verdict === 'PASS' && c.updatedAt === c.createdAt);
+  }
+  for (const [session, passed] of lastByReviewer) {
+    if (!passed && session !== reviewer) {
+      push(`${session ?? 'an unnamed reviewer'} refused this same head. That reviewer must pass it, or the PR must change.`);
+    }
   }
   const executor = parsed.executorSession ?? '';
   if (!SESSION_RE.test(reviewer)) push('"Reviewer-Session:" is missing or malformed.');

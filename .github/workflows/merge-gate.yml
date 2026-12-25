@@ -13,7 +13,7 @@
 #     the owner's approval of this exact head. T1 also needs the t1-approved label.
 #   Touches none:
 #     an independent-review/v1 PASS on this exact head, or the owner's approval.
-#   T3 touching only tests, lane records or status documents: neither.
+#   T3 touching only tests, its own lane records or status documents: neither.
 # CI and Executor Result Validation remain separate required checks.
 #
 # governance:pause label on PR = hard block regardless of tier.
@@ -428,7 +428,7 @@ jobs:
                 if (review.satisfied) {
                   notes.push({
                     independent_review: `${tier} merge rests on an independent review of ${headSha}; no owner-reserved path is touched.`,
-                    t3_docs_or_tests: 'T3 change to tests, lane records or status documents only; no review required.',
+                    t3_docs_or_tests: 'T3 change to tests, its own lane records or status documents only; no review required.',
                     owner_approval: `${tier} merge rests on the owner's approval of ${headSha}.`,
                   }[review.basis]);
                 }

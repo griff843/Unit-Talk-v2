@@ -100,7 +100,7 @@ Every Linear issue carries exactly one machine-readable tier label. Tier determi
 |---|---|---|---|---|
 | **T1** | migrations, shared contracts, runtime routing, scoring/promotion/lifecycle, governance | `type-check` + `test` + `test:db` + tier-specific runtime proof | Evidence bundle v1 (static + runtime), SHA-tied, validated by `evidence:validate` | Independent review, or the owner if a reserved path is touched (`CLAUDE.md`) |
 | **T2** | isolated logic/refactor, service-internal changes, non-shared route changes | `type-check` + `test` + issue-specific verification | Diff summary + verification log in manifest | Same as T1 |
-| **T3** | docs, isolated UI, typos, config-only, comment fixes | `type-check` + `test` | Green CI | Same; none for tests, lane records or status documents only |
+| **T3** | docs, isolated UI, typos, config-only, comment fixes | `type-check` + `test` | Green CI | Same; none for tests, its own lane records or status documents only |
 
 Merge Authority above is defined once, mechanically, by `.github/workflows/merge-gate.yml` (T2 path ratified 2026-05-18 under UTV2-979) — this table mirrors that workflow; if they diverge, the workflow wins. This applies uniformly across executors (Claude or Codex), not as a Codex-only or Claude-only carve-out.
 
