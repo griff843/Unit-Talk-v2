@@ -1,7 +1,5 @@
 import type { CatalogPlan, Finding } from './planner.js';
 
-const SHOWN = 25;
-
 const SECTIONS: Array<[keyof CatalogPlan['findings'], string]> = [
   ['transfers', 'Transfers (stored team differs from the provider)'],
   ['staleLinks', 'Stale links (every roster read, player on none)'],
@@ -45,16 +43,49 @@ export function renderReport(plan: CatalogPlan, secondRunChanges: number): strin
     ),
     '',
   ];
+  // New players are counted by team, so the public report does not republish whole rosters.
+  const teams = changesByTeam(plan);
+  if (teams.length > 0) {
+    lines.push(
+      '## Changes by team',
+      '',
+      '| Sport | Team | New | First link | Moves in | Moves out | Details filled |',
+      '|---|---|---:|---:|---:|---:|---:|',
+      ...teams.map((row) => `| ${row.sport} | ${row.team} | ${row.created} | ${row.linked} | ${row.movedIn} | ${row.movedOut} | ${row.filled} |`),
+      '',
+    );
+  }
   for (const [key, title] of SECTIONS) {
     const list: Finding[] = plan.findings[key];
     if (list.length === 0) continue;
     lines.push(`## ${title}: ${list.length}`, '');
-    for (const entry of list.slice(0, SHOWN)) {
+    for (const entry of list) {
       lines.push(`- ${entry.sport} ${entry.name} (${entry.key}): ${entry.detail}`);
     }
-    if (list.length > SHOWN) lines.push(`- ${list.length - SHOWN} more in plan.json`);
     lines.push('');
   }
   lines.push(`Baseline ${plan.baselineHash.slice(0, 16)}, provider data ${plan.snapshotHash.slice(0, 16)}`, '');
   return lines.join('\n');
+}
+
+function changesByTeam(plan: CatalogPlan) {
+  const rows = new Map<string, { sport: string; team: string; created: number; linked: number; movedIn: number; movedOut: number; filled: number }>();
+  const add = (sport: string, team: unknown, column: 'created' | 'linked' | 'movedIn' | 'movedOut' | 'filled') => {
+    const name = typeof team === 'string' ? team : '(no team)';
+    const key = `${sport} ${name}`;
+    const row = rows.get(key) ?? { sport, team: name, created: 0, linked: 0, movedIn: 0, movedOut: 0, filled: 0 };
+    row[column] += 1;
+    rows.set(key, row);
+  };
+  for (const change of plan.changes) {
+    const team = change.input.metadata.team_external_id ?? change.before?.teamExternalId;
+    if (change.kind === 'new-player') add(change.sport, team, 'created');
+    else if (change.kind === 'first-link') add(change.sport, team, 'linked');
+    else if (change.kind === 'detail-fill') add(change.sport, team, 'filled');
+    else {
+      add(change.sport, team, 'movedIn');
+      add(change.sport, change.before?.teamExternalId, 'movedOut');
+    }
+  }
+  return [...rows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => row);
 }

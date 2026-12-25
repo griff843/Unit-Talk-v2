@@ -103,16 +103,20 @@ pull records a stop and sends nothing else. Correct the limits, then set
 NFL, NHL and MLB on 2026-12-25. A recurring load, or another league, needs its own approval.
 
 1. `plan` reads every roster and our catalog, writes nothing, and prints the report and plan id.
-2. A person checks the report: all four leagues `complete`, nothing held, sensible counts and transfers.
+2. A person checks the report: all four leagues `complete`, nothing held, and sensible changes. It
+   lists every transfer and conflict, and counts new players by team. The more-than-10 transfer hold
+   is off here because of that list, so read all of it.
 3. `import` with that run's number and plan id applies exactly that plan, within 24 hours. It refuses
-   a partly read league, a held change, another league or a row that changed since.
-4. `undo` with the import run's number restores the details that import changed. It never deletes a
-   player it added; that is the owner's decision.
+   a partly read league, a held change, another league or a row that changed since. Start it soon
+   after the plan: while the collector runs, one moved player is enough to need a new plan.
+4. `undo` takes the same run number and plan id, and needs nothing from the import run. It restores
+   the details that import changed and leaves any row changed since. It never deletes a player the
+   import added; that is the owner's decision. Run it only for a plan that was imported.
 
-If an import fails, it restores changed players itself and leaves new ones. Run `plan` again rather
-than resuming. The repository is public, so the plan and the undo journal are kept encrypted with the
-database key, for 90 days, and account limits are masked in the log. Changing that key makes them
-unreadable. `production.ts` holds the refusals.
+If an import fails, it undoes itself the same way. If that is cut off too, start `undo`; repeating it
+is safe. Then run `plan` again rather than resuming. The repository is public, so the plan is kept
+encrypted with the database key, for 90 days, and account limits are masked in the log. Changing that
+key makes it unreadable. `production.ts` holds the refusals.
 
 ## Tests
 

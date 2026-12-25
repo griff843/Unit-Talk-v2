@@ -250,7 +250,8 @@ function stateOf(change: PlannedChange, row: ParticipantRow | null, planned: Cat
     : 'its team or details changed';
 }
 
-const owned = (metadata: Metadata, input: ParticipantUpsertInput): Metadata =>
+/** The keys an import writes, as a row stores them now. */
+export const owned = (metadata: Metadata, input: ParticipantUpsertInput): Metadata =>
   Object.fromEntries(Object.keys(input.metadata).flatMap((key) => (key in metadata ? [[key, metadata[key]]] : [])));
 
 async function unknownTeams(participants: Participants, inputs: ParticipantUpsertInput[]) {

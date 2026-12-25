@@ -14,7 +14,7 @@ import { markDisposableDatabase, openDisposableDatabase, tempDir, type Disposabl
 import { startRefresh } from './disposable-run.js';
 import { importPlan, rollbackImport, type Journal } from './importer.js';
 import { createDatabaseClientFromConnection } from '../../../packages/db/src/client.js';
-import { exportProductionBaseline, rollbackProduction } from './production.js';
+import { exportProductionBaseline, journalFromPlan, rollbackProduction } from './production.js';
 
 const skip = process.env.REFERENCE_CATALOG_TEST_PG && process.env.SUPABASE_URL ? false : 'needs a disposable loopback database';
 /** Everything except updated_at, which any write moves. */
@@ -179,7 +179,10 @@ test('the production read matches the SQL export, and its undo restores changes 
     const imported = await refresh.import('plan');
     assert.equal(imported.code, 0, imported.output);
     const created = plan.changes.filter((change) => change.kind === 'new-player').length;
-    const undone = await rollbackProduction(client, JSON.parse(fs.readFileSync(journalOf(imported.output), 'utf8')) as Journal);
+    const written = JSON.parse(fs.readFileSync(journalOf(imported.output), 'utf8')) as Journal;
+    const journal = journalFromPlan(viaApi, plan, plan.planId);
+    assert.deepEqual(journal.rows, written.rows, 'the plan run alone rebuilds what the import recorded');
+    const undone = await rollbackProduction(client, journal);
     assert.deepEqual(undone, { restored: plan.changes.length - created, removed: 0, kept: [], createdLeft: created });
     const known = new Set(before.participants.map((row) => row.id));
     const after = (await exportProductionBaseline(client)).participants;

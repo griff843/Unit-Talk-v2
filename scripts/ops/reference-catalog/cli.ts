@@ -11,7 +11,7 @@ import { createFileBudgetStore } from './file-budget-store.js';
 import { importPlan, rollbackImport, type Journal } from './importer.js';
 import { planReferenceCatalog, projectPlan, type CatalogPlan } from './planner.js';
 import { renderReport } from './report.js';
-import { checkProductionPlan, exportProductionBaseline, productionClient, productionConnection, rollbackProduction } from './production.js';
+import { checkProductionPlan, exportProductionBaseline, journalFromPlan, productionClient, productionConnection, rollbackProduction, summarizeUndo } from './production.js';
 import { checkIsolatedEnvironment, loadSnapshot, pullReferenceSnapshot } from './sgo-reference-source.js';
 import { SGO_LEAGUE_BY_SPORT, type CatalogBaseline } from './types.js';
 
@@ -29,7 +29,7 @@ Only mark-disposable adds that mark, once, to a new database with no players or 
   rollback --undo <journal file>
   production-export   --out <file>
   production-import   --baseline <file> --plan <plan.json> --expect <plan id> --journal <dir>
-  production-rollback --undo <journal file>
+  production-rollback --baseline <file> --plan <plan.json> --expect <plan id>
 `;
 
 async function main() {
@@ -195,8 +195,10 @@ async function main() {
   }
 
   if (positionals[0] === 'production-rollback') {
-    const result = await rollbackProduction(productionClient(process.env), read(need('undo')) as Journal);
-    console.log(JSON.stringify(result, null, 2));
+    const client = productionClient(process.env);
+    const journal = journalFromPlan(read(need('baseline')) as CatalogBaseline, read(need('plan')) as CatalogPlan, need('expect'));
+    const result = await rollbackProduction(client, journal);
+    console.log(JSON.stringify(summarizeUndo(result), null, 2));
     if (result.kept.length > 0) process.exitCode = 2;
     return;
   }
