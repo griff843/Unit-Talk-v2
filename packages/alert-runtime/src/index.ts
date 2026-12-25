@@ -80,3 +80,17 @@ export {
   type PublishedPickUpdateSender,
   type SkippedPublishedPick,
 } from './published-pick-line-update.js';
+export {
+  classifyAvailabilityChange,
+  planPublishedPickAvailabilityUpdates,
+  type AvailabilityChange,
+  type AvailabilityDirection,
+  type AvailabilityUpdateSender,
+  type LineupChange,
+  type LineupStatus,
+  type PlannedAvailabilityUpdate,
+  type PlanPublishedPickAvailabilityUpdatesOptions,
+  type PublishedPickAvailabilityInput,
+  type PublishedPickAvailabilityPlan,
+  type SkippedAvailabilityPick,
+} from './published-pick-availability-update.js';
