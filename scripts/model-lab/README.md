@@ -72,9 +72,11 @@ The test was set before any result was seen:
   books was not necessarily on offer at one moment. Bets in that mode are not evidence of a return.
 - Pick'em apps and exchanges are left out of the price.
 
-The figures below were measured before two corrections: bets on other lines were dropped when the result landed exactly on
-the main line, and `market-plus-nba` used its main-line projection for bets on other lines. They are to be measured again
-before any version goes to the final test.
+Bets on other lines used to be dropped when the result landed exactly on the main line, `market-plus-nba` used its
+main-line projection for bets on other lines, and it kept learning past the cut-off. After those three corrections the
+development games of all three leagues were measured again on 2026-12-25. No conclusion changed. No main line was hit
+exactly in these periods, every run learned daily, and `v2` in the NHL and NFL was identical. `market-plus-nba` moved
+slightly: NHL +6.4% over 463 bets (it was +6.5% over 464), NFL +4.6% over 1,404 (it was +4.2% over 1,408).
 
 ### Version 1, development games
 
