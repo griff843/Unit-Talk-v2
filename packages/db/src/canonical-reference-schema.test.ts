@@ -108,9 +108,14 @@ function recordingBuilder(
     'in',
     'is',
     'limit',
+    'range',
   ]) {
     builder[method] = (...args: unknown[]) => {
       calls.push([method, args]);
+      if (method === 'range') {
+        const [from, to] = args as [number, number];
+        current = current.slice(from, to + 1);
+      }
       if (
         method === 'is' &&
         args[0] === 'metadata->>proofIssue' &&
@@ -1969,4 +1974,26 @@ test('WORK-2026122402: a row that never stops changing is reported, never overwr
   );
   await assert.rejects(table.repository.updateMetadata('p1', { headshot_url: 'h' }), /kept changing/);
   assert.equal(table.state.writes, 0);
+});
+
+test('WORK-2026122410: searchTeams reads every page, so a team past the first 1000 rows is still found', async () => {
+  // PostgREST caps one response at max_rows (1000 on Supabase). Shared staging holds
+  // more than 1000 NBA team rows, and an unpaged read dropped the rest.
+  const rows = Array.from({ length: 1500 }, (_, i) => ({
+    id: `t-${i}`,
+    display_name: `Leftover ${i}`,
+    external_id: `LEFTOVER_${i}`,
+    metadata: {},
+  }));
+  rows[1200] = { id: 't-late', display_name: 'Late Club', external_id: 'LATE_CLUB_NBA', metadata: {} };
+  const calls: Array<[string, unknown[]]> = [];
+  const repository = harness(() => recordingBuilder(calls, rows));
+
+  const results = (await repository.searchTeams('NBA', 'late club', 25)) as Array<{ participantId: string }>;
+
+  assert.deepEqual(results.map((row) => row.participantId), ['t-late']);
+  assert.deepEqual(
+    calls.filter(([method]) => method === 'range').map(([, args]) => args),
+    [[0, 999], [1000, 1999]],
+  );
 });
