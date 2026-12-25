@@ -13,6 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CATALOG_MIGRATIONS,
+  SEED_ISSUES,
+  type Sport,
   assertDisposableDsn,
   expectedIdentities,
   governedId,
@@ -28,6 +30,7 @@ test('recognition permits only frozen repository paths, never marker/name lookal
     'other.sql',
     '/supabase/migrations/20261010170000_ncaaf_participant_catalog.sql',
     'supabase/migrations/20261011170000_ncaaf_participant_catalog.sql',
+    'supabase/migrations/20261225160001_ncaab_participant_catalog.sql',
     '../supabase/migrations/20261010170000_ncaaf_participant_catalog.sql',
     '-- NO-PRECONDITION-REQUIRED: participant catalog',
   ])
@@ -69,7 +72,7 @@ const adminDsn = process.env['PARTICIPANT_CATALOG_TEST_ADMIN_URL'];
 const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
 function fixture(
-  sport: 'NCAAF' | 'WNBA',
+  sport: Sport,
   mutate?: (up: string, down: string) => [string, string],
 ): { cases: string[] } {
   assert.ok(adminDsn, 'explicit disposable test admin URL required');
@@ -93,23 +96,27 @@ function fixture(
     mkdirSync(path.join(root, 'db/migrations-rollback'), { recursive: true });
     mkdirSync(path.join(root, 'packages/db/src'), { recursive: true });
     // Synthetic NCAA identities exercise the drill contract, not the production roster.
-    if (sport === 'NCAAF')
+    const league = sport.toLowerCase();
+    if (sport !== 'WNBA')
       writeFileSync(
-        path.join(root, 'packages/db/src/ncaaf-participant-roster.json'),
+        path.join(root, `packages/db/src/${league}-participant-roster.json`),
         JSON.stringify({
-          season: 2026,
+          season: sport === 'NCAAF' ? 2026 : 2027,
           academicYear: 2027,
-          participants: Array.from({ length: 266 }, (_, index) => ({
-            ncaaOrgId: index + 1,
-            id: governedId('NCAAF', String(index + 1)),
-            externalId: `unit-talk:ncaaf:ncaa:${index + 1}`,
-            displayName: `Synthetic School ${index + 1}`,
-            subdivision: index < 138 ? 'FBS' : 'FCS',
-          })),
+          participants: Array.from(
+            { length: sport === 'NCAAF' ? 266 : 365 },
+            (_, index) => ({
+              ncaaOrgId: index + 1,
+              id: governedId(sport, String(index + 1)),
+              externalId: `unit-talk:${league}:ncaa:${index + 1}`,
+              displayName: `Synthetic School ${index + 1}`,
+              subdivision: index < 138 ? 'FBS' : 'FCS',
+            }),
+          ),
         }),
       );
     const rows = expectedIdentities(sport, root);
-    const issue = sport === 'WNBA' ? 'UTV2-1972' : 'UTV2-1971';
+    const issue = SEED_ISSUES[sport];
     const catalog = JSON.stringify(rows);
     let up = `BEGIN;
       DO $guard$ BEGIN
@@ -171,7 +178,7 @@ function fixture(
   }
 }
 
-for (const sport of ['NCAAF', 'WNBA'] as const)
+for (const sport of ['NCAAF', 'WNBA', 'NCAAB'] as const)
   test(
     `${sport}: real Postgres proves the complete seed/rollback lifecycle`,
     { skip: !adminDsn },

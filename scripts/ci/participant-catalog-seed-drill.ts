@@ -10,8 +10,19 @@ import { normalizePgDumpSchemaDump } from './schema-roundtrip-hash.js';
 export const CATALOG_MIGRATIONS = {
   'supabase/migrations/20261010170000_ncaaf_participant_catalog.sql': 'NCAAF',
   'supabase/migrations/20261010170100_wnba_participant_catalog.sql': 'WNBA',
+  'supabase/migrations/20261225160000_ncaab_participant_catalog.sql': 'NCAAB',
 } as const;
-type Sport = 'NCAAF' | 'WNBA';
+export type Sport = 'NCAAF' | 'WNBA' | 'NCAAB';
+// The tag each seed writes on its rows, and its rollback deletes by.
+export const SEED_ISSUES: Record<Sport, string> = {
+  NCAAF: 'UTV2-1971',
+  WNBA: 'UTV2-1972',
+  NCAAB: 'WORK-2026122594',
+};
+const COLLEGE_ROSTERS = {
+  NCAAF: { season: 2026, count: 266 },
+  NCAAB: { season: 2027, count: 365 },
+} as const;
 type Row = Record<string, unknown>;
 export interface Identity {
   id: string;
@@ -44,9 +55,9 @@ export const WNBA_NAMES = [
 export function governedId(sport: Sport, key: string): string {
   const namespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex'); // UUID namespace URL
   const input =
-    sport === 'NCAAF'
-      ? `unit-talk:participant:ncaaf:ncaa:${key}`
-      : `unit-talk:participant:wnba:${key}`;
+    sport === 'WNBA'
+      ? `unit-talk:participant:wnba:${key}`
+      : `unit-talk:participant:${sport.toLowerCase()}:ncaa:${key}`;
   const bytes = createHash('sha1')
     .update(namespace)
     .update(input)
@@ -101,42 +112,52 @@ export function expectedIdentities(sport: Sport, root: string): Identity[] {
         displayName,
       };
     });
+  const league = sport.toLowerCase();
+  const { season, count } = COLLEGE_ROSTERS[sport];
   const frozen = object(
     JSON.parse(
       readFileSync(
-        path.join(root, 'packages/db/src/ncaaf-participant-roster.json'),
+        path.join(root, `packages/db/src/${league}-participant-roster.json`),
         'utf8',
       ),
     ),
   );
-  assert.equal(frozen['season'], 2026);
+  assert.equal(frozen['season'], season);
   assert.equal(frozen['academicYear'], 2027);
   const participants: unknown = frozen['participants'];
   assert.ok(Array.isArray(participants));
-  assert.equal(participants.length, 266);
+  assert.equal(participants.length, count);
   const rows = participants.map((value: unknown) => object(value));
-  assert.equal(rows.filter((row) => row['subdivision'] === 'FBS').length, 138);
-  assert.equal(rows.filter((row) => row['subdivision'] === 'FCS').length, 128);
+  if (sport === 'NCAAF') {
+    assert.equal(
+      rows.filter((row) => row['subdivision'] === 'FBS').length,
+      138,
+    );
+    assert.equal(
+      rows.filter((row) => row['subdivision'] === 'FCS').length,
+      128,
+    );
+  }
   const result = rows.map((row) => {
     assert.ok(
       Number.isInteger(row['ncaaOrgId']) && Number(row['ncaaOrgId']) > 0,
     );
     const key = String(row['ncaaOrgId']);
     assert.equal(row['id'], governedId(sport, key));
-    assert.equal(row['externalId'], `unit-talk:ncaaf:ncaa:${key}`);
+    assert.equal(row['externalId'], `unit-talk:${league}:ncaa:${key}`);
     assert.ok(
       typeof row['displayName'] === 'string' && row['displayName'].length > 3,
     );
     return {
       id: governedId(sport, key),
-      externalId: `unit-talk:ncaaf:ncaa:${key}`,
+      externalId: `unit-talk:${league}:ncaa:${key}`,
       displayName: String(row['displayName']),
     };
   });
   for (const key of ['id', 'externalId', 'displayName'] as const) {
     assert.equal(
       new Set(result.map((row) => row[key].toLowerCase())).size,
-      266,
+      count,
       `duplicate ${key}`,
     );
   }
@@ -291,10 +312,7 @@ function verifyApply(
       assert.equal(row['external_id'], identity.externalId);
       assert.equal(row['display_name'], identity.displayName);
       assert.equal(row['league'], sport.toLowerCase());
-      assert.equal(
-        object(row['metadata'])['seedIssue'],
-        sport === 'NCAAF' ? 'UTV2-1971' : 'UTV2-1972',
-      );
+      assert.equal(object(row['metadata'])['seedIssue'], SEED_ISSUES[sport]);
     }
     return row;
   });

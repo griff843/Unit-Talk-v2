@@ -445,7 +445,7 @@ jobs:
             # Exact governed candidates only. No marker can opt other SQL into
             # the seed path; a seed counts only after all data assertions pass.
             case "$MIGRATION" in
-              supabase/migrations/20261010170000_ncaaf_participant_catalog.sql|supabase/migrations/20261010170100_wnba_participant_catalog.sql)
+              supabase/migrations/20261010170000_ncaaf_participant_catalog.sql|supabase/migrations/20261010170100_wnba_participant_catalog.sql|supabase/migrations/20261225160000_ncaab_participant_catalog.sql)
                 SEED_DB="participant_catalog_drill_${GITHUB_RUN_ID}_${DRILLED}"
                 if ! PGPASSWORD=postgres createdb -h localhost -U postgres -T postgres "$SEED_DB"; then
                   FAIL=1
