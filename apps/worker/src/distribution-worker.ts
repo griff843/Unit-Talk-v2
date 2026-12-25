@@ -194,7 +194,9 @@ export async function processNextDistributionWork(
       outboxId: claimed.id,
       target,
     },
-    idempotencyKey: `${claimed.id}:${workerId}:distribution-process:${claimed.attempt_count}`,
+    // One run per claim. A retry resets attempt_count, so without the claim time the
+    // key repeats an earlier run's, the insert fails and the worker stops.
+    idempotencyKey: `${claimed.id}:${workerId}:distribution-process:${claimed.attempt_count}:${claimed.claimed_at}`,
   });
 
   try {
