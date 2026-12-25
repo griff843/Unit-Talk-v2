@@ -8,7 +8,7 @@ name: Post-Merge Lane Close
 #   1. Identify merged lane     — hard-gate (no lane = exit 0 silently)
 #   2. Run lane closeout        — hard-gate (failure halts)
 #   3. Commit closeout state    — hard-gate (must succeed)
-#   4. Update Linear            — skipped (linear-auto-close.yml handles it)
+#   4. Linear updates retired by WORK-2026122201
 #
 # Issue ID extraction:
 #   1. Scans the head commit message for canonical repository-owned IDs

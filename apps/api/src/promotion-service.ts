@@ -12,6 +12,7 @@ import {
   type PromotionPolicy,
   type PromotionOverrideAction,
   type PromotionTarget,
+  promotionTargets,
   resolveScoringProfile,
   type ExposureGateConfig,
   resolveExposureGateConfig,
@@ -31,6 +32,7 @@ import {
   initialBandAssignment,
 } from '@unit-talk/domain';
 import type { BandInput, PortfolioSlot } from '@unit-talk/domain';
+import { isSamePickRow, PromotionPersistenceError } from '@unit-talk/db';
 import type {
   AuditLogRecord,
   AuditLogRepository,
@@ -395,6 +397,7 @@ export async function evaluateAllPoliciesEagerAndPersist(
           promotionDecidedAt: decidedAt,
           promotionDecidedBy: actor,
           overrideAction: null,
+          expectedPick: pickRecord,
           metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band: 'SUPPRESS' }),
           payload: { staleDataBlock: true, code: 'STALE_DATA_AT_PROMOTION', universeId, band: 'SUPPRESS', qualified: false, score: 0 },
         });
@@ -586,6 +589,8 @@ export async function evaluateAllPoliciesEagerAndPersist(
     promotionDecidedAt: winnerDecision.decidedAt,
     promotionDecidedBy: winnerDecision.decidedBy,
     overrideAction: null,
+    // Scored from pickRecord; a write since then is a conflict.
+    expectedPick: pickRecord,
     metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band: winnerBand }),
     payload: {
       band: winnerBand,
@@ -742,17 +747,101 @@ export async function applyPromotionOverride(
     action: PromotionOverrideAction;
     reason: string;
     target?: PromotionTarget | undefined;
+    /** The pick as the caller read it; any later write is a conflict. */
+    expectedPick?: PickRecord | undefined;
   },
   pickRepository: PickRepository,
   auditLogRepository: AuditLogRepository,
 ): Promise<PromotionEvaluationResult> {
-  return persistPromotionDecisionForPick(
-    input.pickId,
-    input.actor,
-    pickRepository,
-    auditLogRepository,
-    resolvePromotionPolicyForTarget(input.target ?? 'best-bets'),
-    input,
+  // A suppress acts on the board the pick is on. Decided from one read, before
+  // anything is written; the save is then refused if the pick changed after it.
+  if (input.target !== undefined && !(promotionTargets as readonly string[]).includes(input.target)) {
+    throw new PromotionOverrideTargetError('INVALID_TARGET', `Unknown promotion target '${String(input.target)}'`);
+  }
+  const current = await pickRepository.findPickById(input.pickId);
+  if (!current) {
+    throw new Error(`Cannot evaluate promotion for unknown pick: ${input.pickId}`);
+  }
+  if (input.expectedPick && !isSamePickRow(current, input.expectedPick)) {
+    throw stalePickConflict(input.pickId);
+  }
+  const currentBoard = (current.promotion_target ?? null) as PromotionTarget | null;
+  const isSuppress = input.action !== 'force_promote';
+  if (isSuppress && input.target !== undefined && currentBoard !== null && input.target !== currentBoard) {
+    throw new PromotionOverrideTargetError(
+      'OVERRIDE_TARGET_MISMATCH',
+      `Pick is on '${currentBoard}', not '${input.target}'; suppress names the board the pick is on`,
+    );
+  }
+  const target: PromotionTarget = input.target ?? (isSuppress ? currentBoard : null) ?? 'best-bets';
+  const policy = resolvePromotionPolicyForTarget(target);
+  input = { ...input, target, expectedPick: current };
+  try {
+    return await persistPromotionDecisionForPick(
+      input.pickId,
+      input.actor,
+      pickRepository,
+      auditLogRepository,
+      policy,
+      input,
+    );
+  } catch (error: unknown) {
+    if (!(error instanceof PromotionPersistenceError)) {
+      throw error;
+    }
+    // Codes only: database messages can quote row values.
+    const failure = {
+      stage: error.stage,
+      code: error.code,
+      causeCode: error.causeCode,
+      undoCauseCode: error.undoCauseCode,
+    };
+    try {
+      await auditLogRepository.record({
+        entityType: 'pick',
+        entityId: input.pickId,
+        entityRef: input.pickId,
+        action: 'promotion.override_failed',
+        actor: input.actor,
+        payload: {
+          pickId: input.pickId,
+          overrideAction: input.action,
+          target: input.target ?? null,
+          historyTarget: policy.target,
+          reason: input.reason,
+          cause: failure,
+          recovery: error.recovery,
+        },
+      });
+    } catch {
+      // The caller still needs the original failure, not this one.
+      console.error(JSON.stringify({
+        service: 'promotion-service',
+        event: 'promotion.override_failed_audit_not_recorded',
+        pickId: input.pickId,
+        overrideAction: input.action,
+        recovery: error.recovery,
+        cause: failure,
+      }));
+    }
+    throw error;
+  }
+}
+
+export class PromotionOverrideTargetError extends Error {
+  constructor(
+    readonly code: 'INVALID_TARGET' | 'OVERRIDE_TARGET_MISMATCH',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PromotionOverrideTargetError';
+  }
+}
+
+function stalePickConflict(pickId: string): PromotionPersistenceError {
+  return new PromotionPersistenceError(
+    `Failed to persist promotion state: pick ${pickId} changed after it was read`,
+    { code: 'PROMOTION_CONFLICT', stage: 'pick_read', recovery: 'unchanged' },
   );
 }
 
@@ -766,6 +855,7 @@ async function persistPromotionDecisionForPick(
     | {
         action: PromotionOverrideAction;
         reason: string;
+        expectedPick?: PickRecord | undefined;
       }
     | undefined,
   settlementRepository?: SettlementRepository,
@@ -777,6 +867,9 @@ async function persistPromotionDecisionForPick(
   const pickRecord = await pickRepository.findPickById(pickId);
   if (!pickRecord) {
     throw new Error(`Cannot evaluate promotion for unknown pick: ${pickId}`);
+  }
+  if (override?.expectedPick && !isSamePickRow(pickRecord, override.expectedPick)) {
+    throw stalePickConflict(pickId);
   }
 
   const canonicalPick = mapPickRecordToCanonicalPick(pickRecord);
@@ -897,6 +990,8 @@ async function persistPromotionDecisionForPick(
     promotionDecidedAt: decision.decidedAt,
     promotionDecidedBy: decision.decidedBy,
     overrideAction: override?.action ?? null,
+    // The decision above was scored from pickRecord; a write since then is a conflict.
+    expectedPick: pickRecord,
     metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band }),
     payload: {
       ...snapshot,
@@ -1690,6 +1785,7 @@ async function buildExposureSuppressedResult(
     promotionDecidedAt: decidedAt,
     promotionDecidedBy: actor,
     overrideAction: null,
+    expectedPick: pickRecord,
     metadataPatch: buildPromotionMetadataPatch(canonicalPick, scoringPick, { band }),
     payload: { exposureGateRejection: reason, band, qualified: false, score: 0 },
   });
