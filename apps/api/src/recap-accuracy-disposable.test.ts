@@ -346,9 +346,12 @@ test('a month with more settlement rows than one database page still counts ever
   // January 2024. The database API returns at most 1,000 rows for one read.
   const now = new Date('2024-02-02T00:00:00Z');
   const window = getRecapWindow('monthly', now);
-  seedPopulation({ label: `busy-${run}`, count: 1500, startsAt: window.startsAt, endsAt: window.endsAt });
+  seedPopulation({ label: `busy-${run}`, count: 1200, startsAt: window.startsAt, endsAt: window.endsAt });
+  const rows = Number(sql(`select count(*) from settlement_records where created_at >= '${window.startsAt}'`));
+  assert.ok(rows > 1000, 'more than one page');
+  // Each local re-run adds rows. Past the recap's own limit this case proves nothing.
+  assert.ok(rows < 5000, `${rows} rows reach the recap's 5,000-row limit: start from a fresh disposable database`);
   const expected = expectedTotals(window);
-  assert.ok(expected.picks > 1000);
   assert.deepEqual(
     shownTotals(await computeRecapSummary('monthly', target.repositories, now, window)),
     expected,
