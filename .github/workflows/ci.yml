@@ -219,7 +219,7 @@ jobs:
   # Run static checks while the four disposable DB jobs are running.
   # The required verify job below is the only consumer of these outputs.
   #
-  # WORK-2026122302: on pull requests `pnpm verify:static` runs as three parts on
+  # WORK-2026122307: on pull requests `pnpm verify:static` runs as three parts on
   # three runners. This job runs every part of it that the two test jobs below do
   # not. scripts/ci/static-shard.mjs reads the parts from package.json, so a new
   # command always lands in one of them. Main still runs it whole, inside verify.

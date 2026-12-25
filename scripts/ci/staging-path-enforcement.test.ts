@@ -1334,7 +1334,7 @@ type StaticJob = {
 const staticWorkflow = () => (parseYaml(CI_YML) as {
   jobs: Record<'pr-static' | 'pr-static-apps' | 'pr-static-ops' | 'verify', StaticJob>;
 }).jobs;
-// WORK-2026122302: on pull requests `verify:static` runs in three parts, one per job.
+// WORK-2026122307: on pull requests `verify:static` runs in three parts, one per job.
 const partJobs = { apps: 'pr-static-apps', ops: 'pr-static-ops' } as const;
 const partOutputs = [...['run_id', 'attempt', 'sha'].map(id => [id, 'identity.outputs.' + id] as const), ['tests', 'tests.outcome'] as const];
 const setupIds = ['pnpm', 'node', 'install', 'local_env'];
@@ -1518,7 +1518,7 @@ test('static gate rejects stale or missing evidence and unexpected job results',
   }
 });
 
-// WORK-2026122302: the three parts together are exactly `pnpm verify:static`.
+// WORK-2026122307: the three parts together are exactly `pnpm verify:static`.
 test('the static parts together run every verify:static command once, and none can be left out', () => {
   const scripts = JSON.parse(readRepo('package.json')).scripts as Record<string, string>;
   const parts = (from: Record<string, string>) => ['checks', 'apps', 'ops'].flatMap(part => shardCommands(from, part));

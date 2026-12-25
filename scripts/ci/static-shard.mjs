@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * WORK-2026122302: run one part of `pnpm verify:static`, so pull requests can run the parts
+ * WORK-2026122307: run one part of `pnpm verify:static`, so pull requests can run the parts
  * on separate runners. Pushes to main and local runs still use `pnpm verify:static` whole.
  *
  * The parts are read from package.json on every run. A command added to `verify:static` or
