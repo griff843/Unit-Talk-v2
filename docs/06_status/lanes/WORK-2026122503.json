@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122503",
+  "lane_type": "verification",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122503-stored-price-to-saved-pick-proof",
+  "branch": "claude/work-2026122503-stored-price-to-saved-pick-proof",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2046",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122503.md",
+    "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "in_review",
+  "started_at": "2026-12-25T17:08:55.577Z",
+  "heartbeat_at": "2026-12-25T17:08:57.144Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122503-stored-price-to-saved-pick-proof.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "verification_target": "WORK-2026122501",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122503-stored-price-to-saved-pick-proof",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=verification; preserved_head=74fdf78ec989664b28231ffe10d652ae622a0293; open_pr=2046"
+}
