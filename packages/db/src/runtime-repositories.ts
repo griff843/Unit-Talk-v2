@@ -458,7 +458,7 @@ async function resolvePickForeignKeys(
   };
 }
 
-/** Rows per page when reading teams; at or below PostgREST's max_rows (1000 on Supabase). */
+/** Rows asked for per page when reading teams. The server may return fewer. */
 const TEAM_PAGE_SIZE = 1000;
 
 export class InMemorySubmissionRepository implements SubmissionRepository {
@@ -7760,6 +7760,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
    * Every team row, of one sport or of all. PostgREST caps one response at max_rows,
    * so a single read silently drops teams. Each page starts after the last id read,
    * so a team added or removed between pages cannot shift another out of the result.
+   * Only an empty page ends it: a short one may just mean a lower cap than ours.
    */
   private async readAllTeams(action: string, sportId?: string) {
     const teams: Array<{ id: string; display_name: string; external_id: string | null; sport: string | null; metadata: unknown }> = [];
@@ -7773,8 +7774,10 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       if (last) query = query.gt('id', last.id);
       const { data, error } = await query.order('id', { ascending: true }).range(0, TEAM_PAGE_SIZE - 1);
       if (error) throw new Error(`Failed to ${action}: ${error.message}`);
-      teams.push(...(data ?? []));
-      if ((data ?? []).length < TEAM_PAGE_SIZE) return teams;
+      const first = data?.[0];
+      if (!first) return teams;
+      if (last && first.id <= last.id) throw new Error(`Failed to ${action}: the next page did not move past team ${last.id}`);
+      teams.push(...data);
     }
   }
 
