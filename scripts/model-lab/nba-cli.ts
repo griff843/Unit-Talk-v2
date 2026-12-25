@@ -59,7 +59,7 @@ async function load(folder: string, scoreBefore: number): Promise<GameRecord[]> 
 async function test(folder: string, from: string, to: string, at: 'open' | 'close'): Promise<void> {
   const scoreBefore = day(to, 1);
   const games = await load(folder, scoreBefore);
-  const { models, ...summary } = runNbaTest(games, { at, scoreFrom: day(from), scoreBefore });
+  const { models, betGroups, ...summary } = runNbaTest(games, { at, scoreFrom: day(from), scoreBefore });
   console.log(JSON.stringify({ at, ...summary }));
   const range = (value: Interval | null) => (value === null ? '-' : [value.value, value.low, value.high].map((v) => v.toFixed(4)).join(' '));
   console.log('model | market | n | log loss | calibration error | predicted | actual | gain over close | gain over seen price | bets | return | closing value | coverage');
@@ -68,6 +68,10 @@ async function test(folder: string, from: string, to: string, at: 'open' | 'clos
       m.model, m.market, m.predictions, m.logLoss.toFixed(4), m.calibrationError.toFixed(4), m.meanPredicted.toFixed(4), m.actualRate.toFixed(4),
       range(m.gainOverClose), range(m.gainOverDecisionPrice), m.bets, range(m.roi), range(m.closingValue), m.closingValueCoverage.toFixed(3),
     ].join(' | '));
+  }
+  console.log('model | split | value | bets | return');
+  for (const group of betGroups.filter(({ model }) => model === 'market' || model === 'v2')) {
+    console.log([group.model, group.by, group.value, group.bets, range(group.roi)].join(' | '));
   }
 }
 

@@ -62,6 +62,16 @@ export interface LabReport {
   to: string | null;
   excluded: Record<string, number>;
   models: ModelReport[];
+  /** The same bets split by book, side and line, to show where a return comes from. */
+  betGroups: BetGroup[];
+}
+
+export interface BetGroup {
+  model: string;
+  by: 'book' | 'side' | 'line' | 'month';
+  value: string;
+  bets: number;
+  roi: Interval;
 }
 
 interface Scored {
@@ -72,7 +82,8 @@ interface Scored {
   decision: number;
   close: number | null;
   over: 0 | 1;
-  bet: { profit: number; closingValue: number | null } | null;
+  month: string;
+  bet: { profit: number; closingValue: number | null; book: string; side: 'over' | 'under'; mainLine: boolean } | null;
 }
 
 export function runLab(
@@ -178,6 +189,7 @@ export function runLab(
       scored.push({
         model: model.id, market: input.market, eventId: input.eventId, p,
         decision: input.marketProbability, close, over,
+        month: new Date(input.startsAt * 1000).toISOString().slice(0, 7),
         bet: options.betEveryLine
           ? placeBetOnAnyLine(row.source, input, (at) => model.predict(at, context), row.actual, options)
           : placeBet(input, p, over, close, options),
@@ -202,11 +214,26 @@ export function runLab(
     to: starts.length ? new Date(Math.max(...starts) * 1000).toISOString() : null,
     excluded,
     models: reports,
+    betGroups: models.flatMap((model) => groupBets(model.id, scored.filter((row) => row.model === model.id && row.bet !== null), options)),
   };
 }
 
+function groupBets(model: string, bets: Scored[], options: LabOptions): BetGroup[] {
+  const splits: Record<BetGroup['by'], (row: Scored) => string> = {
+    book: (row) => row.bet!.book,
+    side: (row) => row.bet!.side,
+    line: (row) => (row.bet!.mainLine ? 'main line' : 'another line'),
+    month: (row) => row.month,
+  };
+  return (Object.keys(splits) as BetGroup['by'][]).flatMap((by) =>
+    [...new Set(bets.map(splits[by]))].sort().map((value) => {
+      const rows = bets.filter((row) => splits[by](row) === value);
+      return { model, by, value, bets: rows.length, roi: gameInterval(rows, (row) => row.bet!.profit, options.bootstrapRuns) };
+    }));
+}
+
 function placeBet(input: ModelInput, p: number, over: 0 | 1, close: number | null, options: LabOptions): Scored['bet'] {
-  let best: { expected: number; win: boolean; decimal: number; closeP: number | null } | null = null;
+  let best: { expected: number; win: boolean; decimal: number; closeP: number | null; book: string; side: 'over' | 'under' } | null = null;
   for (const quote of input.decision) {
     if (quote.book === CONSENSUS_BOOK || quote.line !== input.line) continue;
     for (const side of ['over', 'under'] as const) {
@@ -216,7 +243,7 @@ function placeBet(input: ModelInput, p: number, over: 0 | 1, close: number | nul
       const expected = (side === 'over' ? p : 1 - p) * decimal - 1;
       if (expected < options.minExpectedReturn || (best !== null && expected <= best.expected)) continue;
       best = {
-        expected, decimal,
+        expected, decimal, side, book: quote.book,
         win: (side === 'over') === (over === 1),
         closeP: close === null ? null : side === 'over' ? close : 1 - close,
       };
@@ -226,6 +253,7 @@ function placeBet(input: ModelInput, p: number, over: 0 | 1, close: number | nul
   return {
     profit: best.win ? best.decimal - 1 : -1,
     closingValue: best.closeP === null ? null : best.closeP * best.decimal - 1,
+    book: best.book, side: best.side, mainLine: true,
   };
 }
 
@@ -250,7 +278,10 @@ function placeBetOnAnyLine(source: Observation, input: ModelInput, predict: (inp
   const close = source.closeAtLine?.(quote.line) ?? null;
   // On a whole line an exact hit returns the stake.
   const profit = actual === quote.line ? 0 : (side === 'over') === actual > quote.line ? decimal - 1 : -1;
-  return { profit, closingValue: close === null ? null : (side === 'over' ? close : 1 - close) * decimal - 1 };
+  return {
+    profit, side, book: quote.book, mainLine: quote.line === input.line,
+    closingValue: close === null ? null : (side === 'over' ? close : 1 - close) * decimal - 1,
+  };
 }
 
 const loss = (p: number, over: 0 | 1) => -Math.log(over === 1 ? p : 1 - p);

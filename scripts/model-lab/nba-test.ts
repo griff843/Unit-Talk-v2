@@ -74,7 +74,7 @@ export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'clos
       const seen = at === 'open' ? prop.open : prop.close;
       const price = fairPrice(seen, spread);
       const closing = at === 'open' ? fairPrice(prop.close, spread) : price;
-      const trusted = (prices: typeof seen, from: typeof price) => prices.filter(([book]) => !from?.suspects.has(book));
+      const trusted = (prices: typeof seen, from: typeof price) => prices.filter(([book]) => from?.trusted.has(book));
       observations.push({
         eventId: game.eventId,
         startsAt: game.startsAt,

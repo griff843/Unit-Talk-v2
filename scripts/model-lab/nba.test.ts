@@ -122,16 +122,16 @@ test('the book comparison spots the accurate book and the one off the common lin
   assert.deepEqual(close.find((row) => row.book === 'odd')!.lastUpdate, [90, 90, 90]);
 });
 
-test('one fair price is read from books on different lines, and an outlier is set aside', () => {
+test('one fair price is read from books on different lines, and outliers and one-sided prices are set aside', () => {
   const variance = (mean: number) => mean * 1.5;
   const at = (line: number): [number, number] => {
     const p = overProbability(20, 30, line)!;
     return [american(p * 1.04), american((1 - p) * 1.04)];
   };
   const quote = (book: string, line: number): BookPrice => [book, line, ...at(line)];
-  const prices = [quote('a', 19.5), quote('b', 19.5), quote('c', 20.5), quote('d', 21.5), ['stale', 19.5, 160, -200] as BookPrice, quote('novig', 20.5)];
+  const prices = [quote('a', 19.5), quote('b', 19.5), quote('c', 20.5), quote('d', 21.5), ['stale', 19.5, 160, -200] as BookPrice, ['one-sided', 19.5, 200, null] as BookPrice, quote('novig', 20.5)];
   const fair = fairPrice(prices, variance)!;
-  assert.deepEqual([...fair.suspects], ['stale']);
+  assert.deepEqual([...fair.trusted], ['a', 'b', 'c', 'd']);
   for (const line of [19.5, 20.5, 21.5]) {
     const expected = overProbability(20, 30, line)!;
     assert.ok(Math.abs(1 / (1 + Math.exp(-fair.books(line)!)) - expected) < 0.01);
@@ -151,4 +151,7 @@ test('version 2 bets the book on a wrong line only when that line is worth it', 
   const bets = report.models.find((model) => model.model === 'v2')!;
   assert.ok(bets.bets > 50, `${bets.bets}`);
   assert.ok(bets.closingValue!.low > 0.03);
+  const groups = report.betGroups.filter((group) => group.model === 'v2');
+  assert.equal(groups.filter((group) => group.by === 'side').reduce((sum, group) => sum + group.bets, 0), bets.bets);
+  assert.ok(groups.some((group) => group.by === 'book' && group.value === 'late'));
 });

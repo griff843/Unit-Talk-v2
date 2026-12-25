@@ -10,7 +10,8 @@ export interface FairPrice {
   books(line: number, exceptBook?: string): number | null;
   /** Same from exchanges. Null when none priced it. */
   exchanges(line: number): number | null;
-  suspects: ReadonlySet<string>;
+  /** Sportsbooks with both sides priced and close to the others. Only these are averaged or bet. */
+  trusted: ReadonlySet<string>;
 }
 
 const logit = (p: number) => Math.log(p / (1 - p));
@@ -48,15 +49,15 @@ export function fairPrice(prices: readonly BookPrice[], varianceAt: (mean: numbe
   };
 
   const probability = (value: number) => 1 / (1 + Math.exp(-value));
-  const suspects = new Set<string>();
+  const trusted = new Set<string>();
   const onMain = sportsbooks.map((quote) => ({ book: quote.book, value: move(quote.value, quote.line, mainLine) }));
   const middle = median(onMain.flatMap(({ value }) => (value === null ? [] : [value])));
   for (const { book, value } of onMain) {
-    if (value === null || Math.abs(probability(value) - probability(middle)) > SUSPECT_GAP) suspects.add(book);
+    if (value !== null && Math.abs(probability(value) - probability(middle)) <= SUSPECT_GAP) trusted.add(book);
   }
   const mean0 = (group: typeof quotes, line: number, exceptBook?: string) =>
     group.flatMap((quote) => {
-      if (quote.book === exceptBook || suspects.has(quote.book)) return [];
+      if (quote.book === exceptBook || !(trusted.has(quote.book) || EXCHANGES.has(quote.book))) return [];
       const value = move(quote.value, quote.line, line);
       return value === null ? [] : [value];
     });
@@ -66,7 +67,7 @@ export function fairPrice(prices: readonly BookPrice[], varianceAt: (mean: numbe
     return value !== null && Math.abs(probability(value) - probability(middle)) <= SUSPECT_GAP;
   });
   return {
-    suspects,
+    trusted,
     books(line, exceptBook) {
       const values = mean0(sportsbooks, line, exceptBook);
       return values.length < 3 ? null : average(values);
