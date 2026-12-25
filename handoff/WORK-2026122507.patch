@@ -1,6 +1,6 @@
 diff --git a/.ops/work/WORK-2026122507.md b/.ops/work/WORK-2026122507.md
 new file mode 100644
-index 00000000..795926b2
+index 000000000..795926b20
 --- /dev/null
 +++ b/.ops/work/WORK-2026122507.md
 @@ -0,0 +1,27 @@
@@ -32,7 +32,7 @@ index 00000000..795926b2
 +- packages/db/src/provider-offer-readers.test.ts
 +- apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
 diff --git a/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts b/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
-index 38b1abdb..8a881603 100644
+index e2f550a26..815574dfe 100644
 --- a/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
 +++ b/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
 @@ -10,7 +10,7 @@
@@ -101,7 +101,7 @@ index 38b1abdb..8a881603 100644
              stale: { returned: stale.rows.length, state: stale.state.status },
              empty: { returned: empty.rows.length, state: empty.state.status },
 diff --git a/packages/db/src/provider-offer-readers.test.ts b/packages/db/src/provider-offer-readers.test.ts
-index 3357a50e..c5ce8a5f 100644
+index 24243426d..d1af4a821 100644
 --- a/packages/db/src/provider-offer-readers.test.ts
 +++ b/packages/db/src/provider-offer-readers.test.ts
 @@ -77,12 +77,14 @@ const HISTORY_ROWS = [
@@ -195,10 +195,10 @@ index 3357a50e..c5ce8a5f 100644
    const whole = await fetchCurrentEventOffers(
      fakeClient({ provider_offer_current: CURRENT_ROWS }).client,
 diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
-index 25828713..41cf6fbd 100644
+index 2a6f81e14..94bec26ef 100644
 --- a/packages/db/src/runtime-repositories.ts
 +++ b/packages/db/src/runtime-repositories.ts
-@@ -8885,41 +8885,60 @@ export function expandTeamSideOffers(
+@@ -8899,41 +8899,60 @@ export function expandTeamSideOffers(
   */
  /** PostgREST `max_rows` ceiling (supabase/config.toml); a full page may be clipped. */
  const CURRENT_OFFER_PAGE_LIMIT = 1000;
@@ -286,7 +286,7 @@ index 25828713..41cf6fbd 100644
    const newestObservedAt =
      all
        .map((row) => (typeof row.snapshot_at === 'string' ? row.snapshot_at : null))
-@@ -8939,11 +8958,8 @@ export async function fetchCurrentEventOffers(
+@@ -8953,11 +8972,8 @@ export async function fetchCurrentEventOffers(
        status,
        newestObservedAt,
        freshSince: recentSince,
