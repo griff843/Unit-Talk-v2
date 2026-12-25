@@ -1,0 +1,240 @@
+diff --git a/docs/06_status/proof/WORK-2026122410/diff-summary.md b/docs/06_status/proof/WORK-2026122410/diff-summary.md
+index 789e519b..ec01bb54 100644
+--- a/docs/06_status/proof/WORK-2026122410/diff-summary.md
++++ b/docs/06_status/proof/WORK-2026122410/diff-summary.md
+@@ -1,12 +1,21 @@
+ # Diff summary: WORK-2026122410
+ 
+-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
+-> and why. Until then this file records nothing.
++Verified source commit: `29556ead5acf4391b16d3e963daadd38c85d7217`.
++
++Figures from `git diff --stat <merge base with main>...29556ead5 -- . ':!docs/06_status' ':!.ops'`: 3 files, 176 insertions, 17 deletions. Scope of this figure: code and tests only, without the lane records and this proof.
+ 
+ | File | Change |
+ |---|---|
++| `packages/db/src/runtime-repositories.ts` | `searchTeams` and `getCatalog` read teams through one new private method, `readAllTeams`. Each page starts after the last id of the one before. Only an empty page ends the read, so a server cap below our page size drops nothing. A page that does not move past the last id is an error. The catalog now lists teams in id order; it had no set order before. |
++| `packages/db/src/canonical-reference-schema.test.ts` | Five new tests: search and catalog with a server cap of 1,000 and of 400, and a page that does not advance. The fake client now follows order, start id and server cap. One existing test now allows more than one read of the same table. |
++| `apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts` | One new test in an already gated live suite: 1,050 teams of the run's own, plus one NBA team, found through the search and the catalog, then removed. |
++
++Cost: at least one extra small read per team search and per catalog load.
++
++No migration, data change, provider call, deploy or member post.
+ 
+ ## SHA Binding
+ 
+ Merge SHA: pending merge
+-PR: pending
++Verified source commit: 29556ead5acf4391b16d3e963daadd38c85d7217
++PR: https://github.com/griff843/Unit-Talk-v2/pull/2050
+diff --git a/docs/06_status/proof/WORK-2026122410/evidence.json b/docs/06_status/proof/WORK-2026122410/evidence.json
+new file mode 100644
+index 00000000..10e3dbea
+--- /dev/null
++++ b/docs/06_status/proof/WORK-2026122410/evidence.json
+@@ -0,0 +1,105 @@
++{
++  "schema_version": 2,
++  "issue_id": "WORK-2026122410",
++  "tier": "T1",
++  "lane_type": "runtime",
++  "proof_profile": "app-runtime",
++  "status": "ready_for_review",
++  "pr_number": 2050,
++  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2050",
++  "sha_binding": {
++    "merge_sha": null,
++    "verified_source_sha": "29556ead5acf4391b16d3e963daadd38c85d7217",
++    "evidence_commit_sha": "set-by-ci",
++    "current_pr_head_sha": "set-by-ci",
++    "ci_sentinels": {
++      "evidence_commit_sha": "set-by-ci",
++      "current_pr_head_sha": "set-by-ci"
++    },
++    "sha_type": "merge_sha"
++  },
++  "source_sha256": {
++    ".ops/work/WORK-2026122410.md": "a33f231546b9b828a6761b875a854f2a44f461d57f20e2754d70e6975c674521",
++    "apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts": "8c42def4af82000053bfa17d52bf3476ff404abaaecffce914633cf82e1d0524",
++    "packages/db/src/canonical-reference-schema.test.ts": "cb33797835f46bdfb10f8060669d558ef3062c15764d8b459fe9d1c0fbadeb54",
++    "packages/db/src/runtime-repositories.ts": "c2744029223aef96da66a95f61d6288c6f64921f3cf60222666d9e0de22df9a8"
++  },
++  "static_proof": {
++    "status": "PASS_IN_PR_CI",
++    "head_sha": "29556ead5acf4391b16d3e963daadd38c85d7217",
++    "command": "pnpm verify",
++    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51845344786",
++    "note": "pr-static job 160285562117 and verify job 160288218482 passed. Not run locally end to end; see verification.md.",
++    "focused_tests": [
++      {
++        "suite": "packages/db/src/canonical-reference-schema.test.ts",
++        "tests": 39,
++        "pass": 37,
++        "fail": 0,
++        "skipped": 2
++      }
++    ],
++    "type_check": "pass in CI",
++    "eslint": "pass"
++  },
++  "runtime_proof": {
++    "kind": "ci-ephemeral-db plus a disposable local stack",
++    "claimed": true,
++    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51845344786",
++    "target": "the temporary loopback database on the GitHub runner, and a local Supabase stack in a cloud container; not staging or production",
++    "note": "No staging, production or provider run.",
++    "queries": [
++      {
++        "target": "CI disposable database, run 51845344786",
++        "query": "WORK-2026122410 case in the fallback-event-gate live suite: searchTeams and getCatalog find teams stored past the first 1,000 rows, on both databases"
++      },
++      {
++        "target": "CI disposable database, run 51845344786",
++        "query": "Fresh install + live suites (job 160285562360)"
++      },
++      {
++        "target": "CI disposable database, run 51845344786",
++        "query": "Upgrade from production schema + live suites (job 160285562388)"
++      },
++      {
++        "target": "loopback Supabase stack in a cloud container",
++        "query": "the same case with the API capped at 250 rows, this change and the version that stopped at a short page"
++      }
++    ],
++    "row_counts": [
++      {
++        "target": "CI disposable database, run 51845344786",
++        "table": "gated baseline suites",
++        "filter": "fresh install",
++        "count": 38,
++        "status": "pass",
++        "source": "job 160285562360 log: PASS: all 38 gated baseline suites pass on the disposable database."
++      },
++      {
++        "target": "CI disposable database, run 51845344786",
++        "table": "gated baseline suites",
++        "filter": "upgrade from production schema",
++        "count": 38,
++        "status": "pass",
++        "source": "job 160285562388 log: PASS: all 38 gated baseline suites pass on the disposable database."
++      },
++      {
++        "target": "CI disposable database, run 51845344786",
++        "table": "fallback-event-gate live tests",
++        "filter": "each database",
++        "count": 16,
++        "status": "pass",
++        "source": "job logs: 16/16 on both"
++      },
++      {
++        "target": "loopback Supabase stack in a cloud container",
++        "table": "participants",
++        "filter": "fixture teams left after the test",
++        "count": 0,
++        "status": "pass",
++        "source": "the test asserts none are left"
++      }
++    ]
++  },
++  "generated_at": "2026-12-25T21:00:00Z"
++}
+diff --git a/docs/06_status/proof/WORK-2026122410/verification.md b/docs/06_status/proof/WORK-2026122410/verification.md
+index 6a132344..30d44a37 100644
+--- a/docs/06_status/proof/WORK-2026122410/verification.md
++++ b/docs/06_status/proof/WORK-2026122410/verification.md
+@@ -1,28 +1,86 @@
+ # PROOF: WORK-2026122410
+ 
+ MERGE_SHA: pending merge
+-
+-> Scaffolded by `ops:lane-start`. Nothing below has been run. Record each command
+-> actually executed and its real result before review. `post-merge-lane-close.yml`
+-> binds the merge SHA; never write one here by hand.
++ASSERTIONS: 7
++EVIDENCE: docs/06_status/proof/WORK-2026122410/verification.md, docs/06_status/proof/WORK-2026122410/diff-summary.md, docs/06_status/proof/WORK-2026122410/evidence.json
+ 
+ Issue: WORK-2026122410
+ Tier: T1
+-result: not_run
++result: pass
++Verified source commit: 29556ead5acf4391b16d3e963daadd38c85d7217
++Hosted staging: NOT RUN by this PR. The staging proof runs on main after the merge.
++Production: NOT READ OR CHANGED by this proof. Nothing was deployed.
++
++## Summary
++
++Team search and the catalog each read teams in one request. The database API returns at most 1,000 rows, so teams past that were missing without an error. Both now read until a page comes back empty.
+ 
+ ## ASSERTIONS:
+ 
+-- [ ] (state each behavior this lane proves, and the test that proves it)
++Unit tests are in `packages/db/src/canonical-reference-schema.test.ts`.
++
++- [x] **AC1, search** A team at row 1,200 of 1,500 is found with a server cap of 1,000 and of 400. Test: "searchTeams finds a team past the first page when the server returns N rows at a time".
++- [x] **AC1, catalog** The catalog lists all 1,500 teams with both caps. Test: "the catalog lists every team when the server returns N rows at a time".
++- [x] **AC1, no progress** A page that does not move past the last id is an error, not an endless read. Test: "a page that does not move past the last team is an error, not an endless read".
++- [x] **AC1, breaks** Each deliberate break fails the new tests. See the table under EVIDENCE.
++- [x] **AC2, real database** On both disposable CI databases, teams stored past the first 1,000 rows are found through the search and the catalog, and the fixtures are removed. Live test in the fallback-event-gate suite, 16 of 16 on each. A control in the test first shows that one read does not return the target.
++- [x] **AC2, lower cap** With the real API capped at 250 rows, the new test passes. The version that stopped at a short page fails it.
++- [x] **AC3** `pnpm verify` and all four disposable-database jobs passed in this PR's CI on the verified source commit.
++- [ ] **AC4, after merge:** the staging proof passes on main. Not shown yet. On 2026-12-25 leftover test teams were deleted from staging and that proof now passes without this fix, so a green run alone does not prove it. The new live test in that run does.
+ 
+ ## EVIDENCE:
+ 
+-(paste measured output here, in fenced blocks)
++### Unit tests (cloud container, no database)
++
++Run on a commit whose code and tests are identical to the verified source commit.
++
++```text
++packages/db/src/canonical-reference-schema.test.ts  # tests 39   # pass 37   # fail 0  # skipped 2
++packages/db/src/provider-offer-readers.test.ts and the API's validation and server tests: 0 failed
++npx eslint <the changed .ts files>                  rc=0
++npx tsc --noEmit -p packages/db, -p apps/api        no errors
++```
++
++The two skipped tests are not from this change and need a database: the NCAAF and WNBA rollback tests.
++
++### Deliberate breaks
++
++```text
++stop at the first short page (unit tests)                       # pass 33  # fail 4
++return after one page (live test, real database)                # pass 0   # fail 1
++catalog read in one request (live test, real database)          # pass 0   # fail 1
++stop at the first short page (live test, API capped at 250)     # pass 0   # fail 1
++this change (live test, API capped at 250)                      # pass 1   # fail 0
++```
++
++The second and third were run on the first catalog commit, before the read was changed to end at an empty page.
++
++### Live suite on a full local Supabase stack (all migrations, loopback, seeded by the CI script)
++
++```text
++apps/api fallback-event-gate live suite  # tests 16  # pass 16  # fail 0  # skipped 0
++```
++
++### PR CI on 29556ead5 (run 51845344786)
++
++```text
++pr-static (job 160285562117):                                                  success
++verify (job 160288218482):                                                     success
++Fresh install + live suites (job 160285562360):                                success, fallback-event-gate 16/16, PASS: all 38 gated baseline suites pass on the disposable database.
++Upgrade from production schema + live suites (job 160285562388):               success, fallback-event-gate 16/16, PASS: all 38 gated baseline suites pass on the disposable database.
++Cancellation-recovery drill (job 160285562386):                                success
++Upgrade leg catches a breaking migration (mutation) (job 160285562381):        success
++```
+ 
+ ## Verification
+ 
+-(record every verification command run on the final code commit, with its real result)
++Command: pnpm verify. It passed in this PR's CI on Linux on 29556ead5acf4391b16d3e963daadd38c85d7217 (run 51845344786, job 160288218482), together with all four disposable-database jobs. It was not run locally end to end; the local steps are listed above. `npx tsx scripts/ci/r-level-check.ts --base origin/main`: Verdict: PASS, no rule matched.
++
++## Runtime Verification
++
++Runtime evidence is the CI disposable-database jobs on 29556ead5acf4391b16d3e963daadd38c85d7217 and the disposable local stack above, which use the real repository through PostgREST. Neither staging nor production was changed, and no service was deployed or restarted.
+ 
+ ## Merge SHA Binding
+ 
+ Merge SHA: pending merge
+-PR: pending
++PR: https://github.com/griff843/Unit-Talk-v2/pull/2050
