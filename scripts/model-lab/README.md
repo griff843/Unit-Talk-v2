@@ -152,6 +152,24 @@ A version goes to the final test only if, on development games at `close`, its g
 the middle price both have a 95% range above zero. The same two measures then decide the final test, with learning stopped
 at June 30. Everything else in that output is description, not a result to pick from.
 
+## NHL and NFL, planned
+
+```bash
+SGO_API_KEY=... tsx scripts/model-lab/history-cli.ts download <folder named sgo-nhl-...> 2026-01-01 2026-12-24 NHL 250 --confirm
+SGO_API_KEY=... tsx scripts/model-lab/history-cli.ts download <folder named sgo-nfl-...> 2026-01-01 2026-12-24 NFL 100 --confirm
+```
+
+Not approved and not run. The last number is the most requests a run may send. Set before any of these games were seen:
+
+| | NHL | NFL |
+|---|---|---|
+| Develop on | February 1 to June 30, 2026 | September 9 to November 30, 2026 |
+| Final test, once | September 29 to December 24, 2026 | December 1, 2026 to the Super Bowl, February 14, 2027 |
+| First props | Shots on goal, goalie saves, points | Receptions, receiving, rushing and passing yards |
+
+Closing prices by book were only checked for the NBA, so the first weeks are downloaded and summarised before the rest.
+The NFL has about 180 development games and no gap before its final test, so it can give an early reading, not proof.
+
 ## Live prices
 
 ```bash

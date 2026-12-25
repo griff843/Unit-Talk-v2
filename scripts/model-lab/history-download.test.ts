@@ -80,3 +80,13 @@ test('the summary counts usable sides and prints no values', () => {
   assert.deepEqual(summary.fields['playerResult'], ['minutesPlayed', 'points']);
   assert.ok(!JSON.stringify(summary).includes('25.5'));
 });
+
+test('each league goes to its own folder and counts its own props', async () => {
+  const { urls, options } = server([{ data: [] }, { data: [] }]);
+  await assert.rejects(downloadHistory({ ...options, league: 'NHL', outDir: folder() }), /must contain "nhl"/);
+  await assert.rejects(downloadHistory({ ...options, league: 'XFL', outDir: folder() }), /Use one of/);
+  assert.equal(urls.length, 0);
+  await downloadHistory({ ...options, league: 'NHL', outDir: join(createTempWorkspace('lab-'), 'sgo-nhl') });
+  assert.ok(urls.every((url) => url.searchParams.get('leagueID') === 'NHL'));
+  assert.equal(summarizeHistory([game('a', '25.5')], 'NFL').months['2026-01']!.sides, 0);
+});
