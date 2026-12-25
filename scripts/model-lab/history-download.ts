@@ -4,16 +4,23 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { buildSgoOddsRequestUrl } from '../../apps/ingestor/src/sgo-request-contract.js';
 
 /**
- * Saves finished NBA games, with opening and closing prices, to a private folder.
+ * Saves one league's finished games, with opening and closing prices, to a private folder.
  * One folder per week, one compressed file per page. A finished week is never
  * requested again, so a stopped run continues where it left off.
  */
 const DAY = 86_400_000;
-const MARKETS = ['points', 'rebounds', 'assists', 'threePointersMade'];
+/** Player props counted in the summary. A league not listed here is refused. */
+export const HISTORY_MARKETS: Record<string, readonly string[]> = {
+  NBA: ['points', 'rebounds', 'assists', 'threePointersMade'],
+  NHL: ['shots_onGoal', 'goalie_saves', 'points'],
+  NFL: ['receiving_receptions', 'receiving_yards', 'rushing_yards', 'passing_yards'],
+};
 
 export interface DownloadOptions {
   apiKey: string;
   outDir: string;
+  /** NBA when left out. */
+  league?: string;
   /** First and last start date, YYYY-MM-DD. The last day is included. */
   from: string;
   to: string;
@@ -54,8 +61,11 @@ export function weeks(from: string, to: string): { start: string; end: string }[
 }
 
 export async function downloadHistory(options: DownloadOptions): Promise<DownloadReport> {
-  const { apiKey, outDir, from, to, maxRequests = 250, pauseMs = 3_000, fetchImpl = fetch } = options;
+  const { apiKey, outDir, league = 'NBA', from, to, maxRequests = 250, pauseMs = 3_000, fetchImpl = fetch } = options;
+  if (!(league in HISTORY_MARKETS)) throw new Error(`Use one of ${Object.keys(HISTORY_MARKETS).join(', ')}.`);
   assertPrivateFolder(outDir);
+  // One folder a league: a saved week says nothing about which league it holds.
+  if (!basename(resolve(outDir)).toLowerCase().includes(league.toLowerCase())) throw new Error(`The folder name must contain "${league.toLowerCase()}".`);
   mkdirSync(outDir, { recursive: true, mode: 0o700 });
   const report: DownloadReport = { stoppedBecause: 'finished', httpStatus: null, requests: 0, weeksSaved: 0 };
   for (const { start, end } of weeks(from, to)) {
@@ -67,7 +77,7 @@ export async function downloadHistory(options: DownloadOptions): Promise<Downloa
     do {
       if (report.requests >= maxRequests) return { ...report, stoppedBecause: 'request limit' };
       if (report.requests > 0) await new Promise((done) => setTimeout(done, pauseMs));
-      const url = buildSgoOddsRequestUrl({ apiKey, league: 'NBA', snapshotAt: end, startsAfter: start, startsBefore: end, historical: true });
+      const url = buildSgoOddsRequestUrl({ apiKey, league, snapshotAt: end, startsAfter: start, startsBefore: end, historical: true });
       url.searchParams.set('limit', '10');
       url.searchParams.delete('apiKey'); // sent as a header, so it stays out of logs
       if (cursor) url.searchParams.set('cursor', cursor);
@@ -116,7 +126,7 @@ export function* readHistory(outDir: string, from: string, to: string): Generato
 interface Coverage {
   games: number;
   gamesWithMinutes: number;
-  /** Over/under player markets on full-game points, rebounds, assists and threes, counted per side. */
+  /** Full-game over/under player markets from HISTORY_MARKETS, counted per side. */
   sides: number;
   withResult: number;
   /** Result, plus closing price and closing line from one book. */
@@ -125,7 +135,7 @@ interface Coverage {
 }
 
 /** Counts and field names only. No price, line, name or score leaves this function. */
-export function summarizeHistory(games: Iterable<Json>) {
+export function summarizeHistory(games: Iterable<Json>, league = 'NBA') {
   const months: Record<string, Coverage> = {};
   const fields = { event: new Set<string>(), status: new Set<string>(), odd: new Set<string>(), book: new Set<string>(), playerResult: new Set<string>() };
   const add = (set: Set<string>, value: unknown) => { for (const key of Object.keys(isRecord(value) ? value : {})) set.add(key); };
@@ -146,7 +156,7 @@ export function summarizeHistory(games: Iterable<Json>) {
     }
     if (minutes) total.gamesWithMinutes += 1;
     for (const [, odd] of records(game['odds'])) {
-      if (odd['betTypeID'] !== 'ou' || odd['periodID'] !== 'game' || typeof odd['playerID'] !== 'string' || !MARKETS.includes(String(odd['statID']))) continue;
+      if (odd['betTypeID'] !== 'ou' || odd['periodID'] !== 'game' || typeof odd['playerID'] !== 'string' || !HISTORY_MARKETS[league]!.includes(String(odd['statID']))) continue;
       add(fields.odd, odd);
       const books = records(odd['byBookmaker']);
       for (const [, book] of books) add(fields.book, book);
