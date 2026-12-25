@@ -1,0 +1,151 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122404
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122404
+  objective: WORK-2026122404 - Smart Form says in words when a player has changed
+    teams since the slip was built
+  acceptance_criteria:
+    - "AC1 Unit: the moved-player refusal names player and team and shows no id;
+      without names it still reads; other refusals,"
+    - including other relationship refusals, are unchanged.
+    - "AC2 Browser, disposable database: the toast shows the sentence after the
+      roster changes under an open slip."
+    - AC3 Smart Form unit tests and type-check pass.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122404 - Smart Form says in words when a player has changed teams
+      since the slip was built
+
+      Tier: T3 proposed (wording in the Smart Form toast; nothing saved or sent
+      changes)
+
+      Lane type: frontend
+
+      Executor: claude
+
+      Base: 1d1ede7df
+
+      Proposed branch: claude/work-2026122404-roster-change-message
+
+
+      ## Authority
+
+      - Adavius for Griff, 2026-12-24 17:09Z: prove Smart Form on refreshed
+      rosters and fix reproducible in-scope failures.
+
+
+      ## Defect (reproduced in the browser on a disposable database)
+
+      A slip built before a roster refresh and submitted after it is correctly
+      refused (422 SMART_FORM_RELATIONSHIP_INVALID), but the
+
+      toast shows the API text: "player 0eb85b72-... is not assigned to team
+      ae17a8c7-...". A capper cannot act on ids.
+
+
+      ## Change
+
+      `describeSubmitFailure` (apps/smart-form/lib/api-client.ts) turns that one
+      refusal into
+
+      "River Tradewell is no longer on the Celtics in the current roster. Choose
+      the team again and search for the player, then submit."
+
+      using the names on the slip. Every other refusal keeps the API's message.
+      BetForm's failure toast uses it.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122404.md
+
+      - apps/smart-form/lib/api-client.ts
+
+      - apps/smart-form/app/submit/components/BetForm.tsx
+
+      - apps/smart-form/test/api-client.test.ts
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122404.md
+    title: WORK-2026122404 - Smart Form says in words when a player has changed
+      teams since the slip was built
+    description: >-
+      # WORK-2026122404 - Smart Form says in words when a player has changed
+      teams since the slip was built
+
+
+      Tier: T3 proposed (wording in the Smart Form toast; nothing saved or sent
+      changes)
+
+      Lane type: frontend
+
+      Executor: claude
+
+      Base: 1d1ede7df
+
+      Proposed branch: claude/work-2026122404-roster-change-message
+
+
+      ## Authority
+
+      - Adavius for Griff, 2026-12-24 17:09Z: prove Smart Form on refreshed
+      rosters and fix reproducible in-scope failures.
+
+
+      ## Defect (reproduced in the browser on a disposable database)
+
+      A slip built before a roster refresh and submitted after it is correctly
+      refused (422 SMART_FORM_RELATIONSHIP_INVALID), but the
+
+      toast shows the API text: "player 0eb85b72-... is not assigned to team
+      ae17a8c7-...". A capper cannot act on ids.
+
+
+      ## Change
+
+      `describeSubmitFailure` (apps/smart-form/lib/api-client.ts) turns that one
+      refusal into
+
+      "River Tradewell is no longer on the Celtics in the current roster. Choose
+      the team again and search for the player, then submit."
+
+      using the names on the slip. Every other refusal keeps the API's message.
+      BetForm's failure toast uses it.
+
+
+      ## Acceptance Criteria
+
+      - AC1 Unit: the moved-player refusal names player and team and shows no
+      id; without names it still reads; other refusals,
+        including other relationship refusals, are unchanged.
+      - AC2 Browser, disposable database: the toast shows the sentence after the
+      roster changes under an open slip.
+
+      - AC3 Smart Form unit tests and type-check pass.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122404.md
+
+      - apps/smart-form/lib/api-client.ts
+
+      - apps/smart-form/app/submit/components/BetForm.tsx
+
+      - apps/smart-form/test/api-client.test.ts
+    captured_at: 2026-12-25T04:28:04.936Z
+    description_sha256: ef8d1b58d813cb482fb620ef879d730d9d95276856cd9176070568e2e4765403
+  contract_hash: 5e8df7a9d9fea6c41d14387d136770ab224ae92d87e872aca9e7d9ff50d153f3
