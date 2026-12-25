@@ -7432,7 +7432,7 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     }
     if (saved.size !== unique.size) {
       throw new Error(
-        `Failed to upsert participants: ${unique.size - saved.size} of ${unique.size} rows kept changing during ${PARTICIPANT_WRITE_ATTEMPTS} attempts`,
+        `Failed to upsert participants: ${saved.size} of ${unique.size} rows returned after ${PARTICIPANT_WRITE_ATTEMPTS} attempts, because another writer kept changing the rest`,
       );
     }
     return [...unique.keys()].map((externalId) => saved.get(externalId)!);
