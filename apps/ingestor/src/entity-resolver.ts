@@ -416,7 +416,9 @@ type SideRole = Extract<EventParticipantRole, 'home' | 'away'>;
 /**
  * Finds the person on each side of a one-person event and adds them to `playerMap` if the
  * feed lists them only as a side. Ids decide first, then one exact name. A side that could
- * be two people, or both sides resolving to one person, is left unlinked. (WORK-2026122591)
+ * be two people, or both sides resolving to one person, is left unlinked. So is a side with
+ * no match while someone listed belongs to neither side: they may be the same person under
+ * another spelling, and must not be saved twice. (WORK-2026122591)
  */
 export function resolveOnePersonSides(
   teams: SGOResolvedEvent['teams'],
@@ -424,24 +426,35 @@ export function resolveOnePersonSides(
   placeholderNames: ReadonlySet<SGOResolvedPlayer> = new Set(),
 ): { roles: Map<string, SideRole>; unmatched: SGOResolvedTeam[] } {
   const listed = [...playerMap.values()];
-  const find = (side: SGOResolvedTeam): SGOResolvedPlayer | null => {
+  const findListed = (side: SGOResolvedTeam): SGOResolvedPlayer | 'ambiguous' | null => {
     const sideId = side.teamId?.trim();
     const own = sideId ? playerMap.get(sideId) : undefined;
     if (own) return own;
     const byId = sideId ? listed.filter((player) => player.teamId?.trim() === sideId) : [];
-    if (byId.length > 0) return byId.length === 1 ? byId[0]! : null;
+    if (byId.length > 0) return byId.length === 1 ? byId[0]! : 'ambiguous';
     const name = normalizePersonName(side.displayName);
     const byName = listed.filter((player) => normalizePersonName(player.displayName) === name);
-    if (byName.length > 0) return byName.length === 1 ? byName[0]! : null;
-    return sideId
-      ? { playerId: sideId, teamId: null, displayName: side.displayName, firstName: null, lastName: null }
-      : null;
+    if (byName.length > 0) return byName.length === 1 ? byName[0]! : 'ambiguous';
+    return null;
   };
 
   const sides = [
     { side: teams.home, role: 'home' as const },
     { side: teams.away, role: 'away' as const },
-  ].flatMap(({ side, role }) => (side ? [{ side, role, person: find(side) }] : []));
+  ].flatMap(({ side, role }) => {
+    if (!side) return [];
+    const found = findListed(side);
+    return [{ side, role, person: found === 'ambiguous' ? null : found, isListed: found !== null }];
+  });
+  const claimed = new Set(sides.map(({ person }) => person?.playerId));
+  if (listed.every((player) => claimed.has(player.playerId))) {
+    for (const entry of sides) {
+      const sideId = entry.side.teamId?.trim();
+      if (!entry.isListed && sideId) {
+        entry.person = { playerId: sideId, teamId: null, displayName: entry.side.displayName, firstName: null, lastName: null };
+      }
+    }
+  }
   const [first, second] = sides;
   const samePerson = Boolean(first?.person && first.person.playerId === second?.person?.playerId);
 

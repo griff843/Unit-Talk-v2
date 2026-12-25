@@ -489,8 +489,8 @@ test('WORK-2026122591: a listed fighter is matched by id, then by one exact name
 });
 
 test('WORK-2026122591: a side that could be two people, or nobody, gets no side', async () => {
-  const twoNames = await resolveFight(fight({ players: [feedFighter('ALDO_1', 'Jose Aldo'), feedFighter('ALDO_2', 'José Aldo')] }));
-  assert.deepEqual(twoNames.links, { 'id-ALDO_1': 'competitor', 'id-ALDO_2': 'competitor', 'id-AWAY_FIGHTER_UFC': 'away' });
+  const twoNames = await resolveFight(fight({ players: [feedFighter('ALDO_1', 'Jose Aldo'), feedFighter('ALDO_2', 'José Aldo'), feedFighter('MAX_1', 'Max Holloway')] }));
+  assert.deepEqual(twoNames.links, { 'id-ALDO_1': 'competitor', 'id-ALDO_2': 'competitor', 'id-MAX_1': 'away' });
   assert.deepEqual(twoNames.unmatched, { HOME_FIGHTER_UFC: 'José Aldo' });
 
   const noId = await resolveFight(fight({ teams: { home: feedSide(null, 'José Aldo'), away: feedSide('AWAY_FIGHTER_UFC', 'Max Holloway') } }));
@@ -498,6 +498,20 @@ test('WORK-2026122591: a side that could be two people, or nobody, gets no side'
 
   const samePerson = await resolveFight(fight({ teams: { home: feedSide('ONE', 'José Aldo'), away: feedSide('ONE', 'José Aldo') } }));
   assert.deepEqual(samePerson.links, {});
+});
+
+test('WORK-2026122591: a side spelled differently from a listed fighter never makes a second person', async () => {
+  const teams = { home: feedSide('JON_JONES_UFC', 'Jon Jones'), away: feedSide('STIPE_MIOCIC_UFC', 'Stipe Miocic') };
+  const stipe = feedFighter('P2', 'Stipe Miocic');
+  const spelledDifferently = await resolveFight(fight({ teams, players: [feedFighter('P1', 'Jonathan Jones'), stipe] }));
+  assert.deepEqual(spelledDifferently.saved.map((row) => row.externalId).sort(), ['P1', 'P2']);
+  assert.deepEqual(spelledDifferently.links, { 'id-P1': 'competitor', 'id-P2': 'away' });
+  assert.deepEqual(spelledDifferently.unmatched, { JON_JONES_UFC: 'Jon Jones' });
+
+  // When everyone listed is the other side, the missing fighter is still saved.
+  const onlyOpponentListed = await resolveFight(fight({ teams, players: [stipe] }));
+  assert.deepEqual(onlyOpponentListed.links, { 'id-JON_JONES_UFC': 'home', 'id-P2': 'away' });
+  assert.deepEqual(onlyOpponentListed.unmatched, {});
 });
 
 test('WORK-2026122591: UFC is read only when named, and unknown leagues are still refused', async () => {
