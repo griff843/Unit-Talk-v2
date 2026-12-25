@@ -6677,3 +6677,35 @@ test('WORK-2026121563 AC7: trust uses only comparable, versioned settlements pro
     }
   }
 });
+
+test('WORK-2026122511: grading a posted spread saves its value against its own team\'s close', async () => {
+  const { repositories, pickId, event } = await createSpreadResultFixture({ line: -3.5, actualValue: 7 });
+  await repositories.providerOffers.upsertBatch([
+    {
+      providerKey: 'sgo',
+      providerEventId: event.external_id!,
+      providerMarketKey: 'points-all-game-sp',
+      providerParticipantId: null,
+      sportKey: 'NBA',
+      line: -3.5,
+      overOdds: -125,
+      underOdds: 105,
+      devigMode: 'PAIRED',
+      isOpening: false,
+      isClosing: false,
+      snapshotAt: '2026-04-04T19:20:00.000Z',
+      idempotencyKey: 'posted-spread-close',
+      bookmakerKey: 'pinnacle',
+    },
+  ]);
+
+  const result = await runGradingPass(repositories);
+  assert.equal(result.graded, 1);
+  const settlement = await repositories.settlements.findLatestForPick(pickId);
+  assert.equal(settlement?.result, 'win');
+  const payload = settlement.payload as Record<string, unknown>;
+  assert.equal(payload.clvStatus, 'computed');
+  assert.equal((payload.clv as Record<string, unknown>).closingOdds, -125);
+  assert.equal((payload.clv as Record<string, unknown>).closingLine, -3.5);
+  assert.equal(payload.closeTrusted, true);
+});

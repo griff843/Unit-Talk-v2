@@ -39,6 +39,7 @@ import { ApiError } from './errors.js';
 import {
   computeCLVOutcome,
   isCLVFallbackSource,
+  resolvePickTeamSide,
   type CLVComputationOutcome,
   type CLVPreResolvedContext,
   type ResolvedClosingLine,
@@ -1392,6 +1393,7 @@ async function buildCLVContextFromGradingEvent(
   repositories: {
     events: EventRepository;
     participants: ParticipantRepository;
+    eventParticipants: EventParticipantRepository;
   },
 ): Promise<CLVPreResolvedContext | null> {
   const event = await repositories.events.findById(eventId);
@@ -1405,6 +1407,17 @@ async function buildCLVContextFromGradingEvent(
     parseStartTime(asRecord(event.metadata)?.['starts_at']) ??
     parseStartTime(pickMeta?.['eventStartTime']) ??
     parseStartTime(pickMeta?.['eventTime']);
+
+  // A moneyline or spread close is stored per game, with one price for each team.
+  const participantSide = await resolvePickTeamSide(pick, event.id, repositories);
+  if (participantSide) {
+    return {
+      providerEventId: event.external_id,
+      eventStartTime,
+      participantExternalId: null,
+      participantSide,
+    };
+  }
 
   // For game-line markets there is no participant — CLV lookup uses null participant.
   if (!pick.participant_id && !asRecord(pick.metadata)?.['player']) {

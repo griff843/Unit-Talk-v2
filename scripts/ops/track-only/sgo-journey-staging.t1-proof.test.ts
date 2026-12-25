@@ -680,6 +680,32 @@ test('WORK-2026121563 AC12: a worse price than the close is below 0, and a moved
   assert.deepEqual([Number(payload['clvPickLine']), Number(payload['clvClosingLine'])], [6.5, FULL_TOTAL_PRICES.line]);
 });
 
+test('WORK-2026122511: moneyline and spread picks are compared with their own team\'s close', { skip: skipReason }, () => {
+  const { moneyline, awaySpread, homeSpread, movedSpread } = odds.picks;
+  for (const [label, pick, result, closingOdds, closingLine, clvRaw] of [
+    // The away team won 5-3. Closes: moneyline -152/+132, spread home -1.5 at -114, away +1.5 at -106.
+    ['away moneyline +125', moneyline, 'win', 132, null, -0.01341],
+    ['away +1.5 at +100', awaySpread, 'win', -106, 1.5, 0.014563],
+    ['home -1.5 at -120', homeSpread, 'loss', -114, -1.5, -0.012745],
+  ] as const) {
+    assert.equal(pick.settlement?.result, result, label);
+    const payload = pick.settlement.payload as Record<string, unknown>;
+    assert.equal(payload['clvStatus'], 'computed', label);
+    assert.equal(payload['closingSourceType'], 'pinnacle_closing', label);
+    const clv = payload['clv'] as Record<string, unknown>;
+    assert.equal(Number(clv['closingOdds']), closingOdds, label);
+    assert.equal(clv['closingLine'] === null ? null : Number(clv['closingLine']), closingLine, label);
+    assert.equal(Number(clv['clvRaw']), clvRaw, label);
+    assert.equal(clv['beatsClosingLine'], clvRaw > 0, label);
+    assert.equal(payload['clvVersion'], 2, label);
+  }
+  assert.equal(movedSpread.settlement?.result, 'win');
+  const moved = movedSpread.settlement.payload as Record<string, unknown>;
+  assert.equal(moved['clvStatus'], 'closing_line_moved');
+  assert.equal(moved['clv'], null);
+  assert.deepEqual([Number(moved['clvPickLine']), Number(moved['clvClosingLine'])], [2.5, 1.5]);
+});
+
 test('WORK-2026121531 objective 3: an opening price alone gives no CLV', { skip: skipReason }, () => {
   const stored = offersFor(odds.offers, odds.games.openonly, 'points-all-game-ou');
   assert.ok(stored.length > 0, 'the opening price must be stored, or this proves nothing');
@@ -754,7 +780,7 @@ test('WORK-2026121531 objective 5: an abort part-way ends the run with nothing w
 });
 
 test('WORK-2026121531 objective 6: a pick settles on its own team and date only', { skip: skipReason }, () => {
-  assert.deepEqual(odds.grading, { attempted: 6, graded: 5, errors: 0 });
+  assert.deepEqual(odds.grading, { attempted: 9, graded: 8, errors: 0 });
   assert.equal(odds.picks.moneyline.settlement?.result, 'win');
   assert.equal(odds.picks.wrongDate.settlement, null, 'a pick for another date was settled');
 });
