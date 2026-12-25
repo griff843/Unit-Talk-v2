@@ -6,6 +6,7 @@ import type { Interval } from './evaluate.js';
 import { assertPrivateFolder, readHistory } from './history-download.js';
 import { compareBooks } from './nba-books.js';
 import { toGameRecord, type GameRecord } from './nba-games.js';
+import { testOpeners } from './nba-openers.js';
 import { runNbaTest } from './nba-test.js';
 
 /**
@@ -13,6 +14,7 @@ import { runNbaTest } from './nba-test.js';
  *   nba-cli.ts extract <folder> <from> <to>            keeps what the models need, in the same folder
  *   nba-cli.ts books <folder> <from> <to>              compares each book with the others, counts and averages only
  *   nba-cli.ts test <folder> <from> <to> open|close [last day to learn from]   scores games in that period (last day included)
+ *   nba-cli.ts openers <folder> <from> <to> [hours]    bets one book's opening price, knowing only games that started that many hours earlier (30)
  */
 const day = (value: string, extraDays = 0) => {
   const seconds = Date.parse(`${value}T00:00:00Z`) / 1000 + extraDays * 86_400;
@@ -63,7 +65,6 @@ async function test(folder: string, from: string, to: string, at: 'open' | 'clos
     at, scoreFrom: day(from), scoreBefore, ...(learnUntil ? { learnUntil: day(learnUntil, 1) } : {}),
   });
   console.log(JSON.stringify({ at, learnUntil: learnUntil ?? 'daily', ...summary }));
-  const range = (value: Interval | null) => (value === null ? '-' : [value.value, value.low, value.high].map((v) => v.toFixed(4)).join(' '));
   console.log('model | market | n | log loss | calibration error | predicted | actual | gain over close | gain over seen price | bets | return | closing value | coverage | bets at typical price | return at typical price');
   for (const m of models) {
     console.log([
@@ -82,6 +83,17 @@ async function test(folder: string, from: string, to: string, at: 'open' | 'clos
   for (const row of flat) console.log([row.side, row.market, row.price, row.bets, range(row.roi)].join(' | '));
 }
 
+const range = (value: Interval | null) => (value === null ? '-' : [value.value, value.low, value.high].map((v) => v.toFixed(4)).join(' '));
+
+async function openers(folder: string, from: string, to: string, hours: number): Promise<void> {
+  if (!(hours >= 24)) throw new Error('Use 24 hours or more.');
+  const scoreBefore = day(to, 1);
+  const { groups, ...summary } = testOpeners(await load(folder, scoreBefore), { scoreFrom: day(from), scoreBefore, gapSeconds: hours * 3600 });
+  console.log(JSON.stringify({ hours, ...summary }));
+  console.log('model | split | value | bets | props | games | return | closing value | coverage');
+  for (const g of groups) console.log([g.model, g.by, g.value, g.bets, g.props, g.games, range(g.roi), range(g.closingValue), g.closingValueCoverage.toFixed(3)].join(' | '));
+}
+
 async function main(): Promise<void> {
   const [mode, folder, from, to, at, learnUntil] = process.argv.slice(2);
   if (folder && from && to && mode === 'extract') await extract(folder, from, to);
@@ -90,8 +102,9 @@ async function main(): Promise<void> {
     const games = (await load(folder, day(to, 1))).filter((game) => game.startsAt >= start);
     for (const row of compareBooks(games)) console.log(JSON.stringify(row));
   } else if (folder && from && to && mode === 'test' && (at === 'open' || at === 'close')) await test(folder, from, to, at, learnUntil);
+  else if (folder && from && to && mode === 'openers') await openers(folder, from, to, Number(at ?? 30));
   else {
-    console.error('Usage: nba-cli.ts extract <folder> <from> <to> | books <folder> <from> <to> | test <folder> <from> <to> open|close [learn until]');
+    console.error('Usage: nba-cli.ts extract <folder> <from> <to> | books <folder> <from> <to> | test <folder> <from> <to> open|close [learn until] | openers <folder> <from> <to> [hours]');
     process.exitCode = 2;
   }
 }

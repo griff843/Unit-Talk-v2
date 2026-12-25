@@ -6,6 +6,7 @@ import { toGameRecord, NBA_MARKETS, type BookPrice, type GameRecord } from './nb
 import { shortGameRisk } from './nba-minutes.js';
 import { fairPrice } from './nba-price.js';
 import { projectSeason } from './nba-projection.js';
+import { testOpeners } from './nba-openers.js';
 import { nbaObservations, runNbaTest } from './nba-test.js';
 
 const DAY = 86_400;
@@ -218,4 +219,45 @@ test('version 3 gains when the price misses short games, and version 2 does not 
   assert.ok(gain('v3').value > gain('v2').value + 0.005);
   assert.equal(report.shortGames.length, 5);
   assert.ok(report.shortGames[4]!.short > 0.3 && report.shortGames[0]!.short < 0.05, JSON.stringify(report.shortGames));
+});
+
+/** A book's close is compared with at least three others, so four are needed. */
+const fourBooks = (days: number, market: 'average' | 'truth') => league(days, market).map((game) => ({
+  ...game,
+  props: game.props.map((prop) => {
+    const more = (prices: BookPrice[]): BookPrice[] => [...prices, ['d', prices[0]![1], prices[0]![2], prices[0]![3]]];
+    return { ...prop, open: more(prop.open), close: more(prop.close) };
+  }),
+}));
+
+test('an opener is bet only when our projection sees what it missed', () => {
+  const options = { scoreFrom: START + 50 * DAY, scoreBefore: START + 90 * DAY, maxExpectedReturn: 1 };
+  const priced = fourBooks(90, 'truth');
+  const flat = fourBooks(90, 'average');
+  const soft = priced.map((game, g) => ({ ...game, props: game.props.map((prop, i) => ({ ...prop, open: flat[g]!.props[i]!.open })) }));
+  const all = (games: GameRecord[], model: string) => testOpeners(games, options).groups.find((group) => group.model === model && group.by === 'all');
+  const found = all(soft, 'projection')!;
+  assert.ok(found.roi.low > 0 && found.closingValue!.low > 0, JSON.stringify(found));
+  assert.equal(found.props * 4, found.bets);
+  assert.ok((all(priced, 'projection')?.closingValue?.value ?? 0) <= 0);
+});
+
+test('an opener never uses results or closing prices from inside the gap, or its own close', () => {
+  const options = { scoreFrom: START + 50 * DAY, scoreBefore: START + 61 * DAY, maxExpectedReturn: 1 };
+  const games = fourBooks(61, 'average').map((game, g) => ({ ...game, props: game.props.map((prop) => ({ ...prop, close: g % 2 ? prop.close : prop.close.map(([book, line]) => [book, line, -150, 120] as BookPrice) })) }));
+  const placed = (input: GameRecord[]) => {
+    const report = testOpeners(input, options);
+    return [report.openers, ...report.groups.map((group) => [group.model, group.by, group.value, group.bets, group.props])];
+  };
+  // Day 60 is 24 hours after day 59, so neither day may change what is bet on day 60.
+  const changed = structuredClone(games);
+  for (const game of changed) {
+    if (Number(/^d(\d+)/.exec(game.eventId)![1]) < 59) continue;
+    for (const line of game.players) line.stats['points'] = 60;
+    for (const prop of game.props) { prop.actual = 60; prop.close = prop.close.map(([book, line]) => [book, line, 300, -400]); }
+  }
+  assert.deepEqual(placed(changed), placed(games));
+  const earlier = structuredClone(changed);
+  for (const game of earlier) for (const prop of game.props) prop.close = prop.close.map(([book, line]) => [book, line, 300, -400]);
+  assert.notDeepEqual(placed(earlier), placed(games));
 });

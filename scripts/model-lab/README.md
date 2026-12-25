@@ -125,6 +125,27 @@ Version 3 did not earn the final test either. The predicted risk was real (1.5% 
 the highest), but the over rate did not fall with it, so the under lean does not come from games we can see coming. At the
 middle price it found 15 bets in 579 games. Every positive return so far needs the best of many books' closing prices.
 
+### Opening prices, set before any result was seen
+
+```bash
+tsx scripts/model-lab/nba-cli.ts openers <private folder> 2026-02-01 2026-06-30        # games known: 30 hours before
+tsx scripts/model-lab/nba-cli.ts openers <private folder> 2026-02-01 2026-06-30 54     # the same with an older cut-off
+```
+
+Closing prices are the hardest to beat, so this asks an easier question: can our projection tell which way one book's
+opening price will move, and does betting it early pay? `nba-openers.ts` learns from the move to the other books' closing
+price, which says far more per prop than one win or loss.
+
+- The model sees one book's own opener and games that started at least 30 hours earlier. It never sees another book's
+  opener, because opening times are not recorded.
+- It bets at that same opener when the expected return is 3% to 15%. More than 15% is treated as an error the book would void.
+- A prop counts as one stake, however many books qualified.
+- **Measure:** the `projection` row, all markets, at 30 hours. The return and the closing value must both have a 95% range
+  above zero on the development games, and the closing value must stay above zero at 54 hours. `lean` is the control: it knows
+  each market's usual drift and nothing about players.
+- Passing earns one run on the final test with the same measure. It would still not show that the opener could be bet for a
+  useful amount. Only the live recorder can show how long an opener stays up.
+
 ### Final test, not run
 
 A version goes to the final test only if, on development games at `close`, its gain over the closing price and its return at
