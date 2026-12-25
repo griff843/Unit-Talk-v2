@@ -302,6 +302,30 @@ export class SubmitPickError extends Error {
   }
 }
 
+/**
+ * The toast text for a refused submission. The API names players and teams by id, which
+ * means nothing to a capper; the one case a roster refresh produces (a player who moved
+ * since the slip was built) is said in words with the names on the slip. Every other
+ * refusal keeps the API's message.
+ */
+export function describeSubmitFailure(
+  error: unknown,
+  slip: { player?: string | null | undefined; team?: string | null | undefined } = {},
+): string {
+  if (!(error instanceof Error)) return 'Unknown error';
+  if (
+    error instanceof SubmitPickError &&
+    error.code === 'SMART_FORM_RELATIONSHIP_INVALID' &&
+    /is not assigned to team/.test(error.message)
+  ) {
+    const player = slip.player?.trim() || 'This player';
+    const team = slip.team?.trim();
+    return `${player} is no longer on ${team ? `the ${team}` : 'that team'} in the current roster. ` +
+      'Choose the team again and search for the player, then submit.';
+  }
+  return error.message;
+}
+
 export async function submitPick(payload: SubmitPickPayload): Promise<SubmitPickResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   // The API validates the bearer and derives capperId from the claim.

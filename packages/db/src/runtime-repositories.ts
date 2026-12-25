@@ -11,6 +11,7 @@ import {
   type ClosingHistoryRow,
 } from './closing-price.js';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadEnvironment } from '@unit-talk/config';
 import { InvalidTransitionError, InvalidPickStateError } from './lifecycle.js';
@@ -457,6 +458,9 @@ async function resolvePickForeignKeys(
   };
 }
 
+/** Rows per participants page in searchTeams; at or below PostgREST's max_rows. */
+const TEAM_SEARCH_PAGE_SIZE = 1000;
+
 export class InMemorySubmissionRepository implements SubmissionRepository {
   private readonly submissions = new Map<string, SubmissionRecord>();
   private readonly submissionEvents: SubmissionEventRecord[] = [];
@@ -765,6 +769,9 @@ export class InMemoryPickRepository implements PickRepository {
     if (!existing) {
       throw new Error(`Pick not found: ${input.pickId}`);
     }
+    if (input.expectedPick && !isSamePickRow(existing, input.expectedPick)) {
+      throw promotionConflict(input.pickId);
+    }
 
     const nextMetadata = {
       ...asJsonObjectRecord(existing.metadata),
@@ -908,6 +915,127 @@ export class InMemoryPickRepository implements PickRepository {
     }
     return null;
   }
+}
+
+/**
+ * What a failed promotion write left behind.
+ * - `unchanged`: this attempt wrote nothing.
+ * - `restored`: the pick was updated, then put back to its earlier values.
+ * - `not_restored`: the pick was updated and could not be put back.
+ * - `unknown`: a reply was lost, so the write may or may not have happened.
+ */
+export type PromotionPersistenceRecovery =
+  | 'unchanged'
+  | 'restored'
+  | 'not_restored'
+  | 'unknown';
+
+export type PromotionPersistenceStage = 'pick_read' | 'pick_update' | 'history_insert';
+
+export class PromotionPersistenceError extends Error {
+  readonly code: 'PROMOTION_CONFLICT' | 'PROMOTION_PERSISTENCE_FAILED';
+  readonly stage: PromotionPersistenceStage;
+  readonly recovery: PromotionPersistenceRecovery;
+  /** Database or PostgREST error code of the failure, when it reported one. */
+  readonly causeCode: string | null;
+  /** Error code of a failed undo, when there was one. */
+  readonly undoCauseCode: string | null;
+
+  constructor(
+    message: string,
+    detail: {
+      code?: PromotionPersistenceError['code'];
+      stage: PromotionPersistenceStage;
+      recovery: PromotionPersistenceRecovery;
+      causeCode?: string | undefined;
+      undoCauseCode?: string | undefined;
+    },
+  ) {
+    super(message);
+    this.name = 'PromotionPersistenceError';
+    this.code = detail.code ?? 'PROMOTION_PERSISTENCE_FAILED';
+    this.stage = detail.stage;
+    this.recovery = detail.recovery;
+    this.causeCode = detail.causeCode || null;
+    this.undoCauseCode = detail.undoCauseCode || null;
+  }
+}
+
+function promotionConflict(pickId: string): PromotionPersistenceError {
+  return new PromotionPersistenceError(
+    `Failed to persist promotion state: pick ${pickId} changed while the decision was being saved`,
+    { code: 'PROMOTION_CONFLICT', stage: 'pick_update', recovery: 'unchanged' },
+  );
+}
+
+type VersionedPick = PickRecord & { xmin: string };
+
+/**
+ * True when two reads of a pick hold the same values in every column.
+ * `updated_at` alone cannot show this: it is the writer's transaction start, so
+ * two writes can carry the same one. The row version is ignored because plain
+ * reads do not select it.
+ */
+export function isSamePickRow(left: PickRecord, right: PickRecord): boolean {
+  const columns = (row: PickRecord) =>
+    Object.fromEntries(Object.entries(row).filter(([column]) => column !== 'xmin'));
+  return isDeepStrictEqual(columns(left), columns(right));
+}
+
+interface QueryError {
+  message: string;
+  code?: string | undefined;
+}
+
+/** Runs a query so that thrown and returned errors look the same. */
+async function settleQuery<T>(
+  run: () => PromiseLike<{ data: unknown; error: QueryError | null }>,
+): Promise<{ data: T | null; error: QueryError | null }> {
+  try {
+    const { data, error } = await run();
+    return { data: error ? null : (data as T | null), error };
+  } catch (error: unknown) {
+    return {
+      data: null,
+      error: { message: error instanceof Error ? error.message : String(error) },
+    };
+  }
+}
+
+/**
+ * True only when the reply proves the statement did not take effect: a Postgres
+ * SQLSTATE raised by the statement, or a PostgREST request error. Transport
+ * errors, gateway replies, lost connections and shutdowns prove nothing.
+ */
+function isDefiniteRejection(error: QueryError | null): boolean {
+  const code = error?.code ?? '';
+  if (/^PGRST[1-9]/.test(code)) return true;
+  return /^[0-9A-Z]{5}$/.test(code) && !/^(08|57P|58|XX|40003)/.test(code);
+}
+
+function isSamePromotionHistory(
+  found: PromotionHistoryRecord,
+  sent: {
+    pick_id: string;
+    target: string;
+    status: string;
+    version: string;
+    decided_at: string;
+    decided_by: string;
+    override_action: string | null;
+    payload: unknown;
+  },
+): boolean {
+  return (
+    found.pick_id === sent.pick_id &&
+    found.target === sent.target &&
+    found.status === sent.status &&
+    found.version === sent.version &&
+    Date.parse(found.decided_at) === Date.parse(sent.decided_at) &&
+    found.decided_by === sent.decided_by &&
+    found.override_action === sent.override_action &&
+    isDeepStrictEqual(found.payload, JSON.parse(JSON.stringify(sent.payload)))
+  );
 }
 
 /**
@@ -1084,6 +1212,30 @@ export class InMemoryOutboxRepository implements OutboxRepository {
     next.claimed_by = workerId;
     next.updated_at = now;
     return next;
+  }
+
+  async claimForSend(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null> {
+    const existing = this.entries.find((entry) => entry.id === outboxId);
+    if (
+      !existing ||
+      existing.status !== 'pending' ||
+      existing.attempt_count !== expectedAttemptCount ||
+      existing.claimed_at !== null ||
+      existing.claimed_by !== null
+    ) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    existing.status = 'processing';
+    existing.claimed_at = now;
+    existing.claimed_by = claimedBy;
+    existing.updated_at = now;
+    return existing;
   }
 
   async touchClaim(
@@ -2299,16 +2451,20 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
     // a previously enriched value with null.
     const incomingMeta = input.metadata as Record<string, unknown>;
     const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-    const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+    // Keep keys the caller did not send. Other writers own other keys (the availability
+    // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+    // A key the caller does send still replaces the stored value.
+    const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
     for (const field of ['headshot_url', 'logo_url']) {
       if (mergedMeta[field] == null && existingMeta[field] != null) {
         mergedMeta[field] = existingMeta[field];
       }
     }
+    applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
 
     const record: ParticipantRow = {
       id: existing?.id ?? crypto.randomUUID(),
-      display_name: input.displayName,
+      display_name: participantDisplayName(input, existing),
       external_id: input.externalId,
       league: input.league ?? null,
       metadata: toJsonObject(mergedMeta),
@@ -3952,87 +4108,165 @@ export class DatabasePickRepository implements PickRepository {
     return data ?? [];
   }
 
+  /**
+   * Saves a promotion decision: updates the pick, then inserts its history row.
+   *
+   * The two writes are not one transaction, so each is guarded by the pick's row
+   * version (Postgres `xmin`, which changes on every update; `updated_at` can
+   * collide). A pick that changed since it was read is never overwritten, and a
+   * failure throws PromotionPersistenceError saying what state the pick is in.
+   */
   async persistPromotionDecision(
     input: PromotionDecisionPersistenceInput,
   ): Promise<PromotionPersistenceResult> {
-    const existingPick = await this.findPickById(input.pickId);
-    if (!existingPick) {
-      throw new Error(
+    const read = await settleQuery<VersionedPick[]>(() =>
+      this.client.from('picks').select('*,xmin').eq('id', input.pickId),
+    );
+    if (read.error) {
+      throw new PromotionPersistenceError(
+        `Failed to persist promotion state: could not read pick: ${read.error.message}`,
+        { stage: 'pick_read', recovery: 'unchanged', causeCode: read.error.code },
+      );
+    }
+    const existing = read.data?.[0];
+    if (!existing) {
+      throw new PromotionPersistenceError(
         `Failed to persist promotion state: pick not found (${input.pickId})`,
+        { stage: 'pick_read', recovery: 'unchanged' },
       );
     }
-
-    const mergedMetadata = {
-      ...asJsonObjectRecord(existingPick.metadata),
-      ...(input.metadataPatch ?? {}),
-    };
-
-    const { data: pick, error: pickError } = await this.client
-      .from('picks')
-      .update({
-        approval_status: input.approvalStatus,
-        promotion_status: input.promotionStatus,
-        promotion_target: input.promotionTarget ?? null,
-        promotion_score: input.promotionScore ?? null,
-        promotion_reason: input.promotionReason ?? null,
-        promotion_version: input.promotionVersion,
-        promotion_decided_at: input.promotionDecidedAt,
-        promotion_decided_by: input.promotionDecidedBy,
-        metadata: toJsonObject(mergedMetadata),
-      })
-      .eq('id', input.pickId)
-      .select()
-      .single();
-
-    if (pickError || !pick) {
-      throw new Error(
-        `Failed to persist promotion state: ${pickError?.message ?? 'unknown error'}`,
-      );
+    // No caller changes approval through a promotion decision. A difference means
+    // approval moved after the decision was made, and writing would revert it.
+    if (existing.approval_status !== input.approvalStatus) {
+      throw promotionConflict(input.pickId);
+    }
+    // The caller decided on an earlier read; any write since then (board,
+    // status, metadata) makes that decision stale. The update below is held to
+    // the version read here, so together the two checks leave no gap.
+    if (input.expectedPick && !isSamePickRow(existing, input.expectedPick)) {
+      throw promotionConflict(input.pickId);
     }
 
-    const { data: history, error: historyError } = await this.client
-      .from('pick_promotion_history')
-      .insert({
-        pick_id: input.pickId,
-        target: input.target,
-        status: input.promotionStatus,
-        score: input.promotionScore ?? null,
-        reason: input.promotionReason ?? null,
-        version: input.promotionVersion,
-        decided_at: input.promotionDecidedAt,
-        decided_by: input.promotionDecidedBy,
-        override_action: input.overrideAction ?? null,
-        payload: toJsonObject(input.payload),
-      })
-      .select()
-      .single();
-
-    if (historyError || !history) {
-      // Compensating rollback: undo the picks update to prevent state-without-history.
-      // The UPDATE and INSERT are sequential non-atomic calls, so on INSERT failure we
-      // must reset promotion fields so the pick can be re-evaluated cleanly on retry.
-      await this.client
+    // PostgREST returns xmin from an update only when columns are named explicitly.
+    const columns = Object.keys(existing).join(',');
+    const update = await settleQuery<VersionedPick[]>(() =>
+      this.client
         .from('picks')
         .update({
-          metadata: existingPick.metadata,
-          promotion_status: null,
-          promotion_target: null,
-          promotion_score: null,
-          promotion_reason: null,
-          promotion_version: null,
-          promotion_decided_at: null,
-          promotion_decided_by: null,
+          approval_status: input.approvalStatus,
+          promotion_status: input.promotionStatus,
+          promotion_target: input.promotionTarget ?? null,
+          promotion_score: input.promotionScore ?? null,
+          promotion_reason: input.promotionReason ?? null,
+          promotion_version: input.promotionVersion,
+          promotion_decided_at: input.promotionDecidedAt,
+          promotion_decided_by: input.promotionDecidedBy,
+          metadata: toJsonObject({
+            ...asJsonObjectRecord(existing.metadata),
+            ...(input.metadataPatch ?? {}),
+          }),
         })
-        .eq('id', input.pickId);
-      throw new Error(
-        `Failed to persist promotion history: ${historyError?.message ?? 'unknown error'}`,
+        .eq('id', input.pickId)
+        .eq('xmin', existing.xmin)
+        .select(columns),
+    );
+    if (update.error || !update.data) {
+      const rejected = isDefiniteRejection(update.error);
+      throw new PromotionPersistenceError(
+        `Failed to persist promotion state: ${update.error?.message ?? 'no reply'}`,
+        {
+          stage: 'pick_update',
+          recovery: rejected ? 'unchanged' : 'unknown',
+          causeCode: update.error?.code,
+        },
+      );
+    }
+    const updated = update.data[0];
+    if (!updated) {
+      throw promotionConflict(input.pickId);
+    }
+    const { xmin: updatedVersion, ...pick } = updated;
+
+    // The ID is chosen here so that a lost reply can be looked up.
+    const historyId = crypto.randomUUID();
+    const row = {
+      id: historyId,
+      pick_id: input.pickId,
+      target: input.target,
+      status: input.promotionStatus,
+      score: input.promotionScore ?? null,
+      reason: input.promotionReason ?? null,
+      version: input.promotionVersion,
+      decided_at: input.promotionDecidedAt,
+      decided_by: input.promotionDecidedBy,
+      override_action: input.overrideAction ?? null,
+      payload: toJsonObject(input.payload),
+    };
+    const insert = await settleQuery<PromotionHistoryRecord[]>(() =>
+      this.client.from('pick_promotion_history').insert(row).select(),
+    );
+    const inserted = insert.data?.[0];
+    if (!insert.error && inserted) {
+      return { pick, history: inserted };
+    }
+
+    const insertFailure = `Failed to persist promotion history: ${insert.error?.message ?? 'no reply'}`;
+    // A duplicate of an ID generated a moment ago can only be our own row.
+    if (!isDefiniteRejection(insert.error) || insert.error?.code === '23505') {
+      const lookup = await settleQuery<PromotionHistoryRecord[]>(() =>
+        this.client.from('pick_promotion_history').select('*').eq('id', historyId),
+      );
+      const found = lookup.data?.[0];
+      if (!lookup.error && found && isSamePromotionHistory(found, row)) {
+        return { pick, history: found };
+      }
+      // A missing row may still commit later, so the pick is left as it is.
+      throw new PromotionPersistenceError(
+        `${insertFailure}; the history write could not be confirmed` +
+          (lookup.error ? ` (lookup failed: ${lookup.error.message})` : ''),
+        { stage: 'history_insert', recovery: 'unknown', causeCode: insert.error?.code },
       );
     }
 
-    return {
-      pick,
-      history,
-    };
+    // The database refused the history row: put back exactly what was replaced,
+    // unless something else has changed the pick since our update.
+    const undo = await settleQuery<Array<{ id: string }>>(() =>
+      this.client
+        .from('picks')
+        .update({
+          approval_status: existing.approval_status,
+          promotion_status: existing.promotion_status,
+          promotion_target: existing.promotion_target,
+          promotion_score: existing.promotion_score,
+          promotion_reason: existing.promotion_reason,
+          promotion_version: existing.promotion_version,
+          promotion_decided_at: existing.promotion_decided_at,
+          promotion_decided_by: existing.promotion_decided_by,
+          metadata: existing.metadata,
+        })
+        .eq('id', input.pickId)
+        .eq('xmin', updatedVersion)
+        .select('id'),
+    );
+    if (!undo.error && undo.data?.length === 1) {
+      throw new PromotionPersistenceError(insertFailure, {
+        stage: 'history_insert',
+        recovery: 'restored',
+        causeCode: insert.error?.code,
+      });
+    }
+    const changedSince = !undo.error && undo.data?.length === 0;
+    throw new PromotionPersistenceError(
+      `${insertFailure}; the pick was not restored: ${
+        changedSince ? 'it changed after this attempt' : (undo.error?.message ?? 'no reply')
+      }`,
+      {
+        stage: 'history_insert',
+        recovery: changedSince || isDefiniteRejection(undo.error) ? 'not_restored' : 'unknown',
+        causeCode: insert.error?.code,
+        undoCauseCode: undo.error?.code,
+      },
+    );
   }
 
   async insertPromotionHistoryRow(
@@ -4498,6 +4732,33 @@ export class DatabaseOutboxRepository implements OutboxRepository {
 
     if (error) {
       throw new Error(`Failed to update outbox claim: ${error.message}`);
+    }
+
+    return (data as OutboxRecord | null) ?? null;
+  }
+
+  async claimForSend(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null> {
+    const { data, error } = await this.client
+      .from('distribution_outbox')
+      .update({
+        status: 'processing',
+        claimed_at: new Date().toISOString(),
+        claimed_by: claimedBy,
+      })
+      .eq('id', outboxId)
+      .eq('status', 'pending')
+      .eq('attempt_count', expectedAttemptCount)
+      .is('claimed_at', null)
+      .is('claimed_by', null)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Failed to claim outbox row for send: ${error.message}`);
     }
 
     return (data as OutboxRecord | null) ?? null;
@@ -7014,30 +7275,88 @@ export class DatabaseDeliveryKillSwitchRepository implements DeliveryKillSwitchR
   }
 }
 
+/**
+ * WORK-2026122402 coordinator default (2026-12-24, not an owner decision): when an upsert
+ * moves a player to a different team and does not send `jersey_number`, the old number is
+ * cleared, because it belonged to the old team. Set to false to keep the old number instead.
+ */
+const CLEAR_JERSEY_ON_TEAM_CHANGE = true;
+
+function applyTransferJerseyRule(
+  mergedMeta: Record<string, unknown>,
+  incomingMeta: Record<string, unknown>,
+  existingMeta: Record<string, unknown>,
+) {
+  if (!CLEAR_JERSEY_ON_TEAM_CHANGE) return;
+  const incomingTeam = incomingMeta['team_external_id'];
+  const storedTeam = existingMeta['team_external_id'];
+  const teamChanged =
+    'team_external_id' in incomingMeta && incomingTeam != null && storedTeam != null && incomingTeam !== storedTeam;
+  if (teamChanged && !('jersey_number' in incomingMeta) && mergedMeta['jersey_number'] != null) {
+    mergedMeta['jersey_number'] = null;
+  }
+}
+
 // Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
 // service. The ingestor passes null for these — do not overwrite a previously enriched
 // value with null.
+// A placeholder name (made up by the caller because its source gave none) never
+// replaces a stored name. WORK-2026122402 v5.
+function participantDisplayName(
+  input: ParticipantUpsertInput,
+  existing: Pick<ParticipantRow, 'display_name'> | null | undefined,
+): string {
+  if (input.displayNameIsPlaceholder && existing?.display_name) return existing.display_name;
+  return input.displayName;
+}
+
 function participantUpsertRow(
   input: ParticipantUpsertInput,
   existing: ParticipantRow | null,
 ) {
   const incomingMeta = input.metadata as Record<string, unknown>;
   const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-  const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+  // Keep keys the caller did not send. Other writers own other keys (the availability
+  // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+  // A key the caller does send still replaces the stored value.
+  const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
   for (const field of ['headshot_url', 'logo_url']) {
     if (mergedMeta[field] == null && existingMeta[field] != null) {
       mergedMeta[field] = existingMeta[field];
     }
   }
+  applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
   return {
     external_id: input.externalId,
-    display_name: input.displayName,
+    display_name: participantDisplayName(input, existing),
     participant_type: input.participantType,
     sport: input.sport ?? null,
     league: input.league ?? null,
     metadata: toJsonObject(mergedMeta),
     updated_at: new Date().toISOString(),
   };
+}
+
+type VersionedParticipant = ParticipantRow & { xmin: string };
+
+const PARTICIPANT_WRITE_ATTEMPTS = 5;
+const PARTICIPANT_WRITE_CONCURRENCY = 8;
+
+function withoutVersion({ xmin: _version, ...row }: VersionedParticipant): ParticipantRow {
+  return row;
+}
+
+function holdsParticipantValues(
+  existing: ParticipantRow,
+  row: ReturnType<typeof participantUpsertRow>,
+): boolean {
+  return (
+    existing.display_name === row.display_name &&
+    existing.participant_type === row.participant_type &&
+    existing.sport === row.sport &&
+    existing.league === row.league &&
+    isDeepStrictEqual(existing.metadata, row.metadata)
+  );
 }
 
 export class DatabaseParticipantRepository implements ParticipantRepository {
@@ -7050,55 +7369,106 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   async upsertByExternalId(
     input: ParticipantUpsertInput,
   ): Promise<ParticipantRow> {
-    const existing = await this.findByExternalId(input.externalId);
-    const row = participantUpsertRow(input, existing);
-
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(row, { onConflict: 'external_id' })
-      .select()
-      .single();
-
-    if (error || !data) {
-      throw new Error(
-        `Failed to upsert participant: ${error?.message ?? 'unknown error'}`,
-      );
-    }
-
-    return data;
+    const [row] = await this.upsertManyByExternalId([input]);
+    return row!;
   }
 
+  /**
+   * Several processes write these rows (the ingestor, the API's enrichment passes, the
+   * roster import) and each owns different `metadata` keys, but the column is saved whole.
+   * So a changed row is saved only at the version it was merged from (Postgres `xmin`),
+   * and is read and merged again if another writer got there first. A row that already
+   * holds everything sent is not written.
+   */
   async upsertManyByExternalId(
     inputs: ParticipantUpsertInput[],
   ): Promise<ParticipantRow[]> {
-    const unique = [
-      ...new Map(inputs.map((input) => [input.externalId, input])).values(),
-    ];
-    const existing = new Map(
-      (await this.listByExternalIds(unique.map((input) => input.externalId))).map(
-        (row) => [row.external_id, row],
-      ),
-    );
-    if (unique.length === 0) {
-      return [];
-    }
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(
-        unique.map((input) =>
-          participantUpsertRow(input, existing.get(input.externalId) ?? null),
+    const unique = new Map(inputs.map((input) => [input.externalId, input]));
+    const saved = new Map<string, ParticipantRow>();
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const pending = [...unique.values()].filter((input) => !saved.has(input.externalId));
+      if (pending.length === 0) break;
+      const stored = new Map(
+        (await this.listVersionedByExternalIds(pending.map((input) => input.externalId))).map(
+          (row) => [row.external_id, row],
         ),
-        { onConflict: 'external_id' },
-      )
-      .select();
+      );
 
-    if (error || data?.length !== unique.length) {
+      const created = pending.filter((input) => !stored.has(input.externalId));
+      if (created.length > 0) {
+        // A row another writer creates first is skipped here and merged on the next attempt.
+        const { data, error } = await this.client
+          .from('participants')
+          .upsert(
+            created.map((input) => participantUpsertRow(input, null)),
+            { onConflict: 'external_id', ignoreDuplicates: true },
+          )
+          .select();
+        if (error) {
+          throw new Error(`Failed to upsert participants: ${error.message}`);
+        }
+        for (const row of data ?? []) saved.set(row.external_id as string, row);
+      }
+
+      const changed: Array<{ existing: VersionedParticipant; row: ReturnType<typeof participantUpsertRow> }> = [];
+      for (const input of pending) {
+        const existing = stored.get(input.externalId);
+        if (!existing) continue;
+        const row = participantUpsertRow(input, existing);
+        if (holdsParticipantValues(existing, row)) {
+          saved.set(input.externalId, withoutVersion(existing));
+        } else {
+          changed.push({ existing, row });
+        }
+      }
+      for (let i = 0; i < changed.length; i += PARTICIPANT_WRITE_CONCURRENCY) {
+        const results = await Promise.all(
+          changed
+            .slice(i, i + PARTICIPANT_WRITE_CONCURRENCY)
+            .map(({ existing, row }) => this.updateAtVersion(existing, row)),
+        );
+        for (const row of results) if (row) saved.set(row.external_id as string, row);
+      }
+    }
+    if (saved.size !== unique.size) {
       throw new Error(
-        `Failed to upsert participants: ${error?.message ?? `${data?.length ?? 0} of ${unique.length} rows returned`}`,
+        `Failed to upsert participants: ${saved.size} of ${unique.size} rows returned after ${PARTICIPANT_WRITE_ATTEMPTS} attempts, because another writer kept changing the rest`,
       );
     }
+    return [...unique.keys()].map((externalId) => saved.get(externalId)!);
+  }
 
-    return data;
+  /** Saves `values` only if the row is still the version that was read. Null means it changed. */
+  private async updateAtVersion(
+    existing: VersionedParticipant,
+    values: Partial<ReturnType<typeof participantUpsertRow>>,
+  ): Promise<ParticipantRow | null> {
+    const { data, error } = await this.client
+      .from('participants')
+      .update(values)
+      .eq('id', existing.id)
+      .eq('xmin', existing.xmin)
+      .select();
+    if (error) {
+      throw new Error(`Failed to update participant: ${error.message}`);
+    }
+    return data?.[0] ?? null;
+  }
+
+  private async listVersionedByExternalIds(externalIds: string[]): Promise<VersionedParticipant[]> {
+    const rows: VersionedParticipant[] = [];
+    // `external_id` is unique, so a chunk can never reach PostgREST's 1000-row limit.
+    for (let i = 0; i < externalIds.length; i += 100) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .in('external_id', externalIds.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load participants by external_id: ${error.message}`);
+      }
+      rows.push(...((data ?? []) as unknown as VersionedParticipant[]));
+    }
+    return rows;
   }
 
   async findByExternalId(externalId: string): Promise<ParticipantRow | null> {
@@ -7191,29 +7561,31 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     participantId: string,
     metadata: Record<string, unknown>,
   ): Promise<ParticipantRow> {
-    const existing = await this.findById(participantId);
-    if (!existing) {
-      throw new Error(`Participant not found: ${participantId}`);
-    }
-    const merged = {
-      ...((existing.metadata as Record<string, unknown>) ?? {}),
-      ...metadata,
-    };
-    const { data, error } = await this.client
-      .from('participants')
-      .update({
-        metadata: toJsonObject(merged),
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .eq('id', participantId)
+        .maybeSingle();
+      if (error) {
+        throw new Error(`Failed to load participant by id: ${error.message}`);
+      }
+      const existing = data as unknown as VersionedParticipant | null;
+      if (!existing) {
+        throw new Error(`Participant not found: ${participantId}`);
+      }
+      const updated = await this.updateAtVersion(existing, {
+        metadata: toJsonObject({
+          ...((existing.metadata as Record<string, unknown>) ?? {}),
+          ...metadata,
+        }),
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', participantId)
-      .select()
-      .single();
-    if (error || !data) {
-      throw new Error(
-        `Failed to update participant metadata: ${error?.message ?? 'unknown error'}`,
-      );
+      });
+      if (updated) return updated;
     }
-    return data;
+    throw new Error(
+      `Failed to update participant metadata: ${participantId} kept changing during ${PARTICIPANT_WRITE_ATTEMPTS} attempts`,
+    );
   }
 }
 
@@ -7949,13 +8321,22 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     //      "milwaukee" or "mil", which is exactly the search an operator types.
     // Matching in process also keeps the operator's query out of PostgREST's filter
     // grammar entirely, so widening the match widens no injection surface.
-    const { data, error } = await this.client
-      .from('participants')
-      .select('id,display_name,external_id,metadata')
-      .eq('participant_type', 'team')
-      .eq('sport', sportId);
-
-    if (error) throw new Error(`Failed to search teams: ${error.message}`);
+    // Read every page. PostgREST caps one response at max_rows (1000 on Supabase),
+    // and a sport can hold more team rows than that (shared staging accumulates
+    // proof-run teams), so a single unpaged read silently dropped real matches.
+    const data: Array<{ id: unknown; display_name: unknown; external_id: unknown; metadata: unknown }> = [];
+    for (let from = 0; ; from += TEAM_SEARCH_PAGE_SIZE) {
+      const { data: page, error } = await this.client
+        .from('participants')
+        .select('id,display_name,external_id,metadata')
+        .eq('participant_type', 'team')
+        .eq('sport', sportId)
+        .order('id', { ascending: true })
+        .range(from, from + TEAM_SEARCH_PAGE_SIZE - 1);
+      if (error) throw new Error(`Failed to search teams: ${error.message}`);
+      data.push(...(page ?? []));
+      if ((page ?? []).length < TEAM_SEARCH_PAGE_SIZE) break;
+    }
 
     // An EMPTY query means "what is available?", not "nothing matches".
     // `handleGetReferenceDataAvailability` (apps/api/src/handlers/reference-data.ts:32)

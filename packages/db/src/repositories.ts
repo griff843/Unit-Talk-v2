@@ -232,6 +232,12 @@ export interface PromotionDecisionPersistenceInput {
   overrideAction?: PromotionOverrideAction | null | undefined;
   metadataPatch?: Record<string, unknown> | undefined;
   payload: Record<string, unknown>;
+  /**
+   * The pick row the caller decided on. If any column of the stored pick differs,
+   * the save is refused as a conflict before anything is written. The whole row is
+   * compared because `updated_at` is the writer's transaction start and can repeat.
+   */
+  expectedPick?: PickRecord | undefined;
 }
 
 export interface PromotionPersistenceResult {
@@ -337,6 +343,16 @@ export interface OutboxRepository {
     statuses?: readonly string[] | undefined,
   ): Promise<OutboxRecord | null>;
   claimNext(target: string, workerId: string): Promise<OutboxRecord | null>;
+  /**
+   * Claim one known row for a single send: pending -> processing, only if it is
+   * still unclaimed at the attempt the caller checked. A sweep or retry can
+   * make the row pending again, so compare the attempt in the same write.
+   */
+  claimForSend?(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null>;
   touchClaim(outboxId: string, workerId: string): Promise<OutboxRecord | null>;
   reapStaleClaims(
     target: string,
@@ -867,6 +883,11 @@ export interface ParticipantUpsertInput {
   sport?: string | null | undefined;
   league?: string | null | undefined;
   metadata: Record<string, unknown>;
+  /**
+   * True when the caller made `displayName` up (for example from a provider id) because
+   * its source gave no name. A stored name is then kept; a new participant still gets it.
+   */
+  displayNameIsPlaceholder?: boolean | undefined;
 }
 
 export interface ParticipantRepository {

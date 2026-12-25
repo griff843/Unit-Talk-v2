@@ -69,3 +69,28 @@ export {
   type InjuryNotificationPassResult,
   type InjuryNotificationRepo,
 } from './injury-notification-pass.js';
+
+export {
+  planPublishedPickLineUpdates,
+  type PlannedPublishedPickUpdate,
+  type PlanPublishedPickLineUpdatesOptions,
+  type PublishedPickIdentity,
+  type PublishedPickInput,
+  type PublishedPickLinePlan,
+  type PublishedPickUpdateSender,
+  type SkippedPublishedPick,
+} from './published-pick-line-update.js';
+export {
+  classifyAvailabilityChange,
+  planPublishedPickAvailabilityUpdates,
+  type AvailabilityChange,
+  type AvailabilityDirection,
+  type AvailabilityUpdateSender,
+  type LineupChange,
+  type LineupStatus,
+  type PlannedAvailabilityUpdate,
+  type PlanPublishedPickAvailabilityUpdatesOptions,
+  type PublishedPickAvailabilityInput,
+  type PublishedPickAvailabilityPlan,
+  type SkippedAvailabilityPick,
+} from './published-pick-availability-update.js';
