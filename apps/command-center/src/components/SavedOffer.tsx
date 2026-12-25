@@ -15,7 +15,7 @@ export function SavedOffer({ pick }: { pick: SavedPick }) {
   const age = minutes === null ? 'Age unknown' : minutes === 0 ? 'Under 1 min old' : `${minutes} min old`;
   const fields = [
     ['Provider', offer.provider],
-    ['Book ID', offer.book],
+    ['Book ID', offer.book ?? 'Unknown'],
     ['Market', [offer.market, offer.side].filter(Boolean).join(' · ')],
     ['Provider participant', offer.participant],
   ];

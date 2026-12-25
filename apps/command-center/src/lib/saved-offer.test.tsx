@@ -52,11 +52,25 @@ test('legacy quotes preserve evidence without manufacturing odds, book or line',
   const output = html(pick({ providerKey, providerMarketKey, providerParticipantId, snapshotAt }));
   assert.match(output, /Partial source quote/);
   assert.match(output, /player-8/);
+  assert.match(output, /Book ID<\/dt>.*Unknown/);
   assert.doesNotMatch(output, /example-book|Different|Edited/);
   assert.equal(savedOffer(pick({ ...quote, line: 0 }))?.line.original, '0');
   assert.equal(savedOffer(pick({ ...quote, line: null }))?.line.change, 'Different');
   assert.equal(savedOffer({ ...pick({ ...quote, line: null }), line: null })?.line.change, null);
   assert.equal(savedOffer(pick({ ...quote, odds: Infinity }))?.odds.original, null);
+});
+
+test('moneylines and game totals allow valid blanks and unrelated edits', () => {
+  for (const [market, line] of [['moneyline', null], ['total', 215]] as const) {
+    const row = pick({ ...quote, providerMarketKey: market, providerParticipantId: null,
+      side: line === null ? null : 'over', line });
+    const output = html({ ...row, line, metadata: {
+      ...row.metadata, manualOverrideFields: ['player', 'sportsbook'],
+    } });
+    assert.match(output, /Saved source quote/);
+    assert.doesNotMatch(output, /Partial source quote|Provider participant|Edited/);
+    assert.match(output, /Different/);
+  }
 });
 
 test('absent and malformed quotes make no claim about manual entry', () => {
