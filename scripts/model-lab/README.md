@@ -226,9 +226,20 @@ books follow others late enough to act on. Prices during play are not recorded.
 deletes a local file only after reading the archived copy back. The local folder has the same rules as the history: private,
 outside git, "sgo" in its name.
 
-Neither command has been run against SGO or the bucket. Before running them on the production server:
+### On the server
 
-- The owner approves it. The bucket's writer key is meant to live only in the `warehouse-archive` GitHub environment, so
-  putting it on the server is a separate decision.
-- The recorder must not restart itself after a refused key.
-- `raw/sgo-live` is not in the archive's manifests or its deletion inventory yet.
+The owner approved two weeks of recording on the Hetzner server on 2026-12-25. The recorder is built into one file that needs
+only Node, and runs from the Node image the app already uses, in a container of its own:
+
+```bash
+esbuild scripts/model-lab/live-cli.ts --bundle --platform=node --format=esm --outfile=recorder.mjs \
+  '--external:./live-archive.js' '--external:../warehouse/*'
+docker run -d --name sgo-recorder --init --restart no --cpus 1 --memory 2g --cap-drop ALL --read-only --user <owner> \
+  --log-opt max-size=5m -e SGO_API_KEY -v <folder>/recorder.mjs:/app/recorder.mjs:ro -v <folder>/sgo-live:/data/sgo-live \
+  <node image> node --max-old-space-size=1536 /app/recorder.mjs record /data/sgo-live 2027-01-08 NBA,NHL,NFL,NCAAF,NCAAB --confirm
+docker stop sgo-recorder   # stops it
+```
+
+`--restart no` matters: a refused key must not be asked again. `archive` is not approved for the server. It needs the bucket's
+writer key, which is meant to live only in the `warehouse-archive` GitHub environment, and `raw/sgo-live` is not in the
+archive's manifests or deletion inventory yet.

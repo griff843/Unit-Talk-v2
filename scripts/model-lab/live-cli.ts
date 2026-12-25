@@ -1,7 +1,4 @@
-import { archiveLive } from './live-archive.js';
 import { readLive, recordLive } from './live-record.js';
-import { resolveObjectStoreConfig } from '../warehouse/config.js';
-import { S3ObjectStore } from '../warehouse/object-store.js';
 
 /**
  * live-cli.ts record <private folder> <last day> <NBA,NHL,...> --confirm   (needs SGO_API_KEY, sends SGO requests)
@@ -39,6 +36,10 @@ async function main(): Promise<void> {
   if (mode === 'summary' && outDir && rest[0]) {
     await summary(outDir, list(rest[0]));
   } else if (mode === 'archive' && outDir && confirmed) {
+    // Loaded only here, so the recorder can be shipped as one small file without the archive's libraries.
+    const { archiveLive } = await import('./live-archive.js');
+    const { resolveObjectStoreConfig } = await import('../warehouse/config.js');
+    const { S3ObjectStore } = await import('../warehouse/object-store.js');
     const resolved = resolveObjectStoreConfig();
     if (!resolved.ok) throw new Error(resolved.message);
     console.log(JSON.stringify(await archiveLive(outDir, new S3ObjectStore(resolved.config))));
