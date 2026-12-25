@@ -1,0 +1,295 @@
+diff --git a/.ops/work/WORK-2026122507.md b/.ops/work/WORK-2026122507.md
+new file mode 100644
+index 000000000..5239f7704
+--- /dev/null
++++ b/.ops/work/WORK-2026122507.md
+@@ -0,0 +1,27 @@
++# WORK-2026122507 - Show every price of a busy game in Smart Form
++
++Tier: T1
++Lane type: runtime
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a delivery.
++
++## Problem
++Smart Form reads one page of 1,000 player prices for a game. On 2026-12-25 production held 1,042 for 76ers at Lakers and 997 for Thunder at Timberwolves. The form hides the rest and labels the game "Partial offers".
++
++## Acceptance Criteria
++- A game with more than 1,000 current player prices is returned whole, without repeats.
++- The "Partial offers" label appears only when the read passes its ceiling of 10 pages.
++- Stale, empty and failed reads behave as before.
++
++## Not in scope
++An index on `provider_offer_current.provider_event_id` (each page scans the table today, about 0.8 s), and any change to collection.
++
++## Order
++After #2046, which edits the same live test.
++
++## File scope
++- .ops/work/WORK-2026122507.md
++- packages/db/src/runtime-repositories.ts
++- packages/db/src/provider-offer-readers.test.ts
++- apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
+diff --git a/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts b/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
+index 38b1abdb0..8a8816031 100644
+--- a/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
++++ b/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
+@@ -10,7 +10,7 @@
+  *     non-vacuity control — that the pre-fix single `.limit(10000)` query is in
+  *     fact clipped by this server.
+  *   - fetchCurrentEventOffers (provider_offer_current): proves the explicit
+- *     fresh / stale / empty / truncated states, and maps each through the
++ *     fresh / stale / empty / multi-page states, and maps each through the
+  *     smart-form `describeOffersState` that renders the user-visible label.
+  *
+  * All rows are run-owned fixtures (event ids prefixed with this run's
+@@ -46,7 +46,7 @@ const skip = !fixtureRun
+   : false;
+ 
+ const HISTORY_ROWS = 1250; // > 1000 PostgREST max_rows
+-const TRUNCATED_CURRENT_ROWS = 1050; // > 1000 so the clip is real, not coincidental
++const MULTI_PAGE_CURRENT_ROWS = 1050; // > 1000, so one page cannot hold them (WORK-2026122507)
+ const INSERT_CHUNK = 250;
+ 
+ test(
+@@ -65,7 +65,7 @@ test(
+ 
+     const historyEvent = `${namespace}-hist`;
+     const currentEvents = {
+-      truncated: `${namespace}-cur-trunc`,
++      multiPage: `${namespace}-cur-trunc`,
+       fresh: `${namespace}-cur-fresh`,
+       stale: `${namespace}-cur-stale`,
+       empty: `${namespace}-cur-empty`,
+@@ -186,8 +186,8 @@ test(
+         created_at: snapshotAt,
+       });
+       const currentFixtures = [
+-        ...Array.from({ length: TRUNCATED_CURRENT_ROWS }, (_, i) =>
+-          currentRow(currentEvents.truncated, `trunc:${i}`, observedFresh, `work0705-market-${i}`)),
++        ...Array.from({ length: MULTI_PAGE_CURRENT_ROWS }, (_, i) =>
++          currentRow(currentEvents.multiPage, `trunc:${i}`, observedFresh, `work0705-market-${i}`)),
+         ...Array.from({ length: 3 }, (_, i) =>
+           currentRow(currentEvents.fresh, `fresh:${i}`, observedFresh, `work0705-market-${i}`)),
+         ...Array.from({ length: 3 }, (_, i) =>
+@@ -200,11 +200,12 @@ test(
+         assert.equal(inserted.error, null, `current insert failed: ${inserted.error?.message}`);
+       }
+ 
+-      const truncated = await fetchCurrentEventOffers(client, currentEvents.truncated, recentSince);
+-      assert.equal(truncated.state.status, 'fresh');
+-      assert.equal(truncated.state.truncated, true);
+-      assert.ok(truncated.rows.length < TRUNCATED_CURRENT_ROWS, 'the read really was clipped by the row cap');
+-      assert.match(describeOffersState(truncated.state)?.label ?? '', /^Partial offers/);
++      const multiPage = await fetchCurrentEventOffers(client, currentEvents.multiPage, recentSince);
++      assert.equal(multiPage.state.status, 'fresh');
++      assert.equal(multiPage.state.truncated, false);
++      assert.equal(multiPage.rows.length, MULTI_PAGE_CURRENT_ROWS, 'every page of the event is returned');
++      assert.equal(new Set(multiPage.rows.map((row) => row.identity_key)).size, MULTI_PAGE_CURRENT_ROWS);
++      assert.equal(describeOffersState(multiPage.state), null);
+ 
+       const fresh = await fetchCurrentEventOffers(client, currentEvents.fresh, recentSince);
+       assert.equal(fresh.state.status, 'fresh');
+@@ -235,7 +236,7 @@ test(
+             cappedReads: [1000, 1001, 1100],
+           },
+           current: {
+-            truncated: { fixtureRows: TRUNCATED_CURRENT_ROWS, returned: truncated.rows.length, state: truncated.state.status, flag: true },
++            multiPage: { fixtureRows: MULTI_PAGE_CURRENT_ROWS, returned: multiPage.rows.length, state: multiPage.state.status, flag: false },
+             fresh: { returned: fresh.rows.length, state: fresh.state.status },
+             stale: { returned: stale.rows.length, state: stale.state.status },
+             empty: { returned: empty.rows.length, state: empty.state.status },
+diff --git a/packages/db/src/provider-offer-readers.test.ts b/packages/db/src/provider-offer-readers.test.ts
+index 3357a50ee..dae37359d 100644
+--- a/packages/db/src/provider-offer-readers.test.ts
++++ b/packages/db/src/provider-offer-readers.test.ts
+@@ -83,6 +83,8 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
+     from(table: string) {
+       touched.push(table);
+       const filters: Filter[] = [];
++      let orderColumn: string | null = null;
++      let limit = 1000;
+       const builder: Record<string, unknown> = {
+         select: () => builder,
+         eq: (column: string, value: unknown) => (filters.push({ op: 'eq', column, value }), builder),
+@@ -90,8 +92,9 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
+         not: (column: string, op: string, value: unknown) => (filters.push({ op: `not.${op}`, column, value }), builder),
+         gte: (column: string, value: unknown) => (filters.push({ op: 'gte', column, value }), builder),
+         in: (column: string, value: unknown) => (filters.push({ op: 'in', column, value }), builder),
+-        order: () => builder,
+-        limit: () => builder,
++        gt: (column: string, value: unknown) => (filters.push({ op: 'gt', column, value }), builder),
++        order: (column: string) => ((orderColumn = column), builder),
++        limit: (n: number) => ((limit = Math.min(n, 1000)), builder),
+         then: (resolve: (value: unknown) => unknown) => {
+           if (table === errorTable) {
+             return resolve({ data: null, error: { message: `boom reading ${table}` } });
+@@ -103,10 +106,15 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
+               if (filter.op === 'is') return record[filter.column] === filter.value;
+               if (filter.op === 'in') return (filter.value as unknown[]).includes(record[filter.column]);
+               if (filter.op === 'not.is') return record[filter.column] !== filter.value;
++              if (filter.op === 'gt') return String(record[filter.column]) > String(filter.value);
+               return true;
+             }),
+           );
+-          return resolve({ data, error: null });
++          if (orderColumn === 'identity_key') {
++            const key = (candidate: unknown) => String((candidate as Record<string, unknown>).identity_key);
++            data.sort((left, right) => (key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0));
++          }
++          return resolve({ data: data.slice(0, limit), error: null });
+         },
+       };
+       return builder;
+@@ -210,19 +218,38 @@ test('WORK-2026110705 proof 2b: listRecentOffers reads provider_offer_history an
+   assert.equal(small.length, 1200);
+ });
+ 
+-test('WORK-2026110705 proof 5: a current-offer read that fills a PostgREST page is flagged truncated, not presented as complete', async () => {
+-  const many = Array.from({ length: 1000 }, (_, i) => ({
++/** `count` player prices for one event, each its own minute apart, stored in scrambled key order. */
++function bulkPlayerRows(count: number) {
++  return Array.from({ length: count }, (_, i) => ({
+     ...CURRENT_ROWS[0]!,
+-    identity_key: `bulk-${i}`,
++    identity_key: `bulk-${String((i * 7919) % count).padStart(6, '0')}`,
+     provider_participant_id: `P_${i}`,
+-    snapshot_at: '2026-06-30T12:00:00.000Z',
++    snapshot_at: new Date(Date.parse('2026-06-30T00:00:00.000Z') + i * 1000).toISOString(),
+   }));
++}
++
++test('WORK-2026122507: an event with more than one page of player prices is returned whole, newest first', async () => {
++  for (const count of [1000, 1042, 2500]) {
++    const read = await fetchCurrentEventOffers(
++      fakeClient({ provider_offer_current: bulkPlayerRows(count) }).client,
++      EVENT,
++      FRESH_SINCE,
++    );
++    assert.equal(read.rows.length, count);
++    assert.equal(new Set(read.rows.map((r) => r.identity_key)).size, count, 'no repeated rows across pages');
++    assert.equal(read.state.truncated, false);
++    assert.equal(read.rows[0]!.snapshot_at, read.state.newestObservedAt);
++  }
++});
++
++test('WORK-2026110705 proof 5: a current-offer read that passes its page ceiling is flagged truncated, not presented as complete', async () => {
+   const truncated = await fetchCurrentEventOffers(
+-    fakeClient({ provider_offer_current: many }).client,
++    fakeClient({ provider_offer_current: bulkPlayerRows(10_001) }).client,
+     EVENT,
+     FRESH_SINCE,
+   );
+   assert.equal(truncated.state.truncated, true);
++  assert.equal(truncated.rows.length, 10_000);
+ 
+   const whole = await fetchCurrentEventOffers(
+     fakeClient({ provider_offer_current: CURRENT_ROWS }).client,
+diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
+index f4172fb08..45bdf3baa 100644
+--- a/packages/db/src/runtime-repositories.ts
++++ b/packages/db/src/runtime-repositories.ts
+@@ -8769,41 +8769,61 @@ export function expandTeamSideOffers(
+  */
+ /** PostgREST `max_rows` ceiling (supabase/config.toml); a full page may be clipped. */
+ const CURRENT_OFFER_PAGE_LIMIT = 1000;
++/** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
++const CURRENT_OFFER_MAX_PAGES = 10;
++
++/**
++ * Every current offer of one event, a page at a time. Pages follow the primary key,
++ * so a price refreshed during the read can neither move between pages nor repeat.
++ */
++async function readCurrentEventOfferPages(
++  client: UnitTalkSupabaseClient,
++  providerEventId: string,
++  kind: 'game-level' | 'player-prop',
++): Promise<{ rows: CurrentOfferRow[]; truncated: boolean }> {
++  const rows: CurrentOfferRow[] = [];
++  let after: string | null = null;
++  for (let page = 0; page < CURRENT_OFFER_MAX_PAGES; page += 1) {
++    let query = client
++      .from('provider_offer_current')
++      .select('*')
++      .eq('provider_event_id', providerEventId);
++    query =
++      kind === 'game-level'
++        ? query.is('provider_participant_id', null)
++        : query.not('provider_participant_id', 'is', null);
++    if (after !== null) query = query.gt('identity_key', after);
++    const { data, error } = await query
++      .order('identity_key', { ascending: true })
++      .limit(CURRENT_OFFER_PAGE_LIMIT);
++    if (error) {
++      throw new Error(`Failed to load ${kind} offers: ${error.message}`);
++    }
++    const received = data ?? [];
++    rows.push(...received);
++    const last = received.at(-1);
++    if (!last || received.length < CURRENT_OFFER_PAGE_LIMIT) {
++      return { rows, truncated: false };
++    }
++    after = last.identity_key;
++  }
++  return { rows, truncated: true };
++}
+ 
+ export async function fetchCurrentEventOffers(
+   client: UnitTalkSupabaseClient,
+   providerEventId: string,
+   recentSince: string,
+ ): Promise<{ rows: CurrentOfferRow[]; state: EventOffersState }> {
+-  const [gameLevelResult, playerPropResult] = await Promise.all([
+-    client
+-      .from('provider_offer_current')
+-      .select('*')
+-      .eq('provider_event_id', providerEventId)
+-      .is('provider_participant_id', null)
+-      .order('snapshot_at', { ascending: false })
+-      .limit(CURRENT_OFFER_PAGE_LIMIT),
+-    client
+-      .from('provider_offer_current')
+-      .select('*')
+-      .eq('provider_event_id', providerEventId)
+-      .not('provider_participant_id', 'is', null)
+-      .order('snapshot_at', { ascending: false })
+-      .limit(CURRENT_OFFER_PAGE_LIMIT),
++  const [gameLevel, playerProps] = await Promise.all([
++    readCurrentEventOfferPages(client, providerEventId, 'game-level'),
++    readCurrentEventOfferPages(client, providerEventId, 'player-prop'),
+   ]);
+ 
+-  if (gameLevelResult.error) {
+-    throw new Error(
+-      `Failed to load game-level offers: ${gameLevelResult.error.message}`,
+-    );
+-  }
+-  if (playerPropResult.error) {
+-    throw new Error(
+-      `Failed to load player-prop offers: ${playerPropResult.error.message}`,
+-    );
+-  }
+-
+-  const all = [...(gameLevelResult.data ?? []), ...(playerPropResult.data ?? [])];
++  // Pages arrive in key order; callers get the newest offers first.
++  const byNewest = (left: CurrentOfferRow, right: CurrentOfferRow) =>
++    Date.parse(right.snapshot_at) - Date.parse(left.snapshot_at);
++  const all = [...gameLevel.rows.sort(byNewest), ...playerProps.rows.sort(byNewest)];
+   const newestObservedAt =
+     all
+       .map((row) => (typeof row.snapshot_at === 'string' ? row.snapshot_at : null))
+@@ -8823,11 +8843,8 @@ export async function fetchCurrentEventOffers(
+       status,
+       newestObservedAt,
+       freshSince: recentSince,
+-      // Either query returning a full page means the PostgREST row cap may have
+-      // clipped the set: the offers are a sample, not the full event.
+-      truncated:
+-        (gameLevelResult.data?.length ?? 0) >= CURRENT_OFFER_PAGE_LIMIT ||
+-        (playerPropResult.data?.length ?? 0) >= CURRENT_OFFER_PAGE_LIMIT,
++      // Past the page ceiling the offers are a sample, not the full event.
++      truncated: gameLevel.truncated || playerProps.truncated,
+     },
+   };
+ }

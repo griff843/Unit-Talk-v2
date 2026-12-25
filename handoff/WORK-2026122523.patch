@@ -1,0 +1,330 @@
+From 9eea4a4807e8e6e3d5c94bcab4de5eb9b54f5128 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 14:36:45 +0000
+Subject: [PATCH] fix(db): keep the opening price of every market in a large
+ update
+
+WORK-2026122523. The read of saved openings covered 25 games in one request,
+and the API returns at most 1,000 rows. Markets past that looked new and lost
+their opening price. Read page by page, and write 500 rows at a time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF3XNJMFpehQr1QZPcc
+---
+ .ops/work/WORK-2026122523.md                  | 42 ++++++++++
+ ...rk-2026122523-market-openings-live.test.ts | 76 +++++++++++++++++
+ .../db-writer-classification.json             |  5 ++
+ package.json                                  |  2 +-
+ packages/db/src/runtime-repositories.ts       | 83 +++++++++++--------
+ scripts/ci/ephemeral-db/baseline.json         |  3 +-
+ .../ci/ephemeral-db/ephemeral-proof.test.ts   |  2 +-
+ 7 files changed, 174 insertions(+), 39 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122523.md
+ create mode 100644 apps/api/src/t1-proof-work-2026122523-market-openings-live.test.ts
+
+diff --git a/.ops/work/WORK-2026122523.md b/.ops/work/WORK-2026122523.md
+new file mode 100644
+index 0000000..ac1bec6
+--- /dev/null
++++ b/.ops/work/WORK-2026122523.md
+@@ -0,0 +1,42 @@
++# WORK-2026122523 - Keep the opening price of every market
++
++Tier: T1
++Lane type: runtime
++Executor: claude
++
++Status: DRAFT, not admitted. Goes in before WORK-2026122522, which sends many more markets through this code on each run.
++
++## Problem
++`DatabaseMarketUniverseRepository.upsertMarketUniverse` reads the saved opening prices of 25 games in one request, without paging. The API returns at most 1,000 rows. A market missing from the answer looks new, and its saved opening is replaced by the incoming value, which is empty once the opening is no longer among the rows being read.
++
++Reproduced on a disposable database with `main` ec78244: 25 games with 90 markets each lost 1,250 of 2,250 opening prices. In production, games have up to 452 markets (the reviewing thread's figure). It is not known whether openings were lost there: in the 100 newest games, 4,918 of 15,134 markets have no opening, and none of those has one in the compact price history to compare with.
++
++## Design
++- Read the saved openings page by page, by id, until a page is empty.
++- Write 500 rows at a time. If one part fails, the parts before it stay and the next run writes the rest. Before, it was all or nothing.
++
++## Acceptance Criteria
++- 25 games with more than 1,000 markets keep every opening price after an update that has none, on a real database.
++- Current prices are still updated, no market is added twice, and closing prices are untouched.
++- A failed read still stops the update before anything is written.
++
++## Not in scope
++Restoring openings already lost. Two processes writing the same new market at the same moment, which was possible before.
++
++## Overlaps
++`runtime-repositories.ts` with most queued PRs. `ephemeral-proof.test.ts` pins the number of live suites (39 here), so re-count after any other PR adds one.
++
++## File scope
++- .ops/work/WORK-2026122523.md
++- apps/api/src/t1-proof-work-2026122523-market-openings-live.test.ts
++- docs/05_operations/db-writer-classification.json
++- package.json
++- packages/db/src/runtime-repositories.ts
++- scripts/ci/ephemeral-db/baseline.json
++- scripts/ci/ephemeral-db/ephemeral-proof.test.ts
++
++## Verification
++Type-check, lint, and the disposable database job in CI, which runs the new live suite and the closing-price suite.
++
++## Rollback
++Revert the commit. Nothing stored changes shape.
+diff --git a/apps/api/src/t1-proof-work-2026122523-market-openings-live.test.ts b/apps/api/src/t1-proof-work-2026122523-market-openings-live.test.ts
+new file mode 100644
+index 0000000..b16c360
+--- /dev/null
++++ b/apps/api/src/t1-proof-work-2026122523-market-openings-live.test.ts
+@@ -0,0 +1,76 @@
++/**
++ * WORK-2026122523 against a real database: a market keeps its opening price when the games in one
++ * update have more markets than the API returns in one answer (1,000 rows).
++ *
++ * Runs only in the live suite list: on CI's disposable database, and on staging after a merge.
++ * It refuses any other database, and calls no provider. Every row is its own and is deleted.
++ */
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import test from 'node:test';
++import { loadEnvironment } from '@unit-talk/config';
++import {
++  createDatabaseClientFromConnection,
++  createDatabaseRepositoryBundle,
++  createServiceRoleDatabaseConnectionConfig,
++  isApprovedLiveProofTarget,
++  type MarketUniverseUpsertInput,
++} from '@unit-talk/db';
++
++const run = process.env['CI_FIXTURE_RUN_ID'];
++const skip = run ? false : 'runs only in the live suite list, which sets CI_FIXTURE_RUN_ID';
++
++const GAMES = 25;
++const MARKETS = 90;
++
++test('real database: 25 games with 2,250 markets keep every opening price', { skip, timeout: 120_000 }, async (t) => {
++  const environment = loadEnvironment();
++  assert.ok(isApprovedLiveProofTarget(environment.SUPABASE_URL ?? '', process.env), 'refusing any target other than approved staging or an opted-in disposable database');
++  const connection = createServiceRoleDatabaseConnectionConfig(environment);
++  const client = createDatabaseClientFromConnection(connection);
++  const { marketUniverse } = createDatabaseRepositoryBundle(connection);
++  const prefix = `work2523-${run}-${randomUUID().slice(0, 8)}`;
++  const games = Array.from({ length: GAMES }, (_, i) => `${prefix}-${i}`);
++
++  t.after(async () => {
++    const removed = await client.from('market_universe').delete().in('provider_event_id', games);
++    const left = await client.from('market_universe').select('id').in('provider_event_id', games);
++    assert.deepEqual([removed.error, left.error, left.data], [null, null, []], 'nothing may be left behind');
++  });
++
++  const market = (game: string, index: number, line: number, opening: boolean): MarketUniverseUpsertInput => ({
++    provider_key: 'sgo', provider_event_id: game, provider_market_key: `work2523-${index}`,
++    // Half are team or game markets, which have no participant.
++    provider_participant_id: index % 2 === 0 ? null : `player-${index}`,
++    sport_key: 'NBA', league_key: 'NBA', event_id: null, participant_id: null, market_type_id: null, canonical_market_key: `work2523-${index}`,
++    current_line: line, current_over_odds: -110, current_under_odds: -110,
++    opening_line: opening ? line : null, opening_over_odds: opening ? -105 : null, opening_under_odds: opening ? -115 : null,
++    closing_line: null, closing_over_odds: null, closing_under_odds: null, fair_over_prob: 0.5, fair_under_prob: 0.5,
++    is_stale: false, last_offer_snapshot_at: new Date().toISOString(),
++  });
++  const update = (line: (index: number) => number, opening: boolean) => marketUniverse.upsertMarketUniverse(
++    games.flatMap((game) => Array.from({ length: MARKETS }, (_, index) => market(game, index, line(index), opening))));
++
++  await update((index) => index + 0.5, true);
++  // Later updates know the current price, but the opening is no longer in the rows they read.
++  await update((index) => index + 1.5, false);
++
++  const counts = async (column: string, isNull: boolean) => {
++    const query = client.from('market_universe').select('id', { count: 'exact', head: true }).in('provider_event_id', games);
++    const { count, error } = await (isNull ? query.is(column, null) : query);
++    assert.equal(error, null);
++    return count;
++  };
++  assert.equal(await counts('id', false), GAMES * MARKETS, 'no market is added twice');
++  for (const column of ['opening_line', 'opening_over_odds', 'opening_under_odds']) {
++    assert.equal(await counts(column, true), 0, `${column} was lost`);
++  }
++  for (const game of games) {
++    const { data, error } = await client.from('market_universe').select('opening_line,opening_over_odds,opening_under_odds,current_line').eq('provider_event_id', game);
++    assert.equal(error, null);
++    assert.equal(data?.length, MARKETS);
++    for (const row of data ?? []) {
++      assert.deepEqual([row.opening_over_odds, row.opening_under_odds, Number(row.current_line) - Number(row.opening_line)], [-105, -115, 1]);
++    }
++  }
++});
+diff --git a/docs/05_operations/db-writer-classification.json b/docs/05_operations/db-writer-classification.json
+index 9fa66fc..50daf92 100644
+--- a/docs/05_operations/db-writer-classification.json
++++ b/docs/05_operations/db-writer-classification.json
+@@ -2,6 +2,11 @@
+   "schema_version": 1,
+   "canonical_production_project_ref": "zfzdnfwdarxucxtaojxm",
+   "credentialed_tests": [
++    {
++      "path": "apps/api/src/t1-proof-work-2026122523-market-openings-live.test.ts",
++      "owner": "api",
++      "execution": ["pnpm test:t1-proof:live"]
++    },
+     {
+       "path": "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts",
+       "owner": "ingestor",
+diff --git a/package.json b/package.json
+index 73edb00..a1512dc 100644
+--- a/package.json
++++ b/package.json
+@@ -165,7 +165,7 @@
+     "verify:production-post-migration": "tsx scripts/ci/production-post-migration-verify.ts",
+     "proof:command-center-staging": "tsx scripts/ops/command-center/staging-operator-proof.ts",
+     "test:t1-proof:local": "tsx --test apps/api/src/t1-proof-utv2-1108-authority-matrix.test.ts && tsx --test apps/api/src/t1-proof-utv2-1109-dual-auth.test.ts && tsx --test apps/api/src/t1-proof-utv2-1110-approval-expiration.test.ts && tsx --test apps/api/src/t1-proof-utv2-1111-governance-rollback.test.ts && tsx --test apps/api/src/t1-proof-utv2-1182-dual-auth-expiry-boundary.test.ts && tsx --test apps/api/src/t1-proof-utv2-1181-cross-domain-enforcement.test.ts && tsx --test apps/api/src/t1-proof-utv2-1183-terminal-rollback-states.test.ts && tsx --test apps/api/src/t1-proof-utv2-1811-rpc-contract-parity.test.ts && tsx --test apps/api/src/t1-proof-utv2-1811-rate-limit-contract.test.ts && tsx --test apps/api/src/t1-proof-utv2-1923-human-capper-delivery.test.ts",
+-    "test:t1-proof:live": "pnpm ci:assert-staging && tsx --test apps/api/src/t1-proof-awaiting-approval.test.ts && tsx --test apps/api/src/t1-proof-atomicity.test.ts && tsx --test apps/api/src/t1-proof-awaiting-approval-review.test.ts && tsx --test apps/api/src/t1-proof-lifecycle-invariants.test.ts && tsx --test apps/api/src/t1-proof-risk-score.test.ts && tsx --test apps/api/src/t1-proof-utv2-1018-stranded-picks.test.ts && tsx --test apps/ingestor/src/t1-proof-utv2-1084-raw-payload-archive.test.ts && tsx --test apps/api/src/t1-proof-utv2-1116-artifact-sha-immutability.test.ts && tsx --test apps/api/src/t1-proof-utv2-1107-picks-fsm-trigger.test.ts && tsx --test apps/api/src/t1-proof-execution-intent.test.ts && tsx --test apps/api/src/t1-proof-utv2-1136-settlement-records-immutability.test.ts && tsx --test apps/api/src/t1-proof-utv2-1137-settlement-corrections.test.ts && tsx --test apps/ingestor/src/t1-proof-utv2-1282-bounded-dedup.test.ts && tsx --test apps/api/src/t1-proof-utv2-1327-promotion-enrichment.test.ts && tsx --test apps/worker/src/t1-proof-utv2-1497-outbox-concurrent-claim.test.ts && tsx --test apps/api/src/t1-proof-utv2-1815-stake-units.test.ts && tsx --test apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts && tsx --test apps/api/src/t1-proof-utv2-1251-evidence-settlement.test.ts && tsx --test apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts && tsx --test apps/api/src/t1-proof-utv2-1898-edge-scope.test.ts && tsx --test apps/api/src/t1-proof-utv2-1904-operator-evidence-settlement.test.ts && tsx --test apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts && tsx --test apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts && tsx --test apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts && tsx --test scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts && tsx --test apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts && tsx --test apps/worker/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026110302-artwork-metadata-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026110309-submission-idempotency-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts && tsx --test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts && tsx --test apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts && tsx --test apps/ingestor/src/sgo-usage-budget.test.ts && tsx --test apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts && tsx --test apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts",
++    "test:t1-proof:live": "pnpm ci:assert-staging && tsx --test apps/api/src/t1-proof-awaiting-approval.test.ts && tsx --test apps/api/src/t1-proof-atomicity.test.ts && tsx --test apps/api/src/t1-proof-awaiting-approval-review.test.ts && tsx --test apps/api/src/t1-proof-lifecycle-invariants.test.ts && tsx --test apps/api/src/t1-proof-risk-score.test.ts && tsx --test apps/api/src/t1-proof-utv2-1018-stranded-picks.test.ts && tsx --test apps/ingestor/src/t1-proof-utv2-1084-raw-payload-archive.test.ts && tsx --test apps/api/src/t1-proof-utv2-1116-artifact-sha-immutability.test.ts && tsx --test apps/api/src/t1-proof-utv2-1107-picks-fsm-trigger.test.ts && tsx --test apps/api/src/t1-proof-execution-intent.test.ts && tsx --test apps/api/src/t1-proof-utv2-1136-settlement-records-immutability.test.ts && tsx --test apps/api/src/t1-proof-utv2-1137-settlement-corrections.test.ts && tsx --test apps/ingestor/src/t1-proof-utv2-1282-bounded-dedup.test.ts && tsx --test apps/api/src/t1-proof-utv2-1327-promotion-enrichment.test.ts && tsx --test apps/worker/src/t1-proof-utv2-1497-outbox-concurrent-claim.test.ts && tsx --test apps/api/src/t1-proof-utv2-1815-stake-units.test.ts && tsx --test apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts && tsx --test apps/api/src/t1-proof-utv2-1251-evidence-settlement.test.ts && tsx --test apps/api/src/t1-proof-utv2-1886-settlement-batch.test.ts && tsx --test apps/api/src/t1-proof-utv2-1898-edge-scope.test.ts && tsx --test apps/api/src/t1-proof-utv2-1904-operator-evidence-settlement.test.ts && tsx --test apps/api/src/t1-proof-utv2-1907-capper-attribution.test.ts && tsx --test apps/api/src/t1-proof-utv2-1951-settlement-recap-provenance.test.ts && tsx --test apps/api/src/t1-proof-utv2-1954-promotion-replay.test.ts && tsx --test scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts && tsx --test apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts && tsx --test apps/worker/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026110302-artwork-metadata-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026110309-submission-idempotency-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026110307-keyset-paging-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts && tsx --test scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts && tsx --test apps/worker/src/t1-proof-work-2026121113-recovery-targets.test.ts && tsx --test apps/ingestor/src/sgo-usage-budget.test.ts && tsx --test apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts && tsx --test apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts && tsx --test apps/api/src/t1-proof-work-2026122523-market-openings-live.test.ts",
+     "test:t1-proof": "pnpm test:t1-proof:local && pnpm test:t1-proof:live",
+     "test:live-db": "pnpm test:db && pnpm test:t1-proof:live",
+     "test:apps-api-core": "tsx --test apps/api/src/domain-analysis-service.test.ts && tsx --test apps/api/src/promotion-edge-integration.test.ts && tsx --test apps/api/src/real-edge-scope-regression.test.ts && tsx --test apps/api/src/submission-service.test.ts && tsx --test apps/api/src/pick-asset-resolver.test.ts && tsx --test apps/api/src/smart-form-validation.test.ts && tsx --test apps/api/src/settlement-service.test.ts && tsx --test apps/api/src/golden-regression.test.ts && tsx --test apps/api/src/clv-service.test.ts && tsx --test apps/api/src/clv-feedback.test.ts && tsx --test apps/api/src/closing-line-recovery-service.test.ts && tsx --test apps/api/src/grading-service.test.ts && tsx --test apps/api/src/settlement-recap-observation.test.ts && tsx --test apps/api/src/model-registry.test.ts && tsx --test apps/api/src/replayable-scoring.test.ts && tsx --test apps/api/src/system-pick-scanner.test.ts && tsx --test apps/api/src/market-universe-materializer.test.ts && tsx --test apps/api/src/board-scan-service.test.ts && tsx --test apps/api/src/candidate-scoring-service.test.ts && tsx --test apps/api/src/ranked-selection-service.test.ts && tsx --test apps/api/src/canonical-write-contract-utv2-794.test.ts && tsx --test apps/api/src/scheduler-policy.test.ts && tsx --test apps/api/src/capper-delivery-authorization.test.ts && tsx --test apps/api/src/member-picks.test.ts && tsx --test apps/api/src/official-picks-release-controls.test.ts",
+diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
+index f4172fb..b6feb74 100644
+--- a/packages/db/src/runtime-repositories.ts
++++ b/packages/db/src/runtime-repositories.ts
+@@ -9695,7 +9695,8 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
+     // We match on (provider_key, provider_event_id, provider_market_key) and then
+     // do provider_participant_id matching in JS (COALESCE semantics).
+     const providerEventIds = [...new Set(rows.map((r) => r.provider_event_id))];
+-    const existingRows: Array<{
++    interface ExistingRow {
++      id: string;
+       provider_key: string;
+       provider_event_id: string;
+       provider_participant_id: string | null;
+@@ -9703,40 +9704,45 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
+       opening_line: number | null;
+       opening_over_odds: number | null;
+       opening_under_odds: number | null;
+-    }> = [];
++    }
++    const existingRows: ExistingRow[] = [];
+     const FETCH_CHUNK_SIZE = 25;
+ 
+     for (let i = 0; i < providerEventIds.length; i += FETCH_CHUNK_SIZE) {
+       const chunk = providerEventIds.slice(i, i + FETCH_CHUNK_SIZE);
+-      const { data, error: fetchError } = await this.client
+-        .from('market_universe')
+-        .select(
+-          'provider_key,provider_event_id,provider_participant_id,provider_market_key,opening_line,opening_over_odds,opening_under_odds',
+-        )
+-        .in('provider_event_id', chunk);
+-
+-      if (fetchError) {
+-        if (/statement timeout/i.test(fetchError.message)) {
++      // The API returns at most 1,000 rows (max_rows), and one game can have hundreds of markets.
++      // A market missing here would look new and lose its opening price, so read until an empty
++      // page. Paging by id can't skip a row when others are added meanwhile. (WORK-2026122523)
++      let afterId: string | null = null;
++      for (;;) {
++        let query = this.client
++          .from('market_universe')
++          .select(
++            'id,provider_key,provider_event_id,provider_participant_id,provider_market_key,opening_line,opening_over_odds,opening_under_odds',
++          )
++          .in('provider_event_id', chunk)
++          .order('id')
++          .limit(1000);
++        if (afterId !== null) query = query.gt('id', afterId);
++        const { data, error: fetchError } = await query;
++
++        if (fetchError) {
++          if (/statement timeout/i.test(fetchError.message)) {
++            throw new Error(
++              `market_universe fetch for immutability check timed out; refusing to continue with partial opening data (${fetchError.message})`,
++            );
++          }
+           throw new Error(
+-            `market_universe fetch for immutability check timed out; refusing to continue with partial opening data (${fetchError.message})`,
++            `market_universe fetch for immutability check failed: ${fetchError.message}`,
+           );
+         }
+-        throw new Error(
+-          `market_universe fetch for immutability check failed: ${fetchError.message}`,
+-        );
+-      }
+ 
+-      existingRows.push(
+-        ...((data ?? []) as Array<{
+-          provider_key: string;
+-          provider_event_id: string;
+-          provider_participant_id: string | null;
+-          provider_market_key: string;
+-          opening_line: number | null;
+-          opening_over_odds: number | null;
+-          opening_under_odds: number | null;
+-        }>),
+-      );
++        const page: ExistingRow[] = data ?? [];
++        const last = page.at(-1);
++        if (!last) break;
++        existingRows.push(...page);
++        afterId = last.id;
++      }
+     }
+ 
+     // Build a lookup keyed by natural key string
+@@ -9814,16 +9820,21 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
+     // ON CONFLICT matches the market_universe_natural_key UNIQUE NULLS NOT DISTINCT constraint
+     // (provider_key, provider_event_id, provider_participant_id, provider_market_key)
+     // NULLS NOT DISTINCT treats NULL=NULL, semantically equivalent to COALESCE(provider_participant_id,'')
+-    const { error } = await this.client
+-      .from('market_universe')
+-      .upsert(upsertRows, {
+-        onConflict:
+-          'provider_key,provider_event_id,provider_participant_id,provider_market_key',
+-        ignoreDuplicates: false,
+-      });
++    // Written in parts, so one large update can't time out as a whole. If a part fails, the parts
++    // before it stay, and the next run writes the rest: every row stands on its own.
++    const WRITE_CHUNK_SIZE = 500;
++    for (let i = 0; i < upsertRows.length; i += WRITE_CHUNK_SIZE) {
++      const { error } = await this.client
++        .from('market_universe')
++        .upsert(upsertRows.slice(i, i + WRITE_CHUNK_SIZE), {
++          onConflict:
++            'provider_key,provider_event_id,provider_participant_id,provider_market_key',
++          ignoreDuplicates: false,
++        });
+ 
+-    if (error) {
+-      throw new Error(`market_universe upsert failed: ${error.message}`);
++      if (error) {
++        throw new Error(`market_universe upsert failed: ${error.message}`);
++      }
+     }
+   }
+ 
+diff --git a/scripts/ci/ephemeral-db/baseline.json b/scripts/ci/ephemeral-db/baseline.json
+index 72b896e..2d51647 100644
+--- a/scripts/ci/ephemeral-db/baseline.json
++++ b/scripts/ci/ephemeral-db/baseline.json
+@@ -38,7 +38,8 @@
+     "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts",
+     "scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts",
+     "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts",
+-    "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts"
++    "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts",
++    "apps/api/src/t1-proof-work-2026122523-market-openings-live.test.ts"
+   ],
+   "known_gaps": {},
+   "populated_known_gaps": {},
+diff --git a/scripts/ci/ephemeral-db/ephemeral-proof.test.ts b/scripts/ci/ephemeral-db/ephemeral-proof.test.ts
+index c9207e9..7409e3d 100644
+--- a/scripts/ci/ephemeral-db/ephemeral-proof.test.ts
++++ b/scripts/ci/ephemeral-db/ephemeral-proof.test.ts
+@@ -213,7 +213,7 @@ test('population_exempt narrows only the population requirement, never the gate'
+ 
+ test('committed baseline enforces every live suite on both legs with no excusal', () => {
+   const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
+-  assert.equal(baseline.must_pass.length, 38);
++  assert.equal(baseline.must_pass.length, 39);
+   assert.deepEqual(baseline.known_gaps, {});
+   assert.deepEqual(baseline.populated_known_gaps ?? {}, {});
+   for (const f of Object.keys(baseline.population_exempt ?? {})) assert.ok(baseline.must_pass.includes(f), `${f} must be in must_pass`);
+-- 
+2.43.0
+

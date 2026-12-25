@@ -1,0 +1,102 @@
+diff --git a/.ops/work/WORK-2026122508.md b/.ops/work/WORK-2026122508.md
+new file mode 100644
+index 000000000..1296e5864
+--- /dev/null
++++ b/.ops/work/WORK-2026122508.md
+@@ -0,0 +1,22 @@
++# WORK-2026122508 - Link Clippers games and players
++
++Tier: T2
++Lane type: runtime
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a delivery.
++
++## Problem
++SportsGameOdds sends `LA_CLIPPERS_NBA`. Our catalog has `LOS_ANGELES_CLIPPERS_NBA`. The collector links teams by exact id only (WORK-2026121512), so every Clippers game has one team. On 2026-12-25 this was the only feed team id on production's NBA, NFL, NHL and MLB events with no catalog team.
++
++## Acceptance Criteria
++- The feed's Clippers id is read as our catalog's id, for the team and for its players.
++- Every other id is kept as sent. No matching by name.
++
++## Not in scope
++Renaming the catalog team, which would be a production data change. The roster tool (#2034) reads feed team ids separately and needs the same translation; that thread owns it.
++
++## File scope
++- .ops/work/WORK-2026122508.md
++- apps/ingestor/src/sgo-fetcher.ts
++- apps/ingestor/src/ingestor.test.ts
+diff --git a/apps/ingestor/src/ingestor.test.ts b/apps/ingestor/src/ingestor.test.ts
+index 94f552bb6..e7b43de7f 100644
+--- a/apps/ingestor/src/ingestor.test.ts
++++ b/apps/ingestor/src/ingestor.test.ts
+@@ -407,6 +407,30 @@ test('resolveActiveSgoApiKey selects the first working subscription and records
+   assert.equal(selection.probes[1]?.status, 'active');
+ });
+ 
++test("WORK-2026122508: the feed's Clippers id becomes our catalog's id for the team and its players, and other ids stay as sent", async () => {
++  const event = createSgoApiEvent();
++  event.teams.home.teamID = 'LA_CLIPPERS_NBA';
++  event.players.JAYSON_TATUM_0_NBA.teamID = 'LA_CLIPPERS_NBA';
++  const result = await fetchAndPairSGOProps({
++    apiKey: 'test-key',
++    league: 'NBA',
++    snapshotAt: '2026-03-26T20:00:00.000Z',
++    fetchImpl: async () =>
++      new Response(JSON.stringify({ data: [event] }), {
++        status: 200,
++        headers: { 'content-type': 'application/json' },
++      }),
++  });
++
++  const resolved = result.events[0];
++  assert.ok(resolved);
++  assert.equal(resolved.teams.home?.teamId, 'LOS_ANGELES_CLIPPERS_NBA');
++  assert.equal(resolved.teams.away?.teamId, 'NEW_YORK_KNICKS_NBA');
++  const teamOf = (playerId: string) => resolved.players.find((player) => player.playerId === playerId)?.teamId;
++  assert.equal(teamOf('JAYSON_TATUM_0_NBA'), 'LOS_ANGELES_CLIPPERS_NBA');
++  assert.equal(teamOf('JALEN_BRUNSON_1_NBA'), 'NEW_YORK_KNICKS_NBA');
++});
++
+ test('fetchAndPairSGOProps includes recently started live games by default', async () => {
+   let capturedUrl: URL | null = null;
+ 
+diff --git a/apps/ingestor/src/sgo-fetcher.ts b/apps/ingestor/src/sgo-fetcher.ts
+index b8ac9e4db..2a046ff56 100644
+--- a/apps/ingestor/src/sgo-fetcher.ts
++++ b/apps/ingestor/src/sgo-fetcher.ts
+@@ -1363,6 +1363,16 @@ function extractTeams(value: unknown): SGOResolvedEvent['teams'] {
+   };
+ }
+ 
++/** Feed team ids that differ from our catalog's id for the same team. Exact ids only, never names. */
++const CATALOG_TEAM_ID_BY_FEED_ID: ReadonlyMap<string, string> = new Map([
++  ['LA_CLIPPERS_NBA', 'LOS_ANGELES_CLIPPERS_NBA'],
++]);
++
++function catalogTeamId(feedTeamId: string | null | undefined): string | null {
++  const id = feedTeamId?.trim();
++  return id ? (CATALOG_TEAM_ID_BY_FEED_ID.get(id) ?? id) : null;
++}
++
+ function extractTeam(value: unknown): SGOResolvedTeam | null {
+   if (!isRecord(value)) {
+     return null;
+@@ -1375,7 +1385,7 @@ function extractTeam(value: unknown): SGOResolvedTeam | null {
+   }
+ 
+   return {
+-    teamId: firstString(value.teamID, value.teamId, value.id) ?? null,
++    teamId: catalogTeamId(firstString(value.teamID, value.teamId, value.id)),
+     displayName,
+     abbreviation: firstString(names.short) ?? null,
+     city: firstString(names.location) ?? null,
+@@ -1404,7 +1414,7 @@ function extractPlayers(value: unknown): SGOResolvedPlayer[] {
+ 
+     players.push({
+       playerId: resolvedPlayerId,
+-      teamId: firstString(playerValue.teamID, playerValue.teamId) ?? null,
++      teamId: catalogTeamId(firstString(playerValue.teamID, playerValue.teamId)),
+       displayName,
+       firstName,
+       lastName,
