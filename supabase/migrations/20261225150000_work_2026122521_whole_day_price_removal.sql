@@ -317,6 +317,7 @@ begin
   end if;
 
   v_table := 'plan_' || replace(p_plan_id::text, '-', '');
+  -- lint-override: drop-table
   execute format('drop table if exists warehouse_load.%I', v_table);
   -- A proof table is thrown away, so it skips the write-ahead log. A restored day must not.
   execute format(
@@ -386,6 +387,7 @@ begin
     if v_now > v_plan.expires_at then
       raise check_violation using message = 'retention plan expired';
     end if;
+    -- lint-override: drop-table
     execute format('drop table %s', v_load);
     insert into public.warehouse_retention_restore_proofs (plan_id, rows_compared, content_digest, requested_by, db_session_user)
     values (p_plan_id, v_rows, v_digest, p_requested_by, session_user)
@@ -476,6 +478,7 @@ begin
     raise check_violation using message = 'the day changed after it was planned';
   end if;
   v_bytes := pg_catalog.pg_total_relation_size(v_partition);
+  -- lint-override: drop-table
   execute format('drop table %s', v_partition);
 
   insert into public.warehouse_retention_executions (
