@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createTempWorkspace } from '../ops/temp-workspace.js';
 import { downloadHistory, readHistory, summarizeHistory, weeks } from './history-download.js';
 
 const game = (id: string, closeOverUnder: string | undefined) => ({
@@ -15,7 +16,7 @@ const game = (id: string, closeOverUnder: string | undefined) => ({
     'points-A-1h-ou-over': { betTypeID: 'ou', periodID: '1h', statID: 'points', playerID: 'A', score: 12, byBookmaker: {} },
   },
 });
-const folder = () => join(mkdtempSync(join(tmpdir(), 'lab-')), 'sgo-nba');
+const folder = () => join(createTempWorkspace('lab-'), 'sgo-nba');
 const period = { from: '2026-01-01', to: '2026-01-10' };
 
 function server(pages: { status?: number; data?: unknown[]; nextCursor?: string }[]) {
@@ -66,7 +67,7 @@ test('it stops at the request limit', async () => {
 
 test('it refuses a repository or a folder that does not say it holds SGO data', async () => {
   const { urls, options } = server([]);
-  const repo = mkdtempSync(join(tmpdir(), 'lab-'));
+  const repo = createTempWorkspace('lab-');
   mkdirSync(join(repo, '.git'));
   await assert.rejects(downloadHistory({ ...options, outDir: join(repo, 'sgo-nba') }), /outside any git/);
   await assert.rejects(downloadHistory({ ...options, outDir: join(tmpdir(), 'nba') }), /must contain "sgo"/);
