@@ -1,0 +1,166 @@
+name: Roster load (production, by hand)
+
+# WORK-2026122405. One-time load of full NBA, NFL, NHL and MLB rosters, approved by the owner on
+# 2026-12-25. Three separate runs, each started by hand from main:
+#   plan    reads SGO rosters and our catalog, writes nothing, and prints a plan id
+#   import  applies exactly that plan, from that run, within 24 hours
+#   undo    puts back the details one import changed; it never deletes a player
+# It starts no collector, price read, delivery or schedule.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: plan writes nothing; import and undo write to production
+        required: true
+        type: choice
+        options: [plan, import, undo]
+        default: plan
+      source_run_id:
+        description: 'import: the plan run. undo: the import run.'
+        required: false
+        type: string
+      plan_id:
+        description: 'import only: the full plan id that was reviewed'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# Its own group: a run waiting in the deploy group would cancel a deploy that is waiting there.
+concurrency:
+  group: roster-load
+  cancel-in-progress: false
+
+jobs:
+  roster:
+    name: Roster ${{ inputs.action }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    env:
+      WORK_DIR: ${{ github.workspace }}/.out/roster-load
+    steps:
+      - name: Refuse unless started by hand from main, with the inputs the action needs
+        env:
+          RUN_REF: ${{ github.ref }}
+          ACTION: ${{ inputs.action }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          PLAN_ID: ${{ inputs.plan_id }}
+        run: |
+          set -euo pipefail
+          test "$RUN_REF" = refs/heads/main || { echo '::error::run this from main'; exit 1; }
+          if [ "$ACTION" != plan ]; then
+            [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || { echo '::error::source_run_id must be a run number'; exit 1; }
+          fi
+          if [ "$ACTION" = import ]; then
+            [[ "$PLAN_ID" =~ ^[0-9a-f]{64}$ ]] || { echo '::error::plan_id must be the full 64-character id'; exit 1; }
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Read every roster from SGO (no database access)
+        if: inputs.action == 'plan'
+        env:
+          SGO_API_KEY: ${{ secrets.SGO_API_KEY }}
+          # This run's own ceilings, far below the plan and separate from the collector's.
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '60'
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: '1000'
+          UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: '50000'
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '50000'
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: '1000000'
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '5000000'
+        # Logs here are public, so an account limit in a refusal is masked.
+        run: |
+          set -euo pipefail
+          pnpm exec tsx scripts/ops/reference-catalog/cli.ts pull --leagues NBA,NFL,NHL,MLB \
+            --out "$WORK_DIR/pull" --max-objects 20000 --live 2>&1 \
+            | sed -uE '/the account allows|stop fraction/ s/[0-9]+/#/g'
+
+      - name: Read our catalog and make the plan (writes nothing)
+        if: inputs.action == 'plan'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          pnpm exec tsx scripts/ops/reference-catalog/cli.ts production-export --out "$WORK_DIR/baseline.json"
+          # Every league is listed because a person reviews the transfers before they start the import.
+          pnpm exec tsx scripts/ops/reference-catalog/cli.ts plan --baseline "$WORK_DIR/baseline.json" --snapshot "$WORK_DIR/pull" \
+            --out "$WORK_DIR/plan" --approve-transfers NBA,NFL,NHL,MLB
+          cat "$WORK_DIR/plan/report.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$WORK_DIR/plan/report.md"
+
+      - name: Fetch the sealed files of the earlier run
+        if: inputs.action != 'plan'
+        uses: actions/download-artifact@v4
+        with:
+          name: roster-${{ inputs.action == 'import' && 'plan' || 'import' }}
+          path: ${{ env.WORK_DIR }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Open the sealed files
+        if: inputs.action != 'plan'
+        env:
+          SEAL: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SEAL -in "$WORK_DIR/sealed.bin" | tar -xz -C "$WORK_DIR"
+          rm "$WORK_DIR/sealed.bin"
+
+      - name: Import the reviewed plan
+        if: inputs.action == 'import'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PLAN_ID: ${{ inputs.plan_id }}
+        run: >-
+          pnpm exec tsx scripts/ops/reference-catalog/cli.ts production-import --baseline "$WORK_DIR/baseline.json"
+          --plan "$WORK_DIR/plan/plan.json" --expect "$PLAN_ID" --journal "$WORK_DIR/journal"
+
+      - name: Undo the import
+        if: inputs.action == 'undo'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          files=("$WORK_DIR"/journal/import-*.json)
+          test "${#files[@]}" -eq 1
+          pnpm exec tsx scripts/ops/reference-catalog/cli.ts production-rollback --undo "${files[0]}"
+
+      # Artifacts of a public repository can be downloaded by anyone, and these hold provider data.
+      - name: Seal the files the next run needs
+        id: seal
+        if: always() && inputs.action != 'undo'
+        env:
+          SEAL: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PARTS: ${{ inputs.action == 'plan' && 'baseline.json plan' || 'journal' }}
+        run: |
+          set -euo pipefail
+          cd "$WORK_DIR" 2>/dev/null || exit 0
+          for part in $PARTS; do test -e "$part" || exit 0; done
+          tar -cz $PARTS | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:SEAL -out sealed.bin
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Keep the sealed files
+        if: always() && steps.seal.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: roster-${{ inputs.action }}
+          path: ${{ env.WORK_DIR }}/sealed.bin
+          if-no-files-found: error
+          retention-days: 90
