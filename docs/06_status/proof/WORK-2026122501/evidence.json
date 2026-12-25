@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122501",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "static",
+  "status": "draft",
+  "pr_number": 2032,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2032",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "225aaa489f004e0efe6f8ba1dda2339a61138f6f",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-25T10:24:14.587511+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026122501.md": "98fc1be6b95bd95a7c2c1150c3bd0df874aa087c5821e589fa9b23a30fa38267",
+    "apps/smart-form/app/submit/components/BetForm.tsx": "db674a4a80db9ce75217cf4d4b599f448b225720158d7419cc17a016da3b2aa8",
+    "apps/smart-form/e2e/live-offer-recheck.spec.ts": "11ad2f651ba9f72f89c0a42a6e6e9a16d4eeb5c229bf2892336e3351497e9c8a",
+    "apps/smart-form/lib/form-utils.ts": "c3886dbd6ad6ca709fb3e3e1d519254793eaaed9ed210bc5dab1ae612b2653c6",
+    "apps/smart-form/lib/offer-market.ts": "047fb923cee8a5101467a50b844deca96da5be07dbde7c0a3a0980165c43d859",
+    "apps/smart-form/lib/offer-quote.ts": "5ce1e28c93c13adb816e967ff55667331c61ccb514a953f028dd8be36d21a62c",
+    "apps/smart-form/package.json": "409685eba66d16f94b863eefd909ed94e598ad7fa4ad2b8860c2384554346993",
+    "apps/smart-form/test/form-utils.test.ts": "5e0705c3e51cf1630d40a099e99d027c776f3535b6ded216ba2738859191105d",
+    "apps/smart-form/test/offer-market.test.ts": "983541147ec43257bc59e8bc41dcf097880eb893ea13591dec4e6268a14af0dc",
+    "apps/smart-form/test/offer-quote.test.ts": "bf18bfa0a47800c110388cca91981e398b41c225c81efb77ea1632fdc82d62b1"
+  },
+  "static_proof": {
+    "command": "CI pr-static: pnpm verify static chain and Command Center tests",
+    "head_sha": "225aaa489f004e0efe6f8ba1dda2339a61138f6f",
+    "ci_run": 51768961102,
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10756,
+      "pass": 10736,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "smart_form_unit": {
+    "head_sha": "225aaa489f004e0efe6f8ba1dda2339a61138f6f",
+    "tests": 261,
+    "pass": 261,
+    "fail": 0
+  },
+  "browser": {
+    "head_sha": "e967c8446",
+    "tests": 63,
+    "pass": 62,
+    "skipped": 1,
+    "detail": "Local in-memory API, more than one run; see verification.md. Smart Form code is identical at verified_source_sha."
+  },
+  "db_smoke": {
+    "command": "CI disposable database jobs",
+    "result": "PASS",
+    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
+  },
+  "summary": "Smart Form lists live prices under the right market, shows their age, re-checks them safely and saves the source quote."
+}

@@ -1,0 +1,253 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122501
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122501
+  objective: WORK-2026122501 - Smart Form lists live prices under the right
+    market, shows their age, re-checks them safely and saves what the source
+    quoted
+  acceptance_criteria:
+    - An SGO points offer that names no player is the game total in every
+      league, and is saved as `game_total_ou`.
+    - A market the form does not support is not listed under another market.
+      Three-way prices are never shown as a moneyline.
+    - Each price shows its age, and "Stale" past 30 minutes (UX contract, State
+      4). The age keeps updating while the form is open.
+    - After a re-check, an unchanged price stays on the ticket. A moved or
+      missing price is removed from the ticket and the form says so. A line or
+      price the capper typed is kept as a manual entry.
+    - A failed re-check says so and keeps the last known prices.
+    - A reply for a game the capper has left is ignored.
+    - "`metadata.selectedOffer` holds the quoted line, odds, side, book, market,
+      participant and time. Edited fields are listed in `manualOverrideFields`."
+    - Manual entry is unchanged.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122501 - Smart Form lists live prices under the right market,
+      shows their age, re-checks them safely and saves what the source quoted
+
+      Tier: T2 (proposed: one app, no API, database, migration or delivery
+      change)
+
+      Lane type: delivery-ui (`apps/smart-form`)
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, an SGO request, a
+      deploy or a delivery.
+
+
+      ## Problem
+
+      Found by reading `main` 1d1ede7df while preparing Smart Form for live
+      prices.
+
+      1. "Re-check offers" cleared the chosen offer but left its old line and
+      odds on the ticket, so the old price could still be submitted, as a manual
+      entry.
+
+      2. A re-check that finished after the capper changed game could load the
+      first game's offers.
+
+      3. A failed re-check cleared the chosen offer and showed a raw error.
+
+      4. Moneyline, spread, total and player prop prices showed no age. The
+      event badge uses the newest price of any market, so an old price could sit
+      under "Live offers available".
+
+      5. A live price the capper edited was saved as an ordinary live offer,
+      with no record of the edit. The saved offer also left out the quoted line,
+      odds, book and side, so the pick could not be compared with its source.
+
+      6. The market of some offers was wrong. SGO uses `points-all-game-ou` for
+      a game total and for a player's points. Production's alias table maps it
+      to player points (NBA) and player goals (NHL), so an NBA or NHL game total
+      was listed as a player prop with no player and could not be picked as a
+      total. Read from production on 2026-12-25: 16 such NBA rows after
+      2026-06-10.
+
+      7. Any market the form did not know was listed as the full-game total or
+      spread: regulation-only, three-way, first to score, single innings, and
+      NHL second and third periods.
+
+
+      ## Not in scope
+
+      Correcting the alias table or the API reader (`runtime-repositories.ts`,
+      runtime lane; other readers of the alias table are not checked here), a
+      server check of `selectedOffer` against stored prices (runtime lane),
+      automatic refresh every 60 seconds, and any SGO request.
+
+
+      The live database test for this flow (`apps/api`) goes in its own order,
+      because a delivery-ui lane covers one app only. It passed on both
+      disposable databases at `daae2a858`, with the same Smart Form code as
+      here.
+
+
+      ## Order
+
+      #2022 also edits `BetForm.tsx` in two lines. Only one Smart Form lane runs
+      at a time, so this follows #2022.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122501.md
+
+      - apps/smart-form/app/submit/components/BetForm.tsx
+
+      - apps/smart-form/lib/offer-quote.ts
+
+      - apps/smart-form/lib/offer-market.ts
+
+      - apps/smart-form/lib/form-utils.ts
+
+      - apps/smart-form/test/offer-quote.test.ts
+
+      - apps/smart-form/test/offer-market.test.ts
+
+      - apps/smart-form/test/form-utils.test.ts
+
+      - apps/smart-form/e2e/live-offer-recheck.spec.ts
+
+      - apps/smart-form/package.json
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122501.md
+    title: WORK-2026122501 - Smart Form lists live prices under the right market,
+      shows their age, re-checks them safely and saves what the source quoted
+    description: >-
+      # WORK-2026122501 - Smart Form lists live prices under the right market,
+      shows their age, re-checks them safely and saves what the source quoted
+
+
+      Tier: T2 (proposed: one app, no API, database, migration or delivery
+      change)
+
+      Lane type: delivery-ui (`apps/smart-form`)
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, an SGO request, a
+      deploy or a delivery.
+
+
+      ## Problem
+
+      Found by reading `main` 1d1ede7df while preparing Smart Form for live
+      prices.
+
+      1. "Re-check offers" cleared the chosen offer but left its old line and
+      odds on the ticket, so the old price could still be submitted, as a manual
+      entry.
+
+      2. A re-check that finished after the capper changed game could load the
+      first game's offers.
+
+      3. A failed re-check cleared the chosen offer and showed a raw error.
+
+      4. Moneyline, spread, total and player prop prices showed no age. The
+      event badge uses the newest price of any market, so an old price could sit
+      under "Live offers available".
+
+      5. A live price the capper edited was saved as an ordinary live offer,
+      with no record of the edit. The saved offer also left out the quoted line,
+      odds, book and side, so the pick could not be compared with its source.
+
+      6. The market of some offers was wrong. SGO uses `points-all-game-ou` for
+      a game total and for a player's points. Production's alias table maps it
+      to player points (NBA) and player goals (NHL), so an NBA or NHL game total
+      was listed as a player prop with no player and could not be picked as a
+      total. Read from production on 2026-12-25: 16 such NBA rows after
+      2026-06-10.
+
+      7. Any market the form did not know was listed as the full-game total or
+      spread: regulation-only, three-way, first to score, single innings, and
+      NHL second and third periods.
+
+
+      ## Acceptance Criteria
+
+      - An SGO points offer that names no player is the game total in every
+      league, and is saved as `game_total_ou`.
+
+      - A market the form does not support is not listed under another market.
+      Three-way prices are never shown as a moneyline.
+
+      - Each price shows its age, and "Stale" past 30 minutes (UX contract,
+      State 4). The age keeps updating while the form is open.
+
+      - After a re-check, an unchanged price stays on the ticket. A moved or
+      missing price is removed from the ticket and the form says so. A line or
+      price the capper typed is kept as a manual entry.
+
+      - A failed re-check says so and keeps the last known prices.
+
+      - A reply for a game the capper has left is ignored.
+
+      - `metadata.selectedOffer` holds the quoted line, odds, side, book,
+      market, participant and time. Edited fields are listed in
+      `manualOverrideFields`.
+
+      - Manual entry is unchanged.
+
+
+      ## Not in scope
+
+      Correcting the alias table or the API reader (`runtime-repositories.ts`,
+      runtime lane; other readers of the alias table are not checked here), a
+      server check of `selectedOffer` against stored prices (runtime lane),
+      automatic refresh every 60 seconds, and any SGO request.
+
+
+      The live database test for this flow (`apps/api`) goes in its own order,
+      because a delivery-ui lane covers one app only. It passed on both
+      disposable databases at `daae2a858`, with the same Smart Form code as
+      here.
+
+
+      ## Order
+
+      #2022 also edits `BetForm.tsx` in two lines. Only one Smart Form lane runs
+      at a time, so this follows #2022.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122501.md
+
+      - apps/smart-form/app/submit/components/BetForm.tsx
+
+      - apps/smart-form/lib/offer-quote.ts
+
+      - apps/smart-form/lib/offer-market.ts
+
+      - apps/smart-form/lib/form-utils.ts
+
+      - apps/smart-form/test/offer-quote.test.ts
+
+      - apps/smart-form/test/offer-market.test.ts
+
+      - apps/smart-form/test/form-utils.test.ts
+
+      - apps/smart-form/e2e/live-offer-recheck.spec.ts
+
+      - apps/smart-form/package.json
+    captured_at: 2026-12-25T10:15:19.950Z
+    description_sha256: 24bb6d9fa500c4f6e9ca9382c63897d170387b482bc683b24f68e7dd2b7d4552
+  contract_hash: 838fe87a4343c773843322dfa1e5efd5f54d3afe8c53dc9b244b7fbd7521de00
