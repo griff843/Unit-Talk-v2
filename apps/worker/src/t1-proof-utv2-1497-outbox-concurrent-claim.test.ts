@@ -278,16 +278,17 @@ test(
     // The same id and pending status are back, but attempt 0 is no longer eligible.
     assert.equal(await repositories.outbox.claimForSend!(reclaimed.outboxId, 'delayed-reader', 0), null);
 
-    // A recorded rejection: pending again, with the sender's own reason.
+    // A recorded rejection: pending again, with the sender's own reason. HTTP 429 is a
+    // refusal. A 5xx or 408 is not: the sender keeps its claim, so no such row exists.
     const rejected = await createPickAndEnqueue(`rejected-${RUN_ID}`, target);
     assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service', 0));
     const failed = await repositories.outbox.markFailed(
       rejected.outboxId,
-      'recap post rejected: HTTP 503',
+      'recap post rejected: HTTP 429',
     );
     assert.equal(failed.status, 'pending');
     assert.equal(failed.attempt_count, 1);
-    assert.equal(failed.last_error, 'recap post rejected: HTTP 503');
+    assert.equal(failed.last_error, 'recap post rejected: HTTP 429');
     assert.equal(failed.claimed_by, null);
     assert.equal(await repositories.outbox.claimForSend!(rejected.outboxId, 'delayed-reader', 0), null);
     assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service', failed.attempt_count));
