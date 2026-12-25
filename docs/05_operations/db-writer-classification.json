@@ -3,6 +3,11 @@
   "canonical_production_project_ref": "zfzdnfwdarxucxtaojxm",
   "credentialed_tests": [
     {
+      "path": "apps/api/src/recap-accuracy-disposable.test.ts",
+      "owner": "api",
+      "execution": ["pnpm test:t1-proof:live"]
+    },
+    {
       "path": "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts",
       "owner": "ingestor",
       "execution": ["pnpm test:t1-proof:live"]
