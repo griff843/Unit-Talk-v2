@@ -7,6 +7,7 @@ import type {
   SGOResolvedTeam,
 } from './sgo-fetcher.js';
 import { deriveDisplayNameFromProviderId } from './sgo-fetcher.js';
+import { catalogSportId, hasOnePersonSides } from './sgo-leagues.js';
 
 function toEasternDate(utcIso: string): string {
   return new Date(utcIso).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
@@ -154,7 +155,8 @@ export async function resolveSgoEntities(
 
   for (const event of events) {
     options.signal?.throwIfAborted();
-    const sportId = normalizeSportId(event.leagueKey ?? event.sportKey);
+    const sportId = catalogSportId(event.leagueKey ?? event.sportKey);
+    const onePersonSides = hasOnePersonSides(event.leagueKey);
     const startsAt = event.startsAt;
     if (!sportId || !startsAt) {
       options.logger?.warn?.(
@@ -190,10 +192,11 @@ export async function resolveSgoEntities(
 
     // Team links stay sequential (only 2/event, and they share `teamCache`).
     const teamLinkStart = performance.now();
-    for (const [team, role] of [
+    const teamSides = [
       [event.teams.home, 'home'] as const,
       [event.teams.away, 'away'] as const,
-    ]) {
+    ];
+    for (const [team, role] of onePersonSides ? [] : teamSides) {
       if (team) {
         t.teamLinks += 1;
       }
@@ -240,6 +243,22 @@ export async function resolveSgoEntities(
       }
     }
 
+    const sideRoles = new Map<string, SideRole>();
+    if (onePersonSides) {
+      const sides = resolveOnePersonSides(event.teams, playerMap, placeholderNames);
+      for (const [playerId, role] of sides.roles) {
+        sideRoles.set(playerId, role);
+      }
+      for (const side of sides.unmatched) {
+        t.teamLinksUnmatched += 1;
+        teams.unmatched[side.teamId?.trim() || `no id for ${side.displayName}`] = side.displayName;
+        options.logger?.warn?.(
+          `Unable to tell which ${sportId} participant is "${side.displayName}" ` +
+            `(feed id ${side.teamId?.trim() || 'none'}) in event ${event.providerEventId}; skipping side link`,
+        );
+      }
+    }
+
     // Players are independent within an event, so they are saved in batches with bounded
     // concurrency. Each batch saves its players before it links them to the event.
     const players = [...playerMap.values()];
@@ -274,7 +293,8 @@ export async function resolveSgoEntities(
               league: event.leagueKey ?? null,
               metadata: {
                 // Send only what the game feed says. A null here would erase a stored value.
-                ...(player.teamId ? { team_external_id: player.teamId } : {}),
+                // A fighter's `teamId` is their own side of the bout, not a team.
+                ...(player.teamId && !onePersonSides ? { team_external_id: player.teamId } : {}),
               },
             })),
           ),
@@ -294,7 +314,7 @@ export async function resolveSgoEntities(
             participants.map((participant) => ({
               eventId: resolvedEvent.id,
               participantId: participant.id,
-              role: 'competitor' as const,
+              role: sideRoles.get(participant.external_id ?? '') ?? ('competitor' as const),
             })),
           ),
         retry,
@@ -391,8 +411,63 @@ async function getTeamsForSport(
   return teams;
 }
 
-function normalizeSportId(value: string | null) {
-  return value ? value.toUpperCase() : null;
+type SideRole = Extract<EventParticipantRole, 'home' | 'away'>;
+
+/**
+ * Finds the person on each side of a one-person event and adds them to `playerMap` if the
+ * feed lists them only as a side. Ids decide first, then one exact name. A side that could
+ * be two people, or both sides resolving to one person, is left unlinked. (WORK-2026122591)
+ */
+export function resolveOnePersonSides(
+  teams: SGOResolvedEvent['teams'],
+  playerMap: Map<string, SGOResolvedPlayer>,
+  placeholderNames: ReadonlySet<SGOResolvedPlayer> = new Set(),
+): { roles: Map<string, SideRole>; unmatched: SGOResolvedTeam[] } {
+  const listed = [...playerMap.values()];
+  const find = (side: SGOResolvedTeam): SGOResolvedPlayer | null => {
+    const sideId = side.teamId?.trim();
+    const own = sideId ? playerMap.get(sideId) : undefined;
+    if (own) return own;
+    const byId = sideId ? listed.filter((player) => player.teamId?.trim() === sideId) : [];
+    if (byId.length > 0) return byId.length === 1 ? byId[0]! : null;
+    const name = normalizePersonName(side.displayName);
+    const byName = listed.filter((player) => normalizePersonName(player.displayName) === name);
+    if (byName.length > 0) return byName.length === 1 ? byName[0]! : null;
+    return sideId
+      ? { playerId: sideId, teamId: null, displayName: side.displayName, firstName: null, lastName: null }
+      : null;
+  };
+
+  const sides = [
+    { side: teams.home, role: 'home' as const },
+    { side: teams.away, role: 'away' as const },
+  ].flatMap(({ side, role }) => (side ? [{ side, role, person: find(side) }] : []));
+  const [first, second] = sides;
+  const samePerson = Boolean(first?.person && first.person.playerId === second?.person?.playerId);
+
+  const roles = new Map<string, SideRole>();
+  const unmatched: SGOResolvedTeam[] = [];
+  for (const { side, role, person } of sides) {
+    if (!person || samePerson) {
+      unmatched.push(side);
+      continue;
+    }
+    roles.set(person.playerId, role);
+    playerMap.set(
+      person.playerId,
+      placeholderNames.has(person) ? { ...person, displayName: side.displayName } : person,
+    );
+  }
+  return { roles, unmatched };
+}
+
+function normalizePersonName(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 }
 
 function isReservedSideParticipantId(value: string) {
