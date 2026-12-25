@@ -1,0 +1,65 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122409",
+  "tier": "T2",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "draft",
+  "pr_number": 2025,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2025",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "b38c877906b8c6860ed12b433a7bfbf3e0c13388",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "generated_at": "2026-12-25T04:42:40.998849+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026122409.md": "def9de5a2dbdfdfd0138a16f5215a3a7e2e703d1a2cbe0c62b5ee49e68ee543f",
+    "packages/presentation-cards/tsconfig.json": "d77618d63c06b81bc3ee91cd2308826e385c20a306e451b6be8db338c0d24200",
+    "pnpm-lock.yaml": "5fa0ada3beaa7c34233c172d4da622b4d00846f513c57a922f0d767ca64e75b8",
+    "pnpm-workspace.yaml": "3a3d44c2097e126759bd10a63d4fbd3a9b4a7ea79855d29cc9ba72b186ccf60a"
+  },
+  "static_proof": {
+    "command": "CI pr-static: pnpm verify static chain and Command Center tests",
+    "head_sha": "b6d2aa3dfef6e74f212524eb9024289c489c082c",
+    "ci_run": 51717091502,
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10743,
+      "pass": 10723,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    },
+    "detail": "Ran on head_sha. The dependency files are identical at verified_source_sha."
+  },
+  "audit": {
+    "command": "pnpm audit --prod",
+    "critical": 0,
+    "high": 10,
+    "moderate": 9,
+    "low": 1,
+    "next_or_sharp": 0
+  },
+  "docker": {
+    "unmodified": [
+      "api",
+      "worker",
+      "ingestor",
+      "discord-bot"
+    ],
+    "apk_step_skipped": [
+      "web",
+      "smart-form",
+      "command-center"
+    ],
+    "detail": "The Alpine package host was blocked, so the apk add step is untested."
+  },
+  "db_smoke": {
+    "command": "CI disposable database jobs",
+    "result": "PASS",
+    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
+  },
+  "summary": "Raises next to 15.5.31 and sharp to 0.35.6, which clears three critical Next.js advisories."
+}
