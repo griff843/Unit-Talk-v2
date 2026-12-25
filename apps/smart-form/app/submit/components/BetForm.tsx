@@ -106,6 +106,13 @@ import type {
   ManualPlayerCandidate,
   SmartFormParticipantResolution,
 } from '@unit-talk/contracts';
+import {
+  buildOfferQuote,
+  describeOfferAge,
+  editedQuoteFields,
+  OFFER_STALE_MINUTES,
+  recheckOffer,
+} from '@/lib/offer-quote';
 import { BetSlipPanel } from './BetSlipPanel';
 import { mediaTeamParticipantId } from '@/lib/participant-media';
 import { MarketTypeGrid } from './MarketTypeGrid';
@@ -115,7 +122,6 @@ export { buildParticipantSearchUrl, normalizeParticipantSearchResults };
 
 const PARTICIPANT_QUERY_MIN = 2;
 const BROWSE_SEARCH_MIN = 2;
-const OFFER_STALE_MINUTES = 30;
 const OFFER_STALE_NOTE_MINUTES = 120;
 const LIVE_OFFER_RECENCY_HOURS = 6;
 const DEFAULT_OPERATOR_SPORTSBOOK_ID = 'fanatics';
@@ -647,6 +653,15 @@ function buildOfferButtonLabel(offer: EventOfferBrowseResult, side: OfferSelecti
   return odds == null ? label : `${label} ${odds > 0 ? `+${odds}` : odds}`;
 }
 
+function OfferAge({ snapshotAt }: { snapshotAt: string }) {
+  const age = describeOfferAge(snapshotAt, Date.now());
+  return (
+    <span data-testid="offer-age" className={cn('block text-xs', age.stale ? 'text-amber-300' : 'text-muted-foreground')}>
+      {age.label}
+    </span>
+  );
+}
+
 function OfferButton({
   offer,
   side,
@@ -908,6 +923,11 @@ export function BetForm({
   const [eventBrowseError, setEventBrowseError] = useState<string | null>(null);
   const [isLoadingEventBrowse, setIsLoadingEventBrowse] = useState(false);
   const [isRefreshingOffers, setIsRefreshingOffers] = useState(false);
+  // What the last re-check found, and which re-check is current: a reply for a game the
+  // capper has left is dropped.
+  const [offerRecheckNotice, setOfferRecheckNotice] = useState<string | null>(null);
+  const offerRecheckRef = useRef(0);
+  const [, setOfferAgeTick] = useState(0);
   const submissionGuardRef = useRef<ReturnType<typeof createSessionSubmissionGuard> | null>(null);
   if (submissionGuardRef.current === null) {
     submissionGuardRef.current = createSessionSubmissionGuard();
@@ -930,6 +950,8 @@ export function BetForm({
   const manualPlayerConfirmationRef = useRef<ManualPlayerCandidate[] | null>(null);
   const [submittedRejectedCandidateCount, setSubmittedRejectedCandidateCount] = useState(0);
   const [selectedOffer, setSelectedOffer] = useState<SelectedOfferState | null>(null);
+  const selectedOfferRef = useRef(selectedOffer);
+  selectedOfferRef.current = selectedOffer;
   const [selectedOfferParticipantId, setSelectedOfferParticipantId] = useState<string | null>(null);
   const [suspendMarketReset, setSuspendMarketReset] = useState(false);
   const [browseSearchQuery, setBrowseSearchQuery] = useState('');
@@ -1453,7 +1475,17 @@ export function BetForm({
     };
   }, [browseMode, browseSearchQuery, selectedSport, watchedValues.gameDate]);
 
+  // A form left open must not keep showing an old price as recent.
   useEffect(() => {
+    if (!eventBrowse) return;
+    const interval = window.setInterval(() => setOfferAgeTick((tick) => tick + 1), 30_000);
+    return () => window.clearInterval(interval);
+  }, [eventBrowse]);
+
+  useEffect(() => {
+    offerRecheckRef.current += 1;
+    setIsRefreshingOffers(false);
+    setOfferRecheckNotice(null);
     if (browseMode !== 'live-offer' || !selectedMatchupId) {
       setEventBrowse(null);
       setEventBrowseError(null);
@@ -1562,6 +1594,7 @@ export function BetForm({
     const home = matchup.teams.find((team) => team.role === 'home') ?? null;
     upsertMatchup(matchup);
     setSelectedMatchupId(matchup.eventId);
+    setEventBrowse((current) => (current?.eventId === matchup.eventId ? current : null));
     setSelectedOffer(null);
     setSelectedOfferParticipantId(null);
     setSelectedPlayerId(null);
@@ -1826,6 +1859,53 @@ export function BetForm({
     setSelectedTeamId(browseResult.teamId ?? suggestion.participantId);
   }
 
+  function recheckOffers() {
+    if (!selectedMatchupId || isRefreshingOffers) return;
+    const recheck = (offerRecheckRef.current += 1);
+    setIsRefreshingOffers(true);
+    setOfferRecheckNotice(null);
+    getEventBrowse(selectedMatchupId, buildEventBrowseOptions(selectedMatchup))
+      .then((result) => {
+        if (offerRecheckRef.current !== recheck) return;
+        setEventBrowse(result);
+        setEventBrowseError(null);
+        reconcileSelectedOffer(result.offers);
+      })
+      .catch(() => {
+        if (offerRecheckRef.current !== recheck) return;
+        setEventBrowseError('Could not re-check offers. The prices below are from the last successful check.');
+      })
+      .finally(() => {
+        if (offerRecheckRef.current === recheck) setIsRefreshingOffers(false);
+      });
+  }
+
+  /** Keeps the ticket only while the source still quotes it; a price the capper typed is never erased. */
+  function reconcileSelectedOffer(offers: EventOfferBrowseResult[]) {
+    // Read through the ref: the capper may have picked another price while the check ran.
+    const current = selectedOfferRef.current;
+    if (!current) {
+      setOfferRecheckNotice('Offers re-checked.');
+      return;
+    }
+    const rechecked = recheckOffer(current.offer, current.side, offers);
+    if (rechecked.kind === 'unchanged') {
+      setSelectedOffer({ offer: rechecked.offer, side: current.side });
+      setOfferRecheckNotice('Offers re-checked. Your price has not changed.');
+      return;
+    }
+    const edited = editedQuoteFields(buildOfferQuote(current.offer, current.side), form.getValues()).length > 0;
+    setSelectedOffer(null);
+    const finding = rechecked.kind === 'moved' ? 'That price has changed.' : 'That price is no longer offered.';
+    if (edited) {
+      setOfferRecheckNotice(`${finding} The line and odds you typed are kept as a manual entry.`);
+      return;
+    }
+    form.resetField('line');
+    form.resetField('odds');
+    setOfferRecheckNotice(`${finding} Tap a current price, or enter the line and odds yourself.`);
+  }
+
   function applyLiveOfferSelection(offer: EventOfferBrowseResult, side: OfferSelectionSide) {
     const derivedMarketType = mapOfferToFormMarketType(offer);
     const nextOdds = side === 'under' ? offer.underOdds : offer.overOdds;
@@ -1843,6 +1923,7 @@ export function BetForm({
       ))?.participantId ??
       offer.providerParticipantId;
 
+    setOfferRecheckNotice(null);
     setSelectedOffer({ offer, side });
     if (selectedMarketType !== derivedMarketType) {
       setSuspendMarketReset(true);
@@ -2320,7 +2401,7 @@ export function BetForm({
           values.sportsbook && !resolvedSportsbookId
             ? ['sportsbook']
             : [],
-        selectedOffer: selectedOffer?.offer ?? null,
+        selectedOffer: selectedOffer ? buildOfferQuote(selectedOffer.offer, selectedOffer.side) : null,
         distributionMode: values.trackOnly ? 'track-only' : 'delivery-eligible',
         participantResolution: buildParticipantResolution(values),
         playerProvenance: manualPlayerActive ? MANUAL_PLAYER_PROVENANCE : null,
@@ -2837,6 +2918,7 @@ export function BetForm({
                                 {buildOddsLabel(offer?.overOdds)}
                               </span>
                             </div>
+                            {offer ? <OfferAge snapshotAt={offer.snapshotAt} /> : null}
                           </button>
                         );
                       })}
@@ -2857,9 +2939,7 @@ export function BetForm({
                     <div className="grid gap-2 sm:grid-cols-2">
                       {spreadOffers.map((offer) => {
                         const teamKey = offer.participantId ?? offer.providerParticipantId ?? offer.participantName ?? offer.marketDisplayName;
-                        const isSelected =
-                          selectedOffer?.offer === offer ||
-                          normalizeParticipantKey(watchedValues.team) === normalizeParticipantKey(offer.participantName);
+                        const isSelected = selectedOffer?.offer === offer;
                         return (
                           <button
                             key={`${teamKey}:${offer.line ?? 'line'}`}
@@ -2886,6 +2966,7 @@ export function BetForm({
                                 <p className="text-xs text-muted-foreground">{buildOddsLabel(offer.overOdds)}</p>
                               </div>
                             </div>
+                            <OfferAge snapshotAt={offer.snapshotAt} />
                           </button>
                         );
                       })}
@@ -2915,6 +2996,7 @@ export function BetForm({
                               <p className="text-xs text-muted-foreground">
                                 {offer.sportsbookName ?? (selectedSportsbookValue ? watchedValues.sportsbook : 'Live offer')}
                               </p>
+                              <OfferAge snapshotAt={offer.snapshotAt} />
                             </div>
                             <span className="rounded-full border border-border px-2.5 py-1 text-xs font-semibold text-foreground">
                               {offer.line != null ? String(offer.line) : 'Line pending'}
@@ -2979,8 +3061,11 @@ export function BetForm({
                                 <p className="font-semibold text-foreground">{participantLabel}</p>
                                 <p className="text-xs text-muted-foreground">
                                   {statLabel}
-                                  {offer.sportsbookName ?? (selectedSportsbookValue ? ` · ${watchedValues.sportsbook}` : '')}
+                                  {offer.sportsbookName
+                                    ? ` · ${offer.sportsbookName}`
+                                    : selectedSportsbookValue ? ` · ${watchedValues.sportsbook}` : ''}
                                 </p>
+                                <OfferAge snapshotAt={offer.snapshotAt} />
                               </div>
                               <span className="rounded-full border border-border px-2.5 py-1 text-xs font-semibold text-foreground">
                                 {lineLabel}
@@ -3024,22 +3109,7 @@ export function BetForm({
                         variant="ghost"
                         size="sm"
                         disabled={isRefreshingOffers}
-                        onClick={() => {
-                          if (!selectedMatchupId || isRefreshingOffers) {
-                            return;
-                          }
-
-                          setIsRefreshingOffers(true);
-                          setSelectedOffer(null);
-                          getEventBrowse(selectedMatchupId, buildEventBrowseOptions(selectedMatchup))
-                            .then(setEventBrowse)
-                            .catch((error: unknown) => {
-                              setEventBrowseError(
-                                error instanceof Error ? error.message : 'Unable to refresh offers',
-                              );
-                            })
-                            .finally(() => setIsRefreshingOffers(false));
-                        }}
+                        onClick={recheckOffers}
                       >
                         {isRefreshingOffers ? (
                           <span className="flex items-center gap-1.5">
@@ -3051,6 +3121,10 @@ export function BetForm({
                         )}
                       </Button>
                     </div>
+
+                    {offerRecheckNotice ? (
+                      <p role="status" className="text-sm text-muted-foreground">{offerRecheckNotice}</p>
+                    ) : null}
 
                     {filteredOffers.length === 0 ? (
                       <div className="space-y-3 rounded-lg border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">
@@ -3085,7 +3159,6 @@ export function BetForm({
                     ) : isMoneylineMarketType(selectedMarketType) || isSpreadMarketType(selectedMarketType) || isTotalMarketType(selectedMarketType) || selectedMarketType === 'player-prop' ? null : (
                       <div className="max-h-[28rem] space-y-3 overflow-y-auto pr-1">
                         {filteredOffers.map((offer) => {
-                          const offerAgeMinutes = getOfferAgeMinutes(offer.snapshotAt);
                           const isMoneyline = mapOfferToFormMarketType(offer) === 'moneyline';
                           const buttonSides: OfferSelectionSide[] = isMoneyline ? ['side'] : ['over', 'under'];
 
@@ -3108,8 +3181,8 @@ export function BetForm({
                                   <p className="text-xs text-muted-foreground">
                                     {offer.sportsbookName ?? offer.providerKey}
                                     {offer.line != null ? ` · Line ${offer.line}` : ''}
-                                    {offerAgeMinutes != null ? ` · ${offerAgeMinutes}m old` : ''}
                                   </p>
+                                  <OfferAge snapshotAt={offer.snapshotAt} />
                                 </div>
                               </div>
                               <div className="mt-3 flex flex-wrap gap-2">

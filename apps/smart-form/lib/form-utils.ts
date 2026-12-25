@@ -1,5 +1,6 @@
 import type { CatalogData } from './catalog';
 import type { EventOfferBrowseResult, EventOffersState } from './api-client';
+import { editedQuoteFields, type OfferQuote } from './offer-quote';
 import type { BetFormValues } from './form-schema';
 import type { SubmitPickPayload } from './api-client';
 import type {
@@ -47,7 +48,8 @@ export interface SubmissionContext {
   canonicalMarketTypeId?: string | null;
   sportsbookId?: string | null;
   manualOverrideFields?: string[];
-  selectedOffer?: Pick<EventOfferBrowseResult, 'providerKey' | 'providerMarketKey' | 'providerParticipantId' | 'snapshotAt'> | null;
+  /** The price the ticket was filled from, as quoted. Edits to the ticket never change it. */
+  selectedOffer?: OfferQuote | null;
   distributionMode?: SmartFormDistributionMode;
   participantResolution?: SmartFormParticipantResolution;
   /**
@@ -354,6 +356,9 @@ export function buildSubmissionPayload(
     ...new Set([
       ...(context.manualOverrideFields ?? []).filter((field) => field !== 'player'),
       ...(context.playerProvenance ? ['player'] : []),
+      ...(context.selectedOffer
+        ? editedQuoteFields(context.selectedOffer, { line: values.line, odds: values.odds })
+        : []),
     ]),
   ];
   return {
@@ -402,14 +407,7 @@ export function buildSubmissionPayload(
       ...(context.playerProvenance ? { playerProvenance: context.playerProvenance } : {}),
       manualEntry: manualOverrideFields.length > 0,
       manualOverrideFields,
-      selectedOffer: context.selectedOffer
-        ? {
-            providerKey: context.selectedOffer.providerKey,
-            providerMarketKey: context.selectedOffer.providerMarketKey,
-            providerParticipantId: context.selectedOffer.providerParticipantId,
-            snapshotAt: context.selectedOffer.snapshotAt,
-          }
-        : null,
+      selectedOffer: context.selectedOffer ? { ...context.selectedOffer } : null,
       capperConviction: values.capperConviction,
       // UTV2-1379: explicit provenance — this confidence value is a linear
       // mapping of the capper's self-reported conviction (1-10), not a
