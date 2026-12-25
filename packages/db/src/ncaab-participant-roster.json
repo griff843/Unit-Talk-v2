@@ -1,0 +1,2938 @@
+{
+  "capturedAt": "2026-12-25T15:53:32+00:00",
+  "season": 2027,
+  "academicYear": 2027,
+  "sources": [
+    {
+      "url": "https://web3.ncaa.org/directory/api/directory/memberList?division=I&sportCode=MBB&type=12",
+      "sha256": "7196e75707869ce3b468ad03c0e4493d16696c31721cfe01c13a44aba0184e9f",
+      "count": 365
+    }
+  ],
+  "notes": [
+    "displayName, ncaaOrgId and institutionConference are the NCAA directory values.",
+    "abbreviation is a search name, not an NCAA value here: the 266 football schools keep the one in ncaaf-participant-roster.json, the other 99 were written by hand."
+  ],
+  "participants": [
+    {
+      "id": "9973c479-1708-574c-a6a2-f3230bfde008",
+      "externalId": "unit-talk:ncaab:ncaa:2",
+      "displayName": "Abilene Christian University",
+      "ncaaOrgId": 2,
+      "abbreviation": "Abilene Christian",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "4f86e7e4-5276-5542-9da6-27e63b9fb5cc",
+      "externalId": "unit-talk:ncaab:ncaa:5",
+      "displayName": "University of Akron",
+      "ncaaOrgId": 5,
+      "abbreviation": "Akron",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "abad4bbb-6ed4-5c42-98b8-4b0390e8b25f",
+      "externalId": "unit-talk:ncaab:ncaa:6",
+      "displayName": "Alabama A&M University",
+      "ncaaOrgId": 6,
+      "abbreviation": "Alabama A&M",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "bb202e7d-8077-52d2-b7a8-93967cd15dde",
+      "externalId": "unit-talk:ncaab:ncaa:7",
+      "displayName": "Alabama State University",
+      "ncaaOrgId": 7,
+      "abbreviation": "Alabama St.",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "805c23ff-1f41-52c1-b008-92140fb780ff",
+      "externalId": "unit-talk:ncaab:ncaa:8",
+      "displayName": "University of Alabama",
+      "ncaaOrgId": 8,
+      "abbreviation": "Alabama",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "afb9d910-f72c-5706-b0d0-38b3c9d0bebd",
+      "externalId": "unit-talk:ncaab:ncaa:9",
+      "displayName": "University of Alabama at Birmingham",
+      "ncaaOrgId": 9,
+      "abbreviation": "UAB",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "737ed156-438e-5b56-9c1d-0e58983ada3c",
+      "externalId": "unit-talk:ncaab:ncaa:14",
+      "displayName": "University at Albany",
+      "ncaaOrgId": 14,
+      "abbreviation": "UAlbany",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "b81e1b63-cc73-555c-a48c-c7b68083246b",
+      "externalId": "unit-talk:ncaab:ncaa:17",
+      "displayName": "Alcorn State University",
+      "ncaaOrgId": 17,
+      "abbreviation": "Alcorn",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "0a0d9077-b8fd-5be0-baa0-cb8246a43e6d",
+      "externalId": "unit-talk:ncaab:ncaa:23",
+      "displayName": "American University",
+      "ncaaOrgId": 23,
+      "abbreviation": "American",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "bf20b19d-9f47-58d7-b865-fe50af88e62b",
+      "externalId": "unit-talk:ncaab:ncaa:27",
+      "displayName": "Appalachian State University",
+      "ncaaOrgId": 27,
+      "abbreviation": "App State",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "a4b9fd9e-46b1-56e0-8d42-7f4b745b923b",
+      "externalId": "unit-talk:ncaab:ncaa:28",
+      "displayName": "Arizona State University",
+      "ncaaOrgId": 28,
+      "abbreviation": "Arizona St.",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "07644601-aecb-55d0-bb40-bf70f575674e",
+      "externalId": "unit-talk:ncaab:ncaa:29",
+      "displayName": "University of Arizona",
+      "ncaaOrgId": 29,
+      "abbreviation": "Arizona",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "6e2bcc89-160d-51f3-8095-264ad17fc512",
+      "externalId": "unit-talk:ncaab:ncaa:30",
+      "displayName": "Arkansas State University",
+      "ncaaOrgId": 30,
+      "abbreviation": "Arkansas St.",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "9f9dca23-a58d-5798-be28-96dc80bc4c67",
+      "externalId": "unit-talk:ncaab:ncaa:31",
+      "displayName": "University of Arkansas, Fayetteville",
+      "ncaaOrgId": 31,
+      "abbreviation": "Arkansas",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "de441af7-e881-573c-abbe-66e22245c57a",
+      "externalId": "unit-talk:ncaab:ncaa:32",
+      "displayName": "University of Arkansas at Little Rock",
+      "ncaaOrgId": 32,
+      "abbreviation": "Little Rock",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "549dd1f5-1c71-5a68-8b34-7eca65f0254a",
+      "externalId": "unit-talk:ncaab:ncaa:37",
+      "displayName": "Auburn University",
+      "ncaaOrgId": 37,
+      "abbreviation": "Auburn",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "f0fce480-6fb7-5bd6-abc3-1c72d9605316",
+      "externalId": "unit-talk:ncaab:ncaa:43",
+      "displayName": "Austin Peay State University",
+      "ncaaOrgId": 43,
+      "abbreviation": "Austin Peay",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "b19b5631-173f-5d2e-9cb1-c3a5f64bb51e",
+      "externalId": "unit-talk:ncaab:ncaa:47",
+      "displayName": "Ball State University",
+      "ncaaOrgId": 47,
+      "abbreviation": "Ball St.",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "7867db5e-db44-5770-906f-103cc7e8c0ee",
+      "externalId": "unit-talk:ncaab:ncaa:48",
+      "displayName": "Charleston Southern University",
+      "ncaaOrgId": 48,
+      "abbreviation": "Charleston So.",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "3c904f26-4f70-5744-b93b-5d044ef588d4",
+      "externalId": "unit-talk:ncaab:ncaa:51",
+      "displayName": "Baylor University",
+      "ncaaOrgId": 51,
+      "abbreviation": "Baylor",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "940d9b3f-af51-568e-a44d-cfe3002ed5fe",
+      "externalId": "unit-talk:ncaab:ncaa:52",
+      "displayName": "Bellarmine University",
+      "ncaaOrgId": 52,
+      "abbreviation": "Bellarmine",
+      "institutionConference": "Atlantic Sun Conference"
+    },
+    {
+      "id": "39374149-eaa0-5b79-b049-b78cfafbb309",
+      "externalId": "unit-talk:ncaab:ncaa:61",
+      "displayName": "Bethune-Cookman University",
+      "ncaaOrgId": 61,
+      "abbreviation": "Bethune-Cookman",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "5845a688-6afa-5a91-9bae-7a7a6ccbe4a4",
+      "externalId": "unit-talk:ncaab:ncaa:62",
+      "displayName": "Binghamton University",
+      "ncaaOrgId": 62,
+      "abbreviation": "Binghamton",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "f325b2a4-c2cd-5066-a0d3-e893657756ee",
+      "externalId": "unit-talk:ncaab:ncaa:66",
+      "displayName": "Boise State University",
+      "ncaaOrgId": 66,
+      "abbreviation": "Boise St.",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "86e5212a-d582-52d0-b66d-471ee325f436",
+      "externalId": "unit-talk:ncaab:ncaa:67",
+      "displayName": "Boston College",
+      "ncaaOrgId": 67,
+      "abbreviation": "Boston College",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "b72c8f7e-f0d8-5056-8ed6-bb1b03fe94db",
+      "externalId": "unit-talk:ncaab:ncaa:68",
+      "displayName": "Boston University",
+      "ncaaOrgId": 68,
+      "abbreviation": "Boston U.",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "753f61b4-ab48-51af-9330-7d20615c2156",
+      "externalId": "unit-talk:ncaab:ncaa:71",
+      "displayName": "Bowling Green State University",
+      "ncaaOrgId": 71,
+      "abbreviation": "Bowling Green",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "bb4885e2-b493-5f68-8c37-6a77c7fe07d6",
+      "externalId": "unit-talk:ncaab:ncaa:72",
+      "displayName": "Bradley University",
+      "ncaaOrgId": 72,
+      "abbreviation": "Bradley",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "6e6b0db9-1a53-59d9-82ee-daae6c5a74b8",
+      "externalId": "unit-talk:ncaab:ncaa:77",
+      "displayName": "Brigham Young University",
+      "ncaaOrgId": 77,
+      "abbreviation": "BYU",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "a0793ab0-fe8a-59c9-824a-c0132ec0cd2c",
+      "externalId": "unit-talk:ncaab:ncaa:80",
+      "displayName": "Brown University",
+      "ncaaOrgId": 80,
+      "abbreviation": "Brown",
+      "institutionConference": "The Ivy League"
+    },
+    {
+      "id": "39370860-3277-5a78-ae9a-18cc6f8f77e5",
+      "externalId": "unit-talk:ncaab:ncaa:81",
+      "displayName": "Bryant University",
+      "ncaaOrgId": 81,
+      "abbreviation": "Bryant",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "7f3b3a67-9016-5d37-a086-d98771581f24",
+      "externalId": "unit-talk:ncaab:ncaa:83",
+      "displayName": "Bucknell University",
+      "ncaaOrgId": 83,
+      "abbreviation": "Bucknell",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "86d62fb9-16d6-5672-b07a-7f35851d09e2",
+      "externalId": "unit-talk:ncaab:ncaa:86",
+      "displayName": "University at Buffalo, the State University of New York",
+      "ncaaOrgId": 86,
+      "abbreviation": "Buffalo",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "3f3978cc-7e3e-506c-a134-d1d3fa7d4896",
+      "externalId": "unit-talk:ncaab:ncaa:87",
+      "displayName": "Butler University",
+      "ncaaOrgId": 87,
+      "abbreviation": "Butler",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "09af2019-560b-52de-859e-db58f3a3b71c",
+      "externalId": "unit-talk:ncaab:ncaa:90",
+      "displayName": "California Polytechnic State University",
+      "ncaaOrgId": 90,
+      "abbreviation": "Cal Poly",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "1c8a17d3-0605-5e79-8dc5-ae63645dd832",
+      "externalId": "unit-talk:ncaab:ncaa:94",
+      "displayName": "California State University, Bakersfield",
+      "ncaaOrgId": 94,
+      "abbreviation": "CSU Bakersfield",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "e06a9cc0-b8e8-5676-b9d6-3972fc037f5b",
+      "externalId": "unit-talk:ncaab:ncaa:96",
+      "displayName": "California State University, Fresno",
+      "ncaaOrgId": 96,
+      "abbreviation": "Fresno St.",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "23bc3657-2df6-5207-9b93-216e42f2f829",
+      "externalId": "unit-talk:ncaab:ncaa:97",
+      "displayName": "California State University, Fullerton",
+      "ncaaOrgId": 97,
+      "abbreviation": "Cal State Fullerton",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "77833171-3c96-5843-ae94-ddbdeb47037c",
+      "externalId": "unit-talk:ncaab:ncaa:99",
+      "displayName": "Long Beach State University",
+      "ncaaOrgId": 99,
+      "abbreviation": "Long Beach State",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "ed2add04-5fc3-53e8-94d5-0559f8ce44d5",
+      "externalId": "unit-talk:ncaab:ncaa:101",
+      "displayName": "California State University, Northridge",
+      "ncaaOrgId": 101,
+      "abbreviation": "CSUN",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "45bcd45a-bd87-5a9a-99cf-83e3a5a8bd0c",
+      "externalId": "unit-talk:ncaab:ncaa:102",
+      "displayName": "California State University, Sacramento",
+      "ncaaOrgId": 102,
+      "abbreviation": "Sacramento St.",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "6e54a430-153e-52ef-b6d8-bf5a78134218",
+      "externalId": "unit-talk:ncaab:ncaa:104",
+      "displayName": "University of California, Santa Barbara",
+      "ncaaOrgId": 104,
+      "abbreviation": "UC Santa Barbara",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "4b7f6ea4-7883-5402-a33e-40cb81489ccb",
+      "externalId": "unit-talk:ncaab:ncaa:107",
+      "displayName": "University of California, Berkeley",
+      "ncaaOrgId": 107,
+      "abbreviation": "California",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "965df559-969a-54fd-ac68-f4c61ee7b67d",
+      "externalId": "unit-talk:ncaab:ncaa:108",
+      "displayName": "University of California, Davis",
+      "ncaaOrgId": 108,
+      "abbreviation": "UC Davis",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "8a979485-9b11-5ce1-9deb-65a520c883e0",
+      "externalId": "unit-talk:ncaab:ncaa:109",
+      "displayName": "University of California, Irvine",
+      "ncaaOrgId": 109,
+      "abbreviation": "UC Irvine",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "bbcda618-cedc-5c8a-b1d0-efcaf4726de2",
+      "externalId": "unit-talk:ncaab:ncaa:110",
+      "displayName": "University of California, Los Angeles",
+      "ncaaOrgId": 110,
+      "abbreviation": "UCLA",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "70d6d29e-8904-5c04-9c7a-1b623a1d8cf6",
+      "externalId": "unit-talk:ncaab:ncaa:111",
+      "displayName": "University of California, Riverside",
+      "ncaaOrgId": 111,
+      "abbreviation": "UC Riverside",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "9f06148a-a08d-52cf-a256-9813ba532429",
+      "externalId": "unit-talk:ncaab:ncaa:112",
+      "displayName": "University of California, San Diego",
+      "ncaaOrgId": 112,
+      "abbreviation": "UC San Diego",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "51543e52-9340-5f3e-a2ac-cf20008b4f18",
+      "externalId": "unit-talk:ncaab:ncaa:115",
+      "displayName": "Campbell University",
+      "ncaaOrgId": 115,
+      "abbreviation": "Campbell",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "5ee0a216-477a-5298-b0c0-70f84fee6eed",
+      "externalId": "unit-talk:ncaab:ncaa:116",
+      "displayName": "Canisius University",
+      "ncaaOrgId": 116,
+      "abbreviation": "Canisius",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "790e73d7-3418-52d0-a2a9-46d76c5dd743",
+      "externalId": "unit-talk:ncaab:ncaa:127",
+      "displayName": "Central Connecticut State University",
+      "ncaaOrgId": 127,
+      "abbreviation": "Central Conn. St.",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "1d452047-820b-578c-90db-3bab695c4106",
+      "externalId": "unit-talk:ncaab:ncaa:128",
+      "displayName": "University of Central Florida",
+      "ncaaOrgId": 128,
+      "abbreviation": "UCF",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "252fbb60-edad-5aac-82f4-904970176dd1",
+      "externalId": "unit-talk:ncaab:ncaa:129",
+      "displayName": "Central Michigan University",
+      "ncaaOrgId": 129,
+      "abbreviation": "Central Mich.",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "900e0aca-3337-52a5-9cec-fe6493984578",
+      "externalId": "unit-talk:ncaab:ncaa:136",
+      "displayName": "Chicago State University",
+      "ncaaOrgId": 136,
+      "abbreviation": "Chicago St.",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "42055f59-d4e9-54a1-a84c-e78affda29e1",
+      "externalId": "unit-talk:ncaab:ncaa:140",
+      "displayName": "University of Cincinnati",
+      "ncaaOrgId": 140,
+      "abbreviation": "Cincinnati",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "89ff620a-197d-5f21-95a3-27e6c4ca4f59",
+      "externalId": "unit-talk:ncaab:ncaa:141",
+      "displayName": "The Citadel",
+      "ncaaOrgId": 141,
+      "abbreviation": "The Citadel",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "1007bfd0-495c-59a9-93b7-01d418ca33cd",
+      "externalId": "unit-talk:ncaab:ncaa:147",
+      "displayName": "Clemson University",
+      "ncaaOrgId": 147,
+      "abbreviation": "Clemson",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "f5a0c87f-b212-5319-8e29-6a2cab993dee",
+      "externalId": "unit-talk:ncaab:ncaa:148",
+      "displayName": "Cleveland State University",
+      "ncaaOrgId": 148,
+      "abbreviation": "Cleveland State",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "9514a865-a5e0-5235-9e98-6e4bca40e62f",
+      "externalId": "unit-talk:ncaab:ncaa:149",
+      "displayName": "Coastal Carolina University",
+      "ncaaOrgId": 149,
+      "abbreviation": "Coastal Carolina",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "3e4a9cfa-fb57-5be9-bd68-3f1722a0dcf1",
+      "externalId": "unit-talk:ncaab:ncaa:153",
+      "displayName": "Colgate University",
+      "ncaaOrgId": 153,
+      "abbreviation": "Colgate",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "c873680e-8afc-5db1-9c36-5be6ed369fdd",
+      "externalId": "unit-talk:ncaab:ncaa:156",
+      "displayName": "Colorado State University",
+      "ncaaOrgId": 156,
+      "abbreviation": "Colorado St.",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "b714f068-44ff-5392-90d8-6617a07a3cde",
+      "externalId": "unit-talk:ncaab:ncaa:157",
+      "displayName": "University of Colorado Boulder",
+      "ncaaOrgId": 157,
+      "abbreviation": "Colorado",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "494ffc8f-d65b-55ec-a3ad-5630cd7b2412",
+      "externalId": "unit-talk:ncaab:ncaa:158",
+      "displayName": "Columbia University-Barnard College",
+      "ncaaOrgId": 158,
+      "abbreviation": "Columbia",
+      "institutionConference": "The Ivy League"
+    },
+    {
+      "id": "c130707b-f5f8-53c5-84d6-3ecc691b30f1",
+      "externalId": "unit-talk:ncaab:ncaa:164",
+      "displayName": "University of Connecticut",
+      "ncaaOrgId": 164,
+      "abbreviation": "UConn",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "dc51fe3d-e20f-5d19-89e5-6ee5e501e11a",
+      "externalId": "unit-talk:ncaab:ncaa:165",
+      "displayName": "Coppin State University",
+      "ncaaOrgId": 165,
+      "abbreviation": "Coppin State",
+      "institutionConference": "Mid-Eastern Athletic Conf."
+    },
+    {
+      "id": "4db40d2c-bd9c-5ea3-aabe-3df728d4f093",
+      "externalId": "unit-talk:ncaab:ncaa:167",
+      "displayName": "Cornell University",
+      "ncaaOrgId": 167,
+      "abbreviation": "Cornell",
+      "institutionConference": "The Ivy League"
+    },
+    {
+      "id": "6eb53d5e-3682-5d2b-98d3-220a7466515b",
+      "externalId": "unit-talk:ncaab:ncaa:169",
+      "displayName": "Creighton University",
+      "ncaaOrgId": 169,
+      "abbreviation": "Creighton",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "91e648cb-8ca4-58fe-8768-878325b0ec6e",
+      "externalId": "unit-talk:ncaab:ncaa:172",
+      "displayName": "Dartmouth College",
+      "ncaaOrgId": 172,
+      "abbreviation": "Dartmouth",
+      "institutionConference": "The Ivy League"
+    },
+    {
+      "id": "a64a363e-baf5-538a-ab9b-c94d4ec89062",
+      "externalId": "unit-talk:ncaab:ncaa:173",
+      "displayName": "Davidson College",
+      "ncaaOrgId": 173,
+      "abbreviation": "Davidson",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "b3879645-724a-5642-9198-1a9ed50f6030",
+      "externalId": "unit-talk:ncaab:ncaa:175",
+      "displayName": "University of Dayton",
+      "ncaaOrgId": 175,
+      "abbreviation": "Dayton",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "81cdb44d-b0e1-5ab7-bf4a-c2c553ceb81e",
+      "externalId": "unit-talk:ncaab:ncaa:176",
+      "displayName": "DePaul University",
+      "ncaaOrgId": 176,
+      "abbreviation": "DePaul",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "7fd91bf1-f266-5368-b8ed-8622c6a734fc",
+      "externalId": "unit-talk:ncaab:ncaa:178",
+      "displayName": "Delaware State University",
+      "ncaaOrgId": 178,
+      "abbreviation": "Delaware St.",
+      "institutionConference": "Mid-Eastern Athletic Conf."
+    },
+    {
+      "id": "3ef4e653-16e7-5398-bbf9-711308edb47b",
+      "externalId": "unit-talk:ncaab:ncaa:180",
+      "displayName": "University of Delaware",
+      "ncaaOrgId": 180,
+      "abbreviation": "Delaware",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "01c5e946-6468-5ab0-9dcf-04920a34827e",
+      "externalId": "unit-talk:ncaab:ncaa:183",
+      "displayName": "University of Denver",
+      "ncaaOrgId": 183,
+      "abbreviation": "Denver",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "742ad056-dee6-5201-9cdc-ae3db5a61f4a",
+      "externalId": "unit-talk:ncaab:ncaa:184",
+      "displayName": "University of Detroit Mercy",
+      "ncaaOrgId": 184,
+      "abbreviation": "Detroit Mercy",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "ed049cd0-1db0-5dfe-beea-2785ace9044b",
+      "externalId": "unit-talk:ncaab:ncaa:189",
+      "displayName": "Drake University",
+      "ncaaOrgId": 189,
+      "abbreviation": "Drake",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "31aa705f-7ac0-548b-a01d-5ed6fcb9a2b1",
+      "externalId": "unit-talk:ncaab:ncaa:191",
+      "displayName": "Drexel University",
+      "ncaaOrgId": 191,
+      "abbreviation": "Drexel",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "979a9ec0-db99-580c-bf9c-63823d48e036",
+      "externalId": "unit-talk:ncaab:ncaa:193",
+      "displayName": "Duke University",
+      "ncaaOrgId": 193,
+      "abbreviation": "Duke",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "335398c4-63f6-5b1b-a372-4a7c5bf2b06b",
+      "externalId": "unit-talk:ncaab:ncaa:194",
+      "displayName": "Duquesne University",
+      "ncaaOrgId": 194,
+      "abbreviation": "Duquesne",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "28124b35-7ab7-51bd-909b-61e9fc8011ca",
+      "externalId": "unit-talk:ncaab:ncaa:196",
+      "displayName": "East Carolina University",
+      "ncaaOrgId": 196,
+      "abbreviation": "East Carolina",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "af09c394-2875-5667-b494-cc7ccfc12281",
+      "externalId": "unit-talk:ncaab:ncaa:198",
+      "displayName": "East Tennessee State University",
+      "ncaaOrgId": 198,
+      "abbreviation": "ETSU",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "13fa51ab-503c-5ed2-b0b5-ca71af78327f",
+      "externalId": "unit-talk:ncaab:ncaa:199",
+      "displayName": "East Texas A&M University",
+      "ncaaOrgId": 199,
+      "abbreviation": "East Texas A&M",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "61e32847-e7e2-51c9-bae9-3b72c31e886d",
+      "externalId": "unit-talk:ncaab:ncaa:201",
+      "displayName": "Eastern Illinois University",
+      "ncaaOrgId": 201,
+      "abbreviation": "Eastern Ill.",
+      "institutionConference": "Ohio Valley Conference"
+    },
+    {
+      "id": "c9aadd18-709b-51c3-930b-9c4da4c5b1a3",
+      "externalId": "unit-talk:ncaab:ncaa:202",
+      "displayName": "Eastern Kentucky University",
+      "ncaaOrgId": 202,
+      "abbreviation": "Eastern Ky.",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "55cde879-697e-53ee-90c1-0ed2ea88bd28",
+      "externalId": "unit-talk:ncaab:ncaa:204",
+      "displayName": "Eastern Michigan University",
+      "ncaaOrgId": 204,
+      "abbreviation": "Eastern Mich.",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "f160174d-28cd-5919-bcec-06bdfbca142a",
+      "externalId": "unit-talk:ncaab:ncaa:207",
+      "displayName": "Eastern Washington University",
+      "ncaaOrgId": 207,
+      "abbreviation": "Eastern Wash.",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "606000f2-c802-51c5-8789-760d1060daf6",
+      "externalId": "unit-talk:ncaab:ncaa:219",
+      "displayName": "University of Evansville",
+      "ncaaOrgId": 219,
+      "abbreviation": "Evansville",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "c32aaf73-2331-5239-b4a0-a1ed206aee70",
+      "externalId": "unit-talk:ncaab:ncaa:220",
+      "displayName": "Fairfield University",
+      "ncaaOrgId": 220,
+      "abbreviation": "Fairfield",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "427c705c-4c01-5ca4-b864-8d3879d19d05",
+      "externalId": "unit-talk:ncaab:ncaa:222",
+      "displayName": "Fairleigh Dickinson University, Metropolitan Campus",
+      "ncaaOrgId": 222,
+      "abbreviation": "FDU",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "8895d846-935f-56fb-bccc-3339a2943995",
+      "externalId": "unit-talk:ncaab:ncaa:228",
+      "displayName": "Florida A&M University",
+      "ncaaOrgId": 228,
+      "abbreviation": "Florida A&M",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "5a63c2d2-2430-57e3-ad64-494185b7fb4c",
+      "externalId": "unit-talk:ncaab:ncaa:229",
+      "displayName": "Florida Atlantic University",
+      "ncaaOrgId": 229,
+      "abbreviation": "Fla. Atlantic",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "bd00c810-6c6b-5f11-bce4-8ac803af4727",
+      "externalId": "unit-talk:ncaab:ncaa:231",
+      "displayName": "Florida International University",
+      "ncaaOrgId": 231,
+      "abbreviation": "FIU",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "5b08630c-45a1-5b7f-87b5-9b64fd1a5a47",
+      "externalId": "unit-talk:ncaab:ncaa:234",
+      "displayName": "Florida State University",
+      "ncaaOrgId": 234,
+      "abbreviation": "Florida St.",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "77d20c3d-fbe8-5704-a3e3-88af3a5deccc",
+      "externalId": "unit-talk:ncaab:ncaa:235",
+      "displayName": "University of Florida",
+      "ncaaOrgId": 235,
+      "abbreviation": "Florida",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "23efc5c5-158a-5327-b701-13f77156d2ae",
+      "externalId": "unit-talk:ncaab:ncaa:236",
+      "displayName": "Fordham University",
+      "ncaaOrgId": 236,
+      "abbreviation": "Fordham",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "3ee7167d-da6d-5e1f-b345-0ab939580a21",
+      "externalId": "unit-talk:ncaab:ncaa:244",
+      "displayName": "Furman University",
+      "ncaaOrgId": 244,
+      "abbreviation": "Furman",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "2ff9b569-5fcd-5016-8993-a883a5362c21",
+      "externalId": "unit-talk:ncaab:ncaa:248",
+      "displayName": "George Mason University",
+      "ncaaOrgId": 248,
+      "abbreviation": "George Mason",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "b17b9321-a274-5881-b451-de6a92f28274",
+      "externalId": "unit-talk:ncaab:ncaa:249",
+      "displayName": "George Washington University",
+      "ncaaOrgId": 249,
+      "abbreviation": "George Washington",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "e1cd750d-73f7-5fa3-a8bb-2208af9cb965",
+      "externalId": "unit-talk:ncaab:ncaa:251",
+      "displayName": "Georgetown University",
+      "ncaaOrgId": 251,
+      "abbreviation": "Georgetown",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "576766c0-695d-592b-b879-74408343942c",
+      "externalId": "unit-talk:ncaab:ncaa:253",
+      "displayName": "Georgia Southern University",
+      "ncaaOrgId": 253,
+      "abbreviation": "Ga. Southern",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "374e7820-63bd-578a-b1d6-7dfcb6058cf2",
+      "externalId": "unit-talk:ncaab:ncaa:254",
+      "displayName": "Georgia State University",
+      "ncaaOrgId": 254,
+      "abbreviation": "Georgia St.",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "a0fad899-36e9-5129-9f36-e13ec1e92c04",
+      "externalId": "unit-talk:ncaab:ncaa:255",
+      "displayName": "Georgia Institute of Technology",
+      "ncaaOrgId": 255,
+      "abbreviation": "Georgia Tech",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "86c00722-415b-5769-8a75-4d2f9e7b4fad",
+      "externalId": "unit-talk:ncaab:ncaa:257",
+      "displayName": "University of Georgia",
+      "ncaaOrgId": 257,
+      "abbreviation": "Georgia",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "74ae5113-a556-5814-9d82-3817504471b1",
+      "externalId": "unit-talk:ncaab:ncaa:260",
+      "displayName": "Gonzaga University",
+      "ncaaOrgId": 260,
+      "abbreviation": "Gonzaga",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "ca74ea74-ce21-5836-9690-e67e10d91a60",
+      "externalId": "unit-talk:ncaab:ncaa:261",
+      "displayName": "Grambling State University",
+      "ncaaOrgId": 261,
+      "abbreviation": "Grambling",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "73e99d6d-6b57-5270-82de-f6f4f4a69719",
+      "externalId": "unit-talk:ncaab:ncaa:270",
+      "displayName": "Hampton University",
+      "ncaaOrgId": 270,
+      "abbreviation": "Hampton",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "6bcc3536-7779-54f4-b25b-dc4f44ed68f9",
+      "externalId": "unit-talk:ncaab:ncaa:275",
+      "displayName": "Harvard University",
+      "ncaaOrgId": 275,
+      "abbreviation": "Harvard",
+      "institutionConference": "The Ivy League"
+    },
+    {
+      "id": "77662b39-bd97-57a5-b107-a9eef111ac82",
+      "externalId": "unit-talk:ncaab:ncaa:277",
+      "displayName": "University of Hawaii, Manoa",
+      "ncaaOrgId": 277,
+      "abbreviation": "Hawaii",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "66e10853-eb57-5cd0-9bd5-0e92d48aa19b",
+      "externalId": "unit-talk:ncaab:ncaa:283",
+      "displayName": "Hofstra University",
+      "ncaaOrgId": 283,
+      "abbreviation": "Hofstra",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "80fe0532-3991-51d1-b193-153fe19aa37d",
+      "externalId": "unit-talk:ncaab:ncaa:285",
+      "displayName": "College of the Holy Cross",
+      "ncaaOrgId": 285,
+      "abbreviation": "Holy Cross",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "ec1346ad-c964-5733-ac22-9429f4cb40b4",
+      "externalId": "unit-talk:ncaab:ncaa:287",
+      "displayName": "Houston Christian University",
+      "ncaaOrgId": 287,
+      "abbreviation": "Houston Christian",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "039ebb4c-27ae-5c37-90e0-c32c7586592f",
+      "externalId": "unit-talk:ncaab:ncaa:288",
+      "displayName": "University of Houston",
+      "ncaaOrgId": 288,
+      "abbreviation": "Houston",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "5b5e6d8e-6708-566f-9243-f0e35c90873f",
+      "externalId": "unit-talk:ncaab:ncaa:290",
+      "displayName": "Howard University",
+      "ncaaOrgId": 290,
+      "abbreviation": "Howard",
+      "institutionConference": "Mid-Eastern Athletic Conf."
+    },
+    {
+      "id": "5a56eb9f-7a87-574f-acd5-cb748acf385e",
+      "externalId": "unit-talk:ncaab:ncaa:294",
+      "displayName": "Idaho State University",
+      "ncaaOrgId": 294,
+      "abbreviation": "Idaho St.",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "698a7c21-5b6c-5ca5-85b3-7cadc29e4990",
+      "externalId": "unit-talk:ncaab:ncaa:295",
+      "displayName": "University of Idaho",
+      "ncaaOrgId": 295,
+      "abbreviation": "Idaho",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "fb910b08-77b1-576e-97f5-181042b40e14",
+      "externalId": "unit-talk:ncaab:ncaa:299",
+      "displayName": "Illinois State University",
+      "ncaaOrgId": 299,
+      "abbreviation": "Illinois St.",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "7f3766e4-ed16-5d59-82dd-f985b7f27937",
+      "externalId": "unit-talk:ncaab:ncaa:301",
+      "displayName": "University of Illinois Urbana-Champaign",
+      "ncaaOrgId": 301,
+      "abbreviation": "Illinois",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "a8ad2660-33a3-58db-ac1d-7d2317543c29",
+      "externalId": "unit-talk:ncaab:ncaa:302",
+      "displayName": "University of Illinois Chicago",
+      "ncaaOrgId": 302,
+      "abbreviation": "UIC",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "b644bf03-90b5-5232-be20-7c52fabcfefa",
+      "externalId": "unit-talk:ncaab:ncaa:305",
+      "displayName": "Indiana State University",
+      "ncaaOrgId": 305,
+      "abbreviation": "Indiana St.",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "dc8e982d-ce71-567c-9701-c3842bbcfe65",
+      "externalId": "unit-talk:ncaab:ncaa:306",
+      "displayName": "Indiana University, Bloomington",
+      "ncaaOrgId": 306,
+      "abbreviation": "Indiana",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "4f35d9ba-8f60-54e0-bf94-5cdab5acf4c8",
+      "externalId": "unit-talk:ncaab:ncaa:308",
+      "displayName": "Purdue University Fort Wayne",
+      "ncaaOrgId": 308,
+      "abbreviation": "Purdue Fort Wayne",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "70cff946-60f4-5fb9-9950-6ce38062608b",
+      "externalId": "unit-talk:ncaab:ncaa:310",
+      "displayName": "Iona University",
+      "ncaaOrgId": 310,
+      "abbreviation": "Iona",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "c5f9f130-0d05-55b8-aecf-cea06a65b0d1",
+      "externalId": "unit-talk:ncaab:ncaa:311",
+      "displayName": "Iowa State University",
+      "ncaaOrgId": 311,
+      "abbreviation": "Iowa St.",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "ac98a7b6-89e1-535e-966c-97749a101d42",
+      "externalId": "unit-talk:ncaab:ncaa:312",
+      "displayName": "University of Iowa",
+      "ncaaOrgId": 312,
+      "abbreviation": "Iowa",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "2d6c2949-3447-5643-9aa1-bb7b54bb1538",
+      "externalId": "unit-talk:ncaab:ncaa:314",
+      "displayName": "Jackson State University",
+      "ncaaOrgId": 314,
+      "abbreviation": "Jackson St.",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "ddd92296-2cae-5f3a-bab4-94ea433eca53",
+      "externalId": "unit-talk:ncaab:ncaa:315",
+      "displayName": "Jacksonville State University",
+      "ncaaOrgId": 315,
+      "abbreviation": "Jacksonville St.",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "0fd17ad3-f657-5b94-b900-8e3b9ae019af",
+      "externalId": "unit-talk:ncaab:ncaa:316",
+      "displayName": "Jacksonville University",
+      "ncaaOrgId": 316,
+      "abbreviation": "Jacksonville",
+      "institutionConference": "Atlantic Sun Conference"
+    },
+    {
+      "id": "30e88953-cdc2-5102-8b06-63a99860786d",
+      "externalId": "unit-talk:ncaab:ncaa:317",
+      "displayName": "James Madison University",
+      "ncaaOrgId": 317,
+      "abbreviation": "James Madison",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "fe19759c-ef52-51c6-b239-5d4f3993e20f",
+      "externalId": "unit-talk:ncaab:ncaa:327",
+      "displayName": "Kansas State University",
+      "ncaaOrgId": 327,
+      "abbreviation": "Kansas St.",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "067da6c6-2031-57a2-84a6-34aa513278fa",
+      "externalId": "unit-talk:ncaab:ncaa:328",
+      "displayName": "University of Kansas",
+      "ncaaOrgId": 328,
+      "abbreviation": "Kansas",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "3a586e83-1d1d-5400-bf56-73b2d2212932",
+      "externalId": "unit-talk:ncaab:ncaa:331",
+      "displayName": "Kent State University",
+      "ncaaOrgId": 331,
+      "abbreviation": "Kent St.",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "25842126-db40-52a1-9e9c-c00d4da0b83f",
+      "externalId": "unit-talk:ncaab:ncaa:334",
+      "displayName": "University of Kentucky",
+      "ncaaOrgId": 334,
+      "abbreviation": "Kentucky",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "e855e7d3-df07-5616-9bc3-dc966c9288b7",
+      "externalId": "unit-talk:ncaab:ncaa:340",
+      "displayName": "La Salle University",
+      "ncaaOrgId": 340,
+      "abbreviation": "La Salle",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "b95b53a0-440d-5406-9abd-1c2433e301fb",
+      "externalId": "unit-talk:ncaab:ncaa:342",
+      "displayName": "Lafayette College",
+      "ncaaOrgId": 342,
+      "abbreviation": "Lafayette",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "549622d8-c8dd-59cc-9366-ffb7c29f9ee6",
+      "externalId": "unit-talk:ncaab:ncaa:346",
+      "displayName": "Lamar University",
+      "ncaaOrgId": 346,
+      "abbreviation": "Lamar University",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "4e2bf5aa-293d-5857-9689-854b9e29e237",
+      "externalId": "unit-talk:ncaab:ncaa:349",
+      "displayName": "Le Moyne College",
+      "ncaaOrgId": 349,
+      "abbreviation": "Le Moyne",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "ac96650e-d854-5201-bb2a-c15fc0f21318",
+      "externalId": "unit-talk:ncaab:ncaa:352",
+      "displayName": "Lehigh University",
+      "ncaaOrgId": 352,
+      "abbreviation": "Lehigh",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "94c965c9-1b36-53a9-8740-3667761c8913",
+      "externalId": "unit-talk:ncaab:ncaa:355",
+      "displayName": "Liberty University",
+      "ncaaOrgId": 355,
+      "abbreviation": "Liberty",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "7a032c28-1242-5c58-937f-74534211eb4d",
+      "externalId": "unit-talk:ncaab:ncaa:361",
+      "displayName": "Long Island University",
+      "ncaaOrgId": 361,
+      "abbreviation": "LIU",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "af386a59-3e7d-5d98-8f70-8661dd5df790",
+      "externalId": "unit-talk:ncaab:ncaa:363",
+      "displayName": "Longwood University",
+      "ncaaOrgId": 363,
+      "abbreviation": "Longwood",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "79144da9-43e6-5cc9-9098-6c128842c84a",
+      "externalId": "unit-talk:ncaab:ncaa:365",
+      "displayName": "Louisiana State University",
+      "ncaaOrgId": 365,
+      "abbreviation": "LSU",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "600ad66e-8521-55dc-be31-d557401d618b",
+      "externalId": "unit-talk:ncaab:ncaa:366",
+      "displayName": "Louisiana Tech University",
+      "ncaaOrgId": 366,
+      "abbreviation": "Louisiana Tech",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "8cb05242-53af-5306-8d96-443644fe1929",
+      "externalId": "unit-talk:ncaab:ncaa:367",
+      "displayName": "University of Louisville",
+      "ncaaOrgId": 367,
+      "abbreviation": "Louisville",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "ece27c42-b262-5c5c-a2aa-2c1df4895ef4",
+      "externalId": "unit-talk:ncaab:ncaa:368",
+      "displayName": "University of Massachusetts Lowell",
+      "ncaaOrgId": 368,
+      "abbreviation": "UMass Lowell",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "81bd1701-6c76-5cb0-b589-f212013d5a41",
+      "externalId": "unit-talk:ncaab:ncaa:369",
+      "displayName": "Loyola University Maryland",
+      "ncaaOrgId": 369,
+      "abbreviation": "Loyola Maryland",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "368b0360-4d92-59c4-a293-916d0375915f",
+      "externalId": "unit-talk:ncaab:ncaa:370",
+      "displayName": "Loyola Marymount University",
+      "ncaaOrgId": 370,
+      "abbreviation": "LMU",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "2a6760d2-8f42-5b1f-a613-7837c447ab02",
+      "externalId": "unit-talk:ncaab:ncaa:371",
+      "displayName": "Loyola University Chicago",
+      "ncaaOrgId": 371,
+      "abbreviation": "Loyola Chicago",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "000c3521-519a-57e7-8c5f-cc37740304d1",
+      "externalId": "unit-talk:ncaab:ncaa:380",
+      "displayName": "University of Maine",
+      "ncaaOrgId": 380,
+      "abbreviation": "Maine",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "8a52f8e8-8c95-5f5f-9039-89b80a3b8f68",
+      "externalId": "unit-talk:ncaab:ncaa:381",
+      "displayName": "Manhattan University",
+      "ncaaOrgId": 381,
+      "abbreviation": "Manhattan",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "4a46696b-1365-5154-a9fc-4ff1ce55fb18",
+      "externalId": "unit-talk:ncaab:ncaa:386",
+      "displayName": "Marist University",
+      "ncaaOrgId": 386,
+      "abbreviation": "Marist",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "fac2545c-cf2d-5272-afde-fc12707e6303",
+      "externalId": "unit-talk:ncaab:ncaa:387",
+      "displayName": "Marquette University",
+      "ncaaOrgId": 387,
+      "abbreviation": "Marquette",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "8875f24e-c7b6-5f87-822d-0734682af8eb",
+      "externalId": "unit-talk:ncaab:ncaa:388",
+      "displayName": "Marshall University",
+      "ncaaOrgId": 388,
+      "abbreviation": "Marshall",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "a6206ced-8cc7-57ea-8499-56881eb57b6e",
+      "externalId": "unit-talk:ncaab:ncaa:391",
+      "displayName": "University of Maryland, Baltimore County",
+      "ncaaOrgId": 391,
+      "abbreviation": "UMBC",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "44f7ceef-537f-5442-b11f-b30b4a9c430e",
+      "externalId": "unit-talk:ncaab:ncaa:392",
+      "displayName": "University of Maryland, College Park",
+      "ncaaOrgId": 392,
+      "abbreviation": "Maryland",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "0b43e824-b8c8-580b-a567-10dd1d823e09",
+      "externalId": "unit-talk:ncaab:ncaa:393",
+      "displayName": "University of Maryland Eastern Shore",
+      "ncaaOrgId": 393,
+      "abbreviation": "UMES",
+      "institutionConference": "Mid-Eastern Athletic Conf."
+    },
+    {
+      "id": "ed00a04e-d6ed-5b8a-9475-b917a4039cc6",
+      "externalId": "unit-talk:ncaab:ncaa:400",
+      "displayName": "University of Massachusetts, Amherst",
+      "ncaaOrgId": 400,
+      "abbreviation": "Massachusetts",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "88b08288-c34e-525f-9e46-a534408ec911",
+      "externalId": "unit-talk:ncaab:ncaa:402",
+      "displayName": "McNeese State University",
+      "ncaaOrgId": 402,
+      "abbreviation": "McNeese",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "78f2acec-6c3b-5599-adae-6641e7f402fb",
+      "externalId": "unit-talk:ncaab:ncaa:404",
+      "displayName": "University of Memphis",
+      "ncaaOrgId": 404,
+      "abbreviation": "Memphis",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "b1ba818c-b858-5693-bf66-86e662f77513",
+      "externalId": "unit-talk:ncaab:ncaa:406",
+      "displayName": "Mercer University",
+      "ncaaOrgId": 406,
+      "abbreviation": "Mercer",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "558cd247-52bb-5a97-b2e4-da7a37570d00",
+      "externalId": "unit-talk:ncaab:ncaa:408",
+      "displayName": "Mercyhurst University",
+      "ncaaOrgId": 408,
+      "abbreviation": "Mercyhurst",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "af961adb-9a39-50af-95ef-c8a9a573606b",
+      "externalId": "unit-talk:ncaab:ncaa:410",
+      "displayName": "Merrimack College",
+      "ncaaOrgId": 410,
+      "abbreviation": "Merrimack",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "3f8938e3-4784-510f-99a8-faf80cc18e4b",
+      "externalId": "unit-talk:ncaab:ncaa:414",
+      "displayName": "Miami University (Ohio)",
+      "ncaaOrgId": 414,
+      "abbreviation": "Miami (OH)",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "fc0f68b0-e5ac-5e4a-9a8a-ca78b72fcc6d",
+      "externalId": "unit-talk:ncaab:ncaa:415",
+      "displayName": "University of Miami (Florida)",
+      "ncaaOrgId": 415,
+      "abbreviation": "Miami (FL)",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "d29acf66-d16a-5294-b081-20626f130d56",
+      "externalId": "unit-talk:ncaab:ncaa:416",
+      "displayName": "Michigan State University",
+      "ncaaOrgId": 416,
+      "abbreviation": "Michigan St.",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "f0f5d9b7-507e-51a6-bcfe-cd0b5b27e886",
+      "externalId": "unit-talk:ncaab:ncaa:418",
+      "displayName": "University of Michigan",
+      "ncaaOrgId": 418,
+      "abbreviation": "Michigan",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "02c78b9c-64f8-5e95-8ab6-51aeeb052f5b",
+      "externalId": "unit-talk:ncaab:ncaa:419",
+      "displayName": "Middle Tennessee State University",
+      "ncaaOrgId": 419,
+      "abbreviation": "Middle Tenn.",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "e820518c-1300-5074-9e31-9e8606bcf20f",
+      "externalId": "unit-talk:ncaab:ncaa:428",
+      "displayName": "University of Minnesota, Twin Cities",
+      "ncaaOrgId": 428,
+      "abbreviation": "Minnesota",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "44f505df-ab67-570d-abea-f5cf8aee2309",
+      "externalId": "unit-talk:ncaab:ncaa:430",
+      "displayName": "Mississippi State University",
+      "ncaaOrgId": 430,
+      "abbreviation": "Mississippi St.",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "f713aa74-c41e-5b82-8ecc-60fd7619b6f1",
+      "externalId": "unit-talk:ncaab:ncaa:432",
+      "displayName": "Mississippi Valley State University",
+      "ncaaOrgId": 432,
+      "abbreviation": "Mississippi Val.",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "b33ff4c9-84a1-5b87-9a1c-4a5a1cb5077e",
+      "externalId": "unit-talk:ncaab:ncaa:433",
+      "displayName": "University of Mississippi",
+      "ncaaOrgId": 433,
+      "abbreviation": "Ole Miss",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "82d55e8c-2962-566d-881d-a82bbc615136",
+      "externalId": "unit-talk:ncaab:ncaa:434",
+      "displayName": "University of Missouri, Columbia",
+      "ncaaOrgId": 434,
+      "abbreviation": "Missouri",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "8c167994-9f58-5b0e-990b-b4ae09b15531",
+      "externalId": "unit-talk:ncaab:ncaa:439",
+      "displayName": "Monmouth University",
+      "ncaaOrgId": 439,
+      "abbreviation": "Monmouth",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "0de58509-456a-51f3-ad9d-0a7f94e24c30",
+      "externalId": "unit-talk:ncaab:ncaa:440",
+      "displayName": "Montana State University-Bozeman",
+      "ncaaOrgId": 440,
+      "abbreviation": "Montana St.",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "fde47d48-4cf6-5abb-8da5-033553c8086e",
+      "externalId": "unit-talk:ncaab:ncaa:441",
+      "displayName": "University of Montana",
+      "ncaaOrgId": 441,
+      "abbreviation": "Montana",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "4b33a867-9bed-5b37-a6c1-75d317ee554e",
+      "externalId": "unit-talk:ncaab:ncaa:444",
+      "displayName": "Morehead State University",
+      "ncaaOrgId": 444,
+      "abbreviation": "Morehead St.",
+      "institutionConference": "Ohio Valley Conference"
+    },
+    {
+      "id": "e7f23ace-d50b-597d-b54a-49cbc9c42805",
+      "externalId": "unit-talk:ncaab:ncaa:446",
+      "displayName": "Morgan State University",
+      "ncaaOrgId": 446,
+      "abbreviation": "Morgan St.",
+      "institutionConference": "Mid-Eastern Athletic Conf."
+    },
+    {
+      "id": "fa765129-439a-58fa-b217-00221f571999",
+      "externalId": "unit-talk:ncaab:ncaa:450",
+      "displayName": "Mount St. Mary's University",
+      "ncaaOrgId": 450,
+      "abbreviation": "Mount St. Mary's",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "a9b34721-a635-5e2c-9ce1-52fe355e755a",
+      "externalId": "unit-talk:ncaab:ncaa:454",
+      "displayName": "Murray State University",
+      "ncaaOrgId": 454,
+      "abbreviation": "Murray St.",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "78054265-f545-5129-ad13-02a52ca15273",
+      "externalId": "unit-talk:ncaab:ncaa:456",
+      "displayName": "University of North Carolina Asheville",
+      "ncaaOrgId": 456,
+      "abbreviation": "UNC Asheville",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "d7781dd4-708f-5e8f-9814-351f5110115f",
+      "externalId": "unit-talk:ncaab:ncaa:457",
+      "displayName": "University of North Carolina, Chapel Hill",
+      "ncaaOrgId": 457,
+      "abbreviation": "North Carolina",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "cfb2d23c-e486-5640-98e7-a6224a20fc03",
+      "externalId": "unit-talk:ncaab:ncaa:458",
+      "displayName": "The University of North Carolina at Charlotte",
+      "ncaaOrgId": 458,
+      "abbreviation": "Charlotte",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "4c74a22e-e385-5a1f-a390-bcca98db28b4",
+      "externalId": "unit-talk:ncaab:ncaa:459",
+      "displayName": "The University of North Carolina at Greensboro",
+      "ncaaOrgId": 459,
+      "abbreviation": "UNC Greensboro",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "59b65815-54e8-5fa2-a0a1-fabc4035664a",
+      "externalId": "unit-talk:ncaab:ncaa:460",
+      "displayName": "University of North Carolina Wilmington",
+      "ncaaOrgId": 460,
+      "abbreviation": "UNCW",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "9dd76a47-82b6-5b2a-9ddf-b7545a99576f",
+      "externalId": "unit-talk:ncaab:ncaa:463",
+      "displayName": "University of Nebraska-Lincoln",
+      "ncaaOrgId": 463,
+      "abbreviation": "Nebraska",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "c900dabf-bf18-5f0d-a04f-7f0a672b6258",
+      "externalId": "unit-talk:ncaab:ncaa:464",
+      "displayName": "University of Nebraska at Omaha",
+      "ncaaOrgId": 464,
+      "abbreviation": "Omaha",
+      "institutionConference": "The Summit League"
+    },
+    {
+      "id": "66f92599-70c8-5f51-87fe-0e1905917c2f",
+      "externalId": "unit-talk:ncaab:ncaa:465",
+      "displayName": "University of Nevada, Las Vegas",
+      "ncaaOrgId": 465,
+      "abbreviation": "UNLV",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "d2ee4ff2-141b-5dc4-a2a4-c8793441c424",
+      "externalId": "unit-talk:ncaab:ncaa:466",
+      "displayName": "University of Nevada, Reno",
+      "ncaaOrgId": 466,
+      "abbreviation": "Nevada",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "68cf8ae9-1403-5a7c-b977-9dfde1e05a25",
+      "externalId": "unit-talk:ncaab:ncaa:469",
+      "displayName": "University of New Hampshire",
+      "ncaaOrgId": 469,
+      "abbreviation": "New Hampshire",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "1a8a8a6b-86cc-5dec-a3e0-3a0d57d208a3",
+      "externalId": "unit-talk:ncaab:ncaa:470",
+      "displayName": "University of New Haven",
+      "ncaaOrgId": 470,
+      "abbreviation": "New Haven",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "833f834d-fe25-5721-b45e-01164e3da089",
+      "externalId": "unit-talk:ncaab:ncaa:471",
+      "displayName": "New Jersey Institute of Technology",
+      "ncaaOrgId": 471,
+      "abbreviation": "NJIT",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "42c6e43b-9afb-5720-bbf8-f46de896d366",
+      "externalId": "unit-talk:ncaab:ncaa:472",
+      "displayName": "New Mexico State University",
+      "ncaaOrgId": 472,
+      "abbreviation": "New Mexico St.",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "7a66adda-0e49-5b4b-bac5-e399f3feb660",
+      "externalId": "unit-talk:ncaab:ncaa:473",
+      "displayName": "University of New Mexico",
+      "ncaaOrgId": 473,
+      "abbreviation": "New Mexico",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "09c21475-8362-550b-98f0-d639c98d6e83",
+      "externalId": "unit-talk:ncaab:ncaa:474",
+      "displayName": "LSU New Orleans",
+      "ncaaOrgId": 474,
+      "abbreviation": "New Orleans",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "136866e3-1fbb-58d7-a2ee-e7d7806d230c",
+      "externalId": "unit-talk:ncaab:ncaa:482",
+      "displayName": "Niagara University",
+      "ncaaOrgId": 482,
+      "abbreviation": "Niagara",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "82de979a-9073-56d6-af9f-29b9d22efb4d",
+      "externalId": "unit-talk:ncaab:ncaa:483",
+      "displayName": "Nicholls State University",
+      "ncaaOrgId": 483,
+      "abbreviation": "Nicholls",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "5d964bb6-6a9c-5c48-9e12-d5702ed5eeae",
+      "externalId": "unit-talk:ncaab:ncaa:485",
+      "displayName": "Norfolk State University",
+      "ncaaOrgId": 485,
+      "abbreviation": "Norfolk St.",
+      "institutionConference": "Mid-Eastern Athletic Conf."
+    },
+    {
+      "id": "ebb75809-b8bd-5689-a6cc-09f94da3f993",
+      "externalId": "unit-talk:ncaab:ncaa:487",
+      "displayName": "University of North Alabama",
+      "ncaaOrgId": 487,
+      "abbreviation": "North Ala.",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "5d83289f-0a8f-59e2-8496-4b32072e7e7f",
+      "externalId": "unit-talk:ncaab:ncaa:488",
+      "displayName": "North Carolina A&T State University",
+      "ncaaOrgId": 488,
+      "abbreviation": "N.C. A&T",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "149ea6b5-7f1b-54b7-a836-33b3d35ab657",
+      "externalId": "unit-talk:ncaab:ncaa:489",
+      "displayName": "North Carolina Central University",
+      "ncaaOrgId": 489,
+      "abbreviation": "N.C. Central",
+      "institutionConference": "Mid-Eastern Athletic Conf."
+    },
+    {
+      "id": "a262c439-703b-54f5-9afd-5c882956f2e6",
+      "externalId": "unit-talk:ncaab:ncaa:490",
+      "displayName": "North Carolina State University",
+      "ncaaOrgId": 490,
+      "abbreviation": "NC State",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "c1f84f1e-9ba2-51bc-a88d-1860744ab67f",
+      "externalId": "unit-talk:ncaab:ncaa:493",
+      "displayName": "North Dakota State University",
+      "ncaaOrgId": 493,
+      "abbreviation": "North Dakota St.",
+      "institutionConference": "The Summit League"
+    },
+    {
+      "id": "466023f5-fd23-5b0b-9009-c17d4467092d",
+      "externalId": "unit-talk:ncaab:ncaa:494",
+      "displayName": "University of North Dakota",
+      "ncaaOrgId": 494,
+      "abbreviation": "North Dakota",
+      "institutionConference": "The Summit League"
+    },
+    {
+      "id": "12459ef8-1eed-5aab-8b3a-1df882bbb828",
+      "externalId": "unit-talk:ncaab:ncaa:497",
+      "displayName": "University of North Texas",
+      "ncaaOrgId": 497,
+      "abbreviation": "North Texas",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "e77ec711-6751-53b4-9435-85e14e19796f",
+      "externalId": "unit-talk:ncaab:ncaa:498",
+      "displayName": "University of Louisiana Monroe",
+      "ncaaOrgId": 498,
+      "abbreviation": "ULM",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "91361a1b-1434-5e0f-b929-315eaa20fc69",
+      "externalId": "unit-talk:ncaab:ncaa:500",
+      "displayName": "Northeastern University",
+      "ncaaOrgId": 500,
+      "abbreviation": "Northeastern",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "fd3fbec6-5143-5b0b-9bbb-7f44570377ed",
+      "externalId": "unit-talk:ncaab:ncaa:501",
+      "displayName": "Northern Arizona University",
+      "ncaaOrgId": 501,
+      "abbreviation": "Northern Ariz.",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "8a788414-9944-587f-8555-c447c8cde45a",
+      "externalId": "unit-talk:ncaab:ncaa:502",
+      "displayName": "University of Northern Colorado",
+      "ncaaOrgId": 502,
+      "abbreviation": "Northern Colo.",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "be962755-a6a3-5559-9094-4e941ece9c12",
+      "externalId": "unit-talk:ncaab:ncaa:503",
+      "displayName": "Northern Illinois University",
+      "ncaaOrgId": 503,
+      "abbreviation": "NIU",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "acba7a82-f34f-5287-b686-67812500f2e5",
+      "externalId": "unit-talk:ncaab:ncaa:504",
+      "displayName": "University of Northern Iowa",
+      "ncaaOrgId": 504,
+      "abbreviation": "UNI",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "4f600f4a-390f-5332-80c0-2b05cb877afc",
+      "externalId": "unit-talk:ncaab:ncaa:505",
+      "displayName": "Northern Kentucky University",
+      "ncaaOrgId": 505,
+      "abbreviation": "Northern Kentucky",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "64a3c406-6d10-5289-8dcc-41afb27198f3",
+      "externalId": "unit-talk:ncaab:ncaa:508",
+      "displayName": "Northwestern State University",
+      "ncaaOrgId": 508,
+      "abbreviation": "Northwestern St.",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "23241d87-5405-5bf1-ae7c-36b3a5e56b88",
+      "externalId": "unit-talk:ncaab:ncaa:509",
+      "displayName": "Northwestern University",
+      "ncaaOrgId": 509,
+      "abbreviation": "Northwestern",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "80ff71e4-2f7c-5ab4-9665-cddb852e1a57",
+      "externalId": "unit-talk:ncaab:ncaa:513",
+      "displayName": "University of Notre Dame",
+      "ncaaOrgId": 513,
+      "abbreviation": "Notre Dame",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "35de1533-4c40-5beb-99da-48b934595e2d",
+      "externalId": "unit-talk:ncaab:ncaa:514",
+      "displayName": "Oakland University",
+      "ncaaOrgId": 514,
+      "abbreviation": "Oakland",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "0bf06d86-2cb9-5c50-86f9-e64d92ac73a9",
+      "externalId": "unit-talk:ncaab:ncaa:518",
+      "displayName": "The Ohio State University",
+      "ncaaOrgId": 518,
+      "abbreviation": "Ohio St.",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "ded11c9f-7318-5b53-8711-2ceb12100ccd",
+      "externalId": "unit-talk:ncaab:ncaa:519",
+      "displayName": "Ohio University",
+      "ncaaOrgId": 519,
+      "abbreviation": "Ohio",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "2c2e83ad-a711-5905-90ae-ea5e59a51493",
+      "externalId": "unit-talk:ncaab:ncaa:521",
+      "displayName": "Oklahoma State University",
+      "ncaaOrgId": 521,
+      "abbreviation": "Oklahoma St.",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "7acdb280-05d3-56dd-8fc5-476fbdffc018",
+      "externalId": "unit-talk:ncaab:ncaa:522",
+      "displayName": "University of Oklahoma",
+      "ncaaOrgId": 522,
+      "abbreviation": "Oklahoma",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "cbc2c0f6-8f78-5491-8e7f-9e9c1c9ca0bf",
+      "externalId": "unit-talk:ncaab:ncaa:523",
+      "displayName": "Old Dominion University",
+      "ncaaOrgId": 523,
+      "abbreviation": "Old Dominion",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "79af06fa-049f-5c3d-b986-b1287e029e18",
+      "externalId": "unit-talk:ncaab:ncaa:527",
+      "displayName": "Oral Roberts University",
+      "ncaaOrgId": 527,
+      "abbreviation": "Oral Roberts",
+      "institutionConference": "The Summit League"
+    },
+    {
+      "id": "13f5d26e-ec78-588d-b258-3e87d8347681",
+      "externalId": "unit-talk:ncaab:ncaa:528",
+      "displayName": "Oregon State University",
+      "ncaaOrgId": 528,
+      "abbreviation": "Oregon St.",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "785792f5-bdb0-514d-a45a-360bd2a10b13",
+      "externalId": "unit-talk:ncaab:ncaa:529",
+      "displayName": "University of Oregon",
+      "ncaaOrgId": 529,
+      "abbreviation": "Oregon",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "e77a1c6c-78d4-5857-a844-d26a8085bfb5",
+      "externalId": "unit-talk:ncaab:ncaa:534",
+      "displayName": "University of the Pacific",
+      "ncaaOrgId": 534,
+      "abbreviation": "Pacific",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "6e014b68-dda5-5ce9-b3ac-0efd45d3b1f2",
+      "externalId": "unit-talk:ncaab:ncaa:536",
+      "displayName": "The University of Texas Rio Grande Valley",
+      "ncaaOrgId": 536,
+      "abbreviation": "UTRGV",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "3d2c623e-f113-5a26-b2c2-f3d4ab3621eb",
+      "externalId": "unit-talk:ncaab:ncaa:539",
+      "displayName": "Pennsylvania State University",
+      "ncaaOrgId": 539,
+      "abbreviation": "Penn St.",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "2d203cda-7ff9-5994-adbd-95837405e8a0",
+      "externalId": "unit-talk:ncaab:ncaa:540",
+      "displayName": "University of Pennsylvania",
+      "ncaaOrgId": 540,
+      "abbreviation": "Penn",
+      "institutionConference": "The Ivy League"
+    },
+    {
+      "id": "abcc3ceb-0ba2-5712-98eb-28bc74d99363",
+      "externalId": "unit-talk:ncaab:ncaa:541",
+      "displayName": "Pepperdine University",
+      "ncaaOrgId": 541,
+      "abbreviation": "Pepperdine",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "a84f43c5-f785-5fc5-8210-50ab27b1b2b9",
+      "externalId": "unit-talk:ncaab:ncaa:545",
+      "displayName": "University of Pittsburgh",
+      "ncaaOrgId": 545,
+      "abbreviation": "Pittsburgh",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "235b90f6-649c-5561-ad77-76ff8078e45b",
+      "externalId": "unit-talk:ncaab:ncaa:550",
+      "displayName": "Portland State University",
+      "ncaaOrgId": 550,
+      "abbreviation": "Portland St.",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "3a5bb7bd-b10f-5225-be1a-0ab8eaa12d36",
+      "externalId": "unit-talk:ncaab:ncaa:551",
+      "displayName": "University of Portland",
+      "ncaaOrgId": 551,
+      "abbreviation": "Portland",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "a6eb6091-abcb-5efb-9193-31eaa3e0a27c",
+      "externalId": "unit-talk:ncaab:ncaa:553",
+      "displayName": "Prairie View A&M University",
+      "ncaaOrgId": 553,
+      "abbreviation": "Prairie View",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "77465b60-8620-5519-959a-f0a5dc95cd7c",
+      "externalId": "unit-talk:ncaab:ncaa:554",
+      "displayName": "Princeton University",
+      "ncaaOrgId": 554,
+      "abbreviation": "Princeton",
+      "institutionConference": "The Ivy League"
+    },
+    {
+      "id": "5e80f0d0-d76c-5e83-99a5-dec9133ca487",
+      "externalId": "unit-talk:ncaab:ncaa:556",
+      "displayName": "Providence College",
+      "ncaaOrgId": 556,
+      "abbreviation": "Providence",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "1e01bf5c-e0ee-5647-af53-441d5664ca8b",
+      "externalId": "unit-talk:ncaab:ncaa:559",
+      "displayName": "Purdue University",
+      "ncaaOrgId": 559,
+      "abbreviation": "Purdue",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "08167f69-4291-54c9-b2a5-694ff0ed5a85",
+      "externalId": "unit-talk:ncaab:ncaa:562",
+      "displayName": "Quinnipiac University",
+      "ncaaOrgId": 562,
+      "abbreviation": "Quinnipiac",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "e08ad856-6cb7-58cb-9c3f-faac05709a65",
+      "externalId": "unit-talk:ncaab:ncaa:563",
+      "displayName": "Radford University",
+      "ncaaOrgId": 563,
+      "abbreviation": "Radford",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "4a5ff3ef-7090-5ffb-a3e2-8aa8e6cbc56a",
+      "externalId": "unit-talk:ncaab:ncaa:572",
+      "displayName": "University of Rhode Island",
+      "ncaaOrgId": 572,
+      "abbreviation": "Rhode Island",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "1a505752-edd4-5aef-8435-2b23d233973b",
+      "externalId": "unit-talk:ncaab:ncaa:574",
+      "displayName": "Rice University",
+      "ncaaOrgId": 574,
+      "abbreviation": "Rice",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "753b4324-6576-5a5c-9f8c-2df920bb8922",
+      "externalId": "unit-talk:ncaab:ncaa:575",
+      "displayName": "University of Richmond",
+      "ncaaOrgId": 575,
+      "abbreviation": "Richmond",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "86f7a50b-11d5-55dd-81ae-c376caa4f4a3",
+      "externalId": "unit-talk:ncaab:ncaa:576",
+      "displayName": "Rider University",
+      "ncaaOrgId": 576,
+      "abbreviation": "Rider",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "6631a2d5-bf2a-5817-b4b7-8680838557f8",
+      "externalId": "unit-talk:ncaab:ncaa:579",
+      "displayName": "Robert Morris University",
+      "ncaaOrgId": 579,
+      "abbreviation": "Robert Morris",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "36163103-3dfb-5e3c-bf48-11cc1962b610",
+      "externalId": "unit-talk:ncaab:ncaa:587",
+      "displayName": "Rutgers, The State University of New Jersey, New Brunswick",
+      "ncaaOrgId": 587,
+      "abbreviation": "Rutgers",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "15f737b1-bfcc-59c7-8d38-e97471fee775",
+      "externalId": "unit-talk:ncaab:ncaa:590",
+      "displayName": "Sacred Heart University",
+      "ncaaOrgId": 590,
+      "abbreviation": "Sacred Heart",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "8d9023c9-b2d8-5468-ac51-160c23152250",
+      "externalId": "unit-talk:ncaab:ncaa:596",
+      "displayName": "St. Bonaventure University",
+      "ncaaOrgId": 596,
+      "abbreviation": "St. Bonaventure",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "b3235be0-07ee-5286-91dd-e2bb71e82205",
+      "externalId": "unit-talk:ncaab:ncaa:603",
+      "displayName": "St. John's University (New York)",
+      "ncaaOrgId": 603,
+      "abbreviation": "St. John's",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "be6b5554-4874-52c6-913b-2504b6e5f7c2",
+      "externalId": "unit-talk:ncaab:ncaa:606",
+      "displayName": "Saint Joseph's University",
+      "ncaaOrgId": 606,
+      "abbreviation": "Saint Joseph's",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "19648aa0-7ec0-57ff-b755-715b9c53f9e2",
+      "externalId": "unit-talk:ncaab:ncaa:609",
+      "displayName": "Saint Louis University",
+      "ncaaOrgId": 609,
+      "abbreviation": "Saint Louis",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "2eb72a7f-d122-5e18-80dd-2c59db2d0ce3",
+      "externalId": "unit-talk:ncaab:ncaa:610",
+      "displayName": "Saint Mary's College of California",
+      "ncaaOrgId": 610,
+      "abbreviation": "Saint Mary's",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "5cf2fda2-9df5-5029-9605-8612999e9996",
+      "externalId": "unit-talk:ncaab:ncaa:617",
+      "displayName": "Saint Peter's University",
+      "ncaaOrgId": 617,
+      "abbreviation": "Saint Peter's",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "152e12ea-97e9-5c35-b450-7c5a98732c57",
+      "externalId": "unit-talk:ncaab:ncaa:620",
+      "displayName": "University of St. Thomas (Minnesota)",
+      "ncaaOrgId": 620,
+      "abbreviation": "St. Thomas (MN)",
+      "institutionConference": "The Summit League"
+    },
+    {
+      "id": "cb050dc0-881e-511d-a073-95aadf094c0c",
+      "externalId": "unit-talk:ncaab:ncaa:624",
+      "displayName": "Sam Houston State University",
+      "ncaaOrgId": 624,
+      "abbreviation": "Sam Houston",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "d08435c8-2b1f-5afd-82b6-32beccf3a7d7",
+      "externalId": "unit-talk:ncaab:ncaa:625",
+      "displayName": "Samford University",
+      "ncaaOrgId": 625,
+      "abbreviation": "Samford",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "a7cee5a1-d0cf-5146-a77a-3bdeed7af524",
+      "externalId": "unit-talk:ncaab:ncaa:626",
+      "displayName": "San Diego State University",
+      "ncaaOrgId": 626,
+      "abbreviation": "San Diego St.",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "3f55c2fc-b1d4-594d-a026-0a67d28d2dec",
+      "externalId": "unit-talk:ncaab:ncaa:627",
+      "displayName": "University of San Diego",
+      "ncaaOrgId": 627,
+      "abbreviation": "San Diego",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "e104d3ab-8951-5533-afd8-6bef84a7e41a",
+      "externalId": "unit-talk:ncaab:ncaa:629",
+      "displayName": "University of San Francisco",
+      "ncaaOrgId": 629,
+      "abbreviation": "San Francisco",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "cab71177-14e7-5115-898e-5a380512a6bf",
+      "externalId": "unit-talk:ncaab:ncaa:630",
+      "displayName": "San Jose State University",
+      "ncaaOrgId": 630,
+      "abbreviation": "San Jose St.",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "e7d50d20-9fe9-5f56-8290-b0ae1bdfe9e5",
+      "externalId": "unit-talk:ncaab:ncaa:631",
+      "displayName": "Santa Clara University",
+      "ncaaOrgId": 631,
+      "abbreviation": "Santa Clara",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "f638ce38-8de7-58c1-b7d9-d9f56a4e472c",
+      "externalId": "unit-talk:ncaab:ncaa:635",
+      "displayName": "Seton Hall University",
+      "ncaaOrgId": 635,
+      "abbreviation": "Seton Hall",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "b1081b9e-08d8-5eee-b217-1804a851f4cf",
+      "externalId": "unit-talk:ncaab:ncaa:639",
+      "displayName": "Siena University",
+      "ncaaOrgId": 639,
+      "abbreviation": "Siena",
+      "institutionConference": "Metro Conference "
+    },
+    {
+      "id": "ac6bb3cc-309c-5c45-95b3-90fc746d9ae5",
+      "externalId": "unit-talk:ncaab:ncaa:646",
+      "displayName": "University of South Alabama",
+      "ncaaOrgId": 646,
+      "abbreviation": "South Alabama",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "38a361e2-a66e-5d19-ba9d-ffac320298a2",
+      "externalId": "unit-talk:ncaab:ncaa:647",
+      "displayName": "South Carolina State University",
+      "ncaaOrgId": 647,
+      "abbreviation": "South Carolina St.",
+      "institutionConference": "Mid-Eastern Athletic Conf."
+    },
+    {
+      "id": "99346d53-9709-5a9b-8cff-0277e3132256",
+      "externalId": "unit-talk:ncaab:ncaa:648",
+      "displayName": "University of South Carolina, Columbia",
+      "ncaaOrgId": 648,
+      "abbreviation": "South Carolina",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "e5f884dd-721c-5ef4-97d8-8289535625b5",
+      "externalId": "unit-talk:ncaab:ncaa:649",
+      "displayName": "South Dakota State University",
+      "ncaaOrgId": 649,
+      "abbreviation": "South Dakota St.",
+      "institutionConference": "The Summit League"
+    },
+    {
+      "id": "f96a5ffe-b9d2-5d08-845e-effede70f96f",
+      "externalId": "unit-talk:ncaab:ncaa:650",
+      "displayName": "University of South Dakota",
+      "ncaaOrgId": 650,
+      "abbreviation": "South Dakota",
+      "institutionConference": "The Summit League"
+    },
+    {
+      "id": "c7677527-5466-57bf-8e90-8d18ecb37d7b",
+      "externalId": "unit-talk:ncaab:ncaa:651",
+      "displayName": "University of South Florida",
+      "ncaaOrgId": 651,
+      "abbreviation": "South Fla.",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "ad046bfd-51be-563f-8252-0f292ef5fe7e",
+      "externalId": "unit-talk:ncaab:ncaa:654",
+      "displayName": "Southeast Missouri State University",
+      "ncaaOrgId": 654,
+      "abbreviation": "Southeast Mo. St.",
+      "institutionConference": "Ohio Valley Conference"
+    },
+    {
+      "id": "556efaf8-3907-5d0e-8bd3-ef5fb750883b",
+      "externalId": "unit-talk:ncaab:ncaa:655",
+      "displayName": "Southeastern Louisiana University",
+      "ncaaOrgId": 655,
+      "abbreviation": "Southeastern La.",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "c823afa3-6d29-5972-8d11-aaea6908fa0a",
+      "externalId": "unit-talk:ncaab:ncaa:657",
+      "displayName": "University of Southern California",
+      "ncaaOrgId": 657,
+      "abbreviation": "Southern California",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "f74d519b-7374-555c-9d67-a5ee3524e114",
+      "externalId": "unit-talk:ncaab:ncaa:659",
+      "displayName": "Southern Illinois University at Carbondale",
+      "ncaaOrgId": 659,
+      "abbreviation": "Southern Ill.",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "e78ad7d5-b00f-5ac6-9cd1-ef1d02f7af61",
+      "externalId": "unit-talk:ncaab:ncaa:660",
+      "displayName": "Southern Illinois University Edwardsville",
+      "ncaaOrgId": 660,
+      "abbreviation": "SIUE",
+      "institutionConference": "Ohio Valley Conference"
+    },
+    {
+      "id": "ef0b7255-8a02-5e8c-ac03-30af2bb7a355",
+      "externalId": "unit-talk:ncaab:ncaa:661",
+      "displayName": "University of Southern Indiana",
+      "ncaaOrgId": 661,
+      "abbreviation": "Southern Indiana",
+      "institutionConference": "Ohio Valley Conference"
+    },
+    {
+      "id": "3d5a6b00-2fbc-5b4e-9d12-89c14bb0f39a",
+      "externalId": "unit-talk:ncaab:ncaa:663",
+      "displayName": "Southern Methodist University",
+      "ncaaOrgId": 663,
+      "abbreviation": "SMU",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "3a0a4e46-9956-522a-8aef-3aa0d4e04d8a",
+      "externalId": "unit-talk:ncaab:ncaa:664",
+      "displayName": "The University of Southern Mississippi",
+      "ncaaOrgId": 664,
+      "abbreviation": "Southern Miss.",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "7aa4a9e2-5d84-565e-b8c1-a47056036fd2",
+      "externalId": "unit-talk:ncaab:ncaa:665",
+      "displayName": "Southern University, Baton Rouge",
+      "ncaaOrgId": 665,
+      "abbreviation": "Southern U.",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "d5ddfe1f-5310-5d7d-b713-49ca1302dba3",
+      "externalId": "unit-talk:ncaab:ncaa:667",
+      "displayName": "Southern Utah University",
+      "ncaaOrgId": 667,
+      "abbreviation": "Southern Utah",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "25a825bc-af1a-539e-987c-2ea3437b8ef9",
+      "externalId": "unit-talk:ncaab:ncaa:669",
+      "displayName": "Missouri State University",
+      "ncaaOrgId": 669,
+      "abbreviation": "Missouri St.",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "3807584f-618c-5613-8d2d-a7c3e5ec5927",
+      "externalId": "unit-talk:ncaab:ncaa:670",
+      "displayName": "Texas State University",
+      "ncaaOrgId": 670,
+      "abbreviation": "Texas St.",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "601c41d8-2ba6-5f8e-a5a0-d5e0123862cc",
+      "externalId": "unit-talk:ncaab:ncaa:671",
+      "displayName": "University of Louisiana at Lafayette",
+      "ncaaOrgId": 671,
+      "abbreviation": "Louisiana",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "3f1fd9d9-b26b-5845-ae2a-2a39135973f2",
+      "externalId": "unit-talk:ncaab:ncaa:674",
+      "displayName": "Stanford University",
+      "ncaaOrgId": 674,
+      "abbreviation": "Stanford",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "895e13cb-e8ba-5365-8a5a-c35913e5bc8a",
+      "externalId": "unit-talk:ncaab:ncaa:676",
+      "displayName": "Stephen F. Austin State University",
+      "ncaaOrgId": 676,
+      "abbreviation": "SFA",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "5553db62-f78b-502a-b0f1-e0bb9f5c52b2",
+      "externalId": "unit-talk:ncaab:ncaa:678",
+      "displayName": "Stetson University",
+      "ncaaOrgId": 678,
+      "abbreviation": "Stetson",
+      "institutionConference": "Atlantic Sun Conference"
+    },
+    {
+      "id": "fd746ceb-2849-5a58-b806-7af116a44e5e",
+      "externalId": "unit-talk:ncaab:ncaa:682",
+      "displayName": "Stonehill College",
+      "ncaaOrgId": 682,
+      "abbreviation": "Stonehill",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "8d2010e5-4fee-5160-8f45-c1f61fdff54d",
+      "externalId": "unit-talk:ncaab:ncaa:683",
+      "displayName": "Stony Brook University",
+      "ncaaOrgId": 683,
+      "abbreviation": "Stony Brook",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "ef60fe1b-237c-52db-8161-c44b87d54dea",
+      "externalId": "unit-talk:ncaab:ncaa:688",
+      "displayName": "Syracuse University",
+      "ncaaOrgId": 688,
+      "abbreviation": "Syracuse",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "0a53ed90-e5fd-5805-88d0-184d622dda82",
+      "externalId": "unit-talk:ncaab:ncaa:690",
+      "displayName": "Temple University",
+      "ncaaOrgId": 690,
+      "abbreviation": "Temple",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "7c8d13e8-cb05-5683-9c91-b2f2463d75a1",
+      "externalId": "unit-talk:ncaab:ncaa:691",
+      "displayName": "Tennessee State University",
+      "ncaaOrgId": 691,
+      "abbreviation": "Tennessee St.",
+      "institutionConference": "Ohio Valley Conference"
+    },
+    {
+      "id": "097cfae0-5874-58e1-ba14-f0e917785d08",
+      "externalId": "unit-talk:ncaab:ncaa:692",
+      "displayName": "Tennessee Technological University",
+      "ncaaOrgId": 692,
+      "abbreviation": "Tennessee Tech",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "06a7cfe6-e73c-5747-b89a-fe18695b36a2",
+      "externalId": "unit-talk:ncaab:ncaa:693",
+      "displayName": "University of Tennessee at Chattanooga",
+      "ncaaOrgId": 693,
+      "abbreviation": "Chattanooga",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "7f981c53-4f48-517a-9c09-d0c124655188",
+      "externalId": "unit-talk:ncaab:ncaa:694",
+      "displayName": "University of Tennessee, Knoxville",
+      "ncaaOrgId": 694,
+      "abbreviation": "Tennessee",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "b5c1e292-2e36-571e-95f8-30e2750676e6",
+      "externalId": "unit-talk:ncaab:ncaa:695",
+      "displayName": "University of Tennessee at Martin",
+      "ncaaOrgId": 695,
+      "abbreviation": "UT Martin",
+      "institutionConference": "Ohio Valley Conference"
+    },
+    {
+      "id": "32bcd886-bc17-5037-b68a-b4e754659508",
+      "externalId": "unit-talk:ncaab:ncaa:697",
+      "displayName": "Texas A&M University, College Station",
+      "ncaaOrgId": 697,
+      "abbreviation": "Texas A&M",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "baa4a201-39c2-5d90-94d3-2c2a8e230ab9",
+      "externalId": "unit-talk:ncaab:ncaa:698",
+      "displayName": "Texas Christian University",
+      "ncaaOrgId": 698,
+      "abbreviation": "TCU",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "2536f531-a109-565a-8c95-3d1f168d088b",
+      "externalId": "unit-talk:ncaab:ncaa:699",
+      "displayName": "Texas Southern University",
+      "ncaaOrgId": 699,
+      "abbreviation": "Texas Southern",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "33d5d78d-f34c-52d7-a701-38a6316900cb",
+      "externalId": "unit-talk:ncaab:ncaa:700",
+      "displayName": "Texas Tech University",
+      "ncaaOrgId": 700,
+      "abbreviation": "Texas Tech",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "c36256f3-9d12-58d1-9a08-f8d86c21a5da",
+      "externalId": "unit-talk:ncaab:ncaa:702",
+      "displayName": "University of Texas at Arlington",
+      "ncaaOrgId": 702,
+      "abbreviation": "UT Arlington",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "d7593b1e-0b7e-5c13-b635-5a05288ec309",
+      "externalId": "unit-talk:ncaab:ncaa:703",
+      "displayName": "University of Texas at Austin",
+      "ncaaOrgId": 703,
+      "abbreviation": "Texas",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "582229f9-50d7-53a4-94e4-112668897a91",
+      "externalId": "unit-talk:ncaab:ncaa:704",
+      "displayName": "University of Texas at El Paso",
+      "ncaaOrgId": 704,
+      "abbreviation": "UTEP",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "dfc60610-7017-5a2f-b302-37819d062990",
+      "externalId": "unit-talk:ncaab:ncaa:706",
+      "displayName": "University of Texas at San Antonio",
+      "ncaaOrgId": 706,
+      "abbreviation": "UTSA",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "464d32c0-d496-5d01-a778-b4ebe4573fc3",
+      "externalId": "unit-talk:ncaab:ncaa:709",
+      "displayName": "University of Toledo",
+      "ncaaOrgId": 709,
+      "abbreviation": "Toledo",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "670cb804-6c9b-5693-bc12-c7aa4039c49a",
+      "externalId": "unit-talk:ncaab:ncaa:711",
+      "displayName": "Towson University",
+      "ncaaOrgId": 711,
+      "abbreviation": "Towson",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "97372bbe-76dc-52c5-88e2-e3c06c880c8b",
+      "externalId": "unit-talk:ncaab:ncaa:716",
+      "displayName": "Troy University",
+      "ncaaOrgId": 716,
+      "abbreviation": "Troy",
+      "institutionConference": "Sun Belt Conference"
+    },
+    {
+      "id": "61379793-cc7c-5ec0-b894-c38904abf9ce",
+      "externalId": "unit-talk:ncaab:ncaa:718",
+      "displayName": "Tulane University",
+      "ncaaOrgId": 718,
+      "abbreviation": "Tulane",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "fe592765-132a-54cf-98c2-529a380a2396",
+      "externalId": "unit-talk:ncaab:ncaa:719",
+      "displayName": "The University of Tulsa",
+      "ncaaOrgId": 719,
+      "abbreviation": "Tulsa",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "3d49b9e9-6dd5-5586-a3ec-f4bfc89ac69c",
+      "externalId": "unit-talk:ncaab:ncaa:721",
+      "displayName": "U.S. Air Force Academy",
+      "ncaaOrgId": 721,
+      "abbreviation": "Air Force",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "b1656958-5d42-5f61-a2cd-3f9122fab4da",
+      "externalId": "unit-talk:ncaab:ncaa:725",
+      "displayName": "U.S. Military Academy",
+      "ncaaOrgId": 725,
+      "abbreviation": "Army West Point",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "12b4c0fe-a870-56a0-934f-970eb539734c",
+      "externalId": "unit-talk:ncaab:ncaa:726",
+      "displayName": "U.S. Naval Academy",
+      "ncaaOrgId": 726,
+      "abbreviation": "Navy",
+      "institutionConference": "Patriot League"
+    },
+    {
+      "id": "d4dd1f3b-0498-5cca-8b53-35326603f30c",
+      "externalId": "unit-talk:ncaab:ncaa:731",
+      "displayName": "Utah State University",
+      "ncaaOrgId": 731,
+      "abbreviation": "Utah St.",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "9c4e248f-3789-5034-baeb-285ab0c586b4",
+      "externalId": "unit-talk:ncaab:ncaa:732",
+      "displayName": "University of Utah",
+      "ncaaOrgId": 732,
+      "abbreviation": "Utah",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "45594e42-6b4f-5623-81ad-6ef71ec4303c",
+      "externalId": "unit-talk:ncaab:ncaa:735",
+      "displayName": "Valparaiso University",
+      "ncaaOrgId": 735,
+      "abbreviation": "Valparaiso",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "c8df3770-7ef6-5a22-8e72-86f844cb553a",
+      "externalId": "unit-talk:ncaab:ncaa:736",
+      "displayName": "Vanderbilt University",
+      "ncaaOrgId": 736,
+      "abbreviation": "Vanderbilt",
+      "institutionConference": "Southeastern Conference"
+    },
+    {
+      "id": "b0a7b6bd-f935-5019-9bfd-e248704513e6",
+      "externalId": "unit-talk:ncaab:ncaa:738",
+      "displayName": "University of Vermont",
+      "ncaaOrgId": 738,
+      "abbreviation": "Vermont",
+      "institutionConference": "America East Conference"
+    },
+    {
+      "id": "a4fc58ce-05c8-5ade-94ea-3f39b166c526",
+      "externalId": "unit-talk:ncaab:ncaa:739",
+      "displayName": "Villanova University",
+      "ncaaOrgId": 739,
+      "abbreviation": "Villanova",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "1c4194c5-4945-5a48-be1e-cd71a38a59dd",
+      "externalId": "unit-talk:ncaab:ncaa:740",
+      "displayName": "Virginia Commonwealth University",
+      "ncaaOrgId": 740,
+      "abbreviation": "VCU",
+      "institutionConference": "Atlantic 10 Conference"
+    },
+    {
+      "id": "204c0073-dade-59fa-a613-d4ab8c3fa6ec",
+      "externalId": "unit-talk:ncaab:ncaa:741",
+      "displayName": "Virginia Military Institute",
+      "ncaaOrgId": 741,
+      "abbreviation": "VMI",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "d65e1dde-28a1-54d3-941b-b8256e0489f4",
+      "externalId": "unit-talk:ncaab:ncaa:742",
+      "displayName": "Virginia Polytechnic Institute and State University",
+      "ncaaOrgId": 742,
+      "abbreviation": "Virginia Tech",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "f1f6a3fe-92bc-5a15-923b-c126dd240257",
+      "externalId": "unit-talk:ncaab:ncaa:746",
+      "displayName": "University of Virginia",
+      "ncaaOrgId": 746,
+      "abbreviation": "Virginia",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "47f55e14-7e3b-5576-b939-14b5e01e1beb",
+      "externalId": "unit-talk:ncaab:ncaa:748",
+      "displayName": "Wagner College",
+      "ncaaOrgId": 748,
+      "abbreviation": "Wagner",
+      "institutionConference": "Northeast Conference"
+    },
+    {
+      "id": "937736f9-4187-50b7-926c-0e77b36493eb",
+      "externalId": "unit-talk:ncaab:ncaa:749",
+      "displayName": "Wake Forest University",
+      "ncaaOrgId": 749,
+      "abbreviation": "Wake Forest",
+      "institutionConference": "Atlantic Coast Conference"
+    },
+    {
+      "id": "805ed8b6-53dd-5f9d-a318-ef2e119c9961",
+      "externalId": "unit-talk:ncaab:ncaa:754",
+      "displayName": "Washington State University",
+      "ncaaOrgId": 754,
+      "abbreviation": "Washington St.",
+      "institutionConference": "Pac-12 Conference"
+    },
+    {
+      "id": "ac672649-de23-5023-a9fd-f5ff5319f067",
+      "externalId": "unit-talk:ncaab:ncaa:756",
+      "displayName": "University of Washington",
+      "ncaaOrgId": 756,
+      "abbreviation": "Washington",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "f6abdc0b-79a7-5bb7-b550-d66a4508ac9b",
+      "externalId": "unit-talk:ncaab:ncaa:758",
+      "displayName": "Weber State University",
+      "ncaaOrgId": 758,
+      "abbreviation": "Weber St.",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "4a534237-54d7-5951-9058-73967fa9c856",
+      "externalId": "unit-talk:ncaab:ncaa:766",
+      "displayName": "University of West Georgia",
+      "ncaaOrgId": 766,
+      "abbreviation": "West Ga.",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "0a767f81-05a3-5c16-a10c-73d1e48a6cc6",
+      "externalId": "unit-talk:ncaab:ncaa:768",
+      "displayName": "West Virginia University",
+      "ncaaOrgId": 768,
+      "abbreviation": "West Virginia",
+      "institutionConference": "Big 12 Conference"
+    },
+    {
+      "id": "0c46dc39-84bd-5154-8469-5e6b573bef85",
+      "externalId": "unit-talk:ncaab:ncaa:769",
+      "displayName": "Western Carolina University",
+      "ncaaOrgId": 769,
+      "abbreviation": "Western Caro.",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "c943dbe2-3904-5c17-9d35-4631b5ad0c5d",
+      "externalId": "unit-talk:ncaab:ncaa:771",
+      "displayName": "Western Illinois University",
+      "ncaaOrgId": 771,
+      "abbreviation": "Western Ill.",
+      "institutionConference": "Ohio Valley Conference"
+    },
+    {
+      "id": "8cbd137a-1763-5f6f-a77e-564a3c6672aa",
+      "externalId": "unit-talk:ncaab:ncaa:772",
+      "displayName": "Western Kentucky University",
+      "ncaaOrgId": 772,
+      "abbreviation": "Western Ky.",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "ce621813-efc7-5775-9980-aa008bce6af4",
+      "externalId": "unit-talk:ncaab:ncaa:774",
+      "displayName": "Western Michigan University",
+      "ncaaOrgId": 774,
+      "abbreviation": "Western Mich.",
+      "institutionConference": "Mid-American Conference"
+    },
+    {
+      "id": "de5403a0-210f-5f5e-9df4-05c3159aeed7",
+      "externalId": "unit-talk:ncaab:ncaa:782",
+      "displayName": "Wichita State University",
+      "ncaaOrgId": 782,
+      "abbreviation": "Wichita State",
+      "institutionConference": "American Conference"
+    },
+    {
+      "id": "a307f5f9-2b04-564a-9105-5124fc7dad8c",
+      "externalId": "unit-talk:ncaab:ncaa:786",
+      "displayName": "William & Mary",
+      "ncaaOrgId": 786,
+      "abbreviation": "William & Mary",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "0e957685-fb1d-5c7f-914c-f98dfc70912d",
+      "externalId": "unit-talk:ncaab:ncaa:792",
+      "displayName": "Winthrop University",
+      "ncaaOrgId": 792,
+      "abbreviation": "Winthrop",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "b234de59-3399-5410-a35d-290cade46fed",
+      "externalId": "unit-talk:ncaab:ncaa:794",
+      "displayName": "University of Wisconsin-Green Bay",
+      "ncaaOrgId": 794,
+      "abbreviation": "Green Bay",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "0a0ab9ad-969f-5a95-a329-8610c2d4d75a",
+      "externalId": "unit-talk:ncaab:ncaa:796",
+      "displayName": "University of Wisconsin-Madison",
+      "ncaaOrgId": 796,
+      "abbreviation": "Wisconsin",
+      "institutionConference": "Big Ten Conference"
+    },
+    {
+      "id": "d01b6ecb-16e5-5440-a185-f97d2dcd2b58",
+      "externalId": "unit-talk:ncaab:ncaa:797",
+      "displayName": "University of Wisconsin-Milwaukee",
+      "ncaaOrgId": 797,
+      "abbreviation": "Milwaukee",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "61c775d1-d123-5bf8-9887-039ce11be6f7",
+      "externalId": "unit-talk:ncaab:ncaa:810",
+      "displayName": "Wright State University",
+      "ncaaOrgId": 810,
+      "abbreviation": "Wright State",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "a46faa49-68ad-5330-bd77-2d3be654485f",
+      "externalId": "unit-talk:ncaab:ncaa:811",
+      "displayName": "University of Wyoming",
+      "ncaaOrgId": 811,
+      "abbreviation": "Wyoming",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "5f4548d5-4f81-5867-9006-e4041960b68e",
+      "externalId": "unit-talk:ncaab:ncaa:812",
+      "displayName": "Xavier University",
+      "ncaaOrgId": 812,
+      "abbreviation": "Xavier",
+      "institutionConference": "BIG EAST Conference"
+    },
+    {
+      "id": "533e873c-d8a5-5523-a926-5cd912a0d307",
+      "externalId": "unit-talk:ncaab:ncaa:813",
+      "displayName": "Yale University",
+      "ncaaOrgId": 813,
+      "abbreviation": "Yale",
+      "institutionConference": "The Ivy League"
+    },
+    {
+      "id": "d29ee1cd-b1bf-57ba-bf73-dc80225fc651",
+      "externalId": "unit-talk:ncaab:ncaa:817",
+      "displayName": "Youngstown State University",
+      "ncaaOrgId": 817,
+      "abbreviation": "Youngstown St.",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "16e634e1-9e5e-5528-93cf-4122a37408ff",
+      "externalId": "unit-talk:ncaab:ncaa:1004",
+      "displayName": "University of Central Arkansas",
+      "ncaaOrgId": 1004,
+      "abbreviation": "Central Ark.",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "84f33b71-2a6e-55dd-be8d-33482f2a2571",
+      "externalId": "unit-talk:ncaab:ncaa:1014",
+      "displayName": "College of Charleston (South Carolina)",
+      "ncaaOrgId": 1014,
+      "abbreviation": "Charleston",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "8d7b93fd-1b78-5f89-8161-54280dda1932",
+      "externalId": "unit-talk:ncaab:ncaa:1068",
+      "displayName": "Elon University",
+      "ncaaOrgId": 1068,
+      "abbreviation": "Elon",
+      "institutionConference": "Coastal Athletic Association"
+    },
+    {
+      "id": "3ae2e2c4-65a7-5fce-b1d5-059f93ddbb86",
+      "externalId": "unit-talk:ncaab:ncaa:1092",
+      "displayName": "Gardner-Webb University",
+      "ncaaOrgId": 1092,
+      "abbreviation": "Gardner-Webb",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "65aab74f-cfcc-531e-baec-68ba5fa8c2e0",
+      "externalId": "unit-talk:ncaab:ncaa:1104",
+      "displayName": "Grand Canyon University",
+      "ncaaOrgId": 1104,
+      "abbreviation": "Grand Canyon",
+      "institutionConference": "Mountain West Conference"
+    },
+    {
+      "id": "4f9e44d5-b09c-5428-8736-7961ec474006",
+      "externalId": "unit-talk:ncaab:ncaa:1157",
+      "displayName": "Kennesaw State University",
+      "ncaaOrgId": 1157,
+      "abbreviation": "Kennesaw St.",
+      "institutionConference": "Conference USA"
+    },
+    {
+      "id": "088e3dbf-3f82-5e03-a652-63e05c094f34",
+      "externalId": "unit-talk:ncaab:ncaa:1320",
+      "displayName": "Presbyterian College",
+      "ncaaOrgId": 1320,
+      "abbreviation": "Presbyterian",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "6c2e64b1-f5b1-58be-91c1-7f387da1012e",
+      "externalId": "unit-talk:ncaab:ncaa:1356",
+      "displayName": "Seattle University",
+      "ncaaOrgId": 1356,
+      "abbreviation": "Seattle U",
+      "institutionConference": "West Coast Conference"
+    },
+    {
+      "id": "c05f3c21-b668-5eed-a64b-f944f6b16da7",
+      "externalId": "unit-talk:ncaab:ncaa:1395",
+      "displayName": "Tarleton State University",
+      "ncaaOrgId": 1395,
+      "abbreviation": "Tarleton St.",
+      "institutionConference": "United Athletic Conference"
+    },
+    {
+      "id": "131e7c4b-03a2-5c48-8a76-7e075c35d8a1",
+      "externalId": "unit-talk:ncaab:ncaa:2678",
+      "displayName": "University of Arkansas, Pine Bluff",
+      "ncaaOrgId": 2678,
+      "abbreviation": "Ark.-Pine Bluff",
+      "institutionConference": "Southwestern Athletic Conf."
+    },
+    {
+      "id": "a1a89807-5d09-5c25-bf84-b9f946e0c154",
+      "externalId": "unit-talk:ncaab:ncaa:2699",
+      "displayName": "Indiana University Indianapolis",
+      "ncaaOrgId": 2699,
+      "abbreviation": "IU Indy",
+      "institutionConference": "Horizon League"
+    },
+    {
+      "id": "e98a33ee-5b54-525d-8f6d-cec29d9c1ff0",
+      "externalId": "unit-talk:ncaab:ncaa:2707",
+      "displayName": "University of Missouri-Kansas City",
+      "ncaaOrgId": 2707,
+      "abbreviation": "Kansas City",
+      "institutionConference": "The Summit League"
+    },
+    {
+      "id": "d2421232-b4c9-5d90-9935-207095fc6e77",
+      "externalId": "unit-talk:ncaab:ncaa:2711",
+      "displayName": "University of North Florida",
+      "ncaaOrgId": 2711,
+      "abbreviation": "North Florida",
+      "institutionConference": "Atlantic Sun Conference"
+    },
+    {
+      "id": "7b5f693c-569f-5901-88f1-247019900875",
+      "externalId": "unit-talk:ncaab:ncaa:2743",
+      "displayName": "University of the Incarnate Word",
+      "ncaaOrgId": 2743,
+      "abbreviation": "UIW",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "dad952c5-09b2-582c-857a-f2229e16ef31",
+      "externalId": "unit-talk:ncaab:ncaa:2915",
+      "displayName": "Wofford College",
+      "ncaaOrgId": 2915,
+      "abbreviation": "Wofford",
+      "institutionConference": "Southern Conference"
+    },
+    {
+      "id": "afe7ed25-c4d0-5c84-82c7-2922e480c72c",
+      "externalId": "unit-talk:ncaab:ncaa:10411",
+      "displayName": "University of South Carolina Upstate",
+      "ncaaOrgId": 10411,
+      "abbreviation": "USC Upstate",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "ea67640b-c79a-57cb-9d93-88520ffa4f90",
+      "externalId": "unit-talk:ncaab:ncaa:11504",
+      "displayName": "Queens University of Charlotte",
+      "ncaaOrgId": 11504,
+      "abbreviation": "Queens (NC)",
+      "institutionConference": "Atlantic Sun Conference"
+    },
+    {
+      "id": "492e7850-e7ee-5f8c-b087-a8d55eeb1cab",
+      "externalId": "unit-talk:ncaab:ncaa:11740",
+      "displayName": "University of West Florida",
+      "ncaaOrgId": 11740,
+      "abbreviation": "West Florida",
+      "institutionConference": "Atlantic Sun Conference"
+    },
+    {
+      "id": "a82e57ec-d07b-5d9a-9ce7-c158be020a0c",
+      "externalId": "unit-talk:ncaab:ncaa:14927",
+      "displayName": "Belmont University",
+      "ncaaOrgId": 14927,
+      "abbreviation": "Belmont",
+      "institutionConference": "Missouri Valley Conference"
+    },
+    {
+      "id": "ccb22d31-ced7-553c-a63a-31e89b0fbf8c",
+      "externalId": "unit-talk:ncaab:ncaa:19651",
+      "displayName": "High Point University",
+      "ncaaOrgId": 19651,
+      "abbreviation": "High Point",
+      "institutionConference": "Big South Conference"
+    },
+    {
+      "id": "a9ecbac3-2b82-531a-a555-70f0c85ccb5f",
+      "externalId": "unit-talk:ncaab:ncaa:26172",
+      "displayName": "Texas A&M University-Corpus Christi",
+      "ncaaOrgId": 26172,
+      "abbreviation": "A&M-Corpus Christi",
+      "institutionConference": "Southland Conference"
+    },
+    {
+      "id": "8b983c24-c71f-52db-a2a9-5197d9012f33",
+      "externalId": "unit-talk:ncaab:ncaa:28600",
+      "displayName": "Lipscomb University",
+      "ncaaOrgId": 28600,
+      "abbreviation": "Lipscomb",
+      "institutionConference": "Atlantic Sun Conference"
+    },
+    {
+      "id": "71de9f49-4134-5063-ba13-dd67ee177446",
+      "externalId": "unit-talk:ncaab:ncaa:28755",
+      "displayName": "Florida Gulf Coast University",
+      "ncaaOrgId": 28755,
+      "abbreviation": "FGCU",
+      "institutionConference": "Atlantic Sun Conference"
+    },
+    {
+      "id": "fb215e6a-c46c-5bea-a41c-b8c5e01f6d3c",
+      "externalId": "unit-talk:ncaab:ncaa:30024",
+      "displayName": "Utah Valley University",
+      "ncaaOrgId": 30024,
+      "abbreviation": "Utah Valley",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "02465c44-a271-5969-8d59-d17e360e7c68",
+      "externalId": "unit-talk:ncaab:ncaa:30095",
+      "displayName": "Utah Tech University",
+      "ncaaOrgId": 30095,
+      "abbreviation": "Utah Tech",
+      "institutionConference": "Big Sky Conference"
+    },
+    {
+      "id": "5a86a465-4a26-5c7a-8e5a-39992d1d7953",
+      "externalId": "unit-talk:ncaab:ncaa:30135",
+      "displayName": "California Baptist University",
+      "ncaaOrgId": 30135,
+      "abbreviation": "Cal Baptist",
+      "institutionConference": "Big West Conference"
+    },
+    {
+      "id": "5bb5a362-b265-57b1-958b-3bdb0dce9108",
+      "externalId": "unit-talk:ncaab:ncaa:30136",
+      "displayName": "Lindenwood University",
+      "ncaaOrgId": 30136,
+      "abbreviation": "Lindenwood",
+      "institutionConference": "Ohio Valley Conference"
+    }
+  ]
+}

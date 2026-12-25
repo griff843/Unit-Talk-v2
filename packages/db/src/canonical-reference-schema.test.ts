@@ -1222,6 +1222,89 @@ test('the NCAAF catalog migration is participants-only, additive, and conflict-r
   assert.doesNotMatch(rollback, /\b(?:CREATE|ALTER)\s+TABLE\b/i);
 });
 
+type NcaabRoster = Pick<NcaafRoster, 'season' | 'academicYear' | 'sources'> & {
+  participants: Array<Omit<NcaafRosterRow, 'subdivision'>>;
+};
+
+const ncaabRoster = JSON.parse(
+  readFileSync(
+    new URL('./ncaab-participant-roster.json', import.meta.url),
+    'utf8',
+  ),
+) as NcaabRoster;
+
+test('the frozen 2026-27 Division I basketball roster is the NCAA list, with unique schools', () => {
+  assert.equal(ncaabRoster.season, 2027);
+  assert.equal(ncaabRoster.academicYear, 2027);
+  assert.equal(ncaabRoster.sources.length, 1);
+  assert.equal(ncaabRoster.sources[0]?.count, 365);
+  assert.match(
+    ncaabRoster.sources[0]?.url ?? '',
+    /^https:\/\/web3\.ncaa\.org\/directory\/api\/.*sportCode=MBB/,
+  );
+  assert.equal(ncaabRoster.participants.length, 365);
+  for (const key of [
+    'id',
+    'externalId',
+    'displayName',
+    'abbreviation',
+  ] as const) {
+    const values = ncaabRoster.participants.map((row) =>
+      row[key].trim().toLowerCase(),
+    );
+    assert.ok(values.every((value) => value.length > 1));
+    assert.equal(new Set(values).size, 365, `duplicate ${key}`);
+  }
+  for (const row of ncaabRoster.participants) {
+    assert.equal(row.externalId, `unit-talk:ncaab:ncaa:${row.ncaaOrgId}`);
+    assert.ok(row.institutionConference.length > 0);
+  }
+});
+
+test('a school in both college sports keeps one NCAA name and search name', () => {
+  const basketball = new Map(
+    ncaabRoster.participants.map((row) => [row.ncaaOrgId, row]),
+  );
+  for (const row of ncaafRoster.participants) {
+    const same = basketball.get(row.ncaaOrgId);
+    assert.equal(same?.displayName, row.displayName);
+    assert.equal(same?.abbreviation, row.abbreviation);
+    assert.notEqual(same?.id, row.id);
+  }
+});
+
+test('the NCAAB catalog migration carries the frozen roster and is participants-only', () => {
+  const migration = readFileSync(
+    new URL(
+      '../../../supabase/migrations/20261225160000_ncaab_participant_catalog.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const rollback = readFileSync(
+    new URL(
+      '../../../db/migrations-rollback/20261225160000_ncaab_participant_catalog.down.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const catalog: unknown = JSON.parse(
+    /\$catalog\$(\[.*\])\$catalog\$/.exec(migration)?.[1] ?? 'null',
+  );
+  assert.deepEqual(catalog, ncaabRoster.participants);
+  assert.deepEqual(
+    [...migration.matchAll(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+(\S+)/g)].map(
+      (match) => match[1],
+    ),
+    ['public.participants'],
+  );
+  assert.doesNotMatch(migration, /ON\s+CONFLICT|NCAAF|UTV2-1971/i);
+  assert.match(migration, /'seedIssue', 'WORK-2026122594'/);
+  assert.match(rollback, /metadata->>'seedIssue' = 'WORK-2026122594'/);
+  assert.match(rollback, /rollback refused: seeded participant is referenced/);
+  assert.doesNotMatch(rollback, /UTV2-1971/);
+});
+
 const wnbaFranchises = [
   ['atlanta-dream', 'Atlanta Dream'],
   ['chicago-sky', 'Chicago Sky'],
@@ -1823,9 +1906,15 @@ test(
 // matches nothing. `beforeWrite` lets another writer finish between a read and a write.
 // ---------------------------------------------------------------------------
 
-type StoredParticipant = Record<string, unknown> & { id: string; external_id: string; xmin: string };
+type StoredParticipant = Record<string, unknown> & {
+  id: string;
+  external_id: string;
+  xmin: string;
+};
 
-function participantTable(seed: Array<{ id: string; metadata: Record<string, unknown> }>) {
+function participantTable(
+  seed: Array<{ id: string; metadata: Record<string, unknown> }>,
+) {
   let version = 100;
   const rows: StoredParticipant[] = seed.map((row) => ({
     ...row,
@@ -1838,14 +1927,19 @@ function participantTable(seed: Array<{ id: string; metadata: Record<string, unk
   }));
   const state = { rows, writes: 0, beforeWrite: null as null | (() => void) };
   const write = (row: StoredParticipant, values: Record<string, unknown>) =>
-    Object.assign(row, structuredClone(values), { xmin: String((version += 1)) });
+    Object.assign(row, structuredClone(values), {
+      xmin: String((version += 1)),
+    });
 
   function from() {
     const filters: Array<(row: StoredParticipant) => boolean> = [];
     let columns = '*';
-    let run = (): StoredParticipant[] => rows.filter((row) => filters.every((keep) => keep(row)));
+    let run = (): StoredParticipant[] =>
+      rows.filter((row) => filters.every((keep) => keep(row)));
     const reply = () => ({
-      data: run().map(({ xmin, ...row }) => structuredClone(columns.includes('xmin') ? { ...row, xmin } : row)),
+      data: run().map(({ xmin, ...row }) =>
+        structuredClone(columns.includes('xmin') ? { ...row, xmin } : row),
+      ),
       error: null,
     });
     const intervene = () => {
@@ -1855,22 +1949,38 @@ function participantTable(seed: Array<{ id: string; metadata: Record<string, unk
     };
     const builder: Record<string, unknown> = {
       select: (value = '*') => ((columns = value), builder),
-      eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), builder),
-      in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), builder),
+      eq: (column: string, value: unknown) => (
+        filters.push((row) => row[column] === value),
+        builder
+      ),
+      in: (column: string, values: unknown[]) => (
+        filters.push((row) => values.includes(row[column])),
+        builder
+      ),
       update: (values: Record<string, unknown>) => {
         const matching = run;
         run = () => {
           intervene();
-          return matching().map((row) => ((state.writes += 1), write(row, values)));
+          return matching().map(
+            (row) => ((state.writes += 1), write(row, values)),
+          );
         };
         return builder;
       },
-      upsert: (values: Array<Record<string, unknown>>, options: { ignoreDuplicates?: boolean }) => {
-        assert.equal(options.ignoreDuplicates, true, 'a bulk write must never replace a stored row');
+      upsert: (
+        values: Array<Record<string, unknown>>,
+        options: { ignoreDuplicates?: boolean },
+      ) => {
+        assert.equal(
+          options.ignoreDuplicates,
+          true,
+          'a bulk write must never replace a stored row',
+        );
         run = () => {
           intervene();
           return values.flatMap((value) => {
-            if (rows.some((row) => row.external_id === value['external_id'])) return [];
+            if (rows.some((row) => row.external_id === value['external_id']))
+              return [];
             const row = write({ id: randomUUID() } as StoredParticipant, value);
             rows.push(row);
             state.writes += 1;
@@ -1880,7 +1990,8 @@ function participantTable(seed: Array<{ id: string; metadata: Record<string, unk
         return builder;
       },
       maybeSingle: async () => ({ data: reply().data[0] ?? null, error: null }),
-      then: (resolve: (value: unknown) => unknown) => Promise.resolve().then(reply).then(resolve),
+      then: (resolve: (value: unknown) => unknown) =>
+        Promise.resolve().then(reply).then(resolve),
     };
     return builder;
   }
@@ -1906,20 +2017,40 @@ const rosterInput = (id: string, metadata: Record<string, unknown>) => ({
 const OUT = { status: 'out', lastUpdatedAt: '2026-12-24T18:00:00Z' };
 
 test('WORK-2026122402: a transfer and an injury report that overlap both survive, in either order', async () => {
-  const stored = { team_external_id: 'A', headshot_url: 'h', availability: { status: 'questionable' } };
-  const expected = { team_external_id: 'B', headshot_url: 'h', availability: OUT };
+  const stored = {
+    team_external_id: 'A',
+    headshot_url: 'h',
+    availability: { status: 'questionable' },
+  };
+  const expected = {
+    team_external_id: 'B',
+    headshot_url: 'h',
+    availability: OUT,
+  };
 
   const rosterLast = participantTable([{ id: 'p1', metadata: stored }]);
-  rosterLast.state.beforeWrite = () => rosterLast.otherWriter('p1', { availability: OUT });
-  const [moved] = await rosterLast.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'B' })]);
-  assert.deepEqual(rosterLast.state.rows[0]!['metadata'], expected, 'roster saved last');
+  rosterLast.state.beforeWrite = () =>
+    rosterLast.otherWriter('p1', { availability: OUT });
+  const [moved] = await rosterLast.repository.upsertManyByExternalId([
+    rosterInput('p1', { team_external_id: 'B' }),
+  ]);
+  assert.deepEqual(
+    rosterLast.state.rows[0]!['metadata'],
+    expected,
+    'roster saved last',
+  );
   assert.deepEqual(moved!.metadata, expected);
   assert.equal(moved!.id, 'p1');
 
   const injuryLast = participantTable([{ id: 'p1', metadata: stored }]);
-  injuryLast.state.beforeWrite = () => injuryLast.otherWriter('p1', { team_external_id: 'B' });
+  injuryLast.state.beforeWrite = () =>
+    injuryLast.otherWriter('p1', { team_external_id: 'B' });
   await injuryLast.repository.updateMetadata('p1', { availability: OUT });
-  assert.deepEqual(injuryLast.state.rows[0]!['metadata'], expected, 'injury report saved last');
+  assert.deepEqual(
+    injuryLast.state.rows[0]!['metadata'],
+    expected,
+    'injury report saved last',
+  );
 });
 
 test('WORK-2026122402: only changed rows are written, and results keep the order sent', async () => {
@@ -1933,8 +2064,14 @@ test('WORK-2026122402: only changed rows are written, and results keep the order
     rosterInput('p1', { team_external_id: 'A' }),
   ];
   const first = await table.repository.upsertManyByExternalId(inputs);
-  assert.deepEqual(first.map((row) => row.external_id), ['ext-new', 'ext-p2', 'ext-p1']);
-  assert.ok(first.every((row) => !('xmin' in row)), 'the version is not part of the returned row');
+  assert.deepEqual(
+    first.map((row) => row.external_id),
+    ['ext-new', 'ext-p2', 'ext-p1'],
+  );
+  assert.ok(
+    first.every((row) => !('xmin' in row)),
+    'the version is not part of the returned row',
+  );
   assert.equal(table.state.writes, 2, 'one new row and one transfer');
 
   const again = await table.repository.upsertManyByExternalId(inputs);
@@ -1946,17 +2083,22 @@ test('WORK-2026122402: a player another writer creates first is merged, not repl
   const table = participantTable([]);
   table.state.beforeWrite = () => {
     table.state.rows.push({
-      ...participantTable([{ id: 'p1', metadata: { availability: OUT } }]).state.rows[0]!,
+      ...participantTable([{ id: 'p1', metadata: { availability: OUT } }]).state
+        .rows[0]!,
     });
   };
-  const [row] = await table.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'A' })]);
+  const [row] = await table.repository.upsertManyByExternalId([
+    rosterInput('p1', { team_external_id: 'A' }),
+  ]);
   assert.equal(row!.id, 'p1');
   assert.deepEqual(row!.metadata, { availability: OUT, team_external_id: 'A' });
   assert.equal(table.state.rows.length, 1);
 });
 
 test('WORK-2026122402: a row that never stops changing is reported, never overwritten', async () => {
-  const table = participantTable([{ id: 'p1', metadata: { team_external_id: 'A' } }]);
+  const table = participantTable([
+    { id: 'p1', metadata: { team_external_id: 'A' } },
+  ]);
   let count = 0;
   const keepChanging = () => {
     table.otherWriter('p1', { availability: { count: (count += 1) } });
@@ -1964,9 +2106,14 @@ test('WORK-2026122402: a row that never stops changing is reported, never overwr
   };
   table.state.beforeWrite = keepChanging;
   await assert.rejects(
-    table.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'B' })]),
+    table.repository.upsertManyByExternalId([
+      rosterInput('p1', { team_external_id: 'B' }),
+    ]),
     /0 of 1 rows returned after 5 attempts/,
   );
-  await assert.rejects(table.repository.updateMetadata('p1', { headshot_url: 'h' }), /kept changing/);
+  await assert.rejects(
+    table.repository.updateMetadata('p1', { headshot_url: 'h' }),
+    /kept changing/,
+  );
   assert.equal(table.state.writes, 0);
 });

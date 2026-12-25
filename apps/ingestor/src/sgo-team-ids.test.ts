@@ -5,7 +5,7 @@ import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 import { ingestLeague, type IngestLeagueOptions } from './ingest-league.js';
 import { parseConfiguredLeagues, runIngestorCycles } from './ingestor-runner.js';
 import { isMissingTeamIds } from './sgo-leagues.js';
-import { SGO_TEAM_IDS } from './sgo-team-ids.js';
+import { SGO_TEAM_IDS, type SgoTeamIds } from './sgo-team-ids.js';
 
 // WORK-2026122592. The team ids are SGO's own, read from `/teams` on 2026-12-25. The players and
 // game payloads are made up in the documented shape.
@@ -33,8 +33,6 @@ type Game = (typeof GAMES)[number];
 
 const PLAYER = 'SAMPLE_PLAYER_1';
 const teamIdsFor = ({ league, home, away }: Game) => ({ [league]: { [home[0]]: home[1], [away[0]]: away[1] } });
-// The shipped list where there is one. NCAAB has none until our catalog has its teams.
-const listedTeamIds = (game: Game) => (isMissingTeamIds(game.league) ? teamIdsFor(game) : undefined);
 
 function feedEvent({ league, home, away, prop }: Game, finished: boolean) {
   const [stat] = prop;
@@ -100,7 +98,7 @@ async function cycle(game: Game, teamIds?: IngestLeagueOptions['teamIds']) {
 
 for (const game of GAMES) {
   test(`WORK-2026122592: a ${game.league} game is saved with our teams, its prices and its results`, async () => {
-    const { repositories, event, catalog, links, results, player } = await cycle(game, listedTeamIds(game));
+    const { repositories, event, catalog, links, results, player } = await cycle(game);
     assert.equal(event.sport_id, game.league);
     assert.deepEqual(links.sort(), [['away', game.away[1]], ['home', game.home[1]]]);
     // Smart Form finds a player's team by this exact value.
@@ -140,7 +138,16 @@ test('WORK-2026122592: a league without team ids is refused, and the default lea
   for (const { league } of GAMES) {
     assert.equal(isMissingTeamIds(league, {}), true);
     assert.equal(isMissingTeamIds(league, { [league]: { SOME_TEAM: 'unit-talk:some-team' } }), false);
-    if (isMissingTeamIds(league)) await assert.rejects(run(league), new RegExp(`${league} has no team ids yet`));
+    assert.equal(isMissingTeamIds(league), false);
+    // Empty the shipped list for one run, to prove the collector itself stops.
+    const shipped = SGO_TEAM_IDS as Record<string, SgoTeamIds[string]>;
+    const ids = shipped[league]!;
+    shipped[league] = {};
+    try {
+      await assert.rejects(run(league), new RegExp(`${league} has no team ids yet`));
+    } finally {
+      shipped[league] = ids;
+    }
   }
   assert.equal(isMissingTeamIds('NBA', {}), false);
   assert.equal(isMissingTeamIds('UFC', {}), false);
@@ -148,11 +155,14 @@ test('WORK-2026122592: a league without team ids is refused, and the default lea
 
 test('WORK-2026122592: every listed team id points at one seeded team of its own league', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const roster = (league: string) =>
+    read(`../../../packages/db/src/${league}-participant-roster.json`).replaceAll('": "', '":"');
   const seeded: Record<string, string> = {
     WNBA: read('../../../supabase/migrations/20261010170100_wnba_participant_catalog.sql'),
-    NCAAF: read('../../../packages/db/src/ncaaf-participant-roster.json').replaceAll('": "', '":"'),
+    NCAAF: roster('ncaaf'),
+    NCAAB: roster('ncaab'),
   };
-  assert.deepEqual(Object.values(SGO_TEAM_IDS).map((ids) => Object.keys(ids).length), [15, 262, 0]);
+  assert.deepEqual(Object.values(SGO_TEAM_IDS).map((ids) => Object.keys(ids).length), [15, 262, 365]);
   for (const [league, byFeedId] of Object.entries(SGO_TEAM_IDS)) {
     assert.ok(Object.keys(byFeedId).every((id) => id.endsWith(`_${league}`)));
     const catalogIds = Object.values(byFeedId);
