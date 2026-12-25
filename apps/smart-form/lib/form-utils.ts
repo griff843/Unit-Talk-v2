@@ -46,6 +46,8 @@ export interface SubmissionContext {
   leagueId?: string | null;
   teamId?: string | null;
   playerId?: string | null;
+  /** The picked side is a person: `values.team` and `teamId` are saved as the player. */
+  pickedSideIsPlayer?: boolean;
   canonicalMarketTypeId?: string | null;
   sportsbookId?: string | null;
   manualOverrideFields?: string[];
@@ -336,6 +338,7 @@ export function buildSubmissionPayload(
         : []),
     ]),
   ];
+  const playerId = (context.pickedSideIsPlayer ? context.teamId : context.playerId) ?? null;
   return {
     source: 'smart-form',
     submittedBy: values.capper,
@@ -354,13 +357,13 @@ export function buildSubmissionPayload(
       capper: values.capper,
       sportsbook: values.sportsbook,
       sportsbookId: context.sportsbookId ?? null,
-      player: values.playerName,
-      playerId: context.playerId ?? null,
-      participantId: context.playerId ?? null,
+      player: context.pickedSideIsPlayer ? values.team : values.playerName,
+      playerId,
+      participantId: playerId,
       statType: values.statType,
       overUnder: values.direction,
-      team: values.team,
-      teamId: context.teamId ?? null,
+      team: context.pickedSideIsPlayer ? undefined : values.team,
+      teamId: context.pickedSideIsPlayer ? null : (context.teamId ?? null),
       eventName: values.eventName,
       eventId: context.eventId ?? null,
       leagueId: context.leagueId ?? null,
@@ -627,6 +630,29 @@ export function isTeamSportId(sportId: string | null | undefined): boolean {
   return CLIENT_TEAM_SPORT_IDS.has((sportId ?? '').trim().toUpperCase());
 }
 
+/** Mirror of `ONE_PERSON_SIDE_SPORTS` in the same server file, pinned by the same kind of test. */
+export const CLIENT_ONE_PERSON_SIDE_SPORT_IDS: ReadonlySet<string> = new Set(['MMA']);
+
+export function hasOnePersonSides(sportId: string | null | undefined): boolean {
+  return CLIENT_ONE_PERSON_SIDE_SPORT_IDS.has((sportId ?? '').trim().toUpperCase());
+}
+
+/**
+ * The form keeps the picked side as `team` in every sport. In a fight the sides are people, so
+ * the resolution names them as players and carries no team.
+ */
+export function withPlayerSides(resolution: CanonicalParticipantResolution): CanonicalParticipantResolution {
+  const asPlayer = (side: CanonicalParticipantResolution['away']) =>
+    side ? { ...side, participantType: 'player' as const, teamId: null } : null;
+  return {
+    ...resolution,
+    away: asPlayer(resolution.away),
+    home: asPlayer(resolution.home),
+    team: null,
+    player: asPlayer(resolution.team),
+  };
+}
+
 /**
  * Client-side approximation of the server's `aliasKey`: NFKD-fold, drop
  * diacritics, lower-case, then keep only `[a-z0-9]`.
@@ -835,6 +861,7 @@ export interface SubmissionGuardFailure {
     | 'canonical-requires-event'
     | 'canonical-without-event-requires-team-sport'
     | 'player-requires-selection'
+    | 'fighter-requires-selection'
     | 'manual-player-requires-structured-teams'
     | 'manual-player-with-canonical-player'
     | 'manual-player-requires-definitive-not-found'
@@ -855,6 +882,8 @@ export interface SubmissionGuardInput {
   playerName?: string | null;
   /** The canonical event backing this submission, or null when none is selected. */
   canonicalEventId?: string | null;
+  /** The picked side's participant id, set only when one was chosen from search or a listed event. */
+  selectedSideId?: string | null;
   /** A canonical player participant id, set only when one was chosen from search. */
   selectedPlayerId?: string | null;
   /** WORK-2026110802: the market is a player prop, so a player must be identified. */
@@ -961,6 +990,16 @@ export function evaluateSubmissionGuards(
     return null;
   }
 
+  const onePersonSides = hasOnePersonSides(input.sportId);
+  if (onePersonSides && !input.selectedSideId) {
+    // SERVER-RULE: canonical participant resolution without an event is not verifiable
+    return {
+      code: 'fighter-requires-selection',
+      title: 'Choose the fighter to win',
+      description: 'Select one of the two fighters in this matchup.',
+    };
+  }
+
   if (input.identityMode === 'canonical') {
     if (input.canonicalEventId) {
       return null;
@@ -988,9 +1027,9 @@ export function evaluateSubmissionGuards(
   // explicit and reaches the operator as a submission error, so the honest client
   // behaviour is to send the request and let the authority answer.
 
-  // Outside team sports there is no structured fallback at all.
+  // Outside team sports and fights there is no structured fallback at all.
   // SERVER-RULE: canonical participant resolution without an event is not verifiable
-  if (!teamSport) {
+  if (!teamSport && !onePersonSides) {
     return {
       code: 'canonical-without-event-requires-team-sport',
       title: 'Select a canonical matchup',
