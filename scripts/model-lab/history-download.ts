@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { buildSgoOddsRequestUrl } from '../../apps/ingestor/src/sgo-request-contract.js';
@@ -105,17 +105,23 @@ export async function downloadHistory(options: DownloadOptions): Promise<Downloa
   return report;
 }
 
-/** Every saved game once, oldest week first. */
+/** Every saved game that starts in the period once, oldest week first. */
 export function* readHistory(outDir: string, from: string, to: string): Generator<Json> {
   const seen = new Set<string>();
-  for (const { start, end } of weeks(from, to)) {
-    const dir = join(outDir, `${start.slice(0, 10)}_${end.slice(0, 10)}`);
-    if (!existsSync(dir)) continue;
+  // Saved weeks are named by the download's own dates, so they are found by overlap, not by rebuilding the name.
+  const start = new Date(`${from}T00:00:00.000Z`).toISOString();
+  const end = new Date(Date.parse(`${to}T00:00:00.000Z`) + DAY).toISOString();
+  const saved = existsSync(outDir) ? readdirSync(outDir).filter((name) => /^\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d$/.test(name)).sort() : [];
+  for (const name of saved) {
+    if (name.slice(11) <= start.slice(0, 10) || name.slice(0, 10) >= end.slice(0, 10)) continue;
+    const dir = join(outDir, name);
     const { pages } = JSON.parse(readFileSync(join(dir, 'pages.json'), 'utf8')) as { pages: number };
     for (let i = 1; i <= pages; i += 1) {
       const games = JSON.parse(gunzipSync(readFileSync(join(dir, `page-${String(i).padStart(3, '0')}.json.gz`))).toString('utf8')) as unknown[];
       for (const game of games) {
         if (!isRecord(game) || typeof game['eventID'] !== 'string' || seen.has(game['eventID'])) continue;
+        const startsAt = Date.parse(String(isRecord(game['status']) ? game['status']['startsAt'] : ''));
+        if (startsAt < Date.parse(start) || startsAt >= Date.parse(end)) continue;
         seen.add(game['eventID']);
         yield game;
       }
