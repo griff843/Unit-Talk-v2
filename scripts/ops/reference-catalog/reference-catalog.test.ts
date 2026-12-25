@@ -214,6 +214,20 @@ test('provider teams never create a catalog team, and an approved map links them
   assert.ok(approved.changes.every((change) => change.input.participantType === 'player'));
 });
 
+test("SGO's Clippers id links players to our Clippers, and a similar unknown id links to nothing", () => {
+  const ours = 'LOS_ANGELES_CLIPPERS_NBA';
+  const plan = planReferenceCatalog(
+    baselineOf([...nbaTeams(), team('NBA', ours, 'Clippers')]),
+    snapshotOf(
+      [...NBA, sgoTeam('LA_CLIPPERS_NBA', 'LA Clippers'), sgoTeam('L_A_CLIPPERS_NBA', 'LA Clippers')],
+      [sgoPlayer('NEW_CLIPPER_1_NBA', 'New Clipper', 'LA_CLIPPERS_NBA'), sgoPlayer('NO_TEAM_1_NBA', 'No Team', 'L_A_CLIPPERS_NBA')],
+    ),
+  );
+  assert.deepEqual(plan.changes.map((change) => [change.input.externalId, change.input.metadata.team_external_id]), [['NEW_CLIPPER_1_NBA', ours]]);
+  assert.equal(plan.findings.catalogTeamsNotReturned.length, 0);
+  assert.deepEqual(plan.findings.noProviderTeam.map((entry) => entry.key), ['NO_TEAM_1_NBA']);
+});
+
 test('more than ten transfers in a league are held until approved', () => {
   const movers = Array.from({ length: BULK_TRANSFER_LIMIT + 1 }, (_, i) =>
     player('NBA', `P_${i}_1_NBA`, `P ${i}`, HAWKS),

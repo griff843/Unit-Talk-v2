@@ -57,6 +57,12 @@ export async function exportProductionBaseline(client: UnitTalkSupabaseClient, n
   };
 }
 
+/** A team no provider team matched would be left without its players, and nothing else would say so. */
+const unmatchedTeams = (plan: CatalogPlan): string[] =>
+  plan.findings.catalogTeamsNotReturned
+    .filter((entry) => APPROVED_SPORTS.includes(entry.sport))
+    .map((entry) => `no SGO team matched ${entry.key}`);
+
 /** Refuses a plan that is not a full read of exactly the approved leagues, or that is unexpectedly large. */
 export function checkProductionPlan(plan: CatalogPlan): void {
   const problems = [
@@ -65,6 +71,7 @@ export function checkProductionPlan(plan: CatalogPlan): void {
       const row = plan.coverage.find((entry) => entry.sport === sport);
       return row?.read === 'complete' ? [] : [`${sport} rosters were not all read (${row?.read ?? 'missing'})`];
     }),
+    ...unmatchedTeams(plan),
     ...plan.held.map((entry) => `held: ${entry.reason}`),
     ...(plan.changes.length > 10_000 ? [`${plan.changes.length} changes is more than a one-time load should need`] : []),
   ];

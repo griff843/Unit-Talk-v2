@@ -83,11 +83,13 @@ test('a player added while the catalog is being read hides no other player', asy
 
 test('only a full read of the four approved leagues, with nothing held, may be imported', () => {
   const plan = (extra: Partial<CatalogPlan> = {}, read = 'complete') =>
-    ({ changes: [], held: [], coverage: APPROVED_SPORTS.map((sport) => ({ sport, read: sport === 'NFL' ? read : 'complete' })), ...extra }) as unknown as CatalogPlan;
+    ({ changes: [], held: [], findings: { catalogTeamsNotReturned: [] }, coverage: APPROVED_SPORTS.map((sport) => ({ sport, read: sport === 'NFL' ? read : 'complete' })), ...extra }) as unknown as CatalogPlan;
   checkProductionPlan(plan());
   assert.throws(() => checkProductionPlan(plan({}, 'partial')), /NFL rosters were not all read \(partial\)/);
   assert.throws(() => checkProductionPlan(plan({ coverage: [] })), /NBA rosters were not all read \(missing\)/);
   assert.throws(() => checkProductionPlan(plan({ held: [{ transfers: [], reason: 'NBA: waits' }] })), /held: NBA: waits/);
+  const unmatched = { catalogTeamsNotReturned: [{ sport: 'NBA', key: 'UTAH_JAZZ_NBA', name: 'Jazz', detail: '' }] } as unknown as CatalogPlan['findings'];
+  assert.throws(() => checkProductionPlan(plan({ findings: unmatched })), /no SGO team matched UTAH_JAZZ_NBA/);
   assert.throws(() => checkProductionPlan(plan({ changes: [{ sport: 'WNBA' }] as unknown as CatalogPlan['changes'] })), /WNBA is not approved/);
 });
 

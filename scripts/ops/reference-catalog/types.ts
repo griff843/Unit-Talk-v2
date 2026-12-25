@@ -73,3 +73,8 @@ export const SGO_LEAGUE_BY_SPORT: Readonly<Record<string, string>> = {
   NCAAF: 'NCAAF',
   NCAAB: 'NCAAB',
 };
+
+/** SGO team ids that differ from our id for the same team. Exact ids only, never names. */
+export const CATALOG_TEAM_BY_SGO_ID: Readonly<Record<string, string>> = {
+  LA_CLIPPERS_NBA: 'LOS_ANGELES_CLIPPERS_NBA',
+};

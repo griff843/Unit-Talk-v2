@@ -87,6 +87,8 @@ pull records a stop and sends nothing else. Correct the limits, then set
 - Existing participants keep their id, external id and name. Nothing is deleted.
 - Provider teams never create a catalog team. WNBA and NCAAF teams were seeded without SGO ids, so
   the plan suggests matches; `--team-map` accepts a reviewed `{ "SGO_TEAM_ID": "our external_id" }`.
+- SGO's `LA_CLIPPERS_NBA` is our `LOS_ANGELES_CLIPPERS_NBA` (`CATALOG_TEAM_BY_SGO_ID`). A production import
+  is refused while any of the four leagues' teams has no SGO match.
 - A replaced provider id is matched through the provider's `aliases`. A name alone never links
   two people: same-name cases wait for a person. This is stricter than policy section 4.
 - A link is **stale** only if every roster in that league was read and the player is on none.

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ParticipantUpsertInput } from '../../../packages/db/src/repositories.js';
 import {
+  CATALOG_TEAM_BY_SGO_ID,
   SGO_LEAGUE_BY_SPORT,
   type CatalogBaseline,
   type CatalogParticipant,
@@ -421,7 +422,7 @@ function matchTeams(
   const claimedBy = new Map<string, string>();
   for (const team of [...providerTeams].sort((a, b) => a.teamID.localeCompare(b.teamID))) {
     const name = team.names.long ?? team.names.medium ?? team.teamID;
-    const approved = options.approvedTeamMap?.[team.teamID];
+    const approved = options.approvedTeamMap?.[team.teamID] ?? CATALOG_TEAM_BY_SGO_ID[team.teamID];
     const target = catalog.has(team.teamID)
       ? [team.teamID]
       : approved && catalog.has(approved)
