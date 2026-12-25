@@ -2,25 +2,44 @@
 
 MERGE_SHA: pending merge
 
-> Scaffolded by `ops:lane-start`. Nothing below has been run. Record each command
-> actually executed and its real result before review. `post-merge-lane-close.yml`
-> binds the merge SHA; never write one here by hand.
-
 Issue: WORK-2026122561
 Tier: T2
-result: not_run
+result: blocked
+
+Source ed4abe9fb9880600102474017214ea793e5b5aa1 against ec7824431dd66e9bef4f4e83286b865e3aefb5ee. Hosted verification pending.
 
 ## ASSERTIONS:
 
-- [ ] (state each behavior this lane proves, and the test that proves it)
+- [x] Compare quote to saved values. Only line and odds in manualOverrideFields mark edits. Preserve zero, null moneyline, game totals, unknown books and legacy partial rows.
+- [x] Show age at pick creation in completed minutes. 30m59s is within threshold, 31m is stale. Invalid or future times are unknown.
+- [x] Missing source quotes make no claim about manual entry. Saved quotes carry the Smart Form attribution and verification limitation.
+- [x] Render the actual Pick Detail server page with synthetic metadata, intercepted reads only and no offer request.
+- [ ] Hosted gates and independent release acceptance remain outstanding.
+
+## Independent source review
+
+Claude PM reviewed the source-only diffs in the Unit Talk project, first from ec7824431 to 38220cf59 and then to ed4abe9fb9880600102474017214ea793e5b5aa1. The follow-up separates No line from Not recorded and falls back to the Unit Talk participant ID for side prices. PM reported no remaining required source fixes. This was text review only. Hosted CI and GitHub T2 approval have not run.
 
 ## EVIDENCE:
 
-(paste measured output here, in fenced blocks)
+```text
+Focused test file: 6 passed, 0 failed
+Command Center suite: {'pass': 788, 'fail': 0, 'skipped': 0, 'todo': 0}
+Verdict: PASS
+Rules matched: operator-ui
+[assert-staging] REFUSED: target identity could not be resolved from its URL (host=127.0.0.1).
+```
+
+Playwright rendered the synthetic server output with compiled application CSS and browser requests blocked. This covers page content without the authenticated shell or hydration. Horizontal overflow was 0 px at 390 and 1100 px. Quote content widths equaled client widths at 314 and 1024 px. See [mobile](screenshot-mobile.png) and [desktop](screenshot-desktop.png). No live data sampled.
 
 ## Verification
 
-(record every verification command run on the final code commit, with its real result)
+- `pnpm --filter @unit-talk/command-center exec tsx --test src/lib/saved-offer.test.tsx` passed.
+- `pnpm --filter @unit-talk/command-center exec tsc --noEmit --incremental false` passed.
+- `pnpm exec eslint` on the four changed source files passed.
+- `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` passed.
+- `pnpm verify` exited 1. Its `pnpm verify:static` phase including Smart Form verification passed. During `pnpm test:live-db`, the staging identity guard rejected loopback before DB smoke. Database checks did not run. Do not waive this gate.
+- Routing sidecar pending actual executor evidence. The requested lane profile alone cannot attest the model used.
 
 ## Merge SHA Binding
 
