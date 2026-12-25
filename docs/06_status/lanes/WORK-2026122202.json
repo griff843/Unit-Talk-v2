@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122202",
+  "lane_type": "hygiene",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/user/Unit-Talk-v2/.out/worktrees/claude__work-2026122202-recap-diagnostics",
+  "branch": "claude/work-2026122202-recap-diagnostics",
+  "base_branch": "main",
+  "commit_sha": "2d179603ba4ffcd749e21fe053b51ba05c21ac60",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2011",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122202.md",
+    "apps/api/src/recap-service.test.ts",
+    "docs/05_operations/SCHEDULED_TASKS_INVENTORY.md"
+  ],
+  "expected_proof_paths": [],
+  "status": "done",
+  "started_at": "2026-12-22T13:44:11.853Z",
+  "heartbeat_at": "2026-12-23T07:17:15.769Z",
+  "closed_at": "2026-12-23T07:17:15.769Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122202-recap-diagnostics.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-23T07:17:13.762Z",
+      "verdict": "pass",
+      "merge_sha": "2d179603ba4ffcd749e21fe053b51ba05c21ac60",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/user/Unit-Talk-v2/.out/worktrees/claude__work-2026122202-recap-diagnostics",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}
