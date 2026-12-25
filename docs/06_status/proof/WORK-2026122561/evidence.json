@@ -68,6 +68,6 @@
   },
   "verify": {
     "status": "BLOCKED",
-    "detail": "Local staging identity guard refused loopback before DB smoke. No hosted checks."
+    "detail": "Loopback refused locally. CI 51816181881 passed. Shared staging 51816509594 passed smoke and receipt audit but failed UTV2-1856 before browser proof on 6282e3216."
   }
 }

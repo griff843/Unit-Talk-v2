@@ -6,7 +6,7 @@ Issue: WORK-2026122561
 Tier: T2
 result: blocked
 
-Source ed4abe9fb9880600102474017214ea793e5b5aa1 against ec7824431dd66e9bef4f4e83286b865e3aefb5ee. Hosted verification pending.
+Source ed4abe9fb9880600102474017214ea793e5b5aa1 against ec7824431dd66e9bef4f4e83286b865e3aefb5ee. Draft [#2045](https://github.com/griff843/Unit-Talk-v2/pull/2045). Results below describe the first published head 6282e3216. Recheck the latest head in GitHub.
 
 ## ASSERTIONS:
 
@@ -14,11 +14,11 @@ Source ed4abe9fb9880600102474017214ea793e5b5aa1 against ec7824431dd66e9bef4f4e83
 - [x] Show age at pick creation in completed minutes. 30m59s is within threshold, 31m is stale. Invalid or future times are unknown.
 - [x] Missing source quotes make no claim about manual entry. Saved quotes carry the Smart Form attribution and verification limitation.
 - [x] Render the actual Pick Detail server page with synthetic metadata, intercepted reads only and no offer request.
-- [ ] Hosted gates and independent release acceptance remain outstanding.
+- [ ] Full shared staging verification, operator browser proof and independent release acceptance remain outstanding.
 
 ## Independent source review
 
-Claude PM reviewed the source-only diffs in the Unit Talk project, first from ec7824431 to 38220cf59 and then to ed4abe9fb9880600102474017214ea793e5b5aa1. The follow-up separates No line from Not recorded and falls back to the Unit Talk participant ID for side prices. PM reported no remaining required source fixes. This was text review only. Hosted CI and GitHub T2 approval have not run.
+Claude PM reviewed the source-only diffs in the Unit Talk project, first from ec7824431 to 38220cf59 and then to ed4abe9fb9880600102474017214ea793e5b5aa1. The follow-up separates No line from Not recorded and falls back to the Unit Talk participant ID for side prices. PM reported no remaining required source fixes. This was text review only. The routing verdict satisfies the automated T2 check. The owner has withheld merge and deployment.
 
 ## EVIDENCE:
 
@@ -38,8 +38,11 @@ Playwright rendered the synthetic server output with compiled application CSS an
 - `pnpm --filter @unit-talk/command-center exec tsc --noEmit --incremental false` passed.
 - `pnpm exec eslint` on the four changed source files passed.
 - `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD` passed.
-- `pnpm verify` exited 1. Its `pnpm verify:static` phase including Smart Form verification passed. During `pnpm test:live-db`, the staging identity guard rejected loopback before DB smoke. Database checks did not run. Do not waive this gate.
-- Routing sidecar pending actual executor evidence. The requested lane profile alone cannot attest the model used.
+- `pnpm verify` exited 1. Its `pnpm verify:static` phase passed, including `pnpm type-check`, `pnpm build`, `pnpm test` and Smart Form verification. During `pnpm test:live-db`, the staging identity guard rejected loopback before DB smoke. Database checks did not run. Do not waive this gate.
+- [CI](https://github.com/griff843/Unit-Talk-v2/actions/runs/51816181881) passed, including both disposable DB suites, mutation and cancellation drills.
+- [Staging](https://github.com/griff843/Unit-Talk-v2/actions/runs/51816509594) passed writable smoke and receipt audit. Full verification failed in UTV2-1856 at validateSearchBackedTeam for the NBA fixture. Operator browser proof did not run. See the related [team search draft](https://github.com/griff843/Unit-Talk-v2/pull/2026).
+- [QA advisory](https://github.com/griff843/Unit-Talk-v2/actions/runs/51816181959) could not reach localhost port 4300. The workflow also lacked permission to comment.
+- [Routing reconciliation](https://github.com/griff843/Unit-Talk-v2/pull/2045#issuecomment-8071615376) authorized the change from declared Luna to Desktop-reported gpt-6.3-astra / medium. The external observation remains unverified. The lane manifest and generated model-routing.json record that limitation.
 
 ## Merge SHA Binding
 
