@@ -73,7 +73,7 @@ import {
 import type { MarketFamilyRule } from '../../../apps/api/src/grading-service.js';
 import { processSubmission } from '../../../apps/api/src/submission-service.js';
 import { createInMemoryRepositoryBundle } from '../../../apps/api/src/persistence.js';
-import { outboxStatuses } from '@unit-talk/db';
+import { createInMemoryIngestorRepositoryBundle, outboxStatuses } from '@unit-talk/db';
 import type {
   IngestorRepositoryBundle,
   ProviderOfferRecord,
@@ -755,10 +755,12 @@ function collectJourneyGaps(input: {
 // `ingestLeague` and `runIngestorCycles`, are read back from the repository, and
 // become CLV when the real grading pass settles a Track Only pick.
 //
-// Three things are stand-ins, and each is named in the output of the run:
+// Four things are stand-ins, and each is named in the output of the run:
 //   * SGO itself: `createFixtureSgo` answers from memory and records every request.
 //   * The "which games have started" list: `scopeIngestorToGames` limits it to this
 //     run's games, so ingestion on a shared database cannot mark anyone else's prices.
+//   * The league's cycle status, which also holds its odds-history schedule. The same
+//     function keeps it in memory, so the fixture never replaces the real MLB state.
 //   * The total's market alias, only when the database has no row for it.
 
 const SGO_FIXTURE_ORIGIN = 'https://api.sportsgameodds.com';
@@ -1036,15 +1038,22 @@ export interface ScopedIngestor {
 }
 
 /**
- * Ingestion marks closing prices for every started game in the database. On a shared
- * database that would change other people's rows, so it is shown only these games.
+ * Keeps fixture ingestion away from state that a shared database holds for real games.
+ *
+ * Started games: ingestion is shown only these games.
+ *
+ * Cycle status: a league's newest merged row also carries its odds-history schedule, and
+ * the next real poll restores that schedule. A fixture row would replace it, and a fixture
+ * poll would act on real games. So the status is written to and read from memory, one
+ * store per call. Prices, games and runs still go to the given database.
  */
 export function scopeIngestorToGames(
   repositories: IngestorRepositoryBundle,
   games: readonly OddsFixtureGame[],
 ): ScopedIngestor {
   const runIds: string[] = [];
-  const { events, runs } = repositories;
+  const { events, providerOffers, runs } = repositories;
+  const cycleStatus = createInMemoryIngestorRepositoryBundle().providerOffers;
   return {
     runIds,
     repositories: {
@@ -1055,6 +1064,12 @@ export function scopeIngestorToGames(
           runIds.push(run.id);
           return run;
         },
+      }),
+      providerOffers: overlay(providerOffers, {
+        upsertCycleStatus: (input) => cycleStatus.upsertCycleStatus(input),
+        getCycleStatus: (runId) => cycleStatus.getCycleStatus(runId),
+        getLatestMergedCycleStatus: (providerKey, league) =>
+          cycleStatus.getLatestMergedCycleStatus(providerKey, league),
       }),
       events: overlay(events, {
         listStartedBySnapshot: async (snapshotAt) => {
@@ -1110,6 +1125,8 @@ export interface OddsJourneyPick {
 
 export interface SgoOddsJourneyReport {
   games: Record<'full' | 'noline' | 'openonly', OddsFixtureGame>;
+  /** The `system_runs` ids of this journey's ingests. */
+  runIds: string[];
   snapshotAt: string;
   /** Prices read back after the first run, then after an identical second run. */
   offers: ProviderOfferRecord[];
@@ -1167,7 +1184,7 @@ export async function runSgoOddsJourney(input: {
   const teams = await seedFixtureTeams(input.ingestor.participants, games.full);
   await seedFixtureTeams(input.ingestor.participants, games.noline);
   await seedFixtureTeams(input.ingestor.participants, games.openonly);
-  const { repositories: ingestor } = scopeIngestorToGames(input.ingestor, all);
+  const { repositories: ingestor, runIds } = scopeIngestorToGames(input.ingestor, all);
   const options = fixtureIngestOptions(input.spoolDir);
 
   // Phase 1: prices only, twice with the same snapshot.
@@ -1274,6 +1291,7 @@ export async function runSgoOddsJourney(input: {
   });
   return {
     games,
+    runIds,
     snapshotAt,
     offers,
     offersAfterRepeat,
