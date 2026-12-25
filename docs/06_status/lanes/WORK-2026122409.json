@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122409-next-sharp-patch",
   "branch": "claude/work-2026122409-next-sharp-patch",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "50731a4b8f0dda2d9bf8c1bea3a9445bb0aace64",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2025",
   "files_changed": [],
   "file_scope_lock": [
@@ -21,14 +21,22 @@
     "docs/06_status/proof/WORK-2026122409/evidence.json",
     "docs/06_status/proof/WORK-2026122409/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-25T04:35:16.226Z",
-  "heartbeat_at": "2026-12-25T04:41:28.981Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-25T06:11:19.170Z",
+  "closed_at": "2026-12-25T06:11:19.170Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122409-next-sharp-patch.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-25T06:11:17.428Z",
+      "verdict": "pass",
+      "merge_sha": "50731a4b8f0dda2d9bf8c1bea3a9445bb0aace64",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

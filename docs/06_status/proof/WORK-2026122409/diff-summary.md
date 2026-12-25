@@ -10,5 +10,5 @@
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 50731a4b8f0dda2d9bf8c1bea3a9445bb0aace64
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2025
