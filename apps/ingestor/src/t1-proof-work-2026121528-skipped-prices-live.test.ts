@@ -1,6 +1,7 @@
 /**
  * WORK-2026121528's storage half against a real database: skipped prices are copied to history.
- * The last test is WORK-2026121527's: one duplicate or refused result does not cost the rest.
+ * Then WORK-2026121527's: one duplicate or refused result does not cost the rest.
+ * Last, WORK-2026122402's: a game import keeps what other writers stored about a player.
  *
  * Runs only in the live suite list: on CI's disposable database, and on staging after a merge.
  * It refuses any other database, and calls no provider. Every row is its own and is deleted.
@@ -19,6 +20,7 @@ import {
   createServiceRoleDatabaseConnectionConfig,
   isApprovedLiveProofTarget,
 } from '@unit-talk/db';
+import { resolveSgoEntities } from './entity-resolver.js';
 import { HISTORY_STATE_KEY, OddsHistorySchedule } from './odds-history-schedule.js';
 
 const run = process.env['CI_FIXTURE_RUN_ID'];
@@ -163,4 +165,70 @@ test('WORK-2026121527, real database: one duplicate or refused result does not c
   await assert.rejects(gradeResults.insertMany([result('before-refused', 3), result('refused', 1_000_000), result('after-refused', 4)]), /game_results_actual_value_finite/);
   const stored = (await gradeResults.listByEvent(event.id)).map((row) => [row.market_key, Number(row.actual_value)]);
   assert.deepEqual(Object.fromEntries(stored), { 'game_total_ou': 8, first: 1, last: 2, 'before-refused': 3, 'after-refused': 4 });
+});
+
+test('WORK-2026122402, real database: a game import keeps a player\'s stored details, and overlapping writers do not undo each other', { skip, timeout: 120_000 }, async (t) => {
+  const environment = loadEnvironment();
+  assert.ok(isApprovedLiveProofTarget(environment.SUPABASE_URL ?? '', process.env), 'refusing any target other than approved staging or an opted-in disposable database');
+  const connection = createServiceRoleDatabaseConnectionConfig(environment);
+  const client = createDatabaseClientFromConnection(connection);
+  const repositories = createDatabaseIngestorRepositoryBundle(connection);
+  const { participants } = repositories;
+  const prefix = `work2402-${run}-${randomUUID().slice(0, 8)}`;
+  const playerIds = Array.from({ length: 10 }, (_, index) => `${prefix}-player-${index}`);
+
+  t.after(async () => {
+    const game = await client.from('events').select('id').eq('external_id', prefix);
+    assert.equal(game.error, null);
+    const ids = (game.data ?? []).map((row) => row.id);
+    const links = await client.from('event_participants').delete().in('event_id', ids);
+    const events = await client.from('events').delete().in('id', ids);
+    const players = await client.from('participants').delete().in('external_id', playerIds);
+    assert.deepEqual([links.error, events.error, players.error], [null, null, null]);
+    const left = await client.from('participants').select('id').in('external_id', playerIds);
+    assert.deepEqual([left.error, left.data], [null, []], 'nothing may be left behind');
+  });
+
+  // `listed: false` is a player the feed names only in its odds, with no name and no team.
+  const importGame = (teamId: string | null, { listed = true } = {}) => resolveSgoEntities([{
+    providerEventId: prefix, leagueKey: 'NBA', sportKey: 'NBA', eventName: prefix, startsAt: START, status: null, venue: null, broadcast: null,
+    teams: { home: null, away: null },
+    players: listed ? playerIds.map((playerId, index) => ({ playerId, teamId, displayName: `Work Player ${index}`, firstName: null, lastName: null })) : [],
+    providerParticipantIds: playerIds,
+  }], repositories, { upsertAttempts: 1 });
+  const stored = async () => {
+    const rows = await participants.listByExternalIds(playerIds);
+    assert.equal(rows.length, playerIds.length);
+    return rows.sort((a, b) => a.external_id!.localeCompare(b.external_id!));
+  };
+  const details = { availability: { status: 'out' }, headshot_url: 'https://example.test/h.png', position: 'PG', jersey_number: '3' };
+
+  await importGame('TEAM_A');
+  const created = await stored();
+  for (const { id } of created) await participants.updateMetadata(id, details);
+
+  const expectAll = async (metadata: Record<string, unknown>, message: string) => {
+    const rows = await stored();
+    assert.deepEqual(rows.map(({ id, display_name }) => [id, display_name]), created.map(({ id, display_name }) => [id, display_name]), message);
+    for (const row of rows) assert.deepEqual(row.metadata, metadata, message);
+  };
+  await importGame('TEAM_A');
+  await expectAll({ ...details, team_external_id: 'TEAM_A' }, 'the same team');
+  await importGame(null, { listed: false });
+  await expectAll({ ...details, team_external_id: 'TEAM_A' }, 'seen only in odds');
+  await importGame('TEAM_B');
+  await expectAll({ ...details, team_external_id: 'TEAM_B', jersey_number: null }, 'a new team');
+
+  // An import, an injury report and a photo update for the same ten players, all at once.
+  for (let round = 1; round <= 5; round += 1) {
+    await Promise.all([
+      importGame(`TEAM_${round}`),
+      ...created.map(({ id }) => participants.updateMetadata(id, { availability: { status: `report ${round}` } })),
+      ...created.map(({ id }) => participants.updateMetadata(id, { headshot_url: `https://example.test/${round}.png` })),
+    ]);
+    await expectAll({
+      availability: { status: `report ${round}` }, headshot_url: `https://example.test/${round}.png`,
+      position: 'PG', jersey_number: null, team_external_id: `TEAM_${round}`,
+    }, `overlapping writers, round ${round}`);
+  }
 });
