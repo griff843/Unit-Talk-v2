@@ -1121,8 +1121,10 @@ export function buildOrchestrationReconcilerReport(
     const manifest = activeManifestsByIssue.get(issueId);
     addCheck(checks, {
       id: 'ORCH-LINEAR-ACTIVE-RECORD',
-      requirement: 'required',
-      verdict: lease || manifest ? 'pass' : 'fail',
+      // The tracker is optional and holds no lane state (docs/mission/intent.md), so
+      // a stale "In Progress" there is reported and never stops other work.
+      requirement: lease || manifest ? 'required' : 'advisory',
+      verdict: lease || manifest ? 'pass' : 'warn',
       issue_id: issueId,
       branch: manifest?.branch ?? lease?.branch,
       detail: lease || manifest
