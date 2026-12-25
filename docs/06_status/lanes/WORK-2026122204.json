@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122204-sgo-journey-isolation",
   "branch": "claude/work-2026122204-sgo-journey-isolation",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "0ac22a2fa8a56e1114f26fc253dacfb2f4c4b96a",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2005",
   "files_changed": [],
   "file_scope_lock": [
@@ -17,14 +17,22 @@
     "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-25T04:42:38.171Z",
-  "heartbeat_at": "2026-12-25T04:42:40.264Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-25T07:14:55.214Z",
+  "closed_at": "2026-12-25T07:14:55.214Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122204-sgo-journey-isolation.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-25T07:14:53.060Z",
+      "verdict": "pass",
+      "merge_sha": "0ac22a2fa8a56e1114f26fc253dacfb2f4c4b96a",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "verification_target": "WORK-2026121531",
   "execution_location": {
