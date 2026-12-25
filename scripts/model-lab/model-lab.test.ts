@@ -105,6 +105,49 @@ test('unusable rows are counted by reason', () => {
   assert.deepEqual(report.excluded, { 'no result recorded': 1, 'too few two-sided books': 1, push: 1 });
 });
 
+/** Three books on the main line of 6, one on 5 and one on 4. The feature `p` is the truth on each line. */
+function everyLine(overrides: Partial<Observation> = {}): Observation {
+  const truth: Record<string, number> = { 6: 0.5, 5: 0.6, 4: 0.7 };
+  const row = observation(overrides);
+  const at = row.decidedAt;
+  return {
+    ...row,
+    decision: [...quotes(at, -110, -110, 6), { book: 'd', line: 5, over: -110, under: -110, at }, { book: 'e', line: 4, over: -110, under: -110, at }],
+    featuresAtLine: (line) => ({ price: 0.5, p: truth[line]! }),
+  };
+}
+
+test('a model built on another one uses its answer for the line being bet, not for the main line', () => {
+  const base: LabModel = { id: 'base', predict: (input) => input.features!['p']! };
+  const seen: Array<[number, number]> = [];
+  const built: LabModel = {
+    id: 'built',
+    predict: (input, context) => { seen.push([input.line, context.current['base']!]); return context.current['base']!; },
+  };
+  const report = runLab([everyLine({ actual: 7 })], [], [base, built], { ...options, betEveryLine: true });
+  assert.deepEqual([...new Set(seen.map(String))].sort(), ['4,0.7', '5,0.6', '6,0.5']);
+  const books = report.betGroups.filter((group) => group.by === 'book').map((group) => [group.model, group.value]);
+  assert.deepEqual(books, [['base', 'e'], ['built', 'e']]);
+});
+
+test('a result on the main line keeps the bets on other lines and leaves the prediction out', () => {
+  const lines: LabModel = { id: 'lines', predict: (input) => input.features!['p']! };
+  const mainOnly: LabModel = { id: 'main-only', predict: (input) => (input.line === 6 ? 0.9 : 0.5) };
+  const settled: number[] = [];
+  const spy: LabModel = { id: 'spy', predict: (_, context) => { settled.push(context.settled('points').length); return 0.5; } };
+  const rows = [everyLine({ eventId: 'e1', actual: 6 }), everyLine({ eventId: 'e2', startsAt: 101 * DAY, actual: 3 })];
+  const report = runLab(rows, [], [lines, mainOnly, spy], { ...options, betEveryLine: true });
+  assert.deepEqual([report.observations, report.excluded], [1, { push: 1 }]);
+  const of = (id: string) => report.models.find((model) => model.model === id)!;
+  // At line 4 the exact hit of 6 wins and 3 loses.
+  assert.deepEqual([of('lines').predictions, of('lines').bets], [1, 2]);
+  assert.ok(Math.abs(of('lines').roi!.value - (100 / 110 - 1) / 2) < 1e-5);
+  // A bet on the main line itself gets its stake back.
+  assert.deepEqual([of('main-only').bets, of('main-only').roi!.value], [2, -0.5]);
+  assert.deepEqual([of('main-only').typical.bets, of('main-only').typical.roi!.value], [2, -0.5]);
+  assert.equal(Math.max(...settled), 0, 'an exact hit is not a result to learn from');
+});
+
 test('count probabilities match known values', () => {
   assert.ok(Math.abs(overProbability(1, 1, 0.5)! - (1 - Math.exp(-1))) < 1e-9);
   // Negative binomial with mean 2, variance 4: r = 2, P(0) = 0.25.

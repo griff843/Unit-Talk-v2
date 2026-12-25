@@ -43,7 +43,8 @@ export function createCombinedModel(id: string, use: { exchanges: boolean; proje
     predict(input, context) {
       const frozen = fitted !== null && fitted.beta !== null && use.learnUntil !== undefined && input.decidedAt >= use.learnUntil;
       if (fitted === null || (!frozen && input.decidedAt - fitted.at >= REFIT_SECONDS)) {
-        const settled = markets.flatMap((market) => context.settled(market));
+        const settled = markets.flatMap((market) => context.settled(market))
+          .filter((example) => example.input.startsAt < (use.learnUntil ?? Number.POSITIVE_INFINITY));
         fitted = {
           at: input.decidedAt,
           beta: settled.length < 2_000 ? null
@@ -178,7 +179,7 @@ export function runNbaTest(games: readonly GameRecord[], options: NbaTestOptions
     [
       marketModel,
       nbaModel,
-      createMarketAdjustedModel('market-plus-nba', nbaModel.id),
+      createMarketAdjustedModel('market-plus-nba', nbaModel.id, 300, options.learnUntil),
       createCombinedModel('v2-lean-only', { exchanges: false, projection: false, ...shared }),
       createCombinedModel('v2-no-projection', { exchanges: true, projection: false, ...shared }),
       createCombinedModel('v2', { exchanges: true, projection: true, ...shared }),
