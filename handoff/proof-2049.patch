@@ -1,0 +1,164 @@
+diff --git a/docs/06_status/proof/WORK-2026122541/diff-summary.md b/docs/06_status/proof/WORK-2026122541/diff-summary.md
+index 3c690872..f050b0a5 100644
+--- a/docs/06_status/proof/WORK-2026122541/diff-summary.md
++++ b/docs/06_status/proof/WORK-2026122541/diff-summary.md
+@@ -1,12 +1,24 @@
+ # Diff summary: WORK-2026122541
+ 
+-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
+-> and why. Until then this file records nothing.
++Verified source commit: `8c04793d371eb08f671ac6e1879b26cd5451cd2b`. Smart Form code and tests: 10 files, 357 insertions, 4 deletions. Lane records and this proof are not counted.
+ 
+ | File | Change |
+ |---|---|
++| `.ops/work/WORK-2026122541.md` | The order. |
++| `apps/smart-form/lib/good-down-to.ts` | The limit rules: what is saved, when a limit is refused, and how it is shown. |
++| `apps/smart-form/lib/form-schema.ts` | Two optional fields and their validation. |
++| `apps/smart-form/lib/form-utils.ts` | Adds `metadata.goodDownTo` to the payload when a limit was entered. |
++| `apps/smart-form/lib/bet-slip.ts` | The slip label. |
++| `apps/smart-form/app/submit/components/BetForm.tsx` | The "Good down to" box, and clearing it when the pick changes. |
++| `apps/smart-form/app/submit/components/BetSlipPanel.tsx` | Shows the limit in the slip. |
++| `apps/smart-form/app/submit/components/SuccessReceipt.tsx` | Shows the saved limit. |
++| `apps/smart-form/test/good-down-to.test.ts` | Unit tests. |
++| `apps/smart-form/e2e/good-down-to.spec.ts` | Four browser tests with fixture data. |
++| `apps/smart-form/package.json` | Adds the unit test file to the test script. |
++
++No API, database, migration or delivery change.
+ 
+ ## SHA Binding
+ 
+ Merge SHA: pending merge
+-PR: pending
++PR: https://github.com/griff843/Unit-Talk-v2/pull/2049
+diff --git a/docs/06_status/proof/WORK-2026122541/evidence.json b/docs/06_status/proof/WORK-2026122541/evidence.json
+new file mode 100644
+index 00000000..7305f2f7
+--- /dev/null
++++ b/docs/06_status/proof/WORK-2026122541/evidence.json
+@@ -0,0 +1,63 @@
++{
++  "schema_version": 2,
++  "issue_id": "WORK-2026122541",
++  "tier": "T2",
++  "lane_type": "delivery-ui",
++  "proof_profile": "static",
++  "status": "ready_for_review",
++  "pr_number": 2049,
++  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2049",
++  "sha_binding": {
++    "merge_sha": null,
++    "verified_source_sha": "8c04793d371eb08f671ac6e1879b26cd5451cd2b",
++    "evidence_commit_sha": "set-by-ci",
++    "current_pr_head_sha": "set-by-ci",
++    "sha_type": "merge_sha"
++  },
++  "generated_at": "2026-12-25T18:53:57.504661+00:00",
++  "source_sha256": {
++    ".ops/work/WORK-2026122541.md": "2020711ce62a0f6d926990a8079b9717fd2d85a871192ce3958a3400c4281378",
++    "apps/smart-form/app/submit/components/BetForm.tsx": "bfc2d0cb161941c49a39930bedb9d979ae1887c142dbd99ce92c7f2e7b215e0d",
++    "apps/smart-form/app/submit/components/BetSlipPanel.tsx": "40667facb6fba73dd406d527e2e2b5e842f387e9370c17020cb1de9406c7068e",
++    "apps/smart-form/app/submit/components/SuccessReceipt.tsx": "db0aa389d78827630d8069c9b29d3ef2e2a99375b689c089830695beea5d4681",
++    "apps/smart-form/e2e/good-down-to.spec.ts": "a1144065dd12fee17bc0cb944544a4a8394cb4ad60d127214ae5c70f855d40f1",
++    "apps/smart-form/lib/bet-slip.ts": "3f25e7d6f84006af7283d9966b45f4415b68a4c230d5a20a369341ce415cd4c9",
++    "apps/smart-form/lib/form-schema.ts": "d05b011abb252c9d614fc40cb530fbb3c024bdc77eaf6b362d31520b921057ed",
++    "apps/smart-form/lib/form-utils.ts": "ec46d7bbbbdf055de3afaa9084aa72f3f59744ac94f164c10b69df658dba1e87",
++    "apps/smart-form/lib/good-down-to.ts": "f791f1c403870968ef78dd67f7bb49abae42e1d04a984f0890e3987b24544a61",
++    "apps/smart-form/package.json": "0635b807cde099ad7ca20c7cd5ec772da3ee39d4c04537be80fee7e8a965f7e1",
++    "apps/smart-form/test/good-down-to.test.ts": "5532640c4b7b553ee29b98116a9042dd38ad473545519f02ebd89bef9e113d02"
++  },
++  "static_proof": {
++    "command": "CI pr-static: pnpm verify static chain",
++    "head_sha": "8c04793d371eb08f671ac6e1879b26cd5451cd2b",
++    "ci_run": 51820583967,
++    "result": "PASS",
++    "static_chain": {
++      "tests": 10763,
++      "pass": 10743,
++      "fail": 0,
++      "skipped": 19,
++      "todo": 1
++    }
++  },
++  "smart_form_unit": {
++    "head_sha": "8c04793d371eb08f671ac6e1879b26cd5451cd2b",
++    "tests": 268,
++    "pass": 268,
++    "fail": 0
++  },
++  "browser": {
++    "head_sha": "8c04793d371eb08f671ac6e1879b26cd5451cd2b",
++    "tests": 17,
++    "pass": 17,
++    "fail": 0,
++    "detail": "Four spec files, fixture data, local in-memory API; see verification.md."
++  },
++  "db_smoke": {
++    "command": "CI disposable database jobs",
++    "result": "PASS",
++    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
++  },
++  "summary": "Smart Form saves an optional worst line and odds with a pick, and refuses a limit easier than the pick."
++}
+diff --git a/docs/06_status/proof/WORK-2026122541/verification.md b/docs/06_status/proof/WORK-2026122541/verification.md
+index 0ef31020..9628665e 100644
+--- a/docs/06_status/proof/WORK-2026122541/verification.md
++++ b/docs/06_status/proof/WORK-2026122541/verification.md
+@@ -2,27 +2,49 @@
+ 
+ MERGE_SHA: pending merge
+ 
+-> Scaffolded by `ops:lane-start`. Nothing below has been run. Record each command
+-> actually executed and its real result before review. `post-merge-lane-close.yml`
+-> binds the merge SHA; never write one here by hand.
+-
+ Issue: WORK-2026122541
+ Tier: T2
+-result: not_run
++Verified source commit: 8c04793d371eb08f671ac6e1879b26cd5451cd2b
++result: pass
++Scope: Smart Form only. The API does not check or use the limit yet.
+ 
+ ## ASSERTIONS:
+ 
+-- [ ] (state each behavior this lane proves, and the test that proves it)
++- [x] A limit is saved as `metadata.goodDownTo` with the capper's worst line and odds, and shows on the receipt (good-down-to.test.ts, browser test "a limit is saved with the pick and shown on the receipt").
++- [x] Left blank, nothing is saved. A half left blank is the pick's own line or odds (good-down-to.test.ts, browser test "a pick without a limit is saved without one").
++- [x] A moneyline limit has only odds (good-down-to.test.ts).
++- [x] A limit easier than the pick is refused with a reason, for overs, unders and spreads. Odds are compared only when the line is the same (good-down-to.test.ts, browser test "a limit better than the pick blocks the submission and says why").
++- [x] Choosing the other team clears the limit (browser test). Clearing on a change of game, market, player, stat or side was checked by reading the code only.
++- [x] Existing slip, live-price and offline submission flows still work (13 existing browser tests).
+ 
+ ## EVIDENCE:
+ 
+-(paste measured output here, in fenced blocks)
++```
++CI run 51820583967 on 8c04793d371eb08f671ac6e1879b26cd5451cd2b: verify, pr-static and all four disposable database jobs passed
++pr-static log totals: 10763 tests, 10743 pass, 0 fail, 19 skipped, 1 todo
++Smart Form unit tests on 8c04793d371eb08f671ac6e1879b26cd5451cd2b: 268 tests, 268 pass, 0 fail
++Browser tests on 8c04793d371eb08f671ac6e1879b26cd5451cd2b: 17 tests, 17 pass (good-down-to 4, live-offer-recheck 5, multi-leg-slip 4, offline-offer-slip 4)
++eslint on the changed Smart Form files: 0 errors
++```
++
++Deliberate breaks, each run on good-down-to, form-utils and form-schema tests (142 pass unchanged):
++
++```
++a blank limit is saved            pass 140  fail 2
++over and under directions swapped pass 138  fail 4
++easier odds are allowed           pass 141  fail 1
++a moneyline keeps a leftover line pass 141  fail 1
++moneyline null in the result      pass 142  fail 0   not covered: the line is already dropped one step earlier
++```
+ 
+ ## Verification
+ 
+-(record every verification command run on the final code commit, with its real result)
++- pr-static in CI runs the `pnpm verify` static chain: pnpm lint, pnpm type-check, pnpm build and pnpm test. It passed on the verified commit.
++- The unit tests, eslint and the browser tests were run in a cloud container on the verified commit. The browser tests used Chromium, made-up fixture data, a local in-memory API and the sign-in bypass.
++
++Not run: the other Smart Form browser specs, `pnpm test:db` against staging, any SGO request, and any deployment.
+ 
+ ## Merge SHA Binding
+ 
+ Merge SHA: pending merge
+-PR: pending
++PR: https://github.com/griff843/Unit-Talk-v2/pull/2049
