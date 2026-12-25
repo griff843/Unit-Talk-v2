@@ -155,6 +155,8 @@ price, which says far more per prop than one win or loss.
 - At 54 hours: +12.3% (-11.4% to +40.9%), with the same pattern.
 
 After this run, a bet worth more than 25% at the other books' close counts as cancelled by the book and is left out.
+For the NBA that removes 21 bets: the return falls to +5.5% (-14.1% to +28.0%) and closing value to +1.2% (-1.3% to +3.8%).
+The rule only ever removes gains, so it leans low. The first figures lean high.
 
 ### Final test, not run
 
@@ -188,6 +190,24 @@ Set before any result was seen:
   final test. The final test's own games stay out of reach: the commands refuse dates from `sealedFrom` on.
 - The NFL feed has no playing time, so a projection is per game. About 150 development games and no gap before the final
   test make it an early reading, not proof. A starting goalie is not always known when saves open.
+
+### Results on development games
+
+Neither league earned its final test. Ranges are 95%.
+
+| | NHL, 520 games | NFL, 161 games |
+|---|---|---|
+| `v2` gain over the close | +0.0003 (-0.0000 to +0.0007) | +0.0013 (-0.0001 to +0.0027) |
+| `v2` return at the middle price | 2 bets | +2.2% (-8.2% to +12.3%), 286 bets |
+| `v2` return at the best price | +8.1% (-2.8% to +19.1%), 392 bets | +5.0% (-0.0% to +9.9%), 1,117 bets |
+| Projection alone, gain over the close | -0.0098 (-0.0126 to -0.0070) | -0.0453 (-0.0566 to -0.0333) |
+| Opening prices | No bets, move correlation 0.20 | 4 bets, move correlation 0.15 |
+
+- Overs were overpriced in both leagues: every over at the middle price lost 11.0% in the NHL and 9.7% in the NFL. Every
+  under still lost about 3%, so the lean does not pay for the margin.
+- NFL rushing unders returned +6.9% (+1.0% to +12.8%) at the best price with no model. That is one split of many over ten
+  weeks, chosen after seeing it, so it is something to watch and not a finding.
+- The NFL projection starts each player from nothing in September. Results from earlier seasons would help it most.
 
 ## Live prices
 

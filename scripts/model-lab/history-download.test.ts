@@ -90,3 +90,12 @@ test('each league goes to its own folder and counts its own props', async () => 
   assert.ok(urls.every((url) => url.searchParams.get('leagueID') === 'NHL'));
   assert.equal(summarizeHistory([game('a', '25.5')], 'NFL').months['2026-01']!.sides, 0);
 });
+
+test('a period that ends or starts inside a saved week still reads its games, and only those', async () => {
+  const outDir = folder();
+  const at = (id: string, day: string) => ({ ...game(id, '25.5'), status: { startsAt: `${day}T20:00:00.000Z` } });
+  await downloadHistory({ ...server([{ data: [at('a', '2026-01-02'), at('b', '2026-01-05')] }, { data: [at('c', '2026-01-08')] }]).options, outDir });
+  const ids = (from: string, to: string) => [...readHistory(outDir, from, to)].map((g) => g['eventID']);
+  assert.deepEqual(ids('2026-01-01', '2026-01-03'), ['a']);
+  assert.deepEqual(ids('2026-01-05', '2026-01-08'), ['b', 'c']);
+});
