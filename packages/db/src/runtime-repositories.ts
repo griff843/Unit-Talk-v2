@@ -537,6 +537,9 @@ function comparePerformanceReaderRows(
 /** PostgREST `max-rows` on this project: the most rows any single response carries. */
 export const POSTGREST_MAX_ROWS = 1000;
 
+/** Pick ids per `in (...)` read. */
+const PICK_ID_CHUNK = 100;
+
 type OrderedPageCursor = { created_at: string; id: string };
 
 export function orderedPageFilter(cursor: OrderedPageCursor, ascending = true): string {
@@ -3637,17 +3640,20 @@ export class DatabasePickRepository implements PickRepository {
       return result;
     }
 
-    const { data, error } = await this.client
-      .from('picks')
-      .select()
-      .in('id', pickIds);
+    // The ids travel in the request URL, which is refused past about 200 of them.
+    for (let start = 0; start < pickIds.length; start += PICK_ID_CHUNK) {
+      const { data, error } = await this.client
+        .from('picks')
+        .select()
+        .in('id', pickIds.slice(start, start + PICK_ID_CHUNK));
 
-    if (error) {
-      throw new Error(`Failed to find picks by ids: ${error.message}`);
-    }
+      if (error) {
+        throw new Error(`Failed to find picks by ids: ${error.message}`);
+      }
 
-    for (const pick of data ?? []) {
-      result.set(pick.id, pick);
+      for (const pick of data ?? []) {
+        result.set(pick.id, pick);
+      }
     }
 
     return result;
@@ -5480,23 +5486,26 @@ export class DatabaseSettlementRepository implements SettlementRepository {
   }
 
   async listRecent(limit = 12, since?: string): Promise<SettlementRecord[]> {
-    let query = this.client
-      .from('settlement_records')
-      .select()
-      .order('created_at', { ascending: false })
-      .limit(limit);
+    // One response carries at most POSTGREST_MAX_ROWS rows whatever `limit` asks
+    // for, so a larger limit is read page by page.
+    return readAllOrderedPages<SettlementRecord>(async (from, to, cursor) => {
+      const width = Math.min(to - from + 1, limit - from);
+      if (width <= 0) return { data: [], error: null };
+      let query = this.client
+        .from('settlement_records')
+        .select()
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(width);
+      if (since !== undefined) query = query.gte('created_at', since);
+      if (cursor) query = applyOrderedPageCursor(query, cursor, false);
 
-    if (since !== undefined) {
-      query = query.gte('created_at', since);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      throw new Error(`Failed to list settlements: ${error.message}`);
-    }
-
-    return data ?? [];
+      const { data, error } = await query;
+      if (error) {
+        throw new Error(`Failed to list settlements: ${error.message}`);
+      }
+      return { data, error: null };
+    });
   }
 }
 
