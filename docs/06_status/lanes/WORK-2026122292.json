@@ -24,9 +24,9 @@
     "docs/06_status/proof/WORK-2026122292/evidence.json",
     "docs/06_status/proof/WORK-2026122292/verification.md"
   ],
-  "status": "in_review",
+  "status": "cancelled",
   "started_at": "2026-12-22T14:53:38.982Z",
-  "heartbeat_at": "2026-12-22T15:07:12.974Z",
+  "heartbeat_at": "2026-12-25T13:48:05.716Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122292-allow-suppress-override.json",
