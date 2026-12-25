@@ -1,7 +1,8 @@
 import { DEFAULT_OPTIONS, gameInterval, runLab, type Interval, type LabReport } from './evaluate.js';
+import { LEAGUES, type LeagueSetup } from './leagues.js';
 import { createMarketAdjustedModel, fitLogistic, marketModel } from './models.js';
-import { comparable, NBA_MARKETS, toQuotes, type GameRecord } from './nba-games.js';
-import { shortGameRisk } from './nba-minutes.js';
+import { comparable, toQuotes, type GameRecord } from './nba-games.js';
+import { shortGameRisk, type ShortGame } from './nba-minutes.js';
 import { fairPrice } from './nba-price.js';
 import { DEFAULT_PROJECTION, projectSeason } from './nba-projection.js';
 import { decimalOdds, fairLine } from './quotes.js';
@@ -19,17 +20,18 @@ const USUAL_SHORT_RISK = logit(0.05);
 
 /**
  * Version 2. Starts at the sportsbooks' average and learns, from settled earlier
- * props in all four markets together, how far to move toward the exchanges, toward
+ * props in all the league's markets together, how far to move toward the exchanges, toward
  * our projection, and against each market's lean to the over. Version 3 drops the
  * projection and learns how far to move for the chance of a short game.
  */
-export function createCombinedModel(id: string, use: { exchanges: boolean; projection: boolean; minutes?: boolean; learnUntil?: number }): LabModel {
+export function createCombinedModel(id: string, use: { exchanges: boolean; projection: boolean; minutes?: boolean; learnUntil?: number; markets?: readonly string[] }): LabModel {
   let fitted: { at: number; beta: number[] | null } | null = null;
+  const markets = use.markets ?? LEAGUES.NBA.markets;
   const row = (input: ModelInput): number[] => {
     const books = logit(input.marketProbability);
     const { exchange, nbaOver, shortRisk } = input.features ?? {};
     return [
-      ...NBA_MARKETS.map((market) => (market === input.market ? 1 : 0)),
+      ...markets.map((market) => (market === input.market ? 1 : 0)),
       books,
       use.exchanges && exchange !== undefined ? logit(exchange) - books : 0,
       use.projection && nbaOver !== undefined ? logit(nbaOver) - books : 0,
@@ -41,11 +43,11 @@ export function createCombinedModel(id: string, use: { exchanges: boolean; proje
     predict(input, context) {
       const frozen = fitted !== null && fitted.beta !== null && use.learnUntil !== undefined && input.decidedAt >= use.learnUntil;
       if (fitted === null || (!frozen && input.decidedAt - fitted.at >= REFIT_SECONDS)) {
-        const settled = NBA_MARKETS.flatMap((market) => context.settled(market));
+        const settled = markets.flatMap((market) => context.settled(market));
         fitted = {
           at: input.decidedAt,
           beta: settled.length < 2_000 ? null
-            : fitLogistic(settled.map((example) => row(example.input)), settled.map((example) => example.over), [0, 0, 0, 0, 1, 0, 0, 0], 50),
+            : fitLogistic(settled.map((example) => row(example.input)), settled.map((example) => example.over), [...markets.map(() => 0), 1, 0, 0, 0], 50),
         };
       }
       const { beta } = fitted;
@@ -56,6 +58,7 @@ export function createCombinedModel(id: string, use: { exchanges: boolean; proje
 }
 
 export interface NbaTestOptions {
+  league?: LeagueSetup;
   /** Which price the model sees and could bet at. */
   at: 'open' | 'close';
   /** Only games in this period are scored (epoch seconds). Earlier ones are history to learn from. */
@@ -75,7 +78,7 @@ export interface FlatBets {
 }
 
 /** What betting one side of every prop would have returned. A model has to add something to this. */
-export function flatBets(observations: readonly Observation[], scoreFrom: number): FlatBets[] {
+export function flatBets(observations: readonly Observation[], scoreFrom: number, markets: readonly string[] = LEAGUES.NBA.markets): FlatBets[] {
   const rows: { eventId: string; market: string; side: 'over' | 'under'; typical: number; best: number }[] = [];
   for (const o of observations) {
     const fair = fairLine(o.decision);
@@ -87,7 +90,7 @@ export function flatBets(observations: readonly Observation[], scoreFrom: number
       rows.push({ eventId: o.eventId, market: o.market, side, typical: profit(prices[Math.floor((prices.length - 1) / 2)]!), best: profit(prices[prices.length - 1]!) });
     }
   }
-  return ['all', ...NBA_MARKETS].flatMap((market) => (['over', 'under'] as const).flatMap((side) => {
+  return ['all', ...markets].flatMap((market) => (['over', 'under'] as const).flatMap((side) => {
     const group = rows.filter((row) => row.side === side && (market === 'all' || row.market === market));
     return group.length === 0 ? [] : (['typical', 'best'] as const).map((price) =>
       ({ market, side, price, bets: group.length, roi: gameInterval(group, (row) => row[price], 1000) }));
@@ -114,16 +117,14 @@ export function shortGameGroups(games: readonly GameRecord[], observations: read
 
 /**
  * Books post opening prices at different, unrecorded times. History for an
- * opening price therefore stops 30 hours before the game.
+ * opening price therefore stops well before the game (`openGapSeconds`).
  */
-const OPEN_GAP_SECONDS = 30 * 3600;
-
-export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'close', learnUntil?: number): Observation[] {
+export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'close', learnUntil?: number, league: LeagueSetup = LEAGUES.NBA): Observation[] {
   const observations: Observation[] = [];
-  const gapSeconds = at === 'open' ? OPEN_GAP_SECONDS : DEFAULT_PROJECTION.gapSeconds;
-  const risks = shortGameRisk(games, gapSeconds, learnUntil);
+  const gapSeconds = at === 'open' ? league.openGapSeconds : DEFAULT_PROJECTION.gapSeconds;
+  const risks = league.id === 'NBA' ? shortGameRisk(games, gapSeconds, learnUntil) : new Map<string, ShortGame>();
   projectSeason(games, (game, project, varianceAt) => {
-    const decidedAt = at === 'open' ? game.startsAt - OPEN_GAP_SECONDS + DEFAULT_OPTIONS.resultDelaySeconds : game.startsAt - 1;
+    const decidedAt = at === 'open' ? game.startsAt - league.openGapSeconds + DEFAULT_OPTIONS.resultDelaySeconds : game.startsAt - 1;
     for (const prop of game.props) {
       const projection = project(prop.player, prop.market);
       const spread = (mean: number) => varianceAt(prop.market, mean);
@@ -160,15 +161,17 @@ export function nbaObservations(games: readonly GameRecord[], at: 'open' | 'clos
         },
       });
     }
-  }, { ...DEFAULT_PROJECTION, gapSeconds });
+  }, { ...DEFAULT_PROJECTION, ...league.projection, markets: league.markets, gapSeconds });
   return observations;
 }
 
 export function runNbaTest(games: readonly GameRecord[], options: NbaTestOptions): LabReport & { flat: FlatBets[]; shortGames: ShortGameGroup[] } {
   // Later games are dropped before anything runs, so a development run cannot see the final test.
   const allowed = games.filter((game) => game.startsAt < options.scoreBefore);
-  const observations = nbaObservations(allowed, options.at, options.learnUntil);
-  const learnUntil = options.learnUntil === undefined ? {} : { learnUntil: options.learnUntil };
+  const { league = LEAGUES.NBA } = options;
+  const nba = league.id === 'NBA';
+  const observations = nbaObservations(allowed, options.at, options.learnUntil, league);
+  const shared = { markets: league.markets, ...(options.learnUntil === undefined ? {} : { learnUntil: options.learnUntil }) };
   const report = runLab(
     observations,
     [],
@@ -176,12 +179,12 @@ export function runNbaTest(games: readonly GameRecord[], options: NbaTestOptions
       marketModel,
       nbaModel,
       createMarketAdjustedModel('market-plus-nba', nbaModel.id),
-      createCombinedModel('v2-lean-only', { exchanges: false, projection: false, ...learnUntil }),
-      createCombinedModel('v2-no-projection', { exchanges: true, projection: false, ...learnUntil }),
-      createCombinedModel('v2', { exchanges: true, projection: true, ...learnUntil }),
-      createCombinedModel('v3', { exchanges: true, projection: false, minutes: true, ...learnUntil }),
+      createCombinedModel('v2-lean-only', { exchanges: false, projection: false, ...shared }),
+      createCombinedModel('v2-no-projection', { exchanges: true, projection: false, ...shared }),
+      createCombinedModel('v2', { exchanges: true, projection: true, ...shared }),
+      ...(nba ? [createCombinedModel('v3', { exchanges: true, projection: false, minutes: true, ...shared })] : []),
     ],
     { ...DEFAULT_OPTIONS, dropLineMismatches: false, betEveryLine: true, scoreFrom: options.scoreFrom },
   );
-  return { ...report, flat: flatBets(observations, options.scoreFrom), shortGames: shortGameGroups(allowed, observations, options) };
+  return { ...report, flat: flatBets(observations, options.scoreFrom, league.markets), shortGames: nba ? shortGameGroups(allowed, observations, options) : [] };
 }

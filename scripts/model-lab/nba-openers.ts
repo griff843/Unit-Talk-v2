@@ -1,5 +1,6 @@
 import { DEFAULT_OPTIONS, gameInterval, type Interval } from './evaluate.js';
-import { comparable, EXCHANGES, NBA_MARKETS, type GameRecord } from './nba-games.js';
+import { LEAGUES, type LeagueSetup } from './leagues.js';
+import { comparable, EXCHANGES, type GameRecord } from './nba-games.js';
 import { fairPrice } from './nba-price.js';
 import { DEFAULT_PROJECTION, projectSeason } from './nba-projection.js';
 import { decimalOdds, fairOver } from './quotes.js';
@@ -11,6 +12,7 @@ import { decimalOdds, fairOver } from './quotes.js';
  * not recorded, so no bet here needs two prices to have existed at one moment.
  */
 export interface OpenerOptions {
+  league?: LeagueSetup;
   scoreFrom: number;
   scoreBefore: number;
   /** A game counts as known only when it started this long before the one being bet. */
@@ -18,6 +20,8 @@ export interface OpenerOptions {
   minExpectedReturn?: number;
   /** An opener that looks better than this is treated as an error the book would void. */
   maxExpectedReturn?: number;
+  /** A bet worth more than this at the other books' close is counted as cancelled by the book, not as a win or a loss. */
+  maxClosingValue?: number;
 }
 
 export interface OpenerGroup {
@@ -42,6 +46,8 @@ export interface OpenerReport {
   withClose: number;
   /** Correlation of the predicted and the actual move, in log odds, by model. */
   moveCorrelation: Record<string, number | null>;
+  /** Bets left out by `maxClosingValue`, by model. */
+  cancelled: Record<string, number>;
   groups: OpenerGroup[];
 }
 
@@ -85,13 +91,13 @@ class MoveFit {
 interface Opener { market: string; line: number; own: number; projected: number; move: number | null }
 
 /** `lean` knows only each market's usual drift. `projection` adds how far our projection is from the opener. */
-const MODELS: Record<string, (row: Opener) => number[]> = {
-  lean: ({ market }) => NBA_MARKETS.map((m) => (m === market ? 1 : 0)),
+const modelsFor = (markets: readonly string[]): Record<string, (row: Opener) => number[]> => ({
+  lean: ({ market }) => markets.map((m) => (m === market ? 1 : 0)),
   projection: ({ market, own, projected }) => [
-    ...NBA_MARKETS.map((m) => (m === market ? 1 : 0)),
-    ...NBA_MARKETS.map((m) => (m === market ? projected - own : 0)),
+    ...markets.map((m) => (m === market ? 1 : 0)),
+    ...markets.map((m) => (m === market ? projected - own : 0)),
   ],
-};
+});
 
 interface Bet {
   eventId: string;
@@ -106,14 +112,16 @@ interface Bet {
 }
 
 export function testOpeners(games: readonly GameRecord[], options: OpenerOptions): OpenerReport {
-  const { gapSeconds = 30 * 3600, minExpectedReturn = DEFAULT_OPTIONS.minExpectedReturn, maxExpectedReturn = 0.15 } = options;
+  const { league = LEAGUES.NBA, gapSeconds = league.openGapSeconds, minExpectedReturn = DEFAULT_OPTIONS.minExpectedReturn, maxExpectedReturn = 0.15, maxClosingValue = 0.25 } = options;
+  const MODELS = modelsFor(league.markets);
   const allowed = games.filter((game) => game.startsAt < options.scoreBefore);
   const names = Object.keys(MODELS);
-  const fits = new Map(names.map((name) => [name, new MoveFit(name === 'lean' ? NBA_MARKETS.length : 2 * NBA_MARKETS.length)]));
+  const fits = new Map(names.map((name) => [name, new MoveFit(name === 'lean' ? league.markets.length : 2 * league.markets.length)]));
   const waiting: { startsAt: number; rows: Opener[] }[] = [];
   const bets = new Map<string, Bet[]>(names.map((name) => [name, []]));
   const moves = new Map<string, [number, number][]>(names.map((name) => [name, []]));
   const scoredGames = new Set<string>();
+  const cancelled: Record<string, number> = Object.fromEntries(names.map((name) => [name, 0]));
   let openers = 0;
   let withClose = 0;
 
@@ -150,25 +158,28 @@ export function testOpeners(games: readonly GameRecord[], options: OpenerOptions
             const chance = (value: number) => (side === 'over' ? value : 1 - value);
             const expected = chance(p) * decimal - 1;
             if (expected < minExpectedReturn || expected > maxExpectedReturn) continue;
+            const closingValue = close === null ? null : chance(sigmoid(close)) * decimal - 1;
+            if (closingValue !== null && closingValue > maxClosingValue) { cancelled[name]! += 1; continue; }
             bets.get(name)!.push({
               eventId: game.eventId, prop: `${game.eventId}|${prop.player}|${prop.market}`, market: prop.market, side, book,
               month: new Date(game.startsAt * 1000).toISOString().slice(0, 7),
               expected: expected < 0.05 ? '3-5%' : expected < 0.08 ? '5-8%' : '8-15%',
               profit: prop.actual === line ? 0 : (side === 'over') === prop.actual > line ? decimal - 1 : -1,
-              closingValue: close === null ? null : chance(sigmoid(close)) * decimal - 1,
+              closingValue,
             });
           }
         }
       }
     }
     waiting.push({ startsAt: game.startsAt, rows });
-  }, { ...DEFAULT_PROJECTION, gapSeconds });
+  }, { ...DEFAULT_PROJECTION, ...league.projection, markets: league.markets, gapSeconds });
 
   return {
     games: scoredGames.size,
     openers,
     withClose,
     moveCorrelation: Object.fromEntries(names.map((name) => [name, correlation(moves.get(name)!)])),
+    cancelled,
     groups: names.flatMap((name) => (['all', 'market', 'side', 'book', 'month', 'expected'] as const).flatMap((by) => {
       const own = bets.get(name)!;
       const of = (bet: Bet) => (by === 'all' ? 'all' : bet[by]);
