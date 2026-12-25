@@ -1,0 +1,272 @@
+import {
+  computeBrierScore,
+  computeECE,
+  computeLogLoss,
+  computeReliabilityBuckets,
+} from '../../packages/domain/src/probability/calibration.js';
+import { CONSENSUS_BOOK, decimalOdds, fairLine, hasLineMismatch } from './quotes.js';
+import type { LabModel, ModelInput, Observation, PastResult, SettledExample } from './types.js';
+
+export interface LabOptions {
+  /** A game counts as finished, and its result as known, this long after its start. */
+  resultDelaySeconds: number;
+  /** Bet when the model's expected return at the best available price reaches this. */
+  minExpectedReturn: number;
+  minBooks: number;
+  bootstrapRuns: number;
+  /** Leave out markets where one book looks like it was stored on the wrong line. */
+  dropLineMismatches: boolean;
+}
+
+export const DEFAULT_OPTIONS: LabOptions = {
+  resultDelaySeconds: 6 * 3600,
+  minExpectedReturn: 0.03,
+  minBooks: 3,
+  bootstrapRuns: 2000,
+  dropLineMismatches: true,
+};
+
+export interface Interval { value: number; low: number; high: number }
+
+export interface ModelReport {
+  model: string;
+  market: string;
+  predictions: number;
+  games: number;
+  brier: number;
+  logLoss: number;
+  /** Average gap between predicted and actual rates, in probability. */
+  calibrationError: number;
+  meanPredicted: number;
+  actualRate: number;
+  /** Closing-price log loss minus the model's, same rows. Above zero means the model beat the close. */
+  gainOverClose: Interval | null;
+  gainOverDecisionPrice: Interval;
+  bets: number;
+  roi: Interval | null;
+  /** Expected return of the taken price at the closing no-vig probability. */
+  closingValue: Interval | null;
+  closingValueCoverage: number;
+  verdict: 'UNPROVEN';
+  reasons: string[];
+}
+
+export interface LabReport {
+  observations: number;
+  games: number;
+  from: string | null;
+  to: string | null;
+  excluded: Record<string, number>;
+  models: ModelReport[];
+}
+
+interface Scored {
+  model: string;
+  market: string;
+  eventId: string;
+  p: number;
+  decision: number;
+  close: number | null;
+  over: 0 | 1;
+  bet: { profit: number; closingValue: number | null } | null;
+}
+
+export function runLab(
+  observations: readonly Observation[],
+  results: readonly PastResult[],
+  models: readonly LabModel[],
+  options: LabOptions = DEFAULT_OPTIONS,
+): LabReport {
+  const excluded: Record<string, number> = {};
+  const exclude = (reason: string) => { excluded[reason] = (excluded[reason] ?? 0) + 1; };
+  const usable: Array<{ input: ModelInput; source: Observation; actual: number }> = [];
+  for (const source of observations) {
+    if (source.decidedAt >= source.startsAt) throw new Error(`${source.eventId}: decision is not before the start`);
+    if (source.decision.some((quote) => quote.at > source.decidedAt)) {
+      throw new Error(`${source.eventId}: a decision price is newer than the decision`);
+    }
+    if (source.close.some((quote) => quote.at > source.startsAt)) {
+      throw new Error(`${source.eventId}: a closing price is newer than the start`);
+    }
+    const fair = fairLine(source.decision);
+    if (fair === null || fair.books < options.minBooks) { exclude('too few two-sided books'); continue; }
+    if (options.dropLineMismatches && hasLineMismatch(source.decision)) { exclude('book price looks stored on the wrong line'); continue; }
+    if (source.actual === null) { exclude('no result recorded'); continue; }
+    if (source.actual === fair.line) { exclude('push'); continue; }
+    usable.push({
+      source,
+      actual: source.actual,
+      input: {
+        eventId: source.eventId,
+        startsAt: source.startsAt,
+        decidedAt: source.decidedAt,
+        participantId: source.participantId,
+        market: source.market,
+        line: fair.line,
+        decision: source.decision,
+        marketProbability: fair.over,
+      },
+    });
+  }
+  usable.sort((a, b) => a.input.decidedAt - b.input.decidedAt || a.input.eventId.localeCompare(b.input.eventId));
+
+  const history = [...results].sort((a, b) => a.startsAt - b.startsAt);
+  const pending: SettledExample[] = [];
+  const scored: Scored[] = [];
+  let known = 0;
+  let marketHistory = new Map<string, PastResult[]>();
+  let playerHistory = new Map<string, PastResult[]>();
+  let settledByMarket = new Map<string, SettledExample[]>();
+  let clock = Number.NEGATIVE_INFINITY;
+
+  for (const row of usable) {
+    const { input } = row;
+    if (input.decidedAt !== clock) {
+      clock = input.decidedAt;
+      const finished = (startsAt: number) => startsAt + options.resultDelaySeconds <= clock;
+      if (known < history.length && finished(history[known]!.startsAt)) {
+        // New arrays, not appends: models cache fits by array identity.
+        marketHistory = new Map(marketHistory);
+        playerHistory = new Map(playerHistory);
+        const touchedMarkets = new Set<string>();
+        while (known < history.length && finished(history[known]!.startsAt)) {
+          const past = history[known]!;
+          if (!touchedMarkets.has(past.market)) {
+            marketHistory.set(past.market, [...(marketHistory.get(past.market) ?? [])]);
+            touchedMarkets.add(past.market);
+          }
+          marketHistory.get(past.market)!.push(past);
+          const key = `${past.participantId}|${past.market}`;
+          playerHistory.set(key, [...(playerHistory.get(key) ?? []), past]);
+          known += 1;
+        }
+      }
+      const ready = pending.filter((example) => finished(example.input.startsAt));
+      if (ready.length > 0) {
+        settledByMarket = new Map(settledByMarket);
+        for (const example of ready) {
+          settledByMarket.set(example.input.market, [...(settledByMarket.get(example.input.market) ?? []), example]);
+          pending.splice(pending.indexOf(example), 1);
+        }
+      }
+    }
+    const current: Record<string, number> = {};
+    const empty: never[] = [];
+    const context = {
+      playerHistory: (id: string, market: string) => playerHistory.get(`${id}|${market}`) ?? empty,
+      marketHistory: (market: string) => marketHistory.get(market) ?? empty,
+      settled: (market: string) => settledByMarket.get(market) ?? empty,
+      current,
+    };
+    const over: 0 | 1 = row.actual > input.line ? 1 : 0;
+    const closing = fairLine(row.source.close);
+    const close = closing !== null && closing.line === input.line && closing.books >= options.minBooks ? closing.over : null;
+    for (const model of models) {
+      const p = model.predict(input, context);
+      if (p === null) continue;
+      if (!(p > 0 && p < 1)) throw new Error(`${model.id} returned ${p}, not a probability`);
+      current[model.id] = p;
+      scored.push({
+        model: model.id, market: input.market, eventId: input.eventId, p,
+        decision: input.marketProbability, close, over,
+        bet: placeBet(input, p, over, close, options),
+      });
+    }
+    pending.push({ input, priorPredictions: { ...current }, over });
+  }
+
+  const starts = usable.map((row) => row.input.startsAt);
+  const reports: ModelReport[] = [];
+  for (const model of models) {
+    const own = scored.filter((row) => row.model === model.id);
+    for (const market of [...new Set(own.map((row) => row.market))].sort()) {
+      reports.push(report(model.id, market, own.filter((row) => row.market === market), options));
+    }
+  }
+  return {
+    observations: usable.length,
+    games: new Set(usable.map((row) => row.input.eventId)).size,
+    from: starts.length ? new Date(Math.min(...starts) * 1000).toISOString() : null,
+    to: starts.length ? new Date(Math.max(...starts) * 1000).toISOString() : null,
+    excluded,
+    models: reports,
+  };
+}
+
+function placeBet(input: ModelInput, p: number, over: 0 | 1, close: number | null, options: LabOptions): Scored['bet'] {
+  let best: { expected: number; win: boolean; decimal: number; closeP: number | null } | null = null;
+  for (const quote of input.decision) {
+    if (quote.book === CONSENSUS_BOOK || quote.line !== input.line) continue;
+    for (const side of ['over', 'under'] as const) {
+      const price = quote[side];
+      if (price === null) continue;
+      const decimal = decimalOdds(price);
+      const expected = (side === 'over' ? p : 1 - p) * decimal - 1;
+      if (expected < options.minExpectedReturn || (best !== null && expected <= best.expected)) continue;
+      best = {
+        expected, decimal,
+        win: (side === 'over') === (over === 1),
+        closeP: close === null ? null : side === 'over' ? close : 1 - close,
+      };
+    }
+  }
+  if (best === null) return null;
+  return {
+    profit: best.win ? best.decimal - 1 : -1,
+    closingValue: best.closeP === null ? null : best.closeP * best.decimal - 1,
+  };
+}
+
+const loss = (p: number, over: 0 | 1) => -Math.log(over === 1 ? p : 1 - p);
+
+function report(model: string, market: string, rows: Scored[], options: LabOptions): ModelReport {
+  const outcomes = rows.map((row) => ({ pFinal: row.p, outcome: row.over }));
+  const withClose = rows.filter((row) => row.close !== null);
+  const bets = rows.filter((row) => row.bet !== null);
+  const valued = bets.filter((row) => row.bet!.closingValue !== null);
+  const interval = (data: Scored[], value: (row: Scored) => number) => gameInterval(data, value, options.bootstrapRuns);
+  const reasons: string[] = [];
+  // Out-of-sample minimums from MODEL_EDGE_ACCEPTANCE_STANDARD.md.
+  if (bets.length < 100) reasons.push(`${bets.length} out-of-sample bets, 100 needed`);
+  if (bets.length > 0 && valued.length / bets.length < 0.8) reasons.push('closing price missing for more than 20% of bets');
+  reasons.push('no 30-day gap between fitting and testing');
+  reasons.push('this lab does not certify a model');
+  return {
+    model, market,
+    predictions: rows.length,
+    games: new Set(rows.map((row) => row.eventId)).size,
+    brier: computeBrierScore(outcomes),
+    logLoss: computeLogLoss(outcomes),
+    calibrationError: computeECE(computeReliabilityBuckets(outcomes), outcomes.length),
+    meanPredicted: rows.reduce((sum, row) => sum + row.p, 0) / rows.length,
+    actualRate: rows.reduce((sum, row) => sum + row.over, 0) / rows.length,
+    gainOverClose: withClose.length ? interval(withClose, (row) => loss(row.close!, row.over) - loss(row.p, row.over)) : null,
+    gainOverDecisionPrice: interval(rows, (row) => loss(row.decision, row.over) - loss(row.p, row.over)),
+    bets: bets.length,
+    roi: bets.length ? interval(bets, (row) => row.bet!.profit) : null,
+    closingValue: valued.length ? interval(valued, (row) => row.bet!.closingValue!) : null,
+    closingValueCoverage: bets.length ? valued.length / bets.length : 0,
+    verdict: 'UNPROVEN',
+    reasons,
+  };
+}
+
+/** 95% range that resamples whole games, because players in one game move together. */
+export function gameInterval<T extends { eventId: string }>(rows: readonly T[], value: (row: T) => number, runs: number): Interval {
+  const games = new Map<string, { sum: number; count: number }>();
+  for (const row of rows) {
+    const game = games.get(row.eventId) ?? { sum: 0, count: 0 };
+    game.sum += value(row);
+    game.count += 1;
+    games.set(row.eventId, game);
+  }
+  const list = [...games.values()];
+  const mean = (sample: typeof list) => sample.reduce((s, g) => s + g.sum, 0) / sample.reduce((s, g) => s + g.count, 0);
+  let seed = 20261225;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const draws = Array.from({ length: runs }, () => mean(list.map(() => list[Math.floor(random() * list.length)]!))).sort((a, b) => a - b);
+  return { value: mean(list), low: draws[Math.floor(runs * 0.025)]!, high: draws[Math.min(runs - 1, Math.floor(runs * 0.975))]! };
+}

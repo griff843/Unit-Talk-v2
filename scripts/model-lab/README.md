@@ -1,0 +1,45 @@
+# Model lab
+
+Offline tests of betting models against closing prices. Research only: it writes to no database, scores no live
+pick and posts nothing. Every verdict it prints is `UNPROVEN`; certification stays with
+`docs/05_operations/MODEL_EDGE_ACCEPTANCE_STANDARD.md`.
+
+```bash
+tsx scripts/model-lab/cli.ts observations.jsonl results.jsonl
+SGO_API_KEY=... tsx scripts/model-lab/probe-cli.ts --confirm   # at most 3 SGO requests, counts only
+```
+
+Input rows are described in `types.ts`. Keep the files out of git: they hold provider data that has to be deleted
+if the SGO subscription ends.
+
+## Rules the code enforces
+
+- A model sees prices up to the decision time and results of games finished before it. It never sees the closing
+  price or the result. A row with a later price stops the run.
+- The model is compared with the no-vig closing price on the same rows. Ranges resample whole games.
+- A close on another line counts as missing.
+- A market is left out when one book sits far from the others on the same line. Older stored prices can carry
+  another source's line (#1936), and that looks like a large edge.
+
+## First run, 2026-12-25
+
+71 MLB games, June 23 to 29, 2026, decision two hours before the start. Hits, RBI and total bases; strikeouts had
+too few two-sided books. `player-rate` used results from April 18.
+
+| Model | Market | Predictions | Gain over the close (log loss, 95% range) |
+|---|---|---|---|
+| Player history | Hits | 954 | -0.004 (-0.018 to +0.009) |
+| Player history | RBI | 702 | -0.003 (-0.014 to +0.008) |
+| Player history | Total bases | 553 | -0.010 (-0.032 to +0.010) |
+| Price plus player history | Hits | 539 | +0.004 (-0.008 to +0.016) |
+| Price plus player history | RBI | 390 | +0.003 (-0.007 to +0.012) |
+| Price plus player history | Total bases | 205 | +0.003 (-0.006 to +0.012) |
+
+Zero is inside every range, so no model here has shown it beats the close. Seven days is far too little to tell.
+
+- Taking one book's price when it beat the others by 3% or more gave 108 bets at +4.5% closing value. Returns were
+  inconclusive. This is worth testing on clean prices, not a finding.
+- Without the wrong-line check, the same rule on total bases showed +48% return over 395 bets. That is the storage
+  fault, not an edge. The check may also miss smaller faults.
+- Overs came in less often than priced (hits 52% against 57%). Bench players who entered late may explain some of
+  it. Lineups are not stored, so this is not a betting signal.
