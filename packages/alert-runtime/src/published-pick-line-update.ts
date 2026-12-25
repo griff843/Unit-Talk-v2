@@ -117,6 +117,36 @@ function sameIdentity(identity: PublishedPickIdentity, detection: LineMovementDe
   );
 }
 
+export interface DeliveredPick {
+  identity: PublishedPickIdentity;
+  position: PublishedPickPosition;
+  destination: PlannedPublishedPickUpdate['destination'];
+}
+
+/** The one gate for every update to a published pick: who may get one, and where it goes. */
+export function resolveDeliveredPick(input: PublishedPickInput): DeliveredPick | { reason: string } {
+  const { pick, outbox, identity, position } = input;
+  if (pick.status !== 'posted') return { reason: `the pick is ${pick.status}, not published and open` };
+  if (pick.metadata?.['distributionMode'] === TRACK_ONLY) return { reason: 'the pick is Track Only' };
+  if (!outbox || outbox.pick_id !== pick.id || outbox.status !== 'sent') {
+    return { reason: 'the pick has no delivered outbox row' };
+  }
+  const pin = readPublishedPickDestination(outbox.payload);
+  if (!pin) return { reason: 'the delivered row has no readable pinned destination' };
+  if (!identity || !position) return { reason: 'the pick has no resolved market identity' };
+  return {
+    identity,
+    position,
+    destination: {
+      guildId: pin.guildId,
+      channelId: pin.channelId,
+      capperId: pin.capperId,
+      // A pin with no audience predates audiences and was a member delivery.
+      audience: pin.audience ?? 'members',
+    },
+  };
+}
+
 /**
  * Plans updates. Returns the plan; sends only when the switch is exactly `true` and a
  * sender is given. Running it twice with the first run's keys adds nothing.
@@ -131,28 +161,14 @@ export async function planPublishedPickLineUpdates(
   const updates: PlannedPublishedPickUpdate[] = [];
   const skipped: SkippedPublishedPick[] = [];
 
-  for (const { pick, outbox, identity, position } of picks) {
-    if (pick.status !== 'posted') {
-      skipped.push(skip(pick.id, `the pick is ${pick.status}, not published and open`));
+  for (const input of picks) {
+    const { pick } = input;
+    const resolved = resolveDeliveredPick(input);
+    if ('reason' in resolved) {
+      skipped.push(skip(pick.id, resolved.reason));
       continue;
     }
-    if (pick.metadata?.['distributionMode'] === TRACK_ONLY) {
-      skipped.push(skip(pick.id, 'the pick is Track Only'));
-      continue;
-    }
-    if (!outbox || outbox.pick_id !== pick.id || outbox.status !== 'sent') {
-      skipped.push(skip(pick.id, 'the pick has no delivered outbox row'));
-      continue;
-    }
-    const pin = readPublishedPickDestination(outbox.payload);
-    if (!pin) {
-      skipped.push(skip(pick.id, 'the delivered row has no readable pinned destination'));
-      continue;
-    }
-    if (!identity || !position) {
-      skipped.push(skip(pick.id, 'the pick has no resolved market identity'));
-      continue;
-    }
+    const { identity, position, destination } = resolved;
 
     // The strongest qualifying move per tier on the pick's own market.
     const best = new Map<PlannedPublishedPickUpdate['tier'], PlannedPublishedPickUpdate>();
@@ -175,13 +191,7 @@ export async function planPublishedPickLineUpdates(
         pickId: pick.id,
         tier: signal.tier,
         verdict,
-        destination: {
-          guildId: pin.guildId,
-          channelId: pin.channelId,
-          capperId: pin.capperId,
-          // A pin with no audience predates audiences and was a member delivery.
-          audience: pin.audience ?? 'members',
-        },
+        destination,
         move: {
           oldLine: detection.oldLine,
           newLine: detection.newLine,
