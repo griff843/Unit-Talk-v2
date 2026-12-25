@@ -33,13 +33,13 @@ export const FAQ_ITEMS = [
     id: 'trial',
     question: 'What is the $1 Trial?',
     answer:
-      'The Trial costs $1 for seven consecutive days of genuine full VIP access while active. It does not include VIP+ or Black Label. This website has no purchase path. Renewal, cancellation and repeat-trial eligibility are not established here.',
+      'The Trial costs $1 for seven consecutive days of genuine full VIP access while active. It does not include VIP+ or Black Label. It ends by itself and never renews or charges again. One Trial per person. If you buy VIP during a Trial, VIP starts right away and leftover Trial days are not added. The Trial cannot be bought on this website yet.',
   },
   {
     id: 'vip',
     question: 'What is VIP?',
     answer:
-      'VIP is $49.99 per month and is the complete official-pick membership: every official capper pick across supported sports. It includes Capper Corner, private community, recaps, supported performance breakdowns, education and support. Official-pick Discord alerts depend on active delivery; current alert availability is not confirmed here.',
+      'VIP is $49.99 per month and is the complete official-pick membership: every official capper pick across supported sports. It includes Capper Corner, private community, recaps, supported performance breakdowns, education and support, plus line, injury and lineup updates on published picks once those are active. Official-pick Discord alerts depend on active delivery; current alert availability is not confirmed here.',
   },
   {
     id: 'every-pick',
@@ -51,13 +51,13 @@ export const FAQ_ITEMS = [
     id: 'vip-plus',
     question: 'What is VIP+?',
     answer:
-      'VIP+ adds advanced market intelligence, analytics, personalization and premium access to VIP. Its price is not published. An intended entitlement is not proof that a capability is currently available.',
+      'VIP+ adds advanced market intelligence, analytics, personalization and premium access to VIP. It is $99.99 per month and is not on sale yet. An intended entitlement is not proof that a capability is currently available.',
   },
   {
     id: 'availability',
     question: 'Which VIP+ features are available now?',
     answer:
-      'Current availability is not established on this website. Steam, line movement, injury, hedge and middle intelligence, personal bet tracking, personalized triggers, AI ticket analysis, advanced analytics, personalized recaps and external notifications are not presented as live or offered for sale here.',
+      'Current availability is not established on this website. Market-wide steam, line-movement, injury, hedge and middle alerts, personal bet tracking, personalized triggers, AI ticket analysis, advanced analytics, personalized recaps and external notifications are not presented as live or offered for sale here.',
   },
   {
     id: 'black-label',
@@ -87,7 +87,7 @@ export const FAQ_ITEMS = [
     id: 'billing',
     question: 'How do billing and cancellation work?',
     answer:
-      'Exact renewal, cancellation, refund and eligibility mechanics must be disclosed before purchase. This website has no verified checkout path and does not promise billing behavior. The Terms and Privacy pages remain drafts pending legal review.',
+      'VIP renews monthly until you cancel. After you cancel, access lasts until the end of the period you paid for. There is no refund on the $1 Trial or for part of a month. Billing mistakes and double charges are refunded. Payments are handled by Whop. The Terms and Privacy pages remain drafts pending legal review.',
   },
   {
     id: 'risk',

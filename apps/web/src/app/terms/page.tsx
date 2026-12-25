@@ -72,13 +72,29 @@ export default function TermsPage() {
           </p>
 
           <h2>7. Memberships and payments</h2>
-          {/* TODO(legal-review): billing, refund, and cancellation terms pending payment-provider selection and legal review. */}
+          {/* TODO(legal-review): counsel to confirm the wording. The rules themselves are decided (WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md section 6). */}
           <p>
-            Trial and VIP prices are listed on the membership page. Renewal,
-            refunds, cancellation and eligibility terms remain pending commerce
-            and legal review and must be disclosed before purchase. This website
-            has no checkout.
+            Prices are listed on the membership page. Payments, renewals and
+            cancellations are handled by Whop.
           </p>
+          <ul>
+            <li>
+              The $1 Trial lasts seven consecutive days. It ends by itself and
+              never renews or charges again. One Trial per person.
+            </li>
+            <li>
+              Buying VIP during a Trial starts VIP right away. Leftover Trial
+              days are not added.
+            </li>
+            <li>
+              VIP renews monthly until it is cancelled. After cancellation,
+              access lasts until the end of the period already paid for.
+            </li>
+            <li>
+              There is no refund on the $1 Trial or for part of a month.
+            </li>
+            <li>Billing mistakes and double charges are refunded.</li>
+          </ul>
 
           <h2>8. Discord and community access</h2>
           <p>
