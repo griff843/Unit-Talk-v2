@@ -672,8 +672,8 @@ test('independent review: an owner-reserved path always needs the owner, whateve
   }
 });
 
-test('independent review: only a T3 change to documentation or tests needs no review', () => {
-  const files = ['docs/a.md', '.ops/work/WORK-1.md', 'apps/api/src/a.test.ts'];
+test('independent review: only a T3 change to records or tests needs no review', () => {
+  const files = ['docs/06_status/a.md', 'docs/mission/plan.md', 'docs/06_status/proof/WORK-1/evidence.json', '.ops/work/WORK-1.md', 'apps/api/src/a.test.ts'];
   const none = { comments: [], changedFiles: entries(...files) };
   assert.equal(evaluateIndependentReview(reviewCtx({ ...none, tier: 'T3' })).satisfied, true);
   assert.equal(evaluateIndependentReview(reviewCtx({ ...none, tier: 'T2' })).satisfied, false);
@@ -713,6 +713,12 @@ test('independent review: a malformed newer refusal blocks instead of leaving an
     'INDEPENDENT_REVIEW_V1: CHANGES_REQUIRED',
     'PM  VERDICT: CHANGES REQUIRED',
     `INDEPENDENT_REVIEW: CHANGES_REQUIRED\nIssue: ${WORK_ISSUE}\nschema: independent-review/v1`,
+    // No colon after the marker.
+    'INDEPENDENT_REVIEW CHANGES_REQUIRED',
+    'PM_VERDICT CHANGES_REQUIRED',
+    `PM verdict for #${PR_NUMBER}: CHANGES_REQUIRED`,
+    'Independent review of this head - FAILED',
+    'PM verdict is not approved',
     'PM_VERDICT: CHANGES_REQUIRED\nDo not merge',
     `PM_VERDICT: CHANGES_REQUIRED\nschema: pm-verdict/v1\nPR: ${PR_NUMBER}\nIssue: ${WORK_ISSUE}`,
   ]) {
@@ -721,10 +727,21 @@ test('independent review: a malformed newer refusal blocks instead of leaving an
   // A later valid review clears a malformed one; talking about reviews is not one.
   assert.equal(
     evaluateIndependentReview(
-      reviewCtx({ comments: [posted('INDEPENDENT_REVIEW: FAIL'), posted(reviewBody()), posted('Waiting for PM_VERDICT.'), posted('Independent review posted; merging now')] }),
+      reviewCtx({ comments: [posted('INDEPENDENT_REVIEW: FAIL'), posted(reviewBody()), posted('Waiting for PM_VERDICT.'), posted('Independent review posted; merging now'), posted('Independent review done, nothing blocking')] }),
     ).satisfied,
     true,
   );
+});
+
+test('independent review: another session cannot pass a head that a reviewer refused', () => {
+  const refusal = posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED' }));
+  const other = 'https://claude.ai/code/session_01Another';
+  const decide = (...comments: unknown[]) => evaluateIndependentReview(reviewCtx({ comments }));
+
+  assert.match(decide(refusal, posted(reviewBody({ 'Reviewer-Session': other }))).errors.join(' '), /refused this same head/);
+  assert.equal(decide(refusal, posted(reviewBody())).satisfied, true, 'the same reviewer may pass it');
+  const older = posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED', 'Head SHA': OLD_HEAD_SHA }));
+  assert.equal(decide(older, posted(reviewBody({ 'Reviewer-Session': other }))).satisfied, true, 'the PR changed since');
 });
 
 test('independent review: P0 work and a declared bounce limit still need the owner', () => {
@@ -756,7 +773,17 @@ test('independent review: the executor must be named in a commit, and the review
 });
 
 test('independent review: docs that checks read are not exempt from a T3 review', () => {
-  for (const file of ['docs/05_operations/r1-r5-rules.json', 'docs/anything.json', 'scripts/ci/ingestor-alert-wiring.test.ts']) {
+  for (const file of [
+    'docs/05_operations/r1-r5-rules.json',
+    'docs/anything.json',
+    'scripts/ci/ingestor-alert-wiring.test.ts',
+    // Contracts and product documents, reserved or not.
+    'docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md',
+    'docs/03_product/smart-form/intent.md',
+    'docs/05_operations/RECAP_CONTRACT.md',
+    'docs/02_architecture/contracts/new.md',
+    'docs/new-policy.md',
+  ]) {
     assert.equal(
       evaluateIndependentReview(reviewCtx({ tier: 'T3', comments: [], changedFiles: entries(file) })).satisfied,
       false,

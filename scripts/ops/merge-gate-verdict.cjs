@@ -231,12 +231,18 @@ function parseIndependentReview(body) {
   };
 }
 
-/** Documentation, tests and lane records: what a T3 change may merge without a review. */
+/**
+ * What a T3 change may merge without a review: tests, lane records and status
+ * documents. A list of what is safe, not of what is not: contracts, policies
+ * and product documents instruct agents and capture decisions, so any document
+ * not named here needs a review.
+ */
 function isReviewExemptPath(filePath) {
   const p = String(filePath).replaceAll('\\', '/');
   return (
-    // Prose only: other files under docs/ are read by checks.
-    /^(?:docs|\.ops)\/.*\.md$/.test(p) ||
+    // Prose only: other files in these directories are read by checks.
+    /^(?:docs\/(?:06_status|audits|archive)|\.ops)\/.*\.md$/.test(p) ||
+    /^docs\/mission\/plan[\w-]*\.md$/.test(p) ||
     /^(?:docs\/06_status\/(?:lanes|proof)|\.ops\/sync)\//.test(p) ||
     /\.test\.(?:ts|tsx|mjs|cjs)$/.test(p)
   );
@@ -248,8 +254,13 @@ function isReviewExemptPath(filePath) {
  * parse. A refusal with a typo must never leave an older approval standing.
  */
 function latestDecision(comments, marker, parse) {
-  // The colon separates a decision from prose such as "Independent review posted".
-  const opensLikeOne = new RegExp(`^${marker.replace('_', '[\\s_-]*')}\\w*[\\s*_\`]*:`, 'i');
+  // A colon, or a word that refuses, separates a decision from prose such as
+  // "Independent review posted".
+  const name = `^${marker.replace('_', '[\\s_-]*')}`;
+  const opensLikeOne = new RegExp(
+    `${name}(?:\\w*[\\s*_\`]*:|.*\\b(?:CHANGES?[\\s_-]*(?:REQUIRED|REQUESTED|NEEDED)|FAIL(?:ED|S)?|REJECT(?:ED|S)?|REFUSED?|BLOCK(?:ED|S)|NOT[\\s_-]+(?:APPROVED|PASS(?:ED)?))\\b)`,
+    'i',
+  );
   let latest = null;
   for (const comment of comments) {
     const parsed = parse(comment.body);
@@ -277,7 +288,7 @@ function latestDecision(comments, marker, parse) {
  *
  * @param {object} ctx
  *   issueId, tier, prNumber, headSha, authorizedReviewers
- *   p0Required     true when the lane manifest puts this work under the P0 protocol
+ *   p0Required     true when the lane manifest, on main or at the head, puts this work under the P0 protocol
  *   changedFiles   GitHub's file entries ({ filename, previous_filename, patch })
  *                  or null when the list could not be read in full
  *   commitMessages string[] or null when the list could not be read in full
@@ -353,6 +364,15 @@ function evaluateIndependentReview(ctx) {
   }
   if (!parsed.findings) push('"Findings:" is empty. Write what was found, or "none".');
   const reviewer = parsed.reviewerSession ?? '';
+  // Asking a second session until one passes is not a fix.
+  const refusal = authorized
+    .map((c) => parseIndependentReview(c.body))
+    .findLast(
+      (r) => r?.verdict === 'CHANGES_REQUIRED' && r.headSha?.toLowerCase() === ctx.headSha.toLowerCase(),
+    );
+  if (parsed.verdict === 'PASS' && refusal && refusal.reviewerSession !== reviewer) {
+    push(`${refusal.reviewerSession ?? 'another reviewer'} refused this same head. That reviewer must pass it, or the PR must change.`);
+  }
   const executor = parsed.executorSession ?? '';
   if (!SESSION_RE.test(reviewer)) push('"Reviewer-Session:" is missing or malformed.');
   if (!SESSION_RE.test(executor)) push('"Executor-Session:" is missing or malformed.');

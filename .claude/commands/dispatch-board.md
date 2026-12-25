@@ -199,7 +199,7 @@ Only for a PR that touches an owner-reserved path (`scripts/ops/owner-reserved-p
 |---|---|
 | Touches an owner-reserved path, any tier | Owner's verdict on the exact head |
 | Touches none | Independent review on the exact head |
-| T3, documentation or tests only | Green checks |
+| T3, tests, lane records or status documents only | Green checks |
 | P0 (`ops:p0-detect` → `is_p0:true`) | Manual PM protocol (UTV2-948); never auto-merge |
 
 There is no plan gate. When a gate applies, surface it on the PR (not in chat) and wait.
@@ -251,7 +251,7 @@ pnpm ops:merge-wrapper main-sync --issue UTV2-### --branch main
 
 - **Record a T1 plan in the work order before starting.** It needs no approval.
 - **Never merge a PR that touches an owner-reserved path without the owner's verdict on the PR.** Not in chat, and never posted by an agent.
-- **Never merge any other PR without an independent review of its exact head.** The only exception is a T3 PR with documentation or tests only.
+- **Never merge any other PR without an independent review of its exact head.** The only exception is a T3 PR with tests, lane records or status documents only.
 - **`ops:truth-check` is the post-merge done-gate, never a pre-merge check.** It requires a merged/Done lane + merge SHA; `ops:lane-close` runs it. Pre-merge, gate on verification + proof-check + merge-ready + R-level only.
 - **A PM gate pauses the lane, not the board.** Keep dispatching safe unrelated lanes unless the gated lane holds a singleton / file-scope / merge-mutex lock.
 - **P0 lanes never auto-merge.** Before any merge attempt, run `pnpm ops:p0-detect <UTV2-###>`. If `is_p0: true`, the merge protocol (UTV2-948) overrides tier policy: the orchestrator surfaces the merge gate to PM and waits. PM merges manually. Required artifacts: `docs/06_status/proof/<UTV2-###>/claude-critique.md` and `runtime-verification.md`, both checked by the `P0 Protocol` workflow before merge is allowed.

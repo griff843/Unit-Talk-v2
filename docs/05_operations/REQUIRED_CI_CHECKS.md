@@ -98,7 +98,7 @@ Use the workflow's job id as the `name` — GitHub's branch protection UI lists 
 |---|---|
 | A path in `scripts/ops/owner-reserved-paths.cjs`, any tier | The owner's `PM_VERDICT: APPROVED`; T1 also needs the `t1-approved` label. For T2 and T3 a GitHub review by the owner also counts |
 | No reserved path | An `INDEPENDENT_REVIEW: PASS` (schema: independent-review/v1), or the owner's approval |
-| Only documentation or tests, T3 | Nothing further |
+| Only tests, lane records or status documents, T3 | Nothing further |
 
 **pm-verdict/v1 comment format:**
 ```

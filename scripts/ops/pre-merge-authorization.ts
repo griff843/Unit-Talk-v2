@@ -752,8 +752,12 @@ export async function evaluatePreMergeAuthorization(
   if (issueId) {
     try {
       const manifest = await fetchLaneManifestAtHead({ ...input, issueId, headSha });
+      // A PR writes its own manifest, so it could drop main's P0 flag.
+      const mainManifest = await fetchLaneManifestAtHead({ ...input, issueId, headSha: 'main' });
+      p0Required = [manifest, mainManifest].some(
+        (m) => (m as { p0_protocol?: { required?: unknown } } | null)?.p0_protocol?.required === true,
+      );
       manifestTier = resolveTierFromManifest(manifest);
-      p0Required = (manifest as { p0_protocol?: { required?: unknown } } | null)?.p0_protocol?.required === true;
     } catch {
       manifestTier = null;
     }

@@ -1598,7 +1598,7 @@ export function manifestAtCommit(sha: string, issueId: string): LaneManifest | n
 function githubPullRequests(infraErrors: string[]): PullRequestSnapshot[] {
   try {
     const fields = 'number,headRefName,url,state,mergedAt,mergeCommit,headRefOid,isDraft';
-    const open = JSON.parse(runCommand('gh', ['pr', 'list', '--state', 'open', '--json', fields])) as GhPrRecord[];
+    const open = JSON.parse(runCommand('gh', ['pr', 'list', '--state', 'open', '--limit', '200', '--json', fields])) as GhPrRecord[];
     const merged = JSON.parse(runCommand('gh', ['pr', 'list', '--state', 'merged', '--limit', '100', '--json', fields])) as GhPrRecord[];
     const prs = [
       ...open.map((record) => parseGhPr(record, 'open')),

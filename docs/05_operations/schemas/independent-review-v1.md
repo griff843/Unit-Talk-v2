@@ -23,13 +23,14 @@ Findings: none, or what was found and why it does not block
 ## Validation rules
 
 1. The first two lines are exactly as shown. The latest review on the PR is the one that counts. A newer comment that
-   opens like a review or a PM verdict but does not follow the schema stops a review-based merge until a valid one
+   opens like a review or a PM verdict but does not follow the schema, with or without the colon, stops a review-based merge until a valid one
    replaces it. (An owner-approved T1 merge ignores malformed comments, as before.)
 2. `Issue`, `PR` and `Head SHA` match the PR's lane, number and current head. A push needs a new review.
 3. The comment was posted by an account in the gate's authorized set, is not from a bot, and was never edited.
 4. The executor's session is named in at least one commit (`Claude-Session:` or `Codex-Session:`). The reviewer's session is
    not the executor's and is named in none.
-5. `Findings:` is not empty.
+5. `Findings:` is not empty. After a `CHANGES_REQUIRED` on a head, only the same reviewer session can pass that head;
+   another session can review the next one.
 6. A review never overrides the owner: an outstanding `PM_VERDICT: CHANGES_REQUIRED`, an open GitHub "Request changes", or
    a declared bounce limit still blocks.
 7. A review is not accepted for a PR that touches a path in `scripts/ops/owner-reserved-paths.cjs`, is under the P0
@@ -40,7 +41,8 @@ Findings: none, or what was found and why it does not block
 - Read the whole diff against the work order, and run or check the tests that cover it.
 - Name each risk listed in `DELEGATION_POLICY.md` "Always name in the review" that applies, and say it was checked.
 - Look for what the path list cannot see, and return CHANGES_REQUIRED if any of it lacks the owner's approval: a new
-  delivery target, a script that edits production rows, or a workspace package that a scheduled production workflow
+  delivery target, a change to how picks are sent (`apps/worker/src/distribution-worker.ts`, `runner.ts`) or to how
+  production is built and deployed (`docker-compose.prod.yml`, `Dockerfile`, `deploy/`), a script that edits production rows, or a workspace package that a scheduled production workflow
   imports (`packages/config`, `contracts`, `db`, `domain` and `observability` today).
 - Check that no test was removed from `package.json`.
 - Do not fix the change. A session that writes a commit in the PR can no longer review it.

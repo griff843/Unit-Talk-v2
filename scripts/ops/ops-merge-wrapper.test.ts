@@ -83,6 +83,18 @@ function failRunner(calls: string[][]): CommandRunner {
   };
 }
 
+/**
+ * Answers the two git calls that compare the merge policy with main, as a
+ * checkout that matches it. merge-wrapper.test.ts covers
+ * the comparison itself.
+ */
+function policyMatchesMain(command: string, args: string[]) {
+  const call = [command, ...args].join(' ');
+  return call === 'git fetch --quiet origin main' || call.startsWith('git diff --quiet FETCH_HEAD ')
+    ? { status: 0, stdout: Buffer.from(''), stderr: Buffer.from(''), error: undefined }
+    : null;
+}
+
 // UTV2-1592: `pr-merge` now runs a mandatory pre-merge authorization check
 // (a `pnpm exec tsx scripts/ops/pre-merge-authorization.ts` subprocess call,
 // via the same injectable CommandRunner) immediately before the actual merge
@@ -94,6 +106,8 @@ function failRunner(calls: string[][]): CommandRunner {
 // other command is delegated to the wrapped runner unchanged.
 function withAuthorizedPreMerge(runner: CommandRunner): CommandRunner {
   return (command, args, options) => {
+    const policy = policyMatchesMain(command, args);
+    if (policy) return policy;
     if (command === 'pnpm' && args[0] === 'exec' && args[1] === 'tsx' && args[2] === path.join('scripts', 'ops', 'pre-merge-authorization.ts')) {
       return {
         status: 0,
@@ -1034,6 +1048,8 @@ function buildFakeRunner(
 ): { runner: CommandRunner; calls: string[][] } {
   const calls: string[][] = [];
   const runner: CommandRunner = (command, args) => {
+    const policy = policyMatchesMain(command, args);
+    if (policy) return policy;
     calls.push([command, ...args]);
 
     // UTV2-1592 amendment: merge-train's merge step now routes through

@@ -2018,6 +2018,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     reportedFiles?: number;
     base?: string;
     p0?: boolean;
+    baseP0?: boolean;
     reviews?: Array<Record<string, unknown>>;
   } = {}) {
     const tier = options.tier ?? 'T1';
@@ -2033,7 +2034,9 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
       addCodeBlock(value: string) { summaries.push(value); return this; },
       async write() { return this; },
     };
-    const manifest = Buffer.from(JSON.stringify({ issue_id: issueId, tier, p0_protocol: { required: options.p0 === true } })).toString('base64');
+    const manifestAt = (ref: string) => Buffer.from(JSON.stringify({
+      issue_id: issueId, tier, p0_protocol: { required: ref === headSha ? options.p0 === true : options.baseP0 === true },
+    })).toString('base64');
     const collectorStdout = typeof options.collector === 'string'
       ? options.collector
       : JSON.stringify(options.collector ?? validCollector);
@@ -2045,9 +2048,9 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
             listComments: async () => ({ data: options.comments ?? [comment(approvedBody())] }),
           },
           repos: {
-            getContent: async ({ path: requestedPath }: { path: string }) => {
+            getContent: async ({ path: requestedPath, ref }: { path: string; ref: string }) => {
               if (requestedPath === `docs/06_status/lanes/${issueId}.json`) {
-                return { data: { content: manifest, encoding: 'base64' } };
+                return { data: { content: manifestAt(ref), encoding: 'base64' } };
               }
               const absent = new Error('not found') as Error & { status?: number };
               absent.status = 404;
@@ -2169,7 +2172,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     { name: 'T1 reviewed', pass: true, tier: 'T1', labels: unlabelled('T1'), comments: [review()] },
     { name: 'T2 reviewed', pass: true, tier: 'T2', comments: [review()] },
     { name: 'T3 reviewed', pass: true, tier: 'T3', comments: [review()] },
-    { name: 'T3 docs only', pass: true, tier: 'T3', comments: [], files: ['docs/a.md'] },
+    { name: 'T3 docs only', pass: true, tier: 'T3', comments: [], files: ['docs/06_status/a.md'] },
     // The owner can still approve anything.
     { name: 'T1 owner approved', pass: true, tier: 'T1', comments: [headVerdict], files: reserved },
     { name: 'T2 owner approved', pass: true, tier: 'T2', comments: [headVerdict], files: reserved },
@@ -2194,6 +2197,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     { name: 'retargeted', pass: false, tier: 'T2', comments: [review()], base: 'claude/other' },
     { name: 'T1 owner approved, retargeted', pass: false, tier: 'T1', comments: [headVerdict], base: 'claude/other' },
     { name: 'P0 reviewed', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [review()], p0: true },
+    { name: 'P0 flag dropped by the PR', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [review()], baseP0: true },
     {
       name: 'owner GitHub changes requested',
       pass: false,
@@ -2207,6 +2211,63 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     const result = await runGate(options as Parameters<typeof runGate>[0]);
     assert.strictEqual(result.failures.length === 0, pass, `${name}: ${result.failures.join(' ')}`);
     assert.strictEqual(result.collectorCalls, 0, `${name}: carry-forward must not run`);
+  }
+});
+
+test('WORK-2026122516: P0 Protocol reads a WORK order from its branch and its P0 flag from the head or the base', async () => {
+  const steps = objectField(objectField(readWorkflowYaml('p0-protocol.yml'), 'jobs'), 'p0-protocol')
+    .steps as Array<Record<string, unknown>>;
+  const step = (id: string) => steps.find((s) => s.id === id)!;
+
+  const resolve = async (branch: string, title: string, body: string) => {
+    let issue = '';
+    await executeGithubScript(String((step('issue').with as Record<string, unknown>).script), {
+      context: { payload: { pull_request: { title, body, head: { ref: branch } } } },
+      core: { setOutput: (_: string, value: string) => { issue = value; }, info: () => {} },
+    });
+    return issue;
+  };
+  assert.strictEqual(await resolve('claude/work-2026122516-x', 'Fix', 'Follows UTV2-948'), 'WORK-2026122516');
+  assert.strictEqual(await resolve('claude/utv2-948-x', 'UTV2-948 fix', ''), 'UTV2-948');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p0-protocol-'));
+  try {
+    const run = (command: string, args: string[], env: Record<string, string> = {}) => {
+      const result = spawnSync(command, args, { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env } });
+      return { status: result.status, stdout: result.stdout.trim() };
+    };
+    const commit = (manifest: string | null) => {
+      const file = path.join(dir, 'docs/06_status/lanes/WORK-1.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (manifest === null) fs.rmSync(file, { force: true });
+      else fs.writeFileSync(file, manifest);
+      run('git', ['add', '-A']);
+      run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--allow-empty', '-qm', 'x']);
+      return run('git', ['rev-parse', 'HEAD']).stdout;
+    };
+    run('git', ['init', '-q', '-b', 'main']);
+    run('git', ['remote', 'add', 'origin', dir]);
+    const p0 = JSON.stringify({ p0_protocol: { required: true } });
+    for (const [name, base, head, expected] of [
+      ['flag dropped by the PR', p0, '{}', 'is_p0=true'],
+      ['manifest deleted by the PR', p0, null, 'is_p0=true'],
+      ['flag added by the PR', null, p0, 'is_p0=true'],
+      ['not P0', '{}', '{}', 'is_p0=false'],
+      ['no manifest', null, null, 'is_p0=false'],
+      ['unreadable manifest', '{}', 'not json', null],
+    ] as const) {
+      const baseSha = commit(base);
+      commit(head);
+      const output = path.join(dir, '.git', 'output');
+      fs.writeFileSync(output, '');
+      const { status } = run('bash', ['-e', '-c', String(step('detect').run)], {
+        ISSUE_ID: 'WORK-1', BASE_SHA: baseSha, GITHUB_OUTPUT: output, LINEAR_API_TOKEN: '',
+      });
+      assert.strictEqual(status === 0, expected !== null, name);
+      assert.strictEqual(fs.readFileSync(output, 'utf8').trim(), expected ?? '', name);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

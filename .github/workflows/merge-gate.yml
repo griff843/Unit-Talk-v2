@@ -13,7 +13,7 @@
 #     the owner's approval of this exact head. T1 also needs the t1-approved label.
 #   Touches none:
 #     an independent-review/v1 PASS on this exact head, or the owner's approval.
-#   T3 touching only documentation or tests: neither.
+#   T3 touching only tests, lane records or status documents: neither.
 # CI and Executor Result Validation remain separate required checks.
 #
 # governance:pause label on PR = hard block regardless of tier.
@@ -174,7 +174,10 @@ jobs:
                 errors.push('No issue ID found in PR branch or title. Cannot resolve authoritative tier.');
               }
 
-              const manifest = await readManifest(headSha) || await readManifest(baseSha);
+              const baseManifest = await readManifest(baseSha);
+              const manifest = await readManifest(headSha) || baseManifest;
+              // A PR writes its own manifest, so it could drop main's P0 flag.
+              const p0Required = [manifest, baseManifest].some(m => m?.p0_protocol?.required === true);
               let authoritativeTier = manifest && /^(T1|T2|T3)$/.test(String(manifest.tier))
                 ? String(manifest.tier).toUpperCase()
                 : null;
@@ -418,14 +421,14 @@ jobs:
                 });
                 const review = evaluateMergeApproval({
                   issueId, tier, prNumber, headSha,
-                  p0Required: manifest?.p0_protocol?.required === true,
+                  p0Required,
                   authorizedReviewers: AUTHORIZED_REVIEWERS,
                   pull: pr, files, commits, comments, reviews,
                 });
                 if (review.satisfied) {
                   notes.push({
                     independent_review: `${tier} merge rests on an independent review of ${headSha}; no owner-reserved path is touched.`,
-                    t3_docs_or_tests: 'T3 change to documentation or tests only; no review required.',
+                    t3_docs_or_tests: 'T3 change to tests, lane records or status documents only; no review required.',
                     owner_approval: `${tier} merge rests on the owner's approval of ${headSha}.`,
                   }[review.basis]);
                 }

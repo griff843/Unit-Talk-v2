@@ -12,6 +12,8 @@ This document is the canonical mechanical enforcement spec for the P0 merge prot
 
 A Linear issue is "P0" if and only if its `project.id` equals **`46229dc4-c7c1-4ccb-af0d-dedaf8147a97`** (project name: *Runtime Hardening P0 - Runtime Trustworthiness*).
 
+A `WORK-` order is not in Linear. It is P0 when `p0_protocol.required` is `true` in its lane manifest, at the PR's head or on `main`, so a PR cannot drop the flag itself. Nothing sets that flag automatically: whoever writes the order sets it.
+
 Issues UTV2-914 through UTV2-923 are the initial P0 batch; UTV2-948 (this spec) is also P0. Future issues added to that project automatically inherit the protocol.
 
 P0 detection is performed by `pnpm ops:p0-detect <UTV2-###>` (single source of truth used by CI, truth-check, and the dispatch-board skill).

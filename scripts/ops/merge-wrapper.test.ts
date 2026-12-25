@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   buildMergeCommand,
+  mergePolicyRefusal,
   runAuthorizedPrMerge,
   runMergeWrapper,
   runPreMergeAuthorizationCheck,
@@ -64,6 +66,17 @@ function isPreMergeAuthorizationCall(command: string, args: string[]): boolean {
 }
 
 /**
+ * Answers the two git calls that compare the merge policy with main, as a
+ * checkout that matches it. `mergePolicyRefusal` has its own tests.
+ */
+function policyMatchesMain(command: string, args: string[]) {
+  const call = [command, ...args].join(' ');
+  return call === 'git fetch --quiet origin main' || call.startsWith('git diff --quiet FETCH_HEAD ')
+    ? { status: 0, stdout: Buffer.from(''), stderr: Buffer.from(''), error: undefined }
+    : null;
+}
+
+/**
  * A CommandRunner for `pr-merge` tests that intercepts the pre-merge
  * authorization subprocess call (UTV2-1592) and answers it with a fixed
  * `authorized` receipt, while delegating every other command (the actual
@@ -73,6 +86,8 @@ function isPreMergeAuthorizationCall(command: string, args: string[]): boolean {
  */
 function prMergeRunner(options: { authorized: boolean; reason?: string; calls: string[][] }): CommandRunner {
   return (command, args) => {
+    const policy = policyMatchesMain(command, args);
+    if (policy) return policy;
     options.calls.push([command, ...args]);
     if (isPreMergeAuthorizationCall(command, args)) {
       const receipt = {
@@ -601,9 +616,66 @@ test('UTV2-1592 amendment: runPreMergeAuthorizationCheck passes a bounded (non-z
   );
 });
 
+test('WORK-2026122516: a merge is refused unless scripts/ops matches main, before anything is judged', () => {
+  const answer = (fetch: number, diff: number) => {
+    const calls: string[][] = [];
+    const runner: CommandRunner = (command, args) => {
+      calls.push([command, ...args]);
+      const status = args[0] === 'fetch' ? fetch : args[0] === 'diff' ? diff : 0;
+      return { status, stdout: Buffer.from('{"authorized":true}'), stderr: Buffer.from(''), error: undefined };
+    };
+    return { calls, result: runAuthorizedPrMerge({ pr: '761', merge_method: 'squash' }, runner, process.cwd()) };
+  };
+
+  assert.strictEqual(answer(0, 0).result.authorized, true);
+  for (const [name, fetch, diff, reason] of [
+    ['edited policy', 0, 1, /differs from main/],
+    ['unreadable diff', 0, 128, /could not compare/],
+    ['no network', 128, 0, /could not read main/],
+  ] as const) {
+    const { calls, result } = answer(fetch, diff);
+    assert.strictEqual(result.authorized, false, name);
+    assert.match(result.reason ?? '', reason, name);
+    assert.ok(calls.every(([command]) => command === 'git'), `${name}: nothing else may run`);
+  }
+});
+
+test('WORK-2026122516: the policy comparison sees an edited or committed change, and ignores tests', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-policy-'));
+  const git = (cwd: string, ...args: string[]) => {
+    const run = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd });
+    assert.strictEqual(run.status, 0, `${args.join(' ')}: ${run.stderr.toString()}`);
+  };
+  const runner: CommandRunner = (command, args, options) => spawnSync(command, args, { cwd: options.cwd });
+  try {
+    const origin = path.join(dir, 'origin');
+    const clone = path.join(dir, 'clone');
+    fs.mkdirSync(path.join(origin, 'scripts/ops'), { recursive: true });
+    fs.writeFileSync(path.join(origin, 'scripts/ops/gate.cjs'), 'main');
+    fs.writeFileSync(path.join(origin, 'scripts/ops/gate.test.ts'), 'main');
+    git(origin, 'init', '-q', '-b', 'main');
+    git(origin, 'add', '.');
+    git(origin, 'commit', '-qm', 'main');
+    git(dir, 'clone', '-q', origin, clone);
+    assert.strictEqual(mergePolicyRefusal(runner, clone), null);
+
+    fs.writeFileSync(path.join(clone, 'scripts/ops/gate.test.ts'), 'edited');
+    assert.strictEqual(mergePolicyRefusal(runner, clone), null, 'a test decides nothing');
+
+    fs.writeFileSync(path.join(clone, 'scripts/ops/gate.cjs'), 'edited');
+    assert.match(mergePolicyRefusal(runner, clone) ?? '', /differs from main/);
+    git(clone, 'commit', '-qam', 'branch');
+    assert.match(mergePolicyRefusal(runner, clone) ?? '', /differs from main/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('UTV2-1592 amendment: runAuthorizedPrMerge never invokes the merge command when authorization is denied', () => {
   const calls: string[][] = [];
   const runner: CommandRunner = (command, args) => {
+    const policy = policyMatchesMain(command, args);
+    if (policy) return policy;
     calls.push([command, ...args]);
     return {
       status: 1,
@@ -624,6 +696,8 @@ test('UTV2-1592 amendment: runAuthorizedPrMerge never invokes the merge command 
 test('UTV2-1592 amendment: runAuthorizedPrMerge invokes the merge command only after authorization succeeds', () => {
   const calls: string[][] = [];
   const runner: CommandRunner = (command, args) => {
+    const policy = policyMatchesMain(command, args);
+    if (policy) return policy;
     calls.push([command, ...args]);
     if (command === 'pnpm') {
       return {

@@ -90,6 +90,34 @@ test('the files that decide a merge reserve themselves', () => {
   }
 });
 
+test('documents that set prices or approval rules are reserved', () => {
+  for (const file of [
+    'docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md',
+    'docs/05_operations/MEMBER_TIER_MODEL_CONTRACT.md',
+    'docs/05_operations/P0_PROTOCOL_SPEC.md',
+    'docs/05_operations/LANE_MANIFEST_SPEC.md',
+    'docs/05_operations/OPERATING_MODEL_SONNET5.md',
+    'docs/05_operations/DELIVERY_KILL_SWITCH.md',
+    'docs/05_operations/policies/t1-merge-gate.json',
+  ]) {
+    assert.equal(findOwnerReservedPaths([file]).length, 1, file);
+  }
+  // A product or operations document that states a member price, whatever its name.
+  const unreserved: string[] = [];
+  let priced = 0;
+  for (const dir of ['docs/03_product', 'docs/05_operations']) {
+    for (const name of fs.readdirSync(path.join(ROOT, dir), { recursive: true, encoding: 'utf8' })) {
+      if (!name.endsWith('.md')) continue;
+      const file = path.posix.join(dir, name.replaceAll('\\', '/'));
+      if (!/\$(?:49|99)\.99\b/.test(fs.readFileSync(path.join(ROOT, file), 'utf8'))) continue;
+      priced += 1;
+      if (findOwnerReservedPaths([file]).length === 0) unreserved.push(file);
+    }
+  }
+  assert.ok(priced >= 3, `only ${priced} priced documents were found; the detection has broken`);
+  assert.deepEqual(unreserved, []);
+});
+
 test('ordinary work is not reserved, and environment files are', () => {
   assert.deepEqual(
     findOwnerReservedPaths([

@@ -641,6 +641,26 @@ test('WORK-2026122516: P0 work is passed to the decision as P0', async () => {
   assert.strictEqual(p0, true);
 });
 
+test('WORK-2026122516: a PR cannot drop the P0 flag that main records', async () => {
+  let p0: boolean | undefined;
+  const refs: string[] = [];
+  await evaluatePreMergeAuthorization(INPUT, {
+    ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+    ...stateDeps(['tier:T1'], 'T1'),
+    fetchLaneManifestAtHead: async ({ headSha }) => {
+      refs.push(headSha);
+      return { tier: 'T1', p0_protocol: { required: headSha === 'main' } };
+    },
+    fetchComments: async () => [],
+    evaluateMergeApproval: async (input) => {
+      p0 = input.p0Required;
+      return NO_REVIEW;
+    },
+  });
+  assert.strictEqual(p0, true);
+  assert.deepStrictEqual(refs, [CURRENT_HEAD_SHA, 'main']);
+});
+
 test('WORK-2026122516: a T1 review never stands in when it is refused, unreadable, or the gate or labels disagree', async () => {
   const base = {
     ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),

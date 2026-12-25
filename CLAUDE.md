@@ -107,7 +107,7 @@ Start with `pnpm ops:lane-start <ID>` (after `ops:preflight`). A lane is done wh
 |---|---|---|---|
 | T1 | type-check + test + test:db + runtime proof | Evidence bundle v1, SHA-tied | See below |
 | T2 | type-check + test + issue-specific | Diff summary + verification log | See below |
-| T3 | type-check + test | Green CI on merge SHA | See below; none needed for documentation or tests only |
+| T3 | type-check + test | Green CI on merge SHA | See below; none needed for tests, lane records or status documents only |
 
 **Static proof** alone is never sufficient for T1. **Runtime proof** must run against real Supabase, not in-memory repos. Details: `/verification` skill.
 

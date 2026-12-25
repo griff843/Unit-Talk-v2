@@ -175,6 +175,29 @@ const PRE_MERGE_AUTHORIZATION_SCRIPT = path.join('scripts', 'ops', 'pre-merge-au
 // fail-closed "could not execute" result.
 const PRE_MERGE_AUTHORIZATION_TIMEOUT_MS = 30_000;
 
+// WORK-2026122516: the authorization subprocess is judged by the policy in the
+// checkout it runs from. Run from a PR's worktree, that would be the PR's own.
+const MERGE_POLICY_PATHS = ['scripts/ops', ':(exclude)scripts/ops/*.test.ts'];
+
+/** Why this checkout may not judge a merge, or null when its policy is main's. */
+export function mergePolicyRefusal(runner: CommandRunner, cwd: string): string | null {
+  const failed = (run: ReturnType<CommandRunner>): string =>
+    run.error?.message ?? (bufferToText(run.stderr) || `exit ${run.status ?? 'unknown'}`);
+  const fetched = runner('git', ['fetch', '--quiet', 'origin', 'main'], {
+    cwd,
+    timeoutMs: PRE_MERGE_AUTHORIZATION_TIMEOUT_MS,
+  });
+  if (fetched.error || fetched.status !== 0) {
+    return `could not read main to compare the merge policy: ${failed(fetched)}`;
+  }
+  const compared = runner('git', ['diff', '--quiet', 'FETCH_HEAD', '--', ...MERGE_POLICY_PATHS], { cwd });
+  if (!compared.error && compared.status === 0) return null;
+  if (!compared.error && compared.status === 1) {
+    return `scripts/ops in ${cwd} differs from main, so this merge would be judged by other rules. Run it from an up-to-date main checkout.`;
+  }
+  return `could not compare the merge policy with main: ${failed(compared)}`;
+}
+
 export interface PreMergeAuthorizationCheckResult {
   authorized: boolean;
   reason?: string;
@@ -392,6 +415,9 @@ export function runAuthorizedPrMerge(
     merge_method: input.merge_method,
     auto: input.auto,
   });
+
+  const refusal = mergePolicyRefusal(runner, cwd);
+  if (refusal) return { authorized: false, reason: refusal, command };
 
   const authorization = runPreMergeAuthorizationCheck(pr, runner, cwd);
   if (!authorization.authorized) {
