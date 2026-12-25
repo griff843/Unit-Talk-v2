@@ -162,7 +162,7 @@ Parallel dispatch guard:
    - R-level required artifacts present: `npx tsx scripts/ci/r-level-check.ts --issue UTV2-###`
    - For a Codex lane, also diff-review: files within `file_scope_lock`, no scope bleed
 4. Pre-merge diagnostic: `pnpm ops:pr-block-diagnostic --pr <n>` → if genuine branch update is required, run `pnpm ops:merge-wrapper pr-update-branch --issue UTV2-### --branch <branch> --pr <n>`
-5. For a Codex lane specifically: `gh pr review <n> --approve` before merging (Claude lanes don't self-review their own PR — a Claude-authored PR proceeds straight to merge on PASS, same as before).
+5. Get an `independent-review/v1` PASS on the exact head from a session that wrote none of the PR's commits, for Claude and Codex lanes alike (`docs/05_operations/schemas/independent-review-v1.md`). If the PR touches an owner-reserved path, surface the owner merge gate below instead.
 6. On PASS: `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`
 7. Acquire closeout mutex ownership, then close: `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close` → `pnpm ops:lane-close UTV2-###`
 8. `ops:lane-close` runs `ops:truth-check` (the done-gate, against the merge SHA) and owns Linear Done, manifest closeout, dispatch lease release, and merge mutex release. If `ops:lane-close` exits non-zero, the lane is **merged-but-not-closed** — repair and re-run close before moving on.
@@ -178,36 +178,33 @@ While a lane runs in the background, emit a check-in note so a returning session
 You'll be notified automatically as each completes.
 ```
 
-### T1 merge gate
+### Owner merge gate
 
-After T1 PR open + evidence bundle:
+Only for a PR that touches an owner-reserved path (`scripts/ops/owner-reserved-paths.cjs`). For T1, after the evidence bundle:
 1. Confirm `pnpm test:db` in PR body and green
 2. Confirm evidence bundle path in PR body
 3. Surface merge gate:
    ```
-   [dispatch-board] T1 MERGE GATE — UTV2-### {title}
-   Post on PR #NNN:
+   [dispatch-board] OWNER MERGE GATE — UTV2-### {title}
+   Griff posts on PR #NNN (T1 also needs the t1-approved label):
      PM_VERDICT: APPROVED
      schema: pm-verdict/v1
      Issue: UTV2-###
+     PR: NNN
+     Head SHA: <40 characters>
    ```
 4. On `PM_VERDICT: APPROVED` detected: run `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`, then `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close`, then `pnpm ops:lane-close UTV2-###`.
 
 ### Gate matrix — when is a PM verdict required?
 
-Not every lane needs a PM verdict; not every T2 is auto-merge. Decide the gate from the lane's **risk class**, not just its tier:
+| Change | Gate |
+|---|---|
+| Touches an owner-reserved path, any tier | Owner's verdict on the exact head |
+| Touches none | Independent review on the exact head |
+| T3, documentation or tests only | Green checks |
+| P0 (`ops:p0-detect` → `is_p0:true`) | Manual PM protocol (UTV2-948); never auto-merge |
 
-| Risk class | Examples | Gate |
-|---|---|---|
-| T2 docs / spec | requirements docs, spec markdown | Claude diff-review only — **no** PM verdict |
-| T2 hygiene / config | lane configs, lockfile, lint config | No PM **unless** it changes governance-critical command behavior (e.g. `/dispatch*`, `/loop-dispatch`, merge-wrapper, concurrency config) → then PM-visible |
-| T2 monitoring / read-only | monitor extensions, additive metrics | No PM **unless** it carries live-prod credential or change risk |
-| T2 runtime / deploy / prod-behavior | ingestor/runtime code, deploy workflows | **PM-visible gate** before merge |
-| T2 DB / retention / migration-like | retention jobs, data lifecycle | **Explicit PM approval** required |
-| T1 | any T1 lane | PM **plan** gate + PM **merge** gate |
-| P0 | `ops:p0-detect` → `is_p0:true` | Manual PM protocol (UTV2-948); never auto-merge |
-
-When a gate applies, surface it on the PR (not in chat) and wait.
+There is no plan gate. When a gate applies, surface it on the PR (not in chat) and wait.
 
 ### PM-gate scope — pause the lane, not the board
 

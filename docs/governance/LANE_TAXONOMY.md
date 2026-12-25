@@ -7,6 +7,8 @@
 
 This document formalizes the eight execution lane types in Unit Talk V2. Each type carries binding rules on paths, proof, merge authority, and concurrency. Lane concurrency limits and forbidden combinations are in `LANE_CONCURRENCY_POLICY.md`.
 
+
+> **Merge authority (WORK-2026122516):** wherever this document asks for the PM's `t1-approved` label or approval, that now applies only to a PR that touches a path in `scripts/ops/owner-reserved-paths.cjs`. Other PRs merge on an independent review. See `docs/05_operations/DELEGATION_POLICY.md`, "When the owner is asked".
 ---
 
 ## How to use this document
@@ -275,7 +277,7 @@ The executor routing layer (`/three-brain`) uses this taxonomy to determine exec
 - `apps/smart-form/**`
 - `apps/qa-agent/**` (QA scaffolding for the above)
 - `packages/presentation-cards/**` (the Discord presentation card renderer; a canonical Delivery/UI app root, WORK-2026121207)
-- `docs/discord/**`, and root `package.json`, `pnpm-lock.yaml` and `tsconfig.json` for a new delivery package's wiring. `package.json` and `pnpm-lock.yaml` remain singleton paths that need `--singleton-approved`.
+- `docs/discord/**`, and root `package.json`, `pnpm-lock.yaml` and `tsconfig.json` for a new delivery package's wiring. `package.json` and `pnpm-lock.yaml` remain singleton paths: one active lane at a time.
 - `.ops/work/**` (the lane's own work order)
 - Shared UI component libraries within the app boundary
 

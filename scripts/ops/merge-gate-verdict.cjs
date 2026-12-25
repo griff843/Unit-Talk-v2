@@ -1,5 +1,8 @@
 'use strict';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded by actions/github-script, which has no ES module loader
+const { findOwnerReservedPaths } = require('./owner-reserved-paths.cjs');
+
 // UTV2-1543: pure T1 pm-verdict/v1 parsing and validation logic.
 //
 // CommonJS (not TypeScript) so merge-gate.yml's actions/github-script step
@@ -195,4 +198,160 @@ function validateT1Verdicts(verdicts, ctx) {
 
 const STALE_HEAD = 'stale_head';
 
-module.exports = { parseVerdict, validateT1Verdicts, STALE_HEAD };
+// ── WORK-2026122516: independent review ─────────────────────────────────────
+
+const SHA_RE = /^[0-9a-f]{40}$/i;
+const SESSION_RE = /^(?:https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+|codex:[A-Za-z0-9._-]{6,})$/;
+
+/**
+ * Parses an independent-review/v1 comment. Returns null unless the first two
+ * lines match; a recognised comment with bad fields still parses, so that a
+ * malformed newer review cannot leave an older PASS standing.
+ */
+function parseIndependentReview(body) {
+  if (!body) return null;
+  const lines = String(body).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const head = (lines[0] ?? '').match(/^INDEPENDENT_REVIEW:\s+(PASS|CHANGES_REQUIRED)$/);
+  if (!head || lines[1] !== 'schema: independent-review/v1') return null;
+  const field = (name) => {
+    const prefix = `${name}:`;
+    const hit = lines.find((l) => l.startsWith(prefix));
+    return hit ? hit.slice(prefix.length).trim() : null;
+  };
+  const pr = (field('PR') ?? '').match(/^#?(\d+)$/);
+  return {
+    verdict: head[1],
+    issueId: field('Issue'),
+    prNumber: pr ? Number(pr[1]) : null,
+    headSha: field('Head SHA'),
+    executorSession: field('Executor-Session'),
+    reviewerSession: field('Reviewer-Session'),
+    findings: field('Findings'),
+  };
+}
+
+/** Documentation, tests and lane records: what a T3 change may merge without a review. */
+function isReviewExemptPath(filePath) {
+  const p = String(filePath).replaceAll('\\', '/');
+  return p.startsWith('docs/') || p.startsWith('.ops/') || /\.test\.(?:ts|tsx|mjs|cjs)$/.test(p);
+}
+
+/**
+ * Decides whether a PR may merge without the owner.
+ *
+ * GitHub cannot tell the owner's comments from an agent's, because both post
+ * from one account. What is checked is what can be: the review names this PR
+ * and this exact head, was never edited, and comes from a session that wrote
+ * none of the PR's commits.
+ *
+ * @param {object} ctx
+ *   issueId, tier, prNumber, headSha, authorizedReviewers
+ *   changedFiles   string[] (old and new names of renames) or null when the
+ *                  list could not be read in full
+ *   commitMessages string[] or null when the list could not be read in full
+ *   comments       [{ user, userType, body, createdAt, updatedAt }], oldest first
+ * @returns {{ satisfied: boolean, ownerRequired: boolean, basis: string|null,
+ *             reserved: Array<{path: string, group: string, reason: string}>, errors: string[] }}
+ */
+function evaluateIndependentReview(ctx) {
+  const refuse = (errors, extra = {}) => ({
+    satisfied: false, ownerRequired: false, basis: null, reserved: [], errors, ...extra,
+  });
+  if (!Array.isArray(ctx.changedFiles) || ctx.changedFiles.length === 0) {
+    return refuse(
+      ['The full list of changed files could not be read, so the owner must approve this merge.'],
+      { ownerRequired: true },
+    );
+  }
+  const reserved = findOwnerReservedPaths(ctx.changedFiles);
+  if (reserved.length > 0) {
+    return refuse(
+      [`Owner approval is required: ${reserved.map((r) => `${r.path} (${r.reason})`).join('; ')}.`],
+      { ownerRequired: true, reserved },
+    );
+  }
+
+  const authorized = ctx.comments.filter(
+    (c) => c.userType !== 'Bot' && ctx.authorizedReviewers.has(c.user),
+  );
+  const verdicts = authorized.map((c) => parseVerdict(c.body)).filter(Boolean);
+  if (verdicts.at(-1)?.verdict === 'CHANGES_REQUIRED') {
+    return refuse(
+      ['The latest PM verdict is CHANGES_REQUIRED. Only a newer PM verdict clears it, not a review.'],
+      { ownerRequired: true },
+    );
+  }
+
+  const reviews = authorized
+    .map((c) => ({ comment: c, parsed: parseIndependentReview(c.body) }))
+    .filter((r) => r.parsed !== null);
+  const latest = reviews.at(-1);
+  if (!latest) {
+    if (ctx.tier === 'T3' && ctx.changedFiles.every(isReviewExemptPath)) {
+      return { satisfied: true, ownerRequired: false, basis: 't3_docs_or_tests', reserved, errors: [] };
+    }
+    return refuse(['No independent-review/v1 comment was found on this PR.']);
+  }
+
+  const { comment, parsed } = latest;
+  const errors = [];
+  const push = (message) => errors.push(`Independent review: ${message}`);
+  if (parsed.verdict !== 'PASS') push(`the latest one is ${parsed.verdict}.`);
+  if (!comment.createdAt || comment.updatedAt !== comment.createdAt) {
+    push('the comment was edited after posting. Post a new one.');
+  }
+  if ((parsed.issueId ?? '').toUpperCase() !== String(ctx.issueId ?? '').toUpperCase()) {
+    push(`names issue "${parsed.issueId}", not ${ctx.issueId}.`);
+  }
+  if (parsed.prNumber !== ctx.prNumber) push(`names PR "${parsed.prNumber}", not #${ctx.prNumber}.`);
+  if (!SHA_RE.test(parsed.headSha ?? '') || parsed.headSha.toLowerCase() !== ctx.headSha.toLowerCase()) {
+    push(`covers head "${parsed.headSha}", but the PR is at ${ctx.headSha}. Review the new head.`);
+  }
+  if (!parsed.findings) push('"Findings:" is empty. Write what was found, or "none".');
+  const reviewer = parsed.reviewerSession ?? '';
+  const executor = parsed.executorSession ?? '';
+  if (!SESSION_RE.test(reviewer)) push('"Reviewer-Session:" is missing or malformed.');
+  if (!SESSION_RE.test(executor)) push('"Executor-Session:" is missing or malformed.');
+  if (reviewer && reviewer === executor) push('the reviewer is the session that did the work.');
+  if (!Array.isArray(ctx.commitMessages) || ctx.commitMessages.length === 0) {
+    push('the PR\'s commits could not be read in full, so its authors are unknown.');
+  } else if (SESSION_RE.test(reviewer)) {
+    const wrote = ctx.commitMessages.some((message) =>
+      String(message).split(/\r?\n/).some(
+        (line) => /^(?:Claude|Codex)-Session:/i.test(line.trim()) &&
+          line.slice(line.indexOf(':') + 1).trim() === reviewer,
+      ),
+    );
+    if (wrote) push('the reviewer\'s session wrote a commit in this PR.');
+  }
+  return errors.length > 0
+    ? refuse(errors)
+    : { satisfied: true, ownerRequired: false, basis: 'independent_review', reserved, errors: [] };
+}
+
+/**
+ * Owner approval by GitHub review: the owner's latest decisive review approves
+ * this exact head. Any other account's approval counts for nothing; the
+ * repository is public, so anyone can submit one.
+ */
+function hasOwnerReviewApproval(reviews, ctx) {
+  const latest = new Map();
+  for (const r of reviews) {
+    if (r.user?.type === 'Bot' || !ctx.authorizedReviewers.has(r.user?.login)) continue;
+    if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) latest.set(r.user.login, r);
+  }
+  const decisive = [...latest.values()];
+  return (
+    decisive.some((r) => r.state === 'APPROVED' && r.commit_id === ctx.headSha) &&
+    decisive.every((r) => r.state === 'APPROVED')
+  );
+}
+
+module.exports = {
+  parseVerdict,
+  validateT1Verdicts,
+  STALE_HEAD,
+  parseIndependentReview,
+  evaluateIndependentReview,
+  hasOwnerReviewApproval,
+};

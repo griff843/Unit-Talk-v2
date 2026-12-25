@@ -26,6 +26,7 @@ import {
   fetchLinearTaskSource,
   findMissingReadmissionScopePaths,
   isPermittedControlRegistryPath,
+  findSingletonConflict,
   isSingletonPath,
   laneContractRoots,
   linearTaskToken,
@@ -763,7 +764,7 @@ test('readmission 19b: lane-start and preflight agree on lane registry paths (WO
 
 // WORK-2026121207: delivery-ui now admits root package.json and pnpm-lock.yaml for a
 // new delivery package's wiring. That must not weaken the singleton guard.
-test('singleton guard: WORK-2026121220 delivery-ui scope still needs --singleton-approved (WORK-2026121207)', () => {
+test('singleton guard: WORK-2026121220 delivery-ui scope is still serialized (WORK-2026121207)', () => {
   const scope = [
     '.ops/work/WORK-2026121220.md',
     'packages/presentation-cards/**',
@@ -778,16 +779,46 @@ test('singleton guard: WORK-2026121220 delivery-ui scope still needs --singleton
   ];
   assert.deepEqual(scope.filter(isSingletonPath), ['package.json', 'pnpm-lock.yaml']);
 
-  // The refusal is unconditional on lane type: nothing between the singleton
-  // filter and the singleton_path_conflict refusal consults --lane-type.
+  // The refusal is unconditional on lane type: nothing between the conflict
+  // lookup and the singleton_path_conflict refusal consults --lane-type.
   const source = readLaneStartSource();
   const refusal = source.indexOf("code: 'singleton_path_conflict'");
   assert.ok(refusal > 0, 'singleton_path_conflict refusal exists');
-  const guardStart = source.lastIndexOf('const singletonPaths = normalizedFiles.filter(isSingletonPath);', refusal);
-  assert.ok(guardStart > 0, 'singleton filter precedes the refusal');
+  const guardStart = source.lastIndexOf(
+    'const singletonConflict = findSingletonConflict(issueId, normalizedFiles, activeManifests);',
+    refusal,
+  );
+  assert.ok(guardStart > 0, 'conflict lookup precedes the refusal');
   const guard = source.slice(guardStart, refusal);
-  assert.match(guard, /if \(singletonPaths\.length > 0 && !singletonApproved\)/);
+  assert.match(guard, /if \(singletonConflict && !singletonApproved\)/);
   assert.doesNotMatch(guard, /laneType|canonicalLaneType|lane_type|delivery-ui/);
+});
+
+test('singleton guard: only another active lane on the same singleton class refuses a start (WORK-2026122516)', () => {
+  const held = (issue_id: string, ...file_scope_lock: string[]) => ({ issue_id, file_scope_lock });
+  const mine = 'WORK-2026122516';
+
+  // Alone on the path: no permission needed.
+  assert.equal(findSingletonConflict(mine, ['package.json'], []), null);
+  assert.equal(findSingletonConflict(mine, ['package.json'], [held('WORK-1', 'apps/api/src/index.ts')]), null);
+
+  // Same file, and two different files under one serialized prefix.
+  assert.deepEqual(findSingletonConflict(mine, ['package.json'], [held('WORK-1', 'package.json')]), {
+    issue_id: 'WORK-1',
+    singleton_paths: ['package.json'],
+  });
+  assert.deepEqual(
+    findSingletonConflict(
+      mine,
+      ['supabase/migrations/2_b.sql'],
+      [held('WORK-1', 'docs/a.md'), held('WORK-2', 'supabase/migrations/1_a.sql')],
+    ),
+    { issue_id: 'WORK-2', singleton_paths: ['supabase/migrations/1_a.sql'] },
+  );
+
+  // Different classes do not collide, and a lane never collides with itself.
+  assert.equal(findSingletonConflict(mine, ['package.json'], [held('WORK-1', 'supabase/migrations/1_a.sql')]), null);
+  assert.equal(findSingletonConflict(mine, ['package.json'], [held(mine, 'package.json')]), null);
 });
 
 test('readmission 20: generic unsafe force cannot substitute for explicit readmission mode', () => {

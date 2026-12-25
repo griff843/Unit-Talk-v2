@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { hasCanonicalWorkFollowUp, type WorkFollowUpPr } from './historical-closeout.js';
 
@@ -1479,7 +1480,33 @@ export async function runTruthCheck(
       if (labels.includes('t1-approved')) {
         addCheck('L5', 'pass', 'PR carries t1-approved label');
       } else {
-        addCheck('L5', 'fail', 'PR is missing t1-approved label');
+        // WORK-2026122516: a T1 change that touches no owner-reserved path may
+        // merge on an independent review instead. Re-evaluated here from GitHub,
+        // against the head that merged, by the module Merge Gate itself uses.
+        try {
+          const review = await fetchAndEvaluateIndependentReview({
+            owner: prRef.owner,
+            repo: prRef.repo,
+            prNumber: prRef.number,
+            issueId,
+            tier,
+            headSha: pullRequest.head?.sha ?? '',
+            token: githubToken,
+          });
+          addCheck(
+            'L5',
+            review.satisfied ? 'pass' : 'fail',
+            review.satisfied
+              ? 'independent-review/v1 PASS covers the merged head and no owner-reserved path is touched'
+              : `PR is missing t1-approved label, and no independent review stands in for it: ${review.errors.join(' ')}`,
+          );
+        } catch (error) {
+          addCheck(
+            'L5',
+            'fail',
+            `PR is missing t1-approved label and its review could not be read: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
       }
     } else {
       addCheck('L5', 'skip', 'L5 skipped for non-T1 tier');
@@ -2342,6 +2369,97 @@ export async function fetchGitHubPullRequestComments(
 
 const PM_VERDICT_CODEOWNERS = new Set(['griff843']);
 
+export interface IndependentReviewDecision {
+  satisfied: boolean;
+  ownerRequired: boolean;
+  basis: 'independent_review' | 't3_docs_or_tests' | null;
+  reserved: Array<{ path: string; group: string; reason: string }>;
+  errors: string[];
+}
+
+const { evaluateIndependentReview } = createRequire(import.meta.url)('./merge-gate-verdict.cjs') as {
+  evaluateIndependentReview: (ctx: {
+    issueId: string;
+    tier: string;
+    prNumber: number;
+    headSha: string;
+    authorizedReviewers: ReadonlySet<string>;
+    changedFiles: string[] | null;
+    commitMessages: string[] | null;
+    comments: Array<{
+      user: string | undefined;
+      userType: string | undefined;
+      body: string | undefined;
+      createdAt: string | undefined;
+      updatedAt: string | undefined;
+    }>;
+  }) => IndependentReviewDecision;
+};
+
+/**
+ * Collects a PR's files, commits and comments from GitHub and applies the same
+ * decision merge-gate.yml applies (WORK-2026122516). A list shorter than the
+ * PR's own count is passed on as unreadable, which refuses.
+ */
+export async function fetchAndEvaluateIndependentReview(
+  input: {
+    owner: string;
+    repo: string;
+    prNumber: number;
+    issueId: string;
+    tier: string;
+    headSha: string;
+    token: string;
+  },
+  fetchPage: JsonPageFetcher = fetchJson,
+): Promise<IndependentReviewDecision> {
+  const base = `https://api.github.com/repos/${input.owner}/${input.repo}`;
+  const init = { headers: githubHeaders(input.token) };
+  const list = (resource: string) =>
+    fetchAllPages<unknown[]>(
+      (page) => `${base}/${resource}?per_page=100&page=${page}`,
+      (payload) => payload,
+      fetchPage,
+      init,
+    );
+  const files = (await list(`pulls/${input.prNumber}/files`)) as Array<{
+    filename: string;
+    previous_filename?: string;
+  }>;
+  const commits = (await list(`pulls/${input.prNumber}/commits`)) as Array<{ commit: { message: string } }>;
+  const comments = (await list(`issues/${input.prNumber}/comments`)) as Array<
+    GitHubIssueComment & { updated_at?: string }
+  >;
+  // Read last, so that evidence gathered while the head moved is refused.
+  const pull = await fetchPage<{
+    changed_files?: number;
+    commits?: number;
+    head?: { sha?: string };
+  }>(`${base}/pulls/${input.prNumber}`, init);
+  if (!input.headSha || pull.head?.sha !== input.headSha) {
+    throw new Error(`PR head is ${pull.head?.sha ?? 'unknown'}, not ${input.headSha || 'unknown'}`);
+  }
+  return evaluateIndependentReview({
+    issueId: input.issueId,
+    tier: input.tier,
+    prNumber: input.prNumber,
+    headSha: input.headSha,
+    authorizedReviewers: PM_VERDICT_CODEOWNERS,
+    changedFiles:
+      files.length === pull.changed_files
+        ? files.flatMap((file) => [file.filename, file.previous_filename]).filter((name) => name !== undefined)
+        : null,
+    commitMessages: commits.length === pull.commits ? commits.map((entry) => entry.commit.message) : null,
+    comments: comments.map((comment) => ({
+      user: comment.user?.login,
+      userType: comment.user?.type,
+      body: comment.body,
+      createdAt: comment.created_at,
+      updatedAt: comment.updated_at,
+    })),
+  });
+}
+
 interface PmVerdictMatch {
   verdict: 'APPROVED' | 'CHANGES_REQUIRED';
   issueId: string;
@@ -2363,7 +2481,7 @@ function findLatestPmVerdict(
     );
     if (!verdict) continue;
     if (lines[1] !== 'schema: pm-verdict/v1') continue;
-    const issueMatch = lines[2].match(/^Issue:\s+((?:UTV2|UNI)-\d+)$/i);
+    const issueMatch = lines[2].match(/^Issue:\s+((?:UTV2|UNI|WORK)-\d+)$/i);
     if (!issueMatch) continue;
     if (issueMatch[1].toUpperCase() !== issueId.toUpperCase()) continue;
     if (comment.user?.type === 'Bot') continue;

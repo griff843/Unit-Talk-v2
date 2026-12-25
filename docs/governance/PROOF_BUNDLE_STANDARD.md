@@ -9,6 +9,8 @@ This document defines the required proof bundle structure for each of the eight 
 
 Implementation is not completion. A PR merged to `main` is not Done. Done requires proof that the change did what it claimed, tied to the exact merge SHA.
 
+
+> **Approval (WORK-2026122516):** the `t1-approved` label this document lists is required only when a PR touches a path in `scripts/ops/owner-reserved-paths.cjs`. Otherwise an independent review takes its place. The proof itself is unchanged.
 ---
 
 ## Core principle: evidence is not narrative

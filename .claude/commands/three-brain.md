@@ -71,9 +71,9 @@ P0 Runtime Hardening work follows this same Codex-with-guardrails path by defaul
 
 When choosing Claude vs Codex for a T1: prefer Claude for ambiguous scope, novel architecture, or work that requires synthesizing multiple files. Prefer Codex for bounded, mechanically-verifiable changes inside a single package even when tier is T1.
 
-**When T1/T2 classification is ambiguous** (two interpretations are equally defensible and the choice affects behavior): pause and use extended deliberation before routing. The tier decision gates the entire lane lifecycle — under-gating (T2 when it's T1) bypasses the PM merge gate; over-gating (T1 when T2 suffices) adds unnecessary ceremony. If still ambiguous after deliberation, apply Rule 9 (Griff escalation).
+**When T1/T2 classification is ambiguous** (two interpretations are equally defensible and the choice affects behavior): pause and use extended deliberation before routing. The tier decision gates the entire lane lifecycle — under-gating (T2 when it's T1) skips proof the change needs; over-gating (T1 when T2 suffices) adds unnecessary ceremony. If still ambiguous after deliberation, apply Rule 9 (Griff escalation).
 
-### Rule 2 — Sensitive path: Claude + mandatory Griff gate
+### Rule 2 — Sensitive path: Claude, highest care
 
 Issue touches any of these paths:
 
@@ -89,9 +89,7 @@ apps/worker/**
 apps/api/src/auth.ts
 ```
 
-→ executor = **Claude**, escalate_to_griff = **true** (Delegation Policy Tier C).
-
-Do not announce as a routing decision. Announce as "awaiting PM plan approval."
+→ executor = **Claude** (Delegation Policy Tier C). Record the plan in the work order and start; no approval is needed to start. `escalate_to_griff` = **true** only for the merge, and only when the change touches `scripts/ops/owner-reserved-paths.cjs`'s list.
 
 ### Rule 3 — Codex health gate (required before any T2 Codex routing)
 
@@ -193,21 +191,17 @@ If QA Agent returns FAIL: Claude investigates. If the same surface fails 2× →
 
 Stop and request PM presence when any of the following apply:
 
-**Mandatory merge gates (Delegation Policy):**
-- T1 plan stage — before any implementation (Tier C)
-- T1 merge — after implementation, before merge (Tier C)
+**Owner decisions (Delegation Policy, "When the owner is asked"):**
+- Merge of a change that touches an owner-reserved path
+- Production deployment, listing every member-visible change since the last one
+- Production database change, or deleting real data
+- Spending money, or secrets
+- Activating a delivery target or Discord channel
+- A change to these rules
 
-T2 merge is **not** a Rule 9 stop condition: per `merge-gate.yml` (ratified 2026-05-18, UTV2-979) and Delegation Policy's Tier B model, the orchestrator diff-reviews and self-approves via `gh pr review --approve` — no PM presence or PM_VERDICT required, for any executor. Escalate a T2 merge only if one of the always-escalate conditions below also applies.
+Starting work, T1 plans, merge order, test-database cleanup, and merges covered by an independent review are **not** Rule 9 conditions.
 
-**Always-escalate conditions (Delegation Policy — any one triggers):**
-- Security or privacy posture change (auth, RBAC, PII, audit retention, secrets)
-- Third-party integration (new API key, webhook, outbound destination, OAuth provider)
-- Live DB row mutation outside the normal write path (backfill, correction, cleanup)
-- Discord channel activation or new delivery target
-- Member-visible behavior change (Discord, smart-form, bot commands)
-- Financial or compliance logic (settlement, CLV, grading corrections, promotion thresholds)
-- Dependency bump (package.json, lockfile, tsconfig, build config)
-- Environment variable addition, removal, or default change
+**Also stop for:**
 - Source-of-truth conflict (Linear state vs repo truth vs lane manifest)
 - Scope ambiguity: two interpretations equally defensible and the choice affects behavior
 

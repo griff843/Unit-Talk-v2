@@ -12,7 +12,7 @@ One-command lane execution. Pulls from the dispatch queue, routes to the right e
 
 - Tier, scope and acceptance criteria come from the committed `.ops/work/WORK-##########.md`.
 - Lane state comes from the lane manifest.
-- Plans go to Griff in the session. Review results and blocking comments go on the PR.
+- Plans go in the work order. Review results and blocking comments go on the PR.
 
 The GitHub PR tier label is not a Linear label and still applies to both kinds of work.
 
@@ -263,25 +263,24 @@ Do not ask PM to choose implementation details unless: multiple valid architectu
 Step-by-step sequence. Smallest safe diff first.
 
 ## Risk flags
-Anything that warrants Griff review beyond the standard T1 gate.`
+Anything that warrants Griff review, and what the independent reviewer must check.`
 })
 ```
 
 Block on the planning result.
 
-**Deliver the plan for PM review (mandatory for all T1):**
-For a `WORK-` order, give Griff the Outcome Contract in the session and do not post it to Linear. For a legacy issue, immediately post it as a Linear comment after the planning subagent returns, so Griff can review asynchronously without being in the same session:
+**Record the plan (mandatory for all T1):** add the Outcome Contract to the work order and do not post it to Linear. For a legacy issue, post it as a Linear comment instead:
 ```
 mcp__claude_ai_Linear__save_comment({
   issueId: "<issue_id>",
-  body: "## T1 Outcome Contract — awaiting PM approval\n\n<paste full Outcome Contract here>\n\n---\nPlanning model: sonnet\nStatus: awaiting Griff review before implementation begins."
+  body: "## T1 Outcome Contract\n\n<paste full Outcome Contract here>\n\n---\nPlanning model: sonnet"
 })
 ```
-Do not begin implementation until Griff approves — either in-session or, for a legacy issue only, via a Linear reply/label change.
+Then start. The plan needs no approval; the independent reviewer checks the change against it. Stop first only if the plan needs one of the owner decisions in three-brain Rule 9.
 
 **Execution — background subagent, orchestrator stays control-plane:**
 
-Every Claude lane (T1 after plan approval, T2, T3) implements via a background `Agent` call in the worktree `ops:lane-start` already created — the same pattern already used for Codex. The orchestrator session never edits lane implementation files, never runs `pnpm verify`/tests for the lane, and never pushes lane commits directly; it dispatches, waits for the completion notification, then reviews/merges/closes exactly like a returned Codex PR (Phase 5).
+Every Claude lane (T1 after its plan is recorded, T2, T3) implements via a background `Agent` call in the worktree `ops:lane-start` already created — the same pattern already used for Codex. The orchestrator session never edits lane implementation files, never runs `pnpm verify`/tests for the lane, and never pushes lane commits directly; it dispatches, waits for the completion notification, then reviews/merges/closes exactly like a returned Codex PR (Phase 5).
 
 ```typescript
 Agent({

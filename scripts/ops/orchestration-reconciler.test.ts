@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   buildOrchestrationReconcilerReport,
+  trackerIssueIds,
   classifyLinearLookupError,
   readConfiguredEnvValue,
   renderHuman,
@@ -1144,4 +1145,35 @@ test('an active manifest at the open PR head satisfies ORCH-LINEAR-ACTIVE-RECORD
     now: NOW,
   });
   assert.equal(check(terminalHead.checks, 'ORCH-LINEAR-ACTIVE-RECORD').verdict, 'fail');
+});
+
+test('WORK-2026122516: newer WORK branches are matched to their lane, and never looked up in Linear', () => {
+  const report = buildOrchestrationReconcilerReport({
+    linearIssues: [],
+    leases: [],
+    manifests: [],
+    branches: [],
+    pullRequests: [pr({ branch: 'claude/work-2026122516-approval-rules' })],
+    now: NOW,
+  });
+  const entry = check(report.checks, 'ORCH-OPEN-PR-MANIFEST-URL');
+  assert.equal(entry.issue_id, 'WORK-2026122516');
+  assert.equal(entry.verdict, 'fail', 'a PR that is ready for review still needs its lane');
+
+  assert.deepEqual(trackerIssueIds(['UTV2-1059', 'WORK-2026122516', 'UNI-42']), ['UNI-42', 'UTV2-1059']);
+});
+
+test('WORK-2026122516: a draft PR with no lane is reported but does not stop other lanes', () => {
+  const report = buildOrchestrationReconcilerReport({
+    linearIssues: [],
+    leases: [],
+    manifests: [],
+    branches: [],
+    pullRequests: [pr({ branch: 'claude/work-2026122516-approval-rules', is_draft: true })],
+    now: NOW,
+  });
+  const entry = check(report.checks, 'ORCH-OPEN-PR-MANIFEST-URL');
+  assert.equal(entry.verdict, 'warn');
+  assert.equal(entry.requirement, 'advisory');
+  assert.equal(report.exit_code, 0);
 });

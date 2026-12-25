@@ -17,15 +17,40 @@ This document exists because the orchestrator was spending disproportionate time
 
 The goal is to move from "ask PM every step" to "act within written bounds; escalate only when the task exceeds the bounds." This preserves PM oversight where it matters (runtime correctness, architecture, scope) and eliminates it where it doesn't (mechanical execution of clearly bounded tasks).
 
+## When the owner is asked (WORK-2026122516)
+
+**This section wins over anything later in this file, or in any other document or skill, that asks for PM or Griff approval of a plan, a start or a merge.** The reserved list in `docs/mission/intent.md` still stands in full.
+
+**The owner approves:**
+
+1. every production deployment;
+2. every change to the production database, and deleting real data;
+3. spending money, and secrets;
+4. anything members see. Merging puts nothing in front of members, so this approval is given at the deployment. The deployment request must list every member-visible change since the last one. The switches that allow posting, and prices and membership contents, are approved at merge as well;
+5. changes to these rules, to the merge gate, and to automation that runs with production credentials.
+
+**The owner is not asked about:**
+
+- starting work, including T1 work and its plan;
+- the order in which work is started or merged;
+- cleaning up test data in staging or a disposable database. Confirm that the target is not production first, and record what was removed;
+- merging a change that passes its required checks and a separate review, and touches no owner-reserved path.
+
+**How a merge is decided.** `scripts/ops/owner-reserved-paths.cjs` lists the reserved paths and `.github/workflows/merge-gate.yml` enforces them, from the PR's base commit. A PR that touches one needs the owner's own approval of the exact head. Any other PR needs a passing `independent-review/v1` comment on the exact head (`docs/05_operations/schemas/independent-review-v1.md`). A T3 PR that changes only documentation or tests needs neither. Tiers still set the tests and proof a change must carry; they no longer decide who approves it.
+
+**Judgement still applies.** The path list cannot see intent. If a change does something on the owner's list from a path that is not listed, it needs the owner, and the reviewer must return CHANGES_REQUIRED until it has that. Examples: a new delivery target, or a script that edits production rows. Real ambiguity about what the owner wants is still a question for the owner.
+
+**A lane that needs a serialized path** (`package.json`, `supabase/migrations/**` and the rest of `SINGLETON_ONLY_PREFIXES`) starts without asking when no other active lane holds it, and waits when one does. `--singleton-approved` runs both at once and still needs the owner.
+
 ## Alignment with SPRINT_MODEL_v2 tiers
 
-The three authorization tiers in this policy map onto — but do not replace — the T1/T2/T3 risk-tier sprint model in `docs/05_operations/SPRINT_MODEL_v2.md`. The sprint model defines *how much ceremony* a change needs (contract, proof bundle, rollback, verification). This policy defines *who must approve the merge*. Both apply.
+The three authorization tiers in this policy map onto — but do not replace — the T1/T2/T3 risk-tier sprint model in `docs/05_operations/SPRINT_MODEL_v2.md`. The sprint model defines *how much ceremony* a change needs (contract, proof bundle, rollback, verification). Who approves a merge is set by "When the owner is asked" above, not by the tier. The table below now only sets how much care the work gets.
 
 | Sprint tier | Default authorization tier | Notes |
 |---|---|---|
 | T3 (pure-computation, docs, test coverage, no-behavior refactors) | **Tier A** if file scope is in Tier A allow-list; otherwise **Tier B** | T3 + Tier A = merge on green |
-| T2 (service wrappers, cross-package integration, bounded refactors) | **Tier B** by default | Merge authority per `merge-gate.yml`: orchestrator diff-review + `gh pr review --approve` (no PM_VERDICT or PM presence required) satisfies the gate — for any executor, not Codex-lane-only. A `pm-verdict/v1` APPROVED comment is the alternate path. |
-| T1 (migrations, routing, settlement, lifecycle, shared contracts) | **Tier C** always | Plan approval and merge approval required |
+| T2 (service wrappers, cross-package integration, bounded refactors) | **Tier B** by default | Merge on required checks plus a separate review, or the owner's approval if a reserved path is touched. |
+| T1 (migrations, routing, settlement, lifecycle, shared contracts) | **Tier C** always | Written plan first; then checks, runtime proof and a separate review, or the owner's approval if a reserved path is touched |
 
 Tier label overrides file-scope eligibility. A T1 Linear issue is Tier C even if it happens to touch only `scripts/**` — because T1 classification signals PM has flagged runtime risk.
 
@@ -73,9 +98,9 @@ The orchestrator may plan, dispatch, review, merge, and update Linear state with
 - Repository lane closeout records completion. Linear is not updated automatically.
 - Confirm scanner quiescence and any other standing invariants are still in place
 
-### Tier B — Review-before-merge
+### Tier B — Separate review before merge
 
-The orchestrator may plan, dispatch, write code, run verification, and open the PR autonomously. Merge authority is defined mechanically by `.github/workflows/merge-gate.yml` (ratified 2026-05-18, UTV2-979), **not** by PM approval in the current chat session — a chat message never satisfies the merge gate. In practice: the orchestrator diff-reviews, applies `gh pr review --approve`, and merges on green CI, provided the PR touches no Tier C sensitive paths (see sensitive-path matrix). PM may instead post a `pm-verdict/v1` APPROVED comment as the alternate artifact when explicit sign-off is wanted; either satisfies the gate.
+The orchestrator may plan, dispatch, write code, run verification, open the PR and merge it once a separate session has posted a passing `independent-review/v1` comment on the exact head. Merge authority is defined mechanically by `.github/workflows/merge-gate.yml`.
 
 **Eligible work:**
 - T2 runtime changes with explicit allowed-file lists and bounded file scope
@@ -87,11 +112,11 @@ The orchestrator may plan, dispatch, write code, run verification, and open the 
 - New `test:db` regression cases added alongside an existing passing runtime implementation
 - Any PR that touches files outside Tier A paths but does not cross a Tier C boundary
 
-**Merge policy:** PR is opened with a clear summary, verification results, scope audit, and explicit "awaiting PM merge approval" note in the description. The orchestrator does not merge until PM explicitly approves in the session.
+**Merge policy:** PR is opened with a clear summary, verification results and scope audit. It merges on green checks plus the separate review.
 
-### Tier C — PM-in-the-loop throughout
+### Tier C — Highest care
 
-The orchestrator must get PM approval at **both the plan stage and the merge stage**. Before dispatching any lane or writing any code, the orchestrator presents a bounded implementation plan (scope, allowed files, verification, rollback) and waits for PM go-ahead. After implementation, the orchestrator opens the PR, reports verification results, and waits again for merge approval.
+Before writing code, record a bounded plan (scope, allowed files, verification, rollback) in the work order. It needs no approval, and the reviewer checks the change against it. The owner approves the merge only when a reserved path is touched.
 
 **Eligible work:**
 - T1 runtime changes (lifecycle, promotion, audit, distribution, review controller, submission pipeline)
@@ -108,21 +133,21 @@ The orchestrator must get PM approval at **both the plan stage and the merge sta
 - Any PR that spans more than 2 apps (cross-cutting refactors)
 - Any change to the proof-coverage guard's sensitive-path list (prevents the orchestrator from widening its own autonomy)
 
-**Merge policy:** Plan approval first, then implementation, then merge approval. Two explicit PM touchpoints per task.
+**Merge policy:** plan recorded, implementation, runtime proof, then a separate review or the owner's approval as above.
 
-## Always-escalate (regardless of tier)
+## Always name in the review (regardless of tier)
 
-These categories **always** require PM presence in the session, independent of tier classification. The orchestrator must stop and ask if any of these apply to the work in progress.
+These carry the most risk. The PR must name each one that applies, and the reviewer must say in `Findings:` that it was checked. The owner is asked only where "When the owner is asked" says so.
 
-- **Security or privacy posture changes** — authentication, authorization, data exposure, PII handling, audit retention, secret storage. Even a "small" change here is Tier C plus PM presence.
+- **Security or privacy posture changes** — authentication, authorization, data exposure, PII handling, audit retention, secret storage. Even a "small" change here is Tier C.
 - **Third-party integrations** — any new API key, new webhook, new outbound HTTP destination, new OAuth provider, new dependency on an external service.
-- **Data mutations against live DB outside the normal write path** — backfills, cleanups, corrections, migrations of existing rows. The UTV2-519 pre-merge Management-API apply would have been caught by this rule.
+- **Data mutations against the production database outside the normal write path** — the owner approves each one. backfills, cleanups, corrections, migrations of existing rows. The UTV2-519 pre-merge Management-API apply would have been caught by this rule.
 - **Discord channel activation or new delivery targets** — explicitly deferred per current PM direction. The following targets are code-merged but **not cleared for live activation**: `discord:exclusive-insights`, `discord:game-threads`, `discord:strategy-room`. Do not enable, do not route traffic, do not create new channels.
-- **Member-visible behavior changes** — changes that will be observable to end users on Discord, smart-form, or via bot commands. Even bug fixes that change UX.
+- **Member-visible behavior changes** — listed in the next deployment request, where the owner approves them. changes that will be observable to end users on Discord, smart-form, or via bot commands. Even bug fixes that change UX.
 - **Financial or compliance-sensitive logic** — settlement, CLV calculations, grading corrections, promotion eligibility thresholds.
 - **Dependency bumps** — any package.json change, any lockfile change, any tsconfig or build config change. These can silently shift behavior.
-- **Environment variable additions or removals** — new required env vars, deprecations, or default changes. Configuration surface is PM territory.
-- **Anything the orchestrator is uncertain about** — when in doubt, escalate. The cost of asking is small. The cost of an unauthorized runtime change is large.
+- **Environment variable additions or removals** — new required env vars, deprecations, or default changes. Values in production are set by the owner.
+- **Anything whose effect on production or members is uncertain** — find out before merging. If the uncertainty is about what the owner wants, ask.
 
 ## Sensitive-path matrix
 
@@ -130,8 +155,8 @@ The following paths have fixed handling regardless of how small the diff looks. 
 
 | Path / domain | Rule |
 |---|---|
-| `supabase/migrations/**` | Tier C. Author in worktree, PM approves plan, PM approves merge. Phase 2 specific: **never merge `UTV2-459` and `UTV2-460` in the same deploy** — serial merge required due to migration numbering. |
-| Live DB row mutations (UPDATE/DELETE against production, backfills, corrections) | Always escalate, Tier C plus PM presence. Read-only verification queries remain Tier A. |
+| `supabase/migrations/**` | Tier C. Owner approves the merge, and separately the production apply. Phase 2 specific: **never merge `UTV2-459` and `UTV2-460` in the same deploy** — serial merge required due to migration numbering. |
+| Live DB row mutations (UPDATE/DELETE against production, backfills, corrections) | Owner approves each one. Read-only verification queries remain Tier A. |
 | Row-level security / constraints / DDL outside a migration file | Forbidden. DDL lives only in `supabase/migrations/**`. |
 | `packages/contracts/src/**` | Tier C. Canonical cross-package contracts. No autonomous edits. |
 | `packages/domain/src/**` | Tier C. Pure business logic. No autonomous edits. |
@@ -139,16 +164,16 @@ The following paths have fixed handling regardless of how small the diff looks. 
 | `docs/02_architecture/contracts/**` | Tier C. Architecture contracts are ratified. Tightening-only edits are still Tier B minimum. |
 | `apps/api/src/distribution-service.ts` (routing + gating) | Tier C. Includes any change to `GOVERNANCE_BRAKE_SOURCES`, target gating, promotion → outbox handoff. |
 | `apps/worker/**` delivery adapters / outcome handling | Tier C. Exactly-one-DeliveryOutcome invariant must not drift. |
-| `apps/api/src/auth.ts` and RBAC/route protection | Always escalate. Security posture change. |
-| Credentials / secrets / `.env*` (any env var addition, removal, or default change) | Always escalate. Configuration surface is PM-only. |
-| Third-party integration config (SGO keys, Discord tokens, Supabase keys, webhook URLs, new outbound destinations) | Always escalate. |
+| `apps/api/src/auth.ts` and RBAC/route protection | Tier C. Security posture change; the reviewer must say it was checked. |
+| Credentials / secrets / `.env*` (any env var addition, removal, or default change) | Tier C. `.env*` files, secrets and production values are the owner's. |
+| Third-party integration config (SGO keys, Discord tokens, Supabase keys, webhook URLs, new outbound destinations) | Keys and paid services: owner. New outbound destinations: Tier C. |
 | Discord channel wiring — any change that could activate a deferred target (`exclusive-insights`, `game-threads`, `strategy-room`) or create a new target | Forbidden without explicit PM instruction in-session. |
 | Promotion policy weights, scoring profiles, tier definitions, approval gates in `@unit-talk/contracts` | Tier C. Includes `pick_promotion_history` schema, `promotion-service.ts` weighting, `MODEL_REGISTRY_CONTRACT` policy edits. |
 | Brake sources (`GOVERNANCE_BRAKE_SOURCES` set in `apps/api/src/distribution-service.ts`) | Tier C. The current set is `{system-pick-scanner, alert-agent, model-driven}`. Adding or removing requires PM. |
 | `settlement-service.ts` and settlement history rows | Tier C. Settlement history is immutable; corrections use `corrects_id`, never mutate prior rows. |
 | `packages/contracts/src/submission.ts` — `pickSources` union | Tier C. Adding a new source is a runtime-surface change. |
 | Scheduled jobs / cron / retention (`pg_cron`, cleanup jobs) | Tier C. Affects data lifecycle. |
-| `.github/workflows/**` — changes that lower required checks | Forbidden without PM. Additions of new checks are Tier B. |
+| `.github/workflows/**` — changes that lower required checks | Forbidden without the owner. Every workflow change needs the owner's merge approval. |
 | `proof-coverage-guard.yml` sensitive-path list | Tier C. Orchestrator cannot widen its own autonomy through the guard. |
 | `docs/05_operations/DELEGATION_POLICY.md` (this file) | Tier C — self-amendment requires PM regardless of diff size. |
 | `packages/db/src/database.types.ts` | Generated. Only regenerate via `pnpm supabase:types` after a migration merges. Do not hand-edit under any tier. |
@@ -203,7 +228,7 @@ From `CLAUDE.md` (verbatim intent):
 - task overlaps another active lane
 - baseline on main is failing
 - issue depends on unresolved upstream work
-- migration / runtime-risk work that requires explicit PM approval
+- the next step is on the owner's list above and has not been approved
 
 Additional conditions for this policy:
 - The task requires touching a file outside the allowed list and the excluded file is not clearly Tier A
@@ -222,8 +247,8 @@ When the orchestrator dispatches work to a Codex CLI lane (via `pnpm ops:codex-e
 
 **Specifically:**
 - A Codex lane running a Tier A task may open a PR that the orchestrator merges on green without PM touchpoint
-- A Codex lane running a Tier B task reports back with a "ready for review" PR; the orchestrator verifies, then requests PM merge approval
-- A Codex lane is never authorized to run Tier C work — Tier C is Claude Code only, because the planning + merge touchpoints require direct PM dialogue. Per the Sonnet-5-era operating model (`OPERATING_MODEL_SONNET5.md`), Tier C/T1 planning defaults to Sonnet 5; Opus is reserved for adversarial critique review, not routine Tier C execution.
+- A Codex lane running a Tier B task reports back with a "ready for review" PR; the orchestrator verifies, gets the separate review, then merges
+- A Codex lane is never authorized to run Tier C work — Tier C is Claude Code only, because of its risk. Per the Sonnet-5-era operating model (`OPERATING_MODEL_SONNET5.md`), Tier C/T1 planning defaults to Sonnet 5; Opus is reserved for adversarial critique review, not routine Tier C execution.
 
 **When dispatching:** include the tier classification explicitly in the packet's rules section so the lane knows what to report back.
 
@@ -231,7 +256,7 @@ When the orchestrator dispatches work to a Codex CLI lane (via `pnpm ops:codex-e
 
 The PM may grant standing authorizations that persist across sessions by documenting them here. Current standing authorizations:
 
-- **T2 merges (any executor):** superseded 2026-05-18 (UTV2-979) — this is no longer a scoped carve-out for Codex lanes only. `merge-gate.yml` mechanically accepts a GitHub PR review approval as sufficient for any T2 PR, so the orchestrator's standard practice is: (1) PR touches no Tier C sensitive paths (see sensitive-path matrix), (2) CI is green on the merge SHA, (3) diff review finds no out-of-scope files and no Tier C path touches, (4) orchestrator applies `gh pr review --approve` then merges. A `pm-verdict/v1` APPROVED comment is the alternate path when explicit PM sign-off is wanted. Originally granted 2026-05-14 as a Codex-lane-only exception; generalized here to match what the merge gate actually enforces for every T2 PR.
+- **T2 merges (any executor):** superseded by "When the owner is asked" (WORK-2026122516). An approval by the author's own account, or an executor result, no longer satisfies the gate.
 
 - **Session housekeeping files:** Orchestrator may commit `docs/06_status/SYSTEM_STATE.md` and `.claude/.state-stamp` as session housekeeping without a lane, tier label, or proof. These are auto-generated operational files, not deliverables. Granted 2026-05-14.
 

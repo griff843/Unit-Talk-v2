@@ -20,6 +20,7 @@ import {
 import {
   evaluateRequiredCheckResults,
   type GitHubCheckRun,
+  type IndependentReviewDecision,
   type RequiredCheckIdentity,
 } from './truth-check-lib.js';
 
@@ -510,11 +511,23 @@ test('an unresolvable head SHA fails closed instead of skipping the check', asyn
 // per-tier OR-logic.
 // ─────────────────────────────────────────────────────────────────────────────
 
+const NO_REVIEW: IndependentReviewDecision = {
+  satisfied: false,
+  ownerRequired: false,
+  basis: null,
+  reserved: [],
+  errors: ['No independent-review/v1 comment was found on this PR.'],
+};
+
 function stateDeps(
   labels: string[],
   manifestTier: string | null = null,
-): Pick<PreMergeAuthorizationDeps, 'fetchPullRequestState' | 'fetchLaneManifestAtHead'> {
+): Pick<
+  PreMergeAuthorizationDeps,
+  'fetchPullRequestState' | 'fetchLaneManifestAtHead' | 'evaluateIndependentReview'
+> {
   return {
+    evaluateIndependentReview: async () => NO_REVIEW,
     fetchPullRequestState: async () => ({
       headSha: CURRENT_HEAD_SHA,
       labels,
@@ -561,6 +574,79 @@ test('UTV2-1661: a T1 PR with all required checks green but NO pm-verdict is sti
   assert.strictEqual(receipt.authorized, false);
   assert.strictEqual(receipt.tier.resolved, 'T1');
   assert.strictEqual(receipt.tier.pmVerdictRequired, true);
+});
+
+const PASSING_REVIEW: IndependentReviewDecision = {
+  satisfied: true,
+  ownerRequired: false,
+  basis: 'independent_review',
+  reserved: [],
+  errors: [],
+};
+
+test('WORK-2026122516: a T1 PR with a satisfied independent review needs no owner verdict', async () => {
+  const seen: string[] = [];
+  const receipt = await evaluatePreMergeAuthorization(INPUT, {
+    ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+    ...stateDeps(['tier:T1'], 'T1'),
+    fetchComments: async () => [],
+    evaluateIndependentReview: async (input) => {
+      seen.push(`${input.issueId} ${input.tier} ${input.headSha}`);
+      return PASSING_REVIEW;
+    },
+  });
+
+  assert.strictEqual(receipt.authorized, true, receipt.reason);
+  assert.strictEqual(receipt.tier.pmVerdictRequired, false);
+  assert.strictEqual(receipt.independentReview?.basis, 'independent_review');
+  assert.deepStrictEqual(seen, [`UTV2-1661 T1 ${CURRENT_HEAD_SHA}`]);
+});
+
+test('WORK-2026122516: a T1 review never stands in when it is refused, unreadable, or the gate or labels disagree', async () => {
+  const base = {
+    ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+    ...stateDeps(['tier:T1'], 'T1'),
+    fetchComments: async () => [],
+    evaluateIndependentReview: async () => PASSING_REVIEW,
+  };
+  const cases: Array<[string, Partial<PreMergeAuthorizationDeps>, RegExp?]> = [
+    [
+      'owner-reserved path',
+      {
+        evaluateIndependentReview: async () => ({
+          ...NO_REVIEW,
+          ownerRequired: true,
+          errors: ['Owner approval is required: CLAUDE.md.'],
+        }),
+      },
+      /Owner approval is required: CLAUDE\.md/,
+    ],
+    [
+      'review unreadable',
+      {
+        evaluateIndependentReview: async () => {
+          throw new Error('HTTP 502');
+        },
+      },
+      /could not be evaluated: HTTP 502/,
+    ],
+    [
+      'Merge Gate red on this head',
+      depsWithCheckRuns(GREEN_REQUIRED_CHECKS, [
+        checkRun('Merge Gate', 'failure', 1),
+        checkRun('Executor Result Validation', 'success', 2),
+      ]),
+    ],
+    [
+      'tier label disagrees with the manifest',
+      { fetchPullRequestState: stateDeps(['tier:T2'], 'T1').fetchPullRequestState! },
+    ],
+  ];
+  for (const [name, override, reason] of cases) {
+    const receipt = await evaluatePreMergeAuthorization(INPUT, { ...base, ...override });
+    assert.strictEqual(receipt.authorized, false, name);
+    if (reason) assert.match(receipt.reason ?? '', reason, name);
+  }
 });
 
 test('UTV2-1661 fail-closed: an UNLABELLED PR is held to the strict T1 rule, not relaxed', async () => {

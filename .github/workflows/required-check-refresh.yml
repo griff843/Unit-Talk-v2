@@ -70,7 +70,7 @@ jobs:
               prNumber = Number(context.payload.issue.number);
               const body = String(context.payload.comment?.body || '');
               if (body.includes('EXECUTOR_RESULT:')) targets.push('executor');
-              if (body.includes('PM_VERDICT:')) targets.push('merge');
+              if (body.includes('PM_VERDICT:') || body.includes('INDEPENDENT_REVIEW:')) targets.push('merge');
               if (targets.length === 0) {
                 core.info('Comment contains no recognized refresh signal.');
                 return;

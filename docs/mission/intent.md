@@ -253,6 +253,13 @@ adopt one unilaterally. See "Changes to the operating model" below.
 
 A human gate blocks *that change*, not the mission. Other safe work continues.
 
+### What is no longer asked
+
+Decided by Griff on 2026-12-25; in effect when Griff approves the merge that adds this section (WORK-2026122516).
+Griff is not asked to approve starting work, a T1 plan, the order of merges, cleaning up test databases, or merging a
+change that passes its checks and a separate review and touches no owner-reserved path. The list above is unchanged.
+Details: `docs/05_operations/DELEGATION_POLICY.md`, "When the owner is asked".
+
 ### How a reserved decision is surfaced
 
 Ratified by Griff on 2026-09-05. A reserved decision is brought to Griff **with the preparation

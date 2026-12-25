@@ -1969,6 +1969,24 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     html_url: overrides.url ?? originalUrl,
     created_at: overrides.created ?? '2026-10-08T12:00:00Z',
   });
+  const executorSession = 'https://claude.ai/code/session_01Executor';
+  const review = (overrides: Record<string, string> = {}, commentOverrides: Record<string, string> = {}) => ({
+    ...comment(
+      Object.entries({
+        INDEPENDENT_REVIEW: 'PASS',
+        schema: 'independent-review/v1',
+        Issue: issueId,
+        PR: `#${prNumber}`,
+        'Head SHA': headSha,
+        'Executor-Session': executorSession,
+        'Reviewer-Session': 'https://claude.ai/code/session_01Reviewer',
+        Findings: 'none',
+        ...overrides,
+      }).map(([key, value]) => `${key}: ${value}`).join('\n'),
+      commentOverrides,
+    ),
+    updated_at: commentOverrides.updated ?? commentOverrides.created ?? '2026-10-08T12:00:00Z',
+  });
   const validCollector = {
     schema: 'approval-carry-forward/v1',
     verdict: 'VERIFIED',
@@ -1993,7 +2011,15 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     collector?: Record<string, unknown> | string;
     spawnResult?: Record<string, unknown>;
     verdictModule?: Record<string, unknown>;
+    tier?: 'T1' | 'T2' | 'T3';
+    labels?: string[];
+    files?: string[];
+    reportedFiles?: number;
+    reviews?: Array<Record<string, unknown>>;
   } = {}) {
+    const tier = options.tier ?? 'T1';
+    const labels = options.labels ?? [`tier:${tier}`, 't1-approved'];
+    const files = options.files ?? ['apps/api/src/submission-service.ts'];
     const failures: string[] = [];
     const notices: string[] = [];
     const infos: string[] = [];
@@ -2004,7 +2030,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
       addCodeBlock(value: string) { summaries.push(value); return this; },
       async write() { return this; },
     };
-    const manifest = Buffer.from(JSON.stringify({ issue_id: issueId, tier: 'T1' })).toString('base64');
+    const manifest = Buffer.from(JSON.stringify({ issue_id: issueId, tier })).toString('base64');
     const collectorStdout = typeof options.collector === 'string'
       ? options.collector
       : JSON.stringify(options.collector ?? validCollector);
@@ -2012,7 +2038,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
       github: {
         rest: {
           issues: {
-            get: async () => ({ data: { labels: [{ name: 'tier:T1' }, { name: 't1-approved' }] } }),
+            get: async () => ({ data: { labels: labels.map((name) => ({ name })) } }),
             listComments: async () => ({ data: options.comments ?? [comment(approvedBody())] }),
           },
           repos: {
@@ -2026,11 +2052,14 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
             },
           },
           pulls: {
-            listReviews: async () => ({ data: [] }),
-            listFiles: async () => undefined,
+            listReviews: async () => ({ data: options.reviews ?? [] }),
+            listFiles: async () => ({ data: files.map((filename) => ({ filename })) }),
+            listCommits: async () => ({
+              data: [{ commit: { message: `feat: x\n\nClaude-Session: ${executorSession}` } }],
+            }),
           },
         },
-        paginate: async () => [],
+        paginate: async (endpoint: () => Promise<{ data: unknown[] }>) => (await endpoint()).data,
       },
       context: {
         repo: { owner: 'griff843', repo: 'Unit-Talk-v2' },
@@ -2039,6 +2068,8 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
         payload: {
           pull_request: {
             number: prNumber,
+            changed_files: options.reportedFiles ?? files.length,
+            commits: 1,
             title: `feat(ops): ${issueId} harden workflow safety`,
             head: { sha: headSha, ref: 'codex/work-2026100801-workflow-safety' },
             base: { sha: '4'.repeat(40) },
@@ -2120,6 +2151,49 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     const result = await runGate(fixture);
     assert.strictEqual(result.collectorCalls, 1, `${fixture.name}: stale-only evidence should invoke collector once`);
     assert.ok(result.failures.length > 0, `${fixture.name}: gate must fail`);
+  }
+
+  // WORK-2026122516: who may let a merge through, run against the literal gate.
+  const reserved = ['apps/api/src/a.ts', 'supabase/migrations/20261225000000_x.sql'];
+  const headVerdict = comment(approvedBody({ head: headSha }));
+  const attestation = comment('EXECUTOR_RESULT: READY_FOR_REVIEW\nschema: executor-result/v1');
+  const githubReview = (login: string, commit = headSha) => ({
+    state: 'APPROVED', commit_id: commit, user: { login, type: 'User' },
+  });
+  const unlabelled = (tier: string) => [`tier:${tier}`];
+  for (const fixture of [
+    // Passes checks and a separate review: no owner needed.
+    { name: 'T1 reviewed', pass: true, tier: 'T1', labels: unlabelled('T1'), comments: [review()] },
+    { name: 'T2 reviewed', pass: true, tier: 'T2', comments: [review()] },
+    { name: 'T3 reviewed', pass: true, tier: 'T3', comments: [review()] },
+    { name: 'T3 docs only', pass: true, tier: 'T3', comments: [], files: ['docs/a.md'] },
+    // The owner can still approve anything.
+    { name: 'T1 owner approved', pass: true, tier: 'T1', comments: [headVerdict], files: reserved },
+    { name: 'T2 owner approved', pass: true, tier: 'T2', comments: [headVerdict], files: reserved },
+    { name: 'T2 owner GitHub review', pass: true, tier: 'T2', comments: [], reviews: [githubReview('griff843')], files: reserved },
+    // Reserved paths: a review is not enough.
+    { name: 'T1 reserved', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [review()], files: reserved },
+    { name: 'T1 reserved, no label', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [headVerdict], files: reserved },
+    { name: 'T2 reserved', pass: false, tier: 'T2', comments: [review()], files: reserved },
+    { name: 'T3 reserved', pass: false, tier: 'T3', comments: [review()], files: reserved },
+    { name: 'file list cut short', pass: false, tier: 'T2', comments: [review()], reportedFiles: 5 },
+    // What used to pass a T2 and must not now.
+    { name: 'T2 self-attestation', pass: false, tier: 'T2', comments: [attestation] },
+    { name: 'T2 stale verdict', pass: false, tier: 'T2', comments: [comment(approvedBody())] },
+    { name: 'T2 outsider GitHub review', pass: false, tier: 'T2', comments: [], reviews: [githubReview('outsider')] },
+    { name: 'T2 stale GitHub review', pass: false, tier: 'T2', comments: [], reviews: [githubReview('griff843', oldHead)] },
+    { name: 'T3 code without review', pass: false, tier: 'T3', comments: [] },
+    // Reviews that do not count.
+    { name: 'stale review', pass: false, tier: 'T2', comments: [review({ 'Head SHA': oldHead })] },
+    { name: 'self review', pass: false, tier: 'T2', comments: [review({ 'Reviewer-Session': executorSession })] },
+    { name: 'edited review', pass: false, tier: 'T2', comments: [review({}, { updated: '2026-10-08T13:00:00Z' })] },
+    { name: 'outsider review', pass: false, tier: 'T2', comments: [review({}, { login: 'outsider' })] },
+    { name: 'governance pause', pass: false, tier: 'T2', labels: ['tier:T2', 'governance:pause'], comments: [review()] },
+  ] as const) {
+    const { name, pass, ...options } = fixture;
+    const result = await runGate(options as Parameters<typeof runGate>[0]);
+    assert.strictEqual(result.failures.length === 0, pass, `${name}: ${result.failures.join(' ')}`);
+    assert.strictEqual(result.collectorCalls, 0, `${name}: carry-forward must not run`);
   }
 });
 
@@ -4265,7 +4339,7 @@ test('WORK-2026122291: dispatch limits Linear steps to legacy issues and accepts
   assert.ok(rule > 0 && rule < dispatch.indexOf('## Execution flow'), 'the rule must come before the execution steps');
   const steps = dispatch.split('\n').filter((line) =>
     /\b(?:pull fresh|query|update|post|set|via a)\b.*Linear|Live Linear context pull/iu.test(line));
-  assert.equal(steps.length, 9, steps.join('\n'));
+  assert.equal(steps.length, 8, steps.join('\n'));
   for (const step of steps) assert.match(step, /\blegacy\b/iu, step);
   assert.match(dispatch, /mcp__claude_ai_Linear__get_issue\(/u);
   assert.match(dispatch, /mcp__claude_ai_Linear__save_comment\(/u);

@@ -44,12 +44,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   evaluateRequiredChecksWithHeadFallback,
+  fetchAndEvaluateIndependentReview,
   fetchCommitChecks,
   fetchGitHubPullRequest,
   fetchGitHubPullRequestComments,
   fetchRequiredChecks,
   parsePullRequestUrl,
   type CommitCheckResult,
+  type IndependentReviewDecision,
   type RequiredCheckIdentity,
 } from './truth-check-lib.js';
 import {
@@ -154,6 +156,13 @@ export interface PreMergeAuthorizationDeps {
   ) => Promise<{ authorizations?: unknown } | null>;
   /** Lists the PR's changed file paths, for the phase-1 diff-scope constraint. */
   fetchChangedFiles?: (input: PreMergeAuthorizationInput) => Promise<string[]>;
+  /**
+   * Decides from live GitHub evidence whether an independent review may stand
+   * in for the owner on this head (WORK-2026122516). Consulted for T1 only.
+   */
+  evaluateIndependentReview?: (
+    input: PreMergeAuthorizationInput & { issueId: string; tier: string; headSha: string },
+  ) => Promise<IndependentReviewDecision>;
   /** Recomputes carry-forward from git/GitHub evidence; receipts are never inputs. */
   collectCarryForward?: (input: {
     prNumber: number;
@@ -565,6 +574,8 @@ export interface PreMergeAuthorizationReceipt {
   pmVerdict: PmVerdictReceipt;
   /** Independently recomputed result; never populated from a posted receipt. */
   approvalCarryForward?: ApprovalCarryForwardReceipt;
+  /** Present when a T1 merge was evaluated without a valid owner verdict. */
+  independentReview?: IndependentReviewDecision;
   /** Tier resolution and whether it required a pm-verdict. Diagnostic + auditable. */
   tier: TierReceipt;
   authorized: boolean;
@@ -673,6 +684,7 @@ export async function evaluatePreMergeAuthorization(
   const fetchBootstrapAuthorizations =
     deps.fetchBootstrapAuthorizations ?? defaultFetchBootstrapAuthorizations;
   const fetchChangedFiles = deps.fetchChangedFiles ?? defaultFetchChangedFiles;
+  const evaluateReview = deps.evaluateIndependentReview ?? fetchAndEvaluateIndependentReview;
   const collectCarryForward =
     deps.collectCarryForward ??
     ((args: { prNumber: number; issueId: string }) => collectAndEvaluate(args));
@@ -784,11 +796,31 @@ export async function evaluatePreMergeAuthorization(
   }
 
   const mergeGateGreenOnHead = isMergeGateGreenOnHead(receiptChecks);
-  const verdictRequired = pmVerdictRequiredForTier({
+  let verdictRequired = pmVerdictRequiredForTier({
     manifestTier,
     labelTier,
     mergeGateGreenOnHead,
   });
+  // WORK-2026122516: a T1 change that touches no owner-reserved path may merge
+  // on an independent review. The review is re-evaluated here, not inferred
+  // from a green Merge Gate, and the gate must be green on this head as well.
+  let independentReview: IndependentReviewDecision | undefined;
+  if (
+    manifestTier === 'T1' &&
+    labelTier === 'T1' &&
+    issueId &&
+    mergeGateGreenOnHead &&
+    !pmVerdict.valid
+  ) {
+    try {
+      independentReview = await evaluateReview({ ...input, issueId, tier: manifestTier, headSha });
+    } catch (error) {
+      reasons.push(
+        `independent review could not be evaluated: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (independentReview?.satisfied) verdictRequired = false;
+  }
   const tierReceipt: TierReceipt = {
     resolved: manifestTier,
     source: manifestTier ? tierSource : 'unresolved',
@@ -942,6 +974,7 @@ export async function evaluatePreMergeAuthorization(
   if (verdictErrors.length > 0 && verdictRequired && !approvalCarryForward?.valid) {
     reasons.push(...verdictErrors);
     if (approvalCarryForward?.reason) reasons.push(approvalCarryForward.reason);
+    if (independentReview) reasons.push(...independentReview.errors);
   }
 
   const authorized =
@@ -954,6 +987,7 @@ export async function evaluatePreMergeAuthorization(
     requiredChecks: receiptChecks,
     pmVerdict,
     ...(approvalCarryForward ? { approvalCarryForward } : {}),
+    ...(independentReview ? { independentReview } : {}),
     tier: tierReceipt,
     authorized,
     ...(reasons.length > 0 ? { reason: reasons.join(' | ') } : {}),
