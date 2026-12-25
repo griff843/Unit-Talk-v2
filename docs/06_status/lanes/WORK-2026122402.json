@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122402",
+  "lane_type": "runtime",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122402-participant-keeps-details",
+  "branch": "claude/work-2026122402-participant-keeps-details",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122402.md",
+    "apps/ingestor/src/availability-feed.test.ts",
+    "apps/ingestor/src/dry-run-repositories.ts",
+    "apps/ingestor/src/entity-resolver.ts",
+    "packages/db/src/canonical-reference-schema.test.ts",
+    "packages/db/src/grade-result-repository.test.ts",
+    "packages/db/src/repositories.ts",
+    "packages/db/src/runtime-repositories.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122402/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122402/evidence.json",
+    "docs/06_status/proof/WORK-2026122402/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-25T16:46:53.867Z",
+  "heartbeat_at": "2026-12-25T16:46:53.867Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122402-participant-keeps-details.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122402-participant-keeps-details",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=runtime; preserved_head=580703eeb0d4001fc5edd10ae57a7170e2070ff7; open_pr=2036"
+}
