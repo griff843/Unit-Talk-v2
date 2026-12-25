@@ -867,6 +867,11 @@ export interface ParticipantUpsertInput {
   sport?: string | null | undefined;
   league?: string | null | undefined;
   metadata: Record<string, unknown>;
+  /**
+   * True when the caller made `displayName` up (for example from a provider id) because
+   * its source gave no name. A stored name is then kept; a new participant still gets it.
+   */
+  displayNameIsPlaceholder?: boolean | undefined;
 }
 
 export interface ParticipantRepository {
