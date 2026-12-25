@@ -1,6 +1,6 @@
 diff --git a/.ops/work/WORK-2026122507.md b/.ops/work/WORK-2026122507.md
 new file mode 100644
-index 000000000..5239f7704
+index 00000000..795926b2
 --- /dev/null
 +++ b/.ops/work/WORK-2026122507.md
 @@ -0,0 +1,27 @@
@@ -32,7 +32,7 @@ index 000000000..5239f7704
 +- packages/db/src/provider-offer-readers.test.ts
 +- apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
 diff --git a/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts b/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
-index 38b1abdb0..8a8816031 100644
+index 38b1abdb..8a881603 100644
 --- a/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
 +++ b/apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
 @@ -10,7 +10,7 @@
@@ -101,15 +101,22 @@ index 38b1abdb0..8a8816031 100644
              stale: { returned: stale.rows.length, state: stale.state.status },
              empty: { returned: empty.rows.length, state: empty.state.status },
 diff --git a/packages/db/src/provider-offer-readers.test.ts b/packages/db/src/provider-offer-readers.test.ts
-index 3357a50ee..dae37359d 100644
+index 3357a50e..c5ce8a5f 100644
 --- a/packages/db/src/provider-offer-readers.test.ts
 +++ b/packages/db/src/provider-offer-readers.test.ts
-@@ -83,6 +83,8 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
+@@ -77,12 +77,14 @@ const HISTORY_ROWS = [
+ type Filter = { op: string; column: string; value?: unknown };
+ 
+ /** Records every table touched and serves table-specific data; awaitable like PostgREST. */
+-function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
++function fakeClient(tables: Record<string, unknown[]>, errorTable?: string, maxRows = 1000) {
+   const touched: string[] = [];
+   const client = {
      from(table: string) {
        touched.push(table);
        const filters: Filter[] = [];
 +      let orderColumn: string | null = null;
-+      let limit = 1000;
++      let limit = maxRows;
        const builder: Record<string, unknown> = {
          select: () => builder,
          eq: (column: string, value: unknown) => (filters.push({ op: 'eq', column, value }), builder),
@@ -121,7 +128,7 @@ index 3357a50ee..dae37359d 100644
 -        limit: () => builder,
 +        gt: (column: string, value: unknown) => (filters.push({ op: 'gt', column, value }), builder),
 +        order: (column: string) => ((orderColumn = column), builder),
-+        limit: (n: number) => ((limit = Math.min(n, 1000)), builder),
++        limit: (n: number) => ((limit = Math.min(n, maxRows)), builder),
          then: (resolve: (value: unknown) => unknown) => {
            if (table === errorTable) {
              return resolve({ data: null, error: { message: `boom reading ${table}` } });
@@ -142,7 +149,7 @@ index 3357a50ee..dae37359d 100644
          },
        };
        return builder;
-@@ -210,19 +218,38 @@ test('WORK-2026110705 proof 2b: listRecentOffers reads provider_offer_history an
+@@ -210,19 +218,39 @@ test('WORK-2026110705 proof 2b: listRecentOffers reads provider_offer_history an
    assert.equal(small.length, 1200);
  });
  
@@ -161,9 +168,10 @@ index 3357a50ee..dae37359d 100644
 +}
 +
 +test('WORK-2026122507: an event with more than one page of player prices is returned whole, newest first', async () => {
-+  for (const count of [1000, 1042, 2500]) {
++  // The last case is a server that returns fewer rows at a time than we ask for.
++  for (const [count, maxRows] of [[1000, 1000], [1042, 1000], [2500, 1000], [1042, 250]] as const) {
 +    const read = await fetchCurrentEventOffers(
-+      fakeClient({ provider_offer_current: bulkPlayerRows(count) }).client,
++      fakeClient({ provider_offer_current: bulkPlayerRows(count) }, undefined, maxRows).client,
 +      EVENT,
 +      FRESH_SINCE,
 +    );
@@ -187,10 +195,10 @@ index 3357a50ee..dae37359d 100644
    const whole = await fetchCurrentEventOffers(
      fakeClient({ provider_offer_current: CURRENT_ROWS }).client,
 diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
-index f4172fb08..45bdf3baa 100644
+index 25828713..41cf6fbd 100644
 --- a/packages/db/src/runtime-repositories.ts
 +++ b/packages/db/src/runtime-repositories.ts
-@@ -8769,41 +8769,61 @@ export function expandTeamSideOffers(
+@@ -8885,41 +8885,60 @@ export function expandTeamSideOffers(
   */
  /** PostgREST `max_rows` ceiling (supabase/config.toml); a full page may be clipped. */
  const CURRENT_OFFER_PAGE_LIMIT = 1000;
@@ -226,10 +234,9 @@ index f4172fb08..45bdf3baa 100644
 +    }
 +    const received = data ?? [];
 +    rows.push(...received);
++    // Only an empty page is the end: a short one may just mean a server cap below our limit.
 +    const last = received.at(-1);
-+    if (!last || received.length < CURRENT_OFFER_PAGE_LIMIT) {
-+      return { rows, truncated: false };
-+    }
++    if (!last) return { rows, truncated: false };
 +    after = last.identity_key;
 +  }
 +  return { rows, truncated: true };
@@ -279,7 +286,7 @@ index f4172fb08..45bdf3baa 100644
    const newestObservedAt =
      all
        .map((row) => (typeof row.snapshot_at === 'string' ? row.snapshot_at : null))
-@@ -8823,11 +8843,8 @@ export async function fetchCurrentEventOffers(
+@@ -8939,11 +8958,8 @@ export async function fetchCurrentEventOffers(
        status,
        newestObservedAt,
        freshSince: recentSince,
