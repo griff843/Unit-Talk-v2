@@ -1,0 +1,391 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createTempWorkspace } from '../temp-workspace.js';
+import { estimateLeague, estimatePull } from './estimate.js';
+import { baselineOf, player, startFakeSgo, team, type FakeSgoData } from './fixtures.js';
+import { BULK_TRANSFER_LIMIT, planReferenceCatalog, projectPlan } from './planner.js';
+import { checkIsolatedEnvironment, loadSnapshot } from './sgo-reference-source.js';
+import type { ProviderPlayer, ProviderSnapshot, ProviderTeam } from './types.js';
+
+const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
+const REPO = fileURLToPath(new URL('../../..', import.meta.url));
+const LIMITS = {
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '1000',
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: '50000',
+  UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: '500000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '250000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: '3000000',
+  UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '100000',
+};
+const KEY = 'fake-trial-key-value';
+
+const tempDir = () => createTempWorkspace('reference-catalog-');
+
+/** Runs the real command with only the variables given, as a person would. */
+function cli(args: string[], env: Record<string, string> = {}) {
+  return new Promise<{ code: number; output: string }>((done) => {
+    execFile(
+      process.execPath,
+      ['--import', 'tsx', CLI, ...args],
+      { cwd: REPO, env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env } },
+      (error, stdout, stderr) =>
+        done({ code: error ? Number(error.code ?? 1) : 0, output: `${stdout}${stderr}` }),
+    );
+  });
+}
+
+// ── Planner ──────────────────────────────────────────────────────────────────
+
+const HAWKS = 'ATLANTA_HAWKS_NBA';
+const CELTICS = 'BOSTON_CELTICS_NBA';
+const nbaTeams = () => [team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics')];
+
+function sgoTeam(teamID: string, long: string, extra: Partial<ProviderTeam> = {}): ProviderTeam {
+  return { teamID, leagueID: teamID.split('_').at(-1) as string, names: { long }, aliases: [], ...extra };
+}
+
+function sgoPlayer(playerID: string, displayName: string, teamID: string | null, aliases: string[] = []): ProviderPlayer {
+  return { playerID, leagueID: playerID.split('_').at(-1) as string, teamID, displayName, position: 'G', jerseyNumber: '1', aliases };
+}
+
+function snapshotOf(teams: ProviderTeam[], players: ProviderPlayer[], unread: string[] = []): ProviderSnapshot {
+  const keys = [
+    ...new Set(teams.map((entry) => `teams:${entry.leagueID}` as const)),
+    ...teams.map((entry) => `players:${entry.teamID}` as const),
+  ];
+  return {
+    provider: 'sgo',
+    observedAt: '2026-12-24T12:00:00.000Z',
+    scopes: keys.map((key) => ({ key, complete: !unread.includes(key), pages: 1, objects: 1, problem: unread.includes(key) ? 'test' : null })),
+    sports: [],
+    leagues: [],
+    teams,
+    players,
+    unreadableRows: 0,
+  };
+}
+const NBA = [sgoTeam(HAWKS, 'Atlanta Hawks'), sgoTeam(CELTICS, 'Boston Celtics')];
+
+test('confirmed, transferred, stale and new players are told apart, and ids never change', () => {
+  const stays = player('NBA', 'STAYS_PUT_1_NBA', 'Stays Put', HAWKS);
+  const moves = player('NBA', 'MOVES_AWAY_1_NBA', 'Moves Away', HAWKS, {
+    availability: { status: 'out' },
+    headshot_url: 'https://example.test/a.png',
+  });
+  const gone = player('NBA', 'LEFT_LEAGUE_1_NBA', 'Left League', CELTICS);
+  const baseline = baselineOf([...nbaTeams(), stays, moves, gone]);
+  const before = structuredClone(baseline);
+  const plan = planReferenceCatalog(
+    baseline,
+    snapshotOf(NBA, [
+      sgoPlayer('STAYS_PUT_1_NBA', 'Stays Put', HAWKS),
+      sgoPlayer('MOVES_AWAY_1_NBA', 'Moves Away', CELTICS),
+      sgoPlayer('BRAND_NEW_1_NBA', 'Brand New', CELTICS),
+    ]),
+  );
+  const nba = plan.coverage.find((row) => row.sport === 'NBA');
+  assert.deepEqual(
+    [nba?.read, nba?.linksConfirmed, nba?.transfers, nba?.staleLinks, nba?.linksUnverified, nba?.newPlayers],
+    ['complete', 1, 1, 1, 0, 1],
+  );
+  assert.deepEqual(plan.changes.map((change) => change.kind), ['new-player', 'transfer']);
+  const transfer = plan.changes[1];
+  assert.equal(transfer?.participantId, moves.id);
+  assert.deepEqual(transfer?.before, { teamExternalId: HAWKS });
+  assert.equal(transfer?.input.metadata.team_external_id, CELTICS);
+  // The upsert keeps what it is not sent. Sending an old copy could undo a newer injury report.
+  assert.deepEqual(Object.keys(transfer?.input.metadata ?? {}).sort(), ['jersey_number', 'position', 'reference_catalog', 'team_external_id']);
+  assert.deepEqual((transfer?.input.metadata.reference_catalog as { previous_teams: unknown }).previous_teams, [
+    { team_external_id: HAWKS, replaced_at: '2026-12-24T12:00:00.000Z' },
+  ]);
+  assert.match(plan.findings.staleLinks[0]?.detail ?? '', /Kept, not changed/);
+  assert.deepEqual(baseline, before, 'planning must not alter its input');
+});
+
+test('an identical second run changes nothing, and moving back keeps both earlier teams', () => {
+  const baseline = baselineOf([...nbaTeams(), player('NBA', 'A_B_1_NBA', 'A B', HAWKS)]);
+  const first = snapshotOf(NBA, [sgoPlayer('A_B_1_NBA', 'A B', CELTICS), sgoPlayer('C_D_1_NBA', 'C D', HAWKS)]);
+  const after = projectPlan(baseline, planReferenceCatalog(baseline, first));
+  assert.equal(planReferenceCatalog(after, first).changes.length, 0);
+  assert.equal(planReferenceCatalog(baseline, first).snapshotHash, planReferenceCatalog(after, first).snapshotHash);
+
+  const back = { ...snapshotOf(NBA, [sgoPlayer('A_B_1_NBA', 'A B', HAWKS)]), observedAt: '2026-12-31T00:00:00.000Z' };
+  const metadata = planReferenceCatalog(after, back).changes[0]?.input.metadata.reference_catalog as {
+    previous_teams: Array<{ team_external_id: string }>;
+  };
+  assert.deepEqual(metadata.previous_teams.map((entry) => entry.team_external_id), [HAWKS, CELTICS]);
+});
+
+test('proof fixtures are left out of every count and never matched or changed', () => {
+  const fixture = player('NBA', 'proof-1', 'Fixture Person', null, { proofIssue: 'UTV2-614' });
+  const nullMarker = player('NBA', 'REAL_ONE_1_NBA', 'Real One', HAWKS, { proofIssue: null });
+  const plan = planReferenceCatalog(
+    baselineOf([...nbaTeams(), fixture, nullMarker]),
+    snapshotOf(NBA, [
+      sgoPlayer('REAL_ONE_1_NBA', 'Real One', HAWKS),
+      sgoPlayer('FIXTURE_PERSON_1_NBA', 'Fixture Person', HAWKS),
+      sgoPlayer('proof-1', 'Fixture Person', HAWKS),
+    ]),
+  );
+  const nba = plan.coverage.find((row) => row.sport === 'NBA');
+  assert.equal(plan.proofFixturesExcluded, 1);
+  assert.equal(nba?.catalogPlayers, 1);
+  assert.equal(nba?.staleLinks, 0);
+  assert.deepEqual(plan.changes.map((change) => change.input.externalId), ['FIXTURE_PERSON_1_NBA']);
+  assert.match(plan.findings.conflicts[0]?.detail ?? '', /proof fixture/);
+});
+
+test('a roster that was not read makes links unverified, never stale', () => {
+  const baseline = baselineOf([...nbaTeams(), player('NBA', 'X_Y_1_NBA', 'X Y', HAWKS)]);
+  const plan = planReferenceCatalog(baseline, snapshotOf(NBA, [], [`players:${CELTICS}`]));
+  const nba = plan.coverage.find((row) => row.sport === 'NBA');
+  assert.deepEqual([nba?.read, nba?.staleLinks, nba?.linksUnverified], ['partial', 0, 1]);
+  assert.equal(plan.findings.incompleteScopes.length, 1);
+});
+
+test('replaced provider ids keep the stored participant, team id and links', () => {
+  const utah = team('NHL', 'UTAH_HOCKEY_CLUB_NHL', 'Utah Hockey Club');
+  const skater = player('NHL', 'OLD_ID_1_NHL', 'Some Skater', 'UTAH_HOCKEY_CLUB_NHL');
+  const plan = planReferenceCatalog(
+    baselineOf([utah, skater]),
+    snapshotOf(
+      [sgoTeam('UTAH_MAMMOTH_NHL', 'Utah Mammoth', { aliases: ['UTAH_HOCKEY_CLUB_NHL'] })],
+      [sgoPlayer('NEW_ID_1_NHL', 'Some Skater', 'UTAH_MAMMOTH_NHL', ['OLD_ID_1_NHL'])],
+    ),
+  );
+  assert.equal(plan.changes.length, 0);
+  assert.equal(plan.coverage.find((row) => row.sport === 'NHL')?.linksConfirmed, 1);
+  assert.equal(plan.findings.teamIdChanged.length, 1);
+  assert.equal(plan.findings.playerIdChanged.length, 1);
+});
+
+test('same names are never merged by name alone', () => {
+  const known = player('NBA', 'JOHN_DOE_1_NBA', 'John Doe', HAWKS);
+  const baseline = baselineOf([...nbaTeams(), known]);
+  // Both returned: two different people, so the second is new.
+  const both = planReferenceCatalog(
+    baseline,
+    snapshotOf(NBA, [sgoPlayer('JOHN_DOE_1_NBA', 'John Doe', HAWKS), sgoPlayer('JOHN_DOE_2_NBA', 'John Doe', CELTICS)]),
+  );
+  assert.deepEqual(both.changes.map((change) => change.input.externalId), ['JOHN_DOE_2_NBA']);
+  // Only the unknown id returned: could be either, so a person decides.
+  const one = planReferenceCatalog(baseline, snapshotOf(NBA, [sgoPlayer('JOHN_DOE_2_NBA', 'John Doe', CELTICS)]));
+  assert.equal(one.changes.length, 0);
+  assert.equal(one.findings.possibleDuplicates.length, 1);
+  const nba = one.coverage.find((row) => row.sport === 'NBA');
+  assert.deepEqual([nba?.staleLinks, nba?.linksUnverified], [0, 1]);
+});
+
+test('conflicting provider answers change nothing', () => {
+  const a = player('NBA', 'ONE_1_NBA', 'One', HAWKS);
+  const plan = planReferenceCatalog(
+    baselineOf([...nbaTeams(), a, player('NBA', 'TWO_1_NBA', 'Two', HAWKS)]),
+    snapshotOf(NBA, [
+      sgoPlayer('ONE_1_NBA', 'One', HAWKS),
+      sgoPlayer('ONE_1_NBA', 'One', CELTICS),
+      sgoPlayer('MERGED_1_NBA', 'Merged', HAWKS, ['ONE_1_NBA', 'TWO_1_NBA']),
+    ]),
+  );
+  assert.equal(plan.changes.length, 0);
+  assert.equal(plan.findings.conflicts.length, 2);
+});
+
+test('provider teams never create a catalog team, and an approved map links them', () => {
+  const akron = team('NCAAF', 'unit-talk:ncaaf:ncaa:5', 'University of Akron', { abbreviation: 'Akron' });
+  const snapshot = snapshotOf(
+    [
+      sgoTeam('AKRON_NCAAF', 'Akron Zips', { names: { long: 'Akron Zips', medium: 'Zips' } }),
+      sgoTeam('NOWHERE_NCAAF', 'Nowhere State'),
+    ],
+    [sgoPlayer('Q_B_1_NCAAF', 'Q B', 'AKRON_NCAAF')],
+  );
+  const baseline = baselineOf([akron]);
+  const unapproved = planReferenceCatalog(baseline, snapshot);
+  assert.equal(unapproved.changes.length, 0);
+  assert.match(unapproved.findings.providerTeamsNotInCatalog[0]?.detail ?? '', /unit-talk:ncaaf:ncaa:5; needs approval/);
+  assert.equal(unapproved.findings.noProviderTeam.length, 1);
+
+  const approved = planReferenceCatalog(baseline, snapshot, { approvedTeamMap: { AKRON_NCAAF: 'unit-talk:ncaaf:ncaa:5' } });
+  assert.equal(approved.changes[0]?.input.metadata.team_external_id, 'unit-talk:ncaaf:ncaa:5');
+  assert.ok(approved.changes.every((change) => change.input.participantType === 'player'));
+});
+
+test("SGO's Clippers id links players to our Clippers, and a similar unknown id links to nothing", () => {
+  const ours = 'LOS_ANGELES_CLIPPERS_NBA';
+  const plan = planReferenceCatalog(
+    baselineOf([...nbaTeams(), team('NBA', ours, 'Clippers')]),
+    snapshotOf(
+      [...NBA, sgoTeam('LA_CLIPPERS_NBA', 'LA Clippers'), sgoTeam('L_A_CLIPPERS_NBA', 'LA Clippers')],
+      [sgoPlayer('NEW_CLIPPER_1_NBA', 'New Clipper', 'LA_CLIPPERS_NBA'), sgoPlayer('NO_TEAM_1_NBA', 'No Team', 'L_A_CLIPPERS_NBA')],
+    ),
+  );
+  assert.deepEqual(plan.changes.map((change) => [change.input.externalId, change.input.metadata.team_external_id]), [['NEW_CLIPPER_1_NBA', ours]]);
+  assert.equal(plan.findings.catalogTeamsNotReturned.length, 0);
+  assert.deepEqual(plan.findings.noProviderTeam.map((entry) => entry.key), ['NO_TEAM_1_NBA']);
+});
+
+test('more than ten transfers in a league are held until approved', () => {
+  const movers = Array.from({ length: BULK_TRANSFER_LIMIT + 1 }, (_, i) =>
+    player('NBA', `P_${i}_1_NBA`, `P ${i}`, HAWKS),
+  );
+  const baseline = baselineOf([...nbaTeams(), ...movers]);
+  const snapshot = snapshotOf(NBA, movers.map((row) => sgoPlayer(row.external_id as string, row.display_name, CELTICS)));
+  const held = planReferenceCatalog(baseline, snapshot);
+  assert.equal(held.changes.length, 0);
+  assert.equal(held.held.length, 1);
+  assert.equal(held.findings.transfers.length, 11);
+  assert.equal(planReferenceCatalog(baseline, snapshot, { approvedTransferSports: ['NBA'] }).changes.length, 11);
+  const ten = planReferenceCatalog(baselineOf([...nbaTeams(), ...movers.slice(1)]), snapshotOf(NBA, snapshot.players.slice(1)));
+  assert.equal(ten.changes.length, 10);
+});
+
+test('missing leagues and broken links are listed on their own', () => {
+  const plan = planReferenceCatalog(
+    baselineOf([...nbaTeams(), player('NBA', 'LOST_1_NBA', 'Lost', 'NOT_A_TEAM_NBA'), team('NFL', 'CHICAGO_BEARS_NFL', 'Bears')]),
+    snapshotOf(NBA, []),
+  );
+  assert.equal(plan.findings.brokenLinks.length, 1);
+  const missing = Object.fromEntries(plan.findings.missingLeagues.map((entry) => [entry.sport, entry.detail]));
+  assert.match(missing.NFL ?? '', /^no players; SGO league NFL/);
+  assert.match(missing.Soccer ?? '', /^no teams or players; no agreed SGO league/);
+  assert.equal(plan.coverage.find((row) => row.sport === 'Tennis')?.read, 'not-mapped');
+});
+
+// ── Pull, through the real command and a loopback SGO ────────────────────────
+
+test('a pull refuses fallback keys, databases, other hosts and unapproved live use', async () => {
+  assert.deepEqual(checkIsolatedEnvironment({ SGO_API_KEY: 'x' }), []);
+  const out = path.join(tempDir(), 'pull');
+  const args = ['pull', '--leagues', 'NBA', '--out', out, '--max-objects', '1000'];
+  const cases: Array<[string[], Record<string, string>, RegExp]> = [
+    [args, { ...LIMITS, SGO_API_KEY: KEY }, /add --live/],
+    [[...args, '--origin', 'https://example.test'], { ...LIMITS, SGO_API_KEY: KEY }, /loopback address only/],
+    [[...args, '--origin', 'http://127.0.0.1:9'], LIMITS, /SGO_API_KEY is not set/],
+    [[...args, '--origin', 'http://127.0.0.1:9'], { ...LIMITS, SGO_API_KEY: KEY, SGO_API_KEY_FALLBACK: 'other-key' }, /SGO_API_KEY_FALLBACK must not be set/],
+    [[...args, '--origin', 'http://127.0.0.1:9'], { ...LIMITS, SGO_API_KEY: KEY, SUPABASE_URL: 'http://db.test' }, /SUPABASE_URL must not be set/],
+    [[...args, '--origin', 'http://127.0.0.1:9'], { SGO_API_KEY: KEY }, /MAX_OBJECTS_PER_MONTH must be/],
+  ];
+  for (const [argv, env, expected] of cases) {
+    const result = await cli(argv, env);
+    assert.equal(result.code, 1);
+    assert.match(result.output, expected);
+    assert.doesNotMatch(result.output, /fake-trial-key-value|other-key/);
+  }
+  assert.equal(fs.existsSync(out), false, 'a refused pull leaves nothing behind');
+});
+
+function leagueData(playersPerTeam: number): FakeSgoData {
+  return {
+    teams: [HAWKS, CELTICS].map((teamID) => ({ teamID, leagueID: 'NBA', names: { long: teamID } })),
+    players: [HAWKS, CELTICS].flatMap((teamID) =>
+      Array.from({ length: playersPerTeam }, (_, i) => ({
+        playerID: `${teamID}_P${i}`,
+        teamID,
+        leagueID: 'NBA',
+        names: { display: `${teamID} ${i}` },
+        jerseyNumber: i,
+      })),
+    ),
+  };
+}
+
+test('a pull pages to the end, keeps the key out of URLs, and resumes without paying twice', async () => {
+  const sgo = await startFakeSgo(leagueData(10), { pageSize: 5 });
+  try {
+    const dir = tempDir();
+    const out = path.join(dir, 'pull');
+    const args = ['pull', '--leagues', 'NBA', '--out', out, '--max-objects', '1000', '--origin', sgo.origin];
+    const env = { ...LIMITS, SGO_API_KEY: KEY };
+    sgo.fail(`teamID=${CELTICS}`, 500);
+
+    const first = await cli(args, env);
+    assert.equal(first.code, 2, first.output);
+    assert.match(first.output, /1 unfinished reads/);
+    assert.ok(sgo.requests.every((request) => !request.hadKeyInUrl && request.keyHeader === KEY));
+
+    const sent = sgo.requests.length;
+    const second = await cli(args, env);
+    assert.equal(second.code, 0, second.output);
+    const resumed = sgo.requests.slice(sent).map((request) => request.path);
+    assert.ok(resumed.every((entry) => entry.includes('account/usage') || entry.includes(CELTICS)), resumed.join('\n'));
+
+    const snapshot = loadSnapshot(out);
+    assert.equal(snapshot.players.length, 20);
+    assert.equal(new Set(snapshot.players.map((entry) => entry.playerID)).size, 20);
+    assert.equal(snapshot.players[0]?.jerseyNumber, '0');
+    const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+    for (const entry of files) {
+      assert.doesNotMatch(fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'), /fake-trial-key-value/);
+    }
+  } finally {
+    await sgo.close();
+  }
+});
+
+test('the run ceiling and the account budget both stop a pull', async () => {
+  const sgo = await startFakeSgo(leagueData(120));
+  try {
+    const env = { ...LIMITS, SGO_API_KEY: KEY };
+    const dir = tempDir();
+    const pull = (name: string, max: string, extra = {}) =>
+      cli(['pull', '--leagues', 'NBA', '--out', path.join(dir, name), '--max-objects', max, '--origin', sgo.origin], { ...env, ...extra });
+    // The first full page leaves 105 used, so a second 100-object page cannot fit in 204.
+    const ceiling = await pull('ceiling', '204');
+    assert.equal(ceiling.code, 2, ceiling.output);
+    assert.match(ceiling.output, /run ceiling/);
+    assert.ok(loadSnapshot(path.join(dir, 'ceiling')).scopes.reduce((n, scope) => n + scope.objects, 0) <= 204);
+
+    // 400 a month at the default 0.7 allows 280, and the count is shared between folders.
+    const small = { UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '400' };
+    await pull('one', '5000', small);
+    const sent = sgo.requests.filter((request) => request.path.includes('/players')).length;
+    const again = await pull('two', '5000', small);
+    assert.notEqual(again.code, 0);
+    assert.equal(sgo.requests.filter((request) => request.path.includes('/players')).length, sent, again.output);
+  } finally {
+    await sgo.close();
+  }
+});
+
+test('refused access stops at once', async () => {
+  const sgo = await startFakeSgo(leagueData(3));
+  try {
+    sgo.fail('/v2/teams', 403, 99);
+    const out = path.join(tempDir(), 'pull');
+    const result = await cli(
+      ['pull', '--leagues', 'NBA', '--out', out, '--max-objects', '5000', '--origin', sgo.origin],
+      { ...LIMITS, SGO_API_KEY: KEY },
+    );
+    assert.equal(result.code, 2, result.output);
+    assert.equal(sgo.requests.filter((request) => request.path.includes('/teams')).length, 1);
+    assert.equal(sgo.requests.filter((request) => request.path.includes('/players')).length, 0);
+  } finally {
+    await sgo.close();
+  }
+});
+
+test('the plan command writes a report and proves its own repeat run', async () => {
+  const sgo = await startFakeSgo(leagueData(3));
+  try {
+    const dir = tempDir();
+    const out = path.join(dir, 'pull');
+    await cli(['pull', '--leagues', 'NBA', '--out', out, '--max-objects', '5000', '--origin', sgo.origin], { ...LIMITS, SGO_API_KEY: KEY });
+    const baseline = path.join(dir, 'baseline.json');
+    fs.writeFileSync(baseline, JSON.stringify(baselineOf(nbaTeams())));
+    const result = await cli(['plan', '--baseline', baseline, '--snapshot', out, '--out', path.join(dir, 'plan')]);
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /New players: 6\n[\s\S]*identical second run: 0/);
+    assert.match(fs.readFileSync(path.join(dir, 'plan', 'report.md'), 'utf8'), /Premier League \(EPL\)/);
+  } finally {
+    await sgo.close();
+  }
+});
+
+test('the estimate adds teams, rosters and one read per team', () => {
+  assert.deepEqual(estimateLeague('NBA'), { league: 'NBA', requests: [31, 31], objects: [480, 780] });
+  assert.equal(estimatePull(['NBA']).requests[0], 34);
+});
