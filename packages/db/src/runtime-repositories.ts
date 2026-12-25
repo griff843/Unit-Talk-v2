@@ -458,6 +458,9 @@ async function resolvePickForeignKeys(
   };
 }
 
+/** Rows per participants page in searchTeams; at or below PostgREST's max_rows. */
+const TEAM_SEARCH_PAGE_SIZE = 1000;
+
 export class InMemorySubmissionRepository implements SubmissionRepository {
   private readonly submissions = new Map<string, SubmissionRecord>();
   private readonly submissionEvents: SubmissionEventRecord[] = [];
@@ -8192,13 +8195,22 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     //      "milwaukee" or "mil", which is exactly the search an operator types.
     // Matching in process also keeps the operator's query out of PostgREST's filter
     // grammar entirely, so widening the match widens no injection surface.
-    const { data, error } = await this.client
-      .from('participants')
-      .select('id,display_name,external_id,metadata')
-      .eq('participant_type', 'team')
-      .eq('sport', sportId);
-
-    if (error) throw new Error(`Failed to search teams: ${error.message}`);
+    // Read every page. PostgREST caps one response at max_rows (1000 on Supabase),
+    // and a sport can hold more team rows than that (shared staging accumulates
+    // proof-run teams), so a single unpaged read silently dropped real matches.
+    const data: Array<{ id: unknown; display_name: unknown; external_id: unknown; metadata: unknown }> = [];
+    for (let from = 0; ; from += TEAM_SEARCH_PAGE_SIZE) {
+      const { data: page, error } = await this.client
+        .from('participants')
+        .select('id,display_name,external_id,metadata')
+        .eq('participant_type', 'team')
+        .eq('sport', sportId)
+        .order('id', { ascending: true })
+        .range(from, from + TEAM_SEARCH_PAGE_SIZE - 1);
+      if (error) throw new Error(`Failed to search teams: ${error.message}`);
+      data.push(...(page ?? []));
+      if ((page ?? []).length < TEAM_SEARCH_PAGE_SIZE) break;
+    }
 
     // An EMPTY query means "what is available?", not "nothing matches".
     // `handleGetReferenceDataAvailability` (apps/api/src/handlers/reference-data.ts:32)
