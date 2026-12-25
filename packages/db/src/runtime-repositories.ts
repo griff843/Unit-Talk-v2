@@ -195,6 +195,7 @@ import {
   type DatabaseConnectionConfig,
   type UnitTalkSupabaseClient,
 } from './client.js';
+import { borrowedMarketAliasSport } from './market-alias-sports.js';
 import { derivePickForeignKeyCandidates } from './pick-foreign-keys.js';
 import {
   InMemorySyndicateBoardRepository,
@@ -8701,10 +8702,13 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       }),
     );
 
+    const borrowedSport = borrowedMarketAliasSport(sportId);
     const marketAliasMap = new Map(
-      marketAliasRows
-        .filter((row) => !row.sport_id || row.sport_id === sportId)
-        .map((row) => [`${row.provider}:${row.provider_market_key}`, row]),
+      // Borrowed names go first, so any name of the sport's own replaces them.
+      [
+        ...marketAliasRows.filter((row) => row.sport_id && row.sport_id === borrowedSport),
+        ...marketAliasRows.filter((row) => !row.sport_id || row.sport_id === sportId),
+      ].map((row) => [`${row.provider}:${row.provider_market_key}`, row]),
     );
     const marketTypeMap = new Map<string, string>(
       marketTypeRows.map((row) => [

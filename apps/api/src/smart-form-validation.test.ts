@@ -4724,3 +4724,27 @@ test('WORK-2026121511 line check: a refused pick leaves nothing saved, and other
   );
   assert.equal(other.status, 201, JSON.stringify(other.body));
 });
+
+test('WORK-2026122592: a pick on a listed WNBA or college game is saved with its sport, teams and player', async () => {
+  for (const [sport, statType, market] of [
+    ['WNBA', 'Points', 'player.points'],
+    ['NCAAB', 'Rebounds', 'player.rebounds'],
+    ['NCAAF', 'Passing Yards', 'player.passing_yards'],
+  ] as const) {
+    const repositories = createInMemoryRepositoryBundle();
+    (repositories as { referenceData: ReferenceDataRepository }).referenceData =
+      referenceData({ ...event, sportId: sport, leagueId: sport.toLowerCase() });
+    const inSport = (submission: SubmissionPayload): SubmissionPayload => {
+      const resolution = submission.metadata?.['participantResolution'] as Record<string, unknown>;
+      resolution['sportId'] = sport;
+      return { ...submission, metadata: { ...submission.metadata, sport } };
+    };
+    const prop = inSport(eventPlayerProp({ selection: `TCU Quarterback ${statType} O 250.5`, metadata: { statType } }));
+    for (const submission of [inSport(payload()), { ...prop, market }]) {
+      const saved = await handleSubmitPick({ body: submission }, repositories);
+      assert.equal(saved.status, 201, `${sport}: ${JSON.stringify(saved.body)}`);
+    }
+    const picks = await repositories.picks.listBySource('smart-form');
+    assert.deepEqual(picks.map((pick) => (pick.metadata as Record<string, unknown>)['sport']), [sport, sport]);
+  }
+});

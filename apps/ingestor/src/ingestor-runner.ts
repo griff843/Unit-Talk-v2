@@ -7,7 +7,7 @@ import {
   type IngestLeagueSummary,
 } from './ingest-league.js';
 import { SGO_PLAYER_PROP_ODD_ID_PATTERNS } from './sgo-request-contract.js';
-import { DEFAULT_SGO_LEAGUES, isReadableSgoLeague } from './sgo-leagues.js';
+import { DEFAULT_SGO_LEAGUES, isMissingTeamIds, isReadableSgoLeague } from './sgo-leagues.js';
 import { ingestOddsApiLeague, type OddsApiIngestSummary } from './ingest-odds-api.js';
 import { ProviderQuarantineRegistry } from './provider-quarantine.js';
 import type {
@@ -896,6 +896,9 @@ function validateLeagues(leagues: string[]) {
   for (const league of leagues) {
     if (!isReadableSgoLeague(league)) {
       throw new Error(`Unsupported SGO league: ${league}`);
+    }
+    if (isMissingTeamIds(league)) {
+      throw new Error(`SGO league ${league} has no team ids yet; add them to sgo-team-ids.ts first`);
     }
   }
 }

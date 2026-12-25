@@ -20,6 +20,7 @@
  */
 
 import { americanToImplied, applyDevig } from '@unit-talk/domain';
+import { borrowedMarketAliasSport } from '@unit-talk/db';
 import type {
   EventRepository,
   IMarketUniverseRepository,
@@ -250,7 +251,8 @@ export class MarketUniverseMaterializer {
         const sportKey = latest.sport_key ?? '';
         const aliasCandidate =
           aliasMap.get(`${latest.provider_market_key}:${sportKey}`) ??
-          aliasMap.get(`${latest.provider_market_key}:`);
+          aliasMap.get(`${latest.provider_market_key}:`) ??
+          aliasMap.get(`${latest.provider_market_key}:${borrowedMarketAliasSport(sportKey) ?? ''}`);
         const alias = isParticipantForbiddenAlias(
           latest.provider_participant_id ?? null,
           aliasCandidate?.market_type_id ?? null,

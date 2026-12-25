@@ -43,6 +43,7 @@ export const canonicalTables = [
 export type CanonicalTable = (typeof canonicalTables)[number];
 
 export * from './canonical-reference-bootstrap.js';
+export * from './market-alias-sports.js';
 export * from './client.js';
 export * from './closing-price.js';
 export * from './database.types.js';

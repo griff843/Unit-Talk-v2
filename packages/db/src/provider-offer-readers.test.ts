@@ -374,6 +374,40 @@ test('WORK-2026121522 rule 6: the event reader returns named team offers', async
   ]);
 });
 
+test('WORK-2026122592: WNBA and college offers borrow the main league\'s market names, but never replace their own', async () => {
+  const alias = (sport: string | null, key: string, market: string) => ({
+    provider: 'sgo', provider_market_key: key, provider_display_name: market, market_type_id: market, sport_id: sport,
+  });
+  const keys = ['rebounds-all-game-ou', 'passing_yards-all-game-ou', 'points-all-1q-sp'];
+  const marketsFor = async (sport: string, aliases: unknown[]) => {
+    const { client } = fakeClient({
+      provider_offer_current: keys.map((key) => gameRow(key, 9.5, -110, -110, { provider_event_id: 'evt', provider_participant_id: 'P1' })),
+      provider_market_aliases: aliases,
+      market_types: [],
+      provider_entity_aliases: [],
+      provider_book_aliases: [],
+      sportsbooks: [],
+    });
+    const reader = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as {
+      loadEventOffers(id: string, participants: unknown[], sport: string, since: string): Promise<{ offers: Array<Record<string, unknown>> }>;
+    };
+    const { offers } = await reader.loadEventOffers('evt', [], sport, FRESH_SINCE);
+    return Object.fromEntries(offers.map((offer) => [offer['providerMarketKey'], offer['marketTypeId']]));
+  };
+  const names = [
+    alias('NBA', keys[0]!, 'player_rebounds_ou'),
+    alias('NFL', keys[1]!, 'player_passing_yards_ou'),
+    alias('NBA', keys[2]!, '1q_spread'),
+  ];
+  const basketball = { [keys[0]!]: 'player_rebounds_ou', [keys[1]!]: null, [keys[2]!]: '1q_spread' };
+  assert.deepEqual(await marketsFor('WNBA', names), basketball);
+  assert.deepEqual(await marketsFor('NCAAB', names), basketball);
+  assert.deepEqual(await marketsFor('NCAAF', names), { [keys[0]!]: null, [keys[1]!]: 'player_passing_yards_ou', [keys[2]!]: null });
+  assert.deepEqual(await marketsFor('NHL', names), { [keys[0]!]: null, [keys[1]!]: null, [keys[2]!]: null });
+  const own = await marketsFor('WNBA', [alias('WNBA', keys[0]!, 'own_name'), ...names]);
+  assert.equal(own[keys[0]!], 'own_name');
+});
+
 test('WORK-2026121522 rule 4: the database writer sends only the live price to the current table, in any order', async () => {
   const offer = (suffix: string, line: number) => ({
     providerKey: 'sgo', providerEventId: 'evt', providerMarketKey: 'points-all-game-ou', providerParticipantId: 'JALEN_BRUNSON_1_NBA',

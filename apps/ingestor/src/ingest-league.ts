@@ -52,6 +52,7 @@ import type {
 } from './provider-offer-replay.js';
 import { resolveAndInsertResults } from './results-resolver.js';
 import { hasOnePersonSides } from './sgo-leagues.js';
+import { withCatalogTeamIds, type SgoTeamIds } from './sgo-team-ids.js';
 import {
   createEmptyLineDrops,
   describeExcessiveLineDrops,
@@ -142,6 +143,8 @@ export interface IngestLeagueOptions {
   lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
   /** Saves history less often for far-off games. Without it every row is saved. (WORK-2026121528) */
   historySchedule?: OddsHistorySchedule;
+  /** Overrides the reviewed team id list. For tests. */
+  teamIds?: SgoTeamIds;
 }
 
 export interface IngestQuotaSummary {
@@ -401,6 +404,7 @@ export async function ingestLeague(
         gameLineResult.pairedProps = [];
         propResult.pairedProps = [];
       }
+      fetched.events = fetched.events.map((event) => withCatalogTeamIds(event, options.teamIds));
 
       // Checkpoint: if the per-league deadline fired during the fetch phase, stop
       // before the heavier DB write/entity-resolution phase. (UTV2-1280)
@@ -860,7 +864,11 @@ export async function ingestLeague(
         }
       : await timePhase('resultsResolve', () =>
           resolveAndInsertResults(
-            fetchedResults.results,
+            fetchedResults.results.map((result) => ({
+              ...result,
+              resolvedEvent:
+                result.resolvedEvent && withCatalogTeamIds(result.resolvedEvent, options.teamIds),
+            })),
             repositories,
             options.logger,
             {

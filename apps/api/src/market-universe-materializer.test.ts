@@ -651,3 +651,24 @@ test('materializer: a close saved by recovery between its read and its write sur
   const row = marketUniverse.listAll()[0]!;
   assert.deepEqual([row.closing_line, row.closing_over_odds, row.closing_under_odds], [25.5, -115, -105]);
 });
+
+test('WORK-2026122592: a WNBA or college market takes the main league\'s name when it has none', async () => {
+  const marketTypeFor = async (sportKey: string, extra: ProviderMarketAliasRow[] = []) => {
+    const marketUniverse = new InMemoryMarketUniverseRepository();
+    await new MarketUniverseMaterializer({
+      providerOffers: makeProviderOffersRepo(
+        [makeOffer({ sport_key: sportKey, provider_market_key: 'rebounds-all-game-ou' })],
+        [makeAliasRow({ provider_market_key: 'rebounds-all-game-ou', market_type_id: 'player_rebounds_ou', sport_id: 'NBA' }), ...extra],
+        [],
+      ),
+      marketUniverse,
+      events: makeEventRepo(),
+    }).run();
+    return marketUniverse.listAll()[0]?.market_type_id;
+  };
+  assert.equal(await marketTypeFor('WNBA'), 'player_rebounds_ou');
+  assert.equal(await marketTypeFor('NCAAB'), 'player_rebounds_ou');
+  assert.equal(await marketTypeFor('NCAAF'), null);
+  const own = makeAliasRow({ provider_market_key: 'rebounds-all-game-ou', market_type_id: 'own_name', sport_id: 'WNBA' });
+  assert.equal(await marketTypeFor('WNBA', [own]), 'own_name');
+});

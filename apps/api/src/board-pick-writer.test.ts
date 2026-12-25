@@ -360,6 +360,15 @@ test('board writer normalizes event and participant identity into created picks'
   assert.equal(metadata['player'], 'Aaron Judge');
 });
 
+test('WORK-2026122592: a WNBA candidate without a stored game is saved as WNBA, not NBA', async () => {
+  const repos = createInMemoryRepositoryBundle();
+  await seedBoardCandidate(repos, crypto.randomUUID(), 1, { sport_key: 'WNBA', canonical_market_key: 'player_points_ou', provider_market_key: 'points-all-game-ou' });
+  const result = await runBoardPickWriter(repos);
+  assert.equal(result.written, 1);
+  const pick = await repos.picks.findPickById(result.pickIds[0]!);
+  assert.equal((pick?.metadata as Record<string, unknown>)['sport'], 'WNBA');
+});
+
 test('per-row linking: first candidate linked before second candidate is processed', async () => {
   // Verifies that pick_id is written immediately after each row, not batched.
   // If link for row 2 fails, row 1 must already be linked.

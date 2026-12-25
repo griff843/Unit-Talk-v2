@@ -490,6 +490,8 @@ function normalizeSportKey(value: string | null) {
   }
 
   const normalized = value.toLowerCase();
+  // Before NBA, because its name contains `nba`.
+  if (normalized.includes('wnba')) return 'WNBA';
   if (normalized.includes('nba')) return 'NBA';
   if (normalized.includes('nfl')) return 'NFL';
   if (normalized.includes('mlb') || normalized.includes('baseball')) return 'MLB';
