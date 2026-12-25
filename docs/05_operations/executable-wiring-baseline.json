@@ -942,14 +942,6 @@
         "note": "Documented promotion-target drift check; never invoked by a workflow. Documentation alone is not coverage \u2014 Phase B wires it or archives it."
       },
       {
-        "path": "scripts/ops/apply-branch-protection.sh",
-        "disposition": "one-shot-migration-aid",
-        "owner": "claude-governance",
-        "issue": "UTV2-1638",
-        "expiry": "2026-10-31",
-        "note": "Applies branch-protection rules once during repository setup; deliberately never run by CI."
-      },
-      {
         "path": "scripts/ops/architecture-proof.ts",
         "disposition": "archive-delete-candidate",
         "owner": "claude-governance",
