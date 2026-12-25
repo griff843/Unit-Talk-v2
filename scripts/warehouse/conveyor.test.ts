@@ -23,6 +23,7 @@ import {
   CONVEYOR_HEARTBEAT_KEY,
   type ConveyorPlan,
   DEFAULT_RETENTION_POLICY,
+  MAX_CATCH_UP_DAYS,
   type RetentionPolicyEntry,
   decideRetentionEligibility,
   planConveyorRun,
@@ -135,6 +136,62 @@ test('a run never processes more than one day per source, so a backlog stays vis
     const start = Date.parse(item.source.window.start);
     const end = Date.parse(item.source.window.end);
     assert.equal(end - start, 86_400_000);
+  }
+});
+
+test('catch-up checks the missed days again, oldest first, and ends at the same newest day', () => {
+  const plan = planConveyorRun({ policy: POLICY, today: '2026-09-21', catchUpDays: 2 });
+  assert.deepEqual(
+    [...new Set(plan.items.map((item) => item.date))],
+    ['2026-08-04', '2026-08-05', '2026-08-06'],
+  );
+  const named = planConveyorRun({ policy: POLICY, today: '2026-09-21', windowDate: '2026-07-01', catchUpDays: 2 });
+  assert.deepEqual([...new Set(named.items.map((item) => item.date))], ['2026-07-01']);
+  for (const catchUpDays of [-1, 1.5, Number.NaN, MAX_CATCH_UP_DAYS + 1]) {
+    assert.throws(() => planConveyorRun({ policy: POLICY, today: '2026-09-21', catchUpDays }), /catchUpDays/);
+  }
+});
+
+test('a day a dead run missed is archived by the next run that works', async () => {
+  const h = await harness();
+  try {
+    // Three days later the fixture's day is no longer the newest window.
+    const late = { today: '2026-09-24', policy: POLICY };
+    const missed = await run(h, { plan: planConveyorRun(late) });
+    assert.ok(missed.items.every((item) => item.date === '2026-08-09' && item.source_row_count === 0));
+    const caughtUp = await run(h, { plan: planConveyorRun({ ...late, catchUpDays: 3 }) });
+    assert.equal(caughtUp.ok, true);
+    const rows = caughtUp.items
+      .filter((item) => item.date === '2026-08-06')
+      .reduce((sum, item) => sum + Number(item.source_row_count), 0);
+    assert.equal(rows, 1440);
+    assert.equal(caughtUp.skipped, 2, 'the day already archived is not exported again');
+  } finally {
+    await h.close();
+  }
+});
+
+test('an archived day is never replaced by an empty one', async () => {
+  const h = await harness();
+  try {
+    const first = await run(h);
+    assert.equal(first.ok, true);
+    const dataKey = first.items[0]!.data_key!;
+    const archived = await h.store.get(dataKey);
+    // The day has left the database, and its manifest is lost.
+    await h.connection.run('DELETE FROM offers');
+    for (const item of first.items) {
+      const { target } = parseDataObjectKey(item.data_key!)!;
+      const key = manifestObjectKey(target, computeManifestId(item.data_key!));
+      assert.ok(await h.store.head(key), key);
+      fs.rmSync(path.join(h.workDir, 'bucket', key));
+    }
+    const second = await run(h);
+    assert.equal(second.failed, first.items.length);
+    assert.match(second.items[0]!.failures.join(), /refusing to replace an archived day with an empty one/);
+    assert.deepEqual(await h.store.get(dataKey), archived);
+  } finally {
+    await h.close();
   }
 });
 
@@ -431,9 +488,9 @@ test('DEFAULT_RETENTION_POLICY produces a valid key for the window it plans', ()
     plan.items.map((item) => [item.relation, item.date, dataObjectKey(item.target)]),
     [
       // today - hotRetentionDays - 1, each under its own namespace
-      ['public.provider_offer_history', '2026-08-09', 'canonical/markets/all/2026/2026-08-09/part-0000.parquet'],
+      ['public.provider_offer_history', '2026-09-09', 'canonical/markets/all/2026/2026-09-09/part-0000.parquet'],
       ['public.raw_payloads', '2026-09-02', 'raw/raw_payloads/all/2026/2026-09-02/part-0000.parquet'],
-      ['public.odds_snapshots', '2026-08-09', 'raw/odds_snapshots/all/2026/2026-08-09/part-0000.parquet'],
+      ['public.odds_snapshots', '2026-09-09', 'raw/odds_snapshots/all/2026/2026-09-09/part-0000.parquet'],
       ['public.system_runs', '2026-06-25', 'raw/system_runs/all/2026/2026-06-25/part-0000.parquet'],
     ],
   );
@@ -555,13 +612,13 @@ test('retention refuses each missing condition, and names it', async () => {
       decideRetentionEligibility({
         entry: HISTORY,
         windowDate: '2026-05-11',
-        today: '2026-06-26',
+        today: '2026-05-26',
         manifest,
         ...overrides,
       });
 
-    // Exactly 45 days old is still hot: the boundary is "older than", not "at".
-    assert.deepEqual(decide({ today: '2026-06-25' }).reasons, ['within_hot_retention']);
+    // Exactly 14 days old is still hot: the boundary is "older than", not "at".
+    assert.deepEqual(decide({ today: '2026-05-25' }).reasons, ['within_hot_retention']);
     assert.deepEqual(decide({ manifest: null }).reasons, ['no_manifest']);
     assert.deepEqual(
       decide({ manifest: other }).reasons,
@@ -657,9 +714,9 @@ test('a backfill range is refused when backwards, malformed, too wide or still h
     assert.throws(() => plan('2026-05-11', '2026-05-11', { maxWindows }), /maxWindows must be/);
   }
   assert.throws(() => plan('2026-05-11', '2026-05-11', { source: 'public.picks' }), /source must be one of/);
-  // 2026-08-10 is 46 days before 2026-09-25 and closed; 2026-08-11 is not.
-  assert.equal(plan('2026-08-10', '2026-08-10').windows.length, 1);
-  assert.throws(() => plan('2026-08-10', '2026-08-11'), /has not left hot retention/);
+  // 2026-09-10 is 15 days before 2026-09-25 and closed; 2026-09-11 is not.
+  assert.equal(plan('2026-09-10', '2026-09-10').windows.length, 1);
+  assert.throws(() => plan('2026-09-10', '2026-09-11'), /has not left hot retention/);
 });
 
 test('windows are planned oldest first, one UTC day each, every day in the range', () => {

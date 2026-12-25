@@ -48,21 +48,21 @@ test('the schedule is daily, and each day archives one window per table at its o
   assert.match(hour ?? '', /^\d+$/);
   assert.deepEqual([dayOfMonth, month, dayOfWeek], ['*', '*', '*'], 'the conveyor must run every day');
 
-  // Hot ages are the architecture's retention windows: offer history 45 days,
+  // Hot ages are the architecture's retention windows: offer history 14 days,
   // raw payloads 21, run telemetry 90. Offer snapshots follow offer history.
   assert.deepEqual(
     DEFAULT_RETENTION_POLICY.map((entry) => [entry.relation, entry.hotRetentionDays]),
     [
-      ['public.provider_offer_history', 45],
+      ['public.provider_offer_history', 14],
       ['public.raw_payloads', 21],
-      ['public.odds_snapshots', 45],
+      ['public.odds_snapshots', 14],
       ['public.system_runs', 90],
     ],
   );
   const plan = planConveyorRun({ policy: DEFAULT_RETENTION_POLICY, today: '2026-09-24' });
   assert.deepEqual(
     plan.items.map((item) => item.date),
-    ['2026-08-09', '2026-09-02', '2026-08-09', '2026-06-25'],
+    ['2026-09-09', '2026-09-02', '2026-09-09', '2026-06-25'],
     'today - hotRetentionDays - 1',
   );
 });

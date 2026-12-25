@@ -18,7 +18,8 @@ bounded, explicit backfill.
 
 ## 2. PM decisions this plan implements (2026-09-24)
 
-1. Hot retention is **45 days**, not 7.
+1. Hot retention is **45 days**, not 7. (WORK-2026122521 proposes 14 for prices; see
+   `WAREHOUSE_ARCHIVE_CONTRACT.md` §10.)
 2. No production row or partition is prune-eligible unless its archive has been written **and
    independently verified**. An attempted, or even successful, upload never makes anything
    prune-eligible.

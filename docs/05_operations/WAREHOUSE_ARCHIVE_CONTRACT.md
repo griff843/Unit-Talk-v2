@@ -8,8 +8,8 @@ contract for the implementation that now exists.
 
 This contract governs how operational history leaves the hot Postgres database and becomes
 a durable, queryable archive. It governs archiving and verification. **It does not authorize
-a deletion of anything, ever.** What a prune requires is stated in §6 and executed nowhere in
-this repository.
+a deletion of anything, ever.** What a removal requires is stated in §6 and §10. No schedule or
+workflow in this repository removes anything.
 
 ---
 
@@ -166,9 +166,9 @@ the refusal names each variable, never its value.
 
   | Relation | Window column | Hot days | Files under |
   |---|---|---:|---|
-  | `public.provider_offer_history` | `snapshot_at` | 45 | `canonical/markets/` |
+  | `public.provider_offer_history` | `snapshot_at` | 14 | `canonical/markets/` |
   | `public.raw_payloads` | `snapshot_at` | 21 | `raw/raw_payloads/` |
-  | `public.odds_snapshots` | `snapshot_at` | 45 | `raw/odds_snapshots/` |
+  | `public.odds_snapshots` | `snapshot_at` | 14 | `raw/odds_snapshots/` |
   | `public.system_runs` | `started_at` | 90 | `raw/system_runs/` |
 
   A table whose shape is not a canonical domain's files under `raw/{table}/`, so no two tables ever
@@ -176,8 +176,12 @@ the refusal names each variable, never its value.
   Run telemetry windows on `started_at` because `finished_at` is null for a run that never finished,
   and those rows would otherwise belong to no window. Every archived table is also a backfill source,
   using the conveyor's own entry, so a backfilled day and a conveyor day are one key.
-- **One closed day per source per run** — `today - hotRetentionDays - 1`. A backlog stays visible
-  as a backlog instead of being absorbed into one enormous export.
+- **One closed day per source per run, plus catch-up** — `today - hotRetentionDays - 1`, and the 45
+  days before it again, oldest first (`--catch-up-days N`, at most 62). A day already archived costs
+  one manifest read. Without this, a day missed by a hung or failed run was never archived: that
+  happened to `system_runs` for about 2026-07-08 to 2026-08-05, when one run hung and blocked the queue.
+- **An archived day is never replaced by an empty one** — after a day has left Postgres, a run that
+  finds no rows and no manifest refuses instead of writing an empty file over the only copy.
 - **Idempotent** — a run that finds an already-verified manifest for the target's key does nothing.
 - **No corrupt intermediate state on retry** — whole-object PUT for the data, and the manifest is
   written **last**, only after verification passed against the uploaded object. A run killed between
@@ -227,4 +231,94 @@ Starting a production backfill is a PM-reserved action; see
 - It does not migrate Postgres off Supabase.
 - It does not introduce a standing platform. DuckDB is a library invoked per run; there is no
   Kafka, ClickHouse, Redis, Spark or Temporal, per `HISTORICAL_MARKET_DATA_WAREHOUSE.md` §11.
-- It does not delete production data, drop a partition, or weaken a migration, proof or PR control.
+- It does not schedule or authorize deleting production data or dropping a partition, or weaken a migration, proof or PR control.
+
+## 10. Hot prices: 14 days, and removing a whole day
+
+**Status: proposed by WORK-2026122521. It replaces the 45 days decided on 2026-09-24 and takes effect
+only if the owner approves that change.**
+
+### Why 14 days
+
+The ingestor stops at 45 GB. The database held 19.8 GB on 2026-12-25 with no prices being collected.
+Estimates at a 5-minute poll, from rows measured in April and June 2026 (NFL is an assumption):
+
+| Leagues | Growth a day | Reaches 45 GB with no removal | Size with 14 days hot |
+|---|---:|---:|---:|
+| NBA | about 1.0 GB | about 26 days | about 35 GB, fits |
+| NBA, NHL, NFL | about 2.2 GB | 11 to 12 days | about 54 GB, **does not fit** |
+| All four (April) | about 3.0 to 3.6 GB | 7 to 8 days | about 77 GB, **does not fit** |
+
+So 14 days is enough for NBA alone. Before a second league is collected, the ingestor has to save less:
+only prices that changed, and none during play. That cuts the volume by about 60%, which puts the
+winter leagues near 35 GB and all four near the limit. It is separate work.
+
+The number is set in two places, held together by a test: `PRICE_HOT_DAYS` in `conveyor.ts`, and
+`hot_days` in `warehouse_retention_source_config`.
+
+### What reads prices older than 14 days
+
+- Closing-price recovery reads the day of the game and the day before. A day can't be removed until
+  recovery has recorded it as finished.
+- `findClosingLine` and `findOpeningLine` have no lower bound. A pick graded more than 14 days after
+  its game, or an opening price posted more than 14 days before it, finds no row and gets no CLV. It
+  never gets a wrong one.
+- `pick-truth-audit` mirrors that lookup, so it reports those picks as having no closing price.
+- Command Center line movement shows only the days still in Postgres.
+- Model research reads the warehouse (§7).
+
+### Removing a day
+
+`pnpm warehouse:retention <step> --date YYYY-MM-DD …`. Each step has its own database role:
+
+| Step | Role | What it does |
+|---|---|---|
+| `plan-day` | planner | checks the archive, counts the day and fingerprints every column of every row |
+| `prove-day` | recovery | loads the archived file into a scratch table and compares it with that fingerprint |
+| `execute-day` | executor | refuses without the proof, fingerprints the day again, then drops its partition |
+| `restore-day` | recovery | loads the archived file, compares it again, and attaches it as the day's partition |
+
+A plan lasts 24 hours. A day is refused when it is inside hot retention, has no verified archive, has
+unfinished closing prices, or changed after it was planned. Dropping a partition returns its space at
+once.
+
+**Research hold.** `provider_offer_history`, `raw_payloads` and `odds_snapshots` before 2026-08-01 can't
+be planned for removal by any path, and `provider_offers_legacy_quarantine` is not on the allowlist.
+Lifting the hold takes a migration.
+
+**Locks.** Removal blocks writes to the old day while it is compared, and the parent table only for the
+drop. With a writer saving prices continuously, no write waited more than 0.4 seconds while a
+1,000,000-row day was removed and restored. Both steps give up after waiting 5 seconds for a lock.
+
+**A restored day** is read through `provider_offer_history` as before. It carries no direct grants to the
+API roles on the partition itself, which is narrower than an original partition.
+
+The proof is `scripts/warehouse/retention-day.live.test.ts`, run on a disposable database by the
+migration check. No login holds any of the three roles until the owner sets one up, and each removal
+in production needs the owner's approval.
+
+## 11. Whose data it is, and deleting SportsGameOdds' data
+
+SportsGameOdds' terms (v3, June 23, 2026, checked 2026-12-25) require deleting all data obtained from
+the service within 30 days of termination, "including from databases, cache, and backups", and
+certifying it on request. The exception is output "fully transformed or aggregated such that [it]
+cannot be used to reconstruct the Data or serve as a substitute for it".
+
+| | Postgres | Warehouse |
+|---|---|---|
+| **Theirs** | `provider_offer_history` and its partitions, `_current`, `_compact`, `provider_offer_staging`, `provider_offer_line_snapshots`, `provider_offers_legacy_quarantine`, `raw_payloads`, `odds_snapshots`, prices in `market_universe` | `canonical/markets/`, `canonical/closing_lines/`, `raw/raw_payloads/`, `raw/odds_snapshots/`, `raw/provider_offers_legacy/`, and any dataset under `features/` or `training/` that keeps their prices |
+| **Ours** | picks, settlements, delivery and audit records, model predictions, our totals | `raw/system_runs/`, aggregate results, `models/` |
+| **To settle with SportsGameOdds or a lawyer** | the quoted and closing price kept on a pick; game results and schedules that came from them; whether a trained model counts as transformed | the same, where exported |
+
+Rules that keep the deletion possible:
+
+1. SportsGameOdds' data stays under the prefixes above. Our own results are never written there.
+2. Every stored price names its source in `provider_key`. A second provider's prices get their own
+   prefix before the first row is archived.
+3. A dataset under `features/` or `training/` that contains their prices says so in its name.
+4. Bucket versioning stays off, so deleting an object leaves no old copy.
+5. To delete: remove the prefixes and their manifests, empty the tables, delete any saved response files
+   and exports, and let database backups expire inside the 30 days. Check the backup retention
+   period first. The research hold (§10) has to be lifted by a migration for the daily partitions.
+
+This is a design rule. It does not authorize a deletion.
