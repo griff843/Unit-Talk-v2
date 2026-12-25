@@ -720,6 +720,22 @@ test('recordEvidenceSettlement succeeds even when pickOfferSnapshots.insert thro
   assert.equal(result.finalLifecycleState, 'awaiting_approval');
 });
 
+test('WORK-2026121530: a Track Only result from stale data is saved as estimated, and a fresh one as confirmed', async () => {
+  for (const [freshness, expected] of [['stale', 'estimated'], ['fresh', 'confirmed'], [undefined, 'confirmed']] as const) {
+    const { repositories, pick } = await createPickInAwaitingApproval();
+    const findPickById = repositories.picks.findPickById.bind(repositories.picks);
+    repositories.picks.findPickById = async (id) => {
+      const found = await findPickById(id);
+      const metadata = { ...((found?.metadata ?? {}) as Record<string, unknown>) };
+      if (freshness !== undefined) metadata['data_freshness'] = freshness;
+      return found && { ...found, metadata: metadata as typeof found.metadata };
+    };
+    const result = await recordEvidenceSettlement(pick.id, 'win', EVIDENCE_GRADING_CONTEXT, repositories);
+    assert.equal(result.settlementRecord.confidence, expected, String(freshness));
+    assert.equal(result.finalLifecycleState, 'awaiting_approval');
+  }
+});
+
 test('the saved result and the saved evidence both say when the closing price had one side', async () => {
   // WORK-2026121563 rule 2 / AC8: `devig_mode` comes from the close itself, also with a moved line.
   for (const [under, closingLine, mode] of [
