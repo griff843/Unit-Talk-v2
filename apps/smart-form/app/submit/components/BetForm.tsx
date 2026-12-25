@@ -18,6 +18,7 @@ import {
   getMatchups,
   getReferenceDataAvailability,
   searchBrowse,
+  describeSubmitFailure,
   submitPick,
 } from '@/lib/api-client';
 import type { CapperDefinition, CatalogData, SportDefinition, SportsbookDefinition } from '@/lib/catalog';
@@ -2427,7 +2428,7 @@ export function BetForm({
       } else {
         toast({
           title: 'Submission failed',
-          description: err instanceof Error ? err.message : 'Unknown error',
+          description: describeSubmitFailure(err, { player: values.playerName, team: values.team }),
           variant: 'destructive',
         });
       }
