@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122204",
+  "lane_type": "verification",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122204-sgo-journey-isolation",
+  "branch": "claude/work-2026122204-sgo-journey-isolation",
+  "base_branch": "main",
+  "commit_sha": "0ac22a2fa8a56e1114f26fc253dacfb2f4c4b96a",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2005",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122204.md",
+    "scripts/ops/track-only-report.test.ts",
+    "scripts/ops/track-only/sgo-journey-proof.ts",
+    "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "done",
+  "started_at": "2026-12-25T04:42:38.171Z",
+  "heartbeat_at": "2026-12-25T07:14:55.214Z",
+  "closed_at": "2026-12-25T07:14:55.214Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122204-sgo-journey-isolation.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-25T07:14:53.060Z",
+      "verdict": "pass",
+      "merge_sha": "0ac22a2fa8a56e1114f26fc253dacfb2f4c4b96a",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "verification_target": "WORK-2026121531",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122204-sgo-journey-isolation",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=verification; preserved_head=b78b4e64757a97a73fd48d63322625fe14d3eb05; open_pr=2005"
+}

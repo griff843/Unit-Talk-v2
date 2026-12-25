@@ -167,6 +167,14 @@ let spoolDir: string;
 let network: ReturnType<typeof blockOutsideCalls>;
 let budgetRowBefore: SgoBudgetState | null;
 let odds: SgoOddsJourneyReport;
+/** Every ingest this file started, so the last test can look for what it left behind. */
+const fixtureRunIds: string[][] = [];
+
+function scopeFixture(games: OddsFixtureGame[]) {
+  const scoped = scopeIngestorToGames(ingestor, games);
+  fixtureRunIds.push(scoped.runIds);
+  return scoped;
+}
 
 before(async () => {
   if (skipReason) return;
@@ -217,6 +225,7 @@ before(async () => {
     spoolDir,
     fixtureNamespace: RUN_NAMESPACE,
   });
+  fixtureRunIds.push(odds.runIds);
 });
 
 after(() => {
@@ -517,7 +526,7 @@ async function runFixtureCycles(input: {
   maxCycles?: number;
 }) {
   for (const game of input.games) await seedFixtureTeams(ingestor.participants, game);
-  const scoped = scopeIngestorToGames(ingestor, input.games);
+  const scoped = scopeFixture(input.games);
   let gradingCalls = 0;
   const summaries = await runIngestorCycles({
     ...fixtureIngestOptions(spoolDir),
@@ -604,7 +613,7 @@ test('WORK-2026121531 objective 2: a backfill stores the opener SGO sent and nev
   const summary = await ingestLeague(
     'MLB',
     'fixture-key-not-a-credential',
-    scopeIngestorToGames(ingestor, [game]).repositories,
+    scopeFixture([game]).repositories,
     {
       ...fixtureIngestOptions(spoolDir),
       snapshotAt,
@@ -724,7 +733,7 @@ test('WORK-2026121531 objective 5: an abort part-way ends the run with nothing w
     odds: [buildOddsEvent(game, inTwoHours())],
     onOddsPage: () => controller.abort(new Error('fixture abort')),
   });
-  const scoped = scopeIngestorToGames(ingestor, [game]);
+  const scoped = scopeFixture([game]);
   await assert.rejects(
     ingestLeague('MLB', 'fixture-key-not-a-credential', scoped.repositories, {
       ...fixtureIngestOptions(spoolDir),
@@ -841,7 +850,7 @@ test('WORK-2026121531 objective 10: the monitor reports late odds, and an empty 
   assert.match(late[0] ?? '', /no good MLB ingestion/);
 
   // A normal answer with no games in it, through the real ingestion path.
-  const scoped = scopeIngestorToGames(ingestor, []);
+  const scoped = scopeFixture([]);
   await ingestLeague('MLB', 'fixture-key-not-a-credential', scoped.repositories, {
     ...fixtureIngestOptions(spoolDir),
     skipResults: true,
@@ -981,4 +990,21 @@ test('WORK-2026121531 objective 13: the shared budget row is left as it was foun
   }
   assert.deepEqual(now, budgetRowBefore);
   t.diagnostic(`shared budget row before and after: ${now ? 'unchanged' : 'absent'}`);
+});
+
+test('no fixture ingest wrote a cycle status row, so the real MLB history schedule is untouched', { skip: skipReason }, async () => {
+  const runIds = fixtureRunIds.flat();
+  assert.ok(runIds.length >= 7, `only ${runIds.length} fixture ingests were recorded`);
+  const { data, error } = await createDatabaseClientFromConnection(connection)
+    .from('provider_cycle_status')
+    .select('run_id')
+    .in('run_id', runIds);
+  assert.equal(error, null);
+  assert.deepEqual(data, []);
+
+  const latest = await ingestor.providerOffers.getLatestMergedCycleStatus('sgo', 'MLB');
+  assert.ok(
+    !JSON.stringify(latest?.metadata ?? {}).includes(RUN_NAMESPACE.toUpperCase()),
+    'the newest MLB cycle carries this run\'s fixture games',
+  );
 });

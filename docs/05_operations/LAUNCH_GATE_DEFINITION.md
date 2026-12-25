@@ -3,7 +3,7 @@
 **Version:** 1.0  
 **Authority:** PM-ratified (UTV2-1318)  
 **Status:** ACTIVE — Controlled Launch Gate Preparation phase  
-**Last updated:** 2026-06-25. Human-led launch gate added on Griff's approval of 2026-12-16. Tiers A to C keep every condition for system picks and edge claims.
+**Last updated:** 2026-06-25. Human-led launch gate added on Griff's approval of 2026-12-16; its pick-count item removed by Griff on 2026-12-24. Tiers A to C keep every condition for system picks and edge claims.
 
 > **Status note, 2026-12-16.** Every "current", "met" and "GREEN" below is a reading from 2026-06-25. Don't
 > use it as today's status. Today's plan is `docs/mission/plan.md`.
@@ -126,18 +126,17 @@ unfreezes no program. **System picks stay off** until their own gates pass and G
 - [ ] **Reliable system:** readiness dimension 1 passes
 - [ ] **Correct settling:** readiness dimension 3 passes, closing prices included
 - [ ] **Working operator screens:** readiness dimension 5 passes
-- [ ] **100 picks graded automatically** within 30 days (from readiness dimension 6)
 - [ ] **Injury and lineup updates:** every league offered has a proven injury and lineup source, and at least one league has one. Without one, the launch waits
 - [ ] Every other launch item in `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` section 6.1 is proved
 - [ ] `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` section 7 is complete
 - [ ] The legal and compliance review of paid memberships is done
-- [ ] Griff approves the launch
+- [ ] Griff approves the launch. **No pick count gates this launch** (Griff, 2026-12-24: "we dont need 100 picks. i'll decide when we are ready. picks do not determine that"). Graded picks are evidence for his decision, not a threshold
 
 **Passing this gate switches nothing on.** Each deploy, any spending, member delivery and taking payments still needs
 Griff's own approval.
 
 **Not required here, still required for system picks and edge claims:** the P3 verdict and PASS, burn-in, P4,
-P5, and readiness dimensions 2, 4 and the rest of 6.
+P5, and readiness dimensions 2, 4 and 6, including the 100 automatically graded picks.
 
 ---
 
