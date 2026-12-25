@@ -287,7 +287,10 @@ function gameRow(market: string, line: number | null, over: number | null, under
 }
 
 type Expandable = Parameters<typeof expandTeamSideOffers>[0];
-const sides = (rows: unknown[], participants = [KNICKS, SPURS]) =>
+const sides = (
+  rows: unknown[],
+  participants: Parameters<typeof expandTeamSideOffers>[1] = [KNICKS, SPURS],
+) =>
   expandTeamSideOffers(rows as Expandable, participants).map((offer) => [
     offer.teamSideParticipantId ?? null,
     offer.line,
@@ -316,6 +319,20 @@ test('WORK-2026121522 rule 6: no offer without a line or a known home and away t
   // Both roles are present, but two teams claim home.
   assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...KNICKS, participantId: 'p-other', canonicalId: 'team-other' }, SPURS]), []);
   assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...SPURS, role: 'participant' }]), []);
+});
+
+test('WORK-2026122591: a fight without teams is priced by its home and away fighters', () => {
+  const fighter = (id: string, role: string) => ({ ...KNICKS, participantId: id, canonicalId: id, participantType: 'player' as const, displayName: id, role, teamId: null, teamName: null });
+  const [home, away] = [fighter('fighter-h', 'home'), fighter('fighter-a', 'away')];
+  const moneyline = [gameRow('points-all-game-ml', null, -140, 120)];
+  assert.deepEqual(sides(moneyline, [home, away]), [
+    ['fighter-h', null, -140, null],
+    ['fighter-a', null, 120, null],
+  ]);
+  // A late replacement leaves two people on one side, so the price has no clear owner.
+  assert.deepEqual(sides(moneyline, [home, away, fighter('fighter-r', 'away')]), []);
+  // A player with a side never stands in for a missing team.
+  assert.deepEqual(sides(moneyline, [KNICKS, away]), []);
 });
 
 test('WORK-2026121522 rule 6: totals, props and other providers pass through untouched', () => {

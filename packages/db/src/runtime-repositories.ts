@@ -8827,15 +8827,21 @@ export type CurrentOfferRow = Database['public']['Tables']['provider_offer_curre
  * A capper picks a team, so each row becomes one offer per team, each with its own
  * line and its price in `over_odds`. If home and away cannot be told apart, or a
  * spread has no line, nothing is offered. (WORK-2026121522)
+ *
+ * In a fight each side is a person, so when an event has no teams its home and away
+ * players are the sides. (WORK-2026122591)
  */
 export function expandTeamSideOffers(
   rows: CurrentOfferRow[],
   participants: EventParticipantBrowseResult[],
 ): Array<CurrentOfferRow & { teamSideParticipantId?: string }> {
+  const sideType = participants.some((participant) => participant.participantType === 'team')
+    ? 'team'
+    : 'player';
   const teamFor = (role: 'home' | 'away') => {
     const matches = participants.filter(
       (participant) =>
-        participant.participantType === 'team' &&
+        participant.participantType === sideType &&
         participant.role.trim().toLowerCase() === role,
     );
     return matches.length === 1 ? matches[0] : undefined;
