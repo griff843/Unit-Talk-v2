@@ -2,12 +2,10 @@ import type { Quote } from './types.js';
 
 export const NBA_MARKETS = ['points', 'rebounds', 'assists', 'threePointersMade'] as const;
 
-/**
- * Not sportsbooks: pick'em apps with fixed payouts, and exchanges whose last
- * quote may have had no money behind it. Neither gives a price a member could
- * have bet at a book.
- */
-const NOT_SPORTSBOOKS = new Set(['prizepicks', 'underdog', 'sleeper', 'fliff', 'kalshi', 'polymarket', 'novig', 'prophetexchange', 'unknown']);
+/** Pick'em apps with fixed payouts. Their "price" says nothing about the chance. */
+const PICKEM = new Set(['prizepicks', 'underdog', 'sleeper', 'fliff', 'unknown']);
+/** Their last quote may have had no money behind it, so it may inform a price but is never bet. */
+export const EXCHANGES = new Set(['kalshi', 'polymarket', 'novig', 'prophetexchange']);
 
 export interface PlayerLine {
   id: string;
@@ -16,8 +14,8 @@ export interface PlayerLine {
   stats: Record<string, number>;
 }
 
-/** [book, line, over, under] */
-export type BookPrice = [string, number, number | null, number | null];
+/** [book, line, over, under, minutes from the last update to the start (negative: updated after it)] */
+export type BookPrice = [string, number, number | null, number | null, (number | null)?];
 
 export interface PropRecord {
   player: string;
@@ -82,18 +80,18 @@ export function toGameRecord(event: Json): GameRecord | null {
       player,
       market,
       actual: number(over?.['score']) ?? number(under?.['score']),
-      open: bookPrices(over, under, 'open'),
-      close: bookPrices(over, under, 'close'),
+      open: bookPrices(over, under, 'open', startsAt),
+      close: bookPrices(over, under, 'close', startsAt),
     })),
   };
 }
 
-function bookPrices(over: Json | undefined, under: Json | undefined, when: 'open' | 'close'): BookPrice[] {
+function bookPrices(over: Json | undefined, under: Json | undefined, when: 'open' | 'close', startsAt: number): BookPrice[] {
   const overs = child(over, 'byBookmaker');
   const unders = child(under, 'byBookmaker');
   const prices: BookPrice[] = [];
   for (const book of new Set([...Object.keys(overs), ...Object.keys(unders)])) {
-    if (NOT_SPORTSBOOKS.has(book)) continue;
+    if (PICKEM.has(book)) continue;
     const a = child(overs, book);
     const b = child(unders, book);
     const overLine = number(a[`${when}OverUnder`]);
@@ -102,10 +100,14 @@ function bookPrices(over: Json | undefined, under: Json | undefined, when: 'open
     const underOdds = underLine === null ? null : number(b[`${when}Odds`]);
     if (overOdds === null && underOdds === null) continue;
     if (overOdds !== null && underOdds !== null && overLine !== underLine) continue;
-    prices.push([book, (overOdds !== null ? overLine : underLine)!, overOdds, underOdds]);
+    const line = (overOdds !== null ? overLine : underLine)!;
+    if (when === 'open') { prices.push([book, line, overOdds, underOdds]); continue; }
+    const updated = Date.parse(String((overOdds !== null ? a : b)['lastUpdatedAt']));
+    prices.push([book, line, overOdds, underOdds, Number.isFinite(updated) ? Math.round((startsAt - updated / 1000) / 60) : null]);
   }
   return prices;
 }
 
+/** Sportsbook prices only. */
 export const toQuotes = (prices: readonly BookPrice[], at: number): Quote[] =>
-  prices.map(([book, line, over, under]) => ({ book, line, over, under, at }));
+  prices.filter(([book]) => !EXCHANGES.has(book)).map(([book, line, over, under]) => ({ book, line, over, under, at }));

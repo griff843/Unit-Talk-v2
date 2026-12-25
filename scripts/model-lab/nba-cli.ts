@@ -3,12 +3,14 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { assertPrivateFolder, readHistory } from './history-download.js';
+import { compareBooks } from './nba-books.js';
 import { toGameRecord, type GameRecord } from './nba-games.js';
 import { runNbaTest } from './nba-test.js';
 
 /**
  * Offline. Reads the private NBA history folder and prints totals only.
  *   nba-cli.ts extract <folder> <from> <to>            keeps what the models need, in the same folder
+ *   nba-cli.ts books <folder> <from> <to>              compares each book with the others, counts and averages only
  *   nba-cli.ts test <folder> <from> <to> open|close    scores games in that period (last day included)
  */
 const day = (value: string, extraDays = 0) => {
@@ -42,24 +44,33 @@ async function extract(folder: string, from: string, to: string): Promise<void> 
   console.log(JSON.stringify(total));
 }
 
-async function test(folder: string, from: string, to: string, at: 'open' | 'close'): Promise<void> {
+async function load(folder: string, scoreBefore: number): Promise<GameRecord[]> {
   const source = join(folder, 'nba-games.jsonl');
   if (!existsSync(source)) throw new Error('Run extract first.');
   const games: GameRecord[] = [];
-  const scoreBefore = day(to, 1);
   for await (const line of createInterface({ input: createReadStream(source) })) {
     const game = JSON.parse(line) as GameRecord;
     if (game.startsAt < scoreBefore) games.push(game);
   }
+  return games;
+}
+
+async function test(folder: string, from: string, to: string, at: 'open' | 'close'): Promise<void> {
+  const scoreBefore = day(to, 1);
+  const games = await load(folder, scoreBefore);
   console.log(JSON.stringify({ at, ...runNbaTest(games, { at, scoreFrom: day(from), scoreBefore }) }, null, 1));
 }
 
 async function main(): Promise<void> {
   const [mode, folder, from, to, at] = process.argv.slice(2);
   if (folder && from && to && mode === 'extract') await extract(folder, from, to);
-  else if (folder && from && to && mode === 'test' && (at === 'open' || at === 'close')) await test(folder, from, to, at);
+  else if (folder && from && to && mode === 'books') {
+    const start = day(from);
+    const games = (await load(folder, day(to, 1))).filter((game) => game.startsAt >= start);
+    for (const row of compareBooks(games)) console.log(JSON.stringify(row));
+  } else if (folder && from && to && mode === 'test' && (at === 'open' || at === 'close')) await test(folder, from, to, at);
   else {
-    console.error('Usage: nba-cli.ts extract <folder> <from> <to> | test <folder> <from> <to> open|close');
+    console.error('Usage: nba-cli.ts extract <folder> <from> <to> | books <folder> <from> <to> | test <folder> <from> <to> open|close');
     process.exitCode = 2;
   }
 }

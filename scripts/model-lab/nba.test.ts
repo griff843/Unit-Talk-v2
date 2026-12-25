@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { compareBooks } from './nba-books.js';
 import { overProbability } from './models.js';
 import { toGameRecord, NBA_MARKETS, type BookPrice, type GameRecord } from './nba-games.js';
 import { projectSeason } from './nba-projection.js';
@@ -83,7 +84,7 @@ test('games on or after the end date are dropped, and earlier games are not scor
 });
 
 test('an SGO game is reduced to sportsbook prices with one line on both sides', () => {
-  const book = (line: string, odds: string) => ({ openOverUnder: '20.5', openOdds: '-105', closeOverUnder: line, closeOdds: odds });
+  const book = (line: string, odds: string) => ({ openOverUnder: '20.5', openOdds: '-105', closeOverUnder: line, closeOdds: odds, lastUpdatedAt: '2026-01-01T23:50:00.000Z' });
   const side = (sideID: string, books: object, score = 27) => ({ betTypeID: 'ou', periodID: 'game', statID: 'points', playerID: 'A', sideID, score, byBookmaker: books });
   const event = {
     eventID: 'e',
@@ -100,7 +101,22 @@ test('an SGO game is reduced to sportsbook prices with one line on both sides', 
   const game = toGameRecord(event)!;
   assert.deepEqual(game.players, [{ id: 'A', team: 'H', seconds: 2100, stats: { points: 27, rebounds: 4, assists: 0, threePointersMade: 0 } }]);
   assert.equal(game.props.length, 1);
-  assert.deepEqual(game.props[0]!.close, [['fanduel', 24.5, -115, -105]]);
+  assert.deepEqual(game.props[0]!.close, [['fanduel', 24.5, -115, -105, 10]]);
   assert.equal(game.props[0]!.open.length, 2);
   assert.equal(toGameRecord({ ...event, status: { ...event.status, cancelled: true } }), null);
+});
+
+test('the book comparison spots the accurate book and the one off the common line', () => {
+  const games = league(40, 'truth').map((game) => ({
+    ...game,
+    props: game.props.map((prop) => {
+      const [first] = prop.close;
+      const level: BookPrice[] = ['x', 'y', 'z', 'w'].map((book) => [book, 10.5, -110, -110, 5]);
+      return { ...prop, close: [['sharp', 10.5, first![2], first![3], 1] as BookPrice, ['odd', 12.5, -110, -110, 90] as BookPrice, ...level] };
+    }),
+  }));
+  const close = compareBooks(games).filter((row) => row.when === 'close');
+  assert.ok(close.find((row) => row.book === 'sharp')!.gainOverOthers!.low > 0);
+  assert.equal(close.find((row) => row.book === 'odd')!.otherLine, 1);
+  assert.deepEqual(close.find((row) => row.book === 'odd')!.lastUpdate, [90, 90, 90]);
 });

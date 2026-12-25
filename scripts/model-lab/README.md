@@ -70,3 +70,19 @@ The test was set before any result was seen:
 - `open` compares with the opening price. Books open at different, unrecorded times, so the best opening price across
   books was not necessarily on offer at one moment. Bets in that mode are not evidence of a return.
 - Pick'em apps and exchanges are left out of the price.
+
+### Version 1, development games
+
+580 games, February 1 to June 13, 2026, at the closing price. Gain is log loss, with a 95% range.
+
+| Market | Projection alone | Price plus projection |
+|---|---|---|
+| Points | -0.044 (-0.051 to -0.036) | 0.000 (-0.001 to +0.001) |
+| Rebounds | -0.031 (-0.038 to -0.023) | +0.000 (-0.000 to +0.001) |
+| Assists | -0.034 (-0.043 to -0.026) | -0.000 (-0.001 to +0.001) |
+| Threes | -0.018 (-0.024 to -0.012) | +0.001 (-0.000 to +0.002) |
+
+The projection alone is clearly worse than the sportsbooks. Added to the price, it doesn't beat them.
+
+Taking one book's closing price when it beat the average by 3% or more gave 1,837 bets. They looked worth about +5% and
+returned about 0%. So distance from the plain average of books is not value by itself.
