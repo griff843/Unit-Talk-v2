@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122409
 
-MERGE_SHA: pending merge
+MERGE_SHA: 50731a4b8f0dda2d9bf8c1bea3a9445bb0aace64
 
 Issue: WORK-2026122409
 Tier: T2
@@ -46,5 +46,5 @@ Not run: pnpm test:db against staging, and any deployment. The ten remaining hig
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `50731a4b8f0dda2d9bf8c1bea3a9445bb0aace64`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2025
