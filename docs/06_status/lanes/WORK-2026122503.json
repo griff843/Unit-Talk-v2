@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122503-stored-price-to-saved-pick-proof",
   "branch": "claude/work-2026122503-stored-price-to-saved-pick-proof",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "3f204f0586ec502634a488613ebd80a464a33f1b",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2046",
   "files_changed": [],
   "file_scope_lock": [
@@ -15,14 +15,22 @@
     "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-25T17:08:55.577Z",
-  "heartbeat_at": "2026-12-25T17:08:57.144Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-25T21:11:45.186Z",
+  "closed_at": "2026-12-25T21:11:45.186Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122503-stored-price-to-saved-pick-proof.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-25T21:11:43.105Z",
+      "verdict": "pass",
+      "merge_sha": "3f204f0586ec502634a488613ebd80a464a33f1b",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "verification_target": "WORK-2026122501",
   "execution_location": {
