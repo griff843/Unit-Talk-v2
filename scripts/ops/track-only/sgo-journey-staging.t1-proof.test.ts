@@ -686,7 +686,7 @@ test('WORK-2026122511: moneyline and spread picks are compared with their own te
     // The away team won 5-3. Closes: moneyline -152/+132, spread home -1.5 at -114, away +1.5 at -106.
     ['away moneyline +125', moneyline, 'win', 132, null, -0.01341],
     ['away +1.5 at +100', awaySpread, 'win', -106, 1.5, 0.014563],
-    ['home -1.5 at -120', homeSpread, 'loss', -114, -1.5, -0.012745],
+    ['home -1.5 at -120', homeSpread, 'loss', -114, -1.5, -0.012744],
   ] as const) {
     assert.equal(pick.settlement?.result, result, label);
     const payload = pick.settlement.payload as Record<string, unknown>;
@@ -1003,7 +1003,7 @@ test('WORK-2026121531 objectives 5 and 10: a recorded stop is saved, and the rea
 test('WORK-2026121531 objective 7: no delivery row, and no call to any outside host', { skip: skipReason }, () => {
   assert.deepEqual(
     Object.values(odds.picks).map((pick) => pick.deliveryRows),
-    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0],
   );
   assert.deepEqual(network.refused, []);
 });
