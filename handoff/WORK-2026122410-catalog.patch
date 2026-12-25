@@ -1,0 +1,295 @@
+diff --git a/.ops/work/WORK-2026122410.md b/.ops/work/WORK-2026122410.md
+index e9c92032..d85d4a77 100644
+--- a/.ops/work/WORK-2026122410.md
++++ b/.ops/work/WORK-2026122410.md
+@@ -1,4 +1,4 @@
+-# WORK-2026122410 - Team search reads every page
++# WORK-2026122410 - Team search and the catalog read every page of teams
+ 
+ Tier: T1
+ Lane type: runtime
+@@ -9,23 +9,24 @@ Proposed branch: claude/work-2026122410-team-search-reads-every-page
+ - Griff, 2026-12-24 22:12Z: the Unit Talk unblock bundle (draft PR, admission; no merge).
+ - Griff, 2026-12-25 18:48Z: start it right after #2036, with `--singleton-approved`, without waiting for #2014. Merge and deploy are not covered.
+ - T1 because `packages/db/src/runtime-repositories.ts` is on the Tier C path list.
++- Griff, 2026-12-25 20:30Z: finish team search and catalog paging before real API testing. No new files, so the scope is unchanged.
+ 
+ ## Problem
+-Main CI's "Writable DB proof (staging only)" has failed test 14 of the fallback-event-gate live suite since b076a33a4 (Dec 22): `participant <id> is not canonical for sport NBA`. `DatabaseReferenceDataRepository.searchTeams` reads all of a sport's teams in one request. PostgREST returns at most 1,000 rows, and shared staging holds more than 1,000 NBA team rows, so a new fixture team can be left out.
++Main CI's "Writable DB proof (staging only)" has failed test 14 of the fallback-event-gate live suite since b076a33a4 (Dec 22): `participant <id> is not canonical for sport NBA`. `DatabaseReferenceDataRepository.searchTeams` reads all of a sport's teams in one request. PostgREST returns at most 1,000 rows, and shared staging holds more than 1,000 NBA team rows, so a new fixture team can be left out. `getCatalog` has the same fault: it reads the teams of all sports in one request.
+ 
+ ## Change
+-- `searchTeams` reads every page, ordered by id, before it matches.
+-- The unit test's fake builder supports `range`, and a new unit test finds a team at row 1,200.
+-- A new live test finds a team stored past the first 1,000 on a real database.
++- `searchTeams` and `getCatalog` share one read that returns every team. Each page starts after the last id of the one before, so a team added or removed meanwhile cannot shift another out.
++- Two new unit tests find a team at row 1,200, one through the search and one through the catalog.
++- A new live test finds teams stored past the first 1,000 both ways on a real database.
+ 
+ ## Acceptance Criteria
+-- AC1: `canonical-reference-schema.test.ts` passes. With the read cut to one page, the new test fails.
++- AC1: `canonical-reference-schema.test.ts` passes. With the read cut to one page, both new tests fail.
+ - AC2: the fallback-event-gate live suite, with its new paging test, passes on both disposable CI databases. The new test fails on the unpaged read.
+ - AC3: `pnpm verify` passes in CI.
+ - AC4, after merge: the staging proof's test 14 passes on main.
+ 
+ ## Not in scope
+-Removing the leftover staging teams, any other unpaged read, migrations, production.
++Removing the leftover staging teams, unpaged reads of anything but teams, migrations, production.
+ 
+ ## File scope
+ - .ops/work/WORK-2026122410.md
+diff --git a/apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts b/apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
+index 2eee5251..7d567cbb 100644
+--- a/apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
++++ b/apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
+@@ -1695,7 +1695,7 @@ after(async () => {
+ });
+ 
+ test(
+-  'WORK-2026122410 live DB: team search finds a team stored past the first page of rows',
++  'WORK-2026122410 live DB: team search and the catalog find a team stored past the first page of rows',
+   { skip: skipReason },
+   async () => {
+     // A sport of this run's own, so no other proof sees these teams while they exist.
+@@ -1716,13 +1716,25 @@ test(
+       })),
+       target,
+     ].map((team) => ({ ...team, participant_type: 'team', sport, league: sport, metadata: {} }));
++    // The catalog lists only known sports, so its own target is one NBA team, read after the teams above.
++    const catalogTarget = {
++      id: `ffffffff-ffff-4fff-bfff-${randomUUID().slice(-12)}`,
++      external_id: `work2410-${RUN_ID}-catalog`,
++      display_name: `Catalog Club ${RUN_ID}`,
++      participant_type: 'team',
++      sport: 'NBA',
++      league: 'NBA',
++      metadata: {},
++    };
++    teams.push(catalogTarget);
++    const catalogScope = `participants?id=eq.${catalogTarget.id}`;
+ 
+     try {
+-      for (let from = 0; from < teams.length; from += 525) {
++      for (let from = 0; from < teams.length; from += 526) {
+         const inserted = await fetch(`${supabaseUrl}/rest/v1/participants`, {
+           method: 'POST',
+           headers: { ...authHeaders(), Prefer: 'return=minimal' },
+-          body: JSON.stringify(teams.slice(from, from + 525)),
++          body: JSON.stringify(teams.slice(from, from + 526)),
+         });
+         assert.ok(inserted.ok, `team insert failed: ${await inserted.text()}`);
+       }
+@@ -1734,13 +1746,21 @@ test(
+ 
+       const found = await repositories.referenceData.searchTeams(sport, target.display_name, 25);
+       assert.deepEqual(found.map((team) => team.participantId), [target.id]);
++
++      const firstPage = await restQuery<{ id: string }>('participants?participant_type=eq.team&select=id&order=id.asc');
++      assert.ok(!firstPage.some((row) => row.id === catalogTarget.id), 'the catalog target must be past the first page');
++      const { sports } = await repositories.referenceData.getCatalog();
++      assert.ok(sports.find((entry) => entry.id === 'NBA')?.teams.includes(catalogTarget.display_name));
+     } finally {
+-      const removed = await fetch(`${supabaseUrl}/rest/v1/${scope}`, {
+-        method: 'DELETE',
+-        headers: { ...authHeaders(), Prefer: 'return=minimal' },
+-      });
+-      assert.ok(removed.ok, `team cleanup failed: ${await removed.text()}`);
++      for (const fixture of [scope, catalogScope]) {
++        const removed = await fetch(`${supabaseUrl}/rest/v1/${fixture}`, {
++          method: 'DELETE',
++          headers: { ...authHeaders(), Prefer: 'return=minimal' },
++        });
++        assert.ok(removed.ok, `team cleanup failed: ${await removed.text()}`);
++      }
+     }
++    assert.equal((await restQuery<{ id: string }>(`${catalogScope}&select=id`)).length, 0, 'the catalog fixture team leaked');
+     assert.equal((await restQuery<{ id: string }>(`${scope}&select=id&limit=1`)).length, 0, 'fixture teams leaked');
+   },
+ );
+diff --git a/packages/db/src/canonical-reference-schema.test.ts b/packages/db/src/canonical-reference-schema.test.ts
+index 5cda7cf3..c4fc7aa0 100644
+--- a/packages/db/src/canonical-reference-schema.test.ts
++++ b/packages/db/src/canonical-reference-schema.test.ts
+@@ -108,10 +108,15 @@ function recordingBuilder(
+     'in',
+     'is',
+     'limit',
++    'gt',
+     'range',
+   ]) {
+     builder[method] = (...args: unknown[]) => {
+       calls.push([method, args]);
++      if (method === 'gt') {
++        const [column, after] = args as [string, string];
++        current = current.filter((row) => String(row[column]) > after);
++      }
+       if (method === 'range') {
+         const [from, to] = args as [number, number];
+         current = current.slice(from, to + 1);
+@@ -1976,24 +1981,40 @@ test('WORK-2026122402: a row that never stops changing is reported, never overwr
+   assert.equal(table.state.writes, 0);
+ });
+ 
++// PostgREST caps one response at max_rows (1000 on Supabase). Shared staging holds more
++// than 1000 NBA team rows, and an unpaged read dropped the rest.
++const TEAMS_PAST_ONE_PAGE = Array.from({ length: 1500 }, (_, i) => ({
++  id: `t-${String(i).padStart(4, '0')}`,
++  display_name: i === 1200 ? 'Late Club' : `Leftover ${i}`,
++  external_id: `CLUB_${i}`,
++  sport: 'NBA',
++  metadata: {},
++}));
++
++/** Each page must start after the last id of the one before, not at a row count. */
++const pageStarts = (calls: Array<[string, unknown[]]>) =>
++  calls.filter(([method]) => method === 'gt' || method === 'range').map(([method, args]) => [method, ...args]);
++const TWO_PAGES = [['range', 0, 999], ['gt', 'id', 't-0999'], ['range', 0, 999]];
++
+ test('WORK-2026122410: searchTeams reads every page, so a team past the first 1000 rows is still found', async () => {
+-  // PostgREST caps one response at max_rows (1000 on Supabase). Shared staging holds
+-  // more than 1000 NBA team rows, and an unpaged read dropped the rest.
+-  const rows = Array.from({ length: 1500 }, (_, i) => ({
+-    id: `t-${i}`,
+-    display_name: `Leftover ${i}`,
+-    external_id: `LEFTOVER_${i}`,
+-    metadata: {},
+-  }));
+-  rows[1200] = { id: 't-late', display_name: 'Late Club', external_id: 'LATE_CLUB_NBA', metadata: {} };
+   const calls: Array<[string, unknown[]]> = [];
+-  const repository = harness(() => recordingBuilder(calls, rows));
++  const repository = harness(() => recordingBuilder(calls, TEAMS_PAST_ONE_PAGE));
+ 
+   const results = (await repository.searchTeams('NBA', 'late club', 25)) as Array<{ participantId: string }>;
+ 
+-  assert.deepEqual(results.map((row) => row.participantId), ['t-late']);
+-  assert.deepEqual(
+-    calls.filter(([method]) => method === 'range').map(([, args]) => args),
+-    [[0, 999], [1000, 1999]],
+-  );
++  assert.deepEqual(results.map((row) => row.participantId), ['t-1200']);
++  assert.deepEqual(pageStarts(calls), TWO_PAGES);
++});
++
++test('WORK-2026122410: the catalog lists every team of a sport, also past the first 1000 rows', async () => {
++  const calls: Array<[string, unknown[]]> = [];
++  const repository = harness((table) => {
++    if (table === 'participants') return recordingBuilder(calls, TEAMS_PAST_ONE_PAGE);
++    return recordingBuilder([], table === 'sports' ? [{ id: 'NBA', display_name: 'NBA' }] : []);
++  }) as unknown as Pick<DatabaseReferenceDataRepository, 'getCatalog'>;
++
++  const { sports } = await repository.getCatalog();
++
++  assert.deepEqual(sports.map((sport) => sport.teams), [TEAMS_PAST_ONE_PAGE.map((team) => team.display_name)]);
++  assert.deepEqual(pageStarts(calls), TWO_PAGES);
+ });
+diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
+index a8d5b4dd..f0c1fd7c 100644
+--- a/packages/db/src/runtime-repositories.ts
++++ b/packages/db/src/runtime-repositories.ts
+@@ -458,8 +458,8 @@ async function resolvePickForeignKeys(
+   };
+ }
+ 
+-/** Rows per participants page in searchTeams; at or below PostgREST's max_rows. */
+-const TEAM_SEARCH_PAGE_SIZE = 1000;
++/** Rows per page when reading teams; at or below PostgREST's max_rows (1000 on Supabase). */
++const TEAM_PAGE_SIZE = 1000;
+ 
+ export class InMemorySubmissionRepository implements SubmissionRepository {
+   private readonly submissions = new Map<string, SubmissionRecord>();
+@@ -7647,7 +7647,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+       comboStatTypesRes,
+       sportsbooksRes,
+       cappersRes,
+-      teamsRes,
++      teams,
+     ] = await Promise.all([
+       this.client
+         .from('sports')
+@@ -7676,10 +7676,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+         .eq('active', true)
+         .order('sort_order'),
+       this.client.from('cappers').select('*').eq('active', true),
+-      this.client
+-        .from('participants')
+-        .select('external_id,display_name,sport')
+-        .eq('participant_type', 'team'),
++      this.readAllTeams('load teams'),
+     ]);
+ 
+     if (sportsRes.error)
+@@ -7702,8 +7699,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+       );
+     if (cappersRes.error)
+       throw new Error(`Failed to load cappers: ${cappersRes.error.message}`);
+-    if (teamsRes.error)
+-      throw new Error(`Failed to load teams: ${teamsRes.error.message}`);
+ 
+     const sports = (sportsRes.data ?? []).map((sport) => {
+       const fallbackSport = V1_REFERENCE_DATA.sports.find(
+@@ -7729,9 +7724,9 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+             ...(fallbackSport?.statTypes ?? []),
+           ]),
+         ),
+-        teams: (teamsRes.data ?? [])
++        teams: teams
+           .filter((t) => t.sport === sport.id)
+-          .map((t) => t.display_name as string),
++          .map((t) => t.display_name),
+       };
+     });
+ 
+@@ -7761,6 +7756,28 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+     return { sports, sportsbooks, ticketTypes, cappers };
+   }
+ 
++  /**
++   * Every team row, of one sport or of all. PostgREST caps one response at max_rows,
++   * so a single read silently drops teams. Each page starts after the last id read,
++   * so a team added or removed between pages cannot shift another out of the result.
++   */
++  private async readAllTeams(action: string, sportId?: string) {
++    const teams: Array<{ id: string; display_name: string; external_id: string | null; sport: string | null; metadata: unknown }> = [];
++    for (;;) {
++      let query = this.client
++        .from('participants')
++        .select('id,display_name,external_id,sport,metadata')
++        .eq('participant_type', 'team');
++      if (sportId !== undefined) query = query.eq('sport', sportId);
++      const last = teams.at(-1);
++      if (last) query = query.gt('id', last.id);
++      const { data, error } = await query.order('id', { ascending: true }).range(0, TEAM_PAGE_SIZE - 1);
++      if (error) throw new Error(`Failed to ${action}: ${error.message}`);
++      teams.push(...(data ?? []));
++      if ((data ?? []).length < TEAM_PAGE_SIZE) return teams;
++    }
++  }
++
+   private fromUntyped(table: string) {
+     return (this.client as unknown as UntypedSupabaseClient).from(table);
+   }
+@@ -8068,22 +8085,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+     //      "milwaukee" or "mil", which is exactly the search an operator types.
+     // Matching in process also keeps the operator's query out of PostgREST's filter
+     // grammar entirely, so widening the match widens no injection surface.
+-    // Read every page. PostgREST caps one response at max_rows (1000 on Supabase),
+-    // and a sport can hold more team rows than that (shared staging accumulates
+-    // proof-run teams), so a single unpaged read silently dropped real matches.
+-    const data: Array<{ id: unknown; display_name: unknown; external_id: unknown; metadata: unknown }> = [];
+-    for (let from = 0; ; from += TEAM_SEARCH_PAGE_SIZE) {
+-      const { data: page, error } = await this.client
+-        .from('participants')
+-        .select('id,display_name,external_id,metadata')
+-        .eq('participant_type', 'team')
+-        .eq('sport', sportId)
+-        .order('id', { ascending: true })
+-        .range(from, from + TEAM_SEARCH_PAGE_SIZE - 1);
+-      if (error) throw new Error(`Failed to search teams: ${error.message}`);
+-      data.push(...(page ?? []));
+-      if ((page ?? []).length < TEAM_SEARCH_PAGE_SIZE) break;
+-    }
++    const data = await this.readAllTeams('search teams', sportId);
+ 
+     // An EMPTY query means "what is available?", not "nothing matches".
+     // `handleGetReferenceDataAvailability` (apps/api/src/handlers/reference-data.ts:32)
