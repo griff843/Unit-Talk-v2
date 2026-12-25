@@ -131,8 +131,9 @@ function solve(matrix: number[][], vector: number[]): number[] {
 /**
  * Starts as the market price and moves only as far as earlier settled results
  * justify. With a second model it also learns how much weight that one earns.
+ * Games that start at or after `learnUntil` (epoch seconds) are never learned from.
  */
-export function createMarketAdjustedModel(id: string, withModel: string | null, minExamples = 300): LabModel {
+export function createMarketAdjustedModel(id: string, withModel: string | null, minExamples = 300, learnUntil = Number.POSITIVE_INFINITY): LabModel {
   const cache = new WeakMap<readonly SettledExample[], number[] | null>();
   const features = (market: number, other: number | undefined): number[] | null => {
     if (withModel === null) return [1, logit(market)];
@@ -147,6 +148,7 @@ export function createMarketAdjustedModel(id: string, withModel: string | null, 
         const rows: number[][] = [];
         const outcomes: number[] = [];
         for (const example of settled) {
+          if (example.input.startsAt >= learnUntil) continue;
           const row = features(example.input.marketProbability, withModel === null ? undefined : example.priorPredictions[withModel]);
           if (row === null) continue;
           rows.push(row);

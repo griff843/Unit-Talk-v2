@@ -163,11 +163,16 @@ test('once learning stops, later results cannot change the model', () => {
   const games = league(80, 'average');
   const learnUntil = START + 45 * DAY;
   const run = (input: GameRecord[]) => runNbaTest(input, { at: 'close', scoreFrom: START + 50 * DAY, scoreBefore: START + 80 * DAY, learnUntil })
-    .models.find((model) => model.model === 'v2-lean-only')!;
+    .models.filter((model) => model.market === 'points');
   const flipped = structuredClone(games);
   for (const game of flipped) if (game.startsAt >= learnUntil) for (const prop of game.props) prop.actual = 0;
-  assert.equal(run(flipped).meanPredicted, run(games).meanPredicted);
-  assert.notEqual(run(flipped).actualRate, run(games).actualRate);
+  const before = run(games);
+  const after = run(flipped);
+  assert.ok(['market-plus-nba', 'v2-lean-only', 'v2', 'v3'].every((id) => before.some((model) => model.model === id)));
+  for (const [i, model] of before.entries()) {
+    assert.equal(after[i]!.meanPredicted, model.meanPredicted, model.model);
+    assert.notEqual(after[i]!.actualRate, model.actualRate, model.model);
+  }
 });
 
 test('betting everything at a fair price loses the margin', () => {
