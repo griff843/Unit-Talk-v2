@@ -134,11 +134,23 @@ at June 30. Everything else in that output is description, not a result to pick 
 ## Live prices
 
 ```bash
-tsx scripts/model-lab/live-cli.ts record <private folder> <last day> --confirm
-tsx scripts/model-lab/live-cli.ts summary <private folder>
+tsx scripts/model-lab/live-cli.ts record <private folder> <last day> NBA,NHL,NFL,NCAAF,NCAAB --confirm
+tsx scripts/model-lab/live-cli.ts archive <private folder> --confirm
+tsx scripts/model-lab/live-cli.ts summary <private folder> NBA,NHL
 ```
 
 Past data has one opening and one closing price per book, at moments that can differ. It cannot show whether an outlying
-price could really be bet. The recorder looks at all books at once, once a minute, before the start, and saves changes only.
-That allows two questions to be tested: how long an outlying price lasts, and whether some books follow others late enough to
-act on. The folder has the same rules as the history: private, outside git, "sgo" in its name.
+price could really be bet. The recorder looks at every market and book in a league at once, once a minute, before the
+start, and saves changes only. That allows two questions to be tested: how long an outlying price lasts, and whether some
+books follow others late enough to act on. Prices during play are not recorded.
+
+`archive` moves finished six-hour files to the private bucket as Parquet, under `raw/sgo-live/<league>/<year>/<day>/`, and
+deletes a local file only after reading the archived copy back. The local folder has the same rules as the history: private,
+outside git, "sgo" in its name.
+
+Neither command has been run against SGO or the bucket. Before running them on the production server:
+
+- The owner approves it. The bucket's writer key is meant to live only in the `warehouse-archive` GitHub environment, so
+  putting it on the server is a separate decision.
+- The recorder must not restart itself after a refused key.
+- `raw/sgo-live` is not in the archive's manifests or its deletion inventory yet.
