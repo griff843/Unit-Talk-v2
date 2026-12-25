@@ -19,7 +19,6 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import test, { after, before } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { loadEnvironment } from '@unit-talk/config';
 import {
   createDatabaseRepositoryBundle,
@@ -355,7 +354,7 @@ test('a worker killed mid-send: the pick is held for a person, and never posted 
   const posted = new Promise<void>((resolve) => (onMessage = resolve));
   const child = spawn(
     process.execPath,
-    ['--import', 'tsx', fileURLToPath(new URL('./crash-worker.ts', import.meta.url)), discordUrl],
+    ['--import', 'tsx', 'scripts/ops/private-delivery/crash-worker.ts', discordUrl],
     { stdio: 'ignore', env: process.env },
   );
   const exited = new Promise<NodeJS.Signals | null>((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
