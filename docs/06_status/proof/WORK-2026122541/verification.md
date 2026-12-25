@@ -40,6 +40,7 @@ moneyline null in the result      pass 142  fail 0   not covered: the line is al
 ## Verification
 
 - pr-static in CI runs the `pnpm verify` static chain: pnpm lint, pnpm type-check, pnpm build and pnpm test. It passed on the verified commit.
+- `scripts/ci/r-level-check.ts --base origin/main` gives Verdict: PASS.
 - The unit tests, eslint and the browser tests were run in a cloud container on the verified commit. The browser tests used Chromium, made-up fixture data, a local in-memory API and the sign-in bypass.
 
 Not run: the other Smart Form browser specs, `pnpm test:db` against staging, any SGO request, and any deployment.
