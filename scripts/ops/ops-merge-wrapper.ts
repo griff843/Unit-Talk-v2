@@ -1741,36 +1741,68 @@ async function runCli(): Promise<void> {
   // Post-merge hooks: capture SHA, conditionally run supabase:types
   let postMergeExtras: Record<string, unknown> = {};
   if (result.ok && input.operation === 'pr-merge' && result.code !== 'merge_wrapper_deferred' && input.pr) {
-    postMergeExtras = runPostMergeHooks(input.pr, input.cwd);
+    // WORK-2026122306: a merge made over the REST transport already carries its
+    // merge SHA in the wrapper result. Use it, and stay on REST for the file
+    // list, instead of the GraphQL-backed `gh pr view` / `gh pr diff`.
+    postMergeExtras = runPostMergeHooks(input.pr, input.cwd, {
+      restMergeSha: 'merge_sha' in result ? result.merge_sha : undefined,
+    });
   }
 
   emitJson({ ...result, ...postMergeExtras });
   process.exitCode = result.ok ? 0 : 1;
 }
 
-function runPostMergeHooks(pr: string, cwd: string): Record<string, unknown> {
+export type PostMergeSpawn = (
+  command: string,
+  args: string[],
+  options: { cwd: string; encoding: 'utf8' },
+) => { status: number | null; stdout?: string | null; stderr?: string | null };
+
+export function runPostMergeHooks(
+  pr: string,
+  cwd: string,
+  options: { restMergeSha?: string | undefined; spawn?: PostMergeSpawn } = {},
+): Record<string, unknown> {
+  const spawn: PostMergeSpawn = options.spawn ?? ((command, args, opts) => spawnSync(command, args, opts));
   const hooks: string[] = [];
   let mergeSha: string | null = null;
+  // WORK-2026122306: set only when the merge itself went over REST and its
+  // response confirmed the merge SHA. Nothing here re-derives or guesses it.
+  const overRest = typeof options.restMergeSha === 'string' && /^[0-9a-f]{40}$/.test(options.restMergeSha);
 
-  // Capture merge SHA via gh pr view
-  try {
-    const shaRun = spawnSync('gh', ['pr', 'view', pr, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], {
-      cwd,
-      encoding: 'utf8',
-    });
-    if (shaRun.status === 0 && shaRun.stdout) {
-      mergeSha = shaRun.stdout.trim() || null;
-      if (mergeSha) hooks.push(`merge_sha_captured: ${mergeSha.slice(0, 8)}`);
+  if (overRest) {
+    mergeSha = options.restMergeSha as string;
+    hooks.push(`merge_sha_captured: ${mergeSha.slice(0, 8)} (from the REST merge response)`);
+  } else {
+    // Capture merge SHA via gh pr view
+    try {
+      const shaRun = spawn('gh', ['pr', 'view', pr, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], {
+        cwd,
+        encoding: 'utf8',
+      });
+      if (shaRun.status === 0 && shaRun.stdout) {
+        mergeSha = shaRun.stdout.trim() || null;
+        if (mergeSha) hooks.push(`merge_sha_captured: ${mergeSha.slice(0, 8)}`);
+      }
+    } catch {
+      hooks.push('merge_sha_capture: failed (gh unavailable)');
     }
-  } catch {
-    hooks.push('merge_sha_capture: failed (gh unavailable)');
   }
 
   // Check if PR diff touched supabase/migrations/ → regenerate types
   try {
-    const diffRun = spawnSync('gh', ['pr', 'diff', '--name-only', pr], { cwd, encoding: 'utf8' });
-    if (diffRun.status === 0 && diffRun.stdout?.includes('supabase/migrations/')) {
-      const typesRun = spawnSync('pnpm', ['supabase:types'], { cwd, encoding: 'utf8' });
+    const diffRun = overRest
+      ? spawn(
+          'gh',
+          ['api', `repos/{owner}/{repo}/pulls/${pr}/files`, '--paginate', '--jq', '.[].filename'],
+          { cwd, encoding: 'utf8' },
+        )
+      : spawn('gh', ['pr', 'diff', '--name-only', pr], { cwd, encoding: 'utf8' });
+    if (diffRun.status !== 0) {
+      hooks.push('supabase:types: skipped (could not list the PR files)');
+    } else if (diffRun.stdout?.includes('supabase/migrations/')) {
+      const typesRun = spawn('pnpm', ['supabase:types'], { cwd, encoding: 'utf8' });
       hooks.push(typesRun.status === 0
         ? 'supabase:types: regenerated'
         : `supabase:types: FAILED — ${String(typesRun.stderr ?? '').slice(0, 120)}`);

@@ -34,6 +34,8 @@ import {
   buildRepostedExecutorResultBody,
   MERGE_TRAIN_REQUIRED_CONTEXTS,
   BLOCKED_RAW_COMMANDS,
+  runPostMergeHooks,
+  type PostMergeSpawn,
   type CommandRunner,
   type MergeTrainCandidate,
   type WaitForChecksFn,
@@ -4327,4 +4329,80 @@ test('merge train cleanup cannot release a replacement for its primary lane', as
     assert.equal(result.release?.code, 'merge_lock_owner_mismatch');
     assert.deepEqual(readMergeLock(lockPath).lock, replacement?.lock);
   });
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026122306 -- single-PR post-merge hooks after a REST merge
+// ---------------------------------------------------------------------------
+
+const POST_MERGE_REST_SHA = '9cf9d2a0000000000000000000000000000000ab';
+
+function recordingSpawn(
+  calls: string[][],
+  respond: (command: string, args: string[]) => { status: number; stdout?: string; stderr?: string },
+): PostMergeSpawn {
+  return (command, args) => {
+    calls.push([command, ...args]);
+    return respond(command, args);
+  };
+}
+
+test('WORK-2026122306: post-merge hooks take the merge SHA from the REST merge response and make no GraphQL-backed call', () => {
+  const calls: string[][] = [];
+  const result = runPostMergeHooks('761', process.cwd(), {
+    restMergeSha: POST_MERGE_REST_SHA,
+    spawn: recordingSpawn(calls, () => ({ status: 0, stdout: 'apps/api/src/recap-service.test.ts\n' })),
+  });
+  assert.strictEqual(result['merge_sha'], POST_MERGE_REST_SHA);
+  assert.ok(!calls.some((call) => call[0] === 'gh' && call[1] === 'pr'), 'no gh pr view / gh pr diff');
+  assert.deepStrictEqual(calls, [
+    ['gh', 'api', 'repos/{owner}/{repo}/pulls/761/files', '--paginate', '--jq', '.[].filename'],
+  ]);
+});
+
+test('WORK-2026122306: post-merge hooks still regenerate types after a REST merge that touched migrations', () => {
+  const calls: string[][] = [];
+  const result = runPostMergeHooks('761', process.cwd(), {
+    restMergeSha: POST_MERGE_REST_SHA,
+    spawn: recordingSpawn(calls, (command) =>
+      command === 'gh' ? { status: 0, stdout: 'supabase/migrations/20261223_x.sql\n' } : { status: 0 },
+    ),
+  });
+  assert.deepStrictEqual(calls[1], ['pnpm', 'supabase:types']);
+  assert.ok((result['post_merge_hooks'] as string[]).includes('supabase:types: regenerated'));
+});
+
+test('WORK-2026122306: a failed REST file listing is reported, not read as "no migrations"', () => {
+  const calls: string[][] = [];
+  const result = runPostMergeHooks('761', process.cwd(), {
+    restMergeSha: POST_MERGE_REST_SHA,
+    spawn: recordingSpawn(calls, () => ({ status: 1, stderr: 'HTTP 502' })),
+  });
+  assert.strictEqual(result['merge_sha'], POST_MERGE_REST_SHA);
+  assert.ok(
+    (result['post_merge_hooks'] as string[]).includes('supabase:types: skipped (could not list the PR files)'),
+  );
+});
+
+test('WORK-2026122306: a malformed REST merge SHA is not trusted; the hooks fall back to the existing lookup', () => {
+  for (const bad of ['9cf9d2a', '', POST_MERGE_REST_SHA.toUpperCase()]) {
+    const calls: string[][] = [];
+    const result = runPostMergeHooks('761', process.cwd(), {
+      restMergeSha: bad,
+      spawn: recordingSpawn(calls, () => ({ status: 1 })),
+    });
+    assert.strictEqual(result['merge_sha'], null, `"${bad}" must not be reported as the merge SHA`);
+    assert.deepStrictEqual(calls[0]?.slice(0, 3), ['gh', 'pr', 'view']);
+  }
+});
+
+test('WORK-2026122306: without a REST merge SHA the post-merge hooks run the existing commands unchanged', () => {
+  const calls: string[][] = [];
+  runPostMergeHooks('761', process.cwd(), {
+    spawn: recordingSpawn(calls, () => ({ status: 0, stdout: 'abc\n' })),
+  });
+  assert.deepStrictEqual(calls, [
+    ['gh', 'pr', 'view', '761', '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'],
+    ['gh', 'pr', 'diff', '--name-only', '761'],
+  ]);
 });

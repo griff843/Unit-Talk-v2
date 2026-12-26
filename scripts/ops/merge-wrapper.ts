@@ -78,6 +78,12 @@ export type MergeWrapperResult =
       stdout?: string;
       stderr?: string;
       main_sync_stash?: MainSyncStashState;
+      /**
+       * WORK-2026122306: the merge commit SHA GitHub returned for a merge made
+       * over the REST transport. Present only on that transport, and only when
+       * the response body confirmed the merge.
+       */
+      merge_sha?: string;
     }
   | {
       ok: false;
@@ -99,6 +105,13 @@ export type MergeWrapperResult =
         | 'merge_wrapper_worktree_changed_during_sync'
         | 'merge_wrapper_stash_pop_conflict'
         | 'merge_wrapper_authorization_failed'
+        // WORK-2026122306: the REST merge request did not end in a known outcome:
+        // a clean exit whose body did not confirm a merge, or a failure that does
+        // not rule out GitHub having accepted it. The PR's real state is UNKNOWN.
+        // Distinct from `merge_wrapper_command_failed` so nothing reads it as
+        // "safe to retry", never `ok`, so no closeout runs on it, and the merge
+        // mutex is deliberately NOT released until the outcome is reconciled.
+        | 'merge_wrapper_merge_unconfirmed'
         // UTV2-1678: `main-sync` used to silently re-invoke itself as
         // `git-rebase-main` when ff-only failed. A caller asking to *sync* got a
         // *history rewrite* -- which moves the head SHA and thereby invalidates
@@ -178,6 +191,12 @@ const PRE_MERGE_AUTHORIZATION_TIMEOUT_MS = 30_000;
 export interface PreMergeAuthorizationCheckResult {
   authorized: boolean;
   reason?: string;
+  /**
+   * WORK-2026122306: the live head SHA the receipt was evaluated against, when
+   * the receipt carries a well-formed one. Only the REST merge transport reads
+   * it, to pin the merge to exactly the head that was authorized.
+   */
+  headSha?: string;
 }
 
 export interface MainSyncStashState {
@@ -311,10 +330,10 @@ export function runPreMergeAuthorizationCheck(
   const stdout = bufferToText(run.stdout);
   const stderr = bufferToText(run.stderr);
 
-  let receipt: { authorized?: unknown; reason?: unknown } | null = null;
+  let receipt: { authorized?: unknown; reason?: unknown; headSha?: unknown } | null = null;
   if (stdout) {
     try {
-      receipt = JSON.parse(stdout) as { authorized?: unknown; reason?: unknown };
+      receipt = JSON.parse(stdout) as { authorized?: unknown; reason?: unknown; headSha?: unknown };
     } catch {
       receipt = null;
     }
@@ -349,6 +368,185 @@ export function runPreMergeAuthorizationCheck(
   return {
     authorized: receipt.authorized,
     reason: typeof receipt.reason === 'string' ? receipt.reason : undefined,
+    ...(typeof receipt.headSha === 'string' && FULL_SHA_PATTERN.test(receipt.headSha)
+      ? { headSha: receipt.headSha }
+      : {}),
+  };
+}
+
+const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+/**
+ * WORK-2026122306 -- how the authorized merge command reaches GitHub.
+ *
+ * `gh-pr-merge` is the default and is unchanged: `gh pr merge <pr> --<method>`.
+ * That porcelain command speaks GraphQL, which some authenticated environments
+ * refuse outright (a cloud session's `gh` answers "GitHub GraphQL is not
+ * available"), so the wrapper authorizes the merge and then cannot perform it.
+ *
+ * `rest` is an explicit opt-in (`UNIT_TALK_MERGE_TRANSPORT=rest`). It sends the
+ * same merge through the same authenticated `gh` binary over REST, the way
+ * `pr-update-branch` already does, and it is STRICTER than the default: the
+ * request carries `sha=<the head the authorization receipt evaluated>`, so
+ * GitHub itself refuses the merge (409) if the head moved after authorization.
+ * It adds no credential, reads no token and changes no gate: the pre-merge
+ * authorization check runs first on both transports, and branch protection is
+ * enforced by GitHub on both.
+ */
+export const MERGE_TRANSPORT_ENV = 'UNIT_TALK_MERGE_TRANSPORT';
+export type MergeTransport = 'gh-pr-merge' | 'rest';
+
+export function resolveMergeTransport(
+  env: Record<string, string | undefined> = process.env,
+): { ok: true; transport: MergeTransport } | { ok: false; reason: string } {
+  const raw = env[MERGE_TRANSPORT_ENV];
+  if (raw === undefined || raw.trim() === '') {
+    return { ok: true, transport: 'gh-pr-merge' };
+  }
+  const value = raw.trim();
+  if (value === 'gh-pr-merge' || value === 'rest') {
+    return { ok: true, transport: value };
+  }
+  // Fail closed: an unrecognised value is never read as "use the default".
+  return {
+    ok: false,
+    reason:
+      `${MERGE_TRANSPORT_ENV}="${value}" is not a recognised merge transport ` +
+      `(expected "gh-pr-merge" or "rest"); refusing to merge rather than guessing.`,
+  };
+}
+
+/**
+ * The REST form of the authorized merge. Throws (the caller turns that into a
+ * refusal, never into a merge) when it cannot be pinned to an authorized head
+ * or when asked for something REST cannot do.
+ */
+export function buildRestPrMergeCommand(input: {
+  pr: string;
+  merge_method?: MergeMethod;
+  auto?: boolean;
+  expected_head_sha: string | undefined;
+}): MergeCommand {
+  if (input.auto) {
+    throw new Error(
+      'the REST merge transport cannot defer a merge (--auto): auto-merge has no REST route here',
+    );
+  }
+  if (!input.expected_head_sha || !FULL_SHA_PATTERN.test(input.expected_head_sha)) {
+    throw new Error(
+      'the REST merge transport requires the authorization receipt to name the full head SHA it ' +
+        'evaluated, so the merge can be pinned to it; the receipt carried none',
+    );
+  }
+  const prNumber = requirePr(input.pr);
+  // The PR is interpolated into a request path, so it must be a bare number.
+  if (!/^[1-9]\d*$/.test(prNumber)) {
+    throw new Error(`the REST merge transport requires a numeric PR, got "${prNumber}"`);
+  }
+  const method = input.merge_method ?? 'squash';
+  if (method !== 'merge' && method !== 'squash' && method !== 'rebase') {
+    throw new Error(`unsupported merge method for the REST merge transport: ${String(method)}`);
+  }
+  return {
+    command: 'gh',
+    args: [
+      'api',
+      `repos/${PRE_MERGE_AUTHORIZATION_OWNER}/${PRE_MERGE_AUTHORIZATION_REPO}/pulls/${prNumber}/merge`,
+      '-X',
+      'PUT',
+      '-f',
+      `merge_method=${method}`,
+      '-f',
+      `sha=${input.expected_head_sha}`,
+    ],
+    deferred: false,
+  };
+}
+
+export type RestMergeOutcome =
+  | { confirmed: true; merge_sha: string }
+  | { confirmed: false; reason: string };
+
+/**
+ * WORK-2026122306 -- reads the body of `PUT /pulls/<n>/merge`.
+ *
+ * A zero exit from `gh api` only says the HTTP exchange succeeded. The merge is
+ * confirmed solely by a JSON object carrying `merged: true` AND a full merge
+ * commit SHA. Anything else -- `merged: false`, a missing or malformed SHA, an
+ * empty body, non-JSON output -- is NOT a merge and is NOT a known failure
+ * either, so the caller reports it as unconfirmed and neither closes out nor
+ * retries.
+ */
+export function parseRestMergeResponse(stdout: string): RestMergeOutcome {
+  const body = stdout.trim();
+  if (!body) {
+    return { confirmed: false, reason: 'the merge response body was empty' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return { confirmed: false, reason: 'the merge response body was not valid JSON' };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { confirmed: false, reason: 'the merge response body was not a JSON object' };
+  }
+  const response = parsed as { merged?: unknown; sha?: unknown; message?: unknown };
+  if (response.merged !== true) {
+    return {
+      confirmed: false,
+      reason:
+        `the merge response did not report merged:true (merged=${JSON.stringify(response.merged)}` +
+        (typeof response.message === 'string' ? `, message="${response.message}"` : '') +
+        ')',
+    };
+  }
+  if (typeof response.sha !== 'string' || !FULL_SHA_PATTERN.test(response.sha)) {
+    return {
+      confirmed: false,
+      reason: 'the merge response reported merged:true but carried no full merge commit SHA',
+    };
+  }
+  return { confirmed: true, merge_sha: response.sha };
+}
+
+/**
+ * WORK-2026122306 -- reads a REST merge request that did NOT exit cleanly.
+ *
+ * `gh` exits 1 "for any reason", so a non-zero exit alone does not say GitHub
+ * rejected the merge: the PUT can be accepted and the response lost. The only
+ * outcome treated as a definitive rejection is `gh api` reporting that GitHub
+ * answered with a 4xx status (405 not mergeable, 409 head SHA mismatch, 403,
+ * 404, 422 ...), which it prints as `(HTTP 4xx)`. A spawn error, a timeout or
+ * signal, a 5xx, or a failure with no HTTP status at all leaves the outcome
+ * unknown.
+ */
+export function classifyRestMergeFailure(
+  run: Pick<SpawnSyncReturns<Buffer>, 'status' | 'stdout' | 'stderr' | 'error'>,
+): { definitive: true } | { definitive: false; reason: string } {
+  if (run.error) {
+    return {
+      definitive: false,
+      reason: `the merge request did not complete (${run.error.message})`,
+    };
+  }
+  if (run.status === null || run.status === undefined) {
+    return { definitive: false, reason: 'the merge request was terminated before it exited' };
+  }
+  const stderr = bufferToText(run.stderr);
+  const statuses = [...stderr.matchAll(/\(HTTP (\d{3})\)/g)].map((match) => Number(match[1]));
+  if (statuses.length === 0) {
+    return {
+      definitive: false,
+      reason: `the merge request failed (exit ${run.status}) without an HTTP status from GitHub`,
+    };
+  }
+  if (statuses.every((status) => status >= 400 && status <= 499)) {
+    return { definitive: true };
+  }
+  return {
+    definitive: false,
+    reason: `GitHub answered HTTP ${statuses.join(', ')}, which does not rule out an accepted merge`,
   };
 }
 
@@ -356,6 +554,8 @@ export interface RunAuthorizedPrMergeInput {
   pr: string;
   merge_method?: MergeMethod;
   auto?: boolean;
+  /** Test seam for the merge transport selection; defaults to `process.env`. */
+  env?: Record<string, string | undefined>;
 }
 
 export interface RunAuthorizedPrMergeResult {
@@ -363,6 +563,15 @@ export interface RunAuthorizedPrMergeResult {
   reason?: string;
   command: MergeCommand;
   run?: Pick<SpawnSyncReturns<Buffer>, 'status' | 'stdout' | 'stderr' | 'error'>;
+  /**
+   * WORK-2026122306: set on the REST transport when the request confirmed a
+   * merge, or when its outcome is unknown (a clean exit without confirmation, or
+   * a failure that does not rule out an accepted merge). Absent on a definitive
+   * rejection. When `confirmed` is false, `run.status` is non-zero so that no
+   * caller -- including merge-train, which only reads `run` -- can take an
+   * unknown outcome for a merge.
+   */
+  rest?: RestMergeOutcome;
 }
 
 /**
@@ -393,6 +602,12 @@ export function runAuthorizedPrMerge(
     auto: input.auto,
   });
 
+  // WORK-2026122306: an unrecognised transport is refused BEFORE anything runs.
+  const transport = resolveMergeTransport(input.env);
+  if (!transport.ok) {
+    return { authorized: false, reason: transport.reason, command };
+  }
+
   const authorization = runPreMergeAuthorizationCheck(pr, runner, cwd);
   if (!authorization.authorized) {
     return {
@@ -402,6 +617,71 @@ export function runAuthorizedPrMerge(
         'pre-merge authorization check rejected this merge; see the authorization receipt for details.',
       command,
     };
+  }
+
+  if (transport.transport === 'rest') {
+    let restCommand: MergeCommand;
+    try {
+      restCommand = buildRestPrMergeCommand({
+        pr,
+        merge_method: input.merge_method,
+        auto: input.auto,
+        expected_head_sha: authorization.headSha,
+      });
+    } catch (error) {
+      // Authorized, but not mergeable over this transport: refuse, never fall
+      // back to the other transport on our own.
+      return {
+        authorized: false,
+        reason: `merge refused on the REST transport: ${error instanceof Error ? error.message : String(error)}`,
+        command,
+      };
+    }
+    const restRun = runner(restCommand.command, restCommand.args, { cwd });
+    if (restRun.error || restRun.status !== 0) {
+      const failure = classifyRestMergeFailure(restRun);
+      if (failure.definitive) {
+        // GitHub itself answered with a client-error status: the merge did not
+        // happen. An ordinary, known failure.
+        return { authorized: true, command: restCommand, run: restRun };
+      }
+      // Anything else leaves the outcome open: the request may have reached
+      // GitHub and been accepted before the response was lost.
+      return {
+        authorized: true,
+        command: restCommand,
+        run: {
+          status: typeof restRun.status === 'number' && restRun.status !== 0 ? restRun.status : 1,
+          stdout: restRun.stdout,
+          stderr: Buffer.from(
+            `${bufferToText(restRun.stderr)}\nREST merge outcome UNKNOWN: ${failure.reason}. ` +
+              `The PR may or may not have merged. Do not retry and do not close out: read the ` +
+              `PR's state on GitHub first.`,
+          ),
+          error: restRun.error,
+        },
+        rest: { confirmed: false, reason: failure.reason },
+      };
+    }
+    const outcome = parseRestMergeResponse(bufferToText(restRun.stdout));
+    if (!outcome.confirmed) {
+      return {
+        authorized: true,
+        command: restCommand,
+        run: {
+          status: 1,
+          stdout: restRun.stdout,
+          stderr: Buffer.from(
+            `REST merge NOT confirmed: ${outcome.reason}. The request exited cleanly, so the ` +
+              `PR may or may not have merged. Do not retry and do not close out: read the PR's ` +
+              `state on GitHub first.`,
+          ),
+          error: undefined,
+        },
+        rest: outcome,
+      };
+    }
+    return { authorized: true, command: restCommand, run: restRun, rest: outcome };
   }
 
   const run = runner(command.command, command.args, { cwd });
@@ -516,7 +796,7 @@ export function runMergeWrapper(
   const command = buildMergeCommand(input);
   // What we RUN is always `command`; what we REPORT may differ when the caller
   // bridged a different operation through this one. See `reportedCommand`.
-  const commandVector = options.reportedCommand ?? [command.command, ...command.args];
+  let commandVector = options.reportedCommand ?? [command.command, ...command.args];
   const lock = acquireMergeLock(
     {
       issue_id: issueId,
@@ -802,6 +1082,7 @@ export function runMergeWrapper(
   // merge-train's per-candidate merge step in ops-merge-wrapper.ts -- so this
   // is the only place in the codebase a `pr-merge` gh command can execute.
   let run: ReturnType<CommandRunner>;
+  let restOutcome: RestMergeOutcome | undefined;
   if (input.operation === 'pr-merge') {
     const authorizedMerge = runAuthorizedPrMerge(
       { pr: requirePr(input.pr), merge_method: input.merge_method, auto: input.auto },
@@ -827,6 +1108,12 @@ export function runMergeWrapper(
       };
     }
     run = authorizedMerge.run;
+    restOutcome = authorizedMerge.rest;
+    // WORK-2026122306: report the merge command that actually ran. On the REST
+    // transport it is not the `gh pr merge` vector built above.
+    if (!options.reportedCommand) {
+      commandVector = [authorizedMerge.command.command, ...authorizedMerge.command.args];
+    }
   } else {
     run = runner(command.command, command.args, { cwd });
   }
@@ -964,6 +1251,36 @@ export function runMergeWrapper(
     };
   }
 
+  // WORK-2026122306: the REST merge request did not end in a known outcome --
+  // either it exited cleanly without confirming a merge, or it failed in a way
+  // that does not rule out GitHub having accepted it (lost response, timeout,
+  // 5xx). The PR may be merged. Returned BEFORE the release on purpose: handing
+  // the serializing mutex to the next lane while `main` may have just moved
+  // under an unreconciled merge is the exact fail-open this lock exists to
+  // prevent. Never `ok` (so no closeout or post-merge hook runs) and never
+  // `merge_wrapper_command_failed` (so nothing reads it as safe to retry).
+  if (restOutcome && !restOutcome.confirmed) {
+    return {
+      ok: false,
+      code: 'merge_wrapper_merge_unconfirmed',
+      issue_id: issueId,
+      operation: input.operation,
+      command: commandVector,
+      lock,
+      stdout,
+      stderr,
+      message:
+        `The REST merge request did not end in a known outcome: ${restOutcome.reason}. ` +
+        `The PR may or may not have merged. Do not retry and do not run closeout. ` +
+        `The merge mutex was deliberately NOT released, so no other lane merges or ` +
+        `refreshes while this is unresolved. Read the PR's state on GitHub ` +
+        `(merged flag, merge commit, head SHA); once it is established, release the ` +
+        `mutex with 'pnpm ops:merge-lock release --issue ${issueId} --branch ${input.branch}'. ` +
+        `If the PR did merge, run closeout against the merge commit GitHub reports.`,
+      main_sync_stash: mainSyncStash,
+    };
+  }
+
   const release = releaseMergeLock(
     { issue_id: issueId, branch: input.branch, expected: lock.lock },
     { lockPath: options.lockPath, now: new Date(now.getTime() + 1) },
@@ -1039,6 +1356,7 @@ export function runMergeWrapper(
     stdout,
     stderr,
     main_sync_stash: mainSyncStash,
+    ...(restOutcome?.confirmed ? { merge_sha: restOutcome.merge_sha } : {}),
   };
 }
 
