@@ -1,0 +1,224 @@
+diff --git a/docs/06_status/proof/WORK-2026122509/diff-summary.md b/docs/06_status/proof/WORK-2026122509/diff-summary.md
+index ccfd0363..9195c3ed 100644
+--- a/docs/06_status/proof/WORK-2026122509/diff-summary.md
++++ b/docs/06_status/proof/WORK-2026122509/diff-summary.md
+@@ -1,12 +1,19 @@
+ # Diff summary: WORK-2026122509
+ 
+-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
+-> and why. Until then this file records nothing.
++Verified source commit: `33d70f49f482bbdc0e05dbd32f760a30a0c2383c`.
++
++Figures from `git diff --stat <merge base with main>...33d70f49f -- . ':!docs/06_status' ':!.ops'`: 3 files, 227 insertions, 23 deletions. Scope of this figure: code and tests only, without the lane records and this proof.
+ 
+ | File | Change |
+ |---|---|
++| `packages/db/src/runtime-repositories.ts` | An SGO price whose feed id is exactly that of one of the event's players now carries that player's id and name, with or without an alias. A player alias that holds only `participant_id` is used when it names one of the event's players. An id that also has a team or other non-player alias, and a price from another provider, resolve as before. One more column is read from `provider_entity_aliases`. |
++| `packages/db/src/provider-offer-readers.test.ts` | Two new tests over a whole event read: six player cases, and seven team, other and foreign cases that must resolve as before, in both alias orders. |
++| `apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts` | The existing live test now also stores two player prices, one player with no alias and one whose alias has only `participant_id`, and saves a Track Only pick from each. |
++
++No migration, data change, provider call, deploy or member post.
+ 
+ ## SHA Binding
+ 
+ Merge SHA: pending merge
+-PR: pending
++Verified source commit: 33d70f49f482bbdc0e05dbd32f760a30a0c2383c
++PR: https://github.com/griff843/Unit-Talk-v2/pull/2052
+diff --git a/docs/06_status/proof/WORK-2026122509/evidence.json b/docs/06_status/proof/WORK-2026122509/evidence.json
+new file mode 100644
+index 00000000..8e3c7a41
+--- /dev/null
++++ b/docs/06_status/proof/WORK-2026122509/evidence.json
+@@ -0,0 +1,93 @@
++{
++  "schema_version": 2,
++  "issue_id": "WORK-2026122509",
++  "tier": "T1",
++  "lane_type": "runtime",
++  "proof_profile": "app-runtime",
++  "status": "ready_for_review",
++  "pr_number": 2052,
++  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2052",
++  "sha_binding": {
++    "merge_sha": null,
++    "verified_source_sha": "33d70f49f482bbdc0e05dbd32f760a30a0c2383c",
++    "evidence_commit_sha": "set-by-ci",
++    "current_pr_head_sha": "set-by-ci",
++    "ci_sentinels": {
++      "evidence_commit_sha": "set-by-ci",
++      "current_pr_head_sha": "set-by-ci"
++    },
++    "sha_type": "merge_sha"
++  },
++  "source_sha256": {
++    ".ops/work/WORK-2026122509.md": "8434df45a8202dc790ee1f28b82f602b04bb3d8b2ab74995d2185c364dce601e",
++    "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts": "91a2227cdcab2afe5ea1d6a89132606098be2c7be3942db5ceb1b79ca5c5a964",
++    "packages/db/src/provider-offer-readers.test.ts": "2fa42bc8050cc8a630031fb1629070734171c07ebd4e0809aca18c65256ee84d",
++    "packages/db/src/runtime-repositories.ts": "8327a6d446ab4c0a4f17d751569ff84a6d29e64d41b496ca9fe55b7c3174b526"
++  },
++  "static_proof": {
++    "status": "PASS_IN_PR_CI",
++    "head_sha": "33d70f49f482bbdc0e05dbd32f760a30a0c2383c",
++    "command": "pnpm verify",
++    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51880965008",
++    "note": "pr-static job 160399960628 and verify job 160402500952 passed. Not run in the cloud container end to end; see verification.md.",
++    "focused_tests": [
++      {
++        "suite": "packages/db/src/provider-offer-readers.test.ts",
++        "tests": 13,
++        "pass": 13,
++        "fail": 0,
++        "skipped": 0
++      }
++    ],
++    "type_check": "pass in CI",
++    "eslint": "pass"
++  },
++  "runtime_proof": {
++    "kind": "ci-ephemeral-db",
++    "claimed": true,
++    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51880965008",
++    "target": "the temporary loopback database on the GitHub runner; not staging or production",
++    "note": "No staging, production or provider run.",
++    "queries": [
++      {
++        "target": "CI disposable database, run 51880965008",
++        "query": "provider-offer-reader live suite: two player prices, one player with no alias and one whose alias has only participant_id, read through the repository, each saved as a Track Only pick that matches its stored price with no outbox row, on both databases"
++      },
++      {
++        "target": "CI disposable database, run 51880965008",
++        "query": "Fresh install + live suites (job 160399960971)"
++      },
++      {
++        "target": "CI disposable database, run 51880965008",
++        "query": "Upgrade from production schema + live suites (job 160399960999)"
++      }
++    ],
++    "row_counts": [
++      {
++        "target": "CI disposable database, run 51880965008",
++        "table": "gated baseline suites",
++        "filter": "fresh install",
++        "count": 38,
++        "status": "pass",
++        "source": "job 160399960971 log: PASS: all 38 gated baseline suites pass on the disposable database."
++      },
++      {
++        "target": "CI disposable database, run 51880965008",
++        "table": "gated baseline suites",
++        "filter": "upgrade from production schema",
++        "count": 38,
++        "status": "pass",
++        "source": "job 160399960999 log: PASS: all 38 gated baseline suites pass on the disposable database."
++      },
++      {
++        "target": "CI disposable database, run 51880965008",
++        "table": "provider-offer-reader live tests",
++        "filter": "each database",
++        "count": 4,
++        "status": "pass",
++        "source": "job logs: 4/4 on both"
++      }
++    ]
++  },
++  "generated_at": "2026-12-26T02:15:00Z"
++}
+diff --git a/docs/06_status/proof/WORK-2026122509/verification.md b/docs/06_status/proof/WORK-2026122509/verification.md
+index 33c1896f..76fc1437 100644
+--- a/docs/06_status/proof/WORK-2026122509/verification.md
++++ b/docs/06_status/proof/WORK-2026122509/verification.md
+@@ -1,28 +1,84 @@
+ # PROOF: WORK-2026122509
+ 
+ MERGE_SHA: pending merge
+-
+-> Scaffolded by `ops:lane-start`. Nothing below has been run. Record each command
+-> actually executed and its real result before review. `post-merge-lane-close.yml`
+-> binds the merge SHA; never write one here by hand.
++ASSERTIONS: 8
++EVIDENCE: docs/06_status/proof/WORK-2026122509/verification.md, docs/06_status/proof/WORK-2026122509/diff-summary.md, docs/06_status/proof/WORK-2026122509/evidence.json
+ 
+ Issue: WORK-2026122509
+ Tier: T1
+-result: not_run
++result: pass
++Verified source commit: 33d70f49f482bbdc0e05dbd32f760a30a0c2383c
++Hosted staging: NOT RUN by this PR. The staging proof runs on main after the merge.
++Production: NOT CHANGED by this proof. Nothing was deployed.
++
++## Summary
++
++Every live player price reached Smart Form without its player, because the reader took the player only from an alias's `player_id` or `team_id`, and production aliases hold only `participant_id`. The form hides such prices once a player is selected. A price now names the event's own player with that exact feed id.
+ 
+ ## ASSERTIONS:
+ 
+-- [ ] (state each behavior this lane proves, and the test that proves it)
++Unit tests are in `packages/db/src/provider-offer-readers.test.ts`. The live test is in the provider-offer-reader live suite.
++
++- [x] **AC1** A player price carries the id and name of the event's own player with that exact feed id, with no alias, and with an alias that points elsewhere. Test: "a player price names the event player the form selects, whatever the alias holds".
++- [x] **AC2** A player alias with only `participant_id` is used when it names one of the event's players, and not when it names someone else. Same test.
++- [x] **AC3** An id that also has a team or other non-player alias, and a price from another provider, resolve as before. Test: "team, other and foreign ids resolve as before, whatever player shares them". This test also passes on main's code.
++- [x] **AC4** A price with no exact match keeps no player. First test, the last two cases.
++- [x] **AC5** Team prices are unchanged. Second test, and the spread case in the live test.
++- [x] **AC6, real database** On both disposable CI databases, a player with no alias and one whose alias has only `participant_id` each get their own price. Each saved Track Only pick matches its stored price, and nothing is queued for delivery. Live suite, 4 of 4 on each.
++- [x] **Breaks** Each deliberate break fails a test. See the table under EVIDENCE.
++- [ ] **After deploy:** a real player prop is saved in production and matches its stored price. Not shown yet, and not claimed.
+ 
+ ## EVIDENCE:
+ 
+-(paste measured output here, in fenced blocks)
++### Unit tests (cloud container, no database)
++
++Run on files identical to the verified source commit.
++
++```text
++packages/db/src/provider-offer-readers.test.ts      # tests 13   # pass 13   # fail 0
++npx eslint <the changed .ts files>                  rc=0
++npx tsc --noEmit -p packages/db, -p apps/api        no errors
++```
++
++### Deliberate breaks (same 13 tests)
++
++```text
++no match on the event's players                     # pass 12  # fail 1
++alias participant_id ignored                        # pass 12  # fail 1
++match prices from any provider                      # pass 12  # fail 1
++ignore team and other aliases on the same id        # pass 12  # fail 1
++accept an alias that names anyone                   # pass 11  # fail 2
++main's reader with these tests                      # pass 12  # fail 1
++```
++
++### PR CI on 33d70f49f (run 51880965008)
++
++```text
++pr-static (job 160399960628):                                                  success
++verify (job 160402500952):                                                     success
++Fresh install + live suites (job 160399960971):                                success, provider-offer-reader 4/4, PASS: all 38 gated baseline suites pass on the disposable database.
++Upgrade from production schema + live suites (job 160399960999):               success, provider-offer-reader 4/4, PASS: all 38 gated baseline suites pass on the disposable database.
++Cancellation-recovery drill (job 160399961231):                                success
++Upgrade leg catches a breaking migration (mutation) (job 160399961024):        success
++```
++
++### Independent replay (reported by Codex, not run by this lane)
++
++Codex reported this at 2026-12-26 02:06Z for this commit. With archived April prices, a test login and an isolated Postgres, Smart Form in Chromium matched the player and saved a Track Only prop at the quoted line, book and odds. The result was HTTP 201, one validated pick and no outbox rows.
+ 
+ ## Verification
+ 
+-(record every verification command run on the final code commit, with its real result)
++Command: pnpm verify. It passed in this PR's CI on Linux on 33d70f49f482bbdc0e05dbd32f760a30a0c2383c (run 51880965008, job 160402500952), together with all four disposable-database jobs. `npx tsx scripts/ci/r-level-check.ts --base origin/main`: Verdict: PASS.
++
++## Work order record
++
++The acceptance lines on alias-only players were corrected after the lane started, when a review found that the first version also changed team prices. The lane's sync record still holds the earlier wording (contract hash ff56f3a1). Only the Codex executor reads that record, and this lane does not use it. The current wording is in `.ops/work/WORK-2026122509.md`, and this proof is written against it.
++
++## Runtime Verification
++
++Runtime evidence is the CI disposable-database jobs on 33d70f49f482bbdc0e05dbd32f760a30a0c2383c, which use the real repository through PostgREST. Neither staging nor production was changed, and no service was deployed or restarted.
+ 
+ ## Merge SHA Binding
+ 
+ Merge SHA: pending merge
+-PR: pending
++PR: https://github.com/griff843/Unit-Talk-v2/pull/2052
