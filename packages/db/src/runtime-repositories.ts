@@ -8655,16 +8655,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           .filter((value): value is string => Boolean(value)),
       ),
     );
-    const { data: entityAliases, error: entityAliasesError } =
-      await this.fromUntyped('provider_entity_aliases')
-        .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
-        .in('provider_entity_key', providerParticipantIds);
-    if (entityAliasesError) {
-      throw new Error(
-        `Failed to load entity aliases: ${entityAliasesError.message}`,
-      );
+    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
+    const entityAliasRows: ProviderEntityAliasRow[] = [];
+    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
+      const { data: entityAliases, error: entityAliasesError } =
+        await this.fromUntyped('provider_entity_aliases')
+          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
+          .in('provider_entity_key', chunk);
+      if (entityAliasesError) {
+        throw new Error(
+          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
+        );
+      }
+      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
     }
-    const entityAliasRows = (entityAliases ?? []) as ProviderEntityAliasRow[];
 
     const bookAliasKeys = Array.from(
       new Set(
@@ -8935,6 +8939,7 @@ export function expandTeamSideOffers(
 const CURRENT_OFFER_PAGE_LIMIT = 1000;
 /** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
 const CURRENT_OFFER_MAX_PAGES = 10;
+const CURRENT_OFFER_ALIAS_CHUNK = 100;
 
 /**
  * Every current offer of one event, a page at a time. Pages follow the primary key,

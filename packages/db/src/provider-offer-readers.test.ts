@@ -17,6 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { urlListBytes } from './closing-price.js';
 import {
   DatabaseExecutionQualityRepository,
   DatabaseProviderOfferRepository,
@@ -425,18 +426,25 @@ function eventBrowseClient(tables: Record<string, Array<Record<string, unknown>>
   return {
     from(table: string) {
       let rows = tables[table] ?? [];
+      let refused: { message: string } | null = null;
       const keep = (test: (row: Record<string, unknown>) => boolean) => ((rows = rows.filter(test)), builder);
       const builder: Record<string, unknown> = {
         select: () => builder,
         order: () => builder,
         limit: () => builder,
         eq: (column: string, value: unknown) => keep((row) => row[column] === value),
-        in: (column: string, values: unknown[]) => keep((row) => values.includes(row[column])),
+        in: (column: string, values: unknown[]) => {
+          // A gateway refuses a URL past about 8 KB.
+          if (values.reduce<number>((sum, value) => sum + urlListBytes(String(value)), 0) > 8000) {
+            refused = { message: `${table}: request URL too long` };
+          }
+          return keep((row) => values.includes(row[column]));
+        },
         is: (column: string, value: unknown) => keep((row) => (row[column] ?? null) === value),
         not: (column: string, _op: string, value: unknown) => keep((row) => (row[column] ?? null) !== value),
         gt: (column: string, value: unknown) => keep((row) => String(row[column]) > String(value)),
         maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
-        then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null }),
+        then: (resolve: (value: unknown) => unknown) => resolve(refused ? { data: null, error: refused } : { data: rows, error: null }),
       };
       return builder;
     },
@@ -535,4 +543,22 @@ test('WORK-2026122509: team, other and foreign ids resolve as before, whatever p
       FOREIGN: [null, null],
     });
   }
+});
+
+test('WORK-2026122507: an event with more feed ids than one URL holds still names every player', async () => {
+  const ids = Array.from({ length: 1052 }, (_, i) => `CROWD_PLAYER_${String(i).padStart(4, '0')}_NBA`);
+  const seen = await browsedParticipants({
+    participants: [
+      ['p-first', 'FIRST', 'First', 'player'],
+      ['p-last', 'LAST', 'Last', 'player'],
+    ],
+    prices: ids,
+    aliases: [
+      [ids[0]!, { participant_id: 'p-first' }],
+      [ids.at(-1)!, { participant_id: 'p-last' }],
+    ],
+  });
+  assert.equal(Object.keys(seen).length, ids.length);
+  assert.deepEqual(seen[ids[0]!], ['p-first', 'First']);
+  assert.deepEqual(seen[ids.at(-1)!], ['p-last', 'Last']);
 });
