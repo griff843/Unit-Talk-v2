@@ -1,0 +1,78 @@
+diff --git a/packages/db/src/provider-offer-readers.test.ts b/packages/db/src/provider-offer-readers.test.ts
+index 24243426..38839b9c 100644
+--- a/packages/db/src/provider-offer-readers.test.ts
++++ b/packages/db/src/provider-offer-readers.test.ts
+@@ -454,3 +454,47 @@ test('WORK-2026122509: a player price names the event player the form selects, w
+     UNKNOWN_1_NBA: [null, null],
+   });
+ });
++
++test('WORK-2026122509: a team alias resolves as before, even when a player on the event has the same feed id', async () => {
++  const now = new Date().toISOString();
++  const member = (id: string, feedId: string, name: string, type: 'team' | 'player') => ({
++    id, external_id: feedId, display_name: name, participant_type: type, sport: 'NBA', metadata: {},
++  });
++  const price = (feedId: string) => ({
++    ...row(`price-${feedId}`, 'draftkings', feedId, -110, -110, now), provider_event_id: 'evt', provider_market_key: 'points-home-game-ou',
++  });
++  const teamAlias = (feedId: string, ids: Record<string, string>) => ({
++    provider: 'sgo', entity_kind: 'team', provider_entity_key: feedId, participant_id: null, player_id: null, team_id: null, ...ids,
++  });
++  const client = eventBrowseClient({
++    events: [{ id: 'event-1', event_name: 'A vs. B', event_date: '2026-12-25', status: 'scheduled', sport_id: 'NBA', external_id: 'evt', metadata: {} }],
++    event_participants: [
++      { event_id: 'event-1', participant_id: 'team-a', role: 'home' },
++      { event_id: 'event-1', participant_id: 'team-b', role: 'away' },
++      { event_id: 'event-1', participant_id: 'p-same-id', role: 'competitor' },
++    ],
++    participants: [
++      member('team-a', 'A', 'Team A', 'team'),
++      member('team-b', 'B', 'Team B', 'team'),
++      member('p-same-id', 'SHARED', 'Same Id', 'player'),
++    ],
++    provider_offer_current: ['A', 'B', 'SHARED'].map(price),
++    provider_entity_aliases: [
++      teamAlias('A', { participant_id: 'team-a' }),
++      teamAlias('B', { participant_id: 'team-b', team_id: 'team-b' }),
++      teamAlias('SHARED', { participant_id: 'team-a' }),
++    ],
++  });
++  const repository = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as DatabaseReferenceDataRepository;
++
++  const browse = await repository.getEventBrowse('event-1');
++  assert.ok(browse);
++  const seen = Object.fromEntries(
++    browse.offers.map((offer) => [offer.providerParticipantId, [offer.participantId, offer.participantName]]),
++  );
++  assert.deepEqual(seen, {
++    A: [null, null],
++    B: ['team-b', 'Team B'],
++    SHARED: [null, null],
++  });
++});
+diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
+index 2cf0d46f..01b6027a 100644
+--- a/packages/db/src/runtime-repositories.ts
++++ b/packages/db/src/runtime-repositories.ts
+@@ -8782,13 +8782,18 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
+       // WORK-2026122509: the event's own player comes first, matched by exact feed id. It is
+       // the id the form selects and the API validates. Most players have no alias, and the
+-      // aliases production has carry only participant_id.
++      // aliases production has carry only participant_id. A team alias resolves as it always has:
++      // no roster match overrides it, and its participant_id is not read.
++      const eventPlayerId =
++        providerParticipantId && entityAlias?.entity_kind !== 'team'
++          ? playerIdsByFeedId.get(providerParticipantId)
++          : null;
+       const participantId =
+         offer.teamSideParticipantId ??
+-        (providerParticipantId ? playerIdsByFeedId.get(providerParticipantId) : null) ??
++        eventPlayerId ??
+         entityAlias?.player_id ??
+         entityAlias?.team_id ??
+-        entityAlias?.participant_id ??
++        (entityAlias?.entity_kind === 'player' ? entityAlias.participant_id : null) ??
+         null;
+       const key = [
+         sportsbookId ?? providerKey,
