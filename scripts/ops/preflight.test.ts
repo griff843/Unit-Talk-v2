@@ -27,6 +27,8 @@ import {
   isTerminalLinearState,
   isContainmentPlaceholderSupabaseUrl,
   parseAheadBehind,
+  readCurrentRepository,
+  repositoryFromRemoteUrl,
   resolveVerdict,
   isLaneRegistryPath,
   isRepoOwnedWorkId,
@@ -1891,4 +1893,127 @@ test('WORK-2026121995: prose naming a field is not a second declaration', async 
   assert.equal((await tryRepoBaseline(example)).result.cacheHit, true);
   const duplicate = example + '  Lane type: runtime\n';
   assert.equal((await tryRepoBaseline(duplicate)).result.cacheHit, false);
+});
+
+// WORK-2026122207: cloud preflight lost PRA14/PRA15/PRA17 because `gh repo view`
+// is GraphQL, which cloud sessions refuse. The repository now comes from origin.
+test('WORK-2026122207: repositoryFromRemoteUrl accepts only github.com owner/name remotes', () => {
+  for (const url of [
+    'https://github.com/griff843/Unit-Talk-v2',
+    'https://github.com/griff843/Unit-Talk-v2.git',
+    'https://github.com/griff843/Unit-Talk-v2/',
+    'git@github.com:griff843/Unit-Talk-v2.git',
+    'ssh://git@github.com/griff843/Unit-Talk-v2.git',
+    '  https://github.com/griff843/Unit-Talk-v2.git\n',
+  ]) {
+    assert.equal(repositoryFromRemoteUrl(url), 'griff843/Unit-Talk-v2', url);
+  }
+  for (const url of [
+    '',
+    'https://gitlab.com/griff843/Unit-Talk-v2.git',
+    'https://github.com.evil.example/griff843/Unit-Talk-v2',
+    'https://github.com/griff843',
+    'https://github.com/griff843/Unit-Talk-v2/pulls',
+    'http://127.0.0.1:8080/git/griff843/Unit-Talk-v2',
+    '/srv/mirror/Unit-Talk-v2.git',
+  ]) {
+    assert.equal(repositoryFromRemoteUrl(url), null, url);
+  }
+});
+
+test('WORK-2026122207: a cloud checkout whose gh refuses GraphQL still resolves the repository', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-repo-'));
+  try {
+    const run = (cmd: string, args: string[], env?: NodeJS.ProcessEnv) =>
+      spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', env: env ?? process.env });
+    assert.equal(run('git', ['init', '-q', '-b', 'main']).status, 0);
+    assert.equal(run('git', ['remote', 'add', 'origin', 'https://github.com/griff843/Unit-Talk-v2.git']).status, 0);
+    // A gh that refuses GraphQL exactly as the cloud proxy does.
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      '#!/bin/sh\necho "$*" >> "$(dirname "$0")/calls"\necho "HTTP 403: GitHub GraphQL is not available" >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
+    const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` };
+    const readOrigin = () => {
+      const result = run('git', ['remote', 'get-url', 'origin']);
+      return result.status === 0 ? result.stdout : null;
+    };
+    const viewRepository = () => {
+      const result = run('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], env);
+      return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
+    };
+    if (process.platform !== 'win32') {
+      // Before: the GraphQL-only lookup resolves nothing, so PRA14/15/17 fail.
+      assert.equal(viewRepository(), null);
+    }
+    // After: origin answers first. The real canonical lookup runs against the same fake
+    // gh, which answers REST and refuses GraphQL; every call is recorded.
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      '#!/bin/sh\necho "$*" >> "$(dirname "$0")/calls"\n' +
+        'if [ "$1" = "api" ] && [ "$2" = "repos/griff843/Unit-Talk-v2" ]; then echo griff843/Unit-Talk-v2; exit 0; fi\n' +
+        'echo "HTTP 403: GitHub GraphQL is not available" >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
+    fs.rmSync(path.join(bin, 'calls'), { force: true });
+    if (process.platform !== 'win32') {
+      const savedPath = process.env.PATH;
+      process.env.PATH = env.PATH;
+      try {
+        assert.equal(readCurrentRepository(readOrigin, viewRepository), 'griff843/Unit-Talk-v2');
+      } finally {
+        process.env.PATH = savedPath;
+      }
+      const calls = fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim().split('\n');
+      assert.deepEqual(calls, ['api repos/griff843/Unit-Talk-v2 --jq .full_name'], 'one REST call, no GraphQL');
+      assert.ok(calls.every((call) => !/^repo view|graphql/u.test(call)));
+    }
+    // A REST error leaves the origin's spelling.
+    assert.equal(readCurrentRepository(readOrigin, viewRepository, () => null), 'griff843/Unit-Talk-v2');
+    // A non-GitHub origin still falls back to gh, and fails closed when gh refuses.
+    assert.equal(run('git', ['remote', 'set-url', 'origin', 'https://example.com/mirror.git']).status, 0);
+    let fallbackCalls = 0;
+    assert.equal(
+      readCurrentRepository(
+        readOrigin,
+        () => {
+          fallbackCalls += 1;
+          return null;
+        },
+        () => {
+          throw new Error('a non-GitHub origin is never canonicalized');
+        },
+      ),
+      null,
+    );
+    assert.equal(fallbackCalls, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026122207: the origin repository is canonicalized for PRA15, and fails closed when it cannot be', () => {
+  const origin = () => 'https://github.com/griff843/unit-talk-v2.git';
+  const noGraphQl = () => {
+    throw new Error('gh repo view is not called for a github.com origin');
+  };
+  // GitHub's canonical full_name replaces the origin's spelling, so PRA15's exact
+  // comparison with the REST PR's repo.full_name still matches.
+  const asked: string[] = [];
+  assert.equal(
+    readCurrentRepository(origin, noGraphQl, (repository) => {
+      asked.push(repository);
+      return 'griff843/Unit-Talk-v2';
+    }),
+    'griff843/Unit-Talk-v2',
+  );
+  assert.deepEqual(asked, ['griff843/unit-talk-v2']);
+  // No canonical answer: the origin's spelling stays, and PRA15 refuses a case mismatch.
+  assert.equal(readCurrentRepository(origin, noGraphQl, () => null), 'griff843/unit-talk-v2');
+  // A different repository (rename redirect, wrong answer) is never adopted.
+  assert.equal(readCurrentRepository(origin, noGraphQl, () => 'someone-else/Unit-Talk-v2'), 'griff843/unit-talk-v2');
+  assert.equal(readCurrentRepository(origin, noGraphQl, () => 'griff843/Unit-Talk-v3'), 'griff843/unit-talk-v2');
 });

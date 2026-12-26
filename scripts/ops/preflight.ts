@@ -946,13 +946,48 @@ function runExistingBranchReadmissionChecks(input: {
   };
 }
 
-function readCurrentRepository(): string | null {
-  const result = spawnSync('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    stdio: 'pipe',
-  });
-  return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
+/**
+ * WORK-2026122207: the owner/name of a github.com remote URL (https, ssh or
+ * scp form), or null for anything else. Read from the local origin so the PR
+ * lookup needs no GraphQL: `gh repo view` is GraphQL, which cloud sessions
+ * refuse, while the lookup itself is REST.
+ */
+export function repositoryFromRemoteUrl(url: string): string | null {
+  const match = url
+    .trim()
+    .match(/^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/u);
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
+export function readCurrentRepository(
+  readOrigin: () => string | null = () => {
+    const result = git(['remote', 'get-url', 'origin']);
+    return result.ok ? result.stdout : null;
+  },
+  viewRepository: () => string | null = () => {
+    const result = spawnSync('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+    return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
+  },
+  canonicalRepository: (repository: string) => string | null = (repository) => {
+    // REST, so cloud sessions can use it. GitHub matches owner/name case-insensitively
+    // and returns the canonical full_name that PRA15 compares exactly.
+    const result = spawnSync('gh', ['api', `repos/${repository}`, '--jq', '.full_name'], {
+      cwd: ROOT, encoding: 'utf8', stdio: 'pipe',
+    });
+    return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
+  },
+): string | null {
+  const origin = readOrigin();
+  const fromOrigin = origin ? repositoryFromRemoteUrl(origin) : null;
+  if (!fromOrigin) return viewRepository();
+  // Canonical name when GitHub resolves it. Otherwise the origin's spelling, which
+  // PRA15 still compares exactly, so a case difference refuses rather than admits.
+  const canonical = canonicalRepository(fromOrigin);
+  return canonical && canonical.toLowerCase() === fromOrigin.toLowerCase() ? canonical : fromOrigin;
 }
 
 function readOpenPullRequests(repository: string, branch: string): OpenPullRequest[] {
