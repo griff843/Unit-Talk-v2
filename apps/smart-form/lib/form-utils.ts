@@ -1,6 +1,7 @@
 import type { CatalogData } from './catalog';
 import type { EventOffersState } from './api-client';
 export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
+import { exactPlayerStat } from './offer-market';
 import { editedQuoteFields, type OfferQuote } from './offer-quote';
 import type { BetFormValues } from './form-schema';
 import { resolveGoodDownTo } from './good-down-to';
@@ -126,6 +127,8 @@ export function inferStatTypeFromMarketTypeId(
   marketTypeId: string | null | undefined,
   marketDisplayName?: string | null,
 ): string | undefined {
+  const exact = exactPlayerStat(marketTypeId);
+  if (exact) return exact;
   const marketKey = marketTypeId?.toLowerCase() ?? marketDisplayName?.toLowerCase() ?? '';
   if (
     marketKey.includes('points + assists') ||

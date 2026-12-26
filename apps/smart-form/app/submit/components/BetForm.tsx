@@ -1299,7 +1299,13 @@ export function BetForm({
       ...inferredStatTypes.filter((statType) => !availableStatTypes.includes(statType)),
     ];
   }, [availableStatTypes, eventBrowse, selectedMarketType, selectedOfferParticipantId]);
-  const offerStatus = buildOfferStatus(eventBrowse, filteredOffers.length);
+  // Before a market is chosen, no offer matches one, which says nothing about the book.
+  const offerStatus = buildOfferStatus(
+    eventBrowse,
+    selectedMarketType || !selectedCatalogSportsbook
+      ? filteredOffers.length
+      : eventBrowse?.offers.filter((offer) => offerMatchesSelectedSportsbook(offer, selectedSportsbookValue)).length,
+  );
   const offersStateNotice = describeOffersState(eventBrowse?.offersState);
   const latestOfferSnapshotAt = getLatestOfferSnapshotAt(eventBrowse);
   const isLatestOfferSnapshotStale = isOfferSnapshotStale(latestOfferSnapshotAt);
