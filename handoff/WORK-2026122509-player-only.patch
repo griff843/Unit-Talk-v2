@@ -1,0 +1,191 @@
+diff --git a/.ops/work/WORK-2026122509.md b/.ops/work/WORK-2026122509.md
+index 294608d6..6ff80fd8 100644
+--- a/.ops/work/WORK-2026122509.md
++++ b/.ops/work/WORK-2026122509.md
+@@ -11,7 +11,8 @@ Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a delivery.
+ 
+ ## Acceptance Criteria
+ - A player price carries the id and name of the event's own player with that exact feed id, with or without an alias.
+-- An alias with only `participant_id` is used for a player who is not on the event's roster.
++- An alias with only `participant_id` is used when it is a player alias and names one of the event's players.
++- An id that also has a team or other non-player alias, and a price from another provider, resolve as before.
+ - A price with no exact match keeps no player. Nothing is matched by name.
+ - Team prices are unchanged.
+ - On a real database, a player with no alias and one whose alias has only `participant_id` each get their own price, and each saved Track Only pick matches its stored price with nothing queued for delivery.
+diff --git a/packages/db/src/provider-offer-readers.test.ts b/packages/db/src/provider-offer-readers.test.ts
+index 24243426..8ccc2ce0 100644
+--- a/packages/db/src/provider-offer-readers.test.ts
++++ b/packages/db/src/provider-offer-readers.test.ts
+@@ -415,42 +415,96 @@ function eventBrowseClient(tables: Record<string, Array<Record<string, unknown>>
+   } as unknown as UnitTalkSupabaseClient;
+ }
+ 
+-test('WORK-2026122509: a player price names the event player the form selects, whatever the alias holds', async () => {
++type AliasIds = { kind?: string; participant_id?: string; player_id?: string; team_id?: string };
++
++/** Reads one event through the repository; returns `[participantId, participantName]` per price's feed id. */
++async function browsedParticipants(input: {
++  participants: Array<[id: string, feedId: string, name: string, type: 'team' | 'player']>;
++  prices: Array<string | [feedId: string, provider: string]>;
++  aliases: Array<[feedId: string, ids: AliasIds]>;
++}) {
+   const now = new Date().toISOString();
+-  const player = (id: string, feedId: string, name: string) => ({
+-    id, external_id: feedId, display_name: name, participant_type: 'player', sport: 'NBA', metadata: {},
+-  });
+-  const price = (feedId: string) => ({ ...row(`price-${feedId}`, 'draftkings', feedId, -110, -110, now), provider_event_id: 'evt' });
+-  const alias = (feedId: string, ids: Record<string, string>) => ({
+-    provider: 'sgo', entity_kind: 'player', provider_entity_key: feedId, participant_id: null, player_id: null, team_id: null, ...ids,
+-  });
+   const client = eventBrowseClient({
+     events: [{ id: 'event-1', event_name: 'A vs. B', event_date: '2026-12-25', status: 'scheduled', sport_id: 'NBA', external_id: 'evt', metadata: {} }],
+-    event_participants: ['p-none', 'p-shape', 'p-other'].map((id) => ({ event_id: 'event-1', participant_id: id, role: 'competitor' })),
+-    participants: [
+-      player('p-none', 'NO_ALIAS_1_NBA', 'No Alias'),
+-      player('p-shape', 'PARTICIPANT_ONLY_1_NBA', 'Participant Only'),
+-      player('p-other', 'OTHER_ID_1_NBA', 'Other Id'),
+-    ],
+-    provider_offer_current: ['NO_ALIAS_1_NBA', 'PARTICIPANT_ONLY_1_NBA', 'OTHER_ID_1_NBA', 'NOT_ON_EVENT_1_NBA', 'UNKNOWN_1_NBA'].map(price),
+-    provider_entity_aliases: [
+-      alias('PARTICIPANT_ONLY_1_NBA', { participant_id: 'p-shape' }),
+-      alias('OTHER_ID_1_NBA', { participant_id: 'p-other', player_id: 'players-table-id' }),
+-      alias('NOT_ON_EVENT_1_NBA', { participant_id: 'p-elsewhere' }),
+-    ],
++    event_participants: input.participants.map(([id]) => ({ event_id: 'event-1', participant_id: id, role: 'competitor' })),
++    participants: input.participants.map(([id, feedId, name, type]) => ({
++      id, external_id: feedId, display_name: name, participant_type: type, sport: 'NBA', metadata: {},
++    })),
++    provider_offer_current: input.prices.map((price) => {
++      const [feedId, provider] = typeof price === 'string' ? [price, 'sgo'] : price;
++      return { ...row(`${provider}-${feedId}`, 'draftkings', feedId, -110, -110, now), provider_key: provider, provider_event_id: 'evt' };
++    }),
++    provider_entity_aliases: input.aliases.map(([feedId, { kind, ...ids }]) => ({
++      provider: 'sgo', entity_kind: kind ?? 'player', provider_entity_key: feedId, participant_id: null, player_id: null, team_id: null, ...ids,
++    })),
+   });
+   const repository = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as DatabaseReferenceDataRepository;
+-
+   const browse = await repository.getEventBrowse('event-1');
+   assert.ok(browse);
+-  const seen = Object.fromEntries(
++  return Object.fromEntries(
+     browse.offers.map((offer) => [offer.providerParticipantId, [offer.participantId, offer.participantName]]),
+   );
++}
++
++test('WORK-2026122509: a player price names the event player the form selects, whatever the alias holds', async () => {
++  const seen = await browsedParticipants({
++    participants: [
++      ['p-none', 'NO_ALIAS', 'No Alias', 'player'],
++      ['p-shape', 'PARTICIPANT_ONLY', 'Participant Only', 'player'],
++      ['p-other', 'OTHER_ID', 'Other Id', 'player'],
++      ['p-renamed', 'OLD_FEED_ID', 'Renamed', 'player'],
++    ],
++    prices: ['NO_ALIAS', 'PARTICIPANT_ONLY', 'OTHER_ID', 'NEW_FEED_ID', 'NOT_ON_EVENT', 'UNKNOWN'],
++    aliases: [
++      ['PARTICIPANT_ONLY', { participant_id: 'p-shape' }],
++      ['OTHER_ID', { participant_id: 'p-other', player_id: 'players-table-id' }],
++      ['NEW_FEED_ID', { participant_id: 'p-renamed' }],
++      ['NOT_ON_EVENT', { participant_id: 'p-elsewhere' }],
++    ],
++  });
+   assert.deepEqual(seen, {
+-    NO_ALIAS_1_NBA: ['p-none', 'No Alias'],
+-    PARTICIPANT_ONLY_1_NBA: ['p-shape', 'Participant Only'],
+-    OTHER_ID_1_NBA: ['p-other', 'Other Id'],
+-    NOT_ON_EVENT_1_NBA: ['p-elsewhere', null],
+-    UNKNOWN_1_NBA: [null, null],
++    NO_ALIAS: ['p-none', 'No Alias'],
++    PARTICIPANT_ONLY: ['p-shape', 'Participant Only'],
++    OTHER_ID: ['p-other', 'Other Id'],
++    NEW_FEED_ID: ['p-renamed', 'Renamed'],
++    NOT_ON_EVENT: [null, null],
++    UNKNOWN: [null, null],
+   });
+ });
++
++test('WORK-2026122509: team, other and foreign ids resolve as before, whatever player shares them', async () => {
++  const both: Array<[string, AliasIds]> = [
++    ['BOTH', { participant_id: 'p-both' }],
++    ['BOTH', { kind: 'team', participant_id: 'team-a' }],
++  ];
++  // The alias query sets no row order, so one id with two aliases is checked in both.
++  for (const pair of [both, [...both].reverse()]) {
++    const seen = await browsedParticipants({
++      participants: [
++        ['team-a', 'A', 'Team A', 'team'],
++        ['team-b', 'B', 'Team B', 'team'],
++        ['p-shared', 'SHARED', 'Shared', 'player'],
++        ['p-both', 'BOTH', 'Both', 'player'],
++        ['p-foreign', 'FOREIGN', 'Foreign', 'player'],
++      ],
++      prices: ['A', 'B', 'SHARED', 'BOTH', 'NO_KIND', 'PLAYER_NAMES_TEAM', ['FOREIGN', 'odds-api']],
++      aliases: [
++        ['A', { kind: 'team', participant_id: 'team-a' }],
++        ['B', { kind: 'team', participant_id: 'team-b', team_id: 'team-b' }],
++        ['SHARED', { kind: 'team', participant_id: 'team-a' }],
++        ['NO_KIND', { kind: 'participant', participant_id: 'team-a' }],
++        ['PLAYER_NAMES_TEAM', { participant_id: 'team-a' }],
++        ...pair,
++      ],
++    });
++    assert.deepEqual(seen, {
++      A: [null, null],
++      B: ['team-b', 'Team B'],
++      SHARED: [null, null],
++      BOTH: [null, null],
++      NO_KIND: [null, null],
++      PLAYER_NAMES_TEAM: [null, null],
++      FOREIGN: [null, null],
++    });
++  }
++});
+diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
+index 2cf0d46f..e91e46fe 100644
+--- a/packages/db/src/runtime-repositories.ts
++++ b/packages/db/src/runtime-repositories.ts
+@@ -8744,6 +8744,14 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+         row,
+       ]),
+     );
++    const nonPlayerAliasKeys = new Set(
++      entityAliasRows
++        .filter((row) => row.entity_kind !== 'player')
++        .map((row) => `${row.provider}:${row.provider_entity_key}`),
++    );
++    const eventPlayerIds = new Set(
++      participants.filter((row) => row.participantType === 'player').map((row) => row.participantId),
++    );
+     const bookAliasMap = new Map<string, string | null>(
+       bookAliasRows.map((row) => [
+         `${row.provider}:${row.provider_book_key}`,
+@@ -8780,15 +8788,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+       const sportsbookId =
+         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
+         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
+-      // WORK-2026122509: the event's own player comes first, matched by exact feed id. It is
+-      // the id the form selects and the API validates. Most players have no alias, and the
+-      // aliases production has carry only participant_id.
++      // WORK-2026122509: most players have no alias, and the aliases production has carry only
++      // participant_id. So a price first takes the event's own player with that exact feed id,
++      // which is the id the form selects and the API validates. Feed ids are SGO's, so only an
++      // SGO price is matched, and an id that is also a team's or anything else's is not.
++      const feedPlayerId =
++        provider === 'sgo' && providerParticipantId && !nonPlayerAliasKeys.has(`${provider}:${providerParticipantId}`)
++          ? providerParticipantId
++          : null;
++      const aliasPlayerId =
++        feedPlayerId && entityAlias?.participant_id && eventPlayerIds.has(entityAlias.participant_id)
++          ? entityAlias.participant_id
++          : null;
+       const participantId =
+         offer.teamSideParticipantId ??
+-        (providerParticipantId ? playerIdsByFeedId.get(providerParticipantId) : null) ??
++        (feedPlayerId ? playerIdsByFeedId.get(feedPlayerId) : null) ??
+         entityAlias?.player_id ??
+         entityAlias?.team_id ??
+-        entityAlias?.participant_id ??
++        aliasPlayerId ??
+         null;
+       const key = [
+         sportsbookId ?? providerKey,
