@@ -13,7 +13,7 @@ import {
 /** Policy section 7: more than this many roster changes in one league needs an operator. */
 export const BULK_TRANSFER_LIMIT = 10;
 
-export type ChangeKind = 'new-player' | 'transfer' | 'first-link' | 'detail-fill';
+export type ChangeKind = 'new-player' | 'transfer' | 'first-link' | 'link-fix' | 'detail-fill';
 
 export interface PlannedChange {
   kind: ChangeKind;
@@ -268,7 +268,9 @@ export function planReferenceCatalog(
           note(player.playerID, existing.display_name, `the provider says "${player.displayName}"; the stored name stays`),
         );
       }
-      const stored = teamLink(existing);
+      // The collector used to save SGO's own team id, so that link names the same team.
+      const link = teamLink(existing);
+      const stored = link && !teamByExternalId.has(link) ? (CATALOG_TEAM_BY_SGO_ID[link] ?? link) : link;
       const lastObserved = catalogBlock(existing)?.observed_at;
       if (typeof lastObserved === 'string' && Date.parse(lastObserved) > Date.parse(snapshot.observedAt)) {
         findings.conflicts.push(
@@ -287,7 +289,9 @@ export function planReferenceCatalog(
       if (stored === observed) {
         row.linksConfirmed += 1;
         const filled = fillDetails(existing, player);
-        if (filled) {
+        if (link !== stored) {
+          leagueChanges.push(changeFor('link-fix', existing, sport, link, { ...filled, team_external_id: observed }));
+        } else if (filled) {
           leagueChanges.push(changeFor('detail-fill', existing, sport, stored, filled));
         }
         continue;

@@ -228,6 +228,27 @@ test("SGO's Clippers id links players to our Clippers, and a similar unknown id 
   assert.deepEqual(plan.findings.noProviderTeam.map((entry) => entry.key), ['NO_TEAM_1_NBA']);
 });
 
+test("a player saved under SGO's Clippers id is relinked, not counted as a transfer", () => {
+  const ours = 'LOS_ANGELES_CLIPPERS_NBA';
+  const baseline = baselineOf([
+    ...nbaTeams(), team('NBA', ours, 'Clippers'),
+    player('NBA', 'STAYED_1_NBA', 'Stayed', 'LA_CLIPPERS_NBA'), player('NBA', 'LEFT_1_NBA', 'Left', 'LA_CLIPPERS_NBA'),
+  ]);
+  const snapshot = snapshotOf(
+    [...NBA, sgoTeam('LA_CLIPPERS_NBA', 'LA Clippers')],
+    [sgoPlayer('STAYED_1_NBA', 'Stayed', 'LA_CLIPPERS_NBA'), sgoPlayer('LEFT_1_NBA', 'Left', HAWKS)],
+  );
+  const plan = planReferenceCatalog(baseline, snapshot);
+  const by = new Map(plan.changes.map((change) => [change.input.externalId, change]));
+  assert.equal(by.get('STAYED_1_NBA')?.kind, 'link-fix');
+  assert.equal(by.get('STAYED_1_NBA')?.input.metadata.team_external_id, ours);
+  assert.equal('reference_catalog' in (by.get('STAYED_1_NBA')?.input.metadata ?? {}), false, 'no earlier team is invented');
+  assert.equal(by.get('LEFT_1_NBA')?.kind, 'transfer');
+  const block = by.get('LEFT_1_NBA')?.input.metadata.reference_catalog as { previous_teams: Array<{ team_external_id: string }> };
+  assert.deepEqual(block.previous_teams.map((entry) => entry.team_external_id), [ours]);
+  assert.equal(planReferenceCatalog(projectPlan(baseline, plan), snapshot).changes.length, 0);
+});
+
 test('more than ten transfers in a league are held until approved', () => {
   const movers = Array.from({ length: BULK_TRANSFER_LIMIT + 1 }, (_, i) =>
     player('NBA', `P_${i}_1_NBA`, `P ${i}`, HAWKS),

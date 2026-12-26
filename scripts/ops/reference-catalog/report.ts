@@ -29,6 +29,7 @@ export function renderReport(plan: CatalogPlan, secondRunChanges: number): strin
     `- New players: ${count('new-player')}`,
     `- Transfers planned: ${count('transfer')}`,
     `- First team links: ${count('first-link')}`,
+    `- Team links corrected (same team, SGO's id): ${count('link-fix')}`,
     `- Position or jersey number filled: ${count('detail-fill')}`,
     `- Proof fixtures excluded and kept: ${plan.proofFixturesExcluded}`,
     `- Unreadable provider rows: ${plan.unreadableProviderRows}`,
@@ -49,7 +50,7 @@ export function renderReport(plan: CatalogPlan, secondRunChanges: number): strin
     lines.push(
       '## Changes by team',
       '',
-      '| Sport | Team | New | First link | Moves in | Moves out | Details filled |',
+      '| Sport | Team | New | Linked | Moves in | Moves out | Details filled |',
       '|---|---|---:|---:|---:|---:|---:|',
       ...teams.map((row) => `| ${row.sport} | ${row.team} | ${row.created} | ${row.linked} | ${row.movedIn} | ${row.movedOut} | ${row.filled} |`),
       '',
@@ -80,7 +81,7 @@ function changesByTeam(plan: CatalogPlan) {
   for (const change of plan.changes) {
     const team = change.input.metadata.team_external_id ?? change.before?.teamExternalId;
     if (change.kind === 'new-player') add(change.sport, team, 'created');
-    else if (change.kind === 'first-link') add(change.sport, team, 'linked');
+    else if (change.kind === 'first-link' || change.kind === 'link-fix') add(change.sport, team, 'linked');
     else if (change.kind === 'detail-fill') add(change.sport, team, 'filled');
     else {
       add(change.sport, team, 'movedIn');
