@@ -10,7 +10,7 @@
  *     non-vacuity control — that the pre-fix single `.limit(10000)` query is in
  *     fact clipped by this server.
  *   - fetchCurrentEventOffers (provider_offer_current): proves the explicit
- *     fresh / stale / empty / truncated states, and maps each through the
+ *     fresh / stale / empty / multi-page states, and maps each through the
  *     smart-form `describeOffersState` that renders the user-visible label.
  *
  * All rows are run-owned fixtures (event ids prefixed with this run's
@@ -46,7 +46,7 @@ const skip = !fixtureRun
   : false;
 
 const HISTORY_ROWS = 1250; // > 1000 PostgREST max_rows
-const TRUNCATED_CURRENT_ROWS = 1050; // > 1000 so the clip is real, not coincidental
+const MULTI_PAGE_CURRENT_ROWS = 1050; // > 1000, so one page cannot hold them (WORK-2026122507)
 const INSERT_CHUNK = 250;
 
 test(
@@ -65,7 +65,7 @@ test(
 
     const historyEvent = `${namespace}-hist`;
     const currentEvents = {
-      truncated: `${namespace}-cur-trunc`,
+      multiPage: `${namespace}-cur-trunc`,
       fresh: `${namespace}-cur-fresh`,
       stale: `${namespace}-cur-stale`,
       empty: `${namespace}-cur-empty`,
@@ -186,8 +186,8 @@ test(
         created_at: snapshotAt,
       });
       const currentFixtures = [
-        ...Array.from({ length: TRUNCATED_CURRENT_ROWS }, (_, i) =>
-          currentRow(currentEvents.truncated, `trunc:${i}`, observedFresh, `work0705-market-${i}`)),
+        ...Array.from({ length: MULTI_PAGE_CURRENT_ROWS }, (_, i) =>
+          currentRow(currentEvents.multiPage, `trunc:${i}`, observedFresh, `work0705-market-${i}`)),
         ...Array.from({ length: 3 }, (_, i) =>
           currentRow(currentEvents.fresh, `fresh:${i}`, observedFresh, `work0705-market-${i}`)),
         ...Array.from({ length: 3 }, (_, i) =>
@@ -200,11 +200,12 @@ test(
         assert.equal(inserted.error, null, `current insert failed: ${inserted.error?.message}`);
       }
 
-      const truncated = await fetchCurrentEventOffers(client, currentEvents.truncated, recentSince);
-      assert.equal(truncated.state.status, 'fresh');
-      assert.equal(truncated.state.truncated, true);
-      assert.ok(truncated.rows.length < TRUNCATED_CURRENT_ROWS, 'the read really was clipped by the row cap');
-      assert.match(describeOffersState(truncated.state)?.label ?? '', /^Partial offers/);
+      const multiPage = await fetchCurrentEventOffers(client, currentEvents.multiPage, recentSince);
+      assert.equal(multiPage.state.status, 'fresh');
+      assert.equal(multiPage.state.truncated, false);
+      assert.equal(multiPage.rows.length, MULTI_PAGE_CURRENT_ROWS, 'every page of the event is returned');
+      assert.equal(new Set(multiPage.rows.map((row) => row.identity_key)).size, MULTI_PAGE_CURRENT_ROWS);
+      assert.equal(describeOffersState(multiPage.state), null);
 
       const fresh = await fetchCurrentEventOffers(client, currentEvents.fresh, recentSince);
       assert.equal(fresh.state.status, 'fresh');
@@ -235,7 +236,7 @@ test(
             cappedReads: [1000, 1001, 1100],
           },
           current: {
-            truncated: { fixtureRows: TRUNCATED_CURRENT_ROWS, returned: truncated.rows.length, state: truncated.state.status, flag: true },
+            multiPage: { fixtureRows: MULTI_PAGE_CURRENT_ROWS, returned: multiPage.rows.length, state: multiPage.state.status, flag: false },
             fresh: { returned: fresh.rows.length, state: fresh.state.status },
             stale: { returned: stale.rows.length, state: stale.state.status },
             empty: { returned: empty.rows.length, state: empty.state.status },
@@ -610,7 +611,33 @@ test(
         price(spreadKey, -3.5, -110, -110, secondSnapshot),
         ...players.map((player) => price(playerKey, player.line, -115, -105, secondSnapshot, player.feedId)),
       ]);
+      // WORK-2026122507: a busy game. These prices share the players' snapshot and sort ahead
+      // of them, so both players' prices are past the first page.
+      const crowd = Array.from({ length: MULTI_PAGE_CURRENT_ROWS }, (_, i) =>
+        price(playerKey, 9.5, -110, -110, secondSnapshot, `${run}-crowd-${String(i).padStart(4, '0')}`));
+      for (let offset = 0; offset < crowd.length; offset += INSERT_CHUNK) {
+        await repositories.providerOffers.upsertBatch(crowd.slice(offset, offset + INSERT_CHUNK));
+      }
+      const firstPage = await client
+        .from('provider_offer_current')
+        .select('provider_participant_id, snapshot_at')
+        .eq('provider_event_id', externalId)
+        .not('provider_participant_id', 'is', null)
+        .order('identity_key', { ascending: true })
+        .limit(1000);
+      assert.equal(firstPage.error, null);
+      assert.ok((firstPage.data?.length ?? 0) > 0 && (firstPage.data?.length ?? 0) <= 1000);
+      assert.equal(new Set(firstPage.data?.map((row) => Date.parse(row.snapshot_at))).size, 1, 'the page is one snapshot');
+      const onFirstPage = new Set(firstPage.data?.map((row) => row.provider_participant_id));
+      for (const player of players) {
+        assert.equal(onFirstPage.has(player.feedId), false, `${player.displayName} must be past the first page`);
+      }
       const second = await browse();
+      assert.equal(second.offersState?.truncated, false);
+      assert.equal(
+        second.offers.filter((offer) => offer.providerParticipantId !== null).length,
+        MULTI_PAGE_CURRENT_ROWS + players.length,
+      );
       const recheck = quotes.recheckOffer(firstTotal, 'over', second.offers);
       assert.equal(recheck.kind, 'moved');
       assert.deepEqual([recheck.offer.line, recheck.offer.overOdds], [225.5, -105]);
@@ -734,7 +761,7 @@ test(
         assert.equal(outbox.data?.length, 0, 'a Track Only pick queues no delivery');
         proven.push({ pickId, market: pick.market, player: player?.displayName ?? null, ...expected, snapshotAt: stored.snapshotAt });
       }
-      t.diagnostic(JSON.stringify({ run, proven }));
+      t.diagnostic(JSON.stringify({ run, playerPrices: MULTI_PAGE_CURRENT_ROWS + players.length, proven }));
     } finally {
       // Picks stay, like every other live proof. Everything a capper could browse is removed.
       const cleanup = [
