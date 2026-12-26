@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122410
 
-MERGE_SHA: pending merge
+MERGE_SHA: f5023d158d921aa2d9a892ace8a012a1dd7742e3
 ASSERTIONS: 7
 EVIDENCE: docs/06_status/proof/WORK-2026122410/verification.md, docs/06_status/proof/WORK-2026122410/diff-summary.md, docs/06_status/proof/WORK-2026122410/evidence.json
 
@@ -82,5 +82,5 @@ Runtime evidence is the CI disposable-database jobs on 29556ead5acf4391b16d3e963
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `f5023d158d921aa2d9a892ace8a012a1dd7742e3`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2050
