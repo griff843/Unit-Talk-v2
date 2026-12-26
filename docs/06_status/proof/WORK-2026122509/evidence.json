@@ -1,0 +1,93 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122509",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 2052,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2052",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "33d70f49f482bbdc0e05dbd32f760a30a0c2383c",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    ".ops/work/WORK-2026122509.md": "8434df45a8202dc790ee1f28b82f602b04bb3d8b2ab74995d2185c364dce601e",
+    "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts": "91a2227cdcab2afe5ea1d6a89132606098be2c7be3942db5ceb1b79ca5c5a964",
+    "packages/db/src/provider-offer-readers.test.ts": "2fa42bc8050cc8a630031fb1629070734171c07ebd4e0809aca18c65256ee84d",
+    "packages/db/src/runtime-repositories.ts": "8327a6d446ab4c0a4f17d751569ff84a6d29e64d41b496ca9fe55b7c3174b526"
+  },
+  "static_proof": {
+    "status": "PASS_IN_PR_CI",
+    "head_sha": "33d70f49f482bbdc0e05dbd32f760a30a0c2383c",
+    "command": "pnpm verify",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51880965008",
+    "note": "pr-static job 160399960628 and verify job 160402500952 passed. Not run in the cloud container end to end; see verification.md.",
+    "focused_tests": [
+      {
+        "suite": "packages/db/src/provider-offer-readers.test.ts",
+        "tests": 13,
+        "pass": 13,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "type_check": "pass in CI",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51880965008",
+    "target": "the temporary loopback database on the GitHub runner; not staging or production",
+    "note": "No staging, production or provider run.",
+    "queries": [
+      {
+        "target": "CI disposable database, run 51880965008",
+        "query": "provider-offer-reader live suite: two player prices, one player with no alias and one whose alias has only participant_id, read through the repository, each saved as a Track Only pick that matches its stored price with no outbox row, on both databases"
+      },
+      {
+        "target": "CI disposable database, run 51880965008",
+        "query": "Fresh install + live suites (job 160399960971)"
+      },
+      {
+        "target": "CI disposable database, run 51880965008",
+        "query": "Upgrade from production schema + live suites (job 160399960999)"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI disposable database, run 51880965008",
+        "table": "gated baseline suites",
+        "filter": "fresh install",
+        "count": 38,
+        "status": "pass",
+        "source": "job 160399960971 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "CI disposable database, run 51880965008",
+        "table": "gated baseline suites",
+        "filter": "upgrade from production schema",
+        "count": 38,
+        "status": "pass",
+        "source": "job 160399960999 log: PASS: all 38 gated baseline suites pass on the disposable database."
+      },
+      {
+        "target": "CI disposable database, run 51880965008",
+        "table": "provider-offer-reader live tests",
+        "filter": "each database",
+        "count": 4,
+        "status": "pass",
+        "source": "job logs: 4/4 on both"
+      }
+    ]
+  },
+  "generated_at": "2026-12-26T02:15:00Z"
+}
