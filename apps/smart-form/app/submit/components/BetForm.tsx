@@ -63,6 +63,7 @@ import {
   isMoneylineMarketType,
   isSpreadMarketType,
   isTotalMarketType,
+  getMarketTypeFamily,
 } from '@/lib/market-types';
 import { Button } from '@/components/ui/button';
 import {
@@ -983,6 +984,8 @@ export function BetForm({
       capperConviction: undefined,
       units: 1.0,
       odds: undefined,
+      goodDownToLine: undefined,
+      goodDownToOdds: undefined,
       line: undefined,
       gameDate: easternDateIso(new Date()),
       trackOnly: true,
@@ -995,6 +998,17 @@ export function BetForm({
   const selectionRequestRef = useRef(0);
   const selectedMatchupRef = useRef(selectedMatchupId);
   selectedMatchupRef.current = selectedMatchupId;
+
+  // A limit belongs to one pick. It never carries over to another game, market or side.
+  const limitScope = JSON.stringify([
+    watchedValues.sport, watchedValues.gameDate, watchedValues.marketType, watchedValues.eventName,
+    watchedValues.team, watchedValues.playerName, watchedValues.statType, watchedValues.direction,
+  ]);
+  useEffect(() => {
+    form.setValue('goodDownToLine', undefined);
+    form.setValue('goodDownToOdds', undefined);
+    form.clearErrors(['goodDownToLine', 'goodDownToOdds']);
+  }, [limitScope, form]);
 
   const legSummaries = useMemo(() => summarizeSlip(slipLegs), [slipLegs]);
   // Why a multi-leg slip cannot be submitted today, or null when it can. Held
@@ -2486,6 +2500,8 @@ export function BetForm({
               gameDate: easternDateIso(new Date()),
               units: 1.0,
               odds: undefined,
+              goodDownToLine: undefined,
+              goodDownToOdds: undefined,
               line: undefined,
               direction: undefined,
               capper: effectiveCapper?.capperId,
@@ -4636,6 +4652,62 @@ export function BetForm({
                       </FormItem>
                     )}
                   />
+
+                  {selectedMarketType ? (
+                    <fieldset className="space-y-3 rounded-xl border border-border bg-background/60 p-4 md:col-span-2">
+                      <legend className="px-1 text-sm font-semibold text-foreground">Good down to (optional)</legend>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {getMarketTypeFamily(selectedMarketType) === 'moneyline'
+                          ? 'The worst odds you would still take.'
+                          : 'The worst number you would still take. If you fill in only one box, the other comes from your pick.'}
+                      </p>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {getMarketTypeFamily(selectedMarketType) !== 'moneyline' ? (
+                          <FormField
+                            control={form.control}
+                            name="goodDownToLine"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Worst number</FormLabel>
+                                <FormControl>
+                                  <SignedNumberInput
+                                    placeholder={lineInputExample(selectedSport, getMarketTypeFamily(selectedMarketType), watchedValues.statType)}
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value ?? ''}
+                                    onValueChange={field.onChange}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        ) : null}
+                        <FormField
+                          control={form.control}
+                          name="goodDownToOdds"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Worst price</FormLabel>
+                              <FormControl>
+                                <SignedNumberInput
+                                  integerOnly
+                                  placeholder="e.g. -120"
+                                  name={field.name}
+                                  ref={field.ref}
+                                  onBlur={field.onBlur}
+                                  value={typeof field.value === 'number' && field.value > 0 ? `+${field.value}` : (field.value ?? '')}
+                                  onValueChange={field.onChange}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                    </fieldset>
+                  ) : null}
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-3">

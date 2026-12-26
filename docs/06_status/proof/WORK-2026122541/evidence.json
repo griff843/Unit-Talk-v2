@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122541",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2049,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2049",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "8c04793d371eb08f671ac6e1879b26cd5451cd2b",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha"
+  },
+  "generated_at": "2026-12-25T18:53:57.504661+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026122541.md": "2020711ce62a0f6d926990a8079b9717fd2d85a871192ce3958a3400c4281378",
+    "apps/smart-form/app/submit/components/BetForm.tsx": "bfc2d0cb161941c49a39930bedb9d979ae1887c142dbd99ce92c7f2e7b215e0d",
+    "apps/smart-form/app/submit/components/BetSlipPanel.tsx": "40667facb6fba73dd406d527e2e2b5e842f387e9370c17020cb1de9406c7068e",
+    "apps/smart-form/app/submit/components/SuccessReceipt.tsx": "db0aa389d78827630d8069c9b29d3ef2e2a99375b689c089830695beea5d4681",
+    "apps/smart-form/e2e/good-down-to.spec.ts": "a1144065dd12fee17bc0cb944544a4a8394cb4ad60d127214ae5c70f855d40f1",
+    "apps/smart-form/lib/bet-slip.ts": "3f25e7d6f84006af7283d9966b45f4415b68a4c230d5a20a369341ce415cd4c9",
+    "apps/smart-form/lib/form-schema.ts": "d05b011abb252c9d614fc40cb530fbb3c024bdc77eaf6b362d31520b921057ed",
+    "apps/smart-form/lib/form-utils.ts": "ec46d7bbbbdf055de3afaa9084aa72f3f59744ac94f164c10b69df658dba1e87",
+    "apps/smart-form/lib/good-down-to.ts": "f791f1c403870968ef78dd67f7bb49abae42e1d04a984f0890e3987b24544a61",
+    "apps/smart-form/package.json": "0635b807cde099ad7ca20c7cd5ec772da3ee39d4c04537be80fee7e8a965f7e1",
+    "apps/smart-form/test/good-down-to.test.ts": "5532640c4b7b553ee29b98116a9042dd38ad473545519f02ebd89bef9e113d02"
+  },
+  "static_proof": {
+    "command": "CI pr-static: pnpm verify static chain",
+    "head_sha": "8c04793d371eb08f671ac6e1879b26cd5451cd2b",
+    "ci_run": 51820583967,
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10763,
+      "pass": 10743,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "smart_form_unit": {
+    "head_sha": "8c04793d371eb08f671ac6e1879b26cd5451cd2b",
+    "tests": 268,
+    "pass": 268,
+    "fail": 0
+  },
+  "browser": {
+    "head_sha": "8c04793d371eb08f671ac6e1879b26cd5451cd2b",
+    "tests": 17,
+    "pass": 17,
+    "fail": 0,
+    "detail": "Four spec files, fixture data, local in-memory API; see verification.md."
+  },
+  "db_smoke": {
+    "command": "CI disposable database jobs",
+    "result": "PASS",
+    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
+  },
+  "summary": "Smart Form saves an optional worst line and odds with a pick, and refuses a limit easier than the pick."
+}

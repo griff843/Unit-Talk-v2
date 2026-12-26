@@ -1,0 +1,185 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122541
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122541
+  objective: WORK-2026122541 - A capper can say how far a pick is still good, and
+    it is saved with the pick
+  acceptance_criteria:
+    - 'Smart Form has an optional "Good down to" box: worst number and worst
+      price. A moneyline has only a price.'
+    - "The limit is saved as `metadata.goodDownTo` = `{ line, odds }`, in the
+      shape of `PickQuote` in #2044: the line is from the pick's own side, and
+      null for a moneyline."
+    - Left blank, nothing is saved. If one half is blank, it is the pick's own
+      number or price. No limit is ever calculated.
+    - A limit easier than the pick is refused with a reason. Price is compared
+      only when the number is the same.
+    - Changing the game, market, team, player, stat or side clears the limit.
+    - The slip and the receipt show what will be saved.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122541 - A capper can say how far a pick is still good, and it is
+      saved with the pick
+
+      Tier: T2 (proposed; preflight's mechanical floor decides)
+
+      Lane type: delivery-ui (`apps/smart-form`)
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy, a
+      Discord post or a provider request.
+
+
+      ## Authority
+
+      - Griff, 2026-12-25, Unit Talk project: "I definitely would start with
+      number one", choosing "Is it still good?" from the live-data shortlist.
+      This is the limit that WORK-2026122531 (#2044) lists as missing.
+
+      - That the capper sets the limit and that it is optional is the working
+      choice, not yet confirmed by Griff.
+
+
+      ## Not in scope
+
+      - A server check of `goodDownTo` in the API (runtime lane). The reader
+      must validate it before using it.
+
+      - Reading the limit in the price check, and any member-facing use.
+
+
+      ## Order
+
+      #2042 also edits `BetForm.tsx` and `form-utils.ts`. Only one Smart Form
+      lane runs at a time.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122541.md
+
+      - apps/smart-form/app/submit/components/BetForm.tsx
+
+      - apps/smart-form/app/submit/components/BetSlipPanel.tsx
+
+      - apps/smart-form/app/submit/components/SuccessReceipt.tsx
+
+      - apps/smart-form/lib/good-down-to.ts
+
+      - apps/smart-form/lib/form-schema.ts
+
+      - apps/smart-form/lib/form-utils.ts
+
+      - apps/smart-form/lib/bet-slip.ts
+
+      - apps/smart-form/test/good-down-to.test.ts
+
+      - apps/smart-form/e2e/good-down-to.spec.ts
+
+      - apps/smart-form/package.json
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122541.md
+    title: WORK-2026122541 - A capper can say how far a pick is still good, and it
+      is saved with the pick
+    description: >-
+      # WORK-2026122541 - A capper can say how far a pick is still good, and it
+      is saved with the pick
+
+
+      Tier: T2 (proposed; preflight's mechanical floor decides)
+
+      Lane type: delivery-ui (`apps/smart-form`)
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy, a
+      Discord post or a provider request.
+
+
+      ## Authority
+
+      - Griff, 2026-12-25, Unit Talk project: "I definitely would start with
+      number one", choosing "Is it still good?" from the live-data shortlist.
+      This is the limit that WORK-2026122531 (#2044) lists as missing.
+
+      - That the capper sets the limit and that it is optional is the working
+      choice, not yet confirmed by Griff.
+
+
+      ## Acceptance Criteria
+
+      - Smart Form has an optional "Good down to" box: worst number and worst
+      price. A moneyline has only a price.
+
+      - The limit is saved as `metadata.goodDownTo` = `{ line, odds }`, in the
+      shape of `PickQuote` in #2044: the line is from the pick's own side, and
+      null for a moneyline.
+
+      - Left blank, nothing is saved. If one half is blank, it is the pick's own
+      number or price. No limit is ever calculated.
+
+      - A limit easier than the pick is refused with a reason. Price is compared
+      only when the number is the same.
+
+      - Changing the game, market, team, player, stat or side clears the limit.
+
+      - The slip and the receipt show what will be saved.
+
+
+      ## Not in scope
+
+      - A server check of `goodDownTo` in the API (runtime lane). The reader
+      must validate it before using it.
+
+      - Reading the limit in the price check, and any member-facing use.
+
+
+      ## Order
+
+      #2042 also edits `BetForm.tsx` and `form-utils.ts`. Only one Smart Form
+      lane runs at a time.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122541.md
+
+      - apps/smart-form/app/submit/components/BetForm.tsx
+
+      - apps/smart-form/app/submit/components/BetSlipPanel.tsx
+
+      - apps/smart-form/app/submit/components/SuccessReceipt.tsx
+
+      - apps/smart-form/lib/good-down-to.ts
+
+      - apps/smart-form/lib/form-schema.ts
+
+      - apps/smart-form/lib/form-utils.ts
+
+      - apps/smart-form/lib/bet-slip.ts
+
+      - apps/smart-form/test/good-down-to.test.ts
+
+      - apps/smart-form/e2e/good-down-to.spec.ts
+
+      - apps/smart-form/package.json
+    captured_at: 2026-12-25T17:17:00.492Z
+    description_sha256: 4511b0f93513d9d1cb98bbb1e846d279cb0048459577b3360fd2adc93464eca1
+  contract_hash: 7e7ca5df92c9d3524f1f0f4a8123555976b10f1ffc047dc1febd1f13807dd962

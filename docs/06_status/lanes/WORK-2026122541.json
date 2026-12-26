@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122541",
+  "lane_type": "delivery-ui",
+  "executor": "claude",
+  "tier": "T2",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122541-good-down-to",
+  "branch": "claude/work-2026122541-good-down-to",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2049",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122541.md",
+    "apps/smart-form/app/submit/components/BetForm.tsx",
+    "apps/smart-form/app/submit/components/BetSlipPanel.tsx",
+    "apps/smart-form/app/submit/components/SuccessReceipt.tsx",
+    "apps/smart-form/e2e/good-down-to.spec.ts",
+    "apps/smart-form/lib/bet-slip.ts",
+    "apps/smart-form/lib/form-schema.ts",
+    "apps/smart-form/lib/form-utils.ts",
+    "apps/smart-form/lib/good-down-to.ts",
+    "apps/smart-form/package.json",
+    "apps/smart-form/test/good-down-to.test.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122541/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122541/evidence.json",
+    "docs/06_status/proof/WORK-2026122541/verification.md"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-25T17:17:00.477Z",
+  "heartbeat_at": "2026-12-25T17:17:01.725Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122541-good-down-to.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122541-good-down-to",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=delivery-ui; preserved_head=cc9b11fbebfd1e64c7f607ef7ebe33a14970cc45; open_pr=2049"
+}
