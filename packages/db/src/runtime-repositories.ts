@@ -8952,7 +8952,9 @@ async function readCurrentEventOfferPages(
 ): Promise<{ rows: CurrentOfferRow[]; truncated: boolean }> {
   const rows: CurrentOfferRow[] = [];
   let after: string | null = null;
-  for (let page = 0; page < CURRENT_OFFER_MAX_PAGES; page += 1) {
+  for (let page = 0; ; page += 1) {
+    // Past the last page, one more key tells a full read from a cut one.
+    const pastCeiling = page === CURRENT_OFFER_MAX_PAGES;
     let query = client
       .from('provider_offer_current')
       .select('*')
@@ -8964,18 +8966,18 @@ async function readCurrentEventOfferPages(
     if (after !== null) query = query.gt('identity_key', after);
     const { data, error } = await query
       .order('identity_key', { ascending: true })
-      .limit(CURRENT_OFFER_PAGE_LIMIT);
+      .limit(pastCeiling ? 1 : CURRENT_OFFER_PAGE_LIMIT);
     if (error) {
       throw new Error(`Failed to load ${kind} offers: ${error.message}`);
     }
     const received = data ?? [];
-    rows.push(...received);
     // Only an empty page is the end: a short one may just mean a server cap below our limit.
     const last = received.at(-1);
     if (!last) return { rows, truncated: false };
+    if (pastCeiling) return { rows, truncated: true };
+    rows.push(...received);
     after = last.identity_key;
   }
-  return { rows, truncated: true };
 }
 
 export async function fetchCurrentEventOffers(

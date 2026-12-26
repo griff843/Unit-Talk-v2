@@ -219,39 +219,48 @@ test('WORK-2026110705 proof 2b: listRecentOffers reads provider_offer_history an
   assert.equal(small.length, 1200);
 });
 
-/** `count` player prices for one event, each its own minute apart, stored in scrambled key order. */
-function bulkPlayerRows(count: number) {
+/** `count` prices of one kind for one event, each its own second apart, stored in scrambled key order. */
+function bulkRows(count: number, kind: 'player-prop' | 'game-level' = 'player-prop') {
   return Array.from({ length: count }, (_, i) => ({
     ...CURRENT_ROWS[0]!,
     identity_key: `bulk-${String((i * 7919) % count).padStart(6, '0')}`,
-    provider_participant_id: `P_${i}`,
+    provider_participant_id: kind === 'player-prop' ? `P_${i}` : null,
     snapshot_at: new Date(Date.parse('2026-06-30T00:00:00.000Z') + i * 1000).toISOString(),
   }));
 }
 
-test('WORK-2026122507: an event with more than one page of player prices is returned whole, newest first', async () => {
+test('WORK-2026122507: an event with more than one page of either kind is returned whole, newest first', async () => {
   // The last case is a server that returns fewer rows at a time than we ask for.
-  for (const [count, maxRows] of [[1000, 1000], [1042, 1000], [2500, 1000], [1042, 250]] as const) {
-    const read = await fetchCurrentEventOffers(
-      fakeClient({ provider_offer_current: bulkPlayerRows(count) }, undefined, maxRows).client,
-      EVENT,
-      FRESH_SINCE,
-    );
-    assert.equal(read.rows.length, count);
-    assert.equal(new Set(read.rows.map((r) => r.identity_key)).size, count, 'no repeated rows across pages');
-    assert.equal(read.state.truncated, false);
-    assert.equal(read.rows[0]!.snapshot_at, read.state.newestObservedAt);
+  for (const kind of ['player-prop', 'game-level'] as const) {
+    for (const [count, maxRows] of [[1000, 1000], [1042, 1000], [2500, 1000], [1042, 250]] as const) {
+      const read = await fetchCurrentEventOffers(
+        fakeClient({ provider_offer_current: bulkRows(count, kind) }, undefined, maxRows).client,
+        EVENT,
+        FRESH_SINCE,
+      );
+      assert.equal(read.rows.length, count);
+      assert.equal(new Set(read.rows.map((r) => r.identity_key)).size, count, 'no repeated rows across pages');
+      assert.equal(read.state.truncated, false);
+      const times = read.rows.map((r) => Date.parse(r.snapshot_at));
+      assert.deepEqual(times, [...times].sort((left, right) => right - left), `${kind}: newest first`);
+      assert.equal(read.rows[0]!.snapshot_at, read.state.newestObservedAt);
+    }
   }
 });
 
 test('WORK-2026110705 proof 5: a current-offer read that passes its page ceiling is flagged truncated, not presented as complete', async () => {
-  const truncated = await fetchCurrentEventOffers(
-    fakeClient({ provider_offer_current: bulkPlayerRows(10_001) }).client,
-    EVENT,
-    FRESH_SINCE,
-  );
-  assert.equal(truncated.state.truncated, true);
-  assert.equal(truncated.rows.length, 10_000);
+  for (const kind of ['player-prop', 'game-level'] as const) {
+    // Exactly ten full pages, or a part-filled tenth page, is still the whole event.
+    for (const [count, truncated] of [[9_001, false], [10_000, false], [10_001, true]] as const) {
+      const read = await fetchCurrentEventOffers(
+        fakeClient({ provider_offer_current: bulkRows(count, kind) }).client,
+        EVENT,
+        FRESH_SINCE,
+      );
+      assert.equal(read.state.truncated, truncated, `${kind}: ${count}`);
+      assert.equal(read.rows.length, Math.min(count, 10_000));
+    }
+  }
 
   const whole = await fetchCurrentEventOffers(
     fakeClient({ provider_offer_current: CURRENT_ROWS }).client,
