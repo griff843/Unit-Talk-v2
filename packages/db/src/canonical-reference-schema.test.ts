@@ -88,6 +88,7 @@ function harness(from: (table: string) => unknown): SearchHarness {
 function recordingBuilder(
   calls: Array<[string, unknown[]]>,
   rows: Array<Record<string, unknown>>,
+  maxRows = 1000,
 ): unknown {
   // PostgREST semantics are emulated for exactly one predicate: the
   // `metadata->>proofIssue IS NULL` proof-fixture exclusion. Recording the call
@@ -108,9 +109,22 @@ function recordingBuilder(
     'in',
     'is',
     'limit',
+    'gt',
+    'range',
   ]) {
     builder[method] = (...args: unknown[]) => {
       calls.push([method, args]);
+      if (method === 'order' && args[0] === 'id') {
+        current = [...current].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+      }
+      if (method === 'gt') {
+        const [column, after] = args as [string, string];
+        current = current.filter((row) => String(row[column]) > after);
+      }
+      if (method === 'range') {
+        const [from, to] = args as [number, number];
+        current = current.slice(from, Math.min(to + 1, from + maxRows));
+      }
       if (
         method === 'is' &&
         args[0] === 'metadata->>proofIssue' &&
@@ -141,7 +155,8 @@ test('searchTeams reads participants scoped by sport and answers with participan
 
   const results = await repository.searchTeams('NBA', 'knick', 10);
 
-  assert.deepEqual(tables, ['participants']);
+  // Read until a page comes back empty, so more than once.
+  assert.deepEqual([...new Set(tables)], ['participants']);
   assert.deepEqual(results, [
     {
       participantId: 'participant-knicks',
@@ -1969,4 +1984,60 @@ test('WORK-2026122402: a row that never stops changing is reported, never overwr
   );
   await assert.rejects(table.repository.updateMetadata('p1', { headshot_url: 'h' }), /kept changing/);
   assert.equal(table.state.writes, 0);
+});
+
+// PostgREST caps one response at max_rows (1000 on Supabase). Shared staging holds more
+// than 1000 NBA team rows, and an unpaged read dropped the rest.
+const TEAMS_PAST_ONE_PAGE = Array.from({ length: 1500 }, (_, i) => ({
+  id: `t-${String(i).padStart(4, '0')}`,
+  display_name: i === 1200 ? 'Late Club' : `Leftover ${i}`,
+  external_id: `CLUB_${i}`,
+  sport: 'NBA',
+  metadata: {},
+}));
+
+/** The id each page after the first starts from: a position, never a row count. */
+const pageStarts = (calls: Array<[string, unknown[]]>) => {
+  assert.ok(calls.filter(([method]) => method === 'range').every(([, args]) => args[0] === 0));
+  return calls.filter(([method]) => method === 'gt').map(([, args]) => args);
+};
+
+/** The search and the catalog over the teams above, on a server that returns at most `maxRows` rows at a time. */
+function teamReads(calls: Array<[string, unknown[]]>, maxRows: number) {
+  return harness((table) => {
+    if (table === 'participants') return recordingBuilder(calls, TEAMS_PAST_ONE_PAGE, maxRows);
+    return recordingBuilder([], table === 'sports' ? [{ id: 'NBA', display_name: 'NBA' }] : []);
+  }) as SearchHarness & Pick<DatabaseReferenceDataRepository, 'getCatalog'>;
+}
+
+// 400 is a server cap below our own page size: every page comes back short, and none of them is the last.
+for (const [maxRows, starts] of [
+  [1000, ['t-0999', 't-1499']],
+  [400, ['t-0399', 't-0799', 't-1199', 't-1499']],
+] as const) {
+  const expected = starts.map((id) => ['id', id]);
+
+  test(`WORK-2026122410: searchTeams finds a team past the first page when the server returns ${maxRows} rows at a time`, async () => {
+    const calls: Array<[string, unknown[]]> = [];
+    const results = (await teamReads(calls, maxRows).searchTeams('NBA', 'late club', 25)) as Array<{ participantId: string }>;
+    assert.deepEqual(results.map((row) => row.participantId), ['t-1200']);
+    assert.deepEqual(pageStarts(calls), expected);
+  });
+
+  test(`WORK-2026122410: the catalog lists every team when the server returns ${maxRows} rows at a time`, async () => {
+    const calls: Array<[string, unknown[]]> = [];
+    const { sports } = await teamReads(calls, maxRows).getCatalog();
+    assert.deepEqual(sports.map((sport) => sport.teams), [TEAMS_PAST_ONE_PAGE.map((team) => team.display_name)]);
+    assert.deepEqual(pageStarts(calls), expected);
+  });
+}
+
+test('WORK-2026122410: a page that does not move past the last team is an error, not an endless read', async () => {
+  const calls: Array<[string, unknown[]]> = [];
+  const stuck = () => {
+    const builder = recordingBuilder(calls, TEAMS_PAST_ONE_PAGE) as Record<string, unknown>;
+    builder['gt'] = () => builder; // the server ignores where to start
+    return builder;
+  };
+  await assert.rejects(harness(stuck).searchTeams('NBA', 'late club', 25), /did not move past team t-0999/);
 });
