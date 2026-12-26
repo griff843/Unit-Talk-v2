@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122508-clippers-team-id",
   "branch": "claude/work-2026122508-clippers-team-id",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "af56d0637de258ecfca0a317b240e0de03477835",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2053",
   "files_changed": [],
   "file_scope_lock": [
@@ -20,14 +20,22 @@
     "docs/06_status/proof/WORK-2026122508/evidence.json",
     "docs/06_status/proof/WORK-2026122508/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-26T03:55:47.348Z",
-  "heartbeat_at": "2026-12-26T03:56:20.487Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-26T13:33:55.066Z",
+  "closed_at": "2026-12-26T13:33:55.066Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122508-clippers-team-id.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-26T13:33:53.285Z",
+      "verdict": "pass",
+      "merge_sha": "af56d0637de258ecfca0a317b240e0de03477835",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
