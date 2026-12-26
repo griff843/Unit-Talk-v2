@@ -1,0 +1,47 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122511",
+  "lane_type": "runtime",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122511-team-closing-price",
+  "branch": "claude/work-2026122511-team-closing-price",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122511.md",
+    "apps/api/src/clv-service.test.ts",
+    "apps/api/src/clv-service.ts",
+    "apps/api/src/grading-service.test.ts",
+    "apps/api/src/grading-service.ts",
+    "apps/api/src/settlement-service.ts",
+    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts",
+    "scripts/ops/track-only/sgo-journey-proof.ts",
+    "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122511/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122511/evidence.json",
+    "docs/06_status/proof/WORK-2026122511/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-26T22:15:44.305Z",
+  "heartbeat_at": "2026-12-26T22:15:44.305Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122511-team-closing-price.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122511-team-closing-price",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=runtime; preserved_head=7c7596394785275078619136d397e5e354fb7c3e; open_pr=2057"
+}
