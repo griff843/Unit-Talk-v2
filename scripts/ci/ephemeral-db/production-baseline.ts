@@ -84,13 +84,13 @@ async function main(): Promise<void> {
     `${api}/repos/${repo}/actions/workflows/${DEPLOY_WORKFLOW}/runs?status=success&per_page=30`, token);
   // Every listed run is inspected: an older run re-run later can hold the newest promotion,
   // so no early stop on the first success. filter=latest is the run's latest attempt.
-  const promote = new Map<number, PromoteJob | null>();
-  for (const run of runs) {
+  // Read together: one at a time took about 20 seconds of every upgrade leg. Any failed read rejects.
+  const promote = new Map(await Promise.all(runs.map(async (run): Promise<[number, PromoteJob | null]> => {
     const { jobs } = await gh<{ jobs: Array<{ name: string; conclusion: string | null; completed_at: string | null }> }>(
       `${api}/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, token);
     const job = jobs.find((j) => j.name === PROMOTE_JOB);
-    promote.set(run.id, job ? { conclusion: job.conclusion, completed_at: job.completed_at } : null);
-  }
+    return [run.id, job ? { conclusion: job.conclusion, completed_at: job.completed_at } : null];
+  })));
   const baseline = selectProductionBaseline(runs, (id) => promote.get(id) ?? null);
   if (!baseline) throw new Error(`no successful "${PROMOTE_JOB}" run of ${DEPLOY_WORKFLOW} found (fail-closed)`);
   console.log(`production baseline: ${baseline.sha} from deploy run ${baseline.run_id} (promoted ${baseline.promoted_at}, run created ${baseline.run_created_at})`);

@@ -20,6 +20,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { assertStagingTarget } from './assert-staging-target.js';
+import { shardCommands } from './static-shard.mjs';
 import {
   DEFAULT_DRAIN_MARGIN_MS,
   matchFixtureSignature,
@@ -1331,8 +1332,11 @@ type StaticJob = {
   'continue-on-error'?: boolean;
 };
 const staticWorkflow = () => (parseYaml(CI_YML) as {
-  jobs: { 'pr-static': StaticJob; verify: StaticJob };
+  jobs: Record<'pr-static' | 'pr-static-apps' | 'pr-static-ops' | 'verify', StaticJob>;
 }).jobs;
+// WORK-2026122307: on pull requests `verify:static` runs in three parts, one per job.
+const partJobs = { apps: 'pr-static-apps', ops: 'pr-static-ops' } as const;
+const partOutputs = [...['run_id', 'attempt', 'sha'].map(id => [id, 'identity.outputs.' + id] as const), ['tests', 'tests.outcome'] as const];
 const setupIds = ['pnpm', 'node', 'install', 'local_env'];
 const staticCommands = {
   db_client_boundary: 'pnpm ci:db-client-boundary',
@@ -1390,10 +1394,28 @@ function checkStaticWorkflow(jobs: ReturnType<typeof staticWorkflow>) {
   for (const step of inline) {
     const { if: condition, ...body } = step;
     assert.equal(condition, workIds.includes(step.id!) ? "github.event_name == 'push'" : undefined);
-    assert.deepEqual(body, pr.steps.find(s => s.id === step.id), step.name);
+    // The one planned difference: main runs `verify:static` whole, a pull request in parts.
+    const expected = { ...pr.steps.find(s => s.id === step.id)! };
+    if (step.id === 'verify') expected.run = staticCommands.verify;
+    assert.deepEqual(body, expected, step.name);
   }
   for (const [id, command] of Object.entries(staticCommands)) {
-    assert.equal(pr.steps.find(s => s.id === id)?.run, command);
+    assert.equal(pr.steps.find(s => s.id === id)?.run, id === 'verify' ? 'node scripts/ci/static-shard.mjs checks' : command);
+  }
+  for (const [part, name] of Object.entries(partJobs)) {
+    const job = jobs[name];
+    const { outputs, steps, ...rest } = job;
+    assert.deepEqual(rest, { if: "github.event_name == 'pull_request'", 'runs-on': 'ubuntu-latest', permissions: { contents: 'read' } }, name);
+    assert.deepEqual(steps.slice(0, -1), pr.steps.slice(0, 2 + setupIds.length), name);
+    const { name: _label, ...work } = steps.at(-1)!;
+    assert.deepEqual(work, { id: 'tests', run: 'node scripts/ci/static-shard.mjs ' + part }, name);
+    assert.deepEqual(outputs, Object.fromEntries(partOutputs.map(([id, source]) => [id, '${{ steps.' + source + ' }}'])), name);
+    assert.ok(gate.needs?.includes(name), name);
+    const prefix = part.toUpperCase() + '_';
+    assert.equal(check.env?.[prefix + 'RESULT'], '${{ needs.' + name + '.result }}');
+    for (const [id] of partOutputs) {
+      assert.equal(check.env?.[prefix + id.toUpperCase()], '${{ needs.' + name + '.outputs.' + id + ' }}', name + ' ' + id);
+    }
   }
 }
 
@@ -1402,7 +1424,7 @@ test('PR static checks start independently, match main and feed the required gat
 });
 
 test('mutations cannot detach, skip, privilege or silently change static checks', () => {
-  const mutations: Array<[string, (pr: StaticJob, gate: StaticJob) => void]> = [
+  const mutations: Array<[string, (pr: StaticJob, gate: StaticJob, jobs: ReturnType<typeof staticWorkflow>) => void]> = [
     ['remove dependency', (_, gate) => { gate.needs = ['staging-db-proof', 'ephemeral-db-proof']; }],
     ['remove always', (_, gate) => { delete gate.if; }],
     ['serialize PR', pr => { pr.needs = ['ephemeral-db-proof']; }],
@@ -1422,10 +1444,24 @@ test('mutations cannot detach, skip, privilege or silently change static checks'
     mutations.push(['remove push ' + id, (_, gate) => { gate.steps = gate.steps.filter(s => s.id !== id); }]);
     mutations.push(['skip push ' + id, (_, gate) => { gate.steps.find(s => s.id === id)!.if = 'false'; }]);
   }
+  for (const [part, job] of Object.entries(partJobs)) {
+    mutations.push(
+      [job + ' dependency', (_, gate) => { gate.needs = gate.needs!.filter(n => n !== job); }],
+      [job + ' wrong part', (_, __, jobs) => { jobs[job].steps.at(-1)!.run = 'node scripts/ci/static-shard.mjs checks'; }],
+      [job + ' optional', (_, __, jobs) => { jobs[job].steps.at(-1)!['continue-on-error'] = true; }],
+      [job + ' on push', (_, __, jobs) => { delete jobs[job].if; }],
+      [job + ' secret', (_, __, jobs) => { jobs[job].environment = 'staging-ci'; }],
+      [job + ' result', (_, gate) => { delete gate.steps[1]!.env![part.toUpperCase() + '_RESULT']; }],
+    );
+    for (const [id] of partOutputs) {
+      mutations.push([job + ' output ' + id, (_, __, jobs) => { delete jobs[job].outputs[id]; }]);
+      mutations.push([job + ' input ' + id, (_, gate) => { delete gate.steps[1]!.env![`${part}_${id}`.toUpperCase()]; }]);
+    }
+  }
   const initial = staticWorkflow();
   for (const [name, mutate] of mutations) {
     const jobs = structuredClone(initial);
-    mutate(jobs['pr-static'], jobs.verify);
+    mutate(jobs['pr-static'], jobs.verify, jobs);
     assert.throws(() => checkStaticWorkflow(jobs), { name: 'AssertionError' }, name);
   }
 });
@@ -1437,6 +1473,11 @@ test('static gate rejects stale or missing evidence and unexpected job results',
     GITHUB_SHA: 'a'.repeat(40), STATIC_RESULT: 'success',
     PR_RUN_ID: '789', PR_ATTEMPT: '2', PR_SHA: 'a'.repeat(40),
   };
+  const parts = ['APPS', 'OPS'];
+  for (const part of parts) {
+    Object.assign(valid, { [part + '_RESULT']: 'success', [part + '_RUN_ID']: '789', [part + '_ATTEMPT']: '2', [part + '_SHA']: 'a'.repeat(40), [part + '_TESTS']: 'success' });
+  }
+  const skipped = { GITHUB_EVENT_NAME: 'push', STATIC_RESULT: 'skipped', APPS_RESULT: 'skipped', OPS_RESULT: 'skipped' };
   for (const id of staticIds) {
     if (id !== 'audit') valid['PR_' + id.toUpperCase()] = 'success';
   }
@@ -1448,12 +1489,21 @@ test('static gate rejects stale or missing evidence and unexpected job results',
   }
   assert.equal(run(script, {}), 0);
   assert.equal(run(script, { GITHUB_EVENT_NAME: 'workflow_dispatch' }), 1);
-  assert.equal(run(script, { GITHUB_EVENT_NAME: 'push', STATIC_RESULT: 'skipped' }), 0);
+  assert.equal(run(script, skipped), 0);
   for (const result of ['', 'failure', 'cancelled', 'skipped', 'unknown']) {
     assert.equal(run(script, { STATIC_RESULT: result }), 1, result);
   }
   for (const result of ['', 'failure', 'cancelled', 'success']) {
-    assert.equal(run(script, { GITHUB_EVENT_NAME: 'push', STATIC_RESULT: result }), 1, result);
+    assert.equal(run(script, { ...skipped, STATIC_RESULT: result }), 1, result);
+    for (const part of parts) assert.equal(run(script, { ...skipped, [part + '_RESULT']: result }), 1, part + result);
+  }
+  for (const key of Object.keys(valid).filter(k => /^(?:APPS|OPS)_/u.test(k))) {
+    const mutant = script.split('\n').filter(line => !(line.includes('$' + key + '"') && !line.endsWith(' skipped'))).join('\n');
+    assert.notEqual(mutant, script, key);
+    for (const wrong of ['', 'failure', 'cancelled', 'skipped', '1']) {
+      assert.equal(run(script, { [key]: wrong }), 1, `${key}=${wrong}`);
+      assert.equal(run(mutant, { [key]: wrong }), 0, `${key}=${wrong}`);
+    }
   }
   for (const key of Object.keys(valid).filter(k => k.startsWith('PR_'))) {
     const wrong = key === 'PR_ATTEMPT' ? '1' : key === 'PR_SHA' ? 'b'.repeat(40) : 'failure';
@@ -1465,5 +1515,65 @@ test('static gate rejects stale or missing evidence and unexpected job results',
       : script.replace(key, '');
     assert.notEqual(mutant, script, key);
     assert.equal(run(mutant, { [key]: wrong }), 0, key);
+  }
+});
+
+// WORK-2026122307: the three parts together are exactly `pnpm verify:static`.
+test('the static parts together run every verify:static command once, and none can be left out', () => {
+  const scripts = JSON.parse(readRepo('package.json')).scripts as Record<string, string>;
+  const parts = (from: Record<string, string>) => ['checks', 'apps', 'ops'].flatMap(part => shardCommands(from, part));
+  const whole = scripts['verify:static']!.split(' && ')
+    .flatMap(command => command === 'pnpm test' ? scripts['test']!.split(' && ') : [command]);
+  // The two test jobs also build first, because the tests import compiled packages.
+  assert.deepEqual(parts(scripts).sort(), [...whole, 'pnpm build', 'pnpm build'].sort());
+  for (const part of ['apps', 'ops']) assert.deepEqual(shardCommands(scripts, part), ['pnpm build', 'pnpm test:' + part]);
+  assert.ok(whole.includes('pnpm test:apps') && whole.includes('pnpm test:ops') && !whole.includes('pnpm test'));
+
+  // A command added later runs in `checks` without anyone listing it.
+  for (const name of ['verify:static', 'test']) {
+    assert.ok(shardCommands({ ...scripts, [name]: scripts[name] + ' && pnpm test:new' }, 'checks').includes('pnpm test:new'), name);
+  }
+  // Anything the split could get wrong stops the job instead of running less.
+  const refused: Array<[string, Record<string, string>, RegExp]> = [
+    ['part renamed', { test: scripts['test']!.replace('pnpm test:ops', 'pnpm test:operations') }, /expected "pnpm test:ops" once/u],
+    ['no build', { 'verify:static': scripts['verify:static']!.replace('pnpm build && ', '') }, /expected "pnpm build" once/u],
+    ['part repeated', { test: scripts['test'] + ' && pnpm test:apps' }, /expected "pnpm test:apps" once/u],
+    ['no test script', { test: '' }, /no "test" script/u],
+    ['other operator', { test: scripts['test'] + ' || true' }, /not a plain list/u],
+    ['trailing operator', { 'verify:static': scripts['verify:static'] + ' && ' }, /not a plain list/u],
+  ];
+  for (const [label, change, error] of refused) {
+    assert.throws(() => shardCommands({ ...scripts, ...change }, 'checks'), error, label);
+  }
+  assert.throws(() => shardCommands(scripts, 'app'), /unknown shard/u);
+});
+
+test('a failing command in a static part fails the part and stops it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'static-shard-'));
+  try {
+    fs.mkdirSync(path.join(root, 'scripts/ci'), { recursive: true });
+    fs.copyFileSync('scripts/ci/static-shard.mjs', path.join(root, 'scripts/ci/static-shard.mjs'));
+    const node = (code: string) => `node ${code}`;
+    fs.writeFileSync(path.join(root, 'ok.js'), 'console.log("ran-" + process.argv[2])');
+    fs.writeFileSync(path.join(root, 'bad.js'), 'process.exit(7)');
+    const write = (check: string) => fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'x', private: true, scripts: {
+      'verify:static': 'pnpm first && pnpm build && pnpm test && pnpm last', test: 'pnpm test:apps && pnpm check && pnpm test:ops',
+      first: node('ok.js first'), build: node('ok.js build'), last: node('ok.js last'), check: node(check), 'test:apps': node('bad.js'), 'test:ops': node('ok.js ops'),
+    } }));
+    const run = (...args: string[]) => {
+      const r = spawnSync(process.execPath, ['scripts/ci/static-shard.mjs', ...args], { cwd: root, encoding: 'utf8' });
+      return { status: r.status, ran: [...r.stdout.matchAll(/^ran-(\w+)/gmu)].map(m => m[1]) };
+    };
+    write('ok.js check');
+    assert.deepEqual(run('checks'), { status: 0, ran: ['first', 'build', 'check', 'last'] });
+    assert.deepEqual(run('ops'), { status: 0, ran: ['build', 'ops'] });
+    assert.notEqual(run('apps').status, 0);
+    assert.notEqual(run().status, 0);
+    write('bad.js');
+    const failed = run('checks');
+    assert.notEqual(failed.status, 0);
+    assert.deepEqual(failed.ran, ['first', 'build'], 'nothing runs after the failure');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -426,8 +426,8 @@ test('verify binds pull requests to the ephemeral proof and main to the staging 
 
 test('mutation: removing either binding, or loosening one, fails the binding check', () => {
   const mutants: Array<[string, string, string, RegExp]> = [
-    ['drop ephemeral from needs', 'needs: [pr-static, staging-db-proof, ephemeral-db-proof]', 'needs: [pr-static, staging-db-proof]', /verify does not need ephemeral-db-proof/u],
-    ['drop staging from needs', 'needs: [pr-static, staging-db-proof, ephemeral-db-proof]', 'needs: [pr-static, ephemeral-db-proof]', /verify does not need staging-db-proof/u],
+    ['drop ephemeral from needs', 'needs: [pr-static, pr-static-apps, pr-static-ops, staging-db-proof, ephemeral-db-proof]', 'needs: [pr-static, pr-static-apps, pr-static-ops, staging-db-proof]', /verify does not need ephemeral-db-proof/u],
+    ['drop staging from needs', 'needs: [pr-static, pr-static-apps, pr-static-ops, staging-db-proof, ephemeral-db-proof]', 'needs: [pr-static, pr-static-apps, pr-static-ops, ephemeral-db-proof]', /verify does not need staging-db-proof/u],
     ['PR requires staging', 'pull_request) required="$EPHEMERAL"', 'pull_request) required="$STAGING"', /pull_request does not require the ephemeral result/u],
     ['push requires ephemeral', 'push)         required="$STAGING"', 'push)         required="$EPHEMERAL"', /push does not require the staging result/u],
     ['staging also on PRs', "!cancelled() && github.event_name == 'push' && needs", '!cancelled() && needs', /staging-db-proof is not bound to push/u],
