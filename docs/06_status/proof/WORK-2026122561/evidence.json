@@ -1,0 +1,73 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122561",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "blocked",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "ed4abe9fb9880600102474017214ea793e5b5aa1",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "ed4abe9fb9880600102474017214ea793e5b5aa1",
+    "command": "pnpm verify:static",
+    "command_center": {
+      "pass": 788,
+      "fail": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "focused_passed": 6
+  },
+  "generated_at": "2026-12-25T16:39:23.816523+00:00",
+  "source_sha256": {
+    "apps/command-center/src/app/picks/[id]/page.tsx": "3e2775f3be71d423ded808aae2f66ba1abfaedb7a1066c5dda5a35b7947b4e6b",
+    "apps/command-center/src/components/SavedOffer.tsx": "643fbbce99c95a4f6601d5238dd3f745ac1d817b1110bb69fbcd76a7d3633ced",
+    "apps/command-center/src/lib/saved-offer.test.tsx": "e565f2159e7d5d6159977692dbf0e49a9f20db7e4940bf7053380041d8cdfe65",
+    "apps/command-center/src/lib/saved-offer.ts": "2bc1574c66a59550930d6ca2fabaf0b23c083f5e8c586bd8733f7a798011a3b9"
+  },
+  "runtime_proof": {
+    "status": "PASS",
+    "head_sha": "ed4abe9fb9880600102474017214ea793e5b5aa1",
+    "scope": "Synthetic server page only. No hosted data or live browser session.",
+    "queries": [
+      {
+        "surface": "Pick Detail",
+        "fixture": "GET /rest/v1/picks_current_state",
+        "result": "Synthetic validated Track Only pick with a 31-minute-old quote"
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "synthetic picks",
+        "count": 1
+      },
+      {
+        "population": "writes",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "viewports": [
+        "390x800",
+        "1100x800"
+      ],
+      "overflow_px": [
+        0,
+        0
+      ],
+      "sha256": {
+        "screenshot-mobile.png": "f9bff7189a1cfebc0f4641ea17d1aacf875bdf62ecd7547aa3668f74ea415503",
+        "screenshot-desktop.png": "b8094d970904bc2686d81a9965ab017f572d2018662c23ca5650980cc0903f08"
+      }
+    }
+  },
+  "verify": {
+    "status": "BLOCKED",
+    "detail": "Loopback refused locally. CI 51816181881 passed. Shared staging 51816509594 passed smoke and receipt audit but failed UTV2-1856 before browser proof on 6282e3216."
+  }
+}

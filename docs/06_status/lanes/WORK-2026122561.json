@@ -1,0 +1,72 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122561",
+  "lane_type": "delivery-ui",
+  "executor": "codex-cli",
+  "tier": "T2",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/cc-price-source-20261225/control/.out/worktrees/codex__work-2026122561-saved-offer",
+  "branch": "codex/work-2026122561-saved-offer",
+  "base_branch": "main",
+  "commit_sha": "ed4abe9fb9880600102474017214ea793e5b5aa1",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2045",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122561.md",
+    "apps/command-center/src/app/picks/[id]/page.tsx",
+    "apps/command-center/src/components/SavedOffer.tsx",
+    "apps/command-center/src/lib/saved-offer.test.tsx",
+    "apps/command-center/src/lib/saved-offer.ts",
+    "docs/06_status/proof/WORK-2026122561/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122561/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122561/evidence.json",
+    "docs/06_status/proof/WORK-2026122561/verification.md",
+    "docs/06_status/proof/WORK-2026122561/model-routing.json"
+  ],
+  "status": "started",
+  "started_at": "2026-12-25T16:16:03.462Z",
+  "heartbeat_at": "2026-12-25T16:54:34.897Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026122561-saved-offer.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-desktop",
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": "medium",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/2045#issuecomment-8071615376",
+      "at": "2026-12-25T16:54:34.897Z",
+      "declared": {
+        "profile": "codex-luna-medium",
+        "model": "gpt-6-luna",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop read_thread metadata for this execution session",
+        "unavailable_fields": []
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/2045#issuecomment-8071615376",
+        "reviewer": "griff843",
+        "pr_number": 2045,
+        "head_sha": "6282e32161e3cc31901bc898299d30fab7163de9"
+      }
+    }
+  },
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/cc-price-source-20261225/control/.out/worktrees/codex__work-2026122561-saved-offer",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}
