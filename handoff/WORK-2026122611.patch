@@ -1,0 +1,1844 @@
+From bee4e7a8ba859a08a09730a909d808ce6cc183d8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 19:57:33 +0000
+Subject: [PATCH] WORK-2026122611: hold a settled pick when its score is
+ corrected later
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF3a6zmH1RbNxFPeoKx
+---
+ .ops/work/WORK-2026122611.md                  |  64 +++
+ apps/api/src/alert-query-service.ts           |  19 +-
+ apps/api/src/graded-outcome.ts                |  88 +++
+ apps/api/src/grading-service.test.ts          |   1 +
+ apps/api/src/grading-service.ts               | 141 ++---
+ apps/api/src/human-capper-recap-gate.ts       |   2 +
+ .../src/member-performance-service.test.ts    |  38 ++
+ apps/api/src/member-performance-service.ts    |  11 +
+ apps/api/src/model-performance-service.ts     |  15 +-
+ apps/api/src/recap-scheduler.ts               |   2 +-
+ apps/api/src/recap-service.ts                 |  50 +-
+ apps/api/src/routes/alerts.ts                 |   2 +
+ apps/api/src/routes/model-performance.ts      |   2 +
+ apps/api/src/routes/score-disputes.ts         |  19 +
+ apps/api/src/routes/settlements-query.ts      |  20 +-
+ apps/api/src/score-dispute-cases.ts           | 517 ++++++++++++++++++
+ apps/api/src/score-dispute-list.ts            |  99 ++++
+ apps/api/src/score-dispute.ts                 | 269 +++++++++
+ apps/api/src/server.ts                        |  13 +-
+ 19 files changed, 1255 insertions(+), 117 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122611.md
+ create mode 100644 apps/api/src/graded-outcome.ts
+ create mode 100644 apps/api/src/routes/score-disputes.ts
+ create mode 100644 apps/api/src/score-dispute-cases.ts
+ create mode 100644 apps/api/src/score-dispute-list.ts
+ create mode 100644 apps/api/src/score-dispute.ts
+
+diff --git a/.ops/work/WORK-2026122611.md b/.ops/work/WORK-2026122611.md
+new file mode 100644
+index 000000000..dc8858ecb
+--- /dev/null
++++ b/.ops/work/WORK-2026122611.md
+@@ -0,0 +1,64 @@
++# WORK-2026122611 - A corrected score holds the settled pick until a person decides
++
++Tier: T1 (proposed: changes which settled results are counted, and when grading may settle)
++Lane type: runtime (`apps/api`)
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge, a deploy, results collection or a delivery.
++
++## Problem
++When the feed corrects a score after a pick has settled, the collector keeps the stored result and writes one `results.score_changed` record "for a person to act on" (WORK-2026121512). Nothing reads those records. The synthetic replay of 2026-12-26 showed the old result still going into the recap, with no warning to anyone.
++
++## Acceptance Criteria
++A pick is in dispute when a recorded change to the same game, market and player or team gives it another result, and nobody has settled it by hand since.
++- A disputed pick is left out of daily, weekly and monthly recaps (reason `score-disputed`), member stats, leaderboard and capper recap, `/results`, alert quality and model performance. It counts as neither a win nor a loss.
++- No settlement row is changed, removed or added by this work.
++- `GET /api/operator/score-disputes` (operator only) lists each disputed pick with its current result, the stored and reported values, and the result the new value would give.
++- A person answers by settling the pick again on the existing route. The same result confirms it, another result corrects it. Either one releases it. Only `source: operator` counts as a person's answer.
++- The answered pick appears once in the next recap. A pick that an earlier recap of that period already showed is not shown again.
++- Repeated polls, repeated change records and repeated grading passes add nothing. An answered change stays answered. A different score later is a new dispute.
++- Picks on other games, markets or players keep counting, and so does a pick whose result would not change.
++- A pick whose score changed before it was graded is not settled automatically (`result_score_disputed`). It is in the same list.
++- If the change records cannot be read, the recap fails and grading settles nothing.
++- Track Only picks are listed and answered the same way, and nothing is delivered.
++
++## Not in scope
++- Command Center. Its own pages read settlements directly, so they still count a disputed pick. It can show the new list.
++- Alerting. The operator has to open the list.
++- `clv-feedback`: closing-line value does not depend on the score.
++- Turning on results collection.
++
++## Notes for review
++- No migration, no new write, and no change to `packages/db`, `settlement-service.ts` or `package.json`.
++- The outcome rules moved from `grading-service.ts` to `graded-outcome.ts` unchanged, so grading and this check use the same ones.
++- A void entered by hand is never disputed. An automatic one (WORK-2026122514) is, if the feed later says the player played. A pick settled only by hand names no stored result, so a later score cannot dispute it.
++- One read returns at most 1,000 change records, and production has none today. Past that, older automatic settlements are held as `score-changes-incomplete` and the list reports `complete: false`. Paged reading is needed before then, in `runtime-repositories.ts`.
++- A score that goes back is not noticed after a person has answered. If 20 is stored, the feed reports 22 and a person corrects the pick to match 22, a return to 20 records nothing, because the collector only records values that differ from the stored one, each once. The corrected pick then counts although the feed disagrees. The fix belongs in the collector (`results-resolver.ts`).
++- A recap that posts late, after a change that arrived past its normal post time, holds the pick. The next recap of that period then treats the pick as already shown. The longer periods still show it.
++- The daily recap window that has only disputed picks records "no settled picks", with the reason counts.
++
++## Order
++Independent of #2041, #2038 and #2000. Best merged before results collection is turned on.
++With WORK-2026122514 there is one conflict, in `grading-service.ts`, whichever goes first; see the README beside the patch.
++WORK-2026122551 (results record) must leave disputed picks out too, using `openScoreReview`.
++
++## File scope
++- .ops/work/WORK-2026122611.md
++- apps/api/src/score-dispute.ts
++- apps/api/src/score-dispute-list.ts
++- apps/api/src/score-dispute-cases.ts (tests, loaded by `grading-service.test.ts`, which CI runs)
++- apps/api/src/graded-outcome.ts
++- apps/api/src/routes/score-disputes.ts
++- apps/api/src/server.ts
++- apps/api/src/grading-service.ts
++- apps/api/src/grading-service.test.ts
++- apps/api/src/recap-service.ts
++- apps/api/src/recap-scheduler.ts
++- apps/api/src/human-capper-recap-gate.ts
++- apps/api/src/member-performance-service.ts
++- apps/api/src/member-performance-service.test.ts
++- apps/api/src/model-performance-service.ts
++- apps/api/src/alert-query-service.ts
++- apps/api/src/routes/settlements-query.ts
++- apps/api/src/routes/model-performance.ts
++- apps/api/src/routes/alerts.ts
+diff --git a/apps/api/src/alert-query-service.ts b/apps/api/src/alert-query-service.ts
+index 265e79be2..f67da615d 100644
+--- a/apps/api/src/alert-query-service.ts
++++ b/apps/api/src/alert-query-service.ts
+@@ -5,6 +5,7 @@ import {
+   loadAlertAgentConfig,
+   type AlertAgentConfig,
+ } from './alert-agent-service.js';
++import { openScoreReview, type ScoreReviewRepositories } from './score-dispute.js';
+ import { readTrustedClvPercent } from '@unit-talk/db';
+ import type {
+   AlertDetectionRepository,
+@@ -195,19 +196,25 @@ export async function getAlertSignalQuality(
+   repositories: {
+     picks: PickRepository;
+     settlements: SettlementRepository;
+-  },
++  } & ScoreReviewRepositories,
+   now: Date = new Date(),
+ ): Promise<AlertSignalQualityResponse> {
+   const picks = (await repositories.picks.listBySource('alert-agent')).filter(
+     (pick) => !isTestFixturePick(pick),
+   );
++  const scoreReview = openScoreReview(repositories);
+   const settled = (
+     await Promise.all(
+       picks.map(async (pick) => {
+-        const settlement = await resolveLatestSettlement(repositories.settlements, pick.id);
++        const history = await repositories.settlements.listByPick(pick.id);
++        const settlement = history[0];
+         if (!settlement || settlement.status !== 'settled') {
+           return null;
+         }
++        // WORK-2026122611: not counted while the feed contradicts the result.
++        if ((await scoreReview.forPick(pick, history))()) {
++          return null;
++        }
+ 
+         return {
+           settledAt: settlement.settled_at,
+@@ -242,14 +249,6 @@ export function resolveAlertAgentConfig(
+   return loadAlertAgentConfig(env);
+ }
+ 
+-async function resolveLatestSettlement(
+-  repository: SettlementRepository,
+-  pickId: string,
+-): Promise<SettlementRecord | null> {
+-  const settlements = await repository.listByPick(pickId);
+-  return settlements[0] ?? null;
+-}
+-
+ function settleWithinDays(
+   records: SettledAlertAgentPick[],
+   now: Date,
+diff --git a/apps/api/src/graded-outcome.ts b/apps/api/src/graded-outcome.ts
+new file mode 100644
+index 000000000..a600e2020
+--- /dev/null
++++ b/apps/api/src/graded-outcome.ts
+@@ -0,0 +1,88 @@
++import { resolveOutcome } from '@unit-talk/domain';
++
++export type GradedOutcome = 'win' | 'loss' | 'push';
++
++// The dedicated result key for a moneyline outcome. Deliberately NOT
++// `points-all-game-ml`: production holds 280 rows under that key carrying a *score*
++// with `participant_id = NULL`. A score read as a win flag would settle a pick wrongly
++// and silently, so the win flag gets a key of its own and every pre-existing row stays
++// uninterpretable by this path.
++export const MONEYLINE_RESULT_MARKET_KEY = 'game_moneyline_win';
++
++// The attested *signed margin* for the resolved participant, and nothing else.
++// Deliberately distinct from the `-sp` game-line keys: those rows carry an
++// unattributed raw score, so a spread graded off one would invent a side that was
++// never attested. See the guard in the grading loop in `grading-service.ts`.
++export const SPREAD_RESULT_MARKET_KEY = 'game_spread_margin';
++
++// The attested win flag, and nothing else. A `Map` rather than a comparison chain so
++// that an unlisted value (a score, a NaN, a 2) has no branch to fall into and is
++// skipped by name instead of being coerced into a verdict.
++const MONEYLINE_OUTCOME_BY_ACTUAL_VALUE = new Map<number, GradedOutcome>([
++  [1, 'win'],
++  [0, 'loss'],
++  [0.5, 'push'],
++]);
++
++export function readMoneylineOutcome(actualValue: number): GradedOutcome | null {
++  return MONEYLINE_OUTCOME_BY_ACTUAL_VALUE.get(actualValue) ?? null;
++}
++
++/**
++ * The line is signed from the selected participant's perspective (-2.5 favourite, +3.5
++ * dog), so the cover margin is the attested margin plus the line. Exactly zero is a push
++ * rather than a win, which is why this is three branches and not two.
++ */
++export function readSpreadOutcome(actualValue: number, line: number): GradedOutcome {
++  const coverMargin = actualValue + line;
++  return coverMargin > 0 ? 'win' : coverMargin < 0 ? 'loss' : 'push';
++}
++
++/** Null when the selection names neither side. */
++export function readTotalOutcome(
++  actualValue: number,
++  line: number,
++  selection: string,
++): GradedOutcome | null {
++  const side = inferSelectionSide(selection);
++  if (!side) return null;
++  const over = resolveOutcome(actualValue, line);
++  if (over === 'PUSH') return 'push';
++  return (over === 'WIN') === (side === 'over') ? 'win' : 'loss';
++}
++
++/**
++ * What a settled pick's result would be at another value of the result it was graded on
++ * (WORK-2026122611). The market key decides how the value is read, as it does in grading.
++ * Null when it cannot be worked out.
++ */
++export function readOutcomeAtValue(
++  pick: { selection: string; line: number | null },
++  marketKey: string,
++  actualValue: number,
++): GradedOutcome | null {
++  if (!Number.isFinite(actualValue)) return null;
++  if (marketKey === MONEYLINE_RESULT_MARKET_KEY) return readMoneylineOutcome(actualValue);
++  if (pick.line === null || !Number.isFinite(pick.line)) return null;
++  if (marketKey === SPREAD_RESULT_MARKET_KEY) return readSpreadOutcome(actualValue, pick.line);
++  return readTotalOutcome(actualValue, pick.line, pick.selection);
++}
++
++function inferSelectionSide(selection: string) {
++  const normalized = selection.toLowerCase();
++  if (/\bover\b/.test(normalized)) {
++    return 'over' as const;
++  }
++  if (/\bunder\b/.test(normalized)) {
++    return 'under' as const;
++  }
++  // Smart-form serializes picks as "Player Name O X.5" / "O X.5" with abbreviated O/U.
++  // Match standalone O/U token followed by a digit (e.g. "Brunson O 28.5", "O 8").
++  if (/\bO\s+\d/.test(selection) || /^O\s+\d/.test(selection)) {
++    return 'over' as const;
++  }
++  if (/\bU\s+\d/.test(selection) || /^U\s+\d/.test(selection)) {
++    return 'under' as const;
++  }
++  return null;
++}
+diff --git a/apps/api/src/grading-service.test.ts b/apps/api/src/grading-service.test.ts
+index 4cd2b9947..325af266f 100644
+--- a/apps/api/src/grading-service.test.ts
++++ b/apps/api/src/grading-service.test.ts
+@@ -11,6 +11,7 @@ import test, { type TestContext } from 'node:test';
+ import { InMemoryEventRepository } from '@unit-talk/db';
+ import { cappedEventLinks } from './fixture-capped-links.js';
+ import { createInMemoryRepositoryBundle } from './persistence.js';
++import './score-dispute-cases.js';
+ import { settlePickController } from './controllers/settle-pick-controller.js';
+ import { processSubmission } from './submission-service.js';
+ import { transitionPickLifecycle } from './lifecycle-service.js';
+diff --git a/apps/api/src/grading-service.ts b/apps/api/src/grading-service.ts
+index 8c5ab487c..dd9aa9e64 100644
+--- a/apps/api/src/grading-service.ts
++++ b/apps/api/src/grading-service.ts
+@@ -1,6 +1,5 @@
+ import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
+ import {
+-  resolveOutcome,
+   DISCORD_FAMILIES,
+   buildRecapEmbedData,
+   resolveStakeUnits,
+@@ -29,6 +28,16 @@ import {
+   recordEvidenceSettlement,
+ } from './settlement-service.js';
+ import { isManualPlayerUnverifiedIdentityPick } from './clv-service.js';
++import {
++  MONEYLINE_RESULT_MARKET_KEY,
++  readMoneylineOutcome,
++  readSpreadOutcome,
++  readTotalOutcome,
++  SPREAD_RESULT_MARKET_KEY,
++} from './graded-outcome.js';
++import { openScoreReview } from './score-dispute.js';
++
++export { MONEYLINE_RESULT_MARKET_KEY, SPREAD_RESULT_MARKET_KEY };
+ 
+ export interface GradingPickResult {
+   pickId: string;
+@@ -110,30 +119,9 @@ const REQUIRED_INGESTION_SOURCE_BY_PROVIDER: Record<string, string> = {
+   'odds-api': 'odds-api-scores.operator-run',
+ };
+ 
+-// The dedicated result key for a moneyline outcome. Deliberately NOT
+-// `points-all-game-ml`: production holds 280 rows under that key carrying a *score*
+-// with `participant_id = NULL`. A score read as a win flag would settle a pick wrongly
+-// and silently, so the win flag gets a key of its own and every pre-existing row stays
+-// uninterpretable by this path.
+-export const MONEYLINE_RESULT_MARKET_KEY = 'game_moneyline_win';
+-
+-// The attested *signed margin* for the resolved participant, and nothing else.
+-// Deliberately distinct from the `-sp` game-line keys: those rows carry an
+-// unattributed raw score, so a spread graded off one would invent a side that was
+-// never attested. See the guard in the grading loop.
+-export const SPREAD_RESULT_MARKET_KEY = 'game_spread_margin';
+-
+-// The attested win flag, and nothing else. A `Map` rather than a comparison chain so
+-// that an unlisted value (a score, a NaN, a 2) has no branch to fall into and is
+-// skipped by name instead of being coerced into a verdict.
+-const MONEYLINE_OUTCOME_BY_ACTUAL_VALUE = new Map<
+-  number,
+-  'win' | 'loss' | 'push'
+->([
+-  [1, 'win'],
+-  [0, 'loss'],
+-  [0.5, 'push'],
+-]);
++/** A changed score gives the pick another result, so a person settles it (WORK-2026122611). */
++export const RESULT_SCORE_DISPUTED_SKIP_REASON = 'result_score_disputed';
++
+ export const GRADING_SKIP_EVIDENCE_LIMIT = 100;
+ const GRADING_FETCH_PAGE_SIZE = 500;
+ export const GRADING_INPUT_FRESHNESS_THRESHOLD_MS = 6 * 60 * 60 * 1000;
+@@ -470,6 +458,7 @@ async function executeGradingPass(
+   const retryState = options.retryState;
+   let gradeableRows = 0;
+ 
++  const scoreReview = openScoreReview(repositories);
+   for (const pick of picks) {
+     try {
+       const existingSettlement = existingSettlements.get(pick.id) ?? null;
+@@ -658,8 +647,8 @@ async function executeGradingPass(
+ 
+       let gradedResult;
+       if (marketRule.family === 'game_moneyline') {
+-        // A moneyline is not an over/under. `inferSelectionSide('Dodgers')` returns
+-        // null and `resolveOutcome` needs a line, so both are bypassed and the
++        // A moneyline is not an over/under. `readTotalOutcome` finds no side in
++        // 'Dodgers' and needs a line, so both are bypassed and the
+         // outcome is read directly off the attested win flag.
+         //
+         // The market-key guard is load-bearing rather than defensive. The candidate
+@@ -676,9 +665,7 @@ async function executeGradingPass(
+           continue;
+         }
+ 
+-        const moneylineOutcome = MONEYLINE_OUTCOME_BY_ACTUAL_VALUE.get(
+-          gameResult.actual_value,
+-        );
++        const moneylineOutcome = readMoneylineOutcome(gameResult.actual_value);
+         if (!moneylineOutcome) {
+           details.push({
+             pickId: pick.id,
+@@ -689,9 +676,8 @@ async function executeGradingPass(
+         }
+         gradedResult = moneylineOutcome;
+       } else if (marketRule.family === 'game_spread') {
+-        // A spread is not an over/under. `inferSelectionSide('Chiefs -2.5')` returns
+-        // null, so the over/under path below cannot express it; the outcome is read
+-        // off an attested *signed margin* for the resolved participant instead.
++        // A spread is not an over/under. 'Chiefs -2.5' names neither side, so the
++        // over/under path below cannot express it; the outcome is read off an attested *signed margin* for the resolved participant instead.
+         //
+         // The market-key guard is load-bearing rather than defensive, for exactly the
+         // reason the moneyline guard above is: the candidate lookup can reach the
+@@ -708,17 +694,15 @@ async function executeGradingPass(
+           continue;
+         }
+ 
+-        // `usesLine: true` already guaranteed a finite line above. The line is signed
+-        // from the selected participant's perspective (-2.5 favourite, +3.5 dog), so
+-        // the cover margin is the attested margin plus the line. Exactly zero is a
+-        // push rather than a win, which is why this is three branches and not two.
+-        const coverMargin = gameResult.actual_value + (pick.line as number);
+-        const spreadOutcome: 'win' | 'loss' | 'push' =
+-          coverMargin > 0 ? 'win' : coverMargin < 0 ? 'loss' : 'push';
+-        gradedResult = spreadOutcome;
++        // `usesLine: true` already guaranteed a finite line above.
++        gradedResult = readSpreadOutcome(gameResult.actual_value, pick.line as number);
+       } else {
+-        const selectionSide = inferSelectionSide(pick.selection);
+-        if (!selectionSide) {
++        gradedResult = readTotalOutcome(
++          gameResult.actual_value,
++          pick.line as number,
++          pick.selection,
++        );
++        if (!gradedResult) {
+           details.push({
+             pickId: pick.id,
+             outcome: 'skipped',
+@@ -726,14 +710,24 @@ async function executeGradingPass(
+           });
+           continue;
+         }
++      }
+ 
+-        gradedResult = mapOutcomeToSettlementResult(
+-          selectionSide === 'over'
+-            ? resolveOutcome(gameResult.actual_value, pick.line as number)
+-            : invertOutcome(
+-                resolveOutcome(gameResult.actual_value, pick.line as number),
+-              ),
+-        );
++      const disputes = await scoreReview.beforeGrading(
++        pick,
++        {
++          eventId: gameResult.event_id,
++          marketKey: gameResult.market_key,
++          participantId: gameResult.participant_id,
++        },
++        gradedResult,
++      );
++      if (disputes.length > 0) {
++        details.push({
++          pickId: pick.id,
++          outcome: 'skipped',
++          reason: RESULT_SCORE_DISPUTED_SKIP_REASON,
++        });
++        continue;
+       }
+ 
+       const gradingArgs = {
+@@ -946,7 +940,13 @@ function buildGradingRunDetails(input: {
+ }): Record<string, unknown> {
+   const skippedPicks: Array<{ pick_id: string; reason: string }> = [];
+   let skippedPickCount = 0;
+-  for (const detail of input.skipDetails) {
++  // Only the first ones are kept, and a person has to act on a disputed score.
++  const disputedFirst = [...input.skipDetails].sort(
++    (left, right) =>
++      Number(right.reason === RESULT_SCORE_DISPUTED_SKIP_REASON) -
++      Number(left.reason === RESULT_SCORE_DISPUTED_SKIP_REASON),
++  );
++  for (const detail of disputedFirst) {
+     if (detail.outcome !== 'skipped') continue;
+     skippedPickCount += 1;
+     if (skippedPicks.length < GRADING_SKIP_EVIDENCE_LIMIT) {
+@@ -1972,45 +1972,6 @@ function readPickEventName(pick: PickRecord): string {
+   return thesisMatch?.[1]?.trim() ?? '';
+ }
+ 
+-function inferSelectionSide(selection: string) {
+-  const normalized = selection.toLowerCase();
+-  if (/\bover\b/.test(normalized)) {
+-    return 'over' as const;
+-  }
+-  if (/\bunder\b/.test(normalized)) {
+-    return 'under' as const;
+-  }
+-  // Smart-form serializes picks as "Player Name O X.5" / "O X.5" with abbreviated O/U.
+-  // Match standalone O/U token followed by a digit (e.g. "Brunson O 28.5", "O 8").
+-  if (/\bO\s+\d/.test(selection) || /^O\s+\d/.test(selection)) {
+-    return 'over' as const;
+-  }
+-  if (/\bU\s+\d/.test(selection) || /^U\s+\d/.test(selection)) {
+-    return 'under' as const;
+-  }
+-  return null;
+-}
+-
+-function invertOutcome(outcome: 'WIN' | 'LOSS' | 'PUSH') {
+-  if (outcome === 'WIN') {
+-    return 'LOSS' as const;
+-  }
+-  if (outcome === 'LOSS') {
+-    return 'WIN' as const;
+-  }
+-  return 'PUSH' as const;
+-}
+-
+-function mapOutcomeToSettlementResult(outcome: 'WIN' | 'LOSS' | 'PUSH') {
+-  if (outcome === 'WIN') {
+-    return 'win' as const;
+-  }
+-  if (outcome === 'LOSS') {
+-    return 'loss' as const;
+-  }
+-  return 'push' as const;
+-}
+-
+ type PublishableResult = 'win' | 'loss' | 'push' | 'void';
+ 
+ /** A cancelled bet is shown as a void. Null means there is no result to publish. */
+diff --git a/apps/api/src/human-capper-recap-gate.ts b/apps/api/src/human-capper-recap-gate.ts
+index 0df025e94..f963ad0c8 100644
+--- a/apps/api/src/human-capper-recap-gate.ts
++++ b/apps/api/src/human-capper-recap-gate.ts
+@@ -5,6 +5,7 @@ import {
+   isMemberVisibleDeliveryAudience,
+ } from '@unit-talk/contracts';
+ import type { PickRecord, RepositoryBundle } from '@unit-talk/db';
++import type { ScoreDispute } from './score-dispute.js';
+ 
+ /**
+  * WORK-2026092901: whether recap traffic about human-capper picks is stopped.
+@@ -88,6 +89,7 @@ export async function readResultNoticeHold(
+ export type RecapLeftOutReason =
+   | 'no-final-result'
+   | 'earlier-recap'
++  | ScoreDispute['reason']
+   | 'evidence-only'
+   | 'track-only'
+   | 'private-audience'
+diff --git a/apps/api/src/member-performance-service.test.ts b/apps/api/src/member-performance-service.test.ts
+index 8efc171ed..24b741ea8 100644
+--- a/apps/api/src/member-performance-service.test.ts
++++ b/apps/api/src/member-performance-service.test.ts
+@@ -680,3 +680,41 @@ test('/recap data: a missing price on a win gives no profit figure instead of an
+   const { picks } = await getCapperRecap(repositories, { capper: 'Griff', limit: 10 });
+   assert.equal(picks[0]?.profitLossUnits, null);
+ });
++
++test('WORK-2026122611: a result the feed later contradicted is not counted until a person settles it', async () => {
++  const { repositories, pick, settlement } = await fixture();
++  const event = randomUUID();
++  Object.assign(settlement, {
++    source: 'grading',
++    payload: {
++      gradingContext: { eventId: event, marketKey: 'game_moneyline_win', actualValue: 1, gameResultId: 'gone' },
++    },
++  });
++  const read = async () => [
++    (await getMemberPerformance(repositories, options)).stats.picks,
++    (await getCapperRecap(repositories, { capper: 'Griff', limit: 10 })).picks.map((row) => row.result),
++  ];
++  const details = {
++    eventId: event,
++    changes: [{ marketKey: 'game_moneyline_win', participantId: null, stored: 1, reported: 0 }],
++  };
++  assert.deepEqual(await read(), [1, ['win']]);
++  await repositories.runs.startRun({ runType: 'results.score_changed', details });
++  assert.deepEqual(await read(), [0, []]);
++  await repositories.settlements.record({
++    pickId: pick.id,
++    status: 'settled',
++    result: 'loss',
++    source: 'operator',
++    confidence: 'confirmed',
++    evidenceRef: 'https://example.test/score',
++    settledBy: 'operator',
++    settledAt: at,
++    correctsId: settlement.id,
++    payload: {},
++  });
++  // The in-memory store stamps rows with the clock, so put the answer after the change.
++  const answer = (await repositories.settlements.listByPick(pick.id)).find((row) => row.source === 'operator')!;
++  answer.created_at = new Date(Date.now() + 1000).toISOString();
++  assert.deepEqual(await read(), [1, ['loss']]);
++});
+diff --git a/apps/api/src/member-performance-service.ts b/apps/api/src/member-performance-service.ts
+index 429ad9edc..afc12b7c3 100644
+--- a/apps/api/src/member-performance-service.ts
++++ b/apps/api/src/member-performance-service.ts
+@@ -16,6 +16,7 @@ import {
+   type MemberPerformanceOptions,
+   type PublicPerformanceRecord,
+ } from '@unit-talk/domain';
++import { openScoreReview } from './score-dispute.js';
+ import { readReplacedResult } from './settlement-correction.js';
+ 
+ const MAX_PICKS = 50_000;
+@@ -144,6 +145,7 @@ async function readSnapshot(repositories: RepositoryBundle) {
+     throw new Error('Performance provenance exceeds read budget');
+   const records: PublicPerformanceRecord[] = [];
+   const sources: CapperRecapSource[] = [];
++  const scoreReview = openScoreReview(repositories);
+   const evidence: unknown[] = [picks];
+   let provenanceRows = 0;
+   // Bounded concurrency: neither a long history nor user-selected filters can
+@@ -278,6 +280,15 @@ async function readSnapshot(repositories: RepositoryBundle) {
+         ) {
+           throw new Error('Performance settlement time is unavailable');
+         }
++        // WORK-2026122611: a result the feed later contradicted is not counted either way
++        // until a person settles it. `GET /api/operator/score-disputes` lists these picks.
++        const dispute = (await scoreReview.forPick(pick, settlements))();
++        if (dispute) {
++          return {
++            evidence: [...baseEvidence, capper, settlements, dispute],
++            source: null,
++          };
++        }
+         const performance: PublicPerformanceRecord = {
+           pickId: pick.id,
+           capperId: capper.id,
+diff --git a/apps/api/src/model-performance-service.ts b/apps/api/src/model-performance-service.ts
+index ac05a3f17..4d2ac471d 100644
+--- a/apps/api/src/model-performance-service.ts
++++ b/apps/api/src/model-performance-service.ts
+@@ -16,6 +16,7 @@
+ import type { PickRepository, SettlementRecord, SettlementRepository } from '@unit-talk/db';
+ import { readTrustedClvPercent } from '@unit-talk/db';
+ import { resolveEffectiveSettlement, type SettlementInput } from '@unit-talk/domain';
++import { openScoreReview, type ScoreReviewRepositories } from './score-dispute.js';
+ 
+ // ---------------------------------------------------------------------------
+ // Public types
+@@ -86,6 +87,11 @@ export interface ModelPerformanceReport {
+    * the exclusion is never silent.
+    */
+   unresolvedSettlementPickCount: number;
++  /**
++   * Settled picks whose result the feed later contradicted (WORK-2026122611). Not counted
++   * as settled until a person settles them again.
++   */
++  scoreDisputedPickCount: number;
+   filters: {
+     sport: string | null;
+     tier: string | null;
+@@ -170,7 +176,7 @@ export async function getModelPerformanceReport(
+   repositories: {
+     picks: PickRepository;
+     settlements: SettlementRepository;
+-  },
++  } & ScoreReviewRepositories,
+   filters?: ModelPerformanceFilters,
+ ): Promise<ModelPerformanceReport> {
+   // Resolve filter params
+@@ -231,6 +237,8 @@ export async function getModelPerformanceReport(
+   const reportedPickIds = new Set(filteredPicks.map((p) => p.id));
+   const settlementMap = new Map<string, SettlementRecord>();
+   let unresolvedSettlementPickCount = 0;
++  let scoreDisputedPickCount = 0;
++  const scoreReview = openScoreReview(repositories);
+   for (const [pickId, windowRows] of rowsByPick) {
+     if (!reportedPickIds.has(pickId)) continue;
+     const rows = isChainComplete(windowRows)
+@@ -241,6 +249,10 @@ export async function getModelPerformanceReport(
+       unresolvedSettlementPickCount++;
+       continue;
+     }
++    if ((await scoreReview.forPick(pickId, rows))()) {
++      scoreDisputedPickCount++;
++      continue;
++    }
+     if (effective.status === 'settled') settlementMap.set(pickId, effective);
+   }
+ 
+@@ -434,6 +446,7 @@ export async function getModelPerformanceReport(
+     totalSettledPicks,
+     unknownMarketPickCount,
+     unresolvedSettlementPickCount,
++    scoreDisputedPickCount,
+     filters: {
+       sport: filterSport,
+       tier: filterTier,
+diff --git a/apps/api/src/recap-scheduler.ts b/apps/api/src/recap-scheduler.ts
+index 073664695..5f1e36c69 100644
+--- a/apps/api/src/recap-scheduler.ts
++++ b/apps/api/src/recap-scheduler.ts
+@@ -57,7 +57,7 @@ type RecapSchedulerLogger = Pick<Console, 'error'> & Partial<Pick<Console, 'info
+ 
+ type RecapRepositories = Pick<
+   RepositoryBundle,
+-  'settlements' | 'picks' | 'runs' | 'outbox' | 'receipts' | 'audit'
++  'settlements' | 'picks' | 'runs' | 'outbox' | 'receipts' | 'audit' | 'gradeResults'
+ >;
+ 
+ /**
+diff --git a/apps/api/src/recap-service.ts b/apps/api/src/recap-service.ts
+index 5357f7e0f..7fb6d502e 100644
+--- a/apps/api/src/recap-service.ts
++++ b/apps/api/src/recap-service.ts
+@@ -10,6 +10,7 @@ import {
+   recapDeliveryStops,
+   type RecapLeftOutReason,
+ } from './human-capper-recap-gate.js';
++import { openScoreReview, type DisputeReader } from './score-dispute.js';
+ import { readReplacedResult } from './settlement-correction.js';
+ 
+ export type RecapPeriod = 'daily' | 'weekly' | 'monthly';
+@@ -92,12 +93,19 @@ export interface PostRecapOptions {
+ 
+ type RecapDeliveryRepositories = Pick<
+   RepositoryBundle,
+-  'settlements' | 'picks' | 'outbox' | 'receipts' | 'audit' | 'killSwitch'
++  | 'settlements'
++  | 'picks'
++  | 'outbox'
++  | 'receipts'
++  | 'audit'
++  | 'killSwitch'
++  | 'runs'
++  | 'gradeResults'
+ >;
+ 
+ type RecapComputeRepositories = Pick<
+   RepositoryBundle,
+-  'settlements' | 'picks' | 'killSwitch' | 'outbox'
++  'settlements' | 'picks' | 'killSwitch' | 'outbox' | 'runs' | 'gradeResults'
+ >;
+ 
+ /** How many settled picks a recap left out, by reason. */
+@@ -355,14 +363,26 @@ function hasRecapResult(row: SettlementRecord): boolean {
+   return toRecapResult(row.result) !== null;
+ }
+ 
++/**
++ * How long after its window closes a recap of this period posts: 11:00, 18:00 and 20:00 ET
++ * (`recap-scheduler.ts`). A score change in between holds a pick out of that recap.
++ */
++const POST_DELAY_MS: Record<RecapPeriod, number> = {
++  daily: 0,
++  weekly: 7 * 60 * 60 * 1000,
++  monthly: 9 * 60 * 60 * 1000,
++};
++
+ /**
+  * Whether a recap of this period that ended before this window covered the pick: at that
+- * recap's cutoff, its newest settled row was a result. A void is a result too.
++ * recap's cutoff, its newest settled row was a result. A void is a result too. A pick whose
++ * score was in dispute when that recap posted was left out of it (WORK-2026122611).
+  */
+ function shownInEarlierRecap(
+   period: RecapPeriod,
+   window: RecapWindow,
+   history: readonly SettlementRecord[],
++  disputeAt: DisputeReader,
+ ): boolean {
+   const settled = history
+     .filter((row) => row.status === 'settled')
+@@ -375,7 +395,13 @@ function shownInEarlierRecap(
+     cutoff = Date.parse(getRecapWindow(period, new Date(cutoff - 1)).endsAt)
+   ) {
+     const newest = settled.find((entry) => entry.at < cutoff);
+-    if (newest && hasRecapResult(newest.row)) return true;
++    if (
++      newest &&
++      hasRecapResult(newest.row) &&
++      !disputeAt(cutoff + POST_DELAY_MS[period])
++    ) {
++      return true;
++    }
+   }
+   return false;
+ }
+@@ -435,6 +461,7 @@ export async function computeRecapDetail(
+   }
+   const relevantSettlements: SettlementRecord[] = [];
+   const corrections = new Map<string, RecapCorrection>();
++  const scoreReview = openScoreReview(repositories);
+   for (const [pickId, rows] of rowsByPick) {
+     if (!rows.some((row) => row.created_at < window.endsAt)) continue;
+     const settled = rows.filter((row) => row.status === 'settled');
+@@ -452,15 +479,22 @@ export async function computeRecapDetail(
+     if (settled.at(-1)?.corrects_id) {
+       try {
+         history = await repositories.settlements.listByPick(pickId);
+-        if (shownInEarlierRecap(period, window, history)) {
+-          leftOut.set(pickId, 'earlier-recap');
+-          continue;
+-        }
+       } catch {
+         leftOut.set(pickId, 'settlement-history-unreadable');
+         continue;
+       }
+     }
++    // A failed read of the score changes fails the recap, and the scheduler tries again.
++    const disputeAt = await scoreReview.forPick(pickId, history);
++    if (history !== rows && shownInEarlierRecap(period, window, history, disputeAt)) {
++      leftOut.set(pickId, 'earlier-recap');
++      continue;
++    }
++    const dispute = disputeAt();
++    if (dispute) {
++      leftOut.set(pickId, dispute.reason);
++      continue;
++    }
+     const replaced = readReplacedResult(latest, history);
+     if (replaced.corrected) {
+       corrections.set(pickId, {
+diff --git a/apps/api/src/routes/alerts.ts b/apps/api/src/routes/alerts.ts
+index 5d08ea047..e6e8b24b1 100644
+--- a/apps/api/src/routes/alerts.ts
++++ b/apps/api/src/routes/alerts.ts
+@@ -39,6 +39,8 @@ export async function handleAlertSignalQuality(
+   const body = await getAlertSignalQuality({
+     picks: runtime.repositories.picks,
+     settlements: runtime.repositories.settlements,
++    runs: runtime.repositories.runs,
++    gradeResults: runtime.repositories.gradeResults,
+   });
+   writeJson(response, 200, body);
+ }
+diff --git a/apps/api/src/routes/model-performance.ts b/apps/api/src/routes/model-performance.ts
+index 38bddf7dc..e4b24d8be 100644
+--- a/apps/api/src/routes/model-performance.ts
++++ b/apps/api/src/routes/model-performance.ts
+@@ -69,6 +69,8 @@ export async function handleModelPerformance(
+       {
+         picks: runtime.repositories.picks,
+         settlements: runtime.repositories.settlements,
++        runs: runtime.repositories.runs,
++        gradeResults: runtime.repositories.gradeResults,
+       },
+       filters,
+     );
+diff --git a/apps/api/src/routes/score-disputes.ts b/apps/api/src/routes/score-disputes.ts
+new file mode 100644
+index 000000000..6315d5e5d
+--- /dev/null
++++ b/apps/api/src/routes/score-disputes.ts
+@@ -0,0 +1,19 @@
++import type { IncomingMessage, ServerResponse } from 'node:http';
++import type { ApiRuntimeDependencies } from '../server.js';
++import { writeJson } from '../http-utils.js';
++import { listScoreDisputes } from '../score-dispute-list.js';
++
++/**
++ * GET /api/operator/score-disputes (operator only)
++ *
++ * WORK-2026122611: picks whose score the feed corrected after it was stored, and whose
++ * result would change with it. Settling one again by hand, with the same result or another
++ * one, answers it: `POST /api/picks/:id/settle`. Nothing here changes a settlement.
++ */
++export async function handleScoreDisputes(
++  _request: IncomingMessage,
++  response: ServerResponse,
++  runtime: ApiRuntimeDependencies,
++): Promise<void> {
++  writeJson(response, 200, { ok: true, ...(await listScoreDisputes(runtime.repositories)) });
++}
+diff --git a/apps/api/src/routes/settlements-query.ts b/apps/api/src/routes/settlements-query.ts
+index 85626f1fe..3dd97f28b 100644
+--- a/apps/api/src/routes/settlements-query.ts
++++ b/apps/api/src/routes/settlements-query.ts
+@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
+ import type { ApiRuntimeDependencies } from '../server.js';
+ import { writeJson, readOptionalInteger } from '../http-utils.js';
+ import { filterMemberVisibleDeliveryPicks } from '../capper-delivery-authorization.js';
++import { openScoreReview } from '../score-dispute.js';
+ import { readReplacedResult } from '../settlement-correction.js';
+ 
+ const DEFAULT_LIMIT = 50;
+@@ -16,6 +17,9 @@ const MAX_LIMIT = 200;
+  * One row per pick, the result in effect: a row that a later one corrects is
+  * left out, and the correction carries `corrected` and `previous_result`, so a member sees the
+  * corrected result labelled as one instead of two results for the same pick.
++ *
++ * A result the feed later contradicted is left out until a person settles the pick
++ * again (WORK-2026122611). `heldForReview` counts them.
+  */
+ export async function handleSettlementsRecent(
+   request: IncomingMessage,
+@@ -41,24 +45,28 @@ export async function handleSettlementsRecent(
+   // Newest first, and a correction is always newer than the row it replaces, so
+   // a replaced row never reaches this page without its correction.
+   const replaced = new Set(rows.map((row) => row.corrects_id));
+-  const settlements = await Promise.all(
++  const scoreReview = openScoreReview(runtime.repositories);
++  const read = await Promise.all(
+     rows
+       .filter((row) => visible.has(row.pick_id) && !replaced.has(row.id))
+       .map(async (row) => {
+-        if (row.corrects_id === null) return row;
+-        const { corrected, previousResult } = readReplacedResult(
+-          row,
+-          await runtime.repositories.settlements.listByPick(row.pick_id),
+-        );
++        const history =
++          row.corrects_id === null
++            ? [row]
++            : await runtime.repositories.settlements.listByPick(row.pick_id);
++        if ((await scoreReview.forPick(row.pick_id, history))()) return null;
++        const { corrected, previousResult } = readReplacedResult(row, history);
+         return corrected
+           ? { ...row, corrected, previous_result: previousResult }
+           : row;
+       }),
+   );
++  const settlements = read.filter((row) => row !== null);
+ 
+   writeJson(response, 200, {
+     ok: true,
+     settlements,
+     count: settlements.length,
++    heldForReview: read.length - settlements.length,
+   });
+ }
+diff --git a/apps/api/src/score-dispute-cases.ts b/apps/api/src/score-dispute-cases.ts
+new file mode 100644
+index 000000000..557eb4808
+--- /dev/null
++++ b/apps/api/src/score-dispute-cases.ts
+@@ -0,0 +1,517 @@
++/**
++ * WORK-2026122611: a settled pick whose score the feed corrects later. Loaded by
++ * grading-service.test.ts, which CI runs.
++ *
++ * The real grading pass settles every pick here and the real hand-settlement path answers
++ * the disputes. Only the change records are written by hand, in the collector's own shape.
++ */
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import test, { mock, type TestContext } from 'node:test';
++import type { SettlementRecord } from '@unit-talk/db';
++import { getAlertSignalQuality } from './alert-query-service.js';
++import { readOutcomeAtValue } from './graded-outcome.js';
++import { runGradingPass } from './grading-service.js';
++import { getModelPerformanceReport } from './model-performance-service.js';
++import { createInMemoryRepositoryBundle } from './persistence.js';
++import { computeRecapSummary, type RecapExclusions, type RecapPeriod } from './recap-service.js';
++import { listScoreDisputes } from './score-dispute-list.js';
++import {
++  openScoreReview,
++  SCORE_CHANGE_READ_LIMIT,
++  SCORE_CHANGED_RUN_TYPE,
++} from './score-dispute.js';
++import { createApiRuntimeDependencies, createApiServer } from './server.js';
++import { recordPickSettlement } from './settlement-service.js';
++import { processSubmission } from './submission-service.js';
++
++// Sunday evening, 7:30 PM ET. The daily and weekly windows both close Monday at 16:00Z, the
++// daily posts then and the weekly posts at 23:00Z.
++const START = '2026-12-21T00:30:00.000Z';
++const GRADED = '2026-12-21T03:50:00.000Z';
++const CHANGED = '2026-12-21T04:10:00.000Z';
++const MONDAY_DAILY = '2026-12-21T16:00:00.000Z';
++const MONDAY_WEEKLY = '2026-12-21T23:00:00.000Z';
++const REVIEWED = '2026-12-22T01:00:00.000Z';
++const TUESDAY_DAILY = '2026-12-22T16:00:00.000Z';
++const NEXT_WEEKLY = '2026-12-28T23:00:00.000Z';
++const TOTAL_KEY = 'game_total_ou';
++const POINTS_KEY = 'player_points_ou';
++const quiet = { warn() {}, info() {}, error() {} };
++
++function clock(when: string) {
++  mock.timers.reset();
++  mock.timers.enable({ apis: ['Date'], now: Date.parse(when) });
++}
++
++async function world(t: TestContext) {
++  t.after(() => mock.timers.reset());
++  clock('2026-12-20T20:00:00.000Z');
++  const repos = createInMemoryRepositoryBundle();
++  const person = (externalId: string, participantType: 'team' | 'player', displayName: string) =>
++    repos.participants.upsertByExternalId({
++      externalId, displayName, participantType, sport: 'NBA', league: 'NBA', metadata: {},
++    });
++  const home = await person('NORTH_NBA', 'team', 'North');
++  const away = await person('SOUTH_NBA', 'team', 'South');
++  const ann = await person('ANN_NBA', 'player', 'Ann Lee');
++  const bea = await person('BEA_NBA', 'player', 'Bea Kim');
++  const game = async (externalId: string, eventName: string) => {
++    const event = await repos.events.upsertByExternalId({
++      sportId: 'NBA', eventName, eventDate: '2026-12-20', externalId, status: 'completed',
++      metadata: {
++        starts_at: START, source: 'sgo', providerKey: 'sgo', ingestionSource: 'ingestor.cycle',
++        ingestionCycleRunId: '00000000-0000-4000-8000-000000000001',
++      },
++    });
++    for (const [participant, role] of [
++      [home, 'home'], [away, 'away'], [ann, 'competitor'], [bea, 'competitor'],
++    ] as const) {
++      await repos.eventParticipants.upsert({
++        eventId: event.id, participantId: participant.id, role,
++      });
++    }
++    return event;
++  };
++  const main = await game('MAIN', 'South at North');
++  const other = await game('OTHER', 'South at North, second game');
++
++  const pick = async (
++    selection: string,
++    line: number,
++    extra: {
++      market?: string; event?: typeof main; metadata?: Record<string, unknown>;
++      trackOnly?: boolean; source?: 'api' | 'alert-agent';
++    } = {},
++  ) => {
++    const event = extra.event ?? main;
++    const { pick: saved } = await processSubmission({
++      source: extra.source ?? 'api', submittedBy: 'fixture', eventName: event.event_name,
++      market: extra.market ?? 'game_total_ou', selection, line, odds: 100, stakeUnits: 1,
++      metadata: {
++        sport: 'NBA', eventName: event.event_name, date: '2026-12-20', eventTime: START,
++        eventId: event.id, ...(extra.trackOnly ? { distributionMode: 'track-only' } : {}),
++        ...extra.metadata,
++      },
++    }, repos);
++    if (!extra.trackOnly) {
++      const row = await repos.outbox.enqueue({
++        pickId: saved.id, target: 'discord:best-bets', payload: {},
++        idempotencyKey: `delivery:${saved.id}`,
++      });
++      await repos.outbox.markSent(row.id);
++      await repos.picks.updatePickLifecycleState(saved.id, 'posted');
++    }
++    return saved.id;
++  };
++  const result = (marketKey: string, value: number, participantId: string | null = null, eventId = main.id) =>
++    repos.gradeResults.insert({
++      eventId, participantId, marketKey, actualValue: value, source: 'sgo', sourcedAt: GRADED,
++    });
++  const grade = async (when: string = GRADED) => {
++    clock(when);
++    return runGradingPass(repos, { now: () => new Date(), logger: quiet });
++  };
++  /** The record the collector writes. It says "stored results kept". */
++  const change = async (
++    when: string, stored: number, reported: number,
++    where: { eventId?: string; marketKey?: string; participantId?: string | null } = {},
++  ) => {
++    clock(when);
++    const { eventId = main.id, marketKey = TOTAL_KEY, participantId = null } = where;
++    const details = {
++      eventId, providerEventId: 'MAIN', eventName: 'South at North',
++      changeKeys: [`${eventId}|${marketKey}|${participantId ?? ''}|${reported}`],
++      changes: [{ marketKey, participantId, stored, reported }],
++      heldBecause: null, action: 'stored results kept; check any settled picks by hand',
++    };
++    const run = await repos.runs.startRun({ runType: 'results.score_changed', actor: 'results-resolver', details });
++    await repos.runs.completeRun({ runId: run.id, status: 'succeeded', details });
++  };
++  const byHand = async (pickId: string, answer: 'win' | 'loss' | 'void', when = REVIEWED, source: 'operator' | 'api' = 'operator') => {
++    clock(when);
++    return recordPickSettlement(pickId, {
++      status: 'settled', result: answer, source, confidence: 'confirmed',
++      evidenceRef: 'https://example.test/box-score', settledBy: 'fixture-operator',
++      operatorGradingContext: {
++        outcomeBasis: 'official box score', resultSourceUrl: 'https://example.test/box-score',
++        observedAt: when,
++      },
++    }, repos);
++  };
++  const recap = async (when: string, period: RecapPeriod = 'daily') => {
++    clock(when);
++    const exclusions: RecapExclusions = { deliveryStop: 0 };
++    const summary = await computeRecapSummary(period, repos, new Date(), undefined, exclusions);
++    return { record: summary?.record ?? null, picks: summary?.picks ?? [], leftOut: exclusions.leftOut ?? {} };
++  };
++  await repos.killSwitch!.setKilled({ target: 'best-bets', killed: false, actor: 'fixture' });
++  return { repos, main, other, home, away, ann, bea, pick, result, grade, change, byHand, recap };
++}
++
++const rowsOf = async (
++  w: Awaited<ReturnType<typeof world>>, pickId: string,
++): Promise<SettlementRecord[]> => structuredClone(await w.repos.settlements.listByPick(pickId));
++
++/** One graded pick: 212 points, Over 210.5, a win. */
++async function gradedOver(t: TestContext, extra: Parameters<Awaited<ReturnType<typeof world>>['pick']>[2] = {}) {
++  const w = await world(t);
++  const id = await w.pick('Over 210.5', 210.5, extra);
++  await w.result(TOTAL_KEY, 212);
++  const pass = await w.grade();
++  assert.deepEqual(pass.details, [{ pickId: id, outcome: 'graded', result: 'win' }]);
++  return { ...w, id };
++}
++
++test('a corrected score holds the settled pick out of the recap, lists it, and changes no settlement', async (t) => {
++  const w = await gradedOver(t);
++  const before = await rowsOf(w, w.id);
++  await w.change(CHANGED, 212, 208);
++
++  const daily = await w.recap(MONDAY_DAILY);
++  assert.deepEqual([daily.record, daily.leftOut], [null, { 'score-disputed': 1 }]);
++  const list = await listScoreDisputes(w.repos);
++  assert.equal(list.complete, true);
++  assert.equal(list.disputes.length, 1);
++  const [dispute] = list.disputes;
++  assert.deepEqual(
++    [dispute!.pickId, dispute!.selection, dispute!.currentResult, dispute!.reason],
++    [w.id, 'Over 210.5', 'win', 'score-disputed'],
++  );
++  assert.deepEqual(
++    dispute!.changes.map((c) => [c.stored, c.reported, c.outcome]),
++    [[212, 208, 'loss']],
++  );
++  assert.deepEqual(await rowsOf(w, w.id), before);
++});
++
++test('correcting a disputed pick by hand puts the new result in the next recap once', async (t) => {
++  const w = await gradedOver(t);
++  const [original] = await rowsOf(w, w.id);
++  await w.change(CHANGED, 212, 208);
++  assert.equal((await w.recap(MONDAY_DAILY)).record, null);
++  assert.equal((await w.recap(MONDAY_WEEKLY, 'weekly')).record, null);
++  await w.byHand(w.id, 'loss');
++
++  const daily = await w.recap(TUESDAY_DAILY);
++  assert.deepEqual([daily.record, daily.leftOut], ['0-1-0', {}]);
++  assert.deepEqual([daily.picks[0]!.corrected, daily.picks[0]!.previousResult], [true, 'win']);
++  assert.equal((await w.recap(NEXT_WEEKLY, 'weekly')).record, '0-1-0');
++  assert.deepEqual((await listScoreDisputes(w.repos)).disputes, []);
++  const rows = await rowsOf(w, w.id);
++  assert.equal(rows.length, 2);
++  assert.deepEqual(rows.find((row) => row.id === original!.id), original);
++  assert.equal(rows.find((row) => row.source === 'operator')!.corrects_id, original!.id);
++});
++
++test('confirming the same result by hand releases it, with no correction label', async (t) => {
++  const w = await gradedOver(t);
++  await w.change(CHANGED, 212, 208);
++  await w.byHand(w.id, 'win');
++  const daily = await w.recap(TUESDAY_DAILY);
++  assert.deepEqual([daily.record, daily.leftOut], ['1-0-0', {}]);
++  assert.equal(daily.picks[0]!.corrected, undefined);
++  assert.deepEqual((await listScoreDisputes(w.repos)).disputes, []);
++});
++
++test('only a settlement by an operator answers a dispute', async (t) => {
++  const w = await gradedOver(t);
++  await w.change(CHANGED, 212, 208);
++  await w.byHand(w.id, 'win', REVIEWED, 'api');
++  assert.deepEqual((await w.recap(TUESDAY_DAILY)).leftOut, { 'score-disputed': 1 });
++  await w.byHand(w.id, 'win', '2026-12-22T02:00:00.000Z');
++  assert.equal((await w.recap(TUESDAY_DAILY)).record, '1-0-0');
++});
++
++test('a pick already shown before the score changed is not shown in a second daily', async (t) => {
++  const w = await gradedOver(t);
++  assert.equal((await w.recap(MONDAY_DAILY)).record, '1-0-0');
++  await w.change('2026-12-21T17:00:00.000Z', 212, 208);
++  // The weekly posts after the change, so it holds the pick back.
++  assert.deepEqual((await w.recap(MONDAY_WEEKLY, 'weekly')).leftOut, { 'score-disputed': 1 });
++  await w.byHand(w.id, 'loss');
++  const daily = await w.recap(TUESDAY_DAILY);
++  assert.deepEqual([daily.record, daily.leftOut], [null, { 'earlier-recap': 1 }]);
++  assert.equal((await w.recap(NEXT_WEEKLY, 'weekly')).record, '0-1-0');
++});
++
++test('retries and duplicate change records add nothing, and an answered change stays answered', async (t) => {
++  const w = await gradedOver(t);
++  const before = await rowsOf(w, w.id);
++  await w.change(CHANGED, 212, 208);
++  await w.change('2026-12-21T04:20:00.000Z', 212, 208);
++  const again = await w.grade('2026-12-21T04:30:00.000Z');
++  assert.equal(again.graded, 0);
++  assert.deepEqual(await rowsOf(w, w.id), before);
++  assert.deepEqual((await w.recap(MONDAY_DAILY)).leftOut, { 'score-disputed': 1 });
++  assert.equal((await listScoreDisputes(w.repos)).disputes.length, 1);
++
++  await w.byHand(w.id, 'win');
++  assert.equal((await w.recap(TUESDAY_DAILY)).record, '1-0-0');
++  await w.grade('2026-12-22T02:00:00.000Z');
++  assert.equal((await rowsOf(w, w.id)).length, 2);
++  assert.deepEqual((await listScoreDisputes(w.repos)).disputes, []);
++
++  // Another score after the answer is a new question.
++  await w.change('2026-12-22T03:00:00.000Z', 212, 205);
++  assert.deepEqual((await w.recap(TUESDAY_DAILY)).leftOut, { 'score-disputed': 1 });
++});
++
++test('an earlier change still counts when a later one agrees with the settled result', async (t) => {
++  const w = await gradedOver(t);
++  await w.change(CHANGED, 212, 208);
++  await w.change('2026-12-21T04:20:00.000Z', 212, 214);
++  assert.deepEqual((await w.recap(MONDAY_DAILY)).leftOut, { 'score-disputed': 1 });
++});
++
++test('unrelated picks keep counting: other game, other market, other player, same outcome', async (t) => {
++  const w = await world(t);
++  const player = (name: string, id: string) => ({
++    market: POINTS_KEY, metadata: { player: name, playerId: id },
++  });
++  const ids = {
++    disputed: await w.pick('Over 210.5', 210.5),
++    disputedUnder: await w.pick('Under 210.5', 210.5),
++    sameOutcome: await w.pick('Over 200.5', 200.5),
++    otherGame: await w.pick('Over 210.5', 210.5, { event: w.other }),
++    ann: await w.pick('Ann Lee Over 20.5', 20.5, player('Ann Lee', w.ann.id)),
++    bea: await w.pick('Bea Kim Over 20.5', 20.5, player('Bea Kim', w.bea.id)),
++  };
++  await w.result(TOTAL_KEY, 212);
++  await w.result(TOTAL_KEY, 212, null, w.other.id);
++  await w.result(POINTS_KEY, 25, w.ann.id);
++  await w.result(POINTS_KEY, 25, w.bea.id);
++  assert.equal((await w.grade()).graded, 6);
++  const before = await Promise.all(Object.values(ids).map((id) => rowsOf(w, id)));
++  await w.change(CHANGED, 212, 208);
++  await w.change(CHANGED, 25, 18, { marketKey: POINTS_KEY, participantId: w.ann.id });
++  await w.change(CHANGED, 105, 98, { marketKey: 'first_half_total_ou' });
++
++  const daily = await w.recap(MONDAY_DAILY);
++  assert.equal(daily.record, '3-0-0');
++  assert.deepEqual(daily.picks.map((p) => p.selection).sort(), [
++    'Bea Kim Over 20.5', 'Over 200.5', 'Over 210.5',
++  ]);
++  assert.deepEqual(daily.leftOut, { 'score-disputed': 3 });
++  assert.deepEqual(
++    (await listScoreDisputes(w.repos)).disputes.map((d) => d.pickId).sort(),
++    [ids.disputed, ids.disputedUnder, ids.ann].sort(),
++  );
++  assert.deepEqual(await Promise.all(Object.values(ids).map((id) => rowsOf(w, id))), before);
++});
++
++test('a hand-entered result and a refund are not reopened by a later score', async (t) => {
++  const w = await world(t);
++  const hand = await w.pick('Over 210.5', 210.5);
++  await w.byHand(hand, 'win', GRADED);
++  const refunded = await w.pick('Over 209.5', 209.5);
++  await w.result(TOTAL_KEY, 212);
++  await w.grade();
++  await w.byHand(refunded, 'void', '2026-12-21T04:00:00.000Z');
++  await w.change(CHANGED, 212, 208);
++  const daily = await w.recap(MONDAY_DAILY);
++  assert.deepEqual([daily.record, daily.leftOut], ['1-0-0', {}]);
++});
++
++test('an automatic refund is held when the feed later says the player played', async (t) => {
++  const w = await world(t);
++  const refund = async (selection: string, line: number, context: Record<string, unknown>) => {
++    const id = await w.pick(selection, line);
++    clock(GRADED);
++    await w.repos.settlements.record({
++      pickId: id, status: 'settled', result: 'void', source: 'grading', confidence: 'confirmed',
++      evidenceRef: 'fixture://void', settledBy: 'grading-service', settledAt: GRADED,
++      payload: { gradingContext: { eventId: w.main.id, ...context } },
++    });
++    return id;
++  };
++  const sat = await w.result('player_did_not_play', 1, w.ann.id);
++  const satOut = await refund('Ann Lee Over 20.5', 20.5, {
++    voidReason: 'player_did_not_play', gameResultId: sat.id,
++  });
++  await refund('Over 210.5', 210.5, { voidReason: 'event_called_off' });
++  await w.change(CHANGED, 1, 0, { marketKey: 'player_did_not_play', participantId: w.ann.id });
++  const [dispute, ...rest] = (await listScoreDisputes(w.repos)).disputes;
++  assert.deepEqual([dispute!.pickId, dispute!.changes[0]!.outcome, rest], [satOut, null, []]);
++  const daily = await w.recap(MONDAY_DAILY);
++  assert.deepEqual([daily.picks.map((p) => p.result), daily.leftOut], [['void'], { 'score-disputed': 1 }]);
++  await w.byHand(satOut, 'void');
++  assert.deepEqual((await listScoreDisputes(w.repos)).disputes, []);
++});
++
++test('a change is counted when the stored result the pick used cannot be found', async (t) => {
++  const w = await gradedOver(t);
++  await w.change(CHANGED, 212, 208, { participantId: w.ann.id });
++  assert.equal((await w.recap(MONDAY_DAILY)).record, '1-0-0');
++  w.repos.gradeResults.listByEvent = async () => [];
++  assert.deepEqual((await w.recap(MONDAY_DAILY)).leftOut, { 'score-disputed': 1 });
++});
++
++test('a changed win flag or margin disputes moneyline and spread picks', async (t) => {
++  const pick = { selection: 'North -5.5', line: -5.5 };
++  assert.equal(readOutcomeAtValue({ ...pick, line: null }, 'game_moneyline_win', 0), 'loss');
++  assert.equal(readOutcomeAtValue(pick, 'game_moneyline_win', 110), null);
++  assert.equal(readOutcomeAtValue(pick, 'game_spread_margin', 8), 'win');
++  assert.equal(readOutcomeAtValue(pick, 'game_spread_margin', 5), 'loss');
++  assert.equal(readOutcomeAtValue({ ...pick, line: -5 }, 'game_spread_margin', 5), 'push');
++  assert.equal(readOutcomeAtValue(pick, TOTAL_KEY, 212), null);
++
++  const w = await world(t);
++  const north = { market: 'spread', metadata: { team: 'North', teamId: w.home.id } };
++  await w.pick('North -5.5', -5.5, north);
++  await w.result('game_spread_margin', 8, w.home.id);
++  assert.equal((await w.grade()).graded, 1);
++  await w.change(CHANGED, -8, -5, { marketKey: 'game_spread_margin', participantId: w.away.id });
++  assert.equal((await w.recap(MONDAY_DAILY)).record, '1-0-0');
++  await w.change(CHANGED, 8, 5, { marketKey: 'game_spread_margin', participantId: w.home.id });
++  assert.deepEqual((await w.recap(MONDAY_DAILY)).leftOut, { 'score-disputed': 1 });
++});
++
++test('a score that changed before grading is not settled automatically', async (t) => {
++  const w = await world(t);
++  const held = await w.pick('Over 210.5', 210.5);
++  const safe = await w.pick('Over 200.5', 200.5);
++  const bea = await w.pick('Bea Kim Over 20.5', 20.5, {
++    market: POINTS_KEY, metadata: { player: 'Bea Kim', playerId: w.bea.id },
++  });
++  await w.result(TOTAL_KEY, 212);
++  await w.result(POINTS_KEY, 25, w.bea.id);
++  await w.change('2026-12-21T03:40:00.000Z', 25, 18, { marketKey: POINTS_KEY, participantId: w.ann.id });
++  await w.change('2026-12-21T03:40:00.000Z', 212, 208);
++  const pass = await w.grade();
++  assert.deepEqual(pass.details, [
++    { pickId: held, outcome: 'skipped', reason: 'result_score_disputed' },
++    { pickId: safe, outcome: 'graded', result: 'win' },
++    { pickId: bea, outcome: 'graded', result: 'win' },
++  ]);
++  assert.deepEqual(await rowsOf(w, held), []);
++  const list = await listScoreDisputes(w.repos);
++  assert.deepEqual([list.disputes, list.heldBeforeSettling], [[], { count: 1, pickIds: [held] }]);
++
++  await w.byHand(held, 'loss', '2026-12-21T05:00:00.000Z');
++  assert.equal((await w.recap(MONDAY_DAILY)).record, '2-1-0');
++  await w.grade('2026-12-21T06:00:00.000Z');
++  assert.equal((await rowsOf(w, held)).length, 1);
++  assert.equal((await listScoreDisputes(w.repos)).heldBeforeSettling.count, 0);
++});
++
++test('the grading record keeps a disputed pick even past its limit of 100 skipped picks', async (t) => {
++  const w = await world(t);
++  // Each needs its own line, or the submission is a duplicate.
++  for (let line = 100.5; line < 201; line++) {
++    await w.pick(`Over ${line}`, line, { event: w.other });
++  }
++  const held = await w.pick('Over 210.5', 210.5);
++  await w.result(TOTAL_KEY, 212);
++  await w.change('2026-12-21T03:40:00.000Z', 212, 208);
++  assert.equal((await w.grade()).skipped, 102);
++  assert.deepEqual((await listScoreDisputes(w.repos)).heldBeforeSettling, { count: 1, pickIds: [held] });
++});
++
++test('when the change records cannot be read, nothing is counted and nothing is settled', async (t) => {
++  const w = await gradedOver(t);
++  const waiting = await w.pick('Over 205.5', 205.5);
++  const read = w.repos.runs.listByType.bind(w.repos.runs);
++  w.repos.runs.listByType = async () => {
++    throw new Error('fixture: database unavailable');
++  };
++  await assert.rejects(w.recap(MONDAY_DAILY), /database unavailable/);
++  const pass = await w.grade();
++  assert.deepEqual([pass.graded, pass.errors], [0, 1]);
++  assert.deepEqual(await rowsOf(w, waiting), []);
++
++  w.repos.runs.listByType = read;
++  assert.equal((await w.grade()).graded, 1);
++  assert.equal((await w.recap(MONDAY_DAILY)).record, '2-0-0');
++  await w.repos.runs.startRun({ runType: SCORE_CHANGED_RUN_TYPE, details: { eventId: w.main.id } });
++  await assert.rejects(w.recap(MONDAY_DAILY), /unreadable/);
++  await assert.rejects(openScoreReview({}).changes(), /no run store/);
++});
++
++test('past the read limit, picks the unread records could concern are held and the list says so', async (t) => {
++  const w = await gradedOver(t);
++  const recent = await w.pick('Over 205.5', 205.5);
++  await w.change('2026-12-21T04:00:00.000Z', 1, 2, { eventId: 'another-game' });
++  const [record] = await w.repos.runs.listByType(SCORE_CHANGED_RUN_TYPE, 1);
++  const read = w.repos.runs.listByType.bind(w.repos.runs);
++  w.repos.runs.listByType = async (type, limit) =>
++    type === SCORE_CHANGED_RUN_TYPE
++      ? Array.from({ length: SCORE_CHANGE_READ_LIMIT }, () => record!)
++      : read(type, limit);
++  await w.grade('2026-12-21T04:05:00.000Z');
++  assert.equal((await rowsOf(w, recent)).length, 1);
++  const daily = await w.recap(MONDAY_DAILY);
++  assert.deepEqual([daily.record, daily.leftOut], ['1-0-0', { 'score-changes-incomplete': 1 }]);
++  const list = await listScoreDisputes(w.repos);
++  assert.deepEqual([list.complete, list.disputes.map((d) => d.pickId)], [false, [w.id]]);
++  await w.byHand(w.id, 'win', '2026-12-21T05:00:00.000Z');
++  assert.equal((await w.recap(MONDAY_DAILY)).record, '2-0-0');
++});
++
++test('a Track Only pick is listed for review, answered by hand, and never delivered', async (t) => {
++  const w = await gradedOver(t, { trackOnly: true });
++  await w.change(CHANGED, 212, 208);
++  assert.deepEqual((await listScoreDisputes(w.repos)).disputes.map((d) => d.pickId), [w.id]);
++  await w.byHand(w.id, 'loss');
++  assert.deepEqual((await listScoreDisputes(w.repos)).disputes, []);
++  assert.equal((await rowsOf(w, w.id)).length, 2);
++  assert.deepEqual(await w.repos.outbox.listByPickId(w.id), []);
++});
++
++test('alert quality and model performance leave a disputed result out', async (t) => {
++  const w = await gradedOver(t, { source: 'alert-agent' });
++  const count = async () => {
++    const alerts = await getAlertSignalQuality(w.repos, new Date());
++    const model = await getModelPerformanceReport(w.repos);
++    return [alerts.periods['30d'].count, model.totalSettledPicks, model.scoreDisputedPickCount];
++  };
++  assert.deepEqual(await count(), [1, 1, 0]);
++  await w.change(CHANGED, 212, 208);
++  assert.deepEqual(await count(), [0, 0, 1]);
++  await w.byHand(w.id, 'loss');
++  assert.deepEqual(await count(), [1, 1, 0]);
++});
++
++test('recent results leave a disputed pick out, and only an operator can read the review list', async (t) => {
++  const w = await gradedOver(t);
++  await w.change(CHANGED, 212, 208);
++  mock.timers.reset();
++  const runtime = createApiRuntimeDependencies({ repositories: w.repos });
++  runtime.authConfig = {
++    enabled: true, failClosed: false, jwtSecret: 'score-dispute-test-secret',
++    keys: new Map([
++      ['operator', { role: 'operator', identity: 'operator:configured' }],
++      ['bot', { role: 'submitter', identity: 'submitter:discord-bot:configured' }],
++    ]),
++  };
++  const server = createApiServer({ runtime });
++  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
++  t.after(() => {
++    server.closeAllConnections();
++    server.close();
++  });
++  const { port } = server.address() as { port: number };
++  const get = async (path: string, token?: string) => {
++    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
++      headers: token ? { authorization: `Bearer ${token}` } : {},
++    });
++    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
++  };
++  const recent = await get('/api/settlements/recent');
++  assert.deepEqual([recent.body['count'], recent.body['heldForReview']], [0, 1]);
++  assert.equal((await get('/api/operator/score-disputes')).status, 401);
++  assert.equal((await get('/api/operator/score-disputes', 'bot')).status, 403);
++  const list = await get('/api/operator/score-disputes', 'operator');
++  assert.equal(list.status, 200);
++  assert.deepEqual((list.body['disputes'] as { pickId: string }[]).map((d) => d.pickId), [w.id]);
++  await w.byHand(w.id, 'loss', new Date().toISOString());
++  mock.timers.reset();
++  assert.equal((await get('/api/settlements/recent')).body['count'], 1);
++});
++
++test('the record type is the one the collector writes', () => {
++  const writer = readFileSync(
++    new URL('../../ingestor/src/results-resolver.ts', import.meta.url), 'utf8',
++  );
++  assert.ok(writer.includes(`RESULT_SCORE_CHANGED_RUN_TYPE = '${SCORE_CHANGED_RUN_TYPE}'`));
++});
+diff --git a/apps/api/src/score-dispute-list.ts b/apps/api/src/score-dispute-list.ts
+new file mode 100644
+index 000000000..b8871dd2f
+--- /dev/null
++++ b/apps/api/src/score-dispute-list.ts
+@@ -0,0 +1,99 @@
++import type { RepositoryBundle, SettlementRecord } from '@unit-talk/db';
++import { RESULT_SCORE_DISPUTED_SKIP_REASON } from './grading-service.js';
++import { openScoreReview, type ScoreDispute } from './score-dispute.js';
++
++const SETTLEMENT_READ_LIMIT = 5_000;
++/** One database response carries at most this many rows, whatever the limit asks for. */
++const RESPONSE_ROW_CAP = 1_000;
++const GRADING_RUNS_READ = 5;
++
++export interface DisputedPick extends ScoreDispute {
++  pickId: string;
++  pickStatus: string;
++  market: string;
++  selection: string;
++  line: number | null;
++  settledAt: string;
++}
++
++export interface ScoreDisputeList {
++  /** Settled picks held out of recaps and records until a person settles them again. */
++  disputes: DisputedPick[];
++  /** Picks the last grading pass would not settle, because a score had already changed. */
++  heldBeforeSettling: { count: number; pickIds: string[] };
++  /** False when a read hit its limit, so a pick may be missing from this list. */
++  complete: boolean;
++}
++
++/** Every pick a corrected score has put in doubt (WORK-2026122611). Read only. */
++export async function listScoreDisputes(
++  repositories: Pick<RepositoryBundle, 'settlements' | 'picks' | 'gradeResults' | 'runs'>,
++): Promise<ScoreDisputeList> {
++  const review = openScoreReview(repositories);
++  const [{ changes, complete }, settlements, gradingRuns] = await Promise.all([
++    review.changes(),
++    repositories.settlements.listRecent(SETTLEMENT_READ_LIMIT),
++    repositories.runs.listByType('grading.run', GRADING_RUNS_READ),
++  ]);
++
++  const disputes: DisputedPick[] = [];
++  if (changes.length > 0) {
++    const rowsByPick = new Map<string, SettlementRecord[]>();
++    for (const row of settlements) {
++      const rows = rowsByPick.get(row.pick_id);
++      if (rows) rows.push(row);
++      else rowsByPick.set(row.pick_id, [row]);
++    }
++    for (const [pickId, recent] of rowsByPick) {
++      const dispute = (await review.forPick(pickId, recent))();
++      if (!dispute) continue;
++      const pick = await repositories.picks.findPickById(pickId);
++      if (!pick) continue;
++      disputes.push({
++        pickId,
++        pickStatus: pick.status,
++        market: pick.market,
++        selection: pick.selection,
++        line: pick.line,
++        settledAt: newestSettled(recent).settled_at,
++        ...dispute,
++      });
++    }
++  }
++
++  return {
++    disputes,
++    heldBeforeSettling: readHeldPicks(
++      gradingRuns
++        .filter((run) => run.status !== 'running')
++        .map((run) => run.details as { restricted?: boolean } | null)
++        .find((details) => details?.restricted !== true),
++    ),
++    complete:
++      complete &&
++      settlements.length < SETTLEMENT_READ_LIMIT &&
++      settlements.length !== RESPONSE_ROW_CAP,
++  };
++}
++
++function newestSettled(rows: readonly SettlementRecord[]): SettlementRecord {
++  return rows
++    .filter((row) => row.status === 'settled')
++    .reduce((newest, row) =>
++      Date.parse(row.created_at) > Date.parse(newest.created_at) ? row : newest,
++    );
++}
++
++/** The pass keeps at most 100 skipped picks, these ones first, so the count can exceed the ids. */
++function readHeldPicks(details: unknown): { count: number; pickIds: string[] } {
++  const { skipped_reasons: reasons, skipped_picks: picks } = (details ?? {}) as {
++    skipped_reasons?: Record<string, number>;
++    skipped_picks?: { pick_id: string; reason: string }[];
++  };
++  return {
++    count: reasons?.[RESULT_SCORE_DISPUTED_SKIP_REASON] ?? 0,
++    pickIds: (picks ?? [])
++      .filter((pick) => pick.reason === RESULT_SCORE_DISPUTED_SKIP_REASON)
++      .map((pick) => pick.pick_id),
++  };
++}
+diff --git a/apps/api/src/score-dispute.ts b/apps/api/src/score-dispute.ts
+new file mode 100644
+index 000000000..354f1c762
+--- /dev/null
++++ b/apps/api/src/score-dispute.ts
+@@ -0,0 +1,269 @@
++/**
++ * WORK-2026122611: a settled pick whose score the feed corrected later.
++ *
++ * The collector never rewrites a stored result and never resettles a pick. It writes one
++ * `results.score_changed` record (WORK-2026121512). This module reads those records and says
++ * which picks they put in doubt. A pick in doubt is left out of every record and recap until
++ * a person settles it again by hand, with the same result or another one. Nothing here writes.
++ */
++import type { PickRecord, RepositoryBundle, SettlementRecord } from '@unit-talk/db';
++import { readOutcomeAtValue, type GradedOutcome } from './graded-outcome.js';
++
++/** Duplicates `RESULT_SCORE_CHANGED_RUN_TYPE` in the ingestor (core invariant 8). */
++export const SCORE_CHANGED_RUN_TYPE = 'results.score_changed';
++
++/** The most rows one database response carries, so a larger limit would read no more. */
++export const SCORE_CHANGE_READ_LIMIT = 1000;
++
++export type ScoreReviewRepositories = Partial<
++  Pick<RepositoryBundle, 'runs' | 'gradeResults' | 'picks'>
++>;
++
++export interface ScoreChange {
++  recordId: string;
++  recordedAt: string;
++  eventId: string;
++  eventName: string | null;
++  marketKey: string;
++  participantId: string | null;
++  stored: number;
++  reported: number;
++  /** Set when the feed's own scores were in doubt, so the change may not be real. */
++  heldBecause: string | null;
++}
++
++export interface DisputingChange extends ScoreChange {
++  /** The pick's result at the reported value. Null when it cannot be worked out. */
++  outcome: GradedOutcome | null;
++}
++
++export interface ScoreDispute {
++  /**
++   * `score-disputed`: a recorded change gives another result. `score-changes-incomplete`:
++   * there are more change records than one read returns, and the ones that could concern
++   * this pick were not reached.
++   */
++  reason: 'score-disputed' | 'score-changes-incomplete';
++  currentResult: string | null;
++  changes: DisputingChange[];
++}
++
++/** The dispute as it stood just before `asOf` (epoch ms), or now. Null when there is none. */
++export type DisputeReader = (asOf?: number) => ScoreDispute | null;
++
++interface GradedRow {
++  eventId: string;
++  marketKey: string;
++  gameResultId: string | null;
++}
++
++interface ScoreChangeLog {
++  byEvent: Map<string, ScoreChange[]>;
++  /** Records older than this may exist and were not read. -Infinity when all were read. */
++  readBackTo: number;
++}
++
++export interface ScoreReview {
++  /** `history` is every settlement of the pick, or at least all from its first one on. */
++  forPick(
++    pick: string | PickRecord,
++    history: readonly SettlementRecord[],
++  ): Promise<DisputeReader>;
++  /**
++   * The recorded changes that contradict the result a pick is about to be graded with.
++   * A person decides which score is right before the pick settles.
++   */
++  beforeGrading(
++    pick: PickRecord,
++    result: { eventId: string; marketKey: string; participantId: string | null },
++    outcome: GradedOutcome,
++  ): Promise<DisputingChange[]>;
++  /** Every change that was read, newest first. */
++  changes(): Promise<{ changes: ScoreChange[]; complete: boolean }>;
++}
++
++/**
++ * Reads the change records once, and only when a pick needs them. A failed read throws: a
++ * caller that cannot tell whether a result is in doubt must not count it.
++ */
++export function openScoreReview(repositories: ScoreReviewRepositories): ScoreReview {
++  let log: Promise<ScoreChangeLog> | undefined;
++  const readLog = () => (log ??= readScoreChanges(repositories.runs));
++
++  return {
++    async forPick(pickOrId, history) {
++      const graded = findGradedRow(history);
++      if (!graded) return () => null;
++      const { byEvent, readBackTo } = await readLog();
++      const sameMarket = (byEvent.get(graded.context.eventId) ?? []).filter(
++        (change) => change.marketKey === graded.context.marketKey,
++      );
++      let changes: DisputingChange[] = [];
++      if (sameMarket.length > 0) {
++        const pick =
++          typeof pickOrId === 'string'
++            ? await repositories.picks?.findPickById(pickOrId)
++            : pickOrId;
++        const participant = await readGradedParticipant(graded.context, repositories);
++        changes = sameMarket
++          .filter(
++            (change) => participant === undefined || change.participantId === participant,
++          )
++          // An automatic refund rests on the player having sat out. A change says they
++          // played, not how the bet ends.
++          .map((change) =>
++            withOutcome(change, graded.row.result === 'void' ? null : (pick ?? null)),
++          );
++      }
++      return (asOf = Infinity) => judge(history, graded.row, changes, readBackTo, asOf);
++    },
++
++    async beforeGrading(pick, result, outcome) {
++      const { byEvent } = await readLog();
++      return (byEvent.get(result.eventId) ?? [])
++        .filter(
++          (change) =>
++            change.marketKey === result.marketKey &&
++            change.participantId === result.participantId,
++        )
++        .map((change) => withOutcome(change, pick))
++        .filter((change) => change.outcome !== outcome);
++    },
++
++    async changes() {
++      const { byEvent, readBackTo } = await readLog();
++      return {
++        changes: [...byEvent.values()]
++          .flat()
++          .sort((left, right) => Date.parse(right.recordedAt) - Date.parse(left.recordedAt)),
++        complete: readBackTo === -Infinity,
++      };
++    },
++  };
++}
++
++function judge(
++  history: readonly SettlementRecord[],
++  gradedRow: SettlementRecord,
++  changes: readonly DisputingChange[],
++  readBackTo: number,
++  asOf: number,
++): ScoreDispute | null {
++  const settled = history
++    .filter((row) => row.status === 'settled' && Date.parse(row.created_at) < asOf)
++    .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
++  const current = settled[0];
++  const gradedAt = Date.parse(gradedRow.created_at);
++  if (!current || gradedAt >= asOf) return null;
++  // A refund a person entered doesn't depend on the score.
++  if (
++    current.source === 'operator' &&
++    (current.result === 'void' || current.result === 'cancelled')
++  ) {
++    return null;
++  }
++
++  // An operator who settled the pick after a change was recorded has answered it. No other
++  // source counts as a person.
++  const byHand = settled.find((row) => row.source === 'operator');
++  const reviewedAt = byHand ? Date.parse(byHand.created_at) : -Infinity;
++  const open = changes.filter((change) => {
++    const recordedAt = Date.parse(change.recordedAt);
++    return (
++      recordedAt >= reviewedAt && recordedAt < asOf && change.outcome !== current.result
++    );
++  });
++  if (open.length > 0) {
++    return { reason: 'score-disputed', currentResult: current.result, changes: open };
++  }
++  return readBackTo > Math.max(gradedAt, reviewedAt)
++    ? { reason: 'score-changes-incomplete', currentResult: current.result, changes: [] }
++    : null;
++}
++
++function withOutcome(change: ScoreChange, pick: PickRecord | null): DisputingChange {
++  return {
++    ...change,
++    outcome: pick ? readOutcomeAtValue(pick, change.marketKey, change.reported) : null,
++  };
++}
++
++/** The automatic settlement and the stored result it used. Hand settlements name none. */
++function findGradedRow(
++  history: readonly SettlementRecord[],
++): { row: SettlementRecord; context: GradedRow } | null {
++  for (const row of history) {
++    if (row.source !== 'grading' || row.status !== 'settled') continue;
++    const context = asRecord(asRecord(row.payload)['gradingContext']);
++    const { eventId, gameResultId, voidReason } = context;
++    // An automatic void names its reason instead, which for a player who sat out is also
++    // the key of the stored result (WORK-2026122514).
++    const marketKey = context['marketKey'] ?? voidReason;
++    if (typeof eventId !== 'string' || typeof marketKey !== 'string') continue;
++    return {
++      row,
++      context: {
++        eventId,
++        marketKey,
++        gameResultId: typeof gameResultId === 'string' ? gameResultId : null,
++      },
++    };
++  }
++  return null;
++}
++
++/** Whose result the pick was graded on. Undefined when unknown, so every change counts. */
++async function readGradedParticipant(
++  graded: GradedRow,
++  repositories: ScoreReviewRepositories,
++): Promise<string | null | undefined> {
++  const results = await repositories.gradeResults?.listByEvent(graded.eventId);
++  return results?.find((row) => row.id === graded.gameResultId)?.participant_id;
++}
++
++async function readScoreChanges(
++  runs: ScoreReviewRepositories['runs'],
++): Promise<ScoreChangeLog> {
++  if (!runs) throw new Error('Score changes cannot be read: no run store was supplied');
++  const records = await runs.listByType(SCORE_CHANGED_RUN_TYPE, SCORE_CHANGE_READ_LIMIT);
++  const byEvent = new Map<string, ScoreChange[]>();
++  for (const record of records) {
++    const { eventId, eventName, changes, heldBecause } = asRecord(record.details);
++    if (typeof eventId !== 'string' || !Array.isArray(changes)) {
++      throw new Error(`Score change record ${record.id} is unreadable`);
++    }
++    const known = byEvent.get(eventId) ?? [];
++    byEvent.set(eventId, known);
++    for (const value of changes as unknown[]) {
++      const { marketKey, participantId, stored, reported } = asRecord(value);
++      if (typeof marketKey !== 'string' || typeof reported !== 'number') {
++        throw new Error(`Score change record ${record.id} is unreadable`);
++      }
++      known.push({
++        recordId: record.id,
++        recordedAt: record.started_at,
++        eventId,
++        eventName: typeof eventName === 'string' ? eventName : null,
++        marketKey,
++        participantId: typeof participantId === 'string' ? participantId : null,
++        stored: typeof stored === 'number' ? stored : Number.NaN,
++        reported,
++        heldBecause: typeof heldBecause === 'string' ? heldBecause : null,
++      });
++    }
++  }
++  const oldest = records.at(-1);
++  return {
++    byEvent,
++    readBackTo:
++      oldest && records.length >= SCORE_CHANGE_READ_LIMIT
++        ? Date.parse(oldest.started_at)
++        : -Infinity,
++  };
++}
++
++function asRecord(value: unknown): Record<string, unknown> {
++  return value !== null && typeof value === 'object' && !Array.isArray(value)
++    ? (value as Record<string, unknown>)
++    : {};
++}
+diff --git a/apps/api/src/server.ts b/apps/api/src/server.ts
+index 5f2e7c4cc..165afbd14 100644
+--- a/apps/api/src/server.ts
++++ b/apps/api/src/server.ts
+@@ -93,6 +93,7 @@ import {
+   handleMemberPerformance,
+ } from './routes/member-performance.js';
+ import { handleTracePickRoute } from './routes/picks.js';
++import { handleScoreDisputes } from './routes/score-disputes.js';
+ import { handleParticipantMediaRoute } from './routes/participant-media.js';
+ import {
+   handleModelHealthAlerts,
+@@ -640,6 +641,11 @@ export async function routeRequest(
+       url.pathname === '/api/operator/leaderboard' ||
+       url.pathname === '/api/operator/capper-recap');
+ 
++  // WORK-2026122611: picks a corrected score has put in doubt. Staff-only operational
++  // state, so it takes the trace GET's policy: operator only.
++  const scoreDisputesRoute =
++    method === 'GET' && url.pathname === '/api/operator/score-disputes';
++
+   // WORK-2026101104: the Discord bot syncs tier roles through
+   // `POST /api/member-tiers`, but ROUTE_ROLES (auth.ts, Tier C) admits only an
+   // operator, and the bot key is a `submitter`, so every sync was a 403. The
+@@ -654,6 +660,7 @@ export async function routeRequest(
+     method === 'POST' ||
+     url.pathname === '/api/discord/kill-switch' ||
+     traceMatch ||
++    scoreDisputesRoute ||
+     memberPicksRoute ||
+     memberPerformanceRoute
+   ) {
+@@ -685,7 +692,7 @@ export async function routeRequest(
+     // kill-switch GET requires for the same class of operational state. It
+     // belongs in ROUTE_ROLES and should move there when a lane is authorized
+     // to touch auth.ts.
+-    const routeAuthorized = traceMatch
++    const routeAuthorized = traceMatch || scoreDisputesRoute
+       ? auth.role === 'operator'
+       : memberPerformanceRoute
+         ? canReadMemberPerformance(auth)
+@@ -746,6 +753,10 @@ export async function routeRequest(
+     return handleKillSwitchList(request, response, runtime);
+   }
+ 
++  if (scoreDisputesRoute) {
++    return handleScoreDisputes(request, response, runtime);
++  }
++
+   if (traceMatch) {
+     return handleTracePickRoute(
+       request,
+-- 
+2.43.0
+

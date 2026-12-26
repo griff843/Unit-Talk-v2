@@ -1,0 +1,1396 @@
+From 9e3900e58a6d7fc74733b42f7fb16aa7b05adbdb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 14:48:44 +0000
+Subject: [PATCH] feat(settlement): WORK-2026122514 void picks on called-off
+ games and on players who sat out
+
+SGO scores a prop for a player who never played as 0, which settled as a
+real result. The box score now decides, and a proven absence voids the
+prop. A pick whose game is not played within 48 hours is voided once the
+feed shows it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF3a6zmH1RbNxFPeoKx
+---
+ .ops/work/WORK-2026122514.md                  |  58 ++++
+ apps/api/src/grading-service.test.ts          | 182 +++++++++++
+ apps/api/src/grading-service.ts               | 294 ++++++++++++++----
+ apps/api/src/settlement-service.ts            | 123 +++++---
+ ...work-2026121518-closing-price-live.test.ts |  97 +++++-
+ apps/ingestor/src/results-resolver.test.ts    | 125 ++++++++
+ apps/ingestor/src/results-resolver.ts         | 130 +++++++-
+ scripts/ops/track-only/sgo-journey-proof.ts   |   5 +
+ 8 files changed, 895 insertions(+), 119 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122514.md
+
+diff --git a/.ops/work/WORK-2026122514.md b/.ops/work/WORK-2026122514.md
+new file mode 100644
+index 000000000..2194f6569
+--- /dev/null
++++ b/.ops/work/WORK-2026122514.md
+@@ -0,0 +1,58 @@
++# WORK-2026122514 - Picks on called-off games and on players who sat out are void
++
++Tier: T1
++Lane type: runtime (`apps/ingestor`, `apps/api`)
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, an SGO request, a deploy or a delivery.
++
++## Problem
++1. SGO scores a prop for a player who never played as 0. That was saved as a real result, so an over would have settled as a loss and an under as a win. It is in two of the four finished NBA games whose box scores are stored (Clarkson 2026-06-05 and Barnes 2026-06-08, Eastern).
++2. A pick on a cancelled, postponed or moved game waits forever.
++
++## Decision
++Adavius, 2026-12-25, chose "Void both automatically": "No win, loss or units. A called-off game voids if it isn't played within 48 hours of its scheduled start." This replaces the 2026-12-15 rule in WORK-2026121511 that postponed games are held for hand settlement.
++
++## Acceptance Criteria
++Players:
++- A 0 is saved for a player only when the box score shows they played, in every league.
++- A player is marked `player_did_not_play` only in the NBA, when they are listed for one of the two teams, have no stats, and both teams' player points add up to the final score. Grading voids their props.
++- With no complete box score, nothing is saved or voided, and the pick waits for a person.
++- If the feed has said both that a player sat out and that they had a result, the pick is held.
++- A marked player who later shows as playing leaves one `results.score_changed` record.
++
++Called-off games:
++- Nothing is voided before 48 hours after the scheduled start the pick was made with.
++- After that, a pick is void if the game is cancelled, now starts after those 48 hours, or was still postponed 12 hours after they ended.
++- A game the feed only stopped updating is held. So is one whose teams have another game inside the 48 hours, at the same start or up to 16 hours before it, because it may be the same game under a new id. In a baseball series this will be common.
++- The game must pass the same source checks as a graded game.
++
++Both:
++- A void has profit and loss 0, no closing-line value, and names its reason and evidence. It settles once.
++- A live database test covers a called-off game, a cancelled game inside its 48 hours, a player who sat out and a player who scored 0.
++- Track Only voids send nothing. A posted pick's notice waits on the same switches as before.
++
++## Not in scope
++- A game played on another day inside the 48 hours. It stays `event_rescheduled` for a person, as today.
++- A pick with two typed teams and no listed game, when the game moves. Nothing ties it to the new date.
++- Marking non-playing players outside the NBA, and a player who left early (that is action).
++- Baseball's usual same-day rule and starting-pitcher rules.
++- Turning on results collection.
++
++## Notes for review
++- No migration. `settlement_records.result` already allows `void`, and the mark is an ordinary `game_results` row.
++- Settlements entered by hand are unchanged.
++- The feed's finished-games request does not return a postponed game, so that status only arrives while SGO still offers odds on it. Many postponed games will therefore wait for a person until they are cancelled or moved.
++
++## Order
++After the moneyline and spread closing-price order, which also edits `apps/api/src/settlement-service.ts`, and the corrected-score order, which also edits `apps/api/src/grading-service.ts`. Before results collection is turned on.
++
++## File scope
++- .ops/work/WORK-2026122514.md
++- apps/api/src/grading-service.ts
++- apps/api/src/grading-service.test.ts
++- apps/api/src/settlement-service.ts
++- apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
++- apps/ingestor/src/results-resolver.ts
++- apps/ingestor/src/results-resolver.test.ts
++- scripts/ops/track-only/sgo-journey-proof.ts
+diff --git a/apps/api/src/grading-service.test.ts b/apps/api/src/grading-service.test.ts
+index 113536972..e4fd2e07e 100644
+--- a/apps/api/src/grading-service.test.ts
++++ b/apps/api/src/grading-service.test.ts
+@@ -20,6 +20,7 @@ import { MARKET_KEY_MAP, normalizeMarketKey } from '@unit-talk/domain';
+ import { normalizePickMarketKey } from './pick-market-key.js';
+ import {
+   COMMON_GRADING_MARKET_ALIASES,
++  PLAYER_DID_NOT_PLAY_RESULT_KEY,
+   runGradingPass,
+   readEventStartTime,
+   postSettlementRecapIfPossible,
+@@ -6710,3 +6711,184 @@ test('WORK-2026122511: grading a posted spread saves its value against its own t
+   assert.equal((payload.clv as Record<string, unknown>).closingLine, -3.5);
+   assert.equal(payload.closeTrusted, true);
+ });
++
++// WORK-2026122514: a called-off game, or a player who sat out, voids the bet.
++
++/** A pick on an invented game due at 7 PM Eastern on December 20. */
++async function gradeUnplayedGame(input: {
++  bet?: 'total' | 'moneyline' | 'player';
++  status?: 'scheduled' | 'in_progress' | 'postponed' | 'cancelled' | 'completed';
++  /** The start the feed gives now. */
++  startsAt?: string;
++  updatedAt?: string;
++  now?: string;
++  pick?: Record<string, unknown>;
++  otherGameAt?: string;
++  eventMetadata?: Record<string, unknown>;
++  sides?: ReadonlyArray<'home' | 'away'>;
++  results?: Array<[marketKey: string, value: number]>;
++  posted?: boolean;
++}) {
++  const bet = input.bet ?? 'total';
++  const repositories = createInMemoryRepositoryBundle();
++  const eventName = 'Visitors vs. Hosts';
++  const add = (name: string, participantType: 'team' | 'player') =>
++    repositories.participants.upsertByExternalId({
++      externalId: name.toUpperCase(), displayName: name, participantType, sport: 'NBA', league: 'NBA', metadata: {},
++    });
++  const ids = {
++    home: (await add('Hosts', 'team')).id,
++    away: (await add('Visitors', 'team')).id,
++    player: (await add('Invented Player', 'player')).id,
++  };
++  const addGame = async (externalId: string, startsAt: string, status: typeof input.status = 'scheduled') => {
++    const event = await repositories.events.upsertByExternalId({
++      externalId, sportId: 'NBA', eventName, status,
++      eventDate: new Date(startsAt).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }),
++      metadata: {
++        providerKey: 'sgo', ingestionCycleRunId: 'run-1', ingestionSource: 'ingestor.cycle',
++        starts_at: startsAt, ...input.eventMetadata,
++      },
++    });
++    for (const role of input.sides ?? (['home', 'away'] as const)) {
++      await repositories.eventParticipants.upsert({ eventId: event.id, participantId: ids[role], role });
++    }
++    await repositories.eventParticipants.upsert({ eventId: event.id, participantId: ids.player, role: 'competitor' });
++    return event;
++  };
++  const game = await addGame('GAME', input.startsAt ?? '2026-12-21T00:00:00.000Z', input.status);
++  if (input.otherGameAt) await addGame('OTHER', input.otherGameAt);
++  for (const [marketKey, actualValue] of input.results ?? []) {
++    await seedGameResult(repositories, { eventId: game.id, participantId: ids.player, marketKey, actualValue });
++  }
++  const stored = (repositories.events as unknown as { events: Map<string, typeof game> }).events;
++  stored.set(game.id, { ...game, updated_at: input.updatedAt ?? '2026-12-23T12:00:00.000Z' });
++
++  const { pick } = await processSubmission(
++    {
++      source: 'api', odds: -110, stakeUnits: 1, eventName,
++      ...(bet === 'moneyline'
++        ? { market: 'moneyline', selection: 'Hosts' }
++        : { market: bet === 'player' ? 'player.points' : 'game_total_ou', selection: 'Over 5', line: 5 }),
++      metadata: input.posted ? {} : { distributionMode: 'track-only' },
++    },
++    repositories,
++  );
++  if (input.posted) {
++    await transitionPickLifecycle(repositories.picks, pick.id, 'queued', 'queued');
++    await transitionPickLifecycle(repositories.picks, pick.id, 'posted', 'posted', 'poster');
++  }
++  mutatePick(repositories, pick.id, (existing) => ({
++    ...existing,
++    metadata: {
++      ...(asRecord(existing.metadata) ?? {}),
++      sport: 'NBA', eventName, eventId: game.id, eventTime: '2026-12-21T00:00:00.000Z', date: '2026-12-20',
++      ...(bet === 'moneyline' ? { teamId: ids.home } : {}),
++      ...(bet === 'player' ? { playerId: ids.player } : {}),
++      ...input.pick,
++    },
++  }));
++  const run = () =>
++    runGradingPass(repositories, {
++      restrictToPickIds: new Set([pick.id]),
++      now: () => new Date(input.now ?? '2026-12-23T12:00:00.000Z'),
++    });
++  const graded = await run();
++  assert.equal(graded.errors, 0, JSON.stringify(graded.details));
++  const settlements = await repositories.settlements.listByPick(pick.id);
++  return { repositories, pickId: pick.id, game, run, settlements, outcome: graded.details[0]?.result ?? graded.details[0]?.reason };
++}
++
++test('WORK-2026122514: a game cancelled, moved or still postponed after 48 hours voids its picks', async () => {
++  for (const bet of ['total', 'moneyline', 'player'] as const) {
++    for (const [name, game] of [
++      ['cancelled', { status: 'cancelled' }],
++      ['moved three days', { status: 'scheduled', startsAt: '2026-12-24T00:00:00.000Z' }],
++      ['moved three days and played', { status: 'completed', startsAt: '2026-12-24T00:00:00.000Z', now: '2026-12-25T00:00:00.000Z' }],
++      ['still postponed', { status: 'postponed' }],
++    ] as const) {
++      const { outcome, settlements, repositories, pickId, run } = await gradeUnplayedGame({ bet, ...game });
++      assert.equal(outcome, 'void', `${bet}: ${name}`);
++      const [settlement] = settlements;
++      const payload = asRecord(settlement?.payload);
++      assert.equal(settlement?.result, 'void');
++      assert.equal(payload?.profitLossUnits, 0);
++      assert.equal(payload?.clv, null);
++      assert.equal(payload?.clvUnavailableReason, 'voided');
++      assert.equal(asRecord(payload?.gradingContext)?.voidReason, 'event_called_off');
++      assert.match(settlement?.evidence_ref ?? '', /^event:/);
++      assert.deepEqual(await repositories.outbox.listByPickId(pickId), [], 'nothing is sent');
++
++      await run();
++      assert.equal((await repositories.settlements.listByPick(pickId)).length, 1, 'voided once');
++    }
++  }
++});
++
++test('WORK-2026122514: a pick is not voided until the feed proves its game was not played in time', async () => {
++  const cancelled = { status: 'cancelled' } as const;
++  const postponed = { status: 'postponed' } as const;
++  for (const [name, input, reason] of [
++    ['one minute before 48 hours', { ...cancelled, now: '2026-12-22T23:59:00.000Z' }, 'event_not_completed'],
++    ['the feed only stopped updating', { status: 'scheduled' }, 'event_not_completed'],
++    ['a game left in progress', { status: 'in_progress' }, 'event_not_completed'],
++    ['postponed, not seen since', { ...postponed, updatedAt: '2026-12-21T06:00:00.000Z' }, 'event_not_completed'],
++    // It may have started inside the window and still be on.
++    ['postponed, last seen just after the window', { ...postponed, updatedAt: '2026-12-23T03:00:00.000Z' }, 'event_not_completed'],
++    ['moved to the next day', { status: 'scheduled', startsAt: '2026-12-22T00:00:00.000Z' }, 'event_rescheduled'],
++    ['moved, before 48 hours', { status: 'scheduled', startsAt: '2026-12-24T00:00:00.000Z', now: '2026-12-22T00:00:00.000Z' }, 'event_rescheduled'],
++    ['the same teams play the next day', { ...cancelled, otherGameAt: '2026-12-22T00:00:00.000Z' }, 'event_called_off_replay_possible'],
++    ['the same game relisted at the same time', { ...cancelled, otherGameAt: '2026-12-21T00:00:00.000Z' }, 'event_called_off_replay_possible'],
++    ['the same game moved up an hour', { ...cancelled, otherGameAt: '2026-12-20T23:00:00.000Z' }, 'event_called_off_replay_possible'],
++    ['another game 16 hours earlier', { ...cancelled, otherGameAt: '2026-12-20T08:00:00.000Z' }, 'event_called_off_replay_possible'],
++    ['an unknown team', { ...cancelled, sides: ['home'] }, 'event_not_completed'],
++    ['an untrusted source', { ...cancelled, eventMetadata: { providerKey: 'unknown' } }, 'event_provenance_untrusted_provider'],
++    ['no scheduled start', { ...cancelled, pick: { eventTime: null, date: null } }, 'event_not_completed'],
++  ] as const) {
++    const { outcome, settlements } = await gradeUnplayedGame(input);
++    assert.equal(outcome, reason, name);
++    assert.equal(settlements.length, 0, name);
++  }
++});
++
++test('WORK-2026122514: other games between the teams, outside the window, do not stop a void', async () => {
++  for (const otherGameAt of ['2026-12-20T07:59:00.000Z', '2026-12-27T00:00:00.000Z']) {
++    assert.equal((await gradeUnplayedGame({ status: 'cancelled', otherGameAt })).outcome, 'void');
++  }
++});
++
++test('WORK-2026122514: the 48 hours count from the start the pick was made with', async () => {
++  // The feed now says December 24. A pick with only a date counts from the end of that day.
++  const moved = { status: 'scheduled', startsAt: '2026-12-24T00:00:00.000Z', pick: { eventTime: null } } as const;
++  assert.equal((await gradeUnplayedGame({ ...moved, now: '2026-12-23T04:59:00.000Z' })).outcome, 'event_rescheduled');
++  assert.equal((await gradeUnplayedGame({ ...moved, now: '2026-12-23T05:00:00.000Z' })).outcome, 'void');
++});
++
++test('WORK-2026122514: a player marked as sitting out voids the prop, and nothing else', async () => {
++  const satOut: [string, number] = [PLAYER_DID_NOT_PLAY_RESULT_KEY, 1];
++  const prop = { bet: 'player', status: 'completed' } as const;
++  const voided = await gradeUnplayedGame({ ...prop, results: [satOut] });
++  assert.equal(voided.outcome, 'void');
++  const [settlement] = voided.settlements;
++  assert.equal(asRecord(asRecord(settlement?.payload)?.gradingContext)?.voidReason, 'player_did_not_play');
++  assert.match(settlement?.evidence_ref ?? '', /^game-result:/);
++
++  assert.equal(
++    (await gradeUnplayedGame({ ...prop, results: [satOut, ['player_points_ou', 12]] })).outcome,
++    'player_participation_conflict',
++  );
++  assert.equal((await gradeUnplayedGame({ ...prop, results: [['player_points_ou', 0]] })).outcome, 'loss', 'played, and scored 0');
++  assert.equal((await gradeUnplayedGame({ ...prop, results: [] })).outcome, 'game_result_not_found');
++  assert.equal(
++    (await gradeUnplayedGame({ bet: 'total', status: 'completed', results: [satOut] })).outcome,
++    'game_result_not_found',
++  );
++});
++
++test('WORK-2026122514: a posted pick is voided through its normal lifecycle', async () => {
++  const { outcome, settlements, repositories, pickId } = await gradeUnplayedGame({ status: 'cancelled', posted: true });
++  assert.equal(outcome, 'void');
++  assert.equal(settlements[0]?.result, 'void');
++  assert.equal(asRecord(settlements[0]?.payload)?.clvUnavailableReason, 'voided');
++  assert.equal((await repositories.picks.findPickById(pickId))?.status, 'settled');
++});
+diff --git a/apps/api/src/grading-service.ts b/apps/api/src/grading-service.ts
+index a502ce341..b3873660a 100644
+--- a/apps/api/src/grading-service.ts
++++ b/apps/api/src/grading-service.ts
+@@ -23,9 +23,12 @@ import {
+ } from './settlement-recap-observation.js';
+ import { findPickDelivery, readResultNoticeHold } from './human-capper-recap-gate.js';
+ import {
++  type AutomaticSettlementResult,
++  type GradingContext,
+   isEvidencePlanePick,
+   recordGradedSettlement,
+   recordEvidenceSettlement,
++  type VoidContext,
+ } from './settlement-service.js';
+ import { isManualPlayerUnverifiedIdentityPick } from './clv-service.js';
+ import {
+@@ -42,7 +45,7 @@ export { MONEYLINE_RESULT_MARKET_KEY, SPREAD_RESULT_MARKET_KEY };
+ export interface GradingPickResult {
+   pickId: string;
+   outcome: 'graded' | 'skipped' | 'error';
+-  result?: 'win' | 'loss' | 'push';
++  result?: AutomaticSettlementResult;
+   reason?: string;
+   marketFamily?: GradeableMarketFamily | 'unsupported';
+   participantRequirement?: ParticipantRequirement;
+@@ -122,6 +125,9 @@ const REQUIRED_INGESTION_SOURCE_BY_PROVIDER: Record<string, string> = {
+ /** A changed score gives the pick another result, so a person settles it (WORK-2026122611). */
+ export const RESULT_SCORE_DISPUTED_SKIP_REASON = 'result_score_disputed';
+ 
++// Stored for a player the feed shows sat out the whole game (WORK-2026122514).
++export const PLAYER_DID_NOT_PLAY_RESULT_KEY = 'player_did_not_play';
++
+ export const GRADING_SKIP_EVIDENCE_LIMIT = 100;
+ const GRADING_FETCH_PAGE_SIZE = 500;
+ export const GRADING_INPUT_FRESHNESS_THRESHOLD_MS = 6 * 60 * 60 * 1000;
+@@ -155,6 +161,7 @@ const IDENTITY_SKIP_REASONS = new Set([
+   'event_rescheduled',
+   'event_name_mismatch',
+   'event_match_ambiguous',
++  'event_called_off_replay_possible',
+ ]);
+ 
+ const DATA_DEPENDENT_SKIP_REASONS = new Set([
+@@ -170,6 +177,7 @@ const DATA_DEPENDENT_SKIP_REASONS = new Set([
+   'game_result_retry_scheduled',
+   'grade_skipped_final',
+   'game_result_actual_value_invalid',
++  'player_participation_conflict',
+   'moneyline_result_market_key_unsupported',
+   'moneyline_result_value_invalid',
+   'spread_result_market_key_unsupported',
+@@ -545,6 +553,51 @@ async function executeGradingPass(
+         repositories,
+       );
+ 
++      // WORK-2026122514: a game that was cancelled, postponed or moved has no result to
++      // wait for. Its picks are voided once the feed shows it wasn't played in time.
++      const unplayed =
++        eventResolution.movedEvent ??
++        (eventResolution.event?.status === 'completed' ? null : eventResolution.event);
++      if (unplayed) {
++        const calledOff = await judgeCalledOffEvent(
++          pick,
++          unplayed,
++          options.now?.() ?? new Date(),
++          repositories,
++        );
++        const provenance =
++          calledOff === 'void'
++            ? await validateEventProvenanceForGrading(pick, unplayed, repositories)
++            : null;
++        if (!provenance?.ok) {
++          details.push({
++            pickId: pick.id,
++            outcome: 'skipped',
++            reason:
++              provenance?.reason ??
++              (calledOff === 'possible_replay'
++                ? 'event_called_off_replay_possible'
++                : (eventResolution.reason ?? 'event_not_completed')),
++          });
++          continue;
++        }
++        gradeableRows += 1;
++        details.push(
++          await settlePick(
++            pick,
++            'void',
++            {
++              voidReason: 'event_called_off',
++              eventId: unplayed.id,
++              eventStatus: unplayed.status,
++              providerEventId: unplayed.external_id,
++            },
++            repositories,
++            options,
++          ),
++        );
++        continue;
++      }
+       if (!eventResolution.event) {
+         details.push({
+           pickId: pick.id,
+@@ -555,15 +608,6 @@ async function executeGradingPass(
+       }
+       const event = eventResolution.event;
+ 
+-      if (event.status !== 'completed') {
+-        details.push({
+-          pickId: pick.id,
+-          outcome: 'skipped',
+-          reason: 'event_not_completed',
+-        });
+-        continue;
+-      }
+-
+       const provenance = await validateEventProvenanceForGrading(
+         pick,
+         event,
+@@ -592,6 +636,43 @@ async function executeGradingPass(
+         marketKeys,
+       });
+ 
++      if (marketRule.family === 'player_prop') {
++        const satOut = await findFirstGradeResult(repositories, {
++          eventId: event.id,
++          participantId: resolvedParticipantId,
++          marketKeys: [PLAYER_DID_NOT_PLAY_RESULT_KEY],
++        });
++        if (satOut && gameResult) {
++          // The feed has said both that the player sat out and that they had a result.
++          details.push({
++            pickId: pick.id,
++            outcome: 'skipped',
++            reason: 'player_participation_conflict',
++          });
++          continue;
++        }
++        if (satOut) {
++          retryState?.delete(pick.id);
++          gradeableRows += 1;
++          details.push(
++            await settlePick(
++              pick,
++              'void',
++              {
++                voidReason: 'player_did_not_play',
++                eventId: event.id,
++                gameResultId: satOut.id,
++                eventMatchedBy: eventResolution.matchedBy,
++                providerEventId: event.external_id,
++              },
++              repositories,
++              options,
++            ),
++          );
++          continue;
++        }
++      }
++
+       if (!gameResult) {
+         const now = Date.now();
+         const retryEntry = retryState?.get(pick.id);
+@@ -741,61 +822,7 @@ async function executeGradingPass(
+       };
+       gradeableRows += 1;
+ 
+-      let settlementResult;
+-      if (isEvidencePlanePick(pick)) {
+-        // Evidence plane: record outcome without lifecycle transition.
+-        // pick.status stays awaiting_approval.
+-        settlementResult = await recordEvidenceSettlement(
+-          pick.id,
+-          gradedResult,
+-          gradingArgs,
+-          repositories,
+-        );
+-      } else {
+-        settlementResult = await recordGradedSettlement(
+-          pick.id,
+-          gradedResult,
+-          gradingArgs,
+-          repositories,
+-        );
+-        // No lifecycle event means this pass did not settle the pick: a person or
+-        // another pass got there first. Their result stands, and no notice posts.
+-        if (settlementResult.lifecycleEvent === null) {
+-          details.push({
+-            pickId: pick.id,
+-            outcome: 'skipped',
+-            reason: 'already_claimed_by_another_process',
+-          });
+-          continue;
+-        }
+-      }
+-
+-      // Evidence-plane picks have no outbox record; skip Discord recap.
+-      // For Track Only this is not merely an optimisation -- publishing a recap
+-      // would be member delivery, which Track Only exists to make impossible.
+-      if (!isEvidencePlanePick(pick)) {
+-        await postSettlementRecapIfPossible(
+-          pick,
+-          settlementResult.settlementRecord,
+-          {
+-            outbox: repositories.outbox,
+-            receipts: repositories.receipts,
+-            runs: repositories.runs,
+-            settlements: repositories.settlements,
+-            // WORK-2026092901: the recap gate needs the live kill switch.
+-            ...(repositories.killSwitch
+-              ? { killSwitch: repositories.killSwitch }
+-              : {}),
+-          },
+-          options,
+-        );
+-      }
+-
+-      details.push({
+-        pickId: pick.id,
+-        outcome: 'graded',
+-        result: gradedResult,
+-      });
++      details.push(await settlePick(pick, gradedResult, gradingArgs, repositories, options));
+     } catch (error) {
+       const message = error instanceof Error ? error.message : 'unknown error';
+       options.logger?.error?.(`Grading failed for pick ${pick.id}: ${message}`);
+@@ -827,6 +854,136 @@ async function executeGradingPass(
+   };
+ }
+ 
++/** Saves one automatic settlement and posts its notice where one is allowed. */
++async function settlePick(
++  pick: PickRecord,
++  result: AutomaticSettlementResult,
++  context: GradingContext | VoidContext,
++  repositories: Parameters<typeof executeGradingPass>[0],
++  options: RunGradingPassOptions,
++): Promise<GradingPickResult> {
++  if (isEvidencePlanePick(pick)) {
++    // Evidence plane: record outcome without lifecycle transition.
++    // pick.status stays awaiting_approval.
++    // Evidence-plane picks have no outbox record; skip Discord recap.
++    // For Track Only this is not merely an optimisation -- publishing a recap
++    // would be member delivery, which Track Only exists to make impossible.
++    await recordEvidenceSettlement(pick.id, result, context, repositories);
++    return { pickId: pick.id, outcome: 'graded', result };
++  }
++
++  const settlementResult = await recordGradedSettlement(pick.id, result, context, repositories);
++  // No lifecycle event means this pass did not settle the pick: a person or
++  // another pass got there first. Their result stands, and no notice posts.
++  if (settlementResult.lifecycleEvent === null) {
++    return {
++      pickId: pick.id,
++      outcome: 'skipped',
++      reason: 'already_claimed_by_another_process',
++    };
++  }
++  await postSettlementRecapIfPossible(
++    pick,
++    settlementResult.settlementRecord,
++    {
++      outbox: repositories.outbox,
++      receipts: repositories.receipts,
++      runs: repositories.runs,
++      settlements: repositories.settlements,
++      // WORK-2026092901: the recap gate needs the live kill switch.
++      ...(repositories.killSwitch ? { killSwitch: repositories.killSwitch } : {}),
++    },
++    options,
++  );
++  return { pickId: pick.id, outcome: 'graded', result };
++}
++
++/** How long after its scheduled start a called-off game may still be played. */
++const CALLED_OFF_WINDOW_MS = 48 * 60 * 60 * 1000;
++/** A game that starts inside the window is over, and marked final, well within this. */
++const GAME_FINISH_MARGIN_MS = 12 * 60 * 60 * 1000;
++/**
++ * How far before the scheduled start another game between the teams may be this one,
++ * relisted at the same time or moved up. It covers the same day, also for a pick with only
++ * a date, which counts from the end of that day. The night before is usually 18 hours back.
++ */
++const MOVED_UP_WINDOW_MS = 16 * 60 * 60 * 1000;
++
++/**
++ * Whether a game that isn't completed was called off for good (WORK-2026122514).
++ *
++ * Adavius, 2026-12-25: a pick is void if its game isn't played within 48 hours of its
++ * scheduled start. `void` needs the feed to say so: the game is cancelled, it moved to a
++ * start after the window, or it was still postponed after the window closed. A game the
++ * feed only stopped updating stays held.
++ *
++ * `possible_replay` means the same teams have another game inside the window, or up to 16
++ * hours before the scheduled start. It may be this one under a new id, so a person decides.
++ */
++async function judgeCalledOffEvent(
++  pick: PickRecord,
++  event: EventRow,
++  now: Date,
++  repositories: Pick<RepositoryBundle, 'events' | 'eventParticipants'>,
++): Promise<'void' | 'hold' | 'possible_replay'> {
++  const scheduledMs = readScheduledStart(pick, event);
++  if (scheduledMs === null) return 'hold';
++  const deadline = scheduledMs + CALLED_OFF_WINDOW_MS;
++  if (now.getTime() < deadline) return 'hold';
++
++  const eventStart = readEventStart(event);
++  const movedPastWindow = eventStart !== null && eventStart > deadline;
++  const stillPostponed =
++    event.status === 'postponed' &&
++    Date.parse(event.updated_at) >= deadline + GAME_FINISH_MARGIN_MS;
++  if (event.status !== 'cancelled' && !movedPastWindow && !stillPostponed) return 'hold';
++
++  const teamLinks = (await repositories.eventParticipants.listByEvent(event.id)).filter(
++    (link) => link.role === 'home' || link.role === 'away',
++  );
++  const teamIds = [...new Set(teamLinks.map((link) => link.participant_id))];
++  if (teamIds.length !== 2) return 'hold';
++  const [first, second] = await Promise.all(
++    teamIds.map((id) => repositories.eventParticipants.listByParticipant(id)),
++  );
++  const secondIds = new Set(second!.map((link) => link.event_id));
++  const otherIds = [...new Set(first!.map((link) => link.event_id))].filter(
++    (id) => id !== event.id && secondIds.has(id),
++  );
++  const otherStarts = (await repositories.events.listByIds(otherIds)).map(readEventStart);
++  const earliest = scheduledMs - MOVED_UP_WINDOW_MS;
++  return otherStarts.some((start) => start === null || (start >= earliest && start <= deadline))
++    ? 'possible_replay'
++    : 'void';
++}
++
++function readEventStart(event: Pick<EventRow, 'metadata'>): number | null {
++  const start = Date.parse(readNonEmptyString(asRecord(event.metadata)?.starts_at) ?? '');
++  return Number.isFinite(start) ? start : null;
++}
++
++/**
++ * When the game was due to start as the pick was made. The feed overwrites its own start
++ * time when a game moves, so the pick's saved time comes first. A pick with only a date
++ * counts from the end of that day.
++ */
++function readScheduledStart(pick: PickRecord, event: EventRow): number | null {
++  const metadata = asRecord(pick.metadata);
++  for (const key of ['eventStartTime', 'eventTime']) {
++    const saved = readNonEmptyString(metadata?.[key]);
++    if (saved && /T\d{2}:\d{2}/.test(saved) && Number.isFinite(Date.parse(saved))) {
++      return Date.parse(saved);
++    }
++  }
++  const date = readFirstString(metadata, ['date', 'gameDate', 'eventDate']);
++  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
++  const eventStart = readEventStart(event);
++  if (eventStart !== null && comparePickDate(pick, event) === 'same') return eventStart;
++  // Midnight Eastern at the end of the day, in standard time, which is never too early.
++  const endOfDay = Date.parse(`${date}T05:00:00.000Z`) + 24 * 60 * 60 * 1000;
++  return Number.isFinite(endOfDay) ? endOfDay : null;
++}
++
+ export function classifyInputFreshness(
+   newestSourcedAt: string | null,
+   now: Date,
+@@ -1547,8 +1704,9 @@ export type EventMatchRule =
+   | 'linked_participant_and_date';
+ 
+ type GradingEventResolution =
+-  | { event: EventRow; matchedBy: EventMatchRule; reason?: never }
+-  | { event: null; reason: string };
++  | { event: EventRow; matchedBy: EventMatchRule; reason?: never; movedEvent?: never }
++  /** `movedEvent` is the pick's own game when it now has another date. */
++  | { event: null; reason: string; matchedBy?: never; movedEvent?: EventRow };
+ 
+ interface VerifiedMatchup {
+   homeId: string;
+@@ -1622,7 +1780,7 @@ export async function resolveGradingEvent(
+   }
+   // A pick with no date of its own cannot show that the game moved; its id still stands.
+   return comparePickDate(pick, resolution.event) === 'different'
+-    ? { event: null, reason: 'event_rescheduled' }
++    ? { event: null, reason: 'event_rescheduled', movedEvent: resolution.event }
+     : resolution;
+ }
+ 
+diff --git a/apps/api/src/settlement-service.ts b/apps/api/src/settlement-service.ts
+index a94b4e6fe..ffe59316a 100644
+--- a/apps/api/src/settlement-service.ts
++++ b/apps/api/src/settlement-service.ts
+@@ -149,15 +149,40 @@ export async function recordPickSettlement(
+   );
+ }
+ 
++export type AutomaticSettlementResult = 'win' | 'loss' | 'push' | 'void';
++
++export interface GradingContext {
++  [detail: string]: unknown;
++  actualValue: number;
++  marketKey: string;
++  eventId: string;
++  gameResultId: string;
++}
++
++/** Why a bet has no result. A called-off game has no stored result to point at. */
++export interface VoidContext {
++  [detail: string]: unknown;
++  voidReason: 'player_did_not_play' | 'event_called_off';
++  eventId: string;
++  gameResultId?: string;
++}
++
++/** The stored fact an automatic settlement rests on. */
++function automaticEvidenceRef(context: GradingContext | VoidContext): string {
++  return context.gameResultId ? `game-result:${context.gameResultId}` : `event:${context.eventId}`;
++}
++
++/** A voided bet was never decided, so no price is compared with the close. */
++const VOID_CLV_PAYLOAD = {
++  clvStatus: 'not_applicable',
++  clvUnavailableReason: 'voided',
++  clvSkipReason: 'A voided bet has no closing-line value',
++};
++
+ export async function recordGradedSettlement(
+   pickId: string,
+-  result: 'win' | 'loss' | 'push',
+-  gradingContext: {
+-    actualValue: number;
+-    marketKey: string;
+-    eventId: string;
+-    gameResultId: string;
+-  },
++  result: AutomaticSettlementResult,
++  gradingContext: GradingContext | VoidContext,
+   repositories: {
+     picks: PickRepository;
+     settlements: SettlementRepository;
+@@ -189,17 +214,19 @@ export async function recordGradedSettlement(
+   // says the closing-line value is unavailable and why.
+   let clvOutcome: CLVComputationOutcome | null = null;
+   let clvLookupError: string | null = null;
+-  try {
+-    const clvContext = await buildCLVContextFromGradingEvent(
+-      gradingContext.eventId,
+-      pick,
+-      repositories,
+-    );
+-    clvOutcome = await computeCLVOutcome(pick, repositories, {
+-      ...(clvContext ? { preResolvedContext: clvContext } : {}),
+-    });
+-  } catch (err: unknown) {
+-    clvLookupError = err instanceof Error ? err.message : String(err);
++  if (result !== 'void') {
++    try {
++      const clvContext = await buildCLVContextFromGradingEvent(
++        gradingContext.eventId,
++        pick,
++        repositories,
++      );
++      clvOutcome = await computeCLVOutcome(pick, repositories, {
++        ...(clvContext ? { preResolvedContext: clvContext } : {}),
++      });
++    } catch (err: unknown) {
++      clvLookupError = err instanceof Error ? err.message : String(err);
++    }
+   }
+   // Non-blocking: audit failure must never break settlement (observability-only path).
+   if (clvOutcome) {
+@@ -216,11 +243,13 @@ export async function recordGradedSettlement(
+     clv: clv ?? null,
+     ...(clvOutcome
+       ? buildClvDiagnosticPayload(clvOutcome)
+-      : {
+-          clvStatus: 'lookup_failed',
+-          clvUnavailableReason: 'lookup_failed',
+-          clvSkipReason: `Closing-line lookup failed: ${clvLookupError ?? 'unknown error'}`,
+-        }),
++      : result === 'void'
++        ? VOID_CLV_PAYLOAD
++        : {
++            clvStatus: 'lookup_failed',
++            clvUnavailableReason: 'lookup_failed',
++            clvSkipReason: `Closing-line lookup failed: ${clvLookupError ?? 'unknown error'}`,
++          }),
+   };
+ 
+   if (clv) {
+@@ -229,7 +258,8 @@ export async function recordGradedSettlement(
+     payload['beatsClosingLine'] = clv.beatsClosingLine;
+   }
+ 
+-  const profitLossUnits = computeProfitLossUnits(result, pick.odds, pick.stake_units);
++  const profitLossUnits =
++    result === 'void' ? 0 : computeProfitLossUnits(result, pick.odds, pick.stake_units);
+   if (profitLossUnits !== null) {
+     payload['profitLossUnits'] = profitLossUnits;
+   }
+@@ -242,7 +272,7 @@ export async function recordGradedSettlement(
+     result,
+     source: 'grading' as const,
+     confidence: 'confirmed' as const,
+-    evidenceRef: `game-result:${gradingContext.gameResultId}`,
++    evidenceRef: automaticEvidenceRef(gradingContext),
+     notes: null,
+     reviewReason: null,
+     settledBy: 'grading-service',
+@@ -453,13 +483,8 @@ export function isEvidencePlanePick(
+ 
+ export async function recordEvidenceSettlement(
+   pickId: string,
+-  result: 'win' | 'loss' | 'push',
+-  gradingContext: {
+-    actualValue: number;
+-    marketKey: string;
+-    eventId: string;
+-    gameResultId: string;
+-  },
++  result: AutomaticSettlementResult,
++  gradingContext: GradingContext | VoidContext,
+   repositories: {
+     picks: PickRepository;
+     settlements: SettlementRepository;
+@@ -483,16 +508,19 @@ export async function recordEvidenceSettlement(
+     );
+   }
+ 
+-  const clvContext = await buildCLVContextFromGradingEvent(
+-    gradingContext.eventId,
+-    pick,
+-    repositories,
+-  );
+-  const clvOutcome = await computeCLVOutcome(pick, repositories, {
+-    ...(clvContext ? { preResolvedContext: clvContext } : {}),
+-  });
+-  emitClvFallbackAuditIfNeeded(clvOutcome, pick, repositories.audit).catch(() => undefined);
+-  const clv = clvOutcome.result;
++  let clvOutcome: CLVComputationOutcome | null = null;
++  if (result !== 'void') {
++    const clvContext = await buildCLVContextFromGradingEvent(
++      gradingContext.eventId,
++      pick,
++      repositories,
++    );
++    clvOutcome = await computeCLVOutcome(pick, repositories, {
++      ...(clvContext ? { preResolvedContext: clvContext } : {}),
++    });
++    emitClvFallbackAuditIfNeeded(clvOutcome, pick, repositories.audit).catch(() => undefined);
++  }
++  const clv = clvOutcome?.result ?? null;
+ 
+   const payload: Record<string, unknown> = {
+     gradingContext,
+@@ -500,8 +528,8 @@ export async function recordEvidenceSettlement(
+     evidencePlane: true,
+     ...buildPickProvenancePayload(pick),
+     ...buildStakeIntegrityPayload(pick.stake_units),
+-    clv: clv ?? null,
+-    ...buildClvDiagnosticPayload(clvOutcome),
++    clv,
++    ...(clvOutcome ? buildClvDiagnosticPayload(clvOutcome) : VOID_CLV_PAYLOAD),
+   };
+ 
+   if (clv) {
+@@ -510,7 +538,8 @@ export async function recordEvidenceSettlement(
+     payload['beatsClosingLine'] = clv.beatsClosingLine;
+   }
+ 
+-  const profitLossUnits = computeProfitLossUnits(result, pick.odds, pick.stake_units);
++  const profitLossUnits =
++    result === 'void' ? 0 : computeProfitLossUnits(result, pick.odds, pick.stake_units);
+   if (profitLossUnits !== null) {
+     payload['profitLossUnits'] = profitLossUnits;
+   }
+@@ -525,7 +554,7 @@ export async function recordEvidenceSettlement(
+       result,
+       source: 'grading',
+       confidence: 'confirmed',
+-      evidenceRef: `game-result:${gradingContext.gameResultId}`,
++      evidenceRef: automaticEvidenceRef(gradingContext),
+       notes: null,
+       reviewReason: null,
+       settledBy: 'grading-service',
+@@ -554,7 +583,7 @@ export async function recordEvidenceSettlement(
+   writeClosingClvSnapshot(
+     pick.id,
+     settlementRecord.id,
+-    clvOutcome.resolvedClosingLine,
++    clvOutcome?.resolvedClosingLine,
+     repositories.pickOfferSnapshots,
+     repositories.audit,
+     { context: 'evidence', pickId: pick.id, settlementRecordId: settlementRecord.id },
+diff --git a/apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts b/apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
+index aa076ddd9..473c58d64 100644
+--- a/apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
++++ b/apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
+@@ -8,6 +8,7 @@
+  * - Which row the closing marker marks, in both history tables.
+  * - That grading saves evidence with both labels, and that the database enforces them (1528-AC11a).
+  * - WORK-2026122511: that moneyline and spread picks get their own team's close, graded or by hand.
++ * - WORK-2026122514: that a called-off game or a player who sat out saves a void, once.
+  *
+  * Offer rows are its own and are deleted. The picks stay, like those of the other live
+  * suites, because settlement records can't be deleted. They are Track Only, so nothing is delivered.
+@@ -33,7 +34,7 @@ import {
+ import { computeCLVOutcome } from './clv-service.js';
+ import { runClosingLineRecovery, runClosingPriceRebuild } from './closing-line-recovery-service.js';
+ import { submitPickController } from './controllers/submit-pick-controller.js';
+-import { runGradingPass } from './grading-service.js';
++import { PLAYER_DID_NOT_PLAY_RESULT_KEY, runGradingPass } from './grading-service.js';
+ import { recordEvidenceSettlement } from './settlement-service.js';
+ 
+ const run = process.env['CI_FIXTURE_RUN_ID'];
+@@ -318,6 +319,100 @@ test('real database: a moneyline or spread is compared with its own team\'s clos
+   }
+ });
+ 
++test('real database: a called-off game or a player who sat out voids the pick, and a real 0 does not', options, async (t) => {
++  const { client, repositories } = await connect();
++  const prefix = `work2514-${run}-${randomUUID().slice(0, 8)}`;
++  const gameIds: string[] = [];
++  const participantIds: string[] = [];
++  t.after(async () => {
++    const removed = [
++      await client.from('game_results').delete().in('event_id', gameIds),
++      await client.from('events').delete().in('id', gameIds),
++      await client.from('participants').delete().in('id', participantIds),
++    ];
++    assert.deepEqual(removed.map((result) => result.error), [null, null, null]);
++  });
++  // Its own teams and players, for the same reason as above.
++  const add = async (participantType: 'team' | 'player', name: string) => {
++    const added = await repositories.participants.upsertByExternalId({
++      externalId: `${prefix}-${name}`, displayName: `Proof ${name} ${prefix}`, participantType, sport: 'NBA', league: 'NBA',
++      metadata: { proof_issue: 'WORK-2026122514' },
++    });
++    participantIds.push(added.id);
++    return added;
++  };
++  const home = await add('team', 'Hosts');
++  const away = await add('team', 'Visitors');
++  const satOut = await add('player', 'sat-out');
++  const scoredZero = await add('player', 'scored-zero');
++  const addGame = async (name: string, hoursAgo: number, status: 'cancelled' | 'completed') => {
++    const start = new Date(Date.now() - hoursAgo * 60 * 60 * 1000);
++    const event = await repositories.events.upsertByExternalId({
++      externalId: `${prefix}-${name}`, sportId: 'NBA', eventName: `${prefix} ${name}`, status,
++      eventDate: start.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }),
++      metadata: {
++        starts_at: start.toISOString(), proof_issue: 'WORK-2026122514',
++        providerKey: 'sgo', ingestionCycleRunId: prefix, ingestionSource: 'ingestor.cycle',
++      },
++    });
++    gameIds.push(event.id);
++    for (const [participantId, role] of [[home.id, 'home'], [away.id, 'away'], [satOut.id, 'competitor'], [scoredZero.id, 'competitor']] as const) {
++      await repositories.eventParticipants.upsert({ eventId: event.id, participantId, role });
++    }
++    return { ...event, start: start.toISOString() };
++  };
++  // Far enough apart that neither can be a relisting of another.
++  const played = await addGame('played', 40, 'completed');
++  const waiting = await addGame('cancelled-10h', 10, 'cancelled');
++  const calledOff = await addGame('cancelled-200h', 200, 'cancelled');
++  for (const [participantId, marketKey, actualValue] of [
++    [satOut.id, PLAYER_DID_NOT_PLAY_RESULT_KEY, 1], [scoredZero.id, 'player_points_ou', 0],
++  ] as const) {
++    await repositories.gradeResults.insert({ eventId: played.id, participantId, marketKey, actualValue, source: 'sgo', sourcedAt: new Date().toISOString() });
++  }
++
++  const submit = async (game: typeof played, player?: typeof satOut) => {
++    const response = await submitPickController({
++      source: 'api', eventName: game.event_name, odds: -110, stakeUnits: 1, confidence: 58,
++      ...(player
++        ? { market: 'player.points', selection: `${player.display_name} Over 5.5`, line: 5.5 }
++        : { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 }),
++      metadata: {
++        distributionMode: 'track-only', proof_issue: 'WORK-2026122514',
++        eventId: game.id, eventName: game.event_name, eventStartTime: game.start, sport: 'NBA',
++        ...(player ? { playerId: player.id, player: player.display_name } : {}),
++      },
++    }, repositories);
++    assert.equal(response.status, 201, JSON.stringify(response.body));
++    return (response.body as { data: { pickId: string } }).data.pickId;
++  };
++  const picks = {
++    calledOff: await submit(calledOff),
++    satOut: await submit(played, satOut),
++    scoredZero: await submit(played, scoredZero),
++    waiting: await submit(waiting),
++  };
++  const grade = () => runGradingPass(repositories, { restrictToPickIds: new Set(Object.values(picks)) });
++  const pass = await grade();
++  assert.equal(pass.errors, 0, JSON.stringify(pass.details));
++  const again = await grade();
++  assert.deepEqual([again.graded, again.errors], [0, 0], 'each pick settles once');
++
++  const saved = await client.from('settlement_records').select('pick_id, result, evidence_ref, payload').in('pick_id', Object.values(picks));
++  assert.equal(saved.error, null);
++  const settled = (pickId: string) =>
++    (saved.data ?? []).filter((row) => row.pick_id === pickId).map(({ result, evidence_ref, payload }) => {
++      const details = payload as { profitLossUnits: number; clv: unknown; gradingContext: { voidReason?: string } };
++      return [result, evidence_ref?.split(':')[0], Number(details.profitLossUnits), details.clv, details.gradingContext.voidReason ?? null];
++    });
++  assert.deepEqual(settled(picks.calledOff), [['void', 'event', 0, null, 'event_called_off']]);
++  assert.deepEqual(settled(picks.satOut), [['void', 'game-result', 0, null, 'player_did_not_play']]);
++  assert.deepEqual(settled(picks.scoredZero), [['loss', 'game-result', -1, null, null]]);
++  assert.deepEqual(settled(picks.waiting), [], 'a cancelled game waits its 48 hours');
++  const outbox = await client.from('distribution_outbox').select('id').in('pick_id', Object.values(picks));
++  assert.deepEqual([outbox.error, outbox.data], [null, []]);
++});
++
+ // ---------------------------------------------------------------------------
+ // WORK-2026121554: recovery on real saves. It sees only this test's own games and writes no
+ // day record, so no other row in the database is read for marking or changed.
+diff --git a/apps/ingestor/src/results-resolver.test.ts b/apps/ingestor/src/results-resolver.test.ts
+index 6974634ed..de88bf98a 100644
+--- a/apps/ingestor/src/results-resolver.test.ts
++++ b/apps/ingestor/src/results-resolver.test.ts
+@@ -955,3 +955,128 @@ test('WORK-2026121527: a game held for its teams is never skipped, and saves onc
+   assert.equal(broken.gamesAlreadyStored, 0, 'a stored game whose link breaks is looked at again');
+   assert.equal(broken.eventsHeldForTeams.length, 1);
+ });
++
++// ---------------------------------------------------------------------------
++// WORK-2026122514: a player who sat out has no result, only a mark that voids the bet
++// ---------------------------------------------------------------------------
++
++/** An invented NBA game whose player points add up to 100-90, read by the real fetcher. */
++async function boxScoreGame(input: {
++  league?: string;
++  box?: Record<string, Record<string, number>>;
++  /** The bench player's scored prop. */
++  score?: number;
++  benchTeam?: string | null;
++  homeScore?: number;
++} = {}) {
++  const row = (points: number) => ({ points, secondsPlayed: 1800 });
++  const box = {
++    ...Object.fromEntries(
++      (['HOSTS', 'VISITORS'] as const).flatMap((team) =>
++        [1, 2, 3, 4, 5].map((n) => [`${team}_${n}_NBA`, row(team === 'HOSTS' ? 20 : 18)]),
++      ),
++    ),
++    ...input.box,
++  };
++  const home = input.homeScore ?? 100;
++  const odd = (oddID: string, score: number, extra = {}) => [oddID, { oddID, scoringSupported: true, score, ...extra }];
++  const player = (id: string, teamID: string | null) => [id, { playerID: id, name: id, ...(teamID ? { teamID } : {}) }];
++  const data = [{
++    eventID: 'GAME_1',
++    leagueID: input.league ?? 'NBA',
++    status: { started: true, ended: true, finalized: true },
++    teams: { home: { teamID: 'HOSTS_NBA', names: { long: 'Hosts' } }, away: { teamID: 'VISITORS_NBA', names: { long: 'Visitors' } } },
++    players: Object.fromEntries([
++      ...[1, 2, 3, 4, 5].flatMap((n) => [player(`HOSTS_${n}_NBA`, 'HOSTS_NBA'), player(`VISITORS_${n}_NBA`, 'VISITORS_NBA')]),
++      player('BENCH_1_NBA', input.benchTeam === undefined ? 'HOSTS_NBA' : input.benchTeam),
++    ]),
++    results: { game: { home: { points: home }, away: { points: 90 }, ...box } },
++    odds: Object.fromEntries([
++      odd('points-home-game-sp-home', home), odd('points-away-game-sp-away', 90),
++      odd('points-BENCH_1_NBA-game-ou-over', input.score ?? 0, { statEntityID: 'BENCH_1_NBA', playerID: 'BENCH_1_NBA' }),
++      odd('rebounds-BENCH_1_NBA-game-ou-over', 0, { statEntityID: 'BENCH_1_NBA', playerID: 'BENCH_1_NBA' }),
++    ]),
++  }];
++  const results = await fetchSGOResults({
++    apiKey: 'invented', league: input.league ?? 'NBA', snapshotAt: '2026-12-21T08:00:00.000Z',
++    fetchImpl: async () => new Response(JSON.stringify({ data }), { status: 200 }),
++  });
++  assert.equal(results.length, 1);
++  return results;
++}
++
++async function storedBench(league = 'NBA') {
++  const game = await storedGame(league);
++  const bench = await game.repositories.participants.upsertByExternalId({
++    externalId: 'BENCH_1_NBA', displayName: 'Bench Player', participantType: 'player', sport: league, league, metadata: {},
++  });
++  return { ...game, benchValue: (key: string) => game.value(key, bench.id) };
++}
++
++test('WORK-2026122514: a player left out of a complete NBA box score is marked, not given zeros', async () => {
++  for (const [name, box] of [
++    ['no row at all', undefined],
++    ['a row of zeros', { BENCH_1_NBA: { points: 0, secondsPlayed: 0 } }],
++  ] as const) {
++    const { repositories, benchValue } = await storedBench();
++    const summary = await resolveAndInsertResults(await boxScoreGame(box ? { box } : {}), repositories);
++    assert.equal(summary.errors, 0, name);
++    assert.equal(summary.playersSatOut, 1, name);
++    assert.equal(await benchValue('player_did_not_play'), 1, name);
++    assert.equal(await benchValue('player_points_ou'), undefined, name);
++    assert.equal(await benchValue('player_rebounds_ou'), undefined, name);
++  }
++});
++
++test('WORK-2026122514: a player who played and scored nothing keeps real zeros', async () => {
++  const { repositories, benchValue } = await storedBench();
++  const summary = await resolveAndInsertResults(
++    await boxScoreGame({ box: { BENCH_1_NBA: { points: 0, secondsPlayed: 40 } } }),
++    repositories,
++  );
++  assert.equal(summary.playersSatOut, 0);
++  assert.equal(await benchValue('player_points_ou'), 0);
++  assert.equal(await benchValue('player_rebounds_ou'), 0);
++  assert.equal(await benchValue('player_did_not_play'), undefined);
++});
++
++test('WORK-2026122514: without a complete box score a zero is neither stored nor voided', async () => {
++  for (const [name, input] of [
++    ['points are missing from the box score', { homeScore: 108 }],
++    ['the player belongs to neither team', { benchTeam: 'OTHERS_NBA' }],
++    ['the player has no team', { benchTeam: null }],
++    ['another league', { league: 'NHL' }],
++  ] as const) {
++    const { repositories, benchValue } = await storedBench('league' in input ? input.league : 'NBA');
++    const summary = await resolveAndInsertResults(await boxScoreGame(input), repositories);
++    assert.equal(summary.playersSatOut, 0, name);
++    assert.equal(summary.unprovenZeros, 2, name);
++    for (const key of ['player_did_not_play', 'player_points_ou', 'player_goals_ou', 'player_rebounds_ou']) {
++      assert.equal(await benchValue(key), undefined, `${name}: ${key}`);
++    }
++  }
++});
++
++test('WORK-2026122514: a score for a player missing from the box score is stored and marks nothing', async () => {
++  const { repositories, benchValue } = await storedBench();
++  await resolveAndInsertResults(await boxScoreGame({ score: 7 }), repositories);
++  assert.equal(await benchValue('player_points_ou'), 7);
++  assert.equal(await benchValue('player_did_not_play'), undefined);
++});
++
++test('WORK-2026122514: a player marked as sitting out who later shows as playing is reported once', async () => {
++  const { repositories, benchValue, changeRecords } = await storedBench();
++  await resolveAndInsertResults(await boxScoreGame(), repositories);
++  const played = await boxScoreGame({ box: { BENCH_1_NBA: { points: 0, secondsPlayed: 300 } } });
++  await resolveAndInsertResults(played, repositories);
++  await resolveAndInsertResults(played, repositories);
++  const records = await changeRecords();
++  assert.equal(records.length, 1);
++  assert.deepEqual(
++    (records[0]!.details as { changes: Array<Record<string, unknown>> }).changes.map(
++      ({ marketKey, stored, reported }) => [marketKey, stored, reported],
++    ),
++    [['player_did_not_play', 1, 0]],
++  );
++  assert.equal(await benchValue('player_did_not_play'), 1, 'the stored mark is kept');
++});
+diff --git a/apps/ingestor/src/results-resolver.ts b/apps/ingestor/src/results-resolver.ts
+index 484206234..ca7d19395 100644
+--- a/apps/ingestor/src/results-resolver.ts
++++ b/apps/ingestor/src/results-resolver.ts
+@@ -52,6 +52,13 @@ export const SGO_SPREAD_BASE_MARKET_KEY = 'points-all-game-sp';
+  */
+ export const SGO_SPREAD_RESULT_MARKET_KEY = 'game_spread_margin';
+ 
++/**
++ * Stored with a value of 1 for a player the feed shows sat out the whole game. Grading
++ * voids the player's bets. Duplicates `PLAYER_DID_NOT_PLAY_RESULT_KEY` in
++ * `apps/api/src/grading-service.ts` (core invariant 8).
++ */
++export const PLAYER_DID_NOT_PLAY_RESULT_KEY = 'player_did_not_play';
++
+ /** `system_runs.run_type` of the record written when a stored score later changes. */
+ export const RESULT_SCORE_CHANGED_RUN_TYPE = 'results.score_changed';
+ 
+@@ -144,6 +151,66 @@ function couldBeShootout(
+   );
+ }
+ 
++const NBA_STARTERS = 5;
++
++/**
++ * Who the box score shows played, and who it proves sat out (WORK-2026122514).
++ *
++ * SGO scores a prop for a player who never played as 0, the same as a player who played and
++ * did nothing. Only the box score tells them apart: a player who played has a row with a
++ * number in it.
++ *
++ * A missing row proves someone sat out only when the box score is complete. That is known
++ * for the NBA alone, where each team's player points must add up to its score. Overtime and
++ * free throws are included in both. No other league's box score has been read, so a 0 with
++ * no row there stays unsettled.
++ */
++export function readPlayerParticipation(
++  eventResult: SGOEventResult,
++  sportId: string | null,
++  teams: Record<'home' | 'away', string>,
++  scores: FullGameTeamScores,
++): { played: ReadonlySet<string>; satOut: ReadonlySet<string> } {
++  const clockKey = sportId === 'NBA' ? 'secondsPlayed' : null;
++  const played = new Set(
++    eventResult.playerStats
++      .filter(({ stats }) =>
++        clockKey === null
++          ? Object.values(stats).some((value) => value !== 0)
++          : (stats[clockKey] ?? 0) > 0,
++      )
++      .map((row) => row.providerParticipantId),
++  );
++  const satOut = new Set<string>();
++  const roster = eventResult.resolvedEvent?.players ?? [];
++  if (clockKey === null || scores.status !== 'ok' || !teams.home || !teams.away) {
++    return { played, satOut };
++  }
++
++  const teamOf = new Map(roster.map((player) => [player.playerId, player.teamId]));
++  const complete = (['home', 'away'] as const).every((side) => {
++    const rows = eventResult.playerStats.filter(
++      (row) => teamOf.get(row.providerParticipantId) === teams[side],
++    );
++    const points = rows.reduce((sum, row) => sum + (row.stats['points'] ?? 0), 0);
++    return (
++      points === scores[side] &&
++      rows.filter((row) => played.has(row.providerParticipantId)).length >= NBA_STARTERS
++    );
++  });
++  if (complete) {
++    for (const { playerId, teamId } of roster) {
++      const hasStats = eventResult.playerStats.some(
++        (row) =>
++          row.providerParticipantId === playerId &&
++          Object.values(row.stats).some((value) => value !== 0),
++      );
++      if (!hasStats && (teamId === teams.home || teamId === teams.away)) satOut.add(playerId);
++    }
++  }
++  return { played, satOut };
++}
++
+ interface ResultScoreChange {
+   marketKey: string;
+   participantId: string | null;
+@@ -344,6 +411,10 @@ export interface ResultsResolutionSummary {
+    * game are confirmed, and nothing else in the cycle looks them up. (WORK-2026121527)
+    */
+   alreadyStoredTeamIds: string[];
++  /** Players marked as having sat out the whole game. Their bets are void. (WORK-2026122514) */
++  playersSatOut: number;
++  /** Zeros not stored because no box score shows the player played. */
++  unprovenZeros: number;
+   /** Stored results the feed now reports with a different value. The stored one is kept. */
+   changedResults: number;
+   /** New `results.score_changed` records written; a repeat of the same change adds none. */
+@@ -413,6 +484,8 @@ interface GamePlan {
+   skippedResults: number;
+   skippedTeamSideUnresolved: number;
+   skippedMoneylineOutcomeUnresolved: number;
++  playersSatOut: number;
++  unprovenZeros: number;
+   warnings: string[];
+ }
+ 
+@@ -449,6 +522,8 @@ export async function resolveAndInsertResults(
+     eventsHeldForShootout: 0,
+     eventsHeldForTeams: [],
+     alreadyStoredTeamIds: [],
++    playersSatOut: 0,
++    unprovenZeros: 0,
+     changedResults: 0,
+     scoreChangeRecords: 0,
+     gamesAlreadyStored: 0,
+@@ -673,6 +748,14 @@ export async function resolveAndInsertResults(
+           : null;
+     await loadParticipants(event, eventResult);
+     const teamCheck = await checkTeams(event, eventResult);
++    const participation = readPlayerParticipation(
++      eventResult,
++      event.sport_id?.toUpperCase() ?? null,
++      { home: teamIdOn(event, eventResult, 'home'), away: teamIdOn(event, eventResult, 'away') },
++      teamScores,
++    );
++    /** Players with a priced result, by the id they are stored under. */
++    const pricedPlayers = new Map<string, string>();
+ 
+     const plan: GamePlan = {
+       event,
+@@ -686,6 +769,8 @@ export async function resolveAndInsertResults(
+       skippedResults: 0,
+       skippedTeamSideUnresolved: 0,
+       skippedMoneylineOutcomeUnresolved: 0,
++      playersSatOut: 0,
++      unprovenZeros: 0,
+       warnings: [],
+     };
+     if (heldBecause === 'conflicting_scores') {
+@@ -711,6 +796,7 @@ export async function resolveAndInsertResults(
+       marketKey: string,
+       actualValue: number,
+       isPlayerResult = false,
++      unproven = false,
+     ) => {
+       plan.results.push({
+         row: {
+@@ -722,9 +808,10 @@ export async function resolveAndInsertResults(
+           sourcedAt: now,
+         },
+         held:
+-          !isPlayerResult &&
+-          (teamCheck !== 'confirmed' ||
+-            (heldBecause !== null && FULL_GAME_TEAM_RESULT_KEYS.has(marketKey))),
++          unproven ||
++          (!isPlayerResult &&
++            (teamCheck !== 'confirmed' ||
++              (heldBecause !== null && FULL_GAME_TEAM_RESULT_KEYS.has(marketKey)))),
+       });
+     };
+ 
+@@ -809,12 +896,29 @@ export async function resolveAndInsertResults(
+         continue;
+       }
+ 
++      const unproven =
++        scoredMarket.score === 0 &&
++        !participation.played.has(scoredMarket.providerParticipantId);
++      pricedPlayers.set(participant.id, scoredMarket.providerParticipantId);
++      if (unproven) plan.unprovenZeros += 1;
+       addResult(
+         participant.id,
+         playerResultKey(event.sport_id?.toUpperCase() ?? null, scoredMarket.baseMarketKey),
+         scoredMarket.score,
+         true,
++        unproven,
++      );
++    }
++
++    // A score for a player the box score left out contradicts it, so nothing is claimed.
++    for (const [participantId, providerParticipantId] of pricedPlayers) {
++      const scored = plan.results.some(
++        ({ row }) => row.participantId === participantId && row.actualValue !== 0,
+       );
++      if (participation.satOut.has(providerParticipantId) && !scored) {
++        plan.playersSatOut += 1;
++        addResult(participantId, PLAYER_DID_NOT_PLAY_RESULT_KEY, 1, true);
++      }
+     }
+ 
+     if (teamScores.status === 'ok') {
+@@ -858,6 +962,22 @@ export async function resolveAndInsertResults(
+       }
+       noteChange(plan.changes, row, latest.get(key));
+     }
++    // A player marked as sitting out whom the feed now shows playing.
++    for (const [participantId, providerParticipantId] of pricedPlayers) {
++      if (!participation.played.has(providerParticipantId)) continue;
++      noteChange(
++        plan.changes,
++        {
++          eventId: event.id,
++          participantId,
++          marketKey: PLAYER_DID_NOT_PLAY_RESULT_KEY,
++          actualValue: 0,
++          source: 'sgo',
++          sourcedAt: now,
++        },
++        latest.get(keyOf(participantId, PLAYER_DID_NOT_PLAY_RESULT_KEY)),
++      );
++    }
+     return plan;
+   };
+ 
+@@ -942,6 +1062,8 @@ export async function resolveAndInsertResults(
+       summary.skippedTeamSideUnresolved += plan.skippedTeamSideUnresolved;
+       summary.skippedMoneylineOutcomeUnresolved +=
+         plan.skippedMoneylineOutcomeUnresolved;
++      summary.playersSatOut += plan.playersSatOut;
++      summary.unprovenZeros += plan.unprovenZeros;
+ 
+       let refused = 0;
+       if (plan.missing.length > 0) {
+@@ -1018,6 +1140,8 @@ export async function resolveAndInsertResults(
+       `events_conflicting_scores=${summary.eventsWithConflictingScores} ` +
+       `events_held_for_shootout=${summary.eventsHeldForShootout} ` +
+       `events_held_for_teams=${summary.eventsHeldForTeams.length} ` +
++      `players_sat_out=${summary.playersSatOut} ` +
++      `unproven_zeros=${summary.unprovenZeros} ` +
+       `changed_results=${summary.changedResults} ` +
+       `games_already_stored=${summary.gamesAlreadyStored} ` +
+       `new_results=${summary.newResults} ` +
+diff --git a/scripts/ops/track-only/sgo-journey-proof.ts b/scripts/ops/track-only/sgo-journey-proof.ts
+index c858ddd45..96b1429c8 100644
+--- a/scripts/ops/track-only/sgo-journey-proof.ts
++++ b/scripts/ops/track-only/sgo-journey-proof.ts
+@@ -51,6 +51,7 @@ import type {
+   SGOMarketScore,
+ } from '../../../apps/ingestor/src/sgo-fetcher.js';
+ import {
++  PLAYER_DID_NOT_PLAY_RESULT_KEY as INGESTOR_PLAYER_DID_NOT_PLAY_RESULT_KEY,
+   SGO_GAME_LINE_CANONICAL_ID,
+   SGO_MONEYLINE_RESULT_MARKET_KEY,
+   resolveAndInsertResults,
+@@ -68,6 +69,7 @@ import {
+   classifyMarketFamilyForGrading,
+   COMMON_GRADING_MARKET_ALIASES,
+   MONEYLINE_RESULT_MARKET_KEY,
++  PLAYER_DID_NOT_PLAY_RESULT_KEY,
+   runGradingPass,
+ } from '../../../apps/api/src/grading-service.js';
+ import type { MarketFamilyRule } from '../../../apps/api/src/grading-service.js';
+@@ -99,6 +101,9 @@ if (SGO_MONEYLINE_RESULT_MARKET_KEY !== MONEYLINE_RESULT_MARKET_KEY) {
+       'These are two copies of one literal and must be changed together.',
+   );
+ }
++if (INGESTOR_PLAYER_DID_NOT_PLAY_RESULT_KEY !== PLAYER_DID_NOT_PLAY_RESULT_KEY) {
++  throw new Error('the did-not-play result key differs between apps/ingestor and apps/api');
++}
+ 
+ /**
+  * Every fixture this module builds carries this in its provider event id. It is
+-- 
+2.43.0
+
