@@ -4,7 +4,7 @@ name: Lane state writer
 # request. It runs only from the default branch, so the code, policy and authority actors
 # are the reviewed ones. The actor is GitHub's triggering actor; the request cannot name
 # one. No concurrency group: queued runs would be cancelled, and compare-and-swap already
-# serialises writers. Generated from griff843/Agent-OS@fc204f87b329123bbaa5e5f016c16af84c6be2fd.
+# serialises writers. Generated from griff843/Agent-OS@1a2c49f314269271b1fb6d0239dd881d27669023.
 on:
   workflow_dispatch:
     inputs:
@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 22
       - name: Verify the vendored lane-state kit
-        run: echo "dcd3532a50c853b737f0539a3cba6f37066114ed84c59fc0e106d572f3880c37  .agent-os/vendor/lane-state.mjs" | sha256sum --check --strict -
+        run: echo "6c10ccb459b2bb34b58ad98346bfae43e88e1ea338f2bd74b20a83bce17de6d1  .agent-os/vendor/lane-state.mjs" | sha256sum --check --strict -
       - name: Apply lane-state request
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
