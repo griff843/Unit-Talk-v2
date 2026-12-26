@@ -49,3 +49,15 @@ test('a market the form does not support is never listed as another bet', () => 
     assert.equal(mapOfferToFormMarketType(offer(alias, key)), null, key);
   }
 });
+
+test('a player price is listed only for the full-game stat it is really for', () => {
+  const prop = (alias: string | null, key: string) => mapOfferToFormMarketType(offer(alias, key, 'JAYSON_TATUM_1_NBA'));
+  assert.equal(prop('player_pra_ou', 'points+rebounds+assists-all-game-ou'), 'player-prop');
+  assert.equal(prop('player_3pm_ou', 'threePointersMade-all-game-ou'), 'player-prop');
+  // Production's alias table files these with the full-game market.
+  assert.equal(prop('player_pra_ou', 'points+rebounds+assists-all-1h-ou'), null);
+  assert.equal(prop('player_assists_ou', 'assists-all-1q-ou'), null);
+  // It has no entry for these. The form used to save them as rebounds.
+  assert.equal(prop(null, 'offensiveRebounds-all-game-ou'), null);
+  assert.equal(prop(null, 'defensiveRebounds-all-game-ou'), null);
+});

@@ -202,6 +202,41 @@ test('inferStatTypeFromMarketTypeId resolves combo stat labels', () => {
   );
 });
 
+test('inferStatTypeFromMarketTypeId names every NBA player market SGO prices', () => {
+  // The player markets production held NBA prices for on 2026-12-26. Without a stat, a live price can't be saved.
+  const expected: Record<string, string> = {
+    player_points_ou: 'Points',
+    player_rebounds_ou: 'Rebounds',
+    player_assists_ou: 'Assists',
+    player_3pm_ou: 'Threes',
+    player_steals_ou: 'Steals',
+    player_blocks_ou: 'Blocks',
+    player_blocks_steals_ou: 'Blocks + Steals',
+    player_turnovers_ou: 'Turnovers',
+    player_pra_ou: 'Points + Rebounds + Assists',
+    player_pts_rebs_ou: 'Points + Rebounds',
+    player_pts_asts_ou: 'Points + Assists',
+    player_rebs_asts_ou: 'Rebounds + Assists',
+    player_fgm_ou: 'Field Goals Made',
+    player_fga_ou: 'Field Goals Attempted',
+    player_ftm_ou: 'Free Throws Made',
+    player_fta_ou: 'Free Throws Attempted',
+    player_2pm_ou: 'Two Pointers Made',
+    player_2pa_ou: 'Two Pointers Attempted',
+    player_3pa_ou: 'Three Pointers Attempted',
+    player_fantasy_score_ou: 'Fantasy Score',
+  };
+  for (const [marketTypeId, stat] of Object.entries(expected)) {
+    assert.equal(inferStatTypeFromMarketTypeId(marketTypeId), stat, marketTypeId);
+  }
+});
+
+test('inferStatTypeFromMarketTypeId does not name another stat for a longer market id', () => {
+  assert.equal(inferStatTypeFromMarketTypeId('player_goals_against_ou'), 'Goals Against');
+  assert.equal(inferStatTypeFromMarketTypeId('player_pp_points_ou'), 'Power Play Points');
+  assert.equal(inferStatTypeFromMarketTypeId('player_pitching_walks_ou'), 'Pitching Walks');
+});
+
 test('inferStatTypeFromMarketTypeId resolves MLB, NHL, and NFL labels', () => {
   assert.equal(
     inferStatTypeFromMarketTypeId('player_pitching_strikeouts_ou'),

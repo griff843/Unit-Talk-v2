@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122612",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2058,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2058",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "d23c917604fc8b63f02b0779aa4a536bea8682c2",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha"
+  },
+  "generated_at": "2026-12-26T22:59:07Z",
+  "source_sha256": {
+    ".ops/work/WORK-2026122612.md": "d253b6299d09cf47064802e2f607667cda941ee5eee2f9b9f97230aca429a0e7",
+    "apps/smart-form/app/submit/components/BetForm.tsx": "12511d172844bea953efb0263c804601717fbad91356759ccadf93bdcc04807b",
+    "apps/smart-form/lib/form-utils.ts": "3f594d812db8adeb0b46cc4e8d22f7310a892f234a267aaee42772e94589ba0b",
+    "apps/smart-form/lib/offer-market.ts": "6c72686162fc67bae04c9901d01549b7c83bf00d08a06d19f2d1acc60a97bec8",
+    "apps/smart-form/test/form-utils.test.ts": "2f6756903cb00d8ff752f17a3b06a6571f6e5665c553be95d1a2181b84538f1e",
+    "apps/smart-form/test/offer-market.test.ts": "1deea91d55b4a175909ca52e9c200f198f439bba819c4fd49e755a8f7e06b3a9"
+  },
+  "static_proof": {
+    "command": "CI pr-static: pnpm verify static chain",
+    "head_sha": "d23c917604fc8b63f02b0779aa4a536bea8682c2",
+    "ci_run": 52020405294,
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10790,
+      "pass": 10770,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "smart_form_unit": {
+    "head_sha": "d23c917604fc8b63f02b0779aa4a536bea8682c2",
+    "tests": 271,
+    "pass": 271,
+    "fail": 0,
+    "detail": "Run on the same Smart Form files, before they were committed."
+  },
+  "browser": {
+    "head_sha": "d23c917604fc8b63f02b0779aa4a536bea8682c2",
+    "tests": 23,
+    "pass": 23,
+    "fail": 0,
+    "detail": "17 existing tests in four spec files, and 6 throwaway tests that are not in the PR. Fixture data, local in-memory API; see verification.md."
+  },
+  "db_smoke": {
+    "command": "CI disposable database jobs",
+    "result": "PASS",
+    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
+  },
+  "summary": "Each live NBA player price is listed and saved under its own stat, and prices the form has no market for are not listed."
+}
