@@ -993,7 +993,7 @@ function buildGradingRunDetails(input: {
  * can still say what it was in `marketType` or `marketTypeId`, and must not settle on
  * the full game.
  */
-function declaresPartialGameMoneyline(pick: PickRecord): boolean {
+export function declaresPartialGameMoneyline(pick: PickRecord): boolean {
   if (normalizePickMarketKey(pick.market) !== 'moneyline') return false;
   const metadata = asRecord(pick.metadata);
   const declared = readNonEmptyString(metadata?.marketType);
@@ -1571,7 +1571,7 @@ interface VerifiedMatchup {
 /** `metadata.eventIdSource` when submission chose the game from its name and date. */
 export const EVENT_ID_FROM_NAME = 'event_name';
 
-async function resolveGradingEvent(
+export async function resolveGradingEvent(
   submittedPick: PickRecord,
   participantId: string | null,
   marketRule: MarketFamilyRule,
@@ -1779,7 +1779,7 @@ async function resolvePickEvent(
   return chooseEventForPick(pick, candidateEvents);
 }
 
-async function resolvePickParticipantId(
+export async function resolvePickParticipantId(
   pick: PickRecord,
   repositories: Pick<RepositoryBundle, 'participants'>,
   participantType: 'player' | 'team' = 'player',
