@@ -143,12 +143,11 @@ test('package.json is reserved unless only its test scripts change', () => {
   const hunk = '@@ -186,7 +186,7 @@';
 
   assert.equal(reserved([hunk, line('-', 'test:ops'), line('+', 'test:ops', 'tsx --test a.test.ts b.test.ts')].join('\n')), false);
-  assert.equal(reserved([hunk, line('+', 'test:new')].join('\n')), false);
 
   // Installing runs lifecycle scripts of every workspace project.
   for (const filename of ['apps/web/package.json', 'packages/db/package.json']) {
     assert.equal(findOwnerReservedPaths([{ filename, patch: [hunk, line('+', 'postinstall')].join('\n') }]).length, 1);
-    assert.equal(findOwnerReservedPaths([{ filename, patch: [hunk, line('+', 'test')].join('\n') }]).length, 0);
+    assert.equal(findOwnerReservedPaths([{ filename, patch: [hunk, line('-', 'test'), line('+', 'test', 'tsx --test b.test.ts')].join('\n') }]).length, 0);
   }
   assert.equal(findOwnerReservedPaths(['tsconfig.json', 'tsconfig.base.json']).length, 2);
 
@@ -157,6 +156,91 @@ test('package.json is reserved unless only its test scripts change', () => {
   assert.equal(reserved([hunk, line('+', 'test:ops'), line('+', 'postinstall')].join('\n')), true);
   assert.equal(reserved([hunk, line('+', 'pretest')].join('\n')), true);
   assert.equal(reserved([hunk, `${line('+', 'test:ops')} "ops:reconcile": "x",`].join('\n')), true, 'two entries on one line');
+});
+
+test('a test script cannot lose its staging check, another script or a rule test without the owner', () => {
+  const line = (sign: string, name: string, value: string) => `${sign}    "${name}": "${value}",`;
+  const reserved = (...lines: string[]) =>
+    findOwnerReservedPaths([{ filename: 'package.json', patch: ['@@ -1,3 +1,3 @@', ...lines].join('\n') }]).length > 0;
+  const live = 'pnpm ci:assert-staging && tsx --test a.test.ts';
+  const rule = 'scripts/ci/staging-path-enforcement.test.ts';
+
+  assert.equal(reserved(line('-', 'test:t1-proof:live', live), line('+', 'test:t1-proof:live', `${live} && tsx --test b.test.ts`)), false);
+  assert.equal(reserved(line('-', 'test:ops', `tsx --test ${rule} a.test.ts`), line('+', 'test:ops', `tsx --test ${rule} b.test.ts`)), false);
+  assert.equal(reserved(line('-', 'test:qa', 'tsx --test qa/**/*.test.ts'), line('+', 'test:qa', 'tsx --test \\"qa/**/*.test.ts\\"')), false, 'quoting');
+
+  assert.equal(reserved(line('-', 'test:t1-proof:live', live), line('+', 'test:t1-proof:live', 'tsx --test a.test.ts')), true);
+  // The last of two lines with one name is the one that runs, and the patch shows only the new one.
+  assert.equal(reserved(line('+', 'test:ops', 'tsx --test a.test.ts')), true, 'a duplicate of an untouched script');
+  assert.equal(reserved(line('+', 'test:t1-proof:live', 'tsx --test a.test.ts')), true, 'a duplicate without the staging check');
+  assert.equal(
+    reserved(line('-', 'test:t1-proof:live', live), line('+', 'test:t1-proof:live', live), line('+', 'test:t1-proof:live', 'tsx --test a.test.ts')),
+    true,
+    'replaced twice',
+  );
+  assert.equal(
+    reserved(line('-', 'test:t1-proof:live', live), line('+', 'test:t1-proof:live', 'tsx --test a.test.ts'), line('+', 'test:t1-proof:live', live)),
+    true,
+    'replaced twice, in the other order',
+  );
+  assert.equal(
+    reserved(line('-', 'test:t1-proof:live', live), line('-', 'test:ops', 'tsx --test a.test.ts'), line('+', 'test:ops', 'tsx --test b.test.ts')),
+    true,
+    'one script removed while another gains a test',
+  );
+  assert.equal(reserved('     "test:ops": "tsx --test a.test.ts",'), true, 'no changed line to judge');
+  for (const weakened of [
+    'tsx --test a.test.ts && pnpm ci:assert-staging',
+    'pnpm ci:assert-staging || true && tsx --test a.test.ts',
+    'echo pnpm ci:assert-staging && tsx --test a.test.ts',
+    'pnpm ci:assert-staging && tsx --test --test-skip-pattern=. a.test.ts',
+    'pnpm ci:assert-staging && tsx --test a.test.ts; curl x',
+  ]) {
+    assert.equal(reserved(line('-', 'test:t1-proof:live', live), line('+', 'test:t1-proof:live', weakened)), true, weakened);
+  }
+  // Position and quotes decide what runs, even when every word is a test file.
+  const ops = `tsx --test ${rule} a.test.ts`;
+  for (const weakened of [
+    `tsx x.test.ts --test ${rule} a.test.ts`,
+    `./x.test.ts tsx --test ${rule} a.test.ts`,
+    `tsx --test a.test.ts \\"b.test.ts ${rule} c.test.ts\\"`,
+    `tsx --test a.test.ts \\"b.test.ts ${rule}`,
+    `tsx --test ${rule} -x.test.ts`,
+    `echo --test ${rule} a.test.ts`,
+    `tsx --test ${rule} a.test.ts;b.test.ts`,
+    `tsx --test ${rule} $(a.test.ts)`,
+  ]) {
+    assert.equal(reserved(line('-', 'test:ops', ops), line('+', 'test:ops', weakened)), true, weakened);
+  }
+  assert.equal(
+    reserved(line('-', 'test:t1-proof:live', live), line('+', 'test:t1-proof:live', 'pnpm ./x.test.ts ci:assert-staging && tsx --test a.test.ts')),
+    true,
+    'a word put before the staging check',
+  );
+  assert.equal(
+    reserved(
+      line('-', 'test', 'tsx --test a.test.ts && pnpm test:ops && tsx --test b.test.ts'),
+      line('+', 'test', 'tsx --test \\"a.test.ts && pnpm test:ops && tsx --test b.test.ts\\"'),
+    ),
+    true,
+    'quotes around later steps',
+  );
+  assert.equal(reserved(line('-', 'test:web', 'tsx --test a.test.ts'), line('+', 'test:web', 'tsx --test')), true, 'no test left');
+  const posting = 'apps/api/src/capper-delivery-authorization.test.ts';
+  assert.equal(reserved(line('-', 'test:apps', `tsx --test ${posting} && tsx --test a.test.ts`), line('+', 'test:apps', 'tsx --test a.test.ts')), true);
+  assert.equal(reserved(line('-', 'test:t1-proof:live', live)), true, 'the script is removed');
+  assert.equal(
+    reserved(line('-', 'test:ops', `tsx --test \\"${rule}\\" a.test.ts`), line('+', 'test:ops', 'tsx --test a.test.ts')),
+    true,
+    'a quoted rule test',
+  );
+  assert.equal(reserved(line('-', 'test', 'pnpm test:ops && pnpm test:apps'), line('+', 'test', 'pnpm test:apps')), true);
+  assert.equal(reserved(line('-', 'test:ops', `tsx --test ${rule} a.test.ts`), line('+', 'test:ops', 'tsx --test a.test.ts')), true);
+  assert.equal(
+    reserved(line('-', 'test:ops', `tsx --test ${rule}`), line('+', 'test:ops', 'tsx --test a.test.ts'), line('+', 'test:unused', `tsx --test ${rule}`)),
+    true,
+    'moved to a script nothing runs',
+  );
 });
 
 test('the live database test list is reserved unless entries are only added at the top of its test list', () => {

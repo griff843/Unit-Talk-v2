@@ -79,6 +79,11 @@ const RESERVED_GROUPS = [
       'apps/api/src/distribution-service.ts',
       'apps/api/src/human-capper-recap-gate.ts',
       'docs/05_operations/DELIVERY_KILL_SWITCH.md',
+      // The tests that hold those rules in place.
+      'apps/api/src/capper-delivery-authorization.test.ts',
+      'apps/api/src/official-picks-release-controls.test.ts',
+      'apps/api/src/routes/kill-switch.test.ts',
+      'packages/contracts/src/promotion.test.ts',
     ],
   },
   {
@@ -205,13 +210,49 @@ function reservedGroupFor(filePath) {
 
 // Adding a test means editing package.json, and that must not need the owner.
 // Everything else in the file decides what runs with production credentials.
-const TEST_SCRIPT_LINE = /^[+-]\s*"test(?::[\w:-]+)?":\s*"(?:[^"\\]|\\.)*",?\s*$/u;
+const TEST_SCRIPT_LINE = /^[+-]\s*"(test(?::[\w:-]+)?)":\s*"((?:[^"\\]|\\.)*)",?\s*$/u;
+const TEST_FILE = /^[\w./*][\w./*-]*\.test\.[cm]?[jt]sx?$/u;
+const RUN_TESTS = 'tsx --test';
+const ORDINARY_TESTS = `${RUN_TESTS} <files>`;
 
-/** True when every changed line of a package.json patch is a `test` or `test:*` script. */
+/**
+ * A test script without its ordinary test files. What is left, in order, is what the script must
+ * keep doing: the staging check before the live database tests, the other scripts it runs, its
+ * options, and the tests that are reserved because they enforce a rule.
+ */
+function fixedPartOf(command) {
+  return command
+    .split(' && ')
+    .map((step) => {
+      const words = step.split(' ');
+      const files = words.slice(2).map((word) => /^\\"(.+)\\"$/u.exec(word)?.[1] ?? word);
+      // Position and quotes change what runs, so only `tsx --test` followed by nothing but whole
+      // test files is open. Any other step is compared as it is.
+      if (words.slice(0, 2).join(' ') !== RUN_TESTS || files.length === 0 || !files.every((file) => TEST_FILE.test(file))) {
+        return step;
+      }
+      return [ORDINARY_TESTS, ...files.filter((file) => reservedGroupFor(file))].join(' ');
+    })
+    .filter((step, i, steps) => step !== ORDINARY_TESTS || steps[i - 1] !== ORDINARY_TESTS)
+    .join(' && ');
+}
+
+/**
+ * True when a package.json patch only adds or drops ordinary test files in existing `test` or
+ * `test:*` scripts. A script that is new needs the owner: a second line with the name of an
+ * existing script replaces it, and the patch does not show the first one.
+ */
 function isTestOnlyPackageJsonChange(patch) {
   if (typeof patch !== 'string') return false;
-  const changed = patch.split('\n').filter((line) => /^[+-]/u.test(line));
-  return changed.length > 0 && changed.every((line) => TEST_SCRIPT_LINE.test(line));
+  const before = new Map();
+  const after = new Map();
+  for (const line of patch.split('\n').filter((text) => /^[+-]/u.test(text))) {
+    const [, name, command] = TEST_SCRIPT_LINE.exec(line) ?? [];
+    const side = line.startsWith('+') ? after : before;
+    if (!name || side.has(name)) return false;
+    side.set(name, fixedPartOf(command));
+  }
+  return after.size > 0 && after.size === before.size && [...after].every(([name, fixed]) => before.get(name) === fixed);
 }
 
 // Every new live database test must be listed in this file. The list grants no access: the

@@ -27,7 +27,7 @@ The goal is to move from "ask PM every step" to "act within written bounds; esca
 2. every change to the production database, and deleting real data;
 3. spending money, and secrets;
 4. anything members see. A merge does not deploy, so this approval is given at the deployment. The deployment request must list every member-visible change since the last one. The switches that allow posting, and prices and membership contents, are approved at merge as well;
-5. changes to these rules, to the merge gate, and to automation that runs with production credentials, including what it installs (`package.json` other than its test scripts, and the lockfile). That automation runs from `main`, so a merge there takes effect without a deployment;
+5. changes to these rules, to the merge gate, and to automation that runs with production credentials, including what it installs (the lockfile, and `package.json` other than ordinary test files added to or dropped from an existing test script). That automation runs from `main`, so a merge there takes effect without a deployment. A new test script needs the owner too, so add a test to an existing one;
 6. any merge of work under the P0 protocol.
 
 **The owner is not asked about:**
