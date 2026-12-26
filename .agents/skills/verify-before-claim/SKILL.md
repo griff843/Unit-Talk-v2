@@ -1,18 +1,11 @@
 ---
 name: verify-before-claim
-description: Prove a change works before saying it does. Use before reporting any task as done, fixed, passing or working, and before opening or marking a PR ready.
+description: Use when reporting work as done or reviewing a PR, for the completion evidence and the bounded review rule.
 category: verification
 ---
 
-# Verify before you claim
+# Done and review
 
-A claim without evidence is a guess. Before you say something works:
+**Done** means the repository's gate (CLAUDE.md or AGENTS.md: `pnpm verify`, `npm test`) passed once on the final head. Report counts and the CI link, not adjectives, and say in one line what you did not verify. A capability "works" only when you saw it work in this repo, not when it is documented or installed. Never bypass the gate: no skipped tests, `--no-verify` or loosened assertions.
 
-1. **Find the repo's gate.** Read CLAUDE.md / AGENTS.md for the verify command (`pnpm verify`, `npm test`, `make check`). If there is none, run type-check plus the tests closest to the change.
-2. **Run it on the final state.** Re-run after your last edit. If no file changed since a passing run, reuse that result and say so.
-3. **Re-run only what failed while fixing.** Run the full gate again once at the end.
-4. **Report the evidence, not the adjective.** Quote counts and names: "core 170/170, cli 50/50, package smoke passed", with a CI link when CI ran.
-5. **Separate the four states** when describing a capability: *available* (documented by the vendor), *installed* (present on the machine), *configured* (enabled in settings) and *operational* (you saw it work in this repo). Only the last one is "works".
-6. **Say what you did not verify**, such as an untested platform or a skipped integration, in one line.
-
-Never bypass the gate: no skipped tests, no `--no-verify`, no loosened assertions.
+**Reviews** follow Agent-OS `docs/review-convention.md`. Bind each review to the exact head SHA. A finding that touches trust boundaries, authentication, authorization, secrets, injection, sender validation or fail-open behaviour blocks at any priority label. Fix other findings in the same PR when about 20 lines or fewer; otherwise file a linked issue. After two full rounds, review only the delta, and never re-review an unchanged head. The repository's own merge gate wins.
