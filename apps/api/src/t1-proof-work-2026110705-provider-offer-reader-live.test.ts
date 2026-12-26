@@ -441,7 +441,9 @@ test(
 
 interface BrowseOffer {
   providerMarketKey: string;
+  providerParticipantId: string | null;
   participantId: string | null;
+  participantName: string | null;
   snapshotAt: string;
   sportsbookId: string | null;
   line: number | null;
@@ -453,6 +455,8 @@ interface SavedQuote {
   providerMarketKey: string;
   snapshotAt: string;
   marketTypeId: string | null;
+  providerParticipantId: string | null;
+  participantId: string | null;
   side: 'over' | 'under' | 'side';
   line: number;
   odds: number;
@@ -489,6 +493,7 @@ test(
     // SGO's spread key is points-all-game-sp. This run's own key keeps its alias row from
     // colliding with the real one; the "-sp" ending is what the reader acts on.
     const spreadKey = `${run}-game-sp`;
+    const playerKey = `${run}-points-all-game-ou`;
     const now = Date.now();
     const firstSnapshot = new Date(now - 5 * 60_000).toISOString();
     const secondSnapshot = new Date(now - 60_000).toISOString();
@@ -497,14 +502,19 @@ test(
     const gameDate = form.easternDateIso(new Date(now));
     const names = { home: `Home ${run}`, away: `Away ${run}` };
     const eventName = `${names.away} @ ${names.home}`;
-    const teamIds: string[] = [];
+    // WORK-2026122509: production has players with no alias, and aliases holding only participant_id.
+    const players = [
+      { feedId: `${run}-no-alias`, displayName: `No Alias ${run}`, id: '', line: 27.5, side: 'over' },
+      { feedId: `${run}-participant-only`, displayName: `Participant Only ${run}`, id: '', line: 18.5, side: 'under' },
+    ];
+    const participantIds: string[] = [];
     let eventId: string | null = null;
 
-    const price = (key: string, line: number, over: number, under: number, snapshotAt: string) => ({
+    const price = (key: string, line: number, over: number, under: number, snapshotAt: string, player: string | null = null) => ({
       providerKey: 'sgo',
       providerEventId: externalId,
       providerMarketKey: key,
-      providerParticipantId: null,
+      providerParticipantId: player,
       sportKey: 'NBA',
       line,
       overOdds: over,
@@ -513,19 +523,17 @@ test(
       isOpening: false,
       isClosing: false,
       snapshotAt,
-      idempotencyKey: `sgo:${externalId}:${key}:all:${line}:${snapshotAt}:draftkings`,
+      idempotencyKey: `sgo:${externalId}:${key}:${player ?? 'all'}:${line}:${snapshotAt}:draftkings`,
       bookmakerKey: 'draftkings',
     });
 
     try {
       const capper = await client.from('cappers').upsert({ id: run, display_name: `Proof capper ${run}`, active: true });
       assert.equal(capper.error, null);
-      const alias = await client.from('provider_market_aliases').insert({
-        provider: 'sgo',
-        provider_market_key: spreadKey,
-        provider_display_name: 'Spread',
-        market_type_id: 'spread',
-      });
+      const alias = await client.from('provider_market_aliases').insert([
+        { provider: 'sgo', provider_market_key: spreadKey, provider_display_name: 'Spread', market_type_id: 'spread' },
+        { provider: 'sgo', provider_market_key: playerKey, provider_display_name: 'Points', market_type_id: 'player_points_ou' },
+      ]);
       assert.equal(alias.error, null, `alias insert failed: ${alias.error?.message}`);
       const event = await repositories.events.upsertByExternalId({
         externalId,
@@ -545,9 +553,30 @@ test(
           league: 'NBA',
           metadata: {},
         });
-        teamIds.push(team.id);
+        participantIds.push(team.id);
         await repositories.eventParticipants.upsert({ eventId: event.id, participantId: team.id, role });
       }
+      for (const player of players) {
+        const saved = await repositories.participants.upsertByExternalId({
+          externalId: player.feedId,
+          displayName: player.displayName,
+          participantType: 'player',
+          sport: 'NBA',
+          league: 'NBA',
+          metadata: { team_external_id: `${run}-away` },
+        });
+        player.id = saved.id;
+        participantIds.push(saved.id);
+        await repositories.eventParticipants.upsert({ eventId: event.id, participantId: saved.id, role: 'competitor' });
+      }
+      const playerAlias = await client.from('provider_entity_aliases').insert({
+        provider: 'sgo',
+        entity_kind: 'player',
+        provider_entity_key: players[1]!.feedId,
+        provider_display_name: players[1]!.displayName,
+        participant_id: players[1]!.id,
+      });
+      assert.equal(playerAlias.error, null, `player alias insert failed: ${playerAlias.error?.message}`);
 
       // ---- Find: today's game, its teams and its prices.
       await repositories.providerOffers.upsertBatch([
@@ -579,6 +608,7 @@ test(
       await repositories.providerOffers.upsertBatch([
         price(totalKey, 225.5, -105, -115, secondSnapshot),
         price(spreadKey, -3.5, -110, -110, secondSnapshot),
+        ...players.map((player) => price(playerKey, player.line, -115, -105, secondSnapshot, player.feedId)),
       ]);
       const second = await browse();
       const recheck = quotes.recheckOffer(firstTotal, 'over', second.offers);
@@ -593,13 +623,30 @@ test(
         return { participantId: row.canonicalId ?? row.participantId, displayName: row.displayName, participantType: 'team', teamId: null };
       };
       const away = side('away');
+      // Each player price names its own player, and only that player.
+      const playerCases = players.map((player) => {
+        const priced = second.offers.filter((offer) => offer.providerParticipantId === player.feedId);
+        assert.deepEqual(
+          priced.map((offer) => [offer.participantId, offer.participantName, offer.line]),
+          [[player.id, player.displayName, player.line]],
+        );
+        return {
+          market: 'player-prop',
+          offer: pickOffer(second.offers, 'player-prop', player.id),
+          side: player.side,
+          team: away,
+          player: { participantId: player.id, displayName: player.displayName, participantType: 'player', teamId: away.participantId },
+          canonical: 'player_points_ou',
+        };
+      });
       const cases = [
-        { market: 'total', offer: recheck.offer, side: 'over', team: null, canonical: 'game_total_ou' },
-        { market: 'spread', offer: pickOffer(second.offers, 'spread', away.participantId), side: 'side', team: away, canonical: 'spread' },
+        { market: 'total', offer: recheck.offer, side: 'over', team: null, player: null, canonical: 'game_total_ou' },
+        { market: 'spread', offer: pickOffer(second.offers, 'spread', away.participantId), side: 'side', team: away, player: null, canonical: 'spread' },
+        ...playerCases,
       ];
       const proven = [];
       for (const item of cases) {
-        const { offer, team } = item;
+        const { offer, team, player } = item;
         const quote = quotes.buildOfferQuote(offer, item.side);
         const payload = form.buildSubmissionPayload(
           {
@@ -612,14 +659,17 @@ test(
             capperConviction: 7,
             trackOnly: true,
             line: offer.line,
-            odds: offer.overOdds,
+            odds: quote.odds,
             sportsbook: offer.sportsbookId ?? '',
-            ...(team ? { team: team.displayName } : { direction: item.side }),
+            ...(team ? { team: team.displayName } : {}),
+            ...(item.side === 'side' ? {} : { direction: item.side }),
+            ...(player ? { playerName: player.displayName, statType: 'Points' } : {}),
           },
           {
             submissionMode: 'live-offer',
             eventId: event.id,
             teamId: team?.participantId ?? null,
+            playerId: player?.participantId ?? null,
             canonicalMarketTypeId: form.resolveOfferMarketTypeId(offer),
             sportsbookId: offer.sportsbookId,
             selectedOffer: quote,
@@ -632,7 +682,7 @@ test(
               away,
               home: side('home'),
               team,
-              player: null,
+              player,
             },
           },
         );
@@ -656,28 +706,33 @@ test(
         assert.equal(metadata['eventId'], event.id);
         assert.deepEqual(metadata['manualOverrideFields'], [], 'nothing was typed over the quoted price');
         assert.equal(stored.marketTypeId, item.canonical);
+        assert.equal(metadata['playerId'], player?.participantId ?? null);
+        assert.equal(stored.participantId, player?.participantId ?? team?.participantId ?? null);
 
-        const source = await client
+        const history = client
           .from('provider_offer_history')
           .select('line,over_odds,under_odds,bookmaker_key')
           .eq('provider_key', stored.providerKey)
           .eq('provider_event_id', externalId)
           .eq('provider_market_key', stored.providerMarketKey)
           .eq('snapshot_at', stored.snapshotAt);
+        const source = await (stored.providerParticipantId
+          ? history.eq('provider_participant_id', stored.providerParticipantId)
+          : history.is('provider_participant_id', null));
         assert.equal(source.error, null);
         assert.equal(source.data?.length, 1, 'the saved quote names exactly one stored source price');
         const row = source.data![0]!;
         // A spread is stored from the home side, so the away team's line is its negative.
         const expected = item.market === 'spread'
           ? { line: -Number(row.line), odds: Number(row.under_odds) }
-          : { line: Number(row.line), odds: Number(row.over_odds) };
+          : { line: Number(row.line), odds: Number(item.side === 'under' ? row.under_odds : row.over_odds) };
         assert.deepEqual({ line: Number(stored.line), odds: Number(stored.odds) }, expected);
         assert.deepEqual({ line: Number(pick.line), odds: Number(pick.odds) }, expected);
 
         const outbox = await client.from('distribution_outbox').select('id').eq('pick_id', pickId);
         assert.equal(outbox.error, null);
         assert.equal(outbox.data?.length, 0, 'a Track Only pick queues no delivery');
-        proven.push({ pickId, market: pick.market, ...expected, snapshotAt: stored.snapshotAt });
+        proven.push({ pickId, market: pick.market, player: player?.displayName ?? null, ...expected, snapshotAt: stored.snapshotAt });
       }
       t.diagnostic(JSON.stringify({ run, proven }));
     } finally {
@@ -690,14 +745,15 @@ test(
           .gte('snapshot_at', windowStart)
           .lte('snapshot_at', windowEnd),
         await client.from('provider_offer_current').delete().eq('provider_event_id', externalId),
-        await client.from('provider_market_aliases').delete().eq('provider_market_key', spreadKey),
+        await client.from('provider_market_aliases').delete().in('provider_market_key', [spreadKey, playerKey]),
         ...(eventId
           ? [
               await client.from('event_participants').delete().eq('event_id', eventId),
               await client.from('events').delete().eq('id', eventId),
             ]
           : []),
-        ...(teamIds.length > 0 ? [await client.from('participants').delete().in('id', teamIds)] : []),
+        // The player's alias goes with the player (ON DELETE CASCADE).
+        ...(participantIds.length > 0 ? [await client.from('participants').delete().in('id', participantIds)] : []),
       ];
       for (const removed of cleanup) assert.equal(removed.error, null, `cleanup failed: ${removed.error?.message}`);
     }
