@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122612
 
-MERGE_SHA: pending merge
+MERGE_SHA: 33fbf363726b490239bb3462050106fa5c04f5ed
 
 Issue: WORK-2026122612
 Tier: T2
@@ -49,5 +49,5 @@ Not run: the other Smart Form browser specs, `pnpm test:db` against staging, any
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `33fbf363726b490239bb3462050106fa5c04f5ed`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2058
