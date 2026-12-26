@@ -391,3 +391,66 @@ test('WORK-2026121522 rule 4: the database writer sends only the live price to t
     );
   }
 });
+
+/** A client for one whole event read: every table answers from `tables`, filtered by eq, in and is. */
+function eventBrowseClient(tables: Record<string, Array<Record<string, unknown>>>) {
+  return {
+    from(table: string) {
+      let rows = tables[table] ?? [];
+      const keep = (test: (row: Record<string, unknown>) => boolean) => ((rows = rows.filter(test)), builder);
+      const builder: Record<string, unknown> = {
+        select: () => builder,
+        order: () => builder,
+        limit: () => builder,
+        eq: (column: string, value: unknown) => keep((row) => row[column] === value),
+        in: (column: string, values: unknown[]) => keep((row) => values.includes(row[column])),
+        is: (column: string, value: unknown) => keep((row) => (row[column] ?? null) === value),
+        not: (column: string, _op: string, value: unknown) => keep((row) => (row[column] ?? null) !== value),
+        gt: (column: string, value: unknown) => keep((row) => String(row[column]) > String(value)),
+        maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+        then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null }),
+      };
+      return builder;
+    },
+  } as unknown as UnitTalkSupabaseClient;
+}
+
+test('WORK-2026122509: a player price names the event player the form selects, whatever the alias holds', async () => {
+  const now = new Date().toISOString();
+  const player = (id: string, feedId: string, name: string) => ({
+    id, external_id: feedId, display_name: name, participant_type: 'player', sport: 'NBA', metadata: {},
+  });
+  const price = (feedId: string) => ({ ...row(`price-${feedId}`, 'draftkings', feedId, -110, -110, now), provider_event_id: 'evt' });
+  const alias = (feedId: string, ids: Record<string, string>) => ({
+    provider: 'sgo', entity_kind: 'player', provider_entity_key: feedId, participant_id: null, player_id: null, team_id: null, ...ids,
+  });
+  const client = eventBrowseClient({
+    events: [{ id: 'event-1', event_name: 'A vs. B', event_date: '2026-12-25', status: 'scheduled', sport_id: 'NBA', external_id: 'evt', metadata: {} }],
+    event_participants: ['p-none', 'p-shape', 'p-other'].map((id) => ({ event_id: 'event-1', participant_id: id, role: 'competitor' })),
+    participants: [
+      player('p-none', 'NO_ALIAS_1_NBA', 'No Alias'),
+      player('p-shape', 'PARTICIPANT_ONLY_1_NBA', 'Participant Only'),
+      player('p-other', 'OTHER_ID_1_NBA', 'Other Id'),
+    ],
+    provider_offer_current: ['NO_ALIAS_1_NBA', 'PARTICIPANT_ONLY_1_NBA', 'OTHER_ID_1_NBA', 'NOT_ON_EVENT_1_NBA', 'UNKNOWN_1_NBA'].map(price),
+    provider_entity_aliases: [
+      alias('PARTICIPANT_ONLY_1_NBA', { participant_id: 'p-shape' }),
+      alias('OTHER_ID_1_NBA', { participant_id: 'p-other', player_id: 'players-table-id' }),
+      alias('NOT_ON_EVENT_1_NBA', { participant_id: 'p-elsewhere' }),
+    ],
+  });
+  const repository = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as DatabaseReferenceDataRepository;
+
+  const browse = await repository.getEventBrowse('event-1');
+  assert.ok(browse);
+  const seen = Object.fromEntries(
+    browse.offers.map((offer) => [offer.providerParticipantId, [offer.participantId, offer.participantName]]),
+  );
+  assert.deepEqual(seen, {
+    NO_ALIAS_1_NBA: ['p-none', 'No Alias'],
+    PARTICIPANT_ONLY_1_NBA: ['p-shape', 'Participant Only'],
+    OTHER_ID_1_NBA: ['p-other', 'Other Id'],
+    NOT_ON_EVENT_1_NBA: ['p-elsewhere', null],
+    UNKNOWN_1_NBA: [null, null],
+  });
+});

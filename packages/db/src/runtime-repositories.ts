@@ -8030,12 +8030,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       });
     }
 
+    // The feed's own player id, for exactly the players this event offers for selection.
+    const playerIdsByFeedId = new Map<string, string>();
+    for (const { participantId, participantType } of participants) {
+      const feedId = participantMap.get(participantId)?.external_id;
+      if (participantType === 'player' && feedId) playerIdsByFeedId.set(feedId, participantId);
+    }
+
     const startTime = extractStartsAt(event.metadata);
     const { offers, state: offersState } = await this.loadEventOffers(
       (event.external_id as string | null) ?? null,
       participants,
       event.sport_id as string,
       buildEventOfferRecentSince(startTime, event.status as string),
+      playerIdsByFeedId,
     );
 
     const leagueId =
@@ -8578,6 +8586,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     participants: EventParticipantBrowseResult[],
     sportId: string,
     recentSince: string = buildEventOfferRecentSince(null, 'scheduled'),
+    playerIdsByFeedId: ReadonlyMap<string, string> = new Map(),
   ): Promise<{ offers: EventOfferBrowseResult[]; state: EventOffersState }> {
     if (!providerEventId) {
       return {
@@ -8648,7 +8657,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     );
     const { data: entityAliases, error: entityAliasesError } =
       await this.fromUntyped('provider_entity_aliases')
-        .select('provider,entity_kind,provider_entity_key,team_id,player_id')
+        .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
         .in('provider_entity_key', providerParticipantIds);
     if (entityAliasesError) {
       throw new Error(
@@ -8771,10 +8780,15 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       const sportsbookId =
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
+      // WORK-2026122509: the event's own player comes first, matched by exact feed id. It is
+      // the id the form selects and the API validates. Most players have no alias, and the
+      // aliases production has carry only participant_id.
       const participantId =
         offer.teamSideParticipantId ??
+        (providerParticipantId ? playerIdsByFeedId.get(providerParticipantId) : null) ??
         entityAlias?.player_id ??
         entityAlias?.team_id ??
+        entityAlias?.participant_id ??
         null;
       const key = [
         sportsbookId ?? providerKey,
