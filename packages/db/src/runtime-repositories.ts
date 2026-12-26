@@ -8030,12 +8030,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       });
     }
 
+    // The feed's own player id, for exactly the players this event offers for selection.
+    const playerIdsByFeedId = new Map<string, string>();
+    for (const { participantId, participantType } of participants) {
+      const feedId = participantMap.get(participantId)?.external_id;
+      if (participantType === 'player' && feedId) playerIdsByFeedId.set(feedId, participantId);
+    }
+
     const startTime = extractStartsAt(event.metadata);
     const { offers, state: offersState } = await this.loadEventOffers(
       (event.external_id as string | null) ?? null,
       participants,
       event.sport_id as string,
       buildEventOfferRecentSince(startTime, event.status as string),
+      playerIdsByFeedId,
     );
 
     const leagueId =
@@ -8578,6 +8586,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     participants: EventParticipantBrowseResult[],
     sportId: string,
     recentSince: string = buildEventOfferRecentSince(null, 'scheduled'),
+    playerIdsByFeedId: ReadonlyMap<string, string> = new Map(),
   ): Promise<{ offers: EventOfferBrowseResult[]; state: EventOffersState }> {
     if (!providerEventId) {
       return {
@@ -8648,7 +8657,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     );
     const { data: entityAliases, error: entityAliasesError } =
       await this.fromUntyped('provider_entity_aliases')
-        .select('provider,entity_kind,provider_entity_key,team_id,player_id')
+        .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
         .in('provider_entity_key', providerParticipantIds);
     if (entityAliasesError) {
       throw new Error(
@@ -8735,6 +8744,14 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         row,
       ]),
     );
+    const nonPlayerAliasKeys = new Set(
+      entityAliasRows
+        .filter((row) => row.entity_kind !== 'player')
+        .map((row) => `${row.provider}:${row.provider_entity_key}`),
+    );
+    const eventPlayerIds = new Set(
+      participants.filter((row) => row.participantType === 'player').map((row) => row.participantId),
+    );
     const bookAliasMap = new Map<string, string | null>(
       bookAliasRows.map((row) => [
         `${row.provider}:${row.provider_book_key}`,
@@ -8771,10 +8788,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       const sportsbookId =
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
+      // WORK-2026122509: most players have no alias, and the aliases production has carry only
+      // participant_id. So a price first takes the event's own player with that exact feed id,
+      // which is the id the form selects and the API validates. Feed ids are SGO's, so only an
+      // SGO price is matched, and an id that is also a team's or anything else's is not.
+      const feedPlayerId =
+        provider === 'sgo' && providerParticipantId && !nonPlayerAliasKeys.has(`${provider}:${providerParticipantId}`)
+          ? providerParticipantId
+          : null;
+      const aliasPlayerId =
+        feedPlayerId && entityAlias?.participant_id && eventPlayerIds.has(entityAlias.participant_id)
+          ? entityAlias.participant_id
+          : null;
       const participantId =
         offer.teamSideParticipantId ??
+        (feedPlayerId ? playerIdsByFeedId.get(feedPlayerId) : null) ??
         entityAlias?.player_id ??
         entityAlias?.team_id ??
+        aliasPlayerId ??
         null;
       const key = [
         sportsbookId ?? providerKey,
