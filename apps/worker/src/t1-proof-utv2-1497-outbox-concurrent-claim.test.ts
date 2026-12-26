@@ -29,6 +29,9 @@ import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
   assertTargetAllowed,
+  EPHEMERAL_PROOF_OPT_IN_VALUE,
+  EPHEMERAL_PROOF_OPT_IN_VAR,
+  isLoopbackTarget,
   type RepositoryBundle,
 } from '@unit-talk/db';
 
@@ -206,5 +209,116 @@ test(
         "claimed row records one of this test's worker ids",
       );
     }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// WORK-2026122209: claimForSend, the claim a sender takes on one known row
+// before it posts. Disposable database only: these cases never run against the
+// shared staging project.
+// ---------------------------------------------------------------------------
+
+function disposableOnlySkip(): string | false {
+  if (skipReason) return skipReason;
+  const env = loadEnvironment();
+  return process.env[EPHEMERAL_PROOF_OPT_IN_VAR] === EPHEMERAL_PROOF_OPT_IN_VALUE &&
+    isLoopbackTarget(env.SUPABASE_URL)
+    ? false
+    : 'claimForSend proof runs only on the disposable loopback database';
+}
+
+test(
+  '[disposable-db] concurrent claimForSend calls on one row: exactly one sender wins',
+  { skip: disposableOnlySkip() },
+  async () => {
+    const SENDER_COUNT = 12;
+    const target = `work-2026122209-send-once-${RUN_ID}`;
+    const { outboxId } = await createPickAndEnqueue(`send-once-${RUN_ID}`, target);
+    assert.ok(repositories.outbox.claimForSend, 'the database repository implements claimForSend');
+
+    const senders = Array.from({ length: SENDER_COUNT }, (_, i) => `sender-${i}-${RUN_ID}`);
+    const claims = await Promise.all(
+      senders.map((sender) => repositories.outbox.claimForSend!(outboxId, sender, 0)),
+    );
+
+    const winners = claims.filter((claim): claim is NonNullable<typeof claim> => claim !== null);
+    assert.equal(winners.length, 1, 'one conditional write wins; every other caller gets null');
+    assert.equal(winners[0]?.id, outboxId);
+    assert.equal(winners[0]?.status, 'processing');
+    assert.ok(winners[0]?.claimed_by && senders.includes(winners[0].claimed_by));
+    assert.ok(winners[0]?.claimed_at);
+
+    // A processing row cannot be claimed again, by anyone.
+    assert.equal(await repositories.outbox.claimForSend!(outboxId, 'late-sender', 0), null);
+    // A claim never picks up some other row of the same target.
+    assert.equal(await repositories.outbox.claimNextAtomic(target, 'worker-after'), null);
+  },
+);
+
+test(
+  '[disposable-db] claimForSend refuses sent rows, and a reclaimed or failed row carries the marks a sender reads',
+  { skip: disposableOnlySkip() },
+  async () => {
+    const target = `work-2026122209-reclaim-${RUN_ID}`;
+
+    // Stale reclaim: processing -> pending, attempt counted, the sweep's reason recorded.
+    const reclaimed = await createPickAndEnqueue(`reclaim-${RUN_ID}`, target);
+    assert.ok(await repositories.outbox.claimForSend!(reclaimed.outboxId, 'recap-service', 0));
+    const reaped = await repositories.outbox.reapStaleClaims(
+      target,
+      new Date(Date.now() + 60_000).toISOString(),
+      'stale claim reaped by worker-1',
+    );
+    assert.equal(reaped.length, 1);
+    assert.equal(reaped[0]?.id, reclaimed.outboxId);
+    assert.equal(reaped[0]?.status, 'pending');
+    assert.equal(reaped[0]?.attempt_count, 1);
+    assert.equal(reaped[0]?.last_error, 'stale claim reaped by worker-1');
+    assert.equal(reaped[0]?.claimed_by, null);
+    // The same id and pending status are back, but attempt 0 is no longer eligible.
+    assert.equal(await repositories.outbox.claimForSend!(reclaimed.outboxId, 'delayed-reader', 0), null);
+
+    // A recorded rejection: pending again, with the sender's own reason. HTTP 429 is a
+    // refusal. A 5xx or 408 is not: the sender keeps its claim, so no such row exists.
+    const rejected = await createPickAndEnqueue(`rejected-${RUN_ID}`, target);
+    assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service', 0));
+    const failed = await repositories.outbox.markFailed(
+      rejected.outboxId,
+      'recap post rejected: HTTP 429',
+    );
+    assert.equal(failed.status, 'pending');
+    assert.equal(failed.attempt_count, 1);
+    assert.equal(failed.last_error, 'recap post rejected: HTTP 429');
+    assert.equal(failed.claimed_by, null);
+    assert.equal(await repositories.outbox.claimForSend!(rejected.outboxId, 'delayed-reader', 0), null);
+    assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service', failed.attempt_count));
+
+    // A sent row is finished.
+    const sent = await createPickAndEnqueue(`sent-${RUN_ID}`, target);
+    assert.ok(await repositories.outbox.claimForSend!(sent.outboxId, 'recap-service', 0));
+    await repositories.outbox.markSent(sent.outboxId);
+    assert.equal(await repositories.outbox.claimForSend!(sent.outboxId, 'recap-service', 0), null);
+    const found = await repositories.outbox.findByIdempotencyKey?.(`utv2-1497-sent-${RUN_ID}-${RUN_ID}`);
+    assert.equal(found?.status, 'sent');
+  },
+);
+
+test(
+  '[disposable-db] one idempotency key holds one row: a second enqueue of the same key is refused',
+  { skip: disposableOnlySkip() },
+  async () => {
+    const target = `work-2026122209-key-${RUN_ID}`;
+    const first = await createPickAndEnqueue(`key-${RUN_ID}`, target);
+    await repositories.outbox.markDeadLetter(first.outboxId, 'HTTP 403');
+
+    await assert.rejects(
+      repositories.outbox.enqueue({
+        pickId: first.pickId,
+        target,
+        payload: { testRun: RUN_ID },
+        idempotencyKey: `utv2-1497-key-${RUN_ID}-${RUN_ID}`,
+      }),
+      /Failed to enqueue outbox work/,
+    );
   },
 );
