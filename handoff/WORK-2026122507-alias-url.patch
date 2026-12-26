@@ -1,0 +1,127 @@
+From ed469848b5dd0c489ed881ebf744a0ca9a7906a2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 04:51:01 +0000
+Subject: [PATCH] fix(db): WORK-2026122507 split the entity alias read to fit a
+ request URL
+
+The event reader now returns every page of an event, so the feed ids it looks
+up can outgrow one URL: 1,052 ids are about 31 KB, and gateways refuse a URL
+past about 8 KB. The ids now go in requests of at most 4,000 bytes.
+
+The live fixture that found this stays as it is. A unit test covers the same
+number of ids and fails on the old single request.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCEzP4txSuy9ZPy8bhyv
+---
+ .../db/src/provider-offer-readers.test.ts     | 30 +++++++++++++++++--
+ packages/db/src/runtime-repositories.ts       | 23 ++++++++------
+ 2 files changed, 42 insertions(+), 11 deletions(-)
+
+diff --git a/packages/db/src/provider-offer-readers.test.ts b/packages/db/src/provider-offer-readers.test.ts
+index 136aceb6..1771f754 100644
+--- a/packages/db/src/provider-offer-readers.test.ts
++++ b/packages/db/src/provider-offer-readers.test.ts
+@@ -17,6 +17,7 @@
+ import assert from 'node:assert/strict';
+ import test from 'node:test';
+ 
++import { urlListBytes } from './closing-price.js';
+ import {
+   DatabaseExecutionQualityRepository,
+   DatabaseProviderOfferRepository,
+@@ -425,18 +426,25 @@ function eventBrowseClient(tables: Record<string, Array<Record<string, unknown>>
+   return {
+     from(table: string) {
+       let rows = tables[table] ?? [];
++      let refused: { message: string } | null = null;
+       const keep = (test: (row: Record<string, unknown>) => boolean) => ((rows = rows.filter(test)), builder);
+       const builder: Record<string, unknown> = {
+         select: () => builder,
+         order: () => builder,
+         limit: () => builder,
+         eq: (column: string, value: unknown) => keep((row) => row[column] === value),
+-        in: (column: string, values: unknown[]) => keep((row) => values.includes(row[column])),
++        in: (column: string, values: unknown[]) => {
++          // A gateway refuses a URL past about 8 KB.
++          if (values.reduce<number>((sum, value) => sum + urlListBytes(String(value)), 0) > 8000) {
++            refused = { message: `${table}: request URL too long` };
++          }
++          return keep((row) => values.includes(row[column]));
++        },
+         is: (column: string, value: unknown) => keep((row) => (row[column] ?? null) === value),
+         not: (column: string, _op: string, value: unknown) => keep((row) => (row[column] ?? null) !== value),
+         gt: (column: string, value: unknown) => keep((row) => String(row[column]) > String(value)),
+         maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+-        then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null }),
++        then: (resolve: (value: unknown) => unknown) => resolve(refused ? { data: null, error: refused } : { data: rows, error: null }),
+       };
+       return builder;
+     },
+@@ -536,3 +544,21 @@ test('WORK-2026122509: team, other and foreign ids resolve as before, whatever p
+     });
+   }
+ });
++
++test('WORK-2026122507: an event with more feed ids than one URL holds still names every player', async () => {
++  const ids = Array.from({ length: 1052 }, (_, i) => `CROWD_PLAYER_${String(i).padStart(4, '0')}_NBA`);
++  const seen = await browsedParticipants({
++    participants: [
++      ['p-first', 'FIRST', 'First', 'player'],
++      ['p-last', 'LAST', 'Last', 'player'],
++    ],
++    prices: ids,
++    aliases: [
++      [ids[0]!, { participant_id: 'p-first' }],
++      [ids.at(-1)!, { participant_id: 'p-last' }],
++    ],
++  });
++  assert.equal(Object.keys(seen).length, ids.length);
++  assert.deepEqual(seen[ids[0]!], ['p-first', 'First']);
++  assert.deepEqual(seen[ids.at(-1)!], ['p-last', 'Last']);
++});
+diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
+index eedf0b69..2fddc2a9 100644
+--- a/packages/db/src/runtime-repositories.ts
++++ b/packages/db/src/runtime-repositories.ts
+@@ -8655,16 +8655,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+           .filter((value): value is string => Boolean(value)),
+       ),
+     );
+-    const { data: entityAliases, error: entityAliasesError } =
+-      await this.fromUntyped('provider_entity_aliases')
+-        .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
+-        .in('provider_entity_key', providerParticipantIds);
+-    if (entityAliasesError) {
+-      throw new Error(
+-        `Failed to load entity aliases: ${entityAliasesError.message}`,
+-      );
++    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
++    const entityAliasRows: ProviderEntityAliasRow[] = [];
++    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
++      const { data: entityAliases, error: entityAliasesError } =
++        await this.fromUntyped('provider_entity_aliases')
++          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
++          .in('provider_entity_key', chunk);
++      if (entityAliasesError) {
++        throw new Error(
++          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
++        );
++      }
++      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
+     }
+-    const entityAliasRows = (entityAliases ?? []) as ProviderEntityAliasRow[];
+ 
+     const bookAliasKeys = Array.from(
+       new Set(
+@@ -8935,6 +8939,7 @@ export function expandTeamSideOffers(
+ const CURRENT_OFFER_PAGE_LIMIT = 1000;
+ /** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
+ const CURRENT_OFFER_MAX_PAGES = 10;
++const CURRENT_OFFER_ALIAS_CHUNK = 100;
+ 
+ /**
+  * Every current offer of one event, a page at a time. Pages follow the primary key,
+-- 
+2.43.0
+
