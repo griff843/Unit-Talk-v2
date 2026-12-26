@@ -33,11 +33,9 @@ Worktrees increase execution concurrency, not merge concurrency. PR merge, branc
 
 **This skill owns the loop. `/dispatch` owns the lane. `/three-brain` owns routing.** Never re-implement either here — call them.
 
-You are notified at exactly two points:
-1. **T1 plan gate** — before any T1 implementation (per `/three-brain` Rule 1 + Rule 9)
-2. **T1 merge gate** — after T1 implementation, before merge (PM_VERDICT required)
+The owner is asked at one point: before merging a PR that touches an owner-reserved path. The other owner decisions are in `/three-brain` Rule 9.
 
-T2 clear-scope (Codex) merge gate: Claude diff-review only. No PM_VERDICT.
+Every other merge gate: an `independent-review/v1` PASS on the exact head. No PM_VERDICT, no plan gate.
 
 ---
 
@@ -103,7 +101,7 @@ Routable this cycle:
   Issue     Title                              Tier  Executor  Gate
   UTV2-871  prune fix                          T2    Codex     none
   UTV2-872  scorer config refactor             T3    Claude    none
-  UTV2-873  governance brake audit             T1    Claude    PM plan required
+  UTV2-873  governance brake audit             T1    Claude    owner merge approval
 
 Excluded:
   UTV2-800  missing tier label
@@ -162,7 +160,7 @@ Parallel dispatch guard:
    - R-level required artifacts present: `npx tsx scripts/ci/r-level-check.ts --issue UTV2-###`
    - For a Codex lane, also diff-review: files within `file_scope_lock`, no scope bleed
 4. Pre-merge diagnostic: `pnpm ops:pr-block-diagnostic --pr <n>` → if genuine branch update is required, run `pnpm ops:merge-wrapper pr-update-branch --issue UTV2-### --branch <branch> --pr <n>`
-5. For a Codex lane specifically: `gh pr review <n> --approve` before merging (Claude lanes don't self-review their own PR — a Claude-authored PR proceeds straight to merge on PASS, same as before).
+5. Get an `independent-review/v1` PASS on the exact head from a session that wrote none of the PR's commits, for Claude and Codex lanes alike (`docs/05_operations/schemas/independent-review-v1.md`). If the PR touches an owner-reserved path, surface the owner merge gate below instead.
 6. On PASS: `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`
 7. Acquire closeout mutex ownership, then close: `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close` → `pnpm ops:lane-close UTV2-###`
 8. `ops:lane-close` runs `ops:truth-check` (the done-gate, against the merge SHA) and owns Linear Done, manifest closeout, dispatch lease release, and merge mutex release. If `ops:lane-close` exits non-zero, the lane is **merged-but-not-closed** — repair and re-run close before moving on.
@@ -178,36 +176,33 @@ While a lane runs in the background, emit a check-in note so a returning session
 You'll be notified automatically as each completes.
 ```
 
-### T1 merge gate
+### Owner merge gate
 
-After T1 PR open + evidence bundle:
+Only for a PR that touches an owner-reserved path (`scripts/ops/owner-reserved-paths.cjs`). For T1, after the evidence bundle:
 1. Confirm `pnpm test:db` in PR body and green
 2. Confirm evidence bundle path in PR body
 3. Surface merge gate:
    ```
-   [dispatch-board] T1 MERGE GATE — UTV2-### {title}
-   Post on PR #NNN:
+   [dispatch-board] OWNER MERGE GATE — UTV2-### {title}
+   Griff posts on PR #NNN (T1 also needs the t1-approved label):
      PM_VERDICT: APPROVED
      schema: pm-verdict/v1
      Issue: UTV2-###
+     PR: NNN
+     Head SHA: <40 characters>
    ```
 4. On `PM_VERDICT: APPROVED` detected: run `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`, then `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close`, then `pnpm ops:lane-close UTV2-###`.
 
 ### Gate matrix — when is a PM verdict required?
 
-Not every lane needs a PM verdict; not every T2 is auto-merge. Decide the gate from the lane's **risk class**, not just its tier:
+| Change | Gate |
+|---|---|
+| Touches an owner-reserved path, any tier | Owner's verdict on the exact head |
+| Touches none | Independent review on the exact head |
+| T3, tests, its own lane records or status documents only | Green checks |
+| P0 (`ops:p0-detect` → `is_p0:true`) | Manual PM protocol (UTV2-948); never auto-merge |
 
-| Risk class | Examples | Gate |
-|---|---|---|
-| T2 docs / spec | requirements docs, spec markdown | Claude diff-review only — **no** PM verdict |
-| T2 hygiene / config | lane configs, lockfile, lint config | No PM **unless** it changes governance-critical command behavior (e.g. `/dispatch*`, `/loop-dispatch`, merge-wrapper, concurrency config) → then PM-visible |
-| T2 monitoring / read-only | monitor extensions, additive metrics | No PM **unless** it carries live-prod credential or change risk |
-| T2 runtime / deploy / prod-behavior | ingestor/runtime code, deploy workflows | **PM-visible gate** before merge |
-| T2 DB / retention / migration-like | retention jobs, data lifecycle | **Explicit PM approval** required |
-| T1 | any T1 lane | PM **plan** gate + PM **merge** gate |
-| P0 | `ops:p0-detect` → `is_p0:true` | Manual PM protocol (UTV2-948); never auto-merge |
-
-When a gate applies, surface it on the PR (not in chat) and wait.
+There is no plan gate. When a gate applies, surface it on the PR (not in chat) and wait.
 
 ### PM-gate scope — pause the lane, not the board
 
@@ -254,9 +249,9 @@ pnpm ops:merge-wrapper main-sync --issue UTV2-### --branch main
 
 ## Rules
 
-- **Never start T1 without PM plan approval.** Hold at `pending_pm_approval`.
-- **Never merge T1 without PM_VERDICT on the PR.** Comment must be on the PR, not in chat.
-- **T2 clear-scope: Claude diff-review is the sole gate.** No PM_VERDICT — but see the Gate matrix: a T2 that changes governance-critical command behavior, runtime/deploy/prod behavior, or DB/retention behavior is PM-visible.
+- **Record a T1 plan in the work order before starting.** It needs no approval.
+- **Never merge a PR that touches an owner-reserved path without the owner's verdict on the PR.** Not in chat, and never posted by an agent.
+- **Never merge any other PR without an independent review of its exact head.** The only exception is a T3 PR with tests, its own lane records or status documents only.
 - **`ops:truth-check` is the post-merge done-gate, never a pre-merge check.** It requires a merged/Done lane + merge SHA; `ops:lane-close` runs it. Pre-merge, gate on verification + proof-check + merge-ready + R-level only.
 - **A PM gate pauses the lane, not the board.** Keep dispatching safe unrelated lanes unless the gated lane holds a singleton / file-scope / merge-mutex lock.
 - **P0 lanes never auto-merge.** Before any merge attempt, run `pnpm ops:p0-detect <UTV2-###>`. If `is_p0: true`, the merge protocol (UTV2-948) overrides tier policy: the orchestrator surfaces the merge gate to PM and waits. PM merges manually. Required artifacts: `docs/06_status/proof/<UTV2-###>/claude-critique.md` and `runtime-verification.md`, both checked by the `P0 Protocol` workflow before merge is allowed.

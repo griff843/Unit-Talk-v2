@@ -105,13 +105,18 @@ Start with `pnpm ops:lane-start <ID>` (after `ops:preflight`). A lane is done wh
 
 | Tier | Verification | Proof | Merge Authority |
 |---|---|---|---|
-| T1 | type-check + test + test:db + runtime proof | Evidence bundle v1, SHA-tied | `t1-approved` label **and** `pm-verdict/v1` APPROVED comment from CODEOWNERS |
-| T2 | type-check + test + issue-specific | Diff summary + verification log | GitHub PR review approval, **or** `pm-verdict/v1` APPROVED comment, **or** `executor-result/v1` self-attestation comment from a CODEOWNERS member |
-| T3 | type-check + test | Green CI on merge SHA | Green CI + valid executor result — no PM verdict |
+| T1 | type-check + test + test:db + runtime proof | Evidence bundle v1, SHA-tied | See below |
+| T2 | type-check + test + issue-specific | Diff summary + verification log | See below |
+| T3 | type-check + test | Green CI on merge SHA | See below; none needed for tests, its own lane records or status documents only |
 
 **Static proof** alone is never sufficient for T1. **Runtime proof** must run against real Supabase, not in-memory repos. Details: `/verification` skill.
 
-**Merge Authority is defined once, mechanically, by `.github/workflows/merge-gate.yml`** (ratified 2026-05-18 under UTV2-979 for T2; this table must always match that workflow — if they diverge, the workflow wins and this table is stale). For T2, no PM presence or PM_VERDICT comment is mechanically required, for any executor (Claude or Codex). GitHub rejects `gh pr review --approve` when the reviewer is the PR's author, and Claude and Codex both open PRs as the same account, so the artifact that actually satisfies T2 in practice is the `EXECUTOR_RESULT: READY_FOR_REVIEW` / `schema: executor-result/v1` self-attestation comment (UTV2-1523; the T2 branch of `merge-gate.yml`). A GitHub PR review approval or a `pm-verdict/v1` comment also satisfies it. PM approval is never satisfied by a chat message; only the `t1-approved` label, a GitHub PR review approval, a `pm-verdict/v1` comment (schema: `docs/05_operations/schemas/pm-verdict-v1.md`) or, for T2 only, the `executor-result/v1` self-attestation count as approval artifacts.
+**Merge authority depends on what a change touches, not on its tier** (WORK-2026122516). On top of green required checks:
+
+- **Touches an owner-reserved path** (`scripts/ops/owner-reserved-paths.cjs`): the owner's own approval of the exact head. That is a `pm-verdict/v1` APPROVED comment, plus the `t1-approved` label for T1. For T2 and T3 a GitHub review by the owner also counts.
+- **Touches none:** an `independent-review/v1` PASS on the exact head, from a session that wrote none of the PR's commits (`docs/05_operations/schemas/independent-review-v1.md`). The owner's approval also works.
+
+It is enforced once, by `.github/workflows/merge-gate.yml`; if this text and that workflow differ, the workflow wins. A chat message never approves a merge, and agents never post the owner's label, verdict or review. Do not ask the owner to approve a start, a plan, a merge order, test-database cleanup or a merge that needs only a review: `docs/05_operations/DELEGATION_POLICY.md`, "When the owner is asked".
 
 ---
 
@@ -134,7 +139,7 @@ Product intent documents are required reading, not gates: they add no check, app
 ## Working rules
 
 - Never self-certify Done. The done-gate is `ops:truth-check`, not narrative.
-- PM reviews artifacts, not narrative summaries. T1 approval is a GitHub label, not a chat message.
+- PM reviews artifacts, not narrative summaries. Approval is given on GitHub, not in chat.
 - Prefer code over docs for truth. If uncertain, check the implementation.
 - Standing guardrails live in `docs/05_operations/STANDING_GUARDRAILS.md`; the `UserPromptSubmit` hook injects them and the system state. Edit that file rather than re-pasting guardrails.
 - What does and does not end a session: `docs/mission/intent.md` § "Stop conditions".

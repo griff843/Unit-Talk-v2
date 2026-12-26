@@ -183,8 +183,8 @@ function sameStrings(left: string[], right: string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
-// Paths that require serialized (singleton) execution — parallel dispatch is invalid
-// unless --singleton-approved is explicitly passed.
+// Paths that require serialized (singleton) execution — a second lane on the same
+// class is refused while the first is active, unless --singleton-approved is passed.
 const SINGLETON_ONLY_PREFIXES = [
   'supabase/migrations/',
   'packages/contracts/src/',
@@ -211,6 +211,38 @@ export function isSingletonPath(filePath: string): boolean {
     SINGLETON_ONLY_FILES.has(normalized) ||
     SINGLETON_ONLY_PREFIXES.some((prefix) => normalized.startsWith(prefix))
   );
+}
+
+/** The singleton rule a path falls under: its prefix, or the file itself. */
+function singletonClass(filePath: string): string | null {
+  const normalized = filePath.replaceAll('\\', '/').replace(/^\.\//, '');
+  // Two dependency changes collide whichever of these files each one names.
+  if (['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'].includes(normalized)) return 'package.json';
+  if (SINGLETON_ONLY_FILES.has(normalized)) return normalized;
+  return SINGLETON_ONLY_PREFIXES.find((prefix) => normalized.startsWith(prefix)) ?? null;
+}
+
+/**
+ * WORK-2026122516: the active lane, if any, that already holds one of these
+ * singleton classes. Serializing means one at a time, not asking permission: a
+ * lane that is alone on its singleton paths may start.
+ */
+export function findSingletonConflict(
+  issueId: string,
+  files: string[],
+  activeManifests: Array<Pick<LaneManifest, 'issue_id' | 'file_scope_lock'>>,
+): { issue_id: string; singleton_paths: string[] } | null {
+  const wanted = new Set(files.map(singletonClass).filter((entry) => entry !== null));
+  if (wanted.size === 0) return null;
+  for (const manifest of activeManifests) {
+    if (manifest.issue_id === issueId) continue;
+    const held = (manifest.file_scope_lock ?? []).filter((file) => {
+      const heldClass = singletonClass(file);
+      return heldClass !== null && wanted.has(heldClass);
+    });
+    if (held.length > 0) return { issue_id: manifest.issue_id, singleton_paths: held };
+  }
+  return null;
 }
 
 function isDocsOnlyFastPathFile(filePath: string): boolean {
@@ -1275,14 +1307,15 @@ function main(): void {
       }
     }
 
-    const singletonPaths = normalizedFiles.filter(isSingletonPath);
     const singletonApproved = flags.has('singleton-approved') || bools.has('singleton-approved');
-    if (singletonPaths.length > 0 && !singletonApproved) {
+    const singletonConflict = findSingletonConflict(issueId, normalizedFiles, activeManifests);
+    if (singletonConflict && !singletonApproved) {
       emitJson({
         ok: false,
         code: 'singleton_path_conflict',
-        message: `File scope includes singleton-only paths that require serialized execution: ${singletonPaths.join(', ')}. Pass --singleton-approved to confirm PM/orchestrator approval for this singleton lane.`,
-        singleton_paths: singletonPaths,
+        message: `Active lane ${singletonConflict.issue_id} already holds singleton paths this lane needs: ${singletonConflict.singleton_paths.join(', ')}. Wait for it to close. Pass --singleton-approved only when running both at once has been approved.`,
+        conflicting_issue_id: singletonConflict.issue_id,
+        singleton_paths: singletonConflict.singleton_paths,
       });
       process.exit(1);
     }

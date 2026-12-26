@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   buildOrchestrationReconcilerReport,
+  trackerIssueIds,
   classifyLinearLookupError,
   readConfiguredEnvValue,
   renderHuman,
@@ -97,7 +98,7 @@ function check(reportChecks: ReturnType<typeof buildOrchestrationReconcilerRepor
   return found;
 }
 
-test('fails when Linear In Codex has no active lease or lane record', () => {
+test('Linear In Codex with no active lease or lane record is reported and does not stop other work (WORK-2026122516)', () => {
   const report = buildOrchestrationReconcilerReport({
     linearIssues: [linear()],
     leases: [],
@@ -108,9 +109,9 @@ test('fails when Linear In Codex has no active lease or lane record', () => {
   });
 
   const entry = check(report.checks, 'ORCH-LINEAR-ACTIVE-RECORD');
-  assert.equal(entry.verdict, 'fail');
-  assert.equal(report.verdict, 'FAIL');
-  assert.equal(report.exit_code, 1);
+  assert.equal(entry.verdict, 'warn');
+  assert.equal(entry.requirement, 'advisory');
+  assert.equal(report.exit_code, 0);
 });
 
 test('fails when an active lease branch is missing', () => {
@@ -517,7 +518,7 @@ test('issue mode filters reconciliation to one issue', () => {
   assert.deepEqual(report.filters.selected_issue_ids, ['UTV2-1060']);
   const entry = check(report.checks, 'ORCH-LINEAR-ACTIVE-RECORD');
   assert.equal(entry.issue_id, 'UTV2-1060');
-  assert.equal(entry.verdict, 'fail');
+  assert.equal(entry.verdict, 'warn');
   assert.equal(report.checks.some((item) => item.issue_id === 'UTV2-1059'), false);
 });
 
@@ -1112,7 +1113,7 @@ test('an active manifest at the open PR head satisfies ORCH-LINEAR-ACTIVE-RECORD
   assert.equal(report.buckets.dispatch_blocking_failures.length, 0);
 
   // Mutation: with no manifest at the head either, the lane genuinely has no
-  // record and the check must fail again.
+  // record and the check must report it again.
   const mutated = buildOrchestrationReconcilerReport({
     linearIssues,
     leases: [],
@@ -1122,8 +1123,7 @@ test('an active manifest at the open PR head satisfies ORCH-LINEAR-ACTIVE-RECORD
     now: NOW,
   });
   const mutatedEntry = check(mutated.checks, 'ORCH-LINEAR-ACTIVE-RECORD');
-  assert.equal(mutatedEntry.verdict, 'fail');
-  assert.equal(mutatedEntry.classification, 'dispatch_blocking');
+  assert.equal(mutatedEntry.verdict, 'warn');
 
   // Mutation: a head manifest that is terminal must not count as active.
   const terminalHead = buildOrchestrationReconcilerReport({
@@ -1143,5 +1143,36 @@ test('an active manifest at the open PR head satisfies ORCH-LINEAR-ACTIVE-RECORD
     ],
     now: NOW,
   });
-  assert.equal(check(terminalHead.checks, 'ORCH-LINEAR-ACTIVE-RECORD').verdict, 'fail');
+  assert.equal(check(terminalHead.checks, 'ORCH-LINEAR-ACTIVE-RECORD').verdict, 'warn');
+});
+
+test('WORK-2026122516: newer WORK branches are matched to their lane, and never looked up in Linear', () => {
+  const report = buildOrchestrationReconcilerReport({
+    linearIssues: [],
+    leases: [],
+    manifests: [],
+    branches: [],
+    pullRequests: [pr({ branch: 'claude/work-2026122516-approval-rules' })],
+    now: NOW,
+  });
+  const entry = check(report.checks, 'ORCH-OPEN-PR-MANIFEST-URL');
+  assert.equal(entry.issue_id, 'WORK-2026122516');
+  assert.equal(entry.verdict, 'fail', 'a PR that is ready for review still needs its lane');
+
+  assert.deepEqual(trackerIssueIds(['UTV2-1059', 'WORK-2026122516', 'UNI-42']), ['UNI-42', 'UTV2-1059']);
+});
+
+test('WORK-2026122516: a draft PR with no lane is reported but does not stop other lanes', () => {
+  const report = buildOrchestrationReconcilerReport({
+    linearIssues: [],
+    leases: [],
+    manifests: [],
+    branches: [],
+    pullRequests: [pr({ branch: 'claude/work-2026122516-approval-rules', is_draft: true })],
+    now: NOW,
+  });
+  const entry = check(report.checks, 'ORCH-OPEN-PR-MANIFEST-URL');
+  assert.equal(entry.verdict, 'warn');
+  assert.equal(entry.requirement, 'advisory');
+  assert.equal(report.exit_code, 0);
 });

@@ -22,7 +22,7 @@ Checks:
 - [x] No out-of-scope changes
 ```
 
-`PR:` and `Head SHA:` are **required for T1** (UTV2-1543) — an APPROVED
+`PR:` and `Head SHA:` are **required for every tier** (T1 since UTV2-1543, all tiers since WORK-2026122516). An APPROVED
 verdict binds the PM's review to one exact, immutable head. `PR:` and
 `Head SHA:` may appear anywhere after the `Issue:` line, not only
 immediately following it.
@@ -44,15 +44,21 @@ Next Steps:
 2. Re-post executor result when fixed
 ```
 
+## When it is needed
+
+When a PR touches a path in `scripts/ops/owner-reserved-paths.cjs`. Other PRs may merge on an
+`independent-review/v1` PASS instead (`independent-review-v1.md`). Only the owner posts a verdict; an agent
+never does, even after the owner says yes in chat.
+
 ## Validation Rules
 
 1. Line 1 must match `PM_VERDICT: (APPROVED|CHANGES_REQUIRED)`
 2. Line 2 must be exactly `schema: pm-verdict/v1`
-3. `Issue:` must match `UTV2-\d+`
+3. `Issue:` must match `(UTV2|UNI|WORK)-\d+`
 4. Author must be in `.github/CODEOWNERS` (currently: `griff843`)
 5. Author must NOT be a bot account
 6. If `CHANGES_REQUIRED`: `Bounce:` field required with numeric value
-7. If the **latest** verdict on the PR is `APPROVED` (T1 only, UTV2-1543):
+7. If the **latest** verdict on the PR is `APPROVED`:
    `PR:` must be present and equal the evaluated PR number; `Head SHA:`
    must be present and equal the PR's current head SHA exactly. A verdict
    approved before a rebase, push, or any other head change no longer

@@ -4,10 +4,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACTIVE_LOCK_STATUSES,
+  ISSUE_ID_NAMESPACES,
   ROOT,
   emitJson,
+  issueIdScanPattern,
   parseArgs,
   readAllManifests,
+  requireIssueId,
+  resolveTrackerRef,
   type LaneManifest,
 } from './shared.js';
 import { readAllLeases, type DispatchLease } from './lease-registry.js';
@@ -78,6 +82,8 @@ export interface PullRequestSnapshot {
   merged_at?: string | null;
   merge_sha?: string | null;
   checks?: GitHubCheckSnapshot[];
+  /** True for a draft: work prepared for a lane that may not have started yet. */
+  is_draft?: boolean;
   /** Exact head commit of the PR, when GitHub reported one. */
   head_sha?: string | null;
   /**
@@ -340,8 +346,11 @@ function evidence(
   return { surface, source, detail };
 }
 
+const NAMESPACES = ISSUE_ID_NAMESPACES.join('|');
+const BRANCH_ISSUE_PATTERN = new RegExp(`(?:^|/)(${NAMESPACES})-(\\d+)(?:-|$)`, 'i');
+
 function issueIdFromBranch(branch: string): string | null {
-  const match = branch.match(/(?:^|\/)(utv2|uni)-(\d+)(?:-|$)/i);
+  const match = branch.match(BRANCH_ISSUE_PATTERN);
   if (!match) {
     return null;
   }
@@ -1020,12 +1029,12 @@ export function buildOrchestrationReconcilerReport(
   }
 
   for (const message of input.historicalDecayErrors ?? []) {
-    const match = message.match(/\b((?:UTV2|UNI)-\d+)\b/i);
+    const match = message.match(new RegExp(issueIdScanPattern().source, 'i'));
     addCheck(checks, {
       id: 'ORCH-HISTORICAL-DECAY',
       requirement: 'advisory',
       verdict: 'historical_decay',
-      issue_id: match ? normalizeIssueId(match[1] ?? '') : undefined,
+      issue_id: match ? normalizeIssueId(match[0]) : undefined,
       detail: message,
       evidence: [evidence('linear', 'historical lookup', message)],
     });
@@ -1112,8 +1121,10 @@ export function buildOrchestrationReconcilerReport(
     const manifest = activeManifestsByIssue.get(issueId);
     addCheck(checks, {
       id: 'ORCH-LINEAR-ACTIVE-RECORD',
-      requirement: 'required',
-      verdict: lease || manifest ? 'pass' : 'fail',
+      // The tracker is optional and holds no lane state (docs/mission/intent.md), so
+      // a stale "In Progress" there is reported and never stops other work.
+      requirement: lease || manifest ? 'required' : 'advisory',
+      verdict: lease || manifest ? 'pass' : 'warn',
       issue_id: issueId,
       branch: manifest?.branch ?? lease?.branch,
       detail: lease || manifest
@@ -1242,12 +1253,17 @@ export function buildOrchestrationReconcilerReport(
     if (!manifest) {
       addCheck(checks, {
         id: 'ORCH-OPEN-PR-MANIFEST-URL',
-        requirement: 'required',
-        verdict: 'fail',
+        // A draft with no lane is work prepared ahead of its start. It holds no
+        // lease or file lock, and Merge Gate refuses any PR without a manifest,
+        // so it is reported and does not stop other lanes from starting.
+        requirement: pr.is_draft ? 'advisory' : 'required',
+        verdict: pr.is_draft ? 'warn' : 'fail',
         issue_id: issueId,
         branch: pr.branch,
         pr_url: pr.url,
-        detail: 'Open PR exists but the matching lane manifest is missing at the PR head and on main',
+        detail: pr.is_draft
+          ? 'Draft PR has no lane yet: no lane manifest at the PR head or on main'
+          : 'Open PR exists but the matching lane manifest is missing at the PR head and on main',
         evidence: [
           evidence('github_pr', pr.url, `state=open; branch=${pr.branch}; head_sha=${pr.head_sha ?? 'unknown'}`),
           evidence(
@@ -1513,6 +1529,7 @@ interface GhPrRecord {
   mergedAt?: string | null;
   mergeCommit?: { oid?: string | null } | null;
   headRefOid?: string | null;
+  isDraft?: boolean;
 }
 
 interface GhStatusCheckRollupItem {
@@ -1530,6 +1547,7 @@ function parseGhPr(record: GhPrRecord, state: PullRequestSnapshot['state']): Pul
     merged_at: record.mergedAt ?? null,
     merge_sha: record.mergeCommit?.oid ?? null,
     head_sha: record.headRefOid ?? null,
+    is_draft: record.isDraft === true,
     checks: [],
   };
 }
@@ -1579,8 +1597,8 @@ export function manifestAtCommit(sha: string, issueId: string): LaneManifest | n
 
 function githubPullRequests(infraErrors: string[]): PullRequestSnapshot[] {
   try {
-    const fields = 'number,headRefName,url,state,mergedAt,mergeCommit,headRefOid';
-    const open = JSON.parse(runCommand('gh', ['pr', 'list', '--state', 'open', '--json', fields])) as GhPrRecord[];
+    const fields = 'number,headRefName,url,state,mergedAt,mergeCommit,headRefOid,isDraft';
+    const open = JSON.parse(runCommand('gh', ['pr', 'list', '--state', 'open', '--limit', '200', '--json', fields])) as GhPrRecord[];
     const merged = JSON.parse(runCommand('gh', ['pr', 'list', '--state', 'merged', '--limit', '100', '--json', fields])) as GhPrRecord[];
     const prs = [
       ...open.map((record) => parseGhPr(record, 'open')),
@@ -1651,6 +1669,18 @@ interface LinearIssueQueryData {
       type?: string;
     } | null;
   } | null;
+}
+
+/**
+ * The ids that can exist in Linear. `WORK-###` ids are minted in this
+ * repository, so Linear answers "Entity not found" for every one of them, which
+ * this reconciler reads as "deleted" and turns into a blocking orphan finding
+ * for each active lane.
+ */
+export function trackerIssueIds(issueIds: string[]): string[] {
+  return [...new Set(issueIds.map(normalizeIssueId))]
+    .filter((id) => resolveTrackerRef({ issue_id: id }) !== null)
+    .sort((left, right) => left.localeCompare(right));
 }
 
 async function fetchLinearIssues(
@@ -1771,7 +1801,7 @@ function parseMode(parsed: ReturnType<typeof parseArgs>): OrchestrationReconcile
     parsed.flags.has('issue') ? 'issue' : null,
   ].filter((entry): entry is OrchestrationReconcileMode => entry != null);
   if (boolModes.length > 1) {
-    throw new Error('Use only one reconcile mode: --current, --all, or --issue UTV2-####');
+    throw new Error('Use only one reconcile mode: --current, --all, or --issue <UTV2|UNI|WORK>-####');
   }
   return boolModes[0] ?? 'current';
 }
@@ -1782,10 +1812,11 @@ function parseIssueFilter(parsed: ReturnType<typeof parseArgs>): string | undefi
     return undefined;
   }
   const normalized = normalizeIssueId(issueId);
-  if (!/^(UTV2|UNI)-\d+$/.test(normalized)) {
+  try {
+    return requireIssueId(normalized);
+  } catch {
     throw new Error(`Invalid --issue value: ${issueId}`);
   }
-  return normalized;
 }
 
 function parseSinceFilter(parsed: ReturnType<typeof parseArgs>): string | undefined {
@@ -1819,12 +1850,9 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
   });
   // The "is this issue in the current working set" signal is deliberately no
   // longer collected here: Linear failure classification must not depend on it.
-  const linearIssueIds = new Set(issueIds);
-  if (issueId) {
-    linearIssueIds.add(issueId);
-  }
+  const linearIssueIds = trackerIssueIds(issueId ? [...issueIds, issueId] : issueIds);
   const linearIssues = await fetchLinearIssues(
-    [...linearIssueIds].sort((left, right) => left.localeCompare(right)),
+    linearIssueIds,
     infraErrors,
     linearFailures,
   );

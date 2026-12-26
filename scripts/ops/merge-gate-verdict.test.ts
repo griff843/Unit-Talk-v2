@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVerdict, validateT1Verdicts } from './merge-gate-verdict.cjs';
+import {
+  evaluateIndependentReview,
+  hasOwnerReviewApproval,
+  parseIndependentReview,
+  parseVerdict,
+  validateT1Verdicts,
+} from './merge-gate-verdict.cjs';
 
 const PR_NUMBER = 1230;
 const HEAD_SHA = '05abe4bf3f9c4870137d3dece41a30d1947ba1c3';
@@ -541,5 +547,261 @@ test('UTV2-1892: workflow issue extraction is bounded at both ends', async (t) =
   for (const [title, expected] of titles) {
     const m = title.match(titleRe);
     assert.equal(m ? m[1].toUpperCase() : null, expected, `title extraction for ${title}`);
+  }
+});
+
+// ── WORK-2026122516: independent review ─────────────────────────────────────
+
+const EXECUTOR = 'https://claude.ai/code/session_01Executor';
+const REVIEWER = 'https://claude.ai/code/session_01Reviewer';
+const WORK_ISSUE = 'WORK-2026122516';
+
+function reviewBody(overrides: Record<string, string> = {}) {
+  const fields: Record<string, string> = {
+    INDEPENDENT_REVIEW: 'PASS',
+    schema: 'independent-review/v1',
+    Issue: WORK_ISSUE,
+    PR: `#${PR_NUMBER}`,
+    'Head SHA': HEAD_SHA,
+    'Executor-Session': EXECUTOR,
+    'Reviewer-Session': REVIEWER,
+    Findings: 'none',
+    ...overrides,
+  };
+  return Object.entries(fields).map(([key, value]) => `${key}: ${value}`).join('\n');
+}
+
+function posted(body: string, overrides: Record<string, unknown> = {}) {
+  return {
+    user: 'griff843',
+    userType: 'User',
+    body,
+    createdAt: '2026-12-25T20:00:00Z',
+    updatedAt: '2026-12-25T20:00:00Z',
+    ...overrides,
+  };
+}
+
+const entries = (...names: string[]) => names.map((filename) => ({ filename }));
+
+function reviewCtx(overrides: Record<string, unknown> = {}) {
+  return {
+    issueId: WORK_ISSUE,
+    tier: 'T2',
+    prNumber: PR_NUMBER,
+    headSha: HEAD_SHA,
+    authorizedReviewers: REVIEWERS,
+    changedFiles: [{ filename: 'apps/api/src/submission-service.ts' }] as Array<Record<string, string>>,
+    commitMessages: [`fix: something\n\nClaude-Session: ${EXECUTOR}`],
+    comments: [posted(reviewBody())],
+    ...overrides,
+  };
+}
+
+test('independent review: a PASS from another session on this exact head satisfies every tier', () => {
+  for (const tier of ['T1', 'T2', 'T3']) {
+    const decision = evaluateIndependentReview(reviewCtx({ tier }));
+    assert.deepEqual(decision.errors, [], tier);
+    assert.equal(decision.satisfied, true, tier);
+    assert.equal(decision.basis, 'independent_review', tier);
+  }
+});
+
+test('independent review: every incomplete, stale, forged or self-written review is refused', () => {
+  const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+    ['no review', { comments: [] }, /No independent-review/],
+    ['changes required', { comments: [posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED' }))] }, /CHANGES_REQUIRED/],
+    ['older head', { comments: [posted(reviewBody({ 'Head SHA': OLD_HEAD_SHA }))] }, /Review the new head/],
+    ['short sha', { comments: [posted(reviewBody({ 'Head SHA': HEAD_SHA.slice(0, 9) }))] }, /covers head/],
+    ['another PR', { comments: [posted(reviewBody({ PR: '#1' }))] }, /names PR/],
+    ['another issue', { comments: [posted(reviewBody({ Issue: 'WORK-1' }))] }, /names issue/],
+    ['edited', { comments: [posted(reviewBody(), { updatedAt: '2026-12-25T21:00:00Z' })] }, /edited/],
+    ['no findings', { comments: [posted(reviewBody({ Findings: '' }))] }, /Findings/],
+    ['same session', { comments: [posted(reviewBody({ 'Reviewer-Session': EXECUTOR }))] }, /did the work/],
+    ['no session', { comments: [posted(reviewBody({ 'Reviewer-Session': 'me' }))] }, /malformed/],
+    [
+      'reviewer wrote a commit',
+      { commitMessages: [`a\n\nClaude-Session: ${EXECUTOR}`, `b\n\nClaude-Session: ${REVIEWER}`] },
+      /wrote a commit/,
+    ],
+    ['commits unreadable', { commitMessages: null }, /could not be read in full/],
+    ['files unreadable', { changedFiles: null }, /could not be read/],
+    ['outsider', { comments: [posted(reviewBody(), { user: 'outsider' })] }, /No independent-review/],
+    ['bot', { comments: [posted(reviewBody(), { userType: 'Bot' })] }, /No independent-review/],
+    [
+      'newer failing review',
+      { comments: [posted(reviewBody()), posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED' }))] },
+      /CHANGES_REQUIRED/,
+    ],
+    [
+      'owner asked for changes',
+      {
+        comments: [
+          posted(`PM_VERDICT: CHANGES_REQUIRED\nschema: pm-verdict/v1\nIssue: ${WORK_ISSUE}\nBounce: 1`),
+          posted(reviewBody()),
+        ],
+      },
+      /Only a newer PM verdict/,
+    ],
+  ];
+  for (const [name, overrides, reason] of cases) {
+    const decision = evaluateIndependentReview(reviewCtx(overrides));
+    assert.equal(decision.satisfied, false, name);
+    assert.match(decision.errors.join(' '), reason, name);
+  }
+});
+
+test('independent review: an owner-reserved path always needs the owner, whatever the tier or review', () => {
+  for (const file of [
+    'supabase/migrations/20261225000000_x.sql',
+    '.github/workflows/deploy.yml',
+    'packages/contracts/src/promotion.ts',
+    'apps/web/src/lib/site-config.ts',
+    'CLAUDE.md',
+    'scripts/ops/merge-gate-verdict.cjs',
+    'scripts/ops/owner-reserved-paths.cjs',
+  ]) {
+    for (const tier of ['T1', 'T2', 'T3']) {
+      const decision = evaluateIndependentReview(
+        reviewCtx({ tier, changedFiles: entries('docs/readme.md', file) }),
+      );
+      assert.equal(decision.satisfied, false, `${tier} ${file}`);
+      assert.equal(decision.ownerRequired, true, `${tier} ${file}`);
+      assert.deepEqual(decision.reserved.map((entry: { path: string }) => entry.path), [file]);
+    }
+  }
+});
+
+test('independent review: only a T3 change to records or tests needs no review', () => {
+  const files = ['docs/06_status/a.md', 'docs/mission/plan.md', `docs/06_status/lanes/${WORK_ISSUE}.json`, `docs/06_status/proof/${WORK_ISSUE}/evidence.json`, '.ops/work/WORK-1.md', 'apps/api/src/a.test.ts'];
+  const none = { comments: [], changedFiles: entries(...files) };
+  assert.equal(evaluateIndependentReview(reviewCtx({ ...none, tier: 'T3' })).satisfied, true);
+  assert.equal(evaluateIndependentReview(reviewCtx({ ...none, tier: 'T2' })).satisfied, false);
+  assert.equal(
+    evaluateIndependentReview(reviewCtx({ comments: [], tier: 'T3', changedFiles: entries(...files, 'apps/api/src/a.ts') })).satisfied,
+    false,
+  );
+});
+
+test('independent review: other comments are not mistaken for one', () => {
+  assert.equal(parseIndependentReview(null), null);
+  assert.equal(parseIndependentReview('I think INDEPENDENT_REVIEW: PASS'), null);
+  assert.equal(parseIndependentReview('INDEPENDENT_REVIEW: PASS\nschema: other/v1'), null);
+  assert.equal(parseIndependentReview(reviewBody())?.prNumber, PR_NUMBER);
+});
+
+test('owner GitHub review: only the owner, only this head, and only the latest decision', () => {
+  const ctx = { headSha: HEAD_SHA, authorizedReviewers: REVIEWERS };
+  const review = (state: string, commit_id = HEAD_SHA, login = 'griff843') => ({
+    state, commit_id, user: { login, type: 'User' },
+  });
+  assert.equal(hasOwnerReviewApproval([review('APPROVED')], ctx), true);
+  assert.equal(hasOwnerReviewApproval([], ctx), false);
+  assert.equal(hasOwnerReviewApproval([review('APPROVED', HEAD_SHA, 'outsider')], ctx), false);
+  assert.equal(hasOwnerReviewApproval([review('APPROVED', OLD_HEAD_SHA)], ctx), false);
+  assert.equal(hasOwnerReviewApproval([review('APPROVED'), review('CHANGES_REQUESTED')], ctx), false);
+  assert.equal(hasOwnerReviewApproval([review('APPROVED'), review('DISMISSED')], ctx), false);
+});
+
+test('independent review: a malformed newer refusal blocks instead of leaving an older PASS standing', () => {
+  for (const body of [
+    'INDEPENDENT_REVIEW: FAIL\nschema: independent-review/v1',
+    'INDEPENDENT_REVIEW: CHANGES REQUIRED\nschema: independent-review/v1',
+    '**INDEPENDENT_REVIEW: CHANGES_REQUIRED**\nschema: independent-review/v1',
+    '```\nINDEPENDENT_REVIEW: CHANGES_REQUIRED\n```',
+    'Independent review: changes required',
+    'INDEPENDENT_REVIEW_V1: CHANGES_REQUIRED',
+    'PM  VERDICT: CHANGES REQUIRED',
+    `INDEPENDENT_REVIEW: CHANGES_REQUIRED\nIssue: ${WORK_ISSUE}\nschema: independent-review/v1`,
+    // No colon after the marker.
+    'INDEPENDENT_REVIEW CHANGES_REQUIRED',
+    'PM_VERDICT CHANGES_REQUIRED',
+    `PM verdict for #${PR_NUMBER}: CHANGES_REQUIRED`,
+    'Independent review of this head - FAILED',
+    'PM verdict is not approved',
+    'INDEPENDENT_REVIEW - DO NOT MERGE',
+    'INDEPENDENT_REVIEW BLOCKING',
+    'INDEPENDENT_REVIEW\nCHANGES_REQUIRED',
+    'Independent review\n**Verdict: do not merge**',
+    'PM_VERDICT: CHANGES_REQUIRED\nDo not merge',
+    `PM_VERDICT: CHANGES_REQUIRED\nschema: pm-verdict/v1\nPR: ${PR_NUMBER}\nIssue: ${WORK_ISSUE}`,
+  ]) {
+    assert.equal(evaluateIndependentReview(reviewCtx({ comments: [posted(reviewBody()), posted(body)] })).satisfied, false, body);
+  }
+  // A later valid review clears a malformed one; talking about reviews is not one.
+  assert.equal(
+    evaluateIndependentReview(
+      reviewCtx({ comments: [posted('INDEPENDENT_REVIEW: FAIL'), posted(reviewBody()), posted('Waiting for PM_VERDICT.'), posted('Independent review posted; merging now'), posted('Independent review done, nothing blocking'), posted('Independent review posted.\nNon-blocking findings only.')] }),
+    ).satisfied,
+    true,
+  );
+});
+
+test('independent review: another session cannot pass a head that a reviewer refused', () => {
+  const refusal = posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED' }));
+  const other = 'https://claude.ai/code/session_01Another';
+  const decide = (...comments: unknown[]) => evaluateIndependentReview(reviewCtx({ comments }));
+
+  assert.match(decide(refusal, posted(reviewBody({ 'Reviewer-Session': other }))).errors.join(' '), /refused this same head/);
+  assert.equal(decide(refusal, posted(reviewBody())).satisfied, true, 'the same reviewer may pass it');
+  assert.equal(
+    decide(refusal, posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED', 'Reviewer-Session': other })), posted(reviewBody({ 'Reviewer-Session': other }))).satisfied,
+    false,
+    'every session that refused must pass it',
+  );
+  const edited = posted(reviewBody(), { updatedAt: '2026-12-25T21:00:00Z' });
+  assert.equal(decide(edited, posted(reviewBody({ 'Reviewer-Session': other }))).satisfied, false, 'an edited PASS may have been a refusal');
+  const older = posted(reviewBody({ INDEPENDENT_REVIEW: 'CHANGES_REQUIRED', 'Head SHA': OLD_HEAD_SHA }));
+  assert.equal(decide(older, posted(reviewBody({ 'Reviewer-Session': other }))).satisfied, true, 'the PR changed since');
+});
+
+test('independent review: P0 work and a declared bounce limit still need the owner', () => {
+  assert.equal(evaluateIndependentReview(reviewCtx({ p0Required: true })).ownerRequired, true);
+  const verdict = (state: string, extra: string) =>
+    posted(`PM_VERDICT: ${state}\nschema: pm-verdict/v1\nIssue: ${WORK_ISSUE}\n${extra}`);
+  const bounced = evaluateIndependentReview(
+    reviewCtx({
+      comments: [
+        verdict('CHANGES_REQUIRED', 'Bounce: 3'),
+        verdict('APPROVED', `PR: ${PR_NUMBER}\nHead SHA: ${HEAD_SHA}`),
+        posted(reviewBody()),
+      ],
+    }),
+  );
+  assert.equal(bounced.satisfied, false);
+  assert.match(bounced.errors.join(' '), /bounce limit/);
+});
+
+test('independent review: the executor must be named in a commit, and the reviewer in none, however written', () => {
+  const cases: Array<[string, string[]]> = [
+    ['no trailer', ['fix: x']],
+    ['reviewer in brackets', [`x\n\nClaude-Session: ${EXECUTOR}`, `y\n\nClaude-Session: <${REVIEWER}>`]],
+    ['reviewer with a slash', [`x\n\nClaude-Session: ${EXECUTOR}`, `y\n\n* Claude-Session: ${REVIEWER}/`]],
+  ];
+  for (const [name, commitMessages] of cases) {
+    assert.equal(evaluateIndependentReview(reviewCtx({ commitMessages })).satisfied, false, name);
+  }
+});
+
+test('independent review: docs that checks read are not exempt from a T3 review', () => {
+  for (const file of [
+    'docs/05_operations/r1-r5-rules.json',
+    'docs/anything.json',
+    'scripts/ci/ingestor-alert-wiring.test.ts',
+    // Another lane's record can hold its P0 flag.
+    'docs/06_status/lanes/WORK-1.json',
+    'docs/06_status/proof/WORK-1/evidence.json',
+    // Contracts and product documents, reserved or not.
+    'docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md',
+    'docs/03_product/smart-form/intent.md',
+    'docs/05_operations/RECAP_CONTRACT.md',
+    'docs/02_architecture/contracts/new.md',
+    'docs/new-policy.md',
+  ]) {
+    assert.equal(
+      evaluateIndependentReview(reviewCtx({ tier: 'T3', comments: [], changedFiles: entries(file) })).satisfied,
+      false,
+      file,
+    );
   }
 });

@@ -136,7 +136,7 @@ evidence is not absent evidence.
 | `L2` | Linear issue has exactly one tier label (`t1`, `t2`, or `t3`) | `1` |
 | `L3` | Linear issue `state` ∈ permitted states for lane phase (In Review or Done) | `1` |
 | `L4` | Linear issue PR attachment matches `manifest.pr_url` | `1` |
-| `L5` | If tier == T1, Linear PR carries label `t1-approved` | `1` |
+| `L5` | If tier == T1, the PR carries label `t1-approved`, or an `independent-review/v1` PASS covers the merged head and no owner-reserved path is touched | `1` |
 
 #### 4.3.1 Tracker independence — L1–L4, C1 and C7 with no tracker
 

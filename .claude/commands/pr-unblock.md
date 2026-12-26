@@ -135,7 +135,7 @@ Any push, refresh, or amend invalidates every head-pinned artifact. Re-authorize
 4. Repost or re-apply any `scope-override/v1`.
 5. Regenerate and rebind proof if the proof content changed (`/proof-authoring`).
 6. Request the independent review at the new head.
-7. Only then request PM verdict / `t1-approved`.
+7. Only if the PR touches an owner-reserved path: then ask the owner for the verdict, and for T1 the `t1-approved` label.
 
 Requesting a verdict before step 2 produces a verdict that a later push silently invalidates.
 

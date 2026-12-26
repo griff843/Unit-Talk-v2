@@ -11,6 +11,9 @@
 #   4. claude-critique.md is non-empty
 #   5. PR does NOT carry an automerge/auto-merge label
 #
+# A WORK order is not in Linear. It is P0 when its lane manifest says so, at the
+# PR's head or on its base, so a PR cannot drop the flag itself.
+#
 # Non-P0 PRs auto-pass (skip).
 #
 # Spec: docs/05_operations/P0_PROTOCOL_SPEC.md
@@ -50,14 +53,15 @@ jobs:
             const title = pr.title || '';
             const body = pr.body || '';
             const branch = pr.head?.ref || '';
-            const pattern = /(?:UTV2|UNI)-\d+/i;
+            const pattern = /(?:UTV2|UNI|WORK)-\d+/i;
+            // The branch names the lane; a title or body may mention other issues.
             const match =
+              branch.match(pattern) ||
               title.match(pattern) ||
-              body.match(pattern) ||
-              branch.match(pattern);
+              body.match(pattern);
             if (!match) {
               core.setOutput('issue_id', '');
-              core.info('No UTV2-### / UNI-### identifier found in PR title, body, or branch — treating as non-P0.');
+              core.info('No UTV2-### / UNI-### / WORK-### identifier found in PR title, body, or branch — treating as non-P0.');
               return;
             }
             const issueId = match[0].toUpperCase();
@@ -70,8 +74,23 @@ jobs:
         env:
           LINEAR_API_TOKEN: ${{ secrets.LINEAR_API_TOKEN }}
           ISSUE_ID: ${{ steps.issue.outputs.issue_id }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -e
+          if [[ "$ISSUE_ID" == WORK-* ]]; then
+            manifest="docs/06_status/lanes/${ISSUE_ID}.json"
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            is_p0=false
+            for ref in HEAD "$BASE_SHA"; do
+              # Absent is an answer; present but unreadable fails the job.
+              [ -n "$(git ls-tree --name-only "$ref" -- "$manifest")" ] || continue
+              required=$(git show "$ref:$manifest" | jq -r '.p0_protocol.required == true')
+              if [ "$required" = "true" ]; then is_p0=true; fi
+            done
+            echo "is_p0=$is_p0" >> "$GITHUB_OUTPUT"
+            echo "::notice::$ISSUE_ID P0 by lane manifest: $is_p0"
+            exit 0
+          fi
           if [ -z "${LINEAR_API_TOKEN:-}" ]; then
             echo "::error::LINEAR_API_TOKEN secret is required for P0 detection"
             exit 1

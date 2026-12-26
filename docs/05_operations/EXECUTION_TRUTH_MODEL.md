@@ -98,9 +98,9 @@ Every Linear issue carries exactly one machine-readable tier label. Tier determi
 
 | Tier | Scope | Required Verification | Required Proof | Merge Authority |
 |---|---|---|---|---|
-| **T1** | migrations, shared contracts, runtime routing, scoring/promotion/lifecycle, governance | `type-check` + `test` + `test:db` + tier-specific runtime proof | Evidence bundle v1 (static + runtime), SHA-tied, validated by `evidence:validate` | `t1-approved` label **and** `pm-verdict/v1` APPROVED comment from CODEOWNERS |
-| **T2** | isolated logic/refactor, service-internal changes, non-shared route changes | `type-check` + `test` + issue-specific verification | Diff summary + verification log in manifest | GitHub PR review approval (orchestrator's own `gh pr review --approve` after diff review qualifies) **or** `pm-verdict/v1` APPROVED comment |
-| **T3** | docs, isolated UI, typos, config-only, comment fixes | `type-check` + `test` | Green CI | Green CI + valid executor result — no PM verdict |
+| **T1** | migrations, shared contracts, runtime routing, scoring/promotion/lifecycle, governance | `type-check` + `test` + `test:db` + tier-specific runtime proof | Evidence bundle v1 (static + runtime), SHA-tied, validated by `evidence:validate` | Independent review, or the owner if a reserved path is touched (`CLAUDE.md`) |
+| **T2** | isolated logic/refactor, service-internal changes, non-shared route changes | `type-check` + `test` + issue-specific verification | Diff summary + verification log in manifest | Same as T1 |
+| **T3** | docs, isolated UI, typos, config-only, comment fixes | `type-check` + `test` | Green CI | Same; none for tests, its own lane records or status documents only |
 
 Merge Authority above is defined once, mechanically, by `.github/workflows/merge-gate.yml` (T2 path ratified 2026-05-18 under UTV2-979) — this table mirrors that workflow; if they diverge, the workflow wins. This applies uniformly across executors (Claude or Codex), not as a Codex-only or Claude-only carve-out.
 
@@ -179,7 +179,7 @@ Stranded detection is mechanical. No human scans a dashboard for stuck work.
 PM reviews **artifacts**, not narratives.
 
 - **T1 review input:** `ops:truth-check` machine-readable output + evidence bundle + diff. Nothing else.
-- **T1 approval signal:** GitHub label `t1-approved` on the PR. Chat approval is not binding.
+- **Approval signal:** on GitHub, as `CLAUDE.md` "Verification expectations" describes. Chat approval is not binding.
 - **Daily digest:** `ops:daily-digest` emits open lanes, stale lanes, truth-check failures, CI health, drift flags. PM reviews the digest, not session transcripts.
 - **Agent self-certification is forbidden.** The agent may declare a lane *ready for truth-check*, never *done*.
 - **No closeout override:** `ops:lane-close` has no override or force-close path. A failing truth-check must be repaired through a normal scoped lane and PR; PM approval does not bypass technical verification.

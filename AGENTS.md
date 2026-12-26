@@ -105,8 +105,7 @@ explicitly require a named proof or document. Never widen the issue beyond its a
 
 ## Tier C — stop and report before editing
 
-These paths require PM plan approval and PM merge approval. If the assigned task does not explicitly
-authorize them, stop with the exact decision needed and leave the tree clean:
+Codex works on these paths only when the assigned task names them. If it does not, stop with the exact decision needed and leave the tree clean:
 
 - `supabase/migrations/**`
 - `packages/contracts/src/**`

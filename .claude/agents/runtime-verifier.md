@@ -123,7 +123,7 @@ Blockers (FAILED only):
   2. Missing proof artifact: create docs/06_status/proof/{issue_id}.md
 
 Next step:
-  VERIFIED → orchestrator may open merge gate / apply t1-approved
+  VERIFIED → orchestrator may open the merge gate; only the owner applies t1-approved
   FAILED   → resolve blockers above, then re-invoke runtime-verifier
 ```
 

@@ -8,11 +8,13 @@
 # remain required evidence, but automation applies/syncs them; labels are not
 # authoritative. Verifies PM verdict is from an authorized CODEOWNERS member.
 #
-# T1: requires t1-approved label + PM_VERDICT: APPROVED from CODEOWNERS
-# T2: pm-verdict/v1 APPROVED comment from CODEOWNERS is the canonical approval path
-#   (ratified 2026-05-18, UTV2-979). GitHub PR review approval is also accepted.
-#   Auto-merge via `gh pr merge --auto --squash` triggers once verdict + all checks pass.
-# T3: passes automatically (CI + executor-result-validator are separate gates)
+# WORK-2026122516: what a merge needs depends on what it touches.
+#   Touches an owner-reserved path (scripts/ops/owner-reserved-paths.cjs), any tier:
+#     the owner's approval of this exact head. T1 also needs the t1-approved label.
+#   Touches none:
+#     an independent-review/v1 PASS on this exact head, or the owner's approval.
+#   T3 touching only tests, its own lane records or status documents: neither.
+# CI and Executor Result Validation remain separate required checks.
 #
 # governance:pause label on PR = hard block regardless of tier.
 #
@@ -33,7 +35,7 @@ on:
     # tier label / lane manifest / PM verdict exists yet (see the "Tier
     # validation failed" and per-tier branches below), which is exactly the
     # BLOCKED status a truly fresh PR should show.
-    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
   pull_request_review:
     types: [submitted, edited, dismissed]
 
@@ -112,7 +114,9 @@ jobs:
 
             // UTV2-1543: T1 pm-verdict/v1 parsing + PR/head-SHA freshness
             // validation lives in a tested pure module, not duplicated here.
-            const { parseVerdict, validateT1Verdicts } = require('./scripts/ops/merge-gate-verdict.cjs');
+            const {
+              parseVerdict, validateT1Verdicts, evaluateMergeApproval,
+            } = require('./scripts/ops/merge-gate-verdict.cjs');
 
             // ── 1. Resolve PR ──────────────────────────────────────────
             let prNumber, headSha, headRef, baseSha, prTitle;
@@ -124,6 +128,10 @@ jobs:
             prTitle = pr.title || '';
 
             const errors = [];
+            // A gate that passed against another base would stay green after a retarget.
+            if (pr.base.ref !== 'main') {
+              errors.push(`Merge Gate judges merges into main only; this PR targets "${pr.base.ref}".`);
+            }
             // UTV2-1619 capability 19: non-blocking facts the verdict depends on
             // and that a reviewer must see. A merge authorized under a bootstrap
             // governance identity would otherwise pass with the same "all
@@ -166,7 +174,10 @@ jobs:
                 errors.push('No issue ID found in PR branch or title. Cannot resolve authoritative tier.');
               }
 
-              const manifest = await readManifest(headSha) || await readManifest(baseSha);
+              const baseManifest = await readManifest(baseSha);
+              const manifest = await readManifest(headSha) || baseManifest;
+              // A PR writes its own manifest, so it could drop main's P0 flag.
+              const p0Required = [manifest, baseManifest].some(m => m?.p0_protocol?.required === true);
               let authoritativeTier = manifest && /^(T1|T2|T3)$/.test(String(manifest.tier))
                 ? String(manifest.tier).toUpperCase()
                 : null;
@@ -395,59 +406,42 @@ jobs:
               if (errors.length === 0) {
                 const tier = authoritativeTier;
 
-                // ── 5. T3: auto-pass ──────────────────────────────────
-                // T3 has no tier-specific policy errors. CI and executor
-                // result validation remain separate required checks.
-
-                // ── 6. T2: pm-verdict/v1 is the canonical approval path (UTV2-979, 2026-05-18) ──
-                // GitHub PR review approval is also accepted. Either satisfies the gate.
-                //
-                // A third path (UTV2-1523) recognizes a valid EXECUTOR_RESULT/v1 comment from an
-                // AUTHORIZED_REVIEWERS member as sufficient self-attestation. This exists because
-                // GitHub blocks `gh pr review --approve` when the reviewing account is also the PR
-                // author -- true for every executor in this repo, since Claude and Codex both open
-                // PRs under the same griff843 identity. CLAUDE.md already documents self-approval as
-                // intended to satisfy T2 with no PM presence required; this makes that mechanically
-                // possible instead of requiring an --admin merge for every T2 PR.
-                if (tier === 'T2') {
-                  const { data: reviews } = await github.rest.pulls.listReviews({
-                    owner, repo, pull_number: prNumber, per_page: 100
-                  });
-                  const approvals = reviews.filter(r => r.state === 'APPROVED');
-                  if (approvals.length === 0) {
-                    const { data: comments } = await github.rest.issues.listComments({
-                      owner, repo, issue_number: prNumber, per_page: 100
-                    });
-                    // Check for pm-verdict/v1 APPROVED from an authorized CODEOWNERS member
-                    const hasPmVerdictApproval = comments.some(c => {
-                      if (!c.user?.login || !AUTHORIZED_REVIEWERS.has(c.user.login) || c.user?.type === 'Bot') return false;
-                      const body = (c.body || '').replace(/\\n/g, '\n');
-                      const lines = body.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-                      return lines[0] === 'PM_VERDICT: APPROVED' && lines[1] === 'schema: pm-verdict/v1';
-                    });
-                    // Check for a valid executor-result/v1 self-attestation from an authorized member
-                    const hasExecutorResultAttestation = comments.some(c => {
-                      if (!c.user?.login || !AUTHORIZED_REVIEWERS.has(c.user.login) || c.user?.type === 'Bot') return false;
-                      const body = (c.body || '').replace(/\\n/g, '\n');
-                      const lines = body.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-                      return lines[0] === 'EXECUTOR_RESULT: READY_FOR_REVIEW' && lines[1] === 'schema: executor-result/v1';
-                    });
-                    if (!hasPmVerdictApproval && !hasExecutorResultAttestation) {
-                      errors.push(
-                        'T2 requires a pm-verdict/v1 APPROVED comment from a CODEOWNERS member, ' +
-                        'a GitHub PR review approval, or an executor-result/v1 self-attestation comment ' +
-                        'from a CODEOWNERS member.'
-                      );
-                    }
-                  }
+                // ── 5. Evidence every tier is judged on (WORK-2026122516) ──
+                const comments = await github.paginate(github.rest.issues.listComments, {
+                  owner, repo, issue_number: prNumber, per_page: 100,
+                });
+                const files = await github.paginate(github.rest.pulls.listFiles, {
+                  owner, repo, pull_number: prNumber, per_page: 100,
+                });
+                const commits = await github.paginate(github.rest.pulls.listCommits, {
+                  owner, repo, pull_number: prNumber, per_page: 100,
+                });
+                const reviews = await github.paginate(github.rest.pulls.listReviews, {
+                  owner, repo, pull_number: prNumber, per_page: 100,
+                });
+                const review = evaluateMergeApproval({
+                  issueId, tier, prNumber, headSha,
+                  p0Required,
+                  authorizedReviewers: AUTHORIZED_REVIEWERS,
+                  pull: pr, files, commits, comments, reviews,
+                });
+                if (review.satisfied) {
+                  notes.push({
+                    independent_review: `${tier} merge rests on an independent review of ${headSha}; no owner-reserved path is touched.`,
+                    t3_docs_or_tests: 'T3 change to tests, its own lane records or status documents only; no review required.',
+                    owner_approval: `${tier} merge rests on the owner's approval of ${headSha}.`,
+                  }[review.basis]);
                 }
 
-                // ── 7. T1: PM verdict + t1-approved label ────────────
-                if (tier === 'T1') {
-                  const { data: comments } = await github.rest.issues.listComments({
-                    owner, repo, issue_number: prNumber, per_page: 100
-                  });
+                // ── 6. T2/T3: the decision above is complete ─────────
+                // It already considered the owner's approval of this head. An
+                // executor-result self-attestation does not authorize a merge.
+                if (tier !== 'T1' && !review.satisfied) errors.push(...review.errors);
 
+                // ── 7. T1: PM verdict + t1-approved label ────────────
+                // Only when no independent review stands in for the owner.
+                if (tier === 'T1' && !review.satisfied) {
+                  const errorsBeforeOwnerPath = errors.length;
                   const verdicts = comments
                     .map(c => ({
                       user: c.user?.login,
@@ -562,6 +556,9 @@ jobs:
                       'T1 requires "t1-approved" label on the PR. PM must apply this label after review.'
                     );
                   }
+                  // Say why the owner is needed only when the owner's approval
+                  // is itself incomplete; a complete one needs no review.
+                  if (errors.length > errorsBeforeOwnerPath) errors.push(...review.errors);
                 }
               }
 
