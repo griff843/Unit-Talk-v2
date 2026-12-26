@@ -178,11 +178,11 @@ test('players are looked up 100 at a time, each once', async () => {
   }
 });
 
-test('a batch of players is saved in one request, and a stored photo is kept', async () => {
+test('new players are saved in one request, and a stored player only at the version that was read', async () => {
   const server = withPostgrest(({ method, body }) =>
     method === 'GET'
-      ? { body: [{ external_id: 'P1', metadata: { headshot_url: 'photo', position: 'C' } }] }
-      : { status: 201, body },
+      ? { body: [{ id: 'id-1', external_id: 'P1', xmin: '7', metadata: { headshot_url: 'photo', position: 'C' } }] }
+      : { status: 201, body: method === 'PATCH' ? [body] : body },
   );
   try {
     const player = (externalId: string) => ({
@@ -197,7 +197,12 @@ test('a batch of players is saved in one request, and a stored photo is kept', a
       player('P1'),
       player('P2'),
     ]);
-    assert.deepEqual(server.requests.map(({ method }) => method), ['GET', 'POST']);
+    assert.deepEqual(server.requests.map(({ method }) => method), ['GET', 'POST', 'PATCH']);
+    assert.deepEqual(
+      (server.requests[1]!.body as Array<{ external_id: string }>).map((row) => row.external_id),
+      ['P2'],
+    );
+    assert.match(String(server.requests[2]!.url), /id=eq\.id-1&xmin=eq\.7/);
     assert.deepEqual(
       rows.map((row) => [row.external_id, row.metadata]),
       [

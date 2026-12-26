@@ -1693,3 +1693,74 @@ after(async () => {
   );
   assert.equal(leakedEvents.length, 0, `${leakedEvents.length} UTV2-1856 fixture event(s) leaked`);
 });
+
+test(
+  'WORK-2026122410 live DB: team search and the catalog find a team stored past the first page of rows',
+  { skip: skipReason },
+  async () => {
+    // A sport of this run's own, so no other proof sees these teams while they exist.
+    const sport = `WORK2410-${RUN_ID}`;
+    const scope = `participants?participant_type=eq.team&sport=eq.${sport}`;
+    const teamCount = 1050; // more than PostgREST's 1,000-row cap
+    const target = {
+      // Stored last and with the highest id, so it is past the first page in either order.
+      id: `ffffffff-ffff-4fff-bfff-${randomUUID().slice(-12)}`,
+      external_id: `work2410-${RUN_ID}-late`,
+      display_name: `Late Club ${RUN_ID}`,
+    };
+    const teams = [
+      ...Array.from({ length: teamCount - 1 }, (_, i) => ({
+        id: randomUUID(),
+        external_id: `work2410-${RUN_ID}-${i}`,
+        display_name: `Filler ${i}`,
+      })),
+      target,
+    ].map((team) => ({ ...team, participant_type: 'team', sport, league: sport, metadata: {} }));
+    // The catalog lists only known sports, so its own target is one NBA team, read after the teams above.
+    const catalogTarget = {
+      id: `ffffffff-ffff-4fff-bfff-${randomUUID().slice(-12)}`,
+      external_id: `work2410-${RUN_ID}-catalog`,
+      display_name: `Catalog Club ${RUN_ID}`,
+      participant_type: 'team',
+      sport: 'NBA',
+      league: 'NBA',
+      metadata: {},
+    };
+    teams.push(catalogTarget);
+    const catalogScope = `participants?id=eq.${catalogTarget.id}`;
+
+    try {
+      for (let from = 0; from < teams.length; from += 526) {
+        const inserted = await fetch(`${supabaseUrl}/rest/v1/participants`, {
+          method: 'POST',
+          headers: { ...authHeaders(), Prefer: 'return=minimal' },
+          body: JSON.stringify(teams.slice(from, from + 526)),
+        });
+        assert.ok(inserted.ok, `team insert failed: ${await inserted.text()}`);
+      }
+
+      // Control: without paging this database really does cut the list short.
+      const onePage = await restQuery<{ id: string }>(`${scope}&select=id&order=id.asc`);
+      assert.ok(onePage.length < teamCount, 'one read returned every team, so nothing below would prove paging');
+      assert.ok(!onePage.some((row) => row.id === target.id), 'the target must be past the first page');
+
+      const found = await repositories.referenceData.searchTeams(sport, target.display_name, 25);
+      assert.deepEqual(found.map((team) => team.participantId), [target.id]);
+
+      const firstPage = await restQuery<{ id: string }>('participants?participant_type=eq.team&select=id&order=id.asc');
+      assert.ok(!firstPage.some((row) => row.id === catalogTarget.id), 'the catalog target must be past the first page');
+      const { sports } = await repositories.referenceData.getCatalog();
+      assert.ok(sports.find((entry) => entry.id === 'NBA')?.teams.includes(catalogTarget.display_name));
+    } finally {
+      for (const fixture of [scope, catalogScope]) {
+        const removed = await fetch(`${supabaseUrl}/rest/v1/${fixture}`, {
+          method: 'DELETE',
+          headers: { ...authHeaders(), Prefer: 'return=minimal' },
+        });
+        assert.ok(removed.ok, `team cleanup failed: ${await removed.text()}`);
+      }
+    }
+    assert.equal((await restQuery<{ id: string }>(`${catalogScope}&select=id`)).length, 0, 'the catalog fixture team leaked');
+    assert.equal((await restQuery<{ id: string }>(`${scope}&select=id&limit=1`)).length, 0, 'fixture teams leaked');
+  },
+);

@@ -243,7 +243,7 @@ export default function HomePage() {
             ))}
           </div>
           <p className="ut-text-muted mt-6 text-sm">
-            VIP+: price not published; availability unconfirmed. Black Label:
+            VIP+: $99.99/month, not on sale yet; availability unconfirmed. Black Label:
             future tier — not currently available.
           </p>
         </div>

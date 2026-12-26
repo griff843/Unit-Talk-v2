@@ -40,11 +40,10 @@ export default function PrivacyPage() {
           </p>
 
           <h2>3. Payments</h2>
-          {/* TODO(legal-review): payment processor not yet selected; update once finalized. */}
+          {/* TODO(legal-review): counsel to confirm the wording. Whop is the payment processor. */}
           <p>
-            Payments will be handled by a third-party payment processor. Unit
-            Talk will not store full card numbers. Processor details are a
-            placeholder pending selection.
+            Payments are handled by Whop, under Whop&apos;s own privacy policy.
+            Unit Talk does not receive or store full card numbers.
           </p>
 
           <h2>4. Discord access</h2>
