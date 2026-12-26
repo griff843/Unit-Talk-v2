@@ -77,12 +77,14 @@ const HISTORY_ROWS = [
 type Filter = { op: string; column: string; value?: unknown };
 
 /** Records every table touched and serves table-specific data; awaitable like PostgREST. */
-function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
+function fakeClient(tables: Record<string, unknown[]>, errorTable?: string, maxRows = 1000) {
   const touched: string[] = [];
   const client = {
     from(table: string) {
       touched.push(table);
       const filters: Filter[] = [];
+      let orderColumn: string | null = null;
+      let limit = maxRows;
       const builder: Record<string, unknown> = {
         select: () => builder,
         eq: (column: string, value: unknown) => (filters.push({ op: 'eq', column, value }), builder),
@@ -90,8 +92,9 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
         not: (column: string, op: string, value: unknown) => (filters.push({ op: `not.${op}`, column, value }), builder),
         gte: (column: string, value: unknown) => (filters.push({ op: 'gte', column, value }), builder),
         in: (column: string, value: unknown) => (filters.push({ op: 'in', column, value }), builder),
-        order: () => builder,
-        limit: () => builder,
+        gt: (column: string, value: unknown) => (filters.push({ op: 'gt', column, value }), builder),
+        order: (column: string) => ((orderColumn = column), builder),
+        limit: (n: number) => ((limit = Math.min(n, maxRows)), builder),
         then: (resolve: (value: unknown) => unknown) => {
           if (table === errorTable) {
             return resolve({ data: null, error: { message: `boom reading ${table}` } });
@@ -103,10 +106,15 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
               if (filter.op === 'is') return record[filter.column] === filter.value;
               if (filter.op === 'in') return (filter.value as unknown[]).includes(record[filter.column]);
               if (filter.op === 'not.is') return record[filter.column] !== filter.value;
+              if (filter.op === 'gt') return String(record[filter.column]) > String(filter.value);
               return true;
             }),
           );
-          return resolve({ data, error: null });
+          if (orderColumn === 'identity_key') {
+            const key = (candidate: unknown) => String((candidate as Record<string, unknown>).identity_key);
+            data.sort((left, right) => (key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0));
+          }
+          return resolve({ data: data.slice(0, limit), error: null });
         },
       };
       return builder;
@@ -210,19 +218,39 @@ test('WORK-2026110705 proof 2b: listRecentOffers reads provider_offer_history an
   assert.equal(small.length, 1200);
 });
 
-test('WORK-2026110705 proof 5: a current-offer read that fills a PostgREST page is flagged truncated, not presented as complete', async () => {
-  const many = Array.from({ length: 1000 }, (_, i) => ({
+/** `count` player prices for one event, each its own minute apart, stored in scrambled key order. */
+function bulkPlayerRows(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
     ...CURRENT_ROWS[0]!,
-    identity_key: `bulk-${i}`,
+    identity_key: `bulk-${String((i * 7919) % count).padStart(6, '0')}`,
     provider_participant_id: `P_${i}`,
-    snapshot_at: '2026-06-30T12:00:00.000Z',
+    snapshot_at: new Date(Date.parse('2026-06-30T00:00:00.000Z') + i * 1000).toISOString(),
   }));
+}
+
+test('WORK-2026122507: an event with more than one page of player prices is returned whole, newest first', async () => {
+  // The last case is a server that returns fewer rows at a time than we ask for.
+  for (const [count, maxRows] of [[1000, 1000], [1042, 1000], [2500, 1000], [1042, 250]] as const) {
+    const read = await fetchCurrentEventOffers(
+      fakeClient({ provider_offer_current: bulkPlayerRows(count) }, undefined, maxRows).client,
+      EVENT,
+      FRESH_SINCE,
+    );
+    assert.equal(read.rows.length, count);
+    assert.equal(new Set(read.rows.map((r) => r.identity_key)).size, count, 'no repeated rows across pages');
+    assert.equal(read.state.truncated, false);
+    assert.equal(read.rows[0]!.snapshot_at, read.state.newestObservedAt);
+  }
+});
+
+test('WORK-2026110705 proof 5: a current-offer read that passes its page ceiling is flagged truncated, not presented as complete', async () => {
   const truncated = await fetchCurrentEventOffers(
-    fakeClient({ provider_offer_current: many }).client,
+    fakeClient({ provider_offer_current: bulkPlayerRows(10_001) }).client,
     EVENT,
     FRESH_SINCE,
   );
   assert.equal(truncated.state.truncated, true);
+  assert.equal(truncated.rows.length, 10_000);
 
   const whole = await fetchCurrentEventOffers(
     fakeClient({ provider_offer_current: CURRENT_ROWS }).client,
