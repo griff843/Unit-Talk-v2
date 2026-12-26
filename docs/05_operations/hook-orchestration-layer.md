@@ -8,6 +8,7 @@ This document is the single orchestration contract for existing `.claude/hooks/*
 | --- | --- | --- | --- | --- |
 | `artifact-drift-check.sh` | `PostToolUse(Write\|Edit)` | Warn when generated artifacts are written under `src/`, and remind the operator to check `PROGRAM_STATUS.md` against lane manifests and merged work when it is edited | Advisory. Exits `2` for surfaced warning, `0` otherwise | Partial. POSIX shell works; depends on `bash`, `cat`, `grep`, and `python3`. On Windows this is Git Bash compatible, not native PowerShell portable |
 | `agent-os-git-guard.mjs` | `PreToolUse(Bash\|PowerShell)` | Stop pushes to a protected branch, force pushes and bulk pushes | Blocking. Exits `2` to refuse the call, or asks the owner when the project policy sets `ask` | Yes. Pure Node, with no shell dependency in the script |
+| `agent-os-session-context.mjs` | `SessionStart(startup\|resume\|clear\|compact)` | Tell a new or resumed session its branch, working tree, open PR checks and installed Agent-OS version, and that a desktop permission denial is not a missing owner decision | Advisory. Always exits `0` and writes nothing | Yes. Pure Node, plus `git`, and `gh` for the open PR when it is signed in |
 | `bash-safety-guard.sh` | `PreToolUse(Bash)` | Stop destructive shell patterns such as `git reset --hard`, `git clean -f`, `rm -rf`, and unqualified `DELETE FROM` | Blocking. Exits `2` to refuse the call, including when it cannot read the payload | Partial. POSIX shell works; depends on `bash`, `grep`, and `node`. Windows requires Git Bash |
 | `post-compact-reinjector.sh` | `PostCompact` | Reinject compact session state after context compaction so lane and working-tree state are not lost | Advisory. Always exits `0` | Partial. Uses `bash`, `git`, `pwd`, `wc`, `tr`, and `node`. Windows support depends on Git Bash plus Node availability |
 | `pre-proof-validator.sh` | `PreToolUse(Bash)` | Validate staged proof bundles before `git commit` | Blocking. Exits `2` to refuse the commit, including when it cannot read the payload | Partial. Uses `bash`, `git`, `node`, and Python. Windows requires Git Bash |
@@ -48,6 +49,7 @@ The orchestration layer must remain singular. This document is the canonical con
 | `session-start.sh` | pre-implementation |
 | `bash-safety-guard.sh` | pre-implementation |
 | `agent-os-git-guard.mjs` | pre-implementation |
+| `agent-os-session-context.mjs` | pre-implementation |
 | `tier-c-path-guard.sh` | pre-implementation |
 | `suggest-test-group.sh` | post-implementation validation |
 | `artifact-drift-check.sh` | proof validation |
@@ -83,6 +85,7 @@ Current state:
 | --- | --- |
 | `artifact-drift-check.sh` | Bash script with `python3` JSON parsing. Path normalization handles backslashes, but native PowerShell cannot execute it directly without a wrapper |
 | `agent-os-git-guard.mjs` | Pure Node. The script is portable; its registered command still runs in a POSIX shell |
+| `agent-os-session-context.mjs` | Pure Node. The script is portable; its registered command still runs in a POSIX shell |
 | `bash-safety-guard.sh` | Shell pattern matching is portable in POSIX environments; Windows portability depends on Git Bash and `node` |
 | `post-compact-reinjector.sh` | Uses `pwd`, `wc`, `tr`, and `node`; best treated as Git Bash compatible rather than PowerShell native |
 | `pre-proof-validator.sh` | Reads its payload with `node` and resolves a working Python itself, so the Windows Store stub does not disable it. Still requires bash |
