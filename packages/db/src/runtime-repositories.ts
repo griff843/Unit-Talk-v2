@@ -8744,6 +8744,14 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         row,
       ]),
     );
+    const nonPlayerAliasKeys = new Set(
+      entityAliasRows
+        .filter((row) => row.entity_kind !== 'player')
+        .map((row) => `${row.provider}:${row.provider_entity_key}`),
+    );
+    const eventPlayerIds = new Set(
+      participants.filter((row) => row.participantType === 'player').map((row) => row.participantId),
+    );
     const bookAliasMap = new Map<string, string | null>(
       bookAliasRows.map((row) => [
         `${row.provider}:${row.provider_book_key}`,
@@ -8780,15 +8788,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       const sportsbookId =
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
-      // WORK-2026122509: the event's own player comes first, matched by exact feed id. It is
-      // the id the form selects and the API validates. Most players have no alias, and the
-      // aliases production has carry only participant_id.
+      // WORK-2026122509: most players have no alias, and the aliases production has carry only
+      // participant_id. So a price first takes the event's own player with that exact feed id,
+      // which is the id the form selects and the API validates. Feed ids are SGO's, so only an
+      // SGO price is matched, and an id that is also a team's or anything else's is not.
+      const feedPlayerId =
+        provider === 'sgo' && providerParticipantId && !nonPlayerAliasKeys.has(`${provider}:${providerParticipantId}`)
+          ? providerParticipantId
+          : null;
+      const aliasPlayerId =
+        feedPlayerId && entityAlias?.participant_id && eventPlayerIds.has(entityAlias.participant_id)
+          ? entityAlias.participant_id
+          : null;
       const participantId =
         offer.teamSideParticipantId ??
-        (providerParticipantId ? playerIdsByFeedId.get(providerParticipantId) : null) ??
+        (feedPlayerId ? playerIdsByFeedId.get(feedPlayerId) : null) ??
         entityAlias?.player_id ??
         entityAlias?.team_id ??
-        entityAlias?.participant_id ??
+        aliasPlayerId ??
         null;
       const key = [
         sportsbookId ?? providerKey,
