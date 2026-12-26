@@ -91,19 +91,25 @@ test('the real canonical policy file loads and validates', () => {
   const policy = loadModelRoutingPolicy();
   assert.strictEqual(policy.schema_version, 1);
   assert.ok(policy.policy_version.length > 0);
-  for (const name of ['codex-luna-low', 'codex-luna-medium', 'codex-sol-medium', 'codex-sol-high', 'codex-astra-medium']) {
-    assert.ok(policy.profiles[name], `expected profile ${name} to be defined`);
-  }
-  assert.deepStrictEqual(
-    [policy.profiles['codex-luna-medium']!.model, policy.profiles['codex-luna-medium']!.reasoning_effort],
-    ['gpt-6-luna', 'medium'],
+  assert.strictEqual(policy.policy_version, '4.0.0');
+  const table = Object.fromEntries(
+    Object.entries(policy.profiles).map(([name, p]) => [
+      name,
+      [p.model, p.reasoning_effort, p.enabled, p.requires_pm_authorization, p.permitted_tiers.join('+')],
+    ]),
   );
-  assert.deepStrictEqual(
-    [policy.profiles['codex-sol-medium']!.model, policy.profiles['codex-sol-medium']!.reasoning_effort],
-    ['gpt-6.1-sol', 'medium'],
-  );
-  assert.strictEqual(policy.profiles['codex-astra-medium']!.enabled, false);
-  assert.strictEqual(policy.profiles['codex-astra-medium']!.requires_pm_authorization, true);
+  assert.deepStrictEqual(table, {
+    'codex-luna-low': ['gpt-6-luna', 'low', true, false, 'T2'],
+    'codex-luna-medium': ['gpt-6-luna', 'medium', true, false, 'T2'],
+    'codex-sol-medium': ['gpt-6.2-sol', 'medium', true, false, 'T1+T2'],
+    'codex-sol-high': ['gpt-6.2-sol', 'high', true, false, 'T1+T2'],
+    'codex-astra-low': ['gpt-6.3-astra', 'low', true, false, 'T1+T2'],
+    'codex-astra-medium': ['gpt-6.3-astra', 'medium', true, false, 'T1+T2'],
+    'codex-astra-high': ['gpt-6.3-astra', 'high', true, true, 'T1'],
+    'codex-terra-medium': ['gpt-6-luna', 'medium', true, false, 'T2'],
+    'codex-sol-max': ['gpt-6.1-sol', 'max', false, true, 'T1+T2'],
+  });
+  assert.ok(policy.reasoning_effort_catalog['gpt-6.3-astra']!.includes('persistent'));
   assert.strictEqual(policy.legacy_compatibility.default_profile, 'codex-luna-medium');
 });
 
@@ -135,8 +141,8 @@ test('scenario 3: failure-rescue lane resolves to codex-sol-high', () => {
 
 // PM review finding #3: a caller-supplied authorized_by/reason override is not proof of
 // PM authorization -- it is self-asserted. codex-sol-max (requires_pm_authorization:
-// true) is mechanically unavailable regardless of any override, until a trusted
-// external authorization mechanism exists. This fixture deliberately sets
+// true) is refused regardless of any override, unless a pm-verdict/v1
+// approval comment is verified. This fixture deliberately sets
 // codex-sol-max.enabled: true so these tests exercise the requires_pm_authorization
 // rejection itself (defense in depth), independent of the real policy's enabled: false.
 
@@ -295,9 +301,7 @@ test('scenario 13: legacy manifest resolution is explicit and reports legacy_res
 
 test('scenario 14 & 15 & 17: buildCodexModelArgs always emits explicit --model and reasoning effort', () => {
   const args = buildCodexModelArgs({ model: 'gpt-5.6-luna', reasoning_effort: 'medium' });
-  assert.deepStrictEqual(args, ['--model', 'gpt-5.6-luna', '-c', 'model_reasoning_effort=medium']);
-  assert.ok(args.includes('--model'));
-  assert.ok(args.some((a) => a.startsWith('model_reasoning_effort=')));
+  assert.deepStrictEqual(args, ['--model', 'gpt-5.6-luna', '--effort', 'medium']);
 });
 
 test('validateOverride rejects whitespace-only fields', () => {
@@ -670,4 +674,238 @@ test('buildReconciledModelRoutingSidecar refuses a block that was never reconcil
       }),
     /was not reconciled/,
   );
+});
+
+// ── WORK-2026122305: policy 4.0.0 profiles, approval-gated Astra high, Desktop sessions ──
+
+const ASTRA_HIGH_CONTEXT = { repository: 'o/r', issueId: 'WORK-2026102806', prNumber: 1800, headSha: HEAD };
+
+function routingVerdict(line: string, overrides: Partial<RoutingApprovalComment> = {}): RoutingApprovalComment {
+  return verdictComment(
+    overrides,
+    ['PM_VERDICT: APPROVED', 'schema: pm-verdict/v1', 'Issue: WORK-2026102806', 'PR: 1800', `Head SHA: ${HEAD}`, line].join('\n'),
+  );
+}
+
+const ASTRA_HIGH_VERDICT = routingVerdict('Routing reconciliation: gpt-6.3-astra / high');
+
+test('the shipped policy resolves every approval-free profile on exactly its permitted tiers', () => {
+  const policy = loadModelRoutingPolicy();
+  const expected: Record<string, string[]> = {
+    'codex-luna-low': ['T2'],
+    'codex-luna-medium': ['T2'],
+    'codex-sol-medium': ['T1', 'T2'],
+    'codex-sol-high': ['T1', 'T2'],
+    'codex-astra-low': ['T1', 'T2'],
+    'codex-astra-medium': ['T1', 'T2'],
+  };
+  for (const [profileName, tiers] of Object.entries(expected)) {
+    for (const tier of ['T1', 'T2', 'T3']) {
+      const result = resolveModelProfile({ profileName, tier, policy });
+      if (tiers.includes(tier)) {
+        assert.strictEqual(result.code, 'OK', `${profileName} on ${tier}`);
+        assert.strictEqual(result.model_routing!.selected_by, 'three-brain');
+        assert.strictEqual(result.model_routing!.override, undefined);
+      } else {
+        assert.strictEqual(result.code, 'PROFILE_NOT_PERMITTED_FOR_TIER', `${profileName} on ${tier}`);
+      }
+    }
+  }
+});
+
+test('codex-astra-high is refused with no approval and with a caller-supplied override', () => {
+  for (const override of [undefined, { authorized_by: 'griff843', reason: 'approved in chat' }]) {
+    const result = resolveModelProfile({ profileName: 'codex-astra-high', tier: 'T1', override });
+    assert.strictEqual(result.code, 'TRUSTED_AUTHORIZATION_UNAVAILABLE');
+    assert.strictEqual(result.model_routing, undefined);
+  }
+});
+
+test('codex-astra-high resolves with an approval verifyRoutingApproval accepts, and records its author', () => {
+  const result = resolveModelProfile({
+    profileName: 'codex-astra-high',
+    tier: 'T1',
+    override: { authorized_by: 'mallory', reason: 'caller text' },
+    approval: { comment: ASTRA_HIGH_VERDICT, context: ASTRA_HIGH_CONTEXT },
+  });
+  assert.strictEqual(result.code, 'OK');
+  assert.deepStrictEqual(result.model_routing, {
+    profile: 'codex-astra-high',
+    model: 'gpt-6.3-astra',
+    reasoning_effort: 'high',
+    selected_by: 'manual-override',
+    policy_version: loadModelRoutingPolicy().policy_version,
+    override: { authorized_by: 'griff843', reason: `pm-verdict/v1 APPROVED ${APPROVAL.comment_url}`, approval: APPROVAL },
+  });
+});
+
+test('adversarial: an approval does not unlock codex-astra-high when it is forged, stale or for other values', () => {
+  const attempt = (comment: RoutingApprovalComment, context = ASTRA_HIGH_CONTEXT, tier = 'T1') =>
+    resolveModelProfile({ profileName: 'codex-astra-high', tier, approval: { comment, context } });
+  const refused: Array<[ReturnType<typeof attempt>, RegExp]> = [
+    [attempt(routingVerdict('Routing reconciliation: gpt-6.3-astra / high', { user: { login: 'mallory', type: 'User' } })), /not a CODEOWNERS reviewer/],
+    [attempt(routingVerdict('Routing reconciliation: gpt-6.3-astra / medium')), /does not contain the line/],
+    [attempt(ASTRA_HIGH_VERDICT, { ...ASTRA_HIGH_CONTEXT, headSha: 'b'.repeat(40) }), /is not the PR head/],
+    [attempt(ASTRA_HIGH_VERDICT, { ...ASTRA_HIGH_CONTEXT, prNumber: 1801 }), /is not/],
+    [attempt({} as RoutingApprovalComment), /not a pm-verdict\/v1 verdict/],
+  ];
+  for (const [result, message] of refused) {
+    assert.strictEqual(result.code, 'TRUSTED_AUTHORIZATION_UNAVAILABLE');
+    assert.match(result.message, message);
+  }
+  assert.strictEqual(attempt(ASTRA_HIGH_VERDICT, ASTRA_HIGH_CONTEXT, 'T2').code, 'PROFILE_NOT_PERMITTED_FOR_TIER');
+  // An approval is not a way around a disabled profile either.
+  const disabled = resolveModelProfile({
+    profileName: 'codex-sol-max',
+    tier: 'T1',
+    approval: { comment: routingVerdict('Routing reconciliation: gpt-6.1-sol / max'), context: ASTRA_HIGH_CONTEXT },
+  });
+  assert.strictEqual(disabled.code, 'PROFILE_DISABLED');
+});
+
+const DESKTOP = { profile: 'codex-desktop', model: 'gpt-6.3-astra', reasoning_effort: 'medium', source: 'Codex Desktop session' };
+const DECLARED_V4: ModelRoutingBlock = {
+  profile: 'codex-sol-medium',
+  model: 'gpt-6.2-sol',
+  reasoning_effort: 'medium',
+  selected_by: 'three-brain',
+  policy_version: '4.0.0',
+};
+
+test('a Desktop session on an enabled, permitted profile reconciles to it with no approval', () => {
+  const result = reconcileObservedModelRouting(DECLARED_V4, DESKTOP, null, NOW, { tier: 'T1' });
+  assert.deepStrictEqual(result, {
+    profile: 'codex-astra-medium',
+    model: 'gpt-6.3-astra',
+    reasoning_effort: 'medium',
+    selected_by: 'three-brain',
+    policy_version: '4.0.0',
+    override: {
+      authorized_by: 'codex-model-routing.json@4.0.0',
+      reason: 'observed gpt-6.3-astra / medium equals enabled profile codex-astra-medium, permitted for T1; no approval required',
+      at: NOW,
+      declared: { profile: 'codex-sol-medium', model: 'gpt-6.2-sol', reasoning_effort: 'medium', selected_by: 'three-brain' },
+      observation: { verification: 'unverified-external-session', source: 'Codex Desktop session', unavailable_fields: [] },
+    },
+  });
+  // It is still a report about an external session: codex-exec never spawns from it.
+  assert.strictEqual(validatePersistedModelRouting(result, 'T1').code, 'RECONCILED_OBSERVATION');
+});
+
+test('a Desktop session that ran exactly the declared routing is a no-op and the lane stays runnable', () => {
+  for (const approval of [null, APPROVAL]) {
+    const same = reconcileObservedModelRouting(DECLARED_V4, { ...DESKTOP, model: 'gpt-6.2-sol' }, approval, NOW, { tier: 'T2' });
+    assert.strictEqual(same, DECLARED_V4);
+    assert.strictEqual(validatePersistedModelRouting(same, 'T2').code, 'OK');
+  }
+  // The same model at an unreported effort is not the declared routing.
+  assert.throws(
+    () => reconcileObservedModelRouting(DECLARED_V4, { ...DESKTOP, model: 'gpt-6.2-sol', reasoning_effort: null }, null, NOW, { tier: 'T2' }),
+    /needs a verified pm-verdict/,
+  );
+});
+
+test('a disabled profile never matches, even when it needs no approval', () => {
+  const policy = fixturePolicy();
+  const observed = { ...DESKTOP, model: 'gpt-5.6-sol', reasoning_effort: 'high' };
+  const reconcile = () => reconcileObservedModelRouting(DECLARED, observed, null, NOW, { tier: 'T2', policy });
+  assert.strictEqual(reconcile().profile, 'codex-sol-high');
+  policy.profiles['codex-sol-high']!.enabled = false;
+  assert.strictEqual(policy.profiles['codex-sol-high']!.requires_pm_authorization, false);
+  assert.throws(reconcile, /needs a verified pm-verdict\/v1 approval/);
+});
+
+test("the lane's own profile wins over an alias listed before it in the policy", () => {
+  const base = fixturePolicy();
+  const policy: ModelRoutingPolicy = {
+    ...base,
+    policy_version: '2.0.0',
+    profiles: { 'codex-alias': { ...base.profiles['codex-sol-medium']! }, ...base.profiles },
+  };
+  // Pinned to an older model, so the observation differs from the declaration and is matched.
+  const pinned: ModelRoutingBlock = {
+    profile: 'codex-sol-medium',
+    model: 'gpt-5.5-sol',
+    reasoning_effort: 'medium',
+    selected_by: 'three-brain',
+    policy_version: '1.0.0',
+  };
+  const observed = { ...DESKTOP, model: 'gpt-5.6-sol' };
+  assert.strictEqual(reconcileObservedModelRouting(pinned, observed, null, NOW, { tier: 'T2', policy }).profile, 'codex-sol-medium');
+  assert.strictEqual(
+    reconcileObservedModelRouting({ ...pinned, profile: 'codex-luna-medium' }, observed, null, NOW, { tier: 'T2', policy }).profile,
+    'codex-alias',
+  );
+});
+
+// Pins a known gap, not a goal: sidecar support for matched blocks is the T1 follow-up.
+// No writer can produce a sidecar for a matched block today, so such a lane cannot close.
+test('a matched block has no sidecar path yet: codex-exec evidence and the reconciled writer are both refused', () => {
+  const matched = reconcileObservedModelRouting(DECLARED_V4, DESKTOP, null, NOW, { tier: 'T1' });
+  const plain = {
+    issue_id: 'WORK-1',
+    model_profile: matched.profile,
+    model: matched.model,
+    reasoning_effort: matched.reasoning_effort,
+    policy_version: matched.policy_version,
+    override_used: false,
+  };
+  const violations = (sidecar: unknown) =>
+    validatePreMergeModelRoutingEvidence(sidecar, { expectedIssueId: 'WORK-1', manifestRouting: matched }).violations;
+  assert.deepStrictEqual(violations(plain), [
+    'execution_verification must be "unverified-external-session" for a reconciled lane',
+    'unavailable_fields does not match manifest model_routing.override.observation',
+    'override_authorized_by does not match manifest model_routing.override.authorized_by',
+  ]);
+  // The reconciled writer always records override_used: true, which a three-brain block refuses.
+  const reconciledShape = {
+    ...plain,
+    override_used: true,
+    override_authorized_by: matched.override!.authorized_by,
+    execution_verification: 'unverified-external-session',
+    unavailable_fields: [],
+  };
+  assert.deepStrictEqual(violations(reconciledShape), ['override_used does not match manifest model_routing.selected_by']);
+  assert.throws(
+    () => buildReconciledModelRoutingSidecar({ issueId: 'WORK-1', manifestSchemaVersion: 2, routing: matched, now: NOW }),
+    /was not reconciled \(no declared routing, observation and approval/,
+  );
+});
+
+test('an alias never replaces the canonical profile in the shipped policy', () => {
+  const luna = reconcileObservedModelRouting(DECLARED_V4, { ...DESKTOP, model: 'gpt-6-luna' }, null, NOW, { tier: 'T2' });
+  assert.strictEqual(luna.profile, 'codex-luna-medium');
+});
+
+test('an observation that is not an eligible profile still needs a verified approval', () => {
+  const cases: Array<[{ model?: string; reasoning_effort?: string | null }, string]> = [
+    [{ model: 'gpt-6' }, 'T1'],
+    [{ model: 'GPT-6.3-Astra' }, 'T1'],
+    [{ model: 'unavailable' }, 'T1'],
+    [{ reasoning_effort: 'xhigh' }, 'T1'],
+    [{ reasoning_effort: null }, 'T1'],
+    [{ reasoning_effort: 'high' }, 'T1'], // codex-astra-high: enabled, but approval-gated
+    [{ model: 'gpt-6.1-sol', reasoning_effort: 'max' }, 'T1'], // codex-sol-max: disabled
+    [{ model: 'gpt-6-luna' }, 'T1'], // codex-luna-medium: T2 only
+    [{}, 'T3'],
+  ];
+  for (const [change, tier] of cases) {
+    const observed = { ...DESKTOP, ...change };
+    assert.throws(
+      () => reconcileObservedModelRouting(DECLARED_V4, observed, null, NOW, { tier }),
+      /needs a verified pm-verdict\/v1 approval/,
+      JSON.stringify([change, tier]),
+    );
+    const approved = reconcileObservedModelRouting(DECLARED_V4, observed, APPROVAL, NOW, { tier });
+    assert.strictEqual(approved.selected_by, 'manual-override');
+    assert.strictEqual(approved.profile, 'codex-desktop');
+    assert.deepStrictEqual(approved.override?.approval, APPROVAL);
+  }
+});
+
+test('without a lane tier nothing is matched, and an approved reconciliation is replaced only under an approval', () => {
+  assert.throws(() => reconcileObservedModelRouting(DECLARED_V4, DESKTOP, null, NOW), /needs a verified pm-verdict/);
+  assert.strictEqual(reconcileObservedModelRouting(DECLARED_V4, DESKTOP, APPROVAL, NOW).selected_by, 'manual-override');
+  const approved = reconcileObservedModelRouting(DECLARED_V4, { ...DESKTOP, model: 'gpt-6' }, APPROVAL, NOW, { tier: 'T1' });
+  assert.throws(() => reconcileObservedModelRouting(approved, DESKTOP, null, NOW, { tier: 'T1' }), /already reconciled under an approval/);
 });

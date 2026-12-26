@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122305",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T2",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/routing-2305/control/.out/worktrees/claude__work-2026122305-codex-model-routing",
+  "branch": "claude/work-2026122305-codex-model-routing",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2019",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122305.md",
+    "docs/05_operations/policies/codex-model-routing.json",
+    "docs/06_status/proof/WORK-2026122305/**",
+    "scripts/ops/codex-exec.test.ts",
+    "scripts/ops/codex-exec.ts",
+    "scripts/ops/model-routing.test.ts",
+    "scripts/ops/model-routing.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122305/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122305/evidence.json",
+    "docs/06_status/proof/WORK-2026122305/verification.md"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-24T03:09:41.720Z",
+  "heartbeat_at": "2026-12-24T04:19:11.228Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122305-codex-model-routing.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/routing-2305/control/.out/worktrees/claude__work-2026122305-codex-model-routing",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

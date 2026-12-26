@@ -18,7 +18,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { ROOT, parseJsonFile } from './shared.js';
 
-export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
 
 export interface ModelRoutingProfile {
   model: string;
@@ -287,12 +287,16 @@ export function validateOverride(override: ModelRoutingOverride | undefined): { 
  * Validate a profile selection (made upstream by Three-Brain / the orchestrator) against
  * canonical policy and build the manifest's model_routing block. Fails closed on any
  * unknown/disabled/not-permitted/missing-override condition.
+ *
+ * A requires_pm_authorization profile resolves only when `approval` carries a GitHub
+ * comment that verifyRoutingApproval accepts for this profile's exact model and effort.
  */
 export function resolveModelProfile(input: {
   profileName: string;
   tier: string;
   policy?: ModelRoutingPolicy;
   override?: ModelRoutingOverride;
+  approval?: RoutingApprovalEvidence;
 }): ModelRoutingResolution {
   let policy: ModelRoutingPolicy;
   try {
@@ -324,27 +328,47 @@ export function resolveModelProfile(input: {
     };
   }
 
+  let override = input.override;
   if (profile.requires_pm_authorization) {
     // PM review finding #3: a self-asserted authorized_by/reason string is not proof of
-    // PM authorization -- it is a caller typing non-empty strings into its own request,
-    // exactly the same self-certification loophole UTV2-1521 already closed for file
-    // scope (see docs/05_operations/schemas/scope-override-v1.md). No override, however
-    // well-formed, unlocks a requires_pm_authorization profile. This profile is
-    // mechanically unavailable until a trusted external authorization mechanism exists
-    // (e.g. an authenticated PR-comment scheme mirroring scope-override-v1) -- see the
-    // follow-up governance issue referenced in codex-model-routing.json's
-    // requires_pm_authorization description. Do not reintroduce an override-based
-    // unlock here without that mechanism landing first.
-    return {
-      ok: false,
-      code: 'TRUSTED_AUTHORIZATION_UNAVAILABLE',
-      message:
-        `Model profile "${input.profileName}" requires PM authorization, but no trusted authorization mechanism exists yet -- ` +
-        `it is mechanically unavailable. A caller-supplied override is never sufficient. See the follow-up governance issue.`,
+    // PM authorization -- it is a caller typing non-empty strings into its own request.
+    // Only an approval comment unlocks the profile, and the recorded override is built from
+    // that comment, never from input.override. verifyRoutingApproval checks the comment's
+    // content; it cannot tell a real GitHub comment from an object a caller made up. The
+    // trust boundary is therefore the authenticated fetch of the PR comment, which the
+    // caller must do itself. No production caller passes `approval` today, so nothing
+    // performs that fetch for this path yet; wiring it is a T1 follow-up.
+    if (!input.approval) {
+      return {
+        ok: false,
+        code: 'TRUSTED_AUTHORIZATION_UNAVAILABLE',
+        message:
+          `Model profile "${input.profileName}" requires PM authorization: a pm-verdict/v1 APPROVED comment that ` +
+          `verifyRoutingApproval accepts. None was supplied, and a caller-supplied override is never sufficient.`,
+      };
+    }
+    let approval: RoutingApproval;
+    try {
+      approval = verifyRoutingApproval(input.approval.comment, {
+        ...input.approval.context,
+        model: profile.model,
+        reasoningEffort: profile.reasoning_effort,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        code: 'TRUSTED_AUTHORIZATION_UNAVAILABLE',
+        message: `Model profile "${input.profileName}" requires PM authorization: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    override = {
+      authorized_by: approval.reviewer,
+      reason: `pm-verdict/v1 APPROVED ${approval.comment_url}`,
+      approval,
     };
   }
-  if (input.override) {
-    const overrideCheck = validateOverride(input.override);
+  if (override) {
+    const overrideCheck = validateOverride(override);
     if (!overrideCheck.ok) {
       return { ok: false, code: 'OVERRIDE_INVALID', message: overrideCheck.message };
     }
@@ -366,11 +390,11 @@ export function resolveModelProfile(input: {
     profile: input.profileName,
     model: profile.model,
     reasoning_effort: profile.reasoning_effort,
-    selected_by: input.override ? 'manual-override' : 'three-brain',
+    selected_by: override ? 'manual-override' : 'three-brain',
     policy_version: policy.policy_version,
   };
-  if (input.override) {
-    modelRouting.override = input.override;
+  if (override) {
+    modelRouting.override = override;
   }
 
   return { ok: true, code: 'OK', message: 'resolved', model_routing: modelRouting };
@@ -462,6 +486,12 @@ export interface RoutingApprovalComment {
   user: { login: string; type: string } | null;
 }
 
+/** An approval comment fetched from GitHub, with the lane identity it must be bound to. */
+export interface RoutingApprovalEvidence {
+  comment: RoutingApprovalComment;
+  context: { repository: string; issueId: string; prNumber: number; headSha: string };
+}
+
 /**
  * Accept a reconciliation only on the existing independent approval artifact: a
  * pm-verdict/v1 APPROVED comment by a CODEOWNERS reviewer on the lane's own PR, bound to
@@ -518,22 +548,54 @@ export function verifyRoutingApproval(
 }
 
 /**
+ * The enabled profile permitted for `tier`, needing no approval, whose model and effort
+ * exactly equal what a session reported. resolveModelProfile decides eligibility, so a
+ * disabled, tier-forbidden or approval-gated profile never matches. Where an alias shares
+ * a model and effort, the lane's own profile wins, then policy order.
+ */
+function matchObservedProfile(
+  observed: { model: string; reasoning_effort: string },
+  tier: string,
+  preferredProfile: string,
+  policy: ModelRoutingPolicy,
+): ModelRoutingBlock | null {
+  for (const profileName of [preferredProfile, ...Object.keys(policy.profiles)]) {
+    const block = resolveModelProfile({ profileName, tier, policy }).model_routing;
+    if (block && block.model === observed.model && block.reasoning_effort === observed.reasoning_effort) {
+      return block;
+    }
+  }
+  return null;
+}
+
+/**
  * Record the model a started Codex lane actually ran on, when it differs from the
  * routing declared at lane-start (WORK-2026102902). An independent Codex session picks
  * its model outside this repository, and the closeout rebind and pre-merge contract
  * both require the proof sidecar to match the manifest. Without this, the only ways to
  * close such a lane are fabricating the sidecar or hand-editing the manifest.
  *
- * The result is a manual-override block whose authorized_by is the verified approval's
- * reviewer. It keeps the original declaration in override.declared (a repeated
+ * With `lane` given, an observed model and effort that exactly equal an eligible profile
+ * (see matchObservedProfile) reconcile to that profile as 'three-brain' with no approval:
+ * a Codex Desktop session on a policy profile is an ordinary execution surface. The
+ * reported profile label is ignored; policy names the profile. `override` is the only
+ * place the manifest shape has for an observation, so it holds the declaration and the
+ * unverified observation, and authorized_by names the policy rather than a person. A
+ * reconciliation already recorded under an approval is replaced only under an approval.
+ * An observation equal to a declaration that was never reconciled is a no-op: the block is
+ * returned as it is, so codex-exec can still run it.
+ *
+ * Otherwise a verified approval is required, and the result is a manual-override block
+ * whose authorized_by is the verified approval's reviewer. It keeps the original declaration in override.declared (a repeated
  * reconciliation keeps the first one), records an unexposed reasoning effort as
  * UNAVAILABLE_ROUTING_VALUE, and flags the observation as unverified.
  */
 export function reconcileObservedModelRouting(
   current: ModelRoutingBlock,
   observed: { profile: string; model: string; reasoning_effort: string | null; source: string },
-  approval: RoutingApproval,
+  approval: RoutingApproval | null,
   now: string,
+  lane?: { tier: string; policy?: ModelRoutingPolicy },
 ): ModelRoutingBlock {
   const missing: string[] = [];
   for (const [name, value] of [
@@ -560,15 +622,54 @@ export function reconcileObservedModelRouting(
   const profile = observed.profile.trim();
   const model = observed.model.trim();
   const reasoningEffort = observed.reasoning_effort?.trim() ?? UNAVAILABLE_ROUTING_VALUE;
-  if (profile === current.profile && model === current.model && reasoningEffort === current.reasoning_effort) {
-    throw new Error('reconcile-routing refused: the observed routing already equals the manifest model_routing');
-  }
+  const observation: RoutingObservation = {
+    verification: UNVERIFIED_EXTERNAL_SESSION,
+    source: observed.source.trim(),
+    unavailable_fields: observed.reasoning_effort === null ? ['reasoning_effort'] : [],
+  };
   const declared: DeclaredModelRouting = current.override?.declared ?? {
     profile: current.profile,
     model: current.model,
     reasoning_effort: current.reasoning_effort,
     selected_by: current.selected_by,
   };
+
+  if (
+    lane &&
+    current.selected_by === 'three-brain' &&
+    !current.override &&
+    model === current.model &&
+    reasoningEffort === current.reasoning_effort
+  ) {
+    return current;
+  }
+
+  if (lane && !current.override?.approval) {
+    const policy = lane.policy ?? loadModelRoutingPolicy();
+    const matched = matchObservedProfile({ model, reasoning_effort: reasoningEffort }, lane.tier, current.profile, policy);
+    if (matched) {
+      return {
+        ...matched,
+        override: {
+          authorized_by: `codex-model-routing.json@${policy.policy_version}`,
+          reason: `observed ${model} / ${reasoningEffort} equals enabled profile ${matched.profile}, permitted for ${lane.tier}; no approval required`,
+          at: now,
+          declared,
+          observation,
+        },
+      };
+    }
+  }
+
+  if (!approval) {
+    throw new Error(
+      `reconcile-routing refused: observed ${model} / ${reasoningEffort} needs a verified pm-verdict/v1 approval ` +
+        '(no enabled, approval-free profile permitted for the lane tier matched, or the lane is already reconciled under an approval)',
+    );
+  }
+  if (profile === current.profile && model === current.model && reasoningEffort === current.reasoning_effort) {
+    throw new Error('reconcile-routing refused: the observed routing already equals the manifest model_routing');
+  }
   return {
     profile,
     model,
@@ -580,11 +681,7 @@ export function reconcileObservedModelRouting(
       reason: `pm-verdict/v1 APPROVED ${approval.comment_url}`,
       at: now,
       declared,
-      observation: {
-        verification: UNVERIFIED_EXTERNAL_SESSION,
-        source: observed.source.trim(),
-        unavailable_fields: observed.reasoning_effort === null ? ['reasoning_effort'] : [],
-      },
+      observation,
       approval,
     },
   };
@@ -664,7 +761,7 @@ export function resolveLegacyModelRouting(tier: string, policy?: ModelRoutingPol
 
 /** Pure builder for the codex exec argument fragment -- never a shell string. */
 export function buildCodexModelArgs(modelRouting: Pick<ModelRoutingBlock, 'model' | 'reasoning_effort'>): string[] {
-  return ['--model', modelRouting.model, '-c', `model_reasoning_effort=${modelRouting.reasoning_effort}`];
+  return ['--model', modelRouting.model, '--effort', modelRouting.reasoning_effort];
 }
 
 // WORK-2026110803: sidecar for a reconciled lane.

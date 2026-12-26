@@ -7,8 +7,10 @@ import { spawnSync } from 'node:child_process';
 import { buildCodexModelArgs, loadModelRoutingPolicy } from './model-routing.js';
 import {
   buildCodexChildEnv,
+  buildCodexExecArgs,
   buildCodexPrompt,
   buildModelRoutingEvidence,
+  codexCliVersionError,
   commitAndPushEvidence,
   evaluateExecutionTruth,
   findCodexRollouts,
@@ -872,9 +874,9 @@ test('resolveExecModelRouting fails closed on a disabled profile', () => {
     tier: 'T2',
     schema_version: 2,
     model_routing: {
-      profile: 'codex-astra-medium',
-      model: 'gpt-6-astra',
-      reasoning_effort: 'medium',
+      profile: 'codex-sol-max',
+      model: 'gpt-6.1-sol',
+      reasoning_effort: 'max',
       selected_by: 'three-brain',
       policy_version: REAL_POLICY_VERSION,
     },
@@ -885,9 +887,40 @@ test('resolveExecModelRouting fails closed on a disabled profile', () => {
 
 test('scenario 14, 15 & 17: buildCodexModelArgs never falls back to a Codex CLI default', () => {
   const args = buildCodexModelArgs({ model: 'gpt-5.6-sol', reasoning_effort: 'high' });
-  assert.deepStrictEqual(args, ['--model', 'gpt-5.6-sol', '-c', 'model_reasoning_effort=high']);
-  assert.ok(args.includes('--model'));
-  assert.ok(args.some((a) => a.startsWith('model_reasoning_effort=')));
+  assert.deepStrictEqual(args, ['--model', 'gpt-5.6-sol', '--effort', 'high']);
+});
+
+test('WORK-2026122305: the full codex argument list is exact and passes effort with --effort', () => {
+  assert.deepStrictEqual(buildCodexExecArgs({ model: 'gpt-6.3-astra', reasoning_effort: 'medium' }, 'the prompt'), [
+    'exec', '--model', 'gpt-6.3-astra', '--effort', 'medium', '-s', 'danger-full-access', 'the prompt',
+  ]);
+});
+
+test('WORK-2026122305: codex-exec accepts a persisted Astra medium lane and refuses Astra high on stored override text', () => {
+  const policy = loadModelRoutingPolicy();
+  const block = (profile: string) => ({
+    profile,
+    model: policy.profiles[profile]!.model,
+    reasoning_effort: policy.profiles[profile]!.reasoning_effort,
+    policy_version: policy.policy_version,
+  });
+  const medium = resolveExecModelRouting({
+    tier: 'T1',
+    schema_version: 2,
+    model_routing: { ...block('codex-astra-medium'), selected_by: 'three-brain' },
+  });
+  assert.strictEqual(medium.ok, true);
+  const high = resolveExecModelRouting({
+    tier: 'T1',
+    schema_version: 2,
+    model_routing: {
+      ...block('codex-astra-high'),
+      selected_by: 'manual-override',
+      override: { authorized_by: 'griff843', reason: 'typed into the manifest' },
+    },
+  });
+  assert.strictEqual(high.ok, false);
+  assert.strictEqual(high.code, 'TRUSTED_AUTHORIZATION_UNAVAILABLE');
 });
 
 test('scenario 8: buildModelRoutingEvidence records all required evidence fields', () => {
@@ -1502,6 +1535,43 @@ test('codex-exec --dry-run executes to a rendered packet carrying the captured c
     run.stdout.includes('(would run)'),
     'dry run must describe the invocation rather than perform it',
   );
+  assert.match(run.stdout, /^codex exec --model \S+ --effort \S+ -s danger-full-access <prompt>$/m);
+  } finally {
+    fs.rmSync(lane.tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('WORK-2026122305: the CLI version guard accepts 0.180.0 and later and names the version it needs', () => {
+  for (const ok of ['codex-cli 0.180.0', 'codex-cli 0.180.1', 'codex-cli 0.181.0-alpha.1', 'codex-cli 1.0.0', 'v0.200.3']) {
+    assert.strictEqual(codexCliVersionError(ok), null, ok);
+  }
+  for (const old of ['codex-cli 0.179.0', 'codex-cli 0.162.1', 'codex-cli 0.99.999', 'codex-cli 0.180.0-alpha.3', 'codex-cli', '', null]) {
+    assert.match(codexCliVersionError(old) ?? '', /needs Codex CLI >= 0\.180\.0/, String(old));
+  }
+});
+
+test('WORK-2026122305: codex-exec refuses an older CLI before it invokes codex exec', () => {
+  const issueId = 'UTV2-999904';
+  const lane = buildLaneRoot(issueId, 'codex-cli');
+  try {
+    const invoked = path.join(lane.tempRoot, 'exec-invoked');
+    fs.writeFileSync(
+      path.join(lane.bin, 'codex'),
+      `#!/bin/sh\n[ "$1" = "--version" ] && echo "codex-cli 0.179.0" && exit 0\ntouch "${invoked}"\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    if (process.platform === 'win32') {
+      fs.writeFileSync(
+        path.join(lane.bin, 'codex.cmd'),
+        `@echo off\r\nif "%~1"=="--version" (echo codex-cli 0.179.0& exit /b 0)\r\ntype nul > "${invoked}"\r\nexit /b 0\r\n`,
+      );
+    }
+    const run = runExecutor('codex-exec.ts', lane, ['--issue', issueId]);
+    assert.equal(run.status, 1, `stderr: ${run.stderr}; stdout: ${run.stdout}`);
+    const parsed = parseLeadingJson(run.stdout);
+    assert.equal(parsed['code'], 'CODEX_UNAVAILABLE');
+    assert.match(String(parsed['message']), />= 0\.180\.0, but "codex-cli 0\.179\.0" is installed/);
+    assert.equal(fs.existsSync(invoked), false, 'codex must not be run past --version');
   } finally {
     fs.rmSync(lane.tempRoot, { recursive: true, force: true });
   }

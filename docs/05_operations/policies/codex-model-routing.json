@@ -1,11 +1,11 @@
 {
-  "policy_version": "3.0.0",
+  "policy_version": "4.0.0",
   "schema_version": 1,
-  "description": "Canonical usage-optimized Codex model-profile routing policy. Luna handles bounded high-volume work, Sol handles work requiring broader judgment, and Astra is reserved for explicit escalation. Logical profiles are resolved only by scripts/ops/model-routing.ts and scripts/ops/codex-exec.ts.",
+  "description": "Canonical Codex model-profile routing policy, in three tiers. Hardest: Astra takes the hardest-problem lanes and recovery. Substantial: Sol drives substantial implementation, deep analysis and demanding verification. Routine: Luna handles high-volume routine work. A hard problem is assigned to its tier directly; no cheaper profile has to fail first. Logical profiles are resolved only by scripts/ops/model-routing.ts and scripts/ops/codex-exec.ts. A profile grants no merge, scope or tier authority.",
   "verified_against": {
-    "codex_cli_version": "0.162.1",
-    "verified_at": "2026-10-29",
-    "verification_method": "Installed Codex 0.162.1 model catalog (models_cache.json fetched 2026-10-28) plus a live acceptance smoke test of each slug on the signed-in ChatGPT account (codex exec --model <slug> -c model_reasoning_effort=low; every run reported the requested model and returned). gpt-6-luna, rejected for Codex CLI at the 2026-09-29 verification, is now accepted; the catalog lists the 5.6 slugs as older generation. GPT-6 Astra was accepted but remains a disabled escalation."
+    "codex_cli_version": "0.180.0",
+    "verified_at": "2026-12-23",
+    "verification_method": "Installed Codex 0.180.0 catalog (codex debug models) plus one live smoke run each of gpt-6.3-astra, gpt-6.2-sol and gpt-6-luna on the signed-in ChatGPT account (codex exec --model <slug> --effort low --sandbox read-only --skip-git-repo-check --json). Every run exited 0 and its session record names the requested model and effort. Record: docs/06_status/proof/WORK-2026122305/verification.md. gpt-6.1-sol stays in the catalog only for the disabled codex-sol-max profile and was not run."
   },
   "profiles": {
     "codex-luna-low": {
@@ -27,31 +27,49 @@
       "description": "Default profile for normal clear-scope T2 implementation from a complete work packet."
     },
     "codex-sol-medium": {
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "reasoning_effort": "medium",
       "enabled": true,
       "permitted_tiers": ["T1", "T2"],
       "use_cases": ["complex-t2-multi-file-or-multi-package", "root-cause-investigation", "bounded-t1-implementation-under-existing-t1-guardrails", "governance-tool-implementation-after-architecture-approval"],
       "requires_pm_authorization": false,
-      "description": "Balanced profile for everyday coding that needs judgment. Default for guarded T1 lanes and complex T2 lanes."
+      "description": "Substantial tier. Default for guarded T1 lanes and for T2 lanes that span several files or packages."
     },
     "codex-sol-high": {
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "reasoning_effort": "high",
       "enabled": true,
       "permitted_tiers": ["T1", "T2"],
-      "use_cases": ["failure-rescue-lane", "deep-analysis-after-sol-medium-failed", "thorough-verification-or-careful-review"],
+      "use_cases": ["deep-analysis", "thorough-verification-or-careful-review"],
       "requires_pm_authorization": false,
-      "description": "Explicit escalation for rescue, deep analysis, or verification after the medium profile is insufficient. It is never a tier default."
+      "description": "Substantial tier, for deep analysis or demanding verification. Selected explicitly; never a tier default. Recovery goes to the Astra profiles."
+    },
+    "codex-astra-low": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "low",
+      "enabled": true,
+      "permitted_tiers": ["T1", "T2"],
+      "use_cases": ["bounded-recovery"],
+      "requires_pm_authorization": false,
+      "description": "Hardest tier, for bounded recovery: a stuck or failed lane whose problem is contained. No cheaper profile has to fail first."
     },
     "codex-astra-medium": {
-      "model": "gpt-6-astra",
+      "model": "gpt-6.3-astra",
       "reasoning_effort": "medium",
-      "enabled": false,
+      "enabled": true,
       "permitted_tiers": ["T1", "T2"],
-      "use_cases": ["ambiguous-cross-system-architecture", "demanding-rescue-after-sol-high-failed", "explicit-griff-authorization"],
+      "use_cases": ["hardest-problem-lane", "ambiguous-cross-system-architecture", "complex-or-systemic-recovery"],
+      "requires_pm_authorization": false,
+      "description": "Hardest tier, for hardest-problem lanes and for complex or systemic recovery. No individual approval is needed and no cheaper profile has to fail first."
+    },
+    "codex-astra-high": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "enabled": true,
+      "permitted_tiers": ["T1"],
+      "use_cases": ["explicit-griff-authorization"],
       "requires_pm_authorization": true,
-      "description": "Frontier escalation only. Disabled until a trusted external authorization mechanism can prove explicit approval; caller-supplied override text cannot unlock it."
+      "description": "Hardest tier, T1 only. Resolves only with a pm-verdict/v1 APPROVED comment that verifyRoutingApproval accepts; caller-supplied override text cannot unlock it."
     },
     "codex-terra-medium": {
       "model": "gpt-6-luna",
@@ -75,7 +93,8 @@
   "reasoning_effort_catalog": {
     "gpt-6-luna": ["low", "medium", "high", "xhigh", "max"],
     "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
-    "gpt-6-astra": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
+    "gpt-6.3-astra": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
   },
   "legacy_compatibility": {
     "default_profile": "codex-luna-medium",
