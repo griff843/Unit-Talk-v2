@@ -2061,20 +2061,11 @@ test('UTV2-1907: a pick whose capper FK did not resolve gets no CLV adjustment',
       })),
   } as unknown as SettlementRepository;
 
-  // Every read of the target pick returns capper_id = null, as the database
-  // would for a capper that is not in `cappers`. metadata.capper still says
-  // 'capper-a'.
-  const pickRepository = new Proxy(repositories.picks, {
-    get(target, prop, receiver) {
-      if (prop !== 'findPickById') {
-        return Reflect.get(target, prop, receiver);
-      }
-      return async (pickId: string) => {
-        const record = await target.findPickById(pickId);
-        return record && pickId === unresolvedTarget ? { ...record, capper_id: null } : record;
-      };
-    },
-  });
+  // The stored target pick has capper_id = null, as the database would hold for
+  // a capper that is not in `cappers`. metadata.capper still says 'capper-a'.
+  const pickRepository = repositories.picks;
+  const stored = (repositories.picks as unknown as { picks: Map<string, Record<string, unknown>> }).picks;
+  stored.set(unresolvedTarget, { ...stored.get(unresolvedTarget)!, capper_id: null });
 
   const trustOf = async (pickId: string) => {
     const result = await evaluateAllPoliciesEagerAndPersist(
@@ -2698,4 +2689,170 @@ test('UTV2-1954: an operator override row reproduces too', async () => {
   assert.equal(suppressed.status, 200);
   const rows = assertEveryRowReproduces(repositories, result.pick.id);
   assert.ok(rows.some((row) => row.override_action === 'suppress'), 'the override row was replayed');
+});
+
+// ── WORK-2026122292 target handling: a suppress acts on the pick's own board ──
+
+async function boardPick2292(board: 'best-bets' | 'trader-insights' | 'exclusive-insights' | null, label: string) {
+  const { repositories, result } = await submitNbaProp1954('api', `2292 ${label}`);
+  const picks = repositories.picks as unknown as { picks: Map<string, Record<string, unknown>> };
+  const stored = picks.picks.get(result.pick.id)!;
+  picks.picks.set(result.pick.id, { ...stored, promotion_target: board, promotion_status: board ? 'qualified' : 'not_eligible' });
+  return { repositories, pickId: result.pick.id };
+}
+
+function state2292(repositories: InMemoryBundle, pickId: string) {
+  const picks = repositories.picks as unknown as {
+    picks: Map<string, unknown>;
+    promotionHistory: Array<{ pick_id: string; target: string; override_action: string | null }>;
+  };
+  const audit = (repositories.audit as unknown as { records: Array<{ action: string; entity_ref: string | null }> }).records;
+  return structuredClone({
+    pick: picks.picks.get(pickId),
+    history: picks.promotionHistory.filter((row) => row.pick_id === pickId),
+    audit: audit.filter((row) => row.entity_ref === pickId).map((row) => row.action),
+  });
+}
+
+test('WORK-2026122292 T01: a suppress with no target records the board the pick is on, for every board', async () => {
+  for (const board of ['best-bets', 'trader-insights', 'exclusive-insights'] as const) {
+    const { repositories, pickId } = await boardPick2292(board, `t01 ${board}`);
+    const before = state2292(repositories, pickId);
+    const response = await overridePromotionController(
+      pickId,
+      { action: 'suppress', reason: 'operator test', actor: 'operator:test' },
+      repositories,
+    );
+    assert.equal(response.status, 200, `${board}: ${JSON.stringify(response.body)}`);
+    const after = state2292(repositories, pickId);
+    const written = after.history.slice(before.history.length);
+    assert.equal(written.length, 1, board);
+    assert.equal(written[0]?.target, board);
+    assert.equal(written[0]?.override_action, 'suppress');
+    assert.equal((after.pick as { promotion_target: string | null }).promotion_target, null, board);
+  }
+});
+
+test('WORK-2026122292 T02: an invalid, mismatched or concurrently changed target is refused with no pick or history write', async () => {
+  const cases = [
+    { on: 'trader-insights', target: 'best-bets', status: 409, code: 'OVERRIDE_TARGET_MISMATCH', race: false },
+    { on: 'exclusive-insights', target: 'trader-insights', status: 409, code: 'OVERRIDE_TARGET_MISMATCH', race: false },
+    { on: 'best-bets', target: 'official-picks', status: 400, code: 'INVALID_TARGET', race: false },
+    { on: 'trader-insights', target: undefined, status: 409, code: 'PROMOTION_CONFLICT', race: true },
+  ] as const;
+  for (const c of cases) {
+    const label = `${c.target ?? '(no target)'} on ${c.on}${c.race ? ', board changed after the read' : ''}`;
+    const { repositories, pickId } = await boardPick2292(c.on, `t02 ${label}`);
+    const store = (repositories.picks as unknown as { picks: Map<string, Record<string, unknown>> }).picks;
+    let bundle = repositories;
+    if (c.race) {
+      // Another writer moves the pick to best-bets right after the controller reads it.
+      let reads = 0;
+      const picks = new Proxy(repositories.picks, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target);
+          if (typeof value !== 'function') return value;
+          if (prop !== 'findPickById') return value.bind(target);
+          return async (id: string) => {
+            const record = await target.findPickById(id);
+            if (++reads === 1) {
+              const current = store.get(id)!;
+              store.set(id, {
+                ...current,
+                promotion_target: 'best-bets',
+                updated_at: new Date(Date.parse(String(current['updated_at'])) + 5).toISOString(),
+              });
+            }
+            return record;
+          };
+        },
+      });
+      bundle = { ...repositories, picks };
+    }
+    const before = state2292(repositories, pickId);
+    const response = await overridePromotionController(
+      pickId,
+      { action: 'suppress', reason: 'operator test', actor: 'operator:test', ...(c.target ? { target: c.target } : {}) },
+      bundle,
+    );
+    assert.equal(response.status, c.status, label);
+    assert.equal(response.body.ok ? null : response.body.error.code, c.code, label);
+    const after = state2292(repositories, pickId);
+    assert.deepEqual(after.history, before.history, `${label}: no history row`);
+    if (c.race) {
+      assert.equal((after.pick as { promotion_target: string }).promotion_target, 'best-bets', `${label}: the other writer's board stays`);
+      assert.deepEqual(after.audit, before.audit, `${label}: no audit row`);
+    } else {
+      assert.deepEqual(after, before, `${label}: nothing written`);
+    }
+  }
+});
+
+// Changes another writer could make, each leaving updated_at exactly as it was.
+const SAME_TIMESTAMP_CHANGES_2292: Record<string, Record<string, unknown>> = {
+  'promotion status': { promotion_status: 'suppressed' },
+  'promotion target': { promotion_target: 'best-bets' },
+  'promotion score': { promotion_score: 1.5 },
+  'approval status': { approval_status: 'rejected' },
+  status: { status: 'voided' },
+  odds: { odds: -205 },
+  metadata: { metadata: { intervening: true } },
+};
+
+/** Applies `change` to the stored pick right after its first read, keeping updated_at. */
+function changeAfterFirstRead2292(repositories: InMemoryBundle, change: Record<string, unknown>): InMemoryBundle {
+  const store = (repositories.picks as unknown as { picks: Map<string, Record<string, unknown>> }).picks;
+  let reads = 0;
+  const picks = new Proxy(repositories.picks, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      if (typeof value !== 'function') return value;
+      if (prop !== 'findPickById') return value.bind(target);
+      return async (id: string) => {
+        const record = await target.findPickById(id);
+        if (++reads === 1) store.set(id, { ...store.get(id)!, ...change });
+        return record;
+      };
+    },
+  });
+  return { ...repositories, picks };
+}
+
+test('WORK-2026122292 T03: a change that keeps the same updated_at still refuses a suppress and ordinary scoring', async () => {
+  const writers: Record<string, (pickId: string, bundle: InMemoryBundle) => Promise<string | null>> = {
+    suppress: async (pickId, bundle) => {
+      const response = await overridePromotionController(
+        pickId,
+        { action: 'suppress', reason: 'operator test', actor: 'operator:test' },
+        bundle,
+      );
+      return response.body.ok ? null : response.body.error.code;
+    },
+    scoring: async (pickId, bundle) => {
+      try {
+        await evaluateAllPoliciesEagerAndPersist(pickId, 'system', bundle.picks, bundle.audit);
+        return null;
+      } catch (error) {
+        return (error as { code?: string }).code ?? String(error);
+      }
+    },
+  };
+  for (const [writer, run] of Object.entries(writers)) {
+    for (const [kind, change] of Object.entries(SAME_TIMESTAMP_CHANGES_2292)) {
+      const label = `${writer}, ${kind} changed`;
+      const { repositories, pickId } = await boardPick2292('trader-insights', `t03 ${label}`);
+      const before = state2292(repositories, pickId);
+      const code = await run(pickId, changeAfterFirstRead2292(repositories, change));
+      assert.equal(code, 'PROMOTION_CONFLICT', label);
+      const after = state2292(repositories, pickId);
+      assert.deepEqual(after.pick, { ...(before.pick as object), ...change }, `${label}: only the other writer's change is there`);
+      assert.deepEqual(after.history, before.history, `${label}: no history row`);
+      assert.deepEqual(after.audit, before.audit, `${label}: no audit row`);
+    }
+    // Control: with no other writer the same call is saved.
+    const { repositories, pickId } = await boardPick2292('trader-insights', `t03 ${writer} control`);
+    const before = state2292(repositories, pickId);
+    assert.equal(await run(pickId, changeAfterFirstRead2292(repositories, {})), null, `${writer}: unchanged pick is saved`);
+    assert.ok(state2292(repositories, pickId).history.length > before.history.length, `${writer}: history was written`);
+  }
 });
