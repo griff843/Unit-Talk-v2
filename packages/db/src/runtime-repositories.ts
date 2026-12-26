@@ -8655,16 +8655,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           .filter((value): value is string => Boolean(value)),
       ),
     );
-    const { data: entityAliases, error: entityAliasesError } =
-      await this.fromUntyped('provider_entity_aliases')
-        .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
-        .in('provider_entity_key', providerParticipantIds);
-    if (entityAliasesError) {
-      throw new Error(
-        `Failed to load entity aliases: ${entityAliasesError.message}`,
-      );
+    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
+    const entityAliasRows: ProviderEntityAliasRow[] = [];
+    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
+      const { data: entityAliases, error: entityAliasesError } =
+        await this.fromUntyped('provider_entity_aliases')
+          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
+          .in('provider_entity_key', chunk);
+      if (entityAliasesError) {
+        throw new Error(
+          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
+        );
+      }
+      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
     }
-    const entityAliasRows = (entityAliases ?? []) as ProviderEntityAliasRow[];
 
     const bookAliasKeys = Array.from(
       new Set(
@@ -8933,41 +8937,63 @@ export function expandTeamSideOffers(
  */
 /** PostgREST `max_rows` ceiling (supabase/config.toml); a full page may be clipped. */
 const CURRENT_OFFER_PAGE_LIMIT = 1000;
+/** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
+const CURRENT_OFFER_MAX_PAGES = 10;
+const CURRENT_OFFER_ALIAS_CHUNK = 100;
+
+/**
+ * Every current offer of one event, a page at a time. Pages follow the primary key,
+ * so a price refreshed during the read can neither move between pages nor repeat.
+ */
+async function readCurrentEventOfferPages(
+  client: UnitTalkSupabaseClient,
+  providerEventId: string,
+  kind: 'game-level' | 'player-prop',
+): Promise<{ rows: CurrentOfferRow[]; truncated: boolean }> {
+  const rows: CurrentOfferRow[] = [];
+  let after: string | null = null;
+  for (let page = 0; ; page += 1) {
+    // Past the last page, one more key tells a full read from a cut one.
+    const pastCeiling = page === CURRENT_OFFER_MAX_PAGES;
+    let query = client
+      .from('provider_offer_current')
+      .select('*')
+      .eq('provider_event_id', providerEventId);
+    query =
+      kind === 'game-level'
+        ? query.is('provider_participant_id', null)
+        : query.not('provider_participant_id', 'is', null);
+    if (after !== null) query = query.gt('identity_key', after);
+    const { data, error } = await query
+      .order('identity_key', { ascending: true })
+      .limit(pastCeiling ? 1 : CURRENT_OFFER_PAGE_LIMIT);
+    if (error) {
+      throw new Error(`Failed to load ${kind} offers: ${error.message}`);
+    }
+    const received = data ?? [];
+    // Only an empty page is the end: a short one may just mean a server cap below our limit.
+    const last = received.at(-1);
+    if (!last) return { rows, truncated: false };
+    if (pastCeiling) return { rows, truncated: true };
+    rows.push(...received);
+    after = last.identity_key;
+  }
+}
 
 export async function fetchCurrentEventOffers(
   client: UnitTalkSupabaseClient,
   providerEventId: string,
   recentSince: string,
 ): Promise<{ rows: CurrentOfferRow[]; state: EventOffersState }> {
-  const [gameLevelResult, playerPropResult] = await Promise.all([
-    client
-      .from('provider_offer_current')
-      .select('*')
-      .eq('provider_event_id', providerEventId)
-      .is('provider_participant_id', null)
-      .order('snapshot_at', { ascending: false })
-      .limit(CURRENT_OFFER_PAGE_LIMIT),
-    client
-      .from('provider_offer_current')
-      .select('*')
-      .eq('provider_event_id', providerEventId)
-      .not('provider_participant_id', 'is', null)
-      .order('snapshot_at', { ascending: false })
-      .limit(CURRENT_OFFER_PAGE_LIMIT),
+  const [gameLevel, playerProps] = await Promise.all([
+    readCurrentEventOfferPages(client, providerEventId, 'game-level'),
+    readCurrentEventOfferPages(client, providerEventId, 'player-prop'),
   ]);
 
-  if (gameLevelResult.error) {
-    throw new Error(
-      `Failed to load game-level offers: ${gameLevelResult.error.message}`,
-    );
-  }
-  if (playerPropResult.error) {
-    throw new Error(
-      `Failed to load player-prop offers: ${playerPropResult.error.message}`,
-    );
-  }
-
-  const all = [...(gameLevelResult.data ?? []), ...(playerPropResult.data ?? [])];
+  // Pages arrive in key order; callers get the newest offers first.
+  const byNewest = (left: CurrentOfferRow, right: CurrentOfferRow) =>
+    Date.parse(right.snapshot_at) - Date.parse(left.snapshot_at);
+  const all = [...gameLevel.rows.sort(byNewest), ...playerProps.rows.sort(byNewest)];
   const newestObservedAt =
     all
       .map((row) => (typeof row.snapshot_at === 'string' ? row.snapshot_at : null))
@@ -8987,11 +9013,8 @@ export async function fetchCurrentEventOffers(
       status,
       newestObservedAt,
       freshSince: recentSince,
-      // Either query returning a full page means the PostgREST row cap may have
-      // clipped the set: the offers are a sample, not the full event.
-      truncated:
-        (gameLevelResult.data?.length ?? 0) >= CURRENT_OFFER_PAGE_LIMIT ||
-        (playerPropResult.data?.length ?? 0) >= CURRENT_OFFER_PAGE_LIMIT,
+      // Past the page ceiling the offers are a sample, not the full event.
+      truncated: gameLevel.truncated || playerProps.truncated,
     },
   };
 }

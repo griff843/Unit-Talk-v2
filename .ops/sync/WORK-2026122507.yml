@@ -1,0 +1,133 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122507
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122507
+  objective: WORK-2026122507 - Show every price of a busy game in Smart Form
+  acceptance_criteria:
+    - A game with more than 1,000 current player prices is returned whole,
+      without repeats.
+    - A price past the first page can be picked and saved Track Only, and the
+      saved pick matches its stored source price, with no delivery queued.
+    - The "Partial offers" label appears only when the read passes its ceiling
+      of 10 pages.
+    - Stale, empty and failed reads behave as before.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122507 - Show every price of a busy game in Smart Form
+
+      Tier: T1
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a
+      delivery.
+
+
+      ## Problem
+
+      Smart Form reads one page of 1,000 player prices for a game. On 2026-12-25
+      production held 1,042 for 76ers at Lakers and 997 for Thunder at
+      Timberwolves. The form hides the rest and labels the game "Partial
+      offers".
+
+
+      ## Not in scope
+
+      An index on `provider_offer_current.provider_event_id` (each page scans
+      the table today, about 0.8 s), and any change to collection.
+
+
+      ## Order
+
+      After #2046, which edits the same live test.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122507.md
+
+      - packages/db/src/runtime-repositories.ts
+
+      - packages/db/src/provider-offer-readers.test.ts
+
+      - apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122507.md
+    title: WORK-2026122507 - Show every price of a busy game in Smart Form
+    description: >-
+      # WORK-2026122507 - Show every price of a busy game in Smart Form
+
+
+      Tier: T1
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a
+      delivery.
+
+
+      ## Problem
+
+      Smart Form reads one page of 1,000 player prices for a game. On 2026-12-25
+      production held 1,042 for 76ers at Lakers and 997 for Thunder at
+      Timberwolves. The form hides the rest and labels the game "Partial
+      offers".
+
+
+      ## Acceptance Criteria
+
+      - A game with more than 1,000 current player prices is returned whole,
+      without repeats.
+
+      - A price past the first page can be picked and saved Track Only, and the
+      saved pick matches its stored source price, with no delivery queued.
+
+      - The "Partial offers" label appears only when the read passes its ceiling
+      of 10 pages.
+
+      - Stale, empty and failed reads behave as before.
+
+
+      ## Not in scope
+
+      An index on `provider_offer_current.provider_event_id` (each page scans
+      the table today, about 0.8 s), and any change to collection.
+
+
+      ## Order
+
+      After #2046, which edits the same live test.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122507.md
+
+      - packages/db/src/runtime-repositories.ts
+
+      - packages/db/src/provider-offer-readers.test.ts
+
+      - apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts
+    captured_at: 2026-12-26T13:46:24.167Z
+    description_sha256: 43fb3d92f00d05964075cc65b726b644d5edad7904c42bd31fda9e7a14bb1388
+  contract_hash: e2457f5067fe2b9878eac9857a5f96f70dddb2d8f931dea22706aecea3a7714a
