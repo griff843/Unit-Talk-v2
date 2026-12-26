@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122541-good-down-to",
   "branch": "claude/work-2026122541-good-down-to",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "539379e4c0cbcaae9bf784ad9b6d882e941f302a",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2049",
   "files_changed": [],
   "file_scope_lock": [
@@ -28,14 +28,22 @@
     "docs/06_status/proof/WORK-2026122541/evidence.json",
     "docs/06_status/proof/WORK-2026122541/verification.md"
   ],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-25T17:17:00.477Z",
-  "heartbeat_at": "2026-12-25T17:17:01.725Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-26T22:47:00.098Z",
+  "closed_at": "2026-12-26T22:47:00.098Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122541-good-down-to.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-26T22:46:58.165Z",
+      "verdict": "pass",
+      "merge_sha": "539379e4c0cbcaae9bf784ad9b6d882e941f302a",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
