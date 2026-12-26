@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import {
   parseFrontmatter,
   validateAgent,
   validateSkill,
+  VALID_EFFORTS,
   VALID_MODELS,
   SKILL_CATEGORIES,
 } from './contract-validator.js';
@@ -237,6 +238,126 @@ tools:
     );
   });
 }
+
+// ── WORK-2026122304: model aliases and effort ────────────────────────────────
+
+const agentWith = (fields: string, name = 'test-agent', tools = ['Read']) =>
+  `---\nname: ${name}\ndescription: Test agent.\n${fields}\ntools:\n${tools.map((t) => `  - ${t}`).join('\n')}\n---`;
+
+for (const alias of ['fable', 'opus', 'sonnet', 'haiku']) {
+  test(`validateAgent: model alias "${alias}" is accepted`, () => {
+    const result = validateAgent('/path/to/test-agent.md', agentWith(`model: ${alias}`));
+    assert.deepStrictEqual(result.failures, []);
+    assert.strictEqual(result.contract?.model, alias);
+    assert.strictEqual(result.contract?.effort, undefined);
+  });
+}
+
+for (const model of ['inherit', 'Opus', 'claude-opus-99']) {
+  test(`validateAgent A5: model "${model}" is rejected`, () => {
+    const result = validateAgent('/path/to/test-agent.md', agentWith(`model: ${model}`));
+    assert.deepStrictEqual(result.failures.map((f) => f.code), ['A5']);
+  });
+}
+
+test('validateAgent: the pinned model IDs accepted before the aliases are still accepted', () => {
+  for (const model of [
+    'claude-sonnet-5',
+    'claude-sonnet-4-6',
+    'claude-opus-4-8',
+    'claude-opus-4-7',
+    'claude-haiku-4-5-20251001',
+  ]) {
+    assert.strictEqual(validateAgent('/path/to/test-agent.md', agentWith(`model: ${model}`)).valid, true, model);
+  }
+});
+
+test('VALID_MODELS is exactly the four aliases and the five pinned IDs', () => {
+  assert.deepStrictEqual([...VALID_MODELS], [
+    'fable',
+    'opus',
+    'sonnet',
+    'haiku',
+    'claude-sonnet-5',
+    'claude-sonnet-4-6',
+    'claude-opus-4-8',
+    'claude-opus-4-7',
+    'claude-haiku-4-5-20251001',
+  ]);
+});
+
+// The second description holds an unquoted colon, which is invalid YAML even without a repeat.
+for (const description of ['Test agent.', 'Returns RISK: LOW or HIGH.']) {
+  for (const [key, fields] of [
+    ['model', 'model: inherit\nmodel: opus'],
+    ['model', '"model": inherit\nmodel: opus'],
+    ['effort', 'model: opus\neffort: ultra\neffort: high'],
+  ] as const) {
+    test(`validateAgent A9: duplicate ${key} is rejected (${JSON.stringify(fields)}, "${description}")`, () => {
+      const content = agentWith(fields).replace('Test agent.', description);
+      const result = validateAgent('/path/to/test-agent.md', content);
+      assert.strictEqual(result.valid, false);
+      assert.deepStrictEqual(
+        result.failures.filter((f) => f.code === 'A9').map((f) => f.message),
+        [`Duplicate field: ${key} must be declared once`],
+      );
+    });
+  }
+}
+
+test('validateAgent: a model line in the body is not a duplicate', () => {
+  const content = `${agentWith('model: opus\neffort: high')}\n\nmodel: inherit\neffort: ultra\n`;
+  assert.deepStrictEqual(validateAgent('/path/to/test-agent.md', content).failures, []);
+});
+
+test('validateAgent: effort accepts exactly low, medium, high, xhigh and max', () => {
+  assert.deepStrictEqual([...VALID_EFFORTS], ['low', 'medium', 'high', 'xhigh', 'max']);
+  for (const effort of VALID_EFFORTS) {
+    const result = validateAgent('/path/to/test-agent.md', agentWith(`model: opus\neffort: ${effort}`));
+    assert.deepStrictEqual(result.failures, []);
+    assert.strictEqual(result.contract?.effort, effort);
+  }
+});
+
+for (const effort of ['ultra', 'High', '3', '[high]', '']) {
+  test(`validateAgent A8: effort "${effort}" is rejected`, () => {
+    const result = validateAgent('/path/to/test-agent.md', agentWith(`model: opus\neffort: ${effort}`));
+    assert.strictEqual(result.valid, false);
+    assert.deepStrictEqual(result.failures.map((f) => f.code), ['A8']);
+  });
+}
+
+for (const tool of ['Edit', 'Write', 'Agent']) {
+  test(`validateAgent A7: governance agent on opus with ${tool} still fails`, () => {
+    const content = agentWith('model: opus\neffort: high', 'pr-risk-reviewer', ['Bash', tool]);
+    const result = validateAgent('/path/to/pr-risk-reviewer.md', content);
+    assert.strictEqual(result.valid, false);
+    assert.deepStrictEqual(result.failures.map((f) => f.code), ['A7']);
+  });
+}
+
+test('integration: every agent file declares its routed model and effort, with no pinned model ID', () => {
+  const routed: Record<string, [string, string]> = {
+    'pr-risk-reviewer': ['opus', 'high'],
+    'proof-auditor': ['opus', 'high'],
+    'db-proof-reviewer': ['opus', 'high'],
+    'runtime-verifier': ['sonnet', 'medium'],
+    'codex-return-reviewer': ['sonnet', 'medium'],
+    'ci-triage': ['sonnet', 'medium'],
+    'lane-governor': ['sonnet', 'medium'],
+    'lane-reconciler': ['sonnet', 'medium'],
+  };
+  const files = readdirSync('.claude/agents').filter((file) => file.endsWith('.md'));
+  assert.deepStrictEqual(files.sort(), Object.keys(routed).map((name) => `${name}.md`).sort());
+  for (const [name, [model, effort]] of Object.entries(routed)) {
+    const filePath = `.claude/agents/${name}.md`;
+    const content = readFileSync(filePath, 'utf8');
+    const result = validateAgent(filePath, content);
+    assert.deepStrictEqual(result.failures, [], name);
+    assert.deepStrictEqual([result.contract?.model, result.contract?.effort], [model, effort], name);
+    assert.doesNotMatch(content, /claude-(?:fable|opus|sonnet|haiku)-\d/u, name);
+  }
+});
 
 // ── validateSkill ─────────────────────────────────────────────────────────────
 

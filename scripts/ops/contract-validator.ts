@@ -2,7 +2,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, basename, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
+// Prefer the aliases: they follow the current model of each family. The pinned IDs stay
+// accepted for existing files. `inherit` is not accepted, because it hides the model.
 export const VALID_MODELS = [
+  'fable',
+  'opus',
+  'sonnet',
+  'haiku',
   'claude-sonnet-5',
   'claude-sonnet-4-6',
   'claude-opus-4-8',
@@ -10,6 +16,9 @@ export const VALID_MODELS = [
   'claude-haiku-4-5-20251001',
 ] as const;
 export type ClaudeModel = (typeof VALID_MODELS)[number];
+
+export const VALID_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type AgentEffort = (typeof VALID_EFFORTS)[number];
 
 export const GOVERNANCE_FORBIDDEN_TOOLS = ['Edit', 'Write', 'Agent'] as const;
 
@@ -33,6 +42,7 @@ export interface AgentContract {
   name: string;
   description: string;
   model: ClaudeModel;
+  effort?: AgentEffort;
   tools: string[];
 }
 
@@ -113,6 +123,16 @@ function parseFrontmatterFallback(block: string): Record<string, unknown> {
   return result;
 }
 
+/**
+ * A repeated key makes the YAML parser throw, and the fallback parser then keeps the last
+ * value. Count the keys in the raw block so a repeat fails whichever parser ran.
+ */
+function duplicateKeys(content: string, keys: readonly string[]): string[] {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1] ?? '';
+  const found = block.split(/\r?\n/).map((line) => /^(["']?)([\w-]+)\1\s*:/.exec(line)?.[2]);
+  return keys.filter((key) => found.filter((name) => name === key).length > 1);
+}
+
 export function validateAgent(filePath: string, content: string): AgentValidationResult {
   const frontmatter = parseFrontmatter(content);
   const failures: ValidationFailure[] = [];
@@ -163,6 +183,19 @@ export function validateAgent(filePath: string, content: string): AgentValidatio
     }
   }
 
+  for (const key of duplicateKeys(content, ['model', 'effort'])) {
+    failures.push({ code: 'A9', message: `Duplicate field: ${key} must be declared once` });
+  }
+
+  // `effort` is optional, but an empty value is an error rather than an omission.
+  const hasEffort = frontmatter.effort !== undefined;
+  if (hasEffort && !VALID_EFFORTS.includes(frontmatter.effort as AgentEffort)) {
+    failures.push({
+      code: 'A8',
+      message: `Unrecognized effort: "${frontmatter.effort}". Must be one of: ${VALID_EFFORTS.join(', ')}`,
+    });
+  }
+
   if (failures.length > 0) {
     return { file: filePath, valid: false, failures };
   }
@@ -175,6 +208,7 @@ export function validateAgent(filePath: string, content: string): AgentValidatio
       name: frontmatter.name as string,
       description: frontmatter.description as string,
       model: frontmatter.model as ClaudeModel,
+      ...(hasEffort ? { effort: frontmatter.effort as AgentEffort } : {}),
       tools: frontmatter.tools as string[],
     },
   };

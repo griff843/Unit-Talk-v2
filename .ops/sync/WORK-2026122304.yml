@@ -1,0 +1,480 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122304
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122304
+  objective: WORK-2026122304 — route Claude lanes by three model tiers and unpin
+    stale model IDs
+  acceptance_criteria:
+    - "AC1: `VALID_MODELS` accepts the aliases `fable`, `opus`, `sonnet`,
+      `haiku`. `inherit` and any unknown value fail A5. Existing pinned IDs stay
+      accepted so no fixture breaks."
+    - "AC2: the validator accepts an optional `effort` field with values `low`,
+      `medium`, `high`, `xhigh`, `max`, and rejects anything else."
+    - "AC3: `contract-validator.test.ts` covers each alias, `inherit`, a bad
+      `effort`, and a governance agent on `opus` that declares a forbidden tool
+      (still fails)."
+    - "AC4: all 8 files in `.claude/agents/` validate, carry the model and
+      effort in the routing table, and contain no version-pinned Claude ID.
+      `pr-risk-reviewer.md` declares `opus`."
+    - "AC5: `three-brain.md` planning and critique tables match the routing
+      table, state the hardest-problem definition and the Fable fallback, return
+      the model tier in the routing decision, and no longer say there is no tier
+      above Sonnet 5."
+    - 'AC6: `dispatch.md` selects planning, implementation and critique models
+      by the same rule. The implementation `Agent` call no longer hard-codes
+      `model: "sonnet"`. On a hardest-problem lane the `pr-risk-reviewer` call
+      passes `model: "fable"`. The Outcome Contract footer and the PR body
+      record the model and effort actually used.'
+    - "AC7: the Codex profile table in `three-brain.md` names profiles only (no
+      concrete model IDs) and matches WORK-2026122305: `codex-astra-medium` for
+      hardest-problem lanes and for complex or systemic recovery,
+      `codex-astra-low` for bounded recovery, `codex-astra-high` only with
+      Griff's verified approval, `codex-sol-medium` and `codex-sol-high` for
+      substantial work, `codex-luna-medium` and `codex-luna-low` for routine
+      work. It no longer says `codex-astra-medium` is mechanically unavailable
+      and requires no cheaper profile to fail first."
+    - "AC8: `OPERATING_MODEL_SONNET5.md` section 1 states this routing and that
+      it supersedes the UTV2-1390 removal, with this work order's id and date.
+      `docs/governance/AGENT_SKILL_CONTRACTS.md` and
+      `docs/05_operations/agent-role-contracts.md` list the same accepted values
+      as `VALID_MODELS`."
+    - "AC9: the Rule 9 escalation list in `three-brain.md` is byte-identical
+      before and after. The proof records the before and after hash."
+    - "AC10: `pnpm test:ops` and `pnpm verify` pass, and every existing
+      assertion in `scripts/ops/workflow-hardening.test.ts` about `dispatch.md`
+      still passes without editing that test."
+    - "AC11: the proof records, for this lane itself, the model and effort of
+      the implementation agent and of the independent reviewer, and that the
+      reviewer is not the agent that implemented the change."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122304 — route Claude lanes by three model tiers and unpin stale
+      model IDs
+
+      Tier: T2
+
+      Lane type: governance
+
+      Executor: claude
+
+
+      ## Authority
+
+      - Griff approved this packet for admission and implementation on
+      2026-12-23, in session, under existing repository controls and without
+      another design round. He set the direction the same day: "let Fable and
+      Astra handle the hardest problems, Opus and Sol drive substantial
+      implementation, and Sonnet and Luna handle high-volume routine work."
+
+      - Fable is authorized for the hardest problems within existing included
+      usage. No additional spending and no paid overage.
+
+      - Haiku stays available for very light scouting and classification. It is
+      not a routing tier.
+
+      - Rule 9 is preserved. A separate amendment will distinguish ordinary
+      technical ambiguity from owner-only decisions; this order does not make
+      that change.
+
+      - This is an operating-model change (agent routing) and lands in its own
+      PR. It supersedes the Fable removal in UTV2-1390 (#1135).
+
+      - Not covered: Rule 9, Rules 1 and 2, merge authority, the merge gate,
+      CODEOWNERS, branch protection, workflows, Codex model policy
+      (WORK-2026122305).
+
+
+      ## Why
+
+      - `VALID_MODELS` in `scripts/ops/contract-validator.ts` allows only
+      `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-opus-4-8`,
+      `claude-opus-4-7`, `claude-haiku-4-5-20251001`. No current model passes
+      check A5.
+
+      - All 8 agents in `.claude/agents/` pin `claude-sonnet-5`; current Sonnet
+      is 5.6.
+
+      - `three-brain.md` and `dispatch.md` route all T1 planning to `sonnet`,
+      hard-code `sonnet` for every Claude implementation subagent, and say there
+      is no tier above Sonnet 5. Work that would have gone to Fable escalates to
+      Griff.
+
+      - No effort level is set for any Claude lane or agent.
+
+
+      ## Evidence (Anthropic, read 2026-12-23)
+
+      - Models overview: "start with Claude Opus 5.6 for most workloads. Use
+      Claude Fable 5.2 for demanding reasoning and long-horizon agentic work".
+      https://platform.claude.com/docs/en/models/overview
+
+      - Choosing the right model: Sonnet for "well-scoped coding"; Haiku for
+      high-volume work and "subagent tasks".
+      https://platform.claude.com/docs/en/about-claude/models/choosing-a-model
+
+      - Claude Code subagents: `model` accepts "`sonnet`, `opus`, `haiku`,
+      `fable`, a full model ID ... or `inherit`"; `effort` is a supported
+      frontmatter field; a per-invocation `model` takes precedence over the
+      file. https://code.claude.com/docs/en/sub-agents.md
+
+      - Claude Code model config: "Aliases update over time."
+      https://code.claude.com/docs/en/model-config.md
+
+
+      ## Routing
+
+      | Tier | Use | Model | Effort |
+
+      |---|---|---|---|
+
+      | Hardest | T1 planning on a hardest-problem lane | `fable` | high |
+
+      | Hardest | Recovery planning after a failed lane or a rejected plan |
+      `fable` | high |
+
+      | Hardest | `pr-risk-reviewer` on a hardest-problem lane | `fable` | high
+      |
+
+      | Substantial | T1 planning, standard scope | `opus` | high |
+
+      | Substantial | Implementation subagent for T1 and for T2 spanning several
+      files or packages | `opus` | high |
+
+      | Substantial | Critique of a Codex diff touching a Tier C path | `opus` |
+      high |
+
+      | Substantial | `pr-risk-reviewer` (other lanes), `proof-auditor`,
+      `db-proof-reviewer` | `opus` | high |
+
+      | Routine | Implementation subagent for clear-scope T2 and all T3 |
+      `sonnet` | medium |
+
+      | Routine | Critique of a Codex diff, standard T2 | `sonnet` | medium |
+
+      | Routine | `runtime-verifier`, `codex-return-reviewer`, `ci-triage`,
+      `lane-governor`, `lane-reconciler` | `sonnet` | medium |
+
+
+      Hardest-problem lane (any one, decided at three-brain routing, never after
+      a cheaper model has failed): novel architecture or a new bounded context;
+      constitutional or governance-rule scope; a change crossing more than one
+      app or package boundary with a shared contract; an ambiguous technical
+      boundary the packet could not resolve; recovery after a failed lane; Griff
+      names Fable.
+
+
+      Fable fallback: if Fable is unavailable within included usage, the lane
+      runs on `opus` at `xhigh` and records the substitution. Nothing in this
+      order enables paid overage.
+
+
+      ## Must not change
+
+      - Rule 9, Rules 1 and 2, the forbidden-tool list for governance agents,
+      `KNOWN_GOVERNANCE_AGENTS`.
+
+      - `scripts/ops/workflow-hardening.test.ts` (locked by WORK-2026122303).
+
+      - Codex policy, `model-routing.ts`, `codex-exec.ts` (WORK-2026122305).
+
+      - Runtime code, schema, workflows, merge gate, branch protection,
+      `~/.claude/agents/`.
+
+      - Recording `model_routing` for Claude lanes in the lane manifest
+      (separate order).
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122304.md
+
+      - scripts/ops/contract-validator.ts
+
+      - scripts/ops/contract-validator.test.ts
+
+      - .claude/agents/ci-triage.md
+
+      - .claude/agents/codex-return-reviewer.md
+
+      - .claude/agents/db-proof-reviewer.md
+
+      - .claude/agents/lane-governor.md
+
+      - .claude/agents/lane-reconciler.md
+
+      - .claude/agents/pr-risk-reviewer.md
+
+      - .claude/agents/proof-auditor.md
+
+      - .claude/agents/runtime-verifier.md
+
+      - .claude/commands/three-brain.md
+
+      - .claude/commands/dispatch.md
+
+      - docs/05_operations/OPERATING_MODEL_SONNET5.md
+
+      - docs/05_operations/agent-role-contracts.md
+
+      - docs/governance/AGENT_SKILL_CONTRACTS.md
+
+      - docs/06_status/proof/WORK-2026122304/**
+
+
+      ## Rollback
+
+      Revert the PR. There is no data, secret or deployment to restore.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122304.md
+    title: WORK-2026122304 — route Claude lanes by three model tiers and unpin stale
+      model IDs
+    description: >-
+      # WORK-2026122304 — route Claude lanes by three model tiers and unpin
+      stale model IDs
+
+
+      Tier: T2
+
+      Lane type: governance
+
+      Executor: claude
+
+
+      ## Authority
+
+      - Griff approved this packet for admission and implementation on
+      2026-12-23, in session, under existing repository controls and without
+      another design round. He set the direction the same day: "let Fable and
+      Astra handle the hardest problems, Opus and Sol drive substantial
+      implementation, and Sonnet and Luna handle high-volume routine work."
+
+      - Fable is authorized for the hardest problems within existing included
+      usage. No additional spending and no paid overage.
+
+      - Haiku stays available for very light scouting and classification. It is
+      not a routing tier.
+
+      - Rule 9 is preserved. A separate amendment will distinguish ordinary
+      technical ambiguity from owner-only decisions; this order does not make
+      that change.
+
+      - This is an operating-model change (agent routing) and lands in its own
+      PR. It supersedes the Fable removal in UTV2-1390 (#1135).
+
+      - Not covered: Rule 9, Rules 1 and 2, merge authority, the merge gate,
+      CODEOWNERS, branch protection, workflows, Codex model policy
+      (WORK-2026122305).
+
+
+      ## Why
+
+      - `VALID_MODELS` in `scripts/ops/contract-validator.ts` allows only
+      `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-opus-4-8`,
+      `claude-opus-4-7`, `claude-haiku-4-5-20251001`. No current model passes
+      check A5.
+
+      - All 8 agents in `.claude/agents/` pin `claude-sonnet-5`; current Sonnet
+      is 5.6.
+
+      - `three-brain.md` and `dispatch.md` route all T1 planning to `sonnet`,
+      hard-code `sonnet` for every Claude implementation subagent, and say there
+      is no tier above Sonnet 5. Work that would have gone to Fable escalates to
+      Griff.
+
+      - No effort level is set for any Claude lane or agent.
+
+
+      ## Evidence (Anthropic, read 2026-12-23)
+
+      - Models overview: "start with Claude Opus 5.6 for most workloads. Use
+      Claude Fable 5.2 for demanding reasoning and long-horizon agentic work".
+      https://platform.claude.com/docs/en/models/overview
+
+      - Choosing the right model: Sonnet for "well-scoped coding"; Haiku for
+      high-volume work and "subagent tasks".
+      https://platform.claude.com/docs/en/about-claude/models/choosing-a-model
+
+      - Claude Code subagents: `model` accepts "`sonnet`, `opus`, `haiku`,
+      `fable`, a full model ID ... or `inherit`"; `effort` is a supported
+      frontmatter field; a per-invocation `model` takes precedence over the
+      file. https://code.claude.com/docs/en/sub-agents.md
+
+      - Claude Code model config: "Aliases update over time."
+      https://code.claude.com/docs/en/model-config.md
+
+
+      ## Routing
+
+      | Tier | Use | Model | Effort |
+
+      |---|---|---|---|
+
+      | Hardest | T1 planning on a hardest-problem lane | `fable` | high |
+
+      | Hardest | Recovery planning after a failed lane or a rejected plan |
+      `fable` | high |
+
+      | Hardest | `pr-risk-reviewer` on a hardest-problem lane | `fable` | high
+      |
+
+      | Substantial | T1 planning, standard scope | `opus` | high |
+
+      | Substantial | Implementation subagent for T1 and for T2 spanning several
+      files or packages | `opus` | high |
+
+      | Substantial | Critique of a Codex diff touching a Tier C path | `opus` |
+      high |
+
+      | Substantial | `pr-risk-reviewer` (other lanes), `proof-auditor`,
+      `db-proof-reviewer` | `opus` | high |
+
+      | Routine | Implementation subagent for clear-scope T2 and all T3 |
+      `sonnet` | medium |
+
+      | Routine | Critique of a Codex diff, standard T2 | `sonnet` | medium |
+
+      | Routine | `runtime-verifier`, `codex-return-reviewer`, `ci-triage`,
+      `lane-governor`, `lane-reconciler` | `sonnet` | medium |
+
+
+      Hardest-problem lane (any one, decided at three-brain routing, never after
+      a cheaper model has failed): novel architecture or a new bounded context;
+      constitutional or governance-rule scope; a change crossing more than one
+      app or package boundary with a shared contract; an ambiguous technical
+      boundary the packet could not resolve; recovery after a failed lane; Griff
+      names Fable.
+
+
+      Fable fallback: if Fable is unavailable within included usage, the lane
+      runs on `opus` at `xhigh` and records the substitution. Nothing in this
+      order enables paid overage.
+
+
+      ## Acceptance Criteria
+
+      - AC1: `VALID_MODELS` accepts the aliases `fable`, `opus`, `sonnet`,
+      `haiku`. `inherit` and any unknown value fail A5. Existing pinned IDs stay
+      accepted so no fixture breaks.
+
+      - AC2: the validator accepts an optional `effort` field with values `low`,
+      `medium`, `high`, `xhigh`, `max`, and rejects anything else.
+
+      - AC3: `contract-validator.test.ts` covers each alias, `inherit`, a bad
+      `effort`, and a governance agent on `opus` that declares a forbidden tool
+      (still fails).
+
+      - AC4: all 8 files in `.claude/agents/` validate, carry the model and
+      effort in the routing table, and contain no version-pinned Claude ID.
+      `pr-risk-reviewer.md` declares `opus`.
+
+      - AC5: `three-brain.md` planning and critique tables match the routing
+      table, state the hardest-problem definition and the Fable fallback, return
+      the model tier in the routing decision, and no longer say there is no tier
+      above Sonnet 5.
+
+      - AC6: `dispatch.md` selects planning, implementation and critique models
+      by the same rule. The implementation `Agent` call no longer hard-codes
+      `model: "sonnet"`. On a hardest-problem lane the `pr-risk-reviewer` call
+      passes `model: "fable"`. The Outcome Contract footer and the PR body
+      record the model and effort actually used.
+
+      - AC7: the Codex profile table in `three-brain.md` names profiles only (no
+      concrete model IDs) and matches WORK-2026122305: `codex-astra-medium` for
+      hardest-problem lanes and for complex or systemic recovery,
+      `codex-astra-low` for bounded recovery, `codex-astra-high` only with
+      Griff's verified approval, `codex-sol-medium` and `codex-sol-high` for
+      substantial work, `codex-luna-medium` and `codex-luna-low` for routine
+      work. It no longer says `codex-astra-medium` is mechanically unavailable
+      and requires no cheaper profile to fail first.
+
+      - AC8: `OPERATING_MODEL_SONNET5.md` section 1 states this routing and that
+      it supersedes the UTV2-1390 removal, with this work order's id and date.
+      `docs/governance/AGENT_SKILL_CONTRACTS.md` and
+      `docs/05_operations/agent-role-contracts.md` list the same accepted values
+      as `VALID_MODELS`.
+
+      - AC9: the Rule 9 escalation list in `three-brain.md` is byte-identical
+      before and after. The proof records the before and after hash.
+
+      - AC10: `pnpm test:ops` and `pnpm verify` pass, and every existing
+      assertion in `scripts/ops/workflow-hardening.test.ts` about `dispatch.md`
+      still passes without editing that test.
+
+      - AC11: the proof records, for this lane itself, the model and effort of
+      the implementation agent and of the independent reviewer, and that the
+      reviewer is not the agent that implemented the change.
+
+
+      ## Must not change
+
+      - Rule 9, Rules 1 and 2, the forbidden-tool list for governance agents,
+      `KNOWN_GOVERNANCE_AGENTS`.
+
+      - `scripts/ops/workflow-hardening.test.ts` (locked by WORK-2026122303).
+
+      - Codex policy, `model-routing.ts`, `codex-exec.ts` (WORK-2026122305).
+
+      - Runtime code, schema, workflows, merge gate, branch protection,
+      `~/.claude/agents/`.
+
+      - Recording `model_routing` for Claude lanes in the lane manifest
+      (separate order).
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122304.md
+
+      - scripts/ops/contract-validator.ts
+
+      - scripts/ops/contract-validator.test.ts
+
+      - .claude/agents/ci-triage.md
+
+      - .claude/agents/codex-return-reviewer.md
+
+      - .claude/agents/db-proof-reviewer.md
+
+      - .claude/agents/lane-governor.md
+
+      - .claude/agents/lane-reconciler.md
+
+      - .claude/agents/pr-risk-reviewer.md
+
+      - .claude/agents/proof-auditor.md
+
+      - .claude/agents/runtime-verifier.md
+
+      - .claude/commands/three-brain.md
+
+      - .claude/commands/dispatch.md
+
+      - docs/05_operations/OPERATING_MODEL_SONNET5.md
+
+      - docs/05_operations/agent-role-contracts.md
+
+      - docs/governance/AGENT_SKILL_CONTRACTS.md
+
+      - docs/06_status/proof/WORK-2026122304/**
+
+
+      ## Rollback
+
+      Revert the PR. There is no data, secret or deployment to restore.
+    captured_at: 2026-12-24T03:09:02.556Z
+    description_sha256: 98680ef8813e49faf8af2ce5fcdcfa189f33d3e0a27df013b62bd0b3d7942cbd
+  contract_hash: 97a1ec41b3ad56c5c6e6bc96d82ea16bac1cb00f8c1491180fd0ba2bf1ec70fa

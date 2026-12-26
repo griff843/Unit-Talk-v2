@@ -24,16 +24,23 @@ Every agent file in `.claude/agents/` must have YAML frontmatter with all of the
 interface AgentContract {
   name: string;         // kebab-case; must exactly match the filename (without .md)
   description: string;  // non-empty; used for routing and selection decisions
-  model: ClaudeModel;   // one of the valid Claude model IDs
+  model: ClaudeModel;   // an alias (preferred) or an accepted pinned model ID
+  effort?: AgentEffort; // optional reasoning effort
   tools: string[];      // non-empty array of allowed tool names
 }
 
 type ClaudeModel =
+  | 'fable'
+  | 'opus'
+  | 'sonnet'
+  | 'haiku'
   | 'claude-sonnet-5'
   | 'claude-sonnet-4-6'
   | 'claude-opus-4-8'
   | 'claude-opus-4-7'
   | 'claude-haiku-4-5-20251001';
+
+type AgentEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 ```
 
 ### Agent validation rules
@@ -44,9 +51,11 @@ type ClaudeModel =
 | A2 | `name` does not match the filename (without `.md`) |
 | A3 | `description` is missing or empty |
 | A4 | `model` field is missing |
-| A5 | `model` is not a recognized Claude model ID |
+| A5 | `model` is not one of the `ClaudeModel` values above (`inherit` is not accepted) |
 | A6 | `tools` is missing or an empty array |
 | A7 | A governance agent uses a mutating tool (Edit, Write, Agent) |
+| A8 | `effort` is present but is not one of the `AgentEffort` values above |
+| A9 | `model` or `effort` is declared more than once |
 
 ### Authority boundary
 
