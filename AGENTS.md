@@ -1,30 +1,17 @@
 # AGENTS.md — Unit Talk V2
 
-This is the compact, always-loaded instruction set. Load deeper context only when the task requires
-it. The assigned work packet remains the bounded implementation authority.
-
 ## Start with current state
 
-Run `pnpm ops:brief -- --static` at session start and after context loss. Use full `pnpm ops:brief`
-only for work that needs tracker, PR, runtime, database, or production truth.
+Stay inside the assigned packet. Run `pnpm ops:brief -- --static` at session start and after context loss. Use full `pnpm ops:brief` only for live PR, tracker, runtime, database or production state.
 
-Read mission documents progressively:
+For product, mission, readiness or governance decisions, read `docs/mission/intent.md` and `docs/mission/spec.md`. Never change the mission or its intent file. Read only relevant sections of Claude-owned `docs/mission/plan.md` when the packet or brief depends on them. Edit the plan only by explicit assignment.
 
-- Read `docs/mission/intent.md` and `docs/mission/spec.md` for product behavior, mission, readiness,
-  governance, or operating-model decisions.
-- Read relevant sections of `docs/mission/plan.md` only when the work packet or brief identifies a
-  current-plan dependency. Claude owns this file; Codex does not edit it unless explicitly assigned.
-- Never modify `docs/mission/intent.md` or redefine the mission.
+For behavior changes, including backend changes, compare the relevant product intent and indexed contracts with actual code. Canonical contracts control. Report conflicts. Verify deployment and outcomes separately from merged code.
 
-For product-behavior changes, including backend behavior that changes what a product can do or
-record, read the product intent and the contracts it indexes:
-
-- Smart Form: `docs/03_product/smart-form/intent.md` and its indexed submission, sportsbook,
-  live-offer, confidence, runtime-mode, and delivery-kill-switch contracts.
-- Command Center: `apps/command-center/CLAUDE.md` and the canonical Command Center contract.
-- Pipeline/grading/settlement/CLV: the applicable automated-grading and closing-line contracts.
-
-Canonical contracts win over intent documents. Report disagreement; do not silently choose.
+- Smart Form uses `docs/03_product/smart-form/intent.md` and its indexed contracts.
+- Command Center uses `apps/command-center/CLAUDE.md` and the canonical Command Center contract.
+- Pipeline, grading, settlement and CLV use the automated grading and closing-line contracts.
+- Recaps use `docs/05_operations/RECAP_CONTRACT.md` for schedules and reporting windows.
 
 ## Workspace and execution
 
@@ -32,10 +19,9 @@ Canonical contracts win over intent documents. Report disagreement; do not silen
   V2 re-ratification.
 - The main checkout is control/merge only. Execute implementation in the worktree created or resumed
   by `pnpm ops:lane-start`; never branch-switch the main checkout for lane work.
-- Concurrency authority is `docs/governance/CONCURRENCY_CONFIG.json`; never hard-code or infer caps.
-  Runtime, migration, modeling, and data-canonical work classes are singletons.
+- Read active limits, singleton types and exclusions from `docs/governance/CONCURRENCY_CONFIG.json`. Never infer or hard-code them.
 - Merge, branch refresh, tracker completion, and lane closeout remain serialized by the merge mutex.
-- Prefer OpenAI developer-docs MCP for OpenAI APIs/Codex and Linear MCP for Linear workflows; use repo
+- Prefer OpenAI developer-docs MCP for OpenAI APIs/Codex and Linear MCP for legacy tracker issues; use repo
   CLI fallbacks only when MCP is unavailable.
 
 ## Package and test rules
