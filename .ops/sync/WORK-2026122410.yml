@@ -1,0 +1,172 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122410
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122410
+  objective: WORK-2026122410 - Team search reads every page
+  acceptance_criteria:
+    - "AC1: `canonical-reference-schema.test.ts` passes. With the read cut to
+      one page, the new test fails."
+    - "AC2: the fallback-event-gate live suite, with its new paging test, passes
+      on both disposable CI databases. The new test fails on the unpaged read."
+    - "AC3: `pnpm verify` passes in CI."
+    - "AC4, after merge: the staging proof's test 14 passes on main."
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122410 - Team search reads every page
+
+      Tier: T1
+
+      Lane type: runtime
+
+      Executor: claude
+
+      Proposed branch: claude/work-2026122410-team-search-reads-every-page
+
+
+      ## Authority
+
+      - Griff, 2026-12-24 22:12Z: the Unit Talk unblock bundle (draft PR,
+      admission; no merge).
+
+      - Griff, 2026-12-25 18:48Z: start it right after #2036, with
+      `--singleton-approved`, without waiting for #2014. Merge and deploy are
+      not covered.
+
+      - T1 because `packages/db/src/runtime-repositories.ts` is on the Tier C
+      path list.
+
+
+      ## Problem
+
+      Main CI's "Writable DB proof (staging only)" has failed test 14 of the
+      fallback-event-gate live suite since b076a33a4 (Dec 22): `participant <id>
+      is not canonical for sport NBA`.
+      `DatabaseReferenceDataRepository.searchTeams` reads all of a sport's teams
+      in one request. PostgREST returns at most 1,000 rows, and shared staging
+      holds more than 1,000 NBA team rows, so a new fixture team can be left
+      out.
+
+
+      ## Change
+
+      - `searchTeams` reads every page, ordered by id, before it matches.
+
+      - The unit test's fake builder supports `range`, and a new unit test finds
+      a team at row 1,200.
+
+      - A new live test finds a team stored past the first 1,000 on a real
+      database.
+
+
+      ## Not in scope
+
+      Removing the leftover staging teams, any other unpaged read, migrations,
+      production.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122410.md
+
+      - packages/db/src/runtime-repositories.ts
+
+      - packages/db/src/canonical-reference-schema.test.ts
+
+      - apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122410.md
+    title: WORK-2026122410 - Team search reads every page
+    description: >-
+      # WORK-2026122410 - Team search reads every page
+
+
+      Tier: T1
+
+      Lane type: runtime
+
+      Executor: claude
+
+      Proposed branch: claude/work-2026122410-team-search-reads-every-page
+
+
+      ## Authority
+
+      - Griff, 2026-12-24 22:12Z: the Unit Talk unblock bundle (draft PR,
+      admission; no merge).
+
+      - Griff, 2026-12-25 18:48Z: start it right after #2036, with
+      `--singleton-approved`, without waiting for #2014. Merge and deploy are
+      not covered.
+
+      - T1 because `packages/db/src/runtime-repositories.ts` is on the Tier C
+      path list.
+
+
+      ## Problem
+
+      Main CI's "Writable DB proof (staging only)" has failed test 14 of the
+      fallback-event-gate live suite since b076a33a4 (Dec 22): `participant <id>
+      is not canonical for sport NBA`.
+      `DatabaseReferenceDataRepository.searchTeams` reads all of a sport's teams
+      in one request. PostgREST returns at most 1,000 rows, and shared staging
+      holds more than 1,000 NBA team rows, so a new fixture team can be left
+      out.
+
+
+      ## Change
+
+      - `searchTeams` reads every page, ordered by id, before it matches.
+
+      - The unit test's fake builder supports `range`, and a new unit test finds
+      a team at row 1,200.
+
+      - A new live test finds a team stored past the first 1,000 on a real
+      database.
+
+
+      ## Acceptance Criteria
+
+      - AC1: `canonical-reference-schema.test.ts` passes. With the read cut to
+      one page, the new test fails.
+
+      - AC2: the fallback-event-gate live suite, with its new paging test,
+      passes on both disposable CI databases. The new test fails on the unpaged
+      read.
+
+      - AC3: `pnpm verify` passes in CI.
+
+      - AC4, after merge: the staging proof's test 14 passes on main.
+
+
+      ## Not in scope
+
+      Removing the leftover staging teams, any other unpaged read, migrations,
+      production.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122410.md
+
+      - packages/db/src/runtime-repositories.ts
+
+      - packages/db/src/canonical-reference-schema.test.ts
+
+      - apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
+    captured_at: 2026-12-25T20:35:06.235Z
+    description_sha256: ec5d1010070b13c235998f81a74ac7c2bad330ef2c2e65f90af3e253ee750130
+  contract_hash: 8f844e29b9fee8725c1538ae5aff5c8bdae93274ddd46abeec43aae0eacb8eec

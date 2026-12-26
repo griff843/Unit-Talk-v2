@@ -458,6 +458,9 @@ async function resolvePickForeignKeys(
   };
 }
 
+/** Rows asked for per page when reading teams. The server may return fewer. */
+const TEAM_PAGE_SIZE = 1000;
+
 export class InMemorySubmissionRepository implements SubmissionRepository {
   private readonly submissions = new Map<string, SubmissionRecord>();
   private readonly submissionEvents: SubmissionEventRecord[] = [];
@@ -7644,7 +7647,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       comboStatTypesRes,
       sportsbooksRes,
       cappersRes,
-      teamsRes,
+      teams,
     ] = await Promise.all([
       this.client
         .from('sports')
@@ -7673,10 +7676,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         .eq('active', true)
         .order('sort_order'),
       this.client.from('cappers').select('*').eq('active', true),
-      this.client
-        .from('participants')
-        .select('external_id,display_name,sport')
-        .eq('participant_type', 'team'),
+      this.readAllTeams('load teams'),
     ]);
 
     if (sportsRes.error)
@@ -7699,8 +7699,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       );
     if (cappersRes.error)
       throw new Error(`Failed to load cappers: ${cappersRes.error.message}`);
-    if (teamsRes.error)
-      throw new Error(`Failed to load teams: ${teamsRes.error.message}`);
 
     const sports = (sportsRes.data ?? []).map((sport) => {
       const fallbackSport = V1_REFERENCE_DATA.sports.find(
@@ -7726,9 +7724,9 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
             ...(fallbackSport?.statTypes ?? []),
           ]),
         ),
-        teams: (teamsRes.data ?? [])
+        teams: teams
           .filter((t) => t.sport === sport.id)
-          .map((t) => t.display_name as string),
+          .map((t) => t.display_name),
       };
     });
 
@@ -7756,6 +7754,31 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     ];
 
     return { sports, sportsbooks, ticketTypes, cappers };
+  }
+
+  /**
+   * Every team row, of one sport or of all. PostgREST caps one response at max_rows,
+   * so a single read silently drops teams. Each page starts after the last id read,
+   * so a team added or removed between pages cannot shift another out of the result.
+   * Only an empty page ends it: a short one may just mean a lower cap than ours.
+   */
+  private async readAllTeams(action: string, sportId?: string) {
+    const teams: Array<{ id: string; display_name: string; external_id: string | null; sport: string | null; metadata: unknown }> = [];
+    for (;;) {
+      let query = this.client
+        .from('participants')
+        .select('id,display_name,external_id,sport,metadata')
+        .eq('participant_type', 'team');
+      if (sportId !== undefined) query = query.eq('sport', sportId);
+      const last = teams.at(-1);
+      if (last) query = query.gt('id', last.id);
+      const { data, error } = await query.order('id', { ascending: true }).range(0, TEAM_PAGE_SIZE - 1);
+      if (error) throw new Error(`Failed to ${action}: ${error.message}`);
+      const first = data?.[0];
+      if (!first) return teams;
+      if (last && first.id <= last.id) throw new Error(`Failed to ${action}: the next page did not move past team ${last.id}`);
+      teams.push(...data);
+    }
   }
 
   private fromUntyped(table: string) {
@@ -8065,13 +8088,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     //      "milwaukee" or "mil", which is exactly the search an operator types.
     // Matching in process also keeps the operator's query out of PostgREST's filter
     // grammar entirely, so widening the match widens no injection surface.
-    const { data, error } = await this.client
-      .from('participants')
-      .select('id,display_name,external_id,metadata')
-      .eq('participant_type', 'team')
-      .eq('sport', sportId);
-
-    if (error) throw new Error(`Failed to search teams: ${error.message}`);
+    const data = await this.readAllTeams('search teams', sportId);
 
     // An EMPTY query means "what is available?", not "nothing matches".
     // `handleGetReferenceDataAvailability` (apps/api/src/handlers/reference-data.ts:32)
