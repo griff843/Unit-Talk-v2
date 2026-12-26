@@ -31,6 +31,20 @@ export const RETENTION_DSN_KEYS = {
 } as const;
 
 export type RetentionMode = keyof typeof RETENTION_DSN_KEYS;
+
+/**
+ * Whole-day price removal (WORK-2026122521). Each step runs with its phase's own DSN.
+ * `prove-day` restores the archived day into a scratch table and compares it in full;
+ * `execute-day` refuses without that.
+ */
+export const DAY_MODES = {
+  'plan-day': 'plan',
+  'prove-day': 'recover',
+  'execute-day': 'execute',
+  'restore-day': 'recover',
+} as const satisfies Record<string, RetentionMode>;
+
+export type DayMode = keyof typeof DAY_MODES;
 export type RetentionSource =
   | 'provider_offer_history'
   | 'raw_payloads'
@@ -43,6 +57,8 @@ export interface ArchiveEvidence {
   objectSha256: string;
   evidenceCheckedAt: string;
   rows?: Array<Record<string, unknown>>;
+  /** Column names of the CSV written for `csvPath`, in file order. */
+  csvColumns?: string[];
 }
 
 export interface RetentionDb {
@@ -156,6 +172,8 @@ export async function verifyRetentionEvidence(input: {
   date: string;
   now?: Date;
   includeRows?: boolean;
+  /** Also write every row to this file as CSV, once the archive has been checked. */
+  csvPath?: string;
 }): Promise<ArchiveEvidence> {
   const date = requireDate(input.date);
   const now = input.now ?? new Date();
@@ -244,6 +262,18 @@ export async function verifyRetentionEvidence(input: {
         `recovery payload is outside the 10000-row bound or incomplete: expected=${count} read=${rows.length}`,
       );
     }
+    let csvColumns: string[] | undefined;
+    if (input.csvPath) {
+      // Timestamps leave as UTC text with microseconds, whatever the machine's zone.
+      await duck.run(`SET TimeZone = 'UTC'`);
+      const described = await duck.all(
+        `DESCRIBE SELECT * FROM read_parquet(${quote(parquetPath)})`,
+      );
+      csvColumns = described.map((row) => String(row.column_name));
+      await duck.run(
+        `COPY (SELECT * FROM read_parquet(${quote(parquetPath)})) TO ${quote(input.csvPath)} (FORMAT CSV, HEADER false, NULLSTR '\\N')`,
+      );
+    }
     return {
       manifest,
       manifestSha256: crypto
@@ -253,6 +283,7 @@ export async function verifyRetentionEvidence(input: {
       objectSha256,
       evidenceCheckedAt: now.toISOString(),
       rows,
+      csvColumns,
     };
   } finally {
     await duck.close();
@@ -354,6 +385,9 @@ function postgresEnvironment(dsn: string): NodeJS.ProcessEnv {
   };
 }
 
+/** Linux's limit for one argument is 131,072 bytes, name and terminator included. */
+const MAX_PSQL_ARGUMENT_BYTES = 100_000;
+
 export async function runPsqlScript(
   dsn: string,
   sql: string,
@@ -362,11 +396,21 @@ export async function runPsqlScript(
 ): Promise<string> {
   assertPostgresConnectionAllowed(dsn, purpose);
   const args = ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1'];
+  let script = sql;
   for (const [key, value] of Object.entries(variables)) {
     if (!/^[a-z][a-z0-9_]*$/.test(key)) {
       throw new Error(`unsafe psql variable name: ${key}`);
     }
-    args.push('-v', `${key}=${value}`);
+    if (Buffer.byteLength(value) < MAX_PSQL_ARGUMENT_BYTES) {
+      args.push('-v', `${key}=${value}`);
+    } else {
+      // Linux refuses one argument over 128 KB, so a large value goes in the script itself.
+      // The quoting matches psql's own `:'name'` for standard_conforming_strings = on.
+      const literal = value.includes('\\')
+        ? ` E'${value.replaceAll('\\', '\\\\').replaceAll("'", "''")}'`
+        : `'${value.replaceAll("'", "''")}'`;
+      script = script.replaceAll(`:'${key}'`, () => literal);
+    }
   }
   return new Promise<string>((resolve, reject) => {
     const child = spawn('psql', args, {
@@ -391,8 +435,101 @@ export async function runPsqlScript(
           ),
         );
     });
-    child.stdin.end(sql);
+    child.stdin.end(script);
   });
+}
+
+/** Runs one step of a whole-day removal or restore. */
+export async function runDayStep(input: {
+  mode: DayMode;
+  store: ObjectStore;
+  dsn: string;
+  date: string;
+  requestedBy: string;
+  planId?: string;
+  idempotencyKey?: string;
+  now?: Date;
+}): Promise<Record<string, unknown>> {
+  const purpose = 'warehouse retention phase';
+  const call = async (sql: string, variables: Record<string, string>) =>
+    JSON.parse(await runPsqlScript(input.dsn, sql, variables, purpose)) as Record<string, unknown>;
+  const loads = input.mode === 'prove-day' || input.mode === 'restore-day';
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-talk-retention-day-'));
+  try {
+    const csvPath = path.join(workDir, 'day.csv');
+    const evidence = await verifyRetentionEvidence({
+      store: input.store,
+      source: 'provider_offer_history',
+      date: input.date,
+      now: input.now,
+      csvPath: loads ? csvPath : undefined,
+    });
+    const common = {
+      manifest_sha256: evidence.manifestSha256,
+      object_sha256: evidence.objectSha256,
+      checked_at: evidence.evidenceCheckedAt,
+      requested_by: input.requestedBy,
+    };
+    if (input.mode === 'plan-day') {
+      const { manifest } = evidence;
+      return call(
+        `select public.warehouse_retention_plan_day(
+          :'date'::date, :'manifest_id', :'manifest_key', :'manifest_sha256', :'row_count'::bigint,
+          :'verified_at'::timestamptz, :'checked_at'::timestamptz, :'object_sha256',
+          :'idempotency_key', :'requested_by')::text`,
+        {
+          ...common,
+          date: input.date,
+          manifest_id: manifest.manifest_id,
+          manifest_key: manifest.object.manifest_key,
+          row_count: String(manifest.source.row_count),
+          verified_at: required(manifest.verification.verified_at ?? undefined, 'manifest verified_at'),
+          idempotency_key: required(input.idempotencyKey, '--idempotency-key'),
+        },
+      );
+    }
+
+    const planId = requireUuid(required(input.planId, '--plan-id'), '--plan-id');
+    if (input.mode === 'execute-day') {
+      return call(
+        `select public.warehouse_retention_execute_day(
+          :'plan_id'::uuid, :'manifest_sha256', :'checked_at'::timestamptz, :'requested_by')::text`,
+        { ...common, plan_id: planId },
+      );
+    }
+
+    const load = await call(
+      `select public.warehouse_retention_open_load(:'plan_id'::uuid, :'manifest_sha256', :'object_sha256')::text`,
+      { ...common, plan_id: planId },
+    );
+    const table = String(load.table);
+    if (!/^warehouse_load\.plan_[0-9a-f]{32}$/.test(table)) {
+      throw new Error('the database returned an unexpected load table name');
+    }
+    if (load.purpose !== (input.mode === 'prove-day' ? 'proof' : 'restore')) {
+      throw new Error(
+        input.mode === 'prove-day'
+          ? 'this day was already removed; use restore-day to put it back'
+          : 'this day has not been removed, so there is nothing to restore',
+      );
+    }
+    const columns = (evidence.csvColumns ?? []).map((name) => {
+      if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error('the archive holds an unexpected column name');
+      return name;
+    });
+    await runPsqlScript(
+      input.dsn,
+      `\\copy ${table} (${columns.join(', ')}) from ${quote(csvPath)} with (format csv, null '\\N')\n`,
+      {},
+      purpose,
+    );
+    return await call(
+      `select public.warehouse_retention_close_load(:'plan_id'::uuid, :'checked_at'::timestamptz, :'requested_by')::text`,
+      { ...common, plan_id: planId },
+    );
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
 }
 
 function parseArgs(argv: string[]): Record<string, string> {
@@ -411,10 +548,30 @@ export async function runRetentionCli(
   argv = process.argv.slice(2),
   env = process.env,
 ): Promise<unknown> {
-  const mode = argv.shift() as RetentionMode | undefined;
-  if (!mode || !(mode in RETENTION_DSN_KEYS))
-    throw new Error('mode must be plan, execute, or recover');
+  const requested = argv.shift();
   const args = parseArgs(argv);
+  if (requested && Object.hasOwn(DAY_MODES, requested)) {
+    const dayMode = requested as DayMode;
+    const storeResolution = createResearchObjectStoreFromEnv(env);
+    if (!storeResolution.ok) throw new Error(storeResolution.message);
+    return runDayStep({
+      mode: dayMode,
+      store: storeResolution.store,
+      dsn: resolveRetentionDsn(DAY_MODES[dayMode], env),
+      date: requireDate(required(args.date, '--date')),
+      requestedBy: required(
+        args['requested-by'] ?? env.GITHUB_ACTOR ?? env.USER,
+        '--requested-by',
+      ),
+      planId: args['plan-id'],
+      idempotencyKey: args['idempotency-key'],
+    });
+  }
+  const mode = requested as RetentionMode | undefined;
+  if (!mode || !Object.hasOwn(RETENTION_DSN_KEYS, mode))
+    throw new Error(
+      `mode must be plan, execute, recover, ${Object.keys(DAY_MODES).join(', ')}`,
+    );
   const source = requireSource(required(args.source, '--source'));
   const date = requireDate(required(args.date, '--date'));
   const requestedBy = required(

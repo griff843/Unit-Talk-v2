@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { DEFAULT_RETENTION_POLICY } from './conveyor.js';
 import { buildManifest, serializeManifest } from './manifest.js';
 import { LocalObjectStore, sha256Hex } from './object-store.js';
 import {
@@ -176,4 +177,20 @@ test('missing or mutated archive evidence refuses before a database is opened', 
     }),
     /manifest is missing/,
   );
+});
+
+test('the archive and the removal gate agree on how many days stay hot', () => {
+  const directory = 'supabase/migrations';
+  const newest = fs
+    .readdirSync(directory)
+    .filter((name) => name.endsWith('.sql'))
+    .sort()
+    .map((name) => fs.readFileSync(path.join(directory, name), 'utf8'))
+    .filter((sql) => /create or replace function public\.warehouse_retention_source_config/i.test(sql))
+    .at(-1);
+  assert.ok(newest);
+  for (const entry of DEFAULT_RETENTION_POLICY) {
+    const configured = new RegExp(`'relation', '${entry.relation}'[^)]*'hot_days', (\\d+)`).exec(newest);
+    assert.equal(Number(configured?.[1]), entry.hotRetentionDays, entry.relation);
+  }
 });

@@ -14,6 +14,7 @@ import { openDuckDb } from './duckdb.js';
 import {
   CONVEYOR_HEARTBEAT_KEY,
   DEFAULT_RETENTION_POLICY,
+  DEFAULT_CATCH_UP_DAYS,
   planConveyorRun,
   readStaleness,
   runConveyor,
@@ -44,7 +45,9 @@ const USAGE = `unit-talk warehouse
 
   doctor    [--research]          Report configuration presence (never values)
   plan      [--policy <file>] [--today YYYY-MM-DD] [--window-date YYYY-MM-DD]
-  conveyor  [--policy <file>] [--today YYYY-MM-DD] [--window-date YYYY-MM-DD] [--dry-run]
+            [--catch-up-days N]
+  conveyor  [--policy <file>] [--today YYYY-MM-DD] [--window-date YYYY-MM-DD]
+            [--catch-up-days N] [--dry-run]
   backfill  --source ${Object.keys(BACKFILL_SOURCES).join('|')}
             --from YYYY-MM-DD --to YYYY-MM-DD [--max-windows N] [--today YYYY-MM-DD] [--dry-run]
   staleness [--max-age-hours N]   Read the conveyor heartbeat from the bucket
@@ -212,6 +215,7 @@ async function main(): Promise<number> {
         policy,
         today: args.flags.get('today') ?? new Date().toISOString().slice(0, 10),
         windowDate: args.flags.get('window-date'),
+        catchUpDays: Number(args.flags.get('catch-up-days') ?? DEFAULT_CATCH_UP_DAYS),
       });
       emit({ command: 'plan', ...plan });
       return 0;
@@ -223,6 +227,7 @@ async function main(): Promise<number> {
         policy,
         today: args.flags.get('today') ?? new Date().toISOString().slice(0, 10),
         windowDate: args.flags.get('window-date'),
+        catchUpDays: Number(args.flags.get('catch-up-days') ?? DEFAULT_CATCH_UP_DAYS),
       });
       if (args.bools.has('dry-run')) {
         emit({ command: 'conveyor', dry_run: true, ...plan });

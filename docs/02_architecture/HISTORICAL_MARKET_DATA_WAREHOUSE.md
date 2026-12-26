@@ -82,13 +82,13 @@ Risk trajectory: at peak-season ingest (~200 MB/day of offer history), offer his
 
 | Data | Hot retention | Cold retention |
 |---|---|---|
-| `provider_offer_history` partitions | **45 days** (covers CLV joins, recent-form models, monitor lookbacks) | Indefinite (Parquet) |
+| `provider_offer_history` partitions | **45 days**. 14 days is proposed in `WAREHOUSE_ARCHIVE_CONTRACT.md` §10 | Indefinite (Parquet) |
 | `raw_payloads` | 21 days | 1 year (Parquet), then delete |
 | `provider_offers_legacy_quarantine` | **Indefinite — PM prune hold (2026-09-24)**; archived once | Indefinite |
 | `system_runs` | 90 days | 1 year (Parquet) |
 | All settlement / promotion / audit / cert tables | Indefinite hot | n/a (revisit at 1 GB each) |
 
-The 45-day offer-history window is deliberately conservative: the longest current consumer lookback observed is the UTV2-1042 data-gate monitor (post-cutover window, ~30 days max so far). Shrink later, never before consumers are inventoried (§8).
+The 45-day offer-history window is deliberately conservative: the longest current consumer lookback observed is the UTV2-1042 data-gate monitor (post-cutover window, ~30 days max so far). Shrink later, never before consumers are inventoried (§8). That inventory, and the measured sizes that rule 45 days out, are in `WAREHOUSE_ARCHIVE_CONTRACT.md` §10.
 
 ## 5. Export pipeline
 
