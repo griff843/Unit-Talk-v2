@@ -67,6 +67,10 @@ Cancellation-recovery drill (job 160828858311):                          success
 Upgrade leg catches a breaking migration (mutation) (job 160828857850):  success
 ```
 
+### Side effect to review
+
+More picks will get a closing-line value, and that value feeds a capper's trust score. `computeClvTrustAdjustment` in `apps/api/src/clv-feedback.ts` averages a capper's automatically graded picks from the last 30 days. With at least 10 values it adds or removes 5 or 10 points when a later pick is evaluated. Moneyline and spread picks now count towards those 10. The formula and thresholds are unchanged. This effect was read in the code, not measured.
+
 ### Known limits
 
 - Team totals and partial-game markets still get no closing-line value. They are out of scope.
