@@ -7,8 +7,9 @@
  * - Which price `findClosingLine` returns, including a tie, SGO's opening price and paging.
  * - Which row the closing marker marks, in both history tables.
  * - That grading saves evidence with both labels, and that the database enforces them (1528-AC11a).
+ * - WORK-2026122511: that moneyline and spread picks get their own team's close, graded or by hand.
  *
- * Offer rows are its own and are deleted. The two picks stay, like those of the other live
+ * Offer rows are its own and are deleted. The picks stay, like those of the other live
  * suites, because settlement records can't be deleted. They are Track Only, so nothing is delivered.
  */
 import assert from 'node:assert/strict';
@@ -29,8 +30,10 @@ import {
   type ClosingPriceRepository,
   type MarketUniverseUpsertInput,
 } from '@unit-talk/db';
+import { computeCLVOutcome } from './clv-service.js';
 import { runClosingLineRecovery, runClosingPriceRebuild } from './closing-line-recovery-service.js';
 import { submitPickController } from './controllers/submit-pick-controller.js';
+import { runGradingPass } from './grading-service.js';
 import { recordEvidenceSettlement } from './settlement-service.js';
 
 const run = process.env['CI_FIXTURE_RUN_ID'];
@@ -209,6 +212,109 @@ test('real database: grading saves one-sided and two-sided evidence, and no othe
       identity_key: event, devig_mode: 'proportional', captured_at: LAST,
     });
     assert.match(refused.error?.message ?? '', /pick_offer_snapshots_devig_mode_check/);
+  }
+});
+
+test('real database: a moneyline or spread is compared with its own team\'s close, graded or looked up by hand', options, async (t) => {
+  const { client, repositories } = await connect();
+  const external = `work2511-${run}-${randomUUID().slice(0, 8)}`;
+  // Its own game, teams, result and prices. Any catalog team could be another test's leftover.
+  const addTeam = (name: string) => repositories.participants.upsertByExternalId({
+    externalId: `${external}-${name}`, displayName: `Proof ${name} ${external}`, participantType: 'team', sport: 'NBA', league: 'NBA',
+    metadata: { proof_issue: 'WORK-2026122511' },
+  });
+  const home = await addTeam('Hosts');
+  const away = await addTeam('Visitors');
+  const startMs = Date.now() - 3 * 60 * 60 * 1000;
+  const startsAt = new Date(startMs).toISOString();
+  const closeAt = new Date(startMs - 5 * 60 * 1000).toISOString();
+  const eventName = `${away.display_name} @ ${home.display_name}`;
+  const event = await repositories.events.upsertByExternalId({
+    externalId: external, sportId: 'NBA', eventName, eventDate: new Date(startMs).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), status: 'completed',
+    metadata: {
+      starts_at: startsAt, proof_issue: 'WORK-2026122511',
+      providerKey: 'sgo', ingestionCycleRunId: external, ingestionSource: 'ingestor.cycle',
+    },
+  });
+  t.after(async () => {
+    const removed = [
+      await client.from('provider_offer_history').delete().eq('provider_event_id', external).gte('snapshot_at', closeAt).lte('snapshot_at', startsAt),
+      await client.from('provider_offer_current').delete().eq('provider_event_id', external),
+      await client.from('game_results').delete().eq('event_id', event.id),
+      await client.from('events').delete().eq('id', event.id),
+      await client.from('participants').delete().in('id', [home.id, away.id]),
+    ];
+    assert.deepEqual(removed.map((result) => result.error), [null, null, null, null, null]);
+  });
+  await repositories.eventParticipants.upsert({ eventId: event.id, participantId: home.id, role: 'home' });
+  await repositories.eventParticipants.upsert({ eventId: event.id, participantId: away.id, role: 'away' });
+
+  // As SGO's prices are saved: one row per game from the home team's side, home -3.5.
+  const price = (key: string, line: number | null, home: number, away: number) => ({
+    providerKey: 'sgo', providerEventId: external, providerMarketKey: key, providerParticipantId: null, sportKey: 'NBA',
+    line, overOdds: home, underOdds: away, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
+    snapshotAt: closeAt, bookmakerKey: 'pinnacle', idempotencyKey: `${external}:${key}:last-live`,
+  });
+  await repositories.providerOffers.upsertBatch([
+    price('points-all-game-ml', null, -160, 140),
+    price('points-all-game-sp', -3.5, -125, 105),
+  ]);
+  // The home team won by 7.
+  for (const [participantId, moneyline, margin] of [[home.id, 1, 7], [away.id, 0, -7]] as const) {
+    for (const [marketKey, actualValue] of [['game_moneyline_win', moneyline], ['game_spread_margin', margin]] as const) {
+      await repositories.gradeResults.insert({ eventId: event.id, participantId, marketKey, actualValue, source: 'sgo', sourcedAt: new Date().toISOString() });
+    }
+  }
+
+  const submit = async (team: typeof home, market: 'moneyline' | 'spread', odds: number, line?: number) => {
+    const response = await submitPickController({
+      source: 'api', market, selection: `${team.display_name}${line === undefined ? '' : ` ${line > 0 ? '+' : ''}${line}`}`,
+      ...(line === undefined ? {} : { line }), odds, stakeUnits: 1, confidence: 58, eventName,
+      metadata: {
+        distributionMode: 'track-only', proof_issue: 'WORK-2026122511', proof_note: external,
+        eventId: event.id, eventName, eventStartTime: startsAt, sport: 'NBA', teamId: team.id, team: team.display_name,
+      },
+    }, repositories);
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    const { pickId, outboxEnqueued } = (response.body as { data: { pickId: string; outboxEnqueued: boolean } }).data;
+    assert.equal(outboxEnqueued, false);
+    return pickId;
+  };
+  const graded = {
+    homeMoneyline: await submit(home, 'moneyline', -150),
+    awayMoneyline: await submit(away, 'moneyline', 150),
+    homeSpread: await submit(home, 'spread', -110, -3.5),
+    awaySpread: await submit(away, 'spread', -110, 3.5),
+    // The home team's stored line is -3.5, so an away pick at -3.5 is not at the close.
+    awayWrongSide: await submit(away, 'spread', 200, -3.5),
+  };
+
+  const pass = await runGradingPass(repositories, { restrictToPickIds: new Set(Object.values(graded)) });
+  assert.deepEqual([pass.graded, pass.errors], [5, 0], JSON.stringify(pass.details));
+
+  const settled = async (pickId: string) => {
+    const record = await repositories.settlements.findLatestForPick(pickId);
+    const payload = record?.payload as Record<string, unknown>;
+    const clv = payload['clv'] as Record<string, unknown> | null;
+    return [
+      record?.result, payload['clvStatus'], clv && Number(clv['closingOdds']),
+      clv && (clv['closingLine'] === null ? null : Number(clv['closingLine'])), clv && clv['beatsClosingLine'],
+    ];
+  };
+  assert.deepEqual(await settled(graded.homeMoneyline), ['win', 'computed', -160, null, true]);
+  assert.deepEqual(await settled(graded.awayMoneyline), ['loss', 'computed', 140, null, true]);
+  assert.deepEqual(await settled(graded.homeSpread), ['win', 'computed', -125, -3.5, true]);
+  assert.deepEqual(await settled(graded.awaySpread), ['loss', 'computed', 105, 3.5, false]);
+  assert.deepEqual(await settled(graded.awayWrongSide), ['loss', 'closing_line_moved', null, null, null]);
+
+  // A posted pick settled by hand finds its own game and side. A posted pick would be delivered,
+  // so this reads the same saved picks the way that settlement does, and writes nothing.
+  for (const [pickId, odds, line] of [
+    [graded.homeMoneyline, -160, null], [graded.awayMoneyline, 140, null], [graded.awaySpread, 105, 3.5],
+  ] as const) {
+    const pick = await repositories.picks.findPickById(pickId);
+    const { status, result } = await computeCLVOutcome(pick!, repositories);
+    assert.deepEqual([status, result?.closingOdds, result?.closingLine], ['computed', odds, line]);
   }
 });
 

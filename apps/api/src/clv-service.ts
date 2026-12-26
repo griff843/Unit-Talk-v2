@@ -17,7 +17,16 @@ import type {
   ProviderOfferRecord,
   ProviderOfferRepository,
 } from '@unit-talk/db';
-import { chooseEventForPick, comparePickDate, EVENT_ID_FROM_NAME } from './grading-service.js';
+import {
+  chooseEventForPick,
+  classifyMarketFamilyForGrading,
+  comparePickDate,
+  declaresPartialGameMoneyline,
+  EVENT_ID_FROM_NAME,
+  resolveGradingEvent,
+  resolvePickParticipantId,
+} from './grading-service.js';
+import { normalizePickMarketKey } from './pick-market-key.js';
 
 // ── Closing-Source Hierarchy — INIT-4.3.1 ─────────────────────────────────────
 // Version-controlled ranking of closing-source types. Lower rank = higher quality.
@@ -185,7 +194,7 @@ export interface CLVPreResolvedContext {
   /** The game's start. Null when neither the game nor the pick has one: then nothing is a trusted close. */
   eventStartTime: string | null;
   participantExternalId: string | null;
-  /** Optional: participant home/away role for moneyline CLV side selection. */
+  /** The picked team's home/away role. A moneyline or spread has no CLV without it. */
   participantSide?: 'home' | 'away' | null;
 }
 
@@ -200,7 +209,7 @@ interface PickEventContext {
   /** The game's start. Null when neither the game nor the pick has one: then nothing is a trusted close. */
   eventStartTime: string | null;
   participantExternalId: string | null;
-  /** home/away role for the resolved participant. Used for moneyline CLV side selection. */
+  /** The picked team's home/away role, for a moneyline or spread. */
   participantSide: 'home' | 'away' | null;
 }
 
@@ -251,6 +260,47 @@ const PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS = new Set([
   '1h_total_ou',
   '2h_total_ou',
 ]);
+
+/**
+ * SGO's names for the two full-game markets priced by team. Both are stored as one row per
+ * game, from the home team's side: the home price as `over_odds`, the away price as
+ * `under_odds`, and for a spread the home team's line. Other feeds store them differently, so
+ * these are never looked up under a pick's own market name.
+ */
+const TEAM_SIDED_CLOSING_KEYS = {
+  game_moneyline: 'points-all-game-ml',
+  game_spread: 'points-all-game-sp',
+} as const;
+
+type TeamSidedFamily = keyof typeof TEAM_SIDED_CLOSING_KEYS;
+
+/** The pick's family when it is a full-game moneyline or spread, as grading classifies it. */
+function teamSidedFamily(pick: PickRecord): TeamSidedFamily | null {
+  if (declaresPartialGameMoneyline(pick)) return null;
+  const { family } = classifyMarketFamilyForGrading(normalizePickMarketKey(pick.market));
+  return family === 'game_moneyline' || family === 'game_spread' ? family : null;
+}
+
+/**
+ * Whether the pick's own team is home or away in this game, or null. The team is the one
+ * grading settles the pick on. A team linked to both sides, or to neither, has no side.
+ */
+export async function resolvePickTeamSide(
+  pick: PickRecord,
+  eventId: string,
+  repositories: { participants: ParticipantRepository; eventParticipants: EventParticipantRepository },
+): Promise<'home' | 'away' | null> {
+  if (!teamSidedFamily(pick)) return null;
+  const teamId = await resolvePickParticipantId(pick, repositories, 'team');
+  if (!teamId) return null;
+  const roles = new Set(
+    (await repositories.eventParticipants.listByEvent(eventId))
+      .filter((link) => link.participant_id === teamId)
+      .map((link) => link.role),
+  );
+  const [role] = roles;
+  return roles.size === 1 && (role === 'home' || role === 'away') ? role : null;
+}
 
 function isEventScopedTotalPick(pick: PickRecord): boolean {
   const canonicalMarketKey = pick.market_type_id ?? pick.market;
@@ -305,12 +355,12 @@ export async function computeCLVOutcome(
     };
   }
 
-  const isMoneyline = pick.market === 'moneyline';
+  const teamFamily = teamSidedFamily(pick);
 
   // For O/U markets, infer side before event resolution (cheap check).
-  // For moneyline, defer side inference until after event context so we can
-  // use the participant's home/away role from event_participants.
-  if (!isMoneyline) {
+  // For a moneyline or spread, defer side inference until after event context so we can
+  // use the team's home/away role from event_participants.
+  if (!teamFamily) {
     const selectionSide = inferSelectionSide(pick.selection);
     if (!selectionSide) {
       return {
@@ -325,7 +375,7 @@ export async function computeCLVOutcome(
 
   // A pick linked to a market_universe row names its own market. The row's saved closing
   // values are not used: the price is looked up in history, like any other.
-  const linked = isMoneyline ? null : await resolveLinkedMarket(pick, repositories);
+  const linked = teamFamily ? null : await resolveLinkedMarket(pick, repositories);
   let found = linked ? await findClose(repositories.providerOffers, linked) : null;
 
   const eventContext: PickEventContext | null = options.preResolvedContext
@@ -346,12 +396,13 @@ export async function computeCLVOutcome(
   // provider-native market keys or legacy display strings.
   const canonicalMarketKey =
     CLOSING_PRICE_MARKET_KEYS[pick.market] ?? pick.market_type_id ?? pick.market;
-  const resolvedMarketKey =
-    (await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
-    (canonicalMarketKey === pick.market
-      ? null
-      : await repositories.providerOffers.resolveProviderMarketKey(pick.market, 'sgo')) ??
-    pick.market;
+  const resolvedMarketKey = teamFamily
+    ? TEAM_SIDED_CLOSING_KEYS[teamFamily]
+    : ((await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
+      (canonicalMarketKey === pick.market
+        ? null
+        : await repositories.providerOffers.resolveProviderMarketKey(pick.market, 'sgo')) ??
+      pick.market);
 
   // game_total_ou / 1h_total_ou / 2h_total_ou offers are event-scoped in provider_offers
   // (provider_participant_id = null), so never pass a participant ID for these markets —
@@ -363,9 +414,9 @@ export async function computeCLVOutcome(
     const own: ClosingMarket = {
       providerEventId: eventContext.providerEventId,
       providerMarketKey: resolvedMarketKey,
-      // Moneyline and event-level total markets are event-scoped — use null participant.
+      // Moneyline, spread and event-level total markets are event-scoped — use null participant.
       // Player-prop O/U markets are participant-scoped.
-      providerParticipantId: (isMoneyline || isParticipantForbiddenMarket) ? null : eventContext.participantExternalId,
+      providerParticipantId: (teamFamily || isParticipantForbiddenMarket) ? null : eventContext.participantExternalId,
       startsAt: eventContext.eventStartTime,
     };
     const ownFound = await findClose(repositories.providerOffers, own);
@@ -409,9 +460,9 @@ export async function computeCLVOutcome(
 
   // Resolve final selection side for odds column mapping:
   // - O/U picks: 'over' or 'under' from selection string (already validated above)
-  // - Moneyline: 'home' role → 'over' column, 'away' role → 'under' column
+  // - Moneyline and spread: 'home' role → 'over' column, 'away' role → 'under' column
   let resolvedSide: 'over' | 'under';
-  if (isMoneyline) {
+  if (teamFamily) {
     const participantSide = eventContext?.participantSide;
     if (!participantSide) {
       return {
@@ -426,6 +477,13 @@ export async function computeCLVOutcome(
   } else {
     resolvedSide = inferSelectionSide(pick.selection)!;
   }
+
+  // The close as the pick sees it. A spread is stored with the home team's line, so the away
+  // team's line is the opposite. The saved evidence below keeps the row as it was stored.
+  const pickSideClose: ClosingLineLike =
+    teamFamily === 'game_spread' && resolvedSide === 'under'
+      ? { ...closingLine, line: oppositeLine(readLine(closingLine.line)) }
+      : closingLine;
 
   const resolvedClosingLine: ResolvedClosingLine = {
     line: closingLine.line,
@@ -442,8 +500,8 @@ export async function computeCLVOutcome(
 
   // WORK-2026121563 rule 4: every market but moneyline is this pick's close only at the pick's
   // own line. Rule 5: no CLV is made in its place. Rule 6: the close and both lines are kept.
-  if (!isMoneyline) {
-    const lineComparison = { pickLine: readLine(pick.line), closingLine: readLine(closingLine.line) };
+  if (teamFamily !== 'game_moneyline') {
+    const lineComparison = { pickLine: readLine(pick.line), closingLine: readLine(pickSideClose.line) };
     const lineStatus = compareLines(lineComparison.pickLine, lineComparison.closingLine);
     if (lineStatus) {
       return {
@@ -459,7 +517,7 @@ export async function computeCLVOutcome(
     }
   }
 
-  const result = computeClvFromClosingLine(pick, closingLine, resolvedSide, sourceVerification);
+  const result = computeClvFromClosingLine(pick, pickSideClose, resolvedSide, sourceVerification);
   if (!result) {
     return {
       result: null,
@@ -478,9 +536,9 @@ export async function computeCLVOutcome(
     closingSourceVerification: sourceVerification,
     close,
     resolvedClosingLine,
-    ...(isMoneyline
+    ...(teamFamily === 'game_moneyline'
       ? {}
-      : { lineComparison: { pickLine: readLine(pick.line), closingLine: readLine(closingLine.line) } }),
+      : { lineComparison: { pickLine: readLine(pick.line), closingLine: readLine(pickSideClose.line) } }),
   };
 }
 
@@ -493,6 +551,11 @@ function readLine(value: unknown): number | null {
     return Number.isFinite(parsed) ? parsed : null;
   }
   return null;
+}
+
+/** The other team's line. `0 - x` rather than `-x`, so a pick'em stays 0 and not -0. */
+function oppositeLine(line: number | null): number | null {
+  return line === null ? null : 0 - line;
 }
 
 /** Null when the lines match, otherwise the status that says why there is no CLV. */
@@ -635,29 +698,8 @@ async function resolvePickEventContext(
     return resolveEventScopedTotalContext(pick, repositories.events);
   }
 
-  // Team moneyline picks carry metadata.teamId + metadata.eventId instead of
-  // participant_id or metadata.player. Resolve via event ID directly, bypassing
-  // the participant chain which only handles player names.
-  if (pick.market === 'moneyline') {
-    const metadata = asRecord(pick.metadata);
-    if (typeof metadata['eventId'] === 'string') {
-      const event = await findOwnEvent(pick, null, repositories.events);
-      if (event?.external_id) {
-        const teamId = typeof metadata['teamId'] === 'string' ? metadata['teamId'] : null;
-        const links = teamId
-          ? await repositories.eventParticipants.listByParticipant(teamId)
-          : [];
-        const link = links.find((l) => l.event_id === event.id);
-        const participantSide =
-          link?.role === 'home' || link?.role === 'away' ? link.role : null;
-        return {
-          providerEventId: event.external_id,
-          eventStartTime: readGameStart(event) ?? parseStartTime(readRetainedEventStartTime(metadata)),
-          participantExternalId: null,
-          participantSide,
-        };
-      }
-    }
+  if (teamSidedFamily(pick)) {
+    return resolveTeamSidedContext(pick, repositories);
   }
 
   // Resolve participant: use direct FK if set; otherwise fuzzy-match from metadata.player
@@ -696,6 +738,49 @@ async function resolvePickEventContext(
       parseStartTime(readRetainedEventStartTime(asRecord(pick.metadata))),
     participantExternalId: participant.external_id,
     participantSide,
+  };
+}
+
+/**
+ * The game and side of a full-game moneyline or spread, for a settlement made by hand. Grading's
+ * own rules choose the team and the game, so both kinds of settlement use the same close.
+ */
+async function resolveTeamSidedContext(
+  pick: PickRecord,
+  repositories: {
+    participants: ParticipantRepository;
+    events: EventRepository;
+    eventParticipants: EventParticipantRepository;
+  },
+): Promise<PickEventContext | null> {
+  const teamId = await resolvePickParticipantId(pick, repositories, 'team');
+  if (!teamId) {
+    return null;
+  }
+  const graded = await resolveGradingEvent(
+    pick,
+    teamId,
+    classifyMarketFamilyForGrading(normalizePickMarketKey(pick.market)),
+    repositories,
+  );
+  let event = graded.event;
+  if (graded.reason === 'event_match_ambiguous') {
+    // Two games that day: the pick's exact start time may still name one of them.
+    const links = await repositories.eventParticipants.listByParticipant(teamId);
+    event = chooseOwnEvent(
+      pick,
+      await repositories.events.listByIds(links.map((link) => link.event_id)),
+    );
+  }
+  if (!event?.external_id) {
+    return null;
+  }
+  return {
+    providerEventId: event.external_id,
+    eventStartTime:
+      readGameStart(event) ?? parseStartTime(readRetainedEventStartTime(asRecord(pick.metadata))),
+    participantExternalId: null,
+    participantSide: await resolvePickTeamSide(pick, event.id, repositories),
   };
 }
 
