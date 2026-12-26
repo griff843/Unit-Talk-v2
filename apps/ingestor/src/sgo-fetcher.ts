@@ -1363,6 +1363,16 @@ function extractTeams(value: unknown): SGOResolvedEvent['teams'] {
   };
 }
 
+/** Feed team ids that differ from our catalog's id for the same team. Exact ids only, never names. */
+const CATALOG_TEAM_ID_BY_FEED_ID: ReadonlyMap<string, string> = new Map([
+  ['LA_CLIPPERS_NBA', 'LOS_ANGELES_CLIPPERS_NBA'],
+]);
+
+function catalogTeamId(feedTeamId: string | null | undefined): string | null {
+  const id = feedTeamId?.trim();
+  return id ? (CATALOG_TEAM_ID_BY_FEED_ID.get(id) ?? id) : null;
+}
+
 function extractTeam(value: unknown): SGOResolvedTeam | null {
   if (!isRecord(value)) {
     return null;
@@ -1375,7 +1385,7 @@ function extractTeam(value: unknown): SGOResolvedTeam | null {
   }
 
   return {
-    teamId: firstString(value.teamID, value.teamId, value.id) ?? null,
+    teamId: catalogTeamId(firstString(value.teamID, value.teamId, value.id)),
     displayName,
     abbreviation: firstString(names.short) ?? null,
     city: firstString(names.location) ?? null,
@@ -1404,7 +1414,7 @@ function extractPlayers(value: unknown): SGOResolvedPlayer[] {
 
     players.push({
       playerId: resolvedPlayerId,
-      teamId: firstString(playerValue.teamID, playerValue.teamId) ?? null,
+      teamId: catalogTeamId(firstString(playerValue.teamID, playerValue.teamId)),
       displayName,
       firstName,
       lastName,
