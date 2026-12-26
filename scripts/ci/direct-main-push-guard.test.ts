@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
   classifyMainCommit,
   emergencyRecordReferencesSha,
@@ -221,8 +222,10 @@ test('classifyMainCommit: an unknown/null author login with no PR is unauthorize
 // action (docs/mission/intent.md, DB_MIGRATION_WORKFLOW.md, SUPABASE_BRANCH_COST_POLICY.md):
 // those operator-approval requirements remain binding and are verified independently of this file.
 //
-// `mcp__claude_ai_Supabase__execute_sql` is write-capable and is NOT restricted by these rules.
-// Closing that gap needs connector scoping (R2), not this change.
+// The Supabase connector reaches a session under several server names (claude.ai connector,
+// cloud/project server, a project `.mcp.json` server, and the desktop Code tab's connector id).
+// Every rule is pinned under each of them. `execute_sql` can write (DML/DDL), so it prompts;
+// a prompt is still not an authorization, and read-only isolation still needs connector scoping.
 type Permissions = { deny?: string[]; ask?: string[] };
 
 const settings = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '.claude/settings.json'), 'utf8')) as {
@@ -274,22 +277,27 @@ const MUST_STILL_RUN = [
   'supabase migration list --linked',
   'curl -s http://127.0.0.1:4000/health',
 ];
-const MUST_DENY_TOOLS = [
-  'mcp__claude_ai_Supabase__deploy_edge_function',
-  'mcp__claude_ai_Supabase__create_edge_function_secret',
-  'mcp__claude_ai_Supabase__create_branch',
-  'mcp__claude_ai_Supabase__merge_branch',
-  'mcp__claude_ai_Supabase__reset_branch',
-  'mcp__claude_ai_Supabase__create_project',
-  'mcp__claude_ai_Supabase__pause_project',
-  'mcp__claude_ai_Supabase__restore_project',
+const SUPABASE_CONNECTOR_PREFIXES = [
+  'mcp__claude_ai_Supabase__',
+  'mcp__Supabase__',
+  'mcp__supabase__',
+  'mcp__99309464-e562-4e4e-bc37-2c66d6fe05f1__',
 ];
-const MUST_ASK_TOOLS = ['mcp__claude_ai_Supabase__apply_migration', 'mcp__claude_ai_Supabase__delete_branch'];
-const MUST_STAY_AVAILABLE_READ_TOOLS = [
-  'mcp__claude_ai_Supabase__list_tables',
-  'mcp__claude_ai_Supabase__query_logs',
-];
-const WRITE_CAPABLE_TOOL_NOT_RESTRICTED = 'mcp__claude_ai_Supabase__execute_sql';
+const forEveryConnector = (tools: string[]) =>
+  SUPABASE_CONNECTOR_PREFIXES.flatMap((prefix) => tools.map((tool) => prefix + tool));
+const MUST_DENY_TOOLS = forEveryConnector([
+  'deploy_edge_function',
+  'create_edge_function_secret',
+  'create_branch',
+  'merge_branch',
+  'reset_branch',
+  'rebase_branch',
+  'create_project',
+  'pause_project',
+  'restore_project',
+]);
+const MUST_ASK_TOOLS = forEveryConnector(['execute_sql', 'apply_migration', 'delete_branch']);
+const MUST_STAY_AVAILABLE_READ_TOOLS = forEveryConnector(['list_tables', 'query_logs', 'list_migrations']);
 
 test('claude settings permissions: dangerous direct and wrapped commands are denied', () => {
   for (const command of MUST_DENY) {
@@ -320,14 +328,108 @@ test('claude settings permissions: listed Supabase MCP write tools are denied or
   }
 });
 
-// Documents a known limitation; asserts no read-only isolation. execute_sql can write (DML/DDL).
-test('claude settings permissions: execute_sql is write-capable and is not restricted by these rules (limitation, needs R2)', () => {
-  assert.ok(
-    !deny.includes(WRITE_CAPABLE_TOOL_NOT_RESTRICTED) && !ask.includes(WRITE_CAPABLE_TOOL_NOT_RESTRICTED),
-    'execute_sql is now restricted: update this test and the limitation text deliberately',
-  );
+// execute_sql can write (DML/DDL): it must prompt, but stay usable, under every connector name.
+test('claude settings permissions: execute_sql and apply_migration prompt and are not hard-denied under every connector name', () => {
+  for (const tool of forEveryConnector(['execute_sql', 'apply_migration'])) {
+    assert.ok(ask.includes(tool), `not ask-gated: ${tool}`);
+    assert.ok(!deny.includes(tool), `hard-denied, would block the operator-authorized flow: ${tool}`);
+  }
 });
 
 test('claude settings permissions: existing hooks are untouched by the permissions block', () => {
   assert.ok(settings.hooks, 'hooks block missing');
+});
+
+// ── MCP database-write guard hook (.claude/hooks/mcp-db-write-guard.mjs) ──
+// Connector-independent: the hook is run exactly as Claude Code runs it (hook JSON on
+// stdin, decision JSON on stdout) for every server name seen so far plus synthetic ones.
+const MCP_GUARD_HOOK = path.resolve(process.cwd(), '.claude/hooks/mcp-db-write-guard.mjs');
+const MCP_GUARD_COMMAND = 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/mcp-db-write-guard.mjs"';
+const OBSERVED_SERVER_SEGMENTS = [
+  'claude_ai_Supabase',
+  'Supabase',
+  'supabase',
+  '99309464-e562-4e4e-bc37-2c66d6fe05f1',
+];
+const SYNTHETIC_SERVER_SEGMENTS = [
+  '0f0e0d0c-1111-4222-8333-444455556666',
+  'plugin_acme_supabase',
+  'claude_ai_Supabase_2',
+  'my_server',
+  'db',
+];
+const GUARDED_FINAL_SEGMENTS = [
+  'execute_sql',
+  'apply_migration',
+  'delete_branch',
+  'reset_branch',
+  'merge_branch',
+  'rebase_branch',
+  'deploy_edge_function',
+  'create_edge_function_secret',
+  'pause_project',
+  'restore_project',
+];
+const UNGUARDED_FINAL_SEGMENTS = ['list_tables', 'query_logs', 'list_migrations', 'get_advisors', 'search_docs'];
+
+function runMcpGuard(stdin: string): { status: number | null; decision: string | null } {
+  const result = spawnSync(process.execPath, [MCP_GUARD_HOOK], { input: stdin, encoding: 'utf8' });
+  const out = result.stdout.trim();
+  const decision = out === '' ? null : (JSON.parse(out).hookSpecificOutput?.permissionDecision ?? null);
+  return { status: result.status, decision };
+}
+
+type HookEntry = { matcher?: string; hooks?: { type?: string; command?: string }[] };
+const preToolUse = ((settings.hooks as { PreToolUse?: HookEntry[] } | undefined)?.PreToolUse ?? []);
+const mcpGuardEntries = preToolUse.filter((entry) => entry.hooks?.some((hook) => hook.command === MCP_GUARD_COMMAND));
+
+test('mcp-db-write-guard: registered once under PreToolUse with a matcher that reaches every MCP server name', () => {
+  assert.equal(mcpGuardEntries.length, 1, 'mcp-db-write-guard must be registered exactly once');
+  // Claude Code evaluates a matcher containing regex characters as an unanchored regular expression.
+  const matcher = new RegExp(mcpGuardEntries[0].matcher ?? '^$', 'u');
+  for (const server of [...OBSERVED_SERVER_SEGMENTS, ...SYNTHETIC_SERVER_SEGMENTS]) {
+    for (const tool of GUARDED_FINAL_SEGMENTS) {
+      const name = `mcp__${server}__${tool}`;
+      assert.ok(matcher.test(name), `matcher does not reach ${name}`);
+    }
+  }
+});
+
+test('mcp-db-write-guard: asks for every guarded tool under observed and synthetic server names', () => {
+  for (const server of [...OBSERVED_SERVER_SEGMENTS, ...SYNTHETIC_SERVER_SEGMENTS]) {
+    for (const tool of GUARDED_FINAL_SEGMENTS) {
+      const name = `mcp__${server}__${tool}`;
+      const { status, decision } = runMcpGuard(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: name, tool_input: {} }));
+      assert.equal(status, 0, `hook exited ${status} for ${name}`);
+      assert.equal(decision, 'ask', `not ask-gated by the hook: ${name}`);
+    }
+  }
+});
+
+test('mcp-db-write-guard: case and separator variants of a guarded tool still ask', () => {
+  for (const name of ['mcp__x__executeSql', 'mcp__x__EXECUTE_SQL', 'mcp__x__execute-sql', 'mcp__x__ApplyMigration']) {
+    assert.equal(runMcpGuard(JSON.stringify({ tool_name: name })).decision, 'ask', `variant not ask-gated: ${name}`);
+  }
+});
+
+test('mcp-db-write-guard: read-only and non-MCP tools pass through without a decision', () => {
+  for (const server of [...OBSERVED_SERVER_SEGMENTS, ...SYNTHETIC_SERVER_SEGMENTS]) {
+    for (const tool of UNGUARDED_FINAL_SEGMENTS) {
+      const name = `mcp__${server}__${tool}`;
+      assert.deepEqual(runMcpGuard(JSON.stringify({ tool_name: name })), { status: 0, decision: null }, `wrongly gated: ${name}`);
+    }
+  }
+  for (const name of ['Bash', 'Read', 'execute_sql', 'mcp__execute_sql_server__list_tables']) {
+    assert.deepEqual(runMcpGuard(JSON.stringify({ tool_name: name })), { status: 0, decision: null }, `wrongly gated: ${name}`);
+  }
+});
+
+test('mcp-db-write-guard: fails closed (asks) on unparseable or empty hook input', () => {
+  assert.equal(runMcpGuard('not json').decision, 'ask');
+  assert.equal(runMcpGuard('').decision, 'ask');
+});
+
+test('mcp-db-write-guard: the hook never allows or denies; it only adds a prompt', () => {
+  const source = fs.readFileSync(MCP_GUARD_HOOK, 'utf8');
+  assert.doesNotMatch(source, /permissionDecision:\s*'(allow|deny)'/u);
 });
