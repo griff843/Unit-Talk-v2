@@ -611,7 +611,33 @@ test(
         price(spreadKey, -3.5, -110, -110, secondSnapshot),
         ...players.map((player) => price(playerKey, player.line, -115, -105, secondSnapshot, player.feedId)),
       ]);
+      // WORK-2026122507: a busy game. These prices share the players' snapshot and sort ahead
+      // of them, so both players' prices are past the first page.
+      const crowd = Array.from({ length: MULTI_PAGE_CURRENT_ROWS }, (_, i) =>
+        price(playerKey, 9.5, -110, -110, secondSnapshot, `${run}-crowd-${String(i).padStart(4, '0')}`));
+      for (let offset = 0; offset < crowd.length; offset += INSERT_CHUNK) {
+        await repositories.providerOffers.upsertBatch(crowd.slice(offset, offset + INSERT_CHUNK));
+      }
+      const firstPage = await client
+        .from('provider_offer_current')
+        .select('provider_participant_id, snapshot_at')
+        .eq('provider_event_id', externalId)
+        .not('provider_participant_id', 'is', null)
+        .order('identity_key', { ascending: true })
+        .limit(1000);
+      assert.equal(firstPage.error, null);
+      assert.ok((firstPage.data?.length ?? 0) > 0 && (firstPage.data?.length ?? 0) <= 1000);
+      assert.equal(new Set(firstPage.data?.map((row) => Date.parse(row.snapshot_at))).size, 1, 'the page is one snapshot');
+      const onFirstPage = new Set(firstPage.data?.map((row) => row.provider_participant_id));
+      for (const player of players) {
+        assert.equal(onFirstPage.has(player.feedId), false, `${player.displayName} must be past the first page`);
+      }
       const second = await browse();
+      assert.equal(second.offersState?.truncated, false);
+      assert.equal(
+        second.offers.filter((offer) => offer.providerParticipantId !== null).length,
+        MULTI_PAGE_CURRENT_ROWS + players.length,
+      );
       const recheck = quotes.recheckOffer(firstTotal, 'over', second.offers);
       assert.equal(recheck.kind, 'moved');
       assert.deepEqual([recheck.offer.line, recheck.offer.overOdds], [225.5, -105]);
@@ -735,7 +761,7 @@ test(
         assert.equal(outbox.data?.length, 0, 'a Track Only pick queues no delivery');
         proven.push({ pickId, market: pick.market, player: player?.displayName ?? null, ...expected, snapshotAt: stored.snapshotAt });
       }
-      t.diagnostic(JSON.stringify({ run, proven }));
+      t.diagnostic(JSON.stringify({ run, playerPrices: MULTI_PAGE_CURRENT_ROWS + players.length, proven }));
     } finally {
       // Picks stay, like every other live proof. Everything a capper could browse is removed.
       const cleanup = [
