@@ -1,0 +1,461 @@
+From 464e3105d60a12c0ba721a72dade98ec053cfc5f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 21:09:31 +0000
+Subject: [PATCH] fix(results): WORK-2026122613 record a score that goes back
+ to an earlier value
+
+The collector recorded only values that differ from the stored result, each once, so a
+return to an earlier score left no record and a pick a person had settled on the other
+score stayed wrong. Each report is now compared with the last one. A repeated value waits
+an hour, so a feed that keeps switching cannot flood the log.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF3a6zmH1RbNxFPeoKx
+---
+ .ops/work/WORK-2026122613.md               |  37 +++++
+ apps/ingestor/src/results-resolver.test.ts | 123 +++++++++++++-
+ apps/ingestor/src/results-resolver.ts      | 183 ++++++++++++++-------
+ 3 files changed, 286 insertions(+), 57 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122613.md
+
+diff --git a/.ops/work/WORK-2026122613.md b/.ops/work/WORK-2026122613.md
+new file mode 100644
+index 000000000..ae12df166
+--- /dev/null
++++ b/.ops/work/WORK-2026122613.md
+@@ -0,0 +1,37 @@
++# WORK-2026122613 - A score that goes back is recorded again
++
++Tier: T1
++Lane type: runtime (`apps/ingestor`)
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge, a deploy, results collection or a delivery.
++
++## Problem
++The collector records a changed score only when it differs from the stored result, and each value only once. So a score that goes back leaves no record. If 20 is stored, the feed reports 22, and a person corrects the pick to match 22, a return to 20 is never recorded. The pick then keeps a result the feed no longer supports, and the corrected-score hold (WORK-2026122611) has nothing to act on.
++
++## Acceptance Criteria
++- A reported value is compared with the last value the feed reported for that game, market and player or team, not with the stored one.
++- A score that goes back to the stored value, or to any value reported before, leaves one `results.score_changed` record.
++- A value never reported before is recorded at once. A repeated one waits until an hour after that result's last record, so a feed that keeps switching adds at most one record an hour per result. The wait delays a record and never loses it while the feed still reports the value.
++- Repeated polls of the same value add nothing, also after a restart.
++- Several values reported at once are one change, however they are ordered. When the feed then settles on one of them, that is a change too.
++- Another game, market, player or team is not affected.
++- The stored result is never changed, and no settlement is written.
++- With WORK-2026122611, a pick a person settled on the value that was left is in dispute again.
++
++## Not in scope
++- Turning on results collection, alerts, and Command Center.
++- Results the feed stops reporting. SGO's finished games are read for about 48 hours, so a later correction is not seen.
++
++## Notes for review
++- No migration and no change to the record's shape. `stored` and `reported` can now be equal in a record; that is the score going back.
++- It costs one read of the newest 1,000 change records per results cycle that has a stored result. Before, that read happened only when a value differed.
++- Past 1,000 records an old change may be recorded once more.
++
++## Order
++After the voids order, which edits the same file, and before results collection is turned on.
++
++## File scope
++- .ops/work/WORK-2026122613.md
++- apps/ingestor/src/results-resolver.ts
++- apps/ingestor/src/results-resolver.test.ts
+diff --git a/apps/ingestor/src/results-resolver.test.ts b/apps/ingestor/src/results-resolver.test.ts
+index de88bf98a..60409563d 100644
+--- a/apps/ingestor/src/results-resolver.test.ts
++++ b/apps/ingestor/src/results-resolver.test.ts
+@@ -1,5 +1,5 @@
+ import assert from 'node:assert/strict';
+-import test from 'node:test';
++import test, { mock, type TestContext } from 'node:test';
+ import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
+ import { mapSGOStatus } from './entity-resolver.js';
+ import {
+@@ -681,6 +681,127 @@ test('WORK-2026121512: a change is recorded once when its markets vary or the re
+   assert.equal(all.find((details) => details.changes.length === 6)!.heldBecause, null);
+ });
+ 
++/** The game total's reported values, oldest record first. */
++async function reportedTotals(changeRecords: () => Promise<{ details: unknown }[]>) {
++  return (await changeRecords()).reverse().map((run) =>
++    (run.details as { changes: { marketKey: string; reported: number }[] }).changes
++      .filter((change) => change.marketKey === 'game_total_ou')
++      .map((change) => change.reported),
++  );
++}
++
++/** A stored 213-point game, polled again at a minute counted from then. */
++async function pollableTotal(t: TestContext) {
++  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T04:00:00.000Z') });
++  t.after(() => mock.timers.reset());
++  const game = await storedGame();
++  const start = Date.now();
++  const poll = (minute: number, ...totals: number[]) => {
++    mock.timers.setTime(start + minute * 60_000);
++    return resolveAndInsertResults([finalResult(totals.map(totalScore))], game.repositories);
++  };
++  await poll(0, 213);
++  return { ...game, poll, totals: () => reportedTotals(game.changeRecords) };
++}
++
++test('WORK-2026122613: a score that goes back to the stored value is recorded once', async (t) => {
++  const { poll, totals, value } = await pollableTotal(t);
++  await poll(6, 213);
++  assert.deepEqual(await totals(), [], 'the stored value alone is not a change');
++  await poll(12, 216);
++  const back = await poll(80, 213);
++  assert.deepEqual([back.scoreChangeRecords, back.changedResults], [1, 0]);
++  await poll(86, 213);
++  await poll(500, 213);
++  assert.deepEqual(await totals(), [[216], [213]]);
++  assert.equal(await value('game_total_ou', null), 213, 'the stored result is kept');
++});
++
++test('WORK-2026122613: a value reported before is recorded again after another one', async (t) => {
++  const { poll, totals } = await pollableTotal(t);
++  await poll(6, 216);
++  await poll(12, 218);
++  await poll(18, 216);
++  assert.deepEqual(await totals(), [[216], [218]], 'a repeat waits an hour');
++  await poll(80, 216);
++  await poll(150, 216);
++  await poll(220, 213);
++  await poll(290, 216);
++  assert.deepEqual(await totals(), [[216], [218], [216], [213], [216]]);
++});
++
++test('WORK-2026122613: a feed that keeps switching adds at most one record an hour, and a new value none too late', async (t) => {
++  const { poll, totals } = await pollableTotal(t);
++  await poll(6, 216);
++  for (let minute = 12; minute <= 60; minute += 6) await poll(minute, minute % 12 ? 216 : 213);
++  assert.deepEqual(await totals(), [[216]]);
++  await poll(62, 220);
++  assert.deepEqual(await totals(), [[216], [220]], 'a value never seen is not held up');
++  await poll(121, 213);
++  assert.equal((await totals()).length, 2);
++  await poll(122, 213);
++  assert.deepEqual(await totals(), [[216], [220], [213]], 'the wait only delays it');
++});
++
++test('WORK-2026122613: two values reported at once are one change, and another game is not affected', async (t) => {
++  const { repositories, poll, totals } = await pollableTotal(t);
++  await poll(6, 213, 216);
++  await poll(80, 213, 216);
++  await poll(160, 216, 213);
++  assert.deepEqual(await totals(), [[213, 216]]);
++  await poll(230, 220);
++  await poll(300, 220);
++
++  const other = await repositories.events.upsertByExternalId({
++    externalId: 'GAME_2', sportId: 'NBA', eventName: 'Visitors vs. Hosts', eventDate: '2026-12-20',
++    status: 'completed', metadata: TEAM_IDS,
++  });
++  for (const role of ['home', 'away'] as const) {
++    await repositories.eventParticipants.upsert({ eventId: other.id, participantId: `team-${role}`, role });
++  }
++  const second = { ...finalResult([totalScore(213)]), providerEventId: 'GAME_2' };
++  await resolveAndInsertResults([second], repositories);
++  await resolveAndInsertResults([second], repositories);
++  assert.equal((await totals()).length, 2);
++});
++
++test('WORK-2026122613: a result another writer saved first is compared with its value', async () => {
++  const { repositories, event, changeRecords } = await storedGame();
++  repositories.gradeResults.insertMany = async () => [
++    { event_id: event.id, participant_id: null, market_key: 'game_total_ou', source: 'sgo', actual_value: 216 } as never,
++  ];
++  await resolveAndInsertResults([finalResult([totalScore(213)])], repositories);
++  assert.deepEqual(await reportedTotals(changeRecords), [[213]]);
++});
++
++test('WORK-2026122613: a feed that settles on one of two values is recorded', async (t) => {
++  for (const settled of [213, 216]) {
++    await t.test(`on ${settled}`, async (t) => {
++      const { poll, totals } = await pollableTotal(t);
++      await poll(6, 213, 216);
++      await poll(12, settled);
++      assert.deepEqual(await totals(), [[213, 216]], 'a repeated value waits an hour');
++      await poll(80, settled);
++      await poll(160, settled);
++      assert.deepEqual(await totals(), [[213, 216], [settled]]);
++      await poll(230, 213, 216);
++      await poll(300, 216, 213);
++      assert.deepEqual(await totals(), [[213, 216], [settled], [213, 216]]);
++    });
++  }
++});
++
++test('WORK-2026122613: without a run store only a real change warns', async () => {
++  const { repositories } = await storedGame();
++  const { runs: _runs, ...withoutRuns } = repositories;
++  const warnings: string[] = [];
++  const logger = { info() {}, warn: (message: string) => warnings.push(message) };
++  for (const total of [213, 213, 216]) {
++    await resolveAndInsertResults([finalResult([totalScore(total)])], withoutRuns, logger as never);
++  }
++  assert.equal(warnings.filter((line) => line.includes('no run store')).length, 1);
++});
++
+ test('WORK-2026121512: a result from another source is not reported as a changed score', async () => {
+   const { repositories, event, changeRecords } = await storedGame();
+   const otherSource = {
+diff --git a/apps/ingestor/src/results-resolver.ts b/apps/ingestor/src/results-resolver.ts
+index ca7d19395..57edcaf0b 100644
+--- a/apps/ingestor/src/results-resolver.ts
++++ b/apps/ingestor/src/results-resolver.ts
+@@ -64,6 +64,14 @@ export const RESULT_SCORE_CHANGED_RUN_TYPE = 'results.score_changed';
+ 
+ const SCORE_CHANGE_LOOKBACK_ROWS = 1000;
+ 
++/**
++ * How long a value the feed has already reported waits before it is recorded again, counted
++ * from the last record of that result (WORK-2026122613). A feed that keeps switching between
++ * two values then adds one record an hour, not one a poll. It is only delayed: a later poll
++ * still finds the difference. A value never seen before is recorded at once.
++ */
++export const REPEATED_VALUE_WAIT_MS = 60 * 60 * 1000;
++
+ export type FullGameTeamScores =
+   | { status: 'ok'; home: number; away: number }
+   /** A side has no score. */
+@@ -476,6 +484,7 @@ interface GamePlan {
+   results: PlannedResult[];
+   /** Rows that are not stored yet. */
+   missing: GradeResultInsertInput[];
++  /** What the feed reports for each stored result, also when it is the stored value. */
+   changes: ResultScoreChange[];
+   heldBecause: 'conflicting_scores' | 'possible_shootout' | null;
+   teamCheck: TeamCheck;
+@@ -604,50 +613,63 @@ export async function resolveAndInsertResults(
+   // resettles a pick. It leaves one record naming the game, for a person to act on.
+   // Each change is recorded once, however often it is polled. A record whose run never
+   // reached `succeeded` still counts: it already names the game.
+-  let knownScoreChanges: Set<string> | undefined;
++  // WORK-2026122613: a change is measured against what the feed last reported, not against
++  // the stored value. A score that goes back is a change too, and a person may have settled
++  // the pick on the value it left.
++  let lastReported: Map<string, LastReported> | undefined;
+   const recordScoreChange = async (
+     event: { id: string; event_name: string },
+     providerEventId: string,
+-    changes: ResultScoreChange[],
++    reported: ResultScoreChange[],
+     heldBecause: 'teams_not_confirmed' | 'conflicting_scores' | 'possible_shootout' | null,
+   ): Promise<boolean> => {
+     if (!repositories.runs) {
+-      logger?.warn?.(
+-        `[results-resolver] score changed for event ${providerEventId}, but no run store was supplied to record it`,
+-      );
++      if (reported.some(isDifferent)) {
++        logger?.warn?.(
++          `[results-resolver] score changed for event ${providerEventId}, but no run store was supplied to record it`,
++        );
++      }
+       return false;
+     }
+-    const ordered = [...changes].sort((left, right) =>
+-      `${left.marketKey}|${left.participantId ?? ''}`.localeCompare(
+-        `${right.marketKey}|${right.participantId ?? ''}`,
+-      ),
+-    );
+-    const keyOf = (change: ResultScoreChange) =>
+-      `${event.id}|${change.marketKey}|${change.participantId ?? ''}|${change.reported}`;
+-    if (!knownScoreChanges) {
+-      const runs = await repositories.runs.listByType(
++    lastReported ??= readLastReported(
++      await repositories.runs.listByType(
+         RESULT_SCORE_CHANGED_RUN_TYPE,
+         SCORE_CHANGE_LOOKBACK_ROWS,
++      ),
++    );
++    const known = lastReported;
++    const byResult = new Map<string, ResultScoreChange[]>();
++    for (const change of reported) {
++      const key = resultKey(event.id, change);
++      byResult.set(key, [...(byResult.get(key) ?? []), change]);
++    }
++    const unrecorded: ResultScoreChange[] = [];
++    for (const [key, values] of byResult) {
++      const last = known.get(key);
++      const stored = values[0]!.stored;
++      const current = last?.current ?? new Set([stored]);
++      const moved = values.filter((change) => !current.has(change.reported));
++      // Fewer values than before is a change too: the feed has settled on one of them.
++      if (moved.length === 0 && values.length === current.size) continue;
++      const seenBefore = moved.every(
++        (change) => change.reported === stored || last?.seen.has(change.reported),
+       );
+-      knownScoreChanges = new Set(
+-        runs
+-          .flatMap((run) => {
+-            const keys = (run.details as { changeKeys?: unknown } | null)?.changeKeys;
+-            return Array.isArray(keys) ? (keys as unknown[]) : [];
+-          })
+-          .filter((key): key is string => typeof key === 'string'),
+-      );
++      if (last && seenBefore && Date.now() - last.recordedAt < REPEATED_VALUE_WAIT_MS) continue;
++      unrecorded.push(...values);
+     }
+-    const known = knownScoreChanges;
+-    const unrecorded = ordered.filter((change) => !known.has(keyOf(change)));
+     if (unrecorded.length === 0) {
+       return false;
+     }
++    unrecorded.sort((left, right) =>
++      `${left.marketKey}|${left.participantId ?? ''}`.localeCompare(
++        `${right.marketKey}|${right.participantId ?? ''}`,
++      ),
++    );
+     const details = {
+       eventId: event.id,
+       providerEventId,
+       eventName: event.event_name,
+-      changeKeys: unrecorded.map(keyOf),
++      changeKeys: unrecorded.map((change) => `${resultKey(event.id, change)}|${change.reported}`),
+       changes: unrecorded,
+       // Set when the feed's own scores were in doubt, so the change may not be real.
+       heldBecause,
+@@ -658,8 +680,14 @@ export async function resolveAndInsertResults(
+       actor: 'results-resolver',
+       details,
+     });
++    const recordedAt = Date.now();
+     for (const change of unrecorded) {
+-      known.add(keyOf(change));
++      const key = resultKey(event.id, change);
++      known.set(key, {
++        recordedAt,
++        current: new Set(byResult.get(key)!.map((value) => value.reported)),
++        seen: new Set([...(known.get(key)?.seen ?? []), change.reported]),
++      });
+     }
+     await repositories.runs.completeRun({
+       runId: run.id,
+@@ -1093,18 +1121,17 @@ export async function resolveAndInsertResults(
+       }
+       summary.insertedResults += plan.results.filter(({ held }) => !held).length - refused;
+ 
+-      if (plan.changes.length > 0) {
+-        summary.changedResults += plan.changes.length;
+-        if (
+-          await recordScoreChange(
+-            event,
+-            eventResult.providerEventId,
+-            plan.changes,
+-            plan.teamCheck !== 'confirmed' ? 'teams_not_confirmed' : plan.heldBecause,
+-          )
+-        ) {
+-          summary.scoreChangeRecords += 1;
+-        }
++      summary.changedResults += plan.changes.filter(isDifferent).length;
++      if (
++        plan.changes.length > 0 &&
++        (await recordScoreChange(
++          event,
++          eventResult.providerEventId,
++          plan.changes,
++          plan.teamCheck !== 'confirmed' ? 'teams_not_confirmed' : plan.heldBecause,
++        ))
++      ) {
++        summary.scoreChangeRecords += 1;
+       }
+     } catch (error) {
+       summary.errors += 1;
+@@ -1152,31 +1179,75 @@ export async function resolveAndInsertResults(
+   return summary;
+ }
+ 
++/** What the feed last reported for one stored result, from the change records. */
++interface LastReported {
++  recordedAt: number;
++  /** Usually one value. More when the feed gave several at once. */
++  current: Set<number>;
++  /** Every value on record. */
++  seen: Set<number>;
++}
++
++const isDifferent = (change: ResultScoreChange) => change.reported !== change.stored;
++
++const resultKey = (
++  eventId: string,
++  result: Pick<ResultScoreChange, 'marketKey' | 'participantId'>,
++) => `${eventId}|${result.marketKey}|${result.participantId ?? ''}`;
++
++/** `runs` is newest first, so the first record that names a result is its latest. */
++function readLastReported(
++  runs: readonly { started_at: string; details: unknown }[],
++): Map<string, LastReported> {
++  const last = new Map<string, LastReported>();
++  for (const run of runs) {
++    const { eventId, changes } = (run.details ?? {}) as {
++      eventId?: unknown;
++      changes?: unknown;
++    };
++    if (typeof eventId !== 'string' || !Array.isArray(changes)) continue;
++    const newHere = new Set<string>();
++    for (const change of changes as ResultScoreChange[]) {
++      const key = resultKey(eventId, change);
++      let known = last.get(key);
++      if (!known) {
++        known = { recordedAt: Date.parse(run.started_at), current: new Set(), seen: new Set() };
++        last.set(key, known);
++        newHere.add(key);
++      }
++      if (newHere.has(key)) known.current.add(change.reported);
++      known.seen.add(change.reported);
++    }
++  }
++  return last;
++}
++
++/** Notes what the feed reports for a stored result. */
+ function noteChange(
+   changes: ResultScoreChange[],
+   row: GradeResultInsertInput,
+   stored: { source: string; actual_value: unknown } | undefined,
+ ) {
+   const storedValue = Number(stored?.actual_value ?? Number.NaN);
+-  if (
+-    stored?.source === row.source &&
+-    Number.isFinite(storedValue) &&
+-    storedValue !== row.actualValue &&
+-    // Over and under name the same result.
+-    !changes.some(
+-      (change) =>
+-        change.marketKey === row.marketKey &&
+-        change.participantId === row.participantId &&
+-        change.reported === row.actualValue,
+-    )
+-  ) {
+-    changes.push({
+-      marketKey: row.marketKey,
+-      participantId: row.participantId,
+-      stored: storedValue,
+-      reported: row.actualValue,
+-    });
++  if (stored?.source !== row.source || !Number.isFinite(storedValue)) return;
++  // Over and under name the same result.
++  const noted = changes.find(
++    (change) =>
++      change.marketKey === row.marketKey &&
++      change.participantId === row.participantId &&
++      change.reported === row.actualValue,
++  );
++  if (noted) {
++    // A row this poll meant to add may turn out to be stored already, with another value.
++    if (storedValue !== row.actualValue) noted.stored = storedValue;
++    return;
+   }
++  changes.push({
++    marketKey: row.marketKey,
++    participantId: row.participantId,
++    stored: storedValue,
++    reported: row.actualValue,
++  });
+ }
+ 
+ function isValidScoredMarket(
+-- 
+2.43.0
+
