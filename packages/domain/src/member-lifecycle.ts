@@ -138,9 +138,10 @@ export function getValidTransitions(from: MemberTier): Array<{ to: MemberTier; r
 
 /**
  * Check if a member with the given tier has access to a specific surface.
- * Based on MEMBER_ROLE_ACCESS_AUTHORITY.md:
+ * Customer tiers follow MEMBERSHIP_PRODUCT_CONTRACT.md §4; capper and operator
+ * are internal staff roles, not customer tiers:
  *   - free: recaps only
- *   - trial: full VIP surface set (incl. Trader Insights)
+ *   - trial: exactly the VIP surface set (§4.2: no VIP+ entitlements)
  *   - vip: best-bets, recaps
  *   - vip-plus: best-bets, trader-insights, recaps
  *   - capper: all surfaces + submission
@@ -150,7 +151,7 @@ export type AccessSurface = 'recaps' | 'best-bets' | 'trader-insights' | 'exclus
 
 const TIER_ACCESS: ReadonlyMap<MemberTier, ReadonlySet<AccessSurface>> = new Map([
   ['free', new Set<AccessSurface>(['recaps'])],
-  ['trial', new Set<AccessSurface>(['recaps', 'best-bets', 'trader-insights'])],
+  ['trial', new Set<AccessSurface>(['recaps', 'best-bets'])],
   ['vip', new Set<AccessSurface>(['recaps', 'best-bets'])],
   ['vip-plus', new Set<AccessSurface>(['recaps', 'best-bets', 'trader-insights'])],
   ['capper', new Set<AccessSurface>(['recaps', 'best-bets', 'trader-insights', 'exclusive-insights', 'submission'])],
