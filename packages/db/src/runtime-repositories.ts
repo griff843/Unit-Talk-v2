@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   chunkForUrl,
   urlChunkNote,
@@ -456,6 +457,9 @@ async function resolvePickForeignKeys(
     playerId,
   };
 }
+
+/** Rows asked for per page when reading teams. The server may return fewer. */
+const TEAM_PAGE_SIZE = 1000;
 
 export class InMemorySubmissionRepository implements SubmissionRepository {
   private readonly submissions = new Map<string, SubmissionRecord>();
@@ -2299,16 +2303,20 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
     // a previously enriched value with null.
     const incomingMeta = input.metadata as Record<string, unknown>;
     const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-    const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+    // Keep keys the caller did not send. Other writers own other keys (the availability
+    // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+    // A key the caller does send still replaces the stored value.
+    const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
     for (const field of ['headshot_url', 'logo_url']) {
       if (mergedMeta[field] == null && existingMeta[field] != null) {
         mergedMeta[field] = existingMeta[field];
       }
     }
+    applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
 
     const record: ParticipantRow = {
       id: existing?.id ?? crypto.randomUUID(),
-      display_name: input.displayName,
+      display_name: participantDisplayName(input, existing),
       external_id: input.externalId,
       league: input.league ?? null,
       metadata: toJsonObject(mergedMeta),
@@ -7014,30 +7022,88 @@ export class DatabaseDeliveryKillSwitchRepository implements DeliveryKillSwitchR
   }
 }
 
+/**
+ * WORK-2026122402 coordinator default (2026-12-24, not an owner decision): when an upsert
+ * moves a player to a different team and does not send `jersey_number`, the old number is
+ * cleared, because it belonged to the old team. Set to false to keep the old number instead.
+ */
+const CLEAR_JERSEY_ON_TEAM_CHANGE = true;
+
+function applyTransferJerseyRule(
+  mergedMeta: Record<string, unknown>,
+  incomingMeta: Record<string, unknown>,
+  existingMeta: Record<string, unknown>,
+) {
+  if (!CLEAR_JERSEY_ON_TEAM_CHANGE) return;
+  const incomingTeam = incomingMeta['team_external_id'];
+  const storedTeam = existingMeta['team_external_id'];
+  const teamChanged =
+    'team_external_id' in incomingMeta && incomingTeam != null && storedTeam != null && incomingTeam !== storedTeam;
+  if (teamChanged && !('jersey_number' in incomingMeta) && mergedMeta['jersey_number'] != null) {
+    mergedMeta['jersey_number'] = null;
+  }
+}
+
 // Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
 // service. The ingestor passes null for these — do not overwrite a previously enriched
 // value with null.
+// A placeholder name (made up by the caller because its source gave none) never
+// replaces a stored name. WORK-2026122402 v5.
+function participantDisplayName(
+  input: ParticipantUpsertInput,
+  existing: Pick<ParticipantRow, 'display_name'> | null | undefined,
+): string {
+  if (input.displayNameIsPlaceholder && existing?.display_name) return existing.display_name;
+  return input.displayName;
+}
+
 function participantUpsertRow(
   input: ParticipantUpsertInput,
   existing: ParticipantRow | null,
 ) {
   const incomingMeta = input.metadata as Record<string, unknown>;
   const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-  const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+  // Keep keys the caller did not send. Other writers own other keys (the availability
+  // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+  // A key the caller does send still replaces the stored value.
+  const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
   for (const field of ['headshot_url', 'logo_url']) {
     if (mergedMeta[field] == null && existingMeta[field] != null) {
       mergedMeta[field] = existingMeta[field];
     }
   }
+  applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
   return {
     external_id: input.externalId,
-    display_name: input.displayName,
+    display_name: participantDisplayName(input, existing),
     participant_type: input.participantType,
     sport: input.sport ?? null,
     league: input.league ?? null,
     metadata: toJsonObject(mergedMeta),
     updated_at: new Date().toISOString(),
   };
+}
+
+type VersionedParticipant = ParticipantRow & { xmin: string };
+
+const PARTICIPANT_WRITE_ATTEMPTS = 5;
+const PARTICIPANT_WRITE_CONCURRENCY = 8;
+
+function withoutVersion({ xmin: _version, ...row }: VersionedParticipant): ParticipantRow {
+  return row;
+}
+
+function holdsParticipantValues(
+  existing: ParticipantRow,
+  row: ReturnType<typeof participantUpsertRow>,
+): boolean {
+  return (
+    existing.display_name === row.display_name &&
+    existing.participant_type === row.participant_type &&
+    existing.sport === row.sport &&
+    existing.league === row.league &&
+    isDeepStrictEqual(existing.metadata, row.metadata)
+  );
 }
 
 export class DatabaseParticipantRepository implements ParticipantRepository {
@@ -7050,55 +7116,106 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   async upsertByExternalId(
     input: ParticipantUpsertInput,
   ): Promise<ParticipantRow> {
-    const existing = await this.findByExternalId(input.externalId);
-    const row = participantUpsertRow(input, existing);
-
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(row, { onConflict: 'external_id' })
-      .select()
-      .single();
-
-    if (error || !data) {
-      throw new Error(
-        `Failed to upsert participant: ${error?.message ?? 'unknown error'}`,
-      );
-    }
-
-    return data;
+    const [row] = await this.upsertManyByExternalId([input]);
+    return row!;
   }
 
+  /**
+   * Several processes write these rows (the ingestor, the API's enrichment passes, the
+   * roster import) and each owns different `metadata` keys, but the column is saved whole.
+   * So a changed row is saved only at the version it was merged from (Postgres `xmin`),
+   * and is read and merged again if another writer got there first. A row that already
+   * holds everything sent is not written.
+   */
   async upsertManyByExternalId(
     inputs: ParticipantUpsertInput[],
   ): Promise<ParticipantRow[]> {
-    const unique = [
-      ...new Map(inputs.map((input) => [input.externalId, input])).values(),
-    ];
-    const existing = new Map(
-      (await this.listByExternalIds(unique.map((input) => input.externalId))).map(
-        (row) => [row.external_id, row],
-      ),
-    );
-    if (unique.length === 0) {
-      return [];
-    }
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(
-        unique.map((input) =>
-          participantUpsertRow(input, existing.get(input.externalId) ?? null),
+    const unique = new Map(inputs.map((input) => [input.externalId, input]));
+    const saved = new Map<string, ParticipantRow>();
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const pending = [...unique.values()].filter((input) => !saved.has(input.externalId));
+      if (pending.length === 0) break;
+      const stored = new Map(
+        (await this.listVersionedByExternalIds(pending.map((input) => input.externalId))).map(
+          (row) => [row.external_id, row],
         ),
-        { onConflict: 'external_id' },
-      )
-      .select();
+      );
 
-    if (error || data?.length !== unique.length) {
+      const created = pending.filter((input) => !stored.has(input.externalId));
+      if (created.length > 0) {
+        // A row another writer creates first is skipped here and merged on the next attempt.
+        const { data, error } = await this.client
+          .from('participants')
+          .upsert(
+            created.map((input) => participantUpsertRow(input, null)),
+            { onConflict: 'external_id', ignoreDuplicates: true },
+          )
+          .select();
+        if (error) {
+          throw new Error(`Failed to upsert participants: ${error.message}`);
+        }
+        for (const row of data ?? []) saved.set(row.external_id as string, row);
+      }
+
+      const changed: Array<{ existing: VersionedParticipant; row: ReturnType<typeof participantUpsertRow> }> = [];
+      for (const input of pending) {
+        const existing = stored.get(input.externalId);
+        if (!existing) continue;
+        const row = participantUpsertRow(input, existing);
+        if (holdsParticipantValues(existing, row)) {
+          saved.set(input.externalId, withoutVersion(existing));
+        } else {
+          changed.push({ existing, row });
+        }
+      }
+      for (let i = 0; i < changed.length; i += PARTICIPANT_WRITE_CONCURRENCY) {
+        const results = await Promise.all(
+          changed
+            .slice(i, i + PARTICIPANT_WRITE_CONCURRENCY)
+            .map(({ existing, row }) => this.updateAtVersion(existing, row)),
+        );
+        for (const row of results) if (row) saved.set(row.external_id as string, row);
+      }
+    }
+    if (saved.size !== unique.size) {
       throw new Error(
-        `Failed to upsert participants: ${error?.message ?? `${data?.length ?? 0} of ${unique.length} rows returned`}`,
+        `Failed to upsert participants: ${saved.size} of ${unique.size} rows returned after ${PARTICIPANT_WRITE_ATTEMPTS} attempts, because another writer kept changing the rest`,
       );
     }
+    return [...unique.keys()].map((externalId) => saved.get(externalId)!);
+  }
 
-    return data;
+  /** Saves `values` only if the row is still the version that was read. Null means it changed. */
+  private async updateAtVersion(
+    existing: VersionedParticipant,
+    values: Partial<ReturnType<typeof participantUpsertRow>>,
+  ): Promise<ParticipantRow | null> {
+    const { data, error } = await this.client
+      .from('participants')
+      .update(values)
+      .eq('id', existing.id)
+      .eq('xmin', existing.xmin)
+      .select();
+    if (error) {
+      throw new Error(`Failed to update participant: ${error.message}`);
+    }
+    return data?.[0] ?? null;
+  }
+
+  private async listVersionedByExternalIds(externalIds: string[]): Promise<VersionedParticipant[]> {
+    const rows: VersionedParticipant[] = [];
+    // `external_id` is unique, so a chunk can never reach PostgREST's 1000-row limit.
+    for (let i = 0; i < externalIds.length; i += 100) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .in('external_id', externalIds.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load participants by external_id: ${error.message}`);
+      }
+      rows.push(...((data ?? []) as unknown as VersionedParticipant[]));
+    }
+    return rows;
   }
 
   async findByExternalId(externalId: string): Promise<ParticipantRow | null> {
@@ -7191,29 +7308,31 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     participantId: string,
     metadata: Record<string, unknown>,
   ): Promise<ParticipantRow> {
-    const existing = await this.findById(participantId);
-    if (!existing) {
-      throw new Error(`Participant not found: ${participantId}`);
-    }
-    const merged = {
-      ...((existing.metadata as Record<string, unknown>) ?? {}),
-      ...metadata,
-    };
-    const { data, error } = await this.client
-      .from('participants')
-      .update({
-        metadata: toJsonObject(merged),
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .eq('id', participantId)
+        .maybeSingle();
+      if (error) {
+        throw new Error(`Failed to load participant by id: ${error.message}`);
+      }
+      const existing = data as unknown as VersionedParticipant | null;
+      if (!existing) {
+        throw new Error(`Participant not found: ${participantId}`);
+      }
+      const updated = await this.updateAtVersion(existing, {
+        metadata: toJsonObject({
+          ...((existing.metadata as Record<string, unknown>) ?? {}),
+          ...metadata,
+        }),
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', participantId)
-      .select()
-      .single();
-    if (error || !data) {
-      throw new Error(
-        `Failed to update participant metadata: ${error?.message ?? 'unknown error'}`,
-      );
+      });
+      if (updated) return updated;
     }
-    return data;
+    throw new Error(
+      `Failed to update participant metadata: ${participantId} kept changing during ${PARTICIPANT_WRITE_ATTEMPTS} attempts`,
+    );
   }
 }
 
@@ -7528,7 +7647,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       comboStatTypesRes,
       sportsbooksRes,
       cappersRes,
-      teamsRes,
+      teams,
     ] = await Promise.all([
       this.client
         .from('sports')
@@ -7557,10 +7676,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         .eq('active', true)
         .order('sort_order'),
       this.client.from('cappers').select('*').eq('active', true),
-      this.client
-        .from('participants')
-        .select('external_id,display_name,sport')
-        .eq('participant_type', 'team'),
+      this.readAllTeams('load teams'),
     ]);
 
     if (sportsRes.error)
@@ -7583,8 +7699,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       );
     if (cappersRes.error)
       throw new Error(`Failed to load cappers: ${cappersRes.error.message}`);
-    if (teamsRes.error)
-      throw new Error(`Failed to load teams: ${teamsRes.error.message}`);
 
     const sports = (sportsRes.data ?? []).map((sport) => {
       const fallbackSport = V1_REFERENCE_DATA.sports.find(
@@ -7610,9 +7724,9 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
             ...(fallbackSport?.statTypes ?? []),
           ]),
         ),
-        teams: (teamsRes.data ?? [])
+        teams: teams
           .filter((t) => t.sport === sport.id)
-          .map((t) => t.display_name as string),
+          .map((t) => t.display_name),
       };
     });
 
@@ -7640,6 +7754,31 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     ];
 
     return { sports, sportsbooks, ticketTypes, cappers };
+  }
+
+  /**
+   * Every team row, of one sport or of all. PostgREST caps one response at max_rows,
+   * so a single read silently drops teams. Each page starts after the last id read,
+   * so a team added or removed between pages cannot shift another out of the result.
+   * Only an empty page ends it: a short one may just mean a lower cap than ours.
+   */
+  private async readAllTeams(action: string, sportId?: string) {
+    const teams: Array<{ id: string; display_name: string; external_id: string | null; sport: string | null; metadata: unknown }> = [];
+    for (;;) {
+      let query = this.client
+        .from('participants')
+        .select('id,display_name,external_id,sport,metadata')
+        .eq('participant_type', 'team');
+      if (sportId !== undefined) query = query.eq('sport', sportId);
+      const last = teams.at(-1);
+      if (last) query = query.gt('id', last.id);
+      const { data, error } = await query.order('id', { ascending: true }).range(0, TEAM_PAGE_SIZE - 1);
+      if (error) throw new Error(`Failed to ${action}: ${error.message}`);
+      const first = data?.[0];
+      if (!first) return teams;
+      if (last && first.id <= last.id) throw new Error(`Failed to ${action}: the next page did not move past team ${last.id}`);
+      teams.push(...data);
+    }
   }
 
   private fromUntyped(table: string) {
@@ -7891,12 +8030,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       });
     }
 
+    // The feed's own player id, for exactly the players this event offers for selection.
+    const playerIdsByFeedId = new Map<string, string>();
+    for (const { participantId, participantType } of participants) {
+      const feedId = participantMap.get(participantId)?.external_id;
+      if (participantType === 'player' && feedId) playerIdsByFeedId.set(feedId, participantId);
+    }
+
     const startTime = extractStartsAt(event.metadata);
     const { offers, state: offersState } = await this.loadEventOffers(
       (event.external_id as string | null) ?? null,
       participants,
       event.sport_id as string,
       buildEventOfferRecentSince(startTime, event.status as string),
+      playerIdsByFeedId,
     );
 
     const leagueId =
@@ -7949,13 +8096,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     //      "milwaukee" or "mil", which is exactly the search an operator types.
     // Matching in process also keeps the operator's query out of PostgREST's filter
     // grammar entirely, so widening the match widens no injection surface.
-    const { data, error } = await this.client
-      .from('participants')
-      .select('id,display_name,external_id,metadata')
-      .eq('participant_type', 'team')
-      .eq('sport', sportId);
-
-    if (error) throw new Error(`Failed to search teams: ${error.message}`);
+    const data = await this.readAllTeams('search teams', sportId);
 
     // An EMPTY query means "what is available?", not "nothing matches".
     // `handleGetReferenceDataAvailability` (apps/api/src/handlers/reference-data.ts:32)
@@ -8445,6 +8586,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     participants: EventParticipantBrowseResult[],
     sportId: string,
     recentSince: string = buildEventOfferRecentSince(null, 'scheduled'),
+    playerIdsByFeedId: ReadonlyMap<string, string> = new Map(),
   ): Promise<{ offers: EventOfferBrowseResult[]; state: EventOffersState }> {
     if (!providerEventId) {
       return {
@@ -8515,7 +8657,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     );
     const { data: entityAliases, error: entityAliasesError } =
       await this.fromUntyped('provider_entity_aliases')
-        .select('provider,entity_kind,provider_entity_key,team_id,player_id')
+        .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
         .in('provider_entity_key', providerParticipantIds);
     if (entityAliasesError) {
       throw new Error(
@@ -8602,6 +8744,14 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         row,
       ]),
     );
+    const nonPlayerAliasKeys = new Set(
+      entityAliasRows
+        .filter((row) => row.entity_kind !== 'player')
+        .map((row) => `${row.provider}:${row.provider_entity_key}`),
+    );
+    const eventPlayerIds = new Set(
+      participants.filter((row) => row.participantType === 'player').map((row) => row.participantId),
+    );
     const bookAliasMap = new Map<string, string | null>(
       bookAliasRows.map((row) => [
         `${row.provider}:${row.provider_book_key}`,
@@ -8638,10 +8788,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       const sportsbookId =
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
+      // WORK-2026122509: most players have no alias, and the aliases production has carry only
+      // participant_id. So a price first takes the event's own player with that exact feed id,
+      // which is the id the form selects and the API validates. Feed ids are SGO's, so only an
+      // SGO price is matched, and an id that is also a team's or anything else's is not.
+      const feedPlayerId =
+        provider === 'sgo' && providerParticipantId && !nonPlayerAliasKeys.has(`${provider}:${providerParticipantId}`)
+          ? providerParticipantId
+          : null;
+      const aliasPlayerId =
+        feedPlayerId && entityAlias?.participant_id && eventPlayerIds.has(entityAlias.participant_id)
+          ? entityAlias.participant_id
+          : null;
       const participantId =
         offer.teamSideParticipantId ??
+        (feedPlayerId ? playerIdsByFeedId.get(feedPlayerId) : null) ??
         entityAlias?.player_id ??
         entityAlias?.team_id ??
+        aliasPlayerId ??
         null;
       const key = [
         sportsbookId ?? providerKey,

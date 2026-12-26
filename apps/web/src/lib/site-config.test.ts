@@ -8,6 +8,7 @@ import {
   createTiers,
   isVipCheckoutEnabled,
   TIERS,
+  VIP_PLUS_CAPABILITIES,
   NAV_LINKS,
   LEGAL_LINKS,
   BRAND,
@@ -124,7 +125,10 @@ test('commercial authority preserves the Trial, complete VIP and unavailable fut
   assert.match(trial.summary, /does not include VIP\+/);
   assert.equal(vip.price, '$49.99');
   assert.match(vip.summary, /Every official capper pick/);
-  assert.equal(advanced.price, 'Price not published');
+  assert.match(trial.summary, /ends by itself and never charges again/);
+  assert.equal(advanced.price, '$99.99');
+  assert.match(advanced.billing, /not on sale yet/);
+  assert.equal(advanced.checkoutHref, null);
   assert.equal(future.cta, null);
   assert.equal(future.href, null);
   assert.ok(
@@ -133,6 +137,31 @@ test('commercial authority preserves the Trial, complete VIP and unavailable fut
     ),
   );
   assert.ok(NAV_LINKS.some((link) => link.href === '/cappers'));
+});
+
+test('updates on a published pick belong to VIP; VIP+ adds only market-wide alerts', () => {
+  const vip = TIERS.find((tier) => tier.id === 'vip')!;
+  assert.ok(
+    vip.features.some((feature) =>
+      /line, injury and lineup updates on published picks/i.test(feature),
+    ),
+  );
+  for (const capability of VIP_PLUS_CAPABILITIES.filter((item) =>
+    /injury|line-movement|hedge and middle/i.test(item),
+  )) {
+    assert.match(capability, /^Market-wide/);
+  }
+});
+
+test('the FAQ states the decided trial, refund and cancellation rules', () => {
+  const answer = (id: string) =>
+    FAQ_ITEMS.find((item) => item.id === id)!.answer;
+  assert.match(answer('trial'), /never renews or charges again/);
+  assert.match(answer('trial'), /One Trial per person/);
+  assert.match(answer('billing'), /no refund on the \$1 Trial/i);
+  assert.match(answer('billing'), /part of a month/);
+  assert.match(answer('billing'), /double charges are refunded/);
+  assert.match(answer('billing'), /end of the period you paid for/);
 });
 
 test('VIP checkout is fail-closed and enabled only by the explicit public gate', () => {

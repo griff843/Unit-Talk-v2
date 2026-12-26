@@ -1,0 +1,151 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122508",
+  "tier": "T2",
+  "lane_type": "runtime",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2053,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2053",
+  "sha_binding": {
+    "merge_sha": "af56d0637de258ecfca0a317b240e0de03477835",
+    "verified_source_sha": "31722e3d5c3acd72cec04797f3e4204a852b294a",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-26T13:33:48.941Z"
+  },
+  "generated_at": "2026-12-26T02:37:00+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026122508.md": "15ad9d827411d1aeb43b5a75e3ab46fe767ad103e2a001d471b07b821fe2169b",
+    "apps/ingestor/src/ingestor.test.ts": "769945cd8fa12642d9233be05caa5095f53fdb717447ac1a8c8db3b9ce1c230b",
+    "apps/ingestor/src/sgo-fetcher.ts": "21707ea4ddebf957d8bc54b1d8dc1f34acec7471152f38678a5e43b7a5fca37b"
+  },
+  "static_proof": {
+    "command": "CI pr-static: pnpm verify static chain",
+    "head_sha": "31722e3d5c3acd72cec04797f3e4204a852b294a",
+    "ci_run": 51881858909,
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10774,
+      "pass": 10754,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "ingestor_unit": {
+    "head_sha": "31722e3d5c3acd72cec04797f3e4204a852b294a",
+    "tests": 130,
+    "pass": 130,
+    "fail": 0
+  },
+  "db_smoke": {
+    "command": "CI disposable database jobs",
+    "result": "PASS",
+    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
+  },
+  "summary": "The feed's Clippers team id is read as our catalog's id, so Clippers games and players link.",
+  "runtime_proof": {
+    "command": "pnpm test:db",
+    "supabase_project": "xskgrzbteyqdufktjrjx",
+    "test_file": "apps/api/src/database-smoke.test.ts",
+    "tests": 9,
+    "pass": 9,
+    "fail": 0,
+    "queries": [
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "ingestor health check canonical freshness SELECT executes against staging (ok 1, 981.47ms)"
+      },
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "ingestor supervisor canonical freshness SELECT executes against staging (ok 2, 1061.96ms)"
+      },
+      {
+        "table": "picks,submissions",
+        "description": "database repository bundle persists a submission and settlement when Supabase is configured (ok 3, 3845.52ms)"
+      },
+      {
+        "table": "pick_lifecycle,picks,submissions",
+        "description": "UTV2-920: invalid atomic enqueue writes no lifecycle event or outbox row (ok 4, 2053.15ms)"
+      },
+      {
+        "table": "audit_log,distribution_outbox,distribution_receipts,pick_lifecycle,picks,submissions",
+        "description": "UTV2-920: invalid atomic delivery confirmation rolls back outbox status, receipt, lifecycle, and audit writes (ok 5, 2410.11ms)"
+      },
+      {
+        "table": "audit_log,pick_lifecycle,picks,settlement_records,submissions",
+        "description": "UTV2-920: invalid atomic settlement writes no settlement, lifecycle event, or audit row (ok 6, 2017.31ms)"
+      },
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "UTV2-883: no duplicate participants for the same external_id and sport (ok 7, 229.12ms)"
+      },
+      {
+        "table": "picks,settlement_records,submissions",
+        "description": "UTV2-996: re-settling a settled pick creates correction — no true duplicate base rows (ok 8, 2913.20ms)"
+      },
+      {
+        "table": "audit_log,picks,settlement_records,submissions",
+        "description": "UTV2-996: correction chain is additive — original settlement row is not mutated (ok 9, 3158.32ms)"
+      }
+    ],
+    "row_counts": [
+      {
+        "table": "distribution_receipts",
+        "count": 5,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "distribution_outbox",
+        "count": 18,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "system_runs",
+        "count": 56,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "sports",
+        "count": 9,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "cappers",
+        "count": 1,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "market_families",
+        "count": 6,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "selection_types",
+        "count": 3,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "market_types",
+        "count": 133,
+        "status": "upserted (synthetic reference rows)"
+      }
+    ],
+    "row_counts_captured_at": "2026-12-26T13:08:22.641Z",
+    "row_counts_note": "Harvested automatically by ops:proof-generate's CI-DB-proof auto-harvest (UTV2-1641) from the \"Seed synthetic staging fixtures\" step's log of CI job \"Writable DB proof (staging only)\" (run 51952036291, job 160625993216), which ran immediately before the smoke-test step in the same job, on head af56d0637de258ecfca0a317b240e0de03477835. Not re-run locally -- this host has no credential to staging xskgrzbteyqdufktjrjx.",
+    "ci_run": {
+      "workflow": "CI",
+      "job": "Writable DB proof (staging only)",
+      "run_id": 51952036291,
+      "run_attempt": 1,
+      "job_id": 160625993216,
+      "job_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/51952036291/job/160625993216",
+      "target_head_sha": "af56d0637de258ecfca0a317b240e0de03477835",
+      "target_merge_sha": "af56d0637de258ecfca0a317b240e0de03477835",
+      "conclusion": "success",
+      "identity_source": "merge_sha_run"
+    }
+  }
+}

@@ -19,7 +19,7 @@ const steps = [
   ],
   [
     'Choose your membership',
-    'The $1 Trial includes seven consecutive days of full VIP. VIP is $49.99/month and includes every official capper pick. Website checkout is unavailable.',
+    'The $1 Trial includes seven consecutive days of full VIP, then ends by itself with no further charge. VIP is $49.99/month and includes every official capper pick. Website checkout is unavailable.',
   ],
   [
     'Connect Discord',
@@ -35,7 +35,7 @@ const steps = [
   ],
   [
     'Upgrade when it adds value',
-    'VIP+ adds advanced capabilities only when their availability is proven. Its price is not published. Black Label is a future tier and is not currently available.',
+    'VIP+ adds advanced capabilities only when their availability is proven. It is $99.99/month and is not on sale yet. Black Label is a future tier and is not currently available.',
   ],
 ];
 export default function HowItWorksPage() {

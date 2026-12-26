@@ -113,10 +113,11 @@ export function createTiers(vipCheckoutGate?: string): Tier[] {
       price: '$1',
       billing: '/ 7 days',
       summary:
-        'Full VIP access for seven consecutive days. Trial does not include VIP+.',
+        'Full VIP access for seven consecutive days. It ends by itself and never charges again. Trial does not include VIP+.',
       features: [
         'Every official capper pick',
         'The complete VIP experience while active',
+        'One Trial per person',
         'VIP Discord feed, community and education',
       ],
       highlighted: false,
@@ -136,6 +137,7 @@ export function createTiers(vipCheckoutGate?: string): Tier[] {
       features: [
         'All official capper picks',
         'Official-pick Discord alerts upon activation',
+        'Line, injury and lineup updates on published picks upon activation',
         'Capper Corner and private community',
         'Recaps, supported performance breakdowns, education and support',
       ],
@@ -151,8 +153,8 @@ export function createTiers(vipCheckoutGate?: string): Tier[] {
     {
       id: 'vip-plus',
       name: 'VIP+',
-      price: 'Price not published',
-      billing: 'Advanced intelligence',
+      price: '$99.99',
+      billing: '/ month, not on sale yet',
       summary:
         'VIP plus advanced market intelligence, analytics, personalization and premium access.',
       features: [
@@ -189,9 +191,9 @@ export const VIP_CHECKOUT_ENABLED = isVipCheckoutEnabled(
 );
 export const TIERS = createTiers(process.env.NEXT_PUBLIC_ENABLE_VIP_CHECKOUT);
 export const VIP_PLUS_CAPABILITIES = [
-  'Steam and line-movement alerts',
-  'Injury intelligence',
-  'Hedge and middle intelligence',
+  'Market-wide steam and line-movement alerts',
+  'Market-wide injury alerts',
+  'Market-wide hedge and middle alerts',
   'Personal bet tracking and ROI analytics',
   'Personalized hedge triggers',
   'AI ticket analysis',
