@@ -100,6 +100,8 @@ const RESERVED_GROUPS = [
       'docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md',
       'docs/05_operations/MEMBER_TIER_MODEL_CONTRACT.md',
     ],
+    // The terms page states the trial price and the refund rule.
+    patterns: [/^apps\/web\/src\/app\/terms\//u],
   },
   {
     id: 'secrets',
@@ -176,7 +178,7 @@ const RESERVED_GROUPS = [
     ],
     patterns: [
       /^\.claude\/settings[^/]*\.json$/u,
-      // Rules that checks read, including the delegation switch.
+      // Rules that checks read, including the delegation switch. See isListedTestOnlyChange.
       /^docs\/05_operations\/[^/]*\.json$/u,
       /^scripts\/ops\/(?:concurrency|executor-result|merge|ops-merge|owner-reserved|p0|pre-merge|tier|truth-check)[^/]*\.(?:ts|cjs|mjs)$/u,
       /^scripts\/ci\/[^/]*(?:guard|gate|validator|parser|enforcement)[^/]*\.(?:ts|cjs|mjs)$/u,
@@ -212,10 +214,48 @@ function isTestOnlyPackageJsonChange(patch) {
   return changed.length > 0 && changed.every((line) => TEST_SCRIPT_LINE.test(line));
 }
 
+// Every new live database test must be listed in this file. The list grants no access: the
+// credentials come from the workflow and the command, which are judged on their own. The file's
+// production entrypoints and workflow modes, and every existing entry, still need the owner.
+const DB_TEST_LIST = 'docs/05_operations/db-writer-classification.json';
+const DB_TEST_LIST_START = '   "credentialed_tests": [';
+const DB_TEST_ENTRY = [
+  /^\+ {4}\{$/u,
+  /^\+ {6}"path": "apps\/(?:[\w-]+\/)+[\w-]+(?:\.[\w-]+)*\.test\.ts",$/u,
+  /^\+ {6}"owner": "[\w-]+",$/u,
+  /^\+ {6}"execution": \["pnpm test:t1-proof:live"\]$/u,
+  /^\+ {4}\},$/u,
+];
+
+/**
+ * True when a patch of DB_TEST_LIST only adds whole entries at the top of `credentialed_tests`.
+ * The unchanged line above them proves which list they are in, so an entry added anywhere else
+ * in the file still needs the owner.
+ */
+function isListedTestOnlyChange(patch) {
+  if (typeof patch !== 'string') return false;
+  const lines = patch.split('\n');
+  const changed = lines.filter((line) => /^[+-]/u.test(line));
+  const first = lines.findIndex((line) => /^[+-]/u.test(line));
+  return (
+    changed.length > 0 &&
+    changed.length % DB_TEST_ENTRY.length === 0 &&
+    lines[first - 1] === DB_TEST_LIST_START &&
+    changed.every((line, i) => lines[first + i] === line && DB_TEST_ENTRY[i % DB_TEST_ENTRY.length].test(line))
+  );
+}
+
+/** True when the patch shows that a reserved file changed only in a part that is left open. */
+function isOpenPartOnly(name, file) {
+  if (file.previous_filename) return false;
+  if (PACKAGE_JSON.test(name)) return isTestOnlyPackageJsonChange(file.patch);
+  return name === DB_TEST_LIST && isListedTestOnlyChange(file.patch);
+}
+
 /**
  * Every reserved path in `files`, with why it is reserved. Accepts paths or
- * GitHub's file entries; only an entry can show that a package.json change is
- * limited to test scripts.
+ * GitHub's file entries; only an entry can show that a change is limited to a part
+ * that is left open.
  */
 function findOwnerReservedPaths(files) {
   const found = [];
@@ -224,7 +264,7 @@ function findOwnerReservedPaths(files) {
     for (const name of [file.filename, file.previous_filename]) {
       const group = name ? reservedGroupFor(name) : null;
       if (!group) continue;
-      if (PACKAGE_JSON.test(name) && !file.previous_filename && isTestOnlyPackageJsonChange(file.patch)) continue;
+      if (isOpenPartOnly(name, file)) continue;
       found.push({ path: normalizePath(name), group: group.id, reason: group.reason });
     }
   }

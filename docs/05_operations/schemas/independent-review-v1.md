@@ -45,6 +45,8 @@ Findings: none, or what was found and why it does not block
   production is built and deployed (`docker-compose.prod.yml`, `Dockerfile`, `deploy/`), a script that edits production rows, or a workspace package that a scheduled production workflow
   imports (`packages/config`, `contracts`, `db`, `domain` and `observability` today).
 - Check that no test was removed from `package.json`.
+- For a live database test added to `docs/05_operations/db-writer-classification.json`, read the test: it must refuse to
+  run against production and clean up what it writes.
 - Do not fix the change. A session that writes a commit in the PR can no longer review it.
 
 ## What this does not prove

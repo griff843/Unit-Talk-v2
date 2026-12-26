@@ -41,6 +41,8 @@ The goal is to move from "ask PM every step" to "act within written bounds; esca
 
 **Judgement still applies.** The path list cannot see intent. If a change does something on the owner's list from a path that is not listed, it needs the owner, and the reviewer must return CHANGES_REQUIRED until it has that. Examples: a new delivery target, or a script that edits production rows. Real ambiguity about what the owner wants is still a question for the owner.
 
+**A new live database test** must be listed in `docs/05_operations/db-writer-classification.json`. Add its entry at the top of `credentialed_tests`, in the same five-line form as the entries there; that addition needs a review, not the owner. Any other change to that file needs the owner.
+
 **A lane that needs a serialized path** (`package.json`, `supabase/migrations/**` and the rest of `SINGLETON_ONLY_PREFIXES`) starts without asking when no other active lane holds it, and waits when one does. `--singleton-approved` runs both at once and still needs the owner.
 
 ## Alignment with SPRINT_MODEL_v2 tiers

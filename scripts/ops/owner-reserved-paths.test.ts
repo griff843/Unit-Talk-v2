@@ -159,12 +159,51 @@ test('package.json is reserved unless only its test scripts change', () => {
   assert.equal(reserved([hunk, `${line('+', 'test:ops')} "ops:reconcile": "x",`].join('\n')), true, 'two entries on one line');
 });
 
+test('the live database test list is reserved unless entries are only added at the top of its test list', () => {
+  const filename = 'docs/05_operations/db-writer-classification.json';
+  const reserved = (lines?: string[], extra = {}) =>
+    findOwnerReservedPaths([{ filename, ...(lines ? { patch: lines.join('\n') } : {}), ...extra }]).length > 0;
+  const entry = (file = 'apps/api/src/t1-proof-new-live.test.ts', execution = '["pnpm test:t1-proof:live"]') => [
+    '+    {', `+      "path": "${file}",`, '+      "owner": "api",', `+      "execution": ${execution}`, '+    },',
+  ];
+  const hunk = '@@ -2,6 +2,11 @@';
+  const top = [hunk, '   "schema_version": 1,', '   "credentialed_tests": ['];
+  const next = ['     {', '       "path": "apps/api/src/other.test.ts",', '       "owner": "api",'];
+
+  // The line the rule looks for is the real one, once.
+  const source = fs.readFileSync(path.join(ROOT, filename), 'utf8').split('\n');
+  assert.equal(source.filter((line) => line === '  "credentialed_tests": [').length, 1);
+
+  assert.equal(reserved([...top, ...entry(), ...next]), false);
+  assert.equal(reserved([...top, ...entry(), ...entry('apps/worker/src/b-live.test.ts'), ...next]), false);
+
+  assert.equal(reserved(), true, 'no patch to judge');
+  assert.equal(reserved([...top, ...entry(), ...next], { previous_filename: 'docs/a.json' }), true, 'a rename');
+  assert.equal(reserved([hunk, '   "production_read_only_entrypoints": [', ...entry(), ...next]), true, 'another list');
+  assert.equal(reserved([hunk, '   "workflows": [', ...entry(), ...next]), true, 'the workflow list');
+  assert.equal(reserved([hunk, '     },', ...entry(), ...next]), true, 'a place the patch does not prove');
+  assert.equal(reserved([hunk, '+  "credentialed_tests": [', ...entry(), ...next]), true, 'a second list');
+  assert.equal(reserved([...top, ...entry(), ...next, '-      "execution": ["pnpm test:db"]']), true, 'a removal');
+  assert.equal(reserved([...top, ...next, '@@ -90,3 +90,8 @@', '   "workflows": [', ...entry(), '     {']), true, 'far from the list');
+  assert.equal(reserved([...top, ...entry(), ...next, '@@ -90,3 +90,8 @@', '   "workflows": [', ...entry()]), true, 'a second place');
+  assert.equal(reserved([...top, ...entry().slice(0, 4), ...next]), true, 'part of an entry');
+  assert.equal(reserved([...top, ...entry('scripts/ci/production-post-migration-verify.ts'), ...next]), true, 'not an app test');
+  assert.equal(reserved([...top, ...entry('apps/../scripts/ci/a.test.ts'), ...next]), true, 'a path that leaves apps');
+  assert.equal(reserved([...top, ...entry(undefined, '["workflow_dispatch: Deploy"]'), ...next]), true, 'another command');
+  assert.equal(reserved([...top, ...entry().map((l) => l.replace('"api",', '"api", "mode": "x",')), ...next]), true, 'an extra field');
+  assert.equal(findOwnerReservedPaths([{ filename: 'docs/05_operations/other.json', patch: [...top, ...entry(), ...next].join('\n') }]).length, 1);
+});
+
 test('no automatic production workflow runs a test script, the one part of package.json left open', () => {
   for (const name of fs.readdirSync(WORKFLOWS).filter((file) => file.endsWith('.yml'))) {
     const text = fs.readFileSync(path.join(WORKFLOWS, name), 'utf8');
     if (![...text.matchAll(/secrets\.(\w+)/g)].some(([, secret = '']) => PRODUCTION_SECRET.test(secret))) continue;
     assert.doesNotMatch(text, /pnpm (?:run )?test\b/, name);
   }
+});
+
+test('the terms page is reserved', () => {
+  assert.equal(findOwnerReservedPaths(['apps/web/src/app/terms/page.tsx'])[0]?.group, 'pricing_and_access');
 });
 
 test('every website file that states a membership price is reserved', () => {
