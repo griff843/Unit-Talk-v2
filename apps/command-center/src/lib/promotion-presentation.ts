@@ -1,4 +1,4 @@
-import { isHumanCapperDeliveryAuthorized } from '@unit-talk/contracts';
+import { isHumanCapperDeliveryAuthorized, isTrackOnlyPickMetadata } from '@unit-talk/contracts';
 
 /**
  * UTV2-1902: what the pick detail page may truthfully say about the board
@@ -33,7 +33,7 @@ export interface PromotionPresentation {
   band: string | null;
   reason: string | null;
   humanCapperDelivery: boolean;
-  /** Board overrides are not offered for a human capper delivery pick. */
+  /** Board overrides are not offered for a human capper delivery pick or a Track Only pick. */
   boardOverrideAvailable: boolean;
 }
 
@@ -63,6 +63,7 @@ export function readRealEdgePresence(metadata: Record<string, unknown>): 'presen
 
 export function buildPromotionPresentation(input: PromotionPresentationInput): PromotionPresentation {
   const humanCapperDelivery = isHumanCapperDeliveryAuthorized(input.metadata);
+  const trackOnly = isTrackOnlyPickMetadata(input.metadata);
   // The row that set the persisted target, not merely the newest row: one
   // evaluation writes a row per policy with the same decided_at, so ordering
   // alone cannot say which row is the winner's. Matching the target can.
@@ -86,6 +87,9 @@ export function buildPromotionPresentation(input: PromotionPresentationInput): P
   } else if (input.promotionStatus === 'qualified' && input.promotionTarget) {
     qualificationBasis = 'score';
     qualificationNote = `Qualified for ${input.promotionTarget} by score ${scoreText}.`;
+  } else if (trackOnly) {
+    qualificationBasis = 'none';
+    qualificationNote = `Track Only pick. Board promotion does not apply. Score ${scoreText} is for information only.`;
   } else if (humanCapperDelivery) {
     // UTV2-1902: scored for information only; a score never authorizes a
     // board target for a pick delivered through its human capper authorization.
@@ -103,6 +107,6 @@ export function buildPromotionPresentation(input: PromotionPresentationInput): P
     band: readString(input.metadata['band']),
     reason: readString(input.promotionReason),
     humanCapperDelivery,
-    boardOverrideAvailable: !humanCapperDelivery,
+    boardOverrideAvailable: !humanCapperDelivery && !trackOnly,
   };
 }
