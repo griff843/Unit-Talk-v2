@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122508",
+  "tier": "T2",
+  "lane_type": "runtime",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2053,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2053",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "31722e3d5c3acd72cec04797f3e4204a852b294a",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha"
+  },
+  "generated_at": "2026-12-26T02:37:00+00:00",
+  "source_sha256": {
+    ".ops/work/WORK-2026122508.md": "15ad9d827411d1aeb43b5a75e3ab46fe767ad103e2a001d471b07b821fe2169b",
+    "apps/ingestor/src/ingestor.test.ts": "769945cd8fa12642d9233be05caa5095f53fdb717447ac1a8c8db3b9ce1c230b",
+    "apps/ingestor/src/sgo-fetcher.ts": "21707ea4ddebf957d8bc54b1d8dc1f34acec7471152f38678a5e43b7a5fca37b"
+  },
+  "static_proof": {
+    "command": "CI pr-static: pnpm verify static chain",
+    "head_sha": "31722e3d5c3acd72cec04797f3e4204a852b294a",
+    "ci_run": 51881858909,
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10774,
+      "pass": 10754,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "ingestor_unit": {
+    "head_sha": "31722e3d5c3acd72cec04797f3e4204a852b294a",
+    "tests": 130,
+    "pass": 130,
+    "fail": 0
+  },
+  "db_smoke": {
+    "command": "CI disposable database jobs",
+    "result": "PASS",
+    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
+  },
+  "summary": "The feed's Clippers team id is read as our catalog's id, so Clippers games and players link."
+}

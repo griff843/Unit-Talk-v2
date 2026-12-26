@@ -1,0 +1,113 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122508
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122508
+  objective: WORK-2026122508 - Link Clippers games and players
+  acceptance_criteria:
+    - The feed's Clippers id is read as our catalog's id, for the team and for
+      its players.
+    - Every other id is kept as sent. No matching by name.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122508 - Link Clippers games and players
+
+      Tier: T2
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a
+      delivery.
+
+
+      ## Problem
+
+      SportsGameOdds sends `LA_CLIPPERS_NBA`. Our catalog has
+      `LOS_ANGELES_CLIPPERS_NBA`. The collector links teams by exact id only
+      (WORK-2026121512), so every Clippers game has one team. On 2026-12-25 this
+      was the only feed team id on production's NBA, NFL, NHL and MLB events
+      with no catalog team.
+
+
+      ## Not in scope
+
+      Renaming the catalog team, which would be a production data change. The
+      roster tool (#2034) reads feed team ids separately and needs the same
+      translation; that thread owns it.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122508.md
+
+      - apps/ingestor/src/sgo-fetcher.ts
+
+      - apps/ingestor/src/ingestor.test.ts
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122508.md
+    title: WORK-2026122508 - Link Clippers games and players
+    description: >-
+      # WORK-2026122508 - Link Clippers games and players
+
+
+      Tier: T2
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a
+      delivery.
+
+
+      ## Problem
+
+      SportsGameOdds sends `LA_CLIPPERS_NBA`. Our catalog has
+      `LOS_ANGELES_CLIPPERS_NBA`. The collector links teams by exact id only
+      (WORK-2026121512), so every Clippers game has one team. On 2026-12-25 this
+      was the only feed team id on production's NBA, NFL, NHL and MLB events
+      with no catalog team.
+
+
+      ## Acceptance Criteria
+
+      - The feed's Clippers id is read as our catalog's id, for the team and for
+      its players.
+
+      - Every other id is kept as sent. No matching by name.
+
+
+      ## Not in scope
+
+      Renaming the catalog team, which would be a production data change. The
+      roster tool (#2034) reads feed team ids separately and needs the same
+      translation; that thread owns it.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122508.md
+
+      - apps/ingestor/src/sgo-fetcher.ts
+
+      - apps/ingestor/src/ingestor.test.ts
+    captured_at: 2026-12-26T03:55:47.365Z
+    description_sha256: dea597cd57a7e562064c8396e9312ca5be44ec400f904d78850cc8a983e2da19
+  contract_hash: 6dc817b887f8316359ae2c1bac20b513a53e5cbef95eaeb5686f33d4e4e8a8aa

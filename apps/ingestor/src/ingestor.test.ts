@@ -407,6 +407,30 @@ test('resolveActiveSgoApiKey selects the first working subscription and records 
   assert.equal(selection.probes[1]?.status, 'active');
 });
 
+test("WORK-2026122508: the feed's Clippers id becomes our catalog's id for the team and its players, and other ids stay as sent", async () => {
+  const event = createSgoApiEvent();
+  event.teams.home.teamID = 'LA_CLIPPERS_NBA';
+  event.players.JAYSON_TATUM_0_NBA.teamID = 'LA_CLIPPERS_NBA';
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-03-26T20:00:00.000Z',
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ data: [event] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+  });
+
+  const resolved = result.events[0];
+  assert.ok(resolved);
+  assert.equal(resolved.teams.home?.teamId, 'LOS_ANGELES_CLIPPERS_NBA');
+  assert.equal(resolved.teams.away?.teamId, 'NEW_YORK_KNICKS_NBA');
+  const teamOf = (playerId: string) => resolved.players.find((player) => player.playerId === playerId)?.teamId;
+  assert.equal(teamOf('JAYSON_TATUM_0_NBA'), 'LOS_ANGELES_CLIPPERS_NBA');
+  assert.equal(teamOf('JALEN_BRUNSON_1_NBA'), 'NEW_YORK_KNICKS_NBA');
+});
+
 test('fetchAndPairSGOProps includes recently started live games by default', async () => {
   let capturedUrl: URL | null = null;
 
