@@ -1,0 +1,219 @@
+diff --git a/.ops/work/WORK-2026122612.md b/.ops/work/WORK-2026122612.md
+new file mode 100644
+index 00000000..485f9de8
+--- /dev/null
++++ b/.ops/work/WORK-2026122612.md
+@@ -0,0 +1,44 @@
++# WORK-2026122612 - Name each live player price by its own stat
++
++Tier: T2
++Lane type: delivery-ui
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge or a deploy.
++
++## Problem
++Smart Form works out a player price's stat by looking for words in its market id. Found by taking test picks through the real form on 2026-12-26; the same code and market ids are in production. Counts are production's current NBA player prices that day (7,497):
++- 1,874 have no stat name: threes, points + assists, field goals, free throws, two pointers and fantasy score. The card shows a blank stat, and submitting fails with "Stat type is required".
++- 100 first-half points + rebounds + assists prices are listed as the full game, because the alias table files both under `player_pra_ou`. In the test, a first-half over 11.5 that really lost (10) was graded a win on the full-game total.
++- 67 offensive or defensive rebound prices have no alias, so they are listed and saved as rebounds and would be graded on total rebounds.
++- 334 blocks + steals prices are listed and saved with the text "Steals". Their market id is right, so they grade correctly.
++- Before a market is chosen, a game with prices says "No offers for this book".
++
++## Design
++- An exact table from market id to stat name for the ids the word match misses or gets wrong. Everything else keeps the word match.
++- A player price is not listed when its feed key is for part of the game, or when the alias table has no market for it. The form has no market for either, so a capper uses manual entry.
++- The book status looks at all of the book's prices until a market is chosen.
++
++## Acceptance Criteria
++- Every NBA player market id with live prices has its own stat name.
++- Threes, points + assists and blocks + steals save from a live price, with the matching stat, line, odds and source.
++- First-half PRA and offensive or defensive rebounds are not listed.
++- Team and game markets are unchanged.
++
++## Not in scope
++- Adding first-half player markets, or aliases for offensive and defensive rebounds.
++- Picks already saved.
++
++## File scope
++- .ops/work/WORK-2026122612.md
++- apps/smart-form/app/submit/components/BetForm.tsx
++- apps/smart-form/lib/form-utils.ts
++- apps/smart-form/lib/offer-market.ts
++- apps/smart-form/test/form-utils.test.ts
++- apps/smart-form/test/offer-market.test.ts
++
++## Verification
++`pnpm --dir apps/smart-form test`, type-check, lint, and one run through the local form.
++
++## Rollback
++Revert the commit. No stored data changes.
+diff --git a/apps/smart-form/app/submit/components/BetForm.tsx b/apps/smart-form/app/submit/components/BetForm.tsx
+index fb1a5d1f..53b7ada6 100644
+--- a/apps/smart-form/app/submit/components/BetForm.tsx
++++ b/apps/smart-form/app/submit/components/BetForm.tsx
+@@ -1285,7 +1285,13 @@ export function BetForm({
+       ...inferredStatTypes.filter((statType) => !availableStatTypes.includes(statType)),
+     ];
+   }, [availableStatTypes, eventBrowse, selectedMarketType, selectedOfferParticipantId]);
+-  const offerStatus = buildOfferStatus(eventBrowse, filteredOffers.length);
++  // Before a market is chosen, no offer matches one, which says nothing about the book.
++  const offerStatus = buildOfferStatus(
++    eventBrowse,
++    selectedMarketType || !selectedCatalogSportsbook
++      ? filteredOffers.length
++      : eventBrowse?.offers.filter((offer) => offerMatchesSelectedSportsbook(offer, selectedSportsbookValue)).length,
++  );
+   const offersStateNotice = describeOffersState(eventBrowse?.offersState);
+   const latestOfferSnapshotAt = getLatestOfferSnapshotAt(eventBrowse);
+   const isLatestOfferSnapshotStale = isOfferSnapshotStale(latestOfferSnapshotAt);
+diff --git a/apps/smart-form/lib/form-utils.ts b/apps/smart-form/lib/form-utils.ts
+index f28730b8..e381d501 100644
+--- a/apps/smart-form/lib/form-utils.ts
++++ b/apps/smart-form/lib/form-utils.ts
+@@ -1,6 +1,7 @@
+ import type { CatalogData } from './catalog';
+ import type { EventOffersState } from './api-client';
+ export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
++import { exactPlayerStat } from './offer-market';
+ import { editedQuoteFields, type OfferQuote } from './offer-quote';
+ import type { BetFormValues } from './form-schema';
+ import type { SubmitPickPayload } from './api-client';
+@@ -125,6 +126,8 @@ export function inferStatTypeFromMarketTypeId(
+   marketTypeId: string | null | undefined,
+   marketDisplayName?: string | null,
+ ): string | undefined {
++  const exact = exactPlayerStat(marketTypeId);
++  if (exact) return exact;
+   const marketKey = marketTypeId?.toLowerCase() ?? marketDisplayName?.toLowerCase() ?? '';
+   if (
+     marketKey.includes('points + assists') ||
+diff --git a/apps/smart-form/lib/offer-market.ts b/apps/smart-form/lib/offer-market.ts
+index c3ecc129..460c0c7f 100644
+--- a/apps/smart-form/lib/offer-market.ts
++++ b/apps/smart-form/lib/offer-market.ts
+@@ -8,6 +8,45 @@ const FULL_GAME_SPREAD_IDS: ReadonlySet<string> = new Set(['spread', 'game_sprea
+ const FULL_GAME_TOTAL_IDS: ReadonlySet<string> = new Set(['game_total', GAME_TOTAL_MARKET_TYPE_ID]);
+ const TEAM_TOTAL_IDS: ReadonlySet<string> = new Set(['team_total', 'team_total_ou']);
+ 
++/**
++ * The stat a player market is for, where the form's keyword match finds none or finds another stat
++ * ("blocks_steals" contains "steals"). Names match the stat catalog where it has one. Keyed by the
++ * exact ids in production's market_types.
++ */
++const PLAYER_STAT_BY_MARKET_TYPE_ID: ReadonlyMap<string, string> = new Map([
++  ['player_3pm_ou', 'Threes'],
++  ['player_pts_asts_ou', 'Points + Assists'],
++  ['player_blocks_steals_ou', 'Blocks + Steals'],
++  ['player_fgm_ou', 'Field Goals Made'],
++  ['player_fga_ou', 'Field Goals Attempted'],
++  ['player_ftm_ou', 'Free Throws Made'],
++  ['player_fta_ou', 'Free Throws Attempted'],
++  ['player_2pm_ou', 'Two Pointers Made'],
++  ['player_2pa_ou', 'Two Pointers Attempted'],
++  ['player_3pa_ou', 'Three Pointers Attempted'],
++  ['player_minutes_ou', 'Minutes Played'],
++  ['player_plus_minus_ou', 'Plus Minus'],
++  ['player_fantasy_score_ou', 'Fantasy Score'],
++  ['player_shots_ou', 'Shots on Goal'],
++  ['player_goals_against_ou', 'Goals Against'],
++  ['player_save_pct_ou', 'Save Percentage'],
++  ['player_pp_points_ou', 'Power Play Points'],
++  ['player_faceoffs_won_ou', 'Faceoffs Won'],
++  ['player_passing_tds_ou', 'Passing Touchdowns'],
++  ['player_sacks_ou', 'Sacks'],
++  ['player_batting_stolen_bases_ou', 'Stolen Bases'],
++  ['player_pitching_walks_ou', 'Pitching Walks'],
++  ['player_pitching_pitches_thrown_ou', 'Pitches Thrown'],
++]);
++
++export function exactPlayerStat(marketTypeId: string | null | undefined): string | undefined {
++  return PLAYER_STAT_BY_MARKET_TYPE_ID.get(marketTypeId?.toLowerCase() ?? '');
++}
++
++/** SGO writes the period into its key: `points+rebounds+assists-all-1h-ou` is a first-half bet. */
++const isPartOfGame = (providerMarketKey: string) =>
++  /-all-[^-]+-[^-]+$/u.test(providerMarketKey) && !/-all-game-[^-]+$/u.test(providerMarketKey);
++
+ type OfferMarketFields = Pick<EventOfferBrowseResult, 'marketTypeId' | 'participantId' | 'providerParticipantId'> &
+   Partial<Pick<EventOfferBrowseResult, 'providerMarketKey'>>;
+ 
+@@ -39,6 +78,12 @@ export function mapOfferToFormMarketType(offer: OfferMarketFields): MarketTypeId
+   if (TEAM_TOTAL_IDS.has(marketTypeId)) return 'team-total';
+   // The canonical participantId can be missing when no entity alias exists for the player; the
+   // provider's own id still says the offer is for one.
++  if (namesParticipant && offer.providerMarketKey) {
++    // The form has no part-of-game player markets, but the alias table files some with the full game.
++    if (isPartOfGame(offer.providerMarketKey)) return null;
++    // A stat the alias table doesn't know ("offensiveRebounds") would be saved as one it does.
++    if (marketTypeId === '') return null;
++  }
+   if (namesParticipant && (marketTypeId === '' || /^player[._]/u.test(marketTypeId))) return 'player-prop';
+   return null;
+ }
+diff --git a/apps/smart-form/test/form-utils.test.ts b/apps/smart-form/test/form-utils.test.ts
+index 14f87482..e2b2279c 100644
+--- a/apps/smart-form/test/form-utils.test.ts
++++ b/apps/smart-form/test/form-utils.test.ts
+@@ -202,6 +202,41 @@ test('inferStatTypeFromMarketTypeId resolves combo stat labels', () => {
+   );
+ });
+ 
++test('inferStatTypeFromMarketTypeId names every NBA player market SGO prices', () => {
++  // The player markets production held NBA prices for on 2026-12-26. Without a stat, a live price can't be saved.
++  const expected: Record<string, string> = {
++    player_points_ou: 'Points',
++    player_rebounds_ou: 'Rebounds',
++    player_assists_ou: 'Assists',
++    player_3pm_ou: 'Threes',
++    player_steals_ou: 'Steals',
++    player_blocks_ou: 'Blocks',
++    player_blocks_steals_ou: 'Blocks + Steals',
++    player_turnovers_ou: 'Turnovers',
++    player_pra_ou: 'Points + Rebounds + Assists',
++    player_pts_rebs_ou: 'Points + Rebounds',
++    player_pts_asts_ou: 'Points + Assists',
++    player_rebs_asts_ou: 'Rebounds + Assists',
++    player_fgm_ou: 'Field Goals Made',
++    player_fga_ou: 'Field Goals Attempted',
++    player_ftm_ou: 'Free Throws Made',
++    player_fta_ou: 'Free Throws Attempted',
++    player_2pm_ou: 'Two Pointers Made',
++    player_2pa_ou: 'Two Pointers Attempted',
++    player_3pa_ou: 'Three Pointers Attempted',
++    player_fantasy_score_ou: 'Fantasy Score',
++  };
++  for (const [marketTypeId, stat] of Object.entries(expected)) {
++    assert.equal(inferStatTypeFromMarketTypeId(marketTypeId), stat, marketTypeId);
++  }
++});
++
++test('inferStatTypeFromMarketTypeId does not name another stat for a longer market id', () => {
++  assert.equal(inferStatTypeFromMarketTypeId('player_goals_against_ou'), 'Goals Against');
++  assert.equal(inferStatTypeFromMarketTypeId('player_pp_points_ou'), 'Power Play Points');
++  assert.equal(inferStatTypeFromMarketTypeId('player_pitching_walks_ou'), 'Pitching Walks');
++});
++
+ test('inferStatTypeFromMarketTypeId resolves MLB, NHL, and NFL labels', () => {
+   assert.equal(
+     inferStatTypeFromMarketTypeId('player_pitching_strikeouts_ou'),
+diff --git a/apps/smart-form/test/offer-market.test.ts b/apps/smart-form/test/offer-market.test.ts
+index 7d7569de..26d1bf33 100644
+--- a/apps/smart-form/test/offer-market.test.ts
++++ b/apps/smart-form/test/offer-market.test.ts
+@@ -49,3 +49,15 @@ test('a market the form does not support is never listed as another bet', () =>
+     assert.equal(mapOfferToFormMarketType(offer(alias, key)), null, key);
+   }
+ });
++
++test('a player price is listed only for the full-game stat it is really for', () => {
++  const prop = (alias: string | null, key: string) => mapOfferToFormMarketType(offer(alias, key, 'JAYSON_TATUM_1_NBA'));
++  assert.equal(prop('player_pra_ou', 'points+rebounds+assists-all-game-ou'), 'player-prop');
++  assert.equal(prop('player_3pm_ou', 'threePointersMade-all-game-ou'), 'player-prop');
++  // Production's alias table files these with the full-game market.
++  assert.equal(prop('player_pra_ou', 'points+rebounds+assists-all-1h-ou'), null);
++  assert.equal(prop('player_assists_ou', 'assists-all-1q-ou'), null);
++  // It has no entry for these. The form used to save them as rebounds.
++  assert.equal(prop(null, 'offensiveRebounds-all-game-ou'), null);
++  assert.equal(prop(null, 'defensiveRebounds-all-game-ou'), null);
++});

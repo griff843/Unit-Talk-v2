@@ -1,0 +1,204 @@
+From 380d8a173b81d56f58e127c5a4b99e7d4461053b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 21:03:11 +0000
+Subject: [PATCH] fix(ops): WORK-2026122516 reserve the terms page and open the
+ live test list
+
+The website terms page states the trial price and the refund rule, so it
+needs the owner like the other pages that state a price.
+
+Every new live database test must be listed in
+db-writer-classification.json. Adding whole entries at the top of its test
+list now needs a review instead of the owner. Any other change to the file
+still needs the owner.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF3N9fNqRP9ukkna1gj
+---
+ .ops/work/WORK-2026122516.md                  |  1 +
+ docs/05_operations/DELEGATION_POLICY.md       |  2 +
+ .../schemas/independent-review-v1.md          |  2 +
+ scripts/ops/owner-reserved-paths.cjs          | 48 +++++++++++++++++--
+ scripts/ops/owner-reserved-paths.test.ts      | 39 +++++++++++++++
+ 5 files changed, 88 insertions(+), 4 deletions(-)
+
+diff --git a/.ops/work/WORK-2026122516.md b/.ops/work/WORK-2026122516.md
+index 664f790df..7b145e2eb 100644
+--- a/.ops/work/WORK-2026122516.md
++++ b/.ops/work/WORK-2026122516.md
+@@ -44,6 +44,7 @@ Proposed branch: claude/work-2026122516-owner-approval
+ - AC10 A document that sets prices or approval rules needs the owner, and any contract or product document needs a review.
+ - AC11 The merge wrapper refuses to judge a merge with rules that differ from main's.
+ - AC9 A refusal that is malformed, a declared bounce limit, P0 work and a retargeted PR each refuse a review-based merge.
++- AC12 Listing a new live database test at the top of `credentialed_tests` needs a review; any other change to that file needs the owner.
+ - AC8 Breaking each deciding line fails a test. type-check, lint and the full unit suite pass.
+ 
+ ## Limits
+diff --git a/docs/05_operations/DELEGATION_POLICY.md b/docs/05_operations/DELEGATION_POLICY.md
+index b9bd4e83d..ea0166644 100644
+--- a/docs/05_operations/DELEGATION_POLICY.md
++++ b/docs/05_operations/DELEGATION_POLICY.md
+@@ -41,6 +41,8 @@ The goal is to move from "ask PM every step" to "act within written bounds; esca
+ 
+ **Judgement still applies.** The path list cannot see intent. If a change does something on the owner's list from a path that is not listed, it needs the owner, and the reviewer must return CHANGES_REQUIRED until it has that. Examples: a new delivery target, or a script that edits production rows. Real ambiguity about what the owner wants is still a question for the owner.
+ 
++**A new live database test** must be listed in `docs/05_operations/db-writer-classification.json`. Add its entry at the top of `credentialed_tests`, in the same five-line form as the entries there; that addition needs a review, not the owner. Any other change to that file needs the owner.
++
+ **A lane that needs a serialized path** (`package.json`, `supabase/migrations/**` and the rest of `SINGLETON_ONLY_PREFIXES`) starts without asking when no other active lane holds it, and waits when one does. `--singleton-approved` runs both at once and still needs the owner.
+ 
+ ## Alignment with SPRINT_MODEL_v2 tiers
+diff --git a/docs/05_operations/schemas/independent-review-v1.md b/docs/05_operations/schemas/independent-review-v1.md
+index b1f9e3ad2..c5e94f84d 100644
+--- a/docs/05_operations/schemas/independent-review-v1.md
++++ b/docs/05_operations/schemas/independent-review-v1.md
+@@ -45,6 +45,8 @@ Findings: none, or what was found and why it does not block
+   production is built and deployed (`docker-compose.prod.yml`, `Dockerfile`, `deploy/`), a script that edits production rows, or a workspace package that a scheduled production workflow
+   imports (`packages/config`, `contracts`, `db`, `domain` and `observability` today).
+ - Check that no test was removed from `package.json`.
++- For a live database test added to `docs/05_operations/db-writer-classification.json`, read the test: it must refuse to
++  run against production and clean up what it writes.
+ - Do not fix the change. A session that writes a commit in the PR can no longer review it.
+ 
+ ## What this does not prove
+diff --git a/scripts/ops/owner-reserved-paths.cjs b/scripts/ops/owner-reserved-paths.cjs
+index 933f9a158..94c07c7cd 100644
+--- a/scripts/ops/owner-reserved-paths.cjs
++++ b/scripts/ops/owner-reserved-paths.cjs
+@@ -100,6 +100,8 @@ const RESERVED_GROUPS = [
+       'docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md',
+       'docs/05_operations/MEMBER_TIER_MODEL_CONTRACT.md',
+     ],
++    // The terms page states the trial price and the refund rule.
++    patterns: [/^apps\/web\/src\/app\/terms\//u],
+   },
+   {
+     id: 'secrets',
+@@ -176,7 +178,7 @@ const RESERVED_GROUPS = [
+     ],
+     patterns: [
+       /^\.claude\/settings[^/]*\.json$/u,
+-      // Rules that checks read, including the delegation switch.
++      // Rules that checks read, including the delegation switch. See isListedTestOnlyChange.
+       /^docs\/05_operations\/[^/]*\.json$/u,
+       /^scripts\/ops\/(?:concurrency|executor-result|merge|ops-merge|owner-reserved|p0|pre-merge|tier|truth-check)[^/]*\.(?:ts|cjs|mjs)$/u,
+       /^scripts\/ci\/[^/]*(?:guard|gate|validator|parser|enforcement)[^/]*\.(?:ts|cjs|mjs)$/u,
+@@ -212,10 +214,48 @@ function isTestOnlyPackageJsonChange(patch) {
+   return changed.length > 0 && changed.every((line) => TEST_SCRIPT_LINE.test(line));
+ }
+ 
++// Every new live database test must be listed in this file. The list grants no access: the
++// credentials come from the workflow and the command, which are judged on their own. The file's
++// production entrypoints and workflow modes, and every existing entry, still need the owner.
++const DB_TEST_LIST = 'docs/05_operations/db-writer-classification.json';
++const DB_TEST_LIST_START = '   "credentialed_tests": [';
++const DB_TEST_ENTRY = [
++  /^\+ {4}\{$/u,
++  /^\+ {6}"path": "apps\/(?:[\w-]+\/)+[\w-]+(?:\.[\w-]+)*\.test\.ts",$/u,
++  /^\+ {6}"owner": "[\w-]+",$/u,
++  /^\+ {6}"execution": \["pnpm test:t1-proof:live"\]$/u,
++  /^\+ {4}\},$/u,
++];
++
++/**
++ * True when a patch of DB_TEST_LIST only adds whole entries at the top of `credentialed_tests`.
++ * The unchanged line above them proves which list they are in, so an entry added anywhere else
++ * in the file still needs the owner.
++ */
++function isListedTestOnlyChange(patch) {
++  if (typeof patch !== 'string') return false;
++  const lines = patch.split('\n');
++  const changed = lines.filter((line) => /^[+-]/u.test(line));
++  const first = lines.findIndex((line) => /^[+-]/u.test(line));
++  return (
++    changed.length > 0 &&
++    changed.length % DB_TEST_ENTRY.length === 0 &&
++    lines[first - 1] === DB_TEST_LIST_START &&
++    changed.every((line, i) => lines[first + i] === line && DB_TEST_ENTRY[i % DB_TEST_ENTRY.length].test(line))
++  );
++}
++
++/** True when the patch shows that a reserved file changed only in a part that is left open. */
++function isOpenPartOnly(name, file) {
++  if (file.previous_filename) return false;
++  if (PACKAGE_JSON.test(name)) return isTestOnlyPackageJsonChange(file.patch);
++  return name === DB_TEST_LIST && isListedTestOnlyChange(file.patch);
++}
++
+ /**
+  * Every reserved path in `files`, with why it is reserved. Accepts paths or
+- * GitHub's file entries; only an entry can show that a package.json change is
+- * limited to test scripts.
++ * GitHub's file entries; only an entry can show that a change is limited to a part
++ * that is left open.
+  */
+ function findOwnerReservedPaths(files) {
+   const found = [];
+@@ -224,7 +264,7 @@ function findOwnerReservedPaths(files) {
+     for (const name of [file.filename, file.previous_filename]) {
+       const group = name ? reservedGroupFor(name) : null;
+       if (!group) continue;
+-      if (PACKAGE_JSON.test(name) && !file.previous_filename && isTestOnlyPackageJsonChange(file.patch)) continue;
++      if (isOpenPartOnly(name, file)) continue;
+       found.push({ path: normalizePath(name), group: group.id, reason: group.reason });
+     }
+   }
+diff --git a/scripts/ops/owner-reserved-paths.test.ts b/scripts/ops/owner-reserved-paths.test.ts
+index 4b8130343..446cdf527 100644
+--- a/scripts/ops/owner-reserved-paths.test.ts
++++ b/scripts/ops/owner-reserved-paths.test.ts
+@@ -159,6 +159,41 @@ test('package.json is reserved unless only its test scripts change', () => {
+   assert.equal(reserved([hunk, `${line('+', 'test:ops')} "ops:reconcile": "x",`].join('\n')), true, 'two entries on one line');
+ });
+ 
++test('the live database test list is reserved unless entries are only added at the top of its test list', () => {
++  const filename = 'docs/05_operations/db-writer-classification.json';
++  const reserved = (lines?: string[], extra = {}) =>
++    findOwnerReservedPaths([{ filename, ...(lines ? { patch: lines.join('\n') } : {}), ...extra }]).length > 0;
++  const entry = (file = 'apps/api/src/t1-proof-new-live.test.ts', execution = '["pnpm test:t1-proof:live"]') => [
++    '+    {', `+      "path": "${file}",`, '+      "owner": "api",', `+      "execution": ${execution}`, '+    },',
++  ];
++  const hunk = '@@ -2,6 +2,11 @@';
++  const top = [hunk, '   "schema_version": 1,', '   "credentialed_tests": ['];
++  const next = ['     {', '       "path": "apps/api/src/other.test.ts",', '       "owner": "api",'];
++
++  // The line the rule looks for is the real one, once.
++  const source = fs.readFileSync(path.join(ROOT, filename), 'utf8').split('\n');
++  assert.equal(source.filter((line) => line === '  "credentialed_tests": [').length, 1);
++
++  assert.equal(reserved([...top, ...entry(), ...next]), false);
++  assert.equal(reserved([...top, ...entry(), ...entry('apps/worker/src/b-live.test.ts'), ...next]), false);
++
++  assert.equal(reserved(), true, 'no patch to judge');
++  assert.equal(reserved([...top, ...entry(), ...next], { previous_filename: 'docs/a.json' }), true, 'a rename');
++  assert.equal(reserved([hunk, '   "production_read_only_entrypoints": [', ...entry(), ...next]), true, 'another list');
++  assert.equal(reserved([hunk, '   "workflows": [', ...entry(), ...next]), true, 'the workflow list');
++  assert.equal(reserved([hunk, '     },', ...entry(), ...next]), true, 'a place the patch does not prove');
++  assert.equal(reserved([hunk, '+  "credentialed_tests": [', ...entry(), ...next]), true, 'a second list');
++  assert.equal(reserved([...top, ...entry(), ...next, '-      "execution": ["pnpm test:db"]']), true, 'a removal');
++  assert.equal(reserved([...top, ...next, '@@ -90,3 +90,8 @@', '   "workflows": [', ...entry(), '     {']), true, 'far from the list');
++  assert.equal(reserved([...top, ...entry(), ...next, '@@ -90,3 +90,8 @@', '   "workflows": [', ...entry()]), true, 'a second place');
++  assert.equal(reserved([...top, ...entry().slice(0, 4), ...next]), true, 'part of an entry');
++  assert.equal(reserved([...top, ...entry('scripts/ci/production-post-migration-verify.ts'), ...next]), true, 'not an app test');
++  assert.equal(reserved([...top, ...entry('apps/../scripts/ci/a.test.ts'), ...next]), true, 'a path that leaves apps');
++  assert.equal(reserved([...top, ...entry(undefined, '["workflow_dispatch: Deploy"]'), ...next]), true, 'another command');
++  assert.equal(reserved([...top, ...entry().map((l) => l.replace('"api",', '"api", "mode": "x",')), ...next]), true, 'an extra field');
++  assert.equal(findOwnerReservedPaths([{ filename: 'docs/05_operations/other.json', patch: [...top, ...entry(), ...next].join('\n') }]).length, 1);
++});
++
+ test('no automatic production workflow runs a test script, the one part of package.json left open', () => {
+   for (const name of fs.readdirSync(WORKFLOWS).filter((file) => file.endsWith('.yml'))) {
+     const text = fs.readFileSync(path.join(WORKFLOWS, name), 'utf8');
+@@ -167,6 +202,10 @@ test('no automatic production workflow runs a test script, the one part of packa
+   }
+ });
+ 
++test('the terms page is reserved', () => {
++  assert.equal(findOwnerReservedPaths(['apps/web/src/app/terms/page.tsx'])[0]?.group, 'pricing_and_access');
++});
++
+ test('every website file that states a membership price is reserved', () => {
+   const files = fs
+     .readdirSync(path.join(ROOT, 'apps/web/src'), { recursive: true, encoding: 'utf8' })
+-- 
+2.43.0
+
