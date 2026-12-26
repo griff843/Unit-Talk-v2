@@ -1,3 +1,4 @@
+import { validDeliveryPolicy } from './deployed-delivery-policy.js';
 // WORK-2026092701: pure classification for scripts/pipeline-health.ts.
 //
 // The monitor used to judge the outbox against `discord:canary` — the fallback
@@ -390,4 +391,31 @@ export function newestGovernedReceiptByTarget(rows: readonly ReceiptRowLike[]): 
     if (current === undefined || ms > Date.parse(current)) out[target] = row.recorded_at;
   }
   return out;
+}
+
+export const routingAdvice =
+  'Compare the deployment with the reviewed declaration. Griff must approve changes to targets, switches or mode.';
+
+export function compareWorkerPolicy(policy: unknown, worker: ResolvedWorkerTargets) {
+  const missing: string[] = [];
+  const extra: string[] = [];
+  if (!validDeliveryPolicy(policy)) {
+    return { result: 'unverified', missing, extra, reason: 'invalid delivery declaration' };
+  }
+  if (worker.source !== 'heartbeat') {
+    return { result: 'unverified', missing, extra, reason: 'fresh worker heartbeat required' };
+  }
+  const observed = new Set(worker.targets);
+  const expected = new Set<string>(policy.targets);
+  for (const target of expected) {
+    if (!observed.has(target)) missing.push(target);
+  }
+  for (const target of observed) {
+    if (!expected.has(target)) extra.push(target);
+  }
+  const reason = [
+    missing.length ? 'missing ' + missing.join(', ') : '',
+    extra.length ? 'extra ' + extra.join(', ') : '',
+  ].filter(Boolean).join('; ');
+  return { result: reason ? 'drift' : 'verified', missing, extra, reason };
 }
