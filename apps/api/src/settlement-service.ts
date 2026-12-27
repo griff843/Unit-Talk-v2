@@ -22,6 +22,7 @@ import { parseStartTime } from '@unit-talk/db';
 import type {
   AuditLogRecord,
   AuditLogRepository,
+  ClosingPriceRepository,
   EventParticipantRepository,
   EventRepository,
   IMarketUniverseRepository,
@@ -75,6 +76,7 @@ export async function recordPickSettlement(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
 ): Promise<RecordSettlementResult> {
   const validation = validateSettlementRequest(request);
@@ -167,6 +169,7 @@ export async function recordGradedSettlement(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
   },
 ): Promise<RecordSettlementResult> {
@@ -469,6 +472,7 @@ export async function recordEvidenceSettlement(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
   },
 ): Promise<RecordSettlementResult> {
@@ -864,6 +868,7 @@ async function recordInitialSettlement(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
   auditAction: 'settlement.recorded' | 'settlement.repaired' = 'settlement.recorded',
   /** The manual review this result answers, whoever recorded it. */
@@ -898,6 +903,7 @@ async function recordInitialSettlement(
         events: repositories.events,
         eventParticipants: repositories.eventParticipants,
         ...(repositories.marketUniverse ? { marketUniverse: repositories.marketUniverse } : {}),
+        ...(repositories.closingPrices ? { closingPrices: repositories.closingPrices } : {}),
       });
     } catch {
       // CLV is fail-open on manual settlement
@@ -1083,6 +1089,7 @@ async function recordSettlementCorrection(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
 ): Promise<RecordSettlementResult> {
   const latest = await repositories.settlements.findLatestForPick(pick.id);
@@ -1104,6 +1111,7 @@ async function recordSettlementCorrection(
         events: repositories.events,
         eventParticipants: repositories.eventParticipants,
         ...(repositories.marketUniverse ? { marketUniverse: repositories.marketUniverse } : {}),
+        ...(repositories.closingPrices ? { closingPrices: repositories.closingPrices } : {}),
       });
     } catch {
       // CLV is fail-open on correction

@@ -1,13 +1,17 @@
 import { isManualPlayerProvenance } from '@unit-talk/contracts';
 import {
+  chooseTrustedClose,
   closeAgeMs,
   closingPriceLabel,
   isAmericanPrice,
   isTrustedCloseTime,
+  MAX_TRUSTED_PRICE_AGE_MS,
   parseStartTime,
 } from '@unit-talk/db';
 import { americanToImpliedProbability } from '@unit-talk/domain';
 import type {
+  ClosingPriceCandidate,
+  ClosingPriceRepository,
   EventParticipantRepository,
   EventRepository,
   EventRow,
@@ -108,6 +112,9 @@ export interface ResolvedClosingLine {
    */
   devig_mode: 'PAIRED' | 'FALLBACK_SINGLE_SIDED';
 }
+
+/** The parts of a saved price that decide and describe a close. */
+type ClosingOffer = ClosingPriceCandidate & { line: number | null };
 
 type ClvComparableOffer = ProviderOfferRecord & {
   provider_event_id: string;
@@ -221,6 +228,7 @@ export async function computeAndAttachCLV(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
   options: ComputeAndAttachClvOptions = {},
 ): Promise<CLVResult | null> {
@@ -329,6 +337,7 @@ export async function computeCLVOutcome(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
   options: ComputeAndAttachClvOptions = {},
 ): Promise<CLVComputationOutcome> {
@@ -376,7 +385,7 @@ export async function computeCLVOutcome(
   // A pick linked to a market_universe row names its own market. The row's saved closing
   // values are not used: the price is looked up in history, like any other.
   const linked = teamFamily ? null : await resolveLinkedMarket(pick, repositories);
-  let found = linked ? await findClose(repositories.providerOffers, linked) : null;
+  let found = linked ? await findClose(repositories, linked) : null;
 
   const eventContext: PickEventContext | null = options.preResolvedContext
     ? { ...options.preResolvedContext, participantSide: options.preResolvedContext.participantSide ?? null }
@@ -419,7 +428,7 @@ export async function computeCLVOutcome(
       providerParticipantId: (teamFamily || isParticipantForbiddenMarket) ? null : eventContext.participantExternalId,
       startsAt: eventContext.eventStartTime,
     };
-    const ownFound = await findClose(repositories.providerOffers, own);
+    const ownFound = await findClose(repositories, own);
     if (ownFound && (!found || ownFound.close.trusted)) {
       found = ownFound;
       market = own;
@@ -567,6 +576,12 @@ export function compareLines(
   return pickLine === closingLine ? null : 'closing_line_moved';
 }
 
+/**
+ * The only feed whose prices can be a close. Market keys here are SGO's names, and another feed
+ * may save something else under the same one.
+ */
+const CLOSING_PRICE_FEED = 'sgo';
+
 /** One market of one game, as history stores it. */
 interface ClosingMarket {
   providerEventId: string;
@@ -576,11 +591,15 @@ interface ClosingMarket {
 }
 
 /**
- * The last live price before the start, and whether it is fresh enough to be the close.
+ * SGO's last live price before the start, and whether it is fresh enough to be the close.
  * Pinnacle first, then any book. An old Pinnacle price does not block a fresh one.
+ *
+ * `findClosingLine` does not tell feeds apart. When it answers with an SGO row, that row is also
+ * the last among SGO's own. When it answers with another feed's, that row may hide SGO's, so the
+ * prices just before the start are read again and only SGO's are considered.
  */
 async function findClose(
-  providerOffers: ProviderOfferRepository,
+  repositories: { providerOffers: ProviderOfferRepository; closingPrices?: ClosingPriceRepository },
   market: ClosingMarket,
 ): Promise<{ line: ClosingLineLike; close: ClosingPriceEvidence } | null> {
   const { startsAt, ...keys } = market;
@@ -588,11 +607,18 @@ async function findClose(
     return null;
   }
   const criteria = { ...keys, before: startsAt };
-  const pinnacle = await providerOffers.findClosingLine({ ...criteria, bookmakerKey: 'pinnacle' });
-  const offer =
-    pinnacle && isTrustedCloseTime(pinnacle.snapshot_at, startsAt)
-      ? pinnacle
-      : await providerOffers.findClosingLine(criteria);
+  const isForeign = (offer: ProviderOfferRecord | null) => offer !== null && offer.provider_key !== CLOSING_PRICE_FEED;
+  const pinnacle = await repositories.providerOffers.findClosingLine({ ...criteria, bookmakerKey: 'pinnacle' });
+  let offer: ClosingOffer | null = pinnacle;
+  let foreign = isForeign(pinnacle);
+  if (!foreign && !(pinnacle && isTrustedCloseTime(pinnacle.snapshot_at, startsAt))) {
+    const anyBook = await repositories.providerOffers.findClosingLine(criteria);
+    offer = anyBook;
+    foreign = isForeign(anyBook);
+  }
+  if (foreign) {
+    offer = await findCloseAmongFeeds(repositories.closingPrices, market, startsAt);
+  }
   const line = asClosingLineLike(offer);
   if (!offer || !line) {
     return null;
@@ -607,6 +633,34 @@ async function findClose(
       ageMs: closeAgeMs(line.snapshot_at, startsAt),
     },
   };
+}
+
+/**
+ * The trusted close among SGO's own prices, or null. Reads the whole trusted window
+ * page by page, so neither another feed's rows nor a busy game can hide the close.
+ */
+async function findCloseAmongFeeds(
+  closingPrices: ClosingPriceRepository | undefined,
+  market: ClosingMarket,
+  startsAt: string,
+): Promise<ClosingOffer | null> {
+  if (!closingPrices) {
+    return null;
+  }
+  const rows = await closingPrices.readHistoryWindow(
+    market.providerEventId,
+    new Date(Date.parse(startsAt) - MAX_TRUSTED_PRICE_AGE_MS).toISOString(),
+    startsAt,
+  );
+  return chooseTrustedClose(
+    rows.filter(
+      (row) =>
+        row.provider_key === CLOSING_PRICE_FEED &&
+        row.provider_market_key === market.providerMarketKey &&
+        (row.provider_participant_id ?? null) === market.providerParticipantId,
+    ),
+    startsAt,
+  );
 }
 
 /** The market a pick is linked to by its market_universe row, or null. */
@@ -982,7 +1036,7 @@ async function logMarketMismatchIfNeeded(
   return availableMarkets;
 }
 
-function asClosingLineLike(offer: ProviderOfferRecord | null): ClosingLineLike | null {
+function asClosingLineLike(offer: ClosingOffer | null): ClosingLineLike | null {
   if (
     !offer ||
     typeof offer.snapshot_at !== 'string' ||
@@ -995,8 +1049,8 @@ function asClosingLineLike(offer: ProviderOfferRecord | null): ClosingLineLike |
 
   return {
     line: offer.line,
-    over_odds: offer.over_odds,
-    under_odds: offer.under_odds,
+    over_odds: offer.over_odds ?? null,
+    under_odds: offer.under_odds ?? null,
     snapshot_at: offer.snapshot_at,
     provider_key: offer.provider_key,
   };

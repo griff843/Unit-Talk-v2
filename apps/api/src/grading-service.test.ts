@@ -1628,6 +1628,58 @@ test('recordGradedSettlement enriches the grading settlement payload with CLV wh
   assert.equal(result.finalLifecycleState, 'settled');
 });
 
+test('WORK-2026122511: graded, settled by hand or corrected, a newer price from another feed never replaces SGO\'s', async () => {
+  const setUp = async () => {
+    const { repositories, pickId, eventName } = await createPostedPickFixture({ odds: -105 });
+    const { participant, event } = await attachPlayerEventContext(repositories, pickId, {
+      eventName, eventExternalId: 'evt-feeds', participantExternalId: 'PLAYER_FEEDS', startsAt: '2026-03-28T23:00:00.000Z',
+    });
+    const gameResult = await seedGameResult(repositories, {
+      eventId: event.id, participantId: participant.id, marketKey: 'points-all-game-ou', actualValue: 29,
+    });
+    await repositories.providerOffers.upsertBatch(
+      ([['sgo', '2026-03-28T22:50:00.000Z', -120], ['other-feed', '2026-03-28T22:58:00.000Z', 300]] as const).map(
+        ([providerKey, snapshotAt, overOdds]) => ({
+          providerKey, providerEventId: 'evt-feeds', providerMarketKey: 'points-all-game-ou', providerParticipantId: 'PLAYER_FEEDS',
+          sportKey: 'NBA', line: 24.5, overOdds, underOdds: -110, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
+          snapshotAt, bookmakerKey: 'pinnacle', idempotencyKey: `evt-feeds:${providerKey}`,
+        }),
+      ),
+    );
+    return { repositories, pickId, gameResult };
+  };
+  const byHand = (repositories: Awaited<ReturnType<typeof setUp>>['repositories'], pickId: string, evidenceRef: string) =>
+    recordPickSettlement(
+      pickId,
+      { status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed', evidenceRef, settledBy: 'operator' },
+      repositories,
+    );
+  const readClose = ({ settlementRecord }: { settlementRecord: { payload: unknown } }) => {
+    const { clv } = settlementRecord.payload as { clv: { closingOdds: number; providerKey: string } | null };
+    return clv && [clv.closingOdds, clv.providerKey];
+  };
+
+  const graded = await setUp();
+  assert.deepEqual(
+    readClose(await recordGradedSettlement(
+      graded.pickId,
+      'win',
+      {
+        actualValue: graded.gameResult.actual_value, marketKey: graded.gameResult.market_key,
+        eventId: graded.gameResult.event_id, gameResultId: graded.gameResult.id,
+      },
+      graded.repositories,
+    )),
+    [-120, 'sgo'],
+    'graded',
+  );
+  const hand = await setUp();
+  assert.deepEqual(readClose(await byHand(hand.repositories, hand.pickId, 'boxscore://nba/feeds')), [-120, 'sgo'], 'by hand');
+  const corrected = await byHand(hand.repositories, hand.pickId, 'boxscore://nba/feeds-again');
+  assert.ok(corrected.settlementRecord.corrects_id, 'the second is a correction');
+  assert.deepEqual(readClose(corrected), [-120, 'sgo'], 'corrected');
+});
+
 test('recordGradedSettlement writes clvRaw and clvPercent as top-level payload keys', async () => {
   const { repositories, pickId, eventName } = await createPostedPickFixture({
     odds: -105,

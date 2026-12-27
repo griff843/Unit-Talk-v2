@@ -3111,8 +3111,10 @@ test('an opening price sent with the last poll is never graded as the closing pr
   );
   // Only opening prices anywhere: unavailable, with no result.
   assert.deepEqual(await grade([{ book: 'pinnacle', ...opening }, { book: 'fanduel', ...opening }]), ['missing_closing_line', null, null]);
-  // Another provider's rows are untouched by the rule.
-  assert.deepEqual(await grade([{ book: 'pinnacle', ...opening, provider: 'odds-api' }]), ['computed', 200, 'pinnacle_closing']);
+  // WORK-2026122511: another feed's row is never the close, and never hides SGO's live price.
+  const foreign = { book: 'pinnacle', ...opening, provider: 'odds-api' };
+  assert.deepEqual(await grade([foreign]), ['missing_closing_line', null, null]);
+  assert.deepEqual(await grade([foreign, { book: 'pinnacle', over: -120 }]), ['computed', -120, 'pinnacle_closing']);
 });
 
 /** Grades one pick against one closing price, through the stored market line and through the offer lookup. */
@@ -3857,4 +3859,163 @@ test('WORK-2026122511: a first-half moneyline saved as a moneyline is not compar
   );
   assert.equal(outcome.status, 'missing_selection_side');
   assert.equal(outcome.result, null);
+});
+
+// ── WORK-2026122511: a price is a close only when it came from the pick's own feed ──────
+
+/** The same Knicks at Wizards row as SGO's reader stores, with only what the case changes. */
+function feedOffer(
+  market: 'points-all-game-sp' | 'points-all-game-ml',
+  key: string,
+  overrides: Partial<{ providerKey: string; bookmakerKey: string | null; snapshotAt: string; overOdds: number; underOdds: number }> = {},
+) {
+  return {
+    providerKey: 'sgo',
+    providerEventId: 'nyk-was',
+    providerMarketKey: market,
+    providerParticipantId: null,
+    sportKey: 'NBA',
+    line: market === 'points-all-game-sp' ? 7.5 : null,
+    overOdds: -104,
+    underOdds: -116,
+    devigMode: 'PAIRED' as const,
+    isOpening: false,
+    isClosing: false,
+    snapshotAt: '2026-12-17T23:50:00.000Z',
+    idempotencyKey: key,
+    bookmakerKey: 'pinnacle' as string | null,
+    ...overrides,
+  };
+}
+
+const TEAM_MARKETS = [
+  ['points-all-game-sp', { market: 'spread', selection: 'Knicks -7.5', line: -7.5, odds: -110 }],
+  ['points-all-game-ml', { market: 'moneyline', selection: 'Knicks', line: null, odds: -110 }],
+] as const;
+
+test('WORK-2026122511: another feed\'s price under SGO\'s own key is never a close', async () => {
+  for (const [market, record] of TEAM_MARKETS) {
+    for (const bookmakerKey of ['pinnacle', 'fanatics', null]) {
+      for (const [providerKey, status] of [['sgo', 'computed'], ['other-feed', 'missing_closing_line']] as const) {
+        const { repositories, knicks, pick } = await seedKnicksAtWizards({ key: 'unrelated' });
+        await repositories.providerOffers.upsertBatch([feedOffer(market, 'row', { providerKey, bookmakerKey })]);
+        const outcome = await computeCLVOutcome(pick(knicks, record), repositories);
+        const label = `${market}, ${bookmakerKey}, ${providerKey}`;
+        assert.equal(outcome.status, status, label);
+        if (providerKey === 'sgo') {
+          assert.equal(outcome.closingSourceVerification?.isVerified, true, label);
+          assert.equal(outcome.result?.closingOdds, -116, label);
+        } else {
+          assert.equal(outcome.result, null, label);
+          assert.equal(outcome.closingSourceVerification, undefined, label);
+          assert.equal(outcome.resolvedClosingLine, undefined, label);
+        }
+      }
+    }
+  }
+});
+
+test('WORK-2026122511: with both feeds saved, SGO\'s own close is used whatever the order, time or book', async () => {
+  const foreignTimes = ['2026-12-17T23:45:00.000Z', '2026-12-17T23:50:00.000Z', '2026-12-17T23:58:00.000Z'];
+  for (const [market, record] of TEAM_MARKETS) {
+    for (const ownBook of ['pinnacle', 'fanatics', null]) {
+      for (const foreignBook of ['pinnacle', 'fanatics', null]) {
+        for (const snapshotAt of foreignTimes) {
+          for (const foreignFirst of [true, false]) {
+            const own = feedOffer(market, 'm-own', { bookmakerKey: ownBook });
+            // Keys on both sides of SGO's, so neither wins a tie by its key alone.
+            const foreign = ['a-foreign', 'z-foreign'].map((key) =>
+              feedOffer(market, key, { providerKey: 'other-feed', bookmakerKey: foreignBook, snapshotAt, overOdds: 300, underOdds: -400 }));
+            const { repositories, knicks, pick } = await seedKnicksAtWizards({ key: 'unrelated' });
+            for (const offer of foreignFirst ? [...foreign, own] : [own, ...foreign])
+              await repositories.providerOffers.upsertBatch([offer]);
+            const outcome = await computeCLVOutcome(pick(knicks, record), repositories);
+            const label = JSON.stringify({ market, ownBook, foreignBook, snapshotAt, foreignFirst });
+            assert.equal(outcome.status, 'computed', label);
+            assert.equal(outcome.result?.closingOdds, -116, label);
+            assert.equal(outcome.result?.providerKey, 'sgo', label);
+            assert.equal(outcome.closingSourceVerification?.providerKey, 'sgo', label);
+            assert.equal(outcome.resolvedClosingLine?.provider_key, 'sgo', label);
+            assert.equal(outcome.close?.source, ownBook === 'pinnacle' ? 'pinnacle_closing' : 'consensus_closing', label);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('WORK-2026122511: a foreign price does not change which SGO price is the close', async () => {
+  const old = '2026-12-17T22:00:00.000Z';
+  const foreign = (market: 'points-all-game-sp' | 'points-all-game-ml', bookmakerKey: string) =>
+    feedOffer(market, `foreign:${bookmakerKey}`, { providerKey: 'other-feed', bookmakerKey, snapshotAt: '2026-12-17T23:59:00.000Z', underOdds: -400 });
+  for (const [market, record] of TEAM_MARKETS) {
+    for (const [label, own, closingOdds] of [
+      ['Pinnacle before a newer book', [
+        feedOffer(market, 'p', { snapshotAt: '2026-12-17T23:40:00.000Z', underOdds: -120 }),
+        feedOffer(market, 'f', { bookmakerKey: 'fanatics', snapshotAt: '2026-12-17T23:55:00.000Z', underOdds: -130 }),
+      ], -120],
+      ['a fresh book before an old Pinnacle', [
+        feedOffer(market, 'p', { snapshotAt: old, underOdds: -120 }),
+        feedOffer(market, 'f', { bookmakerKey: 'fanatics', underOdds: -130 }),
+      ], -130],
+      ['never SGO\'s own opening or closing price', [
+        feedOffer(market, 'x:open'), feedOffer(market, 'x:close'),
+        feedOffer(market, 'x:live', { bookmakerKey: 'fanatics', snapshotAt: '2026-12-17T23:45:00.000Z', underOdds: -130 }),
+      ], -130],
+      ['an old SGO price only', [feedOffer(market, 'p', { snapshotAt: old })], null],
+      ['an SGO price from during the game only', [feedOffer(market, 'p', { snapshotAt: '2026-12-18T00:05:00.000Z' })], null],
+    ] as const) {
+      for (const others of [[], [foreign(market, 'pinnacle')], [foreign(market, 'fanatics')]]) {
+        const { repositories, knicks, pick } = await seedKnicksAtWizards({ key: 'unrelated' });
+        await repositories.providerOffers.upsertBatch([...own, ...others]);
+        const outcome = await computeCLVOutcome(pick(knicks, record), repositories);
+        const name = `${label}, ${market}, ${others[0]?.bookmakerKey ?? 'one feed'}`;
+        assert.equal(outcome.result?.closingOdds ?? null, closingOdds, name);
+        assert.equal(outcome.status === 'computed', closingOdds !== null, name);
+      }
+    }
+  }
+});
+
+test('WORK-2026122511: a foreign price gives no close when the saved prices can\'t be read by feed', async () => {
+  const { repositories, knicks, pick } = await seedKnicksAtWizards({ key: 'unrelated' });
+  await repositories.providerOffers.upsertBatch([
+    feedOffer('points-all-game-sp', 'own', {}),
+    feedOffer('points-all-game-sp', 'foreign', { providerKey: 'other-feed', snapshotAt: '2026-12-17T23:58:00.000Z' }),
+  ]);
+  const { closingPrices, ...without } = repositories;
+  assert.ok(closingPrices);
+  const outcome = await computeCLVOutcome(pick(knicks, TEAM_MARKETS[0][1]), without);
+  assert.equal(outcome.status, 'missing_closing_line');
+  assert.equal(outcome.result, null);
+});
+
+test('WORK-2026122511: a player prop, a game total and a linked pick also refuse another feed\'s price', async () => {
+  const start = '2026-12-18T00:00:00.000Z';
+  for (const [label, market, participant, metadata] of [
+    ['player prop', 'points-all-game-ou', 'PLAYER', {}],
+    ['game total', 'game_total_ou', null, {}],
+    ['linked', 'points-all-game-ou', 'PLAYER', { marketUniverseId: 'mu', eventStartTime: start }],
+  ] as const) {
+    for (const withOwn of [false, true]) {
+      const repositories = createInMemoryRepositoryBundle();
+      repositories.marketUniverse.findByIds = async () => [{
+        provider_key: 'sgo', provider_event_id: 'nyk-was', provider_participant_id: participant, provider_market_key: market,
+      } as never];
+      const base = { providerMarketKey: market, providerParticipantId: participant, line: 24.5 };
+      await repositories.providerOffers.upsertBatch([
+        { ...feedOffer('points-all-game-sp', 'foreign', { providerKey: 'other-feed', snapshotAt: '2026-12-17T23:58:00.000Z', overOdds: 300 }), ...base },
+        ...(withOwn ? [{ ...feedOffer('points-all-game-sp', 'own', { overOdds: -120 }), ...base }] : []),
+        // SGO's newer price for somebody else is not this pick's either.
+        { ...feedOffer('points-all-game-sp', 'else', { snapshotAt: '2026-12-17T23:57:00.000Z', overOdds: 250 }), ...base, providerParticipantId: 'SOMEBODY_ELSE' },
+      ]);
+      const outcome = await computeCLVOutcome(
+        makeGameTotalPick({ market, market_type_id: market, selection: 'Over 24.5', line: 24.5, odds: -110, metadata }),
+        repositories,
+        { preResolvedContext: { providerEventId: 'nyk-was', participantExternalId: participant, eventStartTime: start } },
+      );
+      assert.equal(outcome.status, withOwn ? 'computed' : 'missing_closing_line', label);
+      assert.equal(outcome.result?.closingOdds ?? null, withOwn ? -120 : null, label);
+    }
+  }
 });

@@ -7,6 +7,7 @@
  * - Which price `findClosingLine` returns, including a tie, SGO's opening price and paging.
  * - Which row the closing marker marks, in both history tables.
  * - That grading saves evidence with both labels, and that the database enforces them (1528-AC11a).
+ * - WORK-2026122511: that another feed's price under the same key is never the close, as in memory.
  * - WORK-2026122511: that moneyline and spread picks get their own team's close, graded or by hand.
  *
  * Offer rows are its own and are deleted. The picks stay, like those of the other live
@@ -23,6 +24,7 @@ import { loadEnvironment } from '@unit-talk/config';
 import {
   createDatabaseClientFromConnection,
   createDatabaseRepositoryBundle,
+  createInMemoryRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
   EPHEMERAL_PROOF_OPT_IN_VALUE,
   EPHEMERAL_PROOF_OPT_IN_VAR,
@@ -212,6 +214,78 @@ test('real database: grading saves one-sided and two-sided evidence, and no othe
       identity_key: event, devig_mode: 'proportional', captured_at: LAST,
     });
     assert.match(refused.error?.message ?? '', /pick_offer_snapshots_devig_mode_check/);
+  }
+});
+
+test('real database: another feed\'s price under the same key is never the close, and never hides SGO\'s', options, async (t) => {
+  const { client, repositories } = await connect();
+  const startMs = Date.now() - 3 * 60 * 60 * 1000;
+  const at = (minutesBefore: number) => new Date(startMs - minutesBefore * 60 * 1000).toISOString();
+  const startsAt = at(0);
+  const events: string[] = [];
+  // Its own feed, so nothing else in the database has or keeps its rows.
+  const otherFeed = `work2511-feed-${run}-${randomUUID().slice(0, 8)}`;
+  const added = await client.from('sportsbooks').insert({ id: otherFeed, display_name: 'WORK-2026122511 proof feed' });
+  assert.equal(added.error, null);
+  t.after(async () => {
+    for (const event of events) {
+      const removed = [
+        await client.from('provider_offer_history').delete().eq('provider_event_id', event).gte('snapshot_at', at(60)).lte('snapshot_at', startsAt),
+        await client.from('provider_offer_current').delete().eq('provider_event_id', event),
+      ];
+      assert.deepEqual(removed.map((result) => result.error), [null, null]);
+    }
+    const feed = await client.from('sportsbooks').delete().eq('id', otherFeed);
+    assert.equal(feed.error, null);
+  });
+
+  for (const [market, key, line] of [['spread', 'points-all-game-sp', 7.5], ['moneyline', 'points-all-game-ml', null]] as const) {
+    // SGO's price is 5 minutes old. Each case: its book, then the other feed's book, age and row count.
+    for (const [ownBook, foreignBook, foreignAge, rows] of [
+      [null, null, 2, 1], [null, 'pinnacle', 2, 1], ['fanatics', 'pinnacle', 8, 1],
+      ['pinnacle', 'pinnacle', 2, 1], ['pinnacle', 'pinnacle', 5, 1], ['pinnacle', 'pinnacle', 8, 1],
+      // More rows from the other feed than one page of the database's answer holds.
+      ['pinnacle', 'pinnacle', 2, 1100],
+      ['none', 'pinnacle', 5, 1], ['none', null, 5, 1],
+    ] as const) {
+      const event = `work2511-feeds-${run}-${randomUUID().slice(0, 8)}`;
+      events.push(event);
+      const row = (providerKey: string, name: string, bookmakerKey: string | null, snapshotAt: string, away: number) => ({
+        providerKey, providerEventId: event, providerMarketKey: key, providerParticipantId: null, sportKey: 'NBA',
+        line, overOdds: -104, underOdds: away, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
+        snapshotAt, bookmakerKey, idempotencyKey: `${event}:${name}`,
+      });
+      const foreign = Array.from({ length: rows }, (_, index) =>
+        // The first sorts before SGO's key and wins a tie on it.
+        row(otherFeed, `a${index}`, foreignBook, at(foreignAge), -400));
+      const saved = ownBook === 'none' ? foreign : [...foreign, row('sgo', 'own', ownBook, at(5), -116)];
+      const memory = createInMemoryRepositoryBundle();
+      await memory.providerOffers.upsertBatch(saved);
+      // Straight into history: 1,100 rows of one market can't all be its current price.
+      const inserted = await client.from('provider_offer_history').insert(saved.map((offer) => ({
+        provider_key: offer.providerKey, provider_event_id: event, provider_market_key: key, provider_participant_id: null,
+        sport_key: 'NBA', line, over_odds: offer.overOdds, under_odds: offer.underOdds, devig_mode: 'PAIRED',
+        is_opening: false, is_closing: false, snapshot_at: offer.snapshotAt, bookmaker_key: offer.bookmakerKey,
+        idempotency_key: offer.idempotencyKey,
+      })));
+      assert.equal(inserted.error, null);
+
+      const pick = {
+        id: event, market, selection: 'Visitors', line: line === null ? null : -line, odds: -110, metadata: { sport: 'NBA' },
+      } as unknown as Parameters<typeof computeCLVOutcome>[0];
+      for (const [where, bundle] of [['database', repositories], ['memory', memory]] as const) {
+        const outcome = await computeCLVOutcome(pick, bundle, {
+          preResolvedContext: { providerEventId: event, eventStartTime: startsAt, participantExternalId: null, participantSide: 'away' },
+        });
+        assert.deepEqual(
+          [outcome.status, outcome.result?.closingOdds ?? null, outcome.closingSourceVerification?.providerKey ?? null, outcome.close?.source ?? null],
+          ownBook === 'none'
+            ? ['missing_closing_line', null, null, null]
+            : ['computed', -116, 'sgo', ownBook === 'pinnacle' ? 'pinnacle_closing' : 'consensus_closing'],
+          JSON.stringify({ where, market, ownBook, foreignBook, foreignAge, rows }),
+        );
+      }
+    }
   }
 });
 
