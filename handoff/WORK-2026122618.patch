@@ -1,0 +1,203 @@
+From 7f53955e165a6e1335f174d849a766560d137257 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:26:03 +0000
+Subject: [PATCH] fix(grading): WORK-2026122618 find a player pick's game by
+ its saved id
+
+A rostered player the feed never attached to the game had no link, so the
+pick could not be graded, or voided when the game was called off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF3a6zmH1RbNxFPeoKx
+---
+ .ops/work/WORK-2026122618.md         | 30 ++++++++++++++
+ apps/api/src/grading-service.test.ts | 62 +++++++++++++++++++++++++++-
+ apps/api/src/grading-service.ts      | 20 ++++++++-
+ 3 files changed, 109 insertions(+), 3 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122618.md
+
+diff --git a/.ops/work/WORK-2026122618.md b/.ops/work/WORK-2026122618.md
+new file mode 100644
+index 000000000..1a948eea1
+--- /dev/null
++++ b/.ops/work/WORK-2026122618.md
+@@ -0,0 +1,30 @@
++# WORK-2026122618 - Find a player pick's game when the feed never attached the player
++
++Tier: T1
++Lane type: runtime (`apps/api`)
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge, a deploy, results collection or a delivery.
++
++## Problem
++WORK-2026122703 lets the Smart Form save a player who is rostered on one of a listed game's teams before the feed attaches them to the game. Grading finds a player's game only through that attachment. If the feed never makes it, the pick stops at "event link not found". Above all, a called-off game then never voids the pick, against the void rule of 2026-12-25. After a trade, the same pick could also stop at "event id mismatch".
++
++## Acceptance Criteria
++- A player pick saved by the form with two verified teams and a game id uses that game, whether or not the feed attached the player to it.
++- The game's two teams, its date and its sport must still be the pick's. Otherwise nothing is settled.
++- If that game is called off, the pick is voided under the existing rule.
++- A player with no result, and no mark that they sat out, stays open. A missing row is never read as sitting out.
++- After a trade the pick stays on the game it was made for. It is never settled on the player's new team's game.
++- A pick without two verified teams is graded exactly as before.
++
++## Not in scope
++- Closing-line value. Prices for a player arrive with the attachment, so a player who was never attached has no closing price.
++- Storing results for a player SGO never priced. The collector saves results, and the sat-out mark, only for priced markets, so such a pick is settled by hand.
++
++## Order
++After WORK-2026122617. Before WORK-2026122703 is live and before results collection is turned on, in either order with WORK-2026122703.
++
++## File scope
++- .ops/work/WORK-2026122618.md
++- apps/api/src/grading-service.ts
++- apps/api/src/grading-service.test.ts
+diff --git a/apps/api/src/grading-service.test.ts b/apps/api/src/grading-service.test.ts
+index 9d114e0b3..8c958a84a 100644
+--- a/apps/api/src/grading-service.test.ts
++++ b/apps/api/src/grading-service.test.ts
+@@ -5568,6 +5568,8 @@ async function createTeamsFixture(
+   input: {
+     bet?: 'total' | 'moneyline' | 'player';
+     listed?: boolean;
++    /** Games the feed attached the player to. All of them unless given. */
++    playerGames?: string[];
+     pick?: Record<string, unknown>;
+     resolution?: Record<string, unknown>;
+     games?: Array<{
+@@ -5626,7 +5628,7 @@ async function createTeamsFixture(
+     for (const [participantId, role] of [
+       [ids[home], 'home'],
+       [ids[away], 'away'],
+-      [ids.player, 'competitor'],
++      ...(input.playerGames?.includes(game.id) === false ? [] : [[ids.player, 'competitor'] as const]),
+       ...(game.alsoLinked ? [[ids[game.alsoLinked], 'home'] as const] : []),
+     ] as const) {
+       await repositories.eventParticipants.upsert({
+@@ -5722,6 +5724,48 @@ for (const bet of ['total', 'moneyline', 'player'] as const) {
+   });
+ }
+ 
++// WORK-2026122618: the form accepts a rostered player the feed has not attached to the game.
++
++test('WORK-2026122618: a listed player pick uses its saved game when the feed never attached the player', async () => {
++  for (const playerGames of [[], ['traded-to']]) {
++    const { settlements, context, gameIds } = await createTeamsFixture({
++      bet: 'player', listed: true, playerGames,
++      games: [{ id: 'tonight' }, { id: 'traded-to', teams: ['other', 'away'] }],
++    });
++    assert.equal(settlements[0]?.result, 'win');
++    assert.equal(context?.eventId, gameIds['tonight']);
++    assert.equal(context?.eventMatchedBy, 'event_id');
++  }
++});
++
++test('WORK-2026122618: the saved game is still refused when its teams, date or sport are not the pick\'s', async () => {
++  for (const [game, reason] of [
++    [{ teams: ['home', 'other'] as ['home', 'other'] }, 'event_teams_mismatch'],
++    [{ alsoLinked: 'other' as const }, 'event_teams_mismatch'],
++    [{ date: '2026-12-22' }, 'event_rescheduled'],
++    [{ sport: 'WNBA' }, 'event_id_mismatch'],
++  ] as const) {
++    await assertTeamsRefusal({ bet: 'player', listed: true, playerGames: [], games: [{ id: 'tonight', ...game }] }, reason);
++  }
++  // Without two verified teams, nothing ties the player to the game but the feed's own link.
++  await assertTeamsRefusal(
++    { bet: 'player', listed: true, playerGames: [], resolution: { away: null } },
++    'event_link_not_found',
++  );
++});
++
++test('WORK-2026122618: a called-off game voids a pick on a player it never listed, and a played one waits for proof', async () => {
++  const pick = { bet: 'player', fromForm: true, playerLinked: false } as const;
++  assert.equal((await gradeUnplayedGame({ ...pick, status: 'cancelled' })).outcome, 'void');
++  assert.equal((await gradeUnplayedGame({ ...pick, status: 'scheduled', startsAt: '2026-12-24T00:00:00.000Z' })).outcome, 'void');
++  // No stat row and no mark that the player sat out: never guessed to be a void.
++  const played = await gradeUnplayedGame({ ...pick, status: 'completed' });
++  assert.equal(played.outcome, 'game_result_not_found');
++  assert.equal(played.settlements.length, 0);
++  const satOut = await gradeUnplayedGame({ ...pick, status: 'completed', results: [[PLAYER_DID_NOT_PLAY_RESULT_KEY, 1]] });
++  assert.equal(satOut.outcome, 'void');
++});
++
+ // WORK-2026121581: a team or player gains games all season; grading one pick must not.
+ 
+ /** The single-game and by-id reads made while `work` runs. */
+@@ -6748,6 +6792,10 @@ test('WORK-2026122511: grading a posted spread saves its value against its own t
+ async function gradeUnplayedGame(input: {
+   bet?: 'total' | 'moneyline' | 'player';
+   status?: 'scheduled' | 'in_progress' | 'postponed' | 'cancelled' | 'completed';
++  /** False when the feed never attached the player to the game. */
++  playerLinked?: boolean;
++  /** Saves the pick as the form does: two verified teams and the game's own id. */
++  fromForm?: boolean;
+   /** The start the feed gives now. */
+   startsAt?: string;
+   updatedAt?: string;
+@@ -6783,7 +6831,9 @@ async function gradeUnplayedGame(input: {
+     for (const role of input.sides ?? (['home', 'away'] as const)) {
+       await repositories.eventParticipants.upsert({ eventId: event.id, participantId: ids[role], role });
+     }
+-    await repositories.eventParticipants.upsert({ eventId: event.id, participantId: ids.player, role: 'competitor' });
++    if (input.playerLinked !== false) {
++      await repositories.eventParticipants.upsert({ eventId: event.id, participantId: ids.player, role: 'competitor' });
++    }
+     return event;
+   };
+   const game = await addGame('GAME', input.startsAt ?? '2026-12-21T00:00:00.000Z', input.status);
+@@ -6815,6 +6865,14 @@ async function gradeUnplayedGame(input: {
+       sport: 'NBA', eventName, eventId: game.id, eventTime: '2026-12-21T00:00:00.000Z', date: '2026-12-20',
+       ...(bet === 'moneyline' ? { teamId: ids.home } : {}),
+       ...(bet === 'player' ? { playerId: ids.player } : {}),
++      ...(input.fromForm
++        ? {
++            participantResolution: {
++              resolution: 'canonical', sportId: 'NBA', eventId: game.id,
++              home: { participantId: ids.home }, away: { participantId: ids.away },
++            },
++          }
++        : {}),
+       ...input.pick,
+     },
+   }));
+diff --git a/apps/api/src/grading-service.ts b/apps/api/src/grading-service.ts
+index 81932f52e..68e2c96e7 100644
+--- a/apps/api/src/grading-service.ts
++++ b/apps/api/src/grading-service.ts
+@@ -1767,7 +1767,9 @@ export async function resolveGradingEvent(
+   const resolution =
+     participantId === null
+       ? await resolvePickEventByName(pick, repositories)
+-      : await resolvePickEvent(pick, participantId, repositories);
++      : matchup && explicitEventId && marketRule.participantType === 'player'
++        ? await resolvePickEventById(pick, explicitEventId, repositories)
++        : await resolvePickEvent(pick, participantId, repositories);
+   if (!resolution.event || !explicitEventId) {
+     return resolution;
+   }
+@@ -1786,6 +1788,22 @@ export async function resolveGradingEvent(
+     : resolution;
+ }
+ 
++/**
++ * The game the form saved, for a player pick with two verified teams (WORK-2026122618). The
++ * player may be on a team's roster without the feed ever attaching them to the game, so their
++ * own links can't be needed to find it. The caller still checks the teams and the date.
++ */
++async function resolvePickEventById(
++  pick: PickRecord,
++  eventId: string,
++  repositories: Pick<RepositoryBundle, 'events'>,
++): Promise<GradingEventResolution> {
++  const event = await repositories.events.findById(eventId);
++  return event && eventMatchesPickSport(pick, event)
++    ? { event, matchedBy: 'event_id' }
++    : { event: null, reason: 'event_id_mismatch' };
++}
++
+ async function resolvePickEventByTeams(
+   pick: PickRecord,
+   matchup: VerifiedMatchup,
+-- 
+2.43.0
+
