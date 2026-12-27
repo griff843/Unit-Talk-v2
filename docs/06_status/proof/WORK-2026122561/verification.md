@@ -20,6 +20,10 @@ Verified source feb762a9454c4421470ebaa35ee18a7c0726e8fc against main 5e2876da30
 
 Claude PM reviewed the source-only diffs in the Unit Talk project, first from ec7824431 to 38220cf59 and then to ed4abe9fb9880600102474017214ea793e5b5aa1. The follow-up separates No line from Not recorded and falls back to the Unit Talk participant ID for side prices. PM reported no remaining required source fixes. This was text review only. The routing verdict satisfies the automated T2 check. The owner has withheld merge and deployment.
 
+## EVIDENCE:
+
+Source CI run 52144075095 and the attached desktop and mobile screenshots cover the refreshed source.
+
 ## Verification
 
 [Source CI](https://github.com/griff843/Unit-Talk-v2/actions/runs/52144075095) passed static verification, Command Center tests and all four disposable database jobs. The package-scoped six tests and R-level check passed locally. The refreshed synthetic page was rendered in Chromium at both widths with network requests blocked. The earlier shared staging failure belongs to the previous base. Full staging verification is pending at proof creation. The separate [QA advisory](https://github.com/griff843/Unit-Talk-v2/actions/runs/52144074946) failed to post its comment (HTTP 403).
