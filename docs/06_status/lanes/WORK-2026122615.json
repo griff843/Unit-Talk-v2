@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122615-staging-test-time",
   "branch": "claude/work-2026122615-staging-test-time",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "f70e7de2e18057bc5b1c4de28d8acd48cf1d32e6",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2060",
   "files_changed": [],
   "file_scope_lock": [
@@ -15,14 +15,22 @@
     "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "in_review",
+  "status": "done",
   "started_at": "2026-12-27T19:54:27.586Z",
-  "heartbeat_at": "2026-12-27T20:01:38.031Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-27T23:33:48.637Z",
+  "closed_at": "2026-12-27T23:33:48.637Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122615-staging-test-time.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-27T23:33:45.733Z",
+      "verdict": "pass",
+      "merge_sha": "f70e7de2e18057bc5b1c4de28d8acd48cf1d32e6",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "verification_target": "WORK-2026122501",
   "execution_location": {
