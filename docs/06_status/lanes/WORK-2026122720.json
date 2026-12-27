@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122720",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122720-approval-rules-shadow",
+  "branch": "claude/work-2026122720-approval-rules-shadow",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/approval-shadow.yml",
+    ".ops/work/WORK-2026122720.md",
+    "docs/05_operations/executable-wiring-baseline.json",
+    "docs/06_status/proof/WORK-2026122720/**",
+    "scripts/ops/approval-shadow-cases.mjs",
+    "scripts/ops/approval-shadow.mjs",
+    "scripts/ops/merge-approval-cases.ts",
+    "scripts/ops/merge-approval.cjs",
+    "scripts/ops/merge-gate-verdict.test.ts",
+    "scripts/ops/owner-reserved-paths-cases.ts",
+    "scripts/ops/owner-reserved-paths.cjs"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122720/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122720/evidence.json",
+    "docs/06_status/proof/WORK-2026122720/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-27T23:45:48.401Z",
+  "heartbeat_at": "2026-12-27T23:45:48.401Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122720-approval-rules-shadow.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122720-approval-rules-shadow",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=governance; preserved_head=5279228fc84fa44fcc958ab5d2a48e193a633b7a; open_pr=2066"
+}

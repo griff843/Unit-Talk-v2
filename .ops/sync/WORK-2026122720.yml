@@ -1,0 +1,275 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122720
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122720
+  objective: WORK-2026122720 - Land the new merge approval rules without switching to them
+  acceptance_criteria:
+    - AC1 No live check, wrapper or workflow reads the new modules.
+      `merge-gate.yml` and `merge-gate-verdict.cjs` are unchanged.
+    - AC2 The report runs with a read-only GitHub token and no production
+      credential, is not a required check and writes nothing to GitHub.
+    - AC3 The report names every PR that the live gate refuses and the new rules
+      would allow.
+    - AC4 Every script a workflow runs with production credentials, unless that
+      job waits for an environment approval, and every workspace file those
+      import, is on the reserved list,
+    - checked by a test over the real workflows, with the one exception under
+      Limits.
+    - AC5 type-check, lint and the unit tests pass.
+  guardrails: []
+  non_goals:
+    - No change to who approves a merge, to a label, to branch protection or to
+      any deployment.
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122720 - Land the new merge approval rules without switching to
+      them
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: claude
+
+      Base: b86226cd5
+
+      Proposed branch: claude/work-2026122720-approval-rules-shadow
+
+
+      The number is provisional: check it against the leases and branches on the
+      PC before starting.
+
+
+      ## Authority
+
+      - `docs/06_status/SOLE_OWNER_GOVERNANCE_RATIFICATION_2026-07-22.md` row 1:
+      build, shadow, ratify, cutover, delete. This order is the build and the
+        shadow. It switches nothing. The cutover is a separate order and a separate decision by Griff.
+      - Not covered: this PR's merge. It adds files that will decide merges, so
+      it needs Griff's `t1-approved` label and verdict on the exact head, as
+      today.
+
+
+      ## Problem
+
+      Merge Gate loads its modules from the PR's base commit. A PR that adds new
+      rules and the workflow that needs them is judged by a base that has
+
+      neither, so the new rules must reach main first.
+
+
+      ## Change
+
+      1. `scripts/ops/merge-approval.cjs`: the new decision.
+      `scripts/ops/owner-reserved-paths.cjs`: the paths whose merge needs the
+      owner.
+
+      2. `scripts/ops/approval-shadow.mjs` and
+      `.github/workflows/approval-shadow.yml`: a daily read-only report that
+      compares the live Merge Gate with
+         the new decision on open and recently merged PRs.
+      3. Their tests, run from `scripts/ops/merge-gate-verdict.test.ts`, which
+      `test:ops` already lists. `package.json` does not change, because
+         another lane (WORK-2026122405) holds it.
+
+      ## File scope
+
+      - .github/workflows/approval-shadow.yml
+
+      - .ops/work/WORK-2026122720.md
+
+      - docs/05_operations/executable-wiring-baseline.json
+
+      - scripts/ops/approval-shadow.mjs
+
+      - scripts/ops/approval-shadow-cases.mjs
+
+      - scripts/ops/merge-approval.cjs
+
+      - scripts/ops/merge-approval-cases.ts
+
+      - scripts/ops/merge-gate-verdict.test.ts
+
+      - scripts/ops/owner-reserved-paths.cjs
+
+      - scripts/ops/owner-reserved-paths-cases.ts
+
+
+      ## Limits
+
+      - The July thresholds for a shadow stage (at least 80% of seeded bad
+      changes caught, at least 95% agreement with the live gate) were set for a
+        different design. The new rules differ from the live ones on purpose, so plain agreement is not the measure. Whether this record is enough is
+        Griff's decision at the cutover.
+      - The report reads comments as they are now, not as they were at the
+      merge, and does not read the P0 flag.
+
+      - `deploy.yml` writes the production database keys to disk and then runs
+      the whole test suite, before its first environment approval. No merge is
+      needed to reach them: a workflow can be started from any branch, with that
+      branch's code. WORK-2026122721 (draft) stops the suite reading them, but
+      that is not enough on its own: while the keys sit outside the GitHub
+      environments, another workflow on a branch can name them. They have to
+      move into environments that accept only `main`. Changing secrets is the
+      owner's decision and needs its own order; the reserved list protects
+      merges, not access to the keys.
+
+      - Reviews from the shared account can't be verified. They count for
+      nothing at T1 or on a reserved path. At T2 and T3 elsewhere they do count,
+      where today the author's own attestation is enough: the review must name
+      another session, but nobody can prove who wrote it. Refusing those too
+      would send every ordinary merge back to the owner, until a separate
+      reviewer app exists. That is the owner's choice.
+
+      - Code that posts to members, or decides what is queued for them, is
+      reserved. Website, Smart Form and Command Center pages are not, except the
+      ones that state a price or what a membership includes. They reach people
+      only through a deploy, which the owner approves.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122720.md
+    title: WORK-2026122720 - Land the new merge approval rules without switching to
+      them
+    description: >-
+      # WORK-2026122720 - Land the new merge approval rules without switching to
+      them
+
+
+      Tier: T1
+
+      Lane type: governance
+
+      Executor: claude
+
+      Base: b86226cd5
+
+      Proposed branch: claude/work-2026122720-approval-rules-shadow
+
+
+      The number is provisional: check it against the leases and branches on the
+      PC before starting.
+
+
+      ## Authority
+
+      - `docs/06_status/SOLE_OWNER_GOVERNANCE_RATIFICATION_2026-07-22.md` row 1:
+      build, shadow, ratify, cutover, delete. This order is the build and the
+        shadow. It switches nothing. The cutover is a separate order and a separate decision by Griff.
+      - Not covered: this PR's merge. It adds files that will decide merges, so
+      it needs Griff's `t1-approved` label and verdict on the exact head, as
+      today.
+
+
+      ## Problem
+
+      Merge Gate loads its modules from the PR's base commit. A PR that adds new
+      rules and the workflow that needs them is judged by a base that has
+
+      neither, so the new rules must reach main first.
+
+
+      ## Change
+
+      1. `scripts/ops/merge-approval.cjs`: the new decision.
+      `scripts/ops/owner-reserved-paths.cjs`: the paths whose merge needs the
+      owner.
+
+      2. `scripts/ops/approval-shadow.mjs` and
+      `.github/workflows/approval-shadow.yml`: a daily read-only report that
+      compares the live Merge Gate with
+         the new decision on open and recently merged PRs.
+      3. Their tests, run from `scripts/ops/merge-gate-verdict.test.ts`, which
+      `test:ops` already lists. `package.json` does not change, because
+         another lane (WORK-2026122405) holds it.
+
+      ## File scope
+
+      - .github/workflows/approval-shadow.yml
+
+      - .ops/work/WORK-2026122720.md
+
+      - docs/05_operations/executable-wiring-baseline.json
+
+      - scripts/ops/approval-shadow.mjs
+
+      - scripts/ops/approval-shadow-cases.mjs
+
+      - scripts/ops/merge-approval.cjs
+
+      - scripts/ops/merge-approval-cases.ts
+
+      - scripts/ops/merge-gate-verdict.test.ts
+
+      - scripts/ops/owner-reserved-paths.cjs
+
+      - scripts/ops/owner-reserved-paths-cases.ts
+
+
+      ## Acceptance Criteria
+
+      - AC1 No live check, wrapper or workflow reads the new modules.
+      `merge-gate.yml` and `merge-gate-verdict.cjs` are unchanged.
+
+      - AC2 The report runs with a read-only GitHub token and no production
+      credential, is not a required check and writes nothing to GitHub.
+
+      - AC3 The report names every PR that the live gate refuses and the new
+      rules would allow.
+
+      - AC4 Every script a workflow runs with production credentials, unless
+      that job waits for an environment approval, and every workspace file those
+      import, is on the reserved list,
+        checked by a test over the real workflows, with the one exception under Limits.
+      - AC5 type-check, lint and the unit tests pass.
+
+
+      ## Limits
+
+      - The July thresholds for a shadow stage (at least 80% of seeded bad
+      changes caught, at least 95% agreement with the live gate) were set for a
+        different design. The new rules differ from the live ones on purpose, so plain agreement is not the measure. Whether this record is enough is
+        Griff's decision at the cutover.
+      - The report reads comments as they are now, not as they were at the
+      merge, and does not read the P0 flag.
+
+      - `deploy.yml` writes the production database keys to disk and then runs
+      the whole test suite, before its first environment approval. No merge is
+      needed to reach them: a workflow can be started from any branch, with that
+      branch's code. WORK-2026122721 (draft) stops the suite reading them, but
+      that is not enough on its own: while the keys sit outside the GitHub
+      environments, another workflow on a branch can name them. They have to
+      move into environments that accept only `main`. Changing secrets is the
+      owner's decision and needs its own order; the reserved list protects
+      merges, not access to the keys.
+
+      - Reviews from the shared account can't be verified. They count for
+      nothing at T1 or on a reserved path. At T2 and T3 elsewhere they do count,
+      where today the author's own attestation is enough: the review must name
+      another session, but nobody can prove who wrote it. Refusing those too
+      would send every ordinary merge back to the owner, until a separate
+      reviewer app exists. That is the owner's choice.
+
+      - Code that posts to members, or decides what is queued for them, is
+      reserved. Website, Smart Form and Command Center pages are not, except the
+      ones that state a price or what a membership includes. They reach people
+      only through a deploy, which the owner approves.
+
+
+      ## Non-goals
+
+      - No change to who approves a merge, to a label, to branch protection or
+      to any deployment.
+    captured_at: 2026-12-27T23:45:48.414Z
+    description_sha256: d2d2013ce5b288e5123f9b6aa61eefe937546a560c61c61fc649a75aaac0d036
+  contract_hash: c766473c11ffefb3e8a99c7518c6b2b9b67680de84cf4c26ba3de33f87b200ed
