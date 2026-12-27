@@ -1,0 +1,311 @@
+diff --git a/.claude/commands/dispatch-board.md b/.claude/commands/dispatch-board.md
+index 48ddce65..7f192c29 100644
+--- a/.claude/commands/dispatch-board.md
++++ b/.claude/commands/dispatch-board.md
+@@ -164,7 +164,7 @@ Parallel dispatch guard:
+ 4. Pre-merge diagnostic: `pnpm ops:pr-block-diagnostic --pr <n>` → if genuine branch update is required, run `pnpm ops:merge-wrapper pr-update-branch --issue UTV2-### --branch <branch> --pr <n>`
+ 5. For a Codex lane specifically: `gh pr review <n> --approve` before merging (Claude lanes don't self-review their own PR — a Claude-authored PR proceeds straight to merge on PASS, same as before).
+ 6. On PASS: `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`
+-7. Acquire closeout mutex ownership, then close: `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close` → `pnpm ops:lane-close UTV2-###`
++7. Close: `pnpm ops:lane-close UTV2-###`. It takes and releases the merge mutex itself; don't acquire it first, or it stays held after the close
+ 8. `ops:lane-close` runs `ops:truth-check` (the done-gate, against the merge SHA) and owns Linear Done, manifest closeout, dispatch lease release, and merge mutex release. If `ops:lane-close` exits non-zero, the lane is **merged-but-not-closed** — repair and re-run close before moving on.
+ 9. After `ops:lane-close` exits 0: `pnpm ops:lane-clean UTV2-###` — prunes the closed lane's git worktree. Non-blocking: if worktree already absent, command exits 0.
+ 10. Then dispatch the next candidate (Claude or Codex, whichever has an open slot).
+@@ -191,7 +191,7 @@ After T1 PR open + evidence bundle:
+      schema: pm-verdict/v1
+      Issue: UTV2-###
+    ```
+-4. On `PM_VERDICT: APPROVED` detected: run `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`, then `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close`, then `pnpm ops:lane-close UTV2-###`.
++4. On `PM_VERDICT: APPROVED` detected: run `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`, then `pnpm ops:lane-close UTV2-###`.
+ 
+ ### Gate matrix — when is a PM verdict required?
+ 
+diff --git a/.claude/commands/dispatch.md b/.claude/commands/dispatch.md
+index 8c267283..9704f71a 100644
+--- a/.claude/commands/dispatch.md
++++ b/.claude/commands/dispatch.md
+@@ -372,7 +372,7 @@ Return: APPROVE or REJECT with findings.`
+ 
+ **Tier C detection:** Before spawning, check the PR diff with `gh pr diff --name-only <pr>`. If output contains any Tier C path, use `model: "opus"`. Otherwise `model: "sonnet"`.
+ 
+-5. On APPROVE (and, for T1, after PM_VERDICT): `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`, then acquire the closeout mutex and close: `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close` → `pnpm ops:lane-close UTV2-###`. **Merge and close stay fully serialized through the merge mutex regardless of how many lanes finished implementation concurrently** — if two lanes both want to merge around the same time, queue the second: wait for the first's `ops:lane-close` to exit before acquiring the mutex for the next. Concurrent execution windows are fine; concurrent merge/close attempts are not.
++5. On APPROVE (and, for T1, after PM_VERDICT): `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`, then close: `pnpm ops:lane-close UTV2-###`, which takes and releases the merge mutex itself. **Merge and close stay fully serialized through the merge mutex regardless of how many lanes finished implementation concurrently** — if two lanes both want to merge around the same time, queue the second: wait for the first's `ops:lane-close` to exit before merging the next. Concurrent execution windows are fine; concurrent merge/close attempts are not.
+ 6. If abandoning an active lane before work begins, release the lease explicitly:
+    ```bash
+    pnpm ops:lease release --issue UTV2-{number} --actor claude --reason "abandoned before implementation"
+diff --git a/.ops/work/WORK-2026122614.md b/.ops/work/WORK-2026122614.md
+new file mode 100644
+index 00000000..0095e47c
+--- /dev/null
++++ b/.ops/work/WORK-2026122614.md
+@@ -0,0 +1,47 @@
++# WORK-2026122614 - Keep a merge lock with the session that took it
++
++Tier: T1
++Lane type: governance
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge or a deploy.
++
++## Problem
++Both faults were reproduced on main 1151d1490 in a throwaway clone.
++- `ops:merge-lock acquire` records its own process id. That command has always exited by the next one, so another worker on the same PC sees the lock as orphaned and can reclaim it at once, long before it expires.
++- With only a Claude session id set, a lock or lease names `host:pid` as its session, so nobody can tell which session holds it.
++
++Merges through `ops:merge-wrapper` take the lock inside one running process and are not exposed while it runs.
++
++## Design
++- A lock taken by the `ops:merge-lock` command is marked `outlives_process`. It ends by release or expiry only. Locks held inside a running process keep the dead-process rule.
++- The default session id is the Codex session, the Codex thread, then the Claude session. `host:pid` is only the last resort.
++- The dispatch steps no longer take the lock by hand before `ops:lane-close`, which takes and releases it itself. A lock taken by hand would now stay held after the close.
++
++## Acceptance Criteria
++- A second worker can neither take nor reclaim a command-taken lock before it expires, and can reclaim it after.
++- The holder can release it with the output of its own acquire.
++- An in-process lock whose process died is still found and reclaimable.
++- Locks and leases name the agent session when one is set.
++
++## Not in scope
++- The same fallback in the vendored Agent-OS code. That needs an Agent-OS change and a kit rebuild.
++- Clearing any lock or lease that exists now. Locks taken before this change keep the old rule.
++- The lock `ops:merge-wrapper` keeps on purpose after a half-finished merge: it still reads as orphaned once the wrapper exits. Separate follow-up.
++- Expiry times, and moving a lock between sessions.
++
++## File scope
++- .ops/work/WORK-2026122614.md
++- .claude/commands/dispatch-board.md
++- .claude/commands/dispatch.md
++- scripts/ops/lane-close.ts
++- scripts/ops/lease-registry.ts
++- scripts/ops/lease-registry.test.ts
++- scripts/ops/merge-mutex.ts
++- scripts/ops/merge-mutex.test.ts
++
++## Verification
++The merge-mutex, lease-registry, lane-close, lane-finalize and merge-wrapper tests, type-check and lint. Removing either half of the marker fails a test.
++
++## Rollback
++Revert the commit. Older code ignores the extra field.
+diff --git a/scripts/ops/lane-close.ts b/scripts/ops/lane-close.ts
+index 8be6f53b..fcc758d7 100644
+--- a/scripts/ops/lane-close.ts
++++ b/scripts/ops/lane-close.ts
+@@ -2526,8 +2526,9 @@ async function main(): Promise<void> {
+         code: lock.code,
+         outcome: 'blocked' satisfies CloseoutOutcome,
+         remediation:
+-          `Merge lock auto-acquire failed. Retry, or pre-acquire manually: pnpm ops:merge-lock acquire --issue ${issueId} ` +
+-          `--branch ${manifest.branch} --reason ops:lane-close. Pass --no-acquire-lock to skip auto-acquire.`,
++          'Merge lock auto-acquire failed. Find who holds it with pnpm ops:merge-lock status, and retry once it is ' +
++          'released. Only if its holder is confirmed gone: pnpm ops:merge-lock release --issue <holder issue> --force. ' +
++          'Pass --no-acquire-lock to skip auto-acquire.',
+         issue_id: issueId,
+         merge_lock: lock,
+       });
+diff --git a/scripts/ops/lease-registry.test.ts b/scripts/ops/lease-registry.test.ts
+index b1764e43..c172b6b2 100644
+--- a/scripts/ops/lease-registry.test.ts
++++ b/scripts/ops/lease-registry.test.ts
+@@ -7,8 +7,10 @@ import path from 'node:path';
+ import {
+   type DispatchLease,
+   type LeaseOwner,
++  agentSessionId,
+   beginTerminalLeaseRelease,
+   buildLeaseStaleReport,
++  defaultLeaseOwner,
+   heartbeatLease,
+   leaseReportExitCode,
+   leasePathForIssue,
+@@ -1051,3 +1053,11 @@ test('WORK-2026092608: an unreadable registry is a warning, never a throw', () =
+     assert.match(sweep.warnings[0] ?? '', /registry unreadable/);
+   });
+ });
++
++test('the lease owner is the running agent session, whichever agent it is', () => {
++  assert.equal(agentSessionId({ CODEX_SESSION_ID: 'a', CODEX_THREAD_ID: 'b', CLAUDE_CODE_SESSION_ID: 'c' }), 'a');
++  assert.equal(agentSessionId({ CODEX_SESSION_ID: ' ', CODEX_THREAD_ID: 'b', CLAUDE_CODE_SESSION_ID: 'c' }), 'b');
++  assert.equal(agentSessionId({ CLAUDE_CODE_SESSION_ID: 'c' }), 'c');
++  assert.equal(agentSessionId({}), undefined);
++  assert.equal(defaultLeaseOwner('explicit').session_id, 'explicit');
++});
+diff --git a/scripts/ops/lease-registry.ts b/scripts/ops/lease-registry.ts
+index 883d818b..33d4cfe5 100644
+--- a/scripts/ops/lease-registry.ts
++++ b/scripts/ops/lease-registry.ts
+@@ -208,7 +208,17 @@ export function leaseTtlMsForExecutor(executor: LeaseExecutor): number {
+   return EXECUTOR_TTL_MS[executor];
+ }
+ 
+-export function defaultLeaseOwner(sessionId = process.env.CODEX_SESSION_ID): LeaseOwner {
++/**
++ * The agent session running this command, which outlives it. Without one, callers fall back to
++ * the short command's host and pid, which can't show whether the worker is still running.
++ */
++export function agentSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
++  return [env.CODEX_SESSION_ID, env.CODEX_THREAD_ID, env.CLAUDE_CODE_SESSION_ID]
++    .map((id) => id?.trim())
++    .find((id) => id);
++}
++
++export function defaultLeaseOwner(sessionId = agentSessionId()): LeaseOwner {
+   return {
+     user: os.userInfo().username || 'unknown',
+     host: os.hostname() || 'unknown',
+diff --git a/scripts/ops/merge-mutex.test.ts b/scripts/ops/merge-mutex.test.ts
+index baba2063..d2842de7 100644
+--- a/scripts/ops/merge-mutex.test.ts
++++ b/scripts/ops/merge-mutex.test.ts
+@@ -6,7 +6,7 @@ import path from 'node:path';
+ import { spawn, spawnSync } from 'node:child_process';
+ import { once } from 'node:events';
+ import { createRequire } from 'node:module';
+-import { pathToFileURL } from 'node:url';
++import { fileURLToPath, pathToFileURL } from 'node:url';
+ import {
+   type MergeLockOwner,
+   acquireMergeLock,
+@@ -589,3 +589,73 @@ test('release compares every acquisition identity field independently', () => {
+     }
+   });
+ });
++
++test('a lock taken by a finished command belongs to its session until released or expired', () => {
++  withTempLock((lockPath) => {
++    const child = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
++    const held = acquireMergeLock(
++      {
++        issue_id: 'UTV2-1055',
++        branch: 'codex/utv2-1055-merge-lock',
++        cwd: process.cwd(),
++        reason: 'unit-test',
++        owner: { user: 'codex-test', host: os.hostname(), pid: child.pid, session_id: 'worker-a', outlives_process: true },
++        acquired_at: '2026-05-18T12:00:00.000Z',
++        expires_at: '2026-05-18T13:00:00.000Z',
++      },
++      { lockPath, now: new Date('2026-05-18T12:00:00.000Z') },
++    );
++    assert.equal(held.ok, true);
++    const other = {
++      issue_id: 'UTV2-1056',
++      branch: 'codex/utv2-1056-merge-lock',
++      cwd: process.cwd(),
++      reason: 'unit-test',
++      owner: OWNER,
++    };
++
++    const before = { lockPath, now: new Date('2026-05-18T12:59:00.000Z') };
++    assert.equal(acquireMergeLock(other, before).code, 'merge_lock_held');
++    assert.equal(reclaimMergeLock(other, before).code, 'merge_lock_not_stale');
++    assert.deepEqual(readMergeLock(lockPath).lock, held.lock);
++
++    const after = { lockPath, now: new Date('2026-05-18T13:00:00.000Z') };
++    assert.equal(acquireMergeLock(other, after).code, 'merge_lock_stale_reclaim_required');
++    assert.equal(reclaimMergeLock(other, after).code, 'merge_lock_reclaimed');
++  });
++});
++
++test('ops:merge-lock acquire holds across commands, names the agent session and releases with its own output', () => {
++  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-lock-cli-'));
++  try {
++    assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
++    const config = path.join('docs', 'governance', 'CONCURRENCY_CONFIG.json');
++    fs.mkdirSync(path.join(root, path.dirname(config)), { recursive: true });
++    fs.copyFileSync(new URL(`../../${config}`, import.meta.url), path.join(root, config));
++    const run = (session: string, ...args: string[]) => {
++      const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_SESSION_ID: session };
++      for (const key of ['CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'GITHUB_ACTIONS', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT']) {
++        delete env[key];
++      }
++      const result = spawnSync(
++        process.execPath,
++        ['--import', tsxImport, fileURLToPath(new URL('./merge-mutex.ts', import.meta.url)), ...args],
++        { cwd: root, env, encoding: 'utf8' },
++      );
++      assert.notEqual(result.stdout, '', result.stderr);
++      return JSON.parse(result.stdout);
++    };
++    const mine = ['--issue', 'UTV2-1055', '--branch', 'codex/utv2-1055-merge-lock'];
++    const other = ['--issue', 'UTV2-1056', '--branch', 'codex/utv2-1056-merge-lock', '--reason', 'unit-test'];
++
++    const held = run('worker-a', 'acquire', ...mine, '--reason', 'unit-test');
++    assert.equal(held.code, 'merge_lock_acquired');
++    assert.equal(held.lock.owner.session_id, 'worker-a');
++    assert.equal(run('worker-b', 'acquire', ...other).code, 'merge_lock_held');
++    assert.equal(run('worker-b', 'reclaim', ...other).code, 'merge_lock_not_stale');
++    const released = run('worker-a', 'release', ...mine, '--expected-lock-json', JSON.stringify(held.lock));
++    assert.equal(released.code, 'merge_lock_released');
++  } finally {
++    fs.rmSync(root, { recursive: true, force: true });
++  }
++});
+diff --git a/scripts/ops/merge-mutex.ts b/scripts/ops/merge-mutex.ts
+index da9662a7..21166970 100644
+--- a/scripts/ops/merge-mutex.ts
++++ b/scripts/ops/merge-mutex.ts
+@@ -13,7 +13,7 @@ import {
+   requireIssueId,
+ } from './shared.js';
+ import { loadConcurrencyConfig } from './concurrency-config.js';
+-import { CONTROL_CHECKOUT_ROOT } from './lease-registry.js';
++import { CONTROL_CHECKOUT_ROOT, agentSessionId } from './lease-registry.js';
+ import { withMergeHandoverGuard } from './merge-handover-guard.js';
+ 
+ export type MergeLockStatus = 'held' | 'stale_reclaim_required' | 'released';
+@@ -23,6 +23,12 @@ export interface MergeLockOwner {
+   host: string;
+   pid: number;
+   session_id: string;
++  /**
++   * Set when the lock is meant to outlast the process that took it, as with
++   * `ops:merge-lock acquire`. That process has always exited by the next command, so its pid
++   * says nothing about the holder: such a lock ends by release or expiry only.
++   */
++  outlives_process?: true;
+ }
+ 
+ export type MergeLockStaleReason = 'expired' | 'orphaned_pid';
+@@ -143,12 +149,12 @@ function isMissingProcessError(error: unknown): boolean {
+  * A held lock is orphaned only when it was acquired on *this* host (liveness
+  * cannot be verified for a remote host, so cross-host locks are never
+  * reclassified here — they stay `held` until they expire, preserving
+- * legitimate cross-host lock behavior) and the recorded owner PID is
+- * confirmed dead.
++ * legitimate cross-host lock behavior), its holder is the recorded process and
++ * not a session that outlives it, and that PID is confirmed dead.
+  */
+ function isOrphanedByDeadPid(lock: MergeLock, options: MergeLockLivenessOptions): boolean {
+   const currentHost = options.hostname ?? os.hostname() ?? 'unknown';
+-  if (!lock.owner || lock.owner.host !== currentHost) {
++  if (!lock.owner || lock.owner.host !== currentHost || lock.owner.outlives_process) {
+     return false;
+   }
+   const checkAlive = options.isProcessAlive ?? isProcessAlive;
+@@ -167,7 +173,7 @@ function requireSupportedMergeSerialization(): MergeLockResult | null {
+   };
+ }
+ 
+-export function defaultMergeLockOwner(sessionId = process.env.CODEX_SESSION_ID): MergeLockOwner {
++export function defaultMergeLockOwner(sessionId = agentSessionId()): MergeLockOwner {
+   return {
+     user: os.userInfo().username || 'unknown',
+     host: os.hostname() || 'unknown',
+@@ -548,6 +554,9 @@ export function validateMergeLock(input: unknown): string[] {
+     if (typeof input.owner.pid !== 'number' || !Number.isInteger(input.owner.pid)) {
+       errors.push('owner.pid is required and must be an integer');
+     }
++    if (input.owner.outlives_process !== undefined && input.owner.outlives_process !== true) {
++      errors.push('owner.outlives_process must be true when present');
++    }
+   }
+ 
+   for (const dateField of ['acquired_at', 'expires_at']) {
+@@ -689,7 +698,7 @@ function cliInput(flags: Map<string, string[]>): MergeLockInput {
+     pr: getFlag(flags, 'pr') ?? null,
+     cwd: getFlag(flags, 'cwd') ?? ROOT,
+     reason: getFlag(flags, 'reason') ?? '',
+-    owner: defaultMergeLockOwner(getFlag(flags, 'session-id')),
++    owner: { ...defaultMergeLockOwner(getFlag(flags, 'session-id')), outlives_process: true },
+     ttl_ms: parseTtlMinutes(getFlag(flags, 'ttl-minutes')),
+   };
+ }
