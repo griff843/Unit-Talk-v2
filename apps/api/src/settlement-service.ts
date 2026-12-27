@@ -22,6 +22,7 @@ import { parseStartTime } from '@unit-talk/db';
 import type {
   AuditLogRecord,
   AuditLogRepository,
+  ClosingPriceRepository,
   EventParticipantRepository,
   EventRepository,
   IMarketUniverseRepository,
@@ -39,6 +40,7 @@ import { ApiError } from './errors.js';
 import {
   computeCLVOutcome,
   isCLVFallbackSource,
+  resolvePickTeamSide,
   type CLVComputationOutcome,
   type CLVPreResolvedContext,
   type ResolvedClosingLine,
@@ -74,6 +76,7 @@ export async function recordPickSettlement(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
 ): Promise<RecordSettlementResult> {
   const validation = validateSettlementRequest(request);
@@ -166,6 +169,7 @@ export async function recordGradedSettlement(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
   },
 ): Promise<RecordSettlementResult> {
@@ -468,6 +472,7 @@ export async function recordEvidenceSettlement(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
   },
 ): Promise<RecordSettlementResult> {
@@ -863,6 +868,7 @@ async function recordInitialSettlement(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
   auditAction: 'settlement.recorded' | 'settlement.repaired' = 'settlement.recorded',
   /** The manual review this result answers, whoever recorded it. */
@@ -897,6 +903,7 @@ async function recordInitialSettlement(
         events: repositories.events,
         eventParticipants: repositories.eventParticipants,
         ...(repositories.marketUniverse ? { marketUniverse: repositories.marketUniverse } : {}),
+        ...(repositories.closingPrices ? { closingPrices: repositories.closingPrices } : {}),
       });
     } catch {
       // CLV is fail-open on manual settlement
@@ -1082,6 +1089,7 @@ async function recordSettlementCorrection(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
 ): Promise<RecordSettlementResult> {
   const latest = await repositories.settlements.findLatestForPick(pick.id);
@@ -1103,6 +1111,7 @@ async function recordSettlementCorrection(
         events: repositories.events,
         eventParticipants: repositories.eventParticipants,
         ...(repositories.marketUniverse ? { marketUniverse: repositories.marketUniverse } : {}),
+        ...(repositories.closingPrices ? { closingPrices: repositories.closingPrices } : {}),
       });
     } catch {
       // CLV is fail-open on correction
@@ -1392,6 +1401,7 @@ async function buildCLVContextFromGradingEvent(
   repositories: {
     events: EventRepository;
     participants: ParticipantRepository;
+    eventParticipants: EventParticipantRepository;
   },
 ): Promise<CLVPreResolvedContext | null> {
   const event = await repositories.events.findById(eventId);
@@ -1405,6 +1415,17 @@ async function buildCLVContextFromGradingEvent(
     parseStartTime(asRecord(event.metadata)?.['starts_at']) ??
     parseStartTime(pickMeta?.['eventStartTime']) ??
     parseStartTime(pickMeta?.['eventTime']);
+
+  // A moneyline or spread close is stored per game, with one price for each team.
+  const participantSide = await resolvePickTeamSide(pick, event.id, repositories);
+  if (participantSide) {
+    return {
+      providerEventId: event.external_id,
+      eventStartTime,
+      participantExternalId: null,
+      participantSide,
+    };
+  }
 
   // For game-line markets there is no participant — CLV lookup uses null participant.
   if (!pick.participant_id && !asRecord(pick.metadata)?.['player']) {

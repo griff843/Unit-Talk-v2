@@ -1,8 +1,10 @@
 import type { CatalogData } from './catalog';
 import type { EventOffersState } from './api-client';
 export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
+import { exactPlayerStat } from './offer-market';
 import { editedQuoteFields, type OfferQuote } from './offer-quote';
 import type { BetFormValues } from './form-schema';
+import { resolveGoodDownTo } from './good-down-to';
 import type { SubmitPickPayload } from './api-client';
 import type {
   CanonicalParticipantResolution,
@@ -125,6 +127,8 @@ export function inferStatTypeFromMarketTypeId(
   marketTypeId: string | null | undefined,
   marketDisplayName?: string | null,
 ): string | undefined {
+  const exact = exactPlayerStat(marketTypeId);
+  if (exact) return exact;
   const marketKey = marketTypeId?.toLowerCase() ?? marketDisplayName?.toLowerCase() ?? '';
   if (
     marketKey.includes('points + assists') ||
@@ -336,6 +340,7 @@ export function buildSubmissionPayload(
         : []),
     ]),
   ];
+  const goodDownTo = resolveGoodDownTo(values);
   return {
     source: 'smart-form',
     submittedBy: values.capper,
@@ -383,6 +388,7 @@ export function buildSubmissionPayload(
       manualEntry: manualOverrideFields.length > 0,
       manualOverrideFields,
       selectedOffer: context.selectedOffer ? { ...context.selectedOffer } : null,
+      ...(goodDownTo ? { goodDownTo } : {}),
       capperConviction: values.capperConviction,
       // UTV2-1379: explicit provenance — this confidence value is a linear
       // mapping of the capper's self-reported conviction (1-10), not a

@@ -42,6 +42,50 @@ export const SGO_PLAYER_PROP_ODD_ID_PATTERNS = {
   ],
 } as const satisfies Record<string, readonly string[]>;
 
+/**
+ * Leagues whose live collection is limited to the full-game moneyline, spread and total.
+ * Everything else is a full-league fetch, and one league's props are most of its rows:
+ * main lines were 2% of an NBA cycle on 2026-12-27. Needed while the database has little
+ * room, because no setting limits one league. (WORK-2026122709)
+ */
+const SGO_GAME_LINES_ONLY_LEAGUES: ReadonlySet<string> = new Set(['NFL']);
+
+const SGO_GAME_LINE_ODD_IDS = [
+  'points-home-game-ml-home',
+  'points-away-game-ml-away',
+  'points-home-game-sp-home',
+  'points-away-game-sp-away',
+  'points-all-game-ou-over',
+  'points-all-game-ou-under',
+] as const;
+
+const SGO_GAME_LINE_MARKET_KEYS: ReadonlySet<string> = new Set([
+  'points-all-game-ml',
+  'points-all-game-sp',
+  'points-all-game-ou',
+]);
+
+/** True when a league's live collection is limited to the three game lines. */
+export function isGameLinesOnlyLeague(league: string): boolean {
+  return SGO_GAME_LINES_ONLY_LEAGUES.has(league);
+}
+
+/**
+ * False for a live price outside a league's limit. The request already asks for only
+ * these markets; this holds the limit if SGO's reply carries more. A player's points
+ * share the game total's key, so a price that names a player is refused. Team totals
+ * never get this far: pairing drops them.
+ */
+export function isWithinLiveMarketLimit(
+  league: string,
+  price: { marketKey: string; providerParticipantId: string | null },
+): boolean {
+  return (
+    !isGameLinesOnlyLeague(league) ||
+    (price.providerParticipantId === null && SGO_GAME_LINE_MARKET_KEYS.has(price.marketKey))
+  );
+}
+
 export type SGOStatEntityKind = 'all' | 'team' | 'player';
 
 export interface SGOOddIdParts {
@@ -96,7 +140,8 @@ export interface SGOOddsRequestOptions extends SGOBaseRequestOptions {
    * Do NOT combine with pinnacleOnly — Pinnacle has no player-prop data.
    * When set, pinnacleOnly is silently ignored to prevent empty responses.
    *
-   * Leave undefined to fall back to full-league fetch (all markets).
+   * Leave undefined to fall back to full-league fetch (all markets), except in a
+   * league limited to game lines (SGO_GAME_LINES_ONLY_LEAGUES).
    */
   playerPropOddIdPatterns?: string[];
   /**
@@ -130,9 +175,14 @@ export function buildSgoOddsRequestUrl(options: SGOOddsRequestOptions): URL {
     // oddID filter: use PLAYER_ID wildcard patterns to reduce response payload.
     // Pinnacle is intentionally excluded — it carries no player-prop data.
     url.searchParams.set('oddID', options.playerPropOddIdPatterns.join(','));
-  } else if (options.pinnacleOnly) {
-    // pinnacleOnly only applies to game-level markets (ML/spread/total).
-    url.searchParams.set('bookmakerID', 'pinnacle');
+  } else {
+    if (options.pinnacleOnly) {
+      // pinnacleOnly only applies to game-level markets (ML/spread/total).
+      url.searchParams.set('bookmakerID', 'pinnacle');
+    }
+    if (!options.historical && isGameLinesOnlyLeague(options.league)) {
+      url.searchParams.set('oddID', SGO_GAME_LINE_ODD_IDS.join(','));
+    }
   }
 
   url.searchParams.set(

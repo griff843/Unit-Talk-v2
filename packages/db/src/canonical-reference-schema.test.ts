@@ -38,6 +38,7 @@ test('canonical schema metadata includes expected owners for backbone tables', (
 });
 
 import {
+  DatabaseParticipantRepository,
   DatabaseReferenceDataRepository,
   InMemoryReferenceDataRepository,
   createInMemoryRepositoryBundle,
@@ -87,6 +88,7 @@ function harness(from: (table: string) => unknown): SearchHarness {
 function recordingBuilder(
   calls: Array<[string, unknown[]]>,
   rows: Array<Record<string, unknown>>,
+  maxRows = 1000,
 ): unknown {
   // PostgREST semantics are emulated for exactly one predicate: the
   // `metadata->>proofIssue IS NULL` proof-fixture exclusion. Recording the call
@@ -107,9 +109,22 @@ function recordingBuilder(
     'in',
     'is',
     'limit',
+    'gt',
+    'range',
   ]) {
     builder[method] = (...args: unknown[]) => {
       calls.push([method, args]);
+      if (method === 'order' && args[0] === 'id') {
+        current = [...current].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+      }
+      if (method === 'gt') {
+        const [column, after] = args as [string, string];
+        current = current.filter((row) => String(row[column]) > after);
+      }
+      if (method === 'range') {
+        const [from, to] = args as [number, number];
+        current = current.slice(from, Math.min(to + 1, from + maxRows));
+      }
       if (
         method === 'is' &&
         args[0] === 'metadata->>proofIssue' &&
@@ -140,7 +155,8 @@ test('searchTeams reads participants scoped by sport and answers with participan
 
   const results = await repository.searchTeams('NBA', 'knick', 10);
 
-  assert.deepEqual(tables, ['participants']);
+  // Read until a page comes back empty, so more than once.
+  assert.deepEqual([...new Set(tables)], ['participants']);
   assert.deepEqual(results, [
     {
       participantId: 'participant-knicks',
@@ -1812,3 +1828,216 @@ test(
     }
   },
 );
+
+// ---------------------------------------------------------------------------
+// WORK-2026122402 — two writers of one participant must not undo each other
+//
+// `metadata` is saved whole, and the ingestor, the API's enrichment passes and the
+// roster import each own different keys of it. The table below behaves like Postgres:
+// every update gives the row a new `xmin`, and an update filtered on an old one
+// matches nothing. `beforeWrite` lets another writer finish between a read and a write.
+// ---------------------------------------------------------------------------
+
+type StoredParticipant = Record<string, unknown> & { id: string; external_id: string; xmin: string };
+
+function participantTable(seed: Array<{ id: string; metadata: Record<string, unknown> }>) {
+  let version = 100;
+  const rows: StoredParticipant[] = seed.map((row) => ({
+    ...row,
+    external_id: `ext-${row.id}`,
+    display_name: `Player ${row.id}`,
+    participant_type: 'player',
+    sport: 'NBA',
+    league: 'NBA',
+    xmin: String((version += 1)),
+  }));
+  const state = { rows, writes: 0, beforeWrite: null as null | (() => void) };
+  const write = (row: StoredParticipant, values: Record<string, unknown>) =>
+    Object.assign(row, structuredClone(values), { xmin: String((version += 1)) });
+
+  function from() {
+    const filters: Array<(row: StoredParticipant) => boolean> = [];
+    let columns = '*';
+    let run = (): StoredParticipant[] => rows.filter((row) => filters.every((keep) => keep(row)));
+    const reply = () => ({
+      data: run().map(({ xmin, ...row }) => structuredClone(columns.includes('xmin') ? { ...row, xmin } : row)),
+      error: null,
+    });
+    const intervene = () => {
+      const other = state.beforeWrite;
+      state.beforeWrite = null;
+      other?.();
+    };
+    const builder: Record<string, unknown> = {
+      select: (value = '*') => ((columns = value), builder),
+      eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), builder),
+      in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), builder),
+      update: (values: Record<string, unknown>) => {
+        const matching = run;
+        run = () => {
+          intervene();
+          return matching().map((row) => ((state.writes += 1), write(row, values)));
+        };
+        return builder;
+      },
+      upsert: (values: Array<Record<string, unknown>>, options: { ignoreDuplicates?: boolean }) => {
+        assert.equal(options.ignoreDuplicates, true, 'a bulk write must never replace a stored row');
+        run = () => {
+          intervene();
+          return values.flatMap((value) => {
+            if (rows.some((row) => row.external_id === value['external_id'])) return [];
+            const row = write({ id: randomUUID() } as StoredParticipant, value);
+            rows.push(row);
+            state.writes += 1;
+            return [row];
+          });
+        };
+        return builder;
+      },
+      maybeSingle: async () => ({ data: reply().data[0] ?? null, error: null }),
+      then: (resolve: (value: unknown) => unknown) => Promise.resolve().then(reply).then(resolve),
+    };
+    return builder;
+  }
+  const repository = Object.create(DatabaseParticipantRepository.prototype, {
+    client: { value: { from } },
+  }) as DatabaseParticipantRepository;
+  /** A complete write by another process: it reads the row as it is now and saves it. */
+  const otherWriter = (id: string, metadata: Record<string, unknown>) => {
+    const row = rows.find((entry) => entry.id === id)!;
+    write(row, { metadata: { ...(row['metadata'] as object), ...metadata } });
+  };
+  return { state, repository, otherWriter };
+}
+
+const rosterInput = (id: string, metadata: Record<string, unknown>) => ({
+  externalId: `ext-${id}`,
+  displayName: `Player ${id}`,
+  participantType: 'player' as const,
+  sport: 'NBA',
+  league: 'NBA',
+  metadata,
+});
+const OUT = { status: 'out', lastUpdatedAt: '2026-12-24T18:00:00Z' };
+
+test('WORK-2026122402: a transfer and an injury report that overlap both survive, in either order', async () => {
+  const stored = { team_external_id: 'A', headshot_url: 'h', availability: { status: 'questionable' } };
+  const expected = { team_external_id: 'B', headshot_url: 'h', availability: OUT };
+
+  const rosterLast = participantTable([{ id: 'p1', metadata: stored }]);
+  rosterLast.state.beforeWrite = () => rosterLast.otherWriter('p1', { availability: OUT });
+  const [moved] = await rosterLast.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'B' })]);
+  assert.deepEqual(rosterLast.state.rows[0]!['metadata'], expected, 'roster saved last');
+  assert.deepEqual(moved!.metadata, expected);
+  assert.equal(moved!.id, 'p1');
+
+  const injuryLast = participantTable([{ id: 'p1', metadata: stored }]);
+  injuryLast.state.beforeWrite = () => injuryLast.otherWriter('p1', { team_external_id: 'B' });
+  await injuryLast.repository.updateMetadata('p1', { availability: OUT });
+  assert.deepEqual(injuryLast.state.rows[0]!['metadata'], expected, 'injury report saved last');
+});
+
+test('WORK-2026122402: only changed rows are written, and results keep the order sent', async () => {
+  const table = participantTable([
+    { id: 'p1', metadata: { team_external_id: 'A', availability: OUT } },
+    { id: 'p2', metadata: { team_external_id: 'A' } },
+  ]);
+  const inputs = [
+    rosterInput('new', { team_external_id: 'A' }),
+    rosterInput('p2', { team_external_id: 'B' }),
+    rosterInput('p1', { team_external_id: 'A' }),
+  ];
+  const first = await table.repository.upsertManyByExternalId(inputs);
+  assert.deepEqual(first.map((row) => row.external_id), ['ext-new', 'ext-p2', 'ext-p1']);
+  assert.ok(first.every((row) => !('xmin' in row)), 'the version is not part of the returned row');
+  assert.equal(table.state.writes, 2, 'one new row and one transfer');
+
+  const again = await table.repository.upsertManyByExternalId(inputs);
+  assert.deepEqual(again, first);
+  assert.equal(table.state.writes, 2, 'a repeat writes nothing');
+});
+
+test('WORK-2026122402: a player another writer creates first is merged, not replaced', async () => {
+  const table = participantTable([]);
+  table.state.beforeWrite = () => {
+    table.state.rows.push({
+      ...participantTable([{ id: 'p1', metadata: { availability: OUT } }]).state.rows[0]!,
+    });
+  };
+  const [row] = await table.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'A' })]);
+  assert.equal(row!.id, 'p1');
+  assert.deepEqual(row!.metadata, { availability: OUT, team_external_id: 'A' });
+  assert.equal(table.state.rows.length, 1);
+});
+
+test('WORK-2026122402: a row that never stops changing is reported, never overwritten', async () => {
+  const table = participantTable([{ id: 'p1', metadata: { team_external_id: 'A' } }]);
+  let count = 0;
+  const keepChanging = () => {
+    table.otherWriter('p1', { availability: { count: (count += 1) } });
+    table.state.beforeWrite = keepChanging;
+  };
+  table.state.beforeWrite = keepChanging;
+  await assert.rejects(
+    table.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'B' })]),
+    /0 of 1 rows returned after 5 attempts/,
+  );
+  await assert.rejects(table.repository.updateMetadata('p1', { headshot_url: 'h' }), /kept changing/);
+  assert.equal(table.state.writes, 0);
+});
+
+// PostgREST caps one response at max_rows (1000 on Supabase). Shared staging holds more
+// than 1000 NBA team rows, and an unpaged read dropped the rest.
+const TEAMS_PAST_ONE_PAGE = Array.from({ length: 1500 }, (_, i) => ({
+  id: `t-${String(i).padStart(4, '0')}`,
+  display_name: i === 1200 ? 'Late Club' : `Leftover ${i}`,
+  external_id: `CLUB_${i}`,
+  sport: 'NBA',
+  metadata: {},
+}));
+
+/** The id each page after the first starts from: a position, never a row count. */
+const pageStarts = (calls: Array<[string, unknown[]]>) => {
+  assert.ok(calls.filter(([method]) => method === 'range').every(([, args]) => args[0] === 0));
+  return calls.filter(([method]) => method === 'gt').map(([, args]) => args);
+};
+
+/** The search and the catalog over the teams above, on a server that returns at most `maxRows` rows at a time. */
+function teamReads(calls: Array<[string, unknown[]]>, maxRows: number) {
+  return harness((table) => {
+    if (table === 'participants') return recordingBuilder(calls, TEAMS_PAST_ONE_PAGE, maxRows);
+    return recordingBuilder([], table === 'sports' ? [{ id: 'NBA', display_name: 'NBA' }] : []);
+  }) as SearchHarness & Pick<DatabaseReferenceDataRepository, 'getCatalog'>;
+}
+
+// 400 is a server cap below our own page size: every page comes back short, and none of them is the last.
+for (const [maxRows, starts] of [
+  [1000, ['t-0999', 't-1499']],
+  [400, ['t-0399', 't-0799', 't-1199', 't-1499']],
+] as const) {
+  const expected = starts.map((id) => ['id', id]);
+
+  test(`WORK-2026122410: searchTeams finds a team past the first page when the server returns ${maxRows} rows at a time`, async () => {
+    const calls: Array<[string, unknown[]]> = [];
+    const results = (await teamReads(calls, maxRows).searchTeams('NBA', 'late club', 25)) as Array<{ participantId: string }>;
+    assert.deepEqual(results.map((row) => row.participantId), ['t-1200']);
+    assert.deepEqual(pageStarts(calls), expected);
+  });
+
+  test(`WORK-2026122410: the catalog lists every team when the server returns ${maxRows} rows at a time`, async () => {
+    const calls: Array<[string, unknown[]]> = [];
+    const { sports } = await teamReads(calls, maxRows).getCatalog();
+    assert.deepEqual(sports.map((sport) => sport.teams), [TEAMS_PAST_ONE_PAGE.map((team) => team.display_name)]);
+    assert.deepEqual(pageStarts(calls), expected);
+  });
+}
+
+test('WORK-2026122410: a page that does not move past the last team is an error, not an endless read', async () => {
+  const calls: Array<[string, unknown[]]> = [];
+  const stuck = () => {
+    const builder = recordingBuilder(calls, TEAMS_PAST_ONE_PAGE) as Record<string, unknown>;
+    builder['gt'] = () => builder; // the server ignores where to start
+    return builder;
+  };
+  await assert.rejects(harness(stuck).searchTeams('NBA', 'late club', 25), /did not move past team t-0999/);
+});
