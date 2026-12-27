@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { InMemoryParticipantRepository } from '../../../packages/db/src/runtime-repositories.js';
+import type { ParticipantUpsertInput } from '../../../packages/db/src/repositories.js';
+import type { ParticipantRow } from '../../../packages/db/src/types.js';
+import { openDisposableDatabase, tempDir } from './disposable-db.js';
+import { baselineOf, player, team } from './fixtures.js';
+import { importPlan, type Journal } from './importer.js';
+import { planReferenceCatalog } from './planner.js';
+import type { ProviderPlayer, ProviderSnapshot } from './types.js';
+
+const HAWKS = 'ATLANTA_HAWKS_NBA';
+const CELTICS = 'BOSTON_CELTICS_NBA';
+const NOW = new Date('2026-12-24T13:00:00.000Z');
+
+function snapshot(players: Array<[string, string, string]>, unread: string[] = []): ProviderSnapshot {
+  const keys = ['teams:NBA', `players:${HAWKS}`, `players:${CELTICS}`] as const;
+  return {
+    provider: 'sgo', observedAt: '2026-12-24T12:00:00.000Z', sports: [], leagues: [], unreadableRows: 0,
+    scopes: keys.map((key) => ({ key, complete: !unread.includes(key), pages: 1, objects: 1, problem: null })),
+    teams: [HAWKS, CELTICS].map((teamID) => ({ teamID, leagueID: 'NBA', names: { long: teamID }, aliases: [] })),
+    players: players.map(([playerID, displayName, teamID]): ProviderPlayer => ({ playerID, displayName, teamID, leagueID: 'NBA', position: 'G', jerseyNumber: '1', aliases: [] })),
+  };
+}
+
+function setup(unread: string[] = []) {
+  const mover = player('NBA', 'MOVER_1_NBA', 'Mover', HAWKS, { availability: { status: 'out' } });
+  const baseline = baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics'), mover]);
+  const participants = new InMemoryParticipantRepository(structuredClone(baseline.participants) as unknown as ParticipantRow[]);
+  const plan = planReferenceCatalog(baseline, snapshot([['MOVER_1_NBA', 'Mover', CELTICS], ['NEW_1_NBA', 'New', HAWKS]], unread));
+  const undone: Journal[] = [];
+  const journalDir = tempDir('import-test');
+  const run = (extra: Partial<Parameters<typeof importPlan>[0]> = {}) =>
+    importPlan({
+      baseline, plan, expectedPlanId: plan.planId, participants, journalDir, now: NOW,
+      rollback: (journal) => { undone.push(journal); return { restored: 0, removed: 0, kept: [] }; },
+      ...extra,
+    });
+  const meta = async (id: string) => (await participants.findByExternalId(id))?.metadata as Record<string, unknown>;
+  return { baseline, participants, plan, undone, journalDir, run, meta, mover };
+}
+
+test('the reviewed plan is applied once, and a repeat writes nothing', async () => {
+  const s = setup();
+  const first = await s.run();
+  assert.deepEqual([first.written, first.alreadyApplied], [2, 0]);
+  assert.equal((await s.meta('MOVER_1_NBA')).team_external_id, CELTICS);
+  assert.deepEqual((await s.meta('MOVER_1_NBA')).availability, { status: 'out' });
+  assert.deepEqual(await s.run(), { ...first, written: 0, alreadyApplied: 2 }, 'a repeat still names the journal that undoes it');
+  assert.equal(fs.readdirSync(s.journalDir).length, 1);
+});
+
+test('an unreviewed, altered, old or future plan is refused before any write', async () => {
+  const s = setup();
+  await assert.rejects(s.run({ expectedPlanId: 'other' }), /not the reviewed other/);
+  const altered = structuredClone(s.plan);
+  (altered.changes[0] as { input: ParticipantUpsertInput }).input.metadata.team_external_id = CELTICS;
+  altered.changes.pop();
+  await assert.rejects(s.run({ plan: altered }), /not the reviewed/);
+  await assert.rejects(s.run({ now: new Date('2026-12-25T12:30:00.000Z') }), /outside the last 24 hours/);
+  await assert.rejects(s.run({ now: new Date('2026-12-24T11:00:00.000Z') }), /outside the last 24 hours/);
+  assert.equal((await s.meta('MOVER_1_NBA')).team_external_id, HAWKS);
+  assert.deepEqual(fs.readdirSync(s.journalDir), []);
+});
+
+test('a catalog that changed after the plan is refused, but a new injury report is not a change', async () => {
+  const s = setup();
+  await s.participants.updateMetadata(s.mover.id, { availability: { status: 'questionable' } });
+  await s.participants.upsertByExternalId({ externalId: 'NEW_1_NBA', displayName: 'New', participantType: 'player', sport: 'NBA', league: 'NBA', metadata: { team_external_id: CELTICS } });
+  await assert.rejects(s.run(), /NEW_1_NBA: it was created by something else/);
+  const t = setup();
+  await t.participants.updateMetadata(t.mover.id, { position: 'C' });
+  await assert.rejects(t.run(), /MOVER_1_NBA: its team or details changed/);
+  const marked = setup();
+  await marked.participants.updateMetadata(marked.mover.id, { proofIssue: 'UTV2-1' });
+  await assert.rejects(marked.run(), /MOVER_1_NBA: it is a proof fixture/);
+  const u = setup();
+  await u.participants.updateMetadata(u.mover.id, { availability: { status: 'questionable' } });
+  assert.equal((await u.run()).written, 2);
+  assert.deepEqual((await u.meta('MOVER_1_NBA')).availability, { status: 'questionable' });
+});
+
+test('a half-read league waits, and older provider data cannot undo a newer link', async () => {
+  const s = setup([`players:${HAWKS}`]);
+  assert.equal(s.plan.changes.length, 0);
+  assert.match(s.plan.held[0]?.reason ?? '', /1 of 2 rosters were read, so 2 changes wait/);
+  const newer = player('NBA', 'MOVER_1_NBA', 'Mover', HAWKS, { reference_catalog: { observed_at: '2026-12-24T12:30:00.000Z' } });
+  const plan = planReferenceCatalog(baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics'), newer]), snapshot([['MOVER_1_NBA', 'Mover', CELTICS]]));
+  assert.equal(plan.changes.length, 0);
+  assert.match(plan.findings.conflicts[0]?.detail ?? '', /after this provider data/);
+});
+
+test('a failed write, or a writer that drops stored details, is undone from a journal saved first', async () => {
+  const s = setup();
+  const failing = {
+    listByExternalIds: s.participants.listByExternalIds.bind(s.participants),
+    upsertManyByExternalId: async () => {
+      assert.ok(fs.readdirSync(s.journalDir).length > 0, 'the journal is on disk before the first write');
+      throw new Error('connection lost');
+    },
+  };
+  await assert.rejects(s.run({ participants: failing }), /import failed and was undone.*connection lost/);
+  assert.deepEqual(s.undone[0]?.rows.map((row) => [row.externalId, row.before?.team_external_id ?? null]), [['MOVER_1_NBA', HAWKS], ['NEW_1_NBA', null]]);
+  // How the upsert behaves before WORK-2026122402.
+  const t = setup();
+  const dropping = {
+    listByExternalIds: t.participants.listByExternalIds.bind(t.participants),
+    upsertManyByExternalId: async (inputs: ParticipantUpsertInput[]) => {
+      const rows = await t.participants.upsertManyByExternalId(inputs);
+      for (const row of rows) delete (row.metadata as Record<string, unknown>).availability;
+      return rows;
+    },
+  };
+  await assert.rejects(t.run({ participants: dropping }), /MOVER_1_NBA: lost availability/);
+  assert.equal(t.undone.length, 1);
+  await assert.rejects(s.run({ participants: failing, now: new Date(NOW.getTime() + 1), rollback: () => { throw new Error('down'); } }), /could not be undone\. Run rollback with/);
+});
+
+test('a resumed import reports one journal that undoes both runs, or refuses', async () => {
+  const s = setup();
+  // The first run wrote one row and died before it could undo it.
+  const crashing = {
+    listByExternalIds: s.participants.listByExternalIds.bind(s.participants),
+    upsertManyByExternalId: async (inputs: ParticipantUpsertInput[]) => {
+      await s.participants.upsertManyByExternalId(inputs.slice(0, 1));
+      throw new Error('process died');
+    },
+  };
+  await assert.rejects(s.run({ participants: crashing, rollback: () => { throw new Error('process died'); } }), /could not be undone/);
+  await assert.rejects(s.run({ journalDir: tempDir('import-other') }), /1 rows are already in their planned state, but no journal/);
+  const resumed = await s.run({ now: new Date(NOW.getTime() + 1) });
+  assert.deepEqual([resumed.written, resumed.alreadyApplied], [1, 1]);
+  const journal = JSON.parse(fs.readFileSync(resumed.journal as string, 'utf8')) as Journal;
+  assert.deepEqual(journal.rows.map((row) => [row.externalId, row.before?.team_external_id ?? null]), [['MOVER_1_NBA', HAWKS], ['NEW_1_NBA', null]]);
+});
+
+test('a resume uses the undo rows of the latest run, not of an earlier import that was rolled back', async () => {
+  const stored = player('NBA', 'MOVER_1_NBA', 'Mover', HAWKS);
+  const at = (position: string) => {
+    const mover = { ...stored, metadata: { ...stored.metadata, position } };
+    const baseline = baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics'), mover]);
+    const plan = planReferenceCatalog(baseline, snapshot([['MOVER_1_NBA', 'Mover', CELTICS], ['NEW_1_NBA', 'New', HAWKS]]));
+    return { baseline, plan, expectedPlanId: plan.planId, participants: new InMemoryParticipantRepository(structuredClone(baseline.participants) as unknown as ParticipantRow[]) };
+  };
+  const s = setup();
+  const [first, second] = [at('C'), at('F')];
+  assert.equal(first.plan.planId, second.plan.planId, 'the plan id does not depend on the replaced position');
+  await s.run(first);
+  const crashing = {
+    listByExternalIds: second.participants.listByExternalIds.bind(second.participants),
+    upsertManyByExternalId: async (inputs: ParticipantUpsertInput[]) => {
+      await second.participants.upsertManyByExternalId(inputs.slice(0, 1));
+      throw new Error('process died');
+    },
+  };
+  await assert.rejects(s.run({ ...second, participants: crashing, now: new Date(NOW.getTime() + 1), rollback: () => { throw new Error('process died'); } }), /could not be undone/);
+  const resumed = await s.run({ ...second, now: new Date(NOW.getTime() + 2) });
+  const journal = JSON.parse(fs.readFileSync(resumed.journal as string, 'utf8')) as Journal;
+  assert.equal(journal.rows[0]?.before?.position, 'F');
+});
+
+test('no database other than a loopback one can be opened', async () => {
+  const pg = 'postgres://postgres@127.0.0.1:1/postgres';
+  for (const env of [
+    {},
+    { REFERENCE_CATALOG_TEST_PG: pg, SUPABASE_URL: 'https://project.supabase.co' },
+    { REFERENCE_CATALOG_TEST_PG: 'postgres://db.example.test/postgres', SUPABASE_URL: 'http://127.0.0.1:1' },
+    { REFERENCE_CATALOG_TEST_PG: `${pg}?hostaddr=10.0.0.1`, SUPABASE_URL: 'http://127.0.0.1:1' },
+    { REFERENCE_CATALOG_TEST_PG: 'postgres://127.0.0.1@db.example.test/postgres', SUPABASE_URL: 'http://127.0.0.1:1' },
+  ]) {
+    await assert.rejects(openDisposableDatabase(env as NodeJS.ProcessEnv), /refused: .*loopback/);
+  }
+});
