@@ -1,0 +1,75 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122720",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2066,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2066",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "596702825ea00a022ce1257de377439f1b4e5f37",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    ".github/workflows/approval-shadow.yml": "07e8ee6434038c4b2080d49822e70234b43dea7bf7c8c99db52df6e72804d687",
+    ".ops/work/WORK-2026122720.md": "7484af56fe59bb82f2fc9714f9c3695e809305ea5383c488fbd8c69e56aba350",
+    "docs/05_operations/executable-wiring-baseline.json": "80af7f2b1beaab7b8abbfed9de80b5de28e0e622fda427251f4ad5310059fd5f",
+    "scripts/ops/approval-shadow-cases.mjs": "38ca91b97f5e4e482ff5a4896a2a87284745379f17c8e727cbe646b3b5ac5f8d",
+    "scripts/ops/approval-shadow.mjs": "5b8d1009dc6193fafeccddb4b2b72fd33fdda9042bf38ea84da5a0184fb434f0",
+    "scripts/ops/merge-approval-cases.ts": "9e80f900bcf2c84906caee13280346e75016a1f5afc38c2e441c06ce97471e61",
+    "scripts/ops/merge-approval.cjs": "9565399efbff1ba1fefbffd70a273dd527eade6fb07bf8ae7eb90aff9aaf5213",
+    "scripts/ops/merge-gate-verdict.test.ts": "7a32babfb025a92b6cc5905290295d2d24d97383f959b3f05413aba884df4008",
+    "scripts/ops/owner-reserved-paths-cases.ts": "eddd46c0d3158e3acf2dd577e2e34b2b04fbf111d8c0be41a92a8330461413ec",
+    "scripts/ops/owner-reserved-paths.cjs": "bc7f5d1379112dcf47407384b522fb38e87dce23b9e4bfaf475308c19326f4d9"
+  },
+  "static_proof": {
+    "status": "pass",
+    "command": "pnpm test",
+    "conclusion": "success",
+    "verified_source_sha": "596702825ea00a022ce1257de377439f1b4e5f37",
+    "head_sha": "596702825ea00a022ce1257de377439f1b4e5f37",
+    "full_suite": {
+      "command": "pnpm test",
+      "tests": 9823,
+      "pass": 9803,
+      "fail": 0
+    },
+    "focused_tests": {
+      "command": "tsx --test scripts/ops/merge-gate-verdict.test.ts",
+      "tests": 67,
+      "pass": 67,
+      "fail": 0,
+      "skipped": 0
+    },
+    "type_check": "pass",
+    "eslint": "pass",
+    "mutation_checks": "3 of 3 caught",
+    "note": "Measured on the lane workstation. pnpm verify was not run end to end locally; this PR's CI decides it."
+  },
+  "shadow_report": {
+    "command": "node scripts/ops/approval-shadow.mjs 60 --json",
+    "ran_at": "2026-12-27T23:52Z",
+    "read": 100,
+    "skipped": 27,
+    "judged": 73,
+    "newly_allowed": 0,
+    "newly_refused": 33
+  },
+  "runtime_proof": {
+    "claimed": false,
+    "note": "No application or database behavior changes. No staging or production access by this proof."
+  },
+  "not_proven": [
+    "the report as a scheduled workflow",
+    "any gate or wrapper using the new rules"
+  ],
+  "generated_at": "2026-12-27T23:58:00Z"
+}
