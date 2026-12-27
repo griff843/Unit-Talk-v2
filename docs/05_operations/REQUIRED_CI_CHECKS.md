@@ -96,8 +96,9 @@ Use the workflow's job id as the `name` — GitHub's branch protection UI lists 
 
 | The PR touches | Needed on the exact head |
 |---|---|
-| A path in `scripts/ops/owner-reserved-paths.cjs`, any tier | The owner's `PM_VERDICT: APPROVED`; T1 also needs the `t1-approved` label. For T2 and T3 a GitHub review by the owner also counts |
-| No reserved path | An `INDEPENDENT_REVIEW: PASS` (schema: independent-review/v1), or the owner's approval |
+| A path in `scripts/ops/owner-reserved-paths.cjs`, any tier | The owner's `PM_VERDICT: APPROVED`, typed on GitHub. No label and no GitHub review stands in for it |
+| No reserved path, T1 | The same, until a reviewer app is registered; then an `INDEPENDENT_REVIEW: PASS` posted by that app |
+| No reserved path, T2 or T3 | An `INDEPENDENT_REVIEW: PASS` (schema: independent-review/v1), or the owner's approval |
 | Only tests, its own lane records or status documents, T3 | Nothing further |
 
 **pm-verdict/v1 comment format:**
@@ -108,7 +109,7 @@ Issue: WORK-###
 PR: NNN
 Head SHA: <40 characters>
 ```
-Must be posted by a member listed in `.github/CODEOWNERS`. Bot-authored comments are rejected.
+Must be posted by a member listed in `.github/CODEOWNERS`. Comments by a bot, posted through an app, or edited after posting are rejected.
 
 **Auto-merge:** Repository auto-merge is enabled (`allow_auto_merge: true`). After pm-verdict/v1 triggers a Merge Gate re-evaluation and all required checks pass, the PR merges automatically. Enable auto-merge when opening each T2 PR: `gh pr merge --auto --squash <PR>`.
 

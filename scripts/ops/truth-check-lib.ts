@@ -1003,7 +1003,7 @@ export function evaluateScopeDiff(
  * "override granted".
  */
 export function resolveAuthorizedScopeOverridePaths(
-  comments: Array<{ body?: string; user?: { login?: string; type?: string } | null }>,
+  comments: GitHubIssueComment[],
   binding: { issueId: string; prNumber: number | null; headSha: string | null },
   authorizedLogins: ReadonlySet<string> = PM_VERDICT_CODEOWNERS,
 ): string[] {
@@ -1020,6 +1020,7 @@ export function resolveAuthorizedScopeOverridePaths(
 
     const parsed = parseScopeOverrideComment(comment.body);
     if (!parsed) continue;
+    if (whyNotOwnersApproval({ app: postingApp(comment), createdAt: comment.created_at, updatedAt: comment.updated_at })) continue;
     if (parsed.issue_id.toUpperCase() !== binding.issueId.toUpperCase()) continue;
     if (parsed.pr_number !== binding.prNumber) continue;
     // EXACT equality, deliberately not shaMatches(): this mirrors
@@ -1476,38 +1477,27 @@ export async function runTruthCheck(
     addCheck(g6.id, g6.status, g6.detail);
 
     if (tier === 'T1') {
-      const labels = (pullRequest.labels ?? []).map((label: { name?: string }) => label.name?.toLowerCase());
-      if (labels.includes('t1-approved')) {
-        addCheck('L5', 'pass', 'PR carries t1-approved label');
-      } else {
-        // WORK-2026122516: a T1 change that touches no owner-reserved path may
-        // merge on an independent review instead. Re-evaluated here from GitHub,
-        // against the head that merged, by the module Merge Gate itself uses.
-        try {
-          const review = await fetchAndEvaluateMergeApproval({
-            owner: prRef.owner,
-            repo: prRef.repo,
-            prNumber: prRef.number,
-            issueId,
-            tier,
-            headSha: pullRequest.head?.sha ?? '',
-            p0Required: manifest.p0_protocol?.required === true,
-            token: githubToken,
-          });
-          addCheck(
-            'L5',
-            review.satisfied ? 'pass' : 'fail',
-            review.satisfied
-              ? 'independent-review/v1 PASS covers the merged head and no owner-reserved path is touched'
-              : `PR is missing t1-approved label, and no independent review stands in for it: ${review.errors.join(' ')}`,
-          );
-        } catch (error) {
-          addCheck(
-            'L5',
-            'fail',
-            `PR is missing t1-approved label and its review could not be read: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
+      // WORK-2026122516: re-evaluated here from GitHub, against the head that merged, by the
+      // module Merge Gate itself uses. No label is read as an approval.
+      try {
+        const approval = await fetchAndEvaluateMergeApproval({
+          owner: prRef.owner,
+          repo: prRef.repo,
+          prNumber: prRef.number,
+          issueId,
+          tier,
+          headSha: pullRequest.head?.sha ?? '',
+          p0Required: manifest.p0_protocol?.required === true,
+          token: githubToken,
+        });
+        const l5 = evaluateT1MergeApproval(approval, requiredCheckResult);
+        addCheck('L5', l5.status, l5.detail);
+      } catch (error) {
+        addCheck(
+          'L5',
+          'fail',
+          `the T1 merge approval could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     } else {
       addCheck('L5', 'skip', 'L5 skipped for non-T1 tier');
@@ -2345,6 +2335,8 @@ interface GitHubIssueComment {
   user?: { login?: string; type?: string } | null;
   html_url?: string;
   created_at?: string;
+  updated_at?: string;
+  performed_via_github_app?: { id?: number; slug?: string } | null;
 }
 
 export async function fetchGitHubPullRequestComments(
@@ -2376,9 +2368,40 @@ export interface IndependentReviewDecision {
   basis: 'independent_review' | 't3_docs_or_tests' | 'owner_approval' | null;
   reserved: Array<{ path: string; group: string; reason: string }>;
   errors: string[];
+  /** A refusal that no approval or review clears, or null. */
+  ownerRefusal: string | null;
+  /** The owner's own verdict: valid on this head, or valid except that it names an older one. */
+  ownerVerdict: { valid: boolean; onlyStale: boolean };
 }
 
-const { evaluateMergeApproval } = createRequire(import.meta.url)('./merge-gate-verdict.cjs') as {
+/**
+ * L5: whether a merged T1 head had an approval that counts. A verdict for an older head counts only
+ * when Merge Gate itself passed on the merged head, because that is where the carry-forward of an
+ * approval over a sync with main is proved.
+ */
+export function evaluateT1MergeApproval(
+  approval: IndependentReviewDecision,
+  requiredChecks: Pick<CommitCheckResult, 'evidence'>,
+): { status: 'pass' | 'fail'; detail: string } {
+  if (approval.ownerRefusal) return { status: 'fail', detail: approval.ownerRefusal };
+  if (approval.satisfied) {
+    return { status: 'pass', detail: 'a review by the registered reviewer app covers the merged head and no owner-reserved path is touched' };
+  }
+  if (approval.ownerVerdict.valid) return { status: 'pass', detail: "the owner's pm-verdict/v1 approves the merged head" };
+  const gatePassed = (requiredChecks.evidence ?? []).some((check) => check.context === 'Merge Gate' && check.passed);
+  if (approval.ownerVerdict.onlyStale && gatePassed) {
+    return { status: 'pass', detail: "the owner's pm-verdict/v1 was carried forward to the merged head by Merge Gate" };
+  }
+  return { status: 'fail', detail: `the merged head has no owner approval, and no review stands in for it: ${approval.errors.join(' ')}` };
+}
+
+const { evaluateMergeApproval, whyNotOwnersApproval, postingApp } = createRequire(import.meta.url)('./merge-approval.cjs') as {
+  postingApp: (comment: GitHubIssueComment) => string | null | undefined;
+  whyNotOwnersApproval: (comment: {
+    app: string | null | undefined;
+    createdAt: string | undefined;
+    updatedAt: string | undefined;
+  }) => string | null;
   evaluateMergeApproval: (ctx: {
     issueId: string;
     tier: string;
@@ -2470,6 +2493,15 @@ function findLatestPmVerdict(
     if (issueMatch[1].toUpperCase() !== issueId.toUpperCase()) continue;
     if (comment.user?.type === 'Bot') continue;
     if (!comment.user?.login || !PM_VERDICT_CODEOWNERS.has(comment.user.login)) continue;
+    const app = postingApp(comment);
+    if (
+      verdict[1].toUpperCase() === 'APPROVED' &&
+      whyNotOwnersApproval({ app, createdAt: comment.created_at, updatedAt: comment.updated_at })
+    ) {
+      // An edited approval may have been a refusal, so it also ends the ones before it.
+      if (app === null) matches.length = 0;
+      continue;
+    }
     matches.push({
       verdict: verdict[1].toUpperCase() as 'APPROVED' | 'CHANGES_REQUIRED',
       issueId: issueMatch[1].toUpperCase(),

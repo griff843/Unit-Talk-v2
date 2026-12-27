@@ -136,9 +136,9 @@ PR title, body, and commit messages must not mention other `UTV2-###` IDs. Write
 
 | Tier | Verification required | Proof | Merge authority |
 |------|-----------------------|-------|-----------------|
-| T1 | type-check + test + test:db + runtime proof | Evidence bundle v1, SHA-tied | `t1-approved` label **and** a `pm-verdict/v1` APPROVED comment |
-| T2 | type-check + test + issue-specific checks | Diff summary + verification log | PR review approval, `pm-verdict/v1`, or `executor-result/v1` |
-| T3 | type-check + test | Green CI on merge SHA | Green CI and a valid executor result |
+| T1 | type-check + test + test:db + runtime proof | Evidence bundle v1, SHA-tied | The owner's `pm-verdict/v1` APPROVED comment on the exact head |
+| T2 | type-check + test + issue-specific checks | Diff summary + verification log | Independent review, or the owner's verdict if a reserved path is touched |
+| T3 | type-check + test | Green CI on merge SHA | Same as T2; none for tests, its own lane records or status documents only |
 
 `.github/workflows/merge-gate.yml` decides this. If the table differs, the workflow is right.
 

@@ -46,9 +46,23 @@ Next Steps:
 
 ## When it is needed
 
-When a PR touches a path in `scripts/ops/owner-reserved-paths.cjs`. Other PRs may merge on an
+When a PR touches a path in `scripts/ops/owner-reserved-paths.cjs`, and for every T1 PR until a reviewer app is registered. It is the
+whole approval: no label or GitHub review is needed or read. Other PRs may merge on an
 `independent-review/v1` PASS instead (`independent-review-v1.md`). Only the owner posts a verdict; an agent
 never does, even after the owner says yes in chat.
+
+## One comment for the scope override too
+
+When the PR also changes files outside its lane's `file_scope_lock`, add the paths to the same comment, one per line, and the
+file scope check reads it as a `scope-override/v1` for that head:
+
+```
+Paths:
+- path/one.ts
+- path/two/**
+```
+
+A verdict without `Paths:` grants none.
 
 ## Validation Rules
 
@@ -57,6 +71,11 @@ never does, even after the owner says yes in chat.
 3. `Issue:` must match `(UTV2|UNI|WORK)-\d+`
 4. Author must be in `.github/CODEOWNERS` (currently: `griff843`)
 5. Author must NOT be a bot account
+5a. An APPROVED verdict must be typed on GitHub. One posted through an app (GitHub's `performed_via_github_app`) approves
+   nothing and does not replace an earlier refusal. A refusal counts whoever posted it
+5b. An APPROVED verdict must not be edited after posting. Post a new one instead
+5c. A comment that opens like a verdict but does not follow this schema, or an open GitHub "Request changes" by the owner,
+   blocks the merge until a newer valid verdict, or the withdrawal of that review
 6. If `CHANGES_REQUIRED`: `Bounce:` field required with numeric value
 7. If the **latest** verdict on the PR is `APPROVED`:
    `PR:` must be present and equal the evaluated PR number; `Head SHA:`
@@ -70,6 +89,12 @@ never does, even after the owner says yes in chat.
 ## Authorization
 
 Only comments from CODEOWNERS members are valid verdicts. Bot-generated verdicts, comments from unknown users, and comments with schema mismatches are silently ignored by the merge gate.
+
+## What this does not prove
+
+Agents work from the owner's GitHub account. Rule 5a catches a cloud session or a connector. It cannot catch an agent that uses
+the owner's own token or signed-in browser: GitHub reports those exactly like the owner's typing. Only separate identities for
+agents close that.
 
 ## Bounce Limit
 

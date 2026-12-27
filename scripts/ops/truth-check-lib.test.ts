@@ -31,6 +31,7 @@ import {
   finalizeWithManifest,
   evaluateTerminalLeaseInvariant,
   fetchAndEvaluateMergeApproval,
+  evaluateT1MergeApproval,
   evaluateT1LiveDbPreconditionDeferral,
   T1_DEFERRAL_RECEIPT_CONTEXTS,
 } from './truth-check-lib.js';
@@ -3283,6 +3284,9 @@ const UTV2_1842_OVERRIDE_BODY = [
 const UTV2_1842_OVERRIDE_COMMENT = {
   body: UTV2_1842_OVERRIDE_BODY,
   user: { login: 'griff843', type: 'User' },
+  created_at: '2026-09-01T00:00:00Z',
+  updated_at: '2026-09-01T00:00:00Z',
+  performed_via_github_app: null,
 };
 
 const UTV2_1842_BINDING = {
@@ -3335,6 +3339,16 @@ test('UTV2-1529: S1 passes UTV2-1842 once the authorized override is supplied', 
   // record can see the widening rather than believing the lock covered it.
   assert.match(result.detail, /authorized scope-override\/v1/);
   assert.match(result.detail, /package\.json/);
+});
+
+test('WORK-2026122516: an override posted through an app or edited grants nothing; a verdict that lists paths grants them', () => {
+  const grant = (overrides: Record<string, unknown>) =>
+    resolveAuthorizedScopeOverridePaths([{ ...UTV2_1842_OVERRIDE_COMMENT, ...overrides }], UTV2_1842_BINDING);
+  assert.deepStrictEqual(grant({ performed_via_github_app: { id: 1, slug: 'chatgpt-codex-connector' } }), []);
+  assert.deepStrictEqual(grant({ performed_via_github_app: undefined }), []);
+  assert.deepStrictEqual(grant({ updated_at: '2026-09-02T00:00:00Z' }), []);
+  const verdict = UTV2_1842_OVERRIDE_BODY.replace('SCOPE_OVERRIDE', 'PM_VERDICT').replace('scope-override/v1', 'pm-verdict/v1');
+  assert.strictEqual(grant({ body: verdict }).length, 3);
 });
 
 test('UTV2-1529: an override never admits a path it did not list', () => {
@@ -3493,7 +3507,9 @@ test('WORK-2026092608: the proof paths lane-start declares satisfy P11 at T1 and
 
 // ── WORK-2026122516: L5 accepts an independent review for a T1 lane ─────────
 
-function reviewPages(overrides: { files?: string[]; changedFiles?: number; head?: string; base?: string } = {}) {
+function reviewPages(
+  overrides: { files?: string[]; changedFiles?: number; head?: string; base?: string; ownerVerdict?: object } = {},
+) {
   const head = 'a'.repeat(40);
   const files = overrides.files ?? ['apps/api/src/a.ts'];
   const session = 'https://claude.ai/code/session_01';
@@ -3509,6 +3525,7 @@ function reviewPages(overrides: { files?: string[]; changedFiles?: number; head?
                 user: { login: 'griff843', type: 'User' },
                 created_at: '2026-12-25T20:00:00Z',
                 updated_at: '2026-12-25T20:00:00Z',
+                performed_via_github_app: { id: 1, slug: 'claude' },
                 body: [
                   'INDEPENDENT_REVIEW: PASS',
                   'schema: independent-review/v1',
@@ -3520,6 +3537,18 @@ function reviewPages(overrides: { files?: string[]; changedFiles?: number; head?
                   'Findings: none',
                 ].join('\n'),
               },
+              ...(overrides.ownerVerdict
+                ? [
+                    {
+                      user: { login: 'griff843', type: 'User' },
+                      created_at: '2026-12-25T21:00:00Z',
+                      updated_at: '2026-12-25T21:00:00Z',
+                      performed_via_github_app: null,
+                      body: `PM_VERDICT: APPROVED\nschema: pm-verdict/v1\nIssue: WORK-2026122516\nPR: 7\nHead SHA: ${head}`,
+                      ...overrides.ownerVerdict,
+                    },
+                  ]
+                : []),
             ]
           : pathname.endsWith('/reviews')
             ? []
@@ -3544,10 +3573,34 @@ const REVIEW_INPUT = {
   token: 'test-token',
 };
 
-test('WORK-2026122516: a merged T1 head with a passing independent review is accepted', async () => {
-  const decision = await fetchAndEvaluateMergeApproval(REVIEW_INPUT, reviewPages());
-  assert.deepEqual(decision.errors, []);
-  assert.equal(decision.satisfied, true);
+test('WORK-2026122516: a shared-account review is accepted for a merged T2 head, never for T1', async () => {
+  const t2 = await fetchAndEvaluateMergeApproval({ ...REVIEW_INPUT, tier: 'T2' }, reviewPages());
+  assert.deepEqual(t2.errors, []);
+  assert.equal(t2.satisfied, true);
+  const t1 = await fetchAndEvaluateMergeApproval(REVIEW_INPUT, reviewPages());
+  assert.equal(t1.satisfied, false);
+  assert.equal(t1.ownerRequired, true);
+});
+
+test('WORK-2026122516: L5 accepts the owner verdict on the merged head, without any label', async () => {
+  const l5 = async (ownerVerdict?: object, gatePassed = true) =>
+    evaluateT1MergeApproval(
+      await fetchAndEvaluateMergeApproval(REVIEW_INPUT, reviewPages({ files: ['CLAUDE.md'], ownerVerdict })),
+      {
+        evidence: [
+          { context: 'Merge Gate', matched: true, source: 'check_run', status: 'completed', conclusion: 'success', passed: gatePassed, candidate_id: 1 },
+        ],
+      },
+    ).status;
+  assert.equal(await l5({}), 'pass');
+  assert.equal(await l5(), 'fail');
+  assert.equal(await l5({ performed_via_github_app: { id: 2, slug: 'chatgpt-codex-connector' } }), 'fail');
+  assert.equal(await l5({ updated_at: '2026-12-25T22:00:00Z' }), 'fail');
+  // A verdict for an older head counts only where Merge Gate proved the carry-forward.
+  const older = { body: `PM_VERDICT: APPROVED\nschema: pm-verdict/v1\nIssue: WORK-2026122516\nPR: 7\nHead SHA: ${'b'.repeat(40)}` };
+  assert.equal(await l5(older), 'pass');
+  assert.equal(await l5(older, false), 'fail');
+  assert.equal(await l5({ ...older, performed_via_github_app: { id: 1, slug: 'claude' } }), 'fail');
 });
 
 test('WORK-2026122516: reserved paths, a short file list and a moved head are all refused', async () => {

@@ -10,11 +10,12 @@
 // it with require() from the PR's BASE commit. A PR does control its own copy of
 // the workflow file, so the merge wrapper decides again from main's copy.
 //
-// `scripts/ops/owner-reserved-paths.test.ts` fails when an automatic workflow
-// that holds production credentials runs a script this list does not cover,
-// following relative imports. Workspace packages those scripts import are not
-// covered, except the one that posts to Discord: a reviewer must look for that
-// (see the schema doc).
+// `scripts/ops/owner-reserved-paths.test.ts` fails when a workflow that holds production
+// credentials, and that no environment approval stops, runs a script this list does not cover,
+// following imports into the workspace packages as well.
+
+// A test file in these places runs in CI only. The tests that hold a rule in place are named below.
+const NOT_A_TEST = '(?!.*\\.test\\.[cm]?tsx?$)';
 
 const PACKAGE_JSON = /^(?:.*\/)?package\.json$/u;
 
@@ -29,7 +30,8 @@ const RESERVED_GROUPS = [
     // Scheduled workflows run from main with production credentials, so a merge
     // here takes effect at once, without a deploy.
     reason: 'changes deployment or automation that runs with production credentials',
-    prefixes: ['.github/', 'deploy/production/', 'scripts/warehouse/', 'packages/alert-runtime/'],
+    // Jobs that anyone can start by hand copy files from deploy/ to the production server and run them.
+    prefixes: ['.github/', 'deploy/', 'scripts/warehouse/', 'packages/alert-runtime/'],
     files: [
       // What those workflows install and run. See isTestOnlyPackageJsonChange.
       'pnpm-lock.yaml',
@@ -45,6 +47,8 @@ const RESERVED_GROUPS = [
       'scripts/ops/outbox-triage.ts',
       'scripts/ops/pipeline-health-classification.ts',
       'scripts/deploy.sh',
+      'scripts/deploy-check.ts',
+      'scripts/ops/verify-supervisor.sh',
       'scripts/grading-alert-check.ts',
       'scripts/ingestor-alert-check.ts',
       'scripts/pipeline-health.ts',
@@ -66,6 +70,11 @@ const RESERVED_GROUPS = [
       PACKAGE_JSON,
       /^tsconfig[^/]*\.json$/u,
       /^(?:.*\/)?(?:\.npmrc|\.?pnpmfile\.c?js)$/u,
+      // The code those scripts import. A merge to it runs on the next schedule, with the
+      // production keys, before any deploy.
+      new RegExp(`^packages/(?:config|contracts|db|domain|observability)/${NOT_A_TEST}`, 'u'),
+      // How production is built and started.
+      /^(?:(?:apps\/[^/]+\/)?Dockerfile|docker-compose\.prod\.yml)$/u,
     ],
   },
   {
@@ -78,12 +87,31 @@ const RESERVED_GROUPS = [
       // Which sources may be sent, and to which targets.
       'apps/api/src/distribution-service.ts',
       'apps/api/src/human-capper-recap-gate.ts',
+      // The API code that posts to Discord itself, or puts a pick in the queue to be sent.
+      'apps/api/src/grading-service.ts',
+      'apps/api/src/run-audit-service.ts',
+      'apps/api/src/controllers/requeue-controller.ts',
+      'apps/api/src/controllers/retry-delivery-controller.ts',
+      'apps/api/src/controllers/review-pick-controller.ts',
+      'apps/api/src/controllers/submit-pick-controller.ts',
+      'apps/api/src/routes/qa-seed.ts',
+      'apps/api/src/routes/recap.ts',
       'docs/05_operations/DELIVERY_KILL_SWITCH.md',
       // The tests that hold those rules in place.
       'apps/api/src/capper-delivery-authorization.test.ts',
+      'apps/api/src/distribution-service.test.ts',
+      'apps/api/src/recap-service.test.ts',
+      'apps/worker/src/delivery-adapters.test.ts',
+      'packages/db/src/privileged-client-boundary.test.ts',
       'apps/api/src/official-picks-release-controls.test.ts',
       'apps/api/src/routes/kill-switch.test.ts',
       'packages/contracts/src/promotion.test.ts',
+    ],
+    patterns: [
+      // The processes that send to members, answer them and set their roles, and the cards they post.
+      new RegExp(`^(?:apps/(?:worker|discord-bot|alert-agent)|packages/presentation-cards)/${NOT_A_TEST}`, 'u'),
+      // Recaps are posted by the API, not by the worker.
+      new RegExp(`^apps/api/src/(?:distribution|recap|settlement-recap)-${NOT_A_TEST}`, 'u'),
     ],
   },
   {
@@ -183,9 +211,11 @@ const RESERVED_GROUPS = [
     ],
     patterns: [
       /^\.claude\/settings[^/]*\.json$/u,
+      // What the owner decided about these rules.
+      /^docs\/06_status\/[^/]*(?:RATIFICATION|DECISION)[^/]*\.md$/u,
       // Rules that checks read, including the delegation switch. See isListedTestOnlyChange.
       /^docs\/05_operations\/[^/]*\.json$/u,
-      /^scripts\/ops\/(?:concurrency|executor-result|merge|ops-merge|owner-reserved|p0|pre-merge|tier|truth-check)[^/]*\.(?:ts|cjs|mjs)$/u,
+      /^scripts\/ops\/(?:approval-|concurrency|executor-result|merge|ops-merge|owner-reserved|p0|pre-merge|tier|truth-check)[^/]*\.(?:ts|cjs|mjs)$/u,
       /^scripts\/ci\/[^/]*(?:guard|gate|validator|parser|enforcement)[^/]*\.(?:ts|cjs|mjs)$/u,
     ],
   },

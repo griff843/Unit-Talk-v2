@@ -10,9 +10,11 @@
 #
 # WORK-2026122516: what a merge needs depends on what it touches.
 #   Touches an owner-reserved path (scripts/ops/owner-reserved-paths.cjs), any tier:
-#     the owner's approval of this exact head. T1 also needs the t1-approved label.
+#     one decision by the owner: a pm-verdict/v1 comment on this exact head, typed on GitHub.
+#     No label is read as an approval.
 #   Touches none:
-#     an independent-review/v1 PASS on this exact head, or the owner's approval.
+#     an independent-review/v1 PASS on this exact head, or the owner's approval. A T1 review
+#     must come from a registered reviewer app; until one exists, T1 needs the owner.
 #   T3 touching only tests, its own lane records or status documents: neither.
 # CI and Executor Result Validation remain separate required checks.
 #
@@ -115,8 +117,8 @@ jobs:
             // UTV2-1543: T1 pm-verdict/v1 parsing + PR/head-SHA freshness
             // validation lives in a tested pure module, not duplicated here.
             const {
-              parseVerdict, validateT1Verdicts, evaluateMergeApproval,
-            } = require('./scripts/ops/merge-gate-verdict.cjs');
+              parseVerdict, postingApp, validateOwnerVerdicts, evaluateMergeApproval,
+            } = require('./scripts/ops/merge-approval.cjs');
 
             // ── 1. Resolve PR ──────────────────────────────────────────
             let prNumber, headSha, headRef, baseSha, prTitle;
@@ -438,7 +440,7 @@ jobs:
                 // executor-result self-attestation does not authorize a merge.
                 if (tier !== 'T1' && !review.satisfied) errors.push(...review.errors);
 
-                // ── 7. T1: PM verdict + t1-approved label ────────────
+                // ── 7. T1: the owner's PM verdict ────────────────────
                 // Only when no independent review stands in for the owner.
                 if (tier === 'T1' && !review.satisfied) {
                   const errorsBeforeOwnerPath = errors.length;
@@ -447,7 +449,9 @@ jobs:
                       user: c.user?.login,
                       userType: c.user?.type,
                       parsed: parseVerdict(c.body),
+                      app: postingApp(c),
                       createdAt: c.created_at,
+                      updatedAt: c.updated_at,
                       htmlUrl: c.html_url,
                     }))
                     .filter(v => v.parsed !== null);
@@ -455,7 +459,7 @@ jobs:
                   // UTV2-1543: also requires PR: and Head SHA: to match this
                   // exact PR/head, fail-closed on stale/mismatched verdicts —
                   // see scripts/ops/merge-gate-verdict.cjs and its test suite.
-                  const t1Errors = validateT1Verdicts(verdicts, {
+                  const t1Errors = validateOwnerVerdicts(verdicts, {
                     prNumber,
                     headSha,
                     authorizedReviewers: AUTHORIZED_REVIEWERS,
@@ -470,7 +474,7 @@ jobs:
                   let carried = null;
                   if (onlyStaleness) {
                     const latestAuthorized = verdicts
-                      .filter(v => v.userType !== 'Bot' && AUTHORIZED_REVIEWERS.has(v.user))
+                      .filter(v => v.userType !== 'Bot' && AUTHORIZED_REVIEWERS.has(v.user) && v.app === null)
                       .at(-1);
                     const run = require('child_process').spawnSync(
                       'pnpm',
@@ -551,11 +555,9 @@ jobs:
                     errors.push(...t1Errors);
                   }
 
-                  if (!labels.includes('t1-approved')) {
-                    errors.push(
-                      'T1 requires "t1-approved" label on the PR. PM must apply this label after review.'
-                    );
-                  }
+                  // A refusal the verdict check cannot see: one with a typo, or a
+                  // GitHub review that requests changes.
+                  if (review.ownerRefusal) errors.push(review.ownerRefusal);
                   // Say why the owner is needed only when the owner's approval
                   // is itself incomplete; a complete one needs no review.
                   if (errors.length > errorsBeforeOwnerPath) errors.push(...review.errors);

@@ -565,11 +565,10 @@ test('UTV2-1678: every protected prefix is actually covered by the classifier', 
 test('UTV2-1678: a head-SHA move reports every invalidated artifact in re-authorization order', () => {
   const inv = buildHeadMoveInvalidation('aaaaaaa', 'bbbbbbb');
   assert.strictEqual(inv.headMoved, true);
-  // All three head-pinned artifacts must be named — omitting any one is how a
+  // Every head-pinned artifact must be named — omitting any one is how a
   // sync silently invalidates an approval nobody re-requests.
   const joined = inv.invalidatedArtifacts.join(' ');
   assert.match(joined, /pm-verdict/);
-  assert.match(joined, /t1-approved/);
   assert.match(joined, /EXECUTOR_RESULT/);
 
   // Order is load-bearing: verify precedes the executor result, and the

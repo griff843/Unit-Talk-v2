@@ -442,7 +442,13 @@ export function validatePersistedModelRouting(
 }
 
 const require = createRequire(import.meta.url);
-const { parseVerdict } = require('./merge-gate-verdict.cjs') as {
+const { parseVerdict, postingApp, whyNotOwnersApproval } = require('./merge-approval.cjs') as {
+  postingApp: (comment: RoutingApprovalComment) => string | null | undefined;
+  whyNotOwnersApproval: (comment: {
+    app: string | null | undefined;
+    createdAt: string | undefined;
+    updatedAt: string | undefined;
+  }) => string | null;
   parseVerdict: (body: string | null | undefined) => {
     verdict: 'APPROVED' | 'CHANGES_REQUIRED';
     issueId: string;
@@ -460,6 +466,9 @@ export interface RoutingApprovalComment {
   issue_url?: string | null;
   body: string | null;
   user: { login: string; type: string } | null;
+  created_at?: string;
+  updated_at?: string;
+  performed_via_github_app?: { id?: number; slug?: string } | null;
 }
 
 /**
@@ -495,6 +504,10 @@ export function verifyRoutingApproval(
   if (!ROUTING_APPROVAL_REVIEWERS.has(login)) {
     errors.push(`author "${login}" is not a CODEOWNERS reviewer`);
   }
+  const notOwners = whyNotOwnersApproval({
+    app: postingApp(comment), createdAt: comment.created_at, updatedAt: comment.updated_at,
+  });
+  if (notOwners) errors.push(`comment ${notOwners}`);
   const parsed = parseVerdict(comment.body);
   if (!parsed) {
     errors.push('comment is not a pm-verdict/v1 verdict');

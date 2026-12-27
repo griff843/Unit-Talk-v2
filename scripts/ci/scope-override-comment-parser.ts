@@ -12,10 +12,18 @@ export interface ParsedScopeOverride {
   reason: string;
 }
 
+// WORK-2026122516: the owner may list the paths in the verdict that approves the merge, so that one
+// comment settles both. A verdict without `Paths:` grants none.
+const HEADERS = new Map([
+  ['SCOPE_OVERRIDE: APPROVED', 'schema: scope-override/v1'],
+  ['PM_VERDICT: APPROVED', 'schema: pm-verdict/v1'],
+]);
+
 export function parseScopeOverrideComment(body: string): ParsedScopeOverride | null {
   const normalized = body.replace(/\r\n/g, '\n');
   const lines = normalized.split(/\r?\n/).map((l) => l.trim());
-  if (lines[0] !== 'SCOPE_OVERRIDE: APPROVED' || lines[1] !== 'schema: scope-override/v1') {
+  const schema = HEADERS.get(lines[0]);
+  if (!schema || lines[1] !== schema) {
     return null;
   }
 
@@ -38,13 +46,13 @@ export function parseScopeOverrideComment(body: string): ParsedScopeOverride | n
       }
       continue;
     }
-    const match = line.match(/^([A-Za-z-]+):\s*(.+)$/);
-    if (match) fields[match[1]] = match[2].trim();
+    const match = line.match(/^([A-Za-z -]+):\s*(.+)$/);
+    if (match) fields[match[1].replace(' ', '-')] = match[2].trim();
     i += 1;
   }
 
   const issueMatch = (fields['Issue'] || '').match(/^(?:UTV2|WORK)-\d+$/);
-  const prMatch = (fields['PR'] || '').match(/^#(\d+)$/);
+  const prMatch = (fields['PR'] || '').match(/^#?(\d+)$/);
   if (!issueMatch || !prMatch || !fields['Head-SHA'] || paths.length === 0) {
     return null;
   }
@@ -54,6 +62,7 @@ export function parseScopeOverrideComment(body: string): ParsedScopeOverride | n
     pr_number: Number.parseInt(prMatch[1], 10),
     head_sha: fields['Head-SHA'],
     paths,
-    reason: fields['Reason'] || '',
+    // The guard refuses an empty reason. A verdict's reason is the review it records.
+    reason: fields['Reason'] || (lines[0].startsWith('PM_VERDICT') ? 'listed in the PM verdict' : ''),
   };
 }

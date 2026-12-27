@@ -106,7 +106,12 @@ test('WORK support does not admit malformed IDs or other namespaces', () => {
 interface Comment {
   body: string;
   user?: { login: string; type: string };
+  created_at?: string;
+  updated_at?: string;
+  performed_via_github_app?: { slug: string } | null;
 }
+
+const TYPED = { created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-01T00:00:00Z', performed_via_github_app: null };
 
 // Execute the deployed inline collector, so its duplicate parser cannot drift
 // from the tested helper or silently relax the human authorization boundary.
@@ -141,9 +146,10 @@ async function collectWorkflowOverrides(comments: Comment[]): Promise<unknown> {
       };
     },
     github: {
-      paginate: async () => comments,
+      paginate: async () => comments.map((c) => ({ ...TYPED, ...c })),
       rest: { issues: { listComments: () => {} } },
     },
+    core: { warning: () => {} },
     context: {
       repo: { owner: 'griff843', repo: 'Unit-Talk-v2' },
       payload: { pull_request: { number: 1711 } },
@@ -189,4 +195,49 @@ test('workflow collector fails closed for malformed WORK overrides', async () =>
     ),
     [],
   );
+});
+
+const VERDICT_WITH_PATHS = [
+  'PM_VERDICT: APPROVED',
+  'schema: pm-verdict/v1',
+  'Issue: WORK-2026122516',
+  'PR: 1711',
+  `Head SHA: ${'a'.repeat(40)}`,
+  'Paths:',
+  '- package.json',
+].join('\n');
+
+test('WORK-2026122516: an approving verdict that lists paths is also the scope override', async () => {
+  const parsed = parseScopeOverrideComment(VERDICT_WITH_PATHS);
+  assert.deepEqual(parsed?.paths, ['package.json']);
+  assert.equal(parsed?.pr_number, 1711);
+  assert.equal(parsed?.head_sha, 'a'.repeat(40));
+  assert.ok(parsed?.reason, 'file-scope-guard drops an override without a reason');
+  const user = { login: 'griff843', type: 'User' };
+  assert.deepEqual(await collectWorkflowOverrides([{ body: VERDICT_WITH_PATHS, user }]), [
+    { ...parsed, authorized_by: 'griff843' },
+  ]);
+
+  for (const body of [
+    VERDICT_WITH_PATHS.replace('APPROVED', 'CHANGES_REQUIRED'),
+    VERDICT_WITH_PATHS.replace('Paths:\n- package.json', ''),
+    VERDICT_WITH_PATHS.replace('pm-verdict/v1', 'scope-override/v1'),
+  ]) {
+    assert.equal(parseScopeOverrideComment(body), null);
+    assert.deepEqual(await collectWorkflowOverrides([{ body, user }]), []);
+  }
+});
+
+test('WORK-2026122516: the workflow ignores an override an agent posted, or that was edited', async () => {
+  const user = { login: 'griff843', type: 'User' };
+  for (const body of [REASON_AFTER_PATHS, VERDICT_WITH_PATHS]) {
+    assert.deepEqual(
+      await collectWorkflowOverrides([
+        { body, user, performed_via_github_app: { slug: 'chatgpt-codex-connector' } },
+        { body, user, performed_via_github_app: undefined },
+        { body, user, updated_at: '2026-09-01T01:00:00Z' },
+      ]),
+      [],
+    );
+  }
 });

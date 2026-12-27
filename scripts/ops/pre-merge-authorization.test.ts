@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { ROOT } from './shared.js';
 import {
@@ -44,12 +45,17 @@ function approvedVerdictBody(headSha: string, prNumber = INPUT.prNumber): string
   ].join('\n');
 }
 
-function pmVerdictComment(body: string, overrides: { login?: string; type?: string } = {}) {
+function pmVerdictComment(
+  body: string,
+  overrides: { login?: string; type?: string; app?: string; updated?: string } = {},
+) {
   return {
     body,
     user: { login: overrides.login ?? 'griff843', type: overrides.type ?? 'User' },
     html_url: 'https://github.com/griff843/Unit-Talk-v2/pull/1592#issuecomment-1',
     created_at: '2026-07-26T00:00:00.000Z',
+    updated_at: overrides.updated ?? '2026-07-26T00:00:00.000Z',
+    performed_via_github_app: overrides.app ? { id: 1, slug: overrides.app } : null,
   };
 }
 
@@ -70,8 +76,9 @@ function checkRun(name: string, conclusion: 'success' | 'failure', id: number): 
 function depsWithCheckRuns(
   requiredChecks: RequiredCheckIdentity[],
   checkRuns: GitHubCheckRun[],
-): Pick<PreMergeAuthorizationDeps, 'fetchRequiredCheckContexts' | 'fetchChecksForSha'> {
+): Pick<PreMergeAuthorizationDeps, 'fetchRequiredCheckContexts' | 'fetchChecksForSha' | 'evaluateMergeApproval'> {
   return {
+    evaluateMergeApproval: async () => NO_REVIEW,
     fetchRequiredCheckContexts: async () => requiredChecks,
     fetchChecksForSha: async () =>
       evaluateRequiredCheckResults({ requiredChecks, statuses: [], checkRuns }),
@@ -205,7 +212,7 @@ function t1CarryForwardDeps(
   collectCarryForward: NonNullable<PreMergeAuthorizationDeps['collectCarryForward']>,
   fetchPullRequestState: NonNullable<PreMergeAuthorizationDeps['fetchPullRequestState']> = async () => ({
     headSha: CURRENT_HEAD_SHA,
-    labels: ['tier:T1', 't1-approved'],
+    labels: ['tier:T1'],
     headRef: 'codex/utv2-1592-carry-forward',
   }),
 ): PreMergeAuthorizationDeps {
@@ -372,11 +379,10 @@ test('WORK-2026100801 rework: a required context added during collection is miss
   assert.match(receipt.reason ?? '', /New Protected Check/);
 });
 
-test('WORK-2026100801 rework: approval withdrawal and label/governance changes during collection refuse', async () => {
+test('WORK-2026100801 rework: approval withdrawal and a governance pause during collection refuse', async () => {
   for (const fixture of [
-    { name: 'withdrawal', finalLabels: ['tier:T1', 't1-approved'], withdraw: true },
-    { name: 'approval label removed', finalLabels: ['tier:T1'], withdraw: false },
-    { name: 'governance pause', finalLabels: ['tier:T1', 't1-approved', 'governance:pause'], withdraw: false },
+    { name: 'withdrawal', finalLabels: ['tier:T1'], withdraw: true },
+    { name: 'governance pause', finalLabels: ['tier:T1', 'governance:pause'], withdraw: false },
   ]) {
     let commentReads = 0;
     let stateReads = 0;
@@ -395,7 +401,7 @@ test('WORK-2026100801 rework: approval withdrawal and label/governance changes d
         stateReads += 1;
         return {
           headSha: CURRENT_HEAD_SHA,
-          labels: stateReads === 1 ? ['tier:T1', 't1-approved'] : fixture.finalLabels,
+          labels: stateReads === 1 ? ['tier:T1'] : fixture.finalLabels,
           headRef: 'codex/utv2-1592-carry-forward',
         };
       },
@@ -515,6 +521,8 @@ const NO_REVIEW: IndependentReviewDecision = {
   basis: null,
   reserved: [],
   errors: ['No independent-review/v1 comment was found on this PR.'],
+  ownerRefusal: null,
+  ownerVerdict: { valid: false, onlyStale: false },
 };
 
 function stateDeps(
@@ -582,6 +590,8 @@ const PASSING_REVIEW: IndependentReviewDecision = {
   basis: 'independent_review',
   reserved: [],
   errors: [],
+  ownerRefusal: null,
+  ownerVerdict: { valid: false, onlyStale: false },
 };
 
 test('WORK-2026122516: a T1 PR with a satisfied independent review needs no owner verdict', async () => {
@@ -624,6 +634,74 @@ test('WORK-2026122516: at T2 and T3 an owner verdict does not outrank a refused 
     assert.strictEqual(receipt.pmVerdict.valid, true, tier);
     assert.strictEqual(receipt.authorized, false, tier);
   }
+});
+
+test('WORK-2026122516: only a verdict the owner typed authorizes a T1 merge, and no label is needed', async () => {
+  const run = (overrides: Parameters<typeof pmVerdictComment>[1], decision: Partial<IndependentReviewDecision> = {}) =>
+    evaluatePreMergeAuthorization(INPUT, {
+      ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+      ...stateDeps(['tier:T1'], 'T1'),
+      fetchComments: async () => [pmVerdictComment(approvedVerdictBody(CURRENT_HEAD_SHA), overrides)],
+      evaluateMergeApproval: async () => ({ ...NO_REVIEW, ...decision }),
+    });
+
+  assert.strictEqual((await run({})).authorized, true);
+  const viaApp = await run({ app: 'chatgpt-codex-connector' });
+  assert.strictEqual(viaApp.authorized, false);
+  assert.match(viaApp.reason ?? '', /posted through the app "chatgpt-codex-connector"/);
+  assert.strictEqual((await run({ updated: '2026-07-26T01:00:00.000Z' })).authorized, false);
+
+  // A refusal that only the shared decision can see outranks a valid verdict.
+  const refused = await run({}, { ownerRefusal: 'The owner requested changes.' });
+  assert.strictEqual(refused.authorized, false);
+  assert.match(refused.reason ?? '', /The owner requested changes/);
+});
+
+test('WORK-2026122516: the merge wrapper honours a later owner refusal, with the real decision and a green Merge Gate', async () => {
+  const { evaluateMergeApproval } = createRequire(import.meta.url)('./merge-approval.cjs') as {
+    evaluateMergeApproval: (ctx: Record<string, unknown>) => IndependentReviewDecision;
+  };
+  type Comment = ReturnType<typeof pmVerdictComment>;
+  type Review = { state: string; user: { login: string; type: string } };
+  const run = (tier: string, comments: Comment[], reviews: Review[] = []) =>
+    evaluatePreMergeAuthorization(INPUT, {
+      ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+      ...stateDeps([`tier:${tier}`], tier),
+      fetchComments: async () => comments,
+      evaluateMergeApproval: async (input) =>
+        evaluateMergeApproval({
+          ...input,
+          authorizedReviewers: new Set(['griff843']),
+          pull: { base: { ref: 'main' }, changed_files: 1, commits: 1 },
+          files: [{ filename: 'apps/api/src/recap-service.ts' }],
+          commits: [{ commit: { message: 'x' } }],
+          comments,
+          reviews,
+        }),
+    });
+  const approval = pmVerdictComment(approvedVerdictBody(CURRENT_HEAD_SHA));
+  const refusal = pmVerdictComment('PM_VERDICT: CHANGES_REQUIRED\nschema: pm-verdict/v1\nIssue: UTV2-1592\nBounce: 1');
+  const github = (state: string) => ({ state, user: { login: 'griff843', type: 'User' } });
+  for (const tier of ['T1', 'T2', 'T3']) {
+    assert.strictEqual((await run(tier, [approval])).authorized, true, `${tier}: approved`);
+    assert.strictEqual((await run(tier, [approval, refusal])).authorized, false, `${tier}: refused`);
+    assert.strictEqual((await run(tier, [approval, pmVerdictComment('PM VERDICT: CHANGES REQUIRED')])).authorized, false, `${tier}: typo`);
+    assert.strictEqual((await run(tier, [approval], [github('CHANGES_REQUESTED')])).authorized, false, `${tier}: changes requested`);
+    assert.strictEqual((await run(tier, [approval, refusal, approval])).authorized, true, `${tier}: approved again`);
+  }
+});
+
+test('WORK-2026122516: a T1 verdict does not authorize a merge while the shared decision cannot be read', async () => {
+  const receipt = await evaluatePreMergeAuthorization(INPUT, {
+    ...depsWithCheckRuns(GREEN_REQUIRED_CHECKS, GREEN_CHECK_RUNS),
+    ...stateDeps(['tier:T1'], 'T1'),
+    fetchComments: async () => [pmVerdictComment(approvedVerdictBody(CURRENT_HEAD_SHA))],
+    evaluateMergeApproval: async () => {
+      throw new Error('HTTP 502');
+    },
+  });
+  assert.strictEqual(receipt.pmVerdict.valid, true);
+  assert.strictEqual(receipt.authorized, false);
 });
 
 test('WORK-2026122516: P0 work is passed to the decision as P0', async () => {

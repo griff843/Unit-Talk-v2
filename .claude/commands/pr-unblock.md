@@ -132,10 +132,10 @@ Any push, refresh, or amend invalidates every head-pinned artifact. Re-authorize
 1. Confirm the new `headRefOid`.
 2. Let `verify` settle green on that head.
 3. Repost `EXECUTOR_RESULT` bound to the new head.
-4. Repost or re-apply any `scope-override/v1`.
+4. If the lane needs a scope override, note its paths for step 7.
 5. Regenerate and rebind proof if the proof content changed (`/proof-authoring`).
 6. Request the independent review at the new head.
-7. Only if the PR touches an owner-reserved path: then ask the owner for the verdict, and for T1 the `t1-approved` label.
+7. Only if the PR touches an owner-reserved path or is T1: then ask the owner for one verdict comment. If step 4 applies, give them the `Paths:` block to include in it.
 
 Requesting a verdict before step 2 produces a verdict that a later push silently invalidates.
 

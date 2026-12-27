@@ -407,6 +407,9 @@ function verdictComment(overrides: Partial<RoutingApprovalComment> = {}, body?: 
     html_url: APPROVAL.comment_url,
     issue_url: 'https://api.github.com/repos/o/r/issues/1800',
     user: { login: 'griff843', type: 'User' },
+    created_at: NOW,
+    updated_at: NOW,
+    performed_via_github_app: null,
     body:
       body ??
       ['PM_VERDICT: APPROVED', 'schema: pm-verdict/v1', 'Issue: WORK-2026102806', 'PR: 1800', `Head SHA: ${HEAD}`,
@@ -474,6 +477,9 @@ test('adversarial: approvals that are forged, stale, misdirected or for other va
     assert.throws(() => verifyRoutingApproval(comment, context), pattern);
   refuse(verdictComment({ user: { login: 'mallory', type: 'User' } }), /"mallory" is not a CODEOWNERS reviewer/);
   refuse(verdictComment({ user: { login: 'griff843', type: 'Bot' } }), /is a bot/);
+  refuse(verdictComment({ performed_via_github_app: { id: 1, slug: 'claude' } }), /posted through the app "claude"/);
+  refuse(verdictComment({ performed_via_github_app: undefined }), /posted through the app "unknown"/);
+  refuse(verdictComment({ updated_at: '2026-10-29T13:00:00.000Z' }), /edited after posting/);
   refuse(verdictComment({ user: null }), /not a CODEOWNERS reviewer/);
   refuse(verdictComment({}, 'authorized_by: griff843\nRouting reconciliation: gpt-6.1-sol / unavailable'), /not a pm-verdict\/v1 verdict/);
   refuse(

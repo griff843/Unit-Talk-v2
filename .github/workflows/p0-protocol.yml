@@ -53,7 +53,7 @@ jobs:
             const title = pr.title || '';
             const body = pr.body || '';
             const branch = pr.head?.ref || '';
-            const pattern = /(?:UTV2|UNI|WORK)-\d+/i;
+            const pattern = /(?<![a-z0-9])(?:UTV2|UNI|WORK)-\d+(?![a-z0-9])/i;
             // The branch names the lane; a title or body may mention other issues.
             const match =
               branch.match(pattern) ||

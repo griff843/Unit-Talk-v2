@@ -1899,7 +1899,7 @@ test('active dispatch docs do not reference stale lane files or reconcile comman
 });
 
 test('UTV2-1543: merge-gate.yml validates T1 pm-verdict/v1 PR + Head SHA via the tested module, not inline logic', async () => {
-  const { validateT1Verdicts } = await import('./merge-gate-verdict.cjs');
+  const { validateOwnerVerdicts } = await import('./merge-approval.cjs');
 
   const workflow = readWorkflowYaml('merge-gate.yml');
   const jobs = objectField(workflow, 'jobs');
@@ -1913,8 +1913,8 @@ test('UTV2-1543: merge-gate.yml validates T1 pm-verdict/v1 PR + Head SHA via the
 
   assert.match(
     script,
-    /require\(['"]\.\/scripts\/ops\/merge-gate-verdict\.cjs['"]\)/,
-    'merge-gate.yml must resolve T1 verdict validation via the tested merge-gate-verdict.cjs module, not a duplicated inline implementation',
+    /require\(['"]\.\/scripts\/ops\/merge-approval\.cjs['"]\)/,
+    'merge-gate.yml must resolve T1 verdict validation via the tested merge-approval.cjs module, not a duplicated inline implementation',
   );
   assert.doesNotMatch(
     script,
@@ -1925,9 +1925,9 @@ test('UTV2-1543: merge-gate.yml validates T1 pm-verdict/v1 PR + Head SHA via the
   // The module itself must actually enforce PR/Head SHA freshness for T1 —
   // covered exhaustively in merge-gate-verdict.test.ts; this asserts the
   // exact shape the workflow depends on hasn't drifted.
-  assert.equal(typeof validateT1Verdicts, 'function');
-  const staleErrors = validateT1Verdicts(
-    [{ user: 'griff843', userType: 'User', parsed: { verdict: 'APPROVED', issueId: 'UTV2-1', prNumber: 1, headSha: 'a'.repeat(40) }, createdAt: '2026-01-01' }],
+  assert.equal(typeof validateOwnerVerdicts, 'function');
+  const staleErrors = validateOwnerVerdicts(
+    [{ user: 'griff843', userType: 'User', parsed: { verdict: 'APPROVED', issueId: 'UTV2-1', prNumber: 1, headSha: 'a'.repeat(40) }, app: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }],
     { prNumber: 1, headSha: 'b'.repeat(40), authorizedReviewers: new Set(['griff843']) },
   );
   assert.ok(staleErrors.some((e) => /stale/i.test(e)), 'a verdict bound to a different head SHA must fail closed');
@@ -1950,7 +1950,7 @@ test('WORK-2026100801: Merge Gate invokes the collector only behind complete non
 });
 
 test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forward and refuses every incomplete authority shape', async () => {
-  const actualVerdict = await import('./merge-gate-verdict.cjs');
+  const actualVerdict = await import('./merge-approval.cjs');
   const script = githubScriptStep('merge-gate.yml', 'gate', 'Evaluate merge gate');
   const prNumber = 1725;
   const issueId = 'WORK-2026100801';
@@ -1964,11 +1964,16 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     `PR: ${overrides.pr ?? prNumber}`,
     `Head SHA: ${overrides.head ?? oldHead}`,
   ].join('\n');
-  const comment = (body: string, overrides: { login?: string; type?: string; url?: string; created?: string } = {}) => ({
+  const comment = (
+    body: string,
+    overrides: { login?: string; type?: string; url?: string; created?: string; updated?: string; app?: string } = {},
+  ) => ({
     body,
     user: { login: overrides.login ?? 'griff843', type: overrides.type ?? 'User' },
     html_url: overrides.url ?? originalUrl,
     created_at: overrides.created ?? '2026-10-08T12:00:00Z',
+    updated_at: overrides.updated ?? overrides.created ?? '2026-10-08T12:00:00Z',
+    performed_via_github_app: overrides.app ? { id: 1, slug: overrides.app } : null,
   });
   const executorSession = 'https://claude.ai/code/session_01Executor';
   const review = (overrides: Record<string, string> = {}, commentOverrides: Record<string, string> = {}) => ({
@@ -1986,7 +1991,6 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
       }).map(([key, value]) => `${key}: ${value}`).join('\n'),
       commentOverrides,
     ),
-    updated_at: commentOverrides.updated ?? commentOverrides.created ?? '2026-10-08T12:00:00Z',
   });
   const validCollector = {
     schema: 'approval-carry-forward/v1',
@@ -2022,7 +2026,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     reviews?: Array<Record<string, unknown>>;
   } = {}) {
     const tier = options.tier ?? 'T1';
-    const labels = options.labels ?? [`tier:${tier}`, 't1-approved'];
+    const labels = options.labels ?? [`tier:${tier}`];
     const files = options.files ?? ['apps/api/src/submission-service.ts'];
     const failures: string[] = [];
     const notices: string[] = [];
@@ -2091,7 +2095,7 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
       process: { env: { GITHUB_TOKEN: 'test-token', GITHUB_RUN_ATTEMPT: '3' } },
       Buffer,
       require: (specifier: string) => {
-        if (specifier === './scripts/ops/merge-gate-verdict.cjs') {
+        if (specifier === './scripts/ops/merge-approval.cjs') {
           return options.verdictModule ?? actualVerdict;
         }
         assert.strictEqual(specifier, 'child_process');
@@ -2121,9 +2125,9 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     return errors;
   };
   for (const fixture of [
-    { name: 'missing codes', verdictModule: { ...actualVerdict, validateT1Verdicts: () => codedError(undefined) } },
-    { name: 'empty codes', verdictModule: { ...actualVerdict, validateT1Verdicts: () => codedError([]) } },
-    { name: 'misaligned codes', verdictModule: { ...actualVerdict, validateT1Verdicts: () => codedError(['stale_head', null]) } },
+    { name: 'missing codes', verdictModule: { ...actualVerdict, validateOwnerVerdicts: () => codedError(undefined) } },
+    { name: 'empty codes', verdictModule: { ...actualVerdict, validateOwnerVerdicts: () => codedError([]) } },
+    { name: 'misaligned codes', verdictModule: { ...actualVerdict, validateOwnerVerdicts: () => codedError(['stale_head', null]) } },
     { name: 'no approval', comments: [] },
     { name: 'unauthorized approval', comments: [comment(approvedBody(), { login: 'outsider' })] },
     { name: 'bot approval', comments: [comment(approvedBody(), { login: 'bot', type: 'Bot' })] },
@@ -2163,31 +2167,47 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
   const reserved = ['apps/api/src/a.ts', 'supabase/migrations/20261225000000_x.sql'];
   const headVerdict = comment(approvedBody({ head: headSha }));
   const attestation = comment('EXECUTOR_RESULT: READY_FOR_REVIEW\nschema: executor-result/v1');
-  const githubReview = (login: string, commit = headSha) => ({
-    state: 'APPROVED', commit_id: commit, user: { login, type: 'User' },
+  const githubReview = (login: string) => ({
+    state: 'APPROVED', commit_id: headSha, user: { login, type: 'User' },
   });
-  const unlabelled = (tier: string) => [`tier:${tier}`];
+  const refusal = comment(
+    `PM_VERDICT: CHANGES_REQUIRED\nschema: pm-verdict/v1\nIssue: ${issueId}\nBounce: 1`,
+    { created: '2026-10-08T12:01:00Z' },
+  );
+  const typo = comment(`PM VERDICT: CHANGES REQUIRED\nIssue: ${issueId}`, { created: '2026-10-08T12:01:00Z' });
   for (const fixture of [
     // Passes checks and a separate review: no owner needed.
-    { name: 'T1 reviewed', pass: true, tier: 'T1', labels: unlabelled('T1'), comments: [review()] },
     { name: 'T2 reviewed', pass: true, tier: 'T2', comments: [review()] },
     { name: 'T3 reviewed', pass: true, tier: 'T3', comments: [review()] },
-    { name: 'T3 docs only', pass: true, tier: 'T3', comments: [], files: ['docs/06_status/a.md'] },
+    { name: 'T3 docs only', pass: true, tier: 'T3', comments: [], files: ['docs/06_status/CURRENT_STATE.md'] },
+    { name: 'T3 decision record', pass: false, tier: 'T3', comments: [], files: ['docs/06_status/PROGRAM.md'] },
     // The owner can still approve anything.
     { name: 'T1 owner approved', pass: true, tier: 'T1', comments: [headVerdict], files: reserved },
     { name: 'T2 owner approved', pass: true, tier: 'T2', comments: [headVerdict], files: reserved },
-    { name: 'T2 owner GitHub review', pass: true, tier: 'T2', comments: [], reviews: [githubReview('griff843')], files: reserved },
+    // Only as a comment typed on GitHub and left as posted. No label stands in for it.
+    { name: 'T1 label alone', pass: false, tier: 'T1', labels: ['tier:T1', 't1-approved'], comments: [] },
+    { name: 'T1 verdict posted by an agent', pass: false, tier: 'T1', comments: [comment(approvedBody({ head: headSha }), { app: 'claude' })] },
+    { name: 'T2 verdict posted by an agent', pass: false, tier: 'T2', comments: [comment(approvedBody({ head: headSha }), { app: 'chatgpt-codex-connector' })] },
+    { name: 'T1 verdict edited', pass: false, tier: 'T1', comments: [comment(approvedBody({ head: headSha }), { updated: '2026-10-08T13:00:00Z' })] },
+    { name: 'T1 agent approval after the owner refused', pass: false, tier: 'T1', comments: [typo, comment(approvedBody({ head: headSha }), { created: '2026-10-08T12:02:00Z', app: 'claude' })] },
+    { name: 'T2 GitHub review, whose app is not reported', pass: false, tier: 'T2', comments: [], reviews: [githubReview('griff843')], files: reserved },
+    // The owner's later refusal stops every tier, even with a typo.
+    { name: 'T1 approved, then refused', pass: false, tier: 'T1', comments: [headVerdict, refusal], files: reserved },
+    { name: 'T2 approved, then refused', pass: false, tier: 'T2', comments: [headVerdict, refusal], files: reserved },
+    { name: 'T2 reviewed, then refused', pass: false, tier: 'T2', comments: [review(), refusal] },
+    { name: 'T3 records only, then refused', pass: false, tier: 'T3', comments: [refusal], files: ['docs/06_status/CURRENT_STATE.md'] },
+    { name: 'T1 approved, then refused with a typo', pass: false, tier: 'T1', comments: [headVerdict, typo] },
+    { name: 'T1 approved, changes requested', pass: false, tier: 'T1', comments: [headVerdict], reviews: [{ ...githubReview('griff843'), state: 'CHANGES_REQUESTED' }] },
+    // No reviewer identity separate from the shared account exists yet.
+    { name: 'T1 reviewed from the shared account', pass: false, tier: 'T1', comments: [review()] },
     // Reserved paths: a review is not enough.
-    { name: 'T1 reserved', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [review()], files: reserved },
-    { name: 'T1 reserved, no label', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [headVerdict], files: reserved },
+    { name: 'T1 reserved', pass: false, tier: 'T1', comments: [review()], files: reserved },
     { name: 'T2 reserved', pass: false, tier: 'T2', comments: [review()], files: reserved },
     { name: 'T3 reserved', pass: false, tier: 'T3', comments: [review()], files: reserved },
     { name: 'file list cut short', pass: false, tier: 'T2', comments: [review()], reportedFiles: 5 },
     // What used to pass a T2 and must not now.
     { name: 'T2 self-attestation', pass: false, tier: 'T2', comments: [attestation] },
     { name: 'T2 stale verdict', pass: false, tier: 'T2', comments: [comment(approvedBody())] },
-    { name: 'T2 outsider GitHub review', pass: false, tier: 'T2', comments: [], reviews: [githubReview('outsider')] },
-    { name: 'T2 stale GitHub review', pass: false, tier: 'T2', comments: [], reviews: [githubReview('griff843', oldHead)] },
     { name: 'T3 code without review', pass: false, tier: 'T3', comments: [] },
     // Reviews that do not count.
     { name: 'stale review', pass: false, tier: 'T2', comments: [review({ 'Head SHA': oldHead })] },
@@ -2196,8 +2216,8 @@ test('WORK-2026100801 rework: literal Merge Gate executes stale-only carry-forwa
     { name: 'outsider review', pass: false, tier: 'T2', comments: [review({}, { login: 'outsider' })] },
     { name: 'retargeted', pass: false, tier: 'T2', comments: [review()], base: 'claude/other' },
     { name: 'T1 owner approved, retargeted', pass: false, tier: 'T1', comments: [headVerdict], base: 'claude/other' },
-    { name: 'P0 reviewed', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [review()], p0: true },
-    { name: 'P0 flag dropped by the PR', pass: false, tier: 'T1', labels: unlabelled('T1'), comments: [review()], baseP0: true },
+    { name: 'P0 reviewed', pass: false, tier: 'T1', comments: [review()], p0: true },
+    { name: 'P0 flag dropped by the PR', pass: false, tier: 'T1', comments: [review()], baseP0: true },
     {
       name: 'owner GitHub changes requested',
       pass: false,
@@ -2230,6 +2250,7 @@ test('WORK-2026122516: P0 Protocol reads a WORK order from its branch and its P0
   assert.strictEqual(await resolve('claude/work-2026122516-x', 'Fix', 'Follows UTV2-948'), 'WORK-2026122516');
   assert.strictEqual(await resolve('claude/utv2-948-x', 'Follow WORK-2026122516', ''), 'UTV2-948');
   assert.strictEqual(await resolve('claude/unnamed', 'UTV2-948 fix', ''), 'UTV2-948');
+  assert.strictEqual(await resolve('claude/homework-12-x', 'UTV2-948 fix', ''), 'UTV2-948');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p0-protocol-'));
   try {

@@ -14,10 +14,29 @@ const PACKAGE_SCRIPTS = (
 // Credentials that reach production data, production hosts, members, or main.
 const PRODUCTION_SECRET = /^(?:SUPABASE_|UNIT_TALK_WAREHOUSE_|UNIT_TALK_DEPLOY_SSH_KEY$|DISCORD_BOT_TOKEN$|SYNC_BOT_TOKEN$)/;
 
-/** Repository scripts a workflow runs, directly, through package.json, or by relative import. */
+const PACKAGE_DIRS = new Map(
+  fs.readdirSync(path.join(ROOT, 'packages')).flatMap((dir): Array<[string, string]> => {
+    const file = path.join(ROOT, 'packages', dir, 'package.json');
+    return fs.existsSync(file)
+      ? [[(JSON.parse(fs.readFileSync(file, 'utf8')) as { name: string }).name, `packages/${dir}`]]
+      : [];
+  }),
+);
+
+const PRODUCTION_SECRET_USE = new RegExp(`secrets\\.(?:${PRODUCTION_SECRET.source.slice(1)})`.replaceAll('$', '\\b'));
+
+/** The repository path an import names, before its extension is resolved; null for anything installed. */
+function importTarget(from: string, specifier: string): string | null {
+  if (specifier.startsWith('.')) return path.posix.join(path.posix.dirname(from), specifier);
+  const [scope, name, ...rest] = specifier.split('/');
+  const dir = PACKAGE_DIRS.get(`${scope}/${name}`);
+  return dir ? path.posix.join(dir, 'src', rest.join('/') || 'index') : null;
+}
+
+/** Repository files a workflow runs, directly, through package.json, or by import. */
 function scriptsReachedBy(text: string, seen = new Set<string>()): Set<string> {
   const reached = new Set<string>();
-  for (const [file] of text.matchAll(/scripts\/[\w./-]+\.(?:ts|mjs|cjs|js|sh)/g)) {
+  for (const [file] of text.matchAll(/(?:scripts|deploy)\/[\w./-]+\.\w+/g)) {
     if (fs.existsSync(path.join(ROOT, file))) reached.add(file);
   }
   for (const [, name = ''] of text.matchAll(/pnpm (?:run )?(?:-s |--silent )?([a-z][\w:-]*)/g)) {
@@ -29,9 +48,10 @@ function scriptsReachedBy(text: string, seen = new Set<string>()): Set<string> {
   const queue = [...reached];
   for (let file = queue.pop(); file; file = queue.pop()) {
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
-    for (const [, specifier = ''] of source.matchAll(/(?:from|import|require)\s*\(?\s*['"](\.[^'"]+)['"]/g)) {
-      const target = path.posix.join(path.posix.dirname(file), specifier);
-      const found = [target, target.replace(/\.js$/, '.ts'), `${target}.ts`].find(
+    for (const [, specifier = ''] of source.matchAll(/(?:from|import|require)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+      const target = importTarget(file, specifier);
+      if (!target) continue;
+      const found = [target, target.replace(/\.js$/, '.ts'), `${target}.ts`, `${target}/index.ts`].find(
         (candidate) => fs.existsSync(path.join(ROOT, candidate)) && fs.statSync(path.join(ROOT, candidate)).isFile(),
       );
       if (found && !reached.has(found)) {
@@ -43,24 +63,72 @@ function scriptsReachedBy(text: string, seen = new Set<string>()): Set<string> {
   return reached;
 }
 
-test('every script an automatic workflow runs with production credentials is owner-reserved', () => {
+test('every script a workflow runs with production credentials and no environment approval is owner-reserved', () => {
   const missing: string[] = [];
   let checked = 0;
+  let packageFiles = 0;
   for (const name of fs.readdirSync(WORKFLOWS).filter((file) => file.endsWith('.yml'))) {
-    const text = fs.readFileSync(path.join(WORKFLOWS, name), 'utf8');
-    const on = (parse(text) as { on: unknown }).on;
+    let text = fs.readFileSync(path.join(WORKFLOWS, name), 'utf8');
+    const { on, jobs } = parse(text) as { on: unknown; jobs: Record<string, { environment?: unknown }> };
     const triggers = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on as object);
-    // A dispatch-only workflow is started by hand, so a merge alone runs nothing.
-    if (triggers.every((trigger) => trigger === 'workflow_dispatch')) continue;
+    // A dispatch-only workflow can be started by any session. Only a job that waits for an
+    // environment's approval has a decision by the owner between the merge and the run.
+    if (triggers.every((trigger) => trigger === 'workflow_dispatch')) {
+      text = JSON.stringify(
+        Object.values(jobs).filter((job) => !job.environment && PRODUCTION_SECRET_USE.test(JSON.stringify(job))),
+      )
+        .replaceAll(/echo '[^']*'/g, '')
+        // KNOWN GAP: deploy.yml runs the whole test suite with production database keys before its
+        // first approval. That is every test and source file, so no path list can close it: the job
+        // has to stop holding those keys. Until then only the rule that Griff starts a deploy does.
+        .replaceAll('pnpm verify:static', '');
+    }
     const secrets = [...text.matchAll(/secrets\.(\w+)/g)].map((match) => match[1] ?? '');
     if (!secrets.some((secret) => PRODUCTION_SECRET.test(secret))) continue;
     checked += 1;
     for (const file of scriptsReachedBy(text)) {
+      if (file.startsWith('packages/')) packageFiles += 1;
       if (findOwnerReservedPaths([file]).length === 0) missing.push(`${name}: ${file}`);
     }
   }
-  assert.ok(checked >= 8, `only ${checked} workflows were recognised; the detection has broken`);
+  assert.ok(checked >= 18, `only ${checked} workflows were recognised; the detection has broken`);
+  assert.ok(packageFiles >= 100, `only ${packageFiles} workspace files were reached; import following has broken`);
   assert.deepEqual(missing, []);
+});
+
+// Posts to Discord, signs in as the bot, or puts a pick in the queue to be sent.
+const REACHES_MEMBERS =
+  /discord(?:app)?\.com\/api|\.login\(|\b(?:enqueueDistribution\w*|postRecap\w*|deliverOutbox\w*)\(|\boutbox(?:Repository)?\s*\.enqueue\w*\(/;
+// These reach only the private QA server, or a throwaway proof database.
+const NOT_MEMBERS = /^apps\/(?:qa-agent\/|api\/src\/scripts\/)/;
+
+test('every source file that posts to members or queues something for them is owner-reserved', () => {
+  const senders = fs
+    .globSync('{apps,packages}/*/src/**/*.{ts,tsx}', { cwd: ROOT })
+    .map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => !/\.test\.tsx?$/.test(file) && !NOT_MEMBERS.test(file))
+    .filter((file) => REACHES_MEMBERS.test(fs.readFileSync(path.join(ROOT, file), 'utf8')));
+  assert.ok(senders.length >= 15, `only ${senders.length} files were found; the detection has broken`);
+  assert.deepEqual(senders.filter((file) => findOwnerReservedPaths([file]).length === 0), []);
+  // What those files rely on: who may see a message, and how a privileged connection is opened.
+  for (const file of [
+    'packages/contracts/src/delivery-audience.ts',
+    'apps/api/src/recap-service.ts',
+    'apps/api/src/recap-card-step.ts',
+    'apps/api/src/recap-scheduler.ts',
+    'apps/worker/src/delivery-adapters.ts',
+    'packages/db/src/privileged-client-boundary.ts',
+    'packages/presentation-cards/src/recap-cards.ts',
+    'apps/discord-bot/src/handlers/member-tier-sync-handler.ts',
+    // Tests that hold those rules in place.
+    'apps/api/src/recap-service.test.ts',
+    'apps/api/src/recap-card-cases.ts',
+    'apps/worker/src/delivery-adapters.test.ts',
+    'packages/db/src/privileged-client-boundary.test.ts',
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, file)), file);
+    assert.equal(findOwnerReservedPaths([file]).length, 1, file);
+  }
 });
 
 test('every named reserved file exists, so a rename cannot silently unreserve it', () => {
@@ -79,6 +147,8 @@ test('the files that decide a merge reserve themselves', () => {
     '.github/workflows/merge-gate.yml',
     'scripts/ops/owner-reserved-paths.cjs',
     'scripts/ops/merge-gate-verdict.cjs',
+    'scripts/ops/merge-approval.cjs',
+    'docs/06_status/T1M_DELEGATION_FINAL_PM_DECISION.md',
     'scripts/ops/pre-merge-authorization.ts',
     'scripts/ops/truth-check-lib.ts',
     'scripts/ops/merge-wrapper.ts',
@@ -123,12 +193,18 @@ test('ordinary work is not reserved, and environment files are', () => {
     findOwnerReservedPaths([
       'apps/api/src/submission-service.ts',
       'apps/smart-form/app/page.tsx',
-      'packages/db/src/repositories.ts',
+      'packages/db/src/repositories.test.ts',
+      'apps/worker/src/runner.test.ts',
+      'packages/intelligence/src/index.ts',
       'docs/mission/plan.md',
       '.env.example',
     ]),
     [],
   );
+  // Merged code that scheduled jobs run with production keys, or that sends to members.
+  for (const file of ['deploy/rollback-drill.sh', 'deploy/monitoring/disk-alert.sh', 'scripts/ops/verify-supervisor.sh', 'apps/api/Dockerfile', 'scripts/ops/approval-shadow.mjs', 'packages/db/src/repositories.ts', 'apps/worker/src/runner.ts', 'docker-compose.prod.yml', 'Dockerfile']) {
+    assert.equal(findOwnerReservedPaths([file]).length, 1, file);
+  }
   assert.deepEqual(
     findOwnerReservedPaths(['.env', 'apps/web/.env.production', 'local.env', './CLAUDE.md', '.github\\workflows\\ci.yml'])
       .map((entry) => entry.group),

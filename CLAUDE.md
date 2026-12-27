@@ -113,10 +113,10 @@ Start with `pnpm ops:lane-start <ID>` (after `ops:preflight`). A lane is done wh
 
 **Merge authority depends on what a change touches, not on its tier** (WORK-2026122516). On top of green required checks:
 
-- **Touches an owner-reserved path** (`scripts/ops/owner-reserved-paths.cjs`): the owner's own approval of the exact head. That is a `pm-verdict/v1` APPROVED comment, plus the `t1-approved` label for T1. For T2 and T3 a GitHub review by the owner also counts.
-- **Touches none:** an `independent-review/v1` PASS on the exact head, from a session that wrote none of the PR's commits (`docs/05_operations/schemas/independent-review-v1.md`). The owner's approval also works.
+- **Touches an owner-reserved path** (`scripts/ops/owner-reserved-paths.cjs`): one owner decision: a `pm-verdict/v1` APPROVED comment naming the exact head, typed by the owner on GitHub. No label or GitHub review stands in for it, and one posted through an app does not count.
+- **Touches none:** an `independent-review/v1` PASS on the exact head, from a session that wrote none of the PR's commits (`docs/05_operations/schemas/independent-review-v1.md`). The owner's approval also works. For T1 the review must come from a registered reviewer app; none exists yet, so every T1 merge needs the owner.
 
-It is enforced once, by `.github/workflows/merge-gate.yml`; if this text and that workflow differ, the workflow wins. A chat message never approves a merge, and agents never post the owner's label, verdict or review. Do not ask the owner to approve a start, a plan, a merge order, test-database cleanup or a merge that needs only a review: `docs/05_operations/DELEGATION_POLICY.md`, "When the owner is asked".
+It is enforced once, by `.github/workflows/merge-gate.yml`; if this text and that workflow differ, the workflow wins. A chat message never approves a merge, and agents never post the owner's verdict or scope override. Do not ask the owner to approve a start, a plan, a merge order, test-database cleanup or a merge that needs only a review: `docs/05_operations/DELEGATION_POLICY.md`, "When the owner is asked".
 
 ---
 

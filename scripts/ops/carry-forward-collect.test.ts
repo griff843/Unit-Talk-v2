@@ -81,6 +81,8 @@ function harness(over: {
 const ok = (body: string, over: Partial<{ login: string; type: string; at: string }> = {}) => ({
   body,
   created_at: over.at ?? '2026-09-05T10:00:00Z',
+  updated_at: over.at ?? '2026-09-05T10:00:00Z',
+  performed_via_github_app: null,
   html_url: 'https://example.invalid/c/1',
   user: { login: over.login ?? 'griff843', type: over.type ?? 'User' },
 });
@@ -285,6 +287,17 @@ test('the most recent approval is the surviving one', () => {
   assert.equal(r.inputs.approvedSha, APPROVED, 'an older approval cannot revive a superseded decision');
 });
 
+test('WORK-2026122516: an approval posted through an app, or edited, cannot be carried forward', () => {
+  for (const overrides of [
+    { performed_via_github_app: { id: 1, slug: 'chatgpt-codex-connector' } },
+    { performed_via_github_app: undefined },
+    { updated_at: '2026-09-05T11:00:00Z' },
+  ]) {
+    const r = call(harness({ comments: [{ ...ok(approvalBody({ head: APPROVED })), ...overrides }] }));
+    assert.match((r as { reason: string }).reason, /no pm-verdict\/v1 APPROVED comment/);
+  }
+});
+
 test('a previously posted receipt is never read back as evidence', () => {
   const receipt = [
     'CARRY_FORWARD: VERIFIED',
@@ -468,6 +481,8 @@ function ghFor(headSha: string, approvedSha: string) {
         {
           body: approvalBody({ head: approvedSha }),
           created_at: APPROVED_AT,
+          updated_at: APPROVED_AT,
+          performed_via_github_app: null,
           html_url: 'https://example.invalid/c/1',
           user: { login: 'griff843', type: 'User' },
         },

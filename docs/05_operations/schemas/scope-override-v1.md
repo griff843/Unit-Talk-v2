@@ -27,6 +27,9 @@ Paths:
 Reason: <why this lane needs to exceed its declared file_scope_lock>
 ```
 
+The owner can instead put the `Paths:` block in the `pm-verdict/v1` comment that approves the merge, so one comment settles
+both (`pm-verdict-v1.md`). The rules below apply to it with that comment's own first two lines; `Reason:` is optional.
+
 ## Validation Rules
 
 1. Line 1 must be exactly `SCOPE_OVERRIDE: APPROVED`
@@ -35,14 +38,15 @@ Reason: <why this lane needs to exceed its declared file_scope_lock>
    `issue_id`. Use `UTV2-###` for tracker issues or `WORK-###` for repository-owned
    work orders; neither namespace grants authority by itself. All other namespaces
    and malformed identifiers are rejected.
-4. `PR:` must match `#\d+` and must equal the PR number being evaluated
+4. `PR:` must match `#?\d+` and must equal the PR number being evaluated
 5. `Head-SHA:` must exactly match the PR's current head SHA at evaluation time --
    a stale override (posted against an earlier commit) does not carry forward to
    a later push, since a later push could contain a different diff
 6. `Paths:` must have at least one item; each item is matched with the same
    `matchesLockPattern` logic as `file_scope_lock` (exact match or `/**` prefix)
 7. Author must be in `.github/CODEOWNERS`'s authorized-reviewer set (same set
-   `merge-gate.yml` uses) and must NOT be a bot account
+   `merge-gate.yml` uses) and must NOT be a bot account. The comment must be typed on GitHub: one
+   posted through an app, or edited after posting, grants nothing
 8. Tier C paths (per `scripts/ops/merge-risk.ts`'s `isTierCPath`) are honored
    the same as any other path if explicitly listed under `Paths:` -- the
    authorization step is the human comment, not a separate Tier C carve-out

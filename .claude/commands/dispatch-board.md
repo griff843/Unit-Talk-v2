@@ -33,7 +33,7 @@ Worktrees increase execution concurrency, not merge concurrency. PR merge, branc
 
 **This skill owns the loop. `/dispatch` owns the lane. `/three-brain` owns routing.** Never re-implement either here — call them.
 
-The owner is asked at one point: before merging a PR that touches an owner-reserved path. The other owner decisions are in `/three-brain` Rule 9.
+The owner is asked at one point: before merging a PR that touches an owner-reserved path or is T1. The other owner decisions are in `/three-brain` Rule 9.
 
 Every other merge gate: an `independent-review/v1` PASS on the exact head. No PM_VERDICT, no plan gate.
 
@@ -160,7 +160,7 @@ Parallel dispatch guard:
    - R-level required artifacts present: `npx tsx scripts/ci/r-level-check.ts --issue UTV2-###`
    - For a Codex lane, also diff-review: files within `file_scope_lock`, no scope bleed
 4. Pre-merge diagnostic: `pnpm ops:pr-block-diagnostic --pr <n>` → if genuine branch update is required, run `pnpm ops:merge-wrapper pr-update-branch --issue UTV2-### --branch <branch> --pr <n>`
-5. Get an `independent-review/v1` PASS on the exact head from a session that wrote none of the PR's commits, for Claude and Codex lanes alike (`docs/05_operations/schemas/independent-review-v1.md`). If the PR touches an owner-reserved path, surface the owner merge gate below instead.
+5. Get an `independent-review/v1` PASS on the exact head from a session that wrote none of the PR's commits, for Claude and Codex lanes alike (`docs/05_operations/schemas/independent-review-v1.md`). If the PR touches an owner-reserved path or is T1, surface the owner merge gate below instead.
 6. On PASS: `pnpm ops:merge-wrapper pr-merge --issue UTV2-### --branch <branch> --pr <n> --method squash`
 7. Acquire closeout mutex ownership, then close: `pnpm ops:merge-lock acquire --issue UTV2-### --branch <branch> --reason ops:lane-close` → `pnpm ops:lane-close UTV2-###`
 8. `ops:lane-close` runs `ops:truth-check` (the done-gate, against the merge SHA) and owns Linear Done, manifest closeout, dispatch lease release, and merge mutex release. If `ops:lane-close` exits non-zero, the lane is **merged-but-not-closed** — repair and re-run close before moving on.
@@ -178,13 +178,13 @@ You'll be notified automatically as each completes.
 
 ### Owner merge gate
 
-Only for a PR that touches an owner-reserved path (`scripts/ops/owner-reserved-paths.cjs`). For T1, after the evidence bundle:
+Only for a PR that touches an owner-reserved path (`scripts/ops/owner-reserved-paths.cjs`) or is T1 (until a reviewer app is registered). For T1, after the evidence bundle:
 1. Confirm `pnpm test:db` in PR body and green
 2. Confirm evidence bundle path in PR body
 3. Surface merge gate:
    ```
    [dispatch-board] OWNER MERGE GATE — UTV2-### {title}
-   Griff posts on PR #NNN (T1 also needs the t1-approved label):
+   Griff types on PR #NNN (one comment, no label; add `Paths:` if the lane needs a scope override):
      PM_VERDICT: APPROVED
      schema: pm-verdict/v1
      Issue: UTV2-###
@@ -197,7 +197,7 @@ Only for a PR that touches an owner-reserved path (`scripts/ops/owner-reserved-p
 
 | Change | Gate |
 |---|---|
-| Touches an owner-reserved path, any tier | Owner's verdict on the exact head |
+| Touches an owner-reserved path, or any T1 | Owner's verdict on the exact head |
 | Touches none | Independent review on the exact head |
 | T3, tests, its own lane records or status documents only | Green checks |
 | P0 (`ops:p0-detect` → `is_p0:true`) | Manual PM protocol (UTV2-948); never auto-merge |

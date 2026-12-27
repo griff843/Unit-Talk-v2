@@ -8,7 +8,7 @@
 This document formalizes the eight execution lane types in Unit Talk V2. Each type carries binding rules on paths, proof, merge authority, and concurrency. Lane concurrency limits and forbidden combinations are in `LANE_CONCURRENCY_POLICY.md`.
 
 
-> **Merge authority (WORK-2026122516):** wherever this document asks for the PM's `t1-approved` label or approval, that now applies only to a PR that touches a path in `scripts/ops/owner-reserved-paths.cjs`. Other PRs merge on an independent review. See `docs/05_operations/DELEGATION_POLICY.md`, "When the owner is asked".
+> **Merge authority (WORK-2026122516):** wherever this document asks for the PM's `t1-approved` label or approval, read the owner's one `pm-verdict/v1` comment; the label is no longer used. It applies to a PR that touches a path in `scripts/ops/owner-reserved-paths.cjs`, and to every T1 PR until a reviewer app is registered. Other PRs merge on an independent review. See `docs/05_operations/DELEGATION_POLICY.md`, "When the owner is asked".
 ---
 
 ## How to use this document

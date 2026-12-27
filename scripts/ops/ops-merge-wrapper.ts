@@ -96,7 +96,7 @@ export function buildExtendedCommand(
       // diverged branch ("preserves history and SHAs") failed on exactly the
       // condition it exists for. Both sanctioned exits dead-ended and the only
       // operable verb left was `git-rebase-main`, which rewrites history and
-      // moves the head SHA, invalidating pm-verdict, t1-approved evidence and
+      // moves the head SHA, invalidating pm-verdict and
       // executor-result. UTV2-1678 removed the *silent* rebase substitution;
       // leaving this unusable reintroduced the same risk by omission.
       //
@@ -197,7 +197,6 @@ export function classifyDroppedPaths(
 export const HEAD_MOVE_REAUTHORIZATION_ORDER: readonly string[] = [
   'Re-run `pnpm verify` on the new head and let CI settle.',
   'Re-post the EXECUTOR_RESULT comment pinned to the NEW head SHA (the previous one is bound to a dead SHA).',
-  'Re-apply the `t1-approved` label if this is a T1 lane — its evidence was bound to the old head.',
   'Request a fresh pm-verdict/v1 APPROVED comment LAST, so it certifies the head that will actually merge.',
 ];
 
@@ -225,7 +224,6 @@ export function buildHeadMoveInvalidation(
     invalidatedArtifacts: headMoved
       ? [
           'pm-verdict/v1 APPROVED comment (its `Head SHA:` field no longer matches)',
-          't1-approved label (its evidence is bound to the previous head)',
           'EXECUTOR_RESULT comment (pinned to the previous head SHA)',
         ]
       : [],
@@ -639,7 +637,7 @@ export function runExtendedMergeWrapper(
     // That made `main-sync` change VERB on failure: the caller asked to sync and
     // silently got a history rewrite, with no prompt, no distinct exit code, and
     // no field in the result recording the substitution. Because pm-verdict,
-    // `t1-approved` evidence and executor-result are all head-pinned, moving the
+    // independent-review and executor-result are all head-pinned, moving the
     // head SHA invalidates every one of them -- so the operation most likely to
     // be run on an APPROVED branch was the one that destroyed its approval. On
     // UTV2-1584 it also collapsed 87 commits and deleted a proof bundle that
@@ -664,7 +662,7 @@ export function runExtendedMergeWrapper(
         'main-sync will not choose a history-rewriting verb on your behalf (UTV2-1678). ' +
         'Re-run naming the verb explicitly:\n' +
         `  pnpm ops:merge-wrapper git-merge-main  --issue ${input.issue_id} --branch ${input.branch}   # preserves history and SHAs\n` +
-        `  pnpm ops:merge-wrapper git-rebase-main --issue ${input.issue_id} --branch ${input.branch}   # REWRITES history; moves the head SHA and invalidates pm-verdict, t1-approved evidence and executor-result\n` +
+        `  pnpm ops:merge-wrapper git-rebase-main --issue ${input.issue_id} --branch ${input.branch}   # REWRITES history; moves the head SHA and invalidates pm-verdict, independent-review and executor-result\n` +
         'Prefer git-merge-main on any branch carrying governance artifacts or a proof bundle. No git mutation was performed.',
     };
   }

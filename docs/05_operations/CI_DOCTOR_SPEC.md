@@ -118,7 +118,7 @@ Validate that `main` branch protection is configured in a way that supports the 
 | `CP4` | `main` has a non-empty `required_status_checks.contexts` or `required_status_checks.checks` |
 | `CP5` | `main` blocks force-push |
 | `CP6` | `main` blocks deletion |
-| `CP7` | If T1 workflow is used, the `t1-approved` label gating mechanism is present (either via CODEOWNERS + required reviews, or via a workflow that gates on the label) |
+| `CP7` | If T1 workflow is used, the T1 approval gate is present: `Merge Gate` is a required check and reads the owner's `pm-verdict/v1` |
 
 ### 3.4 Required checks (`CR*`)
 

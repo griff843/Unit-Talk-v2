@@ -267,6 +267,9 @@ function fakeGitHub(
         html_url: issueUrl.replace('https://api.github.com/repos/', 'https://github.com/').replace('/issues/', '/pull/') + '#issuecomment-77',
         issue_url: issueUrl,
         user: { login, type: 'User' },
+        created_at: '2026-10-29T12:00:00Z',
+        updated_at: '2026-10-29T12:00:00Z',
+        performed_via_github_app: null,
         body:
           body ??
           ['PM_VERDICT: APPROVED', 'schema: pm-verdict/v1', `Issue: ${RECONCILE_ISSUE}`, 'PR: 1800',
@@ -1123,6 +1126,9 @@ function sidecarGitHub(
       html_url: APPROVAL_URL,
       issue_url: 'https://api.github.com/repos/o/r/issues/1800',
       user: { login: opts.login ?? 'griff843', type: 'User' },
+      created_at: NOW,
+      updated_at: NOW,
+      performed_via_github_app: null,
       body:
         opts.body ??
         ['PM_VERDICT: APPROVED', 'schema: pm-verdict/v1', `Issue: ${SIDECAR_ISSUE}`, 'PR: 1800',

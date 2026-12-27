@@ -14,7 +14,7 @@ Run tier-aware verification before any merge claim or `ops:truth-check`. Fail-cl
 
 | Tier | Required Verification | Required Proof | Merge Authority |
 |---|---|---|---|
-| **T1** | `type-check` + `test` + `test:db` + runtime proof | Evidence bundle v1 (static + runtime), SHA-tied | Independent review, or the owner if a reserved path is touched |
+| **T1** | `type-check` + `test` + `test:db` + runtime proof | Evidence bundle v1 (static + runtime), SHA-tied | The owner, until a reviewer app is registered; then as T2 |
 | **T2** | `type-check` + `test` + issue-specific | Diff summary + verification log | Independent review, or the owner if a reserved path is touched |
 | **T3** | `type-check` + `test` | Green CI on merge SHA | As above; none for tests, its own lane records or status documents only |
 
@@ -22,8 +22,8 @@ Merge Authority is defined mechanically by `.github/workflows/merge-gate.yml` (W
 
 Two artifacts can let a merge through:
 
-1. an `independent-review/v1` PASS on the exact head, from a session that wrote none of the PR's commits (`docs/05_operations/schemas/independent-review-v1.md`). It is not accepted when the PR touches a path in `scripts/ops/owner-reserved-paths.cjs`;
-2. the owner's approval of the exact head: a `pm-verdict/v1` APPROVED comment, plus the `t1-approved` label for T1. For T2 and T3 the owner's GitHub review also counts.
+1. an `independent-review/v1` PASS on the exact head, from a session that wrote none of the PR's commits (`docs/05_operations/schemas/independent-review-v1.md`). It is not accepted when the PR touches a path in `scripts/ops/owner-reserved-paths.cjs`, and for T1 only from a registered reviewer app (none exists yet);
+2. the owner's approval of the exact head: a `pm-verdict/v1` APPROVED comment the owner typed on GitHub. No label or GitHub review stands in for it.
 
 An `executor-result/v1` comment is still required by its own check, but it no longer approves a merge.
 
@@ -94,9 +94,9 @@ Do not proceed to ops:truth-check without a PASS from r-level-check.ts.
 
 ---
 
-## PM verdict format (owner-reserved changes)
+## PM verdict format (owner-reserved changes and T1)
 
-Needed when a PR touches an owner-reserved path. Only the owner posts it. It must name the PR and its exact head:
+Needed when a PR touches an owner-reserved path, and for every T1 PR until a reviewer app is registered. Only the owner posts it. It must name the PR and its exact head:
 
 ```
 PM_VERDICT: APPROVED

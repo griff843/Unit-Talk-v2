@@ -1913,7 +1913,7 @@ test('failing truth-check: L2 failure (bad tier label) maps to truth_check_faile
   assert.strictEqual(code, 'truth_check_failed');
 });
 
-test('failing truth-check: L5 failure (missing t1-approved) maps to truth_check_failed', () => {
+test('failing truth-check: L5 failure (no merge approval) maps to truth_check_failed', () => {
   const code = mapFailuresToCode(['L5'], 'fail');
   assert.strictEqual(code, 'truth_check_failed');
 });

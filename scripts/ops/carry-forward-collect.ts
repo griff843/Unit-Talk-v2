@@ -40,7 +40,13 @@ import {
 } from './approval-carry-forward.ts';
 
 const require = createRequire(import.meta.url);
-const { parseVerdict } = require('./merge-gate-verdict.cjs') as {
+const { parseVerdict, postingApp, whyNotOwnersApproval } = require('./merge-approval.cjs') as {
+  postingApp: (comment: object) => string | null | undefined;
+  whyNotOwnersApproval: (comment: {
+    app: string | null | undefined;
+    createdAt: string;
+    updatedAt: string | undefined;
+  }) => string | null;
   parseVerdict: (
     body: string,
   ) => { verdict: string; issueId: string; prNumber: number | null; headSha: string | null } | null;
@@ -125,6 +131,9 @@ export function collect(opts: CollectOptions): Collection | CollectionFailure {
   const approvals = authorized
     .map((c) => ({ comment: c, parsed: parseVerdict(c.body) }))
     .filter((v) => v.parsed !== null && v.parsed.verdict === 'APPROVED')
+    // Only what the owner typed on GitHub is an approval that can be carried.
+    .filter(({ comment: c }) =>
+      whyNotOwnersApproval({ app: postingApp(c), createdAt: c.created_at, updatedAt: c.updated_at }) === null)
     // A verdict naming a different PR or a different issue is not this PR's approval.
     .filter((v) => v.parsed!.prNumber === null || v.parsed!.prNumber === opts.prNumber)
     .filter((v) => v.parsed!.issueId.toUpperCase() === opts.issueId.toUpperCase())

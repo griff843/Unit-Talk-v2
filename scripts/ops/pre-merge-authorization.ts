@@ -13,7 +13,7 @@
  *   - Reuses truth-check-lib.ts's exported GitHub-fetching primitives and
  *     evaluateRequiredChecksWithHeadFallback -- does not reimplement check
  *     matching.
- *   - Reuses merge-gate-verdict.cjs's parseVerdict/validateT1Verdicts (the
+ *   - Reuses merge-gate-verdict.cjs's parseVerdict/validateOwnerVerdicts (the
  *     same schema-and-staleness validator merge-gate.yml itself uses) via
  *     createRequire, since that file is CommonJS.
  *   - `mergeSha` is always passed as null and `allowAdminMergeGateBypass` is
@@ -67,19 +67,22 @@ interface VerdictErrors extends Array<string> {
 }
 
 const require = createRequire(import.meta.url);
-const mergeGateVerdict = require('./merge-gate-verdict.cjs') as {
+const mergeGateVerdict = require('./merge-approval.cjs') as {
   parseVerdict: (body: string | null | undefined) => ParsedPmVerdict | null;
-  validateT1Verdicts: (
+  validateOwnerVerdicts: (
     verdicts: Array<{
       user: string | null;
       userType: string | null;
       parsed: ParsedPmVerdict;
+      app: string | null | undefined;
       createdAt: string;
+      updatedAt: string | undefined;
     }>,
     ctx: { prNumber: number; headSha: string; authorizedReviewers: Set<string> },
   ) => VerdictErrors;
+  postingApp: (comment: PullRequestComment) => string | null | undefined;
 };
-const { parseVerdict, validateT1Verdicts } = mergeGateVerdict;
+const { parseVerdict, postingApp, validateOwnerVerdicts } = mergeGateVerdict;
 
 interface ParsedPmVerdict {
   verdict: 'APPROVED' | 'CHANGES_REQUIRED';
@@ -588,24 +591,26 @@ function buildPmVerdictReceipt(
       user: comment.user?.login ?? null,
       userType: comment.user?.type ?? null,
       parsed: parseVerdict(comment.body ?? null),
+      app: postingApp(comment),
       createdAt: comment.created_at ?? '',
+      updatedAt: comment.updated_at,
       htmlUrl: comment.html_url ?? null,
     }))
     .filter(
       (entry): entry is typeof entry & { parsed: ParsedPmVerdict } => entry.parsed !== null,
     );
 
-  const errors = validateT1Verdicts(
-    verdicts.map(({ user, userType, parsed, createdAt }) => ({ user, userType, parsed, createdAt })),
+  const errors = validateOwnerVerdicts(
+    verdicts.map(({ htmlUrl: _htmlUrl, ...verdict }) => verdict),
     { prNumber: ctx.prNumber, headSha: ctx.headSha, authorizedReviewers: AUTHORIZED_PM_REVIEWERS },
   );
 
   // Prefer the latest AUTHORIZED verdict for the receipt's display fields --
-  // that is the one validateT1Verdicts itself actually evaluated. Fall back
+  // that is the one validateOwnerVerdicts itself actually evaluated. Fall back
   // to the raw latest parsed comment only so an all-unauthorized fixture
   // still surfaces something diagnostic instead of nulling everything out.
   const authorizedVerdicts = verdicts.filter(
-    (entry) => entry.userType !== 'Bot' && AUTHORIZED_PM_REVIEWERS.has(entry.user ?? ''),
+    (entry) => entry.userType !== 'Bot' && AUTHORIZED_PM_REVIEWERS.has(entry.user ?? '') && entry.app === null,
   );
   const latest = authorizedVerdicts.at(-1) ?? verdicts.at(-1) ?? null;
 
@@ -807,13 +812,15 @@ export async function evaluatePreMergeAuthorization(
     manifestTier === 'T1'
       ? labelTier === 'T1' && mergeGateGreenOnHead
       : !pmVerdictRequiredForTier({ manifestTier, labelTier, mergeGateGreenOnHead });
-  // T1's owner path (label, verdict, carry-forward) is judged below, so a valid
-  // verdict needs nothing more there. At T2/T3 the decision is the whole rule.
+  // T1's owner path (verdict, carry-forward) is judged below. The decision is read there too: it
+  // sees refusals the verdict check cannot. At T2/T3 the decision is the whole rule.
   const decisionGoverns = mayStandIn && issueId !== null && manifestTier !== 'T1';
-  if (manifestTier && issueId && mayStandIn && (decisionGoverns || !pmVerdict.valid)) {
+  let decisionUnreadable = false;
+  if (manifestTier && issueId && mayStandIn) {
     try {
       mergeApproval = await evaluateApproval({ ...input, issueId, tier: manifestTier, headSha, p0Required });
     } catch (error) {
+      decisionUnreadable = true;
       reasons.push(
         `merge approval could not be evaluated: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -910,13 +917,11 @@ export async function evaluatePreMergeAuthorization(
       }));
 
       // Keep the head read immediately adjacent to the final decision, while
-      // also refreshing labels so approval-label withdrawal or a governance
-      // pause cannot race a long-running collector.
+      // also refreshing labels so a governance pause cannot race a
+      // long-running collector.
       const finalState = await fetchPullRequestState(input);
       const headStillCurrent = finalState.headSha === headSha;
-      const finalLabelsPermitMerge =
-        finalState.labels.includes('t1-approved') &&
-        !finalState.labels.includes('governance:pause');
+      const finalLabelsPermitMerge = !finalState.labels.includes('governance:pause');
       approvalCarryForward = {
         schema: 'approval-carry-forward/v1',
         valid:
@@ -943,7 +948,7 @@ export async function evaluatePreMergeAuthorization(
           : !headStillCurrent
             ? { reason: `live PR head moved from ${headSha} to ${finalState.headSha ?? 'unresolved'} during authorization` }
             : !finalLabelsPermitMerge
-              ? { reason: 't1-approved was absent or governance:pause was active after collection' }
+              ? { reason: 'governance:pause was active after collection' }
             : {}),
       };
     } catch (error) {
@@ -977,9 +982,13 @@ export async function evaluatePreMergeAuthorization(
     if (approvalCarryForward?.reason) reasons.push(approvalCarryForward.reason);
     if (mergeApproval) reasons.push(...mergeApproval.errors);
   }
+  const ownerRefusal = mergeApproval?.ownerRefusal ?? null;
+  if (ownerRefusal && !reasons.includes(ownerRefusal)) reasons.push(ownerRefusal);
 
   const authorized =
     requiredCheckResult.passed &&
+    !ownerRefusal &&
+    !decisionUnreadable &&
     (decisionGoverns
       ? mergeApproval?.satisfied === true
       : !verdictRequired || pmVerdict.valid || approvalCarryForward?.valid === true);

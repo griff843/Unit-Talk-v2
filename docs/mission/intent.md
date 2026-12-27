@@ -258,6 +258,7 @@ A human gate blocks *that change*, not the mission. Other safe work continues.
 Decided by Griff on 2026-12-25; in effect when Griff approves the merge that adds this section (WORK-2026122516).
 Griff is not asked to approve starting work, a T1 plan, the order of merges, cleaning up test databases, or merging a
 change that passes its checks and a separate review and touches no owner-reserved path. The list above is unchanged.
+An approval of a merge is one `pm-verdict/v1` comment Griff types on GitHub. No label is needed.
 Details: `docs/05_operations/DELEGATION_POLICY.md`, "When the owner is asked".
 
 ### How a reserved decision is surfaced

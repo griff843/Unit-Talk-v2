@@ -1,6 +1,6 @@
 ---
 name: runtime-verifier
-description: Verifies runtime truth and CI evidence for a lane before the merge gate opens. Checks CI status on the merge SHA (not branch HEAD), proof readiness from execution-state-v1, pnpm verify status, and for T1 lanes verifies test:db ran against real Supabase. Returns VERIFIED or FAILED. Use before any merge gate or t1-approved label — never rely on branch CI alone.
+description: Verifies runtime truth and CI evidence for a lane before the merge gate opens. Checks CI status on the merge SHA (not branch HEAD), proof readiness from execution-state-v1, pnpm verify status, and for T1 lanes verifies test:db ran against real Supabase. Returns VERIFIED or FAILED. Use before any merge gate — never rely on branch CI alone.
 model: claude-sonnet-5
 tools:
   - Bash
@@ -123,7 +123,7 @@ Blockers (FAILED only):
   2. Missing proof artifact: create docs/06_status/proof/{issue_id}.md
 
 Next step:
-  VERIFIED → orchestrator may open the merge gate; only the owner applies t1-approved
+  VERIFIED → orchestrator may open the merge gate; only the owner posts the PM verdict
   FAILED   → resolve blockers above, then re-invoke runtime-verifier
 ```
 

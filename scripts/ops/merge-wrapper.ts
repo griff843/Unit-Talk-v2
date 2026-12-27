@@ -102,8 +102,8 @@ export type MergeWrapperResult =
         // UTV2-1678: `main-sync` used to silently re-invoke itself as
         // `git-rebase-main` when ff-only failed. A caller asking to *sync* got a
         // *history rewrite* -- which moves the head SHA and thereby invalidates
-        // every head-pinned governance artifact (pm-verdict, t1-approved
-        // evidence, executor-result), and on UTV2-1584 additionally deleted a
+        // every head-pinned governance artifact (pm-verdict,
+        // independent-review, executor-result), and on UTV2-1584 additionally deleted a
         // proof bundle that existed on no other ref. The verb is now the
         // caller's explicit choice and this code is how main-sync says so.
         | 'merge_wrapper_diverged_requires_explicit_sync'

@@ -228,8 +228,8 @@ Each agent's markdown body must define:
 | Field | Value |
 |---|---|
 | Owner | `claude-governance` |
-| Authority | **Advisory** — returns VERIFIED or FAILED findings to the orchestrator; CI and PM `t1-approved` label are the blocking authority |
-| Trigger | Manual — operator invokes before applying merge gate or `t1-approved` label; partial CI trigger via `runtime-verifier-gate.yml` on proof-path PRs |
+| Authority | **Advisory** — returns VERIFIED or FAILED findings to the orchestrator; CI and Merge Gate are the blocking authority |
+| Trigger | Manual — operator invokes before the merge gate; partial CI trigger via `runtime-verifier-gate.yml` on proof-path PRs |
 | Lane types | T1 primarily; T2/T3 optional |
 | Proof responsibility | Reviews CI state on the merge SHA; for T1 verifies `pnpm test:db` ran against real Supabase |
 | CI enforcement | Partial — `runtime-verifier-gate.yml` runs `scripts/ops/runtime-verifier-gate.ts` only on PRs touching `docs/06_status/proof/**`; UTV2-1045 tracks expanded coverage |
@@ -275,7 +275,7 @@ All prompt agents are advisory. None hold blocking gate authority — CI workflo
 | T3 / Claude | On CI fail | — | Pre-dispatch | On drift | — | — | — | — |
 | Reconciliation | — | — | — | Primary | — | — | — | — |
 
-*All agents are advisory — they inform operator decisions but do not enforce merge gates. The automated blocking gates are CI workflows, `proof-auditor-gate.yml`, and PM `t1-approved` label policy. `db-proof-reviewer` is advisory only — not a gate (UTV2-1049).*
+*All agents are advisory — they inform operator decisions but do not enforce merge gates. The automated blocking gates are CI workflows, `proof-auditor-gate.yml`, and Merge Gate. `db-proof-reviewer` is advisory only — not a gate (UTV2-1049).*
 
 ---
 
