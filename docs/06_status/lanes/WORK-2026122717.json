@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122717",
+  "lane_type": "delivery-ui",
+  "executor": "claude",
+  "tier": "T2",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122717-submit-not-sent",
+  "branch": "claude/work-2026122717-submit-not-sent",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122717.md",
+    "apps/smart-form/app/submit/components/BetForm.tsx",
+    "apps/smart-form/components/ui/form.tsx",
+    "apps/smart-form/e2e/smart-form-submission.spec.ts",
+    "apps/smart-form/lib/form-schema.ts",
+    "apps/smart-form/lib/form-utils.ts",
+    "apps/smart-form/test/form-utils.test.ts",
+    "docs/06_status/proof/WORK-2026122717/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122717/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122717/evidence.json",
+    "docs/06_status/proof/WORK-2026122717/verification.md"
+  ],
+  "status": "started",
+  "started_at": "2026-12-27T23:12:20.271Z",
+  "heartbeat_at": "2026-12-27T23:12:20.271Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122717-submit-not-sent.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122717-submit-not-sent",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=delivery-ui; preserved_head=6f7982deb00d3f3becec467512d6e796f150a6f3; open_pr=2064"
+}
