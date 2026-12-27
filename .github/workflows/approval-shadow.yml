@@ -1,0 +1,31 @@
+# Shadow stage of the new merge approval rules. It reports; it is not a required check, holds no
+# production credential, and changes nothing on GitHub. Delete it once the switch has held.
+name: Approval Shadow
+
+on:
+  schedule:
+    - cron: '30 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+
+jobs:
+  shadow:
+    name: Approval Shadow
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare the live gate with the new rules
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ops/approval-shadow.mjs 60 | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
