@@ -1,8 +1,8 @@
 # Diff summary: WORK-2026122405
 
-Verified source commit: `e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba`.
+Verified source commit: `e19b3ce15c753c1997ae8221de88bd683b76b231`.
 
-Figures from `git diff --shortstat origin/main...e48ed7bf5 -- . ':!docs/06_status' ':!.ops'`: 22 files changed, 4081 insertions(+), 1 deletion(-). Scope of this figure: code, tests, README, workflow and package wiring, without the lane records, the work order and this proof.
+Figures from `git diff --shortstat 507496bd7...e19b3ce15 -- . ':!docs/06_status' ':!.ops'`: 22 files changed, 4081 insertions(+), 1 deletion(-). Scope of this figure: code, tests, README, workflow and package wiring, without the lane records, the work order and this proof.
 
 | File | Change |
 |---|---|
@@ -13,10 +13,12 @@ Figures from `git diff --shortstat origin/main...e48ed7bf5 -- . ':!docs/06_statu
 
 Commit e48ed7bf5 is the answer to the independent review: a league counts as read only when each of its teams was matched, read and lists a believable number of players.
 
+Commit e19b3ce15 merges main at 507496bd7. It changes no file of this tool.
+
 No migration, deploy, production load or member post.
 
 ## SHA Binding
 
 Merge SHA: pending merge
-Verified source commit: e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba
+Verified source commit: e19b3ce15c753c1997ae8221de88bd683b76b231
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2061

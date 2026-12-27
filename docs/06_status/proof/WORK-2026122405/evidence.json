@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2061",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba",
+    "verified_source_sha": "e19b3ce15c753c1997ae8221de88bd683b76b231",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -45,9 +45,9 @@
   },
   "static_proof": {
     "status": "PASS_LOCAL_FOCUSED",
-    "head_sha": "e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba",
+    "head_sha": "e19b3ce15c753c1997ae8221de88bd683b76b231",
     "command": "three offline roster test files, pnpm type-check, eslint scripts/ops/reference-catalog",
-    "note": "Run on the lane workstation at b327da7c5ec92f8bcbcceeb95c68e4443de6b644, whose code is identical to e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba; only the lane record differs. pnpm verify was not run locally.",
+    "note": "Run on the lane workstation at e19b3ce15c753c1997ae8221de88bd683b76b231, after the merge of main at 507496bd7. pnpm verify was not run locally.",
     "focused_tests": [
       {
         "suite": "reference-catalog.test.ts, importer.test.ts and production.test.ts under scripts/ops/reference-catalog",
@@ -62,7 +62,7 @@
     "ci": {
       "head_sha": "b327da7c5ec92f8bcbcceeb95c68e4443de6b644",
       "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52132349438",
-      "note": "pr-static job 161202116976 and verify job 161206468046 passed."
+      "note": "pr-static job 161202116976 and verify job 161206468046 passed. This run is from before the merge of main."
     }
   },
   "runtime_proof": {
@@ -71,7 +71,7 @@
     "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52132349438",
     "verified_sha": "b327da7c5ec92f8bcbcceeb95c68e4443de6b644",
     "target": "the temporary loopback databases on the GitHub runner, and a read-only count of production participants",
-    "note": "No production load has run and none is proven here. The roster tool's own live database suite (pnpm test:reference-catalog-live) did not run in this CI run and was not run by this lane. The CI jobs show that the repository's general database suites still pass. The production counts show only the state before any load.",
+    "note": "No production load has run and none is proven here. The roster tool's own live database suite (pnpm test:reference-catalog-live) did not run in this CI run and was not run by this lane. The CI jobs show that the repository's general database suites still pass. The production counts show only the state before any load. It cannot run on the lane workstation, which has no working Docker. The project coordinator reports a cloud run on the same merge, 10 of 10 passed; this lane did not see its log and does not claim it.",
     "queries": [
       {
         "target": "CI disposable database, run 52132349438",
@@ -169,5 +169,5 @@
     "any SGO request or real roster size",
     "the roster-load.yml workflow itself"
   ],
-  "generated_at": "2026-12-27T16:01:15Z"
+  "generated_at": "2026-12-27T23:55:00Z"
 }

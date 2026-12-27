@@ -7,13 +7,13 @@ EVIDENCE: docs/06_status/proof/WORK-2026122405/verification.md, docs/06_status/p
 Issue: WORK-2026122405
 Tier: T1
 result: pass for the offline tests and CI named below; no real-database run of this tool
-Verified source commit: e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba
+Verified source commit: e19b3ce15c753c1997ae8221de88bd683b76b231
 Roster tool against a real database: NOT RUN.
 Production load: NOT RUN. Nothing here proves one.
 
 ## Summary
 
-The tool reads full rosters from SGO, compares them with `participants`, and prints one plan to review. A separate run, started by hand, applies exactly that plan. An independent review of e4d254ea9 found that a team or league with an empty answer still counted as covered ([finding](https://github.com/griff843/Unit-Talk-v2/pull/2061#issuecomment-8121501627)). Commit e48ed7bf5 corrects that.
+The tool reads full rosters from SGO, compares them with `participants`, and prints one plan to review. A separate run, started by hand, applies exactly that plan. An independent review of e4d254ea9 found that a team or league with an empty answer still counted as covered ([finding](https://github.com/griff843/Unit-Talk-v2/pull/2061#issuecomment-8121501627)). Commit e48ed7bf5 corrects that. The verified commit e19b3ce15 is that code plus a merge of main at 507496bd7; the tool, its workflow and `package.json` are the same in both.
 
 ## ASSERTIONS:
 
@@ -26,12 +26,12 @@ All tests named here are offline, in `scripts/ops/reference-catalog`. They use s
 - [x] Only the reviewed plan is applied, and a repeat writes nothing. Test: "the reviewed plan is applied once, and a repeat writes nothing".
 - [x] An undo restores details and never deletes a player. Test: "an undo restores imported details, keeps newer ones, and never deletes a player".
 - [x] Production opens only from the hand-started workflow on main. Test: "production opens only from the hand-started workflow on main, for the one project".
-- [ ] The same behavior on a real database. `pnpm test:reference-catalog-live` was not run by this lane or by CI.
+- [ ] The same behavior on a real database. `pnpm test:reference-catalog-live` was not run by this lane or by CI: the lane's workstation has no working Docker, so it cannot start a disposable Supabase. The project coordinator reports one run in a cloud session on the same merge, 10 of 10 passed. This lane did not see its log and does not claim it as proof.
 - [ ] A production roster load. Not run and not claimed.
 
 ## EVIDENCE:
 
-### Local checks (code of e48ed7bf5, no database)
+### Local checks (e19b3ce15, no database)
 
 ```text
 reference-catalog, importer and production tests   # tests 38   # pass 38   # fail 0   # skipped 0
@@ -39,9 +39,9 @@ eslint scripts/ops/reference-catalog               rc=0
 pnpm type-check                                    rc=0
 ```
 
-They ran on b327da7c5, which differs from the code commit only in the lane record.
+They ran on the lane's workstation on 2026-12-27, after the merge of main.
 
-### PR CI on b327da7c5 (run 52132349438)
+### Earlier PR CI on b327da7c5, before the merge of main (run 52132349438)
 
 ```text
 pr-static (job 161202116976):                                            success, includes the three offline roster test files
@@ -75,9 +75,9 @@ This shows only the state before any load. No production load has run.
 
 ## Verification
 
-Commands run on the code of e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba, on the lane's workstation: the three offline test files, pnpm type-check, and eslint on `scripts/ops/reference-catalog`. All passed.
+Commands run on e19b3ce15c753c1997ae8221de88bd683b76b231, on the lane's workstation: the three offline test files, pnpm type-check, and eslint on `scripts/ops/reference-catalog`. All passed.
 
-Command: pnpm verify, with pnpm test:db. Neither was run locally. This PR's CI decides them on the head that carries this proof. The last complete pass was run 52132349438, job 161206468046, on b327da7c5ec92f8bcbcceeb95c68e4443de6b644.
+Command: pnpm verify, with pnpm test:db. Neither was run locally. This PR's CI decides them on the head that carries this proof. The last complete pass before the merge of main was run 52134424128, on 8f6a0c1fe1ccb9b0e30b55f9ef76eb6c2a8d949f.
 
 ## Runtime Verification
 
