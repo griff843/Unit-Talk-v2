@@ -1,0 +1,449 @@
+From 478e0bc6a6db1b50cad45a776859796bad8d7b43 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:22:57 +0000
+Subject: [PATCH] fix(smart-form): WORK-2026122703 offer a listed game's
+ rostered players
+
+The feed attaches a player to a game only once it has a price for them.
+Search, the form and saving now also accept a player whose stored team is
+one of the game's two linked teams.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF4NjAgnYmxFQVHxBLz
+---
+ .ops/work/WORK-2026122703.md                  | 43 ++++++++++
+ apps/api/src/event-roster.ts                  | 20 +++++
+ apps/api/src/handlers/reference-data.ts       |  5 +-
+ apps/api/src/server.test.ts                   | 42 ++++++++++
+ apps/api/src/smart-form-validation.test.ts    | 82 +++++++++++++++++++
+ apps/api/src/smart-form-validation.ts         | 54 ++++++++++--
+ .../app/submit/components/BetForm.tsx         | 11 +--
+ .../e2e/smart-form-submission.spec.ts         | 43 ++++++++++
+ 8 files changed, 289 insertions(+), 11 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122703.md
+ create mode 100644 apps/api/src/event-roster.ts
+
+diff --git a/.ops/work/WORK-2026122703.md b/.ops/work/WORK-2026122703.md
+new file mode 100644
+index 000000000..c14e12c97
+--- /dev/null
++++ b/.ops/work/WORK-2026122703.md
+@@ -0,0 +1,43 @@
++# WORK-2026122703 - A listed game offers the rostered players of its two teams
++
++Tier: T2
++Lane type: runtime
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge or a deploy.
++
++## Problem
++Smart Form offers only the players the feed has attached to a game, and the feed attaches a player only once it has a price for them. On 2026-12-26 one of 48 upcoming NBA games in production had any. On a disposable database with full rosters, a Hawks and a Celtics player on listed games were "No canonical player found", with no way to enter them by hand for that game.
++
++## Design
++One rule for search, form and saving: a player belongs to a listed game if the feed attached them to it, or if their stored team is one of the game's linked teams. Prices are shown only where one exists; otherwise the form says so and the capper enters the line and odds. When saving, the API reads the player's team itself and never takes the caller's word for it. A player the feed attached is checked exactly as before.
++
++## Acceptance Criteria
++- A rostered player of either team is found and saved on a listed game that has no attached players.
++- A player of any other team, with no team, or with an unknown id is not offered and is refused when saved, whatever team the caller claims.
++- An id sent with another player's name is refused.
++- A game with more than two linked teams offers only its attached players.
++- An attached player still loads and saves with the live price.
++
++## Not in scope
++- Loading rosters, prices, stored data or a migration.
++- Grading. A pick on a player the feed never attaches to the game stays open, because grading finds the game through that link. This needs its own fix before results are turned on.
++
++## Depends on
++WORK-2026122701, which searches the chosen team before limiting results.
++
++## File scope
++- .ops/work/WORK-2026122703.md
++- apps/api/src/event-roster.ts
++- apps/api/src/handlers/reference-data.ts
++- apps/api/src/smart-form-validation.ts
++- apps/api/src/smart-form-validation.test.ts
++- apps/api/src/server.test.ts
++- apps/smart-form/app/submit/components/BetForm.tsx
++- apps/smart-form/e2e/smart-form-submission.spec.ts
++
++## Verification
++Type-check, lint and the tests above, plus the Smart Form browser tests.
++
++## Rollback
++Revert the commit. No stored data changes.
+diff --git a/apps/api/src/event-roster.ts b/apps/api/src/event-roster.ts
+new file mode 100644
+index 000000000..e5f7de5ec
+--- /dev/null
++++ b/apps/api/src/event-roster.ts
+@@ -0,0 +1,20 @@
++import type { EventBrowseResult, PlayerSearchResult } from '@unit-talk/db';
++
++type EventParticipant = EventBrowseResult['participants'][number];
++
++/**
++ * The team of this game that a player is rostered on, or null.
++ *
++ * The feed attaches a player to a game only once it has a price for them, often close to the
++ * start. Until then the player's stored team is what ties them to the game. The game's teams are
++ * the ones linked to it in the database, never the ones a caller names. A game with more than two
++ * linked teams is not trusted.
++ */
++export function eventTeamOfPlayer(
++  event: Pick<EventBrowseResult, 'participants'>,
++  player: Pick<PlayerSearchResult, 'teamId'>,
++): EventParticipant | null {
++  const teams = event.participants.filter((participant) => participant.participantType === 'team');
++  if (!player.teamId || teams.length > 2) return null;
++  return teams.find((team) => team.participantId === player.teamId) ?? null;
++}
+diff --git a/apps/api/src/handlers/reference-data.ts b/apps/api/src/handlers/reference-data.ts
+index 9c2ab68e8..5e7747934 100644
+--- a/apps/api/src/handlers/reference-data.ts
++++ b/apps/api/src/handlers/reference-data.ts
+@@ -10,6 +10,7 @@ import type {
+   TeamSearchResult,
+ } from '@unit-talk/db';
+ import { normalizeApiError } from '../errors.js';
++import { eventTeamOfPlayer } from '../event-roster.js';
+ import type { ApiResponse } from '../http.js';
+ import { errorResponse, successResponse } from '../http.js';
+ 
+@@ -125,7 +126,9 @@ export async function handleSearchPlayers(
+             (participantId): participantId is string => Boolean(participantId),
+           )),
+       );
+-      results = results.filter((result) => allowedIds.has(result.participantId));
++      results = results.filter(
++        (result) => allowedIds.has(result.participantId) || eventTeamOfPlayer(event, result) !== null,
++      );
+     }
+     return successResponse(200, results);
+   } catch (error) {
+diff --git a/apps/api/src/server.test.ts b/apps/api/src/server.test.ts
+index 2de04084a..88e60d397 100644
+--- a/apps/api/src/server.test.ts
++++ b/apps/api/src/server.test.ts
+@@ -1287,6 +1287,48 @@ test('GET /api/reference-data/search/players constrains results to selected team
+   }
+ });
+ 
++test('GET /api/reference-data/search/players offers a listed game the rosters of its own teams', async () => {
++  const roster = [
++    { participantId: 'attached', displayName: 'James Attached', sport: 'NBA', teamId: 'team-lakers' },
++    { participantId: 'lakers-roster', displayName: 'James Lakers', sport: 'NBA', teamId: 'team-lakers' },
++    { participantId: 'clippers-roster', displayName: 'James Clippers', sport: 'NBA', teamId: 'team-clippers' },
++    { participantId: 'other-team', displayName: 'James Other', sport: 'NBA', teamId: 'team-heat' },
++    { participantId: 'no-team', displayName: 'James Free', sport: 'NBA', teamId: null },
++  ];
++  const row = (participantId: string, participantType: 'team' | 'player', role: string) => ({
++    participantId, canonicalId: participantId, participantType, displayName: participantId, role, teamId: null, teamName: null,
++  });
++  const repositories = createInMemoryRepositoryBundle();
++  repositories.referenceData = {
++    ...repositories.referenceData,
++    async searchPlayers() {
++      return roster;
++    },
++    async getEventBrowse(eventId: string) {
++      return {
++        eventId, externalId: null, eventName: 'Lakers vs Clippers', eventDate: '2026-08-30', startTime: null,
++        status: 'scheduled', sportId: 'NBA', leagueId: 'nba', offers: [],
++        participants: [row('team-lakers', 'team', 'home'), row('team-clippers', 'team', 'away'), row('attached', 'player', 'competitor')],
++      };
++    },
++  };
++  const server = createApiServer({ repositories });
++  server.listen(0);
++  await once(server, 'listening');
++  const { port } = server.address() as AddressInfo;
++  const search = async (query: string) => {
++    const response = await fetch(`http://127.0.0.1:${port}/api/reference-data/search/players?sport=NBA&q=James&eventId=evt${query}`);
++    return ((await response.json()) as { data: Array<{ participantId: string }> }).data.map((player) => player.participantId);
++  };
++  try {
++    assert.deepEqual(await search(''), ['attached', 'lakers-roster', 'clippers-roster']);
++    assert.deepEqual(await search('&teamId=team-clippers'), ['clippers-roster']);
++    assert.deepEqual(await search('&teamId=team-heat'), []);
++  } finally {
++    server.close();
++  }
++});
++
+ test('GET /api/reference-data/leagues returns canonical leagues for a sport', async () => {
+   const repositories = createInMemoryRepositoryBundle();
+   repositories.referenceData = {
+diff --git a/apps/api/src/smart-form-validation.test.ts b/apps/api/src/smart-form-validation.test.ts
+index a380d9e5c..5f1fd4905 100644
+--- a/apps/api/src/smart-form-validation.test.ts
++++ b/apps/api/src/smart-form-validation.test.ts
+@@ -452,6 +452,88 @@ test('structured no-event fallback rejects a player reference data does not know
+   );
+ });
+ 
++// WORK-2026122703: the feed attaches players to a game late, so a listed game also takes the
++// players rostered on its own two teams.
++function rosterPlayerPayload(player: Record<string, unknown> = {}): SubmissionPayload {
++  const built = payload();
++  const resolution = built.metadata?.['participantResolution'] as Record<string, unknown>;
++  resolution['player'] = { ...structuredPlayer, ...player };
++  return built;
++}
++
++function listedGameRepository(
++  playerTeamId: string | null,
++  teams: EventBrowseResult['participants'] = event.participants,
++): ReferenceDataRepository {
++  const repository = structuredNoEventRepository({ playerTeamId });
++  repository.getEventBrowse = async (eventId) =>
++    eventId === event.eventId ? { ...event, participants: teams } : null;
++  return repository;
++}
++
++test('a listed game accepts a rostered player of its team that the feed has not attached', async () => {
++  const outcome = await validateSmartFormRelationships(rosterPlayerPayload(), listedGameRepository('team-tcu'));
++  assert.equal(outcome.kind, 'canonical-event');
++});
++
++test('a listed game accepts a rostered player whose team is named by its canonical team id', async () => {
++  const teams = event.participants
++    .filter((participant) => participant.participantType === 'team')
++    .map((team) => ({ ...team, canonicalId: `canonical-${team.participantId}`, teamId: `canonical-${team.participantId}` }));
++  const built = rosterPlayerPayload({ teamId: 'canonical-team-tcu' });
++  const resolution = built.metadata?.['participantResolution'] as Record<string, unknown>;
++  resolution['team'] = { participantId: 'canonical-team-tcu', displayName: 'TCU', participantType: 'team' };
++  const outcome = await validateSmartFormRelationships(built, listedGameRepository('team-tcu', teams));
++  assert.equal(outcome.kind, 'canonical-event');
++});
++
++test('a listed game refuses a player who is not rostered on one of its teams', async () => {
++  const refused = async (built: SubmissionPayload, repository: ReferenceDataRepository, reason: RegExp) =>
++    assert.rejects(() => validateSmartFormRelationships(built, repository), reason);
++
++  // The caller claims a side of the game; the server's roster says otherwise.
++  await refused(rosterPlayerPayload(), listedGameRepository('team-georgia'), /does not belong to event/);
++  await refused(rosterPlayerPayload({ teamId: 'team-georgia' }), listedGameRepository('team-georgia'), /does not belong to event/);
++  await refused(rosterPlayerPayload(), listedGameRepository(null), /does not belong to event/);
++  await refused(rosterPlayerPayload({ participantId: 'player-unknown' }), listedGameRepository('team-tcu'), /does not belong to event/);
++  // The right id under another player's name. The search is by name, so the roster row is forced.
++  const renamed = listedGameRepository('team-tcu');
++  renamed.searchPlayers = async () => [
++    { participantId: structuredPlayer.participantId, displayName: 'Another Player', sport: 'NCAAF', teamId: 'team-tcu' },
++  ];
++  await refused(rosterPlayerPayload(), renamed, /ID\/display mismatch/);
++  // On the other side of the game than the selected team.
++  await refused(rosterPlayerPayload({ teamId: 'team-unc' }), listedGameRepository('team-unc'), /is not assigned to team/);
++  await refused(rosterPlayerPayload(), listedGameRepository('team-unc'), /team relationship mismatch/);
++  // A game with a third linked team is not known to be this matchup.
++  const third = { ...event.participants[0]!, participantId: 'team-third', canonicalId: 'team-third', teamId: 'team-third', displayName: 'Third' };
++  await refused(rosterPlayerPayload(), listedGameRepository('team-tcu', [...event.participants, third]), /does not belong to event/);
++});
++
++test('a listed game with one linked team offers only that team', async () => {
++  const onlyTcu = event.participants.filter((participant) => participant.participantId !== 'team-unc');
++  const built = (teamId: string) => {
++    const pick = rosterPlayerPayload({ teamId });
++    delete (pick.metadata?.['participantResolution'] as Record<string, unknown>)['home'];
++    return pick;
++  };
++  await validateSmartFormRelationships(built('team-tcu'), listedGameRepository('team-tcu', onlyTcu));
++  await assert.rejects(
++    () => validateSmartFormRelationships(built('team-unc'), listedGameRepository('team-unc', onlyTcu)),
++    /does not belong to event/,
++  );
++});
++
++test('a roster entry does not replace what the feed attached to the game', async () => {
++  // The feed says UNC; a stale roster says TCU. The attached row decides.
++  const built = rosterPlayerPayload({ participantId: 'player-unc-1', displayName: 'UNC Quarterback' });
++  const repository = listedGameRepository('team-tcu');
++  repository.searchPlayers = async () => [
++    { participantId: 'player-unc-1', displayName: 'UNC Quarterback', sport: 'NCAAF', teamId: 'team-tcu' },
++  ];
++  await assert.rejects(() => validateSmartFormRelationships(built, repository), /team relationship mismatch/);
++});
++
+ test('non-team canonical identity without an event must use explicit manual provenance', async () => {
+   const invalid = payload({
+     sport: 'MMA',
+diff --git a/apps/api/src/smart-form-validation.ts b/apps/api/src/smart-form-validation.ts
+index 98dcfaa55..ec0890fce 100644
+--- a/apps/api/src/smart-form-validation.ts
++++ b/apps/api/src/smart-form-validation.ts
+@@ -20,6 +20,7 @@ import type {
+ import type { EventBrowseResult, ReferenceDataRepository } from '@unit-talk/db';
+ import { normalizePickMarketKey } from './pick-market-key.js';
+ import { ApiError } from './errors.js';
++import { eventTeamOfPlayer } from './event-roster.js';
+ import { isPlayerPropMarket } from './grading-service.js';
+ 
+ const TEAM_SPORTS = new Set(['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'MLB', 'NHL', 'SOCCER']);
+@@ -275,7 +276,7 @@ export async function validateSmartFormRelationships(
+ 
+   const event = await referenceData.getEventBrowse(eventId);
+   if (!event) fail(`canonical event was not found: ${eventId}`);
+-  validateCanonicalEvent(payload, resolution, sportId, event);
++  await validateCanonicalEvent(payload, resolution, sportId, event, referenceData);
+   assertTeamMarketSelection(payload, resolution);
+   assertLinePresent(payload, sportId);
+   return { kind: 'canonical-event', eventId, distributionMode, serverAuthorizedHumanDelivery };
+@@ -597,11 +598,12 @@ async function validateSearchBackedPlayer(
+   }
+ }
+ 
+-function validateCanonicalEvent(
++async function validateCanonicalEvent(
+   payload: SubmissionPayload,
+   resolution: Extract<SmartFormParticipantResolution, { resolution: 'canonical' }>,
+   sportId: string,
+   event: EventBrowseResult,
++  referenceData: ReferenceDataRepository,
+ ) {
+   if (normalize(event.sportId) !== normalize(sportId)) {
+     fail(`event ${event.eventId} belongs to ${event.sportId}, not ${sportId}`);
+@@ -617,7 +619,9 @@ function validateCanonicalEvent(
+   const away = resolution.away ? validateEventParticipant(resolution.away, event) : null;
+   const home = resolution.home ? validateEventParticipant(resolution.home, event) : null;
+   const team = resolution.team ? validateEventParticipant(resolution.team, event) : null;
+-  const player = resolution.player ? validateEventParticipant(resolution.player, event) : null;
++  const player = resolution.player
++    ? await validateEventPlayer(resolution.player, event, sportId, referenceData)
++    : null;
+   // Codex review (CRITICAL): a player prop on the event path must name an event player, and the
+   // pick's player-name fields must be that player. Team markets are untouched, including one
+   // carrying an incidental `playerName` (PM decision): `isPlayerPropSubmission` reads the market.
+@@ -695,11 +699,51 @@ function assertMatchingDisplay(flatValue: unknown, resolvedValue: unknown, field
+   }
+ }
+ 
+-function validateEventParticipant(identity: CanonicalParticipantIdentity, event: EventBrowseResult) {
+-  const row = event.participants.find((participant) =>
++/**
++ * A player of this game: one the feed attached to it, or one rostered on a team linked to it.
++ * The server reads the roster itself; the caller's `teamId` is only compared with it.
++ */
++async function validateEventPlayer(
++  identity: CanonicalParticipantIdentity,
++  event: EventBrowseResult,
++  sportId: string,
++  referenceData: ReferenceDataRepository,
++): Promise<EventBrowseResult['participants'][number]> {
++  if (identity.participantType !== 'player' || findEventParticipant(identity, event)) {
++    return validateEventParticipant(identity, event);
++  }
++
++  const results = await referenceData.searchPlayers(sportId, identity.displayName, 25);
++  const match = results.find((row) => row.participantId === identity.participantId);
++  const team = match ? eventTeamOfPlayer(event, match) : null;
++  if (!match || !team) fail(`participant ${identity.participantId} does not belong to event ${event.eventId}`);
++  if (normalize(match.displayName) !== normalize(identity.displayName)) {
++    fail(`participant ID/display mismatch for ${identity.participantId}`);
++  }
++  // A game's team can be named by its participant id or its canonical team id.
++  if (identity.teamId && ![team.participantId, team.canonicalId, team.teamId].includes(identity.teamId)) {
++    fail(`participant team relationship mismatch for ${identity.participantId}`);
++  }
++  return {
++    participantId: match.participantId,
++    canonicalId: match.participantId,
++    participantType: 'player',
++    displayName: match.displayName,
++    role: 'competitor',
++    teamId: team.participantId,
++    teamName: team.displayName,
++  };
++}
++
++function findEventParticipant(identity: CanonicalParticipantIdentity, event: EventBrowseResult) {
++  return event.participants.find((participant) =>
+     participant.participantId === identity.participantId ||
+     participant.canonicalId === identity.participantId,
+   );
++}
++
++function validateEventParticipant(identity: CanonicalParticipantIdentity, event: EventBrowseResult) {
++  const row = findEventParticipant(identity, event);
+   if (!row) fail(`participant ${identity.participantId} does not belong to event ${event.eventId}`);
+   if (row.participantType !== identity.participantType) fail(`participant type mismatch for ${identity.participantId}`);
+   if (normalize(row.displayName) !== normalize(identity.displayName)) fail(`participant ID/display mismatch for ${identity.participantId}`);
+diff --git a/apps/smart-form/app/submit/components/BetForm.tsx b/apps/smart-form/app/submit/components/BetForm.tsx
+index 17cbadc53..fb2ed8699 100644
+--- a/apps/smart-form/app/submit/components/BetForm.tsx
++++ b/apps/smart-form/app/submit/components/BetForm.tsx
+@@ -502,12 +502,13 @@ function ParticipantAutocompleteField({
+           isRecord(json) ? json : { data: [] },
+           searchType,
+         );
+-        const scopedSuggestions = searchType === 'player' && teamId
++        // A chosen team's whole roster counts: the feed attaches players to a game late, often only
++        // once it has a price for them. Without a team, only the game's attached participants do.
++        const nextSuggestions = searchType === 'player' && teamId
+           ? normalizedSuggestions.filter((suggestion) => suggestion.teamId === teamId)
+-          : normalizedSuggestions;
+-        const nextSuggestions = allowedParticipantIds
+-          ? scopedSuggestions.filter((suggestion) => allowedParticipantIds.has(suggestion.participantId))
+-          : scopedSuggestions;
++          : allowedParticipantIds
++            ? normalizedSuggestions.filter((suggestion) => allowedParticipantIds.has(suggestion.participantId))
++            : normalizedSuggestions;
+         setSuggestions(nextSuggestions);
+         setHasSearched(true);
+         onResolutionStateChange?.(nextSuggestions.length > 0 ? 'results' : 'not-found');
+diff --git a/apps/smart-form/e2e/smart-form-submission.spec.ts b/apps/smart-form/e2e/smart-form-submission.spec.ts
+index cfea2e961..7ce873fe8 100644
+--- a/apps/smart-form/e2e/smart-form-submission.spec.ts
++++ b/apps/smart-form/e2e/smart-form-submission.spec.ts
+@@ -815,6 +815,49 @@ test('player-prop flow binds matchup and narrows players once a matchup team is
+ 
+ });
+ 
++test('a listed game offers a rostered player the feed has not attached yet', async ({ page }) => {
++  const json = (body: unknown) => ({
++    status: 200,
++    contentType: 'application/json',
++    body: JSON.stringify(body),
++  });
++  await page.route('**/api/reference-data/catalog', (route) => route.fulfill(json(catalogResponse)));
++  await page.route('**/api/reference-data/matchups?**', (route) =>
++    route.fulfill(json(nbaLookupMatchupsResponse)));
++  await page.route('**/api/reference-data/events/evt-celtics/browse*', (route) =>
++    route.fulfill(json(nbaLookupEventBrowseResponse)));
++  await page.route('**/api/reference-data/search?**', (route) =>
++    route.fulfill(json(nbaLookupBrowseSearchResponse)));
++  // None of these three is attached to the game. The form must keep only the chosen team's.
++  await page.route('**/api/reference-data/search/players?**', (route) =>
++    route.fulfill(json({
++      data: [
++        { participantId: 'player-white', displayName: 'Derrick White', participantType: 'player', teamId: 'team-celtics-participant' },
++        { participantId: 'player-derozan', displayName: 'DeMar DeRozan', participantType: 'player', teamId: 'team-kings-participant' },
++        { participantId: 'player-derrick', displayName: 'Derrick Unrostered', participantType: 'player' },
++      ],
++    })));
++
++  await page.goto('/submit');
++  await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
++  await page.getByRole('button', { name: 'NBA' }).click();
++  await page.getByLabel('Date').fill('2026-04-02');
++  await expect(page.getByRole('button', { name: 'Fanatics', exact: true })).toBeVisible();
++  await page.getByRole('button', { name: 'Browse slate' }).click();
++  await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
++  await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
++  await page.getByRole('button', { name: /Celtics/i }).click();
++
++  await page.getByPlaceholder('Type a player name').fill('Der');
++  await expect(page.getByRole('button', { name: /Derrick White/i })).toBeVisible();
++  await expect(page.getByRole('button', { name: /DeMar DeRozan/i })).toHaveCount(0);
++  await expect(page.getByRole('button', { name: /Derrick Unrostered/i })).toHaveCount(0);
++
++  await page.getByRole('button', { name: /Derrick White/i }).click();
++  await expect(page.getByPlaceholder('Type a player name')).toHaveValue('Derrick White');
++  await expect(page.getByRole('combobox', { name: 'Stat Type' })).toBeVisible();
++});
++
+ test('player-prop fallback keeps the selected matchup compact when live offers are missing', async ({ page }) => {
+   const noPlayerPropEventBrowseResponse = {
+     data: {
+-- 
+2.43.0
+

@@ -1,0 +1,427 @@
+From 5a1075a370b265a47bd68838dd186123d0696aad Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:10:50 +0000
+Subject: [PATCH] feat(ops): WORK-2026122616 link the teams missing from older
+ games
+
+A psql script with a dry run by default, exact feed ids only, a pinned plan
+for applying it, and an undo that removes only its own links.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF3a6zmH1RbNxFPeoKx
+---
+ .ops/work/WORK-2026122616.md                  |  39 +++++
+ ...work-2026121518-closing-price-live.test.ts | 146 +++++++++++++++++
+ apps/ingestor/src/ingestor.test.ts            |  11 +-
+ apps/ingestor/src/sgo-fetcher.ts              |   2 +-
+ scripts/ops/link-older-games.sql              | 151 ++++++++++++++++++
+ 5 files changed, 347 insertions(+), 2 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122616.md
+ create mode 100644 scripts/ops/link-older-games.sql
+
+diff --git a/.ops/work/WORK-2026122616.md b/.ops/work/WORK-2026122616.md
+new file mode 100644
+index 000000000..7ffe75fab
+--- /dev/null
++++ b/.ops/work/WORK-2026122616.md
+@@ -0,0 +1,39 @@
++# WORK-2026122616 - Link the teams missing from older games
++
++Tier: T1
++Lane type: runtime (`apps/ingestor`, `scripts/ops`)
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge, a deploy or a write to production.
++
++## Problem
++Before WORK-2026121512 the collector matched teams by name, so it never linked the 76ers or Utah. Before WORK-2026122508 it did not know the feed's id for the Clippers. The feed still returns current games, and the collector corrects those. It no longer returns older ones, so they stay without a team. A moneyline or spread pick on such a game cannot be graded, and searching by that team does not find the game.
++
++On 2026-12-27 production held 14 such games: 9 NBA games without the 76ers (April 19 to May 17) and 5 NHL games without Utah (April 19 to 29). None has a saved pick.
++
++## Acceptance Criteria
++- The script writes nothing unless it is told to apply a named plan. The dry run lists each link, what is left alone and why, and a plan id.
++- A link is added only when the id the feed sent for that side equals the id of the one catalog team in the same sport. Names are never compared. The one translated id, the Clippers', matches the collector's list, and a test compares the two.
++- Only NBA, NFL, NHL and MLB games from the feed that started more than 48 hours ago are considered.
++- A side that already has a team, a game with no saved ids, a hand-entered game, an unknown id, an id from another sport, and the same team on both sides are all left alone.
++- If the plan has changed since the dry run, nothing is added. Either every planned link is added or none.
++- The links added are compared with the plan before they are kept.
++- Undo first lists the links this script added. It removes them only when given the id that list prints, and never removes any others.
++- Games, picks, settlements, results and deliveries are never changed.
++
++## Not in scope
++- Running it on production. That is a production data write and needs the owner's own approval; undo deletes rows, so it needs that too.
++- Changing a game's status or its stored results. The 14 games' stored results do not say which team won, so linking them does not by itself make a moneyline or spread on them gradable.
++- Games that were never stored.
++
++## Notes for review
++- No migration. `CATALOG_TEAM_ID_BY_FEED_ID` is exported so that other tools can read it.
++- The script is plain psql. It needs a database login that can write `event_participants`.
++- The database test runs only on CI's disposable database.
++
++## File scope
++- .ops/work/WORK-2026122616.md
++- scripts/ops/link-older-games.sql
++- apps/ingestor/src/sgo-fetcher.ts
++- apps/ingestor/src/ingestor.test.ts
++- apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
+diff --git a/apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts b/apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
+index aebff32eb..ce34dfe5f 100644
+--- a/apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
++++ b/apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts
+@@ -977,3 +977,149 @@ test('real database AC10: recovery, the late pass and the postponed case stay fa
+   report['plans'] = plans;
+   console.log(JSON.stringify(report, null, 1));
+ });
++
++// ---------------------------------------------------------------------------
++// WORK-2026122616: scripts/ops/link-older-games.sql, on CI's disposable database only. The games
++// are made-up copies of the ones production holds, plus the ones it must leave alone.
++// ---------------------------------------------------------------------------
++
++const LINK_SCRIPT = resolve(import.meta.dirname, '../../../scripts/ops/link-older-games.sql');
++
++function linkOlderGames(...variables: string[]) {
++  const url = directDatabaseUrl();
++  assert.ok(url && isLoopbackDatabaseUrl(url), 'refuses any database but the loopback disposable one');
++  const args = [url, '-X', '-tA', ...variables.flatMap((variable) => ['-v', variable]), '-f', LINK_SCRIPT];
++  const out = spawnSync('psql', args, { encoding: 'utf8' });
++  if (out.error) throw new Error('psql could not start');
++  return { ok: out.status === 0, text: out.stdout, warning: redact(out.stderr) };
++}
++
++test('WORK-2026122616: older games get their missing teams by exact feed id, and undo puts them back', {
++  skip: ac10Skip, timeout: 120_000,
++}, () => {
++  const tag = `w2616-${randomUUID().slice(0, 8)}`;
++  const id = { sixers: randomUUID(), utah: randomUUID(), clippers: randomUUID(), rival: randomUUID(), goalers: randomUUID(), college: randomUUID() };
++  const feed = (team: string) => `${tag}-${team}`;
++  // The Clippers are the one team the feed names differently, so this catalog row needs its real id.
++  const realClippers = psql(`select id from public.participants where participant_type = 'team' and sport = 'NBA'
++    and external_id = 'LOS_ANGELES_CLIPPERS_NBA';`).trim();
++  assert.ok(!realClippers.includes('\n'), 'the catalog holds the Clippers at most once');
++  const clippers = realClippers || id.clippers;
++  const team = (teamId: string, externalId: string, sport: string, name: string) =>
++    `(${sqlText(teamId)}, ${sqlText(externalId)}, 'team', ${sqlText(sport)}, ${sqlText(name)})`;
++  psql(`insert into public.participants (id, external_id, participant_type, sport, display_name) values
++    ${[
++      team(id.sixers, feed('PHILADELPHIA_76ERS_NBA'), 'NBA', 'Sixers'),
++      team(id.utah, feed('UTAH_HOCKEY_CLUB_NHL'), 'NHL', 'Utah Hockey Club'),
++      team(id.rival, feed('BOSTON_CELTICS_NBA'), 'NBA', 'Celtics'),
++      team(id.goalers, feed('VEGAS_GOLDEN_KNIGHTS_NHL'), 'NHL', 'Golden Knights'),
++      team(id.college, feed('OHIO_STATE_NCAAF'), 'NCAAF', 'Ohio State'),
++      ...(realClippers ? [] : [team(id.clippers, 'LOS_ANGELES_CLIPPERS_NBA', 'NBA', 'Clippers')]),
++    ].join(',\n    ')};`);
++
++  type Side = { feedId?: string; linked?: string };
++  const games: { name: string; sport?: string; status?: string; hoursAgo?: number; provider?: string; home: Side; away: Side; adds: [string, string][] }[] = [
++    { name: '76ers away', home: { feedId: feed('BOSTON_CELTICS_NBA'), linked: id.rival }, away: { feedId: feed('PHILADELPHIA_76ERS_NBA') }, adds: [['away', id.sixers]] },
++    { name: '76ers home', status: 'scheduled', home: { feedId: feed('PHILADELPHIA_76ERS_NBA') }, away: { feedId: feed('BOSTON_CELTICS_NBA'), linked: id.rival }, adds: [['home', id.sixers]] },
++    { name: 'Utah', sport: 'NHL', status: 'in_progress', home: { feedId: feed('UTAH_HOCKEY_CLUB_NHL') }, away: { feedId: feed('VEGAS_GOLDEN_KNIGHTS_NHL'), linked: id.goalers }, adds: [['home', id.utah]] },
++    { name: 'Clippers', home: { feedId: 'LA_CLIPPERS_NBA' }, away: { feedId: feed('BOSTON_CELTICS_NBA'), linked: id.rival }, adds: [['home', clippers]] },
++    { name: 'both teams missing', home: { feedId: feed('PHILADELPHIA_76ERS_NBA') }, away: { feedId: feed('BOSTON_CELTICS_NBA') }, adds: [['home', id.sixers], ['away', id.rival]] },
++    { name: 'already linked', home: { feedId: feed('PHILADELPHIA_76ERS_NBA'), linked: id.sixers }, away: { feedId: feed('BOSTON_CELTICS_NBA'), linked: id.rival }, adds: [] },
++    { name: 'still the collector\'s', hoursAgo: 47, home: { feedId: 'LA_CLIPPERS_NBA' }, away: { feedId: feed('BOSTON_CELTICS_NBA'), linked: id.rival }, adds: [] },
++    { name: 'not started', hoursAgo: -24, home: { feedId: feed('PHILADELPHIA_76ERS_NBA') }, away: {}, adds: [] },
++    { name: 'proof row with no ids', home: {}, away: {}, adds: [] },
++    { name: 'typed by hand', provider: 'manual', home: { feedId: feed('PHILADELPHIA_76ERS_NBA') }, away: {}, adds: [] },
++    { name: 'unknown id', home: { feedId: feed('NOBODY') }, away: { feedId: feed('BOSTON_CELTICS_NBA'), linked: id.rival }, adds: [] },
++    { name: 'id from another sport', home: { feedId: feed('UTAH_HOCKEY_CLUB_NHL') }, away: { feedId: feed('BOSTON_CELTICS_NBA'), linked: id.rival }, adds: [] },
++    { name: 'same team on both sides', home: { feedId: feed('PHILADELPHIA_76ERS_NBA') }, away: { feedId: feed('PHILADELPHIA_76ERS_NBA') }, adds: [] },
++    { name: 'team already in the other role', home: { feedId: feed('BOSTON_CELTICS_NBA') }, away: { feedId: feed('BOSTON_CELTICS_NBA'), linked: id.rival }, adds: [] },
++    { name: 'another league', sport: 'NCAAF', home: { feedId: feed('OHIO_STATE_NCAAF') }, away: {}, adds: [] },
++  ];
++  const eventIds = games.map(() => randomUUID());
++  const mine = `event_id in (${eventIds.map(sqlText).join(', ')})`;
++  const links = () => psql(`select event_id, role, participant_id, id, created_at from public.event_participants where ${mine} order by 1, 2;`).trim();
++  // Everything a link must not touch: the games, picks, settlements and results.
++  const untouched = () => psql(['events', 'picks', 'settlement_records', 'game_results', 'pick_lifecycle', 'distribution_outbox']
++    .map((table) => `select '${table}', count(*), md5(coalesce(string_agg(t::text, '|' order by t::text), '')) from public.${table} t;`).join('\n'));
++
++  try {
++    psql(games.map((game, index) => {
++      const startsAt = new Date(Date.now() - (game.hoursAgo ?? 24 * 60) * 3_600_000).toISOString();
++      const metadata = {
++        providerKey: game.provider ?? 'sgo', starts_at: startsAt,
++        home_team_external_id: game.home.feedId ?? null, away_team_external_id: game.away.feedId ?? null,
++      };
++      const rows = (['home', 'away'] as const).flatMap((role) => game[role].linked ? [`insert into public.event_participants (event_id, participant_id, role)
++        values (${sqlText(eventIds[index]!)}, ${sqlText(game[role].linked!)}, '${role}');`] : []);
++      return `insert into public.events (id, sport_id, event_name, event_date, status, external_id, metadata) values (${sqlText(eventIds[index]!)},
++        ${sqlText(game.sport ?? 'NBA')}, ${sqlText(`${tag} ${game.name}`)}, ${sqlText(startsAt.slice(0, 10))}, ${sqlText(game.status ?? 'completed')},
++        ${sqlText(`${tag}-${index}`)}, ${sqlText(JSON.stringify(metadata))}::jsonb);\n${rows.join('\n')}`;
++    }).join('\n'));
++    const before = links();
++    const othersBefore = untouched();
++    const expected = games.flatMap((game, index) => game.adds.map(([role, teamId]) => `${eventIds[index]}|${role}|${teamId}`)).sort();
++    const added = () => {
++      const original = new Set(before.split('\n'));
++      return links().split('\n').filter((row) => !original.has(row)).map((row) => row.split('|').slice(0, 3).join('|')).sort();
++    };
++
++    // The dry run names each link and writes nothing.
++    const dryRun = linkOlderGames();
++    assert.ok(dryRun.ok, dryRun.warning);
++    assert.equal(links(), before);
++    const planned = dryRun.text.split('Left alone:')[0]!.split('\n').filter((row) => row.includes(tag));
++    assert.equal(planned.length, expected.length);
++    const planId = /^\d+\|([0-9a-f]{32})$/m.exec(dryRun.text)?.[1];
++    assert.ok(planId, 'the dry run prints a plan id');
++
++    // No plan id, or one from before the plan changed, adds nothing.
++    for (const variables of [['mode=apply'], ['mode=apply', `plan_id=${'0'.repeat(32)}`], ['mode=other']]) {
++      assert.equal(linkOlderGames(...variables).ok, false);
++      assert.equal(links(), before);
++    }
++    const lateGame = games.findIndex((game) => game.name === 'unknown id');
++    const setLateId = (value: string) => psql(`update public.events set metadata = jsonb_set(metadata, '{home_team_external_id}', to_jsonb(${sqlText(value)}::text))
++      where id = ${sqlText(eventIds[lateGame]!)};`);
++    setLateId(feed('PHILADELPHIA_76ERS_NBA'));
++    assert.equal(linkOlderGames('mode=apply', `plan_id=${planId}`).ok, false, 'a changed plan is refused');
++    assert.equal(links(), before);
++    setLateId(feed('NOBODY'));
++
++    // As many links as planned, but not the planned ones: none is kept. The trigger stands in for
++    // a game that changes between the check and the insert.
++    psql(`create function public.w2616_swap() returns trigger language plpgsql as $$ begin new.id := gen_random_uuid(); return new; end $$;
++      create trigger w2616_swap before insert on public.event_participants for each row execute function public.w2616_swap();`);
++    const swapped = linkOlderGames('mode=apply', `plan_id=${planId}`);
++    psql('drop function public.w2616_swap() cascade;');
++    assert.equal(swapped.ok, false);
++    assert.match(swapped.warning, /not the ones planned/);
++    assert.equal(links(), before);
++
++    const applied = linkOlderGames('mode=apply', `plan_id=${planId}`);
++    assert.ok(applied.ok, applied.warning);
++    assert.deepEqual(added(), expected);
++    // Running it again finds nothing more to add for these games.
++    assert.equal(linkOlderGames().text.split('Left alone:')[0]!.includes(tag), false);
++    assert.equal(linkOlderGames('mode=apply', `plan_id=${planId}`).ok, false);
++    assert.deepEqual(added(), expected);
++    assert.equal(untouched(), othersBefore, 'games, picks, settlements and results are as they were');
++
++    // Undo lists its links first, and removes them only when given the id it printed.
++    const listed = linkOlderGames('mode=undo');
++    assert.ok(listed.ok, listed.warning);
++    assert.equal(listed.text.split('\n').filter((row) => row.includes(tag)).length, expected.length);
++    const undoId = /^\d+\|([0-9a-f]{32})$/m.exec(listed.text)?.[1];
++    assert.ok(undoId, 'the list ends with an undo id');
++    assert.equal(linkOlderGames('mode=undo', `undo_id=${'0'.repeat(32)}`).ok, false);
++    assert.deepEqual(added(), expected, 'listing, or a wrong id, removes nothing');
++
++    const undone = linkOlderGames('mode=undo', `undo_id=${undoId}`);
++    assert.ok(undone.ok, undone.warning);
++    assert.equal(links(), before, 'undo removes its own links and no others');
++    assert.equal(untouched(), othersBefore);
++  } finally {
++    psql(`drop function if exists public.w2616_swap() cascade;
++      delete from public.events where id in (${eventIds.map(sqlText).join(', ')});
++      delete from public.participants where id in (${Object.values(id).map(sqlText).join(', ')});`);
++  }
++});
+diff --git a/apps/ingestor/src/ingestor.test.ts b/apps/ingestor/src/ingestor.test.ts
+index e7b43de7f..d3b47df9d 100644
+--- a/apps/ingestor/src/ingestor.test.ts
++++ b/apps/ingestor/src/ingestor.test.ts
+@@ -1,5 +1,5 @@
+ import assert from 'node:assert/strict';
+-import { mkdtempSync, rmSync } from 'node:fs';
++import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+ import { readFile } from 'node:fs/promises';
+ import { tmpdir } from 'node:os';
+ import test, { after } from 'node:test';
+@@ -32,6 +32,7 @@ import {
+   type OddsApiEvent,
+ } from './odds-api-fetcher.js';
+ import {
++  CATALOG_TEAM_ID_BY_FEED_ID,
+   fetchAndPairSGOProps,
+   fetchSGOResults,
+   fetchSGOResultsWithTelemetry,
+@@ -431,6 +432,14 @@ test("WORK-2026122508: the feed's Clippers id becomes our catalog's id for the t
+   assert.equal(teamOf('JALEN_BRUNSON_1_NBA'), 'NEW_YORK_KNICKS_NBA');
+ });
+ 
++test('WORK-2026122616: the older-games script translates team ids exactly as the collector does', () => {
++  const script = readFileSync(new URL('../../../scripts/ops/link-older-games.sql', import.meta.url), 'utf8');
++  const list = /with catalog_id_by_feed_id[\s\S]*?values([\s\S]*?)\n\)/.exec(script)?.[1];
++  assert.ok(list, 'the script has the translation list');
++  const pairs = [...list.matchAll(/\('([^']+)', '([^']+)'\)/g)].map(([, feedId, catalogId]) => [feedId, catalogId]);
++  assert.deepEqual(pairs, [...CATALOG_TEAM_ID_BY_FEED_ID]);
++});
++
+ test('fetchAndPairSGOProps includes recently started live games by default', async () => {
+   let capturedUrl: URL | null = null;
+ 
+diff --git a/apps/ingestor/src/sgo-fetcher.ts b/apps/ingestor/src/sgo-fetcher.ts
+index 2a046ff56..0a97b07b5 100644
+--- a/apps/ingestor/src/sgo-fetcher.ts
++++ b/apps/ingestor/src/sgo-fetcher.ts
+@@ -1364,7 +1364,7 @@ function extractTeams(value: unknown): SGOResolvedEvent['teams'] {
+ }
+ 
+ /** Feed team ids that differ from our catalog's id for the same team. Exact ids only, never names. */
+-const CATALOG_TEAM_ID_BY_FEED_ID: ReadonlyMap<string, string> = new Map([
++export const CATALOG_TEAM_ID_BY_FEED_ID: ReadonlyMap<string, string> = new Map([
+   ['LA_CLIPPERS_NBA', 'LOS_ANGELES_CLIPPERS_NBA'],
+ ]);
+ 
+diff --git a/scripts/ops/link-older-games.sql b/scripts/ops/link-older-games.sql
+new file mode 100644
+index 000000000..ad9ce9741
+--- /dev/null
++++ b/scripts/ops/link-older-games.sql
+@@ -0,0 +1,151 @@
++-- WORK-2026122616: link the teams missing from older games the feed no longer returns.
++--
++--   psql "$URL" -X -f scripts/ops/link-older-games.sql
++--       Dry run, and the default. Prints what would be added, what is left alone and why, and
++--       a plan id. Writes nothing.
++--   psql "$URL" -X -v mode=apply -v plan_id=<id> -f scripts/ops/link-older-games.sql
++--       Adds exactly the links in that plan, or nothing if the plan has changed since.
++--   psql "$URL" -X -v mode=undo -f scripts/ops/link-older-games.sql
++--       Prints the links this script added, and an undo id. Removes nothing.
++--   psql "$URL" -X -v mode=undo -v undo_id=<id> -f scripts/ops/link-older-games.sql
++--       Removes exactly those links, or nothing if they have changed since.
++--
++-- It writes only to event_participants. A game's team is the one catalog team, in the same
++-- sport, whose id equals the id the feed sent for that side. Names are never compared.
++-- Games that started in the last 48 hours, or start later, belong to the collector.
++\set ON_ERROR_STOP on
++\if :{?mode} \else \set mode plan \endif
++\if :{?plan_id} \else \set plan_id '' \endif
++\if :{?undo_id} \else \set undo_id '' \endif
++select :'mode' = 'plan' as is_plan, :'mode' = 'apply' as is_apply, :'mode' = 'undo' as is_undo,
++       :'undo_id' <> '' as has_undo_id,
++       :'mode' in ('plan', 'apply', 'undo') as known_mode \gset
++\if :known_mode \else
++  \warn 'mode must be plan, apply or undo'
++  select 1 / 0 as unknown_mode;
++\endif
++
++begin;
++set local lock_timeout = '5s';
++set local statement_timeout = '60s';
++
++-- Every link this script adds has this id, which is how undo tells them from the collector's.
++create or replace function pg_temp.link_id(event_id uuid, participant_id uuid, role text) returns uuid
++  language sql immutable
++  as $$ select md5(concat_ws(':', 'WORK-2026122616', event_id, participant_id, role))::uuid $$;
++
++create temp view missing_team as
++with catalog_id_by_feed_id (feed_id, catalog_id) as (
++  -- The same list as CATALOG_TEAM_ID_BY_FEED_ID in apps/ingestor/src/sgo-fetcher.ts; a test compares them.
++  values ('LA_CLIPPERS_NBA', 'LOS_ANGELES_CLIPPERS_NBA')
++), side as (
++  select e.id as event_id, e.sport_id, e.event_name, e.event_date, e.status, r.role,
++         e.metadata ->> 'providerKey' as provider,
++         nullif(btrim(e.metadata ->> (r.role || '_team_external_id')), '') as feed_id
++  from public.events e
++  cross join (values ('home'), ('away')) r (role)
++  where e.sport_id in ('NBA', 'NFL', 'NHL', 'MLB')
++    and coalesce((e.metadata ->> 'starts_at')::timestamptz, e.event_date + interval '1 day') < now() - interval '48 hours'
++    and not exists (select 1 from public.event_participants p where p.event_id = e.id and p.role = r.role)
++), matched as (
++  select s.*, m.teams, m.team_id, m.team_name
++  from side s
++  left join catalog_id_by_feed_id c on c.feed_id = s.feed_id
++  cross join lateral (
++    select count(*) as teams, min(p.id::text)::uuid as team_id, min(p.display_name) as team_name
++    from public.participants p
++    where p.participant_type = 'team' and p.sport = s.sport_id
++      and p.external_id = coalesce(c.catalog_id, s.feed_id)
++  ) m
++)
++select *,
++  case
++    when provider is distinct from 'sgo' then 'not a game from the feed'
++    when feed_id is null then 'the feed sent no team id'
++    when teams <> 1 then 'no single catalog team has this id'
++    when exists (select 1 from public.event_participants p
++                 where p.event_id = matched.event_id and p.participant_id = matched.team_id)
++      then 'this team is already in the game in another role'
++    when count(*) over (partition by event_id, team_id) > 1 then 'the same team on both sides'
++  end as left_alone_because
++from matched;
++
++create temp view planned_link as
++select pg_temp.link_id(event_id, team_id, role) as id, event_id, team_id, role,
++       sport_id, event_date, event_name, status, feed_id, team_name
++from missing_team where left_alone_because is null;
++
++create temp view plan as
++select count(*) as links, md5(coalesce(string_agg(id::text, ',' order by id), '')) as plan_id from planned_link;
++
++\if :is_plan
++  set transaction read only;
++  \echo 'Links that would be added:'
++  select sport_id, event_date, event_name, status, role, feed_id, team_name
++  from planned_link order by sport_id, event_date, event_name, role;
++  \echo 'Left alone:'
++  select sport_id, left_alone_because, feed_id, count(*) as sides, min(event_date) as first, max(event_date) as last
++  from missing_team where left_alone_because is not null group by 1, 2, 3 order by 1, 2, 3;
++  select links, plan_id from plan;
++  rollback;
++\endif
++
++\if :is_apply
++  -- Holds the collector's links back for this short transaction, so the plan can't change under it.
++  lock table public.event_participants in share row exclusive mode;
++  select plan_id = :'plan_id' as plan_matches from plan \gset
++  \if :plan_matches \else
++    \warn 'The plan id is missing or the plan has changed. Nothing was added. Run the dry run again.'
++    select 1 / 0 as plan_changed;
++  \endif
++  with added as (
++    insert into public.event_participants (id, event_id, participant_id, role)
++    select id, event_id, team_id, role from planned_link
++    returning id
++  )
++  -- The insert reads the games again, so a game changed since the check above shows up here.
++  select count(*) as links_added,
++         md5(coalesce(string_agg(id::text, ',' order by id), '')) = :'plan_id' as as_planned
++  from added \gset
++  \if :as_planned \else
++    \warn 'The links added were not the ones planned. Nothing was kept. Run the dry run again.'
++    select 1 / 0 as not_as_planned;
++  \endif
++  drop view plan, planned_link, missing_team;
++  commit;
++  \echo 'Links added:' :links_added
++\endif
++
++\if :is_undo
++  drop view plan, planned_link, missing_team;
++  create temp view own_link as
++  select * from public.event_participants
++  where role in ('home', 'away') and id = pg_temp.link_id(event_id, participant_id, role);
++
++  \if :has_undo_id
++    with removed as (
++      delete from public.event_participants where id in (select id from own_link)
++      returning id
++    )
++    select count(*) as links_removed,
++           md5(coalesce(string_agg(id::text, ',' order by id), '')) = :'undo_id' as as_listed
++    from removed \gset
++    \if :as_listed \else
++      \warn 'The undo id is wrong or the links have changed. Nothing was removed. List them again.'
++      select 1 / 0 as not_as_listed;
++    \endif
++    drop view own_link;
++    commit;
++    \echo 'Links removed:' :links_removed
++  \else
++    set transaction read only;
++    \echo 'Links that would be removed:'
++    select e.sport_id, e.event_date, e.event_name, l.role, p.display_name as team_name, l.created_at as added_at
++    from own_link l
++    join public.events e on e.id = l.event_id
++    join public.participants p on p.id = l.participant_id
++    order by 1, 2, 3, 4;
++    select count(*) as links, md5(coalesce(string_agg(id::text, ',' order by id), '')) as undo_id from own_link;
++    rollback;
++  \endif
++\endif
+-- 
+2.43.0
+

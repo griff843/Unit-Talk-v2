@@ -1,0 +1,208 @@
+From d68f1f6c0d385bc58a7c6c7f220ab393673a6d85 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:12:16 +0000
+Subject: [PATCH] fix(grading): WORK-2026122617 settle player stats whose SGO
+ name changed
+
+The alias table answers five stats with a name SGO no longer sends, so their
+picks stayed open and got no closing-line value.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCF3a6zmH1RbNxFPeoKx
+---
+ .ops/work/WORK-2026122617.md         | 32 ++++++++++++++++++++++++++++
+ apps/api/src/clv-service.test.ts     | 25 ++++++++++++++++++++++
+ apps/api/src/clv-service.ts          |  4 +++-
+ apps/api/src/grading-service.test.ts | 30 ++++++++++++++++++++++++++
+ apps/api/src/grading-service.ts      |  2 ++
+ apps/api/src/live-sgo-keys.ts        | 11 ++++++++++
+ 6 files changed, 103 insertions(+), 1 deletion(-)
+ create mode 100644 .ops/work/WORK-2026122617.md
+ create mode 100644 apps/api/src/live-sgo-keys.ts
+
+diff --git a/.ops/work/WORK-2026122617.md b/.ops/work/WORK-2026122617.md
+new file mode 100644
+index 000000000..7ea91381b
+--- /dev/null
++++ b/.ops/work/WORK-2026122617.md
+@@ -0,0 +1,32 @@
++# WORK-2026122617 - Settle the player stats whose SGO name changed
++
++Tier: T1
++Lane type: runtime (`apps/api`)
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge, a deploy, results collection or a delivery.
++
++## Problem
++WORK-2026122612 lets the Smart Form save every live NBA player stat under its own market. For five stats the alias table has both an old SGO name and the current one, and the lookup returns the old one, which sorts first. SGO's prices and results use the current name, so these picks would stay open and get no closing-line value: Field Goals Made, Free Throws Made, Minutes Played, Plus Minus and hockey Goals Against. They fail safe: nothing is settled wrongly.
++
++On 2026-12-27 production had live player prices for all five under the current name, and none under the old one.
++
++## Acceptance Criteria
++- Each of the five settles on the stored result with SGO's current name, and is compared with the closing price under that name.
++- Every other stat that WORK-2026122612 names for the NBA still settles and still finds its price.
++- With no stored result the pick stays open. With no price under the right name there is no closing-line value.
++
++## Not in scope
++- Changing the alias table in production, or the shared lookup in `packages/db/src/runtime-repositories.ts`. The model's price checks at submission use that lookup too and still miss these five stats.
++- Double double and triple double, which have no line and are not graded.
++
++## Order
++After WORK-2026122613, and before results collection is turned on.
++
++## File scope
++- .ops/work/WORK-2026122617.md
++- apps/api/src/clv-service.ts
++- apps/api/src/clv-service.test.ts
++- apps/api/src/grading-service.ts
++- apps/api/src/live-sgo-keys.ts
++- apps/api/src/grading-service.test.ts
+diff --git a/apps/api/src/clv-service.test.ts b/apps/api/src/clv-service.test.ts
+index 953045f2d..2cf393d75 100644
+--- a/apps/api/src/clv-service.test.ts
++++ b/apps/api/src/clv-service.test.ts
+@@ -3365,6 +3365,31 @@ test('NFL and NHL form props find the closing price of their own market', async
+   }
+ });
+ 
++for (const [sport, market, aliasAnswer, sgoKey] of [
++  // [sport, saved market, the alias table's answer in production, SGO's name on prices]
++  ['NBA', 'player_fgm_ou', 'fieldGoals-all-game-ou', 'fieldGoalsMade-all-game-ou'],
++  ['NBA', 'player_ftm_ou', 'freeThrows-all-game-ou', 'freeThrowsMade-all-game-ou'],
++  ['NBA', 'player_minutes_ou', 'minutes-all-game-ou', 'minutesPlayed-all-game-ou'],
++  ['NBA', 'player_plus_minus_ou', 'plus_minus-all-game-ou', 'plusMinus-all-game-ou'],
++  ['NHL', 'player_goals_against_ou', 'goalie_goals_against-all-game-ou', 'goalie_goalsAgainst-all-game-ou'],
++  ['NBA', 'player_fga_ou', 'fieldGoalsAttempted-all-game-ou', 'fieldGoalsAttempted-all-game-ou'],
++  ['NBA', 'player_fta_ou', 'freeThrowsAttempted-all-game-ou', 'freeThrowsAttempted-all-game-ou'],
++  ['NBA', 'player_2pm_ou', 'twoPointersMade-all-game-ou', 'twoPointersMade-all-game-ou'],
++  ['NBA', 'player_2pa_ou', 'twoPointersAttempted-all-game-ou', 'twoPointersAttempted-all-game-ou'],
++  ['NBA', 'player_3pa_ou', 'threePointersAttempted-all-game-ou', 'threePointersAttempted-all-game-ou'],
++  ['NBA', 'player_blocks_steals_ou', 'blocks+steals-all-game-ou', 'blocks+steals-all-game-ou'],
++  ['NBA', 'player_3pm_ou', 'threePointersMade-all-game-ou', 'threePointersMade-all-game-ou'],
++  ['NBA', 'player_pts_asts_ou', 'points+assists-all-game-ou', 'points+assists-all-game-ou'],
++  ['NBA', 'player_fantasy_score_ou', 'fantasyScore-all-game-ou', 'fantasyScore-all-game-ou'],
++] as const) {
++  test(`WORK-2026122617: ${sport} ${market} is compared with SGO's price for that stat`, async () => {
++    const closing = (prices: Record<string, number>) =>
++      closingOddsForFormProp({ sport, market, statType: 'Any', prices, aliases: { [market]: aliasAnswer } });
++    assert.equal(await closing({ 'points-all-game-ou': -250, [sgoKey]: -135 }), -135);
++    assert.equal(await closing({ 'points-all-game-ou': -250 }), null);
++  });
++}
++
+ const NHL_ALIASES = {
+   player_hockey_points_ou: 'goals+assists-all-game-ou',
+   player_goals_ou: 'points-all-game-ou',
+diff --git a/apps/api/src/clv-service.ts b/apps/api/src/clv-service.ts
+index 289b8460d..2e6b3d89a 100644
+--- a/apps/api/src/clv-service.ts
++++ b/apps/api/src/clv-service.ts
+@@ -27,6 +27,7 @@ import {
+   resolvePickParticipantId,
+ } from './grading-service.js';
+ import { normalizePickMarketKey } from './pick-market-key.js';
++import { LIVE_SGO_KEY_BY_MARKET_TYPE_ID } from './live-sgo-keys.js';
+ 
+ // ── Closing-Source Hierarchy — INIT-4.3.1 ─────────────────────────────────────
+ // Version-controlled ranking of closing-source types. Lower rank = higher quality.
+@@ -398,7 +399,8 @@ export async function computeCLVOutcome(
+     CLOSING_PRICE_MARKET_KEYS[pick.market] ?? pick.market_type_id ?? pick.market;
+   const resolvedMarketKey = teamFamily
+     ? TEAM_SIDED_CLOSING_KEYS[teamFamily]
+-    : ((await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
++    : (LIVE_SGO_KEY_BY_MARKET_TYPE_ID[canonicalMarketKey] ??
++      (await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
+       (canonicalMarketKey === pick.market
+         ? null
+         : await repositories.providerOffers.resolveProviderMarketKey(pick.market, 'sgo')) ??
+diff --git a/apps/api/src/grading-service.test.ts b/apps/api/src/grading-service.test.ts
+index e4fd2e07e..9d114e0b3 100644
+--- a/apps/api/src/grading-service.test.ts
++++ b/apps/api/src/grading-service.test.ts
+@@ -6174,8 +6174,12 @@ async function gradeFormProp(input: {
+   selection: string;
+   resultKey: string | null;
+   actualValue: number;
++  /** The alias table's answer for the saved market. */
++  aliasAnswer?: string;
+ }) {
+   const repositories = createInMemoryRepositoryBundle();
++  const { aliasAnswer } = input;
++  if (aliasAnswer) repositories.providerOffers.resolveProviderMarketKey = async () => aliasAnswer;
+   const eventName = 'Visitors vs. Hosts';
+   const player = await repositories.participants.upsertByExternalId({
+     externalId: 'INVENTED_PLAYER',
+@@ -6260,6 +6264,32 @@ for (const [sport, market, resultKey] of [
+   });
+ }
+ 
++for (const [sport, market, aliasAnswer, , resultKey] of [
++  // [sport, saved market, the alias table's answer in production, SGO's name on prices, result key]
++  ['NBA', 'player_fgm_ou', 'fieldGoals-all-game-ou', 'fieldGoalsMade-all-game-ou', 'fieldGoalsMade-all-game-ou'],
++  ['NBA', 'player_ftm_ou', 'freeThrows-all-game-ou', 'freeThrowsMade-all-game-ou', 'freeThrowsMade-all-game-ou'],
++  ['NBA', 'player_minutes_ou', 'minutes-all-game-ou', 'minutesPlayed-all-game-ou', 'minutesPlayed-all-game-ou'],
++  ['NBA', 'player_plus_minus_ou', 'plus_minus-all-game-ou', 'plusMinus-all-game-ou', 'plusMinus-all-game-ou'],
++  ['NHL', 'player_goals_against_ou', 'goalie_goals_against-all-game-ou', 'goalie_goalsAgainst-all-game-ou', 'goalie_goalsAgainst-all-game-ou'],
++  ['NBA', 'player_fga_ou', 'fieldGoalsAttempted-all-game-ou', 'fieldGoalsAttempted-all-game-ou', 'fieldGoalsAttempted-all-game-ou'],
++  ['NBA', 'player_fta_ou', 'freeThrowsAttempted-all-game-ou', 'freeThrowsAttempted-all-game-ou', 'freeThrowsAttempted-all-game-ou'],
++  ['NBA', 'player_2pm_ou', 'twoPointersMade-all-game-ou', 'twoPointersMade-all-game-ou', 'twoPointersMade-all-game-ou'],
++  ['NBA', 'player_2pa_ou', 'twoPointersAttempted-all-game-ou', 'twoPointersAttempted-all-game-ou', 'twoPointersAttempted-all-game-ou'],
++  ['NBA', 'player_3pa_ou', 'threePointersAttempted-all-game-ou', 'threePointersAttempted-all-game-ou', 'threePointersAttempted-all-game-ou'],
++  ['NBA', 'player_blocks_steals_ou', 'blocks+steals-all-game-ou', 'blocks+steals-all-game-ou', 'blocks+steals-all-game-ou'],
++  ['NBA', 'player_3pm_ou', 'threePointersMade-all-game-ou', 'threePointersMade-all-game-ou', 'player_3pm_ou'],
++  ['NBA', 'player_pts_asts_ou', 'points+assists-all-game-ou', 'points+assists-all-game-ou', 'player_pts_asts_ou'],
++  ['NBA', 'player_fantasy_score_ou', 'fantasyScore-all-game-ou', 'fantasyScore-all-game-ou', 'player_fantasy_score_ou'],
++] as const) {
++  test(`WORK-2026122617: ${sport} ${market} settles on SGO's result`, async () => {
++    const grade = (selection: string, actualValue: number, key: string | null = resultKey) =>
++      gradeFormProp({ sport, market, selection, resultKey: key, actualValue, aliasAnswer });
++    assert.equal(await grade('Over 5', 6), 'win');
++    assert.equal(await grade('Under 5', 6), 'loss');
++    assert.equal(await grade('Over 5', 6, null), 'game_result_not_found');
++  });
++}
++
+ test('props whose SGO stat may mean something else stay open', async () => {
+   for (const market of [
+     'player.interceptions', 'player.touchdowns', 'player.tackles', 'player.rush_rec_yards',
+diff --git a/apps/api/src/grading-service.ts b/apps/api/src/grading-service.ts
+index b3873660a..81932f52e 100644
+--- a/apps/api/src/grading-service.ts
++++ b/apps/api/src/grading-service.ts
+@@ -31,6 +31,7 @@ import {
+   type VoidContext,
+ } from './settlement-service.js';
+ import { isManualPlayerUnverifiedIdentityPick } from './clv-service.js';
++import { LIVE_SGO_KEY_BY_MARKET_TYPE_ID } from './live-sgo-keys.js';
+ import {
+   MONEYLINE_RESULT_MARKET_KEY,
+   readMoneylineOutcome,
+@@ -1336,6 +1337,7 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
+   pitching_innings_ou: 'player_pitching_innings_ou',
+   player_threes_ou: 'player_3pm_ou',
+   player_3pm_ou: 'player_threes_ou',
++  ...LIVE_SGO_KEY_BY_MARKET_TYPE_ID,
+ };
+ 
+ async function validateEventProvenanceForGrading(
+diff --git a/apps/api/src/live-sgo-keys.ts b/apps/api/src/live-sgo-keys.ts
+new file mode 100644
+index 000000000..1cdb2a9ce
+--- /dev/null
++++ b/apps/api/src/live-sgo-keys.ts
+@@ -0,0 +1,11 @@
++/**
++ * Player stats whose alias table rows include an old SGO name that sorts first, so the table
++ * alone answers with a name SGO no longer sends. This is the name on its prices and results.
++ */
++export const LIVE_SGO_KEY_BY_MARKET_TYPE_ID: Readonly<Record<string, string>> = {
++  player_fgm_ou: 'fieldGoalsMade-all-game-ou',
++  player_ftm_ou: 'freeThrowsMade-all-game-ou',
++  player_minutes_ou: 'minutesPlayed-all-game-ou',
++  player_plus_minus_ou: 'plusMinus-all-game-ou',
++  player_goals_against_ou: 'goalie_goalsAgainst-all-game-ou',
++};
+-- 
+2.43.0
+
