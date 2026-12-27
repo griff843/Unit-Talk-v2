@@ -1,0 +1,51 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122709",
+  "tier": "T2",
+  "lane_type": "runtime",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2062,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2062",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "6743f3c7aff4c7cb8338ff336b0f40b5917026d5",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha"
+  },
+  "generated_at": "2026-12-27T14:49:52Z",
+  "source_sha256": {
+    ".ops/work/WORK-2026122709.md": "069b868f91931772ddfac334fd69d2877c013f9fcd831475d2eb4c9d6257b3a5",
+    "apps/ingestor/src/ingest-league.ts": "ad4afb066a120d5cae5024bb5ec8ff4fa21cbd62d53539ae45035320a6fbd32e",
+    "apps/ingestor/src/sgo-request-contract.test.ts": "5f5360abd770bf16e3cea7002bd85a553d42fa11813bbb92554afde47d5bfcd6",
+    "apps/ingestor/src/sgo-request-contract.ts": "693b76c594174cee12bbcbd62620c1fb9a42583506a06a00823a5aebf1a7a896"
+  },
+  "static_proof": {
+    "command": "CI pr-static: pnpm verify static chain",
+    "head_sha": "6743f3c7aff4c7cb8338ff336b0f40b5917026d5",
+    "ci_run": 52119140551,
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10856,
+      "pass": 10836,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "ingestor_unit": {
+    "head_sha": "6743f3c7aff4c7cb8338ff336b0f40b5917026d5",
+    "tests": 624,
+    "pass": 603,
+    "fail": 0,
+    "skipped": 20,
+    "todo": 1
+  },
+  "db_smoke": {
+    "command": "CI disposable database jobs",
+    "result": "PASS",
+    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
+  },
+  "summary": "A live NFL request asks only for the full-game moneyline, spread and total, and nothing else is stored for NFL. Other leagues are unchanged."
+}
