@@ -465,7 +465,7 @@ interface SavedQuote {
 
 test(
   'WORK-2026122501 live: a capper finds a stored price, sees it refresh, saves it Track Only, and the saved pick matches its source row',
-  { skip, timeout: 120_000 },
+  { skip, timeout: 300_000 },
   async (t) => {
     const environment = loadEnvironment();
     const url = environment.SUPABASE_URL ?? '';
