@@ -1,3 +1,4 @@
+// Loaded by merge-gate-verdict.test.ts, which test:ops runs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareDecision } from './approval-shadow.mjs';

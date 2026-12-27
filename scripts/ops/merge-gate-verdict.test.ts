@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseVerdict, validateT1Verdicts } from './merge-gate-verdict.cjs';
 
+// The new approval rules' tests. They run from here, as recap-card-cases.ts does from its test, so that
+// package.json does not change. A `.test.ts` name would need an entry of its own there.
+import './merge-approval-cases.js';
+import './owner-reserved-paths-cases.js';
+import './approval-shadow-cases.mjs';
+
 const PR_NUMBER = 1230;
 const HEAD_SHA = '05abe4bf3f9c4870137d3dece41a30d1947ba1c3';
 const OLD_HEAD_SHA = '17417b95a72c534b262c0cc2a6e3562627380de4';

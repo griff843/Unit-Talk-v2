@@ -1,3 +1,4 @@
+// Loaded by merge-gate-verdict.test.ts, which test:ops runs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -120,6 +121,9 @@ test('every source file that posts to members or queues something for them is ow
     'packages/db/src/privileged-client-boundary.ts',
     'packages/presentation-cards/src/recap-cards.ts',
     'apps/discord-bot/src/handlers/member-tier-sync-handler.ts',
+    'apps/command-center/src/app/operations/discord/actions.ts',
+    'apps/api/src/apply-all-migrations.ts',
+    'apps/api/src/grant-rpc-access.ts',
     // Tests that hold those rules in place.
     'apps/api/src/recap-service.test.ts',
     'apps/api/src/recap-card-cases.ts',
