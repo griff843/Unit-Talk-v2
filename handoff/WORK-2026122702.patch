@@ -1,0 +1,315 @@
+diff --git a/.ops/work/WORK-2026122702.md b/.ops/work/WORK-2026122702.md
+new file mode 100644
+index 00000000..9b0e3e3a
+--- /dev/null
++++ b/.ops/work/WORK-2026122702.md
+@@ -0,0 +1,37 @@
++# WORK-2026122702 - Hold the new membership terms out of the next release
++
++Tier: T3
++Lane type: delivery-ui
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge or a deploy.
++
++## Problem
++Every deploy ships the latest main, including the website. Main holds new public statements about the trial, refunds, renewal and VIP+ price. The Smart Form fixes can't be released without publishing them.
++
++## Design
++Put every file under apps/web back to what is live today, commit a6d4e29f8. Nothing else changes. The new wording stays in git history and can return in its own pull request.
++
++## Acceptance Criteria
++- apps/web is identical to a6d4e29f8.
++- No file outside apps/web changes, except this order and its lane records.
++
++## Not in scope
++Any new wording, other apps, or a deploy.
++
++## File scope
++- .ops/work/WORK-2026122702.md
++- apps/web/src/app/how-it-works/page.tsx
++- apps/web/src/app/page.tsx
++- apps/web/src/app/pricing/page.tsx
++- apps/web/src/app/privacy/page.tsx
++- apps/web/src/app/terms/page.tsx
++- apps/web/src/lib/faq.ts
++- apps/web/src/lib/site-config.test.ts
++- apps/web/src/lib/site-config.ts
++
++## Verification
++The website tests, type-check, and `git diff a6d4e29f8 -- apps/web`, which must be empty.
++
++## Rollback
++Revert the commit, which brings the new wording back.
+diff --git a/apps/web/src/app/how-it-works/page.tsx b/apps/web/src/app/how-it-works/page.tsx
+index c6178784..6539b83b 100644
+--- a/apps/web/src/app/how-it-works/page.tsx
++++ b/apps/web/src/app/how-it-works/page.tsx
+@@ -19,7 +19,7 @@ const steps = [
+   ],
+   [
+     'Choose your membership',
+-    'The $1 Trial includes seven consecutive days of full VIP, then ends by itself with no further charge. VIP is $49.99/month and includes every official capper pick. Website checkout is unavailable.',
++    'The $1 Trial includes seven consecutive days of full VIP. VIP is $49.99/month and includes every official capper pick. Website checkout is unavailable.',
+   ],
+   [
+     'Connect Discord',
+@@ -35,7 +35,7 @@ const steps = [
+   ],
+   [
+     'Upgrade when it adds value',
+-    'VIP+ adds advanced capabilities only when their availability is proven. It is $99.99/month and is not on sale yet. Black Label is a future tier and is not currently available.',
++    'VIP+ adds advanced capabilities only when their availability is proven. Its price is not published. Black Label is a future tier and is not currently available.',
+   ],
+ ];
+ export default function HowItWorksPage() {
+diff --git a/apps/web/src/app/page.tsx b/apps/web/src/app/page.tsx
+index 7cf5e589..c8d177af 100644
+--- a/apps/web/src/app/page.tsx
++++ b/apps/web/src/app/page.tsx
+@@ -243,7 +243,7 @@ export default function HomePage() {
+             ))}
+           </div>
+           <p className="ut-text-muted mt-6 text-sm">
+-            VIP+: $99.99/month, not on sale yet; availability unconfirmed. Black Label:
++            VIP+: price not published; availability unconfirmed. Black Label:
+             future tier — not currently available.
+           </p>
+         </div>
+diff --git a/apps/web/src/app/pricing/page.tsx b/apps/web/src/app/pricing/page.tsx
+index 7c45fe55..6fb219f0 100644
+--- a/apps/web/src/app/pricing/page.tsx
++++ b/apps/web/src/app/pricing/page.tsx
+@@ -75,8 +75,7 @@ export default function PricingPage() {
+             <p className="ut-text-secondary">
+               These are intended VIP+ capabilities. Current availability is not
+               established here, and none is offered for sale through this
+-              website yet. Updates on published picks belong to VIP and
+-              Trial, not only VIP+.
++              website. VIP+ pricing is not published.
+             </p>
+           </div>
+           <ul className="ut-capability-list">
+@@ -99,11 +98,9 @@ export default function PricingPage() {
+           </div>
+           <div>
+             <p className="ut-text-secondary leading-relaxed">
+-              The Trial ends by itself and never charges again. VIP renews
+-              monthly until you cancel, and access lasts until the end of the
+-              period you paid for. There is no refund on the Trial or for part
+-              of a month; billing mistakes and double charges are refunded.
+-              Terms and Privacy remain drafts awaiting legal review.
++              Renewal, cancellation, refunds and repeat-trial eligibility are
++              not established on this site. Exact terms must be available before
++              purchase. Terms and Privacy remain drafts awaiting legal review.
+             </p>
+             <div className="ut-actions mt-6">
+               <CTAButton href="/faq#billing" variant="secondary">
+diff --git a/apps/web/src/app/privacy/page.tsx b/apps/web/src/app/privacy/page.tsx
+index 675f42d7..a741cb23 100644
+--- a/apps/web/src/app/privacy/page.tsx
++++ b/apps/web/src/app/privacy/page.tsx
+@@ -40,10 +40,11 @@ export default function PrivacyPage() {
+           </p>
+ 
+           <h2>3. Payments</h2>
+-          {/* TODO(legal-review): counsel to confirm the wording. Whop is the payment processor. */}
++          {/* TODO(legal-review): payment processor not yet selected; update once finalized. */}
+           <p>
+-            Payments are handled by Whop, under Whop&apos;s own privacy policy.
+-            Unit Talk does not receive or store full card numbers.
++            Payments will be handled by a third-party payment processor. Unit
++            Talk will not store full card numbers. Processor details are a
++            placeholder pending selection.
+           </p>
+ 
+           <h2>4. Discord access</h2>
+diff --git a/apps/web/src/app/terms/page.tsx b/apps/web/src/app/terms/page.tsx
+index c146ee1d..8695f463 100644
+--- a/apps/web/src/app/terms/page.tsx
++++ b/apps/web/src/app/terms/page.tsx
+@@ -72,29 +72,13 @@ export default function TermsPage() {
+           </p>
+ 
+           <h2>7. Memberships and payments</h2>
+-          {/* TODO(legal-review): counsel to confirm the wording. The rules themselves are decided (WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md section 6). */}
++          {/* TODO(legal-review): billing, refund, and cancellation terms pending payment-provider selection and legal review. */}
+           <p>
+-            Prices are listed on the membership page. Payments, renewals and
+-            cancellations are handled by Whop.
++            Trial and VIP prices are listed on the membership page. Renewal,
++            refunds, cancellation and eligibility terms remain pending commerce
++            and legal review and must be disclosed before purchase. This website
++            has no checkout.
+           </p>
+-          <ul>
+-            <li>
+-              The $1 Trial lasts seven consecutive days. It ends by itself and
+-              never renews or charges again. One Trial per person.
+-            </li>
+-            <li>
+-              Buying VIP during a Trial starts VIP right away. Leftover Trial
+-              days are not added.
+-            </li>
+-            <li>
+-              VIP renews monthly until it is cancelled. After cancellation,
+-              access lasts until the end of the period already paid for.
+-            </li>
+-            <li>
+-              There is no refund on the $1 Trial or for part of a month.
+-            </li>
+-            <li>Billing mistakes and double charges are refunded.</li>
+-          </ul>
+ 
+           <h2>8. Discord and community access</h2>
+           <p>
+diff --git a/apps/web/src/lib/faq.ts b/apps/web/src/lib/faq.ts
+index bcae6922..94253ca8 100644
+--- a/apps/web/src/lib/faq.ts
++++ b/apps/web/src/lib/faq.ts
+@@ -33,13 +33,13 @@ export const FAQ_ITEMS = [
+     id: 'trial',
+     question: 'What is the $1 Trial?',
+     answer:
+-      'The Trial costs $1 for seven consecutive days of genuine full VIP access while active. It does not include VIP+ or Black Label. It ends by itself and never renews or charges again. One Trial per person. If you buy VIP during a Trial, VIP starts right away and leftover Trial days are not added. The Trial cannot be bought on this website yet.',
++      'The Trial costs $1 for seven consecutive days of genuine full VIP access while active. It does not include VIP+ or Black Label. This website has no purchase path. Renewal, cancellation and repeat-trial eligibility are not established here.',
+   },
+   {
+     id: 'vip',
+     question: 'What is VIP?',
+     answer:
+-      'VIP is $49.99 per month and is the complete official-pick membership: every official capper pick across supported sports. It includes Capper Corner, private community, recaps, supported performance breakdowns, education and support, plus line, injury and lineup updates on published picks once those are active. Official-pick Discord alerts depend on active delivery; current alert availability is not confirmed here.',
++      'VIP is $49.99 per month and is the complete official-pick membership: every official capper pick across supported sports. It includes Capper Corner, private community, recaps, supported performance breakdowns, education and support. Official-pick Discord alerts depend on active delivery; current alert availability is not confirmed here.',
+   },
+   {
+     id: 'every-pick',
+@@ -51,13 +51,13 @@ export const FAQ_ITEMS = [
+     id: 'vip-plus',
+     question: 'What is VIP+?',
+     answer:
+-      'VIP+ adds advanced market intelligence, analytics, personalization and premium access to VIP. It is $99.99 per month and is not on sale yet. An intended entitlement is not proof that a capability is currently available.',
++      'VIP+ adds advanced market intelligence, analytics, personalization and premium access to VIP. Its price is not published. An intended entitlement is not proof that a capability is currently available.',
+   },
+   {
+     id: 'availability',
+     question: 'Which VIP+ features are available now?',
+     answer:
+-      'Current availability is not established on this website. Market-wide steam, line-movement, injury, hedge and middle alerts, personal bet tracking, personalized triggers, AI ticket analysis, advanced analytics, personalized recaps and external notifications are not presented as live or offered for sale here.',
++      'Current availability is not established on this website. Steam, line movement, injury, hedge and middle intelligence, personal bet tracking, personalized triggers, AI ticket analysis, advanced analytics, personalized recaps and external notifications are not presented as live or offered for sale here.',
+   },
+   {
+     id: 'black-label',
+@@ -87,7 +87,7 @@ export const FAQ_ITEMS = [
+     id: 'billing',
+     question: 'How do billing and cancellation work?',
+     answer:
+-      'VIP renews monthly until you cancel. After you cancel, access lasts until the end of the period you paid for. There is no refund on the $1 Trial or for part of a month. Billing mistakes and double charges are refunded. Payments are handled by Whop. The Terms and Privacy pages remain drafts pending legal review.',
++      'Exact renewal, cancellation, refund and eligibility mechanics must be disclosed before purchase. This website has no verified checkout path and does not promise billing behavior. The Terms and Privacy pages remain drafts pending legal review.',
+   },
+   {
+     id: 'risk',
+diff --git a/apps/web/src/lib/site-config.test.ts b/apps/web/src/lib/site-config.test.ts
+index 5f3ee043..6cc038de 100644
+--- a/apps/web/src/lib/site-config.test.ts
++++ b/apps/web/src/lib/site-config.test.ts
+@@ -8,7 +8,6 @@ import {
+   createTiers,
+   isVipCheckoutEnabled,
+   TIERS,
+-  VIP_PLUS_CAPABILITIES,
+   NAV_LINKS,
+   LEGAL_LINKS,
+   BRAND,
+@@ -125,10 +124,7 @@ test('commercial authority preserves the Trial, complete VIP and unavailable fut
+   assert.match(trial.summary, /does not include VIP\+/);
+   assert.equal(vip.price, '$49.99');
+   assert.match(vip.summary, /Every official capper pick/);
+-  assert.match(trial.summary, /ends by itself and never charges again/);
+-  assert.equal(advanced.price, '$99.99');
+-  assert.match(advanced.billing, /not on sale yet/);
+-  assert.equal(advanced.checkoutHref, null);
++  assert.equal(advanced.price, 'Price not published');
+   assert.equal(future.cta, null);
+   assert.equal(future.href, null);
+   assert.ok(
+@@ -139,31 +135,6 @@ test('commercial authority preserves the Trial, complete VIP and unavailable fut
+   assert.ok(NAV_LINKS.some((link) => link.href === '/cappers'));
+ });
+ 
+-test('updates on a published pick belong to VIP; VIP+ adds only market-wide alerts', () => {
+-  const vip = TIERS.find((tier) => tier.id === 'vip')!;
+-  assert.ok(
+-    vip.features.some((feature) =>
+-      /line, injury and lineup updates on published picks/i.test(feature),
+-    ),
+-  );
+-  for (const capability of VIP_PLUS_CAPABILITIES.filter((item) =>
+-    /injury|line-movement|hedge and middle/i.test(item),
+-  )) {
+-    assert.match(capability, /^Market-wide/);
+-  }
+-});
+-
+-test('the FAQ states the decided trial, refund and cancellation rules', () => {
+-  const answer = (id: string) =>
+-    FAQ_ITEMS.find((item) => item.id === id)!.answer;
+-  assert.match(answer('trial'), /never renews or charges again/);
+-  assert.match(answer('trial'), /One Trial per person/);
+-  assert.match(answer('billing'), /no refund on the \$1 Trial/i);
+-  assert.match(answer('billing'), /part of a month/);
+-  assert.match(answer('billing'), /double charges are refunded/);
+-  assert.match(answer('billing'), /end of the period you paid for/);
+-});
+-
+ test('VIP checkout is fail-closed and enabled only by the explicit public gate', () => {
+   assert.equal(isVipCheckoutEnabled('true'), true);
+   for (const value of [undefined, '', 'false', 'TRUE', '1', 'yes', ' true ']) {
+diff --git a/apps/web/src/lib/site-config.ts b/apps/web/src/lib/site-config.ts
+index 40fe66cb..e1d091e2 100644
+--- a/apps/web/src/lib/site-config.ts
++++ b/apps/web/src/lib/site-config.ts
+@@ -113,11 +113,10 @@ export function createTiers(vipCheckoutGate?: string): Tier[] {
+       price: '$1',
+       billing: '/ 7 days',
+       summary:
+-        'Full VIP access for seven consecutive days. It ends by itself and never charges again. Trial does not include VIP+.',
++        'Full VIP access for seven consecutive days. Trial does not include VIP+.',
+       features: [
+         'Every official capper pick',
+         'The complete VIP experience while active',
+-        'One Trial per person',
+         'VIP Discord feed, community and education',
+       ],
+       highlighted: false,
+@@ -137,7 +136,6 @@ export function createTiers(vipCheckoutGate?: string): Tier[] {
+       features: [
+         'All official capper picks',
+         'Official-pick Discord alerts upon activation',
+-        'Line, injury and lineup updates on published picks upon activation',
+         'Capper Corner and private community',
+         'Recaps, supported performance breakdowns, education and support',
+       ],
+@@ -153,8 +151,8 @@ export function createTiers(vipCheckoutGate?: string): Tier[] {
+     {
+       id: 'vip-plus',
+       name: 'VIP+',
+-      price: '$99.99',
+-      billing: '/ month, not on sale yet',
++      price: 'Price not published',
++      billing: 'Advanced intelligence',
+       summary:
+         'VIP plus advanced market intelligence, analytics, personalization and premium access.',
+       features: [
+@@ -191,9 +189,9 @@ export const VIP_CHECKOUT_ENABLED = isVipCheckoutEnabled(
+ );
+ export const TIERS = createTiers(process.env.NEXT_PUBLIC_ENABLE_VIP_CHECKOUT);
+ export const VIP_PLUS_CAPABILITIES = [
+-  'Market-wide steam and line-movement alerts',
+-  'Market-wide injury alerts',
+-  'Market-wide hedge and middle alerts',
++  'Steam and line-movement alerts',
++  'Injury intelligence',
++  'Hedge and middle intelligence',
+   'Personal bet tracking and ROI analytics',
+   'Personalized hedge triggers',
+   'AI ticket analysis',
