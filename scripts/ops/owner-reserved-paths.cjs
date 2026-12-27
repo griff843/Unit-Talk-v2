@@ -10,7 +10,7 @@
 // it with require() from the PR's BASE commit. A PR does control its own copy of
 // the workflow file, so the merge wrapper decides again from main's copy.
 //
-// `scripts/ops/owner-reserved-paths.test.ts` fails when a workflow that holds production
+// `scripts/ops/owner-reserved-paths-cases.ts` fails when a workflow that holds production
 // credentials, and that no environment approval stops, runs a script this list does not cover,
 // following imports into the workspace packages as well.
 
@@ -24,6 +24,8 @@ const RESERVED_GROUPS = [
     id: 'production_database',
     reason: 'changes the production database',
     prefixes: ['supabase/migrations/', 'db/migrations-rollback/'],
+    // Run by hand, these change it directly.
+    files: ['apps/api/src/apply-all-migrations.ts', 'apps/api/src/grant-rpc-access.ts'],
   },
   {
     id: 'deployment_and_automation',
@@ -96,6 +98,8 @@ const RESERVED_GROUPS = [
       'apps/api/src/controllers/submit-pick-controller.ts',
       'apps/api/src/routes/qa-seed.ts',
       'apps/api/src/routes/recap.ts',
+      // The button that releases or stops a target.
+      'apps/command-center/src/app/operations/discord/actions.ts',
       'docs/05_operations/DELIVERY_KILL_SWITCH.md',
       // The tests that hold those rules in place.
       'apps/api/src/capper-delivery-authorization.test.ts',
