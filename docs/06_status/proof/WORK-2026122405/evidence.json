@@ -1,0 +1,173 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122405",
+  "tier": "T1",
+  "lane_type": "data-canonical",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 2061,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2061",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    ".github/workflows/roster-load.yml": "4d5c82f330113ef2636f6eacb60447c4e3512d05fcdf70f3e58dde67d3d912fc",
+    ".ops/work/WORK-2026122405.md": "1d25c81f3038e106f5beb0138ac9d28af9e4c35ad564070fc1ea238ff547ccd5",
+    "package.json": "59f4ac6bcf0444d30953834845fe6f57654167fb719e912ba81d4be1304493c5",
+    "scripts/ops/reference-catalog/README.md": "d2c55b9a49dc317903129b4b5210469e809a7b82e3d417493108f28f89c401c9",
+    "scripts/ops/reference-catalog/cli.ts": "f7ef4ee0d342b1358598fb16ef09675ba8f61f9d9cf74e6781a00347b0667d1b",
+    "scripts/ops/reference-catalog/disposable-dataset.ts": "1e7ab4295bcf75c0b233f28311b66a0bd86a1ddf6cfbcf470ccdf7a0d7b21e50",
+    "scripts/ops/reference-catalog/disposable-db.ts": "14bb1df68989303cba8acdd44495b0db5efe627266477ef98992000f0d71f132",
+    "scripts/ops/reference-catalog/disposable-run.ts": "29fe753593737c134c33e0d3bbf13659b0d922682a52e31e4a9fb8aae3715777",
+    "scripts/ops/reference-catalog/estimate.ts": "b071308f2698a048810304e38a4b768c814b75265a73f2e378393c0f85997657",
+    "scripts/ops/reference-catalog/export-baseline.sql": "a66739041f6ee48a39f73b997ae034f861ecdeb40c77188b641cf63c95970821",
+    "scripts/ops/reference-catalog/file-budget-store.ts": "ac750c70fbe2ff85dafe2c2e3a16c14264a72fba0073ad1fbc0c367642dbc561",
+    "scripts/ops/reference-catalog/fixtures.ts": "5cde6c8be16f2b5cc57b6595851c4d10a803e116daf882fe5a03d013f1246ca3",
+    "scripts/ops/reference-catalog/import-live.test.ts": "87ecda6571b24f6868ff1fcf122c2a997cacd4a6a9140e3c5918f1695b083435",
+    "scripts/ops/reference-catalog/importer.test.ts": "b8f7a1effe200c874cf988a634dbaf77b372e0706faee26e6ba90592773ce4a5",
+    "scripts/ops/reference-catalog/importer.ts": "f205ad60beb2bb87b9a81dd3f70885bd9c9c6dbdba1fc6ae71375a6b55e8b39c",
+    "scripts/ops/reference-catalog/planner.ts": "9fa1fa774a6f23efc9c3885c1e470a4ec274bc0b1a4258ad19c993860a9c4a6f",
+    "scripts/ops/reference-catalog/production.test.ts": "c809d35a26eb8f3e4cff69c30aab5b09b550a7843cd1db05d804bc605ab01fd7",
+    "scripts/ops/reference-catalog/production.ts": "bddc0e19e2d710b6f37dc91cd577bc581f2e66f2c1b141c4c42731f5b53d8d41",
+    "scripts/ops/reference-catalog/reference-catalog-live.test.ts": "1c26b0b0ebd7eb2943e9a1e8582008d074411540308e8c0805e4577f2eed9603",
+    "scripts/ops/reference-catalog/reference-catalog.test.ts": "3ddeceb1f5389b154fd980d96ce4a8f241eca46385b26522653dedd0414dd05a",
+    "scripts/ops/reference-catalog/report.ts": "ae45082488b25df9866b35d3ef1c6eb8cafe19bd68827b79e608668524e8220c",
+    "scripts/ops/reference-catalog/sgo-reference-source.ts": "a983c3a6e70b1ad666e0501ebacc1e716c65a3f4cce57743dfc7fbf038335f39",
+    "scripts/ops/reference-catalog/types.ts": "b0ad64d17e171ff2fe6b0cec47f535c5b741e34c01cf5c41855b065312243594"
+  },
+  "static_proof": {
+    "status": "PASS_LOCAL_FOCUSED",
+    "head_sha": "e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba",
+    "command": "three offline roster test files, pnpm type-check, eslint scripts/ops/reference-catalog",
+    "note": "Run on the lane workstation at b327da7c5ec92f8bcbcceeb95c68e4443de6b644, whose code is identical to e48ed7bf5e534501f70a8ed361cdbfa3cdeb36ba; only the lane record differs. pnpm verify was not run locally.",
+    "focused_tests": [
+      {
+        "suite": "reference-catalog.test.ts, importer.test.ts and production.test.ts under scripts/ops/reference-catalog",
+        "tests": 38,
+        "pass": 38,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass",
+    "ci": {
+      "head_sha": "b327da7c5ec92f8bcbcceeb95c68e4443de6b644",
+      "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52132349438",
+      "note": "pr-static job 161202116976 and verify job 161206468046 passed."
+    }
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db-and-production-starting-state",
+    "claimed": false,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52132349438",
+    "verified_sha": "b327da7c5ec92f8bcbcceeb95c68e4443de6b644",
+    "target": "the temporary loopback databases on the GitHub runner, and a read-only count of production participants",
+    "note": "No production load has run and none is proven here. The roster tool's own live database suite (pnpm test:reference-catalog-live) did not run in this CI run and was not run by this lane. The CI jobs show that the repository's general database suites still pass. The production counts show only the state before any load.",
+    "queries": [
+      {
+        "target": "CI disposable database, run 52132349438",
+        "query": "Fresh install + live suites (job 161202117185)"
+      },
+      {
+        "target": "CI disposable database, run 52132349438",
+        "query": "Upgrade from production schema + live suites (job 161202117412)"
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "query": "select sport, participant_type, count(*) from participants where sport in ('NBA','NFL','NHL','MLB') group by 1,2"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "CI disposable database, run 52132349438",
+        "table": "gated baseline suites",
+        "filter": "fresh install",
+        "count": 38,
+        "status": "pass",
+        "source": "job 161202117185 log: PASS: all 38 gated baseline suites pass on the disposable database.",
+        "note": "The repository's general suites. The roster tool's own live suite is not among them."
+      },
+      {
+        "target": "CI disposable database, run 52132349438",
+        "table": "gated baseline suites",
+        "filter": "upgrade from production schema",
+        "count": 38,
+        "status": "pass",
+        "source": "job 161202117412 log: PASS: all 38 gated baseline suites pass on the disposable database.",
+        "note": "The repository's general suites. The roster tool's own live suite is not among them."
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "table": "participants",
+        "filter": "sport = 'NBA', participant_type = 'team'",
+        "count": 30,
+        "status": "starting state only"
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "table": "participants",
+        "filter": "sport = 'NBA', participant_type = 'player'",
+        "count": 430,
+        "status": "starting state only"
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "table": "participants",
+        "filter": "sport = 'NFL', participant_type = 'team'",
+        "count": 32,
+        "status": "starting state only"
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "table": "participants",
+        "filter": "sport = 'NFL', participant_type = 'player'",
+        "count": 0,
+        "status": "starting state only"
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "table": "participants",
+        "filter": "sport = 'NHL', participant_type = 'team'",
+        "count": 32,
+        "status": "starting state only"
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "table": "participants",
+        "filter": "sport = 'NHL', participant_type = 'player'",
+        "count": 318,
+        "status": "starting state only"
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "table": "participants",
+        "filter": "sport = 'MLB', participant_type = 'team'",
+        "count": 30,
+        "status": "starting state only"
+      },
+      {
+        "target": "Production participants, read-only, taken 2026-12-27T16:00:39Z by the project coordinator, not by this lane",
+        "table": "participants",
+        "filter": "sport = 'MLB', participant_type = 'player'",
+        "count": 951,
+        "status": "starting state only"
+      }
+    ]
+  },
+  "not_proven": [
+    "a production roster load, import or undo",
+    "the roster tool against a real database: pnpm test:reference-catalog-live was not run",
+    "any SGO request or real roster size",
+    "the roster-load.yml workflow itself"
+  ],
+  "generated_at": "2026-12-27T16:01:15Z"
+}
