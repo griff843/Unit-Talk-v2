@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { createClient } from '@supabase/supabase-js';
+import { createPrivilegedClient } from './privileged-client-boundary.js';
 import { canonicalTables } from './index.js';
 import { canonicalSchema } from './schema.js';
 
@@ -2094,7 +2094,7 @@ function gatewayRepository(tables: Record<string, GatewayRow[]>) {
   };
   const repository = Object.create(DatabaseReferenceDataRepository.prototype, {
     client: {
-      value: createClient('http://gateway.test', 'test-key', {
+      value: createPrivilegedClient('http://127.0.0.1:9', 'unit-test-key', {
         auth: { persistSession: false, autoRefreshToken: false },
         global: { fetch: fetchStub },
       }),
