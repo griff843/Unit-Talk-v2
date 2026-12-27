@@ -57,7 +57,7 @@ type RecapSchedulerLogger = Pick<Console, 'error'> & Partial<Pick<Console, 'info
 
 type RecapRepositories = Pick<
   RepositoryBundle,
-  'settlements' | 'picks' | 'runs' | 'outbox' | 'receipts' | 'audit'
+  'settlements' | 'picks' | 'runs' | 'outbox' | 'receipts' | 'audit' | 'gradeResults'
 >;
 
 /**

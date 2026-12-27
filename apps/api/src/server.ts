@@ -93,6 +93,7 @@ import {
   handleMemberPerformance,
 } from './routes/member-performance.js';
 import { handleTracePickRoute } from './routes/picks.js';
+import { handleScoreDisputes } from './routes/score-disputes.js';
 import { handleParticipantMediaRoute } from './routes/participant-media.js';
 import {
   handleModelHealthAlerts,
@@ -640,6 +641,11 @@ export async function routeRequest(
       url.pathname === '/api/operator/leaderboard' ||
       url.pathname === '/api/operator/capper-recap');
 
+  // WORK-2026122611: picks a corrected score has put in doubt. Staff-only operational
+  // state, so it takes the trace GET's policy: operator only.
+  const scoreDisputesRoute =
+    method === 'GET' && url.pathname === '/api/operator/score-disputes';
+
   // WORK-2026101104: the Discord bot syncs tier roles through
   // `POST /api/member-tiers`, but ROUTE_ROLES (auth.ts, Tier C) admits only an
   // operator, and the bot key is a `submitter`, so every sync was a 403. The
@@ -654,6 +660,7 @@ export async function routeRequest(
     method === 'POST' ||
     url.pathname === '/api/discord/kill-switch' ||
     traceMatch ||
+    scoreDisputesRoute ||
     memberPicksRoute ||
     memberPerformanceRoute
   ) {
@@ -685,7 +692,7 @@ export async function routeRequest(
     // kill-switch GET requires for the same class of operational state. It
     // belongs in ROUTE_ROLES and should move there when a lane is authorized
     // to touch auth.ts.
-    const routeAuthorized = traceMatch
+    const routeAuthorized = traceMatch || scoreDisputesRoute
       ? auth.role === 'operator'
       : memberPerformanceRoute
         ? canReadMemberPerformance(auth)
@@ -744,6 +751,10 @@ export async function routeRequest(
 
   if (method === 'GET' && url.pathname === '/api/discord/kill-switch') {
     return handleKillSwitchList(request, response, runtime);
+  }
+
+  if (scoreDisputesRoute) {
+    return handleScoreDisputes(request, response, runtime);
   }
 
   if (traceMatch) {

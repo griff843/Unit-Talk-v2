@@ -680,3 +680,41 @@ test('/recap data: a missing price on a win gives no profit figure instead of an
   const { picks } = await getCapperRecap(repositories, { capper: 'Griff', limit: 10 });
   assert.equal(picks[0]?.profitLossUnits, null);
 });
+
+test('WORK-2026122611: a result the feed later contradicted is not counted until a person settles it', async () => {
+  const { repositories, pick, settlement } = await fixture();
+  const event = randomUUID();
+  Object.assign(settlement, {
+    source: 'grading',
+    payload: {
+      gradingContext: { eventId: event, marketKey: 'game_moneyline_win', actualValue: 1, gameResultId: 'gone' },
+    },
+  });
+  const read = async () => [
+    (await getMemberPerformance(repositories, options)).stats.picks,
+    (await getCapperRecap(repositories, { capper: 'Griff', limit: 10 })).picks.map((row) => row.result),
+  ];
+  const details = {
+    eventId: event,
+    changes: [{ marketKey: 'game_moneyline_win', participantId: null, stored: 1, reported: 0 }],
+  };
+  assert.deepEqual(await read(), [1, ['win']]);
+  await repositories.runs.startRun({ runType: 'results.score_changed', details });
+  assert.deepEqual(await read(), [0, []]);
+  await repositories.settlements.record({
+    pickId: pick.id,
+    status: 'settled',
+    result: 'loss',
+    source: 'operator',
+    confidence: 'confirmed',
+    evidenceRef: 'https://example.test/score',
+    settledBy: 'operator',
+    settledAt: at,
+    correctsId: settlement.id,
+    payload: {},
+  });
+  // The in-memory store stamps rows with the clock, so put the answer after the change.
+  const answer = (await repositories.settlements.listByPick(pick.id)).find((row) => row.source === 'operator')!;
+  answer.created_at = new Date(Date.now() + 1000).toISOString();
+  assert.deepEqual(await read(), [1, ['loss']]);
+});

@@ -11,6 +11,7 @@ import test, { type TestContext } from 'node:test';
 import { InMemoryEventRepository } from '@unit-talk/db';
 import { cappedEventLinks } from './fixture-capped-links.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
+import './score-dispute-cases.js';
 import { settlePickController } from './controllers/settle-pick-controller.js';
 import { processSubmission } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
