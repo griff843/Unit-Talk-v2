@@ -7,13 +7,13 @@
   "status": "blocked",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "ed4abe9fb9880600102474017214ea793e5b5aa1",
+    "verified_source_sha": "feb762a9454c4421470ebaa35ee18a7c0726e8fc",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
   "static_proof": {
     "status": "PASS",
-    "head_sha": "ed4abe9fb9880600102474017214ea793e5b5aa1",
+    "head_sha": "feb762a9454c4421470ebaa35ee18a7c0726e8fc",
     "command": "pnpm verify:static",
     "command_center": {
       "pass": 788,
@@ -21,9 +21,10 @@
       "skipped": 0,
       "todo": 0
     },
-    "focused_passed": 6
+    "focused_passed": 6,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52144075095"
   },
-  "generated_at": "2026-12-25T16:39:23.816523+00:00",
+  "generated_at": "2026-12-27T17:28:44.324Z",
   "source_sha256": {
     "apps/command-center/src/app/picks/[id]/page.tsx": "3e2775f3be71d423ded808aae2f66ba1abfaedb7a1066c5dda5a35b7947b4e6b",
     "apps/command-center/src/components/SavedOffer.tsx": "643fbbce99c95a4f6601d5238dd3f745ac1d817b1110bb69fbcd76a7d3633ced",
@@ -32,7 +33,7 @@
   },
   "runtime_proof": {
     "status": "PASS",
-    "head_sha": "ed4abe9fb9880600102474017214ea793e5b5aa1",
+    "head_sha": "feb762a9454c4421470ebaa35ee18a7c0726e8fc",
     "scope": "Synthetic server page only. No hosted data or live browser session.",
     "queries": [
       {
@@ -61,13 +62,13 @@
         0
       ],
       "sha256": {
-        "screenshot-mobile.png": "f9bff7189a1cfebc0f4641ea17d1aacf875bdf62ecd7547aa3668f74ea415503",
-        "screenshot-desktop.png": "b8094d970904bc2686d81a9965ab017f572d2018662c23ca5650980cc0903f08"
+        "screenshot-mobile.png": "ad08caca9227c814247e2f28dbe3dea72461c17ab77f83dfcd24981dcd7e0e85",
+        "screenshot-desktop.png": "67027ae82791174d57235df632ea88394ec7fd1e3a20f2a7a6d9535caf32a6c3"
       }
     }
   },
   "verify": {
     "status": "BLOCKED",
-    "detail": "Loopback refused locally. CI 51816181881 passed. Shared staging 51816509594 passed smoke and receipt audit but failed UTV2-1856 before browser proof on 6282e3216."
+    "detail": "Source CI passed. Full hosted pnpm verify and operator browser proof require a coordinated staging slot. See the PR for subsequent results."
   }
 }

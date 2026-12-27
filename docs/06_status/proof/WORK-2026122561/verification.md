@@ -6,7 +6,7 @@ Issue: WORK-2026122561
 Tier: T2
 result: blocked
 
-Source ed4abe9fb9880600102474017214ea793e5b5aa1 against ec7824431dd66e9bef4f4e83286b865e3aefb5ee. Draft [#2045](https://github.com/griff843/Unit-Talk-v2/pull/2045). Results below describe the first published head 6282e3216. Recheck the latest head in GitHub.
+Verified source feb762a9454c4421470ebaa35ee18a7c0726e8fc against main 5e2876da303c23c58158d9e807e88665feccaaec. [Draft PR #2045](https://github.com/griff843/Unit-Talk-v2/pull/2045). All four implementation and test hashes match the previously reviewed source. The refresh includes #2050 and retains the approved routing commit 6282e3216.
 
 ## ASSERTIONS:
 
@@ -22,6 +22,10 @@ Claude PM reviewed the source-only diffs in the Unit Talk project, first from ec
 
 ## EVIDENCE:
 
+[Source CI](https://github.com/griff843/Unit-Talk-v2/actions/runs/52144075095) passed static verification, Command Center tests and all four disposable database jobs. The package-scoped six tests and R-level check passed locally. The refreshed synthetic page was rendered in Chromium at both widths with network requests blocked. The earlier shared staging failure belongs to the previous base. Full staging verification is pending at proof creation. The separate [QA advisory](https://github.com/griff843/Unit-Talk-v2/actions/runs/52144074946) failed to post its comment (HTTP 403).
+
+## Prior verification and limitations
+
 ```text
 Focused test file: 6 passed, 0 failed
 Command Center suite: {'pass': 788, 'fail': 0, 'skipped': 0, 'todo': 0}
@@ -32,7 +36,7 @@ Rules matched: operator-ui
 
 Playwright rendered the synthetic server output with compiled application CSS and browser requests blocked. This covers page content without the authenticated shell or hydration. Horizontal overflow was 0 px at 390 and 1100 px. Quote content widths equaled client widths at 314 and 1024 px. See [mobile](screenshot-mobile.png) and [desktop](screenshot-desktop.png). No live data sampled.
 
-## Verification
+## Earlier commands and results
 
 - `pnpm --filter @unit-talk/command-center exec tsx --test src/lib/saved-offer.test.tsx` passed.
 - `pnpm --filter @unit-talk/command-center exec tsc --noEmit --incremental false` passed.
@@ -47,4 +51,4 @@ Playwright rendered the synthetic server output with compiled application CSS an
 ## Merge SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #2045
