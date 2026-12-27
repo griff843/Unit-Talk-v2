@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122709-nfl-game-lines",
   "branch": "claude/work-2026122709-nfl-game-lines",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "90a97115898aa60cf3cf8fa3ede8cc46d7b76096",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2062",
   "files_changed": [],
   "file_scope_lock": [
@@ -21,14 +21,22 @@
     "docs/06_status/proof/WORK-2026122709/evidence.json",
     "docs/06_status/proof/WORK-2026122709/verification.md"
   ],
-  "status": "started",
+  "status": "done",
   "started_at": "2026-12-27T14:49:42.726Z",
-  "heartbeat_at": "2026-12-27T15:00:58.976Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-27T15:43:55.828Z",
+  "closed_at": "2026-12-27T15:43:55.828Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122709-nfl-game-lines.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-27T15:43:53.692Z",
+      "verdict": "pass",
+      "merge_sha": "90a97115898aa60cf3cf8fa3ede8cc46d7b76096",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
