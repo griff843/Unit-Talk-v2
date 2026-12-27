@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2057",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "7c7596394785275078619136d397e5e354fb7c3e",
+    "verified_source_sha": "6be85d9e0d527c48a29120b76d3995c7c7decd9c",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -20,39 +20,44 @@
   },
   "source_sha256": {
     ".ops/work/WORK-2026122511.md": "ecc94bd4bff9a81f9ecf03618fb725f8fa580252334c25576f3335fa2b51748f",
-    "apps/api/src/clv-service.test.ts": "ac5cd14a2871f231715cbd714d02252f6337892d8fdc523c5f7351d9f1109cae",
-    "apps/api/src/clv-service.ts": "a3442be07c8dd324ef8d5762291defd13c7bf4fbd1d77859807fc6bfef002028",
-    "apps/api/src/grading-service.test.ts": "d125b02ef988fe70f222015282ceb7a43318bd0d9e7c3ee0b1d94c915b05030e",
-    "apps/api/src/grading-service.ts": "31d29cb311a442bcd20c0ff03a3e17b5d69a9e83419d42698c1e194c4d33283e",
-    "apps/api/src/settlement-service.ts": "748949f3cdafc8166aa101eb20fcff8da05a6583b083460e252545963902946f",
-    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts": "14a3e02c0423c378ba41e3b494af6adb880e7b23d15c4a12ce66a35d8e106989",
+    "apps/api/src/clv-service.test.ts": "03388b07f7062b507ebce7f943e404ebaba984a81beb98f8325ba0cf7d6b854d",
+    "apps/api/src/clv-service.ts": "03dd0272d07baeadb40e64ae2e48dff3f170bc0b9928adc3f421faf98d4c070e",
+    "apps/api/src/grading-service.test.ts": "fa3a60088f641af4a6bd6e656104c36734f37bb9d093699b54eef8ddbb7f6f4e",
+    "apps/api/src/grading-service.ts": "53aa4607189f5c4292b85bd5aac523cf0b7a45176454d9ab1f23af247be2ec70",
+    "apps/api/src/settlement-service.ts": "f737f64498b9175ad563b92b529109ec2e4bdf0eb797516ac20cb994365142f9",
+    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts": "4423750d4f595a97ba46bf7f1d885d1169f419257cfa1df3bc4e163dc37b459b",
     "scripts/ops/track-only/sgo-journey-proof.ts": "bf2f3fcefa3f7c51d0ca92d54e301f37c59f966e24cfeb83b2f50e3d1c52ce4a",
     "scripts/ops/track-only/sgo-journey-staging.t1-proof.test.ts": "63c30c715967aa52dae447737a7c5a0924b7c8a04f13ef9691b08e3d31ef7d13"
   },
   "static_proof": {
-    "status": "PASS_IN_PR_CI",
-    "head_sha": "7c7596394785275078619136d397e5e354fb7c3e",
-    "command": "pnpm verify",
-    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52015930104",
-    "note": "pr-static job 160828857562 and verify job 160832006281 passed.",
+    "status": "PASS_LOCAL_FOCUSED",
+    "head_sha": "6be85d9e0d527c48a29120b76d3995c7c7decd9c",
+    "command": "focused unit tests, pnpm type-check, eslint on the changed .ts files",
+    "note": "Run on the lane workstation on this commit. pnpm verify was not run locally; this PR's CI on the head that carries this proof decides it.",
     "focused_tests": [
       {
         "suite": "apps/api/src/clv-service.test.ts, grading-service.test.ts and settlement-service.test.ts",
-        "tests": 372,
-        "pass": 372,
+        "tests": 378,
+        "pass": 378,
         "fail": 0,
         "skipped": 0
       }
     ],
     "type_check": "pass",
-    "eslint": "pass"
+    "eslint": "pass",
+    "earlier_ci": {
+      "head_sha": "7c7596394785275078619136d397e5e354fb7c3e",
+      "command": "pnpm verify",
+      "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52015930104",
+      "note": "Before the provider isolation fix: pr-static job 160828857562 and verify job 160832006281 passed."
+    }
   },
   "runtime_proof": {
     "kind": "ci-ephemeral-db",
     "claimed": true,
     "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52015930104",
     "target": "the temporary loopback database on the GitHub runner; not staging or production",
-    "note": "No staging, production or provider run.",
+    "note": "These results are from 7c7596394, before the provider isolation fix. The new live test (another feed under the same key) is not in them; it runs in this PR's CI. No staging, production or provider run was made for this proof.",
     "queries": [
       {
         "target": "CI disposable database, run 52015930104",
@@ -96,7 +101,15 @@
         "status": "pass",
         "source": "job logs: 25/25 on both"
       }
-    ]
+    ],
+    "verified_sha": "7c7596394785275078619136d397e5e354fb7c3e"
   },
-  "generated_at": "2026-12-26T22:24:46Z"
+  "generated_at": "2026-12-27T13:38:51Z",
+  "provider_isolation": {
+    "fix_commit": "dfbf7739c92f753d9ec6d9925424dff29fb248b6",
+    "review": "https://github.com/griff843/Unit-Talk-v2/pull/2057#issuecomment-8120312163",
+    "unit_tests": "pass",
+    "with_clv_service_reverted": "6 of the 12 matching tests fail",
+    "live_test": "pending this PR's CI on the disposable databases"
+  }
 }
