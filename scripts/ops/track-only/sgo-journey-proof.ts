@@ -1135,7 +1135,12 @@ export interface SgoOddsJourneyReport {
   resultsWhileOff: number;
   requestsWhileOff: string[];
   grading: { attempted: number; graded: number; errors: number };
-  picks: Record<'total' | 'worsePrice' | 'movedLine' | 'moneyline' | 'wrongDate' | 'openOnlyTotal', OddsJourneyPick>;
+  picks: Record<
+    | 'total' | 'worsePrice' | 'movedLine' | 'moneyline'
+    | 'awaySpread' | 'homeSpread' | 'movedSpread'
+    | 'wrongDate' | 'openOnlyTotal',
+    OddsJourneyPick
+  >;
   aliasSource: 'database' | 'stand-in';
 }
 
@@ -1216,7 +1221,7 @@ export async function runSgoOddsJourney(input: {
   const { repositories } = input;
   const submit = async (
     game: OddsFixtureGame,
-    pick: { market: string; selection: string; line?: number; odds: number; teamId?: string; date?: string },
+    pick: { market: string; selection: string; line?: number; odds: number; teamId?: string; home?: boolean; date?: string },
   ) => {
     const result = await processSubmission(
       {
@@ -1232,7 +1237,7 @@ export async function runSgoOddsJourney(input: {
           sport: FIXTURE_LEAGUE,
           eventName: game.eventName,
           date: pick.date ?? easternDay(startMs),
-          ...(pick.teamId ? { teamId: pick.teamId, team: game.awayName } : {}),
+          ...(pick.teamId ? { teamId: pick.teamId, team: pick.home ? game.homeName : game.awayName } : {}),
         },
       },
       repositories,
@@ -1241,12 +1246,19 @@ export async function runSgoOddsJourney(input: {
   };
   const overTotal = { market: 'game_total_ou', selection: 'Over 7.5', line: 7.5 };
   const awayWin = { market: 'moneyline', selection: games.full.awayName, teamId: teams.awayId };
+  const awaySpread = { market: 'spread', selection: games.full.awayName, teamId: teams.awayId };
   const pickIds = {
     total: await submit(games.full, { ...overTotal, odds: 120 }),
     // WORK-2026121563 AC12: a worse price than the close, and a pick at a line the close is not at.
     worsePrice: await submit(games.full, { ...overTotal, odds: -130 }),
     movedLine: await submit(games.full, { market: 'game_total_ou', selection: 'Over 6.5', line: 6.5, odds: 120 }),
     moneyline: await submit(games.full, { ...awayWin, odds: 125 }),
+    // WORK-2026122511: both teams' spreads at the closing line, and one at a line it is not at.
+    awaySpread: await submit(games.full, { ...awaySpread, line: 1.5, odds: 100 }),
+    homeSpread: await submit(games.full, {
+      market: 'spread', selection: games.full.homeName, teamId: teams.homeId, home: true, line: -1.5, odds: -120,
+    }),
+    movedSpread: await submit(games.full, { ...awaySpread, line: 2.5, odds: -130 }),
     wrongDate: await submit(games.full, {
       ...awayWin,
       odds: 130,
@@ -1303,6 +1315,9 @@ export async function runSgoOddsJourney(input: {
       worsePrice: await readPick(pickIds.worsePrice),
       movedLine: await readPick(pickIds.movedLine),
       moneyline: await readPick(pickIds.moneyline),
+      awaySpread: await readPick(pickIds.awaySpread),
+      homeSpread: await readPick(pickIds.homeSpread),
+      movedSpread: await readPick(pickIds.movedSpread),
       wrongDate: await readPick(pickIds.wrongDate),
       openOnlyTotal: await readPick(pickIds.openOnlyTotal),
     },
