@@ -1,0 +1,165 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122571
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122571
+  objective: WORK-2026122571 - Test betting models offline against closing prices
+  acceptance_criteria:
+    - A model cannot see the result, the closing price, or a game that had not
+      finished at the decision time.
+    - Reports compare each model with the closing price on the same rows, with
+      ranges that resample whole games.
+    - Prices that look stored on the wrong line are left out and counted.
+    - The history probe sends at most three requests, prints counts only, and
+      keeps the key out of the address.
+    - The history download stays outside any repository, resumes without
+      repeating finished weeks, and is capped.
+    - NBA projections and short-game chances use finished games and the schedule
+      only, and the October to December 2026 test period is scored once, after
+      the model
+    - is fixed.
+    - The live recorder runs only with a confirm flag, stops at a set date,
+      request count and folder size, stops at once on a
+    - refused key, and never stores a partial look. One league failing does not
+      slow another.
+    - A recording is deleted locally only after its archived copy was read back
+      and matched.
+    - Every verdict is `UNPROVEN`.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122571 - Test betting models offline against closing prices
+
+      Tier: T3 (proposed: offline scripts and tests, no app, package, database
+      or delivery change)
+
+      Lane type: modeling
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a
+      delivery. On 2026-12-25 Adavius approved the
+
+      three-game history check and, if past games carry closing prices and
+      lines, the NBA history download to private
+
+      research storage.
+
+
+      ## Problem
+
+      Production has no trained model. The six "champion" rows in
+      `model_registry` are placeholders with a fixed
+
+      confidence of 0.7 and no validation record. Nothing in the repo compares a
+      model with the closing price on real
+
+      games while keeping later information out.
+
+
+      ## Not in scope
+
+      Provider data in git or in the production database, any change to live
+      scoring, the model registry, picks or member output.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122571.md
+
+      - scripts/model-lab/**
+
+      - package.json
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122571.md
+    title: WORK-2026122571 - Test betting models offline against closing prices
+    description: >-
+      # WORK-2026122571 - Test betting models offline against closing prices
+
+
+      Tier: T3 (proposed: offline scripts and tests, no app, package, database
+      or delivery change)
+
+      Lane type: modeling
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a deploy or a
+      delivery. On 2026-12-25 Adavius approved the
+
+      three-game history check and, if past games carry closing prices and
+      lines, the NBA history download to private
+
+      research storage.
+
+
+      ## Problem
+
+      Production has no trained model. The six "champion" rows in
+      `model_registry` are placeholders with a fixed
+
+      confidence of 0.7 and no validation record. Nothing in the repo compares a
+      model with the closing price on real
+
+      games while keeping later information out.
+
+
+      ## Acceptance Criteria
+
+      - A model cannot see the result, the closing price, or a game that had not
+      finished at the decision time.
+
+      - Reports compare each model with the closing price on the same rows, with
+      ranges that resample whole games.
+
+      - Prices that look stored on the wrong line are left out and counted.
+
+      - The history probe sends at most three requests, prints counts only, and
+      keeps the key out of the address.
+
+      - The history download stays outside any repository, resumes without
+      repeating finished weeks, and is capped.
+
+      - NBA projections and short-game chances use finished games and the
+      schedule only, and the October to December 2026 test period is scored
+      once, after the model
+        is fixed.
+      - The live recorder runs only with a confirm flag, stops at a set date,
+      request count and folder size, stops at once on a
+        refused key, and never stores a partial look. One league failing does not slow another.
+      - A recording is deleted locally only after its archived copy was read
+      back and matched.
+
+      - Every verdict is `UNPROVEN`.
+
+
+      ## Not in scope
+
+      Provider data in git or in the production database, any change to live
+      scoring, the model registry, picks or member output.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122571.md
+
+      - scripts/model-lab/**
+
+      - package.json
+    captured_at: 2026-12-25T19:09:09.591Z
+    description_sha256: c264a6d540a2e19742e940048cb5453dc94a8cfe109ffa0484ad45d94c96a4f9
+  contract_hash: 9b96091c58d179349a3dccf3460032880258cc51dcf3cf4de0dd42fb1b16f7c0
