@@ -45,6 +45,8 @@ export interface SnapshotScope {
   pages: number;
   objects: number;
   problem: string | null;
+  /** Rows that name another league or team than the one asked for. */
+  others?: number;
 }
 
 export interface ProviderSnapshot {
@@ -72,6 +74,26 @@ export const SGO_LEAGUE_BY_SPORT: Readonly<Record<string, string>> = {
   WNBA: 'WNBA',
   NCAAF: 'NCAAF',
   NCAAB: 'NCAAB',
+};
+
+/** What one league's roster read must look like before anything in it may change. */
+export interface RosterRule {
+  /** Teams in the league. Null when the number is not agreed, so unmatched teams are only listed. */
+  teams: number | null;
+  /** Players one team may list. Outside this range the read is not believed. */
+  minPlayers: number;
+  maxPlayers: number;
+}
+
+/**
+ * The minimums sit just under each league's smallest normal roster and the maximums well above an
+ * offseason one. They are ours, not SGO's: SGO does not say how many players a team should list.
+ */
+export const ROSTER_RULES: Readonly<Record<string, RosterRule>> = {
+  NBA: { teams: 30, minPlayers: 12, maxPlayers: 30 },
+  NFL: { teams: 32, minPlayers: 40, maxPlayers: 120 },
+  NHL: { teams: 32, minPlayers: 18, maxPlayers: 60 },
+  MLB: { teams: 30, minPlayers: 24, maxPlayers: 80 },
 };
 
 /** SGO team ids that differ from our id for the same team. Exact ids only, never names. */

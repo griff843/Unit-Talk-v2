@@ -16,6 +16,7 @@ import {
 } from '../../../packages/db/src/runtime-repositories.js';
 import { resolveSgoEntities } from '../../../apps/ingestor/src/entity-resolver.js';
 import { openDisposableDatabase, seedGovernedTeams } from './disposable-db.js';
+import { ANY_ROSTER } from './fixtures.js';
 import { planReferenceCatalog } from './planner.js';
 import type { ProviderPlayer, ProviderSnapshot } from './types.js';
 
@@ -68,7 +69,7 @@ test('the plan reaches the Smart Form read path, keeps ids and metadata, and rep
   await participants.updateMetadata(mover.id, { availability: { status: 'questionable' } });
 
   const baseline = readBaseline();
-  const start = planReferenceCatalog(baseline, emptySnapshot());
+  const start = planReferenceCatalog(baseline, emptySnapshot(), { rosterRules: ANY_ROSTER });
   assert.equal(start.proofFixturesExcluded, 26);
   const covered = Object.fromEntries(start.coverage.map((row) => [row.sport, [row.catalogTeams, row.catalogPlayers]]));
   assert.deepEqual(
@@ -103,7 +104,7 @@ test('the plan reaches the Smart Form read path, keeps ids and metadata, and rep
     players: provider,
   };
 
-  const plan = planReferenceCatalog(baseline, snapshot);
+  const plan = planReferenceCatalog(baseline, snapshot, { rosterRules: ANY_ROSTER });
   const kinds = (kind: string) => plan.changes.filter((change) => change.kind === kind).length;
   assert.deepEqual([kinds('new-player'), kinds('transfer'), kinds('detail-fill')], [1_760, 1, 1_495]);
   assert.deepEqual(plan.findings.staleLinks.map((entry) => entry.key), ['T_9_1_NBA']);
@@ -135,7 +136,7 @@ test('the plan reaches the Smart Form read path, keeps ids and metadata, and rep
   const idOf = new Map(after.participants.map((row) => [row.external_id, row.id]));
   assert.ok(baseline.participants.every((row) => idOf.get(row.external_id) === row.id), 'no id changed or vanished');
   assert.equal(after.participants.length, baseline.participants.length + 1_760);
-  assert.equal(planReferenceCatalog(after, snapshot).changes.length, 0, 'an identical second run changes nothing');
+  assert.equal(planReferenceCatalog(after, snapshot, { rosterRules: ANY_ROSTER }).changes.length, 0, 'an identical second run changes nothing');
   assert.equal(db.psql('SELECT (SELECT count(*) FROM public.teams) + (SELECT count(*) FROM public.players) + (SELECT count(*) FROM public.player_team_assignments)'), '0');
 });
 

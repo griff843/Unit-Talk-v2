@@ -1,6 +1,6 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { CatalogBaseline, CatalogParticipant } from './types.js';
+import type { CatalogBaseline, CatalogParticipant, RosterRule } from './types.js';
 
 /**
  * Synthetic data for the dry run's tests. Team ids are the ones our catalog really uses;
@@ -32,6 +32,11 @@ export function player(
   };
 }
 
+/** Lets a test plan a league of a few people. The real sizes have their own tests. */
+export const ANY_ROSTER: Readonly<Record<string, RosterRule>> = Object.fromEntries(
+  ['NBA', 'NFL', 'MLB', 'NHL', 'NCAAF'].map((sport) => [sport, { teams: null, minPlayers: 0, maxPlayers: Infinity }]),
+);
+
 const LEAGUES = ['NBA', 'NFL', 'MLB', 'NHL', 'WNBA', 'NCAAF', 'NCAAB', 'Soccer', 'MMA', 'Tennis'];
 
 export function baselineOf(participants: CatalogParticipant[]): CatalogBaseline {
@@ -51,14 +56,15 @@ export interface FakeSgoData {
 export interface FakeSgo {
   origin: string;
   requests: Array<{ path: string; hadKeyInUrl: boolean; keyHeader: string | undefined }>;
-  fail: (match: string, status: number, times?: number) => void;
+  /** `body` replaces the answer; by default a failure says `success: false`. */
+  fail: (match: string, status: number, times?: number, body?: unknown) => void;
   close: () => Promise<void>;
 }
 
 /** A loopback SGO with real paging. `pageSize` caps pages below the requested limit. */
 export async function startFakeSgo(data: FakeSgoData, options: { pageSize?: number; monthlyUsed?: number } = {}): Promise<FakeSgo> {
   const requests: FakeSgo['requests'] = [];
-  const failures: Array<{ match: string; status: number; times: number }> = [];
+  const failures: Array<{ match: string; status: number; times: number; body: unknown }> = [];
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fake');
     requests.push({
@@ -73,7 +79,7 @@ export async function startFakeSgo(data: FakeSgoData, options: { pageSize?: numb
     const failure = failures.find((entry) => entry.times > 0 && `${url.pathname}${url.search}`.includes(entry.match));
     if (failure) {
       failure.times -= 1;
-      return send(failure.status, { success: false });
+      return send(failure.status, failure.body);
     }
     if (url.pathname === '/v2/account/usage') {
       const window = (requestsMax: number, objectsMax: number | 'unlimited', objectsUsed = 0) => ({
@@ -110,16 +116,15 @@ export async function startFakeSgo(data: FakeSgoData, options: { pageSize?: numb
             .map(({ listedBy: _listedBy, ...entry }) => entry);
     const size = Math.min(Number(url.searchParams.get('limit') ?? 10), options.pageSize ?? 250);
     const start = Number(url.searchParams.get('cursor') ?? 0);
-    if (start > 0 && start >= rows.length) return send(404, { success: false });
     const page = rows.slice(start, start + size);
-    // Like SGO, a full last page still offers a cursor.
-    return send(200, { data: page, ...(page.length === size ? { nextCursor: String(start + size) } : {}) });
+    // Like SGO, a full last page still offers a cursor, and the page after it succeeds with no rows.
+    return send(200, { success: true, data: page, ...(page.length === size ? { nextCursor: String(start + size) } : {}) });
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
-    fail: (match, status, times = 1) => failures.push({ match, status, times }),
+    fail: (match, status, times = 1, body = { success: false }) => failures.push({ match, status, times, body }),
     close: () => new Promise((done) => server.close(() => done())),
   };
 }

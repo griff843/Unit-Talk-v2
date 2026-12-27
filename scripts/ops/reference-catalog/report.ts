@@ -2,7 +2,7 @@ import type { CatalogPlan, Finding } from './planner.js';
 
 const SECTIONS: Array<[keyof CatalogPlan['findings'], string]> = [
   ['transfers', 'Transfers (stored team differs from the provider)'],
-  ['staleLinks', 'Stale links (every roster read, player on none)'],
+  ['staleLinks', 'Stale links (every roster complete, player on none)'],
   ['missingLeagues', 'Leagues with no teams or no players'],
   ['conflicts', 'Conflicts (nothing changed)'],
   ['possibleDuplicates', 'Possible duplicates (not created)'],
@@ -44,6 +44,17 @@ export function renderReport(plan: CatalogPlan, secondRunChanges: number): strin
     ),
     '',
   ];
+  const rosters = plan.coverage.flatMap((row) => row.teams.map((entry) => ({ sport: row.sport, ...entry })));
+  if (rosters.length > 0) {
+    lines.push(
+      '## Rosters read, by team',
+      '',
+      '| Sport | Team | Read | Players listed | Rows naming another team |',
+      '|---|---|---|---:|---:|',
+      ...rosters.map((entry) => `| ${entry.sport} | ${entry.team} | ${entry.providerTeam ? (entry.read ? 'yes' : 'no') : 'no SGO team'} | ${entry.players} | ${entry.others} |`),
+      '',
+    );
+  }
   // New players are counted by team, so the public report does not republish whole rosters.
   const teams = changesByTeam(plan);
   if (teams.length > 0) {

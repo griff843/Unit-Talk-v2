@@ -5,7 +5,7 @@ import { InMemoryParticipantRepository } from '../../../packages/db/src/runtime-
 import type { ParticipantUpsertInput } from '../../../packages/db/src/repositories.js';
 import type { ParticipantRow } from '../../../packages/db/src/types.js';
 import { openDisposableDatabase, tempDir } from './disposable-db.js';
-import { baselineOf, player, team } from './fixtures.js';
+import { ANY_ROSTER, baselineOf, player, team } from './fixtures.js';
 import { importPlan, type Journal } from './importer.js';
 import { planReferenceCatalog } from './planner.js';
 import type { ProviderPlayer, ProviderSnapshot } from './types.js';
@@ -28,7 +28,7 @@ function setup(unread: string[] = []) {
   const mover = player('NBA', 'MOVER_1_NBA', 'Mover', HAWKS, { availability: { status: 'out' } });
   const baseline = baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics'), mover]);
   const participants = new InMemoryParticipantRepository(structuredClone(baseline.participants) as unknown as ParticipantRow[]);
-  const plan = planReferenceCatalog(baseline, snapshot([['MOVER_1_NBA', 'Mover', CELTICS], ['NEW_1_NBA', 'New', HAWKS]], unread));
+  const plan = planReferenceCatalog(baseline, snapshot([['MOVER_1_NBA', 'Mover', CELTICS], ['NEW_1_NBA', 'New', HAWKS]], unread), { rosterRules: ANY_ROSTER });
   const undone: Journal[] = [];
   const journalDir = tempDir('import-test');
   const run = (extra: Partial<Parameters<typeof importPlan>[0]> = {}) =>
@@ -86,7 +86,7 @@ test('a half-read league waits, and older provider data cannot undo a newer link
   assert.equal(s.plan.changes.length, 0);
   assert.match(s.plan.held[0]?.reason ?? '', /1 of 2 rosters were read, so 2 changes wait/);
   const newer = player('NBA', 'MOVER_1_NBA', 'Mover', HAWKS, { reference_catalog: { observed_at: '2026-12-24T12:30:00.000Z' } });
-  const plan = planReferenceCatalog(baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics'), newer]), snapshot([['MOVER_1_NBA', 'Mover', CELTICS]]));
+  const plan = planReferenceCatalog(baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics'), newer]), snapshot([['MOVER_1_NBA', 'Mover', CELTICS]]), { rosterRules: ANY_ROSTER });
   assert.equal(plan.changes.length, 0);
   assert.match(plan.findings.conflicts[0]?.detail ?? '', /after this provider data/);
 });
@@ -140,7 +140,7 @@ test('a resume uses the undo rows of the latest run, not of an earlier import th
   const at = (position: string) => {
     const mover = { ...stored, metadata: { ...stored.metadata, position } };
     const baseline = baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics'), mover]);
-    const plan = planReferenceCatalog(baseline, snapshot([['MOVER_1_NBA', 'Mover', CELTICS], ['NEW_1_NBA', 'New', HAWKS]]));
+    const plan = planReferenceCatalog(baseline, snapshot([['MOVER_1_NBA', 'Mover', CELTICS], ['NEW_1_NBA', 'New', HAWKS]]), { rosterRules: ANY_ROSTER });
     return { baseline, plan, expectedPlanId: plan.planId, participants: new InMemoryParticipantRepository(structuredClone(baseline.participants) as unknown as ParticipantRow[]) };
   };
   const s = setup();

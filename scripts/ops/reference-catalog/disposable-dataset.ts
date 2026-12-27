@@ -3,9 +3,9 @@ import type { FakeSgoData } from './fixtures.js';
 
 /**
  * One invented roster, as our catalog stores it before a refresh and as SGO would describe it
- * now. Same size as production's reported aggregate. Teams are real; every person is made up.
+ * now, with full-size rosters. Teams are real; every person is made up.
  */
-const COUNTS = { MLB: 951, NBA: 228, NHL: 318 } as const;
+const COUNTS = { MLB: 951, NBA: 450, NHL: 640 } as const;
 const NEW_NFL_PLAYERS = 1_760;
 const FIRST = ['Avery', 'Blake', 'Cory', 'Devin', 'Ellis', 'Frankie', 'Gray', 'Harper', 'Ira', 'Jules', 'Kit', 'Lane', 'Marlow', 'Noel', 'Oakley', 'Perry', 'Quinn', 'Reese', 'Sage', 'Tatum', 'Umber', 'Vesper', 'Wren', 'Xan', 'Yael', 'Zion', 'Arden', 'Briar', 'Cleo', 'Dale', 'Emery', 'Finley', 'Greer', 'Hollis', 'Indigo', 'Jody', 'Kendall', 'Linden', 'Merritt', 'Nico'];
 const START = ['Ash', 'Brin', 'Cald', 'Dun', 'Elder', 'Fair', 'Glen', 'Hazel', 'Iver', 'Kest', 'Lark', 'Marsh'];

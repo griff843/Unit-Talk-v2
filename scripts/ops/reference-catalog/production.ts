@@ -1,7 +1,7 @@
 import { createDatabaseClientFromConnection, type DatabaseConnectionConfig, type UnitTalkSupabaseClient } from '../../../packages/db/src/client.js';
 import { owned, type Journal, type JournalRow, type RollbackResult } from './importer.js';
-import { hashOf, type CatalogPlan } from './planner.js';
-import type { CatalogBaseline } from './types.js';
+import { hashOf, rosterProblems, type CatalogPlan } from './planner.js';
+import { ROSTER_RULES, type CatalogBaseline } from './types.js';
 
 /** The one project a production load may reach. */
 export const PRODUCTION_URL = 'https://zfzdnfwdarxucxtaojxm.supabase.co';
@@ -57,21 +57,23 @@ export async function exportProductionBaseline(client: UnitTalkSupabaseClient, n
   };
 }
 
-/** A team no provider team matched would be left without its players, and nothing else would say so. */
-const unmatchedTeams = (plan: CatalogPlan): string[] =>
-  plan.findings.catalogTeamsNotReturned
-    .filter((entry) => APPROVED_SPORTS.includes(entry.sport))
-    .map((entry) => `no SGO team matched ${entry.key}`);
+/** Checks every team again from the plan's own counts, rather than trusting its word "complete". */
+const unreadRosters = (plan: CatalogPlan): string[] =>
+  APPROVED_SPORTS.flatMap((sport) => {
+    const row = plan.coverage.find((entry) => entry.sport === sport);
+    const rule = ROSTER_RULES[sport];
+    if (!row || !rule) return [`${sport} rosters were not all read (missing)`];
+    return [
+      ...(row.read === 'complete' ? [] : [`${sport} rosters were not all read (${row.read})`]),
+      ...rosterProblems(row.teams ?? [], rule).map((problem) => `${sport}: ${problem}`),
+    ];
+  });
 
 /** Refuses a plan that is not a full read of exactly the approved leagues, or that is unexpectedly large. */
 export function checkProductionPlan(plan: CatalogPlan): void {
   const problems = [
     ...new Set(plan.changes.filter((change) => !APPROVED_SPORTS.includes(change.sport)).map((change) => `${change.sport} is not approved for production`)),
-    ...APPROVED_SPORTS.flatMap((sport) => {
-      const row = plan.coverage.find((entry) => entry.sport === sport);
-      return row?.read === 'complete' ? [] : [`${sport} rosters were not all read (${row?.read ?? 'missing'})`];
-    }),
-    ...unmatchedTeams(plan),
+    ...unreadRosters(plan),
     ...plan.held.map((entry) => `held: ${entry.reason}`),
     ...(plan.changes.length > 10_000 ? [`${plan.changes.length} changes is more than a one-time load should need`] : []),
   ];

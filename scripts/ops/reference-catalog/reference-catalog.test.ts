@@ -6,10 +6,12 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createTempWorkspace } from '../temp-workspace.js';
 import { estimateLeague, estimatePull } from './estimate.js';
-import { baselineOf, player, startFakeSgo, team, type FakeSgoData } from './fixtures.js';
-import { BULK_TRANSFER_LIMIT, planReferenceCatalog, projectPlan } from './planner.js';
+import { ANY_ROSTER, baselineOf, player, startFakeSgo, team, type FakeSgoData } from './fixtures.js';
+import { BULK_TRANSFER_LIMIT, planReferenceCatalog as planCatalog, projectPlan, type PlanOptions } from './planner.js';
+import { APPROVED_SPORTS, checkProductionPlan } from './production.js';
+import { renderReport } from './report.js';
 import { checkIsolatedEnvironment, loadSnapshot } from './sgo-reference-source.js';
-import type { ProviderPlayer, ProviderSnapshot, ProviderTeam } from './types.js';
+import { ROSTER_RULES, type CatalogBaseline, type ProviderPlayer, type ProviderSnapshot, type ProviderTeam } from './types.js';
 
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
 const REPO = fileURLToPath(new URL('../../..', import.meta.url));
@@ -42,6 +44,9 @@ function cli(args: string[], env: Record<string, string> = {}) {
 
 const HAWKS = 'ATLANTA_HAWKS_NBA';
 const CELTICS = 'BOSTON_CELTICS_NBA';
+/** The rules below are about people, so these leagues are a few players big. */
+const planReferenceCatalog = (baseline: CatalogBaseline, snapshot: ProviderSnapshot, options: PlanOptions = {}) =>
+  planCatalog(baseline, snapshot, { rosterRules: ANY_ROSTER, ...options });
 const nbaTeams = () => [team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics')];
 
 function sgoTeam(teamID: string, long: string, extra: Partial<ProviderTeam> = {}): ProviderTeam {
@@ -276,6 +281,59 @@ test('missing leagues and broken links are listed on their own', () => {
   assert.equal(plan.coverage.find((row) => row.sport === 'Tennis')?.read, 'not-mapped');
 });
 
+/** All four leagues at full size, with the smallest roster each rule accepts. Every player is new except one per league. */
+function fourLeagues() {
+  const teams = APPROVED_SPORTS.flatMap((sport) =>
+    Array.from({ length: ROSTER_RULES[sport]?.teams ?? 0 }, (_, i) => sgoTeam(`T${i}_${sport}`, `Team ${i}`)));
+  const players = teams.flatMap((entry) =>
+    Array.from({ length: ROSTER_RULES[entry.leagueID]?.minPlayers ?? 0 }, (_, i) => sgoPlayer(`P${i}_${entry.teamID}`, `Player ${i} ${entry.teamID}`, entry.teamID)));
+  const baseline = baselineOf([
+    ...teams.map((entry) => team(entry.leagueID, entry.teamID, entry.teamID)),
+    ...APPROVED_SPORTS.map((sport) => player(sport, `P0_T0_${sport}`, `Player 0 T0_${sport}`, `T0_${sport}`)),
+  ]);
+  return { baseline, teams, players };
+}
+
+test('full rosters in all four leagues may be loaded, and the report shows every team', () => {
+  const { baseline, teams, players } = fourLeagues();
+  const plan = planCatalog(baseline, snapshotOf(teams, players));
+  checkProductionPlan(plan);
+  assert.equal(plan.held.length, 0);
+  assert.equal(plan.changes.length, players.length - 4);
+  assert.equal(renderReport(plan, 0).match(/^\| \w+ \| T\d+_\w+ \| yes \| \d+ \| 0 \|$/gm)?.length, 124);
+});
+
+test('an empty, missing, thin, swollen or unread team stops its league, and nobody in it is called gone', () => {
+  const { baseline, teams, players } = fourLeagues();
+  const not = (...ids: string[]) => players.filter((entry) => !ids.includes(entry.teamID as string));
+  const inNfl = (entry: { leagueID: string | null }) => entry.leagueID === 'NFL';
+  const swollen = Array.from({ length: 90 }, (_, i) => sgoPlayer(`X${i}_T0_NFL`, `Extra ${i}`, 'T0_NFL'));
+  const cases: Array<[string, ProviderSnapshot, RegExp]> = [
+    ['every NFL team empty', snapshotOf(teams, players.filter((entry) => !inNfl(entry))), /T0_NFL lists 0 players, fewer than 40.*and 27 more/],
+    ['one NFL team empty', snapshotOf(teams, not('T0_NFL')), /T0_NFL lists 0 players/],
+    ['one player a team', snapshotOf(teams, players.filter((entry) => !inNfl(entry) || entry.playerID.startsWith('P0_'))), /T0_NFL lists 1 players/],
+    ['a team not returned', snapshotOf(teams.filter((entry) => entry.teamID !== 'T0_NFL'), not('T0_NFL')), /no SGO team matched T0_NFL/],
+    ['no team returned', { ...snapshotOf(teams.filter((entry) => !inNfl(entry)), not()), scopes: snapshotOf(teams, []).scopes }, /no SGO team matched T0_NFL/],
+    ['a team not read', snapshotOf(teams, players, ['players:T0_NFL']), /T0_NFL was not read/],
+    ['far too many players', snapshotOf(teams, [...players, ...swollen]), /T0_NFL lists 130 players, more than 120/],
+    ["another team's players", snapshotOf(teams, players.map((entry) => (entry.teamID === 'T0_NFL' ? { ...entry, teamID: 'T1_NFL' } : entry))), /T0_NFL lists 0 players/],
+  ];
+  for (const [name, snapshot, reason] of cases) {
+    const plan = planCatalog(baseline, snapshot);
+    const nfl = plan.coverage.find((row) => row.sport === 'NFL');
+    assert.deepEqual([nfl?.read, nfl?.staleLinks, nfl?.teams.length], ['partial', 0, 32], name);
+    assert.equal(plan.changes.some((change) => change.sport === 'NFL'), false, name);
+    assert.ok(plan.changes.some((change) => change.sport === 'NBA'), `${name}: other leagues still plan`);
+    assert.match(plan.held.map((entry) => entry.reason).join(), reason, name);
+    assert.throws(() => checkProductionPlan(plan), reason, name);
+    // The import looks at the teams itself, so the word "complete" and an empty held list are not enough.
+    const claimed = { ...plan, held: [], coverage: plan.coverage.map((row) => ({ ...row, read: 'complete' as const })) };
+    assert.throws(() => checkProductionPlan(claimed), /T0_NFL/, name);
+  }
+  const short = baselineOf(baseline.participants.filter((row) => row.external_id !== 'T0_NFL'));
+  assert.throws(() => checkProductionPlan(planCatalog(short, snapshotOf(teams, players))), /NFL: 31 teams, expected 32/);
+});
+
 // ── Pull, through the real command and a loopback SGO ────────────────────────
 
 test('a pull refuses fallback keys, databases, other hosts and unapproved live use', async () => {
@@ -299,10 +357,10 @@ test('a pull refuses fallback keys, databases, other hosts and unapproved live u
   assert.equal(fs.existsSync(out), false, 'a refused pull leaves nothing behind');
 });
 
-function leagueData(playersPerTeam: number): FakeSgoData {
+function leagueData(playersPerTeam: number, teamIds = [HAWKS, CELTICS]): FakeSgoData {
   return {
-    teams: [HAWKS, CELTICS].map((teamID) => ({ teamID, leagueID: 'NBA', names: { long: teamID } })),
-    players: [HAWKS, CELTICS].flatMap((teamID) =>
+    teams: teamIds.map((teamID) => ({ teamID, leagueID: 'NBA', names: { long: teamID } })),
+    players: teamIds.flatMap((teamID) =>
       Array.from({ length: playersPerTeam }, (_, i) => ({
         playerID: `${teamID}_P${i}`,
         teamID,
@@ -344,6 +402,54 @@ test('a pull pages to the end, keeps the key out of URLs, and resumes without pa
     }
   } finally {
     await sgo.close();
+  }
+});
+
+test('a 404, a refusal or an ignored filter is a failed read, and a successful empty page is a normal end', async () => {
+  const pull = async (prepare: (sgo: Awaited<ReturnType<typeof startFakeSgo>>) => void) => {
+    const sgo = await startFakeSgo(leagueData(5), { pageSize: 5 });
+    try {
+      prepare(sgo);
+      const out = path.join(tempDir(), 'pull');
+      const result = await cli(['pull', '--leagues', 'NBA', '--out', out, '--max-objects', '1000', '--origin', sgo.origin], { ...LIMITS, SGO_API_KEY: KEY });
+      const snapshot = loadSnapshot(out);
+      return { ...result, snapshot, scope: snapshot.scopes.find((entry) => entry.key === `players:${HAWKS}`), requests: sgo.requests };
+    } finally {
+      await sgo.close();
+    }
+  };
+  const normal = await pull(() => undefined);
+  assert.equal(normal.code, 0, normal.output);
+  assert.ok(normal.requests.some((entry) => entry.path.includes('cursor=5')), 'the empty last page was asked for');
+  assert.equal(normal.scope?.complete, true);
+
+  const page = `teamID=${HAWKS}&limit=100`;
+  const answer = (theirs: number, ours: number) => ({
+    success: true,
+    data: Array.from({ length: theirs + ours }, (_, i) => ({ playerID: `X_${i}_NBA`, teamID: i < theirs ? CELTICS : HAWKS, leagueID: 'NBA', names: { display: `X ${i}` } })),
+  });
+  const former = await pull((sgo) => sgo.fail(page, 200, 1, answer(1, 4)));
+  assert.equal(former.code, 0, former.output);
+  assert.deepEqual([former.scope?.complete, former.scope?.others], [true, 1]);
+  const nba = planReferenceCatalog(baselineOf(nbaTeams()), former.snapshot).coverage.find((row) => row.sport === 'NBA');
+  assert.deepEqual(nba?.teams.map((entry) => [entry.team, entry.players, entry.others]), [[HAWKS, 4, 1], [CELTICS, 6, 0]], 'a former player counts for the team they name');
+
+  const cases: Array<[string, number, unknown, RegExp]> = [
+    [`${page}&cursor=5`, 404, undefined, /players answered 404/],
+    [page, 404, undefined, /players answered 404/],
+    [page, 200, { success: false, data: [] }, /did not report success/],
+    [page, 200, { data: [] }, /did not report success/],
+    [page, 200, answer(3, 2), /ignored the filter: 3 of 5 rows are not teamID/],
+  ];
+  const teams = { success: true, data: [HAWKS, CELTICS, 'X_NFL'].map((teamID) => ({ teamID, leagueID: teamID.split('_').at(-1), names: {} })) };
+  const mixed = await pull((sgo) => sgo.fail('/v2/teams', 200, 1, teams));
+  assert.match(mixed.snapshot.scopes.find((entry) => entry.key === 'teams:NBA')?.problem ?? '', /ignored the filter: 1 of 3 rows are not leagueID/);
+
+  for (const [match, status, body, problem] of cases) {
+    const result = await pull((sgo) => sgo.fail(match, status, 1, body));
+    assert.equal(result.code, 2, result.output);
+    assert.equal(result.scope?.complete, false);
+    assert.match(result.scope?.problem ?? '', problem);
   }
 });
 
@@ -390,16 +496,17 @@ test('refused access stops at once', async () => {
 });
 
 test('the plan command writes a report and proves its own repeat run', async () => {
-  const sgo = await startFakeSgo(leagueData(3));
+  const teams = Array.from({ length: 30 }, (_, i) => `T${i}_NBA`);
+  const sgo = await startFakeSgo(leagueData(15, teams));
   try {
     const dir = tempDir();
     const out = path.join(dir, 'pull');
     await cli(['pull', '--leagues', 'NBA', '--out', out, '--max-objects', '5000', '--origin', sgo.origin], { ...LIMITS, SGO_API_KEY: KEY });
     const baseline = path.join(dir, 'baseline.json');
-    fs.writeFileSync(baseline, JSON.stringify(baselineOf(nbaTeams())));
+    fs.writeFileSync(baseline, JSON.stringify(baselineOf(teams.map((id) => team('NBA', id, id)))));
     const result = await cli(['plan', '--baseline', baseline, '--snapshot', out, '--out', path.join(dir, 'plan')]);
     assert.equal(result.code, 0, result.output);
-    assert.match(result.output, /New players: 6\n[\s\S]*identical second run: 0/);
+    assert.match(result.output, /New players: 450\n[\s\S]*identical second run: 0/);
     assert.match(fs.readFileSync(path.join(dir, 'plan', 'report.md'), 'utf8'), /Premier League \(EPL\)/);
   } finally {
     await sgo.close();

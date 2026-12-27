@@ -5,7 +5,7 @@ import YAML from 'yaml';
 import type { UnitTalkSupabaseClient } from '../../../packages/db/src/client.js';
 import { hashOf, type CatalogPlan } from './planner.js';
 import { APPROVED_SPORTS, checkProductionPlan, exportProductionBaseline, journalFromPlan, PRODUCTION_URL, productionConnection, rollbackProduction, summarizeUndo } from './production.js';
-import type { CatalogBaseline } from './types.js';
+import { ROSTER_RULES, type CatalogBaseline } from './types.js';
 
 const HOSTED = {
   GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
@@ -82,14 +82,16 @@ test('a player added while the catalog is being read hides no other player', asy
 });
 
 test('only a full read of the four approved leagues, with nothing held, may be imported', () => {
+  const teams = (sport: string) =>
+    Array.from({ length: ROSTER_RULES[sport]?.teams ?? 0 }, (_, i) => ({ team: `T${i}_${sport}`, providerTeam: `T${i}_${sport}`, read: true, players: ROSTER_RULES[sport]?.minPlayers, others: 0 }));
   const plan = (extra: Partial<CatalogPlan> = {}, read = 'complete') =>
-    ({ changes: [], held: [], findings: { catalogTeamsNotReturned: [] }, coverage: APPROVED_SPORTS.map((sport) => ({ sport, read: sport === 'NFL' ? read : 'complete' })), ...extra }) as unknown as CatalogPlan;
+    ({ changes: [], held: [], coverage: APPROVED_SPORTS.map((sport) => ({ sport, teams: teams(sport), read: sport === 'NFL' ? read : 'complete' })), ...extra }) as unknown as CatalogPlan;
   checkProductionPlan(plan());
   assert.throws(() => checkProductionPlan(plan({}, 'partial')), /NFL rosters were not all read \(partial\)/);
   assert.throws(() => checkProductionPlan(plan({ coverage: [] })), /NBA rosters were not all read \(missing\)/);
   assert.throws(() => checkProductionPlan(plan({ held: [{ transfers: [], reason: 'NBA: waits' }] })), /held: NBA: waits/);
-  const unmatched = { catalogTeamsNotReturned: [{ sport: 'NBA', key: 'UTAH_JAZZ_NBA', name: 'Jazz', detail: '' }] } as unknown as CatalogPlan['findings'];
-  assert.throws(() => checkProductionPlan(plan({ findings: unmatched })), /no SGO team matched UTAH_JAZZ_NBA/);
+  const older = APPROVED_SPORTS.map((sport) => ({ sport, read: 'complete' })) as unknown as CatalogPlan['coverage'];
+  assert.throws(() => checkProductionPlan(plan({ coverage: older })), /NHL: 0 teams, expected 32/, 'a plan without team counts proves nothing');
   assert.throws(() => checkProductionPlan(plan({ changes: [{ sport: 'WNBA' }] as unknown as CatalogPlan['changes'] })), /WNBA is not approved/);
 });
 

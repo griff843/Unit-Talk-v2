@@ -93,11 +93,19 @@ pull records a stop and sends nothing else. Correct the limits, then set
   writes SGO's id back.
 - A replaced provider id is matched through the provider's `aliases`. A name alone never links
   two people: same-name cases wait for a person. This is stricter than policy section 4.
-- A link is **stale** only if every roster in that league was read and the player is on none.
+- A link is **stale** only if that league's read is complete and the player is on no roster.
   Otherwise it is **not verified**. Stale links are listed and left alone.
 - A transfer keeps the earlier team in `metadata.reference_catalog.previous_teams`.
 - More than 10 transfers in a league are held until `--approve-transfers` names it (policy section 7).
-- A league whose rosters were not all read waits, and data older than a stored link changes nothing.
+- A league is **complete** only if each of its teams (NBA 30, NFL 32, NHL 32, MLB 30) was matched,
+  read, and lists a believable number of players (`ROSTER_RULES`). An empty, missing, thin or swollen
+  team makes the whole league wait: nothing in it changes and nobody in it is called stale. A finished
+  request proves only that SGO answered. The limits are our estimates; the first plan run shows real counts.
+- Data older than a stored link changes nothing.
+- Players count for the team they name. SGO does not say a team's answer holds only current players, so
+  rows naming another team are kept and counted in the report. If they are more than half of a team's
+  rows, or a `/teams` answer names another league at all, the filter was ignored and the read failed.
+- Paging ends at a page without a cursor or a successful page without rows. A 404 is always a failed read.
 - Proof fixtures (`metadata.proofIssue`) are kept and left out of every count.
 - Soccer, MMA and Tennis have no agreed SGO league and are reported as missing.
 
@@ -107,11 +115,12 @@ pull records a stop and sends nothing else. Correct the limits, then set
 NFL, NHL and MLB on 2026-12-25. A recurring load, or another league, needs its own approval.
 
 1. `plan` reads every roster and our catalog, writes nothing, and prints the report and plan id.
-2. A person checks the report: all four leagues `complete`, nothing held, and sensible changes. It
+2. A person checks the report: all four leagues `complete`, a sensible player count for every team,
+   nothing held, and sensible changes. It
    lists every transfer and conflict, and counts new players by team. The more-than-10 transfer hold
    is off here because of that list, so read all of it.
 3. `import` with that run's number and plan id applies exactly that plan, within 24 hours. It refuses
-   a partly read league, a held change, another league or a row that changed since. Start it soon
+   an incomplete league, a held change, another league or a row that changed since. Start it soon
    after the plan: while the collector runs, one moved player is enough to need a new plan.
 4. `undo` takes the same run number and plan id, and needs nothing from the import run. It restores
    the details that import changed and leaves any row changed since. It never deletes a player the
@@ -121,6 +130,18 @@ If an import fails, it undoes itself the same way. If that is cut off too, start
 is safe. Then run `plan` again rather than resuming. The repository is public, so the plan is kept
 encrypted with the database key, for 90 days, and account limits are masked in the log. Changing that
 key makes it unreadable. `production.ts` holds the refusals.
+
+## SGO behavior this relies on
+
+Checked 2026-12-27 against `https://sportsgameodds.com/openapi.json` (v2.0.0) and the integration manual,
+`https://sportsgameodds.com/docs/llms-full.txt`. (`https://sportsgameodds.com/llms-full.txt` is a different
+document: June 2026 league and bookmaker coverage.)
+
+- `/teams` filters by sport, league or team. `/players` filters by team, event or player, not by league.
+  The league argument of SGO's MCP tool is not a REST filter.
+- Both page with `limit` (at most 250) and `nextCursor`, and answer with `success: true`.
+- The manual asks for one retry after a 500 or 503. This tool does not retry: the read stays unfinished
+  and the same command reads it again.
 
 ## Tests
 

@@ -15,7 +15,7 @@ import type {
 } from './types.js';
 
 export const SGO_API_ORIGIN = 'https://api.sportsgameodds.com';
-/** SGO allows 250 on /teams and /players. A smaller page reserves less budget per request. */
+/** SGO allows 250 on /teams and /players (its pagination guide, read 2026-12-27). A smaller page reserves less budget per request. */
 export const REFERENCE_PAGE_LIMIT = 100;
 /** /sports and /leagues do not page, so the budget reserves this many objects up front. */
 export const UNPAGED_RESERVE = 200;
@@ -126,11 +126,17 @@ export async function pullReferenceSnapshot(options: PullOptions): Promise<Provi
     key: ScopeKey,
     endpoint: string,
     params: Record<string, string>,
-    paged: boolean,
+    /** For a paged read, what was asked for, and the share of rows that may name something else. */
+    only: { field: string; value: string; othersAllowed: number } | null,
   ): Promise<unknown[]> => {
     const file = path.join(options.outDir, `${key.replace(/[^A-Za-z0-9]+/g, '_')}.json`);
     const previous = manifest.scopes.find((scope) => scope.key === key);
-    if (previous?.complete) return JSON.parse(fs.readFileSync(file, 'utf8')) as unknown[];
+    if (previous?.complete) {
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown[];
+      // An empty answer may have been a bad moment, and asking again costs one object.
+      if (saved.length > 0) return saved;
+    }
+    const paged = only !== null;
 
     const scope: SnapshotScope = { key, complete: false, pages: 0, objects: 0, problem: null };
     manifest.scopes = [...manifest.scopes.filter((entry) => entry.key !== key), scope];
@@ -158,12 +164,6 @@ export async function pullReferenceSnapshot(options: PullOptions): Promise<Provi
           pace: {},
         });
         const response = await send(url);
-        if (response.status === 404 && cursor) {
-          // SGO's documented end of results for a cursor that points past the last row.
-          settle(1);
-          spent += 1;
-          break;
-        }
         if (response.status === 429) await budget.backOff(retryAfterMs(response.headers));
         if (response.status === 401 || response.status === 403) {
           await budget.refused(`${endpoint} ${response.status}`);
@@ -171,10 +171,13 @@ export async function pullReferenceSnapshot(options: PullOptions): Promise<Provi
         if (!response.ok) throw new Error(`${endpoint} answered ${response.status}`);
 
         const body = (await response.json()) as {
+          success?: boolean;
           data?: unknown;
           nextCursor?: string | null;
           notice?: string;
         };
+        // SGO's /teams and /players always say so; /sports and /leagues document no such field.
+        if (paged ? body.success !== true : body.success === false) throw new Error(`${endpoint} did not report success`);
         if (!Array.isArray(body.data)) throw new Error(`${endpoint} answered without a data array`);
         // Every answer costs at least one object, even an empty one.
         const cost = Math.max(1, body.data.length);
@@ -185,10 +188,17 @@ export async function pullReferenceSnapshot(options: PullOptions): Promise<Provi
         rows.push(...body.data);
         if (body.notice) throw new Error(`provider withheld rows: ${body.notice}`);
 
+        // The end is no cursor, or a successful page without rows. A 404 is an error on any page.
         cursor = paged && body.data.length > 0 ? (body.nextCursor ?? null) : null;
         if (!cursor) break;
         if (cursors.has(cursor)) throw new Error('provider repeated a page cursor');
         cursors.add(cursor);
+      }
+      if (only) {
+        scope.others = rows.filter((row) => (text(record(row)[only.field]) ?? only.value) !== only.value).length;
+        if (scope.others > rows.length * only.othersAllowed) {
+          throw new Error(`the provider ignored the filter: ${scope.others} of ${rows.length} rows are not ${only.field} ${only.value}`);
+        }
       }
       scope.complete = true;
       failuresInARow = 0;
@@ -205,16 +215,17 @@ export async function pullReferenceSnapshot(options: PullOptions): Promise<Provi
   };
 
   try {
-    await readScope('sports', 'sports', {}, false);
-    await readScope('leagues', 'leagues', {}, false);
+    await readScope('sports', 'sports', {}, null);
+    await readScope('leagues', 'leagues', {}, null);
     for (const league of options.sgoLeagues) {
-      const teams = (await readScope(`teams:${league}`, 'teams', { leagueID: league }, true))
+      const teams = (await readScope(`teams:${league}`, 'teams', { leagueID: league }, { field: 'leagueID', value: league, othersAllowed: 0 }))
         .map(readTeam)
         .filter((team): team is ProviderTeam => team !== null)
         .sort((left, right) => left.teamID.localeCompare(right.teamID));
-      // /players has no league filter in SGO's published client, so it is read team by team.
+      // SGO's REST /players filters by team, event or player only, never by league, so it is read team by team.
+      // SGO does not say it lists only current players, so a few who name another team are kept and counted.
       for (const team of teams) {
-        await readScope(`players:${team.teamID}`, 'players', { teamID: team.teamID }, true);
+        await readScope(`players:${team.teamID}`, 'players', { teamID: team.teamID }, { field: 'teamID', value: team.teamID, othersAllowed: 0.5 });
       }
       log(`${league}: ${teams.length} teams read, ${spent} objects used in this run`);
     }

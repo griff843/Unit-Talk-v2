@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import type { ParticipantUpsertInput } from '../../../packages/db/src/repositories.js';
 import {
   CATALOG_TEAM_BY_SGO_ID,
+  ROSTER_RULES,
   SGO_LEAGUE_BY_SPORT,
   type CatalogBaseline,
   type CatalogParticipant,
   type ProviderPlayer,
   type ProviderSnapshot,
   type ProviderTeam,
+  type RosterRule,
 } from './types.js';
 
 /** Policy section 7: more than this many roster changes in one league needs an operator. */
@@ -36,17 +38,32 @@ export interface Finding {
   detail: string;
 }
 
+/** One of our teams, and what the provider's roster for it held. */
+export interface TeamCoverage {
+  /** Our external id. */
+  team: string;
+  /** Null when no provider team matched. */
+  providerTeam: string | null;
+  read: boolean;
+  /** Different players whose own current team, as the provider gives it, is this one. */
+  players: number;
+  /** Rows in this team's answer that name another team. They count there, not here. */
+  others: number;
+}
+
 export interface LeagueCoverage {
   sport: string;
   leagueId: string;
   providerLeague: string | null;
+  /** Complete only when every team below was matched, read and lists a believable number of players. */
   read: 'complete' | 'partial' | 'not-read' | 'not-mapped';
+  teams: TeamCoverage[];
   catalogTeams: number;
   catalogPlayers: number;
   /** Stored team link agrees with the provider. */
   linksConfirmed: number;
   transfers: number;
-  /** Every roster in the league was read and the player is on none. */
+  /** The league's read is complete and the player is on no roster. */
   staleLinks: number;
   /** Not enough was read to judge the stored link. */
   linksUnverified: number;
@@ -87,6 +104,26 @@ export interface PlanOptions {
   approvedTeamMap?: Readonly<Record<string, string>>;
   /** Sports whose transfers may exceed BULK_TRANSFER_LIMIT. */
   approvedTransferSports?: readonly string[];
+  /** For tests with a small invented league. No command accepts it. */
+  rosterRules?: Readonly<Record<string, RosterRule>>;
+}
+
+/** For a league without an agreed size: every team that was matched must still list someone. */
+const UNSIZED_LEAGUE: RosterRule = { teams: null, minPlayers: 1, maxPlayers: Infinity };
+
+/** Why a league's rosters do not count as fully read. Finished requests alone never prove it. */
+export function rosterProblems(teams: readonly TeamCoverage[], rule: RosterRule): string[] {
+  const known = new Set(teams.map((entry) => entry.team)).size;
+  return [
+    ...(rule.teams !== null && known !== rule.teams ? [`${known} teams, expected ${rule.teams}`] : []),
+    ...teams.flatMap((entry) => {
+      if (!entry.providerTeam) return rule.teams === null ? [] : [`no SGO team matched ${entry.team}`];
+      if (!entry.read) return [`${entry.team} was not read`];
+      if (entry.players < rule.minPlayers) return [`${entry.team} lists ${entry.players} players, fewer than ${rule.minPlayers}`];
+      if (entry.players > rule.maxPlayers) return [`${entry.team} lists ${entry.players} players, more than ${rule.maxPlayers}`];
+      return [];
+    }),
+  ];
 }
 
 /**
@@ -155,6 +192,7 @@ export function planReferenceCatalog(
       leagueId: league.id,
       providerLeague,
       read: providerLeague ? 'not-read' : 'not-mapped',
+      teams: [],
       catalogTeams: catalogTeams.length,
       catalogPlayers: catalogPlayers.length,
       linksConfirmed: 0,
@@ -209,8 +247,27 @@ export function planReferenceCatalog(
     ];
     const teamToCatalog = matchTeams(providerTeams, catalogTeams, options, findings, note);
     const rostersRead = providerTeams.filter((team) => complete.has(`players:${team.teamID}`));
-    const allRostersRead = rostersRead.length === providerTeams.length;
-    row.read = allRostersRead ? 'complete' : 'partial';
+    const providerTeamOf = new Map([...teamToCatalog].map(([providerTeam, ours]) => [ours, providerTeam]));
+    // Counted by the team each player names, so a filter the provider ignored cannot fill a roster.
+    const listed = new Map<string, number>();
+    for (const player of players.values()) {
+      if (player.teamID && !contradictory.has(player.playerID)) listed.set(player.teamID, (listed.get(player.teamID) ?? 0) + 1);
+    }
+    row.teams = catalogTeams
+      .map((entry): TeamCoverage => {
+        const providerTeam = providerTeamOf.get(entry.external_id as string) ?? null;
+        return {
+          team: entry.external_id ?? entry.id,
+          providerTeam,
+          read: providerTeam !== null && complete.has(`players:${providerTeam}`),
+          players: providerTeam ? (listed.get(providerTeam) ?? 0) : 0,
+          others: snapshot.scopes.find((scope) => scope.key === `players:${providerTeam}`)?.others ?? 0,
+        };
+      })
+      .sort((a, b) => a.team.localeCompare(b.team));
+    const problems = rosterProblems(row.teams, (options.rosterRules ?? ROSTER_RULES)[sport] ?? UNSIZED_LEAGUE);
+    const fullyRead = providerTeams.length > 0 && rostersRead.length === providerTeams.length && problems.length === 0;
+    row.read = fullyRead ? 'complete' : 'partial';
 
     const providerTeamIds = new Set(providerTeams.map((team) => team.teamID));
     const leaguePlayers = [...players.values()]
@@ -319,15 +376,15 @@ export function planReferenceCatalog(
       transferChanges.push(changeFor('transfer', existing, sport, stored, metadata));
     }
     findings.transfers.push(...transferFindings);
-    if (!allRostersRead) {
-      // Half a league can hide the other side of a move, and resuming a pull is cheap.
+    if (!fullyRead) {
+      // Half a league can hide the other side of a move. Held even with no change planned, because
+      // an empty league plans none.
       const count = leagueChanges.length + transferChanges.length;
-      if (count > 0) {
-        held.push({
-          transfers: transferFindings,
-          reason: `${sport}: ${rostersRead.length} of ${providerTeams.length} rosters were read, so ${count} changes wait for the rest`,
-        });
-      }
+      const shown = problems.slice(0, 5).join('; ');
+      held.push({
+        transfers: transferFindings,
+        reason: `${sport}: ${rostersRead.length} of ${providerTeams.length} rosters were read, so ${count} changes wait${shown ? ` (${shown}${problems.length > 5 ? `; and ${problems.length - 5} more` : ''})` : ''}`,
+      });
     } else if (
       transferChanges.length > BULK_TRANSFER_LIMIT &&
       !options.approvedTransferSports?.includes(sport)
@@ -339,14 +396,14 @@ export function planReferenceCatalog(
     } else {
       leagueChanges.push(...transferChanges);
     }
-    if (allRostersRead) changes.push(...leagueChanges);
+    if (fullyRead) changes.push(...leagueChanges);
 
     const observedIds = new Set(
       [...matched.byProviderId.values()].flatMap((existing) => (existing ? [existing.id] : [])),
     );
     for (const player of catalogPlayers) {
       if (observedIds.has(player.id)) continue;
-      if (matched.heldIds.has(player.id) || !allRostersRead) {
+      if (matched.heldIds.has(player.id) || !fullyRead) {
         row.linksUnverified += 1;
         continue;
       }
