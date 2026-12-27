@@ -1,0 +1,317 @@
+From dd76e876f77a0723a80a2f1863744f5124902498 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:03:16 +0000
+Subject: [PATCH] WORK-2026122701: search the chosen team before limiting
+ player results
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014ZCCEzSVWyreZ1RcqDFzx9
+---
+ .ops/work/WORK-2026122701.md                  | 36 +++++++++++
+ apps/api/src/handlers/reference-data.ts       | 10 ++-
+ apps/api/src/server.test.ts                   |  5 +-
+ ...roof-utv2-1842-fallback-event-gate.test.ts | 61 +++++++++++++++++++
+ .../db/src/canonical-reference-schema.test.ts | 33 ++++++++++
+ packages/db/src/repositories.ts               |  3 +-
+ packages/db/src/runtime-repositories.ts       | 30 ++++++++-
+ 7 files changed, 173 insertions(+), 5 deletions(-)
+ create mode 100644 .ops/work/WORK-2026122701.md
+
+diff --git a/.ops/work/WORK-2026122701.md b/.ops/work/WORK-2026122701.md
+new file mode 100644
+index 000000000..4d7b0a286
+--- /dev/null
++++ b/.ops/work/WORK-2026122701.md
+@@ -0,0 +1,36 @@
++# WORK-2026122701 - Search the chosen team before limiting player results
++
++Tier: T1 (proposed: packages/db runtime path)
++Lane type: runtime
++Executor: claude
++
++Status: DRAFT, not admitted. Nothing here grants a lane, a merge or a deploy.
++
++## Problem
++Smart Form asks for a player of the chosen team. The API reads the first 20 name matches in the whole sport and filters by team afterwards, so a player with a common surname is reported as not found. On a disposable database with one Williams on each of the 32 NFL teams, 12 teams' player could not be found. Full rosters make this common.
++
++## Design
++`searchPlayers` takes an optional team and applies it in the query, before the limit. An unknown team, or an id that is not a participant id, finds nobody. Searches without a team are unchanged.
++
++## Acceptance Criteria
++- Every team's player is found by a surname that all 32 teams share.
++- An unknown team returns no players and never the whole sport.
++- Searches without a team send the same query as before.
++
++## Not in scope
++Which players a listed game offers, prices, stored data, or a migration.
++
++## File scope
++- .ops/work/WORK-2026122701.md
++- packages/db/src/repositories.ts
++- packages/db/src/runtime-repositories.ts
++- packages/db/src/canonical-reference-schema.test.ts
++- apps/api/src/handlers/reference-data.ts
++- apps/api/src/server.test.ts
++- apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
++
++## Verification
++Type-check, lint, the unit tests above, and the live test in the t1-proof file. It creates its own 32 teams and 224 players and removes them.
++
++## Rollback
++Revert the commit. No stored data changes.
+diff --git a/apps/api/src/handlers/reference-data.ts b/apps/api/src/handlers/reference-data.ts
+index 46fc3e7ee..9c2ab68e8 100644
+--- a/apps/api/src/handlers/reference-data.ts
++++ b/apps/api/src/handlers/reference-data.ts
+@@ -89,6 +89,8 @@ export async function handleSearchTeams(
+   }
+ }
+ 
++const TEAM_PLAYER_SEARCH_LIMIT = 200;
++
+ export async function handleSearchPlayers(
+   params: { sport?: string; q?: string; eventId?: string; teamId?: string },
+   repository: ReferenceDataRepository,
+@@ -101,7 +103,13 @@ export async function handleSearchPlayers(
+   }
+ 
+   try {
+-    let results = await repository.searchPlayers(params.sport, params.q);
++    let results = await repository.searchPlayers(
++      params.sport,
++      params.q,
++      // A whole team fits, so the event filter below never sees a cut-off page.
++      params.teamId ? TEAM_PLAYER_SEARCH_LIMIT : undefined,
++      params.teamId,
++    );
+     if (params.teamId) {
+       results = results.filter((result) => result.teamId === params.teamId);
+     }
+diff --git a/apps/api/src/server.test.ts b/apps/api/src/server.test.ts
+index 215e9177c..2de04084a 100644
+--- a/apps/api/src/server.test.ts
++++ b/apps/api/src/server.test.ts
+@@ -1225,10 +1225,12 @@ test('GET /api/reference-data/availability distinguishes populated and empty spo
+ });
+ 
+ test('GET /api/reference-data/search/players constrains results to selected team and event', async () => {
++  const searchedTeams: unknown[] = [];
+   const repositories = createInMemoryRepositoryBundle();
+   repositories.referenceData = {
+     ...repositories.referenceData,
+-    async searchPlayers() {
++    async searchPlayers(...args: unknown[]) {
++      searchedTeams.push(args[3]);
+       return [
+         { participantId: 'player-lebron', displayName: 'LeBron James', sport: 'NBA', teamId: 'team-lakers' },
+         { participantId: 'player-harden', displayName: 'James Harden', sport: 'NBA', teamId: 'team-clippers' },
+@@ -1279,6 +1281,7 @@ test('GET /api/reference-data/search/players constrains results to selected team
+     assert.deepEqual(body.data, [
+       { participantId: 'player-lebron', displayName: 'LeBron James', sport: 'NBA', teamId: 'team-lakers' },
+     ]);
++    assert.deepEqual(searchedTeams, ['team-lakers']);
+   } finally {
+     server.close();
+   }
+diff --git a/apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts b/apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
+index 7d567cbbb..7d9768735 100644
+--- a/apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
++++ b/apps/api/src/t1-proof-utv2-1842-fallback-event-gate.test.ts
+@@ -1764,3 +1764,64 @@ test(
+     assert.equal((await restQuery<{ id: string }>(`${scope}&select=id&limit=1`)).length, 0, 'fixture teams leaked');
+   },
+ );
++
++test(
++  'WORK-2026122701 live DB: a surname every team shares is found on each team',
++  { skip: skipReason },
++  async () => {
++    // A sport of this run's own, so no other proof sees these rows while they exist.
++    const sport = `WORK2701-${RUN_ID}`;
++    const scope = `participants?sport=eq.${sport}`;
++    const teams = Array.from({ length: 32 }, (_, i) => ({
++      id: randomUUID(),
++      external_id: `work2701-${RUN_ID}-team-${i}`,
++      participant_type: 'team',
++      display_name: `Club ${i}`,
++      metadata: {},
++      sport,
++      league: sport,
++    }));
++    // 224 players: more than any search returns, so only a search that applies the team first finds them all.
++    const players = Array.from({ length: 224 }, (_, i) => ({
++      id: randomUUID(),
++      external_id: `work2701-${RUN_ID}-player-${i}`,
++      participant_type: 'player',
++      display_name: `Player${i} Williams`,
++      metadata: { team_external_id: teams[i % teams.length]!.external_id },
++      sport,
++      league: sport,
++    }));
++    const search = async (teamId?: string) => {
++      const response = await handleSearchPlayers({ sport, q: 'williams', ...(teamId ? { teamId } : {}) }, repositories.referenceData);
++      assert.equal(response.status, 200, `search failed for team ${teamId}`);
++      return okData(response.body).map((player) => player.participantId).sort();
++    };
++
++    try {
++      const inserted = await fetch(`${supabaseUrl}/rest/v1/participants`, {
++        method: 'POST',
++        headers: { ...authHeaders(), Prefer: 'return=minimal' },
++        body: JSON.stringify([...teams, ...players]),
++      });
++      assert.ok(inserted.ok, `fixture insert failed: ${await inserted.text()}`);
++
++      // Control: a search without a team is cut short, so filtering it by team would lose players.
++      assert.equal((await search()).length, 20);
++
++      for (const team of teams) {
++        const rostered = players.filter((player) => player.metadata.team_external_id === team.external_id);
++        assert.deepEqual(await search(team.id), rostered.map((player) => player.id).sort());
++      }
++
++      // An unknown team finds nobody, whether or not its id is a uuid.
++      for (const unknown of [randomUUID(), 'no-such-team']) assert.deepEqual(await search(unknown), []);
++    } finally {
++      const removed = await fetch(`${supabaseUrl}/rest/v1/${scope}`, {
++        method: 'DELETE',
++        headers: { ...authHeaders(), Prefer: 'return=minimal' },
++      });
++      assert.ok(removed.ok, `fixture cleanup failed: ${await removed.text()}`);
++    }
++    assert.equal((await restQuery<{ id: string }>(`${scope}&select=id`)).length, 0, 'fixture rows leaked');
++  },
++);
+diff --git a/packages/db/src/canonical-reference-schema.test.ts b/packages/db/src/canonical-reference-schema.test.ts
+index 003451dbb..91f2fcaa8 100644
+--- a/packages/db/src/canonical-reference-schema.test.ts
++++ b/packages/db/src/canonical-reference-schema.test.ts
+@@ -234,6 +234,39 @@ test('searchPlayers scopes by sport in the query and never reads player_team_ass
+   );
+ });
+ 
++test('searchPlayers applies the chosen team in the query, before the limit', async () => {
++  const player: Array<[string, unknown[]]> = [];
++  let teamRow: { external_id: string } | null = { external_id: 'CHICAGO_BEARS_NFL' };
++  const repository = harness(() => {
++    const builder: Record<string, unknown> = {};
++    for (const method of ['select', 'eq', 'is', 'ilike', 'order', 'in']) {
++      builder[method] = (...args: unknown[]) => {
++        player.push([method, args]);
++        return builder;
++      };
++    }
++    builder.maybeSingle = async () => ({ data: teamRow, error: null });
++    builder.limit = async (...args: unknown[]) => {
++      player.push(['limit', args]);
++      return { data: [], error: null };
++    };
++    return builder;
++  }) as unknown as { searchPlayers(sport: string, query: string, limit: number, teamId?: string): Promise<unknown[]> };
++
++  await repository.searchPlayers('NFL', 'williams', 200, '00000000-0000-4000-8000-000000000001');
++  const team = player.findIndex(([method, args]) => method === 'eq' && args[0] === 'metadata->>team_external_id' && args[1] === 'CHICAGO_BEARS_NFL');
++  const limit = player.findIndex(([method]) => method === 'limit');
++  assert.ok(team !== -1 && team < limit);
++
++  // An unknown team finds nobody. It must not fall back to the whole sport.
++  player.length = 0;
++  teamRow = null;
++  for (const unknown of ['00000000-0000-4000-8000-000000000002', 'no-such-team']) {
++    assert.deepEqual(await repository.searchPlayers('NFL', 'williams', 200, unknown), []);
++  }
++  assert.equal(player.some(([method]) => method === 'limit'), false);
++});
++
+ test('searchPlayers resolves teamId through participants.external_id and reports absence honestly', async () => {
+   const teamLookupArgs: unknown[][] = [];
+   const repository = harness((table) => {
+diff --git a/packages/db/src/repositories.ts b/packages/db/src/repositories.ts
+index df4bbc9cc..36fb6ba0c 100644
+--- a/packages/db/src/repositories.ts
++++ b/packages/db/src/repositories.ts
+@@ -1314,7 +1314,8 @@ export interface ReferenceDataRepository {
+   listMatchups(sportId: string, date: string): Promise<MatchupBrowseResult[]>;
+   getEventBrowse(eventId: string): Promise<EventBrowseResult | null>;
+   searchTeams(sportId: string, query: string, limit?: number): Promise<TeamSearchResult[]>;
+-  searchPlayers(sportId: string, query: string, limit?: number): Promise<PlayerSearchResult[]>;
++  /** `teamId` is a team's `participants.id`; it is applied before `limit`. */
++  searchPlayers(sportId: string, query: string, limit?: number, teamId?: string): Promise<PlayerSearchResult[]>;
+   listEvents(sportId: string, date: string): Promise<EventSearchResult[]>;
+   searchBrowse(sportId: string, date: string, query: string, limit?: number): Promise<BrowseSearchResult[]>;
+ }
+diff --git a/packages/db/src/runtime-repositories.ts b/packages/db/src/runtime-repositories.ts
+index cd6ac6558..555ccb8df 100644
+--- a/packages/db/src/runtime-repositories.ts
++++ b/packages/db/src/runtime-repositories.ts
+@@ -2813,6 +2813,7 @@ export class InMemoryReferenceDataRepository implements ReferenceDataRepository
+     sportId: string,
+     query: string,
+     limit = 20,
++    teamId?: string,
+   ): Promise<PlayerSearchResult[]> {
+     const lowerQuery = query.toLowerCase();
+     return this.participants
+@@ -2820,6 +2821,8 @@ export class InMemoryReferenceDataRepository implements ReferenceDataRepository
+         (row) =>
+           row.participant_type === 'player' &&
+           row.sport === sportId &&
++          (teamId === undefined ||
++            this.findSeededTeamIdByExternalId(sportId, readTeamExternalId(row.metadata) ?? '') === teamId) &&
+           // UTV2-1854 PROOF_FIXTURE_EXCLUSION -- applied before `slice`, for the
+           // same reason the database path pushes it into the query: a fixture
+           // must not consume the limit and displace a real player.
+@@ -7623,6 +7626,8 @@ function deriveCatalogMarketCategories(marketTypeIds: string[]): string[] {
+   );
+ }
+ 
++const PARTICIPANT_ID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
++
+ export class DatabaseReferenceDataRepository implements ReferenceDataRepository {
+   private readonly client: UnitTalkSupabaseClient;
+ 
+@@ -8155,6 +8160,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+     sportId: string,
+     query: string,
+     limit = 20,
++    teamId?: string,
+   ): Promise<PlayerSearchResult[]> {
+     // UTV2-1672 SPORT_SCOPED_PLAYER_SEARCH_GUARD_START
+     // The property this guard exists for: a sport-scoped player search must never
+@@ -8172,11 +8178,31 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository
+     //
+     // The read also moves off the canonical `players` table, which is empty under
+     // parked provider ingestion, for the same reason as searchTeams above.
+-    const { data, error } = await this.client
++    // The team is applied in the query for the same reason as sport: filtering a limited
++    // page afterwards hides a player whose surname is common in the sport.
++    let teamExternalId: string | null = null;
++    if (teamId !== undefined) {
++      // Postgres raises an error for an id that is not a uuid; such a team has no players.
++      if (!PARTICIPANT_ID_PATTERN.test(teamId)) return [];
++      const team = await this.client
++        .from('participants')
++        .select('external_id')
++        .eq('participant_type', 'team')
++        .eq('sport', sportId)
++        .eq('id', teamId)
++        .maybeSingle();
++      if (team.error) throw new Error(`Failed to resolve the player search team: ${team.error.message}`);
++      teamExternalId = team.data?.external_id ?? null;
++      if (!teamExternalId) return [];
++    }
++
++    let search = this.client
+       .from('participants')
+       .select('id,display_name,metadata')
+       .eq('participant_type', 'player')
+-      .eq('sport', sportId)
++      .eq('sport', sportId);
++    if (teamExternalId) search = search.eq('metadata->>team_external_id', teamExternalId);
++    const { data, error } = await search
+       // UTV2-1854 PROOF_FIXTURE_EXCLUSION -- pushed down, not post-filtered, so
+       // fixtures cannot consume `limit` and push a real player out of the page.
+       .is(PROOF_FIXTURE_METADATA_PATH, null)
+-- 
+2.43.0
+
