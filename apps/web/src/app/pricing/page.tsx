@@ -75,8 +75,7 @@ export default function PricingPage() {
             <p className="ut-text-secondary">
               These are intended VIP+ capabilities. Current availability is not
               established here, and none is offered for sale through this
-              website yet. Updates on published picks belong to VIP and
-              Trial, not only VIP+.
+              website. VIP+ pricing is not published.
             </p>
           </div>
           <ul className="ut-capability-list">
@@ -99,11 +98,9 @@ export default function PricingPage() {
           </div>
           <div>
             <p className="ut-text-secondary leading-relaxed">
-              The Trial ends by itself and never charges again. VIP renews
-              monthly until you cancel, and access lasts until the end of the
-              period you paid for. There is no refund on the Trial or for part
-              of a month; billing mistakes and double charges are refunded.
-              Terms and Privacy remain drafts awaiting legal review.
+              Renewal, cancellation, refunds and repeat-trial eligibility are
+              not established on this site. Exact terms must be available before
+              purchase. Terms and Privacy remain drafts awaiting legal review.
             </p>
             <div className="ut-actions mt-6">
               <CTAButton href="/faq#billing" variant="secondary">
