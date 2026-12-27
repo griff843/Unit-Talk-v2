@@ -1,0 +1,172 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122716
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122716
+  objective: WORK-2026122716 - Load a day's games in Smart Form when they link
+    hundreds of players
+  acceptance_criteria:
+    - A day of nine NFL games with 90 players each lists every game with both
+      teams.
+    - A day that links more than 1,000 participants loses no team and no player.
+    - The browse search finds a player of any game on such a day.
+    - One game's page loads with more players than one URL can name.
+    - NBA results don't change.
+    - Any request that still fails is reported as before, never shown as "no
+      games".
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122716 - Load a day's games in Smart Form when they link hundreds
+      of players
+
+      Tier: T1 (runtime-repositories.ts is a Tier C path; read queries only, no
+      write, schema, scoring or delivery change)
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: reviewed; nothing here grants a merge or a deploy.
+
+
+      ## Problem
+
+      Since NFL prices went live on 2026-12-27, Smart Form's Browse offers fails
+      for NFL with "Failed to load participants: Bad Request", for every
+      sportsbook. `listMatchups` reads every participant of the day's games and
+      puts all their ids in one URL. NFL games link 80 to 98 players each, so
+      nine games came to 827 ids and about 32 KB, and the gateway refused it.
+      NBA had 206 ids that day and still loads, but a busier day could fail the
+      same way. The browse search reads the same way. A day that links more than
+      1,000 participants would also lose rows without an error.
+
+
+      ## Known limits
+
+      - The gateway's exact limit is not known. Id lists are kept to the
+      existing 4,000-byte budget (`URL_LIST_BUDGET`).
+
+      - The browse search reads the day's players in several parallel requests,
+      about 10 for nine NFL games.
+
+      - NFL still has no player prices.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122716.md
+
+      - packages/db/src/canonical-reference-schema.test.ts
+
+      - packages/db/src/runtime-repositories.ts
+
+
+      ## Verification
+
+      Database package tests, the API's reference-data and Smart Form validation
+      tests, type-check and lint. After a deploy: open NFL in Smart Form's
+      Browse offers on a full game day, open one game and see moneyline, spread
+      and total with a fresh time, then check NBA still lists.
+
+
+      ## Rollback
+
+      Revert the commit.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122716.md
+    title: WORK-2026122716 - Load a day's games in Smart Form when they link
+      hundreds of players
+    description: >-
+      # WORK-2026122716 - Load a day's games in Smart Form when they link
+      hundreds of players
+
+
+      Tier: T1 (runtime-repositories.ts is a Tier C path; read queries only, no
+      write, schema, scoring or delivery change)
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: reviewed; nothing here grants a merge or a deploy.
+
+
+      ## Problem
+
+      Since NFL prices went live on 2026-12-27, Smart Form's Browse offers fails
+      for NFL with "Failed to load participants: Bad Request", for every
+      sportsbook. `listMatchups` reads every participant of the day's games and
+      puts all their ids in one URL. NFL games link 80 to 98 players each, so
+      nine games came to 827 ids and about 32 KB, and the gateway refused it.
+      NBA had 206 ids that day and still loads, but a busier day could fail the
+      same way. The browse search reads the same way. A day that links more than
+      1,000 participants would also lose rows without an error.
+
+
+      ## Acceptance Criteria
+
+      - A day of nine NFL games with 90 players each lists every game with both
+      teams.
+
+      - A day that links more than 1,000 participants loses no team and no
+      player.
+
+      - The browse search finds a player of any game on such a day.
+
+      - One game's page loads with more players than one URL can name.
+
+      - NBA results don't change.
+
+      - Any request that still fails is reported as before, never shown as "no
+      games".
+
+
+      ## Known limits
+
+      - The gateway's exact limit is not known. Id lists are kept to the
+      existing 4,000-byte budget (`URL_LIST_BUDGET`).
+
+      - The browse search reads the day's players in several parallel requests,
+      about 10 for nine NFL games.
+
+      - NFL still has no player prices.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122716.md
+
+      - packages/db/src/canonical-reference-schema.test.ts
+
+      - packages/db/src/runtime-repositories.ts
+
+
+      ## Verification
+
+      Database package tests, the API's reference-data and Smart Form validation
+      tests, type-check and lint. After a deploy: open NFL in Smart Form's
+      Browse offers on a full game day, open one game and see moneyline, spread
+      and total with a fresh time, then check NBA still lists.
+
+
+      ## Rollback
+
+      Revert the commit.
+    captured_at: 2026-12-27T18:28:11.637Z
+    description_sha256: d00afde7872635d2368707ee0902f6c877aa190d23a9b2ebcf44f1c497589ec6
+  contract_hash: ebaed4a3bcf047206deb89e8814192c6fa0ae511de2ca129e7fc646e4cfd2438
