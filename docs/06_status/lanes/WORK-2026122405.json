@@ -21,9 +21,9 @@
     "docs/06_status/proof/WORK-2026122405/evidence.json",
     "docs/06_status/proof/WORK-2026122405/verification.md"
   ],
-  "status": "started",
+  "status": "parked",
   "started_at": "2026-12-27T13:36:22.342Z",
-  "heartbeat_at": "2026-12-27T15:44:23.176Z",
+  "heartbeat_at": "2026-12-28T13:56:51.611Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122405-roster-load.json",
