@@ -7,13 +7,13 @@ EVIDENCE: docs/06_status/proof/WORK-2026122405/verification.md, docs/06_status/p
 Issue: WORK-2026122405
 Tier: T1
 result: pass for the offline tests and CI named below; no real-database run of this tool
-Verified source commit: b7c3fb8aaae7c2fcba6ca22678e87c20fbdd321e
+Verified source commit: 26c9ad5af4e7f012871551a2ca97b467511e41b1
 Roster tool against a real database: NOT RUN.
 Production load: NOT RUN. Nothing here proves one.
 
 ## Summary
 
-The tool reads full rosters from SGO, compares them with `participants`, and prints one plan to review. A separate run, started by hand, applies exactly that plan. An independent review of e4d254ea9 found that a team or league with an empty answer still counted as covered ([finding](https://github.com/griff843/Unit-Talk-v2/pull/2061#issuecomment-8121501627)). Commit e48ed7bf5 corrects that. The verified commit b7c3fb8aa is that code plus merges of main, the last at c62e02b4e; the tool, its workflow and `package.json` are the same in both.
+The tool reads full rosters from SGO, compares them with `participants`, and prints one plan to review. A separate run, started by hand, applies exactly that plan. An independent review of e4d254ea9 found that a team or league with an empty answer still counted as covered ([finding](https://github.com/griff843/Unit-Talk-v2/pull/2061#issuecomment-8121501627)). Commit e48ed7bf5 corrects that. The verified commit 26c9ad5af is that code plus merges of main, the last at 79a1e9753; the tool, its workflow and `package.json` are the same in both.
 
 ## ASSERTIONS:
 
@@ -31,7 +31,7 @@ All tests named here are offline, in `scripts/ops/reference-catalog`. They use s
 
 ## EVIDENCE:
 
-### Local checks (b7c3fb8aa, no database)
+### Local checks (26c9ad5af, no database)
 
 ```text
 reference-catalog, importer and production tests   # tests 38   # pass 38   # fail 0   # skipped 0
@@ -41,7 +41,7 @@ pnpm type-check                                    rc=0
 
 They ran on the lane's workstation on 2026-12-28, after the merge of main.
 
-### Earlier PR CI on b327da7c5, before the merge of main (run 52132349438)
+### Earlier PR CI on b327da7c5, before the merges of main (run 52132349438)
 
 ```text
 pr-static (job 161202116976):                                            success, includes the three offline roster test files
@@ -75,9 +75,9 @@ This shows only the state before any load. No production load has run.
 
 ## Verification
 
-Commands run on b7c3fb8aaae7c2fcba6ca22678e87c20fbdd321e, on the lane's workstation: the three offline test files, pnpm type-check, and eslint on `scripts/ops/reference-catalog`. All passed.
+Commands run on 26c9ad5af4e7f012871551a2ca97b467511e41b1, on the lane's workstation: the three offline test files, pnpm type-check, and eslint on `scripts/ops/reference-catalog`. All passed.
 
-Command: pnpm verify, with pnpm test:db. Neither was run locally. This PR's CI decides them on the head that carries this proof. The last complete pass before the merges of main was run 52134424128, on 8f6a0c1fe1ccb9b0e30b55f9ef76eb6c2a8d949f. Run 52191151404, on the previous head 72603515a, failed; this merge brings in main's fix for the closing-price test that failed around midnight UTC.
+Command: pnpm verify, with pnpm test:db. Neither was run locally. This PR's CI decides them on the head that carries this proof. The last complete pass was run 52243808028, on the previous head 23b2e94ddf8f9934ff2f0bf02f8ef55d59c68a25.
 
 ## Runtime Verification
 

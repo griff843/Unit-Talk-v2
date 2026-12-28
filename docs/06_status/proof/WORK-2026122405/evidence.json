@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2061",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "b7c3fb8aaae7c2fcba6ca22678e87c20fbdd321e",
+    "verified_source_sha": "26c9ad5af4e7f012871551a2ca97b467511e41b1",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -45,9 +45,9 @@
   },
   "static_proof": {
     "status": "PASS_LOCAL_FOCUSED",
-    "head_sha": "b7c3fb8aaae7c2fcba6ca22678e87c20fbdd321e",
+    "head_sha": "26c9ad5af4e7f012871551a2ca97b467511e41b1",
     "command": "three offline roster test files, pnpm type-check, eslint scripts/ops/reference-catalog",
-    "note": "Run on the lane workstation at b7c3fb8aaae7c2fcba6ca22678e87c20fbdd321e, after the merge of main at c62e02b4e. pnpm verify was not run locally.",
+    "note": "Run on the lane workstation at 26c9ad5af4e7f012871551a2ca97b467511e41b1, after the merge of main at 79a1e9753. pnpm verify was not run locally.",
     "focused_tests": [
       {
         "suite": "reference-catalog.test.ts, importer.test.ts and production.test.ts under scripts/ops/reference-catalog",
@@ -169,5 +169,5 @@
     "any SGO request or real roster size",
     "the roster-load.yml workflow itself"
   ],
-  "generated_at": "2026-12-28T07:15:00Z"
+  "generated_at": "2026-12-28T08:10:00Z"
 }
