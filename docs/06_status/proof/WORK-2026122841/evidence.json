@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122841",
+  "tier": "T2",
+  "lane_type": "runtime",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2069,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2069",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "ee4d5a70ab934660159c1b57105a0dd9b4be1f08",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "generated_at": "2026-12-28T07:14:51Z",
+  "source_sha256": {
+    ".ops/work/WORK-2026122841.md": "0c49dcfdaf398ba67853aab7b6357c9ba877e2660868fabf18c5293cfd0358a5",
+    "apps/ingestor/src/odds-history-schedule.test.ts": "44dc09589dd362110db35c000f8b7d1d829de704295af520bd4d6de4764f7035",
+    "apps/ingestor/src/sgo-request-contract.test.ts": "f027c7f0c65a12a07ccb8bff33d239b0602a0b613c45380c1b1edf03c1c9eaf6",
+    "apps/ingestor/src/sgo-request-contract.ts": "f7c281af86040fb42947996447f3be5005473ed6711917654eea321ad64d52cb"
+  },
+  "static_proof": {
+    "command": "pnpm type-check; pnpm lint; pnpm test (workstation)",
+    "head_sha": "ee4d5a70ab934660159c1b57105a0dd9b4be1f08",
+    "result": "PASS",
+    "tests": {
+      "tests": 9801,
+      "pass": 9781,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "summary": "A live NHL fetch asks for and stores only the full-game moneyline, puck line and total. Other leagues and historical fetches are unchanged."
+}
