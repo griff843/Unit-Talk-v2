@@ -151,8 +151,11 @@ function everyMarketReply(league: string) {
   };
 }
 
-async function collect(league: string) {
-  const repositories = createInMemoryIngestorRepositoryBundle();
+async function collect(
+  league: string,
+  reply: unknown = everyMarketReply(league),
+  repositories = createInMemoryIngestorRepositoryBundle(),
+) {
   const urls: URL[] = [];
   const raw: unknown[] = [];
   const insertRaw = repositories.rawPayloads.insert.bind(repositories.rawPayloads);
@@ -165,7 +168,7 @@ async function collect(league: string) {
     skipResults: true,
     fetchImpl: async (input) => {
       urls.push(new URL(String(input)));
-      return new Response(JSON.stringify(everyMarketReply(league)), {
+      return new Response(JSON.stringify(reply), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
@@ -191,7 +194,7 @@ test('a live NFL request asks for both sides of the three game lines and nothing
 test('historical NFL and every other league keep the full request', () => {
   const historical = buildSgoOddsRequestUrl({ apiKey: 'k', league: 'NFL', snapshotAt: NFL_POLL_AT, historical: true });
   assert.equal(historical.searchParams.get('oddID'), null);
-  for (const league of ['NBA', 'MLB', 'NHL']) {
+  for (const league of ['NBA', 'MLB']) {
     const url = buildSgoOddsRequestUrl({ apiKey: 'k', league, snapshotAt: NFL_POLL_AT });
     assert.equal(url.searchParams.get('oddID'), null, league);
   }
@@ -220,4 +223,88 @@ test('NBA still stores the player prop, the half and a small reply whole', async
   assert.ok(rows.some((row) => row.provider_participant_id === 'SOME_PLAYER_1_NBA'));
   assert.ok(rows.some((row) => row.provider_market_key === 'points-all-1h-ou'));
   assert.deepEqual(saved, [[everyMarketReply('NBA')], [everyMarketReply('NBA')]]);
+});
+
+// ── WORK-2026122841: NHL collects only the full-game moneyline, spread (puck line) and total ──
+
+/** An NHL game as SGO sends it: a goals prop shares the game total's key, and regulation and period bets sit beside it. */
+function nhlReply() {
+  const scorer = 'DYLAN_GUENTHER_1_NHL';
+  return {
+    data: [
+      {
+        eventID: 'evt-nhl-utah',
+        leagueID: 'NHL',
+        status: { oddsAvailable: true, startsAt: '2026-12-27T18:00:00.000Z' },
+        teams: {
+          home: { teamID: 'UTAH_HOCKEY_CLUB_NHL', names: { long: 'Utah Mammoth' } },
+          away: { teamID: 'VEGAS_GOLDEN_KNIGHTS_NHL', names: { long: 'Vegas Golden Knights' } },
+        },
+        players: { [scorer]: { playerID: scorer, teamID: 'UTAH_HOCKEY_CLUB_NHL', name: 'Dylan Guenther' } },
+        odds: {
+          ...odd('points-home-game-ml-home', {}),
+          ...odd('points-away-game-ml-away', {}),
+          ...odd('points-home-game-sp-home', { spread: '-1.5' }),
+          ...odd('points-away-game-sp-away', { spread: '1.5' }),
+          ...odd('points-all-game-ou-over', { overUnder: '6.5' }),
+          ...odd('points-all-game-ou-under', { overUnder: '6.5' }),
+          ...odd('points-home-reg-ml-home', {}),
+          ...odd('points-away-reg-ml-away', {}),
+          ...odd('points-all-1p-ou-over', { overUnder: '1.5' }),
+          ...odd('points-all-1p-ou-under', { overUnder: '1.5' }),
+          ...odd(`points-${scorer}-game-ou-over`, { overUnder: '0.5' }, scorer),
+          ...odd(`points-${scorer}-game-ou-under`, { overUnder: '0.5' }, scorer),
+          ...odd(`shots_onGoal-${scorer}-game-ou-over`, { overUnder: '2.5' }, scorer),
+          ...odd(`shots_onGoal-${scorer}-game-ou-under`, { overUnder: '2.5' }, scorer),
+        },
+      },
+    ],
+  };
+}
+
+test('a live NHL request asks for both sides of the three game lines, and a historical one for every market', () => {
+  const base = { apiKey: 'k', league: 'NHL', snapshotAt: NFL_POLL_AT };
+  for (const pinnacleOnly of [false, true]) {
+    const url = buildSgoOddsRequestUrl({ ...base, pinnacleOnly });
+    assert.deepEqual(url.searchParams.get('oddID')?.split(','), GAME_LINE_ODD_IDS);
+    assert.equal(url.searchParams.get('bookmakerID'), pinnacleOnly ? 'pinnacle' : null);
+  }
+  assert.equal(buildSgoOddsRequestUrl({ ...base, historical: true }).searchParams.get('oddID'), null);
+});
+
+test('NHL stores only the moneyline, puck line and game total even if the reply carries more', async () => {
+  const { rows, saved, odds } = await collect('NHL', nhlReply());
+  assert.equal(odds.length, 1);
+  // Each market is stored once per book and once as SGO's own price.
+  assert.deepEqual(
+    [...new Set(rows.map((row) => `${row.provider_market_key} ${row.line} ${row.provider_participant_id}`))].sort(),
+    ['points-all-game-ml null null', 'points-all-game-ou 6.5 null', 'points-all-game-sp -1.5 null'],
+  );
+  assert.deepEqual(saved.map((copy) => (copy as { reason?: string }).reason), [
+    'payload_too_large',
+    'payload_too_large',
+  ]);
+});
+
+test('an NHL game links both teams by the feed id, though our catalog still says Utah Hockey Club', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  for (const [externalId, displayName] of [
+    ['UTAH_HOCKEY_CLUB_NHL', 'Utah Hockey Club'],
+    ['VEGAS_GOLDEN_KNIGHTS_NHL', 'Golden Knights'],
+  ] as const) {
+    await repositories.participants.upsertByExternalId({
+      externalId, displayName, participantType: 'team', sport: 'NHL', league: 'NHL', metadata: {},
+    });
+  }
+  await collect('NHL', nhlReply(), repositories);
+
+  const event = await repositories.events.findByExternalId('evt-nhl-utah');
+  assert.ok(event);
+  const linked = await repositories.eventParticipants.listByEvent(event.id);
+  const teams = await repositories.participants.listByType('team', 'NHL');
+  const linkedTeams = linked.flatMap((link) => {
+    const team = teams.find((row) => row.id === link.participant_id);
+    return team ? [`${link.role} ${team.external_id}`] : [];
+  });
+  assert.deepEqual(linkedTeams.sort(), ['away VEGAS_GOLDEN_KNIGHTS_NHL', 'home UTAH_HOCKEY_CLUB_NHL']);
 });
