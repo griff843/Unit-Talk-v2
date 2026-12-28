@@ -13,5 +13,5 @@ No migration, setting, deployment or delivery change.
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 7161791535b0c16afd5da089545b15a8832217cc
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2069
