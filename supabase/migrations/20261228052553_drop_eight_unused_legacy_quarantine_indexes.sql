@@ -9,6 +9,7 @@
 -- What ran in production also refused if an index was unique, or used since December 7. Those checks
 -- were for that one run. They would fail on a database that has used an index, so they aren't here.
 -- md5 of the recorded statement: ad8c90666e10fc0ac5ab55858018a072.
+-- NO-PRECONDITION-REQUIRED: it creates nothing, so no existing object could be overwritten. Each drop is `if exists`.
 set lock_timeout = '3s';
 -- lint-override: drop-index
 drop index if exists public.idx_provider_offers_closing_snapshot_id_desc;
