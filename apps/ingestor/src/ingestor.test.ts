@@ -3390,6 +3390,53 @@ test('ingestLeague extracts scored markets from finalized event odds', async () 
   assert.equal(pointsRow.actual_value, 28);
 });
 
+test('WORK-2026122713: a live results reply is saved as a summary and still stores its scores', async () => {
+  const finalGame = {
+    eventID: 'evt-final',
+    leagueID: 'NBA',
+    teams: {
+      home: { teamID: 'NEW_YORK_KNICKS_NBA', names: { long: 'New York Knicks' } },
+      away: { teamID: 'BOSTON_CELTICS_NBA', names: { long: 'Boston Celtics' } },
+    },
+    status: {
+      startsAt: '2026-03-24T23:30:00.000Z',
+      started: true,
+      completed: true,
+      finalized: true,
+      oddsAvailable: false,
+    },
+    odds: {
+      'points-all-game-ou-over': { scoringSupported: true, score: 215, odds: -110 },
+    },
+  };
+  const collect = async (historical: boolean) => {
+    const repositories = await createBundleWithFeedTeams();
+    const saved: unknown[] = [];
+    const insert = repositories.rawPayloads.insert.bind(repositories.rawPayloads);
+    repositories.rawPayloads.insert = async (row) => {
+      if (row.kind === 'results') saved.push(row.payload);
+      return insert(row);
+    };
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-25T12:00:00.000Z',
+      historical,
+      fetchImpl: async () => Response.json({ data: [finalGame] }),
+    });
+    const event = await repositories.events.findByExternalId('evt-final');
+    return { saved, scores: event ? await repositories.gradeResults.listByEvent(event.id) : [] };
+  };
+
+  const live = await collect(false);
+  assert.deepEqual(
+    live.saved.map((payload) => (payload as { reason?: string }).reason),
+    ['payload_too_large'],
+  );
+  assert.ok(live.scores.some((row) => row.market_key === 'game_total_ou' && row.actual_value === 215));
+
+  const backfill = await collect(true);
+  assert.deepEqual(backfill.saved, [[{ data: [finalGame] }]]);
+});
+
 test('results-resolver canonical alias maps include expanded player props and game lines', () => {
   const expectedPlayerAliases = {
     // NBA / NCAAB — simple stats (verified against live SGO feed)
