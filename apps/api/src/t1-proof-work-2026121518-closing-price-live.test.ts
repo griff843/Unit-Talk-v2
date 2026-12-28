@@ -521,8 +521,8 @@ const HOUR = 60 * MIN;
 const DAY_MS = 24 * HOUR;
 const isoAt = (ms: number) => new Date(ms).toISOString();
 const clockAt = (ms: number) => () => new Date(ms);
-/** UTC midnight, `days` from today. */
-const midnightIn = (days: number) => new Date().setUTCHours(0, 0, 0, 0) + days * DAY_MS;
+/** UTC midnight, `days` from the day this file started, so a run that crosses midnight keeps its days. */
+const midnightIn = (days: number) => midnight + days * DAY_MS;
 
 type Connected = Awaited<ReturnType<typeof connect>>;
 type DayRecord = Parameters<ClosingPriceRepository['writeDay']>[0];
