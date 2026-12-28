@@ -7,7 +7,7 @@ EVIDENCE: docs/06_status/proof/WORK-2026122720/verification.md, docs/06_status/p
 Issue: WORK-2026122720
 Tier: T1
 result: pass for the local checks named below
-Verified source commit: 596702825ea00a022ce1257de377439f1b4e5f37
+Verified source commit: d54ca34dd5f577c71b2048b14c19127da152aedf
 Database: NOT TOUCHED by this change or by these checks.
 Scheduled run of the report: NOT RUN. It can start only once the workflow is on main.
 
@@ -26,13 +26,13 @@ This adds the new merge approval rules and a daily report that compares them wit
 
 ## EVIDENCE:
 
-### Local checks on 596702825
+### Local checks on d54ca34dd
 
 ```text
 pnpm type-check                               exit 0
 pnpm lint                                     exit 0
 pnpm test                                     exit 0
-  all groups          # tests 9823  # pass 9803  # fail 0
+  all groups          # tests 9824  # pass 9804  # fail 0
 scripts/ops/merge-gate-verdict.test.ts        # tests 67  # pass 67  # fail 0
 ```
 
@@ -46,7 +46,7 @@ git grep -lE "merge-approval|owner-reserved-paths|approval-shadow" HEAD
 
 ### Deliberate breaks
 
-Each was made alone in a scratch copy with the same code (5279228fc), then undone.
+Each was made alone in a scratch copy with the same code (5279228fc) on 2026-12-27, then undone.
 
 ```text
 accept a review of another head                          # pass 66  # fail 1
@@ -56,17 +56,17 @@ ignore a later refusal by the owner                      # pass 66  # fail 1
 
 ### The report, run by hand
 
-`node scripts/ops/approval-shadow.mjs 60 --json`, read-only, on 596702825, 2026-12-27T23:52Z: all open PRs and the last 60 merged.
+`node scripts/ops/approval-shadow.mjs 60 --json`, read-only, on d54ca34dd, 2026-12-28T07:02Z: all open PRs and the last 60 merged.
 
 ```text
-PRs read                                                 100
-skipped, no tier label or work id                         27
-judged                                                    73
+PRs read                                                  99
+skipped, no tier label or work id                         25
+judged                                                    74
 refused by the live gate, allowed by the new rules         0
-allowed by the live gate, refused by the new rules        33
+allowed by the live gate, refused by the new rules        34
 ```
 
-The 33 were merged or opened under today's rules, which never asked for a separate review. Most lack one, or touch a path that would need the owner. That is the intended difference, and whether it is acceptable is the owner's decision at the switch.
+The 34 were merged or opened under today's rules, which never asked for a separate review. Most lack one, or touch a path that would need the owner. That is the intended difference, and whether it is acceptable is the owner's decision at the switch.
 
 ## Verification
 

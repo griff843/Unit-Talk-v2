@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2066",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "596702825ea00a022ce1257de377439f1b4e5f37",
+    "verified_source_sha": "d54ca34dd5f577c71b2048b14c19127da152aedf",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -34,12 +34,12 @@
     "status": "pass",
     "command": "pnpm test",
     "conclusion": "success",
-    "verified_source_sha": "596702825ea00a022ce1257de377439f1b4e5f37",
-    "head_sha": "596702825ea00a022ce1257de377439f1b4e5f37",
+    "verified_source_sha": "d54ca34dd5f577c71b2048b14c19127da152aedf",
+    "head_sha": "d54ca34dd5f577c71b2048b14c19127da152aedf",
     "full_suite": {
       "command": "pnpm test",
-      "tests": 9823,
-      "pass": 9803,
+      "tests": 9824,
+      "pass": 9804,
       "fail": 0
     },
     "focused_tests": {
@@ -56,12 +56,12 @@
   },
   "shadow_report": {
     "command": "node scripts/ops/approval-shadow.mjs 60 --json",
-    "ran_at": "2026-12-27T23:52Z",
-    "read": 100,
-    "skipped": 27,
-    "judged": 73,
+    "ran_at": "2026-12-28T07:02Z",
+    "read": 99,
+    "skipped": 25,
+    "judged": 74,
     "newly_allowed": 0,
-    "newly_refused": 33
+    "newly_refused": 34
   },
   "runtime_proof": {
     "claimed": false,
@@ -71,5 +71,5 @@
     "the report as a scheduled workflow",
     "any gate or wrapper using the new rules"
   ],
-  "generated_at": "2026-12-27T23:58:00Z"
+  "generated_at": "2026-12-28T07:20:00Z"
 }
