@@ -278,8 +278,8 @@ jobs:
                 const { errors } = resolveSgoUsagePolicy(env);
                 const problems: string[] = [...errors, ...resolveStorageLimits(env).errors];
                 const leagues = text("UNIT_TALK_INGESTOR_LEAGUES").split(",").map((league) => league.trim());
-                if (leagues.some((league) => !["NBA", "NFL", "MLB", "NHL", "NCAAF", "NCAAB"].includes(league))) {
-                  problems.push("UNIT_TALK_INGESTOR_LEAGUES must be a comma-separated list of NBA, NFL, MLB, NHL, NCAAF, NCAAB");
+                if (leagues.some((league) => !["NBA", "NFL", "MLB", "NHL"].includes(league))) {
+                  problems.push("UNIT_TALK_INGESTOR_LEAGUES must be a comma-separated list of NBA, NFL, MLB, NHL");
                 }
                 if (new Set(leagues).size !== leagues.length) {
                   problems.push("UNIT_TALK_INGESTOR_LEAGUES must not repeat a league");

@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import test, { after } from 'node:test';
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
+// Runs the college tests with this suite, which `pnpm test` already names. (WORK-2026122802)
+import './college-leagues.test.js';
 import { ingestLeague } from './ingest-league.js';
 import {
   buildSgoOddsRequestUrl,
