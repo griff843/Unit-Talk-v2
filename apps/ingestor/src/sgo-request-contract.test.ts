@@ -286,7 +286,8 @@ test('NHL stores only the moneyline, puck line and game total even if the reply 
   ]);
 });
 
-test('an NHL game links both teams by the feed id, though our catalog still says Utah Hockey Club', async () => {
+/** Our catalog as production has it: SGO's team ids, with older names. */
+async function withNhlTeams() {
   const repositories = createInMemoryIngestorRepositoryBundle();
   for (const [externalId, displayName] of [
     ['UTAH_HOCKEY_CLUB_NHL', 'Utah Hockey Club'],
@@ -296,6 +297,11 @@ test('an NHL game links both teams by the feed id, though our catalog still says
       externalId, displayName, participantType: 'team', sport: 'NHL', league: 'NHL', metadata: {},
     });
   }
+  return repositories;
+}
+
+test('an NHL game links both teams by the feed id, though our catalog still says Utah Hockey Club', async () => {
+  const repositories = await withNhlTeams();
   await collect('NHL', nhlReply(), repositories);
 
   const event = await repositories.events.findByExternalId('evt-nhl-utah');
@@ -307,4 +313,79 @@ test('an NHL game links both teams by the feed id, though our catalog still says
     return team ? [`${link.role} ${team.external_id}`] : [];
   });
   assert.deepEqual(linkedTeams.sort(), ['away VEGAS_GOLDEN_KNIGHTS_NHL', 'home UTAH_HOCKEY_CLUB_NHL']);
+});
+
+/**
+ * The same game on two polls. SGO's live request returns only games with open odds, so once the
+ * game is final it is in the results reply alone. An NHL result needs the regulation score.
+ */
+const NHL_PUCK_DROP = '2026-12-29T00:30:00.000Z';
+
+function nhlGameAt(state: 'scheduled' | 'final') {
+  const [game] = nhlReply().data;
+  assert.ok(game);
+  const final = state === 'final';
+  const scores: Record<string, number> = {
+    'points-home-game-ml-home': 4, 'points-away-game-ml-away': 2,
+    'points-home-game-sp-home': 4, 'points-away-game-sp-away': 2,
+    'points-all-game-ou-over': 6, 'points-all-game-ou-under': 6,
+  };
+  return {
+    ...game,
+    status: {
+      startsAt: NHL_PUCK_DROP, started: final, ended: final, completed: final, finalized: final,
+      live: false, delayed: false, cancelled: false, oddsAvailable: !final,
+    },
+    ...(final
+      ? {
+          results: { game: { home: { points: 4 }, away: { points: 2 } }, reg: { home: { points: 4 }, away: { points: 2 } } },
+          odds: Object.fromEntries(Object.entries(scores).map(([oddID, score]) => [oddID, { oddID, scoringSupported: true, score }])),
+        }
+      : {}),
+  };
+}
+
+test('an NHL game goes from three priced markets on its Eastern date to a final that adds no prices', async () => {
+  const repositories = await withNhlTeams();
+  const poll = (snapshotAt: string, state: 'scheduled' | 'final') =>
+    ingestLeague('NHL', 'test-key', repositories, {
+      snapshotAt,
+      sleep: async () => undefined,
+      logger: { warn() {}, info() {} },
+      fetchImpl: async (input) => {
+        const wantsFinal = new URL(String(input)).searchParams.get('finalized') === 'true';
+        const data = wantsFinal === (state === 'final') ? [nhlGameAt(state)] : [];
+        return new Response(JSON.stringify({ data }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    });
+  const offers = async () => (await repositories.providerOffers.listAll()).filter((row) => row.provider_event_id === 'evt-nhl-utah');
+  const stored = async () => {
+    const event = await repositories.events.findByExternalId('evt-nhl-utah');
+    assert.ok(event);
+    return event;
+  };
+
+  await poll('2026-12-28T20:00:00.000Z', 'scheduled');
+  const before = await stored();
+  assert.equal(before.status, 'scheduled');
+  assert.equal((before.metadata as { starts_at?: string }).starts_at, NHL_PUCK_DROP, 'the start time stays in UTC');
+  assert.equal(before.event_date, '2026-12-28', 'half past midnight UTC is still the evening before in New York');
+  const priced = await offers();
+  assert.deepEqual(
+    [...new Set(priced.map((row) => `${row.provider_market_key} ${row.line} ${row.over_odds} ${row.under_odds}`))].sort(),
+    ['points-all-game-ml null -110 -110', 'points-all-game-ou 6.5 -110 -110', 'points-all-game-sp -1.5 -110 -110'],
+  );
+  assert.deepEqual(await repositories.gradeResults.listByEvent(before.id), []);
+
+  await poll('2026-12-29T04:00:00.000Z', 'final');
+  const after = await stored();
+  assert.equal(after.id, before.id);
+  assert.equal(after.status, 'completed');
+  assert.equal(after.event_date, '2026-12-28');
+  assert.deepEqual(await offers(), priced, 'the final adds no price and refreshes none');
+  const results = await repositories.gradeResults.listByEvent(after.id);
+  assert.deepEqual(
+    results.filter((row) => row.market_key.startsWith('game_')).map((row) => `${row.market_key} ${Number(row.actual_value)}`).sort(),
+    ['game_moneyline_win 0', 'game_moneyline_win 1', 'game_spread_margin -2', 'game_spread_margin 2', 'game_total_ou 6'],
+  );
 });
