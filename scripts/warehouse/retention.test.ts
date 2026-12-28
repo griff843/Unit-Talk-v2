@@ -109,12 +109,14 @@ test('the bounded removal path excludes quarantine and operational truth', () =>
   );
 });
 
-test('a removal run refuses a bad range, a repeated day and a missing database stop', async () => {
+test('a removal run refuses a bad range, a repeated day and a missing database stop', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retention-run-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   assert.deepEqual(daysBetween('2026-04-29', '2026-05-01'), ['2026-04-29', '2026-04-30', '2026-05-01']);
   assert.throws(() => daysBetween('2026-05-02', '2026-05-01'), /1 to 62 days/);
   assert.throws(() => daysBetween('2026-05-01', '2026-07-02'), /1 to 62 days/);
   const run = {
-    store: new LocalObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'retention-run-')), 'warehouse-archive'),
+    store: new LocalObjectStore(root, 'warehouse-archive'),
     dsn: 'postgres://planner',
     source: 'provider_offer_history' as const,
     requestedBy: 'test',
