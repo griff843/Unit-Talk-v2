@@ -51,6 +51,9 @@ import { applyVerification, decidePrune, verifyArchive } from './verify-archive.
  */
 
 export const CONVEYOR_HEARTBEAT_KEY = 'manifests/_conveyor/heartbeat.json';
+/** How far back the scheduled run looks for days it missed, and the most it may look. */
+export const DEFAULT_CATCH_UP_DAYS = 45;
+export const MAX_CATCH_UP_DAYS = 62;
 export const CONVEYOR_EVENT = 'warehouse.conveyor';
 
 export interface RetentionPolicyEntry {
@@ -111,6 +114,13 @@ export function resolveSeason(entry: Pick<RetentionPolicyEntry, 'season'>, date:
 }
 
 /**
+ * Days of detailed prices kept in Postgres. 45 days of prices don't fit under the ingestor's 45 GB
+ * stop (WAREHOUSE_ARCHIVE_CONTRACT.md §10). To change it, change this and `hot_days` in
+ * `warehouse_retention_source_config`; a test holds the two together.
+ */
+export const PRICE_HOT_DAYS = 14;
+
+/**
  * The policy the scheduled conveyor runs when no `--policy` file is given.
  *
  * Retention days come from `docs/02_architecture/HISTORICAL_MARKET_DATA_WAREHOUSE.md` §4.
@@ -128,7 +138,7 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicyEntry[] = [
     relation: 'public.provider_offer_history',
     domain: 'markets',
     windowColumn: 'snapshot_at',
-    hotRetentionDays: 45,
+    hotRetentionDays: PRICE_HOT_DAYS,
     sportColumn: null,
     sports: ['all'],
     orderBy: ['snapshot_at', 'id'],
@@ -150,11 +160,10 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicyEntry[] = [
     target: { kind: 'raw', provider: 'raw_payloads' },
   },
   {
-    // §4 names no figure for odds snapshots; they take offer history's 45 days,
-    // the conservative choice for line history an operator might still read.
+    // §4 names no figure for odds snapshots; they take offer history's window.
     relation: 'public.odds_snapshots',
     windowColumn: 'snapshot_at',
-    hotRetentionDays: 45,
+    hotRetentionDays: PRICE_HOT_DAYS,
     sportColumn: null,
     sports: ['all'],
     orderBy: ['snapshot_at', 'id'],
@@ -202,10 +211,10 @@ function addDays(dateIso: string, days: number): string {
 /**
  * Plan the windows a run should process.
  *
- * The window chosen is the single day that has just fallen out of hot
- * retention: `today - hotRetentionDays - 1`. One day per source per run, so the
- * conveyor's rate is fixed and a backlog is visible as a backlog rather than
- * absorbed into one enormous export.
+ * The newest window is the day that has just fallen out of hot retention:
+ * `today - hotRetentionDays - 1`. `catchUpDays` adds that many days before it,
+ * oldest first, so a day a dead or failed run missed is archived by the next
+ * run that works. A day already archived costs one manifest read.
  *
  * Pure. The tests drive it with a fixed `today`, because a scheduler whose
  * behaviour you can only observe by waiting a day is a scheduler nobody checks.
@@ -222,7 +231,13 @@ export function planConveyorRun(input: {
   today: string;
   /** Explicit override for a backfill of one specific day. */
   windowDate?: string;
+  /** Earlier days to check again. Ignored with `windowDate`. */
+  catchUpDays?: number;
 }): ConveyorPlan {
+  const catchUpDays = input.catchUpDays ?? 0;
+  if (!Number.isInteger(catchUpDays) || catchUpDays < 0 || catchUpDays > MAX_CATCH_UP_DAYS) {
+    throw new Error(`catchUpDays must be a whole number from 0 to ${MAX_CATCH_UP_DAYS}; received ${catchUpDays}`);
+  }
   const today = requireIsoDate(input.today);
   const items: ConveyorPlanItem[] = [];
 
@@ -232,33 +247,36 @@ export function planConveyorRun(input: {
         `hotRetentionDays must be a non-negative integer for ${entry.relation}; received ${entry.hotRetentionDays}`,
       );
     }
-    const date = input.windowDate
-      ? requireIsoDate(input.windowDate)
-      : addDays(today, -(entry.hotRetentionDays + 1));
+    const newest = addDays(today, -(entry.hotRetentionDays + 1));
+    const dates = input.windowDate
+      ? [requireIsoDate(input.windowDate)]
+      : Array.from({ length: catchUpDays + 1 }, (_, i) => addDays(newest, i - catchUpDays));
 
-    const season = resolveSeason(entry, date);
-    for (const sport of entry.sports) {
-      const target: ArchiveTarget =
-        entry.target?.kind === 'raw'
-          ? { kind: 'raw', provider: entry.target.provider, sport, season, date }
-          : { kind: 'canonical', domain: requireDomain(entry), sport, season, date };
-      items.push({
-        relation: entry.relation,
-        date,
-        pruneHold: entry.pruneHold === true,
-        target,
-        source: {
+    for (const date of dates) {
+      const season = resolveSeason(entry, date);
+      for (const sport of entry.sports) {
+        const target: ArchiveTarget =
+          entry.target?.kind === 'raw'
+            ? { kind: 'raw', provider: entry.target.provider, sport, season, date }
+            : { kind: 'canonical', domain: requireDomain(entry), sport, season, date };
+        items.push({
           relation: entry.relation,
-          window: {
-            column: entry.windowColumn,
-            start: `${date}T00:00:00.000Z`,
-            end: `${addDays(date, 1)}T00:00:00.000Z`,
+          date,
+          pruneHold: entry.pruneHold === true,
+          target,
+          source: {
+            relation: entry.relation,
+            window: {
+              column: entry.windowColumn,
+              start: `${date}T00:00:00.000Z`,
+              end: `${addDays(date, 1)}T00:00:00.000Z`,
+            },
+            filterColumn: entry.sportColumn ?? null,
+            filterValue: entry.sportColumn ? sport : null,
+            orderBy: entry.orderBy,
           },
-          filterColumn: entry.sportColumn ?? null,
-          filterValue: entry.sportColumn ? sport : null,
-          orderBy: entry.orderBy,
-        },
-      });
+        });
+      }
     }
   }
 
@@ -370,7 +388,7 @@ export function decideRetentionEligibility(input: {
     policy:
       'A window is prune-eligible only when its source carries no prune hold, it is older than the ' +
       'hot-retention window, and a manifest for that exact window passes decidePrune at the time of ' +
-      'evaluation. This function decides; nothing in this repository deletes.',
+      'evaluation. This function decides and deletes nothing.',
   };
 }
 
@@ -529,6 +547,15 @@ export async function runConveyor(options: ConveyorRunOptions): Promise<Conveyor
           exporterRepoSha: options.exporterRepoSha,
           exportedAt: now().toISOString(),
         });
+
+        // Once a day has been removed from Postgres, its archive is the only copy. If its
+        // manifest were ever lost, this run would find no rows and write an empty file over it.
+        if (exported.sourceRowCount === 0) {
+          const stored = await options.store.head(dataKey);
+          if (stored && stored.size > exported.byteSize) {
+            throw new Error('refusing to replace an archived day with an empty one');
+          }
+        }
 
         // --- upload the data object (whole-object PUT) --------------------
         await options.store.put(dataKey, fs.readFileSync(localPath), 'application/vnd.apache.parquet');

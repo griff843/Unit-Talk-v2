@@ -4,9 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { DEFAULT_RETENTION_POLICY } from './conveyor.js';
 import { buildManifest, serializeManifest } from './manifest.js';
 import { LocalObjectStore, sha256Hex } from './object-store.js';
 import {
+  daysBetween,
+  planDays,
   requireSource,
   resolveRetentionDsn,
   verifyRetentionEvidence,
@@ -87,7 +90,7 @@ async function archivedWindow(date = '2026-06-14') {
   return { root, store, manifest };
 }
 
-test('retention allowlist excludes quarantine and operational truth', () => {
+test('the bounded removal path excludes quarantine and operational truth', () => {
   assert.equal(
     requireSource('provider_offer_history'),
     'provider_offer_history',
@@ -104,6 +107,23 @@ test('retention allowlist excludes quarantine and operational truth', () => {
     () => requireSource('audit_log'),
     /not in the governed retention allowlist/,
   );
+});
+
+test('a removal run refuses a bad range, a repeated day and a missing database stop', async () => {
+  assert.deepEqual(daysBetween('2026-04-29', '2026-05-01'), ['2026-04-29', '2026-04-30', '2026-05-01']);
+  assert.throws(() => daysBetween('2026-05-02', '2026-05-01'), /1 to 62 days/);
+  assert.throws(() => daysBetween('2026-05-01', '2026-07-02'), /1 to 62 days/);
+  const run = {
+    store: new LocalObjectStore(fs.mkdtempSync(path.join(os.tmpdir(), 'retention-run-')), 'warehouse-archive'),
+    dsn: 'postgres://planner',
+    source: 'provider_offer_history' as const,
+    requestedBy: 'test',
+    runKey: 'test',
+  };
+  // Number('') is 0: an unset repository variable has to refuse, not mean "no limit".
+  await assert.rejects(planDays({ ...run, days: [], maxDatabaseBytes: Number('') }), /database stop is required/);
+  await assert.rejects(planDays({ ...run, days: [], maxDatabaseBytes: 23_500_000_001 }), /can't be above/);
+  await assert.rejects(planDays({ ...run, days: ['2026-05-11', '2026-05-11'], maxDatabaseBytes: 2e10 }), /different days/);
 });
 
 test('phase DSN resolution refuses broad and cross-phase credentials', () => {
@@ -176,4 +196,20 @@ test('missing or mutated archive evidence refuses before a database is opened', 
     }),
     /manifest is missing/,
   );
+});
+
+test('the archive and the removal gate agree on how many days stay hot', () => {
+  const directory = 'supabase/migrations';
+  const newest = fs
+    .readdirSync(directory)
+    .filter((name) => name.endsWith('.sql'))
+    .sort()
+    .map((name) => fs.readFileSync(path.join(directory, name), 'utf8'))
+    .filter((sql) => /create or replace function public\.warehouse_retention_source_config/i.test(sql))
+    .at(-1);
+  assert.ok(newest);
+  for (const entry of DEFAULT_RETENTION_POLICY) {
+    const configured = new RegExp(`'relation', '${entry.relation}'[^)]*'hot_days', (\\d+)`).exec(newest);
+    assert.equal(Number(configured?.[1]), entry.hotRetentionDays, entry.relation);
+  }
 });
