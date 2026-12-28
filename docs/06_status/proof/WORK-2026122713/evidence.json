@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122713",
+  "tier": "T2",
+  "lane_type": "runtime",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2065,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2065",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "810564b063a156101200957bf8651becf6f9e22e",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "generated_at": "2026-12-28T00:13:15Z",
+  "source_sha256": {
+    ".ops/work/WORK-2026122713.md": "e19534ae7d20f7eae529a49b495e84caa9ba630e6a3c0b05f236356b5009286e",
+    "apps/ingestor/src/ingest-league.ts": "4e3d5251d30b57fed9e59bc1e34da0cb55e62ced61e914f83e01ca051c27665c",
+    "apps/ingestor/src/ingestor.test.ts": "cb8f90adeab15c7f5ffd0f99f06d03d503d33feb7910f3d981e8670f6e4b47c7"
+  },
+  "static_proof": {
+    "command": "pnpm type-check; pnpm lint; pnpm test (workstation)",
+    "head_sha": "810564b063a156101200957bf8651becf6f9e22e",
+    "result": "PASS",
+    "tests": {
+      "tests": 9797,
+      "pass": 9777,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "summary": "A live results reply is saved in raw_payloads as a summary. Scores, backfills and price replies are unchanged."
+}

@@ -1,0 +1,140 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122713
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122713
+  objective: WORK-2026122713 - Don't save every results reply whole in the database
+  acceptance_criteria:
+    - "A live results reply is saved in `raw_payloads` only as the summary that
+      larger replies already get: hash, size and time. The full reply stays in
+      the host's files, as today."
+    - Scores, game status and grading do not change.
+    - Backfills and price replies do not change.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122713 - Don't save every results reply whole in the database
+
+      Tier: T2 proposed (what one archive row holds; no migration, no setting);
+      the owner decides
+
+      Lane type: runtime (`apps/ingestor`)
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. It doesn't turn results on.
+
+
+      ## Problem
+
+      With results on, the collector asks for the last 48 hours of finals on
+      every poll, and again by id for each started game that isn't final. A
+      reply of up to 1 MB is saved whole in `raw_payloads` each time, even when
+      nothing changed. Every NBA results reply saved in June 2026 was saved
+      whole: the largest takes 469,511 bytes stored. At that size, one request
+      every five minutes adds about 135 MB a day, and the production disk has
+      little room left. Nothing reads these rows back.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122713.md
+
+      - apps/ingestor/src/ingest-league.ts
+
+      - apps/ingestor/src/ingestor.test.ts
+
+
+      ## Order
+
+      Before results are turned on. Independent of the other results fixes and
+      of WORK-2026122709.
+
+
+      ## Verification
+
+      Type-check, lint and the ingestor tests.
+
+
+      ## Rollback
+
+      Revert the commit. No data to repair.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122713.md
+    title: WORK-2026122713 - Don't save every results reply whole in the database
+    description: >-
+      # WORK-2026122713 - Don't save every results reply whole in the database
+
+
+      Tier: T2 proposed (what one archive row holds; no migration, no setting);
+      the owner decides
+
+      Lane type: runtime (`apps/ingestor`)
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. It doesn't turn results on.
+
+
+      ## Problem
+
+      With results on, the collector asks for the last 48 hours of finals on
+      every poll, and again by id for each started game that isn't final. A
+      reply of up to 1 MB is saved whole in `raw_payloads` each time, even when
+      nothing changed. Every NBA results reply saved in June 2026 was saved
+      whole: the largest takes 469,511 bytes stored. At that size, one request
+      every five minutes adds about 135 MB a day, and the production disk has
+      little room left. Nothing reads these rows back.
+
+
+      ## Acceptance Criteria
+
+      - A live results reply is saved in `raw_payloads` only as the summary that
+      larger replies already get: hash, size and time. The full reply stays in
+      the host's files, as today.
+
+      - Scores, game status and grading do not change.
+
+      - Backfills and price replies do not change.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122713.md
+
+      - apps/ingestor/src/ingest-league.ts
+
+      - apps/ingestor/src/ingestor.test.ts
+
+
+      ## Order
+
+      Before results are turned on. Independent of the other results fixes and
+      of WORK-2026122709.
+
+
+      ## Verification
+
+      Type-check, lint and the ingestor tests.
+
+
+      ## Rollback
+
+      Revert the commit. No data to repair.
+    captured_at: 2026-12-28T00:04:35.156Z
+    description_sha256: bbd708d58b04b07bb78ee1402463ca03c7e040a56edad45158532a09419223e4
+  contract_hash: ae0abee5e52ed09b61ca6a3deb00f21d27fec426abab0234115c1485629ca58d
