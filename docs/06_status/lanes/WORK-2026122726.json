@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122726",
+  "lane_type": "verification",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122726-closing-price-midnight",
+  "branch": "claude/work-2026122726-closing-price-midnight",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2068",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122726.md",
+    "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "in_review",
+  "started_at": "2026-12-28T00:27:39.537Z",
+  "heartbeat_at": "2026-12-28T00:29:25.547Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122726-closing-price-midnight.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "verification_target": "WORK-2026121518",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122726-closing-price-midnight",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=verification; preserved_head=669a604d57a379387e5779188ae52be7baf134c1; open_pr=2068"
+}
