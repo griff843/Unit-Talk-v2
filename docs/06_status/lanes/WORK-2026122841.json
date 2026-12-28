@@ -8,7 +8,7 @@
   "branch": "claude/work-2026122841-nhl-game-lines",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2069",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026122841.md",
@@ -22,9 +22,9 @@
     "docs/06_status/proof/WORK-2026122841/evidence.json",
     "docs/06_status/proof/WORK-2026122841/verification.md"
   ],
-  "status": "started",
+  "status": "in_review",
   "started_at": "2026-12-28T07:06:55.011Z",
-  "heartbeat_at": "2026-12-28T07:06:55.011Z",
+  "heartbeat_at": "2026-12-28T07:14:51.928Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122841-nhl-game-lines.json",
