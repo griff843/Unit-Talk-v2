@@ -5345,3 +5345,138 @@ test('WORK-2026121527: a finished game skipped as already stored still reports i
     assert.ok(infos.join('\n').includes(`games_already_stored=${alreadyStored} `), poll);
   }
 });
+
+const replayStart = '2026-12-28T18:00:00.000Z';
+const replayLeagues = [
+  { league: 'NHL', other: 'NBA', home: 4, away: 2, line: 5.5 },
+  { league: 'NBA', other: 'NHL', home: 112, away: 106, line: 217.5 },
+] as const;
+
+async function replayFeed({ league, other, home: finalHome, away: finalAway, line }: typeof replayLeagues[number]) {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const addTeam = (externalId: string, displayName: string, sport = league) =>
+    repositories.participants.upsertByExternalId({
+      externalId, displayName, participantType: 'team', sport, league: sport, metadata: {},
+    });
+  const hosts = await addTeam('hosts', 'Hosts');
+  const visitors = await addTeam('visitors', 'Visitors');
+  await addTeam('foreign', 'Foreign', other);
+  const scope = {
+    providerKey: 'sgo', sportKey: league, providerEventId: 'replay',
+    providerMarketKey: 'points-all-game-ou', providerParticipantId: null,
+  };
+  const poll = async (
+    hour: number,
+    phase: 'scheduled' | 'live' | 'unconfirmed' | 'final',
+    { price = -110, homeId = 'hosts', awayId = 'visitors', lower = false } = {},
+  ) => {
+    const finished = phase === 'final' || phase === 'unconfirmed';
+    const home = lower ? finalAway - 2 : finalHome;
+    const away = lower ? finalAway - 1 : finalAway;
+    const game = { home: { points: home }, away: { points: away } };
+    const scores = {
+      'points-home-game-ml-home': home, 'points-away-game-ml-away': away,
+      'points-home-game-sp-home': home, 'points-away-game-sp-away': away,
+      'points-all-game-ou-over': home + away, 'points-all-game-ou-under': home + away,
+    };
+    const odds = Object.fromEntries(Object.entries(scores).map(([oddID, score]) => {
+      const bookOdds = String(oddID.endsWith('over') ? price : -110);
+      return [oddID, {
+        oddID, scoringSupported: true, ...(phase === 'scheduled' ? {} : { score }),
+        ...(oddID.includes('-ou-') ? {
+          bookOdds, bookOverUnder: String(line),
+          byBookmaker: { fanduel: { odds: bookOdds, available: true, overUnder: String(line) } },
+        } : {}),
+      }];
+    }));
+    const event = {
+      eventID: scope.providerEventId, leagueID: league, odds,
+      ...(phase === 'scheduled' ? {} : { results: { game, reg: game } }),
+      teams: {
+        home: { teamID: homeId, names: { long: 'Hosts' } },
+        away: { teamID: awayId, names: { long: 'Visitors' } },
+      },
+      status: {
+        startsAt: replayStart, started: phase !== 'scheduled', live: phase === 'live',
+        ended: finished, completed: finished, finalized: phase === 'final', oddsAvailable: !finished,
+      },
+    };
+    await ingestLeague(league, 'test-key', repositories, {
+      snapshotAt: `2026-12-28T${hour}:00:00.000Z`,
+      sleep: async () => undefined,
+      logger: { warn() {}, info() {} },
+      fetchImpl: async (input) => {
+        const params = new URL(String(input)).searchParams;
+        const matches = params.get(finished ? 'finalized' : 'oddsAvailable') === 'true';
+        return Response.json({ data: matches ? [event] : [] });
+      },
+    });
+    const stored = await repositories.events.findByExternalId(scope.providerEventId);
+    assert.ok(stored);
+    return stored;
+  };
+  return { repositories, hosts, visitors, scope, poll };
+}
+
+for (const scenario of replayLeagues) {
+  test(`WORK-2026122843: ${scenario.league} links only catalog team IDs from its league`, async () => {
+    const { repositories, poll } = await replayFeed(scenario);
+    const event = await poll(16, 'scheduled', { homeId: 'unknown', awayId: 'foreign' });
+    assert.deepEqual(await repositories.eventParticipants.listByEvent(event.id), []);
+  });
+
+  test(`WORK-2026122843: ${scenario.league} ignores unfinalized scores in the finished feed`, async () => {
+    const { repositories, poll, scope } = await replayFeed(scenario);
+    // A completed event must not let an unconfirmed score through the separate results gate.
+    const event = await repositories.events.upsertByExternalId({
+      externalId: scope.providerEventId, sportId: scenario.league, eventName: 'Visitors vs Hosts',
+      eventDate: '2026-12-28', status: 'completed', metadata: {},
+    });
+    await poll(21, 'unconfirmed');
+    assert.deepEqual(await repositories.gradeResults.listByEvent(event.id), []);
+  });
+
+  test(`WORK-2026122843: ${scenario.league} keeps the final score, current price and pregame close on replay`, async () => {
+    const { repositories, hosts, visitors, scope, poll } = await replayFeed(scenario);
+    const { providerOffers, gradeResults } = repositories;
+    const event = await poll(17, 'scheduled');
+    assert.equal(event.status, 'scheduled');
+    const links = await repositories.eventParticipants.listByEvent(event.id);
+    assert.deepEqual(links.map(({ role, participant_id }) => [role, participant_id]).sort(), [
+      ['away', visitors.id], ['home', hosts.id],
+    ]);
+    const close = () => providerOffers.findClosingLine({ ...scope, before: replayStart });
+    const current = () => providerOffers.findLatestScopedOffer(scope);
+    const results = () => gradeResults.listByEvent(event.id);
+    assert.equal((await close())?.over_odds, -110);
+
+    assert.equal((await poll(20, 'live', { price: -135 })).status, 'in_progress');
+    assert.equal((await current())?.over_odds, -135);
+    assert.equal((await close())?.over_odds, -110);
+    assert.deepEqual(await results(), []);
+
+    const prices = structuredClone(await providerOffers.listAll());
+    assert.equal((await poll(23, 'final')).status, 'completed');
+    assert.deepEqual(await providerOffers.listAll(), prices);
+    const final = structuredClone(await results());
+    assert.deepEqual(final.map((row) => [row.market_key, Number(row.actual_value)]).sort(), [
+      ['game_moneyline_win', 0], ['game_moneyline_win', 1],
+      ['game_spread_margin', scenario.away - scenario.home],
+      ['game_spread_margin', scenario.home - scenario.away],
+      ['game_total_ou', scenario.home + scenario.away],
+      ['points-all-game-sp', scenario.away], ['points-all-game-sp', scenario.home],
+    ]);
+    assert.equal((await poll(23, 'final')).status, 'completed');
+    assert.deepEqual(await results(), final);
+    assert.deepEqual(await providerOffers.listAll(), prices);
+
+    assert.equal((await poll(19, 'live', { lower: true, price: -120 })).status, 'completed');
+    assert.deepEqual(await results(), final);
+    assert.equal((await current())?.over_odds, -135);
+    assert.equal((await close())?.over_odds, -110);
+    assert.equal((await poll(22, 'final', { lower: true })).status, 'completed');
+    assert.deepEqual(await results(), final);
+    assert.equal((await current())?.over_odds, -135);
+    assert.equal((await close())?.over_odds, -110);
+  });
+}
