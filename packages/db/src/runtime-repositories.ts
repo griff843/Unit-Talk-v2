@@ -8040,13 +8040,18 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     }
 
     const startTime = extractStartsAt(event.metadata);
-    const { offers, state: offersState } = await this.loadEventOffers(
+    const current = await this.loadEventOffers(
       (event.external_id as string | null) ?? null,
       participants,
       event.sport_id as string,
       buildEventOfferRecentSince(startTime, event.status as string),
       playerIdsByFeedId,
     );
+    // A finished game has no current price, however new its last one is (WORK-2026122842).
+    const finished = event.status === 'completed';
+    const offers = finished ? [] : current.offers;
+    const offersState: EventOffersState =
+      finished && current.state.status === 'fresh' ? { ...current.state, status: 'stale' } : current.state;
 
     const leagueId =
       participants
@@ -9058,7 +9063,7 @@ function buildEventOfferRecentSince(startTime: string | null, status: string) {
   const isLive =
     !Number.isNaN(parsedStartTime) &&
     parsedStartTime < Date.now() &&
-    normalizedStatus !== 'final' &&
+    normalizedStatus !== 'completed' &&
     normalizedStatus !== 'cancelled';
   const hours = isLive ? 6 : 2;
   return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
