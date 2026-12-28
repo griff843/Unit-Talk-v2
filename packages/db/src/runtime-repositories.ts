@@ -588,6 +588,15 @@ export async function readAllOrderedPages<T extends OrderedPageCursor>(
   }
 }
 
+/** Reads rows by id in requests that each fit one URL; a longer list is refused as a Bad Request. */
+async function readByIdChunks<T>(
+  ids: string[],
+  read: (chunk: string[]) => Promise<T[]>,
+): Promise<T[]> {
+  const chunks = chunkForUrl(ids, urlListBytes, ids.length);
+  return (await Promise.all(chunks.map(read))).flat();
+}
+
 export class InMemoryPickRepository implements PickRepository {
   private readonly picks = new Map<string, PickRecord>();
   private readonly lifecycleEvents: PickLifecycleRecord[] = [];
@@ -7821,26 +7830,19 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     }
 
     const eventIds = events.map((row) => row.id as string);
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id,role')
-        .in('event_id', eventIds);
-    if (eventParticipantsError) {
-      throw new Error(
-        `Failed to load matchup participants: ${eventParticipantsError.message}`,
-      );
-    }
+    // Only the two sides are shown. A game also links its players, about 90 each in the NFL.
+    const eventParticipantRows = await this.loadEventParticipantLinks(
+      eventIds,
+      'load matchup participants',
+      ['home', 'away'],
+    );
 
     const participantIds = Array.from(
-      new Set(
-        (eventParticipants ?? []).map((row) => row.participant_id as string),
-      ),
+      new Set(eventParticipantRows.map((row) => row.participant_id)),
     );
     const participantMap = await this.loadParticipantsMap(participantIds);
     const teamMap =
       await this.loadCanonicalTeamsByParticipantIds(participantIds);
-    const eventParticipantRows = eventParticipants ?? [];
 
     // Detect doubleheaders: group events by event_name to find duplicates
     const eventsByName = new Map<string, typeof events>();
@@ -8300,21 +8302,12 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       }
     }
 
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id')
-        .in('event_id', eventIds);
-    if (eventParticipantsError) {
-      throw new Error(
-        `Failed to load search event participants: ${eventParticipantsError.message}`,
-      );
-    }
-
-    const playerParticipantRows = (eventParticipants ?? []).filter((row) => {
-      const matchup = matchupByEventId.get(row.event_id as string);
-      return Boolean(matchup);
-    });
+    const playerParticipantRows = (
+      await this.loadEventParticipantLinks(
+        eventIds,
+        'load search event participants',
+      )
+    ).filter((row) => matchupByEventId.has(row.event_id));
     const participantIds = Array.from(
       new Set(playerParticipantRows.map((row) => row.participant_id as string)),
     );
@@ -8427,19 +8420,54 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     return results.slice(0, limit);
   }
 
+  /**
+   * Every participant link of the given games, optionally of some roles only. Paged: one response
+   * stops at POSTGREST_MAX_ROWS without saying so, and a full NFL Sunday links more than that.
+   */
+  private async loadEventParticipantLinks(
+    eventIds: string[],
+    action: string,
+    roles?: string[],
+  ) {
+    return readByIdChunks(eventIds, async (ids) => {
+      try {
+        return await readAllOrderedPages<
+          Pick<EventParticipantRow, 'id' | 'created_at' | 'event_id' | 'participant_id' | 'role'>
+        >(async (from, to, cursor) => {
+          let query = this.client
+            .from('event_participants')
+            .select('id,created_at,event_id,participant_id,role')
+            .in('event_id', ids);
+          if (roles) query = query.in('role', roles);
+          query = query
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(0, to - from);
+          if (cursor) query = applyOrderedPageCursor(query, cursor);
+          return query;
+        });
+      } catch (error) {
+        throw new Error(
+          `Failed to ${action}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    });
+  }
+
   private async loadParticipantsMap(participantIds: string[]) {
     if (participantIds.length === 0) {
       return new Map<string, ParticipantRow>();
     }
 
-    const { data, error } = await this.client
-      .from('participants')
-      .select('*')
-      .in('id', participantIds);
-    if (error) throw new Error(`Failed to load participants: ${error.message}`);
-    return new Map(
-      (data ?? []).map((row) => [row.id as string, row as ParticipantRow]),
-    );
+    const rows = await readByIdChunks(participantIds, async (ids) => {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*')
+        .in('id', ids);
+      if (error) throw new Error(`Failed to load participants: ${error.message}`);
+      return (data ?? []) as ParticipantRow[];
+    });
+    return new Map(rows.map((row) => [row.id, row]));
   }
 
   private async loadCanonicalTeamsByParticipantIds(participantIds: string[]) {
@@ -8447,19 +8475,18 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       return new Map<string, CanonicalTeamRow>();
     }
 
-    const { data: aliasData, error: aliasError } = await this.fromUntyped(
-      'provider_entity_aliases',
-    )
-      .select('participant_id,team_id')
-      .eq('entity_kind', 'team')
-      .in('participant_id', participantIds);
-    if (aliasError) {
-      throw new Error(
-        `Failed to load canonical team aliases: ${aliasError.message}`,
-      );
-    }
-
-    const aliasRows = (aliasData ?? []) as ProviderEntityAliasRow[];
+    const aliasRows = await readByIdChunks(participantIds, async (ids) => {
+      const { data, error } = await this.fromUntyped('provider_entity_aliases')
+        .select('participant_id,team_id')
+        .eq('entity_kind', 'team')
+        .in('participant_id', ids);
+      if (error) {
+        throw new Error(
+          `Failed to load canonical team aliases: ${error.message}`,
+        );
+      }
+      return (data ?? []) as ProviderEntityAliasRow[];
+    });
     const teamIds = Array.from(
       new Set(
         aliasRows
@@ -8536,18 +8563,16 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       >();
     }
 
-    const { data: assignments, error: assignmentsError } =
-      await this.fromUntyped('player_team_assignments')
+    const assignmentRows = await readByIdChunks(playerIds, async (ids) => {
+      const { data, error } = await this.fromUntyped('player_team_assignments')
         .select('player_id,team_id,league_id,effective_until')
-        .in('player_id', playerIds)
+        .in('player_id', ids)
         .is('effective_until', null);
-    if (assignmentsError) {
-      throw new Error(
-        `Failed to load player assignments: ${assignmentsError.message}`,
-      );
-    }
-
-    const assignmentRows = (assignments ?? []) as PlayerTeamAssignmentRow[];
+      if (error) {
+        throw new Error(`Failed to load player assignments: ${error.message}`);
+      }
+      return (data ?? []) as PlayerTeamAssignmentRow[];
+    });
     const leagueIds = Array.from(
       new Set(assignmentRows.map((row) => row.league_id as string)),
     );
