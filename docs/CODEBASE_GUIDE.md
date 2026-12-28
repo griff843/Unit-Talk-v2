@@ -248,7 +248,7 @@ Services receive a `RepositoryBundle` or individual repos — they never create 
 - **The Odds API** (`ODDS_API_KEY`): Pinnacle, DraftKings, FanDuel, BetMGM. Multi-book consensus + sharp line (Pinnacle CLV).
 - **OpenAI** (`OPENAI_API_KEY`): Used in `packages/intelligence` and `apps/alert-agent`. [CONFIRMED — .env.example, packages/contracts/CLAUDE.md note]
 
-Supported leagues: `['NBA', 'NFL', 'MLB', 'NHL']` — configurable via `UNIT_TALK_INGESTOR_LEAGUES`. [CONFIRMED — apps/ingestor/CLAUDE.md]
+Supported leagues: `['NBA', 'NFL', 'MLB', 'NHL']` by default, plus `NCAAF` and `NCAAB` when `UNIT_TALK_INGESTOR_LEAGUES` names them. [CONFIRMED — apps/ingestor/CLAUDE.md]
 
 ---
 

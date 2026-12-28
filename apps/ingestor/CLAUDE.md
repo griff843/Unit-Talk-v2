@@ -28,7 +28,7 @@ SGO and Odds API feed ingestion. Polls external providers, normalizes odds/resul
 
 **Two providers:** SGO (primary odds/props) and Odds API (Pinnacle + multi-book consensus). Both gated by API key env vars.
 
-**Supported leagues:** `['NBA', 'NFL', 'MLB', 'NHL']` (hardcoded, configurable via `UNIT_TALK_INGESTOR_LEAGUES`).
+**Supported leagues:** `['NBA', 'NFL', 'MLB', 'NHL']` by default. `NCAAF` and `NCAAB` run only when `UNIT_TALK_INGESTOR_LEAGUES` names them, and live collection stores only their moneyline, spread and total.
 
 **Entity resolution:** maps external player/team names to canonical `participants` records. Creates participants on first encounter.
 

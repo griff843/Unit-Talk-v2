@@ -46,9 +46,9 @@ export const SGO_PLAYER_PROP_ODD_ID_PATTERNS = {
  * Leagues whose live collection is limited to the full-game moneyline, spread and total.
  * Everything else is a full-league fetch, and one league's props are most of its rows:
  * main lines were 2% of an NBA cycle on 2026-12-27. Needed while the database has little
- * room, because no setting limits one league. (WORK-2026122709)
+ * room, because no setting limits one league. (WORK-2026122709; college: WORK-2026122802)
  */
-const SGO_GAME_LINES_ONLY_LEAGUES: ReadonlySet<string> = new Set(['NFL']);
+const SGO_GAME_LINES_ONLY_LEAGUES: ReadonlySet<string> = new Set(['NFL', 'NCAAF', 'NCAAB']);
 
 const SGO_GAME_LINE_ODD_IDS = [
   'points-home-game-ml-home',

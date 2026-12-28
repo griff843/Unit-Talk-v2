@@ -215,6 +215,21 @@ test('NFL stores only the three game lines even if the reply carries more', asyn
   ]);
 });
 
+for (const league of ['NCAAF', 'NCAAB']) {
+  test(`WORK-2026122802: ${league} asks for and stores only the three game lines`, async () => {
+    const { rows, saved, odds } = await collect(league);
+    assert.equal(odds.length, 1);
+    assert.deepEqual(odds[0]?.searchParams.get('oddID')?.split(','), GAME_LINE_ODD_IDS);
+    assert.deepEqual([...new Set(rows.map((row) => row.provider_market_key))].sort(), [
+      'points-all-game-ml',
+      'points-all-game-ou',
+      'points-all-game-sp',
+    ]);
+    assert.ok(rows.every((row) => row.provider_participant_id === null && row.sport_key === league));
+    assert.deepEqual(saved.map((copy) => (copy as { reason?: string }).reason), ['payload_too_large', 'payload_too_large']);
+  });
+}
+
 test('NBA still stores the player prop, the half and a small reply whole', async () => {
   const { rows, saved } = await collect('NBA');
   assert.ok(rows.some((row) => row.provider_participant_id === 'SOME_PLAYER_1_NBA'));
