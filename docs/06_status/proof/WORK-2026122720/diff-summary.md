@@ -1,8 +1,8 @@
 # Diff summary: WORK-2026122720
 
-Verified source commit: `d54ca34dd5f577c71b2048b14c19127da152aedf`.
+Verified source commit: `41deb9fc275209d498ac68260023e8af648e56ce`.
 
-Figures from `git diff --shortstat c62e02b4e...d54ca34dd -- . ':!docs/06_status' ':!.ops'`: 9 files changed, 1677 insertions(+), 8 deletions(-). Scope of this figure: code, tests, the workflow and the wiring baseline, without the lane records, the work order and this proof.
+Figures from `git diff --shortstat 79a1e9753...41deb9fc2 -- . ':!docs/06_status' ':!.ops'`: 9 files changed, 1677 insertions(+), 8 deletions(-). Scope of this figure: code, tests, the workflow and the wiring baseline, without the lane records, the work order and this proof.
 
 | File | Change |
 |---|---|
@@ -19,5 +19,5 @@ Figures from `git diff --shortstat c62e02b4e...d54ca34dd -- . ':!docs/06_status'
 ## SHA Binding
 
 Merge SHA: pending merge
-Verified source commit: d54ca34dd5f577c71b2048b14c19127da152aedf
+Verified source commit: 41deb9fc275209d498ac68260023e8af648e56ce
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2066

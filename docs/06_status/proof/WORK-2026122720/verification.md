@@ -7,7 +7,7 @@ EVIDENCE: docs/06_status/proof/WORK-2026122720/verification.md, docs/06_status/p
 Issue: WORK-2026122720
 Tier: T1
 result: pass for the local checks named below
-Verified source commit: d54ca34dd5f577c71b2048b14c19127da152aedf
+Verified source commit: 41deb9fc275209d498ac68260023e8af648e56ce
 Database: NOT TOUCHED by this change or by these checks.
 Scheduled run of the report: NOT RUN. It can start only once the workflow is on main.
 
@@ -26,13 +26,13 @@ This adds the new merge approval rules and a daily report that compares them wit
 
 ## EVIDENCE:
 
-### Local checks on d54ca34dd
+### Local checks on 41deb9fc2
 
 ```text
 pnpm type-check                               exit 0
 pnpm lint                                     exit 0
 pnpm test                                     exit 0
-  all groups          # tests 9824  # pass 9804  # fail 0
+  all groups          # tests 9828  # pass 9808  # fail 0
 scripts/ops/merge-gate-verdict.test.ts        # tests 67  # pass 67  # fail 0
 ```
 
@@ -56,17 +56,17 @@ ignore a later refusal by the owner                      # pass 66  # fail 1
 
 ### The report, run by hand
 
-`node scripts/ops/approval-shadow.mjs 60 --json`, read-only, on d54ca34dd, 2026-12-28T07:02Z: all open PRs and the last 60 merged.
+`node scripts/ops/approval-shadow.mjs 60 --json`, read-only, on 41deb9fc2, 2026-12-28T12:51Z: all open PRs and the last 60 merged.
 
 ```text
 PRs read                                                  99
 skipped, no tier label or work id                         25
 judged                                                    74
 refused by the live gate, allowed by the new rules         0
-allowed by the live gate, refused by the new rules        34
+allowed by the live gate, refused by the new rules        35
 ```
 
-The 34 were merged or opened under today's rules, which never asked for a separate review. Most lack one, or touch a path that would need the owner. That is the intended difference, and whether it is acceptable is the owner's decision at the switch.
+The 35 were merged or opened under today's rules, which never asked for a separate review. Most lack one, or touch a path that would need the owner. That is the intended difference, and whether it is acceptable is the owner's decision at the switch.
 
 ## Verification
 
