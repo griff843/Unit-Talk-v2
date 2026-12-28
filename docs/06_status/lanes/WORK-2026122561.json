@@ -24,9 +24,9 @@
     "docs/06_status/proof/WORK-2026122561/verification.md",
     "docs/06_status/proof/WORK-2026122561/model-routing.json"
   ],
-  "status": "started",
+  "status": "parked",
   "started_at": "2026-12-25T16:16:03.462Z",
-  "heartbeat_at": "2026-12-25T16:54:34.897Z",
+  "heartbeat_at": "2026-12-28T20:00:38.227Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026122561-saved-offer.json",
