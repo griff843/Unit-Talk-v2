@@ -20,6 +20,9 @@ pnpm qa:experience --regression --mode fast
 # Bootstrap auth state (REQUIRED before first run or after auth expires)
 pnpm qa:auth --product unit-talk --persona operator
 
+# Smart Form with a synthetic operator: no saved sign-in, no running apps
+pnpm qa:experience --surface smart_form --persona operator --flow submit_pick --mode fast --fixture
+
 # Dry-run — parse options, no browser
 pnpm qa:experience --surface smart_form --persona operator --flow submit_pick --dry-run
 ```
@@ -144,10 +147,10 @@ Continues browser automation even when required preflight checks fail. Records f
 | Status | Meaning | Exit code |
 |---|---|---|
 | `PASS` | All required preflight checks passed; all hard expectations met | 0 |
-| `NEEDS_REVIEW` | Flow completed; soft expectations failed or observations need human judgment | 0 |
-| `FAIL` | A required preflight failed AND `--force` not set; OR a hard expectation failed | 1 |
-| `SKIP` | Required preflight failed and `--force` not set; browser automation not attempted | 1 |
-| `ERROR` | Unexpected exception during skill execution | 1 |
+| `NEEDS_REVIEW` | Flow completed; soft expectations failed or observations need human judgment | 1 |
+| `FAIL` | A step or a hard expectation failed | 2 |
+| `SKIP` | A required preflight failed without `--force`, or the saved sign-in is missing. Nothing was tested | 1, or 3 when the surface is in `--require-run` |
+| `ERROR` | Unexpected exception during skill execution | 2 |
 
 **Regression is recorded separately from status.** A flow that returns `NEEDS_REVIEW` on first run and then `FAIL` on second run is a regression. Check `apps/qa-agent/ledger/ledger.json` for regression flags.
 
