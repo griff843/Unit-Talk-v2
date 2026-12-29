@@ -3,6 +3,7 @@
 -- Refuses while a message is waiting or its outcome is unknown, because dropping the tables
 -- would lose it. To stop sending without a rollback, close the 'pick-updates' switch. To hand
 -- results back to the direct request, set pick_notice_settings.owns_results to false.
+BEGIN;
 DO $$
 BEGIN
   IF obj_description(to_regclass('public.pick_notice_facts'), 'pg_class') IS NULL
@@ -33,3 +34,4 @@ DROP FUNCTION public.pick_notice_route(uuid, boolean);
 DROP TABLE public.pick_notices;
 DROP TABLE public.pick_notice_facts;
 DROP TABLE public.pick_notice_settings;
+COMMIT;
