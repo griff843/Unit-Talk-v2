@@ -55,6 +55,7 @@ The operator does these steps. The owner authorizes the storage key, the secrets
    *bucket lock* of 30 days, so a leaked key cannot delete recent copies, and a *lifecycle rule* that deletes objects after 90 days.
 2. **GitHub and keys.** From a checkout of this change, run
    `node scripts/backup/business-backup-setup.mjs <session pooler host> <Cloudflare account ID> <bucket>`. It needs `gh` and `gpg`.
+   **Run it on the owner's own computer.** Never send the key file through chat or leave it on another machine.
    It creates the login's password and the encryption key, and stores what the job needs in a main-only GitHub environment.
 3. **Storage key (owner).** Create an R2 API token with *Object Read & Write* on that bucket only. Paste its two values into the
    `business-backup` environment as `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
