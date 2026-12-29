@@ -1,12 +1,15 @@
 # Diff summary: WORK-2026122921
 
-> Scaffolded by `ops:lane-start`. Replace this note with the files this lane changed
-> and why. Until then this file records nothing.
-
 | File | Change |
 |---|---|
+| scripts/open-picks-overdue.ts | New. Reads the open picks, finds those with no result 12 hours after the game started, and words the reason. |
+| scripts/grading-alert-evaluate.ts | Warns on overdue picks, a stopped grader and runs that did not finish cleanly, instead of on every run that graded nothing. `parked` posture is unchanged. |
+| scripts/grading-alert-check.ts | Reads the open picks, prints counts and reasons only, and sends the names to the ops channel. Says so when the channel refuses the alert or is not set. |
+| scripts/grading-alert-evaluate.test.ts | Twelve new tests. One runs the real script against a stand-in database and channel. |
+
+The remaining changes are the work order, lane record, sync record and this proof. The check only reads. No pick, database, workflow or setting changes.
 
 ## SHA Binding
 
 Merge SHA: pending merge
-PR: pending
+PR: #2074

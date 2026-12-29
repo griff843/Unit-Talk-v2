@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122921",
+  "tier": "T2",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "pass",
+  "pr_number": 2074,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2074",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "02fc346651f8131b24814af5d928b0439ae1ab91",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "02fc346651f8131b24814af5d928b0439ae1ab91",
+    "command": "CI pr-static on the verified source: pnpm test, including scripts/grading-alert-evaluate.test.ts",
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52425869011/job/162173087683",
+    "grading_alert_test": {
+      "tests": 28,
+      "pass": 28,
+      "fail": 0
+    }
+  },
+  "generated_at": "2026-12-29T01:45:26.084Z",
+  "source_sha256": {
+    ".ops/work/WORK-2026122921.md": "d934f9c802648bcc977f54714c523d3d5b5485fc7e96a229584dfa8606fa979e",
+    "scripts/open-picks-overdue.ts": "fcfe81faf4fc672e6a350f4dcbd2302a60f00dfc5d85669ce0fad013b8dea6bf",
+    "scripts/grading-alert-check.ts": "b84a38485da043c5a2f73b7c0018ff03c88c534984b0d411b47e9016e8487394",
+    "scripts/grading-alert-evaluate.ts": "9b5949a19f2d4e1863f1c47ebb6e5fb0c1b684de2b0e32ba80d0e4b3018fcebe",
+    "scripts/grading-alert-evaluate.test.ts": "ab7297dc121dddb40f5dcd7379aa2b9624db18264ec47d66dc93dd4590933c9d"
+  },
+  "verify": {
+    "status": "PASS",
+    "detail": "CI verify passed on the verified source. It was not run in full on the owner PC for this change."
+  },
+  "notes": [
+    "The new test file was not run on the owner PC.",
+    "No run against a hosted database or the real ops channel."
+  ]
+}
