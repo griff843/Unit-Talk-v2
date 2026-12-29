@@ -306,10 +306,10 @@ test('verify downloads and verifies the SAME-RUN receipt', () => {
 
 test('only the producer job holds database credentials', () => {
   const producer = CI_YML.slice(
-    CI_YML.indexOf('  staging-db-proof:'),
-    CI_YML.indexOf('  verify:'),
+    CI_YML.indexOf('\n  staging-db-proof:'),
+    CI_YML.indexOf('\n  verify:'),
   );
-  const verifyJob = CI_YML.slice(CI_YML.indexOf('  verify:'));
+  const verifyJob = CI_YML.slice(CI_YML.indexOf('\n  verify:'));
   assert.match(producer, /environment:\s*staging-ci/, 'producer must bind staging-ci');
   assert.ok(
     /secrets\.CI_SUPABASE_/.test(producer),
@@ -1304,6 +1304,166 @@ test('verify accepts a skipped staging proof only provisionally, and only on pus
   for (const staging of ['failure', 'cancelled', '']) assert.equal(run('push', staging, 'skipped')[0], 1, staging);
   assert.equal(run('push', 'skipped', 'success')[0], 1);
   assert.deepEqual(run('pull_request', 'skipped', 'success'), [0, '']);
-  for (const ephemeral of ['skipped', 'failure', 'cancelled']) assert.deepEqual(run('pull_request', 'skipped', ephemeral), [1, ''], ephemeral);
+  assert.equal(run('pull_request', 'success', 'success')[0], 1);
+  for (const ephemeral of ['skipped', 'failure', 'cancelled', '']) assert.deepEqual(run('pull_request', 'skipped', ephemeral), [1, ''], ephemeral);
   assert.equal(run('workflow_dispatch', 'skipped', 'skipped')[0], 1);
+});
+
+// WORK-2026121993: test the actual workflow, including the job-output boundary.
+type StaticStep = {
+  id?: string;
+  name: string;
+  if?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
+  run?: string;
+  env?: Record<string, string>;
+  'continue-on-error'?: boolean;
+};
+type StaticJob = {
+  name?: string;
+  if?: string;
+  needs?: string[];
+  permissions?: Record<string, string>;
+  environment?: unknown;
+  outputs: Record<string, string>;
+  steps: StaticStep[];
+  'continue-on-error'?: boolean;
+};
+const staticWorkflow = () => (parseYaml(CI_YML) as {
+  jobs: { 'pr-static': StaticJob; verify: StaticJob };
+}).jobs;
+const setupIds = ['pnpm', 'node', 'install', 'local_env'];
+const staticCommands = {
+  db_client_boundary: 'pnpm ci:db-client-boundary',
+  db_writer: 'pnpm exec tsx scripts/ci/db-writer-inventory.ts',
+  audit: 'pnpm audit --prod --audit-level high',
+  verify: 'pnpm verify:static',
+  command_center: 'pnpm test:command-center',
+};
+const workIds = Object.keys(staticCommands);
+const staticIds = ['checkout', ...setupIds, ...workIds];
+const identityIds = ['run_id', 'attempt', 'sha'];
+
+function checkStaticWorkflow(jobs: ReturnType<typeof staticWorkflow>) {
+  const pr = jobs['pr-static'];
+  const gate = jobs.verify;
+  assert.equal(pr.if, "github.event_name == 'pull_request'");
+  assert.equal(pr.needs, undefined);
+  assert.notEqual(pr.name, 'verify');
+  assert.deepEqual(pr.permissions, { contents: 'read' });
+  assert.equal(pr.environment, undefined);
+  assert.equal(pr['continue-on-error'], undefined);
+  assert.doesNotMatch(JSON.stringify(pr), /\bsecrets\s*(?:\.|\[)|github\.token/iu);
+  assert.deepEqual(pr.steps.map(s => s.id), ['checkout', 'identity', ...setupIds, ...workIds]);
+  assert.equal(pr.steps[0]!.uses, 'actions/checkout@v4');
+  assert.equal(pr.steps[2]!.uses, 'pnpm/action-setup@v4');
+  assert.equal(pr.steps[3]!.uses, 'actions/setup-node@v4');
+  assert.equal(pr.steps[4]!.run, 'pnpm install --frozen-lockfile');
+  assert.ok(pr.steps[5]!.run?.includes('> local.env'));
+  assert.equal(pr.steps[0]!.with?.['persist-credentials'], false);
+  assert.match(pr.steps[1]!.run!, /sha=\$\(git rev-parse HEAD\)/u);
+  assert.equal(gate.if, 'always()');
+  assert.equal(gate['continue-on-error'], undefined);
+  assert.ok(gate.needs?.includes('pr-static'));
+  const check = gate.steps[1]!;
+  assert.equal(check.id, 'static_gate');
+  assert.equal(check.if, undefined);
+  assert.equal(check['continue-on-error'], undefined);
+  assert.equal(check.env?.['STATIC_RESULT'], '${{ needs.pr-static.result }}');
+  assert.ok(!check.run!.includes('${{'));
+  for (const id of [...identityIds, ...staticIds]) {
+    const source = identityIds.includes(id) ? 'identity.outputs.' + id : id + '.outcome';
+    assert.equal(pr.outputs[id], '${{ steps.' + source + ' }}', id);
+    if (id !== 'audit') {
+      assert.equal(check.env?.['PR_' + id.toUpperCase()], '${{ needs.pr-static.outputs.' + id + ' }}', id);
+    }
+  }
+  const summary = gate.steps.find(s => s.name === 'CI truth summary')!;
+  assert.ok(summary.env?.['AUDIT']?.includes('needs.pr-static.outputs.audit'));
+  for (const step of pr.steps) {
+    assert.equal(step.if, undefined, step.name);
+    assert.equal(step['continue-on-error'], step.id === 'audit' ? true : undefined, step.name);
+  }
+  const inline = gate.steps.filter(s => s.id && [...setupIds, ...workIds].includes(s.id));
+  assert.deepEqual(inline.map(s => s.id), [...setupIds, ...workIds]);
+  for (const step of inline) {
+    const { if: condition, ...body } = step;
+    assert.equal(condition, workIds.includes(step.id!) ? "github.event_name == 'push'" : undefined);
+    assert.deepEqual(body, pr.steps.find(s => s.id === step.id), step.name);
+  }
+  for (const [id, command] of Object.entries(staticCommands)) {
+    assert.equal(pr.steps.find(s => s.id === id)?.run, command);
+  }
+}
+
+test('PR static checks start independently, match main and feed the required gate', () => {
+  checkStaticWorkflow(staticWorkflow());
+});
+
+test('mutations cannot detach, skip, privilege or silently change static checks', () => {
+  const mutations: Array<[string, (pr: StaticJob, gate: StaticJob) => void]> = [
+    ['remove dependency', (_, gate) => { gate.needs = ['staging-db-proof', 'ephemeral-db-proof']; }],
+    ['remove always', (_, gate) => { delete gate.if; }],
+    ['serialize PR', pr => { pr.needs = ['ephemeral-db-proof']; }],
+    ['secret', pr => { pr.steps[2]!.env = { TOKEN: '${{ secrets.EXAMPLE }}' }; }],
+    ['environment', pr => { pr.environment = 'staging-ci'; }],
+    ['write access', pr => { pr.permissions = { contents: 'write' }; }],
+    ['step drift', pr => { pr.steps.at(-1)!.run = 'true'; }],
+    ['skip gate', (_, gate) => { gate.steps[1]!.if = 'false'; }],
+  ];
+  for (const id of [...identityIds, ...staticIds]) {
+    mutations.push(['remove output ' + id, pr => { delete pr.outputs[id]; }]);
+    if (id !== 'audit') mutations.push(['remove input ' + id, (_, gate) => {
+      delete gate.steps[1]!.env!['PR_' + id.toUpperCase()];
+    }]);
+  }
+  for (const id of workIds) {
+    mutations.push(['remove push ' + id, (_, gate) => { gate.steps = gate.steps.filter(s => s.id !== id); }]);
+    mutations.push(['skip push ' + id, (_, gate) => { gate.steps.find(s => s.id === id)!.if = 'false'; }]);
+  }
+  const initial = staticWorkflow();
+  for (const [name, mutate] of mutations) {
+    const jobs = structuredClone(initial);
+    mutate(jobs['pr-static'], jobs.verify);
+    assert.throws(() => checkStaticWorkflow(jobs), { name: 'AssertionError' }, name);
+  }
+});
+
+test('static gate rejects stale or missing evidence and unexpected job results', () => {
+  const script = staticWorkflow().verify.steps[1]!.run!;
+  const valid: Record<string, string> = {
+    GITHUB_EVENT_NAME: 'pull_request', GITHUB_RUN_ID: '789', GITHUB_RUN_ATTEMPT: '2',
+    GITHUB_SHA: 'a'.repeat(40), STATIC_RESULT: 'success',
+    PR_RUN_ID: '789', PR_ATTEMPT: '2', PR_SHA: 'a'.repeat(40),
+  };
+  for (const id of staticIds) {
+    if (id !== 'audit') valid['PR_' + id.toUpperCase()] = 'success';
+  }
+  function run(body: string, changes: Record<string, string>) {
+    const r = spawnSync('bash', ['-c', body], { env: { ...process.env, ...valid, ...changes }, encoding: 'utf8' });
+    assert.ifError(r.error);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    return r.status;
+  }
+  assert.equal(run(script, {}), 0);
+  assert.equal(run(script, { GITHUB_EVENT_NAME: 'workflow_dispatch' }), 1);
+  assert.equal(run(script, { GITHUB_EVENT_NAME: 'push', STATIC_RESULT: 'skipped' }), 0);
+  for (const result of ['', 'failure', 'cancelled', 'skipped', 'unknown']) {
+    assert.equal(run(script, { STATIC_RESULT: result }), 1, result);
+  }
+  for (const result of ['', 'failure', 'cancelled', 'success']) {
+    assert.equal(run(script, { GITHUB_EVENT_NAME: 'push', STATIC_RESULT: result }), 1, result);
+  }
+  for (const key of Object.keys(valid).filter(k => k.startsWith('PR_'))) {
+    const wrong = key === 'PR_ATTEMPT' ? '1' : key === 'PR_SHA' ? 'b'.repeat(40) : 'failure';
+    assert.equal(run(script, { [key]: '' }), 1, key);
+    assert.equal(run(script, { [key]: wrong }), 1, key);
+    // Removing a comparison must make this exact bad input pass the mutated script.
+    const mutant = identityIds.some(id => key === 'PR_' + id.toUpperCase())
+      ? script.split('\n').filter(line => !line.includes('$' + key + '"')).join('\n')
+      : script.replace(key, '');
+    assert.notEqual(mutant, script, key);
+    assert.equal(run(mutant, { [key]: wrong }), 0, key);
+  }
 });

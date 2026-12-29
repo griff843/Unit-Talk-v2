@@ -40,6 +40,7 @@ Required flags:
 Optional flags:
   --json                     emit the full machine-readable result to stdout
   --dry-run                  run all checks but do not write the token
+  --fast                     reuse a passing baseline at the current HEAD where §3.7 permits it
   --refresh                  overwrite an existing non-expired token if checks still pass (default: refuse)
   --require-doc <path>       add additional required-doc paths (repeatable) on top of tier defaults
   --skip <check-id>          waive a specific check; only permitted for T3 and a fixed waivable set (see §5); emits a visible waiver entry
@@ -176,8 +177,13 @@ Preflight accepts an expected set of documents that must exist before a lane of 
 Rationale: if the baseline is red, any lane starting here will discover "someone else's failure" mid-flight. Starting fresh work on a red baseline is a root cause of the churn preflight exists to prevent. These checks **do not run on every preflight by default** — see §5 `--fast` policy — because they are slow.
 
 **Default policy:**
-- T1 and T2: `PB1` and `PB2` **must** run. No fast path.
-- T3: `PB1` runs; `PB2` may be skipped if `--fast` is passed and `HEAD` matches the most recent successful baseline run recorded in `.out/ops/preflight/.baseline-cache.json`.
+- **T1** always runs `PB1` and `PB2`. It never reuses a cached baseline.
+- **T2** runs both checks by default. With `--fast`, only the following work can reuse both passing results from the same checkout at the current HEAD.
+  - For a repo-owned `WORK-###` order, read the single `Lane type:` declaration from the committed order at HEAD that passed `PL1`. It must name `governance`, `hygiene`, `verification` or `delivery-ui`. Require unwaived passes for `PL1`, `PL2` and `PL4`, at least one `--files` path and a mechanical floor below T1. If supplied, `--lane-type` must appear once and match the declaration. A flag alone cannot establish eligibility.
+  - For tracker-backed issues, the existing label rule accepts `governance`, `tooling`, `hygiene`, `verification`, `delivery-ui` (also `delivery/ui`) or `proof`.
+- **T3** can reuse both passes with `--fast` at the current HEAD. Its docs-only fast path and `PB2` waiver are unchanged.
+- Where reuse is allowed, `--fast` requires a valid cache in `.out/ops/preflight/.baseline-cache.json` with both pass times. A missing, stale or incomplete entry fails both checks, subject to the existing T3 waiver. Ineligible work runs the full baseline. Only an overall PASS writes the cache.
+- **Missing environment on repo-owned T2 work** takes precedence over cache lookup. If `PE1` reports `infra_error` or `PE3` or `PE4` reports `fail`, skip both baseline checks without acquiring a verification slot. Name the blocker in each skipped result. Run all other checks. Keep the INFRA or FAIL verdict and write neither token nor cache. Remove the older branch token unless this is a dry run.
 
 A baseline cache record has shape `{ head_sha, tests_passed_at, type_check_passed_at }`. Preflight only trusts the cache if `head_sha` matches current HEAD.
 
@@ -195,8 +201,8 @@ A baseline cache record has shape `{ head_sha, tests_passed_at, type_check_passe
 | PR6 (evidence bundle schema) | required | required | not required |
 | PR7 (active phase contract) | required | if applicable | not required |
 | PT1–PT3 (T1 extras) | required | — | — |
-| PB1 (type-check) | required | required | required |
-| PB2 (test) | required | required | optional (`--fast` with cache) |
+| PB1 (type-check) | required | required (`--fast` with cache for safe types) | optional (`--fast` with cache) |
+| PB2 (test) | required | required (`--fast` with cache for safe types) | optional (`--fast` with cache) |
 
 Waivers are never permitted on T1 checks. `--skip` on a T1 check exits `1`.
 
@@ -490,7 +496,7 @@ Preflight must be rerun when any of the following is true, even if the existing 
 8. The existing token's TTL has elapsed.
 9. An `ops:*` command or the agent explicitly invalidated the token.
 
-Rerun is cheap for T3 (cache-eligible) and moderately expensive for T1/T2 (baseline runs). Agents should not "save time" by reusing stale tokens — doing so reintroduces the entire failure class preflight exists to prevent.
+A rerun can reuse the baseline only under §3.7. Otherwise budget time for a full baseline. Never reuse a stale token.
 
 ---
 
@@ -509,7 +515,7 @@ Rerun is cheap for T3 (cache-eligible) and moderately expensive for T1/T2 (basel
 
 - **Reuse `shared.ts` primitives.** `getRepoRoot`, `git`, `currentHeadSha`, `preflightTokenPathForBranch`, `validateBranchName`, `validateTier`, `writeJsonFile`, `ensureDir`, `relativeToRoot` already exist and are the canonical helpers.
 - **Preserve the `PreflightToken` interface shape exactly.** `lane-start` already reads it via `validatePreflightToken`. Do not add required fields without a `schema_version` bump.
-- **One run must execute all checks.** Do not short-circuit on first failure — the point of the control is to surface every blocker in one pass. Short-circuit only on `PG1` (no repo) and `PE1` (no env file) where subsequent checks cannot run meaningfully.
+- **One run must execute all checks.** Report all blockers in one pass. Stop early only where `PG1` (no repository) or `PE1` (no environment file) makes further checks impossible. The only additional exception is the repo-owned T2 environment rule in §3.7, which skips just `PB1` and `PB2`.
 - **Linear and Supabase calls must use 10s timeout with 1 retry**, matching `truth-check-lib.ts`. Failures become `infra_error`, not `fail`.
 - **Baseline cache** lives at `.out/ops/preflight/.baseline-cache.json`. Schema: `{ head_sha, type_check_passed_at, tests_passed_at }`. Cache is trusted only when `head_sha` matches current `HEAD`. Never trust cache across HEAD changes.
 - **Token deletion on FAIL must be atomic.** Use `fs.rmSync(path, { force: true })` inside a try/catch that logs but does not throw — token deletion failure is not itself a preflight failure.

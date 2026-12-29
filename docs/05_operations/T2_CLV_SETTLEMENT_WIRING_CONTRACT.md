@@ -139,8 +139,8 @@ The `repositories` signature for `recordGradedSettlement` already includes `even
 ### settlement-service tests (≥4)
 
 1. `recordGradedSettlement` — pick with matching closing line → `payload.clvRaw` populated (number)
-2. `recordGradedSettlement` — pick with matching closing line → `payload.beatsClosingLine` is `true` when pick implied > closing implied
-3. `recordGradedSettlement` — pick with matching closing line → `payload.beatsClosingLine` is `false` when pick implied < closing implied
+2. `recordGradedSettlement` — pick with matching closing line → `payload.beatsClosingLine` is `true` when closing implied > pick implied (WORK-2026121563: CLV = closing implied − pick implied)
+3. `recordGradedSettlement` — pick with matching closing line → `payload.beatsClosingLine` is `false` when closing implied ≤ pick implied
 4. `recordGradedSettlement` — pick with no matching closing line → `clvRaw` absent from payload (graceful null case)
 
 **Note:** These require seeding `InMemoryProviderOfferRepository` with a closing line. Look at `clv-service.test.ts` for the seeding pattern — it already seeds provider offers for unit tests.

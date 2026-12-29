@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121592",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "201394813ddbced4609bbee8b9779848f571afaf",
+  "measured_commit": "0553262ee7e8822ea34a1ae19b243d536e136fbc (the check branch; every non-test file byte-identical to head_sha)",
+  "scope_note": "Measured in the built API image on GitHub runners, with in-memory data and a stand-in for Discord on a Docker network with no way out. No running service was measured. Nothing was deployed, and neither staging nor production was read or changed.",
+  "container_check": {
+    "approval": "Griff, 2026-12-17: the throwaway workflow .github/workflows/zz-recap-card-image-check.yml (sha256 9c7c67ded5af982775fc9fb9849f5e43095552c0b995ef1477bcf1682950bc6a) on the unmerged branch test/recap-card-images, at most three runs",
+    "runs": [
+      { "run_id": 50004759038, "files": "v1", "result": "cancelled at the 110-minute limit; measured nothing. Every API start refused production settings (the image sets NODE_ENV=production) and SYNDICATE_MACHINE_ENABLED was not declared." },
+      { "run_id": 50024499969, "files": "v2", "result": "every measurement passed. Failed exit from the two font comparisons (no references yet, as planned) and one /health request that failed after the API had exited (a test race, fixed in v3)." },
+      { "run_id": 50031328384, "files": "v4, manifest sha256 98365674d51af36da0c7fe567d2c832432b9431e2f3823d5ece395a65e58d8a9", "result": "every check passed" }
+    ],
+    "artifact_id": 17106388409,
+    "settings_note": "Every container ran with NODE_ENV=development and SYNDICATE_MACHINE_ENABLED=false, main and this change alike. Absolute start times and memory may differ a little from production; only the differences against main are limits.",
+    "image_size_mb": { "main": 224, "this_change": 224 },
+    "switched_on_10_starts": {
+      "all_images_drawn_and_added": true,
+      "drawn_ms": { "highest": 2539, "middle": 2383, "limit": 45000 },
+      "first_image_ms": { "highest": 117, "middle": 103, "limit": 10000 },
+      "package_load_ms": { "highest": 544, "middle": 457 },
+      "peak_mib": { "highest": 129.4, "limit_for_20_percent_free": 409.6 },
+      "own_memory_mib_highest": 118.9
+    },
+    "twenty_recaps_one_process": {
+      "all_got_10_images": true,
+      "own_memory_mib_highest_after_6_to_10": 111.5,
+      "own_memory_mib_highest_after_16_to_20": 99.2,
+      "limit": 122.7,
+      "health": { "asked": 250, "failed": 0, "over_2s": 0, "slowest_ms": 80, "middle_ms": 1 }
+    },
+    "fonts": {
+      "cards_compared": { "on-1": 10, "on-5": 10, "on-10": 10, "growth": 200 },
+      "worst_pixel_difference_percent": 0.0,
+      "without_font_setting_caught_percent": 7.147
+    },
+    "switched_off": {
+      "text_posted_without_card_step": true,
+      "image_library_loaded": false,
+      "image_library_lines_at_real_entry_file": 0,
+      "middle_of_20_starts": {
+        "start_ms": { "main": 4282.5, "this_change": 4287.5, "difference": 5, "limit": 500 },
+        "own_memory_mib": { "main": 64, "this_change": 63.65, "difference": -0.3, "limit": 5 },
+        "total_memory_mib": { "main": 72, "this_change": 72, "difference": 0 },
+        "main_against_main_again": { "start_ms": -18, "own_memory_mib": -0.2 }
+      }
+    },
+    "cards_extra_own_memory_mib_for_80_percent_rule": 55.3
+  },
+  "containment": {
+    "migrations_added": 0,
+    "deploy_dispatched": false,
+    "switch_released": false,
+    "discord_posts_made": 0,
+    "sgo_calls_made": 0,
+    "secrets_read_or_set": 0
+  },
+  "not_measured": [
+    "production's own highest memory, which the 80% rule adds to the 55.3 MiB above (a separate order, through the supervisor check)",
+    "hosted staging",
+    "production"
+  ]
+}

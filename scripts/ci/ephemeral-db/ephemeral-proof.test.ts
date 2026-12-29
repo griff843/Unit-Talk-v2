@@ -213,7 +213,7 @@ test('population_exempt narrows only the population requirement, never the gate'
 
 test('committed baseline enforces every live suite on both legs with no excusal', () => {
   const baseline = JSON.parse(readFileSync('scripts/ci/ephemeral-db/baseline.json', 'utf8')) as Baseline;
-  assert.equal(baseline.must_pass.length, 37);
+  assert.equal(baseline.must_pass.length, 38);
   assert.deepEqual(baseline.known_gaps, {});
   assert.deepEqual(baseline.populated_known_gaps ?? {}, {});
   for (const f of Object.keys(baseline.population_exempt ?? {})) assert.ok(baseline.must_pass.includes(f), `${f} must be in must_pass`);
@@ -426,8 +426,8 @@ test('verify binds pull requests to the ephemeral proof and main to the staging 
 
 test('mutation: removing either binding, or loosening one, fails the binding check', () => {
   const mutants: Array<[string, string, string, RegExp]> = [
-    ['drop ephemeral from needs', 'needs: [staging-db-proof, ephemeral-db-proof]', 'needs: [staging-db-proof]', /verify does not need ephemeral-db-proof/u],
-    ['drop staging from needs', 'needs: [staging-db-proof, ephemeral-db-proof]', 'needs: [ephemeral-db-proof]', /verify does not need staging-db-proof/u],
+    ['drop ephemeral from needs', 'needs: [pr-static, staging-db-proof, ephemeral-db-proof]', 'needs: [pr-static, staging-db-proof]', /verify does not need ephemeral-db-proof/u],
+    ['drop staging from needs', 'needs: [pr-static, staging-db-proof, ephemeral-db-proof]', 'needs: [pr-static, ephemeral-db-proof]', /verify does not need staging-db-proof/u],
     ['PR requires staging', 'pull_request) required="$EPHEMERAL"', 'pull_request) required="$STAGING"', /pull_request does not require the ephemeral result/u],
     ['push requires ephemeral', 'push)         required="$STAGING"', 'push)         required="$EPHEMERAL"', /push does not require the staging result/u],
     ['staging also on PRs', "!cancelled() && github.event_name == 'push' && needs", '!cancelled() && needs', /staging-db-proof is not bound to push/u],

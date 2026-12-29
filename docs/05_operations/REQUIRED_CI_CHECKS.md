@@ -45,7 +45,7 @@ Use the workflow's job id as the `name` — GitHub's branch protection UI lists 
       "job": "verify",
       "always_required": true,
       "tier_applicability": ["T1", "T2", "T3"],
-      "purpose": "Runs pnpm verify: env:check + lint + type-check + build + discord command manifest check + unit tests + DB smoke test. Primary merge gate for every tier."
+      "purpose": "Requires static checks, Command Center tests and event-specific DB proof for the same run and attempt. Primary merge gate for every tier."
     },
     {
       "name": "proof-regression",
@@ -67,18 +67,12 @@ Use the workflow's job id as the `name` — GitHub's branch protection UI lists 
 
 - **Owning workflow:** `.github/workflows/ci.yml`
 - **Job:** `verify`
-- **Trigger:** `push` (to `main`, `codex/**`) and `pull_request`
-- **What it does:** Installs dependencies, writes a CI placeholder `local.env`, then runs in order:
-  1. `pnpm env:check`
-  2. `pnpm lint`
-  3. `pnpm type-check`
-  4. `pnpm build`
-  5. `pnpm --filter @unit-talk/discord-bot command-manifest:check`
-  6. `pnpm test`
-  7. `pnpm test:db`
-- **Required on main:** yes, always. Applies to T1, T2, T3 lanes without exception.
-- **Merge relevance:** primary merge gate. No tier may bypass.
-- **Notes:** `test:db` requires Supabase credentials; for non-migration PRs this runs against the main project; for migration PRs the parallel `Supabase PR DB Branch / validate` job re-runs `test:db` against an isolated preview branch.
+- **Trigger** — Pull requests and pushes to `main`.
+- **Pull requests** — `pr-static` runs alongside `ephemeral-db-proof`. The read-only static job installs frozen dependencies, writes placeholder CI settings, checks the DB client boundary and writer inventory, reports the advisory dependency audit, and runs `pnpm verify:static` and `pnpm test:command-center`. It has no DB credentials or deployment environment.
+- **Required result** — `verify` always runs. It requires both PR jobs to succeed and staging to be skipped. It checks the static job’s run ID, attempt, checked-out SHA and each required step’s outcome, then verifies the current fresh and upgrade receipts. Missing, stale, cancelled or skipped required evidence fails the check. The dependency audit remains advisory.
+- **Pushes to main** — `pr-static` and the ephemeral producer must be skipped. The required job runs static checks inline and verifies the serialized staging proof. A skipped staging proof is accepted only after independent confirmation of a lane-record-only push.
+- **Recovery** — Rerun all jobs together. Rerunning only failed jobs can leave successful producers bound to a previous attempt. Jobs may consume runner time even when a parallel producer fails.
+- **Merge relevance** — Every tier requires `verify`. The new producer adds no branch protection requirement.
 
 ### 4.2 `proof-regression`
 
@@ -148,11 +142,9 @@ The following workflows exist under `.github/workflows/` but are intentionally *
 - **Why excluded:** cadence control, not a per-PR gating control. Per `CI_DOCTOR_SPEC.md` §9, ci-doctor is a daily airbag, not a merge gate. It runs on `schedule` and `workflow_dispatch` only; it has no `pull_request` trigger to produce a check run against.
 - **Status:** permanently excluded by design. Do not add.
 
-### 5.5 `Linear Auto-Close` (`linear-auto-close.yml`)
+### 5.5 Linear Auto-Close (retired)
 
-- **Job:** `linear-auto-close`
-- **Why excluded:** post-merge automation, triggered by `push` to `main` (i.e. after the merge has already happened). Cannot be a required check for PR merge.
-- **Status:** permanently excluded by design. Do not add.
+WORK-2026122201 retired this post-merge workflow. Repository lane closeout remains active. The required checks are unchanged.
 
 ### 5.6 `Proof Auditor Gate` (`proof-auditor-gate.yml`) — required check candidate
 

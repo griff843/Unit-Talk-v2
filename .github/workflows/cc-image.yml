@@ -1,0 +1,77 @@
+name: Command Center image
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+jobs:
+  image:
+    if: github.ref == 'refs/heads/main' && github.repository == 'griff843/Unit-Talk-v2'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/griff843/unit-talk-v2/command-center
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          cache-binary: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Require public API origin
+        env:
+          DOMAIN: ${{ secrets.CADDY_DOMAIN }}
+        run: test -n "$DOMAIN"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        id: build
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+          DOCKER_BUILD_SUMMARY: 'false'
+        with:
+          context: .
+          file: deploy/production/Dockerfile.nextjs
+          push: true
+          tags: ${{ env.IMAGE }}:cc-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          provenance: false
+          sbom: false
+          build-args: |
+            APP_DIR=apps/command-center
+            APP_PACKAGE=@unit-talk/command-center
+            APP_PORT=4300
+            NEXT_PUBLIC_API_BASE_URL=https://${{ secrets.CADDY_DOMAIN }}
+            NEXT_PUBLIC_SITE_URL=https://${{ secrets.UNIT_TALK_WEB_DOMAIN }}
+            UNIT_TALK_GIT_SHA=${{ github.sha }}
+            UNIT_TALK_BUILD_TIMESTAMP=${{ github.event.head_commit.timestamp }}
+      - name: Verify manifest bytes
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "$IMAGE@$DIGEST" --raw > manifest.json
+          test "$DIGEST" = "sha256:$(sha256sum manifest.json | cut -d' ' -f1)"
+          jq -e '.schemaVersion == 2 and .config.digest and .layers and (has("manifests") | not)' manifest.json
+          echo "$DIGEST $GITHUB_SHA"
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        id: attest
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+      - name: Collect signed bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE" bundle.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cc-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            manifest.json
+            bundle.json

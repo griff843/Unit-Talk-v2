@@ -40,6 +40,7 @@ async function serverTest(
 }
 
 const routes = ['/api/operator/stats', '/api/operator/leaderboard'];
+const recapRoute = '/api/operator/capper-recap';
 test('auth policy admits only authenticated operator and the configured bot identity', () => {
   assert.ok(
     canReadMemberPerformance({
@@ -218,7 +219,7 @@ test('repository failure returns generic 503 without operational errors or parti
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
-    for (const route of routes) {
+    for (const route of [...routes, `${recapRoute}?submittedBy=Griff`]) {
       const response = await fetch(
         `http://127.0.0.1:${(server.address() as AddressInfo).port}${route}`,
         { headers: { authorization: 'Bearer operator' } },
@@ -232,4 +233,51 @@ test('repository failure returns generic 503 without operational errors or parti
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('the capper recap route has the same access rule, and answers the path Discord /recap calls', async () => {
+  await serverTest(async (base) => {
+    const path = `${base}${recapRoute}?submittedBy=Griff+Display&limit=2`;
+    assert.equal((await fetch(path)).status, 401);
+    for (const [token, status] of [
+      ['submitter', 403],
+      ['worker', 403],
+      ['operator', 200],
+      ['discord-bot', 200],
+    ] as const) {
+      const response = await fetch(path, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.status, status, token);
+      if (status === 200)
+        assert.deepEqual(await response.json(), {
+          ok: true,
+          data: { submittedBy: 'Griff Display', picks: [] },
+        });
+    }
+  });
+  await serverTest(async (base) => {
+    assert.equal(
+      (await fetch(`${base}${recapRoute}?submittedBy=Griff`)).status,
+      401,
+    );
+  }, false);
+});
+
+test('the capper recap route refuses a missing capper and a limit outside 1 to 20', async () => {
+  await serverTest(async (base) => {
+    for (const query of [
+      '',
+      'submittedBy=%20',
+      'submittedBy=' + 'x'.repeat(101),
+      'submittedBy=Griff&limit=0',
+      'submittedBy=Griff&limit=21',
+      'submittedBy=Griff&limit=1.5',
+    ]) {
+      const response = await fetch(`${base}${recapRoute}?${query}`, {
+        headers: { authorization: 'Bearer discord-bot' },
+      });
+      assert.equal(response.status, 400, query);
+    }
+  });
 });

@@ -636,3 +636,36 @@ test('Capper and Operator member-tier sync never elevates the bot caller or bypa
     });
   });
 });
+
+test('/api/settlements/recent gives one row per pick: the correction, with the result it replaced', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const id = randomUUID();
+  await repositories.picks.savePick({
+    id, submissionId: randomUUID(), market: 'moneyline', selection: 'REGRADED', odds: 100,
+    stakeUnits: 1, source: 'smart-form', approvalStatus: 'approved', promotionStatus: 'not_eligible',
+    lifecycleState: 'settled', createdAt: '2026-10-30T12:00:00.000Z', metadata: official,
+  });
+  const base = {
+    pickId: id, status: 'settled' as const, source: 'operator' as const, confidence: 'confirmed' as const,
+    evidenceRef: 'test://correction', settledBy: 'operator:test', payload: {},
+  };
+  const review = await repositories.settlements.record({
+    ...base, status: 'manual_review', result: null, reviewReason: 'unclear', settledAt: '2026-10-30T11:00:00.000Z',
+  });
+  const first = await repositories.settlements.record({ ...base, result: 'win', correctsId: review.id, settledAt: '2026-10-30T12:00:00.000Z' });
+  await withServer(repositories, async (url) => {
+    const response = await fetch(`${url}/api/settlements/recent`);
+    const body = await response.json() as { settlements: Array<{ id: string; corrected?: boolean }> };
+    assert.deepEqual(body.settlements.map((row) => [row.id, row.corrected]), [[first.id, undefined]], 'a result after a review is not a correction');
+  });
+  const fixed = await repositories.settlements.record({ ...base, result: 'loss', settledAt: '2026-10-30T13:00:00.000Z', correctsId: first.id });
+  await withServer(repositories, async (url) => {
+    // limit=1 leaves the replaced row off the page; its result must still be named.
+    for (const limit of [50, 1]) {
+      const response = await fetch(`${url}/api/settlements/recent?limit=${limit}`);
+      const body = await response.json() as { count: number; settlements: Array<{ id: string; result: string; corrected: boolean; previous_result: string }> };
+      assert.equal(body.count, 1);
+      assert.deepEqual(body.settlements.map((row) => [row.id, row.result, row.corrected, row.previous_result]), [[fixed.id, 'loss', true, 'win']]);
+    }
+  });
+});

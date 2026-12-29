@@ -330,3 +330,116 @@ classify '65535'
     ].join('|') + '|',
   );
 });
+
+// ---------------------------------------------------------------------------
+// Ops — Supervisor Status: memory per container, numbers only.
+// ---------------------------------------------------------------------------
+
+const SUPERVISOR = path.join(process.cwd(), 'scripts', 'ops', 'verify-supervisor.sh');
+const MIB = 1024 * 1024;
+
+/** A stand-in `docker` that answers from files, and a stand-in cgroup tree. */
+function supervisorHost(containers: Array<{
+  name: string; id?: string; limit?: number; listed?: boolean;
+  files?: { dir: (id: string) => string; values: Record<string, string> };
+}>, options: { psFails?: boolean } = {}) {
+  const root = createTempWorkspace('supervisor-');
+  const bin = path.join(root, 'bin');
+  const cgroup = path.join(root, 'cgroup');
+  const data = path.join(root, 'docker');
+  fs.mkdirSync(bin);
+  fs.mkdirSync(data);
+  fs.writeFileSync(path.join(bin, 'docker'), [
+    '#!/usr/bin/env bash',
+    `D='${data.replaceAll('\\', '/')}'`,
+    options.psFails
+      ? 'if [[ $1 == ps ]]; then exit 1; fi'
+      : 'if [[ $1 == ps ]]; then cat "$D/ps"; exit 0; fi',
+    '[[ $1 == inspect && -d "$D/$2" ]] || exit 1',
+    'case "$3" in',
+    '  *State.Health*) echo healthy ;;',
+    '  *State.Status*) echo running ;;',
+    '  *RestartCount*) echo 0 ;;',
+    '  *Config.Image*) echo ghcr.io/example/unit-talk:test ;;',
+    '  *StartedAt*) echo 2026-12-17T00:00:00Z ;;',
+    '  *HostConfig.Memory*) cat "$D/$2/limit" ;;',
+    '  *.Id*) cat "$D/$2/id" ;;',
+    'esac',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const listed: string[] = [];
+  for (const [index, container] of containers.entries()) {
+    const id = container.id ?? String(index + 1).padStart(64, '0');
+    fs.mkdirSync(path.join(data, container.name));
+    fs.writeFileSync(path.join(data, container.name, 'id'), `${id}\n`);
+    fs.writeFileSync(path.join(data, container.name, 'limit'), `${container.limit ?? 0}\n`);
+    if (container.listed !== false) listed.push(container.name);
+    if (container.files) {
+      const dir = path.join(cgroup, container.files.dir(id));
+      fs.mkdirSync(dir, { recursive: true });
+      for (const [file, value] of Object.entries(container.files.values)) {
+        fs.writeFileSync(path.join(dir, file), `${value}\n`);
+      }
+    }
+  }
+  fs.writeFileSync(path.join(data, 'ps'), `${listed.join('\n')}\n`);
+  const result = spawnSync('bash', [SUPERVISOR], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+      DEPLOY_PATH: root,
+      CGROUP_ROOT: cgroup,
+    },
+  });
+  const json = JSON.parse(fs.readFileSync(path.join(root, 'supervisor-status.json'), 'utf8')) as {
+    verdict: string;
+    memory: Record<string, { peakBytes: number | null; currentBytes: number | null; limitBytes: number | null; source: string }>;
+  };
+  return { result, json, ids: containers.map((c) => c.id ?? '') };
+}
+
+test('Supervisor Status reports each running container\'s memory peak, use and limit', () => {
+  const v2 = (id: string) => `system.slice/docker-${id}.scope`;
+  const { result, json } = supervisorHost([
+    { name: 'unit-talk-api-1', limit: 512 * MIB, files: { dir: v2, values: { 'memory.peak': String(300 * MIB), 'memory.current': String(200 * MIB), 'memory.max': String(512 * MIB) } } },
+    { name: 'unit-talk-worker-1', files: { dir: (id) => `docker/${id}`, values: { 'memory.current': String(100 * MIB), 'memory.max': String(256 * MIB) } } },
+    { name: 'unit-talk-ingestor-1', files: { dir: (id) => `memory/docker/${id}`, values: { 'memory.max_usage_in_bytes': String(90 * MIB), 'memory.usage_in_bytes': String(80 * MIB) } } },
+    { name: 'unit-talk-discord-bot-1' },
+    { name: 'unit-talk-grading-cron-1', files: { dir: v2, values: { 'memory.peak': String(64 * MIB), 'memory.current': String(32 * MIB), 'memory.max': 'max' } } },
+  ]);
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.strictEqual(json.verdict, 'PASS', 'memory never changes the verdict');
+  assert.deepEqual(json.memory['unit-talk-api-1'], { peakBytes: 300 * MIB, currentBytes: 200 * MIB, limitBytes: 512 * MIB, source: 'memory.peak' });
+  assert.deepEqual(json.memory['unit-talk-worker-1'], { peakBytes: null, currentBytes: 100 * MIB, limitBytes: 256 * MIB, source: 'no-memory.peak' });
+  assert.deepEqual(json.memory['unit-talk-ingestor-1'], { peakBytes: 90 * MIB, currentBytes: 80 * MIB, limitBytes: null, source: 'memory.max_usage_in_bytes' });
+  assert.deepEqual(json.memory['unit-talk-discord-bot-1'], { peakBytes: null, currentBytes: null, limitBytes: null, source: 'no-cgroup-files' });
+  assert.deepEqual(json.memory['unit-talk-grading-cron-1'], { peakBytes: 64 * MIB, currentBytes: 32 * MIB, limitBytes: null, source: 'memory.peak' });
+  assert.match(result.stdout, /unit-talk-api-1\s+300\.0\s+200\.0\s+512\.0\s+58\.6%\s+memory\.peak/);
+  assert.match(result.stdout, /unit-talk-grading-cron-1\s+64\.0\s+32\.0\s+none\s+unavailable/);
+  assert.match(result.stdout, /memory\.peak isn't available on this server/);
+  assert.match(result.stdout, /unit-talk-discord-bot-1: no memory files found/);
+});
+
+test('Supervisor Status memory shows no container id, and lists only unit-talk containers', () => {
+  const { result, json } = supervisorHost([
+    { name: 'unit-talk-api-1', id: 'abcdef0123456789'.repeat(4), limit: 512 * MIB, files: { dir: (id) => `system.slice/docker-${id}.scope`, values: { 'memory.peak': String(MIB) } } },
+    { name: 'unit-talk-worker-1' },
+    { name: 'unit-talk-ingestor-1' },
+    { name: 'unit-talk-discord-bot-1' },
+    { name: 'unit-talk-$(touch x)' },
+  ]);
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.ok(!result.stdout.includes('abcdef0123456789'), 'no container id in the public log');
+  assert.ok(!fs.readFileSync(path.join(SUPERVISOR), 'utf8').includes('docker exec'), 'nothing runs inside a container');
+  assert.deepEqual(Object.keys(json.memory).sort(), ['unit-talk-api-1', 'unit-talk-discord-bot-1', 'unit-talk-ingestor-1', 'unit-talk-worker-1']);
+});
+
+test('Supervisor Status memory falls back to the four services when docker ps fails', () => {
+  const { result, json } = supervisorHost([
+    { name: 'unit-talk-api-1' }, { name: 'unit-talk-worker-1' }, { name: 'unit-talk-ingestor-1' }, { name: 'unit-talk-discord-bot-1' },
+  ], { psFails: true });
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.deepEqual(Object.keys(json.memory).sort(), ['unit-talk-api-1', 'unit-talk-discord-bot-1', 'unit-talk-ingestor-1', 'unit-talk-worker-1']);
+  assert.ok(Object.values(json.memory).every((row) => row.source === 'no-cgroup-files'));
+});

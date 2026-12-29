@@ -16,6 +16,7 @@ import {
   type MemberPerformanceOptions,
   type PublicPerformanceRecord,
 } from '@unit-talk/domain';
+import { readReplacedResult } from './settlement-correction.js';
 
 const MAX_PICKS = 50_000;
 const MAX_PUBLIC_CANDIDATES = 10_000;
@@ -130,12 +131,19 @@ async function readPopulation(
   return rows;
 }
 
+interface CapperRecapSource {
+  performance: PublicPerformanceRecord;
+  pick: PickRecord;
+  replaced: ReturnType<typeof readReplacedResult>;
+}
+
 async function readSnapshot(repositories: RepositoryBundle) {
   const picks = await readPopulation(repositories);
   const candidates = picks.filter(isCandidate);
   if (candidates.length > MAX_PUBLIC_CANDIDATES)
     throw new Error('Performance provenance exceeds read budget');
   const records: PublicPerformanceRecord[] = [];
+  const sources: CapperRecapSource[] = [];
   const evidence: unknown[] = [picks];
   let provenanceRows = 0;
   // Bounded concurrency: neither a long history nor user-selected filters can
@@ -158,7 +166,7 @@ async function readSnapshot(repositories: RepositoryBundle) {
           (row) => row.target === OFFICIAL_TARGET,
         );
         if (!isMemberVisibleDeliveryAudience(pick.metadata, outbox.map((row) => row.payload))) {
-          return { evidence: [pick.id, outbox], performance: null };
+          return { evidence: [pick.id, outbox], source: null };
         }
         const receipts: Array<ReceiptRecord | null> = [];
         for (
@@ -217,7 +225,7 @@ async function readSnapshot(repositories: RepositoryBundle) {
               'Performance public delivery cannot be established',
             );
           }
-          return { evidence: baseEvidence, performance: null };
+          return { evidence: baseEvidence, source: null };
         }
         const authorization = readHumanCapperDeliveryAuthorization(
           record(pick.metadata),
@@ -242,9 +250,20 @@ async function readSnapshot(repositories: RepositoryBundle) {
         ) {
           throw new Error('Performance canonical capper is unavailable');
         }
+        // WORK-2026121535: a manual review is not a result. The result that answers it starts
+        // the chain; every other rule of the resolver still applies.
+        const reviews = new Set<string | null>(
+          settlements
+            .filter((row) => row.status === 'manual_review')
+            .map((row) => row.id),
+        );
         const settlement = resolvePublicPerformanceSettlement(
           pick.id,
-          settlements,
+          settlements
+            .filter((row) => row.status !== 'manual_review')
+            .map((row) =>
+              reviews.has(row.corrects_id) ? { ...row, corrects_id: null } : row,
+            ),
         );
         if (
           pick.status === 'voided' &&
@@ -270,16 +289,116 @@ async function readSnapshot(repositories: RepositoryBundle) {
         };
         return {
           evidence: [...baseEvidence, capper, settlements],
-          performance,
+          source: {
+            performance,
+            pick,
+            replaced: readReplacedResult(
+              settlements.find((row) => row.id === settlement.id) ?? settlement,
+              settlements,
+            ),
+          },
         };
       }),
     );
     for (const result of batch) {
       evidence.push(result.evidence);
-      if (result.performance) records.push(result.performance);
+      if (result.source) {
+        records.push(result.source.performance);
+        sources.push(result.source);
+      }
     }
   }
-  return { records, fingerprint: fingerprint(evidence) };
+  return { records, sources, fingerprint: fingerprint(evidence) };
+}
+
+async function readStableSnapshot(repositories: RepositoryBundle) {
+  const first = await readSnapshot(repositories);
+  const second = await readSnapshot(repositories);
+  if (first.fingerprint !== second.fingerprint)
+    throw new Error('Performance changed during read');
+  // This is bounded change detection, not a transactional cross-query snapshot.
+  return second;
+}
+
+export interface CapperRecapPick {
+  market: string;
+  selection: string;
+  result: 'win' | 'loss' | 'push' | 'void';
+  /** True when this result replaced an earlier one. */
+  corrected: boolean;
+  previousResult: 'win' | 'loss' | 'push' | 'void' | null;
+  /** Null when the stake or the winning price is not recorded. Never assumed. */
+  profitLossUnits: number | null;
+  /** Not shown to members until closing prices can be trusted (WORK-2026121554 and 1563). */
+  clvPercent: null;
+  stakeUnits: number | null;
+  settledAt: string;
+}
+
+function recapResult(result: string | null): CapperRecapPick['result'] | null {
+  if (result === 'cancelled') return 'void';
+  return result === 'win' ||
+    result === 'loss' ||
+    result === 'push' ||
+    result === 'void'
+    ? result
+    : null;
+}
+
+function recapProfitLoss(
+  result: CapperRecapPick['result'],
+  stake: number | null,
+  odds: number | null,
+): number | null {
+  if (stake === null || !Number.isFinite(stake) || stake <= 0) return null;
+  if (result === 'push' || result === 'void') return 0;
+  if (result === 'loss') return -stake;
+  if (odds === null || !Number.isFinite(odds) || Math.abs(odds) < 100)
+    return null;
+  return stake * (odds > 0 ? odds / 100 : 100 / Math.abs(odds));
+}
+
+/** A capper's latest settled official picks, newest first. */
+export async function getCapperRecap(
+  repositories: RepositoryBundle,
+  options: { capper: string; limit: number },
+): Promise<{ submittedBy: string; picks: CapperRecapPick[] }> {
+  const { sources } = await readStableSnapshot(repositories);
+  const wanted = options.capper.trim().toLowerCase();
+  const matches = sources.filter(
+    ({ performance }) =>
+      performance.capperId.trim().toLowerCase() === wanted ||
+      performance.capperName.trim().toLowerCase() === wanted,
+  );
+  if (new Set(matches.map(({ performance }) => performance.capperId)).size > 1)
+    throw new Error('Capper name matches more than one capper');
+  return {
+    submittedBy: matches[0]?.performance.capperName ?? options.capper,
+    picks: matches
+      .sort(
+        (left, right) =>
+          Date.parse(right.performance.settlement.settled_at) -
+            Date.parse(left.performance.settlement.settled_at) ||
+          right.pick.id.localeCompare(left.pick.id),
+      )
+      .slice(0, options.limit)
+      .map(({ performance, pick, replaced }) => {
+        const { settlement } = performance;
+        const result = recapResult(settlement.result);
+        if (result === null) throw new Error('Unsupported settlement result');
+        return {
+          market: pick.market,
+          selection: pick.selection,
+          result,
+          corrected: replaced.corrected,
+          previousResult: recapResult(replaced.previousResult),
+          profitLossUnits: recapProfitLoss(result, pick.stake_units, pick.odds),
+          clvPercent: null,
+          stakeUnits: pick.stake_units,
+          settledAt: settlement.settled_at,
+        };
+      }),
+  };
 }
 
 /** Read-only public aggregates; no request can widen the eligibility predicate. */
@@ -287,10 +406,6 @@ export async function getMemberPerformance(
   repositories: RepositoryBundle,
   options: MemberPerformanceOptions,
 ) {
-  const first = await readSnapshot(repositories);
-  const second = await readSnapshot(repositories);
-  if (first.fingerprint !== second.fingerprint)
-    throw new Error('Performance changed during read');
-  // This is bounded change detection, not a transactional cross-query snapshot.
-  return aggregateMemberPerformance(second.records, options);
+  const { records } = await readStableSnapshot(repositories);
+  return aggregateMemberPerformance(records, options);
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
-import { resolveSgoEntities } from './entity-resolver.js';
+import { ENTITY_BATCH_SIZE, resolveSgoEntities } from './entity-resolver.js';
 import type { SGOResolvedEvent } from './sgo-fetcher.js';
 
 /*
@@ -55,16 +55,18 @@ function makeRepositories(
       },
     },
     participants: {
-      async upsertByExternalId(input: { externalId: string }) {
+      // All of a batch or none of it, as in the database.
+      async upsertManyByExternalId(inputs: Array<{ externalId: string }>) {
         inFlight += 1;
         recorder.maxInFlight = Math.max(recorder.maxInFlight, inFlight);
         await tick();
         try {
-          if (hooks.failOnPlayer && input.externalId === hooks.failOnPlayer) {
-            throw new Error(`upsert failed for ${input.externalId}`);
+          const ids = inputs.map((input) => input.externalId);
+          if (hooks.failOnPlayer && ids.includes(hooks.failOnPlayer)) {
+            throw new Error(`upsert failed for ${hooks.failOnPlayer}`);
           }
-          recorder.participantUpserts.push(input.externalId);
-          return { id: `participant-${input.externalId}` };
+          recorder.participantUpserts.push(...ids);
+          return ids.map((id) => ({ id: `participant-${id}` }));
         } finally {
           inFlight -= 1;
         }
@@ -74,12 +76,11 @@ function makeRepositories(
       },
     },
     eventParticipants: {
-      async upsert(input: { eventId: string; participantId: string }) {
-        recorder.eventParticipantLinks.push({
-          eventId: input.eventId,
-          participantId: input.participantId,
-        });
-        return { id: `${input.eventId}:${input.participantId}` };
+      async upsertMany(inputs: Array<{ eventId: string; participantId: string }>) {
+        for (const { eventId, participantId } of inputs) {
+          recorder.eventParticipantLinks.push({ eventId, participantId });
+        }
+        return inputs.map((input) => ({ id: `${input.eventId}:${input.participantId}` }));
       },
     },
   };
@@ -135,19 +136,19 @@ test('bounded concurrency preserves all entity + event-participant writes with n
 
 test('concurrency cap is honored', async () => {
   const recorder = emptyRecorder();
-  const events = [makeEvent('e1', Array.from({ length: 20 }, (_u, i) => `p${i}`))];
+  const events = [makeEvent('e1', Array.from({ length: 200 }, (_u, i) => `p${i}`))];
   const summary = await resolveSgoEntities(events, makeRepositories(recorder), {
     concurrency: 3,
   });
   assert.ok(recorder.maxInFlight <= 3, `max in-flight ${recorder.maxInFlight} exceeded cap 3`);
   assert.ok(recorder.maxInFlight >= 2, 'should run players concurrently above 1');
   assert.equal(summary.timings?.concurrency, 3);
-  assert.equal(recorder.participantUpserts.length, 20);
+  assert.equal(recorder.participantUpserts.length, 200);
 });
 
 test('sequential fallback via env flag is reversible (overrides concurrency option)', async () => {
   const recorder = emptyRecorder();
-  const events = [makeEvent('e1', Array.from({ length: 8 }, (_u, i) => `p${i}`))];
+  const events = [makeEvent('e1', Array.from({ length: 200 }, (_u, i) => `p${i}`))];
   const prev = process.env.UNIT_TALK_INGESTOR_ENTITY_RESOLUTION_SEQUENTIAL;
   process.env.UNIT_TALK_INGESTOR_ENTITY_RESOLUTION_SEQUENTIAL = 'true';
   try {
@@ -167,7 +168,7 @@ test('sequential fallback via env flag is reversible (overrides concurrency opti
 
 test('a failed entity write fails closed (rejects) and does not dispatch all players', async () => {
   const recorder = emptyRecorder();
-  const events = [makeEvent('e1', Array.from({ length: 30 }, (_u, i) => `p${i}`))];
+  const events = [makeEvent('e1', Array.from({ length: 300 }, (_u, i) => `p${i}`))];
   await assert.rejects(
     resolveSgoEntities(events, makeRepositories(recorder, { failOnPlayer: 'p1' }), {
       concurrency: 2,
@@ -176,8 +177,8 @@ test('a failed entity write fails closed (rejects) and does not dispatch all pla
   );
   // The successful participant writes must not include the full slate (early stop).
   assert.ok(
-    recorder.participantUpserts.length < 30,
-    `expected fail-closed early stop, wrote ${recorder.participantUpserts.length}/30`,
+    recorder.participantUpserts.length < 300,
+    `expected fail-closed early stop, wrote ${recorder.participantUpserts.length}/300`,
   );
 });
 
@@ -218,33 +219,41 @@ function makeRetryRepositories(
       },
     },
     participants: {
-      async upsertByExternalId(input: { externalId: string }) {
-        const count = (recorder.callCountByPlayer.get(input.externalId) ?? 0) + 1;
-        recorder.callCountByPlayer.set(input.externalId, count);
+      // All of a batch or none of it, as in the database.
+      async upsertManyByExternalId(inputs: Array<{ externalId: string }>) {
+        const ids = inputs.map((input) => input.externalId);
+        for (const id of ids) {
+          recorder.callCountByPlayer.set(id, (recorder.callCountByPlayer.get(id) ?? 0) + 1);
+        }
         await tick();
-        if (hooks.permanentTimeoutPlayer === input.externalId) {
+        if (ids.some((id) => hooks.permanentTimeoutPlayer === id)) {
           throw new Error('canceling statement due to statement timeout');
         }
-        if (hooks.nonRetryableFailPlayer === input.externalId) {
+        if (ids.some((id) => hooks.nonRetryableFailPlayer === id)) {
           throw new Error('permission denied for table participants');
         }
-        if (hooks.transientFailPlayers?.includes(input.externalId) && count === 1) {
+        if (
+          ids.some(
+            (id) =>
+              hooks.transientFailPlayers?.includes(id) &&
+              recorder.callCountByPlayer.get(id) === 1,
+          )
+        ) {
           throw new Error('statement timeout');
         }
-        recorder.participantUpserts.push(input.externalId);
-        return { id: `participant-${input.externalId}` };
+        recorder.participantUpserts.push(...ids);
+        return ids.map((id) => ({ id: `participant-${id}` }));
       },
       async listByType() {
         return [];
       },
     },
     eventParticipants: {
-      async upsert(input: { eventId: string; participantId: string }) {
-        recorder.eventParticipantLinks.push({
-          eventId: input.eventId,
-          participantId: input.participantId,
-        });
-        return { id: `${input.eventId}:${input.participantId}` };
+      async upsertMany(inputs: Array<{ eventId: string; participantId: string }>) {
+        for (const { eventId, participantId } of inputs) {
+          recorder.eventParticipantLinks.push({ eventId, participantId });
+        }
+        return inputs.map((input) => ({ id: `${input.eventId}:${input.participantId}` }));
       },
     },
   };
@@ -265,10 +274,10 @@ test('transient timeout is retried and cycle completes; transientRetryCount is i
   // All three players resolved despite two transient failures.
   assert.deepEqual(recorder.participantUpserts.sort(), ['p1', 'p2', 'p3']);
   assert.equal(summary.timings?.players, 3);
-  // p1 and p3 each needed 2 attempts → 2 retried calls.
+  // One batch, tried twice.
   assert.equal(recorder.callCountByPlayer.get('p1'), 2, 'p1 should have been called twice');
   assert.equal(recorder.callCountByPlayer.get('p3'), 2, 'p3 should have been called twice');
-  assert.equal(summary.timings?.transientRetryCount, 2, 'two successful retries recorded');
+  assert.equal(summary.timings?.transientRetryCount, 1, 'one successful retry recorded');
   assert.equal(summary.timings?.errors, 0, 'recovered retries must NOT count as errors');
 });
 
@@ -366,4 +375,52 @@ test('WORK-2026121512: no single id match means no link, and it is counted', asy
     const result = await linkedTeams([...catalog], { teamId, displayName: 'Hornets' });
     assert.deepEqual(result, { links: [], unmatched: 1 });
   }
+});
+
+test('WORK-2026121527: a timed-out cycle stops before the next game and the next batch of players', async () => {
+  const players = Array.from({ length: ENTITY_BATCH_SIZE + 1 }, (_u, i) => `p${i}`);
+  const stopAfter = async (upsert: 'event' | 'player') => {
+    const controller = new AbortController();
+    const recorder: Recorder = {
+      eventUpserts: [], participantUpserts: [], eventParticipantLinks: [], maxInFlight: 0,
+    };
+    const repositories = makeRepositories(recorder);
+    const target = upsert === 'event' ? repositories.eventParticipants : repositories.participants;
+    const method = upsert === 'event' ? 'upsertMany' : 'upsertManyByExternalId';
+    const original = Reflect.get(target, method) as (input: unknown) => Promise<unknown>;
+    Reflect.set(target, method, async (input: unknown) => {
+      controller.abort(new Error('timed out'));
+      return original.call(target, input);
+    });
+    await assert.rejects(
+      resolveSgoEntities(
+        [makeEvent('E1', upsert === 'event' ? players.slice(0, 1) : players), makeEvent('E2', [])],
+        repositories,
+        { concurrency: 1, signal: controller.signal },
+      ),
+      /timed out/,
+    );
+    return recorder;
+  };
+  assert.deepEqual((await stopAfter('event')).eventUpserts, ['E1']);
+  const stopped = await stopAfter('player');
+  assert.deepEqual(stopped.participantUpserts, players.slice(0, ENTITY_BATCH_SIZE));
+  assert.deepEqual(stopped.eventParticipantLinks, []);
+});
+
+test('WORK-2026121527: a cycle that times out while saving a game saves none of its players', async () => {
+  const controller = new AbortController();
+  const recorder = emptyRecorder();
+  const repositories = makeRepositories(recorder);
+  const upsertEvent = repositories.events.upsertByExternalId;
+  repositories.events.upsertByExternalId = async (input) => {
+    controller.abort(new Error('timed out'));
+    return upsertEvent(input);
+  };
+  await assert.rejects(
+    resolveSgoEntities([makeEvent('E1', ['a'])], repositories, { signal: controller.signal }),
+    /timed out/,
+  );
+  assert.deepEqual(recorder.eventUpserts, ['E1']);
+  assert.deepEqual(recorder.participantUpserts, []);
 });

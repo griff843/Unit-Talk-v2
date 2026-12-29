@@ -1,0 +1,85 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121998",
+  "lane_type": "governance",
+  "executor": "codex-cli",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/cc-sign-1998/control/.out/worktrees/codex__work-2026121998-cc-signed-release",
+  "branch": "codex/work-2026121998-cc-signed-release",
+  "base_branch": "main",
+  "commit_sha": "a2d7c04964a17f968759fcdaa0da06339d9ad4bd",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1991",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/cc-discord-off.yml",
+    ".github/workflows/cc-image.yml",
+    ".ops/work/WORK-2026121998.md",
+    "deploy/cc-host.py",
+    "deploy/cc-release.py",
+    "deploy/cc-request.py",
+    "docs/05_operations/CC_RELEASE_RUNBOOK.md",
+    "docs/06_status/proof/WORK-2026121998/**",
+    "scripts/ci/cc-discord-off.test.ts",
+    "scripts/ci/cc-release-test.py"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121998/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121998/evidence.json",
+    "docs/06_status/proof/WORK-2026121998/verification.md",
+    "docs/06_status/proof/WORK-2026121998/model-routing.json"
+  ],
+  "status": "done",
+  "started_at": "2026-12-20T17:42:24.045Z",
+  "heartbeat_at": "2026-12-20T21:19:12.923Z",
+  "closed_at": "2026-12-20T21:19:12.923Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121998-cc-signed-release.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-20T21:19:10.381Z",
+      "verdict": "pass",
+      "merge_sha": "a2d7c04964a17f968759fcdaa0da06339d9ad4bd",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-desktop",
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": "medium",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1991#issuecomment-7892522257",
+      "at": "2026-12-20T19:22:11.811Z",
+      "declared": {
+        "profile": "codex-sol-medium",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop list_threads for 01a28c9e-25f6-7381-9182-ca9dc887b629 (session observation only)",
+        "unavailable_fields": []
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1991#issuecomment-7892522257",
+        "reviewer": "griff843",
+        "pr_number": 1991,
+        "head_sha": "11e077f83f4bf0aec666232d4cfd08bfc7ba771f"
+      }
+    }
+  },
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/cc-sign-1998/control/.out/worktrees/codex__work-2026121998-cc-signed-release",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

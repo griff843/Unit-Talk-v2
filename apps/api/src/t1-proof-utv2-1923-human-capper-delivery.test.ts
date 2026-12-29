@@ -1209,6 +1209,15 @@ async function recapWindowFixture(seed: string) {
     },
     repositories,
   );
+  // WORK-2026121526: a recap holds only picks delivered to a target whose switch is on.
+  const delivered = await repositories.outbox.enqueue({
+    pickId: ordinary.pick.id,
+    target: 'discord:best-bets',
+    payload: {},
+    idempotencyKey: `ordinary:${ordinary.pick.id}`,
+  });
+  await repositories.outbox.markSent(delivered.id);
+  await repositories.killSwitch!.setKilled({ target: 'best-bets', killed: false, actor: 'test' });
   await settleIntoRecapWindow(repositories, ordinary.pick.id, 'win');
 
   return { repositories, humanPickId, ordinarySelection: `Ordinary Play ${seed}` };

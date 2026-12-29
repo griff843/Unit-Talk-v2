@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { tmpdir } from 'node:os';
+import test, { after } from 'node:test';
 import { V1_REFERENCE_DATA } from '@unit-talk/contracts';
 import {
   createInMemoryIngestorRepositoryBundle,
@@ -58,6 +60,14 @@ import {
   INGESTOR_WRITE_SURFACE,
 } from './write-surface.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
+
+// Saved replies go under the working folder. A shared one gets slower with every run.
+const ownFolder = mkdtempSync(`${tmpdir()}/ingestor-test-`);
+process.chdir(ownFolder);
+after(() => {
+  process.chdir(tmpdir());
+  rmSync(ownFolder, { recursive: true, force: true });
+});
 
 test('normalizeSGOPairedProp returns a PAIRED normalized offer with stripped market key and idempotency key', () => {
   const normalized = normalizeSGOPairedProp({
@@ -397,6 +407,30 @@ test('resolveActiveSgoApiKey selects the first working subscription and records 
   assert.equal(selection.probes[1]?.status, 'active');
 });
 
+test("WORK-2026122508: the feed's Clippers id becomes our catalog's id for the team and its players, and other ids stay as sent", async () => {
+  const event = createSgoApiEvent();
+  event.teams.home.teamID = 'LA_CLIPPERS_NBA';
+  event.players.JAYSON_TATUM_0_NBA.teamID = 'LA_CLIPPERS_NBA';
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-03-26T20:00:00.000Z',
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ data: [event] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+  });
+
+  const resolved = result.events[0];
+  assert.ok(resolved);
+  assert.equal(resolved.teams.home?.teamId, 'LOS_ANGELES_CLIPPERS_NBA');
+  assert.equal(resolved.teams.away?.teamId, 'NEW_YORK_KNICKS_NBA');
+  const teamOf = (playerId: string) => resolved.players.find((player) => player.playerId === playerId)?.teamId;
+  assert.equal(teamOf('JAYSON_TATUM_0_NBA'), 'LOS_ANGELES_CLIPPERS_NBA');
+  assert.equal(teamOf('JALEN_BRUNSON_1_NBA'), 'NEW_YORK_KNICKS_NBA');
+});
+
 test('fetchAndPairSGOProps includes recently started live games by default', async () => {
   let capturedUrl: URL | null = null;
 
@@ -638,11 +672,13 @@ test('InMemoryProviderOfferRepository.upsertBatch is idempotent on idempotency_k
     insertedCount: 1,
     updatedCount: 0,
     totalProcessed: 1,
+    historyCount: 1,
   });
   assert.deepEqual(second, {
     insertedCount: 0,
     updatedCount: 1,
     totalProcessed: 1,
+    historyCount: 1,
   });
   assert.equal(rows.length, 1);
   assert.equal(rows[0]?.snapshot_at, '2026-03-25T12:05:00.000Z');
@@ -1994,8 +2030,22 @@ test('ingestLeague tracks consensus and bookmaker SGO rows independently for ope
   assert.equal(pinnacleRow?.is_opening, true);
 });
 
-test('ingestLeague marks latest pre-commence SGO snapshot as closing', async () => {
+test("WORK-2026121554: the ingestor's repository bundle has no closing repository", () => {
+  const repositories = createInMemoryIngestorRepositoryBundle() as unknown as Record<string, unknown>;
+  assert.equal('closingPrices' in repositories, false, "only the API's recovery writes closing marks");
+});
+
+test('WORK-2026121554: a collector cycle no longer marks closes', async () => {
   const repositories = createInMemoryIngestorRepositoryBundle();
+  const calls: string[] = [];
+  repositories.events.listStartedBySnapshot = async () => {
+    calls.push('listStartedBySnapshot');
+    return [];
+  };
+  repositories.providerOffers.markClosingLines = async () => {
+    calls.push('markClosingLines');
+    return 0;
+  };
   const fetchImpl = async () =>
     new Response(JSON.stringify({ data: [createSgoApiEvent()] }), {
       status: 200,
@@ -2007,73 +2057,23 @@ test('ingestLeague marks latest pre-commence SGO snapshot as closing', async () 
     skipResults: true,
     fetchImpl,
   });
-
   await ingestLeague('NBA', 'test-key', repositories, {
     snapshotAt: '2026-03-26T23:40:00.000Z',
     skipResults: true,
     fetchImpl,
   });
 
+  assert.deepEqual(calls, [], 'closing recovery in the API is the only writer of closing marks');
   const rows = await repositories.providerOffers.listByProvider('sgo');
-  const targetRows = rows
-    .filter(
-      (
-        row,
-      ): row is typeof row & {
-        snapshot_at: string;
-        provider_event_id: string;
-        provider_market_key: string;
-      } =>
-        row.provider_event_id === 'evt-entity-1' &&
-        row.provider_market_key === 'points-all-game-ou' &&
-        typeof row.snapshot_at === 'string' &&
-        row.provider_participant_id === 'JALEN_BRUNSON_1_NBA' &&
-        row.bookmaker_key === null,
-    )
-    .sort((left, right) => left.snapshot_at.localeCompare(right.snapshot_at));
-
-  assert.equal(targetRows.length, 2);
-  assert.equal(targetRows[0]?.snapshot_at, '2026-03-25T12:00:00.000Z');
-  assert.equal(targetRows[0]?.is_closing, true);
-  assert.equal(targetRows[1]?.snapshot_at, '2026-03-26T23:40:00.000Z');
-  assert.equal(targetRows[1]?.is_closing, false);
-});
-
-test('ingestLeague marks closing for started SGO events even when the current fetch returns no events', async () => {
-  const repositories = createInMemoryIngestorRepositoryBundle();
-
-  await ingestLeague('NBA', 'test-key', repositories, {
-    snapshotAt: '2026-03-25T12:00:00.000Z',
-    skipResults: true,
-    fetchImpl: async () =>
-      new Response(JSON.stringify({ data: [createSgoApiEvent()] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-  });
-
-  await ingestLeague('NBA', 'test-key', repositories, {
-    snapshotAt: '2026-03-26T23:40:00.000Z',
-    skipResults: true,
-    fetchImpl: async () =>
-      new Response(JSON.stringify({ data: [] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-  });
-
-  const rows = await repositories.providerOffers.listByProvider('sgo');
-  const targetRow = rows.find(
+  const target = rows.filter(
     (row) =>
       row.provider_event_id === 'evt-entity-1' &&
       row.provider_market_key === 'points-all-game-ou' &&
       row.provider_participant_id === 'JALEN_BRUNSON_1_NBA' &&
-      row.bookmaker_key === null &&
-      row.snapshot_at === '2026-03-25T12:00:00.000Z',
+      row.bookmaker_key === null,
   );
-
-  assert.ok(targetRow);
-  assert.equal(targetRow?.is_closing, true);
+  assert.equal(target.length, 2);
+  assert.deepEqual(target.map((row) => row.is_closing), [false, false]);
 });
 
 test('fetchSGOResults returns player stat rows for completed events only', async () => {
@@ -3390,6 +3390,53 @@ test('ingestLeague extracts scored markets from finalized event odds', async () 
   assert.equal(pointsRow.actual_value, 28);
 });
 
+test('WORK-2026122713: a live results reply is saved as a summary and still stores its scores', async () => {
+  const finalGame = {
+    eventID: 'evt-final',
+    leagueID: 'NBA',
+    teams: {
+      home: { teamID: 'NEW_YORK_KNICKS_NBA', names: { long: 'New York Knicks' } },
+      away: { teamID: 'BOSTON_CELTICS_NBA', names: { long: 'Boston Celtics' } },
+    },
+    status: {
+      startsAt: '2026-03-24T23:30:00.000Z',
+      started: true,
+      completed: true,
+      finalized: true,
+      oddsAvailable: false,
+    },
+    odds: {
+      'points-all-game-ou-over': { scoringSupported: true, score: 215, odds: -110 },
+    },
+  };
+  const collect = async (historical: boolean) => {
+    const repositories = await createBundleWithFeedTeams();
+    const saved: unknown[] = [];
+    const insert = repositories.rawPayloads.insert.bind(repositories.rawPayloads);
+    repositories.rawPayloads.insert = async (row) => {
+      if (row.kind === 'results') saved.push(row.payload);
+      return insert(row);
+    };
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-25T12:00:00.000Z',
+      historical,
+      fetchImpl: async () => Response.json({ data: [finalGame] }),
+    });
+    const event = await repositories.events.findByExternalId('evt-final');
+    return { saved, scores: event ? await repositories.gradeResults.listByEvent(event.id) : [] };
+  };
+
+  const live = await collect(false);
+  assert.deepEqual(
+    live.saved.map((payload) => (payload as { reason?: string }).reason),
+    ['payload_too_large'],
+  );
+  assert.ok(live.scores.some((row) => row.market_key === 'game_total_ou' && row.actual_value === 215));
+
+  const backfill = await collect(true);
+  assert.deepEqual(backfill.saved, [[{ data: [finalGame] }]]);
+});
+
 test('results-resolver canonical alias maps include expanded player props and game lines', () => {
   const expectedPlayerAliases = {
     // NBA / NCAAB — simple stats (verified against live SGO feed)
@@ -4229,9 +4276,11 @@ const RESULTS_ONLY_ALLOWED_WRITES = new Set([
   'rawPayloads.insert',
   'events.upsertByExternalId',
   'participants.upsertByExternalId',
+  'participants.upsertManyByExternalId',
   'participants.updateMetadata',
   'eventParticipants.upsert',
-  'gradeResults.insert',
+  'eventParticipants.upsertMany',
+  'gradeResults.insertMany',
 ]);
 
 function recordRepositoryCalls(bundle: IngestorRepositoryBundle): {
@@ -4323,7 +4372,7 @@ test('a resultsOnly run writes only results, their entities and its own run reco
 
   // Non-vacuity: the run must have written the results it exists to write, or an empty
   // `forbidden` would prove only that nothing ran.
-  assert.ok(writes.includes('gradeResults.insert'), 'no game_results write occurred');
+  assert.ok(writes.includes('gradeResults.insertMany'), 'no game_results write occurred');
   assert.ok(writes.includes('events.upsertByExternalId'), 'no events write occurred');
 
   // The writes an operator would otherwise have to reason about, named individually so
@@ -5245,4 +5294,54 @@ test('WORK-2026121511: team alerts count the unmatched, name held games, and rep
   assert.equal(sent.length, 4);
   await pass({ matched: [], unmatched: { X: 'Team X' } }, 'MLB');
   assert.equal(sent.length, 5, 'leagues are kept apart');
+});
+
+test('WORK-2026121527: a finished game skipped as already stored still reports its teams as known, and a new unknown team is reported', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const game = (id: string, teamIds: { home: string; away: string }, over = {}) => {
+    const event = work1522Event(work1522Spread(), id);
+    const team = (side: 'home' | 'away') => ({ ...event.teams[side], teamID: teamIds[side] });
+    return { ...event, teams: { home: team('home'), away: team('away') }, ...over };
+  };
+  const known = { home: 'HOME_0_NBA', away: 'AWAY_0_NBA' };
+  for (const externalId of Object.values(known)) {
+    await repositories.participants.upsertByExternalId({
+      externalId, displayName: externalId, participantType: 'team', sport: 'NBA', league: 'NBA', metadata: {},
+    });
+  }
+  const score = (side: 'home' | 'away', points: number) => ({
+    [`points-${side}-game-ml-${side}`]: { oddID: `points-${side}-game-ml-${side}`, statEntityID: side, score: points },
+  });
+  const over = {
+    status: { ...game('game-0', known).status, started: true, completed: true, ended: true, finalized: true },
+    odds: { ...score('home', 107), ...score('away', 106) },
+  };
+  const finished = game('game-0', known, over);
+  // Only the results name this unknown team. The odds poll does not.
+  const stranger = game('game-2', { ...known, away: 'AWAY_2_NBA' }, over);
+  const upcoming = game('game-1', { home: 'HOME_1_NBA', away: 'AWAY_1_NBA' });
+
+  for (const [poll, results, unmatched, alreadyStored] of [
+    ['first', [finished], [], 0],
+    ['already stored', [finished], [], 1],
+    ['an unknown team', [finished, stranger], ['AWAY_2_NBA'], 1],
+  ] as const) {
+    const reports: (TeamReport | undefined)[] = [];
+    const alerter = new LineDropAlerter({ runs: repositories.runs, send: async () => true });
+    alerter.observe = (_league, _drops, teams) => {
+      reports.push(teams);
+    };
+    const infos: string[] = [];
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-26T20:00:00.000Z',
+      lineDropAlerter: alerter,
+      logger: { warn: () => {}, info: (message: string) => infos.push(message) },
+      fetchImpl: async (input) =>
+        work1522Fetch(String(input).includes('finalized=true') ? [...results] : [upcoming])(),
+    });
+    const report = reports.at(-1);
+    assert.deepEqual([...new Set(report?.matched)].sort(), ['AWAY_0_NBA', 'HOME_0_NBA'], poll);
+    assert.deepEqual(Object.keys(report?.unmatched ?? {}), unmatched, poll);
+    assert.ok(infos.join('\n').includes(`games_already_stored=${alreadyStored} `), poll);
+  }
 });

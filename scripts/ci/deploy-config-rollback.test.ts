@@ -207,7 +207,10 @@ test('snapshot then rollback restores the exact bytes and mode that were overwri
       assert.equal(
         readFileSync(join(dir, name), 'utf8'),
         // WORK-2026121520: ingestion is always off after a rollback.
-        name === '.env.production' ? `${original[name]}\nUNIT_TALK_INGESTOR_AUTORUN=false\n` : original[name],
+        // WORK-2026121566: so are the worker's pick cards and game threads.
+        name === '.env.production'
+          ? `${original[name]}\nUNIT_TALK_INGESTOR_AUTORUN=false\nUNIT_TALK_PICK_CARDS_ENABLED=false\nUNIT_TALK_GAME_THREADS_ENABLED=false\n`
+          : original[name],
         `${name} must be restored to the configuration that ran with ${outgoingTag}`,
       );
       if (POSIX_MODES) {
@@ -645,6 +648,10 @@ function runRollback(prepare: (dir: string, tag: string) => void, services = 'ap
   }
 }
 
+// WORK-2026121566: every rollback also adds the worker's two switches, off,
+// when the restored file has no line for them.
+const SWITCHES_ADDED = 'UNIT_TALK_PICK_CARDS_ENABLED=false\nUNIT_TALK_GAME_THREADS_ENABLED=false\n';
+
 const ENV_WITH_INGESTION = [
   'SYNDICATE_MACHINE_ENABLED=true',
   'UNIT_TALK_INGESTOR_AUTORUN=true',
@@ -668,8 +675,8 @@ for (const [name, prepare] of [
     assert.equal(result.status, 0, result.log);
     assert.equal(
       result.env,
-      ENV_WITH_INGESTION.replace('UNIT_TALK_INGESTOR_AUTORUN=true', 'UNIT_TALK_INGESTOR_AUTORUN=false'),
-      'only the one line may change',
+      ENV_WITH_INGESTION.replace('UNIT_TALK_INGESTOR_AUTORUN=true', 'UNIT_TALK_INGESTOR_AUTORUN=false') + SWITCHES_ADDED,
+      'only the one line may change, and the two switches are added off',
     );
     if (POSIX_MODES) assert.equal(result.mode, 0o600);
     assert.match(result.log, /provider ingestion is OFF after this rollback.*set the GitHub variable UNIT_TALK_SGO_INGESTION_ENABLED to false/u);
@@ -683,9 +690,9 @@ test('WORK-2026121520: every duplicate or exported autorun line is turned off, a
   const mixed = runRollback((dir) => {
     writeFileSync(join(dir, '.env.production'), 'UNIT_TALK_INGESTOR_AUTORUN=false\nexport UNIT_TALK_INGESTOR_AUTORUN = true\n');
   });
-  assert.equal(mixed.env, 'UNIT_TALK_INGESTOR_AUTORUN=false\nexport UNIT_TALK_INGESTOR_AUTORUN=false\n');
+  assert.equal(mixed.env, 'UNIT_TALK_INGESTOR_AUTORUN=false\nexport UNIT_TALK_INGESTOR_AUTORUN=false\n' + SWITCHES_ADDED);
   const absent = runRollback((dir) => writeFileSync(join(dir, '.env.production'), 'A=1'));
-  assert.equal(absent.env, 'A=1\nUNIT_TALK_INGESTOR_AUTORUN=false\n');
+  assert.equal(absent.env, 'A=1\nUNIT_TALK_INGESTOR_AUTORUN=false\n' + SWITCHES_ADDED);
 });
 
 for (const [name, services, activation] of [
@@ -699,7 +706,7 @@ for (const [name, services, activation] of [
       mkdirSync(join(dir, '.env.production.ingestion-off'));
     }, services);
     assert.equal(result.status, 0, result.log);
-    assert.equal(result.env, ENV_WITH_INGESTION, 'a failed edit must leave the file whole');
+    assert.equal(result.env, ENV_WITH_INGESTION + SWITCHES_ADDED, 'a failed ingestion edit must leave its line whole');
     assert.match(result.log, /WARNING: could not set UNIT_TALK_INGESTOR_AUTORUN=false - the ingestor is stopped.*set the GitHub variable UNIT_TALK_SGO_INGESTION_ENABLED to false/u);
     assert.doesNotMatch(result.log, /provider ingestion is OFF/u);
     const up = result.docker.filter((call) => call.startsWith('compose up'));
@@ -710,3 +717,99 @@ for (const [name, services, activation] of [
     assert.ok(result.released, 'the rest of the rollback must complete');
   });
 }
+
+// WORK-2026121566 — every rollback leaves the worker's pick cards and game
+// threads off, separately from the ingestion edit, and never holds back a service.
+const SWITCHES_OFF_MESSAGE =
+  /pick cards and game threads are OFF after this rollback.*set the GitHub variables UNIT_TALK_PICK_CARDS_ENABLED and UNIT_TALK_GAME_THREADS_ENABLED to false/u;
+const SWITCHES_WARNING =
+  /WARNING: could not set UNIT_TALK_PICK_CARDS_ENABLED=false and UNIT_TALK_GAME_THREADS_ENABLED=false - the configuration is left as restored, so pick cards or game threads may be ON/u;
+
+const ENV_WITH_SWITCHES = [
+  'SYNDICATE_MACHINE_ENABLED=true',
+  'UNIT_TALK_INGESTOR_AUTORUN=false',
+  'UNIT_TALK_PICK_CARDS_ENABLED=true',
+  'UNIT_TALK_GAME_THREADS_ENABLED=true',
+  'UNIT_TALK_GAME_THREADS_CHANNEL_ID=123456789012345678',
+  'export UNIT_TALK_PICK_CARDS_ENABLED = true',
+  '  UNIT_TALK_GAME_THREADS_ENABLED=yes',
+  'UNIT_TALK_PICK_CARDS_ENABLED_NOTE=keep me',
+  '',
+].join('\n');
+const ENV_SWITCHES_OFF = [
+  'SYNDICATE_MACHINE_ENABLED=true',
+  'UNIT_TALK_INGESTOR_AUTORUN=false',
+  'UNIT_TALK_PICK_CARDS_ENABLED=false',
+  'UNIT_TALK_GAME_THREADS_ENABLED=false',
+  'UNIT_TALK_GAME_THREADS_CHANNEL_ID=123456789012345678',
+  'export UNIT_TALK_PICK_CARDS_ENABLED=false',
+  '  UNIT_TALK_GAME_THREADS_ENABLED=false',
+  'UNIT_TALK_PICK_CARDS_ENABLED_NOTE=keep me',
+  '',
+].join('\n');
+
+for (const [name, prepare] of [
+  ['a snapshot that had them on, twice and with export', (dir: string, tag: string) => {
+    writeFileSync(join(dir, '.env.production'), 'CURRENT=1\n');
+    writeFileSync(join(dir, `.env.production.${tag}`), ENV_WITH_SWITCHES);
+  }],
+  ['no snapshot and a current file that had them on', (dir: string) => {
+    writeFileSync(join(dir, '.env.production'), ENV_WITH_SWITCHES);
+  }],
+] as const) {
+  test(`WORK-2026121566: rollback turns pick cards and game threads off with ${name}`, () => {
+    const result = runRollback(prepare);
+    assert.equal(result.status, 0, result.log);
+    assert.equal(result.env, ENV_SWITCHES_OFF, 'only the lines that set a switch may change');
+    if (POSIX_MODES) assert.equal(result.mode, 0o600);
+    assert.match(result.log, SWITCHES_OFF_MESSAGE);
+    assert.doesNotMatch(result.log, /WARNING: could not set UNIT_TALK_PICK_CARDS_ENABLED/u);
+    assert.ok(result.docker.includes('compose up -d --remove-orphans'), 'every service starts as before');
+    assert.ok(result.released);
+  });
+}
+
+test('WORK-2026121566: missing switch lines are added off, after a line with no newline too', () => {
+  const absent = runRollback((dir) => writeFileSync(join(dir, '.env.production'), 'UNIT_TALK_INGESTOR_AUTORUN=false\nA=1'));
+  assert.equal(absent.env, 'UNIT_TALK_INGESTOR_AUTORUN=false\nA=1\n' + SWITCHES_ADDED);
+  assert.match(absent.log, SWITCHES_OFF_MESSAGE);
+  const one = runRollback((dir) =>
+    writeFileSync(join(dir, '.env.production'), 'UNIT_TALK_INGESTOR_AUTORUN=false\nUNIT_TALK_GAME_THREADS_ENABLED=true\n'));
+  assert.equal(one.env, 'UNIT_TALK_INGESTOR_AUTORUN=false\nUNIT_TALK_GAME_THREADS_ENABLED=false\nUNIT_TALK_PICK_CARDS_ENABLED=false\n');
+});
+
+for (const [name, ingestionFails] of [
+  ['alone', false],
+  ['together with the ingestion edit', true],
+] as const) {
+  test(`WORK-2026121566: when the switch edit fails ${name}, the file stays whole and every other service starts`, () => {
+    const result = runRollback((dir) => {
+      writeFileSync(join(dir, '.env.production'), ingestionFails ? ENV_WITH_INGESTION + ENV_WITH_SWITCHES : ENV_WITH_SWITCHES);
+      // A directory where the temporary file goes makes the edit fail.
+      mkdirSync(join(dir, '.env.production.switches-off'));
+      if (ingestionFails) mkdirSync(join(dir, '.env.production.ingestion-off'));
+    });
+    assert.equal(result.status, 0, result.log);
+    assert.equal(result.env, ingestionFails ? ENV_WITH_INGESTION + ENV_WITH_SWITCHES : ENV_WITH_SWITCHES, 'a failed edit must leave the file whole');
+    assert.match(result.log, SWITCHES_WARNING);
+    assert.doesNotMatch(result.log, /pick cards and game threads are OFF/u);
+    const up = result.docker.filter((call) => call.startsWith('compose up')).map((call) => call.trim());
+    assert.deepEqual(up, [ingestionFails ? 'compose up -d --remove-orphans api worker caddy' : 'compose up -d --remove-orphans']);
+    assert.ok(result.released, 'the rest of the rollback must complete');
+  });
+}
+
+test('WORK-2026121566: the ingestion edit still happens when the switch edit fails, and the other way round', () => {
+  const switchesFail = runRollback((dir) => {
+    writeFileSync(join(dir, '.env.production'), ENV_WITH_INGESTION);
+    mkdirSync(join(dir, '.env.production.switches-off'));
+  });
+  assert.equal(switchesFail.env, ENV_WITH_INGESTION.replace('UNIT_TALK_INGESTOR_AUTORUN=true', 'UNIT_TALK_INGESTOR_AUTORUN=false'));
+  assert.match(switchesFail.log, /provider ingestion is OFF after this rollback/u);
+  const ingestionFail = runRollback((dir) => {
+    writeFileSync(join(dir, '.env.production'), ENV_WITH_INGESTION + ENV_WITH_SWITCHES);
+    mkdirSync(join(dir, '.env.production.ingestion-off'));
+  });
+  assert.equal(ingestionFail.env, ENV_WITH_INGESTION + ENV_SWITCHES_OFF);
+  assert.match(ingestionFail.log, SWITCHES_OFF_MESSAGE);
+});

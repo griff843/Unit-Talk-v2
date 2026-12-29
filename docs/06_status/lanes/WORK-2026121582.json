@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121582",
+  "lane_type": "runtime",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121582-closing-price-own-game",
+  "branch": "claude/work-2026121582-closing-price-own-game",
+  "base_branch": "main",
+  "commit_sha": "32fff15d45b9f32b57e66e3230a53748f395637f",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1973",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121582.md",
+    "apps/api/src/clv-service.test.ts",
+    "apps/api/src/clv-service.ts",
+    "apps/api/src/grading-service.ts",
+    "docs/06_status/proof/WORK-2026121582/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121582/evidence.json",
+    "docs/06_status/proof/WORK-2026121582/verification.md"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121582/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121582/evidence.json",
+    "docs/06_status/proof/WORK-2026121582/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-18T14:44:09.932Z",
+  "heartbeat_at": "2026-12-18T15:46:49.058Z",
+  "closed_at": "2026-12-18T15:46:49.058Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121582-closing-price-own-game.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-18T15:46:46.655Z",
+      "verdict": "pass",
+      "merge_sha": "32fff15d45b9f32b57e66e3230a53748f395637f",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121582-closing-price-own-game",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=runtime; preserved_head=4801aa050cdfc9c17228ecd03ff84004ebaf9bf6; open_pr=1973"
+}

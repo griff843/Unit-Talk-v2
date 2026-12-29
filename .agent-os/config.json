@@ -1,0 +1,7 @@
+{
+  "lane_state": {
+    "authority_actors": ["griff843"],
+    "policy_path": "docs/governance/CONCURRENCY_CONFIG.json",
+    "initial_authority": { "mode": "local", "local_authority": "laptop/7139a88c-08d7-4e55-bf40-469b8f798e9e" }
+  }
+}

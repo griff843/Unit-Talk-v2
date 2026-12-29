@@ -1,4 +1,5 @@
 import type { PickRepository, SettlementRepository, IMarketFamilyTrustRepository, ClvFeedbackInsert } from '@unit-talk/db';
+import { readTrustedClvPercent } from '@unit-talk/db';
 import crypto from 'node:crypto';
 import { isUnattributedCapper, resolveCapperIdentity } from './capper-identity.js';
 
@@ -74,8 +75,7 @@ export async function computeClvTrustAdjustment(
       continue;
     }
 
-    const payload = asRecord(settlement.payload);
-    const clvPercent = readFiniteNumber(payload['clvPercent']);
+    const clvPercent = readTrustedClvPercent(settlement.payload);
     if (clvPercent !== null) {
       clvValues.push(clvPercent);
     }
@@ -154,8 +154,7 @@ export async function computeAndPersistMarketFamilyClvFeedback(
     const market = typeof pick.market === 'string' ? pick.market : null;
     if (!market) continue;
 
-    const payload = asRecord(settlement.payload);
-    const clvPercent = readFiniteNumber(payload['clvPercent']);
+    const clvPercent = readTrustedClvPercent(settlement.payload);
     if (clvPercent === null) continue;
 
     const existing = marketAgg.get(market);
@@ -203,11 +202,4 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
-}
-
-function readFiniteNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  return null;
 }

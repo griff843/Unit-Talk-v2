@@ -2160,18 +2160,22 @@ test('parsePickSubmission rejects invalid odds', () => {
   );
 });
 
-test('parsePickSubmission rejects non-positive stake units', () => {
-  const mock = makePickInteraction({
-    market: 'NBA - Spread',
-    selection: 'Knicks -3.5',
-    odds: -110,
-    stake_units: 0,
-  });
-
-  assert.throws(
-    () => parsePickSubmission(mock.interaction),
-    /stake_units must be a positive number/,
-  );
+test('parsePickSubmission accepts 1 to 5 units in half steps and nothing else', () => {
+  const submit = (stake_units: number) =>
+    parsePickSubmission(
+      makePickInteraction({
+        market: 'NBA - Spread',
+        selection: 'Knicks -3.5',
+        odds: -110,
+        stake_units,
+      }).interaction,
+    ).stakeUnits;
+  for (const units of [1, 1.5, 4.5, 5]) assert.equal(submit(units), units);
+  for (const units of [0, -1, 0.5, 1.25, 5.5, 1000])
+    assert.throws(
+      () => submit(units),
+      /stake_units must be between 1 and 5, in steps of 0\.5/,
+    );
 });
 
 test('parsePickSubmission omits eventName when not supplied', () => {
@@ -2179,7 +2183,7 @@ test('parsePickSubmission omits eventName when not supplied', () => {
     market: 'NBA - Total',
     selection: 'Over 228.5',
     odds: -108,
-    stake_units: 1.25,
+    stake_units: 1.5,
   });
 
   const payload = parsePickSubmission(mock.interaction);
@@ -3211,4 +3215,43 @@ test('UTV2-1960: /stats omits unknown CLV and retains measured CLV', () => {
     withClv.fields?.some((field) => field.name.includes('SGO close')),
     false,
   );
+});
+
+test('/results labels a corrected result and names the one it replaced', () => {
+  const text = JSON.stringify(
+    buildResultsEmbeds(
+      [
+        {
+          ...makeRecentSettlement({ result: 'loss' }),
+          corrected: true,
+          previous_result: 'win',
+        },
+        makeRecentSettlement({ id: 'settlement-2', result: 'void' }),
+      ],
+      [makeQueriedPick()],
+    ).map((embed) => embed.toJSON()),
+  );
+  assert.match(text, /\[LOSS\] Corrected, was WIN: \*\*Knicks\*\*/);
+  assert.match(text, /\[VOID\] \*\*Knicks\*\* \(NBA - Moneyline\) - \+0\.0u/);
+});
+
+test('/recap labels corrections and voids, and shows no profit figure it was not given', () => {
+  const embed = buildCapperRecapEmbed({
+    submittedBy: 'Griff',
+    picks: [
+      {
+        ...makeRecapResponse().picks[0]!,
+        result: 'loss',
+        corrected: true,
+        previousResult: 'win',
+        profitLossUnits: -1.5,
+      },
+      { ...makeRecapResponse().picks[0]!, result: 'void', profitLossUnits: 0 },
+      { ...makeRecapResponse().picks[0]!, profitLossUnits: null },
+    ],
+  }).toJSON();
+  assert.match(embed.fields?.[0]?.name ?? '', /^L \(corrected\) · /);
+  assert.match(embed.fields?.[0]?.value ?? '', /Previous result: Win\nCorrected result: Loss/);
+  assert.match(embed.fields?.[1]?.name ?? '', /^V · /);
+  assert.doesNotMatch(embed.fields?.[2]?.value ?? '', /P\/L/);
 });

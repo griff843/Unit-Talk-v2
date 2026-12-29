@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122103",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "merged",
+  "sha_binding": {
+    "merge_sha": "431d0826e63528dd40f2b83a14853d82a16cb846",
+    "verified_source_sha": "40f2c4b1d7675a78a54e67733b8213f61da51edf",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-22T02:12:13.155Z"
+  },
+  "generated_at": "2026-12-22T00:31:56.518487+00:00",
+  "source_sha256": {
+    ".agent-os/vendor/lane-state.mjs": "dcd3532a50c853b737f0539a3cba6f37066114ed84c59fc0e106d572f3880c37",
+    ".github/workflows/lane-state-writer.yml": "592a3bb681e95424f98ca53f1b50b92124420f709b3162a5bc948011c200b1a8"
+  },
+  "static_proof": {
+    "result": "PASS",
+    "verify_static": "PASS in pnpm verify before live-db guard",
+    "r_level": "PASS, no rules matched",
+    "static_chain": {
+      "tests": 9931,
+      "pass": 9911,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    },
+    "offline_controls": {
+      "client": "lane_state_unreachable",
+      "old": "old default path failed",
+      "missing": "writer_config_invalid",
+      "writer": "lane_state_unreachable",
+      "wrong-ref": "writer_not_authorized"
+    }
+  },
+  "db_smoke": {
+    "command": "pnpm test:db",
+    "result": "DEFERRED",
+    "detail": "The staging guard refused the loopback placeholder before database access."
+  },
+  "verification_gate": {
+    "command": "pnpm verify",
+    "result": "DEFERRED_TO_CI",
+    "detail": "Local exit 1 at ci:assert-staging. No local live proof."
+  },
+  "pending": [
+    "Hosted verification and T1 proof",
+    "Independent review and executor record",
+    "Owner merge decision"
+  ]
+}

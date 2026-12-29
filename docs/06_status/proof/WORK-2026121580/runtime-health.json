@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121580",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "cdab973b6e2522e061383af2f3a09d2cc1d69d36",
+  "scope_note": "No running service was measured. Nothing was deployed, no Discord commands were registered, and neither staging nor production was read or changed.",
+  "measured_on": {
+    "target": "temporary database on the GitHub runner (loopback, run 50055431028), not staging or production",
+    "fresh": "37 suites, 307/307 tests",
+    "upgrade": "37 suites, 307/307 tests",
+    "pick_size_suite": "t1-proof-work-2026092802-track-only-intent-live.test.ts 9/9 on fresh and on upgrade, including the two new tests"
+  },
+  "containment": {
+    "migrations_added": 0,
+    "deploy_dispatched": false,
+    "discord_commands_registered": false,
+    "sgo_calls_made": 0,
+    "secrets_read_or_set": 0
+  },
+  "not_measured": [
+    "the Smart Form browser flow (QA Fast could not run it: no saved operator login in CI)",
+    "real Discord",
+    "hosted staging",
+    "production"
+  ]
+}

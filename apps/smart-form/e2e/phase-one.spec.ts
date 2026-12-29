@@ -884,11 +884,11 @@ test('structured NHL Shots on Goal player prop persists a hockey market and no d
   expect(persistedPick['line']).toBe(3.5);
   expect(persistedPick['odds']).toBe(-120);
   // The API translates the canonical key `player.shots` to the provider-native NHL market.
-  expect(persistedPick['market'], 'an NHL Shots on Goal prop must persist the hockey shots market').toBe('shots-all-game-ou');
+  expect(persistedPick['market'], 'an NHL Shots on Goal prop must persist the hockey shots market').toBe('shots_onGoal-all-game-ou');
   const metadata = persistedPick['metadata'] as Record<string, unknown>;
   expect(metadata).toMatchObject({ distributionMode: 'track-only', sport: 'NHL' });
   assertPersistedPlayerProp(persistedPick, {
-    market: 'shots-all-game-ou',
+    market: 'shots_onGoal-all-game-ou',
     statType: 'Shots on Goal',
     line: 3.5,
     odds: -120,

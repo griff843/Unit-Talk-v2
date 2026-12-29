@@ -254,3 +254,125 @@ test('format-changing refresh removes prior bytes from disk cache accounting', a
   assert.ok(names.some((name) => name.endsWith('.png')));
   assert.ok(!names.some((name) => name.endsWith('.webp')));
 });
+
+test('WORK-2026121553 card photo options: 800 px copies, while other users keep 400', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'ut-art-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const large = await sharp(source).resize(1600).png().toBuffer();
+  const width = async (maxSide?: number): Promise<number> => {
+    const art = await fetchAndCacheArt('p', url, {
+      cacheDir,
+      rightsPolicy: 'owner-accepted',
+      fetchImpl: async () => response(large),
+      ...(maxSide ? { maxSide } : {}),
+    });
+    assert.ok(art);
+    return (
+      await sharp(Buffer.from(art.dataUri.split(',')[1]!, 'base64')).metadata()
+    ).width;
+  };
+  assert.equal(await width(800), 800);
+  assert.equal(await width(), 400);
+  assert.equal(await width(800), 800);
+});
+test('WORK-2026121553 a photo over the source limit and a stand-in picture are refused', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'ut-art-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const picture = (side: number): Promise<Buffer> =>
+    sharp({
+      create: { width: side, height: side, channels: 3, background: 'red' },
+    })
+      .png()
+      .toBuffer();
+  const get = async (bytes: Buffer, extra: object) =>
+    fetchAndCacheArt(sha256(bytes), url, {
+      cacheDir,
+      rightsPolicy: 'owner-accepted',
+      fetchImpl: async () => response(bytes),
+      ...extra,
+    });
+  assert.ok(await get(await picture(2048), { maxSourceSide: 2048 }));
+  assert.equal(await get(await picture(2049), { maxSourceSide: 2048 }), null);
+  assert.ok(await get(await picture(2050), {}));
+  assert.equal(await get(source, { refusedSha256: [sha256(source)] }), null);
+  assert.ok(await get(source, { refusedSha256: [sha256('other')] }));
+});
+test('WORK-2026121553 an expired saved photo is not used once the host sends its stand-in', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'ut-art-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const opts = { cacheDir, rightsPolicy: 'owner-accepted' as const, ttlMs: 10 };
+  assert.ok(
+    await fetchAndCacheArt('p', url, {
+      ...opts,
+      now: 1000,
+      fetchImpl: async () => response(),
+    }),
+  );
+  const standIn = await sharp(source).resize(100).png().toBuffer();
+  assert.equal(
+    await fetchAndCacheArt('p', url, {
+      ...opts,
+      now: 1015,
+      fetchImpl: async () => response(standIn),
+      refusedSha256: [sha256(standIn)],
+    }),
+    null,
+  );
+});
+test('WORK-2026121553 the photo hook settles only when late work has really finished', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'ut-art-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  for (const fails of [false, true]) {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    let done = false;
+    let work: Promise<void> | undefined;
+    const start = performance.now();
+    const art = await fetchAndCacheArt('p', url, {
+      cacheDir,
+      rightsPolicy: 'owner-accepted',
+      timeoutMs: 30,
+      timeFromStart: true,
+      // Ignores the abort signal, like a decode that cannot be stopped.
+      fetchImpl: async () => {
+        await held;
+        if (fails) throw new Error('late');
+        return response();
+      },
+      onWork: (value) => {
+        work = value.then(() => {
+          done = true;
+        });
+      },
+    });
+    assert.equal(art, null);
+    assert.ok(performance.now() - start < 500);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(done, false);
+    finish();
+    await work;
+    assert.equal(done, true);
+  }
+});
+test('WORK-2026121553 the time limit covers a slow saved copy, and nothing is fetched after it', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'ut-art-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  let calls = 0;
+  let work: Promise<void> | undefined;
+  const art = await fetchAndCacheArt('p', url, {
+    cacheDir,
+    rightsPolicy: 'owner-accepted',
+    timeoutMs: 0,
+    timeFromStart: true,
+    fetchImpl: async () => {
+      calls++;
+      return response();
+    },
+    onWork: (value) => {
+      work = value;
+    },
+  });
+  await work;
+  assert.equal(art, null);
+  assert.equal(calls, 0);
+});

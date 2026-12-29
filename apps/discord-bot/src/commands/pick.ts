@@ -3,7 +3,13 @@ import {
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
 } from 'discord.js';
-import type { SubmissionPayload } from '@unit-talk/contracts';
+import {
+  isValidPickUnits,
+  PICK_UNITS_MAX,
+  PICK_UNITS_MIN,
+  PICK_UNITS_RULE,
+  type SubmissionPayload,
+} from '@unit-talk/contracts';
 import {
   createApiClient,
   ApiClientError,
@@ -69,10 +75,10 @@ export function createPickCommand(
       .addNumberOption((option) =>
         option
           .setName('stake_units')
-          .setDescription('Stake in units')
+          .setDescription(`Stake in units, ${PICK_UNITS_RULE}`)
           .setRequired(true)
-          .setMinValue(0.01)
-          .setMaxValue(1000),
+          .setMinValue(PICK_UNITS_MIN)
+          .setMaxValue(PICK_UNITS_MAX),
       )
       .addStringOption((option) =>
         option
@@ -271,8 +277,9 @@ function readOdds(interaction: PickInteractionOptions): number {
 
 function readStakeUnits(interaction: PickInteractionOptions): number {
   const stakeUnits = interaction.options.getNumber('stake_units', true);
-  if (!Number.isFinite(stakeUnits) || stakeUnits <= 0) {
-    throw new Error('stake_units must be a positive number.');
+  // Discord enforces the range but has no setting for the half step.
+  if (!isValidPickUnits(stakeUnits)) {
+    throw new Error(`stake_units must be ${PICK_UNITS_RULE}.`);
   }
 
   return stakeUnits;

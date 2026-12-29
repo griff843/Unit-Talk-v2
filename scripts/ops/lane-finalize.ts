@@ -881,7 +881,7 @@ export function withLaneFinalizeMergeLock<T>(
     // again is idempotent; owner mismatch is left untouched if another lane
     // legitimately acquired the mutex after terminal cleanup.
     releaseMergeLock(
-      { issue_id: plan.issue_id, branch: plan.branch },
+      { issue_id: plan.issue_id, branch: plan.branch, expected: lock.lock },
       { lockPath: mergeLockPath },
     );
     fs.closeSync(journalFd);

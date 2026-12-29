@@ -1,15 +1,36 @@
 import { isManualPlayerProvenance } from '@unit-talk/contracts';
-import { isAmericanPrice } from '@unit-talk/db';
-import { americanToImplied, applyDevig } from '@unit-talk/domain';
+import {
+  chooseTrustedClose,
+  closeAgeMs,
+  closingPriceLabel,
+  isAmericanPrice,
+  isTrustedCloseTime,
+  MAX_TRUSTED_PRICE_AGE_MS,
+  parseStartTime,
+} from '@unit-talk/db';
+import { americanToImpliedProbability } from '@unit-talk/domain';
 import type {
+  ClosingPriceCandidate,
+  ClosingPriceRepository,
   EventParticipantRepository,
   EventRepository,
+  EventRow,
   IMarketUniverseRepository,
   ParticipantRepository,
   PickRecord,
   ProviderOfferRecord,
   ProviderOfferRepository,
 } from '@unit-talk/db';
+import {
+  chooseEventForPick,
+  classifyMarketFamilyForGrading,
+  comparePickDate,
+  declaresPartialGameMoneyline,
+  EVENT_ID_FROM_NAME,
+  resolveGradingEvent,
+  resolvePickParticipantId,
+} from './grading-service.js';
+import { normalizePickMarketKey } from './pick-market-key.js';
 
 // ── Closing-Source Hierarchy — INIT-4.3.1 ─────────────────────────────────────
 // Version-controlled ranking of closing-source types. Lower rank = higher quality.
@@ -19,10 +40,10 @@ import type {
 export const CLOSING_SOURCE_HIERARCHY_VERSION = '1' as const;
 
 export type ClosingSourceType =
-  | 'market_universe_provenance'  // rank 1: direct from pick's market universe record (ingestor-written)
+  | 'market_universe_provenance'  // rank 1: only in old settlements, no longer used (WORK-2026121554)
   | 'pinnacle_closing'            // rank 2: Pinnacle closing line from provider_offers
   | 'consensus_closing'           // rank 3: any closing line from provider_offers (non-Pinnacle)
-  | 'market_universe_fallback';   // rank 4: market universe via provider key lookup (alias fallback)
+  | 'market_universe_fallback';   // rank 4: only in old settlements, no longer used (WORK-2026121554)
   // opening_line_proxy (rank 5, unverified) was removed by INIT-4.3.2 — CLV now quarantines without a verified close
 
 export interface ClosingSourceVerification {
@@ -85,9 +106,15 @@ export interface ResolvedClosingLine {
   provider_participant_id: string | null;
   /** Specific bookmaker (e.g. 'pinnacle') or null when consensus closing line was used. */
   bookmaker_key: string | null;
-  /** `PAIRED` when the margin was removed, `FALLBACK_SINGLE_SIDED` when only one side was priced. */
+  /**
+   * `PAIRED` when the close has a real price on both sides, `FALLBACK_SINGLE_SIDED` when only one
+   * side is priced. Read from the close itself (WORK-2026121563 rule 2), never from a CLV result.
+   */
   devig_mode: 'PAIRED' | 'FALLBACK_SINGLE_SIDED';
 }
+
+/** The parts of a saved price that decide and describe a close. */
+type ClosingOffer = ClosingPriceCandidate & { line: number | null };
 
 type ClvComparableOffer = ProviderOfferRecord & {
   provider_event_id: string;
@@ -104,11 +131,17 @@ export interface CLVResult {
   clvPercent: number;
   beatsClosingLine: boolean;
   providerKey: string;
-  /** True when only one side of the closing line was priced. Both prices then keep their margin, so this CLV is weaker. */
-  isSingleSideDevig?: boolean;
+  /** WORK-2026121563 rule 8: the calculation that made this CLV. Readers count only version 2. */
+  clvVersion: typeof CLV_CALCULATION_VERSION;
   /** Verified closing-source provenance — always present on a computed result (INIT-4.3.1). */
   closingSourceVerification: ClosingSourceVerification;
 }
+
+/**
+ * WORK-2026121563 rule 8. Version 2: the closing chance minus the pick's chance, on the same side,
+ * with the margin in both, at the pick's own line. Every CLV made by older code has no version.
+ */
+export const CLV_CALCULATION_VERSION = 2 as const;
 
 export type CLVComputationStatus =
   | 'computed'
@@ -116,7 +149,13 @@ export type CLVComputationStatus =
   | 'missing_selection_side'
   | 'missing_event_context'
   | 'missing_closing_line'
+  // The last live price was seen too long before the start, so there is no trusted close.
+  | 'stale_closing_line'
   | 'missing_priced_side'
+  // WORK-2026121563 rule 4: the closing line differs from the pick's line.
+  | 'closing_line_moved'
+  // WORK-2026121563 rule 4: the pick or the close has no line, so they can't be compared.
+  | 'line_unknown'
   | 'devig_failed'
   // WORK-2026110802: the pick's player was entered by hand with an unverified identity (current
   // or legacy provenance). No reference data backs that player, so no closing line can be
@@ -125,6 +164,14 @@ export type CLVComputationStatus =
   | 'manual_player_unverified_identity';
   // 'opening_line_fallback' removed by INIT-4.3.2 — CLV quarantines on missing close
 
+export interface ClosingPriceEvidence {
+  trusted: boolean;
+  source: ClosingSourceType;
+  snapshotAt: string;
+  startsAt: string;
+  ageMs: number;
+}
+
 export interface CLVComputationOutcome {
   result: CLVResult | null;
   status: CLVComputationStatus;
@@ -132,8 +179,15 @@ export interface CLVComputationOutcome {
   availableMarkets: string[];
   /** Set whenever a closing source was resolved, even if CLV computation failed after (INIT-4.3.1). */
   closingSourceVerification?: ClosingSourceVerification;
-  /** Populated when status='computed'. Raw closing line data for pick_offer_snapshots write (UTV2-1262). */
+  /** The closing price that was used, or the last one seen when it was too old to trust. */
+  close?: ClosingPriceEvidence;
+  /**
+   * Raw closing line data for the pick_offer_snapshots write (UTV2-1262). Set when status is
+   * 'computed', and also for 'closing_line_moved' and 'line_unknown' (WORK-2026121563 rule 6).
+   */
   resolvedClosingLine?: ResolvedClosingLine;
+  /** WORK-2026121563 rule 6: both lines, set whenever a trusted close was compared by line. */
+  lineComparison?: { pickLine: number | null; closingLine: number | null };
 }
 
 /**
@@ -144,9 +198,10 @@ export interface CLVComputationOutcome {
  */
 export interface CLVPreResolvedContext {
   providerEventId: string;
-  eventStartTime: string;
+  /** The game's start. Null when neither the game nor the pick has one: then nothing is a trusted close. */
+  eventStartTime: string | null;
   participantExternalId: string | null;
-  /** Optional: participant home/away role for moneyline CLV side selection. */
+  /** The picked team's home/away role. A moneyline or spread has no CLV without it. */
   participantSide?: 'home' | 'away' | null;
 }
 
@@ -158,9 +213,10 @@ export interface ComputeAndAttachClvOptions {
 
 interface PickEventContext {
   providerEventId: string;
-  eventStartTime: string;
+  /** The game's start. Null when neither the game nor the pick has one: then nothing is a trusted close. */
+  eventStartTime: string | null;
   participantExternalId: string | null;
-  /** home/away role for the resolved participant. Used for moneyline CLV side selection. */
+  /** The picked team's home/away role, for a moneyline or spread. */
   participantSide: 'home' | 'away' | null;
 }
 
@@ -172,6 +228,7 @@ export async function computeAndAttachCLV(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
   options: ComputeAndAttachClvOptions = {},
 ): Promise<CLVResult | null> {
@@ -192,6 +249,16 @@ export async function computeAndAttachCLV(
   return outcome.result;
 }
 
+/**
+ * Picks whose saved `market_type_id` can't be used to find their closing price. NHL Points
+ * (goals + assists) is saved with the basketball id `player_points_ou`, taken from the stat
+ * name, and SGO's `points` means goals in hockey. NHL Goals is saved with no id at all.
+ */
+const CLOSING_PRICE_MARKET_KEYS: Record<string, string> = {
+  player_hockey_points_ou: 'player_hockey_points_ou',
+  'goals-all-game-ou': 'player_goals_ou',
+};
+
 // Market types where provider_offers rows are event-scoped (provider_participant_id = null).
 // Mirrors the materializer's PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS check — CLV must use
 // null participant when querying provider_offers for these markets, regardless of whether
@@ -201,6 +268,47 @@ const PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS = new Set([
   '1h_total_ou',
   '2h_total_ou',
 ]);
+
+/**
+ * SGO's names for the two full-game markets priced by team. Both are stored as one row per
+ * game, from the home team's side: the home price as `over_odds`, the away price as
+ * `under_odds`, and for a spread the home team's line. Other feeds store them differently, so
+ * these are never looked up under a pick's own market name.
+ */
+const TEAM_SIDED_CLOSING_KEYS = {
+  game_moneyline: 'points-all-game-ml',
+  game_spread: 'points-all-game-sp',
+} as const;
+
+type TeamSidedFamily = keyof typeof TEAM_SIDED_CLOSING_KEYS;
+
+/** The pick's family when it is a full-game moneyline or spread, as grading classifies it. */
+function teamSidedFamily(pick: PickRecord): TeamSidedFamily | null {
+  if (declaresPartialGameMoneyline(pick)) return null;
+  const { family } = classifyMarketFamilyForGrading(normalizePickMarketKey(pick.market));
+  return family === 'game_moneyline' || family === 'game_spread' ? family : null;
+}
+
+/**
+ * Whether the pick's own team is home or away in this game, or null. The team is the one
+ * grading settles the pick on. A team linked to both sides, or to neither, has no side.
+ */
+export async function resolvePickTeamSide(
+  pick: PickRecord,
+  eventId: string,
+  repositories: { participants: ParticipantRepository; eventParticipants: EventParticipantRepository },
+): Promise<'home' | 'away' | null> {
+  if (!teamSidedFamily(pick)) return null;
+  const teamId = await resolvePickParticipantId(pick, repositories, 'team');
+  if (!teamId) return null;
+  const roles = new Set(
+    (await repositories.eventParticipants.listByEvent(eventId))
+      .filter((link) => link.participant_id === teamId)
+      .map((link) => link.role),
+  );
+  const [role] = roles;
+  return roles.size === 1 && (role === 'home' || role === 'away') ? role : null;
+}
 
 function isEventScopedTotalPick(pick: PickRecord): boolean {
   const canonicalMarketKey = pick.market_type_id ?? pick.market;
@@ -229,6 +337,7 @@ export async function computeCLVOutcome(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
   options: ComputeAndAttachClvOptions = {},
 ): Promise<CLVComputationOutcome> {
@@ -255,12 +364,12 @@ export async function computeCLVOutcome(
     };
   }
 
-  const isMoneyline = pick.market === 'moneyline';
+  const teamFamily = teamSidedFamily(pick);
 
   // For O/U markets, infer side before event resolution (cheap check).
-  // For moneyline, defer side inference until after event context so we can
-  // use the participant's home/away role from event_participants.
-  if (!isMoneyline) {
+  // For a moneyline or spread, defer side inference until after event context so we can
+  // use the team's home/away role from event_participants.
+  if (!teamFamily) {
     const selectionSide = inferSelectionSide(pick.selection);
     if (!selectionSide) {
       return {
@@ -271,57 +380,17 @@ export async function computeCLVOutcome(
       };
     }
 
-    const directUniverseLine = await resolveClosingLineFromPickProvenance(
-      pick,
-      repositories.marketUniverse,
-    );
-    if (directUniverseLine) {
-      const sourceVerification = makeClosingSourceVerification(
-        directUniverseLine.sourceType,
-        directUniverseLine.closingLine.provider_key,
-      );
-      const result = computeClvFromClosingLine(
-        pick,
-        directUniverseLine.closingLine,
-        selectionSide,
-        sourceVerification,
-      );
-      if (!result) {
-        return {
-          result: null,
-          status: 'missing_priced_side',
-          resolvedMarketKey: directUniverseLine.resolvedMarketKey,
-          availableMarkets: [],
-          closingSourceVerification: sourceVerification,
-        };
-      }
-
-      return {
-        result,
-        status: 'computed',
-        resolvedMarketKey: directUniverseLine.resolvedMarketKey,
-        availableMarkets: [],
-        closingSourceVerification: sourceVerification,
-        resolvedClosingLine: {
-          line: directUniverseLine.closingLine.line,
-          over_odds: directUniverseLine.closingLine.over_odds,
-          under_odds: directUniverseLine.closingLine.under_odds,
-          snapshot_at: directUniverseLine.closingLine.snapshot_at,
-          provider_key: directUniverseLine.closingLine.provider_key,
-          provider_event_id: directUniverseLine.providerEventId,
-          provider_market_key: directUniverseLine.resolvedMarketKey,
-          provider_participant_id: directUniverseLine.providerParticipantId,
-          bookmaker_key: null,
-          devig_mode: closingDevigMode(result),
-        },
-      };
-    }
   }
+
+  // A pick linked to a market_universe row names its own market. The row's saved closing
+  // values are not used: the price is looked up in history, like any other.
+  const linked = teamFamily ? null : await resolveLinkedMarket(pick, repositories);
+  let found = linked ? await findClose(repositories, linked) : null;
 
   const eventContext: PickEventContext | null = options.preResolvedContext
     ? { ...options.preResolvedContext, participantSide: options.preResolvedContext.participantSide ?? null }
     : await resolvePickEventContext(pick, repositories);
-  if (!eventContext) {
+  if (!eventContext && !found) {
     return {
       result: null,
       status: 'missing_event_context',
@@ -334,75 +403,49 @@ export async function computeCLVOutcome(
   // provider market key (e.g. 'turnovers-all-game-ou') via the alias table.
   // Falls back through pick.market for historical rows already submitted with
   // provider-native market keys or legacy display strings.
-  const canonicalMarketKey = pick.market_type_id ?? pick.market;
-  const resolvedMarketKey =
-    (await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
-    (canonicalMarketKey === pick.market
-      ? null
-      : await repositories.providerOffers.resolveProviderMarketKey(pick.market, 'sgo')) ??
-    pick.market;
+  const canonicalMarketKey =
+    CLOSING_PRICE_MARKET_KEYS[pick.market] ?? pick.market_type_id ?? pick.market;
+  const resolvedMarketKey = teamFamily
+    ? TEAM_SIDED_CLOSING_KEYS[teamFamily]
+    : ((await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
+      (canonicalMarketKey === pick.market
+        ? null
+        : await repositories.providerOffers.resolveProviderMarketKey(pick.market, 'sgo')) ??
+      pick.market);
 
   // game_total_ou / 1h_total_ou / 2h_total_ou offers are event-scoped in provider_offers
   // (provider_participant_id = null), so never pass a participant ID for these markets —
   // the participant_id from a team-linked pick would produce zero rows from the offer lookup.
   const isParticipantForbiddenMarket = PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS.has(canonicalMarketKey);
 
-  const baseLineCriteria = {
-    providerEventId: eventContext.providerEventId,
-    providerMarketKey: resolvedMarketKey,
-    // Moneyline and event-level total markets are event-scoped — use null participant.
-    // Player-prop O/U markets are participant-scoped.
-    providerParticipantId: (isMoneyline || isParticipantForbiddenMarket) ? null : eventContext.participantExternalId,
-    before: eventContext.eventStartTime,
-  };
-
-  // Prefer Pinnacle closing line for highest-quality CLV; fall back to consensus
-  let closingLine: ClosingLineLike | null = asClosingLineLike(
-    await repositories.providerOffers.findClosingLine({
-      ...baseLineCriteria,
-      bookmakerKey: 'pinnacle',
-    }),
-  );
-  let resolvedSourceType: ClosingSourceType | null = closingLine ? 'pinnacle_closing' : null;
-  let usedBookmakerKey: string | null = closingLine ? 'pinnacle' : null;
-
-  if (!closingLine) {
-    closingLine = asClosingLineLike(
-      await repositories.providerOffers.findClosingLine(baseLineCriteria),
-    );
-    if (closingLine) { resolvedSourceType = 'consensus_closing'; usedBookmakerKey = null; }
+  let market: ClosingMarket | null = linked;
+  if (eventContext && !found?.close.trusted) {
+    const own: ClosingMarket = {
+      providerEventId: eventContext.providerEventId,
+      providerMarketKey: resolvedMarketKey,
+      // Moneyline, spread and event-level total markets are event-scoped — use null participant.
+      // Player-prop O/U markets are participant-scoped.
+      providerParticipantId: (teamFamily || isParticipantForbiddenMarket) ? null : eventContext.participantExternalId,
+      startsAt: eventContext.eventStartTime,
+    };
+    const ownFound = await findClose(repositories, own);
+    if (ownFound && (!found || ownFound.close.trusted)) {
+      found = ownFound;
+      market = own;
+    }
   }
 
   // Opening-line proxy path removed by INIT-4.3.2. CLV quarantines when no verified close exists.
 
-  // Fallback: read closing data from market_universe (materializer snapshot).
-  // market_universe stores the closing line written by the ingestor even when
-  // provider_offers has no closing snapshot (alias mismatch, delayed ingest, etc.).
-  if (!closingLine && repositories.marketUniverse) {
-    const muRow = await repositories.marketUniverse.findClosingLineByProviderKey({
-      providerEventId: baseLineCriteria.providerEventId,
-      providerMarketKey: baseLineCriteria.providerMarketKey,
-      providerParticipantId: baseLineCriteria.providerParticipantId,
-    });
-    if (muRow) {
-      closingLine = {
-        line: muRow.closing_line,
-        over_odds: muRow.closing_over_odds,
-        under_odds: muRow.closing_under_odds,
-        snapshot_at: muRow.last_offer_snapshot_at,
-        provider_key: muRow.provider_key,
-      };
-      resolvedSourceType = 'market_universe_fallback';
-    }
-  }
-
-  if (!closingLine || !resolvedSourceType) {
-    const availableMarkets = await logMarketMismatchIfNeeded(
-      pick,
-      eventContext,
-      repositories.providerOffers,
-      options.logger,
-    );
+  if (!found || !market) {
+    const availableMarkets = eventContext
+      ? await logMarketMismatchIfNeeded(
+          pick,
+          eventContext,
+          repositories.providerOffers,
+          options.logger,
+        )
+      : [];
     return {
       result: null,
       status: 'missing_closing_line',
@@ -411,14 +454,25 @@ export async function computeCLVOutcome(
     };
   }
 
-  const sourceVerification = makeClosingSourceVerification(resolvedSourceType, closingLine.provider_key);
+  if (!found.close.trusted) {
+    return {
+      result: null,
+      status: 'stale_closing_line',
+      resolvedMarketKey: market.providerMarketKey,
+      availableMarkets: [],
+      close: found.close,
+    };
+  }
+
+  const { line: closingLine, close } = found;
+  const sourceVerification = makeClosingSourceVerification(close.source, closingLine.provider_key);
 
   // Resolve final selection side for odds column mapping:
   // - O/U picks: 'over' or 'under' from selection string (already validated above)
-  // - Moneyline: 'home' role → 'over' column, 'away' role → 'under' column
+  // - Moneyline and spread: 'home' role → 'over' column, 'away' role → 'under' column
   let resolvedSide: 'over' | 'under';
-  if (isMoneyline) {
-    const participantSide = eventContext.participantSide;
+  if (teamFamily) {
+    const participantSide = eventContext?.participantSide;
     if (!participantSide) {
       return {
         result: null,
@@ -433,7 +487,46 @@ export async function computeCLVOutcome(
     resolvedSide = inferSelectionSide(pick.selection)!;
   }
 
-  const result = computeClvFromClosingLine(pick, closingLine, resolvedSide, sourceVerification);
+  // The close as the pick sees it. A spread is stored with the home team's line, so the away
+  // team's line is the opposite. The saved evidence below keeps the row as it was stored.
+  const pickSideClose: ClosingLineLike =
+    teamFamily === 'game_spread' && resolvedSide === 'under'
+      ? { ...closingLine, line: oppositeLine(readLine(closingLine.line)) }
+      : closingLine;
+
+  const resolvedClosingLine: ResolvedClosingLine = {
+    line: closingLine.line,
+    over_odds: closingLine.over_odds,
+    under_odds: closingLine.under_odds,
+    snapshot_at: closingLine.snapshot_at,
+    provider_key: closingLine.provider_key,
+    provider_event_id: market.providerEventId,
+    provider_market_key: market.providerMarketKey,
+    provider_participant_id: market.providerParticipantId,
+    bookmaker_key: close.source === 'pinnacle_closing' ? 'pinnacle' : null,
+    devig_mode: closingDevigMode(closingLine),
+  };
+
+  // WORK-2026121563 rule 4: every market but moneyline is this pick's close only at the pick's
+  // own line. Rule 5: no CLV is made in its place. Rule 6: the close and both lines are kept.
+  if (teamFamily !== 'game_moneyline') {
+    const lineComparison = { pickLine: readLine(pick.line), closingLine: readLine(pickSideClose.line) };
+    const lineStatus = compareLines(lineComparison.pickLine, lineComparison.closingLine);
+    if (lineStatus) {
+      return {
+        result: null,
+        status: lineStatus,
+        resolvedMarketKey: market.providerMarketKey,
+        availableMarkets: [],
+        closingSourceVerification: sourceVerification,
+        close,
+        resolvedClosingLine,
+        lineComparison,
+      };
+    }
+  }
+
+  const result = computeClvFromClosingLine(pick, pickSideClose, resolvedSide, sourceVerification);
   if (!result) {
     return {
       result: null,
@@ -447,74 +540,162 @@ export async function computeCLVOutcome(
   return {
     result,
     status: 'computed',
-    resolvedMarketKey,
+    resolvedMarketKey: market.providerMarketKey,
     availableMarkets: [],
     closingSourceVerification: sourceVerification,
-    resolvedClosingLine: {
-      line: closingLine.line,
-      over_odds: closingLine.over_odds,
-      under_odds: closingLine.under_odds,
-      snapshot_at: closingLine.snapshot_at,
-      provider_key: closingLine.provider_key,
-      provider_event_id: baseLineCriteria.providerEventId,
-      provider_market_key: baseLineCriteria.providerMarketKey,
-      provider_participant_id: baseLineCriteria.providerParticipantId ?? null,
-      bookmaker_key: usedBookmakerKey,
-      devig_mode: closingDevigMode(result),
+    close,
+    resolvedClosingLine,
+    ...(teamFamily === 'game_moneyline'
+      ? {}
+      : { lineComparison: { pickLine: readLine(pick.line), closingLine: readLine(pickSideClose.line) } }),
+  };
+}
+
+/** A line as a finite number, or null. Never read from the pick's text (WORK-2026121563 rule 4). */
+function readLine(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    // The database returns numeric columns as strings; 8 and 8.0 are the same line.
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/** The other team's line. `0 - x` rather than `-x`, so a pick'em stays 0 and not -0. */
+function oppositeLine(line: number | null): number | null {
+  return line === null ? null : 0 - line;
+}
+
+/** Null when the lines match, otherwise the status that says why there is no CLV. */
+export function compareLines(
+  pickLine: number | null,
+  closingLine: number | null,
+): 'closing_line_moved' | 'line_unknown' | null {
+  if (pickLine === null || closingLine === null) return 'line_unknown';
+  return pickLine === closingLine ? null : 'closing_line_moved';
+}
+
+/**
+ * The only feed whose prices can be a close. Market keys here are SGO's names, and another feed
+ * may save something else under the same one.
+ */
+const CLOSING_PRICE_FEED = 'sgo';
+
+/** One market of one game, as history stores it. */
+interface ClosingMarket {
+  providerEventId: string;
+  providerMarketKey: string;
+  providerParticipantId: string | null;
+  startsAt: string | null;
+}
+
+/**
+ * SGO's last live price before the start, and whether it is fresh enough to be the close.
+ * Pinnacle first, then any book. An old Pinnacle price does not block a fresh one.
+ *
+ * `findClosingLine` does not tell feeds apart. When it answers with an SGO row, that row is also
+ * the last among SGO's own. When it answers with another feed's, that row may hide SGO's, so the
+ * prices just before the start are read again and only SGO's are considered.
+ */
+async function findClose(
+  repositories: { providerOffers: ProviderOfferRepository; closingPrices?: ClosingPriceRepository },
+  market: ClosingMarket,
+): Promise<{ line: ClosingLineLike; close: ClosingPriceEvidence } | null> {
+  const { startsAt, ...keys } = market;
+  if (!startsAt) {
+    return null;
+  }
+  const criteria = { ...keys, before: startsAt };
+  const isForeign = (offer: ProviderOfferRecord | null) => offer !== null && offer.provider_key !== CLOSING_PRICE_FEED;
+  const pinnacle = await repositories.providerOffers.findClosingLine({ ...criteria, bookmakerKey: 'pinnacle' });
+  let offer: ClosingOffer | null = pinnacle;
+  let foreign = isForeign(pinnacle);
+  if (!foreign && !(pinnacle && isTrustedCloseTime(pinnacle.snapshot_at, startsAt))) {
+    const anyBook = await repositories.providerOffers.findClosingLine(criteria);
+    offer = anyBook;
+    foreign = isForeign(anyBook);
+  }
+  if (foreign) {
+    offer = await findCloseAmongFeeds(repositories.closingPrices, market, startsAt);
+  }
+  const line = asClosingLineLike(offer);
+  if (!offer || !line) {
+    return null;
+  }
+  return {
+    line,
+    close: {
+      trusted: isTrustedCloseTime(line.snapshot_at, startsAt),
+      source: closingPriceLabel(offer) === 'pinnacle_closing' ? 'pinnacle_closing' : 'consensus_closing',
+      snapshotAt: line.snapshot_at,
+      startsAt,
+      ageMs: closeAgeMs(line.snapshot_at, startsAt),
     },
   };
 }
 
-async function resolveClosingLineFromPickProvenance(
-  pick: PickRecord,
-  marketUniverse: IMarketUniverseRepository | undefined,
-): Promise<{
-  closingLine: ClosingLineLike;
-  resolvedMarketKey: string;
-  sourceType: 'market_universe_provenance';
-  providerEventId: string;
-  providerParticipantId: string | null;
-} | null> {
-  if (!marketUniverse) {
+/**
+ * The trusted close among SGO's own prices, or null. Reads the whole trusted window
+ * page by page, so neither another feed's rows nor a busy game can hide the close.
+ */
+async function findCloseAmongFeeds(
+  closingPrices: ClosingPriceRepository | undefined,
+  market: ClosingMarket,
+  startsAt: string,
+): Promise<ClosingOffer | null> {
+  if (!closingPrices) {
     return null;
   }
+  const rows = await closingPrices.readHistoryWindow(
+    market.providerEventId,
+    new Date(Date.parse(startsAt) - MAX_TRUSTED_PRICE_AGE_MS).toISOString(),
+    startsAt,
+  );
+  return chooseTrustedClose(
+    rows.filter(
+      (row) =>
+        row.provider_key === CLOSING_PRICE_FEED &&
+        row.provider_market_key === market.providerMarketKey &&
+        (row.provider_participant_id ?? null) === market.providerParticipantId,
+    ),
+    startsAt,
+  );
+}
 
+/** The market a pick is linked to by its market_universe row, or null. */
+async function resolveLinkedMarket(
+  pick: PickRecord,
+  repositories: { events: EventRepository; marketUniverse?: IMarketUniverseRepository },
+): Promise<ClosingMarket | null> {
   const metadata = asRecord(pick.metadata);
   const marketUniverseId = readString(metadata, 'marketUniverseId') ?? readString(metadata, 'universeId');
-  if (!marketUniverseId) {
+  if (!repositories.marketUniverse || !marketUniverseId) {
     return null;
   }
 
-  const [row] = await marketUniverse.findByIds([marketUniverseId]);
+  const [row] = await repositories.marketUniverse.findByIds([marketUniverseId]);
   if (!row) {
     console.warn({ marketUniverseId }, 'market_universe_row_not_found for CLV computation');
     return null;
   }
-  if (row.closing_line === null) {
-    return null;
-  }
-
+  const event = await repositories.events.findByExternalId(row.provider_event_id);
   return {
-    closingLine: {
-      line: row.closing_line,
-      over_odds: row.closing_over_odds,
-      under_odds: row.closing_under_odds,
-      snapshot_at: row.last_offer_snapshot_at,
-      provider_key: row.provider_key,
-    },
-    resolvedMarketKey: row.provider_market_key,
-    sourceType: 'market_universe_provenance',
     providerEventId: row.provider_event_id,
+    providerMarketKey: row.provider_market_key,
     providerParticipantId: row.provider_participant_id ?? null,
+    startsAt:
+      (event ? readGameStart(event) : null) ?? parseStartTime(readRetainedEventStartTime(metadata)),
   };
 }
 
 /**
  * The CLV against one closing line, or null when the pick's own side has no price.
  *
- * With both sides priced, the closing margin is removed. With one side, there is nothing to
- * remove it with, so the pick's price and the closing price are compared with the margin in
- * both, and the result is marked `isSingleSideDevig`.
+ * WORK-2026121563 rules 1 and 2: the closing chance minus the pick's chance, on the pick's side,
+ * both straight from the American prices with the margin in both. The other side's price never
+ * changes it, so one-sided and two-sided closes use the same sum. Same price gives exactly 0;
+ * a better price than the close is above 0 and beats it.
  */
 function computeClvFromClosingLine(
   pick: PickRecord,
@@ -527,14 +708,13 @@ function computeClvFromClosingLine(
     return null;
   }
 
-  const { over_odds: overOdds, under_odds: underOdds } = closingLine;
-  const devigged = isAmericanPrice(overOdds) && isAmericanPrice(underOdds)
-    ? applyDevig(americanToImplied(overOdds), americanToImplied(underOdds), 'proportional')
-    : null;
-  const fair = resolvedSide === 'over' ? devigged?.overFair : devigged?.underFair;
-
-  const pickImpliedProb = americanToImplied(pick.odds as number);
-  const clvRaw = roundTo(pickImpliedProb - (fair ?? americanToImplied(pricedSide)), 6);
+  // Unrounded chances, so only the difference is rounded: +120 against -112 is 0.0737564, not 0.073757.
+  const pickImpliedProb = americanToImpliedProbability(pick.odds as number);
+  const closingImpliedProb = americanToImpliedProbability(pricedSide);
+  if (pickImpliedProb === null || closingImpliedProb === null) {
+    return null;
+  }
+  const clvRaw = roundTo(closingImpliedProb - pickImpliedProb, 6);
 
   return {
     pickOdds: pick.odds as number,
@@ -545,14 +725,16 @@ function computeClvFromClosingLine(
     clvPercent: roundTo(clvRaw * 100, 4),
     beatsClosingLine: clvRaw > 0,
     providerKey: closingLine.provider_key,
+    clvVersion: CLV_CALCULATION_VERSION,
     closingSourceVerification: sourceVerification,
-    ...(fair === undefined ? { isSingleSideDevig: true } : {}),
   };
 }
 
-/** How the closing price in this result was made, in the words the database allows. */
-function closingDevigMode(result: CLVResult): ResolvedClosingLine['devig_mode'] {
-  return result.isSingleSideDevig ? 'FALLBACK_SINGLE_SIDED' : 'PAIRED';
+/** WORK-2026121563 rule 2: how the close was priced, read from the close itself. */
+function closingDevigMode(closingLine: ClosingLineLike): ResolvedClosingLine['devig_mode'] {
+  return isAmericanPrice(closingLine.over_odds) && isAmericanPrice(closingLine.under_odds)
+    ? 'PAIRED'
+    : 'FALLBACK_SINGLE_SIDED';
 }
 
 async function resolvePickEventContext(
@@ -570,30 +752,8 @@ async function resolvePickEventContext(
     return resolveEventScopedTotalContext(pick, repositories.events);
   }
 
-  // Team moneyline picks carry metadata.teamId + metadata.eventId instead of
-  // participant_id or metadata.player. Resolve via event ID directly, bypassing
-  // the participant chain which only handles player names.
-  if (pick.market === 'moneyline') {
-    const metadata = asRecord(pick.metadata);
-    const metaEventId = typeof metadata['eventId'] === 'string' ? metadata['eventId'] : null;
-    if (metaEventId) {
-      const event = await repositories.events.findById(metaEventId);
-      if (event?.external_id) {
-        const teamId = typeof metadata['teamId'] === 'string' ? metadata['teamId'] : null;
-        const links = teamId
-          ? await repositories.eventParticipants.listByParticipant(teamId)
-          : [];
-        const link = links.find((l) => l.event_id === event.id);
-        const participantSide =
-          link?.role === 'home' || link?.role === 'away' ? link.role : null;
-        return {
-          providerEventId: event.external_id,
-          eventStartTime: readEventStartTime(event),
-          participantExternalId: null,
-          participantSide,
-        };
-      }
-    }
+  if (teamSidedFamily(pick)) {
+    return resolveTeamSidedContext(pick, repositories);
   }
 
   // Resolve participant: use direct FK if set; otherwise fuzzy-match from metadata.player
@@ -612,17 +772,10 @@ async function resolvePickEventContext(
     return null;
   }
 
-  const candidateEvents = (
-    await Promise.all(links.map((link) => repositories.events.findById(link.event_id)))
-  )
-    .filter((event): event is NonNullable<typeof event> => event !== null)
-    .filter((event) => typeof event.external_id === 'string' && event.external_id.length > 0);
-
-  if (candidateEvents.length === 0) {
-    return null;
-  }
-
-  const matchedEvent = chooseEventForPick(pick, candidateEvents);
+  const matchedEvent = chooseOwnEvent(
+    pick,
+    await repositories.events.listByIds(links.map((link) => link.event_id)),
+  );
   if (!matchedEvent?.external_id) {
     return null;
   }
@@ -634,9 +787,54 @@ async function resolvePickEventContext(
 
   return {
     providerEventId: matchedEvent.external_id,
-    eventStartTime: readEventStartTime(matchedEvent),
+    eventStartTime:
+      readGameStart(matchedEvent) ??
+      parseStartTime(readRetainedEventStartTime(asRecord(pick.metadata))),
     participantExternalId: participant.external_id,
     participantSide,
+  };
+}
+
+/**
+ * The game and side of a full-game moneyline or spread, for a settlement made by hand. Grading's
+ * own rules choose the team and the game, so both kinds of settlement use the same close.
+ */
+async function resolveTeamSidedContext(
+  pick: PickRecord,
+  repositories: {
+    participants: ParticipantRepository;
+    events: EventRepository;
+    eventParticipants: EventParticipantRepository;
+  },
+): Promise<PickEventContext | null> {
+  const teamId = await resolvePickParticipantId(pick, repositories, 'team');
+  if (!teamId) {
+    return null;
+  }
+  const graded = await resolveGradingEvent(
+    pick,
+    teamId,
+    classifyMarketFamilyForGrading(normalizePickMarketKey(pick.market)),
+    repositories,
+  );
+  let event = graded.event;
+  if (graded.reason === 'event_match_ambiguous') {
+    // Two games that day: the pick's exact start time may still name one of them.
+    const links = await repositories.eventParticipants.listByParticipant(teamId);
+    event = chooseOwnEvent(
+      pick,
+      await repositories.events.listByIds(links.map((link) => link.event_id)),
+    );
+  }
+  if (!event?.external_id) {
+    return null;
+  }
+  return {
+    providerEventId: event.external_id,
+    eventStartTime:
+      readGameStart(event) ?? parseStartTime(readRetainedEventStartTime(asRecord(pick.metadata))),
+    participantExternalId: null,
+    participantSide: await resolvePickTeamSide(pick, event.id, repositories),
   };
 }
 
@@ -645,83 +843,35 @@ async function resolveEventScopedTotalContext(
   events: EventRepository,
 ): Promise<PickEventContext | null> {
   const metadata = asRecord(pick.metadata);
-  const metadataEventId = readString(metadata, 'eventId');
   const providerEventId = readString(metadata, 'providerEventId');
   const eventName = readEventScopedTotalEventName(metadata);
   const retainedEventStartTime = readRetainedEventStartTime(metadata);
 
-  if (metadataEventId) {
-    const event =
-      (await events.findById(metadataEventId)) ??
-      (await events.findByExternalId(metadataEventId));
-    const context = event
-      ? eventScopedContextFromEvent(pick, event, retainedEventStartTime)
-      : null;
-    if (context) {
-      return context;
-    }
+  // Ids before names: with the feed's game id, the name is never used to find the game.
+  const ownEvent =
+    providerEventId && metadata['eventIdSource'] === EVENT_ID_FROM_NAME
+      ? null
+      : await findOwnEvent(pick, providerEventId ? null : eventName, events);
+  const ownContext = ownEvent
+    ? eventScopedContextFromEvent(pick, ownEvent, retainedEventStartTime)
+    : null;
+  if (ownContext || !providerEventId) {
+    return ownContext;
   }
 
-  if (providerEventId) {
-    if (retainedEventStartTime) {
-      return {
+  const event = await events.findByExternalId(providerEventId);
+  if (event) {
+    return comparePickDate(pick, event) === 'different'
+      ? null
+      : eventScopedContextFromEvent(pick, event, retainedEventStartTime);
+  }
+  return retainedEventStartTime
+    ? {
         providerEventId,
-        eventStartTime: retainedEventStartTime,
+        eventStartTime: parseStartTime(retainedEventStartTime),
         participantExternalId: null,
         participantSide: null,
-      };
-    }
-
-    const event = await events.findByExternalId(providerEventId);
-    const context = event ? eventScopedContextFromEvent(pick, event) : null;
-    if (context) {
-      return context;
-    }
-  }
-
-  if (!eventName) {
-    return null;
-  }
-
-  let namedEvents = (await events.listByName(eventName)).filter(
-    (event) =>
-      Boolean(event.external_id) &&
-      (!pick.sport_id || event.sport_id.toLowerCase() === pick.sport_id.toLowerCase()),
-  );
-
-  if (retainedEventStartTime) {
-    const expectedStartTimeMs = Date.parse(retainedEventStartTime);
-    namedEvents = namedEvents.filter(
-      (event) => Date.parse(readEventStartTime(event)) === expectedStartTimeMs,
-    );
-  } else if (namedEvents.length > 1) {
-    const pickCreatedAtMs = Date.parse(pick.created_at);
-    if (!Number.isFinite(pickCreatedAtMs)) {
-      return null;
-    }
-
-    const rankedEvents = namedEvents
-      .map((event) => ({
-        event,
-        distanceMs: Math.abs(Date.parse(readEventStartTime(event)) - pickCreatedAtMs),
-      }))
-      .filter(({ distanceMs }) => Number.isFinite(distanceMs))
-      .sort((left, right) => left.distanceMs - right.distanceMs);
-    const nearest = rankedEvents[0];
-    const runnerUp = rankedEvents[1];
-    const maximumLinkDistanceMs = 36 * 60 * 60 * 1000;
-    if (
-      !nearest ||
-      nearest.distanceMs > maximumLinkDistanceMs ||
-      (runnerUp && runnerUp.distanceMs === nearest.distanceMs)
-    ) {
-      return null;
-    }
-    namedEvents = [nearest.event];
-  }
-
-  return namedEvents.length === 1
-    ? eventScopedContextFromEvent(pick, namedEvents[0]!, retainedEventStartTime)
+      }
     : null;
 }
 
@@ -766,43 +916,72 @@ function eventScopedContextFromEvent(
 
   return {
     providerEventId: event.external_id,
-    eventStartTime: retainedEventStartTime ?? readEventStartTime(event),
+    // The game's own start wins: the one saved with the pick misses a later correction.
+    eventStartTime: readGameStart(event) ?? parseStartTime(retainedEventStartTime),
     participantExternalId: null,
     participantSide: null,
   };
 }
 
-function chooseEventForPick(
-  pick: PickRecord,
-  events: Array<{
-    id: string;
-    event_name: string;
-    event_date: string;
-    external_id: string | null;
-    metadata: Record<string, unknown>;
-  }>,
-) {
+/**
+ * The pick's own game, or null when that isn't certain. Grading's rule, so a grade and
+ * its closing price never use different games: the saved game id first, then the name and
+ * date. An id that submission filled in from the name is matched again, and a game on
+ * another day than the pick's is never used. Where grading finds two games that day and
+ * refuses, the pick's exact start time may still name one of them.
+ */
+function chooseOwnEvent(pick: PickRecord, events: EventRow[]): EventRow | null {
   const metadata = asRecord(pick.metadata);
-  const eventName = typeof metadata.eventName === 'string' ? metadata.eventName.trim() : null;
-  if (eventName) {
-    const namedMatch = events.find(
-      (event) => event.event_name.trim().toLowerCase() === eventName.toLowerCase(),
-    );
-    if (namedMatch) {
-      return namedMatch;
-    }
-  }
-
-  const pickCreatedAt = new Date(pick.created_at).getTime();
-  return [...events].sort((left, right) => {
-    const leftDistance = Math.abs(new Date(readEventStartTime(left)).getTime() - pickCreatedAt);
-    const rightDistance = Math.abs(
-      new Date(readEventStartTime(right)).getTime() - pickCreatedAt,
-    );
-    return leftDistance - rightDistance;
-  })[0] ?? null;
+  const hasOwnId =
+    readString(metadata, 'eventId') && metadata['eventIdSource'] !== EVENT_ID_FROM_NAME;
+  const named = hasOwnId
+    ? pick
+    : ({ ...pick, metadata: { ...metadata, eventId: null } } as PickRecord);
+  const startsAt = readRetainedEventStartTime(metadata);
+  const choice = chooseEventForPick(named, events);
+  const { event } =
+    choice.reason === 'event_match_ambiguous' && startsAt
+      ? chooseEventForPick(
+          named,
+          events.filter((candidate) =>
+            Date.parse(readEventStartTime(candidate)) === Date.parse(startsAt)),
+        )
+      : choice;
+  return event && comparePickDate(pick, event) !== 'different' ? event : null;
 }
 
+/** The game saved with the pick, or the only game of that name on the pick's date. */
+async function findOwnEvent(
+  pick: PickRecord,
+  eventName: string | null,
+  events: EventRepository,
+): Promise<EventRow | null> {
+  const metadata = asRecord(pick.metadata);
+  const savedId = readString(metadata, 'eventId');
+  const saved = savedId
+    ? ((await events.findById(savedId)) ?? (await events.findByExternalId(savedId)))
+    : null;
+  if (saved && metadata['eventIdSource'] !== EVENT_ID_FROM_NAME) {
+    return comparePickDate(pick, saved) === 'different' ? null : saved;
+  }
+  const name = eventName ?? saved?.event_name;
+  if (!name) {
+    return null;
+  }
+  return chooseOwnEvent(
+    { ...pick, metadata: { ...metadata, eventId: null, eventName: name } } as PickRecord,
+    (await events.listByName(name)).filter(
+      (event) => !pick.sport_id || event.sport_id.toLowerCase() === pick.sport_id.toLowerCase(),
+    ),
+  );
+}
+
+/** The latest start on the game's record, or null. Never guessed from the date. */
+function readGameStart(event: { metadata: unknown }): string | null {
+  return parseStartTime(asRecord(event.metadata)['starts_at']);
+}
+
+/** For telling two games apart only. Never the cut-off for a closing price. */
 function readEventStartTime(event: { event_date: string; metadata: Record<string, unknown> }) {
   const metadata = asRecord(event.metadata);
   const startsAt = metadata.starts_at;
@@ -826,7 +1005,8 @@ async function logMarketMismatchIfNeeded(
   // Bounded to this event and a window ending at its start. The snapshot_at <=
   // eventStartTime predicate is the same one applied below; the lower bound lets
   // Postgres prune daily partitions instead of planning against all of them.
-  const eventStartMs = Date.parse(eventContext.eventStartTime);
+  const { eventStartTime } = eventContext;
+  const eventStartMs = Date.parse(eventStartTime ?? '');
   if (!Number.isFinite(eventStartMs)) {
     return [];
   }
@@ -841,7 +1021,7 @@ async function logMarketMismatchIfNeeded(
     (offer): offer is ClvComparableOffer =>
       isClvComparableOffer(offer) &&
       offer.provider_event_id === eventContext.providerEventId &&
-      offer.snapshot_at <= eventContext.eventStartTime &&
+      Date.parse(offer.snapshot_at) <= eventStartMs &&
       offer.provider_participant_id === eventContext.participantExternalId,
   );
 
@@ -856,7 +1036,7 @@ async function logMarketMismatchIfNeeded(
   return availableMarkets;
 }
 
-function asClosingLineLike(offer: ProviderOfferRecord | null): ClosingLineLike | null {
+function asClosingLineLike(offer: ClosingOffer | null): ClosingLineLike | null {
   if (
     !offer ||
     typeof offer.snapshot_at !== 'string' ||
@@ -869,8 +1049,8 @@ function asClosingLineLike(offer: ProviderOfferRecord | null): ClosingLineLike |
 
   return {
     line: offer.line,
-    over_odds: offer.over_odds,
-    under_odds: offer.under_odds,
+    over_odds: offer.over_odds ?? null,
+    under_odds: offer.under_odds ?? null,
     snapshot_at: offer.snapshot_at,
     provider_key: offer.provider_key,
   };

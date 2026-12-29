@@ -2,6 +2,7 @@
 // Run with: pnpm portfolio:review
 // Generates a live-data portfolio packet covering concentration, champion stability,
 // provider performance, and coverage gaps. Records concrete decisions.
+import { isCountedClvPayload, readTrustedBeatsClosingLine } from '@unit-talk/db'
 import { loadEnvironment } from '@unit-talk/config'
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
 import * as fs from 'node:fs'
@@ -98,14 +99,9 @@ export function summarizeChampionSettlements(settlRows: SettlementSampleRow[]) {
   const losses = settlRows.filter(r => r.result === 'loss').length
   const winRate = (wins + losses) > 0 ? Math.round((wins / (wins + losses)) * 100) : null
 
-  const withCLV = settlRows.filter(r => {
-    const p = r.payload as Record<string,unknown> | null
-    return p && ('beatsClosingLine' in p || 'clvRaw' in p)
-  })
-  const beatCLV = withCLV.filter(r => {
-    const p = r.payload as Record<string,unknown>
-    return p.beatsClosingLine === true
-  })
+  // WORK-2026121563: only a CLV from a trusted close and the corrected calculation counts.
+  const withCLV = settlRows.filter(r => isCountedClvPayload(r.payload))
+  const beatCLV = withCLV.filter(r => readTrustedBeatsClosingLine(r.payload) === true)
   const clvBeatRate = withCLV.length > 0 ? Math.round((beatCLV.length / withCLV.length) * 100) : null
   return { wins, losses, winRate, withCLV, beatCLV, clvBeatRate }
 }

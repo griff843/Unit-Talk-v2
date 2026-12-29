@@ -87,6 +87,8 @@ Always run a **full** rerun:
 gh run rerun <run-id>
 ```
 
+The same holds for rerunning one job, with `gh run rerun --job <job-id>` or "Re-run job" on the run page. A rerun of `verify` alone starts without the database jobs and their artifacts, so it tests nothing. Rerun the whole run, never one job and never failed jobs only.
+
 ### `verify` failed on `pnpm audit --prod`
 
 A newly published advisory blocks every open PR at once. The fix is a `pnpm-workspace.yaml` override (pnpm 10 ignores `package.json` overrides here), landed as a standalone chore PR — never smuggled into a feature lane.
@@ -145,6 +147,7 @@ Requesting a verdict before step 2 produces a verdict that a later push silently
 - "It says BLOCKED so we're blocked" — see Trap A.
 - "The check exists, so it ran" — a `pending` required context that nothing creates is the default state, not a transient one.
 - "I'll rerun just the failed job" — that specific action breaks `verify` here.
+- "I'll rerun just verify" — it runs without the database jobs' artifacts and tests nothing.
 - "The reviewer approved it earlier" — approval is head-pinned. Earlier is not now.
 
 ## Red flags — stop and report

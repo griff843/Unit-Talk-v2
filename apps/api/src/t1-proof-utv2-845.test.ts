@@ -183,7 +183,21 @@ test('UTV2-845 live proof persists canonical stake_units across submit, settleme
   assert.equal(typeof settlementPayload['profitLossUnits'], 'number');
 
   const recapNow = nextUtcMidnightAfter(settlement.settlementRecord.created_at);
-  const recap = await computeRecapSummary('daily', live!.repositories, recapNow);
+  // A recap holds only picks delivered to a target whose switch is on. This target is
+  // invented for the run, so no real delivery switch is touched.
+  const delivery = await live!.repositories.outbox.enqueue({
+    pickId: humanPickId,
+    target: `discord:${proofRunId}`,
+    payload: {},
+    idempotencyKey: proofRunId,
+  });
+  await live!.repositories.outbox.markSent(delivery.id);
+  const setSwitch = (killed: boolean) =>
+    live!.repositories.killSwitch!.setKilled({ target: proofRunId as never, killed, actor: 'utv2-845' });
+  await setSwitch(false);
+  const recap = await computeRecapSummary('daily', live!.repositories, recapNow).finally(() =>
+    setSwitch(true),
+  );
   assert.ok(recap, 'daily recap should include the freshly settled proof pick');
 
   const proofRecapRow = recap!.picks.find((pick) => pick.selection === humanPick?.selection);

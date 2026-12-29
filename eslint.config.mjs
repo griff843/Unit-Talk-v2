@@ -15,6 +15,8 @@ export default tseslint.config(
       '.claude/worktrees/**',
       '.worktrees/**',
       '.out/**',
+      // Vendored, sha-pinned build output from Agent-OS (WORK-2026120601); checked by hash, not linted.
+      '.agent-os/vendor/**',
       'scripts/debug-*.ts',
       'scripts/live-data-lab-*.ts',
       // Playwright browser-runner scripts — page.evaluate() callbacks use browser globals

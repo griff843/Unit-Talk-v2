@@ -8,6 +8,7 @@ import {
   isDeliveryControlKey,
   type DeliveryControlKey,
 } from '@unit-talk/contracts';
+import { RECAP_CARDS_CONTROL } from '../recap-service.js';
 
 /**
  * UTV2-1427: staff-authorized, auditable, reversible live kill switch for
@@ -29,8 +30,14 @@ interface KillSwitchRequestBody {
 //
 // WORK-2026092901: plus the human-capper recap control, which stops settlement
 // and daily/weekly/monthly recap posts independently of `official-picks`.
-function isValidTarget(value: unknown): value is DeliveryControlKey {
-  return isDeliveryControlKey(value);
+//
+// WORK-2026121592: plus the recap cards switch, kept in the API so the
+// contracts list of delivery controls doesn't change.
+const controlNames: readonly string[] = [...deliveryControlKeys, RECAP_CARDS_CONTROL];
+function isValidTarget(
+  value: unknown,
+): value is DeliveryControlKey | typeof RECAP_CARDS_CONTROL {
+  return isDeliveryControlKey(value) || value === RECAP_CARDS_CONTROL;
 }
 
 export async function handleKillSwitchSet(
@@ -43,7 +50,7 @@ export async function handleKillSwitchSet(
   if (!isValidTarget(body.target)) {
     return writeJson(response, 400, {
       ok: false,
-      error: { code: 'INVALID_TARGET', message: `target must be one of: ${deliveryControlKeys.join(', ')}` },
+      error: { code: 'INVALID_TARGET', message: `target must be one of: ${controlNames.join(', ')}` },
     });
   }
   if (typeof body.killed !== 'boolean') {

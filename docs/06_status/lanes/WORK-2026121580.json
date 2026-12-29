@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121580",
+  "lane_type": "runtime",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121580-pick-sizes",
+  "branch": "claude/work-2026121580-pick-sizes",
+  "base_branch": "main",
+  "commit_sha": "a46be2f46b923d692118186f60d3ae84278e78e0",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1963",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121580.md",
+    "apps/api/src/handlers/submit-pick.ts",
+    "apps/api/src/http-integration.test.ts",
+    "apps/api/src/smart-form-validation.test.ts",
+    "apps/api/src/smart-form-validation.ts",
+    "apps/api/src/submission-service.test.ts",
+    "apps/api/src/t1-proof-work-2026092802-track-only-intent-live.test.ts",
+    "apps/api/src/t1-proof-work-2026103007-human-capper-delivery-live.test.ts",
+    "apps/discord-bot/command-manifest.json",
+    "apps/discord-bot/src/commands/pick.ts",
+    "apps/discord-bot/src/discord-bot-foundation.test.ts",
+    "apps/smart-form/app/submit/components/BetForm.tsx",
+    "apps/smart-form/e2e/smart-form-submission.spec.ts",
+    "apps/smart-form/lib/form-schema.ts",
+    "apps/smart-form/test/form-schema.test.ts",
+    "docs/05_operations/SMART_FORM_V1_OPERATOR_SUBMISSION_CONTRACT.md",
+    "docs/06_status/proof/WORK-2026121580/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121580/evidence.json",
+    "docs/06_status/proof/WORK-2026121580/runtime-health.json",
+    "docs/06_status/proof/WORK-2026121580/verification.md",
+    "packages/contracts/src/submission.test.ts",
+    "packages/contracts/src/submission.ts"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121580/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121580/evidence.json",
+    "docs/06_status/proof/WORK-2026121580/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-17T12:39:17.444Z",
+  "heartbeat_at": "2026-12-17T13:44:08.872Z",
+  "closed_at": "2026-12-17T13:44:08.872Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026121580-pick-sizes.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-17T13:44:06.666Z",
+      "verdict": "pass",
+      "merge_sha": "a46be2f46b923d692118186f60d3ae84278e78e0",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/claude__work-2026121580-pick-sizes",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  }
+}

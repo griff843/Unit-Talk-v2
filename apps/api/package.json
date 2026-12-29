@@ -28,6 +28,7 @@
     "@unit-talk/domain": "workspace:*",
     "@unit-talk/invariants": "workspace:*",
     "@unit-talk/observability": "workspace:*",
+    "@unit-talk/presentation-cards": "workspace:*",
     "@unit-talk/verification": "workspace:*",
     "jose": "^6.2.2"
   }

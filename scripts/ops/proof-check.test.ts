@@ -732,10 +732,10 @@ test('the configured hook is the tracked repo-owned implementation', () => {
   const configuredCommands = (settings.hooks?.PreToolUse ?? []).flatMap(entry =>
     (entry.hooks ?? []).map(hook => hook.command),
   );
-  assert.deepEqual(
-    configuredCommands.filter(command => command === 'bash .claude/hooks/pre-proof-validator.sh'),
-    ['bash .claude/hooks/pre-proof-validator.sh'],
-  );
+  const proofGuards = configuredCommands.filter(command => command?.startsWith('g=pre-proof-validator.sh;'));
+  assert.equal(proofGuards.length, 1);
+  assert.match(proofGuards[0]!, /h="\$d\/\.claude\/hooks"/);
+  assert.match(proofGuards[0]!, /bash "\$h\/\$g"/);
 });
 
 test('pre-proof hook engages on commits invoked indirectly through a shell wrapper', async t => {

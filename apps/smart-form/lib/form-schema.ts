@@ -1,4 +1,12 @@
 import { z } from 'zod';
+import { goodDownToProblem } from './good-down-to';
+import {
+  isValidPickUnits,
+  PICK_UNITS_MAX,
+  PICK_UNITS_MIN,
+  PICK_UNITS_RULE,
+  PICK_UNITS_STEP,
+} from '@unit-talk/contracts/submission';
 import {
   getMarketTypeFamily,
   MARKET_TYPE_IDS,
@@ -14,15 +22,13 @@ export type { MarketTypeId };
  * stepper buttons in BetForm carried their own literals and the increment one was 10, which let
  * the operator reach a value the schema below rejects.
  */
-// The API keeps its own copy of these bounds (packages never import from apps and
-// apps never import from apps), and `apps/api/src/smart-form-validation.test.ts`
-// asserts the two still agree by scraping this file for the literal `min(...)` /
-// `max(...)` arguments below. Keep those numeric literals in the zod chain; these
-// constants restate them for the client-side clamp and stepper, and this app's own
-// test asserts the constants and the literals have not diverged.
-export const UNITS_MIN = 0.5;
-export const UNITS_MAX = 5.0;
-export const UNITS_STEP = 0.5;
+// The rule itself lives in @unit-talk/contracts, so the form, the API and Discord
+// `/pick` cannot disagree about it. Never restate the numbers here.
+export const UNITS_MIN = PICK_UNITS_MIN;
+export const UNITS_MAX = PICK_UNITS_MAX;
+export const UNITS_STEP = PICK_UNITS_STEP;
+/** One-tap sizes. A preset the rule refuses is never offered. */
+export const UNITS_PRESETS = [1, 1.5, 2, 3].filter(isValidPickUnits);
 
 /** Snap to the nearest step and clamp into [UNITS_MIN, UNITS_MAX]. */
 export function clampUnits(value: number): number {
@@ -31,6 +37,17 @@ export function clampUnits(value: number): number {
   }
   const snapped = Math.round(value / UNITS_STEP) * UNITS_STEP;
   return Math.min(UNITS_MAX, Math.max(UNITS_MIN, snapped));
+}
+
+const AMERICAN_ODDS_MESSAGE = 'American odds: integer, \xB1100 to \xB150000 (e.g. -110 or +150)';
+
+function isAmericanOdds(value: number): boolean {
+  return Math.abs(value) >= 100 && Math.abs(value) <= 50000;
+}
+
+/** A blank optional number stays blank. Plain coercion would read '' as 0. */
+function blankToUndefined(value: unknown): unknown {
+  return value === null || (typeof value === 'string' && value.trim() === '') ? undefined : value;
 }
 
 export const betFormSchema = z
@@ -52,13 +69,27 @@ export const betFormSchema = z
     odds: z.coerce
       .number({ invalid_type_error: 'Odds must be a number' })
       .int('Odds must be a whole number')
-      .refine((v) => v !== 0 && ((v >= 100 && v <= 50000) || (v <= -100 && v >= -50000)), {
-        message: 'American odds: integer, \xB1100 to \xB150000 (e.g. -110 or +150)',
-      }),
+      .refine(isAmericanOdds, { message: AMERICAN_ODDS_MESSAGE }),
+    // The worst number the capper would still take. Optional, and only ever set by the capper.
+    goodDownToLine: z.preprocess(
+      blankToUndefined,
+      z.coerce
+        .number({ invalid_type_error: 'Line must be a number' })
+        .min(-999.5, 'Line must be between -999.5 and +999.5')
+        .max(999.5, 'Line must be between -999.5 and +999.5')
+        .optional(),
+    ),
+    goodDownToOdds: z.preprocess(
+      blankToUndefined,
+      z.coerce
+        .number({ invalid_type_error: 'Odds must be a number' })
+        .int('Odds must be a whole number')
+        .refine(isAmericanOdds, { message: AMERICAN_ODDS_MESSAGE })
+        .optional(),
+    ),
     units: z.coerce
       .number({ invalid_type_error: 'Units must be a number' })
-      .min(0.5, `Units must be at least ${UNITS_MIN}`)
-      .max(5.0, `Units cannot exceed ${UNITS_MAX.toFixed(1)}`),
+      .refine(isValidPickUnits, { message: `Units must be ${PICK_UNITS_RULE}` }),
     capperConviction: z.coerce
       .number({ invalid_type_error: 'Conviction must be a number' })
       .int('Conviction must be a whole number')
@@ -129,6 +160,12 @@ export const betFormSchema = z
       if (!data.team?.trim()) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Team is required', path: ['team'] });
       }
+    }
+
+    // Odds that already failed their own rule get that message only.
+    const limitProblem = isAmericanOdds(data.goodDownToOdds ?? data.odds) ? goodDownToProblem(data) : null;
+    if (limitProblem) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: limitProblem.message, path: [limitProblem.field] });
     }
   });
 

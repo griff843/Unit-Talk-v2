@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { isMemberVisibleDeliveryAudience } from '@unit-talk/contracts';
 import { RecapStatusPanel } from '@/components/RecapStatusPanel';
 import { Card } from '@/components/ui/Card';
 import { DegradedState } from '@/components/ui';
@@ -10,7 +9,7 @@ import { InterventionAction } from '@/components/InterventionAction';
 import { PickIdentityPanel } from '@/components/PickIdentityPanel';
 import { SettlementForm } from '@/components/SettlementForm';
 import { getAllowedActions } from '@/lib/pick-actions';
-import { isPickAlreadySettled } from '@/lib/settlement-state';
+import { isPickAlreadySettled, settlementFormContext } from '@/lib/settlement-state';
 import { humanizeMarketType } from '@/lib/pick-identity';
 import { buildScoreInsight, scoreToneClasses } from '@/lib/score-insight';
 import { buildPromotionPresentation, readRealEdgePresence } from '@/lib/promotion-presentation';
@@ -246,12 +245,7 @@ export default async function PickDetailPage({ params }: PickDetailPageProps) {
   const correctionTarget = await getPickIdentity(pickId).catch(() => null);
   const allowedActions = getAllowedActions(pick.status);
   const corrections = detail.settlements.filter((settlement) => settlement.correctsId != null);
-  // Read from the settlement plane, not from the lifecycle status. A Track Only
-  // pick is never `posted`, so it can never be advanced to `settled` and stays
-  // `validated` while carrying a real settlement record — the normal internal
-  // case, not an edge case. `/settlement` has always derived this; this page
-  // passed a literal `false` and told the operator a settled pick was unsettled.
-  const alreadySettled = isPickAlreadySettled(pick.status, detail.settlements.length);
+  const alreadySettled = isPickAlreadySettled(pick, detail.settlements, correctionTarget);
   const promotionScores = readObject(pick.metadata['promotionScores']);
   const domainAnalysis = readObject(pick.metadata['domainAnalysis']);
   const deviggingResult = readObject(pick.metadata['deviggingResult']);
@@ -390,18 +384,15 @@ export default async function PickDetailPage({ params }: PickDetailPageProps) {
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
         {allowedActions.length === 0 ? (
           <p className="text-sm text-gray-400">Pick is {pick.status}; no further action available.</p>
-        ) : allowedActions.includes('correct') || (alreadySettled && allowedActions.includes('settle')) ? (
+        ) : alreadySettled === null ? (
+          <p role="alert">Settlement history could not be verified. Reload this pick before acting.</p>
+        ) : alreadySettled ? (
           <CorrectionForm pickId={pickId} currentResult={correctionTarget?.settlement?.result ?? null} />
         ) : allowedActions.includes('settle') ? (
           <SettlementForm
             pickId={pickId}
             isAlreadySettled={alreadySettled}
-            memberVisible={isMemberVisibleDeliveryAudience(pick.metadata, detail.outboxRows.map((row) => row.payload))}
-            eventName={pick.matchup}
-            market={pick.market}
-            selection={pick.selection}
-            line={pick.line}
-            odds={pick.odds}
+            {...settlementFormContext(detail)}
           />
         ) : (
           <p className="text-sm text-gray-400">No actions available for this pick.</p>

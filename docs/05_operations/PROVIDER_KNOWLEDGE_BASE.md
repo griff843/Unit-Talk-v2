@@ -370,6 +370,8 @@ In our ingestor (`apps/ingestor/src/`):
 - A spread, total or prop price is saved only with the line from the same source: `byBookmaker.<book>.spread` or `.overUnder` for a book, `bookSpread`/`bookOverUnder` with `bookOdds`, or `fairSpread`/`fairOverUnder` with `fairOdds`. A price without its own line is dropped.
 - A spread is one row from the home team's side: `line` is the home line, `over_odds` the home price, `under_odds` the away price. If the two lines are not exact opposites, both are dropped. Moneylines use the same two price columns and no line.
 - Open and close prices go to `provider_offer_history` only. `provider_offer_current` holds live prices.
+- **History is thinned for far-off games (WORK-2026121528).** Every poll updates `provider_offer_current`. `provider_offer_history` is written on every poll when the game starts in under 3 hours or its start is unknown, at most every 15 minutes from 3 to 24 hours out, and at most every 30 minutes beyond that. A line's first price, every new opening or closing price, and the last price before the start are always kept. The schedule lives in `provider_cycle_status.metadata.historySchedule`, so a restart continues it. Historical loads and the staged write path save every row.
+- **Closing prices are marked only by the API's closing recovery (WORK-2026121554).** The collector no longer marks closes. Every 5 minutes recovery reads `provider_offer_history` in the 30 minutes before each game's own start and leaves one mark per market, player and book, on the trusted close (Pinnacle first, then the newest of any book), or none. SGO's own closing price (`…:close`) keeps its flag and is never treated as a price we saw. Recovery also sets, replaces or clears `market_universe` closing values; `upsertMarketUniverse` no longer touches them. Each start recovery used is saved in `system_runs` (`closing_price.starts`), so a moved start's old mark is found and cleared. Each UTC day is recorded as finished (`closing_price.day`) no sooner than 3 days later. Past days are rebuilt with `scripts/ops/closing-price-rebuild.ts`.
 - Team totals (`points-home-game-ou-*`) are skipped until they have a market key of their own.
 - The cycle log line `price-lines` counts drops per book and market kind. If one kind loses more than 5% of a book's prices (at least 4), or all of them, the cycle records `partial_market_failure` and the ingestor sends one message to the ops webhook, then one more when the book recovers (2.5% or less). The state is in `system_runs` (`ingestor.line_drop_alert`), so a restart does not repeat it.
 - The alert agent compares each book only with itself, because every book now carries its own line.
@@ -453,11 +455,11 @@ Everything downstream (`real-edge-service`, `clv-service`, `alert-agent`, `promo
 Current (Odds API primary):
 1. At submission: record `provider_offers` row with `isOpening=true` for Pinnacle
 2. At settlement: find most recent Pinnacle row before game start (`isClosing=true`)
-3. CLV = (submission odds implied prob − closing odds implied prob) / closing odds implied prob
+3. CLV = closing odds implied prob − submission odds implied prob, same side, margin left in both, only when the close is at the pick's own line (moneyline excepted). Saved with `clvVersion: 2` (WORK-2026121563). Example: +120 against a -112 close is 0.528302 − 0.454545 = +7.3756%.
 
 Future (SGO Pro primary):
 1. At settlement: fetch `odds.<oddID>.openFairOdds` and `closeOdds` from SGO directly
-2. CLV = same formula using SGO's pre-computed values
+2. CLV = same formula; SGO's fair (margin-free) odds are not used for CLV (WORK-2026121563 rule 3)
 3. Eliminates need for Odds API entirely for CLV
 
 ### 3.4 Edge Source Priority Chain

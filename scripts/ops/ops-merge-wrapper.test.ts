@@ -39,7 +39,7 @@ import {
   type WaitForChecksFn,
   type StatusCheckEntry,
 } from './ops-merge-wrapper.js';
-import { acquireMergeLock, readMergeLock } from './merge-mutex.js';
+import { acquireMergeLock, readMergeLock, releaseMergeLock } from './merge-mutex.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -4304,4 +4304,27 @@ test('UTV2-1790: a re-probe refusal whose autostash pop FAILS retains the merge 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('merge train cleanup cannot release a replacement for its primary lane', async () => {
+  await withTempOpsAsync(async ({ lockPath }) => {
+    const fake = buildFakeRunner();
+    let replacement: ReturnType<typeof acquireMergeLock> | undefined;
+    const result = await runMergeTrain({ candidates: [CANDIDATES[0]!] }, {
+      lockPath, waitForChecks: instantWaitForChecks,
+      runner: (command, args, options) => {
+        if (!replacement) {
+          const held = readMergeLock(lockPath);
+          assert(held.ok);
+          assert(releaseMergeLock({ issue_id: held.lock.issue_id, expected: held.lock }, { lockPath }).ok);
+          replacement = acquireMergeLock({ ...held.lock, owner: { ...held.lock.owner, session_id: 'replacement' } }, { lockPath });
+          assert(replacement.ok);
+        }
+        return fake.runner(command, args, options);
+      },
+    });
+    assert.equal(result.release?.code, 'merge_lock_owner_mismatch');
+    assert.deepEqual(readMergeLock(lockPath).lock, replacement?.lock);
+  });
 });

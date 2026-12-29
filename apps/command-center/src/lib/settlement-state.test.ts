@@ -3,39 +3,62 @@ import assert from 'node:assert/strict';
 
 import { isPickAlreadySettled } from './settlement-state.js';
 
-test('a settled lifecycle status is settled', () => {
-  assert.equal(isPickAlreadySettled('settled', 0), true);
+import { checkSettlementScore } from './settlement-score-check.js';
+
+const review = { id: 'review', status: 'manual_review', result: null, correctsId: null, confidence: 'pending', settledAt: null };
+const win = { ...review, id: 'win', status: 'settled', result: 'win', confidence: 'confirmed' };
+const loss = { ...win, id: 'loss', result: 'loss', correctsId: 'win' };
+type Rows = Parameters<typeof isPickAlreadySettled>[1];
+
+function state(status: string, rows: Rows, tip = rows[0]) {
+  const pick = { id: 'pick', status };
+  return isPickAlreadySettled(pick, rows, {
+    ...pick, settlement: tip ? { ...tip, result: tip.result ?? 'unknown', source: 'operator' } : null,
+  });
+}
+
+test('a posted review opens initial settlement', () => {
+  assert.equal(state('posted', [review]), false);
 });
 
-test('a validated pick carrying a settlement record is settled — the Track Only case', () => {
-  // This is the defect the module exists for. Five of the six settled governed
-  // picks in production sit at `validated`, because a Track Only pick is never
-  // `posted` and so can never be advanced to `settled`.
-  assert.equal(isPickAlreadySettled('validated', 1), true);
+test('an initial settlement linked to review is eligible for correction', () => {
+  assert.equal(state('settled', [{ ...win, correctsId: review.id }, review]), true);
 });
 
-test('a validated pick with no settlement record is not settled', () => {
-  assert.equal(isPickAlreadySettled('validated', 0), false);
+test('Track Only remains validated before and after its first outcome', () => {
+  assert.equal(state('validated', []), false);
+  assert.equal(state('validated', [win]), true);
 });
 
-test('a posted pick awaiting its result is not settled', () => {
-  assert.equal(isPickAlreadySettled('posted', 0), false);
+test('a corrected outcome uses the effective record regardless of row order', () => {
+  assert.equal(state('settled', [win, loss], loss), true);
+  assert.equal(state('settled', [win, loss], win), null);
 });
 
-test('settlement evidence outweighs an unrecognised lifecycle status', () => {
-  // The record is the authority. An status this surface does not know about
-  // must not erase a settlement that demonstrably happened.
-  assert.equal(isPickAlreadySettled('some-future-status', 2), true);
+test('unsettled posted picks remain actionable', () => {
+  assert.equal(state('posted', []), false);
 });
 
-test('an unreadable settlement count never claims a settlement', () => {
-  assert.equal(isPickAlreadySettled('validated', Number.NaN), false);
-  assert.equal(isPickAlreadySettled('validated', Number.POSITIVE_INFINITY), false);
+test('incomplete or contradictory evidence disables action', () => {
+  assert.equal(state('settled', []), null);
+  assert.equal(state('settled', [review]), null);
+  assert.equal(state('settled', [loss]), null);
+  assert.equal(state('settled', [win, { ...win, id: 'other' }]), null);
+  assert.equal(state('settled', [{ ...win, result: null }]), null);
+  assert.equal(isPickAlreadySettled({ id: 'pick', status: 'posted' }, [], null), null);
 });
 
-test('a missing lifecycle status is not itself evidence either way', () => {
-  assert.equal(isPickAlreadySettled(null, 0), false);
-  assert.equal(isPickAlreadySettled(undefined, 1), true);
+test('voided and unknown lifecycles never enable settlement', () => {
+  assert.equal(state('voided', []), null);
+  assert.equal(state('future', [win]), null);
+});
+
+test('Wichita State score suggests a win only for an unambiguous selection', () => {
+  const score = { eventName: 'Wichita State at Kansas State', market: 'spread', line: -6.5, awayScore: 78, homeScore: 69 };
+  assert.equal(checkSettlementScore({ ...score, selection: 'Wichita State -6.5' }).result, 'win');
+  for (const selection of ['Shockers', 'Wichita State Kansas State']) {
+    assert.equal(checkSettlementScore({ ...score, selection }).result, 'unsupported');
+  }
 });
 
 test('no operator surface decides settlement state for itself', async () => {

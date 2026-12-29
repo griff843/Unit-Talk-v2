@@ -142,10 +142,11 @@ export interface CLVResult {
   closingOdds: number;            // the odds from the latest provider offer
   closingLine: number | null;     // the line value from the latest provider offer
   closingSnapshotAt: string;      // when the closing line was captured
-  clvRaw: number;                 // raw CLV = pickImpliedProb - closingImpliedProb
+  clvRaw: number;                 // raw CLV = closingImpliedProb - pickImpliedProb (WORK-2026121563)
   clvPercent: number;             // as percentage
   beatsClosingLine: boolean;      // clvRaw > 0
   providerKey: string;            // which provider's closing line was used
+  clvVersion: 2;                  // calculation version; only version 2 is counted (WORK-2026121563 rule 8)
 }
 ```
 
@@ -154,9 +155,9 @@ export interface CLVResult {
 2. Get event start time from `events.metadata.starts_at` (falling back to `events.event_date + 'T23:59:59Z'` if metadata missing)
 3. Call `ProviderOfferRepository.findClosingLine()` with the pick's market key, participant external_id, and event start time as cutoff
 4. If no closing line found: return `null` (skip CLV)
-5. Devig both sides using existing `devig()` from `packages/domain`
-6. Compute `clvRaw = pickImpliedProb - closingImpliedProb`
-7. Return `CLVResult`
+5. Line rule (WORK-2026121563 rule 4): every market but moneyline is compared only at the pick's own line. A different closing line gives status `closing_line_moved`; a missing line on either side gives `line_unknown`. Both give no CLV (`clv` is `null`), save both lines and the close, and still write the `closing_for_clv` snapshot. No other book is searched for a matching line. 8 and 8.0 are the same line.
+6. Compute `clvRaw = closingImpliedProb - pickImpliedProb` on the pick's side, both straight from the American prices with the margin left in both (rules 1-3). The other side's price never changes it, so one-sided and two-sided closes use the same sum; `devig_mode` records which kind of close it was. No margin-free number is saved.
+7. Return `CLVResult` with `clvVersion: 2`. Readers count a CLV only when `closeTrusted` is `true` and `clvVersion` is `2` (`isCountedClvPayload` in `packages/db/src/closing-price.ts`); saved rows from earlier versions are never rewritten.
 
 ### 3.6 Persist CLV to Settlement Record
 

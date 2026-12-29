@@ -1,0 +1,33 @@
+{
+  "issue_id": "WORK-2026121994",
+  "manifest_schema_version": 2,
+  "model_profile": "codex-desktop",
+  "model": "gpt-6.3-astra",
+  "reasoning_effort": "medium",
+  "policy_version": "3.0.0",
+  "override_used": true,
+  "override_authorized_by": "griff843",
+  "execution_verification": "unverified-external-session",
+  "unavailable_fields": [],
+  "routing_source": "reconciled-observation",
+  "declared_routing": {
+    "profile": "codex-luna-medium",
+    "model": "gpt-6-luna",
+    "reasoning_effort": "medium",
+    "selected_by": "three-brain"
+  },
+  "observation_source": "Codex Desktop list_threads model and reasoningEffort",
+  "approval": {
+    "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1988#issuecomment-7880717068",
+    "reviewer": "griff843",
+    "pr_number": 1988,
+    "head_sha": "e529637f3eb1a26020f92e33a8960d73e9692df3"
+  },
+  "generated_at": "2026-12-20T04:49:32.799Z",
+  "closeout_binding": {
+    "sha_type": "merge_sha",
+    "merge_sha": "bb8ebcfd3879d2f418fc0f24bd09213b1a8da90c",
+    "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1988",
+    "bound_at": "2026-12-20T19:51:26.549Z"
+  }
+}

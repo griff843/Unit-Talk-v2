@@ -11,6 +11,7 @@ import type { IMarketUniverseRepository, MarketUniverseClosingLine, MarketUniver
 import type { ISyndicateBoardRepository, SyndicateBoardInsertInput, SyndicateBoardRow } from './syndicate-board-repository.js';
 import type { IMarketFamilyTrustRepository } from './market-family-trust-repository.js';
 import type { ReferenceDataCatalog } from '@unit-talk/contracts';
+import type { ClosingHistoryRow } from './closing-price.js';
 import type {
   AlertDetectionMarketType,
   AlertDetectionRecord,
@@ -605,9 +606,24 @@ export type ProviderOfferUpsertInput = ProviderOfferInsert;
 
 export interface ProviderOfferUpsertResult {
   insertedCount: number;
+  /** Includes rows that only refreshed the current offers. */
   updatedCount: number;
   totalProcessed: number;
+  /** Rows sent to history. Equal to totalProcessed unless `saveToHistory` left some out. */
+  historyCount: number;
 }
+
+export interface ProviderOfferUpsertOptions {
+  /** Return false to update the current offer without writing a history row. */
+  saveToHistory?: ((offer: ProviderOfferUpsertInput) => boolean) | undefined;
+}
+
+/** The parts of a history row that identify its line. */
+export type SavedOfferLine = Pick<
+  ProviderOfferInsert,
+  | 'providerEventId' | 'providerMarketKey' | 'providerParticipantId' | 'bookmakerKey'
+  | 'line' | 'overOdds' | 'underOdds' | 'idempotencyKey'
+>;
 
 export interface ProviderOfferStageInput extends ProviderOfferInsert {
   runId: string;
@@ -692,7 +708,29 @@ export interface ScopedProviderOfferLookup {
 }
 
 export interface ProviderOfferRepository {
-  upsertBatch(offers: ProviderOfferUpsertInput[]): Promise<ProviderOfferUpsertResult>;
+  upsertBatch(
+    offers: ProviderOfferUpsertInput[],
+    options?: ProviderOfferUpsertOptions,
+  ): Promise<ProviderOfferUpsertResult>;
+  /** The newest cycle whose offers were all stored. */
+  getLatestMergedCycleStatus(
+    providerKey: string,
+    league: string,
+  ): Promise<ProviderCycleStatusRow | null>;
+  /** Every history row of these events from `snapshotAtOrAfter` on, however many there are. */
+  listSavedOffers(input: {
+    providerKey: string;
+    providerEventIds: string[];
+    snapshotAtOrAfter: string;
+  }): Promise<SavedOfferLine[]>;
+  /**
+   * Copies one event's current offers from this inclusive snapshot window into history,
+   * keeping their snapshot time. Rows already in history are left as they are. `tooOld`
+   * counts rows left out because history no longer keeps their day.
+   */
+  saveSkippedOffers(
+    input: ProviderOfferEventScope & { providerKey: string },
+  ): Promise<{ saved: number; tooOld: number }>;
   stageBatch(offers: ProviderOfferStageInput[]): Promise<ProviderOfferStageResult>;
   mergeStagedCycle(input: ProviderOfferMergeInput): Promise<ProviderOfferMergeResult>;
   upsertCycleStatus(input: ProviderCycleStatusUpsertInput): Promise<ProviderCycleStatusRow>;
@@ -829,12 +867,24 @@ export interface ParticipantUpsertInput {
   sport?: string | null | undefined;
   league?: string | null | undefined;
   metadata: Record<string, unknown>;
+  /**
+   * True when the caller made `displayName` up (for example from a provider id) because
+   * its source gave no name. A stored name is then kept; a new participant still gets it.
+   */
+  displayNameIsPlaceholder?: boolean | undefined;
 }
 
 export interface ParticipantRepository {
   upsertByExternalId(input: ParticipantUpsertInput): Promise<ParticipantRow>;
+  /**
+   * Same rules as `upsertByExternalId`, for many at once. Not all-or-none: new rows are saved in
+   * one request and changed rows one request each, so a failure can leave some of them saved.
+   * It then throws, and calling it again with the same inputs is safe.
+   */
+  upsertManyByExternalId(inputs: ParticipantUpsertInput[]): Promise<ParticipantRow[]>;
   findById(participantId: string): Promise<ParticipantRow | null>;
   findByExternalId(externalId: string): Promise<ParticipantRow | null>;
+  listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]>;
   listByType(participantType: ParticipantType, sport?: string | undefined): Promise<ParticipantRow[]>;
   updateMetadata(participantId: string, metadata: Record<string, unknown>): Promise<ParticipantRow>;
 }
@@ -852,6 +902,12 @@ export interface EventRepository {
   upsertByExternalId(input: EventUpsertInput): Promise<EventRow>;
   findById(eventId: string): Promise<EventRow | null>;
   findByExternalId(externalId: string): Promise<EventRow | null>;
+  /**
+   * The events with these ids, in the order given. Repeated ids come back once
+   * and unknown ids are left out. Use this, not findById in a loop: a team's
+   * games grow without limit.
+   */
+  listByIds(eventIds: readonly string[]): Promise<EventRow[]>;
   listUpcoming(sportId?: string, windowDays?: number): Promise<EventRow[]>;
   /** Returns all events whose event_name matches the given name (case-insensitive). */
   listByName(eventName: string): Promise<EventRow[]>;
@@ -870,6 +926,8 @@ export interface EventParticipantUpsertInput {
 
 export interface EventParticipantRepository {
   upsert(input: EventParticipantUpsertInput): Promise<EventParticipantRow>;
+  /** Same rules as `upsert`, saved together: all of them or none. */
+  upsertMany(inputs: EventParticipantUpsertInput[]): Promise<EventParticipantRow[]>;
   listByEvent(eventId: string): Promise<EventParticipantRow[]>;
   listByParticipant(participantId: string): Promise<EventParticipantRow[]>;
 }
@@ -891,6 +949,16 @@ export interface GradeResultLookupCriteria {
 
 export interface GradeResultRepository {
   insert(input: GradeResultInsertInput): Promise<GradeResultRecord>;
+  /**
+   * Inserts many new results. Never changes a stored row. Returns the rows that another
+   * writer had already stored, so the caller can compare them.
+   * A row that breaks a constraint does not cost the others. It is passed to `onRefused`,
+   * or reported as an error after the others are saved when there is none.
+   */
+  insertMany(
+    inputs: GradeResultInsertInput[],
+    onRefused?: (input: GradeResultInsertInput, reason: string) => void,
+  ): Promise<GradeResultRecord[]>;
   findResult(criteria: GradeResultLookupCriteria): Promise<GradeResultRecord | null>;
   listByEvent(eventId: string): Promise<GradeResultRecord[]>;
 }
@@ -1251,6 +1319,106 @@ export interface ReferenceDataRepository {
   searchBrowse(sportId: string, date: string, query: string, limit?: number): Promise<BrowseSearchResult[]>;
 }
 
+// ---------------------------------------------------------------------------
+// ClosingPriceRepository (WORK-2026121554)
+// ---------------------------------------------------------------------------
+
+/** A game, as closing recovery needs it. `startsAt` is the game's own `starts_at`, or null. */
+export interface ClosingPriceGame {
+  eventId: string;
+  providerEventId: string;
+  startsAt: string | null;
+}
+
+/** The row in `provider_offer_current` for one market, player and book. */
+export interface ClosingPriceCurrentRow {
+  identity_key: string;
+  provider_key: string;
+  idempotency_key: string;
+  snapshot_at: string;
+  is_closing: boolean;
+}
+
+/** The closing values of one `market_universe` row. */
+export interface ClosingPriceUniverseRow {
+  provider_key: string;
+  provider_event_id: string;
+  provider_market_key: string;
+  provider_participant_id: string | null;
+  closing_line: number | null;
+  closing_over_odds: number | null;
+  closing_under_odds: number | null;
+}
+
+/** One start recovery has used for a game, and when it last used it. */
+export interface SavedClosingStart {
+  startsAt: string;
+  lastUsedAt: string;
+}
+
+/**
+ * Every start recovery has used for one game: one `system_runs` row per game. `version` goes up by
+ * one on every write, so two runs cannot overwrite each other.
+ */
+export interface SavedClosingStarts {
+  eventId: string;
+  providerEventId: string;
+  version: number;
+  starts: SavedClosingStart[];
+  /** The start the checks below were made for. */
+  checkedStart: string | null;
+  /** How many of the three checks (at the start, after 15 minutes, after 3 hours) were made. */
+  checks: number;
+  lastCheckedAt: string | null;
+}
+
+/** The record of one UTC day of saved prices. */
+export interface ClosingDayRecord {
+  day: string;
+  version: number;
+  finished: boolean;
+  finishedAt: string | null;
+  games: number;
+  closes: number;
+  gamesWithoutClose: number;
+  marketsWithoutUniverseRow: number;
+  /** Marks changed after the day was finished, newest last. */
+  changes: Array<{ at: string; eventId: string; reason: string }>;
+}
+
+/** Reads and writes for closing recovery and the late pass. Only recovery writes closes. */
+export interface ClosingPriceRepository {
+  /** Games whose own start lies in [from, to], read page by page. */
+  listGamesStartingBetween(fromIso: string, toIso: string): Promise<ClosingPriceGame[]>;
+  /** The games with these ids, read fresh. */
+  findGames(eventIds: readonly string[]): Promise<ClosingPriceGame[]>;
+  /** One game's saved prices with `snapshot_at` in [from, to], read page by page. */
+  readHistoryWindow(providerEventId: string, fromIso: string, toIso: string): Promise<ClosingHistoryRow[]>;
+  /** Sets or clears `is_closing` on these exact history rows. */
+  setHistoryMarks(marks: ReadonlyArray<{ idempotencyKey: string; snapshotAt: string; isClosing: boolean }>): Promise<void>;
+  /** The current rows with these identity keys. */
+  readCurrentRows(identityKeys: readonly string[]): Promise<ClosingPriceCurrentRow[]>;
+  /**
+   * Sets or clears `is_closing` on current rows, only where the row still holds this exact price
+   * (same idempotency key and time). SGO's own closing rows are never changed.
+   */
+  setCurrentMarks(
+    marks: ReadonlyArray<{ identityKey: string; idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void>;
+  /** The closing values of every `market_universe` row for one game, read page by page. */
+  listUniverseCloses(providerEventId: string): Promise<ClosingPriceUniverseRow[]>;
+  /** Updates closing values on rows that exist. Never inserts a row. */
+  setUniverseCloses(rows: readonly ClosingPriceUniverseRow[]): Promise<void>;
+  readSavedStarts(eventId: string): Promise<SavedClosingStarts | null>;
+  /** Saved starts written since this time, read page by page. */
+  listSavedStartsSince(sinceIso: string): Promise<SavedClosingStarts[]>;
+  /** Writes only if the stored version is still `expectedVersion` (null: no row yet). False if not. */
+  writeSavedStarts(next: SavedClosingStarts, expectedVersion: number | null): Promise<boolean>;
+  readDay(day: string): Promise<ClosingDayRecord | null>;
+  /** Writes only if the stored version is still `expectedVersion` (null: no row yet). False if not. */
+  writeDay(next: ClosingDayRecord, expectedVersion: number | null): Promise<boolean>;
+}
+
 export interface RepositoryBundle {
   submissions: SubmissionRepository;
   picks: PickRepository;
@@ -1270,6 +1438,12 @@ export interface RepositoryBundle {
   tiers: MemberTierRepository;
   reviews: PickReviewRepository;
   marketUniverse: IMarketUniverseRepository;
+  /**
+   * WORK-2026121554: closing recovery's own reads and writes, the only writer of closing marks
+   * and market_universe closing values. Optional so a partial fake bundle keeps working; recovery
+   * does not run without it.
+   */
+  closingPrices?: ClosingPriceRepository;
   pickCandidates: IPickCandidateRepository;
   syndicateBoard: ISyndicateBoardRepository;
   marketFamilyTrust: IMarketFamilyTrustRepository;

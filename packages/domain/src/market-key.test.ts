@@ -53,15 +53,15 @@ test('MARKET_KEY_MAP includes legacy labels plus smart-form market ids', () => {
 
 test('normalizeMarketKey maps NHL player prop keys to canonical grading keys', () => {
   assert.equal(normalizeMarketKey('player.goals'), 'goals-all-game-ou');
-  assert.equal(normalizeMarketKey('player.shots'), 'shots-all-game-ou');
-  assert.equal(normalizeMarketKey('player.saves'), 'saves-all-game-ou');
+  assert.equal(normalizeMarketKey('player.shots'), 'shots_onGoal-all-game-ou');
+  assert.equal(normalizeMarketKey('player.saves'), 'goalie_saves-all-game-ou');
   assert.equal(normalizeMarketKey('player.pim'), 'pim-all-game-ou');
 });
 
 test('normalizeMarketKey maps NHL display-string aliases to canonical grading keys', () => {
   assert.equal(normalizeMarketKey('NHL goals'), 'goals-all-game-ou');
-  assert.equal(normalizeMarketKey('NHL shots on goal'), 'shots-all-game-ou');
-  assert.equal(normalizeMarketKey('NHL saves'), 'saves-all-game-ou');
+  assert.equal(normalizeMarketKey('NHL shots on goal'), 'shots_onGoal-all-game-ou');
+  assert.equal(normalizeMarketKey('NHL saves'), 'goalie_saves-all-game-ou');
   assert.equal(normalizeMarketKey('NHL penalty minutes'), 'pim-all-game-ou');
 });
 

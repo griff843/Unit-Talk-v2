@@ -97,3 +97,36 @@ function assertNoOverlap(left: Array<string | null>, right: Array<string | null>
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
+
+test('review-only spread uses initial settlement and rechecks overrides before confirmation', async ({ page }) => {
+  const id = process.env.CC_REVIEW_ONLY_SPREAD_FIXTURE_ID;
+  test.skip(!id, 'Requires an isolated posted Wichita State -6.5 fixture with only a manual review.');
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    for (const path of [`/settlement?pickId=${id}`, `/picks/${id}`]) {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { name: 'Settle Pick', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Correct Settlement' })).toHaveCount(0);
+      if (path.startsWith('/settlement?')) {
+        await expect(page.getByText('Not settled', { exact: true })).toBeVisible();
+        await expect(page.getByText(/Manual review is open/)).toBeVisible();
+      }
+      await page.getByRole('button', { name: 'Win', exact: true }).click();
+      await page.getByLabel('Away score (Wichita State)').fill('78');
+      await page.getByLabel('Home score (Kansas State)').fill('69');
+      await expect(page.getByText(/Score check suggests win/)).toBeVisible();
+      await page.locator('#settle-outcome-basis').fill('Synthetic final score');
+      await page.locator('#settle-result-source-url').fill('https://example.invalid/fixture');
+      await page.locator('#settle-observed-at').fill('2026-12-11T23:00:00Z');
+      await page.getByRole('button', { name: 'Settle Pick', exact: true }).click();
+      const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
+      await expect(confirm).toBeEnabled();
+      await page.locator('#settle-away-score').fill('70');
+      await expect(confirm).toBeDisabled();
+      await page.locator('#settle-score-override').fill('Synthetic official correction');
+      await expect(confirm).toBeEnabled();
+      await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    }
+  }
+});

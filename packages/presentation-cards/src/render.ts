@@ -71,6 +71,8 @@ export interface RenderOptions {
   deadlineMs?: number;
   cache?: RenderCache;
   rasterize?: (svg: Buffer) => Promise<Buffer>;
+  /** Receives a promise that settles, and never rejects, once the drawing has really finished, even after the deadline. */
+  onWork?: (work: Promise<void>) => void;
 }
 /** The deadline includes async asset loading in build; caller always receives a card or null. */
 export async function renderCard(
@@ -121,8 +123,15 @@ export async function renderCard(
       cache.set(key, result);
       return result;
     };
+    const running = work();
+    opts.onWork?.(
+      running.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
     return await Promise.race([
-      work(),
+      running,
       new Promise<null>((resolve) => {
         timer = setTimeout(() => {
           expired = true;

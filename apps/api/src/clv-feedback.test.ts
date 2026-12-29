@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInMemoryRepositoryBundle } from './persistence.js';
-import { computeClvTrustAdjustment } from './clv-feedback.js';
+import { readTrustedClvPercent } from '@unit-talk/db';
+import { getAlertSignalQuality } from './alert-query-service.js';
+import { computeAndPersistMarketFamilyClvFeedback, computeClvTrustAdjustment } from './clv-feedback.js';
+import { getModelPerformanceReport } from './model-performance-service.js';
 import { UNATTRIBUTED_CAPPER } from './capper-identity.js';
 
 type Repositories = ReturnType<typeof createInMemoryRepositoryBundle>;
@@ -19,6 +22,8 @@ async function seedPick(
   input: {
     capperId: string | null;
     clvPercent: number;
+    beforeTrustedCloses?: boolean;
+    channel?: 'alert-agent';
     settlementSource?: 'grading' | 'operator';
     settledAt?: string;
   },
@@ -34,7 +39,7 @@ async function seedPick(
     odds: -110,
     stakeUnits: 1,
     confidence: 0.7,
-    source: CHANNEL,
+    source: input.channel ?? CHANNEL,
     approvalStatus: 'approved',
     promotionStatus: 'qualified',
     promotionTarget: 'best-bets',
@@ -43,7 +48,7 @@ async function seedPick(
     promotionVersion: '1.0',
     promotionDecidedAt: new Date().toISOString(),
     promotionDecidedBy: 'system',
-    lifecycleState: 'posted',
+    lifecycleState: input.channel ? 'settled' : 'posted',
     // The in-memory repository derives `capper_id` from `metadata.capper`, the
     // same candidate the database write path resolves to `picks.capper_id`.
     metadata: input.capperId === null ? {} : { capper: input.capperId },
@@ -62,6 +67,7 @@ async function seedPick(
     payload: {
       clvRaw: input.clvPercent / 100,
       clvPercent: input.clvPercent,
+      ...(input.beforeTrustedCloses ? {} : { closeTrusted: true, clvVersion: 2 }),
       beatsClosingLine: input.clvPercent > 0,
     },
   });
@@ -256,4 +262,82 @@ test('a caller id equal to the intake channel matches nothing', async () => {
   const result = await computeClvTrustAdjustment(CHANNEL, repositories.settlements, repositories.picks);
 
   assert.equal(result, null);
+});
+
+test('WORK-2026121554 AC9: the shared check counts only a CLV from a trusted close', () => {
+  assert.equal(readTrustedClvPercent({ clvPercent: 2.5, closeTrusted: true, clvVersion: 2 }), 2.5);
+  for (const payload of [
+    null, undefined, 'x', [], {}, { closeTrusted: true, clvVersion: 2 }, { clvPercent: 2.5 }, { clvPercent: 2.5, closeTrusted: false },
+    { clvPercent: 2.5, closeTrusted: 'true' }, { clvPercent: '2.5', closeTrusted: true, clvVersion: 2 }, { clvPercent: Number.NaN, closeTrusted: true, clvVersion: 2 },
+  ]) assert.equal(readTrustedClvPercent(payload), null, JSON.stringify(payload));
+});
+
+test('WORK-2026121554 AC9: a CLV saved before trusted closes counts in no rating or average', async () => {
+  for (const old of [true, false]) {
+    const repositories = createInMemoryRepositoryBundle();
+    for (let index = 0; index < 12; index++) {
+      await seedPick(repositories, { capperId: CAPPER, clvPercent: 5, beforeTrustedCloses: old, channel: 'alert-agent' });
+    }
+    const rating = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
+    const families = await computeAndPersistMarketFamilyClvFeedback(repositories.settlements, repositories.picks, repositories.marketFamilyTrust);
+    const model = await getModelPerformanceReport(repositories);
+    const averages = JSON.stringify(model).match(/"avgClv[A-Za-z]*":(null|[\d.]+)/g) ?? [];
+    assert.deepEqual([rating?.sampleSize ?? null, families.length], old ? [null, 0] : [12, 1]);
+    assert.equal(averages.some((entry) => !entry.endsWith('null')), !old, 'model performance');
+    assert.equal((await getAlertSignalQuality(repositories)).periods['30d'].avgClvPct, old ? null : 5, 'alert quality');
+    const saved = await repositories.settlements.listRecent(1);
+    assert.equal((saved[0]!.payload as Record<string, unknown>)['clvPercent'], 5, 'the saved row is unchanged');
+  }
+});
+
+test('WORK-2026121563 AC6: a CLV without clvVersion 2 is left out, even from a trusted close', () => {
+  assert.equal(readTrustedClvPercent({ clvPercent: 2.5, closeTrusted: true, clvVersion: 2 }), 2.5);
+  for (const payload of [
+    { clvPercent: 2.5, closeTrusted: true },
+    { clvPercent: 2.5, closeTrusted: true, clvVersion: 1 },
+    { clvPercent: 2.5, closeTrusted: true, clvVersion: '2' },
+    { clvPercent: 2.5, clvVersion: 2 },
+  ]) {
+    const before = JSON.stringify(payload);
+    assert.equal(readTrustedClvPercent(payload), null, before);
+    assert.equal(JSON.stringify(payload), before, 'the saved row is unchanged');
+  }
+});
+
+test('WORK-2026121563 AC7 / rule 10: ten picks that beat the close raise trust, ten that lost lower it', async () => {
+  for (const [clvPercent, sign] of [[3, 1], [-3, -1]] as const) {
+    const repositories = createInMemoryRepositoryBundle();
+    for (let i = 0; i < 10; i++) {
+      await seedPick(repositories, { capperId: CAPPER, clvPercent });
+    }
+    const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
+    assert.ok(result, `adjustment for ${clvPercent}`);
+    assert.equal(result.sampleSize, 10);
+    assert.equal(Math.sign(result.adjustment), sign);
+  }
+});
+
+test('WORK-2026121563 AC7 / rule 10: an unavailable CLV is neither a zero nor counted', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  for (let i = 0; i < 9; i++) {
+    await seedPick(repositories, { capperId: CAPPER, clvPercent: 3 });
+  }
+  for (let i = 0; i < 5; i++) {
+    pickCounter += 1;
+    const pickId = `pick-clv-unavailable-${pickCounter}`;
+    await repositories.picks.savePick({
+      id: pickId, submissionId: `sub-${pickId}`, market: 'NBA points', selection: 'Player Over 18.5',
+      line: 18.5, odds: -110, stakeUnits: 1, confidence: 0.7, source: CHANNEL, approvalStatus: 'approved',
+      promotionStatus: 'qualified', promotionTarget: 'best-bets', promotionScore: 80, promotionReason: 'qualified',
+      promotionVersion: '1.0', promotionDecidedAt: new Date().toISOString(), promotionDecidedBy: 'system',
+      lifecycleState: 'posted', metadata: { capper: CAPPER }, createdAt: new Date().toISOString(),
+    });
+    await repositories.settlements.record({
+      pickId, status: 'settled', result: 'loss', source: 'grading', confidence: 'confirmed',
+      evidenceRef: `grade-${pickId}`, settledBy: 'system', settledAt: new Date().toISOString(),
+      payload: { clv: null, clvStatus: 'closing_line_moved', clvUnavailableReason: 'closing_line_moved' },
+    });
+  }
+  const result = await computeClvTrustAdjustment(CAPPER, repositories.settlements, repositories.picks);
+  assert.equal(result, null, 'nine usable CLVs are below the minimum of 10');
 });

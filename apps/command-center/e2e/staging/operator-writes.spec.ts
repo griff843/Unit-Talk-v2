@@ -18,7 +18,7 @@ test('ordinary operator sign-in persists settlement, immutable correction, attri
   await page.getByLabel('Username', { exact: true }).fill(process.env.COMMAND_CENTER_AUTH_USERNAME!);
   await page.getByLabel('Password', { exact: true }).fill(process.env.COMMAND_CENTER_AUTH_PASSWORD!);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByTestId('operator-identity')).toContainText('staging-proof-operator');
+  await expect(page.getByTestId('operator-identity').filter({ visible: true })).toContainText('staging-proof-operator');
   await page.getByRole('button', { name: 'Win', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Settle Pick', exact: true })).toBeDisabled();
   await page.locator('#settle-outcome-basis').fill('Synthetic staging result observed for browser settlement proof');

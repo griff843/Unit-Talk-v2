@@ -89,6 +89,7 @@ import {
 import { canSyncMemberTiers } from './routes/member-tiers.js';
 import {
   canReadMemberPerformance,
+  handleCapperRecap,
   handleMemberPerformance,
 } from './routes/member-performance.js';
 import { handleTracePickRoute } from './routes/picks.js';
@@ -636,7 +637,8 @@ export async function routeRequest(
   const memberPerformanceRoute =
     method === 'GET' &&
     (url.pathname === '/api/operator/stats' ||
-      url.pathname === '/api/operator/leaderboard');
+      url.pathname === '/api/operator/leaderboard' ||
+      url.pathname === '/api/operator/capper-recap');
 
   // WORK-2026101104: the Discord bot syncs tier roles through
   // `POST /api/member-tiers`, but ROUTE_ROLES (auth.ts, Tier C) admits only an
@@ -718,6 +720,10 @@ export async function routeRequest(
     }
     // Attach auth context to request for downstream use
     (request as IncomingMessage & { auth?: AuthContext }).auth = auth;
+  }
+
+  if (memberPerformanceRoute && url.pathname === '/api/operator/capper-recap') {
+    return handleCapperRecap(request, response, runtime);
   }
 
   if (memberPerformanceRoute) {

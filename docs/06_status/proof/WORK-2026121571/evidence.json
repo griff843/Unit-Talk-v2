@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121571",
+  "tier": "T3",
+  "lane_type": "hygiene",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 1957,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1957",
+  "sha_binding": {
+    "merge_sha": "cb9bbb471b5a3e3ca085aa077712038f7ccb2f3e",
+    "verified_source_sha": "807749ae2a4897cd5a455b61a9a4a75b97e8ebe6",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-17T03:02:37.875Z"
+  },
+  "source_sha256": {
+    "apps/ingestor/src/ingest-league-timeout.test.ts": "7302c3754b9aa59f8058540abc2685441142d7b78d40ac5ba55c990b96c4c655",
+    "apps/ingestor/src/ingestor-cycle-singleton.test.ts": "19ebe660df2baaa37f0689ed1b3a0fca46d8e3e4c4b8a50283914e25e6f29be4",
+    "apps/ingestor/src/ingestor-loop-resilience.test.ts": "5ca12c3a4708e8d9d46417736fd446d7c52717d14cc68fa39cbcce02bea4d003",
+    "apps/ingestor/src/ingestor.test.ts": "541a1cdb734d21b6f44c9da55aaa73cb104bb69f9b22fd5c00a521154b5897fb",
+    "apps/ingestor/src/player-prop-ingest.test.ts": "a293e3d2230635cb30e4d846ea4861a6fa4d7158f614e616a687bd2fb8931d1b",
+    "apps/ingestor/src/provider-offer-replay.test.ts": "72066d07f03184978a77dd15436c5b299e3adceb59d8bec806913d5c3451ce0b",
+    "apps/ingestor/src/sgo-usage-budget.test.ts": "5dc3dc904ae8c34b613da8ed182cf1002dae86c87d136b8491b481b30e518e13"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "files": 7,
+    "shared_folder_files_after_full_run": 0,
+    "beside_2000_replies": {
+      "old": {
+        "runs": 20,
+        "failed": 14
+      },
+      "new": {
+        "runs": 20,
+        "failed": 0
+      }
+    }
+  },
+  "runtime_proof": {
+    "kind": "ci-ephemeral-db",
+    "claimed": false,
+    "note": "Test files only."
+  },
+  "generated_at": "2026-12-17T02:08:35.790Z"
+}

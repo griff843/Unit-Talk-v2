@@ -6,15 +6,16 @@ This document is the single orchestration contract for existing `.claude/hooks/*
 
 | Hook name | Trigger point | Purpose | Advisory vs blocking | Windows/POSIX compatible? |
 | --- | --- | --- | --- | --- |
-| `artifact-drift-check.sh` | `PostToolUse` | Warn when generated artifacts are written under `src/` or when `PROGRAM_STATUS.md` is edited and Linear sync may be needed | Advisory today. Exits `2` for surfaced warning, `0` otherwise | Partial. POSIX shell works; depends on `bash`, `cat`, `grep`, and `python3`. On Windows this is Git Bash compatible, not native PowerShell portable |
-| `bash-safety-guard.sh` | `PreToolUse` | Detect destructive shell patterns such as `git reset --hard`, `git clean -f`, `rm -rf`, and unqualified `DELETE FROM` | Advisory today. Exits `2` for surfaced warning, `0` otherwise | Partial. POSIX shell works; depends on `bash`, `grep`, and `python3`. Windows requires a Unix-like shell and `python3` on `PATH` |
-| `commit-msg-linear-check.sh` | Commit intent check before/around `git commit` command submission | Remind the operator to include a Linear close marker when committing from a `UTV2-*` branch | Advisory. Always exits `0` and emits a JSON `systemMessage` only when needed | Partial. Uses `bash`, `git`, `grep -P`, `head`, and `tr`. `grep -P` portability is weaker across Windows Git environments |
-| `linear-sync-reminder.sh` | `PostToolUse(Bash)` | Remind the operator to mark the Linear issue done after `gh pr merge` | Advisory. Always exits `0` | Partial. Uses `bash`, `grep`, and `head`. Works in POSIX shells and Windows Git Bash, not as a native PowerShell script |
-| `post-compact-reinjector.sh` | `PostCompact` | Reinject compact session state after context compaction so lane and working-tree state are not lost | Advisory. Always exits `0` | Partial. Uses `bash`, `git`, `pwd`, `wc`, `tr`, `node`, and `python3`. Windows support depends on Git Bash plus Node/Python availability |
-| `session-start.sh` | `UserPromptSubmit` | Generate and inject a compact local system-state summary when the cached state is stale | Advisory. Always exits `0` | Partial. Uses `bash` with `set -euo pipefail`, plus `git`, `date`, `grep`, `sed`, `wc`, `tr`, `node`, `mkdir`, `cat`, and `python3`. Not native PowerShell portable |
+| `artifact-drift-check.sh` | `PostToolUse(Write\|Edit)` | Warn when generated artifacts are written under `src/`, and remind the operator to check `PROGRAM_STATUS.md` against lane manifests and merged work when it is edited | Advisory. Exits `2` for surfaced warning, `0` otherwise | Partial. POSIX shell works; depends on `bash`, `cat`, `grep`, and `python3`. On Windows this is Git Bash compatible, not native PowerShell portable |
+| `agent-os-git-guard.mjs` | `PreToolUse(Bash\|PowerShell)` | Stop pushes to a protected branch, force pushes and bulk pushes | Blocking. Exits `2` to refuse the call, or asks the owner when the project policy sets `ask` | Yes. Pure Node, with no shell dependency in the script |
+| `bash-safety-guard.sh` | `PreToolUse(Bash)` | Stop destructive shell patterns such as `git reset --hard`, `git clean -f`, `rm -rf`, and unqualified `DELETE FROM` | Blocking. Exits `2` to refuse the call, including when it cannot read the payload | Partial. POSIX shell works; depends on `bash`, `grep`, and `node`. Windows requires Git Bash |
+| `post-compact-reinjector.sh` | `PostCompact` | Reinject compact session state after context compaction so lane and working-tree state are not lost | Advisory. Always exits `0` | Partial. Uses `bash`, `git`, `pwd`, `wc`, `tr`, and `node`. Windows support depends on Git Bash plus Node availability |
+| `pre-proof-validator.sh` | `PreToolUse(Bash)` | Validate staged proof bundles before `git commit` | Blocking. Exits `2` to refuse the commit, including when it cannot read the payload | Partial. Uses `bash`, `git`, `node`, and Python. Windows requires Git Bash |
+| `session-start.sh` | `UserPromptSubmit` | Generate and inject a compact local system-state summary when the cached state is stale | Advisory. Always exits `0` | Partial. Uses `bash` with `set -euo pipefail`, plus `git`, `date`, `grep`, `sed`, `wc`, `tr`, `node`, `mkdir`, and `cat`. Not native PowerShell portable |
 | `session-summary.sh` | Stop hook | Print a compact summary of changed files and active-lane snapshot freshness at session end | Advisory. Always exits `0` | Partial. Uses `bash`, `git`, `wc`, `tr`, `head`, `sed`, `grep`, and `node`. Requires Unix-like tooling on Windows |
-| `suggest-test-group.sh` | `PostToolUse` | Suggest the most relevant `pnpm` test group from an edited file path | Advisory today. Exits `2` for surfaced suggestion, `0` otherwise | Partial. Uses `bash`, `grep`, and `python3`. Windows requires Git Bash or equivalent |
-| `tier-c-path-guard.sh` | `PreToolUse` for `Write|Edit` | Warn before edits to Tier C sensitive paths and surface manifest-based authorization context when present | Advisory today, but governance-critical. Exits `2` for surfaced warning, `0` otherwise | Partial. Uses `bash`, `grep`, `sed`, `git`, and `python3` with a grep/sed fallback. Works in POSIX shells and Windows Git Bash with tool availability |
+| `suggest-test-group.sh` | `PostToolUse(Write\|Edit)` | Suggest the most relevant `pnpm` test group from an edited file path | Advisory. Exits `2` for surfaced suggestion, `0` otherwise | Partial. Uses `bash`, `grep`, and `python3`. Windows requires Git Bash or equivalent |
+| `tier-c-path-guard.sh` | `PreToolUse(Write\|Edit)` | Stop edits to Tier C sensitive paths unless an active lane manifest on the branch lists the file | Blocking and governance-critical. Exits `2` to refuse the edit, including when it cannot read the payload | Partial. Uses `bash`, `grep`, `sed`, `git`, `node`, and Python for the manifest check. Works in POSIX shells and Windows Git Bash with tool availability |
+| `untracked-scripts-check.sh` | `Stop` | Warn when untracked files remain in script folders at session end | Advisory. Always exits `0` | Partial. Uses `bash`, `git`, and `python3`. Windows requires Git Bash or equivalent |
 
 ## 2. Portable hook contract spec
 
@@ -34,7 +35,7 @@ Recommended portable manifest shape:
 name: tier-c-path-guard
 trigger: PreToolUse
 authority: governance
-failure-semantics: advisory
+failure-semantics: blocking
 platform: windows-git-bash
 ```
 
@@ -46,20 +47,20 @@ The orchestration layer must remain singular. This document is the canonical con
 | --- | --- |
 | `session-start.sh` | pre-implementation |
 | `bash-safety-guard.sh` | pre-implementation |
+| `agent-os-git-guard.mjs` | pre-implementation |
 | `tier-c-path-guard.sh` | pre-implementation |
 | `suggest-test-group.sh` | post-implementation validation |
 | `artifact-drift-check.sh` | proof validation |
-| `commit-msg-linear-check.sh` | PR review |
-| `linear-sync-reminder.sh` | PR review |
+| `pre-proof-validator.sh` | proof validation |
 | `post-compact-reinjector.sh` | lane closeout |
 | `session-summary.sh` | lane closeout |
+| `untracked-scripts-check.sh` | lane closeout |
 
 Category intent:
 
 - `pre-implementation`: guardrails before code or command execution.
 - `post-implementation validation`: targeted feedback after edits or commands.
 - `proof validation`: evidence-quality checks that catch drift or missing operator follow-through.
-- `PR review`: merge and close-intent reminders tied to commit or PR workflow.
 - `lane closeout`: state preservation and end-of-session continuity.
 
 ## 4. Failure semantics
@@ -71,23 +72,25 @@ Portable orchestration must normalize hook outcomes into two modes only:
 
 Current state:
 
-- Every existing hook in `.claude/hooks/**` is advisory in practice.
-- Hooks that currently use exit `2` are warning-producing advisory hooks, not hard blockers.
-- If any hook is promoted to blocking later, the remediation text must be explicit and actionable, not just a generic failure banner.
+- The four `PreToolUse` guards are blocking: `agent-os-git-guard.mjs`, `bash-safety-guard.sh`, `pre-proof-validator.sh` and `tier-c-path-guard.sh`. Their commands in `.claude/settings.json` also refuse the call when a guard is missing, crashes or times out.
+- Every other registered hook is advisory. An exit `2` from a `PostToolUse` hook surfaces a warning after the edit; it does not undo or stop it.
+- `hook-input.mjs` and `resolve-python.sh` are helpers used by the guards, not registered hooks.
+- If any other hook is promoted to blocking later, the remediation text must be explicit and actionable, not just a generic failure banner.
 
 ## 5. Windows/PowerShell compatibility notes per hook
 
 | Hook name | Compatibility note |
 | --- | --- |
 | `artifact-drift-check.sh` | Bash script with `python3` JSON parsing. Path normalization handles backslashes, but native PowerShell cannot execute it directly without a wrapper |
-| `bash-safety-guard.sh` | Shell pattern matching is portable in POSIX environments; Windows portability depends on Git Bash and `python3` |
-| `commit-msg-linear-check.sh` | Uses `grep -P`, which is the least portable construct in the current inventory and may fail in slimmer Windows grep builds |
-| `linear-sync-reminder.sh` | Simple enough for a future PowerShell port, but currently shell-only because it relies on bash and POSIX text tools |
-| `post-compact-reinjector.sh` | Uses `pwd`, `wc`, `tr`, `node`, and `python3`; best treated as Git Bash compatible rather than PowerShell native |
+| `agent-os-git-guard.mjs` | Pure Node. The script is portable; its registered command still runs in a POSIX shell |
+| `bash-safety-guard.sh` | Shell pattern matching is portable in POSIX environments; Windows portability depends on Git Bash and `node` |
+| `post-compact-reinjector.sh` | Uses `pwd`, `wc`, `tr`, and `node`; best treated as Git Bash compatible rather than PowerShell native |
+| `pre-proof-validator.sh` | Reads its payload with `node` and resolves a working Python itself, so the Windows Store stub does not disable it. Still requires bash |
 | `session-start.sh` | Highest shell-surface area in the inventory. `date`, `sed`, here-doc output, and `set -euo pipefail` make it POSIX-centric |
 | `session-summary.sh` | Uses POSIX text utilities and assumes Git commands can be piped through `wc`, `head`, and `sed` |
 | `suggest-test-group.sh` | Path normalization is Windows-aware, but execution still requires bash and `python3` |
-| `tier-c-path-guard.sh` | Includes the best current Windows fallback because it can parse JSON without `python3`, but it still depends on bash, `grep`, and `sed` |
+| `tier-c-path-guard.sh` | Reads its payload with `node` and matches paths case-insensitively on Windows drives, but still depends on bash, `grep`, and `sed`. Without Python the manifest cannot be checked, so the edit is refused |
+| `untracked-scripts-check.sh` | Uses bash and `git`; falls back to a generic warning when `python3` is unavailable |
 
 Portable wrapper guidance:
 

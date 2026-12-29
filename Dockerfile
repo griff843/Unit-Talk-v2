@@ -17,6 +17,7 @@ COPY packages/contracts/package.json         packages/contracts/
 COPY packages/db/package.json                packages/db/
 COPY packages/domain/package.json            packages/domain/
 COPY packages/observability/package.json     packages/observability/
+COPY packages/presentation-cards/package.json packages/presentation-cards/
 COPY packages/verification/package.json      packages/verification/
 COPY apps/api/package.json                   apps/api/
 COPY apps/worker/package.json                apps/worker/
@@ -54,6 +55,9 @@ ENV NODE_ENV=production
 ENV UNIT_TALK_GIT_SHA=${UNIT_TALK_GIT_SHA}
 ENV UNIT_TALK_BUILD_TIMESTAMP=${UNIT_TALK_BUILD_TIMESTAMP}
 ENV UNIT_TALK_SCORER_RUNTIME_VERSION=${UNIT_TALK_SCORER_RUNTIME_VERSION}
+# Recap cards (WORK-2026121592): as for the worker's pick cards, this must be set
+# before the process starts. Set later, the card silently uses another font.
+ENV FONTCONFIG_FILE=/repo/packages/presentation-cards/fonts/fonts.conf
 LABEL org.opencontainers.image.revision=${UNIT_TALK_GIT_SHA}
 LABEL org.opencontainers.image.created=${UNIT_TALK_BUILD_TIMESTAMP}
 EXPOSE 4000
@@ -74,6 +78,9 @@ COPY --from=builder /repo/.env.example           ./.env.example
 COPY --from=builder /repo/package.json           ./package.json
 
 ENV NODE_ENV=production
+# Pick cards (WORK-2026121553): must be set before the process starts. Set later,
+# the card silently uses another font.
+ENV FONTCONFIG_FILE=/repo/packages/presentation-cards/fonts/fonts.conf
 
 CMD ["node_modules/.bin/tsx", "apps/worker/src/index.ts"]
 

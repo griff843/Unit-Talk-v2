@@ -1011,6 +1011,7 @@ function interruptAfter(h: Harness, successfulInserts: number): Harness {
     repositories: {
       ...h.repositories,
       gradeResults: {
+        insertMany: (inputs) => h.repositories.gradeResults.insertMany(inputs),
         listByEvent: (id) => h.repositories.gradeResults.listByEvent(id),
         findResult: (criteria) =>
           h.repositories.gradeResults.findResult(criteria),
@@ -1354,6 +1355,9 @@ test('step 13: a mismatched insert return never publishes completion proof', asy
     const bundle = {
       ...h.repositories,
       gradeResults: {
+        insertMany: (
+          inputs: Parameters<typeof h.repositories.gradeResults.insertMany>[0],
+        ) => h.repositories.gradeResults.insertMany(inputs),
         listByEvent: (id: string) =>
           h.repositories.gradeResults.listByEvent(id),
         findResult: (
@@ -1380,4 +1384,98 @@ test('step 13: a mismatched insert return never publishes completion proof', asy
     assert.notEqual(event?.status, 'completed');
     assert.equal(event?.metadata['resultsProof'], undefined);
   }
+});
+
+test('WORK-2026121581: the event reads for one score stay the same as older shared games grow', async () => {
+  const input = firstEvent('nba-final');
+  const readsWith = async (olderGames: number) => {
+    const harness = await createHarness(teamsOf(input, 'NBA'));
+    for (let index = 0; index < olderGames; index++) {
+      await seedForeignEvent(harness, {
+        externalId: `older-${index}`,
+        league: 'NBA',
+        home: input.home_team,
+        away: input.away_team,
+        eventDate: '2025-01-01',
+        providerKey: 'sgo',
+      });
+    }
+    const reads: string[] = [];
+    const counted = new Proxy(harness.repositories.events, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver) as unknown;
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          reads.push(String(prop));
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const summary = await run(
+      { ...harness, repositories: { ...harness.repositories, events: counted } },
+      [input],
+      'NBA',
+    );
+    assert.equal(summary.eventsUpserted, 1, 'the older games do not stop the score');
+    assert.equal(reads.filter((name) => name === 'listByIds').length, 1);
+    return reads;
+  };
+  assert.deepEqual(await readsWith(150), await readsWith(2));
+});
+
+test('WORK-2026121581: a same-day game from another feed still blocks the score behind many older games', async () => {
+  const input = firstEvent('nba-final');
+  const harness = await createHarness(teamsOf(input, 'NBA'));
+  const gameDay = new Date(input.commence_time).toLocaleDateString('en-CA', {
+    timeZone: 'America/New_York',
+  });
+  for (let index = 0; index <= 150; index++) {
+    const event = await seedForeignEvent(harness, {
+      externalId: `feed-${index}`,
+      league: 'NBA',
+      home: input.home_team,
+      away: input.away_team,
+      eventDate: index === 150 ? gameDay : '2025-01-01',
+      providerKey: 'sgo',
+    });
+    // Only the team links can find this one: its name does not match.
+    if (index === 150)
+      await harness.raw.events.upsertByExternalId({
+        externalId: 'feed-150',
+        sportId: event.sport_id,
+        eventName: 'Renamed game',
+        eventDate: gameDay,
+        status: 'scheduled',
+        metadata: { source: 'sgo', providerKey: 'sgo' },
+      });
+  }
+  const summary = await run(harness, [input], 'NBA');
+  assert.deepEqual(summary.skipped, [{ eventId: input.id, reason: 'ambiguous_existing_event' }]);
+  assert.equal(summary.eventsUpserted, 0);
+});
+
+test('WORK-2026121581: the dry run reads its own unsaved games before the saved ones', async () => {
+  const { createDryRunIngestorRepositoryBundle } = await import('./dry-run-repositories.js');
+  const input = firstEvent('nba-final');
+  const harness = await createHarness(teamsOf(input, 'NBA'));
+  const game = (externalId: string, status: 'scheduled' | 'completed') => ({
+    externalId,
+    sportId: 'NBA',
+    eventName: externalId,
+    eventDate: '2026-12-16',
+    status,
+    metadata: {},
+  });
+  const saved = await harness.raw.events.upsertByExternalId(game('saved', 'scheduled'));
+  const changed = await harness.raw.events.upsertByExternalId(game('changed', 'scheduled'));
+  const { events } = createDryRunIngestorRepositoryBundle(harness.raw).repositories;
+  await events.upsertByExternalId(game('changed', 'completed'));
+  const unsaved = await events.upsertByExternalId(game('unsaved', 'scheduled'));
+
+  const rows = await events.listByIds([unsaved.id, changed.id, 'unknown', saved.id, unsaved.id]);
+  assert.deepEqual(
+    rows.map((row) => [row.external_id, row.status]),
+    [['unsaved', 'scheduled'], ['changed', 'completed'], ['saved', 'scheduled']],
+  );
+  assert.equal((await harness.raw.events.listByIds([unsaved.id])).length, 0, 'nothing was saved');
 });

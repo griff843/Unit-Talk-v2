@@ -3,7 +3,10 @@ import type { MemberPerformanceOptions } from '@unit-talk/domain';
 import type { AuthContext } from '../auth.js';
 import type { ApiRuntimeDependencies } from '../server.js';
 import { writeJson } from '../http-utils.js';
-import { getMemberPerformance } from '../member-performance-service.js';
+import {
+  getCapperRecap,
+  getMemberPerformance,
+} from '../member-performance-service.js';
 
 export function canReadMemberPerformance(auth: AuthContext): boolean {
   if (auth.identity === 'anonymous:auth-bypass') return false;
@@ -78,6 +81,59 @@ export async function handleMemberPerformance(
         code: 'PUBLIC_PERFORMANCE_UNAVAILABLE',
         message:
           'Performance is temporarily unavailable. Please try again shortly.',
+      },
+    });
+  }
+}
+
+const CAPPER_RECAP_DEFAULT_LIMIT = 10;
+const CAPPER_RECAP_MAX_LIMIT = 20;
+
+/**
+ * GET /api/operator/capper-recap?submittedBy=<capper name or id>&limit=10
+ *
+ * A capper's latest settled official picks, for Discord `/recap`. It reads the
+ * same verified public population as `/stats`, so an unsettled, Track Only or
+ * undelivered pick can never appear, whatever name is asked for.
+ */
+export async function handleCapperRecap(
+  request: IncomingMessage,
+  response: ServerResponse,
+  runtime: ApiRuntimeDependencies,
+): Promise<void> {
+  const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+  let capper: string;
+  let limit: number;
+  try {
+    capper = url.searchParams.get('submittedBy')?.trim() ?? '';
+    if (!capper || capper.length > 100) throw new Error('Invalid capper');
+    limit = integer(url.searchParams.get('limit'), CAPPER_RECAP_DEFAULT_LIMIT);
+    if (limit < 1 || limit > CAPPER_RECAP_MAX_LIMIT)
+      throw new Error('Invalid limit');
+  } catch {
+    return writeJson(response, 400, {
+      ok: false,
+      error: {
+        code: 'INVALID_CAPPER_RECAP_QUERY',
+        message: `Choose a capper and between 1 and ${CAPPER_RECAP_MAX_LIMIT} picks.`,
+      },
+    });
+  }
+  try {
+    return writeJson(response, 200, {
+      ok: true,
+      data: await getCapperRecap(runtime.repositories, { capper, limit }),
+    });
+  } catch (error) {
+    runtime.logger.error(
+      'Capper recap read failed',
+      error instanceof Error ? error : new Error('Capper recap unavailable'),
+    );
+    return writeJson(response, 503, {
+      ok: false,
+      error: {
+        code: 'CAPPER_RECAP_UNAVAILABLE',
+        message: 'Recap is temporarily unavailable. Please try again shortly.',
       },
     });
   }

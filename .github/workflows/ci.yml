@@ -216,11 +216,137 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Run static checks while the four disposable DB jobs are running.
+  # The required verify job below is the only consumer of these outputs.
+  pr-static:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run_id: ${{ steps.identity.outputs.run_id }}
+      attempt: ${{ steps.identity.outputs.attempt }}
+      sha: ${{ steps.identity.outputs.sha }}
+      checkout: ${{ steps.checkout.outcome }}
+      pnpm: ${{ steps.pnpm.outcome }}
+      node: ${{ steps.node.outcome }}
+      install: ${{ steps.install.outcome }}
+      local_env: ${{ steps.local_env.outcome }}
+      db_client_boundary: ${{ steps.db_client_boundary.outcome }}
+      db_writer: ${{ steps.db_writer.outcome }}
+      audit: ${{ steps.audit.outcome }}
+      verify: ${{ steps.verify.outcome }}
+      command_center: ${{ steps.command_center.outcome }}
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Identify the tested revision before running project commands
+        id: identity
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          {
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "attempt=$GITHUB_RUN_ATTEMPT"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - &setup_pnpm
+        name: Setup pnpm
+        id: pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+
+      - &setup_node
+        name: Setup Node
+        id: node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - &setup_install
+        name: Install dependencies
+        id: install
+        run: pnpm install --frozen-lockfile
+
+      - &setup_local_env
+        name: Write CI local env
+        id: local_env
+        run: |
+          cat <<'EOF' > local.env
+          NODE_ENV=development
+          UNIT_TALK_APP_ENV=ci
+          COMMAND_CENTER_AUTH_TOKEN=ci-command-center-token
+          AUTH_SECRET=ci-auth-secret
+          NEXTAUTH_SECRET=ci-nextauth-secret
+          LINEAR_API_TOKEN=
+          LINEAR_TEAM_ID=
+          NOTION_TOKEN=
+          SLACK_BOT_TOKEN=
+          SLACK_SIGNING_SECRET=
+          UNIT_TALK_API_RUNTIME_MODE=fail_open
+          UNIT_TALK_JWT_SECRET=ci-static-not-a-real-secret
+          # Deliberately empty DB values for credential-free checks.
+          SUPABASE_URL=
+          SUPABASE_ANON_KEY=
+          SUPABASE_SERVICE_ROLE_KEY=
+          DISCORD_BOT_TOKEN=
+          DISCORD_GUILD_ID=
+          DISCORD_ANNOUNCEMENT_CHANNEL_ID=
+          OPENAI_API_KEY=
+          EOF
+
+      # UTV2-1628 — every privileged DB client must come from one boundary.
+      #
+      # Runs before the expensive stages so the failure is legible and early.
+      # It is also the first step of `verify:static`, so a developer running
+      # `pnpm verify` locally hits the same check; the duplication costs seconds
+      # and means neither route can be the one that skips it.
+      #
+      # This holds no credential and opens no connection: it parses the tree.
+      - name: Privileged DB client boundary
+        id: db_client_boundary
+        run: pnpm ci:db-client-boundary
+
+      - name: Enforce DB writer classification
+        id: db_writer
+        run: pnpm exec tsx scripts/ci/db-writer-inventory.ts
+
+      # npm's legacy audit endpoint was permanently retired (HTTP 410,
+      # 2026-07-14): "This endpoint is being retired. Use the bulk advisory
+      # endpoint instead." `pnpm audit` has no bulk-endpoint support in the
+      # pnpm version this repo runs, so the command now fails unconditionally
+      # regardless of actual dependency vulnerabilities. continue-on-error
+      # keeps this advisory (reported in the CI truth summary below) rather
+      # than letting an upstream API retirement fail every PR's required
+      # verify check. Revert once pnpm ships bulk-endpoint support and the
+      # command is confirmed working again.
+      - name: Audit production dependencies
+        id: audit
+        continue-on-error: true
+        run: pnpm audit --prod --audit-level high
+
+      # UTV2-1292: static checks only (lint/type-check/build/local + non-DB tests).
+      # Live Supabase proof is isolated into the classified step below, so a
+      # transient DB degradation cannot fail this gate as a code failure.
+      - name: Verify (static)
+        id: verify
+        run: pnpm verify:static
+
+      - name: Command Center tests
+        id: command_center
+        run: pnpm test:command-center
+
   verify:
     runs-on: ubuntu-latest
-    # UTV2-1630: `verify` is a REQUIRED status check. It depends on the producer
-    # above and verifies that run's receipt, so a merge cannot proceed without a
-    # genuine staging DB proof bound to this exact run and SHA.
+    # This required check joins the PR jobs and verifies the DB receipts.
+    # On main the inline static steps are evidence for ops:proof-generate.
     #
     # This job holds NO database credential of any kind. It does not bind an
     # environment, so `staging-ci` secrets are not released to it.
@@ -240,7 +366,7 @@ jobs:
     # WORK-2026121532: on push, a skipped staging proof is provisional. It is
     # accepted only when this job, at its own checkout, finds that the push closes
     # one finished lane and changes nothing else.
-    needs: [staging-db-proof, ephemeral-db-proof]
+    needs: [pr-static, staging-db-proof, ephemeral-db-proof]
     if: always()
     steps:
       - name: Assert the DB proof producer succeeded
@@ -269,6 +395,44 @@ jobs:
             exit 1
           fi
 
+      - name: Require this attempt's PR static checks
+        id: static_gate
+        env:
+          STATIC_RESULT: ${{ needs.pr-static.result }}
+          PR_RUN_ID: ${{ needs.pr-static.outputs.run_id }}
+          PR_ATTEMPT: ${{ needs.pr-static.outputs.attempt }}
+          PR_SHA: ${{ needs.pr-static.outputs.sha }}
+          PR_CHECKOUT: ${{ needs.pr-static.outputs.checkout }}
+          PR_PNPM: ${{ needs.pr-static.outputs.pnpm }}
+          PR_NODE: ${{ needs.pr-static.outputs.node }}
+          PR_INSTALL: ${{ needs.pr-static.outputs.install }}
+          PR_LOCAL_ENV: ${{ needs.pr-static.outputs.local_env }}
+          PR_DB_CLIENT_BOUNDARY: ${{ needs.pr-static.outputs.db_client_boundary }}
+          PR_DB_WRITER: ${{ needs.pr-static.outputs.db_writer }}
+          PR_VERIFY: ${{ needs.pr-static.outputs.verify }}
+          PR_COMMAND_CENTER: ${{ needs.pr-static.outputs.command_center }}
+        run: |
+          set -euo pipefail
+          require() {
+            if [[ -z "$2" || "$2" != "$3" ]]; then
+              echo "::error::Missing or incorrect pr-static $1"
+              exit 1
+            fi
+          }
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              require result "$STATIC_RESULT" success
+              require run "$PR_RUN_ID" "$GITHUB_RUN_ID"
+              require attempt "$PR_ATTEMPT" "$GITHUB_RUN_ATTEMPT"
+              require sha "$PR_SHA" "$GITHUB_SHA"
+              for step in PR_CHECKOUT PR_PNPM PR_NODE PR_INSTALL PR_LOCAL_ENV PR_DB_CLIENT_BOUNDARY PR_DB_WRITER PR_VERIFY PR_COMMAND_CENTER; do
+                require "$step" "${!step}" success
+              done
+              ;;
+            push) require result "$STATIC_RESULT" skipped ;;
+            *) echo "::error::Unknown event for pr-static"; exit 1 ;;
+          esac
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -284,85 +448,35 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/lane-record-push.mjs --require
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.29.3
+      - *setup_pnpm
+      - *setup_node
+      - *setup_install
+      - *setup_local_env
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Write CI local env
-        run: |
-          cat <<'EOF' > local.env
-          NODE_ENV=development
-          UNIT_TALK_APP_ENV=ci
-          COMMAND_CENTER_AUTH_TOKEN=ci-command-center-token
-          AUTH_SECRET=ci-auth-secret
-          NEXTAUTH_SECRET=ci-nextauth-secret
-          LINEAR_API_TOKEN=
-          LINEAR_TEAM_ID=
-          NOTION_TOKEN=
-          SLACK_BOT_TOKEN=
-          SLACK_SIGNING_SECRET=
-          UNIT_TALK_API_RUNTIME_MODE=fail_open
-          UNIT_TALK_JWT_SECRET=ci-static-not-a-real-secret
-          # No database credential of any kind. This job never touches a DB; it
-          # verifies the receipt produced by the staging-db-proof job. Any
-          # writable script would refuse here anyway — ci:assert-staging cannot
-          # resolve a staging target from these values.
-          SUPABASE_URL=
-          SUPABASE_ANON_KEY=
-          SUPABASE_SERVICE_ROLE_KEY=
-          DISCORD_BOT_TOKEN=
-          DISCORD_GUILD_ID=
-          DISCORD_ANNOUNCEMENT_CHANNEL_ID=
-          OPENAI_API_KEY=
-          EOF
-
-      # UTV2-1628 — every privileged DB client must come from one boundary.
-      #
-      # Runs before the expensive stages so the failure is legible and early.
-      # It is also the first step of `verify:static`, so a developer running
-      # `pnpm verify` locally hits the same check; the duplication costs seconds
-      # and means neither route can be the one that skips it.
-      #
-      # This holds no credential and opens no connection: it parses the tree.
+      # Keep these five steps in sync with pr-static. Only main executes them here.
       - name: Privileged DB client boundary
+        if: github.event_name == 'push'
         id: db_client_boundary
         run: pnpm ci:db-client-boundary
 
       - name: Enforce DB writer classification
+        if: github.event_name == 'push'
+        id: db_writer
         run: pnpm exec tsx scripts/ci/db-writer-inventory.ts
 
-      # npm's legacy audit endpoint was permanently retired (HTTP 410,
-      # 2026-07-14): "This endpoint is being retired. Use the bulk advisory
-      # endpoint instead." `pnpm audit` has no bulk-endpoint support in the
-      # pnpm version this repo runs, so the command now fails unconditionally
-      # regardless of actual dependency vulnerabilities. continue-on-error
-      # keeps this advisory (reported in the CI truth summary below) rather
-      # than letting an upstream API retirement fail every PR's required
-      # verify check. Revert once pnpm ships bulk-endpoint support and the
-      # command is confirmed working again.
       - name: Audit production dependencies
+        if: github.event_name == 'push'
         id: audit
         continue-on-error: true
         run: pnpm audit --prod --audit-level high
 
-      # UTV2-1292: static checks only (lint/type-check/build/local + non-DB tests).
-      # Live Supabase proof is isolated into the classified step below, so a
-      # transient DB degradation cannot fail this gate as a code failure.
       - name: Verify (static)
+        if: github.event_name == 'push'
         id: verify
         run: pnpm verify:static
 
       - name: Command Center tests
+        if: github.event_name == 'push'
         id: command_center
         run: pnpm test:command-center
 
@@ -431,14 +545,20 @@ jobs:
 
       - name: CI truth summary
         if: always()
+        env:
+          STATIC: ${{ github.event_name == 'pull_request' && needs.pr-static.outputs.verify || steps.verify.outcome }}
+          CC: ${{ github.event_name == 'pull_request' && needs.pr-static.outputs.command_center || steps.command_center.outcome }}
+          AUDIT: ${{ github.event_name == 'pull_request' && needs.pr-static.outputs.audit || steps.audit.outcome }}
+          STATIC_GATE: ${{ steps.static_gate.outcome }}
         run: |
           {
             echo "### CI truth gate"
-            echo "- verify_static: ${{ steps.verify.outcome }}"
+            echo "- static_gate: $STATIC_GATE"
+            echo "- verify_static: $STATIC"
             echo "- live_db (classified): ${{ steps.live_db.outcome }}"
             echo "- ephemeral_db (pull_request): ${{ steps.ephemeral_db.outcome }}"
-            echo "- command_center_tests: ${{ steps.command_center.outcome }}"
-            echo "- audit: ${{ steps.audit.outcome }}"
+            echo "- command_center_tests: $CC"
+            echo "- audit: $AUDIT"
             if [ -f live-db-verdict.json ]; then
               echo ""
               echo "Live-DB verdict:"

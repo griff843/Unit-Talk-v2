@@ -103,16 +103,26 @@ server.listen(port, () => {
   });
 
   schedulerPolicy.register('closing-line-recovery', () => {
-    // Closing-line recovery: marks is_closing=true for started events, independent of ingestor
-    // UTV2-576 — runs before the materializer so closing values are available to materialize
-    const closingLineRecoveryDeps = {
-      events: runtime.repositories.events,
-      providerOffers: runtime.repositories.providerOffers,
+    // Closing-line recovery: the only writer of closing marks and market_universe closing values
+    // (WORK-2026121554). It runs in every mode; the collector no longer marks closes.
+    const closingPrices = runtime.repositories.closingPrices;
+    if (!closingPrices) {
+      return { started: false, reason: 'closing price repository unavailable' };
+    }
+    const closingLineRecoveryDeps = { closingPrices };
+    // One run at a time in this process. Two processes at once (a deploy) are safe by design.
+    let recoveryRunning = false;
+    const runRecovery = () => {
+      if (recoveryRunning) return;
+      recoveryRunning = true;
+      runClosingLineRecovery(closingLineRecoveryDeps, { logger: console })
+        .catch(() => {})
+        .finally(() => {
+          recoveryRunning = false;
+        });
     };
-    runClosingLineRecovery(closingLineRecoveryDeps, { logger: console }).catch(() => {});
-    closingLineRecoveryTimer = setInterval(() => {
-      runClosingLineRecovery(closingLineRecoveryDeps, { logger: console }).catch(() => {});
-    }, CLOSING_LINE_RECOVERY_INTERVAL_MS);
+    runRecovery();
+    closingLineRecoveryTimer = setInterval(runRecovery, CLOSING_LINE_RECOVERY_INTERVAL_MS);
     return { started: true };
   });
 

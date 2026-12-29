@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,6 +13,8 @@ import {
   requireIssueId,
 } from './shared.js';
 import { loadConcurrencyConfig } from './concurrency-config.js';
+import { CONTROL_CHECKOUT_ROOT } from './lease-registry.js';
+import { withMergeHandoverGuard } from './merge-handover-guard.js';
 
 export type MergeLockStatus = 'held' | 'stale_reclaim_required' | 'released';
 
@@ -67,6 +70,7 @@ export type MergeLockResult =
   | {
       ok: false;
       code:
+        | 'merge_lock_admission_closed'
         | 'merge_lock_missing_required_fields'
         | 'merge_lock_held'
         | 'merge_lock_missing'
@@ -74,7 +78,8 @@ export type MergeLockResult =
         | 'merge_lock_not_stale'
         | 'merge_lock_invalid'
         | 'merge_lock_config_unsupported'
-        | 'merge_lock_owner_mismatch';
+        | 'merge_lock_owner_mismatch'
+        | 'merge_lock_identity_required';
       lock?: MergeLock;
       lock_path?: string;
       missing_fields?: string[];
@@ -89,7 +94,7 @@ const VALID_STATUSES = new Set<MergeLockStatus>([
 ]);
 const VALID_STALE_REASONS = new Set<MergeLockStaleReason>(['expired', 'orphaned_pid']);
 
-export const MERGE_LOCK_PATH = path.join(ROOT, '.ops', 'merge-lock.json');
+export const MERGE_LOCK_PATH = path.join(CONTROL_CHECKOUT_ROOT, '.ops', 'merge-lock.json');
 
 /**
  * Liveness + host-matching options threaded through the lock-mutation entry
@@ -176,6 +181,14 @@ export function acquireMergeLock(
   options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions = {},
 ): MergeLockResult {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
+  return withMergeHandoverGuard(lockPath, 'hold', () => acquireMergeLockUnlocked(input, options, lockPath));
+}
+
+function acquireMergeLockUnlocked(
+  input: Partial<MergeLockInput>,
+  options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions,
+  lockPath: string,
+): MergeLockResult {
   const now = options.now ?? new Date();
   const configViolation = requireSupportedMergeSerialization();
   if (configViolation) {
@@ -243,10 +256,18 @@ export function acquireMergeLock(
 }
 
 export function releaseMergeLock(
-  input: { issue_id: string; branch?: string; force?: boolean },
+  input: { issue_id: string; branch?: string; force?: boolean; expected?: MergeLock },
   options: { lockPath?: string; now?: Date } = {},
 ): MergeLockResult {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
+  return withMergeHandoverGuard(lockPath, 'release', () => releaseMergeLockUnlocked(input, options, lockPath));
+}
+
+function releaseMergeLockUnlocked(
+  input: { issue_id: string; branch?: string; force?: boolean; expected?: MergeLock },
+  options: { lockPath?: string; now?: Date },
+  lockPath: string,
+): MergeLockResult {
   const issueId = requireIssueId(input.issue_id);
   const existingResult = readMergeLock(lockPath);
   if (!existingResult.ok) {
@@ -254,7 +275,20 @@ export function releaseMergeLock(
   }
 
   const lock = existingResult.lock;
-  if (!input.force && (lock.issue_id !== issueId || (input.branch && lock.branch !== input.branch))) {
+  const expected = input.expected;
+  if (!input.force && !expected) {
+    return {
+      ok: false,
+      code: 'merge_lock_identity_required',
+      lock,
+      lock_path: relativePathOrAbsolute(lockPath),
+      message: 'Non-force release requires the acquisition timestamp and owner identity. ' +
+        'For local recovery, pass --expected-lock-json with the original acquisition JSON ' +
+        '(acquire output .lock or wrapper output .lock.lock). Do not use the current status output.',
+    };
+  }
+  const sameAcquisition = !expected || matchesMergeAcquisition(lock, expected);
+  if (!sameAcquisition || (!input.force && (lock.issue_id !== issueId || (input.branch && lock.branch !== input.branch)))) {
     return {
       ok: false,
       code: 'merge_lock_owner_mismatch',
@@ -276,11 +310,62 @@ export function releaseMergeLock(
   };
 }
 
+export function matchesMergeAcquisition(lock: MergeLock, expected: MergeLock): boolean {
+  return lock.issue_id === expected.issue_id &&
+    lock.branch === expected.branch &&
+    lock.acquired_at === expected.acquired_at &&
+    lock.owner.host === expected.owner.host &&
+    lock.owner.pid === expected.owner.pid &&
+    lock.owner.session_id === expected.owner.session_id;
+}
+
+/** A receipt belongs to one workflow attempt, never just an issue/branch. */
+function releaseIdentityPath(lockPath: string, issueId: string, branch: string): string | undefined {
+  const runId = process.env.GITHUB_RUN_ID;
+  const attempt = process.env.GITHUB_RUN_ATTEMPT;
+  if (!runId || !attempt) return undefined;
+  const key = createHash('sha256').update(JSON.stringify([runId, attempt, issueId, branch])).digest('hex');
+  return path.join(path.dirname(lockPath), 'leases', '.merge-lock-releases', `${key}.json`);
+}
+
+export function recordMergeLockReleaseIdentity(lock: MergeLock, options: { lockPath?: string } = {}): void {
+  const receiptPath = releaseIdentityPath(options.lockPath ?? MERGE_LOCK_PATH, lock.issue_id, lock.branch);
+  if (!receiptPath) return;
+  // Never replace a previous attempt's acquisition, even for the same lane.
+  ensureDir(path.dirname(receiptPath));
+  fs.writeFileSync(receiptPath, JSON.stringify(lock), { flag: 'wx', mode: 0o600 });
+}
+
+export function readMergeLockReleaseIdentity(
+  issueId: string,
+  branch: string,
+  options: { lockPath?: string } = {},
+): MergeLock | undefined {
+  const receiptPath = releaseIdentityPath(options.lockPath ?? MERGE_LOCK_PATH, issueId, branch);
+  if (!receiptPath) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+    if (validateMergeLock(parsed).length > 0) return undefined;
+    const lock = parsed as MergeLock;
+    return lock.issue_id === issueId && lock.branch === branch ? lock : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function reclaimMergeLock(
   input: Partial<MergeLockInput>,
   options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions = {},
 ): MergeLockResult {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
+  return withMergeHandoverGuard(lockPath, 'hold', () => reclaimMergeLockUnlocked(input, options, lockPath));
+}
+
+function reclaimMergeLockUnlocked(
+  input: Partial<MergeLockInput>,
+  options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions,
+  lockPath: string,
+): MergeLockResult {
   const now = options.now ?? new Date();
   const existingResult = readMergeLock(lockPath);
   if (!existingResult.ok) {
@@ -324,6 +409,14 @@ export function requireMergeLockHeld(
   options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions = {},
 ): MergeLockResult {
   const lockPath = options.lockPath ?? MERGE_LOCK_PATH;
+  return withMergeHandoverGuard(lockPath, 'hold', () => requireMergeLockHeldUnlocked(input, options, lockPath));
+}
+
+function requireMergeLockHeldUnlocked(
+  input: { issue_id: string; branch?: string; reason?: string },
+  options: { lockPath?: string; now?: Date } & MergeLockLivenessOptions,
+  lockPath: string,
+): MergeLockResult {
   const issueId = requireIssueId(input.issue_id);
   const existingResult = readMergeLock(lockPath);
   if (!existingResult.ok) {
@@ -409,7 +502,7 @@ export function readMergeLock(lockPath = MERGE_LOCK_PATH): MergeLockResult {
   };
 }
 
-export function writeLockAtomic(lockPath: string, lock: MergeLock): void {
+function writeLockAtomic(lockPath: string, lock: MergeLock): void {
   const errors = validateMergeLock(lock);
   if (errors.length > 0) {
     throw new Error(errors.join('; '));
@@ -601,25 +694,46 @@ function cliInput(flags: Map<string, string[]>): MergeLockInput {
   };
 }
 
-function runCli(): void {
-  const { positionals, flags, bools } = parseArgs(process.argv.slice(2));
+// A local operator must supply the original acquisition from the acquire or
+// wrapper output. Never derive release authority by rereading the current lock.
+function releaseIdentityForCli(
+  issueId: string, branch: string, supplied: string | undefined, options: { lockPath?: string },
+): MergeLock | undefined {
+  if (supplied === undefined) return readMergeLockReleaseIdentity(issueId, branch, options);
+  if (process.env.GITHUB_ACTIONS || process.env.GITHUB_RUN_ID || process.env.GITHUB_RUN_ATTEMPT) {
+    throw new Error('Workflow releases require their recorded acquisition receipt');
+  }
+  const parsed: unknown = JSON.parse(supplied);
+  if (validateMergeLock(parsed).length) throw new Error('Invalid original acquisition in --expected-lock-json');
+  const lock = parsed as MergeLock;
+  if (lock.status !== 'held' || lock.issue_id !== issueId || lock.branch !== branch) {
+    throw new Error('Expected the original held acquisition for this issue and branch');
+  }
+  return lock;
+}
+
+export function runCli(argv = process.argv.slice(2), options: { lockPath?: string } = {}): void {
+  const { positionals, flags, bools } = parseArgs(argv);
   const command = positionals[0] ?? '';
   let result: MergeLockResult;
 
   try {
     switch (command) {
       case 'acquire':
-        result = acquireMergeLock(cliInput(flags));
+        result = acquireMergeLock(cliInput(flags), options);
         break;
       case 'release':
         result = releaseMergeLock({
           issue_id: getFlag(flags, 'issue') ?? '',
           branch: getFlag(flags, 'branch'),
           force: bools.has('force'),
-        });
+          expected: bools.has('force') ? undefined : releaseIdentityForCli(
+            getFlag(flags, 'issue') ?? '', getFlag(flags, 'branch') ?? '', getFlag(flags, 'expected-lock-json'), options,
+          ),
+        }, options);
         break;
       case 'reclaim':
-        result = reclaimMergeLock(cliInput(flags));
+        result = reclaimMergeLock(cliInput(flags), options);
         break;
       case 'guard':
         result = requireMergeLockHeld({
@@ -629,7 +743,7 @@ function runCli(): void {
         });
         break;
       case 'status':
-        result = readMergeLock();
+        result = readMergeLock(options.lockPath);
         break;
       default:
         throw new Error(

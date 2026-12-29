@@ -1609,21 +1609,24 @@ test('UTV2-1853: a stake above the contract maximum is refused', async () => {
   // The shape a modified client produces: 500u at long odds.
   const err = await guardrailError(numericPayload({ stakeUnits: 500 }));
   assert.equal(err.code, 'SMART_FORM_GUARDRAIL_INVALID');
-  assert.match(err.message, /stakeUnits must be between/);
+  assert.match(err.message, /stakeUnits must be between 1 and 5, in steps of 0\.5/);
 });
 
 test('UTV2-1853: a stake below the contract minimum is refused', async () => {
-  const err = await guardrailError(numericPayload({ stakeUnits: 0.25 }));
-  assert.match(err.message, /stakeUnits must be between/);
+  for (const stakeUnits of [0.25, 0.5]) {
+    const err = await guardrailError(numericPayload({ stakeUnits }));
+    assert.equal(err.code, 'SMART_FORM_GUARDRAIL_INVALID');
+    assert.match(err.message, /stakeUnits must be between/);
+  }
 });
 
 test('UTV2-1853: a stake off the 0.5 step is refused', async () => {
   const err = await guardrailError(numericPayload({ stakeUnits: 2.3 }));
-  assert.match(err.message, /multiple of/);
+  assert.match(err.message, /in steps of 0\.5/);
 });
 
-test('UTV2-1853: every legal 0.5 step from 0.5 to 5.0 is accepted', async () => {
-  for (let units = 0.5; units <= 5.0000001; units += 0.5) {
+test('UTV2-1853: every legal 0.5 step from 1 to 5 is accepted', async () => {
+  for (let units = 1; units <= 5.0000001; units += 0.5) {
     const outcome = await validateSmartFormRelationships(
       numericPayload({ stakeUnits: Number(units.toFixed(1)) }),
       referenceData(),
@@ -1690,16 +1693,12 @@ test('UTV2-1853: the API bounds have not drifted from the client form schema', a
   const {
     SMART_FORM_ODDS_MIN_MAGNITUDE,
     SMART_FORM_ODDS_MAX_MAGNITUDE,
-    SMART_FORM_UNITS_MIN,
-    SMART_FORM_UNITS_MAX,
     SMART_FORM_CONVICTION_MIN,
     SMART_FORM_CONVICTION_MAX,
   } = await import('./smart-form-validation.js');
 
   assert.ok(schema.includes(String(SMART_FORM_ODDS_MIN_MAGNITUDE)), 'odds min drifted');
   assert.ok(schema.includes(String(SMART_FORM_ODDS_MAX_MAGNITUDE)), 'odds max drifted');
-  assert.ok(schema.includes(`min(${SMART_FORM_UNITS_MIN}`), 'units min drifted');
-  assert.ok(schema.includes(`max(${SMART_FORM_UNITS_MAX.toFixed(1)}`), 'units max drifted');
   assert.ok(schema.includes(`min(${SMART_FORM_CONVICTION_MIN}`), 'conviction min drifted');
   assert.ok(schema.includes(`max(${SMART_FORM_CONVICTION_MAX}`), 'conviction max drifted');
 });

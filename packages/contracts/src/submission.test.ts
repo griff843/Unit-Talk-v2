@@ -4,6 +4,7 @@ import {
   parseSubmissionPayload,
   validateSubmissionPayload,
   pickSources,
+  isValidPickUnits,
   type SubmissionPayload,
   type ParseSubmissionResult,
 } from './submission.js';
@@ -116,4 +117,13 @@ test('parseSubmissionPayload and validateSubmissionPayload agree on valid typed 
   const validate = validateSubmissionPayload(payload);
   assert.equal(parse.ok, true);
   assert.equal(validate.ok, true);
+});
+
+test('pick size is 1 to 5 units in half steps, and nothing else', () => {
+  for (const units of [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5])
+    assert.equal(isValidPickUnits(units), true, String(units));
+  for (const units of [
+    0, -1, 0.5, 0.99, 1.25, 4.99, 5.5, 1000, Number.NaN, Infinity, -Infinity, '2', '', null, undefined,
+  ])
+    assert.equal(isValidPickUnits(units), false, String(units));
 });

@@ -22,7 +22,10 @@
 
 set -euo pipefail
 
-ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# The project folder, not the current one: a session can run commands from anywhere.
+# Forward slashes, because ROOT is pasted into JavaScript strings below.
+ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+ROOT="${ROOT//\\//}"
 SESSION_STATE_DIR="$ROOT/.out/ops/session-state"
 STAMP_FILE="$SESSION_STATE_DIR/.state-stamp"
 STATE_FILE="$SESSION_STATE_DIR/SYSTEM_STATE.md"
@@ -45,11 +48,10 @@ if [ -f "$STAMP_FILE" ]; then
   AGE=$(( NOW - STAMP ))
   if [ "$AGE" -lt "$MAX_AGE" ]; then
     if [ -n "$GUARDRAILS_OUT" ]; then
-      python3 -c "
-import json, sys
-lines = sys.argv[1].strip().splitlines()
-print(json.dumps({'systemMessage': '[guardrails] ' + ' || '.join(lines)}))
-" "$GUARDRAILS_OUT" 2>/dev/null || true
+      node -e '
+const lines = process.argv[1].trim().split(/\r?\n/);
+console.log(JSON.stringify({ systemMessage: "[guardrails] " + lines.join(" || ") }));
+' "$GUARDRAILS_OUT" 2>/dev/null || true
     fi
     exit 0
   fi
@@ -229,10 +231,6 @@ GUARDRAIL_PART=""
 MSG="[session-start] State loaded $TODAY | branch: $BRANCH | $LANE_SUMMARY | $SLOT_INFO | $CODEX_STATUS$GHOST_PART | $DISPATCH_SUMMARY | tree: $TREE_LINE$GUARDRAIL_PART | Full state: .out/ops/session-state/SYSTEM_STATE.md"
 
 # ── Output systemMessage JSON ─────────────────────────────────────────────────
-python3 -c "
-import json, sys
-msg = sys.argv[1]
-print(json.dumps({'systemMessage': msg}))
-" "$MSG" 2>/dev/null || echo "{\"systemMessage\": \"[session-start] State loaded $TODAY — see .out/ops/session-state/SYSTEM_STATE.md\"}"
+node -e 'console.log(JSON.stringify({ systemMessage: process.argv[1] }))' "$MSG" 2>/dev/null || echo "{\"systemMessage\": \"[session-start] State loaded $TODAY — see .out/ops/session-state/SYSTEM_STATE.md\"}"
 
 exit 0

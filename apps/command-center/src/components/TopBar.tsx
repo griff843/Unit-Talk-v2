@@ -1,32 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Brand, HealthLink, NavLinks, type SidebarHealthStatus, type SidebarNavGroup } from './WorkspaceSidebar';
 
 type TopBarProps = {
   title: string;
-  breadcrumb: string[];
-  lastUpdatedAt?: number;
-  onOpenNavigation?: () => void;
-  onOpenPalette?: () => void;
+  groups: SidebarNavGroup[];
+  activeRoute: string;
+  healthStatus: SidebarHealthStatus;
+  healthLabel: string;
+  onOpenNavigation: () => void;
+  onOpenPalette: () => void;
 };
-
-function formatElapsed(ms: number) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ago`;
-}
-
-function BellIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5" />
-      <path d="M10 21a2 2 0 0 0 4 0" />
-    </svg>
-  );
-}
 
 function ThemeIcon({ dark }: { dark: boolean }) {
   return dark ? (
@@ -48,82 +33,45 @@ function ThemeIcon({ dark }: { dark: boolean }) {
   );
 }
 
-export function TopBar({ title, breadcrumb, lastUpdatedAt, onOpenNavigation, onOpenPalette }: TopBarProps) {
-  const [openedAt] = useState(Date.now());
-  const [now, setNow] = useState(Date.now());
+
+export function TopBar(props: TopBarProps) {
+  const { title, groups, activeRoute, onOpenNavigation, onOpenPalette } = props;
   const [dark, setDark] = useState(true);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const nextDark = root.dataset.theme !== 'light';
-    setDark(nextDark);
-
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const statusTimestamp = lastUpdatedAt ?? openedAt;
-  const updatedLabel = useMemo(() => formatElapsed(now - statusTimestamp), [now, statusTimestamp]);
-
-  const toggleTheme = () => {
-    const root = document.documentElement;
-    const nextDark = root.dataset.theme === 'light';
-    root.dataset.theme = nextDark ? 'dark' : 'light';
-    setDark(nextDark);
-  };
-
+  useEffect(() => { setDark(document.documentElement.dataset.theme !== 'light'); }, []);
+  function toggleTheme() {
+    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+    setDark(!dark);
+  }
   return (
-    <header className="mb-6 flex flex-col gap-4 rounded-[28px] border border-[var(--cc-border-subtle)] bg-[color-mix(in_srgb,var(--cc-bg-surface)_92%,transparent)] px-5 py-4 backdrop-blur md:flex-row md:items-center md:justify-between">
-      <div className="min-w-0">
-        {onOpenNavigation && (
-          <button
-            type="button"
-            onClick={onOpenNavigation}
-            className="cc-icon-button mb-3 md:hidden"
-            aria-label="Open navigation"
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-          </button>
-        )}
-        <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.24em] text-[var(--cc-text-muted)]">
-          {breadcrumb.map((crumb, index) => (
-            <span key={`${crumb}-${index}`} className="inline-flex items-center gap-2">
-              {index > 0 && <span className="text-[var(--cc-border-strong)]">/</span>}
-              <span>{crumb}</span>
-            </span>
-          ))}
-        </div>
-        <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--cc-text-primary)]">{title}</h1>
-      </div>
-
-      <div className="flex items-center gap-2 md:gap-3">
-        {onOpenPalette && (
-          <button
-            type="button"
-            onClick={onOpenPalette}
-            className="hidden items-center gap-2 rounded-full border border-[var(--cc-border-subtle)] bg-[var(--cc-bg-surface-elevated)] px-3 py-2 text-xs text-[var(--cc-text-muted)] transition-colors hover:text-[var(--cc-text-primary)] md:inline-flex"
-            aria-label="Open command palette"
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
-            <span>Jump to…</span>
-            <kbd className="rounded border border-[var(--cc-border-strong)] px-1.5 py-0.5 text-[10px]">⌘K</kbd>
-          </button>
-        )}
-        <div className="rounded-full border border-[var(--cc-border-subtle)] bg-[var(--cc-bg-surface-elevated)] px-3 py-2 text-xs text-[var(--cc-text-secondary)]">
-          {lastUpdatedAt ? 'Updated' : 'Page opened'} {updatedLabel}
-        </div>
-        <button type="button" className="cc-icon-button" aria-label="Open alerts">
-          <BellIcon />
+    <header className="cc-topbar">
+      <div className="cc-toolbar">
+        <Brand />
+        <nav aria-label="Primary">
+          <NavLinks group={groups[1]} current={activeRoute} />
+        </nav>
+        <button type="button" className="cc-jump" onClick={onOpenPalette} aria-label="Open command palette">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="10" cy="10" r="7" /><path d="M15 15l6 6" />
+          </svg>
+          <span>Search</span><kbd>⌘ K</kbd>
         </button>
-        <button type="button" onClick={toggleTheme} className="cc-icon-button" aria-label="Toggle color theme">
+        <button type="button" onClick={toggleTheme} aria-label="Toggle color theme">
           <ThemeIcon dark={dark} />
         </button>
       </div>
+      <div className="cc-compact">
+        <nav aria-label="Workspace switcher">
+          <NavLinks group={groups[0]} current={activeRoute} />
+        </nav>
+        <HealthLink {...props} />
+      </div>
+      <button type="button" className="cc-picker" onClick={onOpenNavigation}
+        aria-label={'Open navigation: ' + title} aria-haspopup="dialog">
+        {title}
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <path d="m3 6 5 5 5-5" />
+        </svg>
+      </button>
     </header>
   );
 }

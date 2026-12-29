@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readTrustedClvPercent } from '@unit-talk/db';
 import { createInMemoryRepositoryBundle, InMemoryPickOfferSnapshotRepository } from './persistence.js';
 import { processSubmission } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
@@ -720,12 +721,15 @@ test('recordEvidenceSettlement succeeds even when pickOfferSnapshots.insert thro
 });
 
 test('the saved result and the saved evidence both say when the closing price had one side', async () => {
-  for (const [under, oneSided, mode] of [[null, true, 'FALLBACK_SINGLE_SIDED'], [-110, undefined, 'PAIRED']] as const) {
+  // WORK-2026121563 rule 2 / AC8: `devig_mode` comes from the close itself, also with a moved line.
+  for (const [under, closingLine, mode] of [
+    [null, 8.5, 'FALLBACK_SINGLE_SIDED'], [-110, 8.5, 'PAIRED'], [null, 9.5, 'FALLBACK_SINGLE_SIDED'], [-110, 9.5, 'PAIRED'],
+  ] as const) {
     const { repositories, pick } = await createPickInAwaitingApproval();
     const read = repositories.picks.findPickById.bind(repositories.picks);
     repositories.picks.findPickById = async (id) => {
       const found = await read(id);
-      return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu' } };
+      return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
     };
     repositories.marketUniverse = {
       findByIds: async () => [{
@@ -733,6 +737,10 @@ test('the saved result and the saved evidence both say when the closing price ha
         provider_key: 'sgo', provider_market_key: 'm', provider_event_id: 'evt', provider_participant_id: null,
       }],
     } as never;
+    const price = async () => ({
+      line: closingLine, over_odds: -120, under_odds: under, snapshot_at: '2026-06-01T22:00:00Z', provider_key: 'sgo', bookmaker_key: null,
+    }) as never;
+    repositories.providerOffers.findClosingLine = price;
     const saved: string[] = [];
     repositories.pickOfferSnapshots = {
       insert: async (input) => { saved.push(input.devig_mode); return {} as never; },
@@ -741,7 +749,20 @@ test('the saved result and the saved evidence both say when the closing price ha
     };
     const { settlementRecord } = await recordEvidenceSettlement(pick.id, 'win', EVIDENCE_GRADING_CONTEXT, repositories);
     await new Promise((done) => setImmediate(done));
-    assert.equal((settlementRecord.payload as { clv: { isSingleSideDevig?: boolean } }).clv.isSingleSideDevig, oneSided);
+    const savedPayload = settlementRecord.payload as Record<string, unknown>;
+    if (closingLine === 8.5) {
+      // Same price, same line: exactly 0, one-sided or not.
+      assert.equal((savedPayload['clv'] as { clvRaw: number }).clvRaw, 0);
+      assert.equal(savedPayload['clvVersion'], 2);
+    } else {
+      // WORK-2026121563 rules 5 and 6: no CLV, the reason, both lines, and the result kept.
+      assert.equal(savedPayload['clv'], null);
+      assert.equal(savedPayload['clvStatus'], 'closing_line_moved');
+      assert.equal(savedPayload['clvSkipReason'], "The closing line differs from the pick's line");
+      assert.deepEqual([savedPayload['clvPickLine'], savedPayload['clvClosingLine']], [8.5, 9.5]);
+      for (const key of ['clvPercent', 'clvRaw', 'beatsClosingLine', 'clvVersion']) assert.equal(key in savedPayload, false, key);
+      assert.equal(settlementRecord.result, 'win');
+    }
     assert.deepEqual(saved, [mode]);
 
     // If the evidence cannot be saved, the grade is kept and the failure is logged.
@@ -752,10 +773,11 @@ test('the saved result and the saved evidence both say when the closing price ha
     try {
       const second = await createPickInAwaitingApproval();
       Object.assign(second.repositories, { marketUniverse: repositories.marketUniverse, pickOfferSnapshots: repositories.pickOfferSnapshots });
+      second.repositories.providerOffers.findClosingLine = price;
       const readSecond = second.repositories.picks.findPickById.bind(second.repositories.picks);
       second.repositories.picks.findPickById = async (id) => {
         const found = await readSecond(id);
-        return found && { ...found, odds: -120, selection: 'Over 8.5', metadata: { marketUniverseId: 'mu' } };
+        return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
       };
       const kept = await recordEvidenceSettlement(second.pick.id, 'win', EVIDENCE_GRADING_CONTEXT, second.repositories);
       await new Promise((done) => setImmediate(done));
@@ -767,6 +789,55 @@ test('the saved result and the saved evidence both say when the closing price ha
       console.error = original;
     }
   }
+});
+
+test('WORK-2026121554: a settlement says whether its closing price can be trusted, and how old it was', async () => {
+  for (const [snapshotAt, trusted] of [['2026-06-01T22:00:00.000Z', true], ['2026-06-01T16:10:00.000Z', false]] as const) {
+    const { repositories, pick } = await createPickInAwaitingApproval();
+    const event = await repositories.events.upsertByExternalId({
+      externalId: 'evt-1554', sportId: 'NBA', eventName: 'Away vs. Home', eventDate: '2026-06-01', status: 'completed',
+      metadata: { starts_at: '2026-06-01T22:10:00.000Z' },
+    });
+    const read = repositories.picks.findPickById.bind(repositories.picks);
+    repositories.picks.findPickById = async (id) => {
+      const found = await read(id);
+      return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, participant_id: null, metadata: {} };
+    };
+    repositories.providerOffers.findClosingLine = async () => ({
+      line: 8.5, over_odds: -110, under_odds: -110, snapshot_at: snapshotAt, provider_key: 'sgo', bookmaker_key: null,
+    }) as never;
+    const { settlementRecord } = await recordEvidenceSettlement(
+      pick.id, 'win', { ...EVIDENCE_GRADING_CONTEXT, eventId: event.id }, repositories,
+    );
+    const payload = settlementRecord.payload as Record<string, unknown>;
+    assert.equal(settlementRecord.result, 'win', 'the pick settles either way');
+    assert.deepEqual(
+      [payload['clvStatus'], payload['closeTrusted'], payload['closeSnapshotAt'], payload['closeStartsAt'], payload['closeAgeMs'], payload['closingSourceType']],
+      [trusted ? 'computed' : 'stale_closing_line', trusted ? true : undefined, snapshotAt, '2026-06-01T22:10:00.000Z', trusted ? 600_000 : 21_600_000, 'consensus_closing'],
+    );
+    assert.equal(payload['clv'] !== null, trusted);
+    for (const key of ['clvPercent', 'clvRaw', 'beatsClosingLine']) assert.equal(key in payload, trusted, key);
+    assert.equal(readTrustedClvPercent(payload), trusted ? payload['clvPercent'] : null);
+  }
+});
+
+test('WORK-2026121554: grading a game with only a date on record finds no trusted close', async () => {
+  const { repositories, pick } = await createPickInAwaitingApproval();
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'evt-1554-date', sportId: 'NBA', eventName: 'Away vs. Home', eventDate: '2026-06-01', status: 'completed', metadata: {},
+  });
+  const read = repositories.picks.findPickById.bind(repositories.picks);
+  repositories.picks.findPickById = async (id) => {
+    const found = await read(id);
+    return found && { ...found, odds: -120, selection: 'Over 8.5', line: 8.5, participant_id: null, metadata: {} };
+  };
+  repositories.providerOffers.findClosingLine = async () => ({
+    line: 8.5, over_odds: -110, under_odds: -110, snapshot_at: '2026-06-01T23:50:00.000Z', provider_key: 'sgo', bookmaker_key: null,
+  }) as never;
+  const { settlementRecord } = await recordEvidenceSettlement(
+    pick.id, 'win', { ...EVIDENCE_GRADING_CONTEXT, eventId: event.id }, repositories,
+  );
+  assert.equal((settlementRecord.payload as Record<string, unknown>)['clvStatus'], 'missing_closing_line');
 });
 
 test('recordEvidenceSettlement does not write snapshot when no closing line resolved', async () => {
@@ -1312,4 +1383,169 @@ test('UTV2-1919: a duplicate-key race is refused, never reported as a successful
   // And the refusal wrote nothing.
   const all = await realFindLatest(pick.id);
   assert.equal(all?.result, 'win', 'the pre-existing settlement is untouched by the refusal');
+});
+
+test('WORK-2026121529: a settled pick with no result can be given one by hand, once', async () => {
+  const { repositories, pick } = await createPostedPick();
+  await transitionPickLifecycle(repositories.picks, pick.id, 'settled', 'claimed, then the save failed', 'settler');
+  const request = {
+    status: 'settled' as const,
+    result: 'win' as const,
+    source: 'api' as const,
+    confidence: 'confirmed' as const,
+    evidenceRef: 'boxscore://repair',
+    settledBy: 'griff843',
+  };
+  const repaired = await recordPickSettlement(pick.id, request, repositories);
+  assert.equal(repaired.settlementRecord.result, 'win');
+  assert.equal(repaired.settlementRecord.corrects_id, null, 'it is an original, not a correction');
+  assert.equal(repaired.settlementRecord.source, 'operator');
+  assert.equal(repaired.auditRecords[0]?.action, 'settlement.repaired');
+  assert.equal(repaired.lifecycleEvent?.from_state, 'settled');
+  assert.equal(repaired.finalLifecycleState, 'settled');
+
+  // Once a result exists, the same request can only correct it.
+  const corrected = await recordPickSettlement(pick.id, { ...request, result: 'loss' }, repositories);
+  assert.equal(corrected.settlementRecord.corrects_id, repaired.settlementRecord.id);
+  assert.equal(corrected.auditRecords[0]?.action, 'settlement.corrected');
+  const original = (await repositories.settlements.listByPick(pick.id)).find(
+    (row) => row.id === repaired.settlementRecord.id,
+  );
+  assert.equal(original?.result, 'win');
+});
+
+for (const [name, state] of [
+  ['two repairs of the same stuck pick', 'settled'],
+  ['two people settling the same posted pick', 'posted'],
+] as const) {
+  test(`WORK-2026121529: ${name} save one result, and the loser is refused`, async () => {
+    const { repositories, pick } = await createPostedPick();
+    if (state === 'settled') {
+      await transitionPickLifecycle(repositories.picks, pick.id, 'settled', 'stuck', 'settler');
+    }
+    // As `settle_pick_atomic` answers when another request saved its row first.
+    const settlePickAtomic = repositories.settlements.settlePickAtomic.bind(repositories.settlements);
+    repositories.settlements.settlePickAtomic = async (input) => {
+      repositories.settlements.settlePickAtomic = settlePickAtomic;
+      const settlement = await repositories.settlements.record({ ...input.settlement, result: 'win' });
+      const current = await repositories.picks.findPickById(pick.id);
+      assert.ok(current);
+      return { settlement, pick: current, lifecycleEvent: null, duplicate: true };
+    };
+    await assert.rejects(
+      recordPickSettlement(
+        pick.id,
+        { status: 'settled', result: 'loss', source: 'operator', confidence: 'confirmed', evidenceRef: 'e', settledBy: 'second' },
+        repositories,
+      ),
+      { code: 'SETTLEMENT_ALREADY_RECORDED' },
+    );
+    const rows = await repositories.settlements.listByPick(pick.id);
+    assert.deepEqual(rows.map((row) => row.result), ['win']);
+  });
+}
+
+test('WORK-2026121529: a result that loses the race for the pick is refused, and saves nothing', async () => {
+  const { repositories, pick } = await createPostedPick();
+  const settle = (result: 'win' | 'loss') =>
+    recordPickSettlement(
+      pick.id,
+      { status: 'settled', result, source: 'operator', confidence: 'confirmed', evidenceRef: 'e', settledBy: 'griff843' },
+      repositories,
+    );
+  const settlePickAtomic = repositories.settlements.settlePickAtomic.bind(repositories.settlements);
+  repositories.settlements.settlePickAtomic = async () => {
+    repositories.settlements.settlePickAtomic = settlePickAtomic;
+    await settle('win');
+    throw new Error('settle_pick_atomic failed: INVALID_SETTLEMENT_TRANSITION expected_state=posted');
+  };
+  await assert.rejects(settle('loss'), { code: 'SETTLEMENT_ALREADY_RECORDED' });
+  const rows = await repositories.settlements.listByPick(pick.id);
+  assert.deepEqual(rows.map((row) => row.result), ['win']);
+});
+
+async function reviewedPick(reviewSource: 'operator' | 'api', source: 'operator' | 'api') {
+  const { repositories, pick } = await createPostedPick();
+  const review = await recordPickSettlement(
+    pick.id,
+    { status: 'manual_review', source: reviewSource, confidence: 'pending', evidenceRef: 'e', reviewReason: 'unclear', settledBy: 'griff843' },
+    repositories,
+  );
+  const settle = (result: 'win' | 'loss') =>
+    recordPickSettlement(
+      pick.id,
+      { status: 'settled', result, source, confidence: 'confirmed', evidenceRef: 'e', settledBy: 'griff843' },
+      repositories,
+    );
+  return { repositories, pick, review: review.settlementRecord, settle };
+}
+
+for (const [reviewSource, source, savedAs] of [
+  ['operator', 'operator', 'api'],
+  ['api', 'api', 'operator'],
+  ['api', 'operator', 'operator'],
+  ['operator', 'api', 'api'],
+] as const) {
+  test(`WORK-2026121535: a result (${source}) entered after a manual review (${reviewSource}) is saved in one chain`, async () => {
+    const { repositories, pick, review, settle } = await reviewedPick(reviewSource, source);
+    const saved = await settle('loss');
+    assert.equal(saved.settlementRecord.corrects_id, review.id);
+    // The store keeps one original per pick and source, so this must differ from the review's.
+    assert.equal(saved.settlementRecord.source, savedAs);
+    assert.equal((saved.settlementRecord.payload as Record<string, unknown>)['requestSource'], source);
+    assert.equal(saved.settlementRecord.result, 'loss');
+    assert.equal((await repositories.picks.findPickById(pick.id))?.status, 'settled');
+    assert.equal(saved.downstream.effectiveSettlement?.result, 'loss');
+    const corrected = await settle('win');
+    assert.equal(corrected.settlementRecord.corrects_id, saved.settlementRecord.id);
+    assert.equal(corrected.downstream.effectiveSettlement?.result, 'win');
+  });
+}
+
+test('WORK-2026121563 AC8: manual results and corrections keep the first closing snapshot', async () => {
+  for (const firstHasClose of [true, false]) {
+    const { repositories, pick } = await createPostedPick();
+    const read = repositories.picks.findPickById.bind(repositories.picks);
+    repositories.picks.findPickById = async (id) => {
+      const row = await read(id);
+      return row && { ...row, odds: 120, selection: 'Over 8.5', line: 8.5,
+        metadata: { marketUniverseId: 'mu', eventStartTime: '2026-06-01T22:10:00Z' } };
+    };
+    repositories.marketUniverse.findByIds = async () => [{
+      provider_key: 'sgo', provider_market_key: 'points-all-game-ou', provider_event_id: 'evt',
+      provider_participant_id: 'player', closing_line: 8.5,
+    } as never];
+    const snapshots = new InMemoryPickOfferSnapshotRepository();
+    const insert = snapshots.insert.bind(snapshots);
+    const saved: Awaited<ReturnType<typeof insert>>[] = [];
+    snapshots.insert = async (input) => {
+      const row = await insert(input);
+      saved.push(row);
+      return row;
+    };
+    repositories.pickOfferSnapshots = snapshots;
+    let line: number | null = firstHasClose ? 9.5 : null;
+    repositories.providerOffers.findClosingLine = async () => line === null ? null : ({
+      line, over_odds: -112, under_odds: -108, provider_key: 'sgo', snapshot_at: '2026-06-01T22:00:00Z',
+    } as never);
+    const record = (result: 'win' | 'loss', ref: string) => recordPickSettlement(pick.id, {
+      status: 'settled', result, source: 'operator', confidence: 'confirmed', evidenceRef: ref,
+      notes: 'Review of official result', settledBy: 'operator',
+    }, repositories);
+    const first = await record('win', 'boxscore://first');
+    assert.equal(saved.length, firstHasClose ? 1 : 0);
+    line = 10.5;
+    const second = await record('loss', 'boxscore://second');
+    assert.equal(second.settlementRecord.corrects_id, first.settlementRecord.id);
+    const payload = second.settlementRecord.payload as Record<string, unknown>;
+    assert.equal(payload.clvStatus, 'closing_line_moved');
+    assert.equal(payload.clv, null);
+    assert.equal(payload.clvClosingLine, 10.5);
+    assert.equal(await snapshots.countByKind('closing_for_clv'), 1);
+    assert.equal(saved[0]?.settlement_record_id, (firstHasClose ? first : second).settlementRecord.id);
+    assert.equal(saved[0]?.line, firstHasClose ? 9.5 : 10.5);
+    assert.equal(saved[0]?.devig_mode, 'PAIRED');
+    assert.equal(saved[0]?.over_odds, -112);
+    assert.equal(saved[0]?.captured_at, '2026-06-01T22:00:00Z');
+  }
 });

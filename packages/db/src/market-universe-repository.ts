@@ -7,10 +7,14 @@
  * Upsert conflict target (natural key):
  *   (provider_key, provider_event_id, COALESCE(provider_participant_id,''), provider_market_key)
  *
- * Opening/closing immutability rule:
- *   Once opening_* or closing_* fields are set on a row, they MUST NOT be
- *   overwritten on subsequent upserts. Enforced via explicit UPDATE SET guard
- *   in the Database implementation (CASE WHEN existing IS NULL THEN new ELSE existing).
+ * Opening immutability rule:
+ *   Once opening_* fields are set on a row, they MUST NOT be overwritten on
+ *   subsequent upserts.
+ *
+ * Closing values (WORK-2026121554):
+ *   Only closing recovery writes closing_*, from the trusted close (30 minutes or
+ *   less before the game's start). It sets, replaces or clears them, for example
+ *   when a start moves. upsertMarketUniverse neither reads nor writes them.
  */
 
 // TODO: regenerate via pnpm supabase:types once Supabase connectivity restores
@@ -48,12 +52,13 @@ export interface MarketUniverseRow {
 /**
  * Input type for upsertMarketUniverse.
  *
- * Fields that implement the opening/closing immutability rule:
+ * Fields that implement the opening immutability rule:
  * - opening_line / opening_over_odds / opening_under_odds
- * - closing_line / closing_over_odds / closing_under_odds
  *
- * The Database implementation must NOT overwrite these if already set.
+ * The implementations must NOT overwrite these if already set.
  * Pass the candidate values here; the implementation decides whether to apply them.
+ *
+ * closing_line / closing_over_odds / closing_under_odds are ignored (WORK-2026121554).
  */
 export interface MarketUniverseUpsertInput {
   // Natural key fields
@@ -80,7 +85,7 @@ export interface MarketUniverseUpsertInput {
   opening_over_odds: number | null;
   opening_under_odds: number | null;
 
-  // Closing values (set once from is_closing=true snapshot — immutable once set)
+  // Ignored: only closing recovery writes the closing values (WORK-2026121554).
   closing_line: number | null;
   closing_over_odds: number | null;
   closing_under_odds: number | null;
@@ -112,8 +117,9 @@ export interface IMarketUniverseRepository {
    *
    * Idempotent: running twice with the same inputs MUST NOT increase row count.
    *
-   * Opening/closing immutability rule: if a row already has opening_* or closing_*
-   * values set, the implementation MUST NOT overwrite them.
+   * Opening immutability rule: if a row already has opening_* values set, the
+   * implementation MUST NOT overwrite them. Closing values are neither read nor
+   * written: a new row has none, and an existing row keeps what recovery saved.
    */
   upsertMarketUniverse(rows: MarketUniverseUpsertInput[]): Promise<void>;
 
@@ -139,7 +145,7 @@ export interface IMarketUniverseRepository {
    * the already-resolved provider_market_key).
    *
    * Used by CLV service as a fallback when provider_offers has no closing line:
-   * market_universe stores the closing snapshot written by the materializer.
+   * market_universe stores the closing values written by closing recovery.
    *
    * Returns null when no row matches or closing_line is NULL.
    * InMemory returns null (no closing data in test mode; tests mock at a higher level).

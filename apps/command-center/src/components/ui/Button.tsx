@@ -1,12 +1,12 @@
 import React from 'react';
 
 const variants = {
-  primary: 'bg-[var(--cc-accent)] text-white hover:bg-[var(--cc-accent-strong)] focus:ring-[var(--cc-accent)]',
+  primary: 'bg-[var(--cc-gold)] text-[var(--cc-bg-canvas)] hover:brightness-110 focus:ring-[var(--cc-accent)]',
   secondary:
     'border border-[var(--cc-border-strong)] text-[var(--cc-text-secondary)] hover:bg-[var(--cc-bg-surface-hover)] focus:ring-[var(--cc-border-strong)]',
-  danger: 'bg-[var(--cc-danger)] text-white hover:brightness-90 focus:ring-[var(--cc-danger)]',
-  success: 'bg-[var(--cc-success)] text-white hover:brightness-90 focus:ring-[var(--cc-success)]',
-  warning: 'bg-[var(--cc-warning)] text-white hover:brightness-90 focus:ring-[var(--cc-warning)]',
+  danger: 'bg-[var(--cc-danger)] text-[var(--cc-bg-canvas)] hover:brightness-90 focus:ring-[var(--cc-danger)]',
+  success: 'bg-[var(--cc-success)] text-[var(--cc-bg-canvas)] hover:brightness-90 focus:ring-[var(--cc-success)]',
+  warning: 'bg-[var(--cc-warning)] text-[var(--cc-bg-canvas)] hover:brightness-90 focus:ring-[var(--cc-warning)]',
   ghost:
     'text-[var(--cc-text-secondary)] hover:text-[var(--cc-text-primary)] hover:bg-[var(--cc-bg-surface-hover)] focus:ring-[var(--cc-border-strong)]',
 } as const;

@@ -1,8 +1,15 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
+  chunkForUrl,
+  urlChunkNote,
+  urlListBytes,
   compareClosingOffers,
+  isProviderClosingPrice,
   isProviderOpeningPrice,
+  parseStartTime,
   pickClosingOffer,
   readClosingOffer,
+  type ClosingHistoryRow,
 } from './closing-price.js';
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -27,6 +34,12 @@ import type {
   PickLifecycleState,
 } from '@unit-talk/contracts';
 import type {
+  ClosingDayRecord,
+  ClosingPriceCurrentRow,
+  ClosingPriceGame,
+  ClosingPriceRepository,
+  ClosingPriceUniverseRow,
+  SavedClosingStarts,
   AlertCooldownQuery,
   AlertDetectionCreateInput,
   AlertDetectionListOptions,
@@ -98,7 +111,9 @@ import type {
   ProviderOfferStageInput,
   ProviderOfferStageResult,
   ProviderOfferUpsertInput,
+  ProviderOfferUpsertOptions,
   ProviderOfferUpsertResult,
+  SavedOfferLine,
   PromotionBoardStateQuery,
   PromotionBoardStateSnapshot,
   PromotionDecisionPersistenceInput,
@@ -443,6 +458,9 @@ async function resolvePickForeignKeys(
   };
 }
 
+/** Rows asked for per page when reading teams. The server may return fewer. */
+const TEAM_PAGE_SIZE = 1000;
+
 export class InMemorySubmissionRepository implements SubmissionRepository {
   private readonly submissions = new Map<string, SubmissionRecord>();
   private readonly submissionEvents: SubmissionEventRecord[] = [];
@@ -568,6 +586,15 @@ export async function readAllOrderedPages<T extends OrderedPageCursor>(
     if (page.length < pageSize) return rows;
     cursor = page[page.length - 1]!;
   }
+}
+
+/** Reads rows by id in requests that each fit one URL; a longer list is refused as a Bad Request. */
+async function readByIdChunks<T>(
+  ids: string[],
+  read: (chunk: string[]) => Promise<T[]>,
+): Promise<T[]> {
+  const chunks = chunkForUrl(ids, urlListBytes, ids.length);
+  return (await Promise.all(chunks.map(read))).flat();
 }
 
 export class InMemoryPickRepository implements PickRepository {
@@ -1599,6 +1626,20 @@ export class InMemoryGradeResultRepository implements GradeResultRepository {
     return record;
   }
 
+  async insertMany(
+    inputs: GradeResultInsertInput[],
+  ): Promise<GradeResultRecord[]> {
+    const alreadyStored: GradeResultRecord[] = [];
+    for (const input of inputs) {
+      const before = this.records.length;
+      const record = await this.insert(input);
+      if (this.records.length === before) {
+        alreadyStored.push(record);
+      }
+    }
+    return alreadyStored;
+  }
+
   async findResult(
     criteria: GradeResultLookupCriteria,
   ): Promise<GradeResultRecord | null> {
@@ -1724,19 +1765,40 @@ export class InMemorySettlementRepository implements SettlementRepository {
   }
 }
 
+/** WORK-2026121554: set by the in-memory classes' static blocks, for closing recovery only. */
+let inMemoryOfferMaps: (repo: InMemoryProviderOfferRepository) => {
+  history: Map<string, ProviderOfferRecord>;
+  current: Map<string, ProviderOfferRecord>;
+};
+let inMemoryEventRows: (repo: InMemoryEventRepository) => EventRow[];
+
 export class InMemoryProviderOfferRepository implements ProviderOfferRepository {
   private readonly offers = new Map<string, ProviderOfferRecord>();
   private readonly currentOffers = new Map<string, ProviderOfferRecord>();
   private readonly stagedOffers = new Map<string, ProviderOfferStagingRow>();
   private readonly cycleStatuses = new Map<string, ProviderCycleStatusRow>();
 
+  // WORK-2026121554: closing recovery reads and marks these maps. A static block, not a method,
+  // keeps them off the repository's surface.
+  static {
+    inMemoryOfferMaps = (repo) => ({ history: repo.offers, current: repo.currentOffers });
+  }
+
   async upsertBatch(
     offers: ProviderOfferUpsertInput[],
+    options?: ProviderOfferUpsertOptions,
   ): Promise<ProviderOfferUpsertResult> {
     let insertedCount = 0;
     let updatedCount = 0;
+    let historyCount = 0;
 
     for (const offer of offers) {
+      if (options?.saveToHistory && !options.saveToHistory(offer)) {
+        this.upsertCurrentOffer(mapProviderOfferInsertToRecord(offer));
+        updatedCount += 1;
+        continue;
+      }
+      historyCount += 1;
       const existing = this.offers.get(offer.idempotencyKey);
       const next = existing
         ? mapProviderOfferInsertToRecord(
@@ -1759,7 +1821,61 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       insertedCount,
       updatedCount,
       totalProcessed: offers.length,
+      historyCount,
     };
+  }
+
+  async getLatestMergedCycleStatus(
+    providerKey: string,
+    league: string,
+  ): Promise<ProviderCycleStatusRow | null> {
+    return (
+      Array.from(this.cycleStatuses.values())
+        .filter(
+          (row) =>
+            row.provider_key === providerKey &&
+            row.league === league &&
+            row.stage_status === 'merged',
+        )
+        .sort(
+          (left, right) =>
+            Date.parse(right.cycle_snapshot_at) - Date.parse(left.cycle_snapshot_at),
+        )[0] ?? null
+    );
+  }
+
+  async listSavedOffers(input: {
+    providerKey: string;
+    providerEventIds: string[];
+    snapshotAtOrAfter: string;
+  }): Promise<SavedOfferLine[]> {
+    return Array.from(this.offers.values())
+      .filter(
+        (row) =>
+          row.provider_key === input.providerKey &&
+          input.providerEventIds.includes(row.provider_event_id ?? '') &&
+          Date.parse(row.snapshot_at ?? '') >= Date.parse(input.snapshotAtOrAfter),
+      )
+      .map((row) => mapHistoryRowToSavedOfferLine(row as unknown as SavedOfferRow));
+  }
+
+  async saveSkippedOffers(
+    input: ProviderOfferEventScope & { providerKey: string },
+  ): Promise<{ saved: number; tooOld: number }> {
+    const rows = Array.from(this.currentOffers.values()).filter((row) => {
+      const at = Date.parse(row.snapshot_at ?? '');
+      return (
+        row.provider_key === input.providerKey &&
+        row.provider_event_id === input.providerEventId &&
+        at >= Date.parse(input.snapshotAtOrAfter) &&
+        at <= Date.parse(input.snapshotAtOrBefore)
+      );
+    });
+    for (const row of rows) {
+      const key = row.idempotency_key ?? '';
+      if (!this.offers.has(key)) this.offers.set(key, row);
+    }
+    return { saved: rows.length, tooOld: 0 };
   }
 
   async stageBatch(
@@ -1949,7 +2065,7 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
           (offer) =>
             offer.provider_event_id === criteria.providerEventId &&
             offer.provider_market_key === criteria.providerMarketKey &&
-            (offer.snapshot_at ?? '') <= criteria.before &&
+            Date.parse(offer.snapshot_at ?? '') <= Date.parse(criteria.before) &&
             offer.provider_participant_id === providerParticipantId &&
             (criteria.bookmakerKey === undefined ||
               offer.bookmaker_key === criteria.bookmakerKey),
@@ -2196,16 +2312,20 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
     // a previously enriched value with null.
     const incomingMeta = input.metadata as Record<string, unknown>;
     const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-    const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+    // Keep keys the caller did not send. Other writers own other keys (the availability
+    // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+    // A key the caller does send still replaces the stored value.
+    const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
     for (const field of ['headshot_url', 'logo_url']) {
       if (mergedMeta[field] == null && existingMeta[field] != null) {
         mergedMeta[field] = existingMeta[field];
       }
     }
+    applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
 
     const record: ParticipantRow = {
       id: existing?.id ?? crypto.randomUUID(),
-      display_name: input.displayName,
+      display_name: participantDisplayName(input, existing),
       external_id: input.externalId,
       league: input.league ?? null,
       metadata: toJsonObject(mergedMeta),
@@ -2219,11 +2339,28 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
     return record;
   }
 
+  async upsertManyByExternalId(
+    inputs: ParticipantUpsertInput[],
+  ): Promise<ParticipantRow[]> {
+    const rows: ParticipantRow[] = [];
+    for (const input of inputs) {
+      rows.push(await this.upsertByExternalId(input));
+    }
+    return rows;
+  }
+
   async findByExternalId(externalId: string): Promise<ParticipantRow | null> {
     return (
       Array.from(this.participants.values()).find(
         (row) => row.external_id === externalId,
       ) ?? null
+    );
+  }
+
+  async listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]> {
+    const wanted = new Set(externalIds);
+    return Array.from(this.participants.values()).filter(
+      (row) => row.external_id !== null && wanted.has(row.external_id),
     );
   }
 
@@ -2298,6 +2435,11 @@ function resolveEventUpsertStatus(
 export class InMemoryEventRepository implements EventRepository {
   private readonly events = new Map<string, EventRow>();
 
+  // WORK-2026121554: closing recovery reads the games through this, not a method.
+  static {
+    inMemoryEventRows = (repo) => [...repo.events.values()];
+  }
+
   constructor(seed: EventRow[] = []) {
     for (const row of seed) {
       this.events.set(row.id, row);
@@ -2338,6 +2480,13 @@ export class InMemoryEventRepository implements EventRepository {
 
   async findById(eventId: string): Promise<EventRow | null> {
     return this.events.get(eventId) ?? null;
+  }
+
+  async listByIds(eventIds: readonly string[]): Promise<EventRow[]> {
+    return [...new Set(eventIds)].flatMap((eventId) => {
+      const row = this.events.get(eventId);
+      return row ? [row] : [];
+    });
   }
 
   async listUpcoming(sportId?: string, windowDays = 7): Promise<EventRow[]> {
@@ -2397,6 +2546,16 @@ export class InMemoryEventParticipantRepository implements EventParticipantRepos
 
     this.rows.set(key, row);
     return row;
+  }
+
+  async upsertMany(
+    inputs: EventParticipantUpsertInput[],
+  ): Promise<EventParticipantRow[]> {
+    const rows: EventParticipantRow[] = [];
+    for (const input of inputs) {
+      rows.push(await this.upsert(input));
+    }
+    return rows;
   }
 
   async listByEvent(eventId: string): Promise<EventParticipantRow[]> {
@@ -5401,10 +5560,65 @@ export class DatabaseGradeResultRepository implements GradeResultRepository {
     if (error || !data) {
       throw new Error(
         `Failed to insert game result: ${error?.message ?? 'unknown error'}`,
+        { cause: error },
       );
     }
 
     return data;
+  }
+
+  async insertMany(
+    inputs: GradeResultInsertInput[],
+    onRefused?: (input: GradeResultInsertInput, reason: string) => void,
+  ): Promise<GradeResultRecord[]> {
+    const alreadyStored: GradeResultRecord[] = [];
+    let unreported: unknown;
+    const INSERT_CHUNK_SIZE = 500;
+    for (let i = 0; i < inputs.length; i += INSERT_CHUNK_SIZE) {
+      const chunk = inputs.slice(i, i + INSERT_CHUNK_SIZE);
+      const { error } = await this.client.from('game_results').insert(
+        chunk.map((input) => ({
+          event_id: input.eventId,
+          participant_id: input.participantId,
+          market_key: input.marketKey,
+          actual_value: input.actualValue,
+          source: input.source,
+          sourced_at: input.sourcedAt,
+        })),
+      );
+      if (!error) {
+        continue;
+      }
+      // Class 23: one row broke a constraint, so Postgres refused the whole chunk.
+      // Insert them one at a time, so only that row is refused.
+      if (!error.code?.startsWith('23')) {
+        throw new Error(`Failed to insert game results: ${error.message}`);
+      }
+      for (const input of chunk) {
+        let record: GradeResultRecord;
+        try {
+          record = await this.insert(input);
+        } catch (refusal) {
+          const { message, cause } = refusal as Error & { cause?: { code?: string } };
+          if (!cause?.code?.startsWith('23')) {
+            throw refusal;
+          }
+          if (onRefused) {
+            onRefused(input, message);
+          } else {
+            unreported ??= refusal;
+          }
+          continue;
+        }
+        if (Date.parse(record.sourced_at) !== Date.parse(input.sourcedAt)) {
+          alreadyStored.push(record);
+        }
+      }
+    }
+    if (unreported) {
+      throw unreported;
+    }
+    return alreadyStored;
   }
 
   async findResult(
@@ -5436,17 +5650,28 @@ export class DatabaseGradeResultRepository implements GradeResultRepository {
   }
 
   async listByEvent(eventId: string): Promise<GradeResultRecord[]> {
-    const { data, error } = await this.client
-      .from('game_results')
-      .select('*')
-      .eq('event_id', eventId)
-      .order('sourced_at', { ascending: false });
+    // PostgREST returns at most 1000 rows, and a baseball game can have more results.
+    const PAGE_SIZE = 1000;
+    const rows: GradeResultRecord[] = [];
+    while (true) {
+      const { data, error } = await this.client
+        .from('game_results')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('sourced_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(rows.length, rows.length + PAGE_SIZE - 1);
 
-    if (error) {
-      throw new Error(`Failed to list game results: ${error.message}`);
+      if (error) {
+        throw new Error(`Failed to list game results: ${error.message}`);
+      }
+
+      const page = data ?? [];
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) {
+        return rows;
+      }
     }
-
-    return data ?? [];
   }
 
 }
@@ -5564,84 +5789,47 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
 
   async upsertBatch(
     offers: ProviderOfferUpsertInput[],
+    options?: ProviderOfferUpsertOptions,
   ): Promise<ProviderOfferUpsertResult> {
     if (offers.length === 0) {
       return {
         insertedCount: 0,
         updatedCount: 0,
         totalProcessed: 0,
+        historyCount: 0,
       };
     }
-
-    // Dedup pre-load scoped to this batch's snapshot_at partition(s). provider_offer_history
-    // is RANGE(snapshot_at) partitioned and its only idempotency_key index is the composite
-    // unique (snapshot_at, idempotency_key). Filtering on snapshot_at lets Postgres prune
-    // partitions and seek that index; without it the idempotency_key-only lookup scans every
-    // partition (60+/1.39M rows) and trips the 120s statement_timeout on the hot MLB odds
-    // path (UTV2-1296). Existence is keyed on the composite (snapshot_at, idempotency_key)
-    // pair, which also fixes the inserted/updated counts — a key that exists only in a prior
-    // snapshot is no longer miscounted as an update of this snapshot. The upsert below is
-    // already idempotent via onConflict: 'snapshot_at,idempotency_key', so this changes only
-    // the existence probe, not write semantics.
-    const compositeExistenceKey = (
-      snapshotAt: string,
-      idempotencyKey: string,
-    ): string => `${snapshotAt} ${idempotencyKey}`;
-    const snapshotAts = [...new Set(offers.map((offer) => offer.snapshotAt))];
-    const batchExistenceKeys = new Set(
-      offers.map((offer) =>
-        compositeExistenceKey(offer.snapshotAt, offer.idempotencyKey),
-      ),
+    const saveToHistory = options?.saveToHistory ?? (() => true);
+    const savedKeys = new Set(
+      offers.filter((offer) => saveToHistory(offer)).map((offer) => offer.idempotencyKey),
     );
-    const idempotencyKeys = [
-      ...new Set(offers.map((offer) => offer.idempotencyKey)),
-    ];
-    const existingKeys = new Set<string>();
-    for (let i = 0; i < idempotencyKeys.length; i += 100) {
-      const chunk = idempotencyKeys.slice(i, i + 100);
-      const { data: chunkRows, error: existingError } = await fromUntyped(
-        this.client,
-        'provider_offer_history',
-      )
-        .select('snapshot_at,idempotency_key')
-        .in('snapshot_at', snapshotAts)
-        .in('idempotency_key', chunk);
-      if (existingError) {
-        throw new Error(
-          `Failed to load existing provider offer history: ${existingError.message}`,
-        );
-      }
-      for (const row of (chunkRows as Array<{
-        snapshot_at: string;
-        idempotency_key: string;
-      }> | null) ?? []) {
-        const key = compositeExistenceKey(row.snapshot_at, row.idempotency_key);
-        if (batchExistenceKeys.has(key)) {
-          existingKeys.add(key);
-        }
-      }
-    }
+
     // Deduplicate by idempotency_key before upsert — includeAltLine=true can produce
     // multiple entries with the same key in one batch, which Postgres rejects.
     const deduped = [
       ...new Map(offers.map((o) => [o.idempotencyKey, o])).values(),
     ];
-    const historyRows = deduped.map((offer) =>
+    const rows = deduped.map((offer) =>
       mapProviderOfferInsertToHistoryRow(offer),
     );
-    const currentRows = buildProviderOfferCurrentRows(historyRows);
+    const currentRows = buildProviderOfferCurrentRows(rows);
+    const historyRows = rows.filter((row) => savedKeys.has(row.idempotency_key));
 
+    // WORK-2026121527: the save itself reports how many rows were new. Reading the stored
+    // keys first cost one request per 100 rows, and a full slate ran out of time.
+    let insertedCount = 0;
     const UPSERT_CHUNK_SIZE = 500;
     for (let i = 0; i < historyRows.length; i += UPSERT_CHUNK_SIZE) {
       const chunk = historyRows.slice(i, i + UPSERT_CHUNK_SIZE);
-      const { error } = await (fromUntyped(
+      const { error, count } = await (fromUntyped(
         this.client,
         'provider_offer_history',
       ).upsert(chunk, {
         onConflict: 'snapshot_at,idempotency_key',
         ignoreDuplicates: true,
+        count: 'exact',
       }) as unknown as Promise<{
-        data: unknown;
+        count: number | null;
         error: { message: string } | null;
       }>);
       if (error) {
@@ -5649,6 +5837,10 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
           `Failed to upsert provider offer history: ${error.message}`,
         );
       }
+      if (count === null) {
+        throw new Error('Provider offer history upsert returned no row count');
+      }
+      insertedCount += count;
     }
 
     for (let i = 0; i < currentRows.length; i += UPSERT_CHUNK_SIZE) {
@@ -5671,10 +5863,124 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     }
 
     return {
-      insertedCount: historyRows.length - existingKeys.size,
-      updatedCount: existingKeys.size,
-      totalProcessed: historyRows.length,
+      insertedCount,
+      updatedCount: rows.length - insertedCount,
+      totalProcessed: rows.length,
+      historyCount: historyRows.length,
     };
+  }
+
+  async getLatestMergedCycleStatus(
+    providerKey: string,
+    league: string,
+  ): Promise<ProviderCycleStatusRow | null> {
+    const { data, error } = await (fromUntyped(
+      this.client,
+      'provider_cycle_status',
+    )
+      .select('*')
+      .eq('provider_key', providerKey)
+      .eq('league', league)
+      .eq('stage_status', 'merged')
+      .order('cycle_snapshot_at', { ascending: false })
+      .limit(1)
+      .maybeSingle() as unknown as Promise<{
+      data: ProviderCycleStatusRow | null;
+      error: { message: string } | null;
+    }>);
+    if (error) {
+      throw new Error(`Failed to load the latest merged cycle: ${error.message}`);
+    }
+    return data;
+  }
+
+  async listSavedOffers(input: {
+    providerKey: string;
+    providerEventIds: string[];
+    snapshotAtOrAfter: string;
+  }): Promise<SavedOfferLine[]> {
+    const lines: SavedOfferLine[] = [];
+    for (let i = 0; i < input.providerEventIds.length; i += 100) {
+      const events = input.providerEventIds.slice(i, i + 100);
+      // PostgREST cuts every response at 1000 rows without saying so. The bound on
+      // snapshot_at prunes partitions and uses the (snapshot_at, idempotency_key) index.
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await (fromUntyped(this.client, 'provider_offer_history')
+          .select(
+            'provider_event_id, provider_market_key, provider_participant_id, bookmaker_key, line, over_odds, under_odds, idempotency_key',
+          )
+          .eq('provider_key', input.providerKey)
+          .in('provider_event_id', events)
+          .gte('snapshot_at', input.snapshotAtOrAfter)
+          .order('snapshot_at', { ascending: true })
+          .order('idempotency_key', { ascending: true })
+          .range(from, from + 999) as unknown as Promise<{
+          data: SavedOfferRow[] | null;
+          error: { message: string } | null;
+        }>);
+        if (error) {
+          throw new Error(`Failed to list saved provider offers: ${error.message}`);
+        }
+        const page = data ?? [];
+        for (const row of page) lines.push(mapHistoryRowToSavedOfferLine(row));
+        if (page.length < 1000) break;
+      }
+    }
+    return lines;
+  }
+
+  async saveSkippedOffers(
+    input: ProviderOfferEventScope & { providerKey: string },
+  ): Promise<{ saved: number; tooOld: number }> {
+    const write = async (rows: Array<Record<string, unknown>>) => {
+      const { error } = await (fromUntyped(this.client, 'provider_offer_history').upsert(rows, {
+        onConflict: 'snapshot_at,idempotency_key',
+        ignoreDuplicates: true,
+      }) as unknown as Promise<{ data: unknown; error: { message: string } | null }>);
+      return error?.message ?? null;
+    };
+    // History has one partition per UTC day, and old ones are dropped. Postgres then refuses
+    // the whole statement, so the rows are written again one day at a time.
+    const dayIsGone = (message: string) => message.includes('no partition of relation');
+    let saved = 0;
+    let tooOld = 0;
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+        .select('*')
+        .eq('provider_key', input.providerKey)
+        .eq('provider_event_id', input.providerEventId)
+        .gte('snapshot_at', input.snapshotAtOrAfter)
+        .lte('snapshot_at', input.snapshotAtOrBefore)
+        .order('identity_key', { ascending: true })
+        .range(from, from + 499) as unknown as Promise<{
+        data: Array<Record<string, unknown>> | null;
+        error: { message: string } | null;
+      }>);
+      if (error) {
+        throw new Error(`Failed to load skipped provider offers: ${error.message}`);
+      }
+      const page = data ?? [];
+      const rows = page.map(({ identity_key: _identityKey, updated_at: _updatedAt, ...row }) => row);
+      const refused = rows.length > 0 ? await write(rows) : null;
+      if (refused === null) {
+        saved += rows.length;
+      } else if (dayIsGone(refused)) {
+        const days = new Map<string, Array<Record<string, unknown>>>();
+        for (const row of rows) {
+          const day = new Date(String(row['snapshot_at'])).toISOString().slice(0, 10);
+          days.set(day, [...(days.get(day) ?? []), row]);
+        }
+        for (const dayRows of days.values()) {
+          const dayRefused = await write(dayRows);
+          if (dayRefused === null) saved += dayRows.length;
+          else if (dayIsGone(dayRefused)) tooOld += dayRows.length;
+          else throw new Error(`Failed to save skipped provider offers: ${dayRefused}`);
+        }
+      } else {
+        throw new Error(`Failed to save skipped provider offers: ${refused}`);
+      }
+      if (page.length < 500) return { saved, tooOld };
+    }
   }
 
   async stageBatch(
@@ -6725,6 +7031,90 @@ export class DatabaseDeliveryKillSwitchRepository implements DeliveryKillSwitchR
   }
 }
 
+/**
+ * WORK-2026122402 coordinator default (2026-12-24, not an owner decision): when an upsert
+ * moves a player to a different team and does not send `jersey_number`, the old number is
+ * cleared, because it belonged to the old team. Set to false to keep the old number instead.
+ */
+const CLEAR_JERSEY_ON_TEAM_CHANGE = true;
+
+function applyTransferJerseyRule(
+  mergedMeta: Record<string, unknown>,
+  incomingMeta: Record<string, unknown>,
+  existingMeta: Record<string, unknown>,
+) {
+  if (!CLEAR_JERSEY_ON_TEAM_CHANGE) return;
+  const incomingTeam = incomingMeta['team_external_id'];
+  const storedTeam = existingMeta['team_external_id'];
+  const teamChanged =
+    'team_external_id' in incomingMeta && incomingTeam != null && storedTeam != null && incomingTeam !== storedTeam;
+  if (teamChanged && !('jersey_number' in incomingMeta) && mergedMeta['jersey_number'] != null) {
+    mergedMeta['jersey_number'] = null;
+  }
+}
+
+// Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
+// service. The ingestor passes null for these — do not overwrite a previously enriched
+// value with null.
+// A placeholder name (made up by the caller because its source gave none) never
+// replaces a stored name. WORK-2026122402 v5.
+function participantDisplayName(
+  input: ParticipantUpsertInput,
+  existing: Pick<ParticipantRow, 'display_name'> | null | undefined,
+): string {
+  if (input.displayNameIsPlaceholder && existing?.display_name) return existing.display_name;
+  return input.displayName;
+}
+
+function participantUpsertRow(
+  input: ParticipantUpsertInput,
+  existing: ParticipantRow | null,
+) {
+  const incomingMeta = input.metadata as Record<string, unknown>;
+  const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
+  // Keep keys the caller did not send. Other writers own other keys (the availability
+  // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+  // A key the caller does send still replaces the stored value.
+  const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
+  for (const field of ['headshot_url', 'logo_url']) {
+    if (mergedMeta[field] == null && existingMeta[field] != null) {
+      mergedMeta[field] = existingMeta[field];
+    }
+  }
+  applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
+  return {
+    external_id: input.externalId,
+    display_name: participantDisplayName(input, existing),
+    participant_type: input.participantType,
+    sport: input.sport ?? null,
+    league: input.league ?? null,
+    metadata: toJsonObject(mergedMeta),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+type VersionedParticipant = ParticipantRow & { xmin: string };
+
+const PARTICIPANT_WRITE_ATTEMPTS = 5;
+const PARTICIPANT_WRITE_CONCURRENCY = 8;
+
+function withoutVersion({ xmin: _version, ...row }: VersionedParticipant): ParticipantRow {
+  return row;
+}
+
+function holdsParticipantValues(
+  existing: ParticipantRow,
+  row: ReturnType<typeof participantUpsertRow>,
+): boolean {
+  return (
+    existing.display_name === row.display_name &&
+    existing.participant_type === row.participant_type &&
+    existing.sport === row.sport &&
+    existing.league === row.league &&
+    isDeepStrictEqual(existing.metadata, row.metadata)
+  );
+}
+
 export class DatabaseParticipantRepository implements ParticipantRepository {
   private readonly client: UnitTalkSupabaseClient;
 
@@ -6735,42 +7125,106 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   async upsertByExternalId(
     input: ParticipantUpsertInput,
   ): Promise<ParticipantRow> {
-    // Preserve enrichment-only fields (headshot_url, logo_url) managed by the
-    // enrichment service. The ingestor passes null for these — do not overwrite
-    // a previously enriched value with null.
-    const existing = await this.findByExternalId(input.externalId);
-    const incomingMeta = input.metadata as Record<string, unknown>;
-    const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-    const mergedMeta: Record<string, unknown> = { ...incomingMeta };
-    for (const field of ['headshot_url', 'logo_url']) {
-      if (mergedMeta[field] == null && existingMeta[field] != null) {
-        mergedMeta[field] = existingMeta[field];
+    const [row] = await this.upsertManyByExternalId([input]);
+    return row!;
+  }
+
+  /**
+   * Several processes write these rows (the ingestor, the API's enrichment passes, the
+   * roster import) and each owns different `metadata` keys, but the column is saved whole.
+   * So a changed row is saved only at the version it was merged from (Postgres `xmin`),
+   * and is read and merged again if another writer got there first. A row that already
+   * holds everything sent is not written.
+   */
+  async upsertManyByExternalId(
+    inputs: ParticipantUpsertInput[],
+  ): Promise<ParticipantRow[]> {
+    const unique = new Map(inputs.map((input) => [input.externalId, input]));
+    const saved = new Map<string, ParticipantRow>();
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const pending = [...unique.values()].filter((input) => !saved.has(input.externalId));
+      if (pending.length === 0) break;
+      const stored = new Map(
+        (await this.listVersionedByExternalIds(pending.map((input) => input.externalId))).map(
+          (row) => [row.external_id, row],
+        ),
+      );
+
+      const created = pending.filter((input) => !stored.has(input.externalId));
+      if (created.length > 0) {
+        // A row another writer creates first is skipped here and merged on the next attempt.
+        const { data, error } = await this.client
+          .from('participants')
+          .upsert(
+            created.map((input) => participantUpsertRow(input, null)),
+            { onConflict: 'external_id', ignoreDuplicates: true },
+          )
+          .select();
+        if (error) {
+          throw new Error(`Failed to upsert participants: ${error.message}`);
+        }
+        for (const row of data ?? []) saved.set(row.external_id as string, row);
+      }
+
+      const changed: Array<{ existing: VersionedParticipant; row: ReturnType<typeof participantUpsertRow> }> = [];
+      for (const input of pending) {
+        const existing = stored.get(input.externalId);
+        if (!existing) continue;
+        const row = participantUpsertRow(input, existing);
+        if (holdsParticipantValues(existing, row)) {
+          saved.set(input.externalId, withoutVersion(existing));
+        } else {
+          changed.push({ existing, row });
+        }
+      }
+      for (let i = 0; i < changed.length; i += PARTICIPANT_WRITE_CONCURRENCY) {
+        const results = await Promise.all(
+          changed
+            .slice(i, i + PARTICIPANT_WRITE_CONCURRENCY)
+            .map(({ existing, row }) => this.updateAtVersion(existing, row)),
+        );
+        for (const row of results) if (row) saved.set(row.external_id as string, row);
       }
     }
-
-    const row = {
-      external_id: input.externalId,
-      display_name: input.displayName,
-      participant_type: input.participantType,
-      sport: input.sport ?? null,
-      league: input.league ?? null,
-      metadata: toJsonObject(mergedMeta),
-      updated_at: new Date().toISOString(),
-    };
-
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(row, { onConflict: 'external_id' })
-      .select()
-      .single();
-
-    if (error || !data) {
+    if (saved.size !== unique.size) {
       throw new Error(
-        `Failed to upsert participant: ${error?.message ?? 'unknown error'}`,
+        `Failed to upsert participants: ${saved.size} of ${unique.size} rows returned after ${PARTICIPANT_WRITE_ATTEMPTS} attempts, because another writer kept changing the rest`,
       );
     }
+    return [...unique.keys()].map((externalId) => saved.get(externalId)!);
+  }
 
-    return data;
+  /** Saves `values` only if the row is still the version that was read. Null means it changed. */
+  private async updateAtVersion(
+    existing: VersionedParticipant,
+    values: Partial<ReturnType<typeof participantUpsertRow>>,
+  ): Promise<ParticipantRow | null> {
+    const { data, error } = await this.client
+      .from('participants')
+      .update(values)
+      .eq('id', existing.id)
+      .eq('xmin', existing.xmin)
+      .select();
+    if (error) {
+      throw new Error(`Failed to update participant: ${error.message}`);
+    }
+    return data?.[0] ?? null;
+  }
+
+  private async listVersionedByExternalIds(externalIds: string[]): Promise<VersionedParticipant[]> {
+    const rows: VersionedParticipant[] = [];
+    // `external_id` is unique, so a chunk can never reach PostgREST's 1000-row limit.
+    for (let i = 0; i < externalIds.length; i += 100) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .in('external_id', externalIds.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load participants by external_id: ${error.message}`);
+      }
+      rows.push(...((data ?? []) as unknown as VersionedParticipant[]));
+    }
+    return rows;
   }
 
   async findByExternalId(externalId: string): Promise<ParticipantRow | null> {
@@ -6787,6 +7241,25 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     }
 
     return data;
+  }
+
+  async listByExternalIds(externalIds: string[]): Promise<ParticipantRow[]> {
+    const ids = [...new Set(externalIds)];
+    const rows: ParticipantRow[] = [];
+    // `external_id` is unique, so a chunk can never reach PostgREST's 1000-row limit.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*')
+        .in('external_id', ids.slice(i, i + 100));
+      if (error) {
+        throw new Error(
+          `Failed to load participants by external_id: ${error.message}`,
+        );
+      }
+      rows.push(...(data ?? []));
+    }
+    return rows;
   }
 
   async findById(participantId: string): Promise<ParticipantRow | null> {
@@ -6844,29 +7317,31 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     participantId: string,
     metadata: Record<string, unknown>,
   ): Promise<ParticipantRow> {
-    const existing = await this.findById(participantId);
-    if (!existing) {
-      throw new Error(`Participant not found: ${participantId}`);
-    }
-    const merged = {
-      ...((existing.metadata as Record<string, unknown>) ?? {}),
-      ...metadata,
-    };
-    const { data, error } = await this.client
-      .from('participants')
-      .update({
-        metadata: toJsonObject(merged),
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .eq('id', participantId)
+        .maybeSingle();
+      if (error) {
+        throw new Error(`Failed to load participant by id: ${error.message}`);
+      }
+      const existing = data as unknown as VersionedParticipant | null;
+      if (!existing) {
+        throw new Error(`Participant not found: ${participantId}`);
+      }
+      const updated = await this.updateAtVersion(existing, {
+        metadata: toJsonObject({
+          ...((existing.metadata as Record<string, unknown>) ?? {}),
+          ...metadata,
+        }),
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', participantId)
-      .select()
-      .single();
-    if (error || !data) {
-      throw new Error(
-        `Failed to update participant metadata: ${error?.message ?? 'unknown error'}`,
-      );
+      });
+      if (updated) return updated;
     }
-    return data;
+    throw new Error(
+      `Failed to update participant metadata: ${participantId} kept changing during ${PARTICIPANT_WRITE_ATTEMPTS} attempts`,
+    );
   }
 }
 
@@ -6953,6 +7428,26 @@ export class DatabaseEventRepository implements EventRepository {
     return data;
   }
 
+  async listByIds(eventIds: readonly string[]): Promise<EventRow[]> {
+    const ids = [...new Set(eventIds)];
+    const byId = new Map<string, EventRow>();
+    // 100 ids per request, as elsewhere in this file, so the URL stays short.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await this.client
+        .from('events')
+        .select('*')
+        .in('id', ids.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load events by id: ${error.message}`);
+      }
+      for (const row of data ?? []) byId.set(row.id, row);
+    }
+    return ids.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [row] : [];
+    });
+  }
+
   async listUpcoming(sportId?: string, windowDays = 7): Promise<EventRow[]> {
     const today = new Date();
     const start = toIsoDate(addDays(today, -windowDays));
@@ -7036,6 +7531,33 @@ export class DatabaseEventParticipantRepository implements EventParticipantRepos
     return data;
   }
 
+  async upsertMany(
+    inputs: EventParticipantUpsertInput[],
+  ): Promise<EventParticipantRow[]> {
+    if (inputs.length === 0) {
+      return [];
+    }
+    const { data, error } = await this.client
+      .from('event_participants')
+      .upsert(
+        inputs.map((input) => ({
+          event_id: input.eventId,
+          participant_id: input.participantId,
+          role: input.role,
+        })),
+        { onConflict: 'event_id,participant_id', ignoreDuplicates: false },
+      )
+      .select();
+
+    if (error || data?.length !== inputs.length) {
+      throw new Error(
+        `Failed to upsert event participant links: ${error?.message ?? `${data?.length ?? 0} of ${inputs.length} rows returned`}`,
+      );
+    }
+
+    return data;
+  }
+
   async listByEvent(eventId: string): Promise<EventParticipantRow[]> {
     const { data, error } = await this.client
       .from('event_participants')
@@ -7052,18 +7574,27 @@ export class DatabaseEventParticipantRepository implements EventParticipantRepos
   async listByParticipant(
     participantId: string,
   ): Promise<EventParticipantRow[]> {
-    const { data, error } = await this.client
-      .from('event_participants')
-      .select('*')
-      .eq('participant_id', participantId);
-
-    if (error) {
+    // Paged: one response stops at POSTGREST_MAX_ROWS without saying so, and a
+    // missing link would make a real game look as if it did not exist.
+    try {
+      return await readAllOrderedPages<EventParticipantRow>(
+        async (from, to, cursor) => {
+          let query = this.client
+            .from('event_participants')
+            .select('*')
+            .eq('participant_id', participantId)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(0, to - from);
+          if (cursor) query = applyOrderedPageCursor(query, cursor);
+          return query;
+        },
+      );
+    } catch (error) {
       throw new Error(
-        `Failed to list participant event links: ${error.message}`,
+        `Failed to list participant event links: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-
-    return data ?? [];
   }
 }
 
@@ -7125,7 +7656,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       comboStatTypesRes,
       sportsbooksRes,
       cappersRes,
-      teamsRes,
+      teams,
     ] = await Promise.all([
       this.client
         .from('sports')
@@ -7154,10 +7685,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         .eq('active', true)
         .order('sort_order'),
       this.client.from('cappers').select('*').eq('active', true),
-      this.client
-        .from('participants')
-        .select('external_id,display_name,sport')
-        .eq('participant_type', 'team'),
+      this.readAllTeams('load teams'),
     ]);
 
     if (sportsRes.error)
@@ -7180,8 +7708,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       );
     if (cappersRes.error)
       throw new Error(`Failed to load cappers: ${cappersRes.error.message}`);
-    if (teamsRes.error)
-      throw new Error(`Failed to load teams: ${teamsRes.error.message}`);
 
     const sports = (sportsRes.data ?? []).map((sport) => {
       const fallbackSport = V1_REFERENCE_DATA.sports.find(
@@ -7207,9 +7733,9 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
             ...(fallbackSport?.statTypes ?? []),
           ]),
         ),
-        teams: (teamsRes.data ?? [])
+        teams: teams
           .filter((t) => t.sport === sport.id)
-          .map((t) => t.display_name as string),
+          .map((t) => t.display_name),
       };
     });
 
@@ -7237,6 +7763,31 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     ];
 
     return { sports, sportsbooks, ticketTypes, cappers };
+  }
+
+  /**
+   * Every team row, of one sport or of all. PostgREST caps one response at max_rows,
+   * so a single read silently drops teams. Each page starts after the last id read,
+   * so a team added or removed between pages cannot shift another out of the result.
+   * Only an empty page ends it: a short one may just mean a lower cap than ours.
+   */
+  private async readAllTeams(action: string, sportId?: string) {
+    const teams: Array<{ id: string; display_name: string; external_id: string | null; sport: string | null; metadata: unknown }> = [];
+    for (;;) {
+      let query = this.client
+        .from('participants')
+        .select('id,display_name,external_id,sport,metadata')
+        .eq('participant_type', 'team');
+      if (sportId !== undefined) query = query.eq('sport', sportId);
+      const last = teams.at(-1);
+      if (last) query = query.gt('id', last.id);
+      const { data, error } = await query.order('id', { ascending: true }).range(0, TEAM_PAGE_SIZE - 1);
+      if (error) throw new Error(`Failed to ${action}: ${error.message}`);
+      const first = data?.[0];
+      if (!first) return teams;
+      if (last && first.id <= last.id) throw new Error(`Failed to ${action}: the next page did not move past team ${last.id}`);
+      teams.push(...data);
+    }
   }
 
   private fromUntyped(table: string) {
@@ -7279,26 +7830,19 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     }
 
     const eventIds = events.map((row) => row.id as string);
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id,role')
-        .in('event_id', eventIds);
-    if (eventParticipantsError) {
-      throw new Error(
-        `Failed to load matchup participants: ${eventParticipantsError.message}`,
-      );
-    }
+    // Only the two sides are shown. A game also links its players, about 90 each in the NFL.
+    const eventParticipantRows = await this.loadEventParticipantLinks(
+      eventIds,
+      'load matchup participants',
+      ['home', 'away'],
+    );
 
     const participantIds = Array.from(
-      new Set(
-        (eventParticipants ?? []).map((row) => row.participant_id as string),
-      ),
+      new Set(eventParticipantRows.map((row) => row.participant_id)),
     );
     const participantMap = await this.loadParticipantsMap(participantIds);
     const teamMap =
       await this.loadCanonicalTeamsByParticipantIds(participantIds);
-    const eventParticipantRows = eventParticipants ?? [];
 
     // Detect doubleheaders: group events by event_name to find duplicates
     const eventsByName = new Map<string, typeof events>();
@@ -7488,12 +8032,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       });
     }
 
+    // The feed's own player id, for exactly the players this event offers for selection.
+    const playerIdsByFeedId = new Map<string, string>();
+    for (const { participantId, participantType } of participants) {
+      const feedId = participantMap.get(participantId)?.external_id;
+      if (participantType === 'player' && feedId) playerIdsByFeedId.set(feedId, participantId);
+    }
+
     const startTime = extractStartsAt(event.metadata);
     const { offers, state: offersState } = await this.loadEventOffers(
       (event.external_id as string | null) ?? null,
       participants,
       event.sport_id as string,
       buildEventOfferRecentSince(startTime, event.status as string),
+      playerIdsByFeedId,
     );
 
     const leagueId =
@@ -7546,13 +8098,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     //      "milwaukee" or "mil", which is exactly the search an operator types.
     // Matching in process also keeps the operator's query out of PostgREST's filter
     // grammar entirely, so widening the match widens no injection surface.
-    const { data, error } = await this.client
-      .from('participants')
-      .select('id,display_name,external_id,metadata')
-      .eq('participant_type', 'team')
-      .eq('sport', sportId);
-
-    if (error) throw new Error(`Failed to search teams: ${error.message}`);
+    const data = await this.readAllTeams('search teams', sportId);
 
     // An EMPTY query means "what is available?", not "nothing matches".
     // `handleGetReferenceDataAvailability` (apps/api/src/handlers/reference-data.ts:32)
@@ -7756,21 +8302,12 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       }
     }
 
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id')
-        .in('event_id', eventIds);
-    if (eventParticipantsError) {
-      throw new Error(
-        `Failed to load search event participants: ${eventParticipantsError.message}`,
-      );
-    }
-
-    const playerParticipantRows = (eventParticipants ?? []).filter((row) => {
-      const matchup = matchupByEventId.get(row.event_id as string);
-      return Boolean(matchup);
-    });
+    const playerParticipantRows = (
+      await this.loadEventParticipantLinks(
+        eventIds,
+        'load search event participants',
+      )
+    ).filter((row) => matchupByEventId.has(row.event_id));
     const participantIds = Array.from(
       new Set(playerParticipantRows.map((row) => row.participant_id as string)),
     );
@@ -7883,19 +8420,54 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     return results.slice(0, limit);
   }
 
+  /**
+   * Every participant link of the given games, optionally of some roles only. Paged: one response
+   * stops at POSTGREST_MAX_ROWS without saying so, and a full NFL Sunday links more than that.
+   */
+  private async loadEventParticipantLinks(
+    eventIds: string[],
+    action: string,
+    roles?: string[],
+  ) {
+    return readByIdChunks(eventIds, async (ids) => {
+      try {
+        return await readAllOrderedPages<
+          Pick<EventParticipantRow, 'id' | 'created_at' | 'event_id' | 'participant_id' | 'role'>
+        >(async (from, to, cursor) => {
+          let query = this.client
+            .from('event_participants')
+            .select('id,created_at,event_id,participant_id,role')
+            .in('event_id', ids);
+          if (roles) query = query.in('role', roles);
+          query = query
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(0, to - from);
+          if (cursor) query = applyOrderedPageCursor(query, cursor);
+          return query;
+        });
+      } catch (error) {
+        throw new Error(
+          `Failed to ${action}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    });
+  }
+
   private async loadParticipantsMap(participantIds: string[]) {
     if (participantIds.length === 0) {
       return new Map<string, ParticipantRow>();
     }
 
-    const { data, error } = await this.client
-      .from('participants')
-      .select('*')
-      .in('id', participantIds);
-    if (error) throw new Error(`Failed to load participants: ${error.message}`);
-    return new Map(
-      (data ?? []).map((row) => [row.id as string, row as ParticipantRow]),
-    );
+    const rows = await readByIdChunks(participantIds, async (ids) => {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*')
+        .in('id', ids);
+      if (error) throw new Error(`Failed to load participants: ${error.message}`);
+      return (data ?? []) as ParticipantRow[];
+    });
+    return new Map(rows.map((row) => [row.id, row]));
   }
 
   private async loadCanonicalTeamsByParticipantIds(participantIds: string[]) {
@@ -7903,19 +8475,18 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       return new Map<string, CanonicalTeamRow>();
     }
 
-    const { data: aliasData, error: aliasError } = await this.fromUntyped(
-      'provider_entity_aliases',
-    )
-      .select('participant_id,team_id')
-      .eq('entity_kind', 'team')
-      .in('participant_id', participantIds);
-    if (aliasError) {
-      throw new Error(
-        `Failed to load canonical team aliases: ${aliasError.message}`,
-      );
-    }
-
-    const aliasRows = (aliasData ?? []) as ProviderEntityAliasRow[];
+    const aliasRows = await readByIdChunks(participantIds, async (ids) => {
+      const { data, error } = await this.fromUntyped('provider_entity_aliases')
+        .select('participant_id,team_id')
+        .eq('entity_kind', 'team')
+        .in('participant_id', ids);
+      if (error) {
+        throw new Error(
+          `Failed to load canonical team aliases: ${error.message}`,
+        );
+      }
+      return (data ?? []) as ProviderEntityAliasRow[];
+    });
     const teamIds = Array.from(
       new Set(
         aliasRows
@@ -7992,18 +8563,16 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       >();
     }
 
-    const { data: assignments, error: assignmentsError } =
-      await this.fromUntyped('player_team_assignments')
+    const assignmentRows = await readByIdChunks(playerIds, async (ids) => {
+      const { data, error } = await this.fromUntyped('player_team_assignments')
         .select('player_id,team_id,league_id,effective_until')
-        .in('player_id', playerIds)
+        .in('player_id', ids)
         .is('effective_until', null);
-    if (assignmentsError) {
-      throw new Error(
-        `Failed to load player assignments: ${assignmentsError.message}`,
-      );
-    }
-
-    const assignmentRows = (assignments ?? []) as PlayerTeamAssignmentRow[];
+      if (error) {
+        throw new Error(`Failed to load player assignments: ${error.message}`);
+      }
+      return (data ?? []) as PlayerTeamAssignmentRow[];
+    });
     const leagueIds = Array.from(
       new Set(assignmentRows.map((row) => row.league_id as string)),
     );
@@ -8042,6 +8611,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     participants: EventParticipantBrowseResult[],
     sportId: string,
     recentSince: string = buildEventOfferRecentSince(null, 'scheduled'),
+    playerIdsByFeedId: ReadonlyMap<string, string> = new Map(),
   ): Promise<{ offers: EventOfferBrowseResult[]; state: EventOffersState }> {
     if (!providerEventId) {
       return {
@@ -8110,16 +8680,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           .filter((value): value is string => Boolean(value)),
       ),
     );
-    const { data: entityAliases, error: entityAliasesError } =
-      await this.fromUntyped('provider_entity_aliases')
-        .select('provider,entity_kind,provider_entity_key,team_id,player_id')
-        .in('provider_entity_key', providerParticipantIds);
-    if (entityAliasesError) {
-      throw new Error(
-        `Failed to load entity aliases: ${entityAliasesError.message}`,
-      );
+    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
+    const entityAliasRows: ProviderEntityAliasRow[] = [];
+    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
+      const { data: entityAliases, error: entityAliasesError } =
+        await this.fromUntyped('provider_entity_aliases')
+          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
+          .in('provider_entity_key', chunk);
+      if (entityAliasesError) {
+        throw new Error(
+          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
+        );
+      }
+      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
     }
-    const entityAliasRows = (entityAliases ?? []) as ProviderEntityAliasRow[];
 
     const bookAliasKeys = Array.from(
       new Set(
@@ -8199,6 +8773,14 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         row,
       ]),
     );
+    const nonPlayerAliasKeys = new Set(
+      entityAliasRows
+        .filter((row) => row.entity_kind !== 'player')
+        .map((row) => `${row.provider}:${row.provider_entity_key}`),
+    );
+    const eventPlayerIds = new Set(
+      participants.filter((row) => row.participantType === 'player').map((row) => row.participantId),
+    );
     const bookAliasMap = new Map<string, string | null>(
       bookAliasRows.map((row) => [
         `${row.provider}:${row.provider_book_key}`,
@@ -8235,10 +8817,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       const sportsbookId =
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
+      // WORK-2026122509: most players have no alias, and the aliases production has carry only
+      // participant_id. So a price first takes the event's own player with that exact feed id,
+      // which is the id the form selects and the API validates. Feed ids are SGO's, so only an
+      // SGO price is matched, and an id that is also a team's or anything else's is not.
+      const feedPlayerId =
+        provider === 'sgo' && providerParticipantId && !nonPlayerAliasKeys.has(`${provider}:${providerParticipantId}`)
+          ? providerParticipantId
+          : null;
+      const aliasPlayerId =
+        feedPlayerId && entityAlias?.participant_id && eventPlayerIds.has(entityAlias.participant_id)
+          ? entityAlias.participant_id
+          : null;
       const participantId =
         offer.teamSideParticipantId ??
+        (feedPlayerId ? playerIdsByFeedId.get(feedPlayerId) : null) ??
         entityAlias?.player_id ??
         entityAlias?.team_id ??
+        aliasPlayerId ??
         null;
       const key = [
         sportsbookId ?? providerKey,
@@ -8366,41 +8962,63 @@ export function expandTeamSideOffers(
  */
 /** PostgREST `max_rows` ceiling (supabase/config.toml); a full page may be clipped. */
 const CURRENT_OFFER_PAGE_LIMIT = 1000;
+/** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
+const CURRENT_OFFER_MAX_PAGES = 10;
+const CURRENT_OFFER_ALIAS_CHUNK = 100;
+
+/**
+ * Every current offer of one event, a page at a time. Pages follow the primary key,
+ * so a price refreshed during the read can neither move between pages nor repeat.
+ */
+async function readCurrentEventOfferPages(
+  client: UnitTalkSupabaseClient,
+  providerEventId: string,
+  kind: 'game-level' | 'player-prop',
+): Promise<{ rows: CurrentOfferRow[]; truncated: boolean }> {
+  const rows: CurrentOfferRow[] = [];
+  let after: string | null = null;
+  for (let page = 0; ; page += 1) {
+    // Past the last page, one more key tells a full read from a cut one.
+    const pastCeiling = page === CURRENT_OFFER_MAX_PAGES;
+    let query = client
+      .from('provider_offer_current')
+      .select('*')
+      .eq('provider_event_id', providerEventId);
+    query =
+      kind === 'game-level'
+        ? query.is('provider_participant_id', null)
+        : query.not('provider_participant_id', 'is', null);
+    if (after !== null) query = query.gt('identity_key', after);
+    const { data, error } = await query
+      .order('identity_key', { ascending: true })
+      .limit(pastCeiling ? 1 : CURRENT_OFFER_PAGE_LIMIT);
+    if (error) {
+      throw new Error(`Failed to load ${kind} offers: ${error.message}`);
+    }
+    const received = data ?? [];
+    // Only an empty page is the end: a short one may just mean a server cap below our limit.
+    const last = received.at(-1);
+    if (!last) return { rows, truncated: false };
+    if (pastCeiling) return { rows, truncated: true };
+    rows.push(...received);
+    after = last.identity_key;
+  }
+}
 
 export async function fetchCurrentEventOffers(
   client: UnitTalkSupabaseClient,
   providerEventId: string,
   recentSince: string,
 ): Promise<{ rows: CurrentOfferRow[]; state: EventOffersState }> {
-  const [gameLevelResult, playerPropResult] = await Promise.all([
-    client
-      .from('provider_offer_current')
-      .select('*')
-      .eq('provider_event_id', providerEventId)
-      .is('provider_participant_id', null)
-      .order('snapshot_at', { ascending: false })
-      .limit(CURRENT_OFFER_PAGE_LIMIT),
-    client
-      .from('provider_offer_current')
-      .select('*')
-      .eq('provider_event_id', providerEventId)
-      .not('provider_participant_id', 'is', null)
-      .order('snapshot_at', { ascending: false })
-      .limit(CURRENT_OFFER_PAGE_LIMIT),
+  const [gameLevel, playerProps] = await Promise.all([
+    readCurrentEventOfferPages(client, providerEventId, 'game-level'),
+    readCurrentEventOfferPages(client, providerEventId, 'player-prop'),
   ]);
 
-  if (gameLevelResult.error) {
-    throw new Error(
-      `Failed to load game-level offers: ${gameLevelResult.error.message}`,
-    );
-  }
-  if (playerPropResult.error) {
-    throw new Error(
-      `Failed to load player-prop offers: ${playerPropResult.error.message}`,
-    );
-  }
-
-  const all = [...(gameLevelResult.data ?? []), ...(playerPropResult.data ?? [])];
+  // Pages arrive in key order; callers get the newest offers first.
+  const byNewest = (left: CurrentOfferRow, right: CurrentOfferRow) =>
+    Date.parse(right.snapshot_at) - Date.parse(left.snapshot_at);
+  const all = [...gameLevel.rows.sort(byNewest), ...playerProps.rows.sort(byNewest)];
   const newestObservedAt =
     all
       .map((row) => (typeof row.snapshot_at === 'string' ? row.snapshot_at : null))
@@ -8420,11 +9038,8 @@ export async function fetchCurrentEventOffers(
       status,
       newestObservedAt,
       freshSince: recentSince,
-      // Either query returning a full page means the PostgREST row cap may have
-      // clipped the set: the offers are a sample, not the full event.
-      truncated:
-        (gameLevelResult.data?.length ?? 0) >= CURRENT_OFFER_PAGE_LIMIT ||
-        (playerPropResult.data?.length ?? 0) >= CURRENT_OFFER_PAGE_LIMIT,
+      // Past the page ceiling the offers are a sample, not the full event.
+      truncated: gameLevel.truncated || playerProps.truncated,
     },
   };
 }
@@ -9119,6 +9734,27 @@ export function createModelOpsRepositories(client?: SupabaseClient): {
 export class InMemoryMarketUniverseRepository implements IMarketUniverseRepository {
   private readonly rows = new Map<string, MarketUniverseRow>();
 
+  /** WORK-2026121554: every row, for closing recovery. */
+  allRows(): MarketUniverseRow[] {
+    return [...this.rows.values()].map((row) => ({ ...row }));
+  }
+
+  /** WORK-2026121554: recovery's write of the closing values. Changes a row that exists; never inserts. */
+  setClosingValues(update: Pick<
+    MarketUniverseRow,
+    'provider_key' | 'provider_event_id' | 'provider_market_key' | 'provider_participant_id' | 'closing_line' | 'closing_over_odds' | 'closing_under_odds'
+  >): void {
+    const key = [update.provider_key, update.provider_event_id, update.provider_participant_id ?? '', update.provider_market_key].join(':');
+    const existing = this.rows.get(key);
+    if (!existing) return;
+    this.rows.set(key, {
+      ...existing,
+      closing_line: update.closing_line,
+      closing_over_odds: update.closing_over_odds,
+      closing_under_odds: update.closing_under_odds,
+    });
+  }
+
   private naturalKey(row: MarketUniverseUpsertInput): string {
     return [
       row.provider_key,
@@ -9147,20 +9783,6 @@ export class InMemoryMarketUniverseRepository implements IMarketUniverseReposito
           existing.opening_under_odds !== null
             ? existing.opening_under_odds
             : row.opening_under_odds;
-        // Closing immutability: do not overwrite once set
-        const closing_line =
-          existing.closing_line !== null
-            ? existing.closing_line
-            : row.closing_line;
-        const closing_over_odds =
-          existing.closing_over_odds !== null
-            ? existing.closing_over_odds
-            : row.closing_over_odds;
-        const closing_under_odds =
-          existing.closing_under_odds !== null
-            ? existing.closing_under_odds
-            : row.closing_under_odds;
-
         this.rows.set(key, {
           ...existing,
           ...row,
@@ -9170,14 +9792,18 @@ export class InMemoryMarketUniverseRepository implements IMarketUniverseReposito
           opening_line,
           opening_over_odds,
           opening_under_odds,
-          closing_line,
-          closing_over_odds,
-          closing_under_odds,
+          // WORK-2026121554: only closing recovery writes these.
+          closing_line: existing.closing_line,
+          closing_over_odds: existing.closing_over_odds,
+          closing_under_odds: existing.closing_under_odds,
         });
       } else {
         // INSERT: generate id and timestamps; all other fields come from input
         this.rows.set(key, {
           ...row,
+          closing_line: null,
+          closing_over_odds: null,
+          closing_under_odds: null,
           id: crypto.randomUUID(),
           refreshed_at: now,
           created_at: now,
@@ -9276,7 +9902,8 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
   async upsertMarketUniverse(rows: MarketUniverseUpsertInput[]): Promise<void> {
     if (rows.length === 0) return;
 
-    // Fetch existing rows for the batch to enforce opening/closing immutability.
+    // Fetch existing rows for the batch to enforce opening immutability. The closing values are
+    // neither read nor written here: only closing recovery writes them (WORK-2026121554).
     // We match on (provider_key, provider_event_id, provider_market_key) and then
     // do provider_participant_id matching in JS (COALESCE semantics).
     const providerEventIds = [...new Set(rows.map((r) => r.provider_event_id))];
@@ -9288,9 +9915,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
       opening_line: number | null;
       opening_over_odds: number | null;
       opening_under_odds: number | null;
-      closing_line: number | null;
-      closing_over_odds: number | null;
-      closing_under_odds: number | null;
     }> = [];
     const FETCH_CHUNK_SIZE = 25;
 
@@ -9299,14 +9923,14 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
       const { data, error: fetchError } = await this.client
         .from('market_universe')
         .select(
-          'provider_key,provider_event_id,provider_participant_id,provider_market_key,opening_line,opening_over_odds,opening_under_odds,closing_line,closing_over_odds,closing_under_odds',
+          'provider_key,provider_event_id,provider_participant_id,provider_market_key,opening_line,opening_over_odds,opening_under_odds',
         )
         .in('provider_event_id', chunk);
 
       if (fetchError) {
         if (/statement timeout/i.test(fetchError.message)) {
           throw new Error(
-            `market_universe fetch for immutability check timed out; refusing to continue with partial closing data (${fetchError.message})`,
+            `market_universe fetch for immutability check timed out; refusing to continue with partial opening data (${fetchError.message})`,
           );
         }
         throw new Error(
@@ -9323,9 +9947,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
           opening_line: number | null;
           opening_over_odds: number | null;
           opening_under_odds: number | null;
-          closing_line: number | null;
-          closing_over_odds: number | null;
-          closing_under_odds: number | null;
         }>),
       );
     }
@@ -9337,9 +9958,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
         opening_line: number | null;
         opening_over_odds: number | null;
         opening_under_odds: number | null;
-        closing_line: number | null;
-        closing_over_odds: number | null;
-        closing_under_odds: number | null;
       }
     >();
 
@@ -9354,9 +9972,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
         opening_line: existing.opening_line as number | null,
         opening_over_odds: existing.opening_over_odds as number | null,
         opening_under_odds: existing.opening_under_odds as number | null,
-        closing_line: existing.closing_line as number | null,
-        closing_over_odds: existing.closing_over_odds as number | null,
-        closing_under_odds: existing.closing_under_odds as number | null,
       });
     }
 
@@ -9381,17 +9996,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
         ex && ex.opening_under_odds !== null
           ? ex.opening_under_odds
           : row.opening_under_odds;
-      // Apply closing immutability: keep existing non-null values
-      const closing_line =
-        ex && ex.closing_line !== null ? ex.closing_line : row.closing_line;
-      const closing_over_odds =
-        ex && ex.closing_over_odds !== null
-          ? ex.closing_over_odds
-          : row.closing_over_odds;
-      const closing_under_odds =
-        ex && ex.closing_under_odds !== null
-          ? ex.closing_under_odds
-          : row.closing_under_odds;
 
       return {
         sport_key: row.sport_key,
@@ -9410,9 +10014,6 @@ export class DatabaseMarketUniverseRepository implements IMarketUniverseReposito
         opening_line,
         opening_over_odds,
         opening_under_odds,
-        closing_line,
-        closing_over_odds,
-        closing_under_odds,
         fair_over_prob: row.fair_over_prob,
         fair_under_prob: row.fair_under_prob,
         is_stale: row.is_stale,
@@ -9871,6 +10472,475 @@ function qaReferenceSeedingEnabled(): boolean {
   }
 }
 
+// ---------------------------------------------------------------------------
+// ClosingPriceRepository (WORK-2026121554): recovery's own reads and writes
+// ---------------------------------------------------------------------------
+
+/** `system_runs` run types for closing recovery. One row per game, and one per UTC day. */
+export const CLOSING_STARTS_RUN_TYPE = 'closing_price.starts';
+export const CLOSING_DAY_RUN_TYPE = 'closing_price.day';
+const closingStartsKey = (eventId: string) => `closing-starts:${eventId}`;
+const closingDayKey = (day: string) => `closing-day:${day}`;
+const CLOSING_PAGE = 1000;
+const CLOSING_CHUNK = 100;
+/** A current-row mark names its row by two keys, and both travel in the URL. */
+const markUrlBytes = (mark: { identityKey: string; idempotencyKey: string }) =>
+  urlListBytes(mark.identityKey) + urlListBytes(mark.idempotencyKey);
+
+function gameFromEvent(row: Pick<EventRow, 'id' | 'external_id' | 'metadata'>): ClosingPriceGame | null {
+  if (!row.external_id) return null;
+  const metadata = isRecord(row.metadata) ? row.metadata : {};
+  return { eventId: row.id, providerEventId: row.external_id, startsAt: parseStartTime(metadata['starts_at']) };
+}
+
+/** A game read with only the columns recovery needs: its start comes out of metadata in the query. */
+function gameFromStartRow(row: { id: string; external_id: string | null; starts_at: unknown }): ClosingPriceGame | null {
+  if (!row.external_id) return null;
+  return { eventId: row.id, providerEventId: row.external_id, startsAt: parseStartTime(row.starts_at) };
+}
+
+/** Only the id, the provider id and the start: not the whole metadata of every game (bytes per run). */
+const GAME_COLUMNS = 'id, external_id, starts_at:metadata->>starts_at';
+
+function addUtcDays(iso: string, days: number): string {
+  return new Date(Date.parse(iso) + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function savedStartsFromDetails(details: unknown): SavedClosingStarts | null {
+  if (!isRecord(details) || typeof details['eventId'] !== 'string') return null;
+  return {
+    eventId: details['eventId'],
+    providerEventId: typeof details['providerEventId'] === 'string' ? details['providerEventId'] : '',
+    version: typeof details['version'] === 'number' ? details['version'] : 0,
+    starts: Array.isArray(details['starts'])
+      ? (details['starts'] as unknown[]).flatMap((entry) =>
+          isRecord(entry) && typeof entry['startsAt'] === 'string' && typeof entry['lastUsedAt'] === 'string'
+            ? [{ startsAt: entry['startsAt'], lastUsedAt: entry['lastUsedAt'] }]
+            : [],
+        )
+      : [],
+    checkedStart: typeof details['checkedStart'] === 'string' ? details['checkedStart'] : null,
+    checks: typeof details['checks'] === 'number' ? details['checks'] : 0,
+    lastCheckedAt: typeof details['lastCheckedAt'] === 'string' ? details['lastCheckedAt'] : null,
+  };
+}
+
+function dayFromDetails(details: unknown): ClosingDayRecord | null {
+  if (!isRecord(details) || typeof details['day'] !== 'string') return null;
+  const count = (key: string) => (typeof details[key] === 'number' ? (details[key] as number) : 0);
+  return {
+    day: details['day'],
+    version: count('version'),
+    finished: details['finished'] === true,
+    finishedAt: typeof details['finishedAt'] === 'string' ? details['finishedAt'] : null,
+    games: count('games'),
+    closes: count('closes'),
+    gamesWithoutClose: count('gamesWithoutClose'),
+    marketsWithoutUniverseRow: count('marketsWithoutUniverseRow'),
+    changes: Array.isArray(details['changes'])
+      ? (details['changes'] as unknown[]).flatMap((entry) =>
+          isRecord(entry) && typeof entry['at'] === 'string'
+            ? [{ at: entry['at'], eventId: String(entry['eventId'] ?? ''), reason: String(entry['reason'] ?? '') }]
+            : [],
+        )
+      : [],
+  };
+}
+
+const HISTORY_COLUMNS =
+  'provider_key, provider_event_id, provider_market_key, provider_participant_id, bookmaker_key, snapshot_at, idempotency_key, is_closing, line, over_odds, under_odds';
+
+export class InMemoryClosingPriceRepository implements ClosingPriceRepository {
+  private readonly savedStarts = new Map<string, SavedClosingStarts>();
+  /** When each saved-starts row was first written, like started_at in the database. */
+  private readonly savedAt = new Map<string, string>();
+  private readonly days = new Map<string, ClosingDayRecord>();
+
+  constructor(
+    private readonly offers: InMemoryProviderOfferRepository,
+    private readonly events: InMemoryEventRepository,
+    private readonly universe: InMemoryMarketUniverseRepository,
+  ) {}
+
+  async listGamesStartingBetween(fromIso: string, toIso: string): Promise<ClosingPriceGame[]> {
+    return inMemoryEventRows(this.events)
+      .flatMap((row) => {
+        const game = gameFromEvent(row);
+        return game?.startsAt && game.startsAt >= fromIso && game.startsAt <= toIso ? [game] : [];
+      });
+  }
+
+  async findGames(eventIds: readonly string[]): Promise<ClosingPriceGame[]> {
+    const rows = await this.events.listByIds(eventIds);
+    return rows.flatMap((row) => gameFromEvent(row) ?? []);
+  }
+
+  async readHistoryWindow(providerEventId: string, fromIso: string, toIso: string): Promise<ClosingHistoryRow[]> {
+    return [...inMemoryOfferMaps(this.offers).history.values()]
+      .map((row) => ({ ...row }))
+      .filter(
+        (row) =>
+          row.provider_event_id === providerEventId &&
+          Date.parse(row.snapshot_at ?? '') >= Date.parse(fromIso) &&
+          Date.parse(row.snapshot_at ?? '') <= Date.parse(toIso),
+      )
+      .map((row) => row as ClosingHistoryRow);
+  }
+
+  async setHistoryMarks(
+    marks: ReadonlyArray<{ idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void> {
+    const { history } = inMemoryOfferMaps(this.offers);
+    for (const mark of marks) {
+      const row = history.get(mark.idempotencyKey);
+      // A copy, so a history row and the current row never share one object.
+      if (row && Date.parse(row.snapshot_at ?? '') === Date.parse(mark.snapshotAt)) {
+        history.set(mark.idempotencyKey, { ...row, is_closing: mark.isClosing });
+      }
+    }
+  }
+
+  async readCurrentRows(identityKeys: readonly string[]): Promise<ClosingPriceCurrentRow[]> {
+    return identityKeys.flatMap((identityKey) => {
+      const row = inMemoryOfferMaps(this.offers).current.get(identityKey);
+      return row
+        ? [{ identity_key: identityKey, provider_key: row.provider_key ?? '', idempotency_key: row.idempotency_key ?? '', snapshot_at: row.snapshot_at ?? '', is_closing: row.is_closing === true }]
+        : [];
+    });
+  }
+
+  async setCurrentMarks(
+    marks: ReadonlyArray<{ identityKey: string; idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void> {
+    const { current } = inMemoryOfferMaps(this.offers);
+    for (const mark of marks) {
+      const row = current.get(mark.identityKey);
+      if (
+        row &&
+        !isProviderClosingPrice(row) &&
+        row.idempotency_key === mark.idempotencyKey &&
+        Date.parse(row.snapshot_at ?? '') === Date.parse(mark.snapshotAt)
+      ) {
+        current.set(mark.identityKey, { ...row, is_closing: mark.isClosing });
+      }
+    }
+  }
+
+  async listUniverseCloses(providerEventId: string): Promise<ClosingPriceUniverseRow[]> {
+    return this.universe
+      .allRows()
+      .filter((row) => row.provider_event_id === providerEventId)
+      .map((row) => ({
+        provider_key: row.provider_key,
+        provider_event_id: row.provider_event_id,
+        provider_market_key: row.provider_market_key,
+        provider_participant_id: row.provider_participant_id,
+        closing_line: row.closing_line,
+        closing_over_odds: row.closing_over_odds,
+        closing_under_odds: row.closing_under_odds,
+      }));
+  }
+
+  async setUniverseCloses(rows: readonly ClosingPriceUniverseRow[]): Promise<void> {
+    for (const update of rows) this.universe.setClosingValues(update);
+  }
+
+  /** For tests: every saved history row, copied. */
+  historyRows(): ProviderOfferRecord[] {
+    return [...inMemoryOfferMaps(this.offers).history.values()].map((row) => ({ ...row }));
+  }
+
+  /** For tests: the current row for one market, player and book, copied. */
+  currentRow(identityKey: string): ProviderOfferRecord | null {
+    const row = inMemoryOfferMaps(this.offers).current.get(identityKey);
+    return row ? { ...row } : null;
+  }
+
+  async readSavedStarts(eventId: string): Promise<SavedClosingStarts | null> {
+    const saved = this.savedStarts.get(eventId);
+    return saved ? structuredClone(saved) : null;
+  }
+
+  async listSavedStartsSince(sinceIso: string): Promise<SavedClosingStarts[]> {
+    return [...this.savedStarts.values()]
+      .filter((saved) => Date.parse(this.savedAt.get(saved.eventId) ?? '') >= Date.parse(sinceIso))
+      .map((saved) => structuredClone(saved));
+  }
+
+  async writeSavedStarts(next: SavedClosingStarts, expectedVersion: number | null): Promise<boolean> {
+    const stored = this.savedStarts.get(next.eventId);
+    if ((stored?.version ?? null) !== expectedVersion) return false;
+    if (!stored) this.savedAt.set(next.eventId, next.starts[0]?.lastUsedAt ?? new Date().toISOString());
+    this.savedStarts.set(next.eventId, structuredClone(next));
+    return true;
+  }
+
+  async readDay(day: string): Promise<ClosingDayRecord | null> {
+    const record = this.days.get(day);
+    return record ? structuredClone(record) : null;
+  }
+
+  async writeDay(next: ClosingDayRecord, expectedVersion: number | null): Promise<boolean> {
+    const stored = this.days.get(next.day);
+    if ((stored?.version ?? null) !== expectedVersion) return false;
+    this.days.set(next.day, structuredClone(next));
+    return true;
+  }
+}
+
+export class DatabaseClosingPriceRepository implements ClosingPriceRepository {
+  private readonly client: UnitTalkSupabaseClient;
+
+  constructor(connection: DatabaseConnectionConfig) {
+    this.client = createDatabaseClientFromConnection(connection);
+  }
+
+  async listGamesStartingBetween(fromIso: string, toIso: string): Promise<ClosingPriceGame[]> {
+    // event_date is the game's local date, so read one day either side and filter on the start.
+    const games: ClosingPriceGame[] = [];
+    for (let from = 0; ; from += CLOSING_PAGE) {
+      const { data, error } = await this.client
+        .from('events')
+        .select(GAME_COLUMNS)
+        .gte('event_date', addUtcDays(fromIso, -1))
+        .lte('event_date', addUtcDays(toIso, 1))
+        .order('id', { ascending: true })
+        .range(from, from + CLOSING_PAGE - 1);
+      if (error) throw new Error(`Failed to list games for closing recovery: ${error.message}`);
+      for (const row of data ?? []) {
+        const game = gameFromStartRow(row as unknown as { id: string; external_id: string | null; starts_at: unknown });
+        if (game?.startsAt && game.startsAt >= fromIso && game.startsAt <= toIso) games.push(game);
+      }
+      if ((data ?? []).length < CLOSING_PAGE) return games;
+    }
+  }
+
+  async findGames(eventIds: readonly string[]): Promise<ClosingPriceGame[]> {
+    const games: ClosingPriceGame[] = [];
+    const ids = [...new Set(eventIds)];
+    for (const chunk of chunkForUrl(ids, urlListBytes, CLOSING_CHUNK)) {
+      const { data, error } = await this.client
+        .from('events')
+        .select(GAME_COLUMNS)
+        .in('id', chunk);
+      if (error) throw new Error(`Failed to read games for closing recovery: ${error.message}${urlChunkNote(chunk, urlListBytes)}`);
+      for (const row of data ?? []) {
+        const game = gameFromStartRow(row as unknown as { id: string; external_id: string | null; starts_at: unknown });
+        if (game) games.push(game);
+      }
+    }
+    return games;
+  }
+
+  async readHistoryWindow(providerEventId: string, fromIso: string, toIso: string): Promise<ClosingHistoryRow[]> {
+    // Bounded by snapshot_at, the partition key, so only the one or two daily partitions the
+    // window falls in are searched. It never depends on the game-and-time index on each partition.
+    const rows: ClosingHistoryRow[] = [];
+    for (let from = 0; ; from += CLOSING_PAGE) {
+      const { data, error } = await (fromUntyped(this.client, 'provider_offer_history')
+        .select(HISTORY_COLUMNS)
+        .eq('provider_event_id', providerEventId)
+        .gte('snapshot_at', fromIso)
+        .lte('snapshot_at', toIso)
+        .order('snapshot_at', { ascending: false })
+        .order('idempotency_key', { ascending: true })
+        .range(from, from + CLOSING_PAGE - 1) as unknown as Promise<{
+        data: ClosingHistoryRow[] | null;
+        error: { message: string } | null;
+      }>);
+      if (error) throw new Error(`Failed to read saved prices for closing recovery: ${error.message}`);
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < CLOSING_PAGE) return rows;
+    }
+  }
+
+  async setHistoryMarks(
+    marks: ReadonlyArray<{ idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void> {
+    // Grouped by time, the partition key, so each update reaches one partition.
+    const groups = new Map<string, { snapshotAt: string; isClosing: boolean; keys: string[] }>();
+    for (const mark of marks) {
+      const key = `${mark.snapshotAt}|${mark.isClosing}`;
+      const group = groups.get(key) ?? { snapshotAt: mark.snapshotAt, isClosing: mark.isClosing, keys: [] };
+      group.keys.push(mark.idempotencyKey);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      for (const keys of chunkForUrl(group.keys, urlListBytes, CLOSING_CHUNK)) {
+        const { error } = await (fromUntyped(this.client, 'provider_offer_history')
+          .update({ is_closing: group.isClosing })
+          .eq('snapshot_at', group.snapshotAt)
+          .in('idempotency_key', keys) as unknown as Promise<{
+          error: { message: string } | null;
+        }>);
+        if (error) throw new Error(`Failed to update closing marks: ${error.message}${urlChunkNote(keys, urlListBytes)}`);
+      }
+    }
+  }
+
+  async readCurrentRows(identityKeys: readonly string[]): Promise<ClosingPriceCurrentRow[]> {
+    const rows: ClosingPriceCurrentRow[] = [];
+    const keys = [...new Set(identityKeys)];
+    for (const chunk of chunkForUrl(keys, urlListBytes, CLOSING_CHUNK)) {
+      const { data, error } = await this.client
+        .from('provider_offer_current')
+        .select('identity_key, provider_key, idempotency_key, snapshot_at, is_closing')
+        .in('identity_key', chunk);
+      if (error) throw new Error(`Failed to read current prices for closing recovery: ${error.message}${urlChunkNote(chunk, urlListBytes)}`);
+      rows.push(...(data ?? []));
+    }
+    return rows;
+  }
+
+  async setCurrentMarks(
+    marks: ReadonlyArray<{ identityKey: string; idempotencyKey: string; snapshotAt: string; isClosing: boolean }>,
+  ): Promise<void> {
+    // Each update names the exact price row, so a newer price saved since the read is never changed.
+    const groups = new Map<string, typeof marks[number][]>();
+    for (const mark of marks) {
+      const key = `${mark.snapshotAt}|${mark.isClosing}`;
+      groups.set(key, [...(groups.get(key) ?? []), mark]);
+    }
+    for (const group of groups.values()) {
+      for (const chunk of chunkForUrl(group, markUrlBytes, CLOSING_CHUNK)) {
+        const { error } = await this.client
+          .from('provider_offer_current')
+          .update({ is_closing: chunk[0]!.isClosing })
+          .eq('snapshot_at', chunk[0]!.snapshotAt)
+          .in('identity_key', chunk.map((mark) => mark.identityKey))
+          .in('idempotency_key', chunk.map((mark) => mark.idempotencyKey))
+          .not('idempotency_key', 'like', '%:close');
+        if (error) throw new Error(`Failed to update current closing marks: ${error.message}${urlChunkNote(chunk, markUrlBytes)}`);
+      }
+    }
+  }
+
+  async listUniverseCloses(providerEventId: string): Promise<ClosingPriceUniverseRow[]> {
+    const rows: ClosingPriceUniverseRow[] = [];
+    for (let from = 0; ; from += CLOSING_PAGE) {
+      const { data, error } = await this.client
+        .from('market_universe')
+        .select(
+          'provider_key, provider_event_id, provider_market_key, provider_participant_id, closing_line, closing_over_odds, closing_under_odds',
+        )
+        .eq('provider_event_id', providerEventId)
+        .order('id', { ascending: true })
+        .range(from, from + CLOSING_PAGE - 1);
+      if (error) throw new Error(`Failed to read market_universe closes: ${error.message}`);
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < CLOSING_PAGE) return rows;
+    }
+  }
+
+  async setUniverseCloses(rows: readonly ClosingPriceUniverseRow[]): Promise<void> {
+    // An update by the natural key: it changes a row that exists and never inserts one.
+    for (let i = 0; i < rows.length; i += 10) {
+      await Promise.all(
+        rows.slice(i, i + 10).map(async (row) => {
+          let query = this.client
+            .from('market_universe')
+            .update({
+              closing_line: row.closing_line,
+              closing_over_odds: row.closing_over_odds,
+              closing_under_odds: row.closing_under_odds,
+            })
+            .eq('provider_key', row.provider_key)
+            .eq('provider_event_id', row.provider_event_id)
+            .eq('provider_market_key', row.provider_market_key);
+          query =
+            row.provider_participant_id === null
+              ? query.is('provider_participant_id', null)
+              : query.eq('provider_participant_id', row.provider_participant_id);
+          const { error } = await query;
+          if (error) throw new Error(`Failed to update market_universe closes: ${error.message}`);
+        }),
+      );
+    }
+  }
+
+  async readSavedStarts(eventId: string): Promise<SavedClosingStarts | null> {
+    const { data, error } = await this.client
+      .from('system_runs')
+      .select('details')
+      .eq('idempotency_key', closingStartsKey(eventId))
+      .maybeSingle();
+    if (error) throw new Error(`Failed to read saved starts: ${error.message}`);
+    return data ? savedStartsFromDetails(data.details) : null;
+  }
+
+  async listSavedStartsSince(sinceIso: string): Promise<SavedClosingStarts[]> {
+    const saved: SavedClosingStarts[] = [];
+    for (let from = 0; ; from += CLOSING_PAGE) {
+      const { data, error } = await this.client
+        .from('system_runs')
+        .select('details')
+        .eq('run_type', CLOSING_STARTS_RUN_TYPE)
+        .gte('started_at', sinceIso)
+        .order('id', { ascending: true })
+        .range(from, from + CLOSING_PAGE - 1);
+      if (error) throw new Error(`Failed to list saved starts: ${error.message}`);
+      for (const row of data ?? []) {
+        const entry = savedStartsFromDetails(row.details);
+        if (entry) saved.push(entry);
+      }
+      if ((data ?? []).length < CLOSING_PAGE) return saved;
+    }
+  }
+
+  async writeSavedStarts(next: SavedClosingStarts, expectedVersion: number | null): Promise<boolean> {
+    return this.writeVersioned(
+      CLOSING_STARTS_RUN_TYPE,
+      closingStartsKey(next.eventId),
+      next as unknown as Record<string, Json>,
+      expectedVersion,
+    );
+  }
+
+  async readDay(day: string): Promise<ClosingDayRecord | null> {
+    const { data, error } = await this.client
+      .from('system_runs')
+      .select('details')
+      .eq('idempotency_key', closingDayKey(day))
+      .maybeSingle();
+    if (error) throw new Error(`Failed to read closing day record: ${error.message}`);
+    return data ? dayFromDetails(data.details) : null;
+  }
+
+  async writeDay(next: ClosingDayRecord, expectedVersion: number | null): Promise<boolean> {
+    return this.writeVersioned(
+      CLOSING_DAY_RUN_TYPE,
+      closingDayKey(next.day),
+      next as unknown as Record<string, Json>,
+      expectedVersion,
+    );
+  }
+
+  /** Insert when there is no row yet, else update only while the stored version is unchanged. */
+  private async writeVersioned(
+    runType: string,
+    idempotencyKey: string,
+    details: Record<string, Json>,
+    expectedVersion: number | null,
+  ): Promise<boolean> {
+    if (expectedVersion === null) {
+      const { error } = await this.client
+        .from('system_runs')
+        .insert({ run_type: runType, status: 'succeeded', idempotency_key: idempotencyKey, details });
+      if (!error) return true;
+      if (error.code === '23505') return false;
+      throw new Error(`Failed to save ${runType}: ${error.message}`);
+    }
+    const { data, error } = await this.client
+      .from('system_runs')
+      .update({ details })
+      .eq('idempotency_key', idempotencyKey)
+      .eq('details->>version', String(expectedVersion))
+      .select('id');
+    if (error) throw new Error(`Failed to save ${runType}: ${error.message}`);
+    return (data ?? []).length === 1;
+  }
+}
+
 export function createInMemoryRepositoryBundle(): RepositoryBundle {
   const seededTeams = createSeededTeamParticipants();
   const seededPlayers = qaReferenceSeedingEnabled()
@@ -9886,6 +10956,7 @@ export function createInMemoryRepositoryBundle(): RepositoryBundle {
   const events = new InMemoryEventRepository();
   const eventParticipants = new InMemoryEventParticipantRepository();
   const picks = new InMemoryPickRepository();
+  const marketUniverse = new InMemoryMarketUniverseRepository();
   return {
     submissions: new InMemorySubmissionRepository(),
     picks,
@@ -9912,7 +10983,8 @@ export function createInMemoryRepositoryBundle(): RepositoryBundle {
     }),
     tiers: new InMemoryMemberTierRepository(),
     reviews: new InMemoryPickReviewRepository(),
-    marketUniverse: new InMemoryMarketUniverseRepository(),
+    marketUniverse,
+    closingPrices: new InMemoryClosingPriceRepository(providerOffers, events, marketUniverse),
     pickCandidates: new InMemoryPickCandidateRepository(),
     syndicateBoard: new InMemorySyndicateBoardRepository(),
     marketFamilyTrust: new InMemoryMarketFamilyTrustRepository(),
@@ -9947,6 +11019,7 @@ export function createDatabaseRepositoryBundle(
     tiers: new DatabaseMemberTierRepository(connection),
     reviews: new DatabasePickReviewRepository(connection),
     marketUniverse: new DatabaseMarketUniverseRepository(connection),
+    closingPrices: new DatabaseClosingPriceRepository(connection),
     pickCandidates: new DatabasePickCandidateRepository(connection),
     syndicateBoard: new DatabaseSyndicateBoardRepository(connection),
     marketFamilyTrust: new DatabaseMarketFamilyTrustRepository(connection),
@@ -10779,6 +11852,30 @@ function mapProviderOfferInsertToRow(offer: ProviderOfferInsert) {
     snapshot_at: offer.snapshotAt,
     idempotency_key: offer.idempotencyKey,
     bookmaker_key: offer.bookmakerKey ?? null,
+  };
+}
+
+interface SavedOfferRow {
+  provider_event_id: string;
+  provider_market_key: string;
+  provider_participant_id: string | null;
+  bookmaker_key: string | null;
+  line: number | null;
+  over_odds: number | null;
+  under_odds: number | null;
+  idempotency_key: string;
+}
+
+function mapHistoryRowToSavedOfferLine(row: SavedOfferRow): SavedOfferLine {
+  return {
+    providerEventId: row.provider_event_id,
+    providerMarketKey: row.provider_market_key,
+    providerParticipantId: row.provider_participant_id,
+    bookmakerKey: row.bookmaker_key,
+    line: row.line,
+    overOdds: row.over_odds,
+    underOdds: row.under_odds,
+    idempotencyKey: row.idempotency_key,
   };
 }
 

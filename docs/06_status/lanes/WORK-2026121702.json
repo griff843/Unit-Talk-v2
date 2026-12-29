@@ -1,0 +1,83 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121702",
+  "lane_type": "delivery-ui",
+  "executor": "codex-cli",
+  "tier": "T2",
+  "worktree_path": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121702-operations-home",
+  "branch": "codex/work-2026121702-operations-home",
+  "base_branch": "main",
+  "commit_sha": "45b17c163c6a61dd550382121bf877da86320f7b",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1967",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026121702.md",
+    "apps/command-center/e2e/recovery/overview-truth.spec.ts",
+    "apps/command-center/src/app/page.tsx",
+    "apps/command-center/src/lib/data/operations-home.ts",
+    "apps/command-center/src/lib/operations-home-model.test.ts",
+    "apps/command-center/src/lib/operations-home-model.ts",
+    "docs/06_status/proof/WORK-2026121702/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026121702/diff-summary.md",
+    "docs/06_status/proof/WORK-2026121702/evidence.json",
+    "docs/06_status/proof/WORK-2026121702/verification.md",
+    "docs/06_status/proof/WORK-2026121702/model-routing.json"
+  ],
+  "status": "done",
+  "started_at": "2026-12-17T19:29:47.967Z",
+  "heartbeat_at": "2026-12-18T01:58:24.675Z",
+  "closed_at": "2026-12-18T01:58:24.675Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026121702-operations-home.json",
+  "created_by": "codex-cli",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-18T01:58:22.422Z",
+      "verdict": "pass",
+      "merge_sha": "45b17c163c6a61dd550382121bf877da86320f7b",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "model_routing": {
+    "profile": "codex-desktop",
+    "model": "GPT-6",
+    "reasoning_effort": "unavailable",
+    "selected_by": "manual-override",
+    "policy_version": "3.0.0",
+    "override": {
+      "authorized_by": "griff843",
+      "reason": "pm-verdict/v1 APPROVED https://github.com/griff843/Unit-Talk-v2/pull/1967#issuecomment-7821039157",
+      "at": "2026-12-17T21:11:14.599Z",
+      "declared": {
+        "profile": "codex-luna-medium",
+        "model": "gpt-6-luna",
+        "reasoning_effort": "medium",
+        "selected_by": "three-brain"
+      },
+      "observation": {
+        "verification": "unverified-external-session",
+        "source": "Codex Desktop session model report",
+        "unavailable_fields": [
+          "reasoning_effort"
+        ]
+      },
+      "approval": {
+        "comment_url": "https://github.com/griff843/Unit-Talk-v2/pull/1967#issuecomment-7821039157",
+        "reviewer": "griff843",
+        "pr_number": 1967,
+        "head_sha": "98503ecdff289ced5a3462a804f06e48a054cb01"
+      }
+    }
+  },
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff/code/Unit-Talk-v2/.out/worktrees/codex__work-2026121702-operations-home",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  }
+}

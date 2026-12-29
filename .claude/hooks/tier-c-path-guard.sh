@@ -161,6 +161,10 @@ classify() {
   echo "$file_path" | "${tier_c_grep[@]}" '^\.github/workflows/proof-coverage-guard\.yml$' \
     && matched="$file_path" \
     && reason="Proof coverage guard — Tier C. Orchestrator cannot widen its own autonomy."
+
+  echo "$file_path" | "${tier_c_grep[@]}" '^\.claude/(settings\.json$|hooks/)' \
+    && matched="$file_path" \
+    && reason="Safety hooks and their settings — Tier C. A lane must list this file, and the owner approves it by name."
 }
 
 matched=""

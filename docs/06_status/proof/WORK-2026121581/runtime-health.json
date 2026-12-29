@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "issue_id": "WORK-2026121581",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "head_sha": "eda26e5e1e6fd2330121019ae8a93d2ffb25da53",
+  "scope_note": "No running service was measured. Nothing was deployed and neither staging nor production was read or changed.",
+  "measured_on": {
+    "target": "temporary database on the GitHub runner (loopback, run 49986051803), not staging or production",
+    "all_jobs": "success (Fresh install job rerun once after a runner networking fault before any test)",
+    "fresh": "37 suites, 305/305 tests",
+    "upgrade": "37 suites, 305/305 tests",
+    "scores_suite": "odds-api-scores-staging.t1-proof.test.ts 10/10: 3 s fresh, 4 s upgrade, on the temporary database"
+  },
+  "containment": {
+    "migrations_added": 0,
+    "deploy_dispatched": false,
+    "sgo_calls_made": 0,
+    "delivery_settings_changed": false,
+    "secrets_read_or_set": 0
+  },
+  "not_measured": [
+    "hosted staging",
+    "production",
+    "the scores suite's time on main against staging, recorded after the merge"
+  ]
+}

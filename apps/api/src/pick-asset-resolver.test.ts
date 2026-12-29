@@ -44,12 +44,18 @@ function repo(rows: ParticipantRow[]): SpyRepo {
     async upsertByExternalId() {
       throw new Error('not used');
     },
+    async upsertManyByExternalId() {
+      throw new Error('not used');
+    },
     async findById(id: string) {
       spy.findByIdCalls.push(id);
       return byId.get(id) ?? null;
     },
     async findByExternalId() {
       return null;
+    },
+    async listByExternalIds() {
+      return [];
     },
     async listByType() {
       spy.listByTypeCalls += 1;

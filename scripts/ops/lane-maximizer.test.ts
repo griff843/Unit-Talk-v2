@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   type CandidateLane,
@@ -1269,16 +1269,19 @@ test('20. the recommended wave, replayed candidate-by-candidate through the cano
 // that ops:lane-start's checkConcurrencyLimits() (which enforces cfg.total directly)
 // would then reject.
 
+// The changed config exists only in this process. Writing it to the real file
+// would let a test that runs at the same moment read it half-written.
 function withTempConcurrencyConfig(overrides: Partial<ConcurrencyConfig>, run: () => void): void {
-  const original = fs.readFileSync(CONFIG_FILE_PATH, 'utf8');
-  const parsed = JSON.parse(original) as ConcurrencyConfig;
-  const patched: ConcurrencyConfig = { ...parsed, ...overrides };
-  fs.writeFileSync(CONFIG_FILE_PATH, `${JSON.stringify(patched, null, 2)}\n`, 'utf8');
+  const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE_PATH, 'utf8')) as ConcurrencyConfig;
+  const patched = JSON.stringify({ ...parsed, ...overrides });
+  const realRead = fs.readFileSync;
+  const read = mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) =>
+    args[0] === CONFIG_FILE_PATH ? patched : realRead(...args));
   clearConcurrencyConfigCache();
   try {
     run();
   } finally {
-    fs.writeFileSync(CONFIG_FILE_PATH, original, 'utf8');
+    read.mock.restore();
     clearConcurrencyConfigCache();
   }
 }

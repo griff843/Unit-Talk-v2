@@ -1,6 +1,10 @@
 import type { CatalogData } from './catalog';
-import type { EventOfferBrowseResult, EventOffersState } from './api-client';
+import type { EventOffersState } from './api-client';
+export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
+import { exactPlayerStat } from './offer-market';
+import { editedQuoteFields, type OfferQuote } from './offer-quote';
 import type { BetFormValues } from './form-schema';
+import { resolveGoodDownTo } from './good-down-to';
 import type { SubmitPickPayload } from './api-client';
 import type {
   CanonicalParticipantResolution,
@@ -47,7 +51,8 @@ export interface SubmissionContext {
   canonicalMarketTypeId?: string | null;
   sportsbookId?: string | null;
   manualOverrideFields?: string[];
-  selectedOffer?: Pick<EventOfferBrowseResult, 'providerKey' | 'providerMarketKey' | 'providerParticipantId' | 'snapshotAt'> | null;
+  /** The price the ticket was filled from, as quoted. Edits to the ticket never change it. */
+  selectedOffer?: OfferQuote | null;
   distributionMode?: SmartFormDistributionMode;
   participantResolution?: SmartFormParticipantResolution;
   /**
@@ -118,36 +123,12 @@ export function buildSelectionString(values: BetFormValues): string {
   return '';
 }
 
-export function mapOfferToFormMarketType(offer: Pick<EventOfferBrowseResult, 'marketTypeId' | 'participantId' | 'providerParticipantId'>): MarketTypeId {
-  const marketTypeId = offer.marketTypeId?.toLowerCase() ?? '';
-  if (isMarketTypeId(marketTypeId)) {
-    return marketTypeId;
-  }
-  if (marketTypeId === 'moneyline') {
-    return 'moneyline';
-  }
-  if (marketTypeId.includes('spread')) {
-    return 'spread';
-  }
-  if (marketTypeId.includes('team-total') || marketTypeId.includes('team_total')) {
-    return 'team-total';
-  }
-  // Market type IDs starting with "player_" or "player." are player props regardless
-  // of whether a canonical entity alias exists (providerParticipantId may be set but
-  // participantId is null when provider_entity_aliases has no row for the player).
-  if (marketTypeId.startsWith('player_') || marketTypeId.startsWith('player.')) {
-    return 'player-prop';
-  }
-  if (offer.participantId || offer.providerParticipantId) {
-    return 'player-prop';
-  }
-  return 'total';
-}
-
 export function inferStatTypeFromMarketTypeId(
   marketTypeId: string | null | undefined,
   marketDisplayName?: string | null,
 ): string | undefined {
+  const exact = exactPlayerStat(marketTypeId);
+  if (exact) return exact;
   const marketKey = marketTypeId?.toLowerCase() ?? marketDisplayName?.toLowerCase() ?? '';
   if (
     marketKey.includes('points + assists') ||
@@ -354,8 +335,12 @@ export function buildSubmissionPayload(
     ...new Set([
       ...(context.manualOverrideFields ?? []).filter((field) => field !== 'player'),
       ...(context.playerProvenance ? ['player'] : []),
+      ...(context.selectedOffer
+        ? editedQuoteFields(context.selectedOffer, { line: values.line, odds: values.odds })
+        : []),
     ]),
   ];
+  const goodDownTo = resolveGoodDownTo(values);
   return {
     source: 'smart-form',
     submittedBy: values.capper,
@@ -402,14 +387,8 @@ export function buildSubmissionPayload(
       ...(context.playerProvenance ? { playerProvenance: context.playerProvenance } : {}),
       manualEntry: manualOverrideFields.length > 0,
       manualOverrideFields,
-      selectedOffer: context.selectedOffer
-        ? {
-            providerKey: context.selectedOffer.providerKey,
-            providerMarketKey: context.selectedOffer.providerMarketKey,
-            providerParticipantId: context.selectedOffer.providerParticipantId,
-            snapshotAt: context.selectedOffer.snapshotAt,
-          }
-        : null,
+      selectedOffer: context.selectedOffer ? { ...context.selectedOffer } : null,
+      ...(goodDownTo ? { goodDownTo } : {}),
       capperConviction: values.capperConviction,
       // UTV2-1379: explicit provenance — this confidence value is a linear
       // mapping of the capper's self-reported conviction (1-10), not a

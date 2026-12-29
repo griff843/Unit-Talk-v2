@@ -497,7 +497,7 @@ test('handleSubmitPick accepts snake_case stake_units from request bodies', asyn
         market: 'NBA assists',
         selection: 'Player Over 7.5',
         odds: -110,
-        stake_units: 1.25,
+        stake_units: 1.5,
       },
     },
     repositories,
@@ -508,7 +508,7 @@ test('handleSubmitPick accepts snake_case stake_units from request bodies', asyn
   if (!response.body.ok) return;
 
   const stored = await repositories.picks.findPickById(response.body.data.pickId);
-  assert.equal(stored?.stake_units, 1.25);
+  assert.equal(stored?.stake_units, 1.5);
 });
 
 test('handleSubmitPick rejects human request bodies that omit stakeUnits', async () => {
@@ -973,6 +973,32 @@ test('processSubmission fails closed when provider offer lookup throws', async (
   const metadata = result.pick.metadata as Record<string, unknown>;
   assert.equal(metadata.deviggingResult, undefined);
   assert.equal(result.pick.market, 'assists-all-game-ou');
+});
+
+test('a saved pick with a size the form no longer accepts still settles at its own size', async () => {
+  for (const stakeUnits of [0.5, 10]) {
+    const repositories = createInMemoryRepositoryBundle();
+    const { pick } = await processSubmission(
+      { source: 'api', market: 'NBA points', selection: 'Over 18.5', odds: 100, stakeUnits },
+      repositories,
+    );
+    await transitionPickLifecycle(repositories.picks, pick.id, 'queued', 'test');
+    await transitionPickLifecycle(repositories.picks, pick.id, 'posted', 'test', 'poster');
+    const result = await recordPickSettlement(
+      pick.id,
+      {
+        status: 'settled',
+        result: 'win',
+        source: 'operator',
+        confidence: 'confirmed',
+        evidenceRef: 'boxscore://old-size',
+        settledBy: 'operator',
+      },
+      repositories,
+    );
+    assert.equal(result.finalLifecycleState, 'settled');
+    assert.equal(result.pickRecord.stake_units, stakeUnits);
+  }
 });
 
 test('transitionPickLifecycle allows valid transitions', async () => {

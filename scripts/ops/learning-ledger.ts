@@ -29,6 +29,8 @@ import { loadEnvironment } from '@unit-talk/config';
 import {
   createServiceRoleDatabaseConnectionConfig,
   createDatabaseClientFromConnection,
+  readTrustedBeatsClosingLine,
+  readTrustedClvPercent,
 } from '@unit-talk/db';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -268,8 +270,9 @@ async function main(): Promise<void> {
 
     // CLV data lives in the settlement payload
     const payload = isRecord(latest?.payload) ? latest!.payload : {};
-    const clv_percent = readNum(payload, 'clvPercent');
-    const beats_closing_line = readBool(payload, 'beatsClosingLine');
+    // WORK-2026121563: only a CLV from a trusted close and the corrected calculation counts.
+    const clv_percent = readTrustedClvPercent(payload);
+    const beats_closing_line = readTrustedBeatsClosingLine(payload);
     const posted_odds = typeof pick.odds === 'number' ? pick.odds : readNum(payload, 'postedOdds');
     const closing_odds = readNum(payload, 'closingOdds') ?? readNum(meta, 'closingOdds');
 

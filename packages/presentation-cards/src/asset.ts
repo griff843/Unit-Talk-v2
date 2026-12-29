@@ -37,7 +37,25 @@ export interface AssetOptions {
   now?: number;
   fetchImpl?: typeof fetch;
   logo?: boolean;
+  /** Longest side of the saved copy. Default 400. */
+  maxSide?: number;
+  /** Refuse a larger picture before it is unpacked. Default 4096. */
+  maxSourceSide?: number;
+  /** Files to treat as "no photo", by the sha256 of the bytes as downloaded. */
+  refusedSha256?: readonly string[];
+  /** Count `timeoutMs` from the start of the call, so a slow saved copy is covered too. */
+  timeFromStart?: boolean;
+  /** Receives a promise that settles, and never rejects, once all work has really finished, even after the time limit. */
+  onWork?: (work: Promise<void>) => void;
 }
+const artKey = (
+  participantId: string,
+  url: string,
+  opts: AssetOptions,
+): string =>
+  sha256(
+    `${participantId}|${url}${opts.maxSide === undefined ? '' : `|${opts.maxSide}`}`,
+  );
 interface Sidecar {
   participantId: string;
   sourceUrl: string;
@@ -67,6 +85,7 @@ export async function validatedArt(
   bytes: Buffer,
   rightsPolicy: RightsPolicy,
   scope: string = ART_DEPLOYMENT_SCOPE,
+  maxSourceSide = 4096,
 ): Promise<CachedArt | null> {
   parseRightsPolicy(rightsPolicy);
   try {
@@ -80,7 +99,7 @@ export async function validatedArt(
       !meta.width ||
       !meta.height ||
       Math.min(meta.width, meta.height) < 64 ||
-      Math.max(meta.width, meta.height) > 4096
+      Math.max(meta.width, meta.height) > maxSourceSide
     )
       return null;
     await sharp(bytes).raw().toBuffer();
@@ -177,7 +196,7 @@ export async function loadCachedArt(
   parseRightsPolicy(opts?.rightsPolicy);
   return serialized(async () => {
     try {
-      const key = sha256(`${participantId}|${url}`),
+      const key = artKey(participantId, url, opts),
         now = opts.now ?? Date.now();
       const path = join(opts.cacheDir, key + '.json');
       const meta = JSON.parse(await readFile(path, 'utf8')) as Sidecar;
@@ -214,11 +233,45 @@ export async function fetchAndCacheArt(
   url: string,
   opts: AssetOptions,
 ): Promise<CachedArt | null> {
+  const started = performance.now();
+  const background: Promise<unknown>[] = [];
+  const call = fetchArt(participantId, url, opts, started, (work) =>
+    background.push(work),
+  );
+  opts?.onWork?.(
+    call
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => Promise.allSettled(background))
+      .then(() => undefined),
+  );
+  if (!opts?.timeFromStart) return call;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      call,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), opts.timeoutMs ?? 5000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchArt(
+  participantId: string,
+  url: string,
+  opts: AssetOptions,
+  started: number,
+  track: (work: Promise<unknown>) => void,
+): Promise<CachedArt | null> {
   const rightsPolicy = parseRightsPolicy(opts?.rightsPolicy),
     scope = opts.scope ?? ART_DEPLOYMENT_SCOPE;
   if (!admittedUrl(url, rightsPolicy, scope)) return null;
   const old = await loadCachedArt(participantId, url, opts);
-  const key = sha256(`${participantId}|${url}`),
+  const key = artKey(participantId, url, opts),
     now = opts.now ?? Date.now(),
     ttl = opts.ttlMs ?? 30 * 86400000;
   try {
@@ -229,109 +282,120 @@ export async function fetchAndCacheArt(
   } catch {
     /* First fetch. */
   }
+  const limit =
+    (opts.timeoutMs ?? 5000) -
+    (opts.timeFromStart ? performance.now() - started : 0);
+  if (limit <= 0) return null;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      (async () => {
-        const response = await (opts.fetchImpl ?? fetch)(url, {
-          signal: controller.signal,
-          redirect: 'error',
-        });
-        if (
-          !response.ok ||
-          !response.body ||
-          Number(response.headers.get('content-length')) > 2 * 1024 * 1024
-        )
-          return old;
-        const reader = response.body.getReader();
-        const chunks: Buffer[] = [];
-        let length = 0;
-        try {
-          while (true) {
-            const next = await reader.read();
-            if (next.done) break;
-            length += next.value.length;
-            if (length > 2 * 1024 * 1024) {
-              await reader.cancel();
-              return old;
-            }
-            chunks.push(Buffer.from(next.value));
+    const work = (async () => {
+      const response = await (opts.fetchImpl ?? fetch)(url, {
+        signal: controller.signal,
+        redirect: 'error',
+      });
+      if (
+        !response.ok ||
+        !response.body ||
+        Number(response.headers.get('content-length')) > 2 * 1024 * 1024
+      )
+        return old;
+      const reader = response.body.getReader();
+      const chunks: Buffer[] = [];
+      let length = 0;
+      try {
+        while (true) {
+          const next = await reader.read();
+          if (next.done) break;
+          length += next.value.length;
+          if (length > 2 * 1024 * 1024) {
+            await reader.cancel();
+            return old;
           }
-        } finally {
-          reader.releaseLock();
+          chunks.push(Buffer.from(next.value));
         }
-        const bytes = Buffer.concat(chunks),
-          kind = magic(bytes);
-        if (
-          !kind ||
-          response.headers.get('content-type')?.split(';')[0] !==
-            `image/${kind}`
-        )
-          return old;
-        if (
-          !(await validatedArt(participantId, url, bytes, rightsPolicy, scope))
-        )
-          return old;
-        const meta = await sharp(bytes).metadata();
-        const extension = opts.logo && meta.hasAlpha ? 'png' : 'webp';
-        const encoded = await sharp(bytes)
-          .resize({
-            width: 400,
-            height: 400,
-            fit: 'inside',
-            withoutEnlargement: true,
-          })
-          .toFormat(extension)
-          .toBuffer({ resolveWithObject: true });
-        if (controller.signal.aborted) return old;
-        return serialized(async () => {
-          await mkdir(opts.cacheDir, { recursive: true });
-          const sidecar: Sidecar = {
-            participantId,
-            sourceUrl: url,
-            fetchedAt: now,
-            accessedAt: now,
-            width: encoded.info.width,
-            height: encoded.info.height,
-            bytes: encoded.data.length,
-            sha256: sha256(encoded.data),
-            extension,
-          };
-          const dest = join(opts.cacheDir, `${key}.${extension}`);
-          await writeFile(dest + '.tmp', encoded.data);
-          await rename(dest + '.tmp', dest);
-          await writeFile(
-            join(opts.cacheDir, key + '.json'),
-            JSON.stringify(sidecar),
-          );
-          // A refresh may change alpha-logo encoding; do not leave the prior format outside LRU accounting.
-          await unlink(
-            join(
-              opts.cacheDir,
-              `${key}.${extension === 'png' ? 'webp' : 'png'}`,
-            ),
-          ).catch(() => undefined);
-          await evict(opts.cacheDir, opts.byteCap ?? 250 * 1024 * 1024);
-          try {
-            await stat(dest);
-          } catch {
-            return null;
-          }
-          return validatedArt(
-            participantId,
-            url,
-            encoded.data,
-            rightsPolicy,
-            scope,
-          );
-        });
-      })(),
+      } finally {
+        reader.releaseLock();
+      }
+      const bytes = Buffer.concat(chunks),
+        kind = magic(bytes);
+      // The host now says it has no photo, so an older saved copy is not used either.
+      if (opts.refusedSha256?.includes(sha256(bytes))) return null;
+      if (
+        !kind ||
+        response.headers.get('content-type')?.split(';')[0] !== `image/${kind}`
+      )
+        return old;
+      if (
+        !(await validatedArt(
+          participantId,
+          url,
+          bytes,
+          rightsPolicy,
+          scope,
+          opts.maxSourceSide,
+        ))
+      )
+        return old;
+      const meta = await sharp(bytes).metadata();
+      const extension = opts.logo && meta.hasAlpha ? 'png' : 'webp';
+      const encoded = await sharp(bytes)
+        .resize({
+          width: opts.maxSide ?? 400,
+          height: opts.maxSide ?? 400,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .toFormat(extension)
+        .toBuffer({ resolveWithObject: true });
+      if (controller.signal.aborted) return old;
+      return serialized(async () => {
+        await mkdir(opts.cacheDir, { recursive: true });
+        const sidecar: Sidecar = {
+          participantId,
+          sourceUrl: url,
+          fetchedAt: now,
+          accessedAt: now,
+          width: encoded.info.width,
+          height: encoded.info.height,
+          bytes: encoded.data.length,
+          sha256: sha256(encoded.data),
+          extension,
+        };
+        const dest = join(opts.cacheDir, `${key}.${extension}`);
+        await writeFile(dest + '.tmp', encoded.data);
+        await rename(dest + '.tmp', dest);
+        await writeFile(
+          join(opts.cacheDir, key + '.json'),
+          JSON.stringify(sidecar),
+        );
+        // A refresh may change alpha-logo encoding; do not leave the prior format outside LRU accounting.
+        await unlink(
+          join(opts.cacheDir, `${key}.${extension === 'png' ? 'webp' : 'png'}`),
+        ).catch(() => undefined);
+        await evict(opts.cacheDir, opts.byteCap ?? 250 * 1024 * 1024);
+        try {
+          await stat(dest);
+        } catch {
+          return null;
+        }
+        return validatedArt(
+          participantId,
+          url,
+          encoded.data,
+          rightsPolicy,
+          scope,
+        );
+      });
+    })();
+    track(work);
+    return await Promise.race([
+      work,
       new Promise<CachedArt | null>((resolve) => {
         timer = setTimeout(() => {
           controller.abort();
           resolve(old);
-        }, opts.timeoutMs ?? 5000);
+        }, limit);
       }),
     ]);
   } catch {
@@ -344,6 +408,8 @@ export async function loadLeagueLogos(
   rightsPolicy: RightsPolicy,
   scope: string = ART_DEPLOYMENT_SCOPE,
   directory = fileURLToPath(new URL('../assets/leagues/', import.meta.url)),
+  /** Load only these leagues. Default: all of them. */
+  only?: readonly string[],
 ): Promise<Record<string, CachedArt>> {
   parseRightsPolicy(rightsPolicy);
   const result: Record<string, CachedArt> = {};
@@ -352,6 +418,7 @@ export async function loadLeagueLogos(
       await readFile(join(directory, 'league-logos.json'), 'utf8'),
     ) as Record<string, { source: string; cached_sha256: string }>;
     for (const [key, entry] of Object.entries(manifest)) {
+      if (only && !only.includes(key)) continue;
       try {
         const bytes = await readFile(join(directory, key + '.png'));
         if (sha256(bytes) !== entry.cached_sha256) continue;
