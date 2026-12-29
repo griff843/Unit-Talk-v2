@@ -4,10 +4,10 @@
 # the login from business-backup-role.sql, restores it, then breaks things on purpose and expects a refusal.
 # Never touches production. Needs no credentials.
 set -euo pipefail
-REPO=$(cd "$(dirname "$0")/../.." && pwd); NAME=business-backup-drill-$$
+HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/business-scope.sh"; REPO=$(cd "$HERE/../.." && pwd); NAME=business-backup-drill-$$
 if [ "${1:-}" != --inside ]; then
   trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
-  docker run -d --name "$NAME" --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$REPO:/repo:ro" postgres:17 >/dev/null
+  docker run -d --name "$NAME" --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$REPO:/repo:ro" "$POSTGRES_IMAGE" >/dev/null
   for _ in $(seq 60); do docker exec "$NAME" pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
   docker exec -u postgres "$NAME" bash /repo/scripts/backup/business-backup-drill.sh --inside
   exit
@@ -86,7 +86,7 @@ restore "$T/good.sql.gz" || bad "restore into a separate empty database"; ok "re
 [ "$(DB=copy admin -c 'select count(*) from system_runs')" = 7 ] || bad "only referenced run history is saved"; ok "only referenced run history is saved (7 of 5,000)"
 [ "$(DB=copy admin -c 'select count(*) from raw_payloads')/$(DB=copy admin -c 'select count(*) from odds_snapshots')" = 3/3 ] || bad "a correction's price snapshots are saved"; ok "a correction's price snapshots are saved, following earlier versions"
 grep -q 'business_backup_reader.*password' "$T/good.sql" && bad "no password in the file"; ok "no password in the file"
-grep -q '^grant drill_member to authenticator;' "$T/good.sql" || bad "role memberships are saved"; ok "role memberships are saved"
+grep -q '^grant drill_member to authenticator with' "$T/good.sql" || bad "role memberships are saved"; ok "role memberships are saved"
 
 # --- It refuses ----------------------------------------------------------------------------------
 refuses "a target that already has tables" "already has tables" restore "$T/good.sql.gz"
@@ -98,6 +98,9 @@ refuses "a missing row" "rows.*public.member_tiers" altered '/\tdrill-77\t/d'
 refuses "a missing index" "index" altered '/^CREATE INDEX picks_status_idx /d'
 refuses "a missing trigger" "trigger" altered '/^CREATE TRIGGER picks_fsm_guard /d'
 refuses "a lost permission change" "relation" altered '0,/^GRANT .* ON TABLE public.picks TO service_role;/{/^GRANT .* ON TABLE public.picks TO service_role;/d}'
+refuses "a role that inherits when it should not" "role.*warehouse_retention_executor" altered '/create role warehouse_retention_executor /s/ noinherit//'
+refuses "a lost role membership" "membership.*drill_member" altered '/^grant drill_member to authenticator /d'
+refuses "lost default grants" "default grants" altered '/^ALTER DEFAULT PRIVILEGES .* TO service_role;/d'
 refuses "row security left off" "relation.*public.picks" altered '/^ALTER TABLE public.picks ENABLE ROW LEVEL SECURITY;/d'
 URL=postgresql://postgres@127.0.0.1/app refuses "an administrator login" "administrative rights" backup
 admin -c 'grant update on public.picks to business_backup_reader'; refuses "a login that can write" "can change tables" backup; admin -c 'revoke update on public.picks from business_backup_reader'

@@ -86,7 +86,7 @@ async function main() {
 
     const password = randomBytes(32).toString('hex');
     const values = {
-      BUSINESS_BACKUP_SOURCE_URL: `postgresql://business_backup_reader.${PROJECT}:${password}@${host}:5432/postgres?sslmode=require`,
+      BUSINESS_BACKUP_SOURCE_URL: `postgresql://business_backup_reader.${PROJECT}:${password}@${host}:5432/postgres?sslmode=require&connect_timeout=15&keepalives_idle=30&keepalives_interval=10&keepalives_count=3`,
       R2_ACCOUNT_ID: account, R2_BUCKET: bucket, R2_ENDPOINT: `https://${account}.r2.cloudflarestorage.com`,
       R2_ACCESS_KEY_ID: keyId, R2_SECRET_ACCESS_KEY: secret, GPG_BACKUP_KEY_ID: fingerprint,
     };
@@ -94,7 +94,8 @@ async function main() {
     run('gh', ['variable', 'set', 'BACKUP_GPG_PUBLIC_KEY', '--env', ENVIRONMENT, '--repo', REPO], { input: gpg('--armor', '--export', fingerprint) });
 
     console.log(`\n\nGitHub is ready. Two things are left:\n
-1. Save this file in your password manager, then delete it. Without it no backup can be read:
+1. Save this file in your password manager. Without it no backup can be read.
+   Delete the file only after the restore test has passed with the saved copy:
    ${keyFile}\n
 2. Run this in the Supabase SQL editor for the PRODUCTION project (it holds a one-way hash, not the password):\n
 ${roleSql(password)}`);

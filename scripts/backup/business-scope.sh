@@ -18,6 +18,12 @@ declare -A REFERENCED=(
   [raw_payloads]="id in ($_CORRECTED select o.raw_payload_id from public.odds_snapshots o join r on o.id = r.id)"
 )
 
+# Pinned for the backup and for every restore. Its version must be at least production's.
+POSTGRES_IMAGE='postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57'
+
+# Supabase's own roles. They exist in every project, so they are neither saved nor compared.
+PLATFORM_ROLES='^(pg_.*|supabase_.*|cli_login_.*|postgres|anon|authenticated|authenticator|service_role|dashboard_user|pgbouncer)$'
+
 PRODUCTION_REF='zfzdnfwdarxucxtaojxm'
 
 # Session settings that make values print the same way on every server.

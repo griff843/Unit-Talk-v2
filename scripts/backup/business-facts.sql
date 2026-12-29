@@ -1,6 +1,6 @@
 -- One line per object in the business schemas: kind, tab, name, tab, fingerprint.
 -- Run on production inside the backup's snapshot and again on the restored copy; the two must match.
--- psql variable: schemas, a comma-separated list.
+-- psql variables: schemas, a comma-separated list; platform_roles, a pattern for Supabase's own roles.
 with s as (select oid, nspname from pg_namespace where nspname = any(string_to_array(:'schemas', ',')))
 , acl as (
   select c.oid, string_agg(x.line, ' ' order by x.line) v from pg_class c join s on s.oid = c.relnamespace,
@@ -44,6 +44,18 @@ with s as (select oid, nspname from pg_namespace where nspname = any(string_to_a
   union all
   select 'schema', s.nspname, coalesce((select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)
          from pg_namespace n, aclexplode(n.nspacl) a left join pg_roles g on g.oid = a.grantee where n.oid = s.oid and g.rolname is distinct from 'pg_database_owner'), '') from s
+  union all
+  -- Login is left out: a restored role can't log in until someone sets a password.
+  select 'role', rolname::text, 'bypassrls=' || rolbypassrls || ' inherit=' || rolinherit || ' createrole=' || rolcreaterole || ' createdb=' || rolcreatedb
+         || ' super=' || rolsuper || ' replication=' || rolreplication || ' settings=' || coalesce(rolconfig::text, '') from pg_roles where rolname !~ :'platform_roles'
+  union all
+  select 'membership', g.rolname || ' to ' || m.rolname, a.admin_option || ' ' || a.inherit_option || ' ' || a.set_option
+    from pg_auth_members a join pg_roles g on g.oid = a.roleid join pg_roles m on m.oid = a.member
+    where (g.rolname !~ :'platform_roles' and m.rolname <> 'postgres') or m.rolname !~ :'platform_roles'
+  union all
+  select 'default grants', s.nspname || ' ' || d.defaclobjtype::text, (select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)
+         from aclexplode(d.defaclacl) a left join pg_roles g on g.oid = a.grantee)
+    from pg_default_acl d join s on s.oid = d.defaclnamespace where d.defaclrole = (select oid from pg_roles where rolname = 'postgres')
   union all
   select 'event trigger', e.evtname, e.evtevent || ' ' || e.evtenabled::text || ' ' || e.evtfoid::regprocedure || ' ' || coalesce(e.evttags::text, '')
     from pg_event_trigger e join pg_proc f on f.oid = e.evtfoid join s on s.oid = f.pronamespace)

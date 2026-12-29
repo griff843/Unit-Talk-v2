@@ -42,12 +42,12 @@ jobs:
           persist-credentials: false
 
       - name: Dump, restore and compare
+        timeout-minutes: 35 # a step timeout counts as a failure and alerts; a job timeout would not
         env:
           BACKUP_SOURCE_URL: ${{ secrets.BUSINESS_BACKUP_SOURCE_URL }}
-          # Pinned. Its major version must be at least production's.
-          POSTGRES_IMAGE: postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
         run: |
           [ -n "$BACKUP_SOURCE_URL" ] || { echo "::error::BUSINESS_BACKUP_SOURCE_URL is not set"; exit 1; }
+          . scripts/backup/business-scope.sh # POSTGRES_IMAGE
           mkdir -m 700 "$RUNNER_TEMP/backup"
           sudo chown 999:999 "$RUNNER_TEMP/backup"
           docker run --rm --user 999:999 --env BACKUP_SOURCE_URL \
@@ -56,6 +56,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/backup"
 
       - name: Encrypt and upload
+        timeout-minutes: 8
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
@@ -70,7 +71,7 @@ jobs:
           bash scripts/backup/r2-backup.sh "$RUNNER_TEMP/backup/out/business.sql.gz"
 
       - name: Alert on failure
-        if: ${{ failure() }}
+        if: ${{ failure() || cancelled() }}
         env:
           WEBHOOK: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

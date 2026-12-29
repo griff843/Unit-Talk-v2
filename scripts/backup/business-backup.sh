@@ -24,7 +24,7 @@ trap cleanup EXIT
 quiet() { local what=$1; shift; "$@" 2>>"$W/errors" || die "$what failed"; }
 
 # --- One snapshot for everything ---------------------------------------------------------------
-SRC=(psql -X -q -At -v ON_ERROR_STOP=1 -v "schemas=$SCHEMAS" -d "$BACKUP_SOURCE_URL")
+SRC=(psql -X -q -At -v ON_ERROR_STOP=1 -v "schemas=$SCHEMAS" -v "platform_roles=$PLATFORM_ROLES" -d "$BACKUP_SOURCE_URL")
 coproc HOLD { "${SRC[@]}" 2>>"$W/errors"; }
 HOLDER=$HOLD_PID
 echo "begin isolation level repeatable read read only; set local statement_timeout = 0; set local idle_in_transaction_session_timeout = 0; select pg_export_snapshot();" >&"${HOLD[1]}"
@@ -43,7 +43,8 @@ ask() { source_sql <<<"$1" 2>>"$W/errors" || die "a check on the source failed";
 UNKNOWN=$(ask "select string_agg(nspname, ', ') from pg_namespace where nspname !~ '$PLATFORM_SCHEMAS' and nspname <> all(string_to_array(:'schemas', ','));")
 [ -z "$UNKNOWN" ] || die "schemas this backup does not know about: $UNKNOWN. Add them to business-scope.sh"
 for t in auth.users storage.objects vault.secrets; do
-  [ "$(ask "select to_regclass('$t') is not null;")" = t ] || continue
+  present=$(ask "select to_regclass('$t') is not null;")
+  [ "$present" = t ] || continue
   [ "$(ask "select exists (select 1 from $t);")" = f ] || die "$t now holds data, which this backup does not cover"
 done
 
@@ -52,9 +53,10 @@ DUMP=(pg_dump --dbname "$BACKUP_SOURCE_URL" --snapshot "$SNAPSHOT" --no-owner)
 for s in "${BUSINESS_SCHEMAS[@]}"; do DUMP+=(--schema "$s"); done
 # Every skipped table is named exactly, so a pattern can never catch a business table.
 SKIP=()
+PUBLIC_TABLES=$(ask "select relname from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p');")
 while IFS= read -r t; do
   [[ $t =~ $SKIPPED_ROWS ]] && SKIP+=(--exclude-table-data "public.$t")
-done < <(ask "select relname from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p');")
+done <<<"$PUBLIC_TABLES"
 
 quiet "the structure dump" "${DUMP[@]}" --section pre-data > "$W/pre.sql"
 quiet "the data dump" "${DUMP[@]}" --section data "${SKIP[@]}" > "$W/data.sql"
@@ -75,12 +77,13 @@ copy_block() { # <target with columns> <query>
 } > "$W/referenced.sql"
 
 # Application roles, without passwords and unable to log in until someone sets one.
-ask "select format('do \$r\$ begin if not exists (select 1 from pg_roles where rolname = %L) then create role %I nologin%s; %s end if; end \$r\$;', rolname, rolname,
-       case when rolbypassrls then ' bypassrls' else '' end,
+ask "select format('do \$r\$ begin if not exists (select 1 from pg_roles where rolname = %L) then create role %I nologin%s%s; %s end if; end \$r\$;', rolname, rolname,
+       case when rolbypassrls then ' bypassrls' else '' end, case when rolinherit then '' else ' noinherit' end,
        coalesce((select string_agg(format('alter role %I set %I = %L;', rolname, split_part(c, '=', 1), substr(c, strpos(c, '=') + 1)), ' ') from unnest(rolconfig) c), ''))
-     from pg_roles where rolname !~ '^(pg_|supabase_|cli_login_)' and rolname not in ('postgres', 'anon', 'authenticated', 'authenticator', 'service_role', 'dashboard_user', 'pgbouncer') order by rolname;" > "$W/roles.sql"
-ask "select format('grant %I to %I;', g.rolname, m.rolname) from pg_auth_members a join pg_roles g on g.oid = a.roleid join pg_roles m on m.oid = a.member
-     where (g.rolname || ' ' || m.rolname) !~ '(^| )(pg_|supabase_|cli_login_|postgres|dashboard_user|pgbouncer)' and g.rolname not in ('anon', 'authenticated', 'authenticator', 'service_role') order by 1;" >> "$W/roles.sql"
+     from pg_roles where rolname !~ '$PLATFORM_ROLES' order by rolname;" > "$W/roles.sql"
+ask "select format('grant %I to %I with admin %s, inherit %s, set %s;', g.rolname, m.rolname, a.admin_option::text, a.inherit_option::text, a.set_option::text)
+     from pg_auth_members a join pg_roles g on g.oid = a.roleid join pg_roles m on m.oid = a.member
+     where (g.rolname !~ '$PLATFORM_ROLES' and m.rolname <> 'postgres') or (m.rolname !~ '$PLATFORM_ROLES') order by 1;" >> "$W/roles.sql"
 
 # --- What production held in this snapshot -----------------------------------------------------
 TABLES=$(ask "$TABLES_SQL")
@@ -95,13 +98,16 @@ TABLES=$(ask "$TABLES_SQL")
   cat "$W/roles.sql" "$W/pre.sql" "$W/data.sql" "$W/referenced.sql" "$W/post.sql"
   ask "select format('create event trigger %I on %s%s execute function %s;', evtname, evtevent, case when evttags is null then '' else ' when tag in (' || (select string_agg(quote_literal(x), ', ') from unnest(evttags) x) || ')' end, evtfoid::regprocedure)
        from pg_event_trigger e join pg_proc f on f.oid = e.evtfoid where f.pronamespace::regnamespace::text = any(string_to_array(:'schemas', ',')) and evtenabled = 'O';"
-  # What the restore checks itself against, and the scheduled jobs, which are recorded but never started.
+  # What the restore checks itself against, and what is recorded but not switched back on:
+  # scheduled jobs and live-update subscriptions.
   echo "create schema backup_info; revoke all on schema backup_info from public;"
   echo "create table backup_info.facts (line text);"
   echo "create table backup_info.cron_jobs (jobname text, schedule text, command text, active boolean);"
+  echo "create table backup_info.publication_tables (pubname text, schemaname text, tablename text);"
   echo "create table backup_info.taken (at timestamptz, server text);"
   echo "COPY backup_info.facts FROM stdin;"; sed 's/\\/\\\\/g; s/\t/\\t/g' "$W/facts.tsv"; echo '\.'
   copy_block "backup_info.cron_jobs" "select jobname, schedule, command, active from cron.job"
+  copy_block "backup_info.publication_tables" "select pubname, schemaname, tablename from pg_publication_tables where schemaname <> 'realtime'"
   copy_block "backup_info.taken" "select now(), current_setting('server_version')"
 } | gzip -6 > "$W/unproven.sql.gz"
 echo "commit;" >&"${HOLD[1]}"; kill "$HOLDER" 2>/dev/null || true; HOLDER=

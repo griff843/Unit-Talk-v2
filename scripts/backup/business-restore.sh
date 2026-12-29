@@ -26,7 +26,7 @@ else
   TARGET=${RESTORE_TARGET_URL:-}; [ -n "$TARGET" ] || die "RESTORE_TARGET_URL is not set"
   [[ ${TARGET,,} != *"$PRODUCTION_REF"* ]] || die "refusing to restore into production"
 fi
-DST=(psql -X -q -At -v ON_ERROR_STOP=1 -v "schemas=$SCHEMAS" -d "$TARGET")
+DST=(psql -X -q -At -v ON_ERROR_STOP=1 -v "schemas=$SCHEMAS" -v "platform_roles=$PLATFORM_ROLES" -d "$TARGET")
 [ "$("${DST[@]}" -c "select count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')" 2>/dev/null)" = 0 ] || die "the target can't be reached or already has tables"
 
 gzip -t "$FILE" || die "the file is damaged"
