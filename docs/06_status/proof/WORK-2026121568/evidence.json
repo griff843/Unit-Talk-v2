@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026121568",
+  "tier": "T3",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "pass",
+  "pr_number": 1955,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/1955",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "2cd80fee140212e3b19c97348c7e923ed9331230",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    }
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "2cd80fee140212e3b19c97348c7e923ed9331230",
+    "compared_with_main": "ed000cdd5fc0fb86a96d8590750d37ab7eb67af9",
+    "ci_doctor_workflows": {
+      "before": {
+        "cw6_pass": 65,
+        "cw6_fail": 10,
+        "all_fail": 19
+      },
+      "after": {
+        "cw6_pass": 75,
+        "cw6_fail": 0,
+        "all_fail": 9
+      }
+    },
+    "ci_doctor_artifacts": "PASS",
+    "entries": {
+      "before": 50,
+      "after": 71,
+      "new": 21,
+      "duplicates": 0,
+      "mismatches": 0
+    }
+  },
+  "source_sha256": {
+    "docs/05_operations/REQUIRED_SECRETS.md": "1abfb40d8818cc0e5c9c5df2003fc2a154d9c030a4b6560ebf608c0c82107973",
+    ".ops/work/WORK-2026121568.md": "ba624a1ed97c33f49d32b219aea15da5a1a903dfbc97e150158b93ccf9ce2ba5"
+  },
+  "generated_at": "2026-12-29T04:50:13Z",
+  "notes": [
+    "Names, purpose and scope only. No secret was read or changed.",
+    "pnpm verify was not run on the owner PC; CI runs it on the pull request head."
+  ]
+}
