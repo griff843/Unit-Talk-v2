@@ -6,7 +6,7 @@ Issue: WORK-2026122717
 Tier: T2
 result: pass
 
-Verified source 3b955fccd42d7a20b77aaf9f128d7ad5954987f2 against main 79a1e97535330486f444a554d009434a5f0d2479. [Draft PR #2064](https://github.com/griff843/Unit-Talk-v2/pull/2064). The sync with main changed nothing under apps/smart-form, so all six Smart Form files are byte-identical to 6f7982deb00d3f3becec467512d6e796f150a6f3.
+Verified source e69d89353496e32b730576a8bef7bbf08b8f1194 against main ed000cdd5fc0fb86a96d8590750d37ab7eb67af9. [PR #2064](https://github.com/griff843/Unit-Talk-v2/pull/2064). The sync with main changed nothing under apps/smart-form, so all six Smart Form files are byte-identical to 6f7982deb00d3f3becec467512d6e796f150a6f3.
 
 ## ASSERTIONS:
 
@@ -21,7 +21,7 @@ This is a likely cause of the pick reported as submitted on 2026-12-27 with no s
 
 ## EVIDENCE:
 
-On the verified source, 2026-12-28 ET:
+On the verified source, 2026-12-29 ET:
 
 ```text
 test/form-utils.test.ts            63 tests, 63 pass, 0 fail
