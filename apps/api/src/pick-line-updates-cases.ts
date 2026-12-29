@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createInMemoryRepositoryBundle, type PickRecord } from '@unit-talk/db';
+import { runPickLineUpdates } from './pick-line-updates.js';
+
+const NOW = new Date('2026-12-17T23:00:00.000Z');
+const STARTS = '2026-12-18T00:00:00.000Z';
+
+async function game(startsAt: string | null = STARTS) {
+  const base = createInMemoryRepositoryBundle();
+  // The in-memory repository has no alias table. This is the stored alias.
+  base.providerOffers.resolveProviderMarketKey = async (key) => ({ game_total_ou: 'points-all-game-ou', player_points_ou: 'points-all-game-ou' })[key] ?? null;
+  const add = (name: string, participantType: 'team' | 'player' = 'team') => base.participants.upsertByExternalId({
+    externalId: name.toUpperCase(), displayName: name, participantType, sport: 'NBA', league: 'NBA', metadata: {} });
+  const [knicks, wizards, brunson] = [await add('Knicks'), await add('Wizards'), await add('Jalen Brunson', 'player')];
+  const event = await base.events.upsertByExternalId({
+    externalId: 'nyk-was', sportId: 'NBA', eventName: 'New York Knicks vs. Washington Wizards',
+    eventDate: '2026-12-17', status: 'scheduled', metadata: startsAt ? { starts_at: startsAt } : {} });
+  for (const [team, role] of [[knicks, 'away'], [wizards, 'home'], [brunson, 'competitor']] as const)
+    await base.eventParticipants.upsert({ eventId: event.id, participantId: team.id, role });
+
+  const picks: PickRecord[] = [];
+  const sent = new Set<string>();
+  const saved = new Map<string, { title: string; text: string; expiresAt: string }>();
+  const pick = (team: typeof knicks | null, overrides: Partial<PickRecord>, delivered = true, metadata: object = {}): string => {
+    const id = `pick-${picks.length + 1}`;
+    picks.push({
+      id, submission_id: `s-${id}`, participant_id: null, player_id: null, capper_id: null, sport_id: 'NBA',
+      market_type_id: overrides.market ?? null, odds: -110, stake_units: 1, confidence: 0.7, source: 'smart-form',
+      approval_status: 'approved', promotion_status: 'qualified', promotion_target: 'best-bets', status: 'posted',
+      posted_at: '2026-12-17T20:00:00.000Z', settled_at: null, idempotency_key: null,
+      created_at: '2026-12-17T19:00:00.000Z', updated_at: '2026-12-17T20:00:00.000Z',
+      metadata: {
+        sport: 'NBA', date: '2026-12-17', eventName: 'Knicks @ Wizards', ...(team ? { teamId: team.id, team: team.display_name } : {}), player: '',
+        participantResolution: { resolution: 'canonical', eventId: null, home: { participantId: wizards.id }, away: { participantId: knicks.id }, team: team && { participantId: team.id } },
+        ...metadata,
+      },
+      ...overrides,
+    } as unknown as PickRecord);
+    if (delivered) sent.add(id);
+    return id;
+  };
+  const offers = (market: string, line: number | null, over = -110, under = -110, player: string | null = null, at = '2026-12-17T22:58:00.000Z') =>
+    base.providerOffers.upsertBatch(['pinnacle', 'draftkings', 'fanduel'].map((bookmakerKey) => ({
+      providerKey: 'sgo', providerEventId: 'nyk-was', providerMarketKey: market, providerParticipantId: player, sportKey: 'NBA',
+      line, overOdds: over, underOdds: under, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
+      snapshotAt: at, idempotencyKey: `${market}:${player}:${bookmakerKey}:${line}:${at}`, bookmakerKey })));
+  const repositories = {
+    ...base,
+    picks: { listByLifecycleStates: async (states: string[], limit: number, offset = 0) => {
+      assert.deepEqual(states, ['posted']);
+      return picks.slice(offset, offset + limit);
+    } },
+    outbox: { listByPickId: async (id: string) => [{ status: sent.has(id) ? 'sent' : 'pending' }] },
+    pickNotices: { recordUpdate: async (input: { key: string; title: string; text: string; expiresAt: string }) => {
+      if (saved.has(input.key)) return false;
+      saved.set(input.key, input);
+      return true;
+    } },
+  } as unknown as Parameters<typeof runPickLineUpdates>[0];
+  return { base, repositories, knicks, wizards, brunson, picks, pick, offers, saved, run: (now = NOW) => runPickLineUpdates(repositories, { now }) };
+}
+
+test('each side of a spread, a moneyline and a total is read from its own side', async () => {
+  const g = await game();
+  const away = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -7.5', line: -7.5 });
+  const home = g.pick(g.wizards, { market: 'spread', selection: 'Wizards +7.5', line: 7.5 });
+  const money = g.pick(g.wizards, { market: 'moneyline', selection: 'Wizards', line: null, odds: 230 });
+  const total = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: '220.50' as unknown as number });
+  // The stored spread is the home line: Wizards +4.5, so Knicks -4.5.
+  await g.offers('points-all-game-sp', 4.5);
+  await g.offers('points-all-game-ml', null, 160, -190);
+  await g.offers('points-all-game-ou', 224.5);
+  assert.deepEqual(await g.run(), { open: 4, compared: 4, saved: 4, failed: 0 });
+  assert.deepEqual([...g.saved].map(([key, value]) => [key, value.text.split('\n')[0]]), [
+    [`${away}:line:worse`, 'Now -4.5. Posted at -7.5.'],
+    [`${home}:line:better`, 'Now +4.5. Posted at +7.5.'],
+    [`${money}:line:better`, 'Now +160. Posted at +230.'],
+    [`${total}:line:better`, 'Now Over 224.5. Posted at Over 220.5.'],
+  ]);
+  assert.equal(g.saved.get(`${away}:line:worse`)!.expiresAt, '2026-12-17T23:15:00.000Z');
+  assert.equal((await g.run()).saved, 0, 'once for each direction');
+});
+
+test('a player over/under uses only that player\'s prices', async () => {
+  const g = await game();
+  const prop = (id: string) => ({ market: 'player_points_ou', selection: 'Jalen Brunson Under 28.5', line: 28.5, participant_id: id });
+  const id = g.pick(null, prop(g.brunson.id), true, { player: 'Jalen Brunson' });
+  await g.offers('points-all-game-ou', 224.5);
+  assert.equal((await g.run()).saved, 0, 'the game total is not this player\'s line');
+  await g.offers('points-all-game-ou', 26.5, -110, -110, 'JALEN BRUNSON');
+  assert.equal((await g.run()).saved, 1);
+  assert.equal(g.saved.get(`${id}:line:better`)!.text.split('\n')[0], 'Now Under 26.5. Posted at Under 28.5.');
+});
+
+test('quiet when the pick was not delivered, is Track Only, or the game has started or has no known start', async () => {
+  const g = await game();
+  g.pick(null, { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 }, false);
+  g.pick(null, { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 }, true, { distributionMode: 'track-only' });
+  await g.offers('points-all-game-ou', 224.5);
+  assert.deepEqual(await g.run(), { open: 0, compared: 0, saved: 0, failed: 0 });
+  g.pick(null, { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 });
+  assert.deepEqual(await g.run(new Date(STARTS)), { open: 1, compared: 0, saved: 0, failed: 0 });
+
+  const unknown = await game(null);
+  unknown.pick(null, { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 });
+  await unknown.offers('points-all-game-ou', 224.5);
+  assert.equal((await unknown.run()).saved, 0);
+});
+
+test('an update never outlives the start of the game', async () => {
+  const g = await game();
+  const id = g.pick(null, { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 });
+  await g.offers('points-all-game-ou', 224.5, -110, -110, null, '2026-12-17T23:54:00.000Z');
+  await g.run(new Date('2026-12-17T23:55:00.000Z'));
+  assert.equal(g.saved.get(`${id}:line:better`)!.expiresAt, STARTS);
+});
+
+test('one pick that cannot be read does not stop the others', async () => {
+  const g = await game();
+  const bad = g.pick(null, { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 });
+  const good = g.pick(null, { market: 'game_total_ou', selection: 'Under 220.5', line: 220.5 });
+  await g.offers('points-all-game-ou', 224.5);
+  const { listByPickId } = g.repositories.outbox;
+  g.repositories.outbox.listByPickId = async (id) => { if (id === bad) throw new Error('no answer'); return listByPickId(id); };
+  assert.deepEqual(await g.run(), { open: 1, compared: 1, saved: 1, failed: 1 });
+  assert.deepEqual([...g.saved.keys()], [`${good}:line:worse`]);
+});

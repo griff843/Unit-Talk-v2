@@ -768,6 +768,12 @@ export interface ProviderOfferRepository {
   findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
+  /** Every book's row for one market of one game, from the current table. The caller judges age. */
+  listCurrentMarketOffers?(criteria: {
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+  }): Promise<ProviderOfferRecord[]>;
   listAll(): Promise<ProviderOfferRecord[]>;
   /**
    * Without `scope` this reads every partition of provider_offer_history, so its

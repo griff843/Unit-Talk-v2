@@ -2008,6 +2008,19 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       );
   }
 
+  async listCurrentMarketOffers(criteria: {
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+  }): Promise<ProviderOfferRecord[]> {
+    return Array.from(this.currentOffers.values()).filter(
+      (offer) =>
+        offer.provider_event_id === criteria.providerEventId &&
+        offer.provider_market_key === criteria.providerMarketKey &&
+        (offer.provider_participant_id ?? null) === criteria.providerParticipantId,
+    );
+  }
+
   async findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null> {
@@ -6185,6 +6198,27 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       throw new Error(`Failed to list provider offers: ${error.message}`);
     }
 
+    return data ?? [];
+  }
+
+  async listCurrentMarketOffers(criteria: {
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+  }): Promise<ProviderOfferRecord[]> {
+    const query = fromUntyped(this.client, 'provider_offer_current')
+      .select('*')
+      .eq('provider_event_id', criteria.providerEventId)
+      .eq('provider_market_key', criteria.providerMarketKey)
+      .order('snapshot_at', { ascending: false })
+      .limit(200);
+    const { data, error } = await ((criteria.providerParticipantId === null
+      ? query.is('provider_participant_id', null)
+      : query.eq('provider_participant_id', criteria.providerParticipantId)) as unknown as Promise<{
+      data: ProviderOfferRecord[] | null;
+      error: { message: string } | null;
+    }>);
+    if (error) throw new Error(`Failed to list current market offers: ${error.message}`);
     return data ?? [];
   }
 

@@ -1,0 +1,78 @@
+/**
+ * WORK-2026122996: compare each open, published pick with what books offer now, and save one
+ * update when the line has moved. Saving is all this does: the worker sends it later, behind the
+ * pick-notice switches, and the database refuses a pick that was never delivered to members.
+ */
+import type { RepositoryBundle } from '@unit-talk/db';
+import { evaluatePickLine, pickLineUpdateText } from '@unit-talk/domain';
+import { resolvePickFeedPosition } from './clv-service.js';
+
+const PAGE = 200;
+/** An update not sent within this time is dropped, not posted late. */
+const EXPIRES_AFTER_MS = 15 * 60_000;
+
+type Repositories = Pick<
+  RepositoryBundle,
+  'picks' | 'outbox' | 'providerOffers' | 'participants' | 'events' | 'eventParticipants' | 'pickNotices'
+>;
+
+export interface PickLineUpdateResult {
+  open: number;
+  compared: number;
+  saved: number;
+  failed: number;
+}
+
+export async function runPickLineUpdates(
+  repositories: Repositories,
+  options: { now?: Date; logger?: Pick<Console, 'error'> } = {},
+): Promise<PickLineUpdateResult> {
+  const now = options.now ?? new Date();
+  const result: PickLineUpdateResult = { open: 0, compared: 0, saved: 0, failed: 0 };
+  const { pickNotices, providerOffers } = repositories;
+  if (!pickNotices || !providerOffers.listCurrentMarketOffers) return result;
+
+  for (let offset = 0; ; offset += PAGE) {
+    const picks = await repositories.picks.listByLifecycleStates(['posted'], PAGE, offset);
+    for (const pick of picks) {
+      if ((pick.metadata as Record<string, unknown> | null)?.['distributionMode'] === 'track-only') continue;
+      try {
+        if (!(await repositories.outbox.listByPickId(pick.id)).some((row) => row.status === 'sent')) continue;
+        result.open += 1;
+        const feed = await resolvePickFeedPosition(pick, repositories);
+        const startsAt = Date.parse(feed?.startsAt ?? '');
+        // No known start, or already started: in-play prices say nothing about a pre-game pick.
+        if (!feed || !(startsAt > now.getTime())) continue;
+        result.compared += 1;
+        const update = evaluatePickLine(
+          feed.position,
+          (await providerOffers.listCurrentMarketOffers(feed)).map((row) => ({
+            bookmakerKey: row.bookmaker_key ?? null,
+            line: row.line === null ? null : Number(row.line),
+            overOdds: row.over_odds ?? null,
+            underOdds: row.under_odds ?? null,
+            observedAt: row.snapshot_at ?? null,
+          })),
+          now,
+        );
+        if (update.state === 'none') continue;
+        const saved = await pickNotices.recordUpdate({
+          // Once for each direction, so a line that keeps moving does not keep posting.
+          key: `${pick.id}:line:${update.pickNumber}`,
+          kind: 'line',
+          pickId: pick.id,
+          ...pickLineUpdateText(pick.selection, update),
+          expiresAt: new Date(Math.min(now.getTime() + EXPIRES_AFTER_MS, startsAt)).toISOString(),
+        });
+        if (saved) result.saved += 1;
+      } catch (error) {
+        result.failed += 1;
+        options.logger?.error(JSON.stringify({
+          service: 'pick-line-updates', event: 'pick.failed', pickId: pick.id,
+          error: error instanceof Error ? error.message : String(error),
+        }));
+      }
+    }
+    if (picks.length < PAGE) return result;
+  }
+}
