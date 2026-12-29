@@ -827,6 +827,9 @@ export async function ingestLeague(
           collector: resultsPages,
           spoolDir: providerPayloadArchivePolicy.spoolDir,
           rawPayloadsRepository: repositories.rawPayloads,
+          // The same finals are fetched on every poll for 48 hours. A reply under the size limit
+          // was saved whole each time; the full reply stays in the host's files. (WORK-2026122713)
+          ...(options.historical ? {} : { maxPayloadBytes: 0 }),
         });
       } catch (error) {
         const message =

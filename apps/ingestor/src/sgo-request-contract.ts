@@ -65,9 +65,14 @@ const SGO_GAME_LINE_MARKET_KEYS: ReadonlySet<string> = new Set([
   'points-all-game-ou',
 ]);
 
-/** True when a league's live collection is limited to the three game lines. */
+/**
+ * True when a league's live collection is limited to the three game lines. NHL has its own
+ * line because college leagues are being added to the list above separately. Without the
+ * limit, a stored NHL game held about 778 current prices, and 22 of them were these lines.
+ * (WORK-2026122841)
+ */
 export function isGameLinesOnlyLeague(league: string): boolean {
-  return SGO_GAME_LINES_ONLY_LEAGUES.has(league);
+  return league === 'NHL' || SGO_GAME_LINES_ONLY_LEAGUES.has(league);
 }
 
 /**
@@ -141,7 +146,7 @@ export interface SGOOddsRequestOptions extends SGOBaseRequestOptions {
    * When set, pinnacleOnly is silently ignored to prevent empty responses.
    *
    * Leave undefined to fall back to full-league fetch (all markets), except in a
-   * league limited to game lines (SGO_GAME_LINES_ONLY_LEAGUES).
+   * league limited to game lines (isGameLinesOnlyLeague).
    */
   playerPropOddIdPatterns?: string[];
   /**

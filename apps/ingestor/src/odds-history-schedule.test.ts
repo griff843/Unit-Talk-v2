@@ -747,16 +747,16 @@ test('two leagues each keep their own schedule, also when they keep failing afte
     }
     const start = new Date(Date.now() + 40 * HOUR).toISOString();
     await runIngestorCycles({
-      repositories, leagues: ['NBA', 'NHL'], apiKey: 'test-key', maxCycles: 3, skipResults: true, sleep: async () => undefined,
+      repositories, leagues: ['NBA', 'MLB'], apiKey: 'test-key', maxCycles: 3, skipResults: true, sleep: async () => undefined,
       fetchImpl: async (url) => {
         await new Promise((done) => setTimeout(done, 5));
-        const name = String(url).includes('NHL') ? 'NHL' : 'NBA';
+        const name = String(url).includes('MLB') ? 'MLB' : 'NBA';
         return new Response(JSON.stringify(sgoReply(start, -110, false)).replaceAll('NBA', name).replaceAll('evt-1', `evt-${name}`));
       },
       logger: { warn: () => undefined, info: () => undefined },
     });
     const rows = await repositories.providerOffers.listAll();
-    for (const name of ['NBA', 'NHL']) {
+    for (const name of ['NBA', 'MLB']) {
       const times = rows.filter((row) => row.provider_event_id === `evt-${name}`).map((row) => row.snapshot_at);
       assert.equal(new Set(times).size, 1, `${name}: three polls seconds apart are one save`);
       if (fails) continue;
