@@ -25,7 +25,7 @@ Ready → Started → In Progress → In Review → Merged → Done
 |---|---|
 | `ops:preflight` | verify env/git/deps, emit preflight token |
 | `ops:lane-start <UTV2-###>` | create manifest, worktree, branch, file locks |
-| `ops:lane-close <UTV2-###>` | run truth-check, transition Linear, close manifest |
+| `ops:lane-close <UTV2-###>` | run truth-check, close manifest; tracker sync is best effort, for legacy issues only |
 | `ops:truth-check <UTV2-###>` | the done-gate |
 | `ops:lane:resume <UTV2-###>` | re-preflight and resume stranded/blocked lane |
 | `ops:lane:block <UTV2-###>` | mark blocked with reason |
@@ -50,7 +50,7 @@ pnpm ops:lane-start UTV2-### --tier T3 --branch <branch> --docs-only-fast-path -
 - [ ] `expected_proof_paths[]` set (non-empty for T1/T2)
 - [ ] No prior manifest for this issue (unless `done`)
 
-For the T3 docs-only fast path, replace this checklist with the two script validations above plus normal PR CI, branch discipline, lane authority, merge gate, tier label, and Linear auto-close. Do not create a manifest or sync file for a validated fast-path lane.
+For the T3 docs-only fast path, replace this checklist with the two script validations above plus normal PR CI, branch discipline, lane authority, merge gate, and tier label. Do not create a manifest or sync file for a validated fast-path lane.
 
 ## Lane close checklist
 

@@ -6,6 +6,7 @@ import {
   buildSubmissionPayload,
   calcPayout,
   canOfferManualPlayer,
+  describeInvalidFields,
   describeOffersState,
   easternDateIso,
   evaluateSubmissionGuards,
@@ -19,7 +20,7 @@ import {
   type PlayerSearchResolution,
 } from '../lib/form-utils.ts';
 import type { CanonicalParticipantResolution } from '@unit-talk/contracts';
-import type { BetFormValues } from '../lib/form-schema.ts';
+import { betFormSchema, type BetFormValues } from '../lib/form-schema.ts';
 import type { CatalogData } from '../lib/catalog.ts';
 
 function buildBaseValues(overrides: Partial<BetFormValues> = {}): BetFormValues {
@@ -202,6 +203,41 @@ test('inferStatTypeFromMarketTypeId resolves combo stat labels', () => {
   );
 });
 
+test('inferStatTypeFromMarketTypeId names every NBA player market SGO prices', () => {
+  // The player markets production held NBA prices for on 2026-12-26. Without a stat, a live price can't be saved.
+  const expected: Record<string, string> = {
+    player_points_ou: 'Points',
+    player_rebounds_ou: 'Rebounds',
+    player_assists_ou: 'Assists',
+    player_3pm_ou: 'Threes',
+    player_steals_ou: 'Steals',
+    player_blocks_ou: 'Blocks',
+    player_blocks_steals_ou: 'Blocks + Steals',
+    player_turnovers_ou: 'Turnovers',
+    player_pra_ou: 'Points + Rebounds + Assists',
+    player_pts_rebs_ou: 'Points + Rebounds',
+    player_pts_asts_ou: 'Points + Assists',
+    player_rebs_asts_ou: 'Rebounds + Assists',
+    player_fgm_ou: 'Field Goals Made',
+    player_fga_ou: 'Field Goals Attempted',
+    player_ftm_ou: 'Free Throws Made',
+    player_fta_ou: 'Free Throws Attempted',
+    player_2pm_ou: 'Two Pointers Made',
+    player_2pa_ou: 'Two Pointers Attempted',
+    player_3pa_ou: 'Three Pointers Attempted',
+    player_fantasy_score_ou: 'Fantasy Score',
+  };
+  for (const [marketTypeId, stat] of Object.entries(expected)) {
+    assert.equal(inferStatTypeFromMarketTypeId(marketTypeId), stat, marketTypeId);
+  }
+});
+
+test('inferStatTypeFromMarketTypeId does not name another stat for a longer market id', () => {
+  assert.equal(inferStatTypeFromMarketTypeId('player_goals_against_ou'), 'Goals Against');
+  assert.equal(inferStatTypeFromMarketTypeId('player_pp_points_ou'), 'Power Play Points');
+  assert.equal(inferStatTypeFromMarketTypeId('player_pitching_walks_ou'), 'Pitching Walks');
+});
+
 test('inferStatTypeFromMarketTypeId resolves MLB, NHL, and NFL labels', () => {
   assert.equal(
     inferStatTypeFromMarketTypeId('player_pitching_strikeouts_ou'),
@@ -337,6 +373,12 @@ test('buildSubmissionPayload records canonical browse metadata for live-offer se
       providerMarketKey: 'nba-player-pa',
       providerParticipantId: 'provider-player-1',
       snapshotAt: '2026-04-02T18:30:00.000Z',
+      sportsbookId: 'fanatics',
+      marketTypeId: 'player.points_assists',
+      participantId: 'player-1',
+      side: 'over',
+      line: 30.5,
+      odds: -115,
     },
   });
 
@@ -353,6 +395,12 @@ test('buildSubmissionPayload records canonical browse metadata for live-offer se
     providerMarketKey: 'nba-player-pa',
     providerParticipantId: 'provider-player-1',
     snapshotAt: '2026-04-02T18:30:00.000Z',
+    sportsbookId: 'fanatics',
+    marketTypeId: 'player.points_assists',
+    participantId: 'player-1',
+    side: 'over',
+    line: 30.5,
+    odds: -115,
   });
 });
 
@@ -1125,4 +1173,22 @@ test('WORK-2026110802 (Codex P2): a picked candidate maps to its own matchup sid
     manualPlayerCandidateSide({ teamId: null }, [{ participantId: null, label: 'Unresolved' }, sides[1]!]),
     null,
   );
+});
+
+test('a pick the form stops is described by the fields the capper sees, in form order', () => {
+  const invalid = betFormSchema.safeParse({
+    ...buildBaseValues(),
+    capperConviction: undefined,
+    odds: undefined,
+  });
+  assert.equal(invalid.success, false);
+  assert.equal(
+    describeInvalidFields(invalid.error!.flatten().fieldErrors),
+    'Missing or not valid: Odds, Conviction.',
+  );
+  // Every field of the form has a name to show.
+  for (const field of Object.keys(betFormSchema._def.schema.shape)) {
+    assert.match(describeInvalidFields({ [field]: true }), /^Missing or not valid: [A-Z]/u, field);
+  }
+  assert.equal(describeInvalidFields({}), 'Check the highlighted fields and submit again.');
 });

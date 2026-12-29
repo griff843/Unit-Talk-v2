@@ -100,6 +100,8 @@ const FIELD_LABELS: Record<string, string> = {
   marketType: 'Market',
   eventName: 'Matchup or event',
   odds: 'Odds',
+  goodDownToLine: 'Good down to number',
+  goodDownToOdds: 'Good down to price',
   units: 'Units',
   capperConviction: 'Conviction',
   team: 'Team',

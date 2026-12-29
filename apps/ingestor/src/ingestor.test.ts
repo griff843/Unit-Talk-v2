@@ -407,6 +407,30 @@ test('resolveActiveSgoApiKey selects the first working subscription and records 
   assert.equal(selection.probes[1]?.status, 'active');
 });
 
+test("WORK-2026122508: the feed's Clippers id becomes our catalog's id for the team and its players, and other ids stay as sent", async () => {
+  const event = createSgoApiEvent();
+  event.teams.home.teamID = 'LA_CLIPPERS_NBA';
+  event.players.JAYSON_TATUM_0_NBA.teamID = 'LA_CLIPPERS_NBA';
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-03-26T20:00:00.000Z',
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ data: [event] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+  });
+
+  const resolved = result.events[0];
+  assert.ok(resolved);
+  assert.equal(resolved.teams.home?.teamId, 'LOS_ANGELES_CLIPPERS_NBA');
+  assert.equal(resolved.teams.away?.teamId, 'NEW_YORK_KNICKS_NBA');
+  const teamOf = (playerId: string) => resolved.players.find((player) => player.playerId === playerId)?.teamId;
+  assert.equal(teamOf('JAYSON_TATUM_0_NBA'), 'LOS_ANGELES_CLIPPERS_NBA');
+  assert.equal(teamOf('JALEN_BRUNSON_1_NBA'), 'NEW_YORK_KNICKS_NBA');
+});
+
 test('fetchAndPairSGOProps includes recently started live games by default', async () => {
   let capturedUrl: URL | null = null;
 
@@ -3364,6 +3388,53 @@ test('ingestLeague extracts scored markets from finalized event odds', async () 
     'grade result for player_points_ou should exist (canonical ID, not SGO key)',
   );
   assert.equal(pointsRow.actual_value, 28);
+});
+
+test('WORK-2026122713: a live results reply is saved as a summary and still stores its scores', async () => {
+  const finalGame = {
+    eventID: 'evt-final',
+    leagueID: 'NBA',
+    teams: {
+      home: { teamID: 'NEW_YORK_KNICKS_NBA', names: { long: 'New York Knicks' } },
+      away: { teamID: 'BOSTON_CELTICS_NBA', names: { long: 'Boston Celtics' } },
+    },
+    status: {
+      startsAt: '2026-03-24T23:30:00.000Z',
+      started: true,
+      completed: true,
+      finalized: true,
+      oddsAvailable: false,
+    },
+    odds: {
+      'points-all-game-ou-over': { scoringSupported: true, score: 215, odds: -110 },
+    },
+  };
+  const collect = async (historical: boolean) => {
+    const repositories = await createBundleWithFeedTeams();
+    const saved: unknown[] = [];
+    const insert = repositories.rawPayloads.insert.bind(repositories.rawPayloads);
+    repositories.rawPayloads.insert = async (row) => {
+      if (row.kind === 'results') saved.push(row.payload);
+      return insert(row);
+    };
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-25T12:00:00.000Z',
+      historical,
+      fetchImpl: async () => Response.json({ data: [finalGame] }),
+    });
+    const event = await repositories.events.findByExternalId('evt-final');
+    return { saved, scores: event ? await repositories.gradeResults.listByEvent(event.id) : [] };
+  };
+
+  const live = await collect(false);
+  assert.deepEqual(
+    live.saved.map((payload) => (payload as { reason?: string }).reason),
+    ['payload_too_large'],
+  );
+  assert.ok(live.scores.some((row) => row.market_key === 'game_total_ou' && row.actual_value === 215));
+
+  const backfill = await collect(true);
+  assert.deepEqual(backfill.saved, [[{ data: [finalGame] }]]);
 });
 
 test('results-resolver canonical alias maps include expanded player props and game lines', () => {

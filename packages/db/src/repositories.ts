@@ -867,11 +867,20 @@ export interface ParticipantUpsertInput {
   sport?: string | null | undefined;
   league?: string | null | undefined;
   metadata: Record<string, unknown>;
+  /**
+   * True when the caller made `displayName` up (for example from a provider id) because
+   * its source gave no name. A stored name is then kept; a new participant still gets it.
+   */
+  displayNameIsPlaceholder?: boolean | undefined;
 }
 
 export interface ParticipantRepository {
   upsertByExternalId(input: ParticipantUpsertInput): Promise<ParticipantRow>;
-  /** Same rules as `upsertByExternalId`, saved together: all of them or none. */
+  /**
+   * Same rules as `upsertByExternalId`, for many at once. Not all-or-none: new rows are saved in
+   * one request and changed rows one request each, so a failure can leave some of them saved.
+   * It then throws, and calling it again with the same inputs is safe.
+   */
   upsertManyByExternalId(inputs: ParticipantUpsertInput[]): Promise<ParticipantRow[]>;
   findById(participantId: string): Promise<ParticipantRow | null>;
   findByExternalId(externalId: string): Promise<ParticipantRow | null>;

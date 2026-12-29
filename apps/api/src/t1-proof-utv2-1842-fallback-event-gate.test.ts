@@ -1693,3 +1693,175 @@ after(async () => {
   );
   assert.equal(leakedEvents.length, 0, `${leakedEvents.length} UTV2-1856 fixture event(s) leaked`);
 });
+
+test(
+  'WORK-2026122410 live DB: team search and the catalog find a team stored past the first page of rows',
+  { skip: skipReason },
+  async () => {
+    // A sport of this run's own, so no other proof sees these teams while they exist.
+    const sport = `WORK2410-${RUN_ID}`;
+    const scope = `participants?participant_type=eq.team&sport=eq.${sport}`;
+    const teamCount = 1050; // more than PostgREST's 1,000-row cap
+    const target = {
+      // Stored last and with the highest id, so it is past the first page in either order.
+      id: `ffffffff-ffff-4fff-bfff-${randomUUID().slice(-12)}`,
+      external_id: `work2410-${RUN_ID}-late`,
+      display_name: `Late Club ${RUN_ID}`,
+    };
+    const teams = [
+      ...Array.from({ length: teamCount - 1 }, (_, i) => ({
+        id: randomUUID(),
+        external_id: `work2410-${RUN_ID}-${i}`,
+        display_name: `Filler ${i}`,
+      })),
+      target,
+    ].map((team) => ({ ...team, participant_type: 'team', sport, league: sport, metadata: {} }));
+    // The catalog lists only known sports, so its own target is one NBA team, read after the teams above.
+    const catalogTarget = {
+      id: `ffffffff-ffff-4fff-bfff-${randomUUID().slice(-12)}`,
+      external_id: `work2410-${RUN_ID}-catalog`,
+      display_name: `Catalog Club ${RUN_ID}`,
+      participant_type: 'team',
+      sport: 'NBA',
+      league: 'NBA',
+      metadata: {},
+    };
+    teams.push(catalogTarget);
+    const catalogScope = `participants?id=eq.${catalogTarget.id}`;
+
+    try {
+      for (let from = 0; from < teams.length; from += 526) {
+        const inserted = await fetch(`${supabaseUrl}/rest/v1/participants`, {
+          method: 'POST',
+          headers: { ...authHeaders(), Prefer: 'return=minimal' },
+          body: JSON.stringify(teams.slice(from, from + 526)),
+        });
+        assert.ok(inserted.ok, `team insert failed: ${await inserted.text()}`);
+      }
+
+      // Control: without paging this database really does cut the list short.
+      const onePage = await restQuery<{ id: string }>(`${scope}&select=id&order=id.asc`);
+      assert.ok(onePage.length < teamCount, 'one read returned every team, so nothing below would prove paging');
+      assert.ok(!onePage.some((row) => row.id === target.id), 'the target must be past the first page');
+
+      const found = await repositories.referenceData.searchTeams(sport, target.display_name, 25);
+      assert.deepEqual(found.map((team) => team.participantId), [target.id]);
+
+      const firstPage = await restQuery<{ id: string }>('participants?participant_type=eq.team&select=id&order=id.asc');
+      assert.ok(!firstPage.some((row) => row.id === catalogTarget.id), 'the catalog target must be past the first page');
+      const { sports } = await repositories.referenceData.getCatalog();
+      assert.ok(sports.find((entry) => entry.id === 'NBA')?.teams.includes(catalogTarget.display_name));
+    } finally {
+      for (const fixture of [scope, catalogScope]) {
+        const removed = await fetch(`${supabaseUrl}/rest/v1/${fixture}`, {
+          method: 'DELETE',
+          headers: { ...authHeaders(), Prefer: 'return=minimal' },
+        });
+        assert.ok(removed.ok, `team cleanup failed: ${await removed.text()}`);
+      }
+    }
+    assert.equal((await restQuery<{ id: string }>(`${catalogScope}&select=id`)).length, 0, 'the catalog fixture team leaked');
+    assert.equal((await restQuery<{ id: string }>(`${scope}&select=id&limit=1`)).length, 0, 'fixture teams leaked');
+  },
+);
+
+test(
+  'WORK-2026122716 live DB: a day of NFL games linking hundreds of players lists, searches and opens',
+  { skip: skipReason, timeout: 120_000 },
+  async () => {
+    // On 2026-12-27 nine NFL games linked 827 participants, and reading them in one URL was refused.
+    const day = '2099-12-27'; // no real game, and no other proof, uses this day
+    const prefix = `work2716-${RUN_ID}`;
+    const people = `participants?external_id=like.${prefix}-*`;
+    const games = `events?external_id=like.${prefix}-*`;
+    const gameCount = 13;
+    const playersPerGame = 90;
+    const insert = async (table: string, rows: object[]) => {
+      for (let from = 0; from < rows.length; from += 500) {
+        const inserted = await fetch(`${supabaseUrl}/rest/v1/${table}`, {
+          method: 'POST',
+          headers: { ...authHeaders(), Prefer: 'return=minimal' },
+          body: JSON.stringify(rows.slice(from, from + 500)),
+        });
+        assert.ok(inserted.ok, `${table} insert failed: ${await inserted.text()}`);
+      }
+    };
+    const participants: Array<Record<string, unknown>> = [];
+    const events: Array<Record<string, unknown>> = [];
+    const links: Array<Record<string, unknown>> = [];
+    for (let game = 0; game < gameCount; game += 1) {
+      const eventId = randomUUID();
+      const add = (role: string, name: string, metadata: object) => {
+        const id = randomUUID();
+        participants.push({
+          id,
+          external_id: `${prefix}-${game}-${name}`,
+          participant_type: role === 'competitor' ? 'player' : 'team',
+          sport: 'NFL',
+          league: 'NFL',
+          display_name: `${name} ${game} ${RUN_ID}`,
+          metadata,
+        });
+        links.push({ event_id: eventId, participant_id: id, role });
+      };
+      events.push({
+        id: eventId,
+        external_id: `${prefix}-${game}`,
+        event_name: `Away ${game} ${RUN_ID} @ Home ${game} ${RUN_ID}`,
+        event_date: day,
+        sport_id: 'NFL',
+        status: 'scheduled',
+        metadata: {},
+      });
+      for (let player = 0; player < playersPerGame; player += 1) {
+        add('competitor', `Player${player}`, { team_external_id: `${prefix}-${game}-Home` });
+      }
+      add('away', 'Away', {});
+      add('home', 'Home', {});
+    }
+
+    try {
+      await insert('participants', participants);
+      await insert('events', events);
+      await insert('event_participants', links);
+
+      // Control: this database really does refuse every id in one URL.
+      const ids = participants.map((row) => row.id).join(',');
+      const oneUrl = await fetch(`${supabaseUrl}/rest/v1/participants?select=id&id=in.(${ids})`, {
+        headers: authHeaders(),
+      });
+      await oneUrl.text();
+      assert.equal(oneUrl.ok, false, 'one URL held every id, so nothing below would prove the split');
+
+      const mine = (await repositories.referenceData.listMatchups('NFL', day)).filter((matchup) =>
+        events.some((event) => event.id === matchup.eventId),
+      );
+      assert.equal(mine.length, gameCount);
+      for (const matchup of mine) {
+        assert.deepEqual(matchup.teams.map((team) => team.role).sort(), ['away', 'home']);
+      }
+
+      const lastGame = events.at(-1)!;
+      const lastPlayer = `Player${playersPerGame - 1} ${gameCount - 1} ${RUN_ID}`;
+      const found = await repositories.referenceData.searchBrowse('NFL', day, lastPlayer);
+      assert.ok(
+        found.some((result) => result.resultType === 'player' && result.displayName === lastPlayer),
+        'search must find a player of the last game',
+      );
+
+      const page = await repositories.referenceData.getEventBrowse(String(lastGame.id));
+      assert.equal(page?.participants.filter((entry) => entry.participantType === 'player').length, playersPerGame);
+    } finally {
+      // Links go with their event.
+      for (const fixture of [games, people]) {
+        const removed = await fetch(`${supabaseUrl}/rest/v1/${fixture}`, {
+          method: 'DELETE',
+          headers: { ...authHeaders(), Prefer: 'return=minimal' },
+        });
+        assert.ok(removed.ok, `NFL day cleanup failed: ${await removed.text()}`);
+      }
+    }
+    assert.equal((await restQuery<{ id: string }>(`${games}&select=id`)).length, 0, 'fixture games leaked');
+    assert.equal((await restQuery<{ id: string }>(`${people}&select=id`)).length, 0, 'fixture participants leaked');
+  },
+);

@@ -842,3 +842,19 @@ test('the UI never claims a containment property it was not told', async () => {
     );
   }
 });
+
+test('describeSubmitFailure says a moved player in words, never by ids', async () => {
+  const { describeSubmitFailure, SubmitPickError } = await import('../lib/api-client.ts');
+  const moved = new SubmitPickError(
+    'player 0eb85b72-6b3b-4e00-959c-6fdf5a45b410 is not assigned to team ae17a8c7-7555-4410-8a44-cff733edae17',
+    422, 'SMART_FORM_RELATIONSHIP_INVALID', undefined);
+  const text = describeSubmitFailure(moved, { player: 'River Tradewell', team: 'Celtics' });
+  assert.match(text, /^River Tradewell is no longer on the Celtics in the current roster\./);
+  assert.doesNotMatch(text, /[0-9a-f]{8}-[0-9a-f]{4}/);
+  assert.match(describeSubmitFailure(moved), /^This player is no longer on that team/);
+  // Other refusals, including other relationship ones, keep the API's own words.
+  const other = new SubmitPickError('event is not in sport NBA', 422, 'SMART_FORM_RELATIONSHIP_INVALID', undefined);
+  assert.equal(describeSubmitFailure(other, { player: 'X', team: 'Y' }), 'event is not in sport NBA');
+  assert.equal(describeSubmitFailure(new Error('Submit failed: 500')), 'Submit failed: 500');
+  assert.equal(describeSubmitFailure('nope'), 'Unknown error');
+});

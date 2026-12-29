@@ -73,7 +73,7 @@ import {
 import type { MarketFamilyRule } from '../../../apps/api/src/grading-service.js';
 import { processSubmission } from '../../../apps/api/src/submission-service.js';
 import { createInMemoryRepositoryBundle } from '../../../apps/api/src/persistence.js';
-import { outboxStatuses } from '@unit-talk/db';
+import { createInMemoryIngestorRepositoryBundle, outboxStatuses } from '@unit-talk/db';
 import type {
   IngestorRepositoryBundle,
   ProviderOfferRecord,
@@ -755,10 +755,12 @@ function collectJourneyGaps(input: {
 // `ingestLeague` and `runIngestorCycles`, are read back from the repository, and
 // become CLV when the real grading pass settles a Track Only pick.
 //
-// Three things are stand-ins, and each is named in the output of the run:
+// Four things are stand-ins, and each is named in the output of the run:
 //   * SGO itself: `createFixtureSgo` answers from memory and records every request.
 //   * The "which games have started" list: `scopeIngestorToGames` limits it to this
 //     run's games, so ingestion on a shared database cannot mark anyone else's prices.
+//   * The league's cycle status, which also holds its odds-history schedule. The same
+//     function keeps it in memory, so the fixture never replaces the real MLB state.
 //   * The total's market alias, only when the database has no row for it.
 
 const SGO_FIXTURE_ORIGIN = 'https://api.sportsgameodds.com';
@@ -1036,15 +1038,22 @@ export interface ScopedIngestor {
 }
 
 /**
- * Ingestion marks closing prices for every started game in the database. On a shared
- * database that would change other people's rows, so it is shown only these games.
+ * Keeps fixture ingestion away from state that a shared database holds for real games.
+ *
+ * Started games: ingestion is shown only these games.
+ *
+ * Cycle status: a league's newest merged row also carries its odds-history schedule, and
+ * the next real poll restores that schedule. A fixture row would replace it, and a fixture
+ * poll would act on real games. So the status is written to and read from memory, one
+ * store per call. Prices, games and runs still go to the given database.
  */
 export function scopeIngestorToGames(
   repositories: IngestorRepositoryBundle,
   games: readonly OddsFixtureGame[],
 ): ScopedIngestor {
   const runIds: string[] = [];
-  const { events, runs } = repositories;
+  const { events, providerOffers, runs } = repositories;
+  const cycleStatus = createInMemoryIngestorRepositoryBundle().providerOffers;
   return {
     runIds,
     repositories: {
@@ -1055,6 +1064,12 @@ export function scopeIngestorToGames(
           runIds.push(run.id);
           return run;
         },
+      }),
+      providerOffers: overlay(providerOffers, {
+        upsertCycleStatus: (input) => cycleStatus.upsertCycleStatus(input),
+        getCycleStatus: (runId) => cycleStatus.getCycleStatus(runId),
+        getLatestMergedCycleStatus: (providerKey, league) =>
+          cycleStatus.getLatestMergedCycleStatus(providerKey, league),
       }),
       events: overlay(events, {
         listStartedBySnapshot: async (snapshotAt) => {
@@ -1110,6 +1125,8 @@ export interface OddsJourneyPick {
 
 export interface SgoOddsJourneyReport {
   games: Record<'full' | 'noline' | 'openonly', OddsFixtureGame>;
+  /** The `system_runs` ids of this journey's ingests. */
+  runIds: string[];
   snapshotAt: string;
   /** Prices read back after the first run, then after an identical second run. */
   offers: ProviderOfferRecord[];
@@ -1118,7 +1135,12 @@ export interface SgoOddsJourneyReport {
   resultsWhileOff: number;
   requestsWhileOff: string[];
   grading: { attempted: number; graded: number; errors: number };
-  picks: Record<'total' | 'worsePrice' | 'movedLine' | 'moneyline' | 'wrongDate' | 'openOnlyTotal', OddsJourneyPick>;
+  picks: Record<
+    | 'total' | 'worsePrice' | 'movedLine' | 'moneyline'
+    | 'awaySpread' | 'homeSpread' | 'movedSpread'
+    | 'wrongDate' | 'openOnlyTotal',
+    OddsJourneyPick
+  >;
   aliasSource: 'database' | 'stand-in';
 }
 
@@ -1167,7 +1189,7 @@ export async function runSgoOddsJourney(input: {
   const teams = await seedFixtureTeams(input.ingestor.participants, games.full);
   await seedFixtureTeams(input.ingestor.participants, games.noline);
   await seedFixtureTeams(input.ingestor.participants, games.openonly);
-  const { repositories: ingestor } = scopeIngestorToGames(input.ingestor, all);
+  const { repositories: ingestor, runIds } = scopeIngestorToGames(input.ingestor, all);
   const options = fixtureIngestOptions(input.spoolDir);
 
   // Phase 1: prices only, twice with the same snapshot.
@@ -1199,7 +1221,7 @@ export async function runSgoOddsJourney(input: {
   const { repositories } = input;
   const submit = async (
     game: OddsFixtureGame,
-    pick: { market: string; selection: string; line?: number; odds: number; teamId?: string; date?: string },
+    pick: { market: string; selection: string; line?: number; odds: number; teamId?: string; home?: boolean; date?: string },
   ) => {
     const result = await processSubmission(
       {
@@ -1215,7 +1237,7 @@ export async function runSgoOddsJourney(input: {
           sport: FIXTURE_LEAGUE,
           eventName: game.eventName,
           date: pick.date ?? easternDay(startMs),
-          ...(pick.teamId ? { teamId: pick.teamId, team: game.awayName } : {}),
+          ...(pick.teamId ? { teamId: pick.teamId, team: pick.home ? game.homeName : game.awayName } : {}),
         },
       },
       repositories,
@@ -1224,12 +1246,19 @@ export async function runSgoOddsJourney(input: {
   };
   const overTotal = { market: 'game_total_ou', selection: 'Over 7.5', line: 7.5 };
   const awayWin = { market: 'moneyline', selection: games.full.awayName, teamId: teams.awayId };
+  const awaySpread = { market: 'spread', selection: games.full.awayName, teamId: teams.awayId };
   const pickIds = {
     total: await submit(games.full, { ...overTotal, odds: 120 }),
     // WORK-2026121563 AC12: a worse price than the close, and a pick at a line the close is not at.
     worsePrice: await submit(games.full, { ...overTotal, odds: -130 }),
     movedLine: await submit(games.full, { market: 'game_total_ou', selection: 'Over 6.5', line: 6.5, odds: 120 }),
     moneyline: await submit(games.full, { ...awayWin, odds: 125 }),
+    // WORK-2026122511: both teams' spreads at the closing line, and one at a line it is not at.
+    awaySpread: await submit(games.full, { ...awaySpread, line: 1.5, odds: 100 }),
+    homeSpread: await submit(games.full, {
+      market: 'spread', selection: games.full.homeName, teamId: teams.homeId, home: true, line: -1.5, odds: -120,
+    }),
+    movedSpread: await submit(games.full, { ...awaySpread, line: 2.5, odds: -130 }),
     wrongDate: await submit(games.full, {
       ...awayWin,
       odds: 130,
@@ -1274,6 +1303,7 @@ export async function runSgoOddsJourney(input: {
   });
   return {
     games,
+    runIds,
     snapshotAt,
     offers,
     offersAfterRepeat,
@@ -1285,6 +1315,9 @@ export async function runSgoOddsJourney(input: {
       worsePrice: await readPick(pickIds.worsePrice),
       movedLine: await readPick(pickIds.movedLine),
       moneyline: await readPick(pickIds.moneyline),
+      awaySpread: await readPick(pickIds.awaySpread),
+      homeSpread: await readPick(pickIds.homeSpread),
+      movedSpread: await readPick(pickIds.movedSpread),
       wrongDate: await readPick(pickIds.wrongDate),
       openOnlyTotal: await readPick(pickIds.openOnlyTotal),
     },

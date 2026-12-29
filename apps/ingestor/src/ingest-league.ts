@@ -61,6 +61,7 @@ import {
 } from './sgo-fetcher.js';
 import type { LineDropAlerter } from './line-drop-alerter.js';
 import { normalizeSGOPairedProp } from './sgo-normalizer.js';
+import { isGameLinesOnlyLeague, isWithinLiveMarketLimit } from './sgo-request-contract.js';
 import {
   chunkEventIds,
   selectPlayerPropEventIds,
@@ -398,6 +399,11 @@ export async function ingestLeague(
         gameLineResult.pairedProps = [];
         propResult.pairedProps = [];
       }
+      if (!options.historical) {
+        fetched.pairedProps = fetched.pairedProps.filter((prop) =>
+          isWithinLiveMarketLimit(league, prop),
+        );
+      }
 
       // Checkpoint: if the per-league deadline fired during the fetch phase, stop
       // before the heavier DB write/entity-resolution phase. (UTV2-1280)
@@ -408,6 +414,12 @@ export async function ingestLeague(
       const archiveEventIds = fetched.events
         .map((event) => event.providerEventId)
         .filter((providerEventId) => providerEventId.length > 0);
+
+      // A game-lines-only reply is small enough to be saved whole, twice, on every poll. The
+      // league is limited to save database space, so both tables get the summary that larger
+      // replies already get. The full reply stays in the host's files. (WORK-2026122709)
+      const maxSavedReplyBytes =
+        !options.historical && isGameLinesOnlyLeague(league) ? 0 : resolveMaxArchivePayloadBytes();
 
       try {
         await archiveRawProviderPayload({
@@ -420,6 +432,7 @@ export async function ingestLeague(
           spoolDir: providerPayloadArchivePolicy.spoolDir,
           rawPayloadsRepository: repositories.rawPayloads,
           eventIds: archiveEventIds,
+          maxPayloadBytes: maxSavedReplyBytes,
           ...(options.logger ? { logger: options.logger } : {}),
         });
       } catch (error) {
@@ -444,7 +457,7 @@ export async function ingestLeague(
       try {
         const collected = oddsPages.finish();
         const snapshotBytes = collected.jsonBytes;
-        const snapshotMaxBytes = resolveMaxArchivePayloadBytes();
+        const snapshotMaxBytes = maxSavedReplyBytes;
         const snapshotPriceBlob = isPayloadOversized(snapshotBytes, snapshotMaxBytes) ||
           collected.pages === null
           ? buildOversizedArchiveMetadata({
@@ -810,6 +823,9 @@ export async function ingestLeague(
           collector: resultsPages,
           spoolDir: providerPayloadArchivePolicy.spoolDir,
           rawPayloadsRepository: repositories.rawPayloads,
+          // The same finals are fetched on every poll for 48 hours. A reply under the size limit
+          // was saved whole each time; the full reply stays in the host's files. (WORK-2026122713)
+          ...(options.historical ? {} : { maxPayloadBytes: 0 }),
         });
       } catch (error) {
         const message =
