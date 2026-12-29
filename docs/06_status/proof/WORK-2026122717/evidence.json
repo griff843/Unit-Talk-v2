@@ -1,0 +1,65 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122717",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "pass",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "3b955fccd42d7a20b77aaf9f128d7ad5954987f2",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "3b955fccd42d7a20b77aaf9f128d7ad5954987f2",
+    "command": "apps/smart-form: tsx --test test/form-utils.test.ts; tsc --noEmit; eslint on changed files; r-level-check",
+    "form_utils_test": {
+      "pass": 63,
+      "fail": 0
+    }
+  },
+  "generated_at": "2026-12-29T01:21:18.000Z",
+  "source_sha256": {
+    "apps/smart-form/app/submit/components/BetForm.tsx": "4baba48a52ce5548a7c14433c8586ee12420ca23ad25634600fd55bb78c7f4df",
+    "apps/smart-form/components/ui/form.tsx": "90584359e1ec45af455d2e0b3efcaf6dc06aba35194a311218a0f1979cc2a9d7",
+    "apps/smart-form/e2e/smart-form-submission.spec.ts": "5ea24c7d680a54b181278303515726b1dc60c85af83a543da9b1fcf94b9c1387",
+    "apps/smart-form/lib/form-schema.ts": "3c917ad02df7c0d99f065520bf536d65cee0b53d1cb496a0641fc50ea60c0789",
+    "apps/smart-form/lib/form-utils.ts": "e091fb8112e7a26ca0fc644379219a379fab9b77547973065cf6aa3125c66f89",
+    "apps/smart-form/test/form-utils.test.ts": "733fb7044d7c7c6720f5f781ea6472f4d67298dd1ae373659aed8ec911fb2530"
+  },
+  "runtime_proof": {
+    "status": "PASS",
+    "head_sha": "6f7982deb00d3f3becec467512d6e796f150a6f3",
+    "scope": "Smart Form browser fixture tests with a stubbed API. No live save and no hosted data.",
+    "queries": [
+      {
+        "surface": "Smart Form submit",
+        "fixture": "POST /api/submissions, stubbed",
+        "result": "No request while the form stops the pick; one request after it is corrected and Submit is tapped twice"
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "live writes",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "viewports": [
+        "390x844",
+        "1280x720"
+      ],
+      "pass": 43,
+      "fail": 0
+    }
+  },
+  "verify": {
+    "status": "PENDING",
+    "detail": "Full pnpm verify was not run on this PC. CI runs it on the PR head; see the PR for the result."
+  },
+  "notes": [
+    "The browser tests ran before the sync with main. All six Smart Form files are byte-identical on the verified source."
+  ]
+}
