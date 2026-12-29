@@ -155,7 +155,7 @@ so no layout change is needed.
 
 Re-running the same range is the retry. A window whose manifest exists and passes `decidePrune`
 is skipped (`skipped_already_verified`) without reading the source. A window interrupted after its
-upload has no manifest, so it is re-exported and its object overwritten wholesale. A window whose
+upload has no verified manifest, so it is re-exported and its object overwritten wholesale. A window whose
 earlier manifest is unparseable is treated as absent, never as a pass. No state outside the bucket
 decides what is done.
 
@@ -226,7 +226,7 @@ and add a test that runs `DEFAULT_RETENTION_POLICY` itself through `dataObjectKe
 
 Tests are named before code: range refusal (`from > to`, more than 62 windows, non-ISO bounds);
 oldest-first ordering; stop-on-first-failure (window 2 fails, so window 3 is never exported);
-re-run skips verified windows and exports nothing; an interrupted upload with no manifest is
+re-run skips verified windows and exports nothing; an interrupted upload with no verified manifest is
 re-exported; an empty window yields a verified zero-row manifest; history and quarantine keys
 never collide; a `pruneHold` entry is never reported prune-eligible; `DEFAULT_RETENTION_POLICY`
 produces a valid key.

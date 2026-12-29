@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { redactLogEvent } from './config.js';
-import { type DuckConnection } from './duckdb.js';
+import { type DuckConnection, quote } from './duckdb.js';
 import {
   type ArchiveTarget,
   type CanonicalDomain,
@@ -18,7 +19,7 @@ import {
   parseManifest,
   serializeManifest,
 } from './manifest.js';
-import { type ObjectStore } from './object-store.js';
+import { ObjectChangedError, type ObjectStore } from './object-store.js';
 import {
   type SourceSpec,
   exportWindowToParquet,
@@ -40,7 +41,7 @@ import { applyVerification, decidePrune, verifyArchive } from './verify-archive.
  *   **No corrupt intermediate state on retry.** The data object is written as a
  *   single whole-object PUT, and the *manifest is written last, only after
  *   verification has passed against the uploaded object*. A run killed between
- *   upload and verification leaves an object with no manifest -- invisible to
+ *   upload and verification leaves a manifest that says unverified -- refused by
  *   the prune gate, and overwritten wholesale by the next attempt. There is no
  *   ordering here that can leave a manifest vouching for bytes that were never
  *   checked.
@@ -51,6 +52,8 @@ import { applyVerification, decidePrune, verifyArchive } from './verify-archive.
  */
 
 export const CONVEYOR_HEARTBEAT_KEY = 'manifests/_conveyor/heartbeat.json';
+/** Written once a run, to see that the store refuses a write whose condition is false. */
+export const CONVEYOR_CONDITION_CHECK_KEY = 'manifests/_conveyor/condition-check.json';
 /** How far back the scheduled run looks for days it missed, and the most it may look. */
 export const DEFAULT_CATCH_UP_DAYS = 45;
 export const MAX_CATCH_UP_DAYS = 62;
@@ -472,12 +475,11 @@ export async function runConveyor(options: ConveyorRunOptions): Promise<Conveyor
   const startedAt = now().toISOString();
   const results: ConveyorItemResult[] = [];
 
-  let ownedWorkDir: string | null = null;
-  let workDir = options.workDir;
-  if (!workDir) {
-    ownedWorkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-talk-warehouse-conveyor-'));
-    workDir = ownedWorkDir;
-  }
+  let conditionsChecked = false;
+  // A folder of this run's own, inside `workDir` if one is given. In a shared one another run could swap a
+  // file between the comparison and the upload.
+  if (options.workDir) fs.mkdirSync(options.workDir, { recursive: true });
+  const workDir = fs.mkdtempSync(path.join(options.workDir ?? os.tmpdir(), 'unit-talk-warehouse-conveyor-'));
 
   try {
     for (const item of options.plan.items) {
@@ -509,6 +511,7 @@ export async function runConveyor(options: ConveyorRunOptions): Promise<Conveyor
         // for this window wrote it here. If that run already proved the window,
         // this one does nothing -- which is what makes an automatic retry free.
         const manifestKey = manifestObjectKey(item.target, computeManifestId(dataKey));
+        const storedManifest = await options.store.head(manifestKey);
         const existing = await readExistingManifest(options.store, manifestKey);
         if (existing && decidePrune(existing).eligible) {
           result.status = 'skipped_already_verified';
@@ -522,12 +525,14 @@ export async function runConveyor(options: ConveyorRunOptions): Promise<Conveyor
         }
 
         // --- export -----------------------------------------------------
+        const storedData = await options.store.head(dataKey);
         const localPath = path.join(workDir, `${dataKey.replaceAll('/', '__')}`);
         const exported = await exportWindowToParquet({
           connection: options.connection,
           source: item.source,
           relationExpr,
           destinationPath: localPath,
+          exportId: randomUUID(),
         });
         result.source_row_count = exported.sourceRowCount;
         result.exported_row_count = exported.exportedRowCount;
@@ -548,17 +553,46 @@ export async function runConveyor(options: ConveyorRunOptions): Promise<Conveyor
           exportedAt: now().toISOString(),
         });
 
-        // Once a day has been removed from Postgres, its archive is the only copy. If its
-        // manifest were ever lost, this run would find no rows and write an empty file over it.
-        if (exported.sourceRowCount === 0) {
-          const stored = await options.store.head(dataKey);
-          if (stored && stored.size > exported.byteSize) {
-            throw new Error('refusing to replace an archived day with an empty one');
+        // Once a day has been removed from Postgres, its archive is the only copy, so nothing is
+        // written over a stored day unless this run read the whole day and has exactly the rows of the
+        // stored copy. A removed day that was partly filled again has lost the rest of its rows, and a
+        // plan made for the stored copy fits no other number of rows. A day removed halfway through this export shows up as a count that no longer matches.
+        if (exported.exportedRowCount !== exported.sourceRowCount) {
+          throw new Error(
+            `the day changed while it was exported (${exported.sourceRowCount} rows counted, ` +
+              `${exported.exportedRowCount} written); nothing was uploaded`,
+          );
+        }
+        if (storedData) {
+          const { lost, added } = await compareWithStored(options.store, dataKey, localPath, options.connection);
+          if (lost > 0 || added > 0) {
+            throw new Error(
+              `refusing to replace an archived day: ${lost} of its rows are no longer in the database as they were archived, ` +
+                `and the database has ${added} that it lacks`,
+            );
           }
         }
 
+        // --- claim the day ------------------------------------------------
+        // Two runs can archive one day at once, and the day may be removed as soon as either has
+        // finished. So every write below names the object it may replace, as this run found it before
+        // its export, and the manifest key is taken first, with a manifest that says unverified. A run
+        // that claims later makes this one's final write fail; a run that claimed earlier finds the
+        // data changed. No run can change the data once a verified manifest is stored.
+        if (!conditionsChecked) {
+          await assertStoreHonoursConditions(options.store);
+          conditionsChecked = true;
+        }
+        const claim = await options.store
+          .put(manifestKey, Buffer.from(serializeManifest(manifest), 'utf8'), 'application/json', {
+            etag: storedManifest?.etag ?? null,
+          })
+          .catch(explainLostDay('nothing was uploaded'));
+
         // --- upload the data object (whole-object PUT) --------------------
-        await options.store.put(dataKey, fs.readFileSync(localPath), 'application/vnd.apache.parquet');
+        await options.store
+          .put(dataKey, fs.readFileSync(localPath), 'application/vnd.apache.parquet', { etag: storedData?.etag ?? null })
+          .catch(explainLostDay('nothing was uploaded'));
 
         // --- verify against the store, not the local file -----------------
         const report = await verifyArchive({
@@ -601,11 +635,9 @@ export async function runConveyor(options: ConveyorRunOptions): Promise<Conveyor
         }
 
         // --- manifest last -------------------------------------------------
-        await options.store.put(
-          verified.object.manifest_key,
-          Buffer.from(serializeManifest(verified), 'utf8'),
-          'application/json',
-        );
+        await options.store
+          .put(manifestKey, Buffer.from(serializeManifest(verified), 'utf8'), 'application/json', { etag: claim })
+          .catch(explainLostDay('this copy was not recorded as verified'));
         result.status = 'archived';
         log({
           event: CONVEYOR_EVENT,
@@ -628,9 +660,7 @@ export async function runConveyor(options: ConveyorRunOptions): Promise<Conveyor
       results.push(result);
     }
   } finally {
-    if (ownedWorkDir) {
-      fs.rmSync(ownedWorkDir, { recursive: true, force: true });
-    }
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 
   const archived = results.filter((r) => r.status === 'archived').length;
@@ -674,6 +704,73 @@ export async function runConveyor(options: ConveyorRunOptions): Promise<Conveyor
   }
   log(run as unknown as Record<string, unknown>);
   return run;
+}
+
+/**
+ * How many rows only the stored copy has, and how many only the new export has, comparing every stored column. An id alone
+ * says nothing about changed odds, and two rows can share one. A copy that can't be read stops the run.
+ */
+async function compareWithStored(
+  store: ObjectStore,
+  dataKey: string,
+  exportPath: string,
+  connection: DuckConnection,
+): Promise<{ lost: number; added: number }> {
+  const body = await store.get(dataKey);
+  if (body === null) return { lost: 0, added: 0 }; // Gone since this run looked. The conditional write then refuses.
+  const storedPath = `${exportPath}.stored`;
+  try {
+    fs.writeFileSync(storedPath, body);
+    const described = await connection.all(`DESCRIBE SELECT * FROM read_parquet(${quote(storedPath)})`);
+    const columns = described.map((row) => `"${String(row.column_name).replaceAll('"', '""')}"`).join(', ');
+    const counted = (file: string) =>
+      `(SELECT md5(CAST(to_json(r) AS VARCHAR)) AS content, count(*) AS copies
+          FROM (SELECT ${columns} FROM read_parquet(${quote(file)})) r GROUP BY 1)`;
+    const rows = await connection.all(
+      `SELECT coalesce(sum(greatest(coalesce(s.copies, 0) - coalesce(e.copies, 0), 0)), 0)::BIGINT AS lost,
+              coalesce(sum(greatest(coalesce(e.copies, 0) - coalesce(s.copies, 0), 0)), 0)::BIGINT AS added
+         FROM ${counted(storedPath)} s FULL JOIN ${counted(exportPath)} e USING (content)`,
+    );
+    return { lost: Number(rows[0]!.lost), added: Number(rows[0]!.added) };
+  } catch (error) {
+    throw new Error(
+      `refusing to replace an archived day whose stored copy can't be read or compared: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    fs.rmSync(storedPath, { force: true });
+  }
+}
+
+function explainLostDay(outcome: string): (error: unknown) => never {
+  return (error) => {
+    if (error instanceof ObjectChangedError) throw new Error(`another run is archiving this day or has archived it; ${outcome}`);
+    throw error;
+  };
+}
+
+/** A store that ignores conditions would let a late run overwrite the only copy of a removed day. */
+async function assertStoreHonoursConditions(store: ObjectStore): Promise<void> {
+  const body = Buffer.from('{"purpose":"conditional write check"}\n', 'utf8');
+  const current = await store.put(CONVEYOR_CONDITION_CHECK_KEY, body, 'application/json');
+  // A correct condition has to work too. Otherwise every day would seem to be taken by another run.
+  try {
+    await store.put(CONVEYOR_CONDITION_CHECK_KEY, body, 'application/json', { etag: current });
+  } catch (error) {
+    if (!(error instanceof ObjectChangedError)) throw error;
+    throw new Error(
+      `the bucket ${store.bucket} refuses even a correct conditional write, so nothing was uploaded. ` +
+        'If no other archive run is going on, check that it supports If-Match and that versioning is off',
+    );
+  }
+  for (const etag of [null, `"${'0'.repeat(32)}"`]) {
+    try {
+      await store.put(CONVEYOR_CONDITION_CHECK_KEY, body, 'application/json', { etag });
+    } catch (error) {
+      if (error instanceof ObjectChangedError) continue;
+      throw error;
+    }
+    throw new Error('the object store ignores conditional writes, so an archived day could be overwritten; nothing was uploaded');
+  }
 }
 
 export interface ConveyorHeartbeat {

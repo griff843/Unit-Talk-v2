@@ -462,12 +462,15 @@ export async function runDayStep(input: {
   requestedBy: string;
   planId?: string;
   idempotencyKey?: string;
+  /** Needed to load a copy: the database refuses when that could take it past this size. */
+  maxDatabaseBytes?: number;
   now?: Date;
 }): Promise<Record<string, unknown>> {
   const purpose = 'warehouse retention phase';
   const source = input.source ?? 'provider_offer_history';
   const call = (sql: string, variables: Record<string, string>) => callJson(input.dsn, sql, variables);
   const loads = input.mode === 'prove-day' || input.mode === 'restore-day';
+  const maxDatabaseBytes = loads ? requireDatabaseLimit(input.maxDatabaseBytes) : 0;
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-talk-retention-day-'));
   try {
     const csvPath = path.join(workDir, 'day.csv');
@@ -513,35 +516,45 @@ export async function runDayStep(input: {
       );
     }
 
+    // Each load has a table of its own, named for its purpose, so this run can only fill and finish its own.
     const load = await call(
-      `select public.warehouse_retention_open_load(:'plan_id'::uuid, :'manifest_sha256', :'object_sha256')::text`,
-      { ...common, plan_id: planId },
+      `select public.warehouse_retention_open_load(
+        :'plan_id'::uuid, :'manifest_sha256', :'object_sha256', :'purpose', :'row_count'::bigint, :'max_bytes'::bigint)::text`,
+      {
+        ...common,
+        plan_id: planId,
+        purpose: input.mode === 'prove-day' ? 'proof' : 'restore',
+        row_count: String(evidence.manifest.source.row_count),
+        max_bytes: String(maxDatabaseBytes),
+      },
     );
     const table = String(load.table);
-    if (!/^warehouse_load\.plan_[0-9a-f]{32}$/.test(table)) {
+    if (!/^warehouse_load\.(proof|restore)_[0-9a-f]{32}_[0-9a-f]{16}$/.test(table)) {
       throw new Error('the database returned an unexpected load table name');
-    }
-    if (load.purpose !== (input.mode === 'prove-day' ? 'proof' : 'restore')) {
-      throw new Error(
-        input.mode === 'prove-day'
-          ? 'this day was already removed; use restore-day to put it back'
-          : 'this day has not been removed, so there is nothing to restore',
-      );
     }
     const columns = (evidence.csvColumns ?? []).map((name) => {
       if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error('the archive holds an unexpected column name');
       return name;
     });
-    await runPsqlScript(
-      input.dsn,
-      `${LONG_STATEMENTS}\\copy ${table} (${columns.join(', ')}) from ${quote(csvPath)} with (format csv, null '\\N')\n`,
-      {},
-      purpose,
-    );
-    return await call(
-      `select public.warehouse_retention_close_load(:'plan_id'::uuid, :'checked_at'::timestamptz, :'requested_by')::text`,
-      { ...common, plan_id: planId },
-    );
+    try {
+      await runPsqlScript(
+        input.dsn,
+        `${LONG_STATEMENTS}\\copy ${table} (${columns.join(', ')}) from ${quote(csvPath)} with (format csv, null '\\N')\n`,
+        {},
+        purpose,
+      );
+      return await call(
+        `select public.warehouse_retention_close_load(
+          :'plan_id'::uuid, :'table', :'checked_at'::timestamptz, :'requested_by', :'max_bytes'::bigint)::text`,
+        { ...common, plan_id: planId, table, max_bytes: String(maxDatabaseBytes) },
+      );
+    } catch (error) {
+      // A stopped load keeps its room until its table is gone. If this fails too, the next load clears it.
+      await runPsqlScript(input.dsn, `select public.warehouse_retention_drop_load(:'plan_id'::uuid, :'table')`, { plan_id: planId, table }, purpose).catch(
+        () => {},
+      );
+      throw error;
+    }
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
@@ -564,9 +577,19 @@ export const MAX_DAYS_PER_RUN = 62;
  */
 export const HIGHEST_DATABASE_LIMIT = 23_500_000_000;
 
+function requireDatabaseLimit(bytes: number | undefined): number {
+  if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes <= 0) {
+    throw new Error("the collector's database stop is required, in bytes (--max-database-bytes)");
+  }
+  if (bytes > HIGHEST_DATABASE_LIMIT) throw new Error(`the limit can't be above ${HIGHEST_DATABASE_LIMIT} bytes`);
+  return bytes;
+}
+
 /** What `plan-days` writes and the next two steps read. It holds no secret. */
 export interface RemovalRun {
   source: DaySource;
+  /** The limit the days were planned under. It is checked again as each one is loaded. */
+  max_database_bytes: number;
   plans: Array<{ date: string; plan_id: string; rows: number; bytes: number }>;
 }
 
@@ -595,12 +618,7 @@ export async function planDays(input: {
   maxDatabaseBytes: number;
   runKey: string;
 }): Promise<RemovalRun> {
-  if (!Number.isFinite(input.maxDatabaseBytes) || input.maxDatabaseBytes <= 0) {
-    throw new Error("the collector's database stop is required, in bytes");
-  }
-  if (input.maxDatabaseBytes > HIGHEST_DATABASE_LIMIT) {
-    throw new Error(`the limit can't be above ${HIGHEST_DATABASE_LIMIT} bytes`);
-  }
+  requireDatabaseLimit(input.maxDatabaseBytes);
   if (new Set(input.days).size !== input.days.length || input.days.length > MAX_DAYS_PER_RUN) {
     throw new Error(`a run takes up to ${MAX_DAYS_PER_RUN} different days`);
   }
@@ -613,8 +631,7 @@ export async function planDays(input: {
       idempotencyKey: `${input.runKey}:${input.source}:${date}`,
     });
     const rows = Number(plan.rows);
-    // The quarantine reports its whole size for every day, so its days are sized by their rows.
-    const bytes = input.source === 'provider_offer_history' ? Number(plan.copy_bytes) : rows * 400;
+    const bytes = Number(plan.copy_bytes);
     const after = Number(plan.database_bytes) + bytes;
     if (!(after < input.maxDatabaseBytes)) {
       throw new Error(
@@ -624,7 +641,7 @@ export async function planDays(input: {
     }
     plans.push({ date, plan_id: requireUuid(String(plan.plan_id), 'plan_id'), rows, bytes });
   }
-  return { source: input.source, plans };
+  return { source: input.source, max_database_bytes: input.maxDatabaseBytes, plans };
 }
 
 /** Loads every planned day's archived copy back and compares it. Stops at the first that differs. */
@@ -632,7 +649,14 @@ export async function proveDays(input: { store: ObjectStore; dsn: string; run: R
   const proofs: Array<Record<string, unknown>> = [];
   for (const plan of input.run.plans) {
     proofs.push(
-      await runDayStep({ ...input, mode: 'prove-day', source: input.run.source, date: plan.date, planId: plan.plan_id }),
+      await runDayStep({
+        ...input,
+        mode: 'prove-day',
+        source: input.run.source,
+        date: plan.date,
+        planId: plan.plan_id,
+        maxDatabaseBytes: input.run.max_database_bytes,
+      }),
     );
   }
   return proofs;
@@ -683,6 +707,7 @@ function requireDaySource(value: string | undefined): DaySource {
 function readRun(file: string): RemovalRun {
   const run = JSON.parse(fs.readFileSync(file, 'utf8')) as RemovalRun;
   requireDaySource(run.source);
+  requireDatabaseLimit(run.max_database_bytes);
   for (const plan of run.plans) {
     requireDate(plan.date);
     requireUuid(plan.plan_id, 'plan_id');
@@ -761,6 +786,7 @@ export async function runRetentionCli(
       ),
       planId: args['plan-id'],
       idempotencyKey: args['idempotency-key'],
+      maxDatabaseBytes: args['max-database-bytes'] === undefined ? undefined : Number(args['max-database-bytes']),
     });
   }
   const mode = requested as RetentionMode | undefined;

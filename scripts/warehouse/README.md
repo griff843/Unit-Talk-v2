@@ -61,8 +61,8 @@ Configuration and provisioning:
 3. **Bounded.** One half-open day per source per run, a required `ORDER BY`, and a hard row cap
    that refuses before writing anything.
 4. **Idempotent and retry-safe.** Keys are pure functions of the target; the manifest is written
-   last, only after verification passed. An interrupted run leaves an object with no manifest —
-   invisible to the prune gate and overwritten by the next attempt.
+   last, only after verification passed. An interrupted run leaves a manifest that says
+   unverified — refused by the prune gate and overwritten by the next attempt.
 5. **Readable without production.** `query.test.ts` answers a market question from a connection
    that has never seen the source, with no Supabase variable in its environment.
 

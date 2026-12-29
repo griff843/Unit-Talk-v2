@@ -8,8 +8,8 @@ contract for the implementation that now exists.
 
 This contract governs how operational history leaves the hot Postgres database and becomes
 a durable, queryable archive. It governs archiving and verification. **It does not authorize
-a deletion of anything, ever.** What a removal requires is stated in §6 and §10. No schedule or
-workflow in this repository removes anything.
+a deletion of anything, ever.** What a removal requires is stated in §6 and §10. The one workflow that
+can remove prices, `warehouse-price-removal.yml`, does nothing until the owner sets it up (§10).
 
 ---
 
@@ -182,11 +182,17 @@ the refusal names each variable, never its value.
   happened to `system_runs` for about 2026-07-08 to 2026-08-05, when one run hung and blocked the queue.
 - **An archived day is never replaced by an empty one** — after a day has left Postgres, a run that
   finds no rows and no manifest refuses instead of writing an empty file over the only copy.
+- **A finished day is never written over** — every write names the object it may replace, as the run
+  found it before its export, and the store refuses it if that object has changed (`If-None-Match`,
+  `If-Match`). A run first stores its manifest as unverified, which takes the day from any other run,
+  then the data, then the verified manifest. So of two runs on one day at most one finishes, and the
+  other fails and says so. Each run first checks that the store really refuses such a write, and
+  uploads nothing if it doesn't. Hetzner doesn't support these writes on a versioned bucket.
 - **Idempotent** — a run that finds an already-verified manifest for the target's key does nothing.
 - **No corrupt intermediate state on retry** — whole-object PUT for the data, and the manifest is
   written **last**, only after verification passed against the uploaded object. A run killed between
-  upload and verification leaves an object with no manifest: invisible to the prune gate, and
-  overwritten wholesale by the next attempt.
+  upload and verification leaves an object whose manifest says unverified: refused by the prune gate,
+  and overwritten wholesale by the next attempt.
 - **Observable** — every run writes `manifests/_conveyor/heartbeat.json`, **including a run that
   failed every window**. Conflating "failing" with "not running" is how a dead conveyor goes
   unnoticed. Staleness is read from the bucket, so it is answerable without a database credential
@@ -263,8 +269,11 @@ The number is set in two places, held together by a test: `PRICE_HOT_DAYS` in `c
 - Closing-price recovery reads the day of the game and the day before. A day can't be removed until
   recovery has recorded it as finished.
 - A pick that isn't settled keeps the day of its game and the day either side, by every date the pick
-  or its game carries. With no date it keeps the days around when it was saved. A pick nobody settles
-  or voids keeps those days for good; the refusal names the pick.
+  or its game carries. The game is found by its id, the feed's id or the pick's market link, trimmed
+  the way grading trims them. A pick
+  whose game can't be placed on a day keeps every day from the day before it was saved. A pick nobody
+  settles or voids keeps those days for good, and one with no game or date stops the job at that
+  point; the refusal names the pick.
 - `findClosingLine` and `findOpeningLine` have no lower bound. An opening price posted more
   than 14 days before the game, or a settled pick graded again after its day was removed, finds no row
   and gets no CLV. It never gets a wrong one.
@@ -286,11 +295,29 @@ The number is set in two places, held together by a test: `PRICE_HOT_DAYS` in `c
 A plan lasts 24 hours. A day is refused when it is inside hot retention, has no verified archive, has
 unfinished closing prices, may still be needed by an unsettled pick, or changed after it was planned.
 Picks are checked again at the start of a removal and once more just before the partition is dropped.
-The newest settlement record decides, so a graded pick sent back for review counts as unsettled.
+For that last look the removal already holds every lock it needs, and no pick, grade, game or market
+can be saved until it ends. It only tries for those locks. If one is taken it lets go of them all
+before it tries again, so it can't cancel the collector's work or a pick. While it tries it does keep
+the old day locked against writes, and the receipt it has already written, which nothing else needs.
+After 15 seconds of trying it refuses, and the receipt goes too; run it again. A vacuum or analyze of
+those tables can cause that. The last look itself gets 5 seconds, then the removal gives up. The time is
+checked between rows, so one slow step is noticed only when it ends.
+A pick can name its game by id or market, or only by name, team or player and a date. For the second kind
+the date of any game that started around the day counts, even when the start moved away from that date.
+Each `prove-day` or `restore-day` fills a scratch table of its own. Starting another one clears the
+copies left behind, so of two at once the slower one fails and changes nothing. Only the copy of another
+day that is being put back stays, for an hour after it was opened. Until it is finished, dropped or an hour old,
+no other copy can be opened, so no room is promised twice. A check that is refused for this can be run again later.
+The newest settlement record decides, so a graded pick sent back for review counts as unsettled. If
+several were saved at one moment, all have to be settled. A pick whose approval was refused still holds its
+day until it is voided, because grading takes some of those too.
 Dropping a partition returns its space at once.
 
 **Prices from before 2026-08-01.** Closing-price recovery began in December 2026, so these days need no
-finished record. They need the same restore proof, on every path.
+finished record.
+
+**The older `plan` and `execute`** (UTV2-1370, up to 10,000 rows) no longer remove prices of any date. They
+compare only counts and don't look at picks. They still work for the other sources.
 
 **The quarantine table** (April 23 to 29) isn't partitioned. Its days are planned and proved one by one
 with `--source provider_offers_legacy_quarantine`, then emptied together. The database refuses if any
@@ -318,11 +345,48 @@ started by hand with a named range. That run only checks unless `remove` is chos
 Don't put the executor login in `warehouse-retention-check` or in a repository secret. The branch limit is
 the control, because a branch could change the workflow file.
 
-**Room.** A run refuses a day if a second copy of it, without indexes, could take the database to the
+**A stored day is replaced** only by exactly the same rows, no fewer and no more. A day that was removed and
+only partly filled again therefore keeps its archive, whatever happened to its manifest, and a plan always
+fits its archive. If a run stops with "refusing to replace an archived day", it says how many rows each side
+has alone. Compare the two by hand. Only if the archive has none of its own, and
+`warehouse_retention_executions` has no row for that day, may the stored file be moved aside, so that the next
+run archives the day with its new rows. Otherwise it may be the only copy. A day archived again with the same
+rows can still be restored: a restore compares the content with the plan, not the file.
+
+**Known limits.** The local folder used in tests can't keep two processes apart the way the bucket does: one
+can overwrite the other's archived day or manifest, and it is lost. Don't use it for real archives.
+`sgo-r5-replay.ts` and `sgo-r5-clv-roi-replay.ts`, run by hand, read the April prices in pages without a
+fixed order, so pages can repeat or skip rows and the first match can have other odds or another line.
+Without the table's largest index that order can change, and their results with it. A sort
+while an index is built writes temporary files, which the database's size doesn't show.
+
+**Rollback.** The rollback file refuses once a whole day was planned, and while any plan for prices or odds
+is still open, because the older executor doesn't check a plan's age. It rebuilds one 1.2 GB index of the
+April table, so it needs over 2 GB free.
+
+**Room.** The size is checked when a day is planned and again when it is loaded, with 100 MB kept free for
+the collector. `prove-day` and `restore-day` need `--max-database-bytes`; `prove-days` uses the plan's limit.
+A run refuses a day if a second copy of it, without indexes, could take the database to the
 collector's own stop (`UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES`). If the collector has already stopped, a
 hand-started run can name a higher limit, up to 23,500,000,000 bytes on the 24 GB disk. All days of a run
 are planned before any is removed, so one refused day ends the run: use small ranges, May first, and the
-large June days last. A copy left by a failed check is cleared by the next one.
+large June days last. A copy left by a failed check is cleared by the next load, so planning doesn't count it.
+Putting a day back is counted at twice what its table and indexes took, measured before it was removed,
+because every row and index entry may be written twice. An index added to the price table later isn't in it.
+
+**The hard stop.** Those figures are an early look. Before each row is loaded, the copy with that row in it is
+compared with the room there was when it was opened, up to 100 MB below the limit. The loading session can't
+change that, and can't fill a copy in the transaction that opened it. After every 4 MB of rows, and at the end
+of each statement, the database's real size is compared too, which also sees what others wrote. A session that
+tampers with its own count of those 4 MB gives up only that look, not the room. So a load goes past that point by no more than the empty pages and page
+headers around its last rows. Rows with a missing collection
+run are written again 4 MB at a time with the same look. A quarantine day is put back in steps of 512 table
+pages with that look. Its long texts and index entries come on top, so one step can add more than 4 MB. That is
+why the whole day, with its long texts and indexes, is measured before the first step and refused if it doesn't fit.
+Attaching a price day builds each index in one statement, which can't be stopped halfway. What the indexes
+can take is therefore measured from the loaded rows before anything is written. The same is done before a
+quarantine day is written back, because rows undone there keep their room until the table is vacuumed.
+A stopped load drops its scratch table at once. If the run dies first, the next load clears it.
 
 **After a removal, the archive in the bucket is the only copy of that day.** A day whose closing prices aren't finished is left for a
 later run, so watch the database size, not only the job's result.
@@ -330,6 +394,9 @@ later run, so watch the database size, not only the job's result.
 **Locks.** Removal blocks writes to the old day while it is compared, and the parent table only for the
 drop. With a writer saving prices continuously, no write waited more than 0.4 seconds while a
 1,000,000-row day was removed and restored. Both steps give up after waiting 5 seconds for a lock.
+
+**A row whose collection run was deleted** in the meantime comes back without its `source_run_id`, as if
+it had stayed. The receipt counts those rows in `source_runs_cleared`, and the archive keeps the id.
 
 **A restored day** is read through `provider_offer_history` as before. It carries no direct grants to the
 API roles on the partition itself, which is narrower than an original partition.

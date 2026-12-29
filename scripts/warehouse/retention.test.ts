@@ -12,6 +12,7 @@ import {
   planDays,
   requireSource,
   resolveRetentionDsn,
+  runDayStep,
   verifyRetentionEvidence,
 } from './retention.js';
 import { openDuckDb, quote } from './duckdb.js';
@@ -125,6 +126,9 @@ test('a removal run refuses a bad range, a repeated day and a missing database s
   // Number('') is 0: an unset repository variable has to refuse, not mean "no limit".
   await assert.rejects(planDays({ ...run, days: [], maxDatabaseBytes: Number('') }), /database stop is required/);
   await assert.rejects(planDays({ ...run, days: [], maxDatabaseBytes: 23_500_000_001 }), /can't be above/);
+  const load = { mode: 'prove-day', store: run.store, dsn: run.dsn, date: '2026-05-11', requestedBy: 'test' } as const;
+  await assert.rejects(runDayStep(load), /database stop is required/);
+  await assert.rejects(runDayStep({ ...load, mode: 'restore-day', maxDatabaseBytes: 23_500_000_001 }), /can't be above/);
   await assert.rejects(planDays({ ...run, days: ['2026-05-11', '2026-05-11'], maxDatabaseBytes: 2e10 }), /different days/);
 });
 

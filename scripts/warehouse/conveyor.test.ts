@@ -42,7 +42,7 @@ import {
 import { type DuckConnection, openDuckDb } from './duckdb.js';
 import { type ArchiveManifestV1, computeManifestId, parseManifest } from './manifest.js';
 import { dataObjectKey, manifestObjectKey, parseDataObjectKey } from './object-layout.js';
-import { LocalObjectStore, type ObjectStore } from './object-store.js';
+import { LocalObjectStore, ObjectChangedError, type ObjectStore, sha256Hex } from './object-store.js';
 import { decidePrune } from './verify-archive.js';
 
 const POLICY: RetentionPolicyEntry[] = [
@@ -188,10 +188,122 @@ test('an archived day is never replaced by an empty one', async () => {
     }
     const second = await run(h);
     assert.equal(second.failed, first.items.length);
-    assert.match(second.items[0]!.failures.join(), /refusing to replace an archived day with an empty one/);
+    assert.match(second.items[0]!.failures.join(), /refusing to replace an archived day: 720 of its rows are no longer in the database/);
     assert.deepEqual(await h.store.get(dataKey), archived);
   } finally {
     await h.close();
+  }
+});
+
+test('a removed day that was partly filled again never replaces its archive, whatever its manifest says', async () => {
+  const refills = {
+    'new ids': [`UPDATE offers SET id = uuid() WHERE provider_event_id <> 'evt-0'`, `INSERT INTO offers SELECT uuid(), snapshot_at, sport_key, 'late' FROM offers`],
+    'the same ids with one value changed': [`UPDATE offers SET provider_event_id = 'changed' WHERE id = (SELECT min(id) FROM offers WHERE sport_key = 'nfl')`],
+    'the same ids with one of two copies gone': [`DELETE FROM offers WHERE rowid = (SELECT max(rowid) FROM offers)`],
+  };
+  for (const [manifestIs, refill] of (['missing', 'damaged', 'unverified'] as const).flatMap((m) => Object.values(refills).map((r) => [m, r] as const))) {
+    const h = await harness();
+    await h.connection.run(`INSERT INTO offers SELECT * FROM offers WHERE id = (SELECT min(id) FROM offers WHERE sport_key = 'nfl')`);
+    try {
+      const first = await run(h);
+      const dataKey = first.items[0]!.data_key!;
+      const archived = await h.store.get(dataKey);
+      const { target } = parseDataObjectKey(dataKey)!;
+      const manifestKey = manifestObjectKey(target, computeManifestId(dataKey));
+      if (manifestIs === 'missing') fs.rmSync(path.join(h.workDir, 'bucket', manifestKey));
+      else {
+        const manifest = parseManifest((await h.store.get(manifestKey))!.toString('utf8'));
+        const body = manifestIs === 'damaged' ? '{not json' : JSON.stringify({ ...manifest, verification: { ...manifest.verification, passed: false } });
+        await h.store.put(manifestKey, Buffer.from(body), 'application/json');
+      }
+      for (const sql of refill) await h.connection.run(sql);
+      const second = await run(h);
+      assert.match(second.items[0]!.failures.join(), /refusing to replace an archived day: \d+ of its rows/, manifestIs);
+      assert.deepEqual(await h.store.get(dataKey), archived, manifestIs);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test('a stored copy that can’t be read is kept, and so is one that only gained rows', async () => {
+  const h = await harness();
+  try {
+    const first = await run(h);
+    const dataKey = first.items[0]!.data_key!;
+    const { target } = parseDataObjectKey(dataKey)!;
+    const manifestPath = path.join(h.workDir, 'bucket', manifestObjectKey(target, computeManifestId(dataKey)));
+    fs.rmSync(manifestPath);
+    await h.connection.run(`INSERT INTO offers SELECT uuid(), snapshot_at, sport_key, 'late' FROM offers LIMIT 20`);
+    const again = await run(h);
+    // A plan made for the stored copy would no longer fit.
+    assert.match(again.items[0]!.failures.join(), /: 0 of its rows are no longer .* and the database has \d+ that it lacks/);
+    await h.connection.run(`DELETE FROM offers WHERE provider_event_id = 'late'`);
+    const same = await run(h);
+    assert.equal(same.items[0]!.status, 'archived', JSON.stringify(same.items[0]));
+    fs.rmSync(manifestPath);
+    await h.store.put(dataKey, Buffer.from('not a parquet file'), 'application/vnd.apache.parquet');
+    const unread = await run(h);
+    assert.match(unread.items[0]!.failures.join(), /stored copy can't be read/);
+    assert.equal((await h.store.get(dataKey))!.toString(), 'not a parquet file');
+  } finally {
+    await h.close();
+  }
+});
+
+test('a run works in a folder of its own, also inside a given one', async () => {
+  const h = await harness();
+  try {
+    const shared = path.join(h.workDir, 'not', 'there', 'yet');
+    const seen: string[][] = [];
+    const store = Object.assign(Object.create(h.store) as LocalObjectStore, {
+      put: (...args: Parameters<LocalObjectStore['put']>) => {
+        seen.push(fs.readdirSync(shared));
+        return h.store.put(...args);
+      },
+    });
+    assert.equal((await run(h, { workDir: shared, store })).ok, true);
+    assert.ok(seen.some((names) => names.length === 1), JSON.stringify(seen));
+    assert.ok(seen.flat().every((name) => name.startsWith('unit-talk-warehouse-conveyor-')), JSON.stringify(seen));
+    assert.deepEqual(fs.readdirSync(shared), []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a day removed or archived by another run during an export is never overwritten', async () => {
+  for (const change of ['removed', 'archived'] as const) {
+    const h = await harness();
+    try {
+      const first = await run(h);
+      const dataKey = first.items[0]!.data_key!;
+      const archived = await h.store.get(dataKey);
+      const { target } = parseDataObjectKey(dataKey)!;
+      const manifestKey = manifestObjectKey(target, computeManifestId(dataKey));
+      const manifest = await h.store.get(manifestKey);
+      // This run starts before the other one has finished, so it finds no manifest.
+      fs.rmSync(path.join(h.workDir, 'bucket', manifestKey));
+      const connection: typeof h.connection = {
+        ...h.connection,
+        all: (sql) => h.connection.all(sql),
+        close: () => h.connection.close(),
+        run: async (sql) => {
+          if (/^\s*COPY/i.test(sql)) {
+            if (change === 'removed') await h.connection.run('DELETE FROM offers');
+            else await h.store.put(manifestKey, manifest!, 'application/json');
+          }
+          return h.connection.run(sql);
+        },
+      };
+      const second = await run({ ...h, connection });
+      assert.match(
+        second.items[0]!.failures.join(),
+        change === 'removed' ? /the day changed while it was exported/ : /another run is archiving this day or has archived it; nothing was uploaded/,
+      );
+      assert.deepEqual(await h.store.get(dataKey), archived, change);
+    } finally {
+      await h.close();
+    }
   }
 });
 
@@ -273,7 +385,93 @@ test('a second run over the same windows does nothing', async () => {
   }
 });
 
-test('an interruption after upload leaves no manifest, and the retry completes it', async () => {
+test('two runs at once, stopped at any point, never change a day either of them has finished', async () => {
+  // Run A stops before its nth call to the store. Run B then does everything, the day leaves the
+  // database, and A goes on. What the bucket held before decides which object each may replace.
+  for (const before of ['nothing', 'an unfinished upload', 'a copy with a damaged manifest'] as const) {
+    let outcomes = '';
+    for (let stopAt = 1, reached = true; reached; stopAt++) {
+      const h = await harness();
+      try {
+        const one = { ...h, plan: { ...h.plan, items: h.plan.items.slice(0, 1) } };
+        const dataKey = dataObjectKey(one.plan.items[0]!.target);
+        const manifestKey = manifestObjectKey(one.plan.items[0]!.target, computeManifestId(dataKey));
+        if (before !== 'nothing') {
+          await run(one);
+          if (before === 'an unfinished upload') fs.rmSync(path.join(h.workDir, 'bucket', manifestKey));
+          else await h.store.put(manifestKey, Buffer.from('{not json'), 'application/json');
+        }
+        const readDay = async () => {
+          const manifest = await h.store.get(manifestKey);
+          const verified = manifest !== null && isVerifiedManifest(manifestKey, manifest);
+          return { verified, manifest: manifest?.toString(), data: (await h.store.get(dataKey))?.toString('base64') };
+        };
+        let calls = 0;
+        let finishedByB: Awaited<ReturnType<typeof readDay>> | null = null;
+        reached = false;
+        const beforeCall = async () => {
+          if (++calls !== stopAt) return;
+          reached = true;
+          await run(one);
+          const day = await readDay();
+          if (day.verified) {
+            finishedByB = day;
+            await h.connection.run('DELETE FROM offers');
+          }
+        };
+        const slow: ObjectStore = {
+          bucket: h.store.bucket,
+          describe: () => h.store.describe(),
+          put: async (...args) => (await beforeCall(), h.store.put(...args)),
+          head: async (key) => (await beforeCall(), h.store.head(key)),
+          get: async (key) => (await beforeCall(), h.store.get(key)),
+          list: (prefix) => h.store.list(prefix),
+          uriFor: (key) => h.store.uriFor(key),
+          baseUri: () => h.store.baseUri(),
+        };
+        const a = (await run(one, { store: slow })).items[0]!;
+        const after = await readDay();
+        const at = `${before}, A stopped before call ${stopAt}`;
+        if (finishedByB) assert.deepEqual(after, finishedByB, `${at}: A changed a finished day`);
+        if (a.status === 'archived') assert.ok(after.verified, `${at}: A says archived`);
+        if (after.verified) {
+          const manifest = parseManifest(after.manifest!);
+          assert.equal(sha256Hex(Buffer.from(after.data!, 'base64')), manifest.object.checksum_sha256, `${at}: manifest and data differ`);
+        }
+        outcomes += finishedByB ? 'B' : a.status === 'archived' ? 'A' : '-';
+      } finally {
+        await h.close();
+      }
+    }
+    assert.match(outcomes, /B.*A/, `${before}: both orders were tried (${outcomes})`);
+  }
+});
+
+test('a store that ignores conditions gets no archive at all', async () => {
+  const h = await harness();
+  try {
+    const store = wrapStore(h.store, (key, body, contentType) => h.store.put(key, body, contentType));
+    const result = await run(h, { store });
+    assert.equal(result.failed, 2);
+    assert.match(result.items[0]!.failures.join(), /ignores conditional writes/);
+    // One that refuses every condition is named as such, not as another run.
+    const strict = wrapStore(h.store, async (key, body, contentType, condition) => {
+      if (condition) throw new ObjectChangedError(key);
+      return h.store.put(key, body, contentType);
+    });
+    const refused = await run(h, { store: strict });
+    assert.match(refused.items[0]!.failures.join(), /unit-talk-archive-test refuses even a correct conditional write/);
+    assert.deepEqual(await h.store.list('canonical/'), []);
+  } finally {
+    await h.close();
+  }
+});
+
+function isVerifiedManifest(key: string, body: Buffer): boolean {
+  return /^manifests\/(?!_)/.test(key) && decidePrune(parseManifest(body.toString('utf8'))).eligible;
+}
+
+test('an interruption after upload leaves only an unverified manifest, and the retry completes it', async () => {
   const h = await harness();
   try {
     // Kill the run at the moment the data object has been written and nothing
@@ -283,11 +481,11 @@ test('an interruption after upload leaves no manifest, and the retry completes i
       ...h.store,
       bucket: h.store.bucket,
       describe: () => h.store.describe(),
-      put: async (key, body, contentType) => {
-        if (key.startsWith('manifests/')) {
+      put: async (key, body, contentType, condition) => {
+        if (key === CONVEYOR_HEARTBEAT_KEY || isVerifiedManifest(key, body)) {
           throw new Error('interrupted before the manifest was written');
         }
-        return h.store.put(key, body, contentType);
+        return h.store.put(key, body, contentType, condition);
       },
       head: (key) => h.store.head(key),
       get: (key) => h.store.get(key),
@@ -300,15 +498,9 @@ test('an interruption after upload leaves no manifest, and the retry completes i
     assert.equal(interrupted.failed, 2, 'the run must report the interruption, not swallow it');
     assert.ok(interrupted.alert);
     assert.equal(interrupted.alert.severity, 'error');
-    // The fake store refuses everything under `manifests/`, the heartbeat
-    // included. The run must still return its result: observability failing is
+    // The fake store refuses the verified manifest and the heartbeat. The run must still return its result: observability failing is
     // not a reason to lose the record of what was archived.
     assert.ok(interrupted.heartbeat_error, 'a failed heartbeat is reported, not thrown');
-
-    const orphanManifests = (await h.store.list('manifests/')).filter(
-      (key) => !key.startsWith('manifests/_conveyor/'),
-    );
-    assert.deepEqual(orphanManifests, [], 'an unverified object must have no manifest vouching for it');
 
     const dataKeys = await h.store.list('canonical/');
     assert.equal(dataKeys.length, 2, 'the uploaded bytes are still there, invisible to the prune gate');
@@ -322,7 +514,7 @@ test('an interruption after upload leaves no manifest, and the retry completes i
       const manifestKey = manifestObjectKey(parsed.target, computeManifestId(key));
       const body = await h.store.get(manifestKey);
       const manifest = body === null ? null : parseManifest(body.toString('utf8'));
-      assert.equal(manifest, null, `${key} has a manifest although it was never verified`);
+      assert.equal(manifest?.verification.passed, false, `${key} was never verified, and its manifest says so`);
       assert.equal(decidePrune(manifest).eligible, false, `${key} must not be prune-eligible`);
     }
 
@@ -348,11 +540,12 @@ test('a failing window is recorded where the prune gate does not read it', async
       ...h.store,
       bucket: h.store.bucket,
       describe: () => h.store.describe(),
-      put: async (key, body, contentType) =>
+      put: async (key, body, contentType, condition) =>
         h.store.put(
           key,
           key.endsWith('.parquet') ? Buffer.concat([body, Buffer.from('tamper')]) : body,
           contentType,
+          condition,
         ),
       head: (key) => h.store.head(key),
       get: (key) => h.store.get(key),
@@ -374,7 +567,10 @@ test('a failing window is recorded where the prune gate does not read it', async
       (key) => key.endsWith('.json') && !key.endsWith('.failed.json') && !key.startsWith('manifests/_conveyor/'),
     );
     assert.equal(failed.length, 2, 'the failure is written down for an operator');
-    assert.deepEqual(accepted, [], 'and never under the key the prune gate reads');
+    for (const key of accepted) {
+      const manifest = parseManifest((await h.store.get(key))!.toString('utf8'));
+      assert.equal(decidePrune(manifest).eligible, false, 'and the manifest the prune gate reads stays unverified');
+    }
   } finally {
     await h.close();
   }
@@ -926,8 +1122,8 @@ test('stop on first failure: window 2 fails, so window 3 is never exported', asy
     const plan = historyPlan('2026-05-11', '2026-05-13');
     const [, second, third] = plan.windows;
     // Tamper with window 2's object in flight, so its verification fails.
-    const tampering = wrapStore(ws.store, (key, body, contentType) =>
-      ws.store.put(key, key === second.data_key ? Buffer.concat([body, Buffer.from('tamper')]) : body, contentType),
+    const tampering = wrapStore(ws.store, (key, body, contentType, condition) =>
+      ws.store.put(key, key === second.data_key ? Buffer.concat([body, Buffer.from('tamper')]) : body, contentType, condition),
     );
     const touched: string[] = [];
     const result = await backfill(ws, plan, {
@@ -945,7 +1141,8 @@ test('stop on first failure: window 2 fails, so window 3 is never exported', asy
     assert.equal(touched.includes(third.date), false, 'window 3 was planned into a conveyor run');
     assert.equal(await ws.store.head(third.data_key), null, 'window 3 was exported');
     assert.equal(await ws.store.head(third.manifest_key), null);
-    assert.equal(await ws.store.head(second.manifest_key), null, 'a failed window has no accepted manifest');
+    const secondManifest = parseManifest((await ws.store.get(second.manifest_key))!.toString('utf8'));
+    assert.equal(decidePrune(secondManifest).eligible, false, 'a failed window has no accepted manifest');
 
     const ledger = await readLedger(ws.store, plan);
     assert.equal(ledger.ok, false);
@@ -995,14 +1192,19 @@ test('an interrupted upload, with an object and no manifest, is re-exported and 
   try {
     const plan = historyPlan('2026-05-11', '2026-05-11');
     const [window] = plan.windows;
-    // The state a run killed between upload and verification leaves behind.
-    await ws.store.put(window.data_key, Buffer.from('half-an-upload'), 'application/vnd.apache.parquet');
-    assert.equal(await ws.store.head(window.manifest_key), null);
+    // A run killed between upload and verification. The store writes whole objects, so what it leaves
+    // is a complete file and no verified manifest.
+    const killed = wrapStore(ws.store, async (key, body, contentType, condition) => {
+      if (isVerifiedManifest(key, body)) throw new Error('killed');
+      return ws.store.put(key, body, contentType, condition);
+    });
+    assert.equal((await backfill(ws, plan, { store: killed })).ok, false);
+    const left = (await ws.store.head(window.data_key))!.etag;
 
     const result = await backfill(ws, plan);
     assert.equal(result.ok, true, JSON.stringify(result.windows));
     assert.equal(result.windows[0].status, 'archived', 'an unmanifested object is not already done');
-    assert.notEqual((await ws.store.get(window.data_key))!.toString(), 'half-an-upload');
+    assert.notEqual((await ws.store.head(window.data_key))!.etag, left);
     const manifest = parseManifest((await ws.store.get(window.manifest_key))!.toString('utf8'));
     assert.equal(decidePrune(manifest).eligible, true);
   } finally {
@@ -1200,8 +1402,8 @@ test('redaction: a ledger write failure logs ledger_error, and the final result,
   try {
     await withEnvCredential(async () => {
       const plan = historyPlan('2026-05-11', '2026-05-11');
-      const refusingLedger = wrapStore(ws.store, (key, body, contentType) =>
-        key === plan.ledger_key ? Promise.reject(leakyError()) : ws.store.put(key, body, contentType),
+      const refusingLedger = wrapStore(ws.store, (key, body, contentType, condition) =>
+        key === plan.ledger_key ? Promise.reject(leakyError()) : ws.store.put(key, body, contentType, condition),
       );
       const events: Record<string, unknown>[] = [];
       const result = await backfill(ws, plan, { store: refusingLedger, log: (event) => events.push(event) });
@@ -1332,9 +1534,9 @@ test('at rest: a ledger write failure leaves no secret in any persisted object',
       const plan = historyPlan('2026-05-11', '2026-05-12');
       let ledgerPuts = 0;
       // The first ledger write succeeds; the second fails with credential-bearing text.
-      const flakyLedger = wrapStore(ws.store, (key, body, contentType) => {
+      const flakyLedger = wrapStore(ws.store, (key, body, contentType, condition) => {
         if (key === plan.ledger_key && ++ledgerPuts === 2) return Promise.reject(leakyError());
-        return ws.store.put(key, body, contentType);
+        return ws.store.put(key, body, contentType, condition);
       });
       const result = await backfill(ws, plan, { store: flakyLedger, log: () => {} });
       assert.equal(result.ok, false);
