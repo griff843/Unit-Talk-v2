@@ -44,23 +44,25 @@ Turning that on is a paid owner decision, best made before members pay.
 ## Why Cloudflare R2 as well as Hetzner
 
 R2 is the approved second provider. It is separate from both the database host and the application host, with a key limited to one
-bucket and a lock on recent copies. What the Hetzner bucket `unit-talk-prod-backups` holds is still being checked.
+bucket and a lock on recent copies. The Hetzner bucket
+`unit-talk-prod-backups` is empty and nothing writes to it (console, 2026-12-29), so nothing is duplicated.
 
 ## Set up (once)
 
 The operator does these steps. The owner authorizes the storage key, the secrets, the production login and the merge.
 
 1. **Cloudflare.** Create a private R2 bucket, for example `unit-talk-business-backups`. In its settings add a
-   *bucket lock* of 30 days, so a leaked key cannot delete recent copies, and a *lifecycle rule* that deletes objects after
-   90 days. Create an R2 API token with *Object Read & Write* on that bucket only.
-2. **GitHub and keys.** From a checkout of this change, run `node scripts/backup/business-backup-setup.mjs`.
-   It needs `gh` and `gpg`. It asks for the bucket details and Supabase's session pooler host, creates the login's
-   password and the encryption key, and stores them in a main-only GitHub environment.
-3. **Private key.** Save the key file it writes in your password manager. No backup can be read without it, and it is
-   stored nowhere else. Keep the file until step 6.
-4. **Production login.** Run the SQL it prints in the production project's SQL editor. This is the only production change.
-5. Merge, start *Business Backup* by hand once, and check that it is green. Then run *Deploy Monitoring* to install the missed-backup check.
-6. Run the restore test below **with the key copied back out of your password manager**. Once it passes, delete the key file.
+   *bucket lock* of 30 days, so a leaked key cannot delete recent copies, and a *lifecycle rule* that deletes objects after 90 days.
+2. **GitHub and keys.** From a checkout of this change, run
+   `node scripts/backup/business-backup-setup.mjs <session pooler host> <Cloudflare account ID> <bucket>`. It needs `gh` and `gpg`.
+   It creates the login's password and the encryption key, and stores what the job needs in a main-only GitHub environment.
+3. **Storage key (owner).** Create an R2 API token with *Object Read & Write* on that bucket only. Paste its two values into the
+   `business-backup` environment as `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
+4. **Private key (owner).** Save the key file step 2 writes in your password manager. No backup can be read without it, and it is
+   stored nowhere else. Keep the file until step 7.
+5. **Production login.** Run the SQL step 2 prints in the production project. This is the only production change.
+6. Merge, start *Business Backup* by hand once, and check that it is green. Then run *Deploy Monitoring* to install the missed-backup check.
+7. Run the restore test below **with the key copied back out of your password manager**. Once it passes, delete the key file.
 
 ## Restore test
 
