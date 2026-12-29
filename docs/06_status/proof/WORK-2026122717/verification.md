@@ -6,7 +6,7 @@ Issue: WORK-2026122717
 Tier: T2
 result: pass
 
-Verified source e69d89353496e32b730576a8bef7bbf08b8f1194 against main ed000cdd5fc0fb86a96d8590750d37ab7eb67af9. [PR #2064](https://github.com/griff843/Unit-Talk-v2/pull/2064). The sync with main changed nothing under apps/smart-form, so all six Smart Form files are byte-identical to 6f7982deb00d3f3becec467512d6e796f150a6f3.
+Verified source 75022c63f4ee49a19a806b71173de05c39d187a8 against main ed000cdd5fc0fb86a96d8590750d37ab7eb67af9. [PR #2064](https://github.com/griff843/Unit-Talk-v2/pull/2064). The sync with main changed nothing under apps/smart-form, so all six Smart Form files are byte-identical to 6f7982deb00d3f3becec467512d6e796f150a6f3.
 
 ## ASSERTIONS:
 
