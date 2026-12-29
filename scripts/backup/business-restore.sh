@@ -33,7 +33,7 @@ gzip -t "$FILE" || die "the file is damaged"
 # One transaction: a failed restore leaves nothing behind.
 # A Supabase project grants its public roles access to every new table. A dump assumes no such defaults, so
 # without this line tables that are closed in production would restore open. The file sets its own afterwards.
-CLOSED="alter default privileges in schema public revoke all on tables from anon, authenticated, service_role; alter default privileges in schema public revoke all on sequences from anon, authenticated, service_role; alter default privileges in schema public revoke all on functions from anon, authenticated, service_role;"
+CLOSED="alter default privileges in schema public revoke all on tables from postgres, anon, authenticated, service_role; alter default privileges in schema public revoke all on sequences from postgres, anon, authenticated, service_role; alter default privileges in schema public revoke all on functions from postgres, anon, authenticated, service_role;"
 { echo "set statement_timeout = 0; $CLOSED"; gzip -dc "$FILE"; } | "${DST[@]}" --single-transaction >/dev/null 2>"$W/errors" \
   || die "the restore failed. Set SHOW_ERRORS=1 on a private machine to see why"
 

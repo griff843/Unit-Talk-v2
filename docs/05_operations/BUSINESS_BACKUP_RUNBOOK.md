@@ -3,7 +3,7 @@
 A daily encrypted copy of Unit Talk's business records in Cloudflare R2, separate from Supabase.
 It implements the R2 target in [`docs/ops/backup-dr-policy.md`](../ops/backup-dr-policy.md). Work order: WORK-2026122991.
 
-**Status: prepared, not running.** It starts once the owner has done the setup below and this is on `main`.
+**Status: prepared, not running.** It is operational only after one real backup has been downloaded from R2 and restored in isolation.
 
 ## What it does
 
@@ -22,10 +22,32 @@ It implements the R2 target in [`docs/ops/backup-dr-policy.md`](../ops/backup-dr
 
 The login can't change a business table. Supabase lets any login that can reach `cron` add a scheduled job; one added by this login would run with its own read-only rights.
 
-Limits: GitHub can start scheduled runs late or skip one, and a run that never starts sends no alert.
-`scripts/backup/backup-verify.sh` checks that a copy from the last 24 hours exists.
+## Missed backups
 
-## Set up (owner, once)
+A failed run alerts from GitHub. GitHub can also skip a scheduled run, which alerts nobody, so
+`deploy/monitoring/business-backup-watch.sh` runs hourly on the application server and messages the ops channel when the
+newest good run on `main` is over 30 hours old. If it can't reach GitHub, it judges by the last good run it saw.
+It is installed by the *Deploy Monitoring* workflow, after the first good backup. It can't alert while that server is down.
+
+## Recovery point
+
+| Objective | Source | Met? |
+|---|---|---|
+| Second-provider copy no older than 24 hours | `docs/ops/backup-dr-policy.md` | Nearly: a daily run that starts late can leave a longer gap |
+| App database: lose at most 15 minutes | `contracts/backup-policy-v1.md`, written for the self-hosted Hetzner database that was deferred | No. Only Supabase's point-in-time recovery add-on gives this on the current database, and it is off (dashboard, 2026-12-29) |
+
+This backup covers losing the Supabase project or account, or damage found late. It does not replace point-in-time recovery.
+Turning that on is a paid owner decision, best made before members pay.
+
+## Why Cloudflare R2 as well as Hetzner
+
+Hetzner keys open every bucket in their project unless a policy says otherwise ([Hetzner](https://docs.hetzner.com/storage/object-storage/faq/s3-credentials)),
+and the application server uses keys from the project that holds `unit-talk-prod-backups`. R2 is a separate provider with a key
+limited to one bucket and a lock on recent copies. What `unit-talk-prod-backups` holds is still being checked.
+
+## Set up (once)
+
+The operator does these steps. The owner authorizes the storage key, the secrets, the production login and the merge.
 
 1. **Cloudflare.** Create a private R2 bucket, for example `unit-talk-business-backups`. In its settings add a
    *bucket lock* of 30 days, so a leaked key cannot delete recent copies, and a *lifecycle rule* that deletes objects after
@@ -36,7 +58,7 @@ Limits: GitHub can start scheduled runs late or skip one, and a run that never s
 3. **Private key.** Save the key file it writes in your password manager. No backup can be read without it, and it is
    stored nowhere else. Keep the file until step 6.
 4. **Production login.** Run the SQL it prints in the production project's SQL editor. This is the only production change.
-5. Merge, start *Business Backup* by hand once, and check that it is green.
+5. Merge, start *Business Backup* by hand once, and check that it is green. Then run *Deploy Monitoring* to install the missed-backup check.
 6. Run the restore test below **with the key copied back out of your password manager**. Once it passes, delete the key file.
 
 ## Restore test
@@ -52,7 +74,8 @@ It passes when it prints `Restore matches production`. Repeat every three months
 2. Give it the new project's session pooler connection string without saving it in shell history, then run the same script:
    ```bash
    read -rs RESTORE_TARGET_URL && export RESTORE_TARGET_URL
-   bash scripts/backup/business-restore-test.sh <file>.gpg <private-key>.asc
+   bash scripts/backup/business-restore-test.sh <file>.gpg <private-key>.asc --into-new-project
+   unset RESTORE_TARGET_URL
    ```
    It restores in one transaction and runs the same comparison. Do not use the project if it reports a difference.
 3. Set passwords for the application logins you need. Turn on `pg_cron` and re-create the jobs listed in `backup_info.cron_jobs`.
@@ -63,8 +86,8 @@ Restoring into a hosted Supabase project has not been rehearsed. The checks so f
 
 ## Test it
 
-`bash scripts/backup/business-backup-drill.sh` proves the backup on made-up data, including that it refuses altered files and unsafe logins.
+`bash scripts/backup/business-backup-drill.sh` proves the backup on made-up data, including that it refuses altered files and unsafe logins. Run it on Linux or in WSL.
 
 ## Turn it off
 
-Disable the workflow, run `drop role business_backup_reader;` in production, and revoke the R2 token.
+Remove the `business-backup-watch` line from the server's crontab, disable the workflow, run `drop role business_backup_reader;` in production, and revoke the R2 token.

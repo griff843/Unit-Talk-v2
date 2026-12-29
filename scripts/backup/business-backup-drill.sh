@@ -107,6 +107,7 @@ admin -c 'grant update on public.picks to business_backup_reader'; refuses "a lo
 admin -c 'alter role business_backup_reader nobypassrls'; refuses "a login that would miss rows" "would miss rows" backup; admin -c 'alter role business_backup_reader bypassrls'
 admin -c 'create schema billing'; refuses "a schema it does not know" "billing" backup; admin -c 'drop schema billing'
 admin -c "insert into auth.users values (gen_random_uuid())"; refuses "sign-in accounts it does not cover" "auth.users now holds data" backup; admin -c 'delete from auth.users'
+admin -c 'alter default privileges revoke execute on functions from public'; refuses "default grants it can't restore" "default grants this backup" backup; admin -c 'alter default privileges grant execute on functions to public'
 URL=postgresql://business_backup_reader:SECRETVALUE@127.0.0.1:1/app refuses "an unreachable database, without printing the login" "read-only snapshot" backup
 ! grep -q SECRETVALUE "$T/log" || bad "the login was printed"
 psql -X -q -d postgresql://business_backup_reader:drill@127.0.0.1/app -c "set default_transaction_read_only = off" -c "delete from public.picks" >"$T/log" 2>&1 && bad "the backup login can't delete"

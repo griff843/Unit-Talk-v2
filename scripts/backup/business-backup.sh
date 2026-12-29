@@ -42,6 +42,8 @@ ask() { source_sql <<<"$1" 2>>"$W/errors" || die "a check on the source failed";
 
 UNKNOWN=$(ask "select string_agg(nspname, ', ') from pg_namespace where nspname !~ '$PLATFORM_SCHEMAS' and nspname <> all(string_to_array(:'schemas', ','));")
 [ -z "$UNKNOWN" ] || die "schemas this backup does not know about: $UNKNOWN. Add them to business-scope.sh"
+DEFAULTS=$(ask "select count(*) from pg_default_acl where (defaclnamespace = 0 or defaclnamespace::regnamespace::text = any(string_to_array(:'schemas', ','))) and defaclrole::regrole::text not in ('postgres', 'supabase_admin') or (defaclnamespace = 0 and defaclrole = 'postgres'::regrole);")
+[ "$DEFAULTS" = 0 ] || die "production has default grants this backup can't restore: database-wide, or set by another role"
 for t in auth.users storage.objects vault.secrets; do
   present=$(ask "select to_regclass('$t') is not null;")
   [ "$present" = t ] || continue

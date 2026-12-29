@@ -29,7 +29,7 @@ jobs:
     name: Back up and prove a restore
     runs-on: ubuntu-latest
     environment: business-backup
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - name: Refuse unless running from main
         env:
