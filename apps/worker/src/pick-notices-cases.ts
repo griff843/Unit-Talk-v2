@@ -108,3 +108,25 @@ test('a fact that cannot be shown truthfully is refused, not guessed', async () 
   await send(q, () => assert.fail('nothing should be sent'));
   assert.equal(q.outcomes[0]?.outcome, 'refused');
 });
+
+test('an archived thread is reopened once, keeping its lock, and the notice is sent', async () => {
+  const archived = () => Response.json({ message: 'Thread is archived', code: 50083 }, { status: 400 });
+  const run = async (...answers: (() => Response | Promise<Response>)[]) => {
+    const q = queue(notice(1));
+    const calls: RequestInit[] = [];
+    await send(q, () => answers.shift()!(), calls);
+    return { outcome: q.outcomes[0], calls };
+  };
+  const good = await run(archived, () => Response.json({}), () => Response.json({ id: 'm1' }));
+  assert.deepEqual(good.outcome, { outcome: 'sent', messageId: 'm1' });
+  assert.deepEqual(good.calls.map((call) => call.method), ['POST', 'PATCH', 'POST']);
+  assert.deepEqual(JSON.parse(String(good.calls[1]!.body)), { archived: false });
+
+  const locked = () => Response.json({ message: 'Thread is locked', code: 160005 }, { status: 400 });
+  assert.equal((await run(locked, () => Response.json({}), () => Response.json({ id: 'm2' }))).outcome?.outcome, 'sent');
+
+  assert.equal((await run(archived, () => new Response('Missing Permissions', { status: 403 }))).outcome?.outcome, 'refused');
+  assert.equal((await run(archived, () => new Response('', { status: 502 }))).outcome?.outcome, 'retry');
+  assert.equal((await run(archived, () => Promise.reject(new Error('socket closed')))).outcome?.outcome, 'retry');
+  assert.equal((await run(archived, () => Response.json({}), archived)).outcome?.outcome, 'refused', 'it does not loop');
+});

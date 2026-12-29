@@ -51,30 +51,26 @@ export async function sendPickNotices(options: PickNoticeSenderOptions): Promise
   return pass;
 }
 
+/** Discord's codes for an archived and for a locked thread. Nothing was posted. */
+const THREAD_CLOSED: unknown[] = [50083, 160005];
+
 async function postNotice(
   notice: ClaimedPickNotice,
   options: PickNoticeSenderOptions,
+  reopened = false,
 ): Promise<PickNoticeOutcome> {
   const rendering = renderPickNotice(notice.kind, notice.body);
   if (!rendering.ok) return { outcome: 'refused', reason: rendering.reason };
 
   let response: Response;
   try {
-    response = await (options.fetchImpl ?? fetch)(
-      `${options.apiBaseUrl ?? 'https://discord.com/api/v10'}/channels/${notice.channelId}/messages`,
-      {
-        method: 'POST',
-        signal: AbortSignal.timeout(options.requestTimeoutMs ?? PICK_NOTICE_REQUEST_TIMEOUT_MS),
-        headers: { Authorization: `Bot ${options.botToken}`, 'Content-Type': 'application/json' },
-        // Discord drops a second message with the same nonce for a few minutes.
-        body: JSON.stringify({
-          embeds: [rendering.embed],
-          allowed_mentions: { parse: [] },
-          nonce: `notice-${notice.id}`,
-          enforce_nonce: true,
-        }),
-      },
-    );
+    response = await request(options, 'POST', `/channels/${notice.channelId}/messages`, {
+      embeds: [rendering.embed],
+      allowed_mentions: { parse: [] },
+      // Discord drops a second message with the same nonce for a few minutes.
+      nonce: `notice-${notice.id}`,
+      enforce_nonce: true,
+    });
   } catch (error) {
     // The request may have reached Discord before it failed.
     return { outcome: 'unresolved', reason: describe(error) };
@@ -84,7 +80,9 @@ async function postNotice(
     return { outcome: 'retry', reason: 'Discord rate limit', retrySeconds: await readRetryAfter(response) };
   }
   if (response.status >= 400 && response.status < 500) {
-    return { outcome: 'refused', reason: `HTTP ${response.status}: ${await readText(response)}` };
+    const text = await readText(response);
+    if (!reopened && isThreadClosed(text)) return (await reopenThread(notice, options)) ?? postNotice(notice, options, true);
+    return { outcome: 'refused', reason: `HTTP ${response.status}: ${text}` };
   }
   if (!response.ok) return { outcome: 'unresolved', reason: `HTTP ${response.status}` };
   try {
@@ -94,6 +92,45 @@ async function postNotice(
     // Fall through: Discord accepted it, but there is no id to record.
   }
   return { outcome: 'unresolved', reason: 'Discord accepted the message but returned no id' };
+}
+
+/**
+ * A locked thread that went quiet is archived, and Discord then refuses messages to it. Pick
+ * delivery reopens it the same way. `locked` is left out, so the lock stays as it was.
+ * Null when it is open again. Every failure here is before any message was posted.
+ */
+async function reopenThread(
+  notice: ClaimedPickNotice,
+  options: PickNoticeSenderOptions,
+): Promise<PickNoticeOutcome | null> {
+  let response: Response;
+  try {
+    response = await request(options, 'PATCH', `/channels/${notice.channelId}`, { archived: false });
+  } catch (error) {
+    return { outcome: 'retry', reason: `reopening the thread: ${describe(error)}`, retrySeconds: 30 };
+  }
+  if (response.ok) return null;
+  const reason = `reopening the thread: HTTP ${response.status}: ${await readText(response)}`;
+  if (response.status === 429) return { outcome: 'retry', reason, retrySeconds: await readRetryAfter(response) };
+  return response.status >= 500 ? { outcome: 'retry', reason, retrySeconds: 30 } : { outcome: 'refused', reason };
+}
+
+/** Each request has its own time limit. Three of them still end well inside the lease. */
+function request(options: PickNoticeSenderOptions, method: string, path: string, body: object): Promise<Response> {
+  return (options.fetchImpl ?? fetch)(`${options.apiBaseUrl ?? 'https://discord.com/api/v10'}${path}`, {
+    method,
+    signal: AbortSignal.timeout(options.requestTimeoutMs ?? PICK_NOTICE_REQUEST_TIMEOUT_MS),
+    headers: { Authorization: `Bot ${options.botToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+function isThreadClosed(text: string): boolean {
+  try {
+    return THREAD_CLOSED.includes((JSON.parse(text) as { code?: unknown } | null)?.code);
+  } catch {
+    return false;
+  }
 }
 
 async function readRetryAfter(response: Response): Promise<number> {
