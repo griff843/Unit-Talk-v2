@@ -1,7 +1,7 @@
 import './official-picks-embed.test.js';
 import './pick-card-cases.js';
-import './pick-notices.test.js';
-import './pick-notices-database.test.js';
+import './pick-notices-cases.js';
+import './pick-notices-database-cases.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
