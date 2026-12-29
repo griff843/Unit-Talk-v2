@@ -7,7 +7,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${MONITORING_ENV_FILE:-$HERE/../.env.monitoring}"
 STATE_DIR="${BACKUP_WATCH_STATE_DIR:-$HERE/../logs}"
-RUNS_URL="${BACKUP_WATCH_RUNS_URL:-https://api.github.com/repos/griff843/Unit-Talk-v2/actions/workflows/business-backup.yml/runs?branch=main&status=success&per_page=1}"
+RUNS_URL="${BACKUP_WATCH_RUNS_URL:-https://api.github.com/repos/griff843/Unit-Talk-v2/actions/workflows/business-backup.yml/runs?branch=main&status=success&per_page=30}"
 MAX_AGE_HOURS=30 # a daily run, plus up to six hours for GitHub starting it late
 COOLDOWN_SECONDS=21600
 
@@ -19,21 +19,26 @@ WEBHOOK_URL="${DISCORD_OPS_WEBHOOK_URL:-}"
 LAST_GOOD="$STATE_DIR/business-backup.last-good"
 LAST_ALERT="$STATE_DIR/business-backup.last-alert"
 number() { local n; n=$(cat "$1" 2>/dev/null || true); [[ "$n" =~ ^[0-9]+$ ]] && echo "$n" || echo 0; }
+# A full disk must not stop the age check, so a failed save is only logged.
+save() { { echo "$1" > "$2"; } 2>/dev/null || echo "business-backup-watch: could not save $2" >&2; }
 
 now=$(date +%s)
 good=$(number "$LAST_GOOD")
 found=$(curl -sf --max-time 20 -H 'Accept: application/vnd.github+json' "$RUNS_URL" | python3 -c '
 import json, sys
 from datetime import datetime
-runs = json.load(sys.stdin)["workflow_runs"]
-print(int(datetime.fromisoformat(runs[0]["run_started_at"].replace("Z", "+00:00")).timestamp()) if runs else 0)
+# A pull request from a fork whose branch is called main is listed here too. It backs up nothing.
+runs = [r for r in json.load(sys.stdin)["workflow_runs"]
+        if r["event"] in ("schedule", "workflow_dispatch")
+        and r["head_repository"]["full_name"].lower() == "griff843/unit-talk-v2"]
+print(max((int(datetime.fromisoformat(r["run_started_at"].replace("Z", "+00:00")).timestamp()) for r in runs), default=0))
 ' 2>/dev/null) || found=""
 note=""
 if [[ -z "$found" ]]; then
   note=" GitHub could not be read just now."
 elif (( found > good && found <= now + 300 )); then
   good=$found
-  echo "$good" > "$LAST_GOOD"
+  save "$good" "$LAST_GOOD"
 fi
 
 if (( good > 0 && now - good <= MAX_AGE_HOURS * 3600 )); then
@@ -49,5 +54,5 @@ else
 fi
 payload="{\"content\":\"backup.r2.missed: Unit Talk's daily business backup is overdue. $age$note See BUSINESS_BACKUP_RUNBOOK.md.\"}"
 curl -sf --max-time 10 -o /dev/null -H 'Content-Type: application/json' --data "$payload" "$WEBHOOK_URL"
-echo "$now" > "$LAST_ALERT"
+save "$now" "$LAST_ALERT"
 echo "$(date -u +%FT%TZ) alerted: $age$note"

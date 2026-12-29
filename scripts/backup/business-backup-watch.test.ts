@@ -1,7 +1,7 @@
 /** WORK-2026122991: the missed-backup check speaks up when it should, and only then. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,9 +10,12 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const hoursAgo = (hours: number) => ({
-  workflow_runs: [{ run_started_at: new Date(Date.now() - hours * 3_600_000).toISOString().replace(/\.\d+Z/, 'Z') }],
+const entry = (hours: number, event = 'schedule', repo = 'griff843/Unit-Talk-v2') => ({
+  event,
+  head_repository: { full_name: repo },
+  run_started_at: new Date(Date.now() - hours * 3_600_000).toISOString().replace(/\.\d+Z/, 'Z'),
 });
+const hoursAgo = (hours: number) => ({ workflow_runs: [entry(hours)] });
 
 test('it alerts on a missed backup, once per cooldown, and ages the last good run when GitHub is down', { skip: process.platform === 'win32' }, async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'backup-watch-'));
@@ -71,6 +74,19 @@ test('it alerts on a missed backup, once per cooldown, and ages the last good ru
     rmSync(path.join(dir, 'business-backup.last-alert'));
     await run();
     assert.match(alerts.at(-1)!, /31 hours ago/);
+
+    setGood(50);
+    rmSync(path.join(dir, 'business-backup.last-alert'));
+    runs = { workflow_runs: [entry(1, 'pull_request', 'someone/Unit-Talk-v2'), entry(1, 'schedule', 'someone/Unit-Talk-v2'), entry(40)] };
+    await run();
+    assert.match(alerts.at(-1)!, /40 hours ago/, "a fork's run is not a backup");
+
+    rmSync(path.join(dir, 'business-backup.last-alert'));
+    rmSync(path.join(dir, 'business-backup.last-good'));
+    mkdirSync(path.join(dir, 'business-backup.last-good'));
+    runs = hoursAgo(33);
+    await run();
+    assert.match(alerts.at(-1)!, /33 hours ago/, 'it still alerts when it cannot save its state');
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });

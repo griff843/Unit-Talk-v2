@@ -27,7 +27,7 @@ The login can't change a business table. Supabase lets any login that can reach 
 A failed run alerts from GitHub. GitHub can also skip a scheduled run, which alerts nobody, so
 `deploy/monitoring/business-backup-watch.sh` runs hourly on the application server and messages the ops channel when the
 newest good run on `main` is over 30 hours old. If it can't reach GitHub, it judges by the last good run it saw.
-It is installed by the *Deploy Monitoring* workflow, after the first good backup. It can't alert while that server is down.
+The *Deploy Monitoring* workflow installs it. Run that after the first good backup, or it alerts until there is one. It can't alert while that server is down.
 
 ## Recovery point
 
@@ -35,15 +35,16 @@ It is installed by the *Deploy Monitoring* workflow, after the first good backup
 |---|---|---|
 | Second-provider copy no older than 24 hours | `docs/ops/backup-dr-policy.md` | Nearly: a daily run that starts late can leave a longer gap |
 | App database: lose at most 15 minutes | `contracts/backup-policy-v1.md`, written for the self-hosted Hetzner database that was deferred | No. Only Supabase's point-in-time recovery add-on gives this on the current database, and it is off (dashboard, 2026-12-29) |
+| App database: back in service within 2 hours | same contract | Not proven: a restore into a hosted project has not been rehearsed |
+| Restore check after every migration | same contract | Only by the next daily run, or by starting one by hand |
 
 This backup covers losing the Supabase project or account, or damage found late. It does not replace point-in-time recovery.
 Turning that on is a paid owner decision, best made before members pay.
 
 ## Why Cloudflare R2 as well as Hetzner
 
-Hetzner keys open every bucket in their project unless a policy says otherwise ([Hetzner](https://docs.hetzner.com/storage/object-storage/faq/s3-credentials)),
-and the application server uses keys from the project that holds `unit-talk-prod-backups`. R2 is a separate provider with a key
-limited to one bucket and a lock on recent copies. What `unit-talk-prod-backups` holds is still being checked.
+R2 is the approved second provider. It is separate from both the database host and the application host, with a key limited to one
+bucket and a lock on recent copies. What the Hetzner bucket `unit-talk-prod-backups` holds is still being checked.
 
 ## Set up (once)
 
@@ -90,4 +91,4 @@ Restoring into a hosted Supabase project has not been rehearsed. The checks so f
 
 ## Turn it off
 
-Remove the `business-backup-watch` line from the server's crontab, disable the workflow, run `drop role business_backup_reader;` in production, and revoke the R2 token.
+Remove the `business-backup-watch` lines from `deploy-monitoring.yml` and from the server's crontab (otherwise the next monitoring deploy puts it back), disable the workflow, run `drop role business_backup_reader;` in production, and revoke the R2 token.
