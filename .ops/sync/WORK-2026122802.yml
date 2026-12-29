@@ -1,0 +1,295 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122802
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122802
+  objective: WORK-2026122802 - Collect college football and basketball game lines
+    when named
+  acceptance_criteria:
+    - "`UNIT_TALK_INGESTOR_LEAGUES` may name `NCAAF` and `NCAAB`, SGO's exact
+      codes, in the collector. With no setting, the collector still runs NBA,
+      NFL, MLB and NHL."
+    - A live college request asks only for the full-game moneyline, spread and
+      total. Anything else in the reply is not stored, and the raw odds reply is
+      saved only as the existing summary (the NFL rule, WORK-2026122709).
+    - A college game links to our teams by a reviewed id. A team that is not on
+      the list is never linked by name.
+    - Final scores are saved for the same teams.
+    - Smart Form lists the three lines under their own markets and saves a pick
+      on each.
+    - NBA, NFL, MLB and NHL do not change.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122802 - Collect college football and basketball game lines when
+      named
+
+      Tier: T2 proposed (collector only: no deploy file, migration, database
+      package or setting change); the owner decides
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. It turns no league on, and grants no merge or
+      deploy.
+
+
+      ## Problem
+
+      The collector refuses NCAAF and NCAAB, so neither sport can have live
+      games or prices. Our college teams were added with our own ids, so SGO's
+      games would not link to them. College slates are large, and the database
+      has little room.
+
+
+      ## Related orders
+
+      - WORK-2026122592 (branch `claude/review-ncaab-teams`) is the source of
+      `sgo-team-ids.ts` and of its use in `ingest-league.ts`. This order takes
+      only the college collector part. WNBA, player prop names and the
+      pick-board fix stay with 592, which must be rebased on whichever lands
+      first.
+
+      - WORK-2026122594 adds the 365 NCAAB teams to the catalog.
+      `sgo-team-ids.ts` is copied from it unchanged, so its ids are here
+      already; its roster, migration and rollback are not.
+
+      - WORK-2026122713 (pull request 2065) also edits `ingest-league.ts`, and
+      landed on main on 2026-12-28. It saves live results replies as the
+      summary, college included. The two merge without a conflict.
+
+      - WORK-2026122841 (NHL, pull request 2069) edits `sgo-request-contract.ts`
+      and its test. The two merge without a conflict, in either order.
+
+
+      ## Before turning a league on
+
+      - `deploy.yml` still refuses both leagues. Allowing them is a separate,
+      later T1 change; its patch was split out of this order.
+
+      - NCAAB: the owner applies the WORK-2026122594 catalog to production
+      first. Without it, games and prices are saved but no team links, so Smart
+      Form offers only the total.
+
+      - The owner sets the league and approves the deploy. The first cycle must
+      show more than 0 games, linked teams and only these three markets.
+
+
+      ## Known limits
+
+      - The three-line limit covers live collection only. A historical backfill
+      stores every market, as for NFL.
+
+      - No live college game has been read. The tests use made-up payloads in
+      the documented shape.
+
+      - 4 of our 266 NCAAF teams have no SGO id: Chicago State, New Haven, West
+      Florida, West Georgia.
+
+      - As for NFL, every player SGO lists on a game is saved and linked, and
+      results are not limited to the three lines. NFL games link 80 to 98
+      players each, so a full college Saturday could add thousands of rows.
+      Measure this on the first cycle.
+
+
+      ## Not in scope
+
+      Player props, WNBA, NHL, the NCAAB catalog, turning any league on, the
+      deploy check, deploying, and storage limits.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122802.md
+
+      - apps/api/src/smart-form-validation.test.ts
+
+      - apps/ingestor/CLAUDE.md
+
+      - apps/ingestor/src/ingest-league.ts
+
+      - apps/ingestor/src/ingestor-runner.ts
+
+      - apps/ingestor/src/sgo-request-contract.test.ts
+
+      - apps/ingestor/src/sgo-request-contract.ts
+
+      - apps/ingestor/src/sgo-team-ids.ts
+
+      - apps/smart-form/test/offer-market.test.ts
+
+      - docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md
+
+      - docs/CODEBASE_GUIDE.md
+
+
+      ## Verification
+
+      Type-check, lint, and the ingestor, API Smart Form and Smart Form tests.
+      The college cases are in `sgo-request-contract.test.ts`, which `pnpm test`
+      names.
+
+
+      ## Rollback
+
+      Revert the commit. To stop college and keep the others, take it out of the
+      league setting and deploy.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122802.md
+    title: WORK-2026122802 - Collect college football and basketball game lines when
+      named
+    description: >-
+      # WORK-2026122802 - Collect college football and basketball game lines
+      when named
+
+
+      Tier: T2 proposed (collector only: no deploy file, migration, database
+      package or setting change); the owner decides
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: DRAFT, not admitted. It turns no league on, and grants no merge or
+      deploy.
+
+
+      ## Problem
+
+      The collector refuses NCAAF and NCAAB, so neither sport can have live
+      games or prices. Our college teams were added with our own ids, so SGO's
+      games would not link to them. College slates are large, and the database
+      has little room.
+
+
+      ## Acceptance Criteria
+
+      - `UNIT_TALK_INGESTOR_LEAGUES` may name `NCAAF` and `NCAAB`, SGO's exact
+      codes, in the collector. With no setting, the collector still runs NBA,
+      NFL, MLB and NHL.
+
+      - A live college request asks only for the full-game moneyline, spread and
+      total. Anything else in the reply is not stored, and the raw odds reply is
+      saved only as the existing summary (the NFL rule, WORK-2026122709).
+
+      - A college game links to our teams by a reviewed id. A team that is not
+      on the list is never linked by name.
+
+      - Final scores are saved for the same teams.
+
+      - Smart Form lists the three lines under their own markets and saves a
+      pick on each.
+
+      - NBA, NFL, MLB and NHL do not change.
+
+
+      ## Related orders
+
+      - WORK-2026122592 (branch `claude/review-ncaab-teams`) is the source of
+      `sgo-team-ids.ts` and of its use in `ingest-league.ts`. This order takes
+      only the college collector part. WNBA, player prop names and the
+      pick-board fix stay with 592, which must be rebased on whichever lands
+      first.
+
+      - WORK-2026122594 adds the 365 NCAAB teams to the catalog.
+      `sgo-team-ids.ts` is copied from it unchanged, so its ids are here
+      already; its roster, migration and rollback are not.
+
+      - WORK-2026122713 (pull request 2065) also edits `ingest-league.ts`, and
+      landed on main on 2026-12-28. It saves live results replies as the
+      summary, college included. The two merge without a conflict.
+
+      - WORK-2026122841 (NHL, pull request 2069) edits `sgo-request-contract.ts`
+      and its test. The two merge without a conflict, in either order.
+
+
+      ## Before turning a league on
+
+      - `deploy.yml` still refuses both leagues. Allowing them is a separate,
+      later T1 change; its patch was split out of this order.
+
+      - NCAAB: the owner applies the WORK-2026122594 catalog to production
+      first. Without it, games and prices are saved but no team links, so Smart
+      Form offers only the total.
+
+      - The owner sets the league and approves the deploy. The first cycle must
+      show more than 0 games, linked teams and only these three markets.
+
+
+      ## Known limits
+
+      - The three-line limit covers live collection only. A historical backfill
+      stores every market, as for NFL.
+
+      - No live college game has been read. The tests use made-up payloads in
+      the documented shape.
+
+      - 4 of our 266 NCAAF teams have no SGO id: Chicago State, New Haven, West
+      Florida, West Georgia.
+
+      - As for NFL, every player SGO lists on a game is saved and linked, and
+      results are not limited to the three lines. NFL games link 80 to 98
+      players each, so a full college Saturday could add thousands of rows.
+      Measure this on the first cycle.
+
+
+      ## Not in scope
+
+      Player props, WNBA, NHL, the NCAAB catalog, turning any league on, the
+      deploy check, deploying, and storage limits.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122802.md
+
+      - apps/api/src/smart-form-validation.test.ts
+
+      - apps/ingestor/CLAUDE.md
+
+      - apps/ingestor/src/ingest-league.ts
+
+      - apps/ingestor/src/ingestor-runner.ts
+
+      - apps/ingestor/src/sgo-request-contract.test.ts
+
+      - apps/ingestor/src/sgo-request-contract.ts
+
+      - apps/ingestor/src/sgo-team-ids.ts
+
+      - apps/smart-form/test/offer-market.test.ts
+
+      - docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md
+
+      - docs/CODEBASE_GUIDE.md
+
+
+      ## Verification
+
+      Type-check, lint, and the ingestor, API Smart Form and Smart Form tests.
+      The college cases are in `sgo-request-contract.test.ts`, which `pnpm test`
+      names.
+
+
+      ## Rollback
+
+      Revert the commit. To stop college and keep the others, take it out of the
+      league setting and deploy.
+    captured_at: 2026-12-29T17:16:09.946Z
+    description_sha256: 55a3232adce3a27399223aab99b72934efc0e8764d39da269ab946d0496bbbfe
+  contract_hash: 871c706392361aeb0258e9bf99b282f99902d2899c78a8b7e7ccb592d371dd57

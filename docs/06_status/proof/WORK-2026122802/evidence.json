@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122802",
+  "tier": "T2",
+  "lane_type": "runtime",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2070,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2070",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "4857a12beb22e5563d55d36b994da27f3d4ee8f0",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "generated_at": "2026-12-29T17:18:50Z",
+  "source_sha256": {
+    ".ops/work/WORK-2026122802.md": "b785c2164281f46ebad80d4f104894ad7484a682d36bacb4bc745b72bab38fde",
+    "apps/api/src/smart-form-validation.test.ts": "0feea99b11193b0529d4ce6f249ef76e826395b6dcca5185ce4a2936a38eeb4b",
+    "apps/ingestor/CLAUDE.md": "3aef49d2a7e1ac48226188e8a0187fef633edcad6b813d4c6f541223c23bd185",
+    "apps/ingestor/src/ingest-league.ts": "35fdf37a3bbb1c6772c1e6a19c59e6980094a01141dd0ff898e863c93f0eda2e",
+    "apps/ingestor/src/ingestor-runner.ts": "72954532a0c5e6f99db1f1b87ea7bc408c9703390e28d72e79b2c65a25c61dc4",
+    "apps/ingestor/src/sgo-request-contract.test.ts": "588b20b3d71532771e79180af8acc4fe02d8d27a3d68477a92181de8276bfc8c",
+    "apps/ingestor/src/sgo-request-contract.ts": "2c1c7e0d8ed1f47651b7cd0b25fa986f3b7df7e2cd376ce2c52b2de073fb2ec3",
+    "apps/ingestor/src/sgo-team-ids.ts": "ed1ae5bff228791a7e23c38e4082c56c65da1634878b2c15d1842779c9018471",
+    "apps/smart-form/test/offer-market.test.ts": "5770cc14f2b838796efa58ee94a41ff8fbb367a51eaea4c001e37e820e981895",
+    "docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md": "eed691af7dea8432ca2a9d7abc55c71a340e6d620d7abd97a5786238eddaa6a5",
+    "docs/CODEBASE_GUIDE.md": "186b158f11a3bdc5ae43732df1b6199cff7b429646cde9acaac2931610a3daf0"
+  },
+  "static_proof": {
+    "command": "pnpm type-check; eslint on the changed files; four test files (workstation)",
+    "head_sha": "4857a12beb22e5563d55d36b994da27f3d4ee8f0",
+    "result": "PASS",
+    "tests": {
+      "tests": 347,
+      "pass": 347,
+      "fail": 0,
+      "skipped": 0,
+      "todo": 0
+    }
+  },
+  "summary": "The collector accepts NCAAF and NCAAB only when the league setting names them, stores only their moneyline, spread and total, and links games and results to our teams by a reviewed id. No league is turned on."
+}
