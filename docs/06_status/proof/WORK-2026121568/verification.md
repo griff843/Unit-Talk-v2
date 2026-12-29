@@ -1,6 +1,6 @@
 # PROOF: WORK-2026121568
 
-MERGE_SHA: pending merge
+MERGE_SHA: 808ee26887372d45dc14c8a6533b3f6b80989611
 
 Issue: WORK-2026121568
 Tier: T3
@@ -100,5 +100,5 @@ Not done: no secret was read, added or changed, so this doesn't show that any of
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `808ee26887372d45dc14c8a6533b3f6b80989611`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/1955

@@ -9,5 +9,5 @@ The remaining changes are the lane record, sync record and this proof. No workfl
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 808ee26887372d45dc14c8a6533b3f6b80989611
 PR: #1955
