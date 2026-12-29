@@ -17,5 +17,5 @@ No migration, setting, deployment or delivery change. The deploy check still ref
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 453b3b67616ac4300e45048eafe6398d5966564f
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2070

@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122802-college-game-lines",
   "branch": "claude/work-2026122802-college-game-lines",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "453b3b67616ac4300e45048eafe6398d5966564f",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2070",
   "files_changed": [],
   "file_scope_lock": [
@@ -29,14 +29,22 @@
     "docs/06_status/proof/WORK-2026122802/evidence.json",
     "docs/06_status/proof/WORK-2026122802/verification.md"
   ],
-  "status": "started",
+  "status": "done",
   "started_at": "2026-12-29T17:16:09.932Z",
-  "heartbeat_at": "2026-12-29T17:28:38.813Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-29T18:27:16.055Z",
+  "closed_at": "2026-12-29T18:27:16.055Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122802-college-game-lines.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-29T18:27:13.926Z",
+      "verdict": "pass",
+      "merge_sha": "453b3b67616ac4300e45048eafe6398d5966564f",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",
