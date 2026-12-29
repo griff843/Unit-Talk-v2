@@ -134,6 +134,25 @@ test('a result waits for every switch, then posts once in the pick\'s own channe
   assert.deepEqual(posts, [{ channel: CHANNEL, title: 'Win · Over 220.5' }]);
 });
 
+test('a correction is compared with what members saw last, even if the module was off then', { skip }, async () => {
+  const saved = await pick();
+  await settle(saved, 'win');
+  await own(false);
+  await correct(saved, 'loss');
+  await own(true);
+  await correct(saved, 'win');
+  const before = await pick();
+  await own(false);
+  await settle(before, 'win');
+  await correct(before, 'loss');
+  await own(true);
+  // Both corrections name the original win, as the operator path does.
+  await correct(before, 'win');
+  await correct(before, 'win');
+  const said = await sql(`select string_agg(kind || ' ' || coalesce(body->>'was','') || '>' || coalesce(body->>'result',''), ', ' order by id) from pick_notice_facts`);
+  assert.equal(said, 'result >win, correction loss>win, correction loss>win, repeat >');
+});
+
 test('Track Only, undelivered, unauthorized and dry-run picks tell nobody', { skip }, async () => {
   const quiet = [
     await pick({ metadata: { distributionMode: 'track-only' }, deliver: false }),

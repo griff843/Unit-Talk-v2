@@ -162,6 +162,7 @@ DECLARE
   v_pick public.picks;
   v_result text := CASE NEW.result WHEN 'cancelled' THEN 'void' ELSE NEW.result END;
   v_was text;
+  v_at timestamptz;
 BEGIN
   IF NEW.status <> 'settled'
      OR NOT EXISTS (SELECT 1 FROM public.pick_notice_settings WHERE owns_results) THEN
@@ -170,23 +171,22 @@ BEGIN
   -- Two corrections saved at once take turns, so the second sees what the first announced.
   PERFORM pg_advisory_xact_lock(hashtextextended('pick-notice:' || NEW.pick_id::text, 0));
 
-  SELECT f.body ->> 'result' INTO v_was
+  SELECT f.body ->> 'result', s.created_at INTO v_was, v_at
   FROM public.pick_notice_facts f
+  LEFT JOIN public.settlement_records s ON f.fact_key = 'settlement:' || s.id::text AND s.pick_id = f.pick_id
   WHERE f.pick_id = NEW.pick_id AND f.kind IN ('result', 'correction')
   ORDER BY f.id DESC LIMIT 1;
-  IF v_was IS NULL AND NEW.corrects_id IS NOT NULL THEN
-    -- Settled before this module took over: the nearest real result this row replaces.
-    WITH RECURSIVE chain AS (
-      SELECT s.id, s.corrects_id, s.status, s.result, 1 AS depth
-      FROM public.settlement_records s WHERE s.id = NEW.corrects_id
-      UNION ALL
-      SELECT s.id, s.corrects_id, s.status, s.result, c.depth + 1
-      FROM chain c JOIN public.settlement_records s ON s.id = c.corrects_id
-      WHERE c.status <> 'settled' AND c.depth < 50
-    )
-    SELECT CASE result WHEN 'cancelled' THEN 'void' ELSE result END INTO v_was
-    FROM chain WHERE status = 'settled' ORDER BY depth LIMIT 1;
-  END IF;
+  -- A result settled while this module was off went out by the direct request. If one is newer than
+  -- the last fact, it is what members saw last. Two corrections can name the same original, so
+  -- corrects_id does not say which came last; it only breaks a tie within one transaction.
+  SELECT coalesce((
+    SELECT CASE s.result WHEN 'cancelled' THEN 'void' ELSE s.result END
+    FROM public.settlement_records s
+    WHERE s.pick_id = NEW.pick_id AND s.id <> NEW.id AND s.status = 'settled'
+      AND s.created_at > coalesce(v_at, '-infinity')
+      AND NOT EXISTS (SELECT 1 FROM public.pick_notice_facts f WHERE f.fact_key = 'settlement:' || s.id::text)
+    ORDER BY s.created_at DESC, (s.id IS NOT DISTINCT FROM NEW.corrects_id) DESC
+    LIMIT 1), v_was) INTO v_was;
   IF v_was = v_result THEN
     -- Nothing new to say, and the direct request must not say it either.
     INSERT INTO public.pick_notice_facts (fact_key, kind, pick_id, body)
