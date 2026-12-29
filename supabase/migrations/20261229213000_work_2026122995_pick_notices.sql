@@ -242,7 +242,16 @@ BEGIN
      AND (f.expires_at <= now()
        -- An update about a pick that has closed since it was saved is no use to anyone.
        OR (f.kind IN ('line', 'availability')
-         AND NOT EXISTS (SELECT 1 FROM public.picks k WHERE k.id = f.pick_id AND k.status = 'posted')));
+         AND NOT EXISTS (SELECT 1 FROM public.picks k WHERE k.id = f.pick_id AND k.status = 'posted'))
+       -- This module was switched off while the result waited, and the direct request has since
+       -- sent a newer one. The old result must not follow it.
+       OR (f.kind IN ('result', 'correction') AND EXISTS (
+         SELECT 1 FROM public.settlement_records was
+         JOIN public.settlement_records newer ON newer.pick_id = was.pick_id
+          AND newer.status = 'settled' AND newer.created_at > was.created_at
+         WHERE was.pick_id = f.pick_id AND f.fact_key = 'settlement:' || was.id::text
+           AND NOT EXISTS (
+             SELECT 1 FROM public.pick_notice_facts o WHERE o.fact_key = 'settlement:' || newer.id::text))));
 
   SELECT n.id INTO v_id
   FROM public.pick_notices n

@@ -153,6 +153,19 @@ test('a correction is compared with what members saw last, even if the module wa
   assert.equal(said, 'result >win, correction loss>win, correction loss>win, repeat >');
 });
 
+test('a result still waiting is dropped once the direct request has sent a newer one', { skip }, async () => {
+  const id = await pick();
+  await switchTo(true, 'pick-updates');
+  await settle(id, 'win');
+  await own(false);
+  await correct(id, 'loss');
+  await own(true);
+  await switchTo(false, 'pick-updates');
+  await drain();
+  assert.deepEqual(posts, []);
+  assert.deepEqual(await statuses(), ['expired']);
+});
+
 test('Track Only, undelivered, unauthorized and dry-run picks tell nobody', { skip }, async () => {
   const quiet = [
     await pick({ metadata: { distributionMode: 'track-only' }, deliver: false }),
