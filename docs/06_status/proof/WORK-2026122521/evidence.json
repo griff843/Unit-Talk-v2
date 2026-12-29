@@ -1,0 +1,117 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122521",
+  "tier": "T1",
+  "lane_type": "migration",
+  "proof_profile": "migration",
+  "status": "pending",
+  "pr_number": 2073,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2073",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "9cbd7e9d48f33d653c189edee4f93ecc5f6fa087",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "head_sha": "9cbd7e9d48f33d653c189edee4f93ecc5f6fa087",
+      "ci_run": 52424900048
+    }
+  },
+  "static_proof": {
+    "result": "PASS",
+    "command": "CI pr-static: the pnpm verify static chain",
+    "run": 52424900048,
+    "job": 162169852143,
+    "verify_job": 162173221637,
+    "tests": {
+      "tests": 10874,
+      "pass": 10854,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "runtime_proof": {
+    "head": "9cbd7e9d48f33d653c189edee4f93ecc5f6fa087",
+    "precondition_drill": {
+      "result": "PASS",
+      "run": 52424900134,
+      "job": 162169851451,
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52424900134/job/162169851451",
+      "cases": [
+        "refuses when any of its 12 objects already exists, before any DDL",
+        "applies on an empty scratch schema",
+        "a guard that does not refuse is rejected"
+      ]
+    },
+    "schema_roundtrip_drill": {
+      "result": "PASS",
+      "run": 52424900134,
+      "job": 162169851000,
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52424900134/job/162169851000",
+      "migrations": [
+        "20261228052553",
+        "20261228150000"
+      ]
+    },
+    "whole_day_lifecycle": {
+      "result": "PASS",
+      "run": 52424900134,
+      "job": 162169851000,
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52424900134/job/162169851000",
+      "step": "Prove a whole price day can be archived, removed and restored (WORK-2026122521)",
+      "measured": {
+        "source": "attach",
+        "rows": 12000,
+        "archive_bytes": 247838,
+        "bytes_freed": 3768320,
+        "ms": {
+          "seed": 135,
+          "archive": 592,
+          "plan": 78,
+          "prove": 174,
+          "remove": 82,
+          "restore": 203
+        }
+      }
+    },
+    "disposable_database": {
+      "result": "PASS",
+      "run": 52424900048,
+      "jobs": [
+        {
+          "name": "ephemeral-db-proof / Fresh install + live suites",
+          "job": 162169852607
+        },
+        {
+          "name": "ephemeral-db-proof / Upgrade from production schema + live suites",
+          "job": 162169852675
+        },
+        {
+          "name": "ephemeral-db-proof / Upgrade leg catches a breaking migration (mutation)",
+          "job": 162169852719
+        },
+        {
+          "name": "ephemeral-db-proof / Cancellation-recovery drill",
+          "job": 162169852824
+        }
+      ]
+    },
+    "writable_db_proof_staging": {
+      "result": "NOT_RUN",
+      "reason": "The staging run is missing on this commit. It needs one run of the Staging DB Proof workflow."
+    },
+    "live_schema_parity": {
+      "result": "NOT_RUN",
+      "production_ddl_applied": false,
+      "reason": "Live Schema Parity is missing on this commit. The workflow has been switched off since 2026-12-23T06:22:02Z, so GitHub starts no run."
+    }
+  },
+  "not_proved": [
+    "The staging run is missing on this commit. It needs one run of the Staging DB Proof workflow.",
+    "Live Schema Parity is missing on this commit. The workflow has been switched off since 2026-12-23T06:22:02Z, so GitHub starts no run.",
+    "the production archive has not been compared with production",
+    "a real price day has up to 3 million rows; CI used 12,000",
+    "no price row has been removed from production, and 20261228150000 has not been applied there; the eight indexes in 20261228052553 were already dropped there on 2026-12-28"
+  ]
+}
