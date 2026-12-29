@@ -10,6 +10,9 @@ import {
   type RestoreDrillOptions,
   type RestoreExecutor,
 } from './restore-drill.js';
+// Loaded here so `test:ops` runs them without an edit to its list in package.json, which another open lane holds.
+import './business-backup.test.js';
+import './business-backup-watch.test.js';
 
 function baseOptions(source: string): RestoreDrillOptions {
   return {
