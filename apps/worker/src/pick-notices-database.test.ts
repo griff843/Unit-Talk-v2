@@ -1,0 +1,295 @@
+/**
+ * WORK-2026122995 against a real PostgreSQL with every migration applied.
+ *
+ * Skipped unless PICK_NOTICES_TEST_DATABASE names a throwaway LOCAL database; psql reads the
+ * rest from PGHOST, PGPORT and PGUSER. Picks go through the same functions the API and the
+ * worker call. Discord is a local HTTP server.
+ */
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { before, after, beforeEach, test } from 'node:test';
+import { promisify } from 'node:util';
+import { DatabasePickNoticeRepository, type PickNoticeRpcClient } from '@unit-talk/db';
+import { sendPickNotices } from './pick-notices.js';
+
+const database = process.env['PICK_NOTICES_TEST_DATABASE'];
+const host = process.env['PGHOST'] ?? '';
+const local = host.startsWith('/') || host === 'localhost' || host === '127.0.0.1';
+const skip = database && local ? false : 'needs PICK_NOTICES_TEST_DATABASE on a local server';
+const run = promisify(execFile);
+const CHANNEL = '100000000000000001';
+
+const literal = (value: unknown) => (value === null || value === undefined ? 'NULL' : `'${String(value).replaceAll("'", "''")}'`);
+async function sql(text: string, role?: string): Promise<string> {
+  const { stdout } = await run('psql', ['-qXtA', '-v', 'ON_ERROR_STOP=1', '-d', database!, '-c', `${role ? `set role ${role}; ` : ''}${text}`]);
+  return stdout.trim();
+}
+const json = async (text: string, role?: string) => JSON.parse((await sql(text, role)) || 'null') as unknown;
+/** Calls run as service_role, as they do in production. */
+const client: PickNoticeRpcClient = {
+  rpc: async (name, args) => {
+    const list = Object.entries(args).map(([key, value]) => `${key} => ${literal(value)}`).join(', ');
+    try {
+      const data = name === 'claim_pick_notice'
+        ? await json(`select coalesce(jsonb_agg(to_jsonb(t)), '[]') from public.${name}(${list}) t`, 'service_role')
+        : await json(`select to_jsonb(public.${name}(${list}))`, 'service_role');
+      return { data, error: null };
+    } catch (error) {
+      return { data: null, error: { message: String((error as { stderr?: string }).stderr ?? error) } };
+    }
+  },
+};
+const notices = new DatabasePickNoticeRepository(client);
+
+let posts: { channel: string; title: string }[] = [];
+let answer: (count: number) => { status: number; hold?: Promise<void> } = () => ({ status: 200 });
+let asked = 0;
+const discord = createServer((request, response) => {
+  let text = '';
+  request.on('data', (part) => (text += part));
+  request.on('end', async () => {
+    const { status, hold } = answer((asked += 1));
+    await hold;
+    if (status === 200) posts.push({ channel: request.url!.split('/')[2]!, title: JSON.parse(text).embeds[0].title });
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ id: `m${asked}` }));
+  });
+});
+const drain = (workerId = 'w1') => sendPickNotices({ notices, workerId, botToken: 't',
+  apiBaseUrl: `http://127.0.0.1:${(discord.address() as AddressInfo).port}` });
+const kinds = () => posts.map((post) => post.title.split(' ')[0]);
+const statuses = async () => ((await sql('select status from pick_notices order by id')) || '').split('\n').filter(Boolean);
+
+const authorized = { deliveryAuthorization: { version: 'human-capper-delivery/v1', decision: 'authorized', authority: 'server-allowlist', capperId: 'griff', allowlistSource: 'X', decidedAt: '2026-12-29T00:00:00Z' } };
+async function pick(options: { metadata?: object; deliver?: boolean; receiptChannel?: string } = {}): Promise<string> {
+  const id = randomUUID();
+  const submission = randomUUID();
+  const metadata = options.metadata ?? { capper: 'griff', distributionMode: 'delivery-eligible', ...authorized };
+  await sql(`select process_submission_atomic(
+    ${literal(JSON.stringify({ id: submission, source: 'test', payload: {}, received_at: '2026-12-29T18:00:00Z' }))},
+    ${literal(JSON.stringify({ submission_id: submission, event_name: 'submission.accepted', payload: {}, created_at: '2026-12-29T18:00:00Z' }))},
+    ${literal(JSON.stringify({ id, submission_id: submission, market: 'NBA total', selection: 'Over 220.5', line: 220.5, odds: 150, stake_units: 2, source: 'test', metadata }))},
+    ${literal(randomUUID())}, ${literal(JSON.stringify({ pick_id: id, to_state: 'validated', writer_role: 'submitter', reason: 'test' }))})`);
+  if (options.deliver === false) {
+    await sql(`select transition_pick_lifecycle('${id}','validated','queued','promoter','test'); select transition_pick_lifecycle('${id}','queued','posted','poster','test')`);
+    return id;
+  }
+  await sql(`select enqueue_distribution_atomic('${id}','validated','queued','promoter','test',now(),'discord:official-picks','{}','pick:${id}')`);
+  const row = (await json(`select claim_next_outbox('discord:official-picks','w')`)) as { id: string };
+  const channel = options.receiptChannel ?? CHANNEL;
+  await sql(`select confirm_delivery_atomic('${row.id}','${id}','w','discord.message','sent',${literal(channel)},'m','${row.id}:r',
+    ${literal(JSON.stringify({ channelId: channel }))},'queued','posted','poster','test','distribution.sent','{}')`);
+  return id;
+}
+const settleSql = (id: string, result: string) =>
+  `select settle_pick_atomic('${id}', '${JSON.stringify({ result, source: 'grading', confidence: 'confirmed', status: 'settled' })}','posted','settled','settler','test','settled','test','{}')`;
+const correctSql = (id: string, result: string) =>
+  `insert into settlement_records(pick_id,result,source,corrects_id) select pick_id,'${result}','operator',id from settlement_records where pick_id='${id}' order by created_at limit 1`;
+const settle = (id: string, result: string) => sql(settleSql(id, result));
+const correct = (id: string, result: string) => sql(correctSql(id, result));
+const switchTo = (killed: boolean, ...targets: string[]) => sql(targets.map((target) =>
+  `insert into delivery_kill_switch(target,killed) values('${target}',${killed}) on conflict(target) do update set killed=excluded.killed`).join(';'));
+const own = (on: boolean) => sql(`update pick_notice_settings set owns_results = ${on}`);
+const update = (id: string, key: string, minutes = 10) => notices.recordUpdate({
+  key, kind: 'line', pickId: id, title: 'Line moved', text: 'Now 224.5, posted 220.5. This helps the pick.', expiresAt: new Date(Date.now() + minutes * 60_000).toISOString() });
+
+if (!skip) {
+  before(async () => {
+    await new Promise<void>((resolve) => discord.listen(0, '127.0.0.1', resolve));
+  });
+  after(() => discord.close());
+  beforeEach(async () => {
+    posts = []; asked = 0; answer = () => ({ status: 200 });
+    await sql(`set session_replication_role = replica; truncate pick_notices, pick_notice_facts, delivery_kill_switch, distribution_receipts, distribution_outbox, settlement_records, pick_lifecycle, picks, submission_events, submissions cascade`);
+    await own(true);
+    await switchTo(false, 'pick-updates', 'official-picks', 'human-capper-recaps');
+  });
+}
+
+test('off by default: a settlement saves nothing and the direct request keeps it', { skip }, async () => {
+  await own(false);
+  const id = await pick();
+  await settle(id, 'win');
+  assert.deepEqual(await statuses(), []);
+  assert.equal(await notices.ownsSettlement(await sql(`select id from settlement_records where pick_id='${id}'`)), false);
+});
+
+test('a result waits for every switch, then posts once in the pick\'s own channel', { skip }, async () => {
+  const id = await pick();
+  await switchTo(true, 'human-capper-recaps');
+  await settle(id, 'win');
+  assert.equal(await notices.ownsSettlement(await sql(`select id from settlement_records where pick_id='${id}'`)), true);
+  await drain();
+  assert.deepEqual(posts, []);
+  await sql(`delete from delivery_kill_switch where target='pick-updates'`);
+  await switchTo(false, 'human-capper-recaps');
+  await drain();
+  assert.deepEqual(posts, [], 'a missing switch row counts as closed');
+  await switchTo(false, 'pick-updates');
+  await drain();
+  await drain();
+  assert.deepEqual(posts, [{ channel: CHANNEL, title: 'Win · Over 220.5' }]);
+});
+
+test('Track Only, undelivered, unauthorized and dry-run picks tell nobody', { skip }, async () => {
+  const quiet = [
+    await pick({ metadata: { distributionMode: 'track-only' }, deliver: false }),
+    await pick({ deliver: false }),
+    await pick({ metadata: { ...authorized, distributionMode: 'track-only' } }),
+    await pick({ metadata: { capper: 'griff' } }),
+    await pick({ receiptChannel: 'discord:official-picks' }),
+  ];
+  for (const id of quiet) {
+    assert.equal(await update(id, `${id}:line`), false);
+    await settle(id, 'win');
+  }
+  assert.deepEqual(await statuses(), []);
+});
+
+test('a correction names itself, repeats stay quiet, and history is kept', { skip }, async () => {
+  const id = await pick();
+  await settle(id, 'win');
+  await correct(id, 'win');
+  await Promise.all(Array.from({ length: 6 }, () => correct(id, 'loss')));
+  await drain();
+  assert.deepEqual(kinds(), ['Win', 'Correction']);
+  assert.equal(await sql(`select count(*) from settlement_records where pick_id='${id}'`), '8');
+});
+
+test('a repeated result is still owned, so the direct request cannot send it', { skip }, async () => {
+  const id = await pick();
+  await settle(id, 'win');
+  await correct(id, 'loss');
+  await correct(id, 'loss');
+  const settlements = (await sql(`select id from settlement_records where pick_id='${id}'`)).split('\n');
+  assert.equal(settlements.length, 3);
+  for (const settlement of settlements) assert.equal(await notices.ownsSettlement(settlement), true);
+  assert.equal((await statuses()).length, 2);
+});
+
+test('a pick settled before the module took over gets only its correction', { skip }, async () => {
+  await own(false);
+  const id = await pick();
+  await settle(id, 'win');
+  await own(true);
+  await correct(id, 'win');
+  await correct(id, 'push');
+  await drain();
+  assert.deepEqual(kinds(), ['Correction']);
+});
+
+test('settled and corrected in one transaction: both, in order', { skip }, async () => {
+  const id = await pick();
+  await sql(`begin; ${settleSql(id, 'win')}; ${correctSql(id, 'loss')}; commit`);
+  await drain();
+  assert.deepEqual(kinds(), ['Win', 'Correction']);
+});
+
+test('two graders at once save one result', { skip }, async () => {
+  const ids = await Promise.all(Array.from({ length: 10 }, () => pick()));
+  await Promise.allSettled(ids.flatMap((id) => [settle(id, 'win'), settle(id, 'win')]));
+  assert.equal((await statuses()).length, 10);
+});
+
+test('a correction never overtakes a result another worker is still sending', { skip }, async () => {
+  const id = await pick();
+  await settle(id, 'win');
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  answer = (count) => (count === 1 ? { status: 200, hold } : { status: 200 });
+  const slow = drain('slow');
+  while (asked === 0) await Promise.race([slow, new Promise((resolve) => setTimeout(resolve, 10))]);
+  await correct(id, 'loss');
+  await drain('fast');
+  assert.deepEqual(posts, []);
+  release();
+  await slow;
+  await drain('fast');
+  assert.deepEqual(kinds(), ['Win', 'Correction']);
+});
+
+test('a correction waits ten minutes behind a result that may still arrive', { skip }, async () => {
+  const id = await pick();
+  await settle(id, 'win');
+  await correct(id, 'loss');
+  answer = (count) => ({ status: count === 1 ? 502 : 200 });
+  await drain();
+  await drain();
+  assert.deepEqual([asked, await statuses()], [1, ['unresolved', 'pending']]);
+  await sql(`update pick_notices set changed_at = now() - interval '11 minutes' where status = 'unresolved'`);
+  await drain();
+  assert.deepEqual(kinds(), ['Correction']);
+});
+
+test('an update still waiting when the pick settles is never sent', { skip }, async () => {
+  const id = await pick();
+  answer = (count) => ({ status: count === 1 ? 429 : 200 });
+  await update(id, 'waiting');
+  await drain();
+  await settle(id, 'win');
+  await sql('update pick_notices set next_attempt_at = null');
+  await drain();
+  assert.deepEqual([kinds(), await statuses()], [['Win'], ['expired', 'sent']]);
+});
+
+test('eight workers send forty results once each', { skip }, async () => {
+  const ids = [];
+  for (let i = 0; i < 40; i += 1) ids.push(await pick());
+  for (const id of ids) await settle(id, 'win');
+  await Promise.all(Array.from({ length: 8 }, (_, i) => drain(`w${i}`)));
+  assert.equal(posts.length, 40);
+  assert.deepEqual(new Set(await statuses()), new Set(['sent']));
+});
+
+test('a sender that stops after claiming is left for a person, and its late answer still counts', { skip }, async () => {
+  await settle(await pick(), 'win');
+  const claimed = await notices.claim('gone', 60);
+  await sql(`update pick_notices set lease_until = now() - interval '1 second'`);
+  await drain();
+  assert.deepEqual([posts, await statuses()], [[], ['unresolved']]);
+  assert.equal(await notices.finish(claimed!, 'someone-else', { outcome: 'sent', messageId: 'x' }), null);
+  assert.equal(await notices.finish(claimed!, 'gone', { outcome: 'sent', messageId: 'm' }), 'sent');
+});
+
+test('a rate limit is tried again later and gives up after eight tries', { skip }, async () => {
+  await settle(await pick(), 'win');
+  answer = () => ({ status: 429 });
+  await drain();
+  assert.deepEqual(await statuses(), ['pending']);
+  await drain();
+  assert.equal(asked, 1, 'it waits before trying again');
+  for (let i = 0; i < 8; i += 1) { await sql('update pick_notices set next_attempt_at = null'); await drain(); }
+  assert.deepEqual([asked, await statuses()], [8, ['refused']]);
+});
+
+test('an update is saved once per key, expires instead of posting late, and stops at settlement', { skip }, async () => {
+  const id = await pick();
+  const saved = await Promise.all(Array.from({ length: 10 }, () => update(id, `${id}:line-move:notable`)));
+  assert.equal(saved.filter(Boolean).length, 1);
+  await update(id, `${id}:line-move:watch`);
+  await sql(`update pick_notice_facts set expires_at = now() where fact_key like '%watch'`);
+  await drain();
+  assert.deepEqual([posts.map((p) => p.title), await statuses()], [['Line moved'], ['sent', 'expired']]);
+  await settle(id, 'win');
+  assert.equal(await update(id, `${id}:late`), false);
+  assert.equal(await update(await pick(), 'already-old', -1), false);
+});
+
+test('updates do not wait on the results switch', { skip }, async () => {
+  await switchTo(true, 'human-capper-recaps');
+  await update(await pick(), 'k');
+  await drain();
+  assert.equal(posts.length, 1);
+});
+
+test('the browser roles can read and call nothing', { skip }, async () => {
+  for (const role of ['anon', 'authenticated']) {
+    for (const text of ['select * from pick_notices', 'select * from pick_notice_facts', 'select * from pick_notice_settings',
+      `select * from claim_pick_notice('x', 60)`, `select pick_notice_owns_settlement(gen_random_uuid())`]) {
+      await assert.rejects(sql(text, role), /permission denied/);
+    }
+  }
+});

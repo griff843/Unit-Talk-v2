@@ -1,0 +1,141 @@
+/**
+ * WORK-2026122995: sends saved pick notices to Discord, one at a time and in order.
+ *
+ * It runs beside the pick delivery loop and never touches the outbox. Its own failures are
+ * logged and never stop pick delivery.
+ */
+import { renderPickNotice } from '@unit-talk/domain';
+import type { ClaimedPickNotice, PickNoticeOutcome, PickNoticeRepository } from '@unit-talk/db';
+
+/** A request ends well before its lease, so a hung send cannot arrive after a correction. */
+export const PICK_NOTICE_REQUEST_TIMEOUT_MS = 25_000;
+export const PICK_NOTICE_LEASE_SECONDS = 120;
+const MAX_PER_PASS = 25;
+
+export interface PickNoticeSenderOptions {
+  notices: PickNoticeRepository;
+  workerId: string;
+  botToken: string;
+  fetchImpl?: typeof fetch | undefined;
+  apiBaseUrl?: string | undefined;
+  requestTimeoutMs?: number | undefined;
+}
+
+export type PickNoticePass = Record<PickNoticeOutcome['outcome'], number>;
+
+/** On only for exactly `true`, and only where the worker really posts to Discord. */
+export function pickNoticesEnabled(
+  env: { UNIT_TALK_PICK_NOTICES_ENABLED?: string | undefined },
+  runtime: { adapterKind: string; dryRun: boolean; simulationMode: boolean; persistenceMode: string },
+): boolean {
+  return (
+    env.UNIT_TALK_PICK_NOTICES_ENABLED === 'true' &&
+    runtime.adapterKind === 'discord' &&
+    runtime.persistenceMode === 'database' &&
+    !runtime.dryRun &&
+    !runtime.simulationMode
+  );
+}
+
+/** Sends what is waiting and allowed. Stops at the first sign that Discord is refusing work. */
+export async function sendPickNotices(options: PickNoticeSenderOptions): Promise<PickNoticePass> {
+  const pass: PickNoticePass = { sent: 0, refused: 0, retry: 0, unresolved: 0 };
+  for (let count = 0; count < MAX_PER_PASS; count += 1) {
+    const notice = await options.notices.claim(options.workerId, PICK_NOTICE_LEASE_SECONDS);
+    if (!notice) break;
+    const outcome = await postNotice(notice, options);
+    await options.notices.finish(notice, options.workerId, outcome);
+    pass[outcome.outcome] += 1;
+    if (outcome.outcome === 'retry' || outcome.outcome === 'unresolved') break;
+  }
+  return pass;
+}
+
+async function postNotice(
+  notice: ClaimedPickNotice,
+  options: PickNoticeSenderOptions,
+): Promise<PickNoticeOutcome> {
+  const rendering = renderPickNotice(notice.kind, notice.body);
+  if (!rendering.ok) return { outcome: 'refused', reason: rendering.reason };
+
+  let response: Response;
+  try {
+    response = await (options.fetchImpl ?? fetch)(
+      `${options.apiBaseUrl ?? 'https://discord.com/api/v10'}/channels/${notice.channelId}/messages`,
+      {
+        method: 'POST',
+        signal: AbortSignal.timeout(options.requestTimeoutMs ?? PICK_NOTICE_REQUEST_TIMEOUT_MS),
+        headers: { Authorization: `Bot ${options.botToken}`, 'Content-Type': 'application/json' },
+        // Discord drops a second message with the same nonce for a few minutes.
+        body: JSON.stringify({
+          embeds: [rendering.embed],
+          allowed_mentions: { parse: [] },
+          nonce: `notice-${notice.id}`,
+          enforce_nonce: true,
+        }),
+      },
+    );
+  } catch (error) {
+    // The request may have reached Discord before it failed.
+    return { outcome: 'unresolved', reason: describe(error) };
+  }
+
+  if (response.status === 429) {
+    return { outcome: 'retry', reason: 'Discord rate limit', retrySeconds: await readRetryAfter(response) };
+  }
+  if (response.status >= 400 && response.status < 500) {
+    return { outcome: 'refused', reason: `HTTP ${response.status}: ${await readText(response)}` };
+  }
+  if (!response.ok) return { outcome: 'unresolved', reason: `HTTP ${response.status}` };
+  try {
+    const id = ((await response.json()) as { id?: unknown } | null)?.id;
+    if (typeof id === 'string' && id) return { outcome: 'sent', messageId: id };
+  } catch {
+    // Fall through: Discord accepted it, but there is no id to record.
+  }
+  return { outcome: 'unresolved', reason: 'Discord accepted the message but returned no id' };
+}
+
+async function readRetryAfter(response: Response): Promise<number> {
+  const seconds = Number(response.headers.get('retry-after'));
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds), 3600) : 5;
+}
+
+async function readText(response: Response): Promise<string> {
+  try {
+    return (await response.text()).slice(0, 300);
+  } catch {
+    return 'no readable answer';
+  }
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+/** Runs passes until stopped. The timer never keeps the process alive by itself. */
+export function startPickNoticeLoop(
+  options: PickNoticeSenderOptions & { pollIntervalMs: number; log: (line: Record<string, unknown>) => void },
+): () => void {
+  let timer: NodeJS.Timeout | undefined;
+  let stopped = false;
+  const run = async () => {
+    try {
+      const pass = await sendPickNotices(options);
+      if (Object.values(pass).some((count) => count > 0)) {
+        options.log({ event: 'worker.pick-notices', workerId: options.workerId, ...pass });
+      }
+    } catch (error) {
+      options.log({ event: 'worker.pick-notices-failed', workerId: options.workerId, error: describe(error) });
+    }
+    if (!stopped) {
+      timer = setTimeout(() => void run(), options.pollIntervalMs);
+      timer.unref();
+    }
+  };
+  void run();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}

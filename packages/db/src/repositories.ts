@@ -1454,6 +1454,8 @@ export interface RepositoryBundle {
   executionIntents?: ExecutionIntentRepository;
   /** UTV2-1262: closing_for_clv snapshot evidence writes at settlement time. */
   pickOfferSnapshots?: PickOfferSnapshotRepository;
+  /** WORK-2026122995: results and updates on published picks. Only a real database has them. */
+  pickNotices?: import('./pick-notice-repository.js').PickNoticeRepository;
   /** UTV2-1427: live delivery kill switch, read by the worker before dequeue. */
   killSwitch?: DeliveryKillSwitchRepository;
   /**
