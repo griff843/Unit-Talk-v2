@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122207",
+  "tier": "T2",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "pass",
+  "pr_number": 2008,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2008",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "e212b25add0b6affa8ac28ac8fc03780b9212457",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "verified_source_sha",
+    "ci_sentinels": [
+      "evidence_commit_sha",
+      "current_pr_head_sha"
+    ]
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "e212b25add0b6affa8ac28ac8fc03780b9212457",
+    "command": "pnpm exec tsx --test on the eight related test files, pnpm type-check, eslint",
+    "tests": {
+      "tests": 510,
+      "pass": 510,
+      "fail": 0
+    }
+  },
+  "generated_at": "2026-12-29T15:59:19Z",
+  "source_sha256": {
+    ".ops/work/WORK-2026122207.md": "95fbed5f2b0a7c587e18e09cccfbfafd8f30d3fc49de4ce2471a4f228a20ddc5",
+    "scripts/codex-dispatch.test.ts": "02736eba2a7e5073a4175692a1c876afde35423d2781badacf9719d9e62b4502",
+    "scripts/ops/lease-registry.test.ts": "b37ee9e896420bfeefc6b3940b0cb6c0f63ff48b1d31a5e164dffb3346a464c7",
+    "scripts/ops/lease-registry.ts": "9a67c246a8639e699ceccd74dcd6904902c1c20d1eaa5f0b0a7a76855b916cb8",
+    "scripts/ops/preflight.test.ts": "ca36c8b910acfbaf72ec9710e8d569f1984cecf923b912abf1b740020fa048dd",
+    "scripts/ops/preflight.ts": "e1b75f0aff99b05bb5cc9afaf7778641fc748446fdd86f12d7e46d14401286e9"
+  },
+  "verify": {
+    "status": "PASS",
+    "detail": "Local type-check, lint and the related tests passed on the verified source. The full pnpm verify runs in CI on the PR head and was not run in full locally."
+  },
+  "notes": [
+    "No live lease registry or cloud session was used.",
+    "The canonical-name and handover end-to-end runs were made earlier, on the two original pull requests."
+  ]
+}
