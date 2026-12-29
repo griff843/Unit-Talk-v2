@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Usage: business-backup-drill.sh        (needs Docker)
+# Proves the business backup on made-up data: replays every migration into PostgreSQL 17, backs it up with
+# the login from business-backup-role.sql, restores it, then breaks things on purpose and expects a refusal.
+# Never touches production. Needs no credentials.
+set -euo pipefail
+REPO=$(cd "$(dirname "$0")/../.." && pwd); NAME=business-backup-drill-$$
+if [ "${1:-}" != --inside ]; then
+  trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+  docker run -d --name "$NAME" --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$REPO:/repo:ro" postgres:17 >/dev/null
+  for _ in $(seq 60); do docker exec "$NAME" pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
+  docker exec -u postgres "$NAME" bash /repo/scripts/backup/business-backup-drill.sh --inside
+  exit
+fi
+
+export SHOW_ERRORS=1 # made-up data only
+B=/repo/scripts/backup; T=$(mktemp -d); PASS=0
+admin() { psql -X -q -At -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d "${DB:-app}" "$@"; }
+backup() { rm -rf "$T/out"; BACKUP_SOURCE_URL="${URL:-postgresql://business_backup_reader:drill@127.0.0.1/app}" bash "${SCRIPTS:-$B}/business-backup.sh" "$T/out" >"$T/log" 2>&1; }
+ok() { PASS=$((PASS + 1)); echo "ok   $1"; }
+bad() { echo "FAIL $1"; sed 's/^/     /' "$T/log" | tail -15; exit 1; }
+refuses() { # <name> <expected text> <command...>
+  local name=$1 text=$2; shift 2
+  if "$@"; then bad "$name (it was accepted)"; fi
+  grep -q -- "$text" "$T/log" || bad "$name (wrong reason)"
+  [ ! -e "$T/out/business.sql.gz" ] || bad "$name (left a file that looks proved)"
+  ok "$name"
+}
+restore() { bash "$B/business-restore.sh" "$@" >"$T/log" 2>&1; }
+
+DB=postgres admin -c 'create database app'
+admin -f "$B/business-platform-stub.sql" 2>/dev/null
+admin <<'SQL'
+alter database app set search_path = public, extensions;
+create table cron.job (jobid bigserial, jobname text, schedule text, command text, active boolean default true, username text default current_user, database text default current_database(), nodename text default 'localhost', nodeport int default 5432);
+create function cron.schedule(a text, b text, c text) returns bigint language sql as 'insert into cron.job(jobname, schedule, command) values (a, b, c) returning jobid';
+create function cron.unschedule(a text) returns boolean language sql as 'delete from cron.job where jobname = a; select true';
+create function cron.unschedule(a bigint) returns boolean language sql as 'delete from cron.job where jobid = a; select true';
+create table auth.users (id uuid); create table storage.objects (id uuid); create table vault.secrets (id uuid);
+-- Supabase's own default grants, so permission checks compare something real.
+grant usage on schema public to anon, authenticated, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+alter default privileges for role supabase_admin in schema public grant all on tables to service_role;
+create schema supabase_migrations;
+create table supabase_migrations.schema_migrations (version text primary key, statements text[], name text);
+SQL
+export PGOPTIONS='-c client_min_messages=error'
+n=0
+for f in /repo/supabase/migrations/*.sql; do
+  sed -E 's/create extension if not exists "?pg_cron.*;/select 1;/I' "$f" | admin -d app >/dev/null 2>"$T/log" || bad "migration $(basename "$f")"
+  admin -c "insert into supabase_migrations.schema_migrations values ('$(basename "$f")', array[E'x;\n\\\\t'], 'drill')"; n=$((n + 1))
+done
+unset PGOPTIONS
+echo "replayed $n migrations"
+admin >/dev/null <<'SQL'
+insert into picks (id, market, selection, odds, stake_units, source, status, posted_at, metadata)
+  select md5('p' || g)::uuid, 'moneyline', E'Made-up "team" \\ \t é中 \n' || g, -110, 1 + g % 3, 'smart-form', 'posted', now(), jsonb_build_object('n', g, 'note', E'a\\b"c') from generate_series(1, 2000) g;
+insert into distribution_outbox (pick_id, target, status, payload, idempotency_key) select id, 'discord:official-picks', 'sent', '{}', id::text from picks;
+insert into settlement_records (pick_id, result, source, settled_by) select id, 'win', 'operator', 'drill' from picks;
+insert into audit_log (entity_type, action, payload) select 'drill', 'seed', jsonb_build_object('g', g, 'x', g / 7.0) from generate_series(1, 20000) g;
+insert into member_tiers (discord_id, tier, source, changed_by) select 'drill-' || g, 'free', 'system', 'drill' from generate_series(1, 500) g;
+insert into system_runs (id, run_type, status) select md5('r' || g)::uuid, 'worker.heartbeat', 'succeeded' from generate_series(1, 5000) g;
+insert into sportsbooks (id, display_name) values ('drill-book', 'Drill') on conflict do nothing;
+insert into provider_cycle_status (run_id, provider_key, league, cycle_snapshot_at, stage_status) select md5('r' || g)::uuid, 'drill-book', 'NBA', now(), 'merged' from generate_series(1, 7) g;
+insert into raw_payloads (id, provider_key, league, run_id, kind, payload_hash, payload, snapshot_at) select md5('w' || g)::uuid, 'drill-book', 'NBA', gen_random_uuid(), 'odds', md5(g::text), '{}', now() from generate_series(1, 5) g;
+insert into odds_snapshots (id, provider_key, market_key, league, run_id, snapshot_at, price_blob, raw_payload_id, prior_snapshot_id) select md5('s' || g)::uuid, 'drill-book', 'ml', 'NBA', gen_random_uuid(), now(), '{}', md5('w' || g)::uuid, case g when 2 then md5('s3')::uuid end from generate_series(5, 1, -1) g;
+insert into odds_snapshot_corrections (snapshot_id, new_snapshot_id, corrected_by, reason) values (md5('s1')::uuid, md5('s2')::uuid, 'drill', 'drill');
+do $$ begin if not exists (select 1 from pg_event_trigger where evtname = 'ensure_rls') then
+  create or replace function public.rls_auto_enable() returns event_trigger language plpgsql as 'begin end';
+  create event trigger ensure_rls on ddl_command_end when tag in ('CREATE TABLE', 'SELECT INTO') execute function public.rls_auto_enable(); end if; end $$;
+SQL
+admin -c 'create role drill_member nologin; grant drill_member to authenticator'
+sed "s/__VERIFIER__/drill/" "$B/business-backup-role.sql" | admin
+
+# --- It works ------------------------------------------------------------------------------------
+backup || bad "backup and restore on made-up data"; ok "backup and restore on made-up data: $(grep 'Restore matches' "$T/log")"
+mv "$T/out/business.sql.gz" "$T/good.sql.gz"
+gzip -dc "$T/good.sql.gz" > "$T/good.sql"
+# Roles are shared by every database on a server, so the second copy skips the lines that create them.
+DB=postgres admin -c 'create database copy'
+grep -v '^create role' "$B/business-platform-stub.sql" | DB=copy admin 2>/dev/null
+DB=copy admin -c "alter default privileges in schema public grant all on tables to anon, authenticated, service_role" # as in a new Supabase project
+export RESTORE_TARGET_URL=postgresql://postgres@127.0.0.1/copy
+restore "$T/good.sql.gz" || bad "restore into a separate empty database"; ok "restore into a separate empty database"
+[ "$(DB=copy admin -c 'select count(*) from system_runs')" = 7 ] || bad "only referenced run history is saved"; ok "only referenced run history is saved (7 of 5,000)"
+[ "$(DB=copy admin -c 'select count(*) from raw_payloads')/$(DB=copy admin -c 'select count(*) from odds_snapshots')" = 3/3 ] || bad "a correction's price snapshots are saved"; ok "a correction's price snapshots are saved, following earlier versions"
+grep -q 'business_backup_reader.*password' "$T/good.sql" && bad "no password in the file"; ok "no password in the file"
+grep -q '^grant drill_member to authenticator;' "$T/good.sql" || bad "role memberships are saved"; ok "role memberships are saved"
+
+# --- It refuses ----------------------------------------------------------------------------------
+refuses "a target that already has tables" "already has tables" restore "$T/good.sql.gz"
+RESTORE_TARGET_URL='postgresql://postgres.zfzdnfwdarxucxtaojxm@127.0.0.1/copy' refuses "the production project" "refusing to restore into production" restore "$T/good.sql.gz"
+head -c 200000 "$T/good.sql.gz" > "$T/cut.sql.gz"; refuses "a cut-off file" "damaged" restore "$T/cut.sql.gz" --throwaway
+altered() { sed "$1" "$T/good.sql" | gzip -1 > "$T/altered.sql.gz"; ! cmp -s <(gzip -dc "$T/altered.sql.gz") "$T/good.sql" || bad "the '$1' alteration changed nothing"; restore "$T/altered.sql.gz" --throwaway; }
+refuses "one changed value" "rows.*public.picks" altered '0,/smart-form/s/smart-form/smart-farm/'
+refuses "a missing row" "rows.*public.member_tiers" altered '/\tdrill-77\t/d'
+refuses "a missing index" "index" altered '/^CREATE INDEX picks_status_idx /d'
+refuses "a missing trigger" "trigger" altered '/^CREATE TRIGGER picks_fsm_guard /d'
+refuses "a lost permission change" "relation" altered '0,/^GRANT .* ON TABLE public.picks TO service_role;/{/^GRANT .* ON TABLE public.picks TO service_role;/d}'
+refuses "row security left off" "relation.*public.picks" altered '/^ALTER TABLE public.picks ENABLE ROW LEVEL SECURITY;/d'
+URL=postgresql://postgres@127.0.0.1/app refuses "an administrator login" "administrative rights" backup
+admin -c 'grant update on public.picks to business_backup_reader'; refuses "a login that can write" "can change tables" backup; admin -c 'revoke update on public.picks from business_backup_reader'
+admin -c 'alter role business_backup_reader nobypassrls'; refuses "a login that would miss rows" "would miss rows" backup; admin -c 'alter role business_backup_reader bypassrls'
+admin -c 'create schema billing'; refuses "a schema it does not know" "billing" backup; admin -c 'drop schema billing'
+admin -c "insert into auth.users values (gen_random_uuid())"; refuses "sign-in accounts it does not cover" "auth.users now holds data" backup; admin -c 'delete from auth.users'
+URL=postgresql://business_backup_reader:SECRETVALUE@127.0.0.1:1/app refuses "an unreachable database, without printing the login" "read-only snapshot" backup
+! grep -q SECRETVALUE "$T/log" || bad "the login was printed"
+psql -X -q -d postgresql://business_backup_reader:drill@127.0.0.1/app -c "set default_transaction_read_only = off" -c "delete from public.picks" >"$T/log" 2>&1 && bad "the backup login can't delete"
+grep -q 'permission denied' "$T/log" || bad "the backup login can't delete (wrong reason)"; ok "the backup login can't delete, even with its read-only setting off"
+
+# --- A write during the backup does not mix two moments ------------------------------------------
+( for i in $(seq 400); do admin -c "insert into audit_log (entity_type, action, payload) values ('drill', 'during', '{}'); update picks set metadata = metadata || '{\"i\":$i}' where id = md5('p1')::uuid"; done ) & WRITER=$!
+backup || bad "backup while rows change"; kill $WRITER 2>/dev/null || true; wait $WRITER 2>/dev/null || true; ok "backup while rows change"
+echo "$PASS checks passed"

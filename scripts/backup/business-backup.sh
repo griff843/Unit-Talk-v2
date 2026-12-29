@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Usage: BACKUP_SOURCE_URL=... business-backup.sh <new-output-directory>
+#
+# Writes business.sql.gz: every business record and the whole schema, without price history.
+# Then restores that file into a throwaway PostgreSQL and compares it with production as it was in the
+# same snapshot. The file is only named business.sql.gz once that comparison has passed.
+#
+# Reads production only. Needs PostgreSQL 17 programs on PATH and must not run as root (initdb refuses).
+# Its output is safe for a public log: object names and counts of differences, never a row or a connection string.
+set -euo pipefail
+umask 077
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/business-scope.sh"
+
+[ $# -eq 1 ] || die "usage: BACKUP_SOURCE_URL=... $0 <new-output-directory>"
+[ -n "${BACKUP_SOURCE_URL:-}" ] || die "BACKUP_SOURCE_URL is not set"
+OUT=$1; mkdir "$OUT" || die "$OUT already exists"
+OUT=$(cd "$OUT" && pwd); W=$(mktemp -d)
+SCHEMAS=$(IFS=,; echo "${BUSINESS_SCHEMAS[*]}")
+
+HOLDER=
+cleanup() { [ -z "$HOLDER" ] || kill "$HOLDER" 2>/dev/null || true; rm -rf "$W"; }
+trap cleanup EXIT
+quiet() { local what=$1; shift; "$@" 2>>"$W/errors" || die "$what failed"; }
+
+# --- One snapshot for everything ---------------------------------------------------------------
+SRC=(psql -X -q -At -v ON_ERROR_STOP=1 -v "schemas=$SCHEMAS" -d "$BACKUP_SOURCE_URL")
+coproc HOLD { "${SRC[@]}" 2>>"$W/errors"; }
+HOLDER=$HOLD_PID
+echo "begin isolation level repeatable read read only; set local statement_timeout = 0; set local idle_in_transaction_session_timeout = 0; select pg_export_snapshot();" >&"${HOLD[1]}"
+read -r -t 60 SNAPSHOT <&"${HOLD[0]}" || die "could not open a read-only snapshot on the source"
+
+source_sql() { # SQL on stdin, inside the snapshot
+  { echo "begin isolation level repeatable read read only; set transaction snapshot '$SNAPSHOT'; set local statement_timeout = 0; $SAME_OUTPUT"; cat; echo "commit;"; } | "${SRC[@]}"
+}
+ask() { source_sql <<<"$1" 2>>"$W/errors" || die "a check on the source failed"; }
+
+# --- Refuse a login that can do more than read, or that would silently miss rows ---------------
+[ "$(ask "select rolbypassrls from pg_roles where rolname = current_user;")" = t ] || die "this login is subject to row security and would miss rows"
+[ "$(ask "select rolsuper or rolcreaterole or rolcreatedb or rolreplication from pg_roles where rolname = current_user;")" = f ] || die "this login has administrative rights; use the read-only backup login"
+[ "$(ask "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = any(string_to_array(:'schemas', ',')) and c.relkind in ('r', 'p') and has_table_privilege(c.oid, 'insert, update, delete, truncate');")" = 0 ] || die "this login can change tables; use the read-only backup login"
+
+UNKNOWN=$(ask "select string_agg(nspname, ', ') from pg_namespace where nspname !~ '$PLATFORM_SCHEMAS' and nspname <> all(string_to_array(:'schemas', ','));")
+[ -z "$UNKNOWN" ] || die "schemas this backup does not know about: $UNKNOWN. Add them to business-scope.sh"
+for t in auth.users storage.objects vault.secrets; do
+  [ "$(ask "select to_regclass('$t') is not null;")" = t ] || continue
+  [ "$(ask "select exists (select 1 from $t);")" = f ] || die "$t now holds data, which this backup does not cover"
+done
+
+# --- Dump --------------------------------------------------------------------------------------
+DUMP=(pg_dump --dbname "$BACKUP_SOURCE_URL" --snapshot "$SNAPSHOT" --no-owner)
+for s in "${BUSINESS_SCHEMAS[@]}"; do DUMP+=(--schema "$s"); done
+# Every skipped table is named exactly, so a pattern can never catch a business table.
+SKIP=()
+while IFS= read -r t; do
+  [[ $t =~ $SKIPPED_ROWS ]] && SKIP+=(--exclude-table-data "public.$t")
+done < <(ask "select relname from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p');")
+
+quiet "the structure dump" "${DUMP[@]}" --section pre-data > "$W/pre.sql"
+quiet "the data dump" "${DUMP[@]}" --section data "${SKIP[@]}" > "$W/data.sql"
+quiet "the index and constraint dump" "${DUMP[@]}" --section post-data > "$W/post.sql"
+# A new Supabase project already has these schemas, and its own defaults for supabase_admin.
+sed -i -E 's/^CREATE SCHEMA ([a-z_]+);$/CREATE SCHEMA IF NOT EXISTS \1;/; /^ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin /d' "$W/pre.sql" "$W/post.sql"
+
+copy_block() { # <target with columns> <query>
+  echo "COPY $1 FROM stdin;"
+  source_sql <<<"copy ($2) to stdout;" 2>>"$W/errors" || die "copying rows for ${1%% *} failed"
+  echo '\.'; echo
+}
+{
+  for t in "${!REFERENCED[@]}"; do
+    cols=$(ask "select string_agg(quote_ident(attname), ', ' order by attnum) from pg_attribute where attrelid = 'public.$t'::regclass and attnum > 0 and not attisdropped and attgenerated = '';")
+    copy_block "public.$t ($cols)" "select $cols from public.$t where ${REFERENCED[$t]}"
+  done
+} > "$W/referenced.sql"
+
+# Application roles, without passwords and unable to log in until someone sets one.
+ask "select format('do \$r\$ begin if not exists (select 1 from pg_roles where rolname = %L) then create role %I nologin%s; %s end if; end \$r\$;', rolname, rolname,
+       case when rolbypassrls then ' bypassrls' else '' end,
+       coalesce((select string_agg(format('alter role %I set %I = %L;', rolname, split_part(c, '=', 1), substr(c, strpos(c, '=') + 1)), ' ') from unnest(rolconfig) c), ''))
+     from pg_roles where rolname !~ '^(pg_|supabase_|cli_login_)' and rolname not in ('postgres', 'anon', 'authenticated', 'authenticator', 'service_role', 'dashboard_user', 'pgbouncer') order by rolname;" > "$W/roles.sql"
+ask "select format('grant %I to %I;', g.rolname, m.rolname) from pg_auth_members a join pg_roles g on g.oid = a.roleid join pg_roles m on m.oid = a.member
+     where (g.rolname || ' ' || m.rolname) !~ '(^| )(pg_|supabase_|cli_login_|postgres|dashboard_user|pgbouncer)' and g.rolname not in ('anon', 'authenticated', 'authenticator', 'service_role') order by 1;" >> "$W/roles.sql"
+
+# --- What production held in this snapshot -----------------------------------------------------
+TABLES=$(ask "$TABLES_SQL")
+{
+  source_sql < "$HERE/business-facts.sql" 2>>"$W/errors" || die "reading the source's structure failed"
+  row_facts_sql source <<<"$TABLES" | source_sql 2>>"$W/errors" || die "fingerprinting the source's rows failed"
+  ask "$SEQUENCES_SQL"
+} > "$W/facts.tsv"
+[ "$(grep -c '^rows' "$W/facts.tsv")" = "$(wc -l <<<"$TABLES")" ] || die "not every table was fingerprinted"
+
+{
+  cat "$W/roles.sql" "$W/pre.sql" "$W/data.sql" "$W/referenced.sql" "$W/post.sql"
+  ask "select format('create event trigger %I on %s%s execute function %s;', evtname, evtevent, case when evttags is null then '' else ' when tag in (' || (select string_agg(quote_literal(x), ', ') from unnest(evttags) x) || ')' end, evtfoid::regprocedure)
+       from pg_event_trigger e join pg_proc f on f.oid = e.evtfoid where f.pronamespace::regnamespace::text = any(string_to_array(:'schemas', ',')) and evtenabled = 'O';"
+  # What the restore checks itself against, and the scheduled jobs, which are recorded but never started.
+  echo "create schema backup_info; revoke all on schema backup_info from public;"
+  echo "create table backup_info.facts (line text);"
+  echo "create table backup_info.cron_jobs (jobname text, schedule text, command text, active boolean);"
+  echo "create table backup_info.taken (at timestamptz, server text);"
+  echo "COPY backup_info.facts FROM stdin;"; sed 's/\\/\\\\/g; s/\t/\\t/g' "$W/facts.tsv"; echo '\.'
+  copy_block "backup_info.cron_jobs" "select jobname, schedule, command, active from cron.job"
+  copy_block "backup_info.taken" "select now(), current_setting('server_version')"
+} | gzip -6 > "$W/unproven.sql.gz"
+echo "commit;" >&"${HOLD[1]}"; kill "$HOLDER" 2>/dev/null || true; HOLDER=
+
+# --- Prove it restores -------------------------------------------------------------------------
+"$HERE/business-restore.sh" "$W/unproven.sql.gz" --throwaway
+mv "$W/unproven.sql.gz" "$OUT/business.sql.gz"
+echo "Backup written and proved: $(wc -c < "$OUT/business.sql.gz") bytes, $(wc -l <<<"$TABLES") tables."
