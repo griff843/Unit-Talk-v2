@@ -159,6 +159,17 @@ test('a correction names itself, repeats stay quiet, and history is kept', { ski
   assert.equal(await sql(`select count(*) from settlement_records where pick_id='${id}'`), '8');
 });
 
+test('a repeated result is still owned, so the direct request cannot send it', { skip }, async () => {
+  const id = await pick();
+  await settle(id, 'win');
+  await correct(id, 'loss');
+  await correct(id, 'loss');
+  const settlements = (await sql(`select id from settlement_records where pick_id='${id}'`)).split('\n');
+  assert.equal(settlements.length, 3);
+  for (const settlement of settlements) assert.equal(await notices.ownsSettlement(settlement), true);
+  assert.equal((await statuses()).length, 2);
+});
+
 test('a pick settled before the module took over gets only its correction', { skip }, async () => {
   await own(false);
   const id = await pick();
@@ -198,6 +209,30 @@ test('a correction never overtakes a result another worker is still sending', { 
   await slow;
   await drain('fast');
   assert.deepEqual(kinds(), ['Win', 'Correction']);
+});
+
+test('a correction waits ten minutes behind a result that may still arrive', { skip }, async () => {
+  const id = await pick();
+  await settle(id, 'win');
+  await correct(id, 'loss');
+  answer = (count) => ({ status: count === 1 ? 502 : 200 });
+  await drain();
+  await drain();
+  assert.deepEqual([asked, await statuses()], [1, ['unresolved', 'pending']]);
+  await sql(`update pick_notices set changed_at = now() - interval '11 minutes' where status = 'unresolved'`);
+  await drain();
+  assert.deepEqual(kinds(), ['Correction']);
+});
+
+test('an update still waiting when the pick settles is never sent', { skip }, async () => {
+  const id = await pick();
+  answer = (count) => ({ status: count === 1 ? 429 : 200 });
+  await update(id, 'waiting');
+  await drain();
+  await settle(id, 'win');
+  await sql('update pick_notices set next_attempt_at = null');
+  await drain();
+  assert.deepEqual([kinds(), await statuses()], [['Win'], ['expired', 'sent']]);
 });
 
 test('eight workers send forty results once each', { skip }, async () => {

@@ -35,7 +35,8 @@ INSERT INTO public.pick_notice_settings DEFAULT VALUES;
 CREATE TABLE public.pick_notice_facts (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   fact_key text NOT NULL UNIQUE,
-  kind text NOT NULL CHECK (kind IN ('result', 'correction', 'line', 'availability')),
+  -- repeat: a settlement that changed nothing. It has no notice; the row records that it was handled here.
+  kind text NOT NULL CHECK (kind IN ('result', 'correction', 'repeat', 'line', 'availability')),
   pick_id uuid NOT NULL,
   body jsonb NOT NULL,
   expires_at timestamptz,
@@ -186,7 +187,12 @@ BEGIN
     SELECT CASE result WHEN 'cancelled' THEN 'void' ELSE result END INTO v_was
     FROM chain WHERE status = 'settled' ORDER BY depth LIMIT 1;
   END IF;
-  IF v_was = v_result THEN RETURN NEW; END IF;
+  IF v_was = v_result THEN
+    -- Nothing new to say, and the direct request must not say it either.
+    INSERT INTO public.pick_notice_facts (fact_key, kind, pick_id, body)
+    VALUES ('settlement:' || NEW.id::text, 'repeat', NEW.pick_id, '{}');
+    RETURN NEW;
+  END IF;
 
   SELECT * INTO v_pick FROM public.picks WHERE id = NEW.pick_id;
   PERFORM public.pick_notice_save(
@@ -232,7 +238,11 @@ BEGIN
   UPDATE public.pick_notices n
      SET status = 'expired', changed_at = clock_timestamp()
     FROM public.pick_notice_facts f
-   WHERE f.id = n.fact_id AND n.status = 'pending' AND f.expires_at <= now();
+   WHERE f.id = n.fact_id AND n.status = 'pending'
+     AND (f.expires_at <= now()
+       -- An update about a pick that has closed since it was saved is no use to anyone.
+       OR (f.kind IN ('line', 'availability')
+         AND NOT EXISTS (SELECT 1 FROM public.picks k WHERE k.id = f.pick_id AND k.status = 'posted')));
 
   SELECT n.id INTO v_id
   FROM public.pick_notices n
@@ -244,12 +254,15 @@ BEGIN
       SELECT 1 FROM unnest(n.controls) c
       LEFT JOIN public.delivery_kill_switch s ON s.target = c
       WHERE s.killed IS DISTINCT FROM false)
-    -- A correction never overtakes the result it corrects.
+    -- A correction never overtakes the result it corrects. One that may still be on its way to
+    -- Discord holds the correction for ten minutes, far longer than a request can stay in flight.
+    -- Not for good: a correction nobody sees is worse than one after an uncertain result.
     AND NOT (f.kind = 'correction' AND EXISTS (
       SELECT 1 FROM public.pick_notice_facts e
       JOIN public.pick_notices x ON x.fact_id = e.id AND x.channel_id = n.channel_id
       WHERE e.pick_id = f.pick_id AND e.id < f.id AND e.kind IN ('result', 'correction')
-        AND x.status IN ('pending', 'sending')))
+        AND (x.status IN ('pending', 'sending')
+          OR (x.status = 'unresolved' AND x.changed_at > now() - interval '10 minutes'))))
   ORDER BY n.id
   LIMIT 1
   FOR UPDATE OF n SKIP LOCKED;
@@ -291,25 +304,38 @@ BEGIN
 END;
 $$;
 
--- Default grants would open new public objects to the browser key.
-REVOKE ALL ON public.pick_notice_settings, public.pick_notice_facts, public.pick_notices FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE ON public.pick_notice_facts, public.pick_notices TO service_role;
-GRANT SELECT, UPDATE ON public.pick_notice_settings TO service_role;
+-- Default grants would open new public objects to the browser key. A scratch database used to
+-- rehearse migrations has none of these roles, so each is named only where it exists.
+REVOKE ALL ON public.pick_notice_settings, public.pick_notice_facts, public.pick_notices FROM PUBLIC;
 DO $$
 DECLARE
-  v_function text;
-BEGIN
-  FOREACH v_function IN ARRAY ARRAY[
+  v_functions constant text[] := ARRAY[
     'pick_notice_route(uuid, boolean)',
     'pick_notice_save(text, text, uuid, jsonb, timestamptz)',
     'record_pick_notice(text, text, uuid, text, text, timestamptz)',
     'pick_notice_on_settlement()',
     'pick_notice_owns_settlement(uuid)',
     'claim_pick_notice(text, integer)',
-    'finish_pick_notice(bigint, text, integer, text, text, text, integer)'] LOOP
-    EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC, anon, authenticated', v_function);
-    EXECUTE format('GRANT EXECUTE ON FUNCTION public.%s TO service_role', v_function);
+    'finish_pick_notice(bigint, text, integer, text, text, text, integer)'];
+  v_function text;
+  v_role text;
+BEGIN
+  FOREACH v_function IN ARRAY v_functions LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC', v_function);
   END LOOP;
+  FOR v_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated') LOOP
+    EXECUTE format('REVOKE ALL ON public.pick_notice_settings, public.pick_notice_facts, public.pick_notices FROM %I', v_role);
+    FOREACH v_function IN ARRAY v_functions LOOP
+      EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM %I', v_function, v_role);
+    END LOOP;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    GRANT SELECT, INSERT, UPDATE ON public.pick_notice_facts, public.pick_notices TO service_role;
+    GRANT SELECT, UPDATE ON public.pick_notice_settings TO service_role;
+    FOREACH v_function IN ARRAY v_functions LOOP
+      EXECUTE format('GRANT EXECUTE ON FUNCTION public.%s TO service_role', v_function);
+    END LOOP;
+  END IF;
 END;
 $$;
 
