@@ -6,6 +6,7 @@ import {
   buildSubmissionPayload,
   calcPayout,
   canOfferManualPlayer,
+  describeInvalidFields,
   describeOffersState,
   easternDateIso,
   evaluateSubmissionGuards,
@@ -19,7 +20,7 @@ import {
   type PlayerSearchResolution,
 } from '../lib/form-utils.ts';
 import type { CanonicalParticipantResolution } from '@unit-talk/contracts';
-import type { BetFormValues } from '../lib/form-schema.ts';
+import { betFormSchema, type BetFormValues } from '../lib/form-schema.ts';
 import type { CatalogData } from '../lib/catalog.ts';
 
 function buildBaseValues(overrides: Partial<BetFormValues> = {}): BetFormValues {
@@ -1172,4 +1173,22 @@ test('WORK-2026110802 (Codex P2): a picked candidate maps to its own matchup sid
     manualPlayerCandidateSide({ teamId: null }, [{ participantId: null, label: 'Unresolved' }, sides[1]!]),
     null,
   );
+});
+
+test('a pick the form stops is described by the fields the capper sees, in form order', () => {
+  const invalid = betFormSchema.safeParse({
+    ...buildBaseValues(),
+    capperConviction: undefined,
+    odds: undefined,
+  });
+  assert.equal(invalid.success, false);
+  assert.equal(
+    describeInvalidFields(invalid.error!.flatten().fieldErrors),
+    'Missing or not valid: Odds, Conviction.',
+  );
+  // Every field of the form has a name to show.
+  for (const field of Object.keys(betFormSchema._def.schema.shape)) {
+    assert.match(describeInvalidFields({ [field]: true }), /^Missing or not valid: [A-Z]/u, field);
+  }
+  assert.equal(describeInvalidFields({}), 'Check the highlighted fields and submit again.');
 });

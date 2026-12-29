@@ -91,7 +91,7 @@ export const betFormSchema = z
       .number({ invalid_type_error: 'Units must be a number' })
       .refine(isValidPickUnits, { message: `Units must be ${PICK_UNITS_RULE}` }),
     capperConviction: z.coerce
-      .number({ invalid_type_error: 'Conviction must be a number' })
+      .number({ invalid_type_error: 'Choose a conviction from 1 to 10' })
       .int('Conviction must be a whole number')
       .min(1, 'Conviction must be between 1 and 10')
       .max(10, 'Conviction must be between 1 and 10'),

@@ -1048,3 +1048,34 @@ export function describeOffersState(state: EventOffersState | null | undefined):
   }
   return null;
 }
+
+/** Every form field by the name the capper sees, in the order the form shows them. */
+const FIELD_LABELS: ReadonlyArray<readonly [keyof BetFormValues, string]> = [
+  ['sport', 'Sport'],
+  ['gameDate', 'Date'],
+  ['sportsbook', 'Sportsbook'],
+  ['marketType', 'Market'],
+  ['eventName', 'Matchup'],
+  ['awayParticipantName', 'Away Team'],
+  ['homeParticipantName', 'Home Team'],
+  ['team', 'Team'],
+  ['playerName', 'Player'],
+  ['statType', 'Stat Type'],
+  ['direction', 'Over / Under'],
+  ['line', 'Line'],
+  ['odds', 'Odds'],
+  ['goodDownToLine', 'Worst number'],
+  ['goodDownToOdds', 'Worst price'],
+  ['units', 'Units'],
+  ['capperConviction', 'Conviction'],
+  ['capper', 'Capper'],
+  ['trackOnly', 'Delivery choice'],
+];
+
+/** What a capper is told when the form itself stops a pick, so nothing was sent. */
+export function describeInvalidFields(errors: Partial<Record<keyof BetFormValues, unknown>>): string {
+  const labels = FIELD_LABELS.filter(([field]) => errors[field]).map(([, label]) => label);
+  return labels.length > 0
+    ? `Missing or not valid: ${labels.join(', ')}.`
+    : 'Check the highlighted fields and submit again.';
+}
