@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { withRegistryLock } from '../../.agent-os/vendor/registry-lock.js';
 import {
   type LaneExecutionLocation,
   normalizeExecutionCwd,
@@ -132,7 +133,8 @@ export type LeaseReserveResult =
         | 'lease_invalid_existing'
         | 'lease_invalid_cwd'
         | 'lease_conflict'
-        | 'lease_stale_reclaim_required';
+        | 'lease_stale_reclaim_required'
+        | 'lease_admission_closed';
       message: string;
       missing_fields?: string[];
       lease?: DispatchLease;
@@ -345,6 +347,53 @@ export function reserveLease(
     };
   }
 
+  // WORK-2026122208: the vendored lane-state kit closes this registry with
+  // `.local-admission-closed` while authority is with shared lane state (resume)
+  // or a hand-over is pending (import), and takes the registry lock while it
+  // lends a partition. Legacy lane-start reserves here too, so it takes the
+  // same lock and refuses while the fence stands, as the merge mutex already
+  // does (merge-handover-guard.ts). Fails closed if either can't be verified.
+  try {
+    return withRegistryLock(registryDir, () => {
+      if (pathExists(path.join(registryDir, LOCAL_ADMISSION_FENCE))) {
+        return {
+          ok: false,
+          code: 'lease_admission_closed',
+          message:
+            `This registry admits no new lease: ${LOCAL_ADMISSION_FENCE} is present at ` +
+            `${relativePathOrAbsolute(registryDir)} (lane-state authority is not local here)`,
+        };
+      }
+      return reserveLeaseUnderLock(lease, issueId, fileScopeLock, registryDir, now);
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'lease_admission_closed',
+      message: `Cannot verify local lease admission: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+export const LOCAL_ADMISSION_FENCE = '.local-admission-closed';
+
+function pathExists(file: string): boolean {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function reserveLeaseUnderLock(
+  lease: DispatchLease,
+  issueId: string,
+  fileScopeLock: string[],
+  registryDir: string,
+  now: Date,
+): LeaseReserveResult {
   let existingLeases: DispatchLease[];
   try {
     existingLeases = readAllLeases(registryDir);
