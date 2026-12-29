@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122717-submit-not-sent",
   "branch": "claude/work-2026122717-submit-not-sent",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "2ab1f919618f08e11abde7a782307d3a02f63eb0",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2064",
   "files_changed": [],
   "file_scope_lock": [
@@ -25,14 +25,22 @@
     "docs/06_status/proof/WORK-2026122717/evidence.json",
     "docs/06_status/proof/WORK-2026122717/verification.md"
   ],
-  "status": "started",
+  "status": "done",
   "started_at": "2026-12-27T23:12:20.271Z",
-  "heartbeat_at": "2026-12-29T01:23:03.446Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-29T06:11:01.270Z",
+  "closed_at": "2026-12-29T06:11:01.270Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122717-submit-not-sent.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-29T06:10:59.575Z",
+      "verdict": "pass",
+      "merge_sha": "2ab1f919618f08e11abde7a782307d3a02f63eb0",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "execution_location": {
     "mode": "worktree",

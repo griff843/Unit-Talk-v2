@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122717
 
-MERGE_SHA: pending merge
+MERGE_SHA: 2ab1f919618f08e11abde7a782307d3a02f63eb0
 
 Issue: WORK-2026122717
 Tier: T2
@@ -52,5 +52,5 @@ Not done: the browser tests were not repeated after the sync, no staging run, no
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
-PR: #2064
+Merge SHA: `2ab1f919618f08e11abde7a782307d3a02f63eb0`
+PR: https://github.com/griff843/Unit-Talk-v2/pull/2064

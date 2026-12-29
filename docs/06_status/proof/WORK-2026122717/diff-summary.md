@@ -13,5 +13,5 @@ The remaining changes are the work order, lane record, sync record and this proo
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 2ab1f919618f08e11abde7a782307d3a02f63eb0
 PR: #2064

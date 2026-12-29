@@ -6,10 +6,12 @@
   "proof_profile": "app-runtime",
   "status": "pass",
   "sha_binding": {
-    "merge_sha": null,
+    "merge_sha": "2ab1f919618f08e11abde7a782307d3a02f63eb0",
     "verified_source_sha": "9315c19545fe15a5fa29017db1b848c5f053ffa1",
     "evidence_commit_sha": "set-by-ci",
-    "current_pr_head_sha": "set-by-ci"
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-29T06:10:57.638Z"
   },
   "static_proof": {
     "status": "PASS",
