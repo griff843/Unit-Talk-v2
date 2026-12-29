@@ -8,7 +8,7 @@
   "branch": "codex/work-2026122843-replay-regressions",
   "base_branch": "main",
   "commit_sha": null,
-  "pr_url": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2072",
   "files_changed": [],
   "file_scope_lock": [
     ".ops/work/WORK-2026122843.md",
@@ -17,7 +17,7 @@
   "expected_proof_paths": [],
   "status": "started",
   "started_at": "2026-12-29T15:52:58.822Z",
-  "heartbeat_at": "2026-12-29T15:52:58.822Z",
+  "heartbeat_at": "2026-12-29T15:55:01.590Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026122843-replay-regressions.json",
