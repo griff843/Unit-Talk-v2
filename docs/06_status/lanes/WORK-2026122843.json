@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122843",
+  "lane_type": "verification",
+  "executor": "claude",
+  "tier": "T3",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/codex__work-2026122843-replay-regressions",
+  "branch": "codex/work-2026122843-replay-regressions",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": null,
+  "files_changed": [],
+  "file_scope_lock": [
+    ".ops/work/WORK-2026122843.md",
+    "apps/ingestor/src/ingestor.test.ts"
+  ],
+  "expected_proof_paths": [],
+  "status": "started",
+  "started_at": "2026-12-29T15:52:58.822Z",
+  "heartbeat_at": "2026-12-29T15:52:58.822Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/codex/work-2026122843-replay-regressions.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "verification_target": "WORK-2026122843",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/codex__work-2026122843-replay-regressions",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=verification; preserved_head=8795d928e33ca5aa8600f28e61ec890900ae476b; open_pr=2072"
+}
