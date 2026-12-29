@@ -7,13 +7,13 @@
   "status": "pass",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "75022c63f4ee49a19a806b71173de05c39d187a8",
+    "verified_source_sha": "9315c19545fe15a5fa29017db1b848c5f053ffa1",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci"
   },
   "static_proof": {
     "status": "PASS",
-    "head_sha": "75022c63f4ee49a19a806b71173de05c39d187a8",
+    "head_sha": "9315c19545fe15a5fa29017db1b848c5f053ffa1",
     "command": "apps/smart-form: tsx --test test/form-utils.test.ts; tsc --noEmit; eslint on changed files; r-level-check",
     "form_utils_test": {
       "pass": 63,
