@@ -40,11 +40,11 @@ async function game(startsAt: string | null = STARTS) {
     if (delivered) sent.add(id);
     return id;
   };
-  const offers = (market: string, line: number | null, over = -110, under = -110, player: string | null = null, at = '2026-12-17T22:58:00.000Z') =>
+  const offers = (market: string, line: number | null, over = -110, under = -110, player: string | null = null, at = '2026-12-17T22:58:00.000Z', providerKey = 'sgo') =>
     base.providerOffers.upsertBatch(['pinnacle', 'draftkings', 'fanduel'].map((bookmakerKey) => ({
-      providerKey: 'sgo', providerEventId: 'nyk-was', providerMarketKey: market, providerParticipantId: player, sportKey: 'NBA',
+      providerKey, providerEventId: 'nyk-was', providerMarketKey: market, providerParticipantId: player, sportKey: 'NBA',
       line, overOdds: over, underOdds: under, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
-      snapshotAt: at, idempotencyKey: `${market}:${player}:${bookmakerKey}:${line}:${at}`, bookmakerKey })));
+      snapshotAt: at, idempotencyKey: `${providerKey}:${market}:${player}:${bookmakerKey}:${line}:${at}`, bookmakerKey })));
   const repositories = {
     ...base,
     picks: { listByLifecycleStates: async (states: string[], limit: number, offset = 0) => {
@@ -91,6 +91,13 @@ test('a player over/under uses only that player\'s prices', async () => {
   await g.offers('points-all-game-ou', 26.5, -110, -110, 'JALEN BRUNSON');
   assert.equal((await g.run()).saved, 1);
   assert.equal(g.saved.get(`${id}:line:better`)!.text.split('\n')[0], 'Now Under 26.5. Posted at Under 28.5.');
+});
+
+test('another feed\'s prices under the same keys are not used', async () => {
+  const g = await game();
+  g.pick(g.knicks, { market: 'spread', selection: 'Knicks -7.5', line: -7.5 });
+  await g.offers('points-all-game-sp', -4.5, -110, -110, null, undefined, 'odds-api');
+  assert.deepEqual(await g.run(), { open: 1, compared: 1, saved: 0, failed: 0 });
 });
 
 test('quiet when the pick was not delivered, is Track Only, or the game has started or has no known start', async () => {

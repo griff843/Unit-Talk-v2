@@ -383,6 +383,8 @@ async function resolveContextByTeams(
 
 /** Where a pick's own prices are in the feed, and how it sits against them. */
 export interface PickFeedPosition {
+  /** Market keys and sides mean this only in this feed. */
+  providerKey: 'sgo';
   providerEventId: string;
   providerMarketKey: string;
   providerParticipantId: string | null;
@@ -417,6 +419,7 @@ export async function resolvePickFeedPosition(
   const side = teamFamily ? teamSide : inferSelectionSide(pick.selection);
   if (!side) return null;
   return {
+    providerKey: 'sgo',
     providerEventId: context.providerEventId,
     providerMarketKey,
     providerParticipantId: eventScoped ? null : context.participantExternalId,

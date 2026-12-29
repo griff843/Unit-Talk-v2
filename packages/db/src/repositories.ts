@@ -770,6 +770,7 @@ export interface ProviderOfferRepository {
   ): Promise<ProviderOfferRecord | null>;
   /** Every book's row for one market of one game, from the current table. The caller judges age. */
   listCurrentMarketOffers?(criteria: {
+    providerKey: string;
     providerEventId: string;
     providerMarketKey: string;
     providerParticipantId: string | null;

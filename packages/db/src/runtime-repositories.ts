@@ -2009,12 +2009,14 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
   }
 
   async listCurrentMarketOffers(criteria: {
+    providerKey: string;
     providerEventId: string;
     providerMarketKey: string;
     providerParticipantId: string | null;
   }): Promise<ProviderOfferRecord[]> {
     return Array.from(this.currentOffers.values()).filter(
       (offer) =>
+        offer.provider_key === criteria.providerKey &&
         offer.provider_event_id === criteria.providerEventId &&
         offer.provider_market_key === criteria.providerMarketKey &&
         (offer.provider_participant_id ?? null) === criteria.providerParticipantId,
@@ -6202,12 +6204,14 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
   }
 
   async listCurrentMarketOffers(criteria: {
+    providerKey: string;
     providerEventId: string;
     providerMarketKey: string;
     providerParticipantId: string | null;
   }): Promise<ProviderOfferRecord[]> {
     const query = fromUntyped(this.client, 'provider_offer_current')
       .select('*')
+      .eq('provider_key', criteria.providerKey)
       .eq('provider_event_id', criteria.providerEventId)
       .eq('provider_market_key', criteria.providerMarketKey)
       .order('snapshot_at', { ascending: false })
