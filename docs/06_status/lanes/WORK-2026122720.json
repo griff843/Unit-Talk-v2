@@ -28,9 +28,9 @@
     "docs/06_status/proof/WORK-2026122720/evidence.json",
     "docs/06_status/proof/WORK-2026122720/verification.md"
   ],
-  "status": "in_review",
+  "status": "parked",
   "started_at": "2026-12-27T23:45:48.401Z",
-  "heartbeat_at": "2026-12-28T07:07:51.340Z",
+  "heartbeat_at": "2026-12-29T04:27:40.163Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122720-approval-rules-shadow.json",
