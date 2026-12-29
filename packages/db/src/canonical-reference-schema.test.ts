@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createPrivilegedClient } from './privileged-client-boundary.js';
 import { canonicalTables } from './index.js';
 import { canonicalSchema } from './schema.js';
 
@@ -2040,4 +2041,168 @@ test('WORK-2026122410: a page that does not move past the last team is an error,
     return builder;
   };
   await assert.rejects(harness(stuck).searchTeams('NBA', 'late club', 25), /did not move past team t-0999/);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026122716 — a day whose games link hundreds of players must still list
+//
+// On 2026-12-27 nine NFL games linked 827 participants. Every id went into one
+// URL, the gateway answered "Bad Request", and Browse offers showed no games.
+// These tests drive the real supabase-js client, so the URL measured is the one
+// that is sent, against a stand-in that refuses a long URL and caps a response.
+// The real limit is not known: production took 206 ids that day and refused 827.
+// ---------------------------------------------------------------------------
+
+type GatewayRow = Record<string, string | null | Record<string, unknown>>;
+
+function gatewayRepository(tables: Record<string, GatewayRow[]>) {
+  const requests: Array<{ table: string; length: number }> = [];
+  const compare = (left: GatewayRow, right: GatewayRow, columns: string[]) => {
+    for (const column of columns) {
+      if (left[column] !== right[column]) return String(left[column]) < String(right[column]) ? -1 : 1;
+    }
+    return 0;
+  };
+  const fetchStub = async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const table = url.pathname.split('/').at(-1)!;
+    requests.push({ table, length: url.href.length });
+    if (url.href.length > 16_000) {
+      return new Response('Bad Request', { status: 400, statusText: 'Bad Request' });
+    }
+    let rows = [...(tables[table] ?? [])];
+    let limit = 1_000;
+    for (const [key, value] of url.searchParams) {
+      if (key === 'select' || key === 'offset') continue;
+      if (key === 'limit') limit = Math.min(limit, Number(value));
+      else if (key === 'order') {
+        rows.sort((a, b) => compare(a, b, value.split(',').map((part) => part.split('.')[0]!)));
+      } else if (key === 'or') {
+        const cursor = /^\(created_at\.gt\.([^,]+),and\(created_at\.eq\.[^,]+,id\.gt\.([^)]+)\)\)$/u.exec(value);
+        assert.ok(cursor, `unexpected or filter: ${value}`);
+        const after = { created_at: cursor[1]!, id: cursor[2]! };
+        rows = rows.filter((row) => compare(row, after, ['created_at', 'id']) > 0);
+      } else if (value.startsWith('in.(')) {
+        const wanted = new Set(value.slice(4, -1).split(',').map((item) => item.replace(/^"|"$/gu, '')));
+        rows = rows.filter((row) => wanted.has(String(row[key])));
+      } else if (value.startsWith('eq.')) rows = rows.filter((row) => row[key] === value.slice(3));
+      else if (value.startsWith('gte.')) rows = rows.filter((row) => String(row[key]) >= value.slice(4));
+      else if (value === 'is.null') rows = rows.filter((row) => row[key] === null);
+      else assert.fail(`unexpected filter: ${key}=${value}`);
+    }
+    return Response.json(rows.slice(0, limit));
+  };
+  const repository = Object.create(DatabaseReferenceDataRepository.prototype, {
+    client: {
+      value: createPrivilegedClient('http://127.0.0.1:9', 'unit-test-key', {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: fetchStub },
+      }),
+    },
+  }) as DatabaseReferenceDataRepository;
+  return { repository, requests };
+}
+
+const rowId = (kind: number, index: number) =>
+  `${String(kind).padStart(8, '0')}-0000-4000-8000-${String(index).padStart(12, '0')}`;
+
+/** The teams of each game are linked last, so a truncated read loses them first. */
+function gameDay(sport: string, games: number, playersPerGame: number) {
+  const events: GatewayRow[] = [];
+  const participants: GatewayRow[] = [];
+  const event_participants: GatewayRow[] = [];
+  const link = (eventId: string, participantId: string, role: string) =>
+    event_participants.push({
+      id: rowId(9, event_participants.length),
+      created_at: '2026-12-27T17:43:33.013528+00:00',
+      event_id: eventId,
+      participant_id: participantId,
+      role,
+    });
+  for (let game = 0; game < games; game += 1) {
+    events.push({
+      id: rowId(1, game),
+      event_name: `Away ${game} vs. Home ${game}`,
+      event_date: '2026-12-27',
+      status: 'scheduled',
+      sport_id: sport,
+      external_id: `GAME-${game}`,
+      metadata: {},
+    });
+    for (let player = 0; player < playersPerGame; player += 1) {
+      const index = game * playersPerGame + player;
+      participants.push({
+        id: rowId(2, index),
+        external_id: `PLAYER-${index}`,
+        participant_type: 'player',
+        sport,
+        display_name: `Player ${game}-${player}`,
+        metadata: { team_external_id: `HOME-${game}` },
+      });
+      link(rowId(1, game), rowId(2, index), 'competitor');
+    }
+  }
+  for (let game = 0; game < games; game += 1) {
+    for (const [kind, role] of [[3, 'away'], [4, 'home']] as const) {
+      participants.push({
+        id: rowId(kind, game),
+        external_id: `${role.toUpperCase()}-${game}`,
+        participant_type: 'team',
+        sport,
+        display_name: `${role === 'home' ? 'Home' : 'Away'} ${game}`,
+        metadata: {},
+      });
+      link(rowId(1, game), rowId(kind, game), role);
+    }
+  }
+  return { events, participants, event_participants };
+}
+
+for (const [label, sport, games, playersPerGame] of [
+  ['nine NFL games with 90 players each', 'NFL', 9, 90],
+  ['sixteen NFL games linking more than one response carries', 'NFL', 16, 92],
+  ['twelve NBA games', 'NBA', 12, 15],
+] as const) {
+  test(`listMatchups lists both teams of every game: ${label}`, async () => {
+    const { repository, requests } = gatewayRepository(gameDay(sport, games, playersPerGame));
+
+    const matchups = await repository.listMatchups(sport, '2026-12-27');
+
+    assert.equal(matchups.length, games);
+    for (const matchup of matchups) {
+      const game = matchup.eventName.match(/\d+/u)![0];
+      assert.deepEqual(
+        matchup.teams.map((team) => [team.role, team.displayName]),
+        [['home', `Home ${game}`], ['away', `Away ${game}`]],
+      );
+    }
+    assert.equal(
+      requests.filter((request) => request.table === 'event_participants').length,
+      1,
+      'the players are not read to list games',
+    );
+  });
+
+  test(`searchBrowse finds a player of the last game: ${label}`, async () => {
+    const { repository } = gatewayRepository(gameDay(sport, games, playersPerGame));
+    const name = `Player ${games - 1}-${playersPerGame - 1}`;
+
+    const results = await repository.searchBrowse(sport, '2026-12-27', name);
+
+    assert.deepEqual(
+      results.map((result) => [result.resultType, result.displayName, result.teamName]),
+      [['player', name, `Home ${games - 1}`]],
+    );
+  });
+}
+
+test('getEventBrowse lists every player of a game with more players than one URL can name', async () => {
+  const { events, ...rest } = gameDay('NFL', 1, 450);
+  // No feed id, so no prices are read.
+  const { repository } = gatewayRepository({ ...rest, events: [{ ...events[0]!, external_id: null }] });
+
+  const browse = await repository.getEventBrowse(rowId(1, 0));
+
+  assert.equal(browse?.participants.length, 452);
+  assert.ok(browse?.participants.every((participant) => participant.participantType === 'team' || participant.teamName === 'Home 0'));
 });
