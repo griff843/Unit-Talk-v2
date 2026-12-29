@@ -7,7 +7,7 @@
   "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/codex__work-2026122843-replay-regressions",
   "branch": "codex/work-2026122843-replay-regressions",
   "base_branch": "main",
-  "commit_sha": null,
+  "commit_sha": "d2d8ab7e0765eb0fa8fa44ae9cf20f688c23223a",
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2072",
   "files_changed": [],
   "file_scope_lock": [
@@ -15,14 +15,22 @@
     "apps/ingestor/src/ingestor.test.ts"
   ],
   "expected_proof_paths": [],
-  "status": "started",
+  "status": "done",
   "started_at": "2026-12-29T15:52:58.822Z",
-  "heartbeat_at": "2026-12-29T15:55:01.590Z",
-  "closed_at": null,
+  "heartbeat_at": "2026-12-29T16:58:27.676Z",
+  "closed_at": "2026-12-29T16:58:27.676Z",
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/codex/work-2026122843-replay-regressions.json",
   "created_by": "claude",
-  "truth_check_history": [],
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-29T16:58:25.634Z",
+      "verdict": "pass",
+      "merge_sha": "d2d8ab7e0765eb0fa8fa44ae9cf20f688c23223a",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
   "reopen_history": [],
   "verification_target": "WORK-2026122843",
   "execution_location": {
