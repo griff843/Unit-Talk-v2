@@ -1,0 +1,172 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122843
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122843
+  objective: WORK-2026122843 - Notice when a late feed reply would undo newer NHL
+    or NBA data
+  acceptance_criteria:
+    - For NHL and NBA, one game goes through scheduled, live, final, the same
+      final again, and older replies, using the real collector with in-memory
+      stores and made-up replies.
+    - The right team is home and the right team is away. An unlisted id is not
+      linked by name, and another league's team is not linked.
+    - An older price never replaces the current one. A price from after the
+      start is not the closing price.
+    - An older reply, a lower score or a repeated final changes neither the
+      stored results nor the final status.
+    - Each of these tests fails when the rule it guards is broken.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122843 - Notice when a late feed reply would undo newer NHL or
+      NBA data
+
+      Tier: T3 proposed (one test file, no product code); the owner decides
+
+      Lane type: verification
+
+      Executor: codex
+
+
+      Status: DRAFT, not admitted.
+
+
+      ## Problem
+
+      SGO replies can repeat or arrive out of order. The collector handles this
+      for NHL and NBA, but two of the rules behind it could be removed without
+      any related test in `pnpm test` failing:
+
+      - a price older than the current one is refused;
+
+      - a game's teams are looked up in its own league only.
+
+
+      No single test takes a game through schedule, live and final and then
+      replays older replies.
+
+
+      ## Not in scope
+
+      - Product code. Two defects found on the way are reported to the lanes
+      that own those files: the database price writer has no check for an older
+      price, and an older reply moves the stored start time back.
+
+      - Grading. Its own tests already cover a second settlement, and
+      WORK-2026122611 (#2067) owns corrected scores.
+
+      - College leagues, which WORK-2026122802 (#2070) owns.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122843.md
+
+      - apps/ingestor/src/ingestor.test.ts
+
+
+      ## Verification
+
+      Type-check, lint and the ingestor tests, then `pnpm test` in CI. The same
+      tests also run on this change merged with #2070.
+
+
+      ## Rollback
+
+      Revert the commit.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122843.md
+    title: WORK-2026122843 - Notice when a late feed reply would undo newer NHL or
+      NBA data
+    description: >-
+      # WORK-2026122843 - Notice when a late feed reply would undo newer NHL or
+      NBA data
+
+
+      Tier: T3 proposed (one test file, no product code); the owner decides
+
+      Lane type: verification
+
+      Executor: codex
+
+
+      Status: DRAFT, not admitted.
+
+
+      ## Problem
+
+      SGO replies can repeat or arrive out of order. The collector handles this
+      for NHL and NBA, but two of the rules behind it could be removed without
+      any related test in `pnpm test` failing:
+
+      - a price older than the current one is refused;
+
+      - a game's teams are looked up in its own league only.
+
+
+      No single test takes a game through schedule, live and final and then
+      replays older replies.
+
+
+      ## Acceptance Criteria
+
+      - For NHL and NBA, one game goes through scheduled, live, final, the same
+      final again, and older replies, using the real collector with in-memory
+      stores and made-up replies.
+
+      - The right team is home and the right team is away. An unlisted id is not
+      linked by name, and another league's team is not linked.
+
+      - An older price never replaces the current one. A price from after the
+      start is not the closing price.
+
+      - An older reply, a lower score or a repeated final changes neither the
+      stored results nor the final status.
+
+      - Each of these tests fails when the rule it guards is broken.
+
+
+      ## Not in scope
+
+      - Product code. Two defects found on the way are reported to the lanes
+      that own those files: the database price writer has no check for an older
+      price, and an older reply moves the stored start time back.
+
+      - Grading. Its own tests already cover a second settlement, and
+      WORK-2026122611 (#2067) owns corrected scores.
+
+      - College leagues, which WORK-2026122802 (#2070) owns.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122843.md
+
+      - apps/ingestor/src/ingestor.test.ts
+
+
+      ## Verification
+
+      Type-check, lint and the ingestor tests, then `pnpm test` in CI. The same
+      tests also run on this change merged with #2070.
+
+
+      ## Rollback
+
+      Revert the commit.
+    captured_at: 2026-12-29T15:52:58.839Z
+    description_sha256: 22a4eb2b367177737e229218832b089f6f7ee23a59802d1a05485dc307a21107
+  contract_hash: 82e39ecbfd6311e037d8922350f9271ad58f27f437279c3e268789f5d3c1f31e
