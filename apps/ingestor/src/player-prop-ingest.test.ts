@@ -229,7 +229,7 @@ test('ingestLeague issues a separate non-Pinnacle player-prop request every cycl
   );
   // The fix: the prop request is scoped to the slate's event IDs, not league-wide.
   assert.equal(
-    playerProp.searchParams.get('eventID'),
+    playerProp.searchParams.get('eventIDs'),
     eventId,
     'player-prop request must be event-scoped to the slate (UTV2-1281)',
   );

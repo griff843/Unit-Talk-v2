@@ -311,7 +311,7 @@ test('WORK-2026121527: a results retry that times out holds its league until it 
     leagueTimeoutMs: 1_000,
     sleep: async () => {},
     fetchImpl: ((url: string | URL | Request) => {
-      if (!new URL(String(url)).searchParams.has('eventID')) return Promise.resolve(emptyOdds());
+      if (!new URL(String(url)).searchParams.has('eventIDs')) return Promise.resolve(emptyOdds());
       retries += 1;
       return new Promise<Response>(() => {});
     }) as typeof fetch,
@@ -436,7 +436,7 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
     maxCycles: 1,
     sleep: async () => undefined,
     fetchImpl: (async (input: string) => {
-      retried.push(...(new URL(input).searchParams.get('eventIDs') ?? new URL(input).searchParams.get('eventID') ?? '').split(',').filter(Boolean));
+      retried.push(...(new URL(input).searchParams.get('eventIDs') ?? '').split(',').filter(Boolean));
       return new Response(JSON.stringify({ data: [] }));
     }) as unknown as typeof fetch,
   });
@@ -603,9 +603,9 @@ async function repollOnce(
     }) as typeof fetch,
   });
   const repolls = urls.filter(
-    (url) => url.searchParams.get('finalized') === 'true' && url.searchParams.has('eventID'),
+    (url) => url.searchParams.get('finalized') === 'true' && url.searchParams.has('eventIDs'),
   );
-  return { cycles, repolls, ids: repolls.flatMap((url) => url.searchParams.get('eventID')!.split(',')) };
+  return { cycles, repolls, ids: repolls.flatMap((url) => url.searchParams.get('eventIDs')!.split(',')) };
 }
 
 test('catch-up window: production default 7 days, capped at 14, never below the lookback, off when unset or 0', () => {
@@ -671,7 +671,7 @@ test('catch-up: old games batch after every recent one, 25 per request, and only
   const { cycles, repolls } = await repollOnce(repositories, { resultsLookbackHours: 48, resultsCatchUpHours: 168 });
   assert.equal(cycles[0]?.finalizedRepolls.length, 2);
   assert.equal(repolls.length, 2);
-  const [first, second] = repolls.map((url) => url.searchParams.get('eventID')!.split(','));
+  const [first, second] = repolls.map((url) => url.searchParams.get('eventIDs')!.split(','));
   assert.equal(first!.length, 25);
   assert.ok(first!.every((id) => id.startsWith('evt-recent-')));
   assert.deepEqual(second, ['evt-old']);

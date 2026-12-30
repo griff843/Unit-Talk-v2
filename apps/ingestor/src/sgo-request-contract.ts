@@ -361,7 +361,10 @@ function createBaseEventsUrl(options: SGOBaseRequestOptions): URL {
   url.searchParams.set('leagueID', options.league);
   url.searchParams.set('limit', SGO_EVENTS_PAGE_LIMIT);
   if (options.providerEventIds && options.providerEventIds.length > 0) {
-    url.searchParams.set('eventID', options.providerEventIds.join(','));
+    // `eventIDs` is SGO's list parameter; `eventID` is documented for one id only.
+    // SGO ignores the league, date, finalized and availability filters when ids are
+    // sent, so the fetcher checks the answer against them. (WORK-2026122707)
+    url.searchParams.set('eventIDs', options.providerEventIds.join(','));
   }
   return url;
 }
