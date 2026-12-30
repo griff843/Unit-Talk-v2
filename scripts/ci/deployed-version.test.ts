@@ -72,9 +72,12 @@ test('every scheduled job with a production database key runs the deployed versi
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
-const promoted = { jobs: [{ name: 'Promote production', conclusion: 'success' }] };
+const at = (day: number) => `2026-01-0${day}T00:00:00Z`;
+const promotedOn = (...days: number[]) => ({
+  jobs: days.map((day) => ({ name: 'Promote production', conclusion: 'success', completed_at: at(day) })),
+});
 const approved = [{ state: 'approved', environments: [{ name: 'production' }] }];
-const run = (id: number, sha: string, day: number) => ({ id, head_sha: sha, created_at: `2026-01-0${day}T00:00:00Z` });
+const run = (id: number, sha: string, updated: number) => ({ id, head_sha: sha, updated_at: at(updated) });
 
 /** Runs the real script against a `gh` that answers from `replies`; a missing reply is an API failure. */
 function find(replies: Record<string, unknown>) {
@@ -109,13 +112,49 @@ jq -e --arg k "$key" '.[$k] // empty' "${dir}/replies.json"
 
 const posix = { skip: process.platform === 'win32' ? 'runs on a Linux runner only' : false };
 
-test('the newest approved production deployment wins, whatever order GitHub lists them in', posix, () => {
+test('the newest approved promotion wins, whatever order GitHub lists the runs in', posix, () => {
   const result = find({
     'workflows/deploy.yml/runs': { workflow_runs: [run(1, A, 1), run(2, B, 2)] },
-    'runs/1/jobs': promoted,
+    'runs/1/jobs': promotedOn(1),
     'runs/1/approvals': approved,
-    'runs/2/jobs': promoted,
+    'runs/2/jobs': promotedOn(2),
     'runs/2/approvals': approved,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.output, `sha=${B}\n`);
+});
+
+test('a rerun of an older run counts from when it promoted again', posix, () => {
+  const result = find({
+    'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 4)] },
+    'runs/1/jobs': promotedOn(1, 4),
+    'runs/1/approvals': approved,
+    'runs/2/jobs': promotedOn(2),
+    'runs/2/approvals': approved,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.output, `sha=${A}\n`);
+});
+
+test('a later update to an old run does not make its promotion newer', posix, () => {
+  const result = find({
+    'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 3), run(1, A, 5)] },
+    'runs/1/jobs': promotedOn(1),
+    'runs/1/approvals': approved,
+    'runs/2/jobs': promotedOn(2),
+    'runs/2/approvals': approved,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.output, `sha=${B}\n`);
+});
+
+test('a promotion counts even when the smoke test after it failed', posix, () => {
+  const result = find({
+    'workflows/deploy.yml/runs': { workflow_runs: [{ ...run(2, B, 2), conclusion: 'failure' }, run(1, A, 1)] },
+    'runs/2/jobs': { jobs: [...promotedOn(2).jobs, { name: 'Post-deploy functional smoke', conclusion: 'failure' }] },
+    'runs/2/approvals': approved,
+    'runs/1/jobs': promotedOn(1),
+    'runs/1/approvals': approved,
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.output, `sha=${B}\n`);
@@ -124,10 +163,10 @@ test('the newest approved production deployment wins, whatever order GitHub list
 test('a run that never promoted, or was not approved for production, is passed over', posix, () => {
   const result = find({
     'workflows/deploy.yml/runs': { workflow_runs: [run(3, 'c'.repeat(40), 3), run(2, B, 2), run(1, A, 1)] },
-    'runs/3/jobs': { jobs: [{ name: 'Promote production', conclusion: 'skipped' }] },
-    'runs/2/jobs': promoted,
+    'runs/3/jobs': { jobs: [{ name: 'Promote production', conclusion: 'skipped', completed_at: at(3) }] },
+    'runs/2/jobs': promotedOn(2),
     'runs/2/approvals': [{ state: 'approved', environments: [{ name: 'canary' }] }],
-    'runs/1/jobs': promoted,
+    'runs/1/jobs': promotedOn(1),
     'runs/1/approvals': approved,
   });
   assert.equal(result.status, 0, result.stderr);
@@ -139,11 +178,15 @@ for (const [name, replies] of Object.entries({
   'GitHub does not answer': {},
   'the newest deployment cannot be checked': {
     'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
-    'runs/2/jobs': promoted,
-    'runs/1/jobs': promoted,
+    'runs/2/jobs': promotedOn(2),
+    'runs/1/jobs': promotedOn(1),
     'runs/1/approvals': approved,
   },
-  'the commit id is malformed': { 'workflows/deploy.yml/runs': { workflow_runs: [run(1, 'main', 1)] } },
+  'the commit id is malformed': {
+    'workflows/deploy.yml/runs': { workflow_runs: [run(1, 'main', 1)] },
+    'runs/1/jobs': promotedOn(1),
+    'runs/1/approvals': approved,
+  },
 })) {
   test(`the job stops with an error and names no version when ${name}`, posix, () => {
     const result = find(replies);

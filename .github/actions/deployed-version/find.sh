@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Prints the commit of the newest deploy.yml run that succeeded, promoted to production,
-# and carries an approval for the production environment. Exits 1 when there is none or
-# GitHub can't be read: the job must stop rather than run an unknown version.
+# Reports the commit that was promoted to production last, with an approval for the
+# production environment. Exits 1 when there is none or GitHub can't be read: the job must
+# stop rather than run an unknown version.
+#
+# What counts is when the promotion finished. A rerun of an older run replaces production
+# too, and a run whose later smoke test failed has still changed it.
 set -euo pipefail
 
 repo="repos/${GITHUB_REPOSITORY:?}"
@@ -22,24 +25,34 @@ read_api() {
   return 1
 }
 
-runs=$(read_api "$repo/actions/workflows/deploy.yml/runs?status=success&event=workflow_dispatch&per_page=20") ||
+runs=$(read_api "$repo/actions/workflows/deploy.yml/runs?event=workflow_dispatch&per_page=100") ||
   stop "GitHub did not return the list of deployments."
-candidates=$(jq -r '.workflow_runs | sort_by(.created_at) | reverse | .[] | "\(.id) \(.head_sha)"' <<<"$runs") ||
+candidates=$(jq -r '.workflow_runs | sort_by(.updated_at) | reverse | .[] | "\(.id) \(.head_sha) \(.updated_at)"' <<<"$runs") ||
   stop "The list of deployments could not be read."
 
-while read -r id sha; do
+best_sha=''
+best_run=''
+best_time=''
+while read -r id sha updated; do
   [ -n "$id" ] || continue
-  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || stop "Deployment $id has no usable commit id."
+  # A run can't have promoted after its last update, so no later line can beat this one.
+  if [ -n "$best_time" ] && [[ ! "$updated" > "$best_time" ]]; then break; fi
 
-  jobs=$(read_api "$repo/actions/runs/$id/jobs?per_page=100") || stop "The jobs of deployment $id could not be read."
-  jq -e 'any(.jobs[]; .name == "Promote production" and .conclusion == "success")' <<<"$jobs" >/dev/null || continue
+  jobs=$(read_api "$repo/actions/runs/$id/jobs?filter=all&per_page=100") || stop "The jobs of deployment $id could not be read."
+  promoted=$(jq -r '[.jobs[] | select(.name == "Promote production" and .conclusion == "success") | .completed_at] | max // empty' <<<"$jobs") ||
+    stop "The jobs of deployment $id could not be read."
+  [ -n "$promoted" ] || continue
+  if [ -n "$best_time" ] && [[ ! "$promoted" > "$best_time" ]]; then continue; fi
 
   approvals=$(read_api "$repo/actions/runs/$id/approvals") || stop "The approval of deployment $id could not be read."
   jq -e 'any(.[]; .state == "approved" and any(.environments[]; .name == "production"))' <<<"$approvals" >/dev/null || continue
 
-  echo "sha=$sha" >> "${GITHUB_OUTPUT:?}"
-  echo "Running the version deployed by run $id: $sha"
-  exit 0
+  best_sha=$sha
+  best_run=$id
+  best_time=$promoted
 done <<<"$candidates"
 
-stop "None of the last 20 successful deployments was approved for production."
+[ -n "$best_run" ] || stop "No deployment that was approved for production and promoted was found."
+[[ "$best_sha" =~ ^[0-9a-f]{40}$ ]] || stop "Deployment $best_run has no usable commit id."
+echo "sha=$best_sha" >> "${GITHUB_OUTPUT:?}"
+echo "Running the version promoted to production at $best_time by run $best_run: $best_sha"
