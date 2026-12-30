@@ -3368,6 +3368,31 @@ test('NFL and NHL form props find the closing price of their own market', async 
   }
 });
 
+for (const [sport, market, aliasAnswer, sgoKey] of [
+  // [sport, saved market, the alias table's answer in production, SGO's name on prices]
+  ['NBA', 'player_fgm_ou', 'fieldGoals-all-game-ou', 'fieldGoalsMade-all-game-ou'],
+  ['NBA', 'player_ftm_ou', 'freeThrows-all-game-ou', 'freeThrowsMade-all-game-ou'],
+  ['NBA', 'player_minutes_ou', 'minutes-all-game-ou', 'minutesPlayed-all-game-ou'],
+  ['NBA', 'player_plus_minus_ou', 'plus_minus-all-game-ou', 'plusMinus-all-game-ou'],
+  ['NHL', 'player_goals_against_ou', 'goalie_goals_against-all-game-ou', 'goalie_goalsAgainst-all-game-ou'],
+  ['NBA', 'player_fga_ou', 'fieldGoalsAttempted-all-game-ou', 'fieldGoalsAttempted-all-game-ou'],
+  ['NBA', 'player_fta_ou', 'freeThrowsAttempted-all-game-ou', 'freeThrowsAttempted-all-game-ou'],
+  ['NBA', 'player_2pm_ou', 'twoPointersMade-all-game-ou', 'twoPointersMade-all-game-ou'],
+  ['NBA', 'player_2pa_ou', 'twoPointersAttempted-all-game-ou', 'twoPointersAttempted-all-game-ou'],
+  ['NBA', 'player_3pa_ou', 'threePointersAttempted-all-game-ou', 'threePointersAttempted-all-game-ou'],
+  ['NBA', 'player_blocks_steals_ou', 'blocks+steals-all-game-ou', 'blocks+steals-all-game-ou'],
+  ['NBA', 'player_3pm_ou', 'threePointersMade-all-game-ou', 'threePointersMade-all-game-ou'],
+  ['NBA', 'player_pts_asts_ou', 'points+assists-all-game-ou', 'points+assists-all-game-ou'],
+  ['NBA', 'player_fantasy_score_ou', 'fantasyScore-all-game-ou', 'fantasyScore-all-game-ou'],
+] as const) {
+  test(`WORK-2026122617: ${sport} ${market} is compared with SGO's price for that stat`, async () => {
+    const closing = (prices: Record<string, number>) =>
+      closingOddsForFormProp({ sport, market, statType: 'Any', prices, aliases: { [market]: aliasAnswer } });
+    assert.equal(await closing({ 'points-all-game-ou': -250, [sgoKey]: -135 }), -135);
+    assert.equal(await closing({ 'points-all-game-ou': -250 }), null);
+  });
+}
+
 const NHL_ALIASES = {
   player_hockey_points_ou: 'goals+assists-all-game-ou',
   player_goals_ou: 'points-all-game-ou',

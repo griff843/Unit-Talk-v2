@@ -285,6 +285,11 @@ export interface SGOEventResult {
   playerStats: SGOPlayerStatRow[];
   scoredMarkets: SGOMarketScore[];
   /**
+   * Players with a prop SGO grades but sent no score for. Since November 2026 SGO leaves the
+   * score out, instead of sending 0, when the player did not play. (WORK-2026122708)
+   */
+  unscoredPlayerIds?: string[];
+  /**
    * The score at the end of regulation, from `results.reg`. SGO's full-game score adds
    * overtime and every shootout goal, so this is the only sign of a shootout.
    */
@@ -441,11 +446,17 @@ export async function fetchSGOResultsWithTelemetry(
   rawBodies: string[];
   requestTelemetry: SGORequestTelemetry;
   gap?: SGOFetchGap | null;
+  /**
+   * Games asked for by id that SGO has cancelled. A cancelled game never becomes final, so it
+   * is never among `results`. (WORK-2026122708)
+   */
+  cancelledGames?: SGOResolvedEvent[];
 }> {
   const url = buildSgoResultsRequestUrl(options);
 
   const results: SGOEventResult[] = [];
   const scope = createRequestScope(url, { startWindow: false });
+  const cancelledGames: SGOResolvedEvent[] = [];
   const readPage = async (payload: unknown) => {
     await mapCooperatively(
       extractEvents(payload).filter(scope.accept),
@@ -455,6 +466,13 @@ export async function fetchSGOResultsWithTelemetry(
       },
       { chunkSize: 1, signal: options.signal },
     );
+    for (const event of extractEvents(payload)) {
+      const status = extractStatus(event.status);
+      if (!status?.cancelled || status.finalized || !scope.wasReturned(event)) continue;
+      const game = extractResolvedEvent(event, []);
+      // Only the game's own status is news. Its players are left as they are stored.
+      if (game) cancelledGames.push({ ...game, players: [], providerParticipantIds: [] });
+    }
   };
 
   const { payloads, rawBodies, telemetry, stoppedEarly } = await fetchSgoPages({
@@ -478,6 +496,7 @@ export async function fetchSGOResultsWithTelemetry(
     rawBodies,
     requestTelemetry: telemetry,
     gap: scope.gap(stoppedEarly),
+    cancelledGames,
   };
 }
 
@@ -514,6 +533,10 @@ function createRequestScope(url: URL, options: { startWindow: boolean }) {
       const start = Date.parse(getNestedString(event, ['status', 'startsAt']) ?? '');
       // `NaN` compares false, so a game or a request without a time is not refused for it.
       return !(start < startsAfter || start > startsBefore);
+    },
+    /** Whether this is a game that was asked for by id, final or not. */
+    wasReturned(event: Record<string, unknown>): boolean {
+      return returned.has(firstString(event.eventID, event.eventId, event.id) ?? '');
     },
     gap(stoppedEarly: SGOFetchGap['stoppedEarly']): SGOFetchGap | null {
       const missingEventIds = [...requested].filter((id) => !returned.has(id) && !unexpected.has(id));
@@ -1505,11 +1528,13 @@ function extractEventResult(
     return null;
   }
 
+  const unscoredPlayerIds = new Set<string>();
   return {
     providerEventId,
     status,
     playerStats: extractPlayerStatRows(event.results),
-    scoredMarkets: extractScoredMarkets(event.odds),
+    scoredMarkets: extractScoredMarkets(event.odds, unscoredPlayerIds),
+    unscoredPlayerIds: [...unscoredPlayerIds],
     regulationScore: extractRegulationScore(event.results),
     resolvedEvent: extractResolvedEvent(event),
   };
@@ -1525,12 +1550,12 @@ function extractRegulationScore(results: unknown): { home: number; away: number 
   return homeScore === null || awayScore === null ? null : { home: homeScore, away: awayScore };
 }
 
-function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
+function extractScoredMarkets(odds: unknown, unscoredPlayerIds: Set<string>): SGOMarketScore[] {
   const markets: SGOMarketScore[] = [];
 
   if (Array.isArray(odds)) {
     for (const item of odds) {
-      markets.push(...extractScoredMarkets(item));
+      markets.push(...extractScoredMarkets(item, unscoredPlayerIds));
     }
     return markets;
   }
@@ -1568,6 +1593,7 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
       ? null
       : resolveTeamSideEntity(explicitEntityId, selfOddId);
     const baseMarketKey = normalizeMarketKey(selfOddId, providerParticipantId);
+    if (score === null && providerParticipantId) unscoredPlayerIds.add(providerParticipantId);
     if (score !== null && baseMarketKey !== null) {
       markets.push({
         oddId: selfOddId,
@@ -1583,7 +1609,7 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
 
   for (const [oddId, oddValue] of Object.entries(odds)) {
     if (Array.isArray(oddValue)) {
-      markets.push(...extractScoredMarkets(oddValue));
+      markets.push(...extractScoredMarkets(oddValue, unscoredPlayerIds));
       continue;
     }
 
@@ -1602,7 +1628,7 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
     // Recursively handle nested market groups (e.g. odds.market.{oddId: ...})
     // If the value doesn't have scoringSupported, it may be a group — recurse into it
     if (!('scoringSupported' in oddValue)) {
-      const nested = extractScoredMarkets(oddValue);
+      const nested = extractScoredMarkets(oddValue, unscoredPlayerIds);
       markets.push(...nested);
       continue;
     }
@@ -1615,10 +1641,6 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
     }
 
     const score = firstNumber(oddValue.score);
-    if (score === null) {
-      continue;
-    }
-
     const explicitEntityId = firstString(
       oddValue.playerID,
       oddValue.playerId,
@@ -1632,6 +1654,10 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
     const providerParticipantId =
       normalizeExplicitParticipantId(explicitEntityId) ??
       inferSgoParticipantId(explicitOddId);
+    if (score === null) {
+      if (providerParticipantId) unscoredPlayerIds.add(providerParticipantId);
+      continue;
+    }
     const providerSide = providerParticipantId
       ? null
       : resolveTeamSideEntity(explicitEntityId, explicitOddId);

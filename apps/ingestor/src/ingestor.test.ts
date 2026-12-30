@@ -2339,6 +2339,23 @@ test('SGO ignores finalized=true for a list of games, so an unfinished one is dr
   assert.equal(fetched.gap, null);
 });
 
+test('WORK-2026122708: a cancelled game asked for by id is stored as cancelled, with no result', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const cancelled = { status: { started: false, completed: false, ended: false, finalized: false, cancelled: true } };
+  const poll = (games: unknown[]) => ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-03-25T12:00:00.000Z', resultsOnly: true, providerEventIds: ['a', 'b'],
+    fetchImpl: scopedAnswer([{ games }]), logger: { warn: () => {}, info: () => {} } as never,
+  });
+  const upcoming = { status: { started: false, completed: false, ended: false, finalized: false } };
+  await poll([finishedGame('a', upcoming), finishedGame('b', upcoming), finishedGame('x', cancelled)]);
+  for (const id of ['a', 'b', 'x']) assert.equal(await repositories.events.findByExternalId(id), null, id);
+  await poll([finishedGame('a', cancelled), finishedGame('b', upcoming)]);
+  const stored = await repositories.events.findByExternalId('a');
+  assert.equal(stored?.status, 'cancelled');
+  assert.deepEqual(await repositories.gradeResults.listByEvent(stored!.id), []);
+  assert.equal(await repositories.events.findByExternalId('b'), null);
+});
+
 test('prices are held to the games that were asked for as well', async () => {
   const request = { apiKey: 'k', league: 'NBA', snapshotAt: '2026-03-24T20:00:00.000Z', providerEventIds: ['a', 'b'] };
   const upcoming = { status: { started: false, completed: false, ended: false, finalized: false } };
