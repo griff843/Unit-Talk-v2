@@ -194,6 +194,60 @@ export function resolveConnectionString(explicit?: string, rootDir = process.cwd
   );
 }
 
+// Drop-in replacements for information_schema.tables, .columns and .table_constraints, which list
+// only what the current login has a privilege on. The catalogs answer the same for every login, so
+// one with no table privileges can be used.
+export const CATALOG_TABLES = `(
+    SELECT
+      ns.nspname AS table_schema,
+      cls.relname AS table_name,
+      CASE WHEN cls.relkind = 'v' THEN 'VIEW' WHEN cls.relkind = 'f' THEN 'FOREIGN' ELSE 'BASE TABLE' END AS table_type
+    FROM pg_class cls
+    JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+    WHERE cls.relkind IN ('r', 'p', 'v', 'f')
+  )`;
+
+export const CATALOG_COLUMNS = `(
+    SELECT
+      ns.nspname AS table_schema,
+      cls.relname AS table_name,
+      attr.attname AS column_name,
+      attr.attnum::int AS ordinal_position,
+      CASE
+        WHEN COALESCE(base.typelem, typ.typelem) <> 0 AND COALESCE(base.typlen, typ.typlen) = -1 THEN 'ARRAY'
+        WHEN COALESCE(base.typnamespace, typ.typnamespace) = 'pg_catalog'::regnamespace
+          THEN format_type(COALESCE(base.oid, typ.oid), NULL)
+        ELSE 'USER-DEFINED'
+      END AS data_type,
+      format_type(attr.atttypid, attr.atttypmod) AS formatted_type,
+      CASE WHEN attr.attgenerated = '' THEN pg_get_expr(def.adbin, def.adrelid) END AS column_default,
+      CASE WHEN attr.attnotnull OR (typ.typtype = 'd' AND typ.typnotnull) THEN 'NO' ELSE 'YES' END AS is_nullable,
+      CASE attr.attidentity WHEN 'a' THEN 'ALWAYS' WHEN 'd' THEN 'BY DEFAULT' END AS identity_generation
+    FROM pg_attribute attr
+    JOIN pg_class cls ON cls.oid = attr.attrelid
+    JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+    JOIN pg_type typ ON typ.oid = attr.atttypid
+    LEFT JOIN pg_type base ON typ.typtype = 'd' AND base.oid = typ.typbasetype
+    LEFT JOIN pg_attrdef def ON def.adrelid = attr.attrelid AND def.adnum = attr.attnum
+    WHERE cls.relkind IN ('r', 'p', 'v', 'f')
+      AND attr.attnum > 0
+      AND NOT attr.attisdropped
+  )`;
+
+const CATALOG_TABLE_CONSTRAINTS = `(
+    SELECT
+      ns.nspname AS table_schema,
+      cls.relname AS table_name,
+      con.conname AS constraint_name,
+      CASE con.contype
+        WHEN 'c' THEN 'CHECK' WHEN 'f' THEN 'FOREIGN KEY' WHEN 'p' THEN 'PRIMARY KEY' WHEN 'u' THEN 'UNIQUE'
+      END AS constraint_type
+    FROM pg_constraint con
+    JOIN pg_class cls ON cls.oid = con.conrelid
+    JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+    WHERE con.contype IN ('c', 'f', 'p', 'u')
+  )`;
+
 export function buildQuery(args: CliArgs): QuerySpec {
   const qualifiedSchema = quoteLiteral(args.schema);
 
@@ -222,14 +276,15 @@ SELECT json_build_object(
   'server_version', current_setting('server_version'),
   'table_count', (
     SELECT count(*)::int
-    FROM information_schema.tables
+    FROM ${CATALOG_TABLES} tables
     WHERE table_schema = ${qualifiedSchema}
       AND table_type = 'BASE TABLE'
   ),
   'view_count', (
     SELECT count(*)::int
-    FROM information_schema.views
+    FROM ${CATALOG_TABLES} views
     WHERE table_schema = ${qualifiedSchema}
+      AND table_type = 'VIEW'
   ),
   'database_size_bytes', pg_database_size(current_database())::bigint,
   'active_connections', (
@@ -272,18 +327,18 @@ FROM (
     COALESCE(pg_total_relation_size(to_regclass(format('%I.%I', t.table_schema, t.table_name)))::bigint, 0) AS total_bytes,
     (
       SELECT count(*)::int
-      FROM information_schema.columns c
+      FROM ${CATALOG_COLUMNS} c
       WHERE c.table_schema = t.table_schema
         AND c.table_name = t.table_name
     ) AS column_count,
     (
       SELECT max(c.column_name)
-      FROM information_schema.columns c
+      FROM ${CATALOG_COLUMNS} c
       WHERE c.table_schema = t.table_schema
         AND c.table_name = t.table_name
         AND c.column_name IN ('updated_at', 'created_at', 'snapshot_at', 'recorded_at')
     ) AS timestamp_hint
-  FROM information_schema.tables t
+  FROM ${CATALOG_TABLES} t
   LEFT JOIN pg_class cls
     ON cls.relname = t.table_name
    AND cls.relnamespace = to_regnamespace(t.table_schema)
@@ -326,7 +381,7 @@ SELECT json_build_object(
       )
       ORDER BY c.ordinal_position
     )
-    FROM information_schema.columns c
+    FROM ${CATALOG_COLUMNS} c
     WHERE c.table_schema = ${qualifiedSchema}
       AND c.table_name = ${quoteLiteral(tableName)}
   ), '[]'::json),
@@ -350,13 +405,13 @@ SELECT json_build_object(
       )
       ORDER BY tc.constraint_name
     )
-    FROM information_schema.table_constraints tc
+    FROM ${CATALOG_TABLE_CONSTRAINTS} tc
     WHERE tc.table_schema = ${qualifiedSchema}
       AND tc.table_name = ${quoteLiteral(tableName)}
   ), '[]'::json),
   'column_count', (
     SELECT count(*)::bigint
-    FROM information_schema.columns c
+    FROM ${CATALOG_COLUMNS} c
     WHERE c.table_schema = ${qualifiedSchema}
       AND c.table_name = ${quoteLiteral(tableName)}
   )
