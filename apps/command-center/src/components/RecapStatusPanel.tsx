@@ -17,7 +17,12 @@ export async function RecapStatusPanel({ pickId, settlements, verifiedNoDelivery
     })));
     if (!resolved.ok || resolved.settlement.correction_depth + 1 !== settlements.length) throw new Error('Unresolved settlement chain');
     if (resolved.settlement.status !== 'settled') return <Card title="Settlement recap"><p>No recap is due while the current settlement requires review.</p></Card>;
-    const recap = await getSettlementRecapStatus(pickId, resolved.settlement.effective_record_id, verifiedNoDelivery);
+    // The check above leaves one unbroken chain, so each record's predecessor is the one it corrects.
+    const byId = new Map(settlements.map((row) => [row.id, row]));
+    const settled: string[] = [];
+    for (let row = byId.get(resolved.settlement.effective_record_id); row; row = row.correctsId ? byId.get(row.correctsId) : undefined)
+      if (row.status === 'settled') settled.push(row.id);
+    const recap = await getSettlementRecapStatus(pickId, settled, verifiedNoDelivery);
     return <Card title="Settlement recap">
       <div data-testid="settlement-recap" className="space-y-2 text-sm">
         <p className={recap.state === 'unavailable' ? 'font-semibold text-amber-200' : 'font-semibold text-gray-100'}>{recap.title}</p>
