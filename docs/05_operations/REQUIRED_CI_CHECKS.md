@@ -120,7 +120,7 @@ The following workflows exist under `.github/workflows/` but are intentionally *
 
 - **Status:** removed 2026-07-30. The workflow file no longer exists; do not re-add it as a required check.
 - **Why removed:** dormant (`vars.SUPABASE_BRANCHING_ENABLED` unset, so `validate` never ran) and structurally unable to pass once UTV2-1630 put `ci:assert-staging` in front of `pnpm test:db` — a preview branch is its own project ref, which that gate refuses by design. Its `teardown` job was not behind the branching gate and so held `SUPABASE_ACCESS_TOKEN` (org-wide management API) on every closed migration PR, with nothing to tear down; four preview branches parented on production were nonetheless still live.
-- **What replaces it:** `live-schema-parity.yml` replays every repo migration against a fresh Supabase local stack and diffs the result against live — a full replay, stronger than the preview branch's pending-only push, and holding no management token. `ci.yml` / `staging-db-proof.yml` run `pnpm test:db` against the staging project via the `staging-ci` environment.
+- **What replaces it:** `live-schema-parity.yml` replays every repo migration against a fresh Supabase local stack and diffs the result against live — a full replay, stronger than the preview branch's pending-only push, and holding no management token. It runs daily and after each merge, not on pull requests. `ci.yml` / `staging-db-proof.yml` run `pnpm test:db` against the staging project via the `staging-ci` environment.
 - **`ci-doctor` impact:** checks `CV1`–`CV6` degrade to `skip` when the preview workflow is absent — this is the designed behaviour of `runPreviewChecks`, not a regression.
 
 ### 5.2 `doc-truth-gate` (`doc-truth-gate.yml`)
@@ -129,12 +129,9 @@ The following workflows exist under `.github/workflows/` but are intentionally *
 - **Why excluded:** workflow exists and runs on pull requests, but its canonical role in merge gating has not yet been ratified in policy. Marking it always-required here without that ratification would conflict with `EXECUTION_TRUTH_MODEL.md`.
 - **Status:** Planned — promote to required once policy confirms doc-truth audit is a hard merge gate. Tracked as exposed gap in §7.
 
-### 5.3 `Proof Coverage Guard` (`proof-coverage-guard.yml`)
+### 5.3 `Proof Coverage Guard` (retired 2026-12-30)
 
-- **Job:** `proof-coverage`
-- **Why excluded:** runs on pull requests but is advisory under current policy. Evidence bundles are enforced by `/t1-proof` and `ops:truth-check` at the tier level, not by a blanket required check.
-- **Status:** Planned — promote to required if/when proof-coverage gating is ratified as a universal merge gate. Tracked as exposed gap in §7.
-- **Bounded classification (WORK-2026101102):** the guard treats exactly one pairing as covered — the migration `supabase/migrations/20261010170000_ncaaf_participant_catalog.sql` together with `packages/db/src/canonical-reference-schema.test.ts` in the same change set. Both are fixed literals in the workflow, not derived from PR input. Every other migration and sensitive path keeps the accepted-proof patterns, which are unchanged (no generic `packages/db` test glob). This does not change the guard's advisory status or branch protection.
+Removed with proof bundles. `verify` runs the live database suites on every pull request, against a fresh and an upgraded database.
 
 ### 5.4 `CI Doctor` (`ci-doctor.yml`)
 
@@ -182,7 +179,7 @@ Every change runs through `pnpm ops:ci-doctor` before merge.
 
 This section is **load-bearing** — it documents the intentional gap between what this file declares and what live branch protection configures, so `ci-doctor` readers can interpret `CR*` results correctly.
 
-- **`doc-truth-audit` and `proof-coverage` are workflows without canonical required-check status.** If live branch protection on `main` lists either as required but this file does not, `CR1` and `CR3` will still pass (because the names map to known job ids), but there will be no cross-verification that the check is intended. Promotion into §3 should follow a policy decision, not an observation of drift.
+- **`doc-truth-audit` is a workflow without canonical required-check status.** If live branch protection on `main` lists it as required but this file does not, `CR1` and `CR3` will still pass (because the names map to known job ids), but there will be no cross-verification that the check is intended. Promotion into §3 should follow a policy decision, not an observation of drift.
 - **`CR2` may report additional configured required checks** that are not in §3. Those are surfaced by `CR1`/`CR3` only if they are stale (not mapped to any workflow). If branch protection drifts ahead of this file, update this file.
 - **`CR2` depends on live GitHub API access.** If `GITHUB_TOKEN` is unavailable, the check returns `infra_error`, not `fail`.
 

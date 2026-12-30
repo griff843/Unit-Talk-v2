@@ -10,7 +10,7 @@ Keep the numbered headings: the packet selects sections by number and falls back
 
 Unit tests run on InMemory repositories, which do not enforce Postgres CHECK constraints, promotion-pipeline state, audit cascades or atomic-RPC semantics. UTV2-519 and UTV2-521 both passed unit tests and broke in production.
 
-**Rule:** a T1 runtime change to lifecycle, promotion, audit, distribution or review flow lands with a `pnpm test:db` case that goes through the real submission/review pipeline, not hand-built fixtures (`proof-coverage-guard` enforces this). Pattern: `apps/api/src/t1-proof-awaiting-approval.test.ts`.
+**Rule:** a T1 runtime change to lifecycle, promotion, audit, distribution or review flow lands with a `pnpm test:db` case that goes through the real submission/review pipeline, not hand-built fixtures. Pattern: `apps/api/src/t1-proof-awaiting-approval.test.ts`.
 
 ---
 

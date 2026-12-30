@@ -1,0 +1,128 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122995",
+  "tier": "T1",
+  "lane_type": "migration",
+  "proof_profile": "migration",
+  "status": "ready_for_review",
+  "pr_number": 2085,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2085",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "360bccaa23c802dfde02312963f0e16126475f51",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha"
+  },
+  "source_sha256": {
+    ".env.example": "d855c873cf9d7e43b8f3cf42601bc454c79ff2fd8c8d23cdf231037cd738dc43",
+    ".ops/work/WORK-2026122995.md": "b78612262cad2bf2138b5d3b247409de534dfae147b183a9e3e8eba37bef0c1c",
+    "apps/api/src/grading-service.ts": "5ae4ab54a230a100f0c70f2bdaac192002a5cb366333958de9b02b245957b022",
+    "apps/api/src/official-picks-release-controls.test.ts": "9f2ec74e3e849e197f38259cb92d1b8136ff8a2837499787297bcb0aa4d5d6e5",
+    "apps/worker/src/index.ts": "cb1c404c0430ca67070e45483ca38a3f6ebc48047bd6e72b0dd0a64b8abfbb2a",
+    "apps/worker/src/pick-notices-cases.ts": "004c4fdce7c5fb9bf019aa0f76cb5c0e0f43fd37560a443927bb5a4048b17eda",
+    "apps/worker/src/pick-notices-database-cases.ts": "be22675a2e934d34d3c5bc59c39b5a7d67eb8f4f48bc91d6a1e020b1e8007bab",
+    "apps/worker/src/pick-notices.ts": "801defd66b71a751993b2dc95602f1a7ab9a61b7db77cc77ec3dd6c2d373677f",
+    "apps/worker/src/worker-runtime.test.ts": "cf60cd101429faf40f17887a056c94be060e98b31fc9a4177582b9c7d8059583",
+    "db/migrations-rollback/20261229213000_work_2026122995_pick_notices.down.sql": "cfee56ef739e3092900cc939b07657c6efd38fff69c51475ff8251168c485094",
+    "packages/config/src/env.ts": "0380bf59cb9300dc866445171b6ebc992b0493ef69b8fa6356cfd062c031b982",
+    "packages/contracts/src/promotion.ts": "87f325e4a21e4a00a612935569f4b4d0504b03885d913816fcdd19651f6ff2eb",
+    "packages/db/src/database.types.ts": "62284f04f91a2ec7a2b9d2ffa4e65319f19ec6f592ca6e58ae3466da2edb7771",
+    "packages/db/src/index.ts": "d954f18ef08a8c4a88f57526eba88141febecc13ccf72334c43007250f05132d",
+    "packages/db/src/pick-notice-repository.ts": "c3405a4a921841d23cf74a447bd909e6edd12bdd8340dbec1c77ab3c06120d18",
+    "packages/db/src/repositories.ts": "f7509fbe0bc3e656b7ae24dd9248441a5e7e6c6e290826e8788bf0dfaae75479",
+    "packages/db/src/runtime-repositories.ts": "b227399bc98e1f40ac7db84c2d4d79dd74d05f3b88136cd83dce369db30e4359",
+    "packages/domain/src/index.ts": "ec3f191ee480b30757343ebf0b94cabb48ba5fb2de97d1523a2e44676775c9e5",
+    "packages/domain/src/pick-notice.ts": "038124396cadfc020e5d866f3678c9e2c16fd5234dfbdb47296366325603d45b",
+    "supabase/migrations/20261229213000_work_2026122995_pick_notices.sql": "5ea957260fe7cfceaf89254d99879edd699c8c06fdb7e46596d8846dc792cf96"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "360bccaa23c802dfde02312963f0e16126475f51",
+    "command": "pnpm verify",
+    "run": 52629296145,
+    "job": 162869207650,
+    "note": "Ran in PR CI."
+  },
+  "runtime_proof": {
+    "status": "PASS",
+    "head": "360bccaa23c802dfde02312963f0e16126475f51",
+    "note": "Not applied to production. Hosted staging has an earlier version of this migration, with its two changed functions replaced in place; the complete current file has run only on disposable databases.",
+    "precondition_drill": {
+      "result": "PASS",
+      "run": 52629296019,
+      "job": 162863286604,
+      "workflow": "migration-reversibility-gate / Fail-closed precondition drill (scratch Postgres)",
+      "cases": [
+        "refuses when public.pick_notice_facts pre-exists (42P07), with no DDL run",
+        "refuses when public.pick_notices pre-exists (42P07), with no DDL run",
+        "refuses when public.pick_notice_settings pre-exists (42P07), with no DDL run",
+        "public.pick_notice_facts: applies on an empty scratch schema",
+        "public.pick_notices: applies on an empty scratch schema",
+        "public.pick_notice_settings: applies on an empty scratch schema"
+      ]
+    },
+    "schema_roundtrip_drill": {
+      "result": "PASS",
+      "run": 52629296019,
+      "job": 162863286997,
+      "detail": "apply, undo and apply again converge"
+    },
+    "ephemeral_db_proof": {
+      "result": "PASS",
+      "run": 52629296145,
+      "jobs": [
+        162863513324,
+        162863513175,
+        162863513003,
+        162863513448
+      ],
+      "detail": "fresh install and upgrade from the production schema, with this migration applied: all 38 gated suites pass on each"
+    },
+    "writable_db_proof_staging": {
+      "result": "PASS",
+      "run": 52633835769,
+      "job": 162878574308,
+      "event": "workflow_dispatch",
+      "target": "xskgrzbteyqdufktjrjx",
+      "detail": "existing suites, with this module present and switched off"
+    },
+    "staging_behavior_check": {
+      "result": "PASS",
+      "target": "xskgrzbteyqdufktjrjx",
+      "detail": "three cases in one transaction that always rolls back; output in verification.md"
+    },
+    "module_database_tests": {
+      "result": "PASS",
+      "where": "local throwaway PostgreSQL 16 built from every migration",
+      "command": "apps/worker/src/pick-notices-database-cases.ts",
+      "tests": 19,
+      "pass": 19,
+      "fail": 0,
+      "skipped": 0
+    },
+    "live_schema_parity": {
+      "result": "NOT_RUN",
+      "production_ddl_applied": false,
+      "reason": "The Live Schema Parity workflow has been disabled since 2026-12-23, so it has no run for this commit."
+    }
+  },
+  "not_covered": [
+    "Production: not applied",
+    "The complete current file on hosted staging: only its two changed functions were replaced there",
+    "The 19 module database tests do not run in CI; they need a local database and are skipped there",
+    "No message was sent to Discord; the tests use a local stand-in",
+    "Turning messages on, which is a separate owner decision"
+  ],
+  "independent_review": {
+    "by": "Codex",
+    "commit": "360bccaa23c802dfde02312963f0e16126475f51",
+    "verdict": "no major issues",
+    "detail": "earlier rounds found three faults, all fixed: a stale comparison, an overtaken result, and archived threads"
+  },
+  "generated_at": "2026-12-30T00:01:49Z"
+}

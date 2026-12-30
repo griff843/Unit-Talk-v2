@@ -343,6 +343,17 @@ export interface OutboxRepository {
     statuses?: readonly string[] | undefined,
   ): Promise<OutboxRecord | null>;
   claimNext(target: string, workerId: string): Promise<OutboxRecord | null>;
+  /**
+   * Claim one known row for a single send: pending -> processing, only if it is
+   * still unclaimed at the attempt the caller checked. A sweep or retry can
+   * make the row pending again, so compare the attempt in the same write.
+   * The write also clears `last_error`: it describes the attempt before this one.
+   */
+  claimForSend?(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null>;
   touchClaim(outboxId: string, workerId: string): Promise<OutboxRecord | null>;
   reapStaleClaims(
     target: string,
@@ -774,6 +785,18 @@ export interface ProviderOfferRepository {
   findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
+  /**
+   * The named books' rows for one market of one game, from the current table. The caller judges age.
+   * Books are named because the table is only indexed by its whole identity: provider, game, market,
+   * player and book. Any other lookup reads all of it.
+   */
+  listCurrentMarketOffers?(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]>;
   listAll(): Promise<ProviderOfferRecord[]>;
   /**
    * Without `scope` this reads every partition of provider_offer_history, so its
@@ -911,6 +934,13 @@ export interface EventUpsertInput {
   metadata: Record<string, unknown>;
 }
 
+/** Limits a search by name. Dates are event dates (YYYY-MM-DD), both included. */
+export interface EventNameBounds {
+  sportId?: string | null;
+  from?: string | null;
+  to?: string | null;
+}
+
 export interface EventRepository {
   upsertByExternalId(input: EventUpsertInput): Promise<EventRow>;
   findById(eventId: string): Promise<EventRow | null>;
@@ -922,8 +952,11 @@ export interface EventRepository {
    */
   listByIds(eventIds: readonly string[]): Promise<EventRow[]>;
   listUpcoming(sportId?: string, windowDays?: number): Promise<EventRow[]>;
-  /** Returns all events whose event_name matches the given name (case-insensitive). */
-  listByName(eventName: string): Promise<EventRow[]>;
+  /**
+   * Returns all events whose event_name matches the given name (case-insensitive).
+   * Names have no index: pass what is known in `within`, so the sport and date index is used.
+   */
+  listByName(eventName: string, within?: EventNameBounds): Promise<EventRow[]>;
   /**
    * Returns all events whose event_date is on or before the given snapshotAt timestamp.
    * Used by the ingestor to identify started events for closing line detection.
@@ -1467,6 +1500,8 @@ export interface RepositoryBundle {
   executionIntents?: ExecutionIntentRepository;
   /** UTV2-1262: closing_for_clv snapshot evidence writes at settlement time. */
   pickOfferSnapshots?: PickOfferSnapshotRepository;
+  /** WORK-2026122995: results and updates on published picks. Only a real database has them. */
+  pickNotices?: import('./pick-notice-repository.js').PickNoticeRepository;
   /** UTV2-1427: live delivery kill switch, read by the worker before dequeue. */
   killSwitch?: DeliveryKillSwitchRepository;
   /**

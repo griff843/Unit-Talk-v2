@@ -19,7 +19,10 @@ const ZOMBIE_PICK_LIFECYCLE_STATES: PickLifecycleState[] = ['draft', 'validated'
 const ZOMBIE_PICK_PROMOTION_STATUSES = new Set(['qualified', 'promoted']);
 const ZOMBIE_PICK_OUTBOX_STATUSES = ['pending', 'sent', 'delivered'] as const;
 const ZOMBIE_OUTBOX_LOOKUP_CONCURRENCY = 8;
-const SCHEMA_DRIFT_CACHE_MS = 60_000;
+const SCHEMA_DRIFT_HEALTHY_CACHE_MS = 5 * 60_000;
+const SCHEMA_DRIFT_FAULT_CACHE_MS = 60_000;
+/** Below the monitors' own timeout, so a hung check cannot hold every later one. */
+const SCHEMA_DRIFT_JOIN_MS = 30_000;
 
 /**
  * Probes DB connectivity by issuing a lightweight query through the picks
@@ -268,24 +271,55 @@ const schemaDriftCache = new WeakMap<
   ApiRuntimeDependencies,
   { at: number; result: SchemaDriftCheckResult }
 >();
+const schemaDriftInFlight = new WeakMap<
+  ApiRuntimeDependencies,
+  { at: number; check: Promise<SchemaDriftCheckResult> }
+>();
 
 /**
  * Schema drift changes on a migration or a PostgREST schema reload, not per
  * request. Probing every canonical table on every /health call made the probe
- * the dominant cost of the endpoint, so a successful result is reused for
- * SCHEMA_DRIFT_CACHE_MS. A failed check is never cached.
+ * the dominant cost of the endpoint, so a healthy result is reused for five
+ * minutes. A drift result is reused for one minute only, so recovery (or a
+ * single failed probe) clears quickly. A check that throws is never cached.
+ *
+ * Several monitors call /health at the same moment, so callers join a check
+ * already in flight instead of each starting their own. Database reachability
+ * is probed on every request, outside this cache.
  */
-async function readSchemaDriftCached(
+export async function readSchemaDriftCached(
   runtime: ApiRuntimeDependencies,
+  check: typeof checkSchemaDrift = checkSchemaDrift,
 ): Promise<SchemaDriftCheckResult> {
   const now = runtime.now();
   const cached = schemaDriftCache.get(runtime);
-  if (cached && now - cached.at < SCHEMA_DRIFT_CACHE_MS) {
-    return cached.result;
+  if (cached) {
+    const ttlMs =
+      cached.result.status === 'healthy'
+        ? SCHEMA_DRIFT_HEALTHY_CACHE_MS
+        : SCHEMA_DRIFT_FAULT_CACHE_MS;
+    if (now - cached.at < ttlMs) {
+      return cached.result;
+    }
   }
-  const result = await checkSchemaDrift({ logger: runtime.logger });
-  schemaDriftCache.set(runtime, { at: now, result });
-  return result;
+  const joinable = schemaDriftInFlight.get(runtime);
+  if (joinable && now - joinable.at < SCHEMA_DRIFT_JOIN_MS) {
+    return joinable.check;
+  }
+  const entry = { at: now, check: check({ logger: runtime.logger }) };
+  schemaDriftInFlight.set(runtime, entry);
+  try {
+    const result = await entry.check;
+    // A check that was given up on must not overwrite a newer result.
+    if (schemaDriftInFlight.get(runtime) === entry) {
+      schemaDriftCache.set(runtime, { at: now, result });
+    }
+    return result;
+  } finally {
+    if (schemaDriftInFlight.get(runtime) === entry) {
+      schemaDriftInFlight.delete(runtime);
+    }
+  }
 }
 
 export async function handleHealth(response: ServerResponse, runtime: ApiRuntimeDependencies): Promise<void> {

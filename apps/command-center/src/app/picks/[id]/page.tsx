@@ -6,6 +6,7 @@ import { Table, TableHead, TableBody, Th, Td } from '@/components/ui/Table';
 import { CorrectionForm } from '@/components/CorrectionForm';
 import { effectiveSettlementLabel, effectiveSettlementTimestamp, getPickIdentity } from '@/lib/data/pick-identity';
 import { InterventionAction } from '@/components/InterventionAction';
+import { SavedOffer } from '@/components/SavedOffer';
 import { PickIdentityPanel } from '@/components/PickIdentityPanel';
 import { SettlementForm } from '@/components/SettlementForm';
 import { getAllowedActions } from '@/lib/pick-actions';
@@ -333,6 +334,7 @@ export default async function PickDetailPage({ params }: PickDetailPageProps) {
               settlementResult: correctionTarget?.settlement?.status === 'settled' ? correctionTarget.settlement.result : null,
             }}
           />
+          <SavedOffer pick={pick} />
           <div className="grid gap-3 md:grid-cols-4">
             <div className="rounded border border-gray-800 bg-gray-950/60 p-3">
               <p className="text-[11px] uppercase tracking-wide text-gray-500">Lifecycle</p>

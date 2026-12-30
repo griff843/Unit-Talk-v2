@@ -1,5 +1,7 @@
 import './official-picks-embed.test.js';
 import './pick-card-cases.js';
+import './pick-notices-cases.js';
+import './pick-notices-database-cases.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
@@ -2880,16 +2882,21 @@ test('createWorkerRuntimeDependencies reads worker settings from local.env', () 
   }
 });
 
-test('runWorkerCycles writes one heartbeat per cycle for multiple cycles', async () => {
+test('runWorkerCycles writes a heartbeat only once per interval while cycles keep running', async () => {
   const { repositories, runs } = createWorkerTestRepositories([]);
+  let clock = 0;
 
   await runWorkerCycles({
     repositories,
     workerId: 'worker-hb-multi',
     targets: ['discord:hb-multi'],
     deliver: createStubDeliveryAdapter(),
-    maxCycles: 3,
-    sleep: async () => {},
+    // 6s per cycle, as measured in production: 11 cycles span 60s.
+    maxCycles: 11,
+    monotonicNow: () => clock,
+    sleep: async () => {
+      clock += 6000;
+    },
     persistenceMode: 'in_memory',
     workerHeartbeatIntervalMs: 30000,
   });
@@ -2897,15 +2904,50 @@ test('runWorkerCycles writes one heartbeat per cycle for multiple cycles', async
   const heartbeatRuns = runs.records.filter(
     (r) => r.run_type === 'worker.heartbeat',
   );
-  assert.equal(
-    heartbeatRuns.length,
-    3,
-    'one worker.heartbeat run must be written per cycle',
+  assert.deepEqual(
+    heartbeatRuns.map((r) => (r.details as { cycle: number }).cycle),
+    [1, 6, 11],
+    'a heartbeat is written at 0s, 30s and 60s, not every cycle',
   );
   assert.ok(
     heartbeatRuns.every((r) => r.status === 'succeeded'),
     'all heartbeat runs must be succeeded',
   );
+});
+
+test('runWorkerCycles retries a failed heartbeat on the next cycle instead of waiting a full interval', async () => {
+  const { repositories } = createWorkerTestRepositories([]);
+  const originalStartRun = repositories.runs.startRun.bind(repositories.runs);
+  let attempts = 0;
+  repositories.runs.startRun = async (input) => {
+    if (input.runType === 'worker.heartbeat') {
+      attempts += 1;
+      if (attempts <= 2) throw new Error('TypeError: fetch failed');
+    }
+    return originalStartRun(input);
+  };
+  let clock = 0;
+  const results: string[] = [];
+
+  await runWorkerCycles({
+    repositories,
+    workerId: 'worker-hb-retry',
+    targets: ['discord:hb-retry'],
+    deliver: createStubDeliveryAdapter(),
+    maxCycles: 5,
+    monotonicNow: () => clock,
+    sleep: async () => {
+      clock += 6000;
+    },
+    persistenceMode: 'in_memory',
+    workerHeartbeatIntervalMs: 30000,
+    liveness: {
+      cycleStarted: () => {},
+      heartbeatWriteResult: (ok) => results.push(`${clock}:${ok}`),
+    },
+  });
+
+  assert.deepEqual(results, ['0:false', '6000:false', '12000:true']);
 });
 
 test('runWorkerCycles skips heartbeat write when workerHeartbeatIntervalMs is 0', async () => {
@@ -3474,13 +3516,18 @@ test('runWorkerCycles reports each cycle start to the liveness hooks before any 
     return originalStartRun(input);
   };
 
+  let clock = 0;
   await runWorkerCycles({
     repositories,
     workerId: 'worker-liveness-hooks',
     targets: ['discord:canary'],
     deliver: createStubDeliveryAdapter(),
     maxCycles: 3,
-    sleep: async () => {},
+    // Each cycle is a full heartbeat interval, so every cycle writes one.
+    monotonicNow: () => clock,
+    sleep: async () => {
+      clock += 30_000;
+    },
     persistenceMode: 'in_memory',
     autoRecoveryEnabled: false,
     liveness: {

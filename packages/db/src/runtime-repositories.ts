@@ -1,3 +1,4 @@
+import { DatabasePickNoticeRepository } from './pick-notice-repository.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   chunkForUrl,
@@ -56,6 +57,7 @@ import type {
   DeliveryKillSwitchSetInput,
   EventParticipantRepository,
   EventParticipantUpsertInput,
+  EventNameBounds,
   EventRepository,
   EventSearchResult,
   EventUpsertInput,
@@ -540,6 +542,9 @@ function comparePerformanceReaderRows(
 
 /** PostgREST `max-rows` on this project: the most rows any single response carries. */
 export const POSTGREST_MAX_ROWS = 1000;
+
+/** Pick ids per `in (...)` read. */
+const PICK_ID_CHUNK = 100;
 
 type OrderedPageCursor = { created_at: string; id: string };
 
@@ -1221,6 +1226,31 @@ export class InMemoryOutboxRepository implements OutboxRepository {
     next.claimed_by = workerId;
     next.updated_at = now;
     return next;
+  }
+
+  async claimForSend(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null> {
+    const existing = this.entries.find((entry) => entry.id === outboxId);
+    if (
+      !existing ||
+      existing.status !== 'pending' ||
+      existing.attempt_count !== expectedAttemptCount ||
+      existing.claimed_at !== null ||
+      existing.claimed_by !== null
+    ) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    existing.status = 'processing';
+    existing.last_error = null;
+    existing.claimed_at = now;
+    existing.claimed_by = claimedBy;
+    existing.updated_at = now;
+    return existing;
   }
 
   async touchClaim(
@@ -2131,6 +2161,23 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       );
   }
 
+  async listCurrentMarketOffers(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]> {
+    return Array.from(this.currentOffers.values()).filter(
+      (offer) =>
+        offer.provider_key === criteria.providerKey &&
+        offer.provider_event_id === criteria.providerEventId &&
+        offer.provider_market_key === criteria.providerMarketKey &&
+        (offer.provider_participant_id ?? null) === criteria.providerParticipantId &&
+        criteria.bookmakerKeys.includes(offer.bookmaker_key ?? ''),
+    );
+  }
+
   async findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null> {
@@ -2630,10 +2677,14 @@ export class InMemoryEventRepository implements EventRepository {
       .sort((left, right) => left.event_date.localeCompare(right.event_date));
   }
 
-  async listByName(eventName: string): Promise<EventRow[]> {
+  async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
     const normalized = eventName.trim().toLowerCase();
     return Array.from(this.events.values()).filter(
-      (row) => row.event_name.trim().toLowerCase() === normalized,
+      (row) =>
+        row.event_name.trim().toLowerCase() === normalized &&
+        (!within.sportId || row.sport_id === within.sportId) &&
+        (!within.from || row.event_date >= within.from) &&
+        (!within.to || row.event_date <= within.to),
     );
   }
 
@@ -3781,17 +3832,20 @@ export class DatabasePickRepository implements PickRepository {
       return result;
     }
 
-    const { data, error } = await this.client
-      .from('picks')
-      .select()
-      .in('id', pickIds);
+    // The ids travel in the request URL, which is refused past about 200 of them.
+    for (let start = 0; start < pickIds.length; start += PICK_ID_CHUNK) {
+      const { data, error } = await this.client
+        .from('picks')
+        .select()
+        .in('id', pickIds.slice(start, start + PICK_ID_CHUNK));
 
-    if (error) {
-      throw new Error(`Failed to find picks by ids: ${error.message}`);
-    }
+      if (error) {
+        throw new Error(`Failed to find picks by ids: ${error.message}`);
+      }
 
-    for (const pick of data ?? []) {
-      result.set(pick.id, pick);
+      for (const pick of data ?? []) {
+        result.set(pick.id, pick);
+      }
     }
 
     return result;
@@ -4720,6 +4774,34 @@ export class DatabaseOutboxRepository implements OutboxRepository {
 
     if (error) {
       throw new Error(`Failed to update outbox claim: ${error.message}`);
+    }
+
+    return (data as OutboxRecord | null) ?? null;
+  }
+
+  async claimForSend(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null> {
+    const { data, error } = await this.client
+      .from('distribution_outbox')
+      .update({
+        status: 'processing',
+        last_error: null,
+        claimed_at: new Date().toISOString(),
+        claimed_by: claimedBy,
+      })
+      .eq('id', outboxId)
+      .eq('status', 'pending')
+      .eq('attempt_count', expectedAttemptCount)
+      .is('claimed_at', null)
+      .is('claimed_by', null)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Failed to claim outbox row for send: ${error.message}`);
     }
 
     return (data as OutboxRecord | null) ?? null;
@@ -5702,23 +5784,26 @@ export class DatabaseSettlementRepository implements SettlementRepository {
   }
 
   async listRecent(limit = 12, since?: string): Promise<SettlementRecord[]> {
-    let query = this.client
-      .from('settlement_records')
-      .select()
-      .order('created_at', { ascending: false })
-      .limit(limit);
+    // One response carries at most POSTGREST_MAX_ROWS rows whatever `limit` asks
+    // for, so a larger limit is read page by page.
+    return readAllOrderedPages<SettlementRecord>(async (from, to, cursor) => {
+      const width = Math.min(to - from + 1, limit - from);
+      if (width <= 0) return { data: [], error: null };
+      let query = this.client
+        .from('settlement_records')
+        .select()
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(width);
+      if (since !== undefined) query = query.gte('created_at', since);
+      if (cursor) query = applyOrderedPageCursor(query, cursor, false);
 
-    if (since !== undefined) {
-      query = query.gte('created_at', since);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      throw new Error(`Failed to list settlements: ${error.message}`);
-    }
-
-    return data ?? [];
+      const { data, error } = await query;
+      if (error) {
+        throw new Error(`Failed to list settlements: ${error.message}`);
+      }
+      return { data, error: null };
+    });
   }
 }
 
@@ -6389,6 +6474,25 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       throw new Error(`Failed to list provider offers: ${error.message}`);
     }
 
+    return data ?? [];
+  }
+
+  async listCurrentMarketOffers(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]> {
+    const { bookmakerKeys, ...market } = criteria;
+    const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+      .select('*')
+      .in('identity_key', bookmakerKeys.map((bookmakerKey) =>
+        buildProviderOfferCurrentIdentityKey({ ...market, bookmakerKey }))) as unknown as Promise<{
+      data: ProviderOfferRecord[] | null;
+      error: { message: string } | null;
+    }>);
+    if (error) throw new Error(`Failed to list current market offers: ${error.message}`);
     return data ?? [];
   }
 
@@ -7709,11 +7813,15 @@ export class DatabaseEventRepository implements EventRepository {
     return data ?? [];
   }
 
-  async listByName(eventName: string): Promise<EventRow[]> {
-    const { data, error } = await this.client
+  async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
+    let query = this.client
       .from('events')
       .select('*')
       .ilike('event_name', eventName.trim());
+    if (within.sportId) query = query.eq('sport_id', within.sportId);
+    if (within.from) query = query.gte('event_date', within.from);
+    if (within.to) query = query.lte('event_date', within.to);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Failed to list events by name: ${error.message}`);
@@ -8278,13 +8386,18 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     }
 
     const startTime = extractStartsAt(event.metadata);
-    const { offers, state: offersState } = await this.loadEventOffers(
+    const current = await this.loadEventOffers(
       (event.external_id as string | null) ?? null,
       participants,
       event.sport_id as string,
       buildEventOfferRecentSince(startTime, event.status as string),
       playerIdsByFeedId,
     );
+    // A finished game has no current price, however new its last one is (WORK-2026122842).
+    const finished = event.status === 'completed';
+    const offers = finished ? [] : current.offers;
+    const offersState: EventOffersState =
+      finished && current.state.status === 'fresh' ? { ...current.state, status: 'stale' } : current.state;
 
     const leagueId =
       participants
@@ -9142,15 +9255,21 @@ export type CurrentOfferRow = Database['public']['Tables']['provider_offer_curre
  * A capper picks a team, so each row becomes one offer per team, each with its own
  * line and its price in `over_odds`. If home and away cannot be told apart, or a
  * spread has no line, nothing is offered. (WORK-2026121522)
+ *
+ * In a fight each side is a person, so when an event has no teams its home and away
+ * players are the sides. (WORK-2026122591)
  */
 export function expandTeamSideOffers(
   rows: CurrentOfferRow[],
   participants: EventParticipantBrowseResult[],
 ): Array<CurrentOfferRow & { teamSideParticipantId?: string }> {
+  const sideType = participants.some((participant) => participant.participantType === 'team')
+    ? 'team'
+    : 'player';
   const teamFor = (role: 'home' | 'away') => {
     const matches = participants.filter(
       (participant) =>
-        participant.participantType === 'team' &&
+        participant.participantType === sideType &&
         participant.role.trim().toLowerCase() === role,
     );
     return matches.length === 1 ? matches[0] : undefined;
@@ -9296,7 +9415,7 @@ function buildEventOfferRecentSince(startTime: string | null, status: string) {
   const isLive =
     !Number.isNaN(parsedStartTime) &&
     parsedStartTime < Date.now() &&
-    normalizedStatus !== 'final' &&
+    normalizedStatus !== 'completed' &&
     normalizedStatus !== 'cancelled';
   const hours = isLive ? 6 : 2;
   return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
@@ -11270,6 +11389,7 @@ export function createDatabaseRepositoryBundle(
     executionIntents: new DatabaseExecutionIntentRepository(connection),
     pickOfferSnapshots: new DatabasePickOfferSnapshotRepository(connection),
     killSwitch: new DatabaseDeliveryKillSwitchRepository(connection),
+    pickNotices: DatabasePickNoticeRepository.fromConnection(connection),
     cappers: new DatabaseCapperRepository(connection),
   };
 }

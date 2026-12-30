@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { CATALOG_COLUMNS } from '../db-inspect/lib.js';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_OUTPUT_DIR = path.join(process.cwd(), 'artifacts', 'schema-parity');
@@ -165,21 +166,11 @@ columns AS (
     cols.column_name,
     cols.ordinal_position,
     cols.data_type,
-    pg_catalog.format_type(attr.atttypid, attr.atttypmod) AS formatted_type,
+    cols.formatted_type,
     cols.column_default,
     cols.is_nullable,
-    NULLIF(cols.identity_generation, '') AS identity_generation
-  FROM information_schema.columns cols
-  JOIN pg_namespace ns
-    ON ns.nspname = cols.table_schema
-  JOIN pg_class cls
-    ON cls.relname = cols.table_name
-   AND cls.relnamespace = ns.oid
-  JOIN pg_attribute attr
-    ON attr.attrelid = cls.oid
-   AND attr.attname = cols.column_name
-   AND attr.attnum > 0
-   AND NOT attr.attisdropped
+    cols.identity_generation
+  FROM ${CATALOG_COLUMNS} cols
   WHERE cols.table_schema = '__SCHEMA__'
 ),
 constraints AS (
