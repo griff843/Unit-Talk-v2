@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122992
 
-MERGE_SHA: pending merge
+MERGE_SHA: 1c788f61d1361048c99168600a6ed1a3cb4ee8e2
 ASSERTIONS: 8
 EVIDENCE: docs/06_status/proof/WORK-2026122992/verification.md, docs/06_status/proof/WORK-2026122992/diff-summary.md, docs/06_status/proof/WORK-2026122992/evidence.json
 
@@ -395,5 +395,5 @@ Hosted staging, project xskgrzbteyqdufktjrjx: https://github.com/griff843/Unit-T
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `1c788f61d1361048c99168600a6ed1a3cb4ee8e2`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2083
