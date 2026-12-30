@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122997",
+  "tier": "T1",
+  "lane_type": "governance",
+  "proof_profile": "static",
+  "status": "in_review",
+  "pr_number": 2096,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2096",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "0533781f83ce87cb143b2f4d41dd9bc993297c5f",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "source_sha",
+    "bound_at": "2026-12-30T16:35:55.111942+00:00"
+  },
+  "generated_at": "2026-12-30T16:35:55.111969+00:00",
+  "source_sha256": {
+    ".github/CODEOWNERS": "c92c2e6e1975ca89790d9e804834663219f33b887e46d63ca73718046f4f9999",
+    ".github/pull_request_template.md": "5e1f44e5ebc92eb83013ba117d4bac1a18c61449b5f6bbc1a0f7ff6e93cf2ccf",
+    ".github/scripts/independent-review.mjs": "cf5a510b1153f43758885ff3bd3628877342ffc3193d68e0e05946d157dfdaef",
+    ".github/workflows/independent-review.yml": "decc7ae2eb7902b8362e8c3d4053faf24af6c322b0d2487df9a85e5b0a4e7cd8",
+    ".github/workflows/post-merge-qa-gate.yml": "071e169a3dbfaedc94e81bb88c43c84d8637335e43f6f48fb0d37b067774dfac",
+    ".ops/work/WORK-2026122997.md": "7cf660c547add516fc169f3f09eb0b0ba1c22793fac59606589241a2068f9fed",
+    "AGENTS.md": "d126e673ca098f5c44510d02cd96de8fde47f67d303a0f2d4ef40892e9a80003",
+    "CLAUDE.md": "c04253d7dddcf321f412e4738e8247aa2a79e0a3a22510fb6f636a6b231d1293"
+  },
+  "static_proof": {
+    "command": "CI pr-static",
+    "head_sha": "0533781f83ce87cb143b2f4d41dd9bc993297c5f",
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10919,
+      "pass": 10899,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "db_smoke": {
+    "command": "pnpm test:db",
+    "result": "NOT_RUN",
+    "detail": "No application, database or migration file changes. CI ran the live suites on throwaway databases."
+  },
+  "ci_run": {
+    "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52790935904",
+    "source_sha": "0533781f83ce87cb143b2f4d41dd9bc993297c5f",
+    "jobs": {
+      "pr-static": "success",
+      "ephemeral-db-proof / Fresh install + live suites": "success",
+      "ephemeral-db-proof / Upgrade from production schema + live suites": "success",
+      "ephemeral-db-proof / Upgrade leg catches a breaking migration (mutation)": "success",
+      "ephemeral-db-proof / Cancellation-recovery drill": "success",
+      "verify": "success"
+    }
+  },
+  "summary": "- `verify` passed on the source commit.\n- Codex reviewed `1cb8448da385d79a941209536b9451b066fe4bdb` and found nothing. The source commit adds only this lane's record, sync file and proof templates to it.\n- The system alignment and automation coverage checks inside `verify` passed with the new workflow in place.\n- The change edits no required check and no branch protection. Those live in repository settings, which a merge does not touch.\n- `independent-review` has not run yet: it runs from `main`, so its first real result comes after the merge."
+}
