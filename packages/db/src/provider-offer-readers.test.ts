@@ -446,7 +446,11 @@ test('WORK-2026121522 rule 4: the database writer sends only the live price to t
       from: (table: string) => {
         const builder = {
           select: () => builder,
+          eq: () => builder,
           in: () => builder,
+          gt: () => builder,
+          order: () => builder,
+          range: () => builder,
           upsert: async (rows: unknown[]) => {
             written[table] = [...(written[table] ?? []), ...rows];
             return { data: null, error: null };

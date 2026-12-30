@@ -146,6 +146,41 @@ test('real database: the closing price follows the written rule', options, async
   assert.deepEqual([inHistory.data, inCompact.data], [expected, expected], 'the marker marks the live price, never the opening one');
 });
 
+test('real database: a late, older reply never replaces the current price', options, async (t) => {
+  const { client, repositories } = await connect();
+  const event = `work2845-${run}-${randomUUID().slice(0, 8)}`;
+  t.after(async () => {
+    const history = await client.from('provider_offer_history').delete().eq('provider_event_id', event).gte('snapshot_at', EARLIER).lte('snapshot_at', AFTER);
+    const current = await client.from('provider_offer_current').delete().eq('provider_event_id', event);
+    assert.deepEqual([history.error, current.error], [null, null]);
+  });
+  const price = (market: string, snapshotAt: string, line: number) => ({
+    providerKey: 'sgo', providerEventId: event, providerMarketKey: market, providerParticipantId: null, sportKey: 'NBA',
+    line, overOdds: -110, underOdds: -110, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
+    snapshotAt, idempotencyKey: `${event}:${market}:${line}:${snapshotAt}`, bookmakerKey: 'fanatics',
+  });
+  const save = repositories.providerOffers.upsertBatch.bind(repositories.providerOffers);
+  const current = async () => {
+    const pages = await Promise.all([0, 1000].map((from) => client.from('provider_offer_current').select('provider_market_key, line, snapshot_at')
+      .eq('provider_event_id', event).order('provider_market_key').range(from, from + 999)));
+    assert.deepEqual(pages.map((page) => page.error), [null, null]);
+    return pages.flatMap((page) => page.data ?? []).map((row) => [row.provider_market_key, row.line, Date.parse(row.snapshot_at)]);
+  };
+
+  // More markets than one answer can hold, so the check has to read every page.
+  const markets = Array.from({ length: 1050 }, (_, index) => `m${String(index).padStart(4, '0')}`);
+  const all = (line: number) => markets.map((market) => [market, line, Date.parse(LAST)]);
+  await save(markets.map((market) => price(market, LAST, 9.5)));
+  await save([...markets.map((market) => price(market, EARLIER, 7.5)), price('only-in-the-late-reply', EARLIER, 7.5)]);
+  assert.deepEqual(await current(), [...all(9.5), ['only-in-the-late-reply', 7.5, Date.parse(EARLIER)]]);
+
+  // The older price is still saved to history, and a repeat of the same poll or a newer one still lands.
+  const kept = await client.from('provider_offer_history').select('line').eq('provider_event_id', event).eq('provider_market_key', 'm0000').gte('snapshot_at', EARLIER).lte('snapshot_at', AFTER).order('snapshot_at');
+  assert.deepEqual([kept.error, kept.data], [null, [{ line: 7.5 }, { line: 9.5 }]]);
+  await save([price('m0000', LAST, 10.5), price('m0001', AFTER, 11.5)]);
+  assert.deepEqual((await current()).slice(0, 3), [['m0000', 10.5, Date.parse(LAST)], ['m0001', 11.5, Date.parse(AFTER)], ['m0002', 9.5, Date.parse(LAST)]]);
+});
+
 test('real database: grading saves one-sided and two-sided evidence, and no other label is allowed', options, async (t) => {
   const { client, repositories } = await connect();
   // WORK-2026121554: the close comes from saved prices before a known start, never from the
