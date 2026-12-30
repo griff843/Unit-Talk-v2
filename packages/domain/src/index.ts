@@ -59,3 +59,4 @@ export * from './adversarial/provider-anomaly.js';
 export * from './adversarial/escalation.js';
 export * from './adversarial/burn-in.js';
 export * from './member-performance.js';
+export * from './results-record.js';

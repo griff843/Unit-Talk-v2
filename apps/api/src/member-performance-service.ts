@@ -25,7 +25,7 @@ const MAX_PUBLIC_CANDIDATES = 10_000;
 const MAX_PROVENANCE_ROWS = 20_000;
 const OFFICIAL_TARGET = 'discord:official-picks';
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
@@ -49,7 +49,7 @@ function fingerprint(value: unknown): string {
     .digest('hex');
 }
 
-function isCandidate(pick: PickRecord): boolean {
+export function isCandidate(pick: PickRecord): boolean {
   const metadata = record(pick.metadata);
   if (!isMemberVisibleDeliveryAudience(metadata)) return false;
   if (
@@ -133,10 +133,18 @@ async function readPopulation(
   return rows;
 }
 
-interface CapperRecapSource {
+/** A post that a receipt proves members could see. */
+export interface DeliveredPost {
+  payload: Record<string, unknown>;
+  postedAt: string;
+}
+
+export interface CapperRecapSource {
   performance: PublicPerformanceRecord;
   pick: PickRecord;
   replaced: ReturnType<typeof readReplacedResult>;
+  /** Oldest first, never empty. */
+  posts: DeliveredPost[];
 }
 
 async function readSnapshot(repositories: RepositoryBundle) {
@@ -201,11 +209,11 @@ async function readSnapshot(repositories: RepositoryBundle) {
       const receipts: Array<ReceiptRecord | null> = deliveries.map(
         (row) => latestReceipts.get(row.id) ?? null,
       );
-      const delivered = deliveries.some((row, index) => {
+      const posts = deliveries.flatMap((row, index): DeliveredPost[] => {
         const receipt = receipts[index];
         const payload = record(receipt?.payload);
         const pin = readPinnedDeliveryDestination(row.payload);
-        return (
+        const proven =
           receipt?.outbox_id === row.id &&
           receipt.receipt_type === 'discord.message' &&
           receipt.status === 'sent' &&
@@ -224,11 +232,14 @@ async function readSnapshot(repositories: RepositoryBundle) {
           pin.capperId === pick.capper_id &&
           payload['capperId'] === pin.capperId &&
           payload['guildId'] === pin.guildId &&
-          payload['route'] === 'capper-pinned'
-        );
+          payload['route'] === 'capper-pinned';
+        return proven
+          ? [{ payload: record(row.payload), postedAt: receipt.recorded_at }]
+          : [];
       });
+      posts.sort((a, b) => Date.parse(a.postedAt) - Date.parse(b.postedAt));
       const baseEvidence: unknown[] = [pick.id, outbox, receipts];
-      if (!delivered) {
+      if (posts.length === 0) {
         // A posted/sent candidate with missing or ambiguous receipt evidence
         // cannot safely become either a public result or a silent omission.
         if (
@@ -296,6 +307,7 @@ async function readSnapshot(repositories: RepositoryBundle) {
         return {
           evidence: [...baseEvidence, capper, settlements, dispute],
           source: null,
+          held: true,
         };
       }
       const performance: PublicPerformanceRecord = {
@@ -316,21 +328,24 @@ async function readSnapshot(repositories: RepositoryBundle) {
             settlements.find((row) => row.id === settlement.id) ?? settlement,
             settlements,
           ),
+          posts,
         },
       };
     }),
   );
+  let heldForReview = 0;
   for (const result of batch) {
     evidence.push(result.evidence);
+    if ('held' in result) heldForReview++;
     if (result.source) {
       records.push(result.source.performance);
       sources.push(result.source);
     }
   }
-  return { records, sources, fingerprint: fingerprint(evidence) };
+  return { records, sources, heldForReview, fingerprint: fingerprint(evidence) };
 }
 
-async function readStableSnapshot(repositories: RepositoryBundle) {
+export async function readStableSnapshot(repositories: RepositoryBundle) {
   const first = await readSnapshot(repositories);
   const second = await readSnapshot(repositories);
   if (first.fingerprint !== second.fingerprint)
@@ -354,7 +369,7 @@ export interface CapperRecapPick {
   settledAt: string;
 }
 
-function recapResult(result: string | null): CapperRecapPick['result'] | null {
+export function recapResult(result: string | null): CapperRecapPick['result'] | null {
   if (result === 'cancelled') return 'void';
   return result === 'win' ||
     result === 'loss' ||
