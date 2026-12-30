@@ -6295,6 +6295,11 @@ for (const [sport, market, resultKey] of [
   ['NFL', 'player.rushing_attempts', 'rushing_attempts-all-game-ou'],
   ['NFL', 'player.receiving_yards', 'player_receiving_yards_ou'],
   ['NFL', 'player.receptions', 'player_receptions_ou'],
+  ['NFL', 'player.rush_rec_yards', 'rushing+receiving_yards-all-game-ou'],
+  ['NFL', 'player_rush_rec_yards_ou', 'rushing+receiving_yards-all-game-ou'],
+  ['NFL', 'player.touchdowns', 'touchdowns-all-game-ou'],
+  ['NFL', 'player.interceptions', 'passing_interceptions-all-game-ou'],
+  ['NFL', 'player_sacks_ou', 'defense_sacks-all-game-ou'],
   ['NHL', 'player.shots', 'player_shots_ou'],
   ['NHL', 'player.saves', 'player_saves_ou'],
   ['NHL', 'player.blocked_shots', 'player_blocks_ou'],
@@ -6311,15 +6316,15 @@ for (const [sport, market, resultKey] of [
 }
 
 test('props whose SGO stat may mean something else stay open', async () => {
-  for (const market of [
-    'player.interceptions', 'player.touchdowns', 'player.tackles', 'player.rush_rec_yards',
-  ]) {
-    assert.equal(
-      await gradeFormProp({ sport: 'NFL', market, selection: 'Over 5', resultKey: null, actualValue: 0 }),
-      'unsupported_market_family',
-      market,
-    );
-  }
+  assert.equal(
+    await gradeFormProp({ sport: 'NFL', market: 'player.tackles', selection: 'Over 5', resultKey: 'defense_combinedTackles-all-game-ou', actualValue: 6 }),
+    'unsupported_market_family',
+  );
+  // A defender has only the interceptions they caught, which is another bet.
+  assert.equal(
+    await gradeFormProp({ sport: 'NFL', market: 'player.interceptions', selection: 'Over 5', resultKey: 'defense_interceptions-all-game-ou', actualValue: 6 }),
+    'game_result_not_found',
+  );
 });
 
 // WORK-2026121526: every result notice obeys the delivery switches.
