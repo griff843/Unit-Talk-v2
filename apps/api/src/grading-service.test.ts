@@ -5776,6 +5776,48 @@ for (const bet of ['total', 'moneyline', 'player'] as const) {
   });
 }
 
+test('a pick on a fighter settles from the stored winner of that fight, and waits without one', async () => {
+  for (const [picked, stored, expected] of [['Jose Aldo', true, 'win'], ['Max Holloway', true, 'loss'], ['Jose Aldo', false, undefined]] as const) {
+    const { repositories, pickId } = await createPostedGameLinePickFixture({
+      eventName: 'Max Holloway @ Jose Aldo', market: 'moneyline', selection: picked,
+    });
+    const ids: Record<string, string> = {};
+    for (const displayName of ['Jose Aldo', 'Max Holloway']) {
+      ids[displayName] = (await repositories.participants.upsertByExternalId({
+        externalId: `FIGHT_${displayName}`, displayName, participantType: 'player', sport: 'MMA', league: 'UFC', metadata: {},
+      })).id;
+    }
+    const event = await repositories.events.upsertByExternalId({
+      externalId: 'bout', sportId: 'MMA', eventName: 'Max Holloway vs. Jose Aldo', eventDate: TONIGHT, status: 'completed',
+      metadata: trustedEventMetadata({ startsAt: `${TONIGHT}T23:30:00.000Z` }),
+    });
+    // The feed's corners are the other way round from the form's: only the fighter counts.
+    for (const [displayName, role, won] of [['Jose Aldo', 'away', 1], ['Max Holloway', 'home', 0]] as const) {
+      const participantId = ids[displayName]!;
+      await repositories.eventParticipants.upsert({ eventId: event.id, participantId, role });
+      if (stored) await seedGameResult(repositories, { eventId: event.id, participantId, marketKey: 'game_moneyline_win', actualValue: won });
+    }
+    const side = (displayName: string) => ({ participantId: ids[displayName], displayName, participantType: 'player' });
+    mutatePick(repositories, pickId, (existing) => ({
+      ...existing,
+      sport_id: 'MMA',
+      participant_id: ids[picked]!,
+      metadata: {
+        ...(asRecord(existing.metadata) ?? {}), sport: 'MMA', date: TONIGHT, eventName: 'Max Holloway @ Jose Aldo',
+        participantId: ids[picked], player: picked,
+        participantResolution: {
+          resolution: 'canonical', sportId: 'MMA', eventId: null, team: null,
+          home: side('Jose Aldo'), away: side('Max Holloway'), player: side(picked),
+        },
+      },
+    }));
+    const { details } = await runGradingPass(repositories);
+    const settlements = await repositories.settlements.listByPick(pickId);
+    assert.equal(settlements[0]?.result, expected, JSON.stringify(details));
+    if (!expected) assert.equal(details.find((entry) => entry.pickId === pickId)?.reason, 'game_result_not_found');
+  }
+});
+
 // WORK-2026122618: the form accepts a rostered player the feed has not attached to the game.
 
 test('WORK-2026122618: a listed player pick uses its saved game when the feed never attached the player', async () => {
