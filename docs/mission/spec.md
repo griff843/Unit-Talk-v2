@@ -75,7 +75,7 @@ No competing readiness threshold may be introduced anywhere else.
 
 | Concern | Canonical doc |
 |---|---|
-| Founder direction, 2026-12-16 | `docs/mission/intent.md` |
+| Founder direction, 2026-12-30 (current) and 2026-12-16 | `docs/mission/intent.md` |
 | Tiers, entitlements, customer promises | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` |
 | Purchase, trial, expiry, roles, refunds, referrals | `docs/03_product/WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md` |
 | What is built, tested, deployed and accepted; competitors | `docs/03_product/COMMERCIAL_FEATURE_LEDGER.md` |
