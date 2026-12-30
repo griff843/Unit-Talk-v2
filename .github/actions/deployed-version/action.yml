@@ -1,0 +1,21 @@
+name: Find the deployed version
+description: >
+  Reports the commit of the last approved production deployment, so that a scheduled
+  production job runs the version that is deployed rather than whatever is newest on
+  main. It fails when it cannot tell. It never falls back to main.
+
+  The calling job needs `actions: read`.
+
+outputs:
+  sha:
+    description: Full commit id of the last approved production deployment.
+    value: ${{ steps.find.outputs.sha }}
+
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash "$GITHUB_ACTION_PATH/find.sh"
