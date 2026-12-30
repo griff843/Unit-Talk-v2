@@ -10,13 +10,34 @@ on:
         required: false
         default: '24'
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   check:
     name: Grading staleness alert
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -34,7 +55,7 @@ jobs:
         run: pnpm exec tsx scripts/grading-alert-check.ts
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           GRADING_ALERT_WINDOW_HOURS: ${{ inputs.window_hours || '24' }}
           # WORK-2026120603: declared provider-ingestion posture ('parked' or

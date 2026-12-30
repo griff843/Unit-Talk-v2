@@ -1658,6 +1658,24 @@ function readNonEmptyString(value: unknown) {
  */
 export type { SettlementRecapOutcome } from './settlement-recap-observation.js';
 
+/**
+ * WORK-2026122995: why this result must not be posted directly, or null when it may be. The
+ * worker sends a saved notice, now or when its switches open. If that can't be checked, don't
+ * post: a second copy is worse than one an operator can see is missing.
+ */
+export async function readPickNoticeOwner(
+  settlementId: string,
+  repositories: Partial<Pick<RepositoryBundle, 'pickNotices'>>,
+): Promise<{ posted: false; reason: string; failed?: true } | null> {
+  try {
+    return (await repositories.pickNotices?.ownsSettlement(settlementId))
+      ? { posted: false, reason: 'sent_as_pick_notice' }
+      : null;
+  } catch {
+    return { posted: false, reason: 'pick_notice_owner_unreadable', failed: true };
+  }
+}
+
 export async function postSettlementRecapIfPossible(
   pick: PickRecord,
   settlementRecord: SettlementRecord,
@@ -1670,15 +1688,8 @@ export async function postSettlementRecapIfPossible(
     settlementRecord.id,
     repositories.runs,
     async () => {
-      // WORK-2026122995: the worker sends this one from its saved notice. If that can't be
-      // checked, don't post: a second copy is worse than one an operator can see is missing.
-      try {
-        if (await repositories.pickNotices?.ownsSettlement(settlementRecord.id)) {
-          return { posted: false, reason: 'sent_as_pick_notice' };
-        }
-      } catch {
-        return { posted: false, reason: 'pick_notice_owner_unreadable', failed: true };
-      }
+      const saved = await readPickNoticeOwner(settlementRecord.id, repositories);
+      if (saved) return saved;
       // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_START
       // The chokepoint for every per-pick recap, including the automated grading
       // pass, which never checked a kill switch. A recap about an authorized
@@ -2062,6 +2073,25 @@ export function comparePickDate(
   return easternDate(startMs) === eventDate ? 'same' : 'different';
 }
 
+/**
+ * The event dates `comparePickDate` can accept for this pick, for bounding a search. A start
+ * time is widened by two days, because a game with that exact start counts whatever its date.
+ * Null when the pick has no date.
+ */
+export function pickDateBounds(
+  pick: Pick<PickRecord, 'metadata'>,
+): { from: string; to: string } | null {
+  const metadata = asRecord(pick.metadata);
+  const statedDate = readFirstString(metadata, ['date', 'gameDate', 'eventDate']);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(statedDate)) {
+    return { from: statedDate, to: statedDate };
+  }
+  const startMs = Date.parse(readFirstString(metadata, ['eventStartTime', 'eventTime']));
+  if (!Number.isFinite(startMs)) return null;
+  const twoDays = 2 * 24 * 60 * 60 * 1000;
+  return { from: easternDate(startMs - twoDays), to: easternDate(startMs + twoDays) };
+}
+
 function easternDate(epochMs: number): string {
   return new Date(epochMs).toLocaleDateString('en-CA', {
     timeZone: 'America/New_York',
@@ -2313,7 +2343,6 @@ function readPickEventName(pick: PickRecord): string {
   );
   return thesisMatch?.[1]?.trim() ?? '';
 }
-
 
 /**
  * What a correction adds to the notice, or nothing for a first result. The

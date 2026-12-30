@@ -44,6 +44,8 @@ export const PRODUCTION_DB_SECRET_NAMES = [
   'SUPABASE_DB_URL',
   'SUPABASE_DB_POOLER_URL',
   'SUPABASE_ACCESS_TOKEN',
+  'MONITORING_SUPABASE_SECRET_KEY',
+  'MONITORING_DB_POOLER_URL',
 ] as const;
 
 const PULL_REQUEST_EVENTS = new Set(['pull_request', 'pull_request_target']);
@@ -94,35 +96,10 @@ export interface CredentialExemption {
 /**
  * Read-only production consumers. Each is exempt for the named secrets only:
  * adding a secret to a job does not inherit its neighbour's exemption.
+ *
+ * Empty since the live schema comparison stopped running on pull requests. Keep it that way.
  */
-export const READ_ONLY_EXEMPTIONS: CredentialExemption[] = [
-  {
-    workflow: 'live-schema-parity.yml',
-    job: 'check-config',
-    secrets: ['SUPABASE_DB_URL', 'SUPABASE_DB_POOLER_URL'],
-    executesPullRequestCode: false,
-    pinnedBy: [],
-    reason:
-      'Tests connection-string presence only; never opens a connection. Its single step runs an inline shell script from the workflow file and checks out no repository code at all, so there is nothing from the PR checkout to pin. The parity check it gates is a schema read.',
-    privilegeReduction:
-      'Retired together with the schema-parity exemption below: once that job takes a read-only role, this presence check tests the read-only credential instead.',
-  },
-  {
-    workflow: 'live-schema-parity.yml',
-    job: 'schema-parity',
-    secrets: ['SUPABASE_DB_URL', 'SUPABASE_DB_POOLER_URL'],
-    executesPullRequestCode: true,
-    pinnedBy: [
-      'scripts/ops/compare-databases.ts',
-      'scripts/ci/schema-drift-gate.ts',
-      'scripts/ci/assert-unmodified-vs-base.ts',
-    ],
-    reason:
-      'Applies repo migrations to an EPHEMERAL LOCAL Supabase stack and compares its schema to live; the migrations are never applied to live. This job holds a production SUPERUSER Postgres URL and runs comparison scripts from the PR checkout, and those scripts are inside its own trigger path filter — so "catalog reads only" is a property of code the PR can replace. It is therefore gated on assert-unmodified-vs-base.ts for compare-databases.ts and schema-drift-gate.ts: a PR that modifies either cannot execute its own version here. UTV2-1629 additionally scoped the connection string to the two steps that read the catalog, instead of exporting it into $GITHUB_ENV where `supabase start`, `supabase db reset` and `upload-artifact` all inherited it.',
-    privilegeReduction:
-      'A read-only Postgres login role on the production project, supplied as its own pooler URL secret in place of SUPABASE_DB_POOLER_URL. It must hold pg_read_all_data: the snapshot query reads information_schema.columns, which is privilege-filtered per column, so a login role with no grants would report every table as having zero columns and the parity check would read as catastrophic (and entirely false) drift rather than failing. The role needs no write, DDL, CREATEROLE or superuser capability — the reads are pg_class/pg_constraint/pg_indexes/pg_policies/pg_trigger/pg_extension plus information_schema. Provisioning requires CREATE ROLE on production and is an orchestrator action.',
-  },
-];
+export const READ_ONLY_EXEMPTIONS: CredentialExemption[] = [];
 
 export interface CredentialExposure {
   workflow: string;

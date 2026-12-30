@@ -25,6 +25,7 @@ import {
   chooseEventForPick,
   classifyMarketFamilyForGrading,
   comparePickDate,
+  pickDateBounds,
   declaresPartialGameMoneyline,
   EVENT_ID_FROM_NAME,
   resolveGradingEvent,
@@ -1055,12 +1056,14 @@ async function findOwnEvent(
     return comparePickDate(pick, saved) === 'different' ? null : saved;
   }
   const name = eventName ?? saved?.event_name;
-  if (!name) {
+  const dates = pickDateBounds(pick);
+  // A name alone never settles which game it is: `chooseEventForPick` refuses a pick with no date.
+  if (!name || !dates) {
     return null;
   }
   return chooseOwnEvent(
     { ...pick, metadata: { ...metadata, eventId: null, eventName: name } } as PickRecord,
-    (await events.listByName(name)).filter(
+    (await events.listByName(name, { sportId: pick.sport_id, ...dates })).filter(
       (event) => !pick.sport_id || event.sport_id.toLowerCase() === pick.sport_id.toLowerCase(),
     ),
   );

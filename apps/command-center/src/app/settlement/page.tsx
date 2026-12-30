@@ -7,6 +7,7 @@ import { SettlementWorkbench } from '@/components/SettlementWorkbench';
 import { getPickDetail } from '@/lib/data';
 import { getDeliveryKillSwitchStatuses } from '@/lib/data/discord-ops';
 import { predictRecapDelivery } from '@/lib/human-capper-recap';
+import { readSavesResultMessages } from '@/lib/data/recap';
 import { getPickIdentity, type PickIdentityRead } from '@/lib/data/pick-identity';
 import { isPickAlreadySettled, settlementFormContext } from '@/lib/settlement-state';
 
@@ -251,6 +252,8 @@ export default async function SettlementPage({
     officialPicksKilled = null;
   }
 
+  const savesResultMessages = await readSavesResultMessages().catch(() => null);
+
   let target: PickIdentityRead | null = null;
   let context: ReturnType<typeof settlementFormContext> | null = null;
   let isAlreadySettled: boolean | null = null;
@@ -357,6 +360,7 @@ export default async function SettlementPage({
               const prediction = predictRecapDelivery({
                 isHumanCapperDelivery: true,
                 officialPicksKilled,
+                savesResultMessages,
                 hasSentDelivery: true,
               });
               return (

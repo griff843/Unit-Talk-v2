@@ -57,6 +57,7 @@ import type {
   DeliveryKillSwitchSetInput,
   EventParticipantRepository,
   EventParticipantUpsertInput,
+  EventNameBounds,
   EventRepository,
   EventSearchResult,
   EventUpsertInput,
@@ -2724,10 +2725,14 @@ export class InMemoryEventRepository implements EventRepository {
       .sort((left, right) => left.event_date.localeCompare(right.event_date));
   }
 
-  async listByName(eventName: string): Promise<EventRow[]> {
+  async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
     const normalized = eventName.trim().toLowerCase();
     return Array.from(this.events.values()).filter(
-      (row) => row.event_name.trim().toLowerCase() === normalized,
+      (row) =>
+        row.event_name.trim().toLowerCase() === normalized &&
+        (!within.sportId || row.sport_id === within.sportId) &&
+        (!within.from || row.event_date >= within.from) &&
+        (!within.to || row.event_date <= within.to),
     );
   }
 
@@ -7926,11 +7931,15 @@ export class DatabaseEventRepository implements EventRepository {
     return data ?? [];
   }
 
-  async listByName(eventName: string): Promise<EventRow[]> {
-    const { data, error } = await this.client
+  async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
+    let query = this.client
       .from('events')
       .select('*')
       .ilike('event_name', eventName.trim());
+    if (within.sportId) query = query.eq('sport_id', within.sportId);
+    if (within.from) query = query.gte('event_date', within.from);
+    if (within.to) query = query.lte('event_date', within.to);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Failed to list events by name: ${error.message}`);

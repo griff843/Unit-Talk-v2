@@ -26,8 +26,9 @@ const CREDENTIAL_NAME = /KEY|TOKEN|SECRET|PASSWORD|SUPABASE|DATABASE|WEBHOOK|CLI
 /**
  * The environment the fixture's own API and Smart Form run in. Every
  * credential-like name is blanked, both those already set and those an env file
- * would add, because the apps read an explicit empty value as "not configured".
- * The API then keeps its data in memory.
+ * would add. Next.js keeps an explicit empty value, so that contains Smart Form.
+ * The API's loader treats an empty value as missing and reads its env files
+ * instead, so the API also needs `apiLaunch`.
  */
 export function containedEnv(
   base: NodeJS.ProcessEnv,
@@ -39,6 +40,29 @@ export function containedEnv(
     if (CREDENTIAL_NAME.test(name)) env[name] = '';
   }
   return { ...env, ...overrides };
+}
+
+/**
+ * How the fixture starts the API. `loadEnvironment()` reads env files from the
+ * working directory, so the API runs from an empty one and can't find any.
+ */
+export function apiLaunch(emptyDir: string): { args: string[]; cwd: string } {
+  return {
+    args: [
+      createRequire(join(API_DIR, 'package.json')).resolve('tsx/cli'),
+      '--tsconfig', join(API_DIR, 'tsconfig.json'),
+      join(API_DIR, 'src', 'index.ts'),
+    ],
+    cwd: emptyDir,
+  };
+}
+
+/** Refuses to test against an API that didn't say its data is in memory. */
+export function assertInMemory(health: unknown): void {
+  const mode = (health as { persistenceMode?: unknown } | null)?.persistenceMode;
+  if (mode !== 'in_memory') {
+    throw new Error(`The QA API must keep its data in memory, but it reported "${String(mode)}".`);
+  }
 }
 
 function envFileNames(): string[] {
@@ -181,10 +205,11 @@ export async function startSmartFormFixture(): Promise<SmartFormFixture> {
     );
     await writeFile(join(workDir, 'unit-talk-operator.json'), stdout, { encoding: 'utf-8', mode: 0o600 });
 
+    const api = apiLaunch(await mkdtemp(join(workDir, 'api-')));
     services.push(startService(
       'The in-memory API',
-      [createRequire(join(API_DIR, 'package.json')).resolve('tsx/cli'), 'src/index.ts'],
-      API_DIR,
+      api.args,
+      api.cwd,
       containedEnv(process.env, names, {
         PORT: String(API_PORT),
         NODE_ENV: 'test',
@@ -224,6 +249,7 @@ export async function startSmartFormFixture(): Promise<SmartFormFixture> {
     ));
 
     await Promise.all(services.map(waitUntilReady));
+    assertInMemory(await (await fetch(`http://localhost:${API_PORT}/health`)).json());
     process.env[PERSONA_DIR_ENV] = workDir;
     return { stop };
   } catch (error) {
