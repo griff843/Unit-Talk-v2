@@ -40,19 +40,22 @@ const MIN_BOOKS_THAT_MOVED = 3;
 const MAX_PRICE_AGE_MS = 15 * MINUTE_MS;
 
 /**
- * The feed keeps sending a book's last price after the book stops offering it, so a missing price is
- * not a signal. A price that stops changing is. `game` is the same game's own lines: if those have
- * stopped too, the feed is stuck and this says nothing about the player.
+ * A price that stops changing is the signal, whether it is sent again unchanged or the book withdrew
+ * it and it is no longer stored. `collectedAt` is when any player's price in this game was last
+ * collected: without a recent one, missing prices say nothing. `game` is the same game's own lines:
+ * if those have stopped too, the feed is stuck and this says nothing about the player.
  */
 export function evaluateQuietPrices(
   player: readonly StoredPrice[],
   game: readonly StoredPrice[],
+  collectedAt: string | null,
   now: Date,
 ): QuietPrices {
   const prices = readChanges(player, now);
   const none = (reason: string): QuietPrices => ({ state: 'none', reason });
   if (prices.books.size < MIN_BOOKS) return none('fewer than four books price this player');
-  if (now.getTime() - prices.newest > MAX_PRICE_AGE_MS) return none('the player\'s prices are not current');
+  const collectedMs = now.getTime() - Date.parse(collectedAt ?? '');
+  if (!(collectedMs <= MAX_PRICE_AGE_MS && collectedMs >= -MAX_CLOCK_SKEW_MS)) return none('player prices were not collected recently');
   if (prices.moved.size < MIN_BOOKS_THAT_MOVED) return none('too few books changed a price earlier to compare with');
   const quietMs = now.getTime() - prices.lastChange;
   if (quietMs < QUIET_MS) return none('a book changed this player\'s price recently');
@@ -64,7 +67,6 @@ function readChanges(prices: readonly StoredPrice[], now: Date) {
   const books = new Set<string>();
   const moved = new Set<string>();
   const last = new Map<string, string>();
-  let newest = -Infinity;
   let lastChange = -Infinity;
   // A book can give several prices for one market at once, such as an over and an under with
   // different lines. Together they are its one answer at that collection, whatever their order.
@@ -81,21 +83,20 @@ function readChanges(prices: readonly StoredPrice[], now: Date) {
   for (const { slot, book, at, values } of [...answers.values()].sort((left, right) => left.at - right.at)) {
     const value = [...values].sort().join('|');
     books.add(book);
-    newest = at;
     if (last.has(slot) && last.get(slot) !== value) {
       moved.add(book);
       lastChange = at;
     }
     last.set(slot, value);
   }
-  return { books, moved, newest, lastChange };
+  return { books, moved, lastChange };
 }
 
 /** What members read. It names what was seen and never a cause. */
 export function quietPricesText(playerName: string, quiet: Extract<QuietPrices, { state: 'quiet' }>): { title: string; text: string } {
   return {
     title: `Check player status · ${playerName}`,
-    text: `None of the ${quiet.books} books we track has changed ${playerName}'s numbers in the last ${quiet.quietMinutes} minutes, `
+    text: `None of the ${quiet.books} books we track has posted a new number for ${playerName} in the last ${quiet.quietMinutes} minutes, `
       + 'while the game\'s own lines kept moving. That can happen when a player\'s status is in doubt.\n'
       + 'This is not an injury report. Check the official status before the game.',
   };

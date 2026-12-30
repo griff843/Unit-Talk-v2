@@ -74,11 +74,12 @@ export async function runPickAvailabilityUpdates(
 
         // With a real report there is nothing to guess from prices.
         if (reports.length > 0 || !QUIET_PRICE_SPORTS.has(player.sport ?? '') || startsAt - now.getTime() > QUIET_BEFORE_START_MS) continue;
+        const scope = {
+          providerKey: feed.providerKey, providerEventId: feed.providerEventId,
+          from: new Date(now.getTime() - QUIET_LOOKBACK_MS).toISOString(), to: now.toISOString(),
+        };
         const read = async (providerParticipantId: string | null, marketKeys: readonly string[]) =>
-          (await options.storedPrices.list({
-            providerKey: feed.providerKey, providerEventId: feed.providerEventId, providerParticipantId, marketKeys,
-            from: new Date(now.getTime() - QUIET_LOOKBACK_MS).toISOString(), to: now.toISOString(),
-          })).map((row): StoredPrice => ({
+          (await options.storedPrices.list({ ...scope, providerParticipantId, marketKeys })).map((row): StoredPrice => ({
             marketKey: row.provider_market_key,
             bookmakerKey: row.bookmaker_key,
             line: row.line === null ? null : Number(row.line),
@@ -87,7 +88,8 @@ export async function runPickAvailabilityUpdates(
             observedAt: row.snapshot_at,
           }));
         const quiet = evaluateQuietPrices(
-          await read(feed.providerParticipantId, QUIET_PLAYER_MARKETS), await read(null, QUIET_GAME_MARKETS), now);
+          await read(feed.providerParticipantId, QUIET_PLAYER_MARKETS), await read(null, QUIET_GAME_MARKETS),
+          await options.storedPrices.lastPlayerCollection({ ...scope, marketKeys: QUIET_PLAYER_MARKETS }), now);
         // Once for each pick: a price that moves and stops again is not new information.
         if (quiet.state === 'quiet') await save('quiet-prices', quietPricesText(player.display_name, quiet));
       } catch (error) {

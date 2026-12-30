@@ -26,21 +26,26 @@ function prices(quietFor: number, options: { books?: string[]; market?: string; 
 
 test('prices are quiet only when every book stopped, long enough, while the game kept moving', () => {
   const moving = prices(0);
-  assert.deepEqual(evaluateQuietPrices(prices(100), moving, NOW), { state: 'quiet', quietMinutes: 100, books: 4 });
+  assert.deepEqual(evaluateQuietPrices(prices(100), moving, ago(0), NOW), { state: 'quiet', quietMinutes: 100, books: 4 });
   const reason = (player: StoredPrice[], lines = moving) => {
-    const result = evaluateQuietPrices(player, lines, NOW);
+    const result = evaluateQuietPrices(player, lines, ago(0), NOW);
     return result.state === 'none' ? result.reason : result.state;
   };
-  assert.equal(evaluateQuietPrices(prices(90), moving, NOW).state, 'quiet');
+  assert.equal(evaluateQuietPrices(prices(90), moving, ago(0), NOW).state, 'quiet');
   assert.match(reason(prices(85)), /recently/);
   assert.match(reason([...prices(100), ...prices(10, { books: ['bovada'], market: 'assists-all-game-ou' })]), /recently/, 'one book in another market is enough');
   assert.match(reason(prices(100), prices(100)), /game's own lines/, 'a stuck feed is not news about a player');
   assert.match(reason(prices(100), []), /game's own lines/);
   assert.match(reason(prices(100, { books: BOOKS.slice(1) })), /fewer than four/);
   assert.match(reason(prices(400)), /too few books changed/, 'a price that never moved says nothing by standing still');
-  assert.match(reason(prices(100, { until: 20 })), /not current/);
+  // Every book withdrew the player 20 minutes ago. Other players' prices show the collection still runs.
+  assert.equal(reason(prices(100, { until: 20 })), 'quiet');
+  for (const collectedAt of [null, '', ago(20), ago(-5)]) {
+    const result = evaluateQuietPrices(prices(100), moving, collectedAt, NOW);
+    assert.match(result.state === 'none' ? result.reason : result.state, /not collected recently/, String(collectedAt));
+  }
   assert.match(reason([]), /fewer than four/);
-  assert.equal(evaluateQuietPrices([...prices(100)].reverse(), moving, NOW).state, 'quiet', 'order does not matter');
+  assert.equal(evaluateQuietPrices([...prices(100)].reverse(), moving, ago(0), NOW).state, 'quiet', 'order does not matter');
 });
 
 test('an over and an under with different lines are one answer, not a change at every collection', () => {
@@ -49,10 +54,10 @@ test('an over and an under with different lines are one answer, not a change at 
     return index % 2 ? halves : halves.reverse();
   });
   const moving = prices(0);
-  assert.deepEqual(evaluateQuietPrices(split(prices(100)), moving, NOW), { state: 'quiet', quietMinutes: 100, books: 4 });
-  const stuck = evaluateQuietPrices(prices(100), split(prices(100)), NOW);
+  assert.deepEqual(evaluateQuietPrices(split(prices(100)), moving, ago(0), NOW), { state: 'quiet', quietMinutes: 100, books: 4 });
+  const stuck = evaluateQuietPrices(prices(100), split(prices(100)), ago(0), NOW);
   assert.match(stuck.state === 'none' ? stuck.reason : stuck.state, /game's own lines/);
-  const moved = evaluateQuietPrices(split(prices(10)), moving, NOW);
+  const moved = evaluateQuietPrices(split(prices(10)), moving, ago(0), NOW);
   assert.match(moved.state === 'none' ? moved.reason : moved.state, /recently/);
 });
 
@@ -126,14 +131,15 @@ async function propGame(startsAt?: string | null) {
   const prop = { market: 'player_points_ou', selection: 'Jalen Brunson Under 28.5', line: 28.5, participant_id: g.brunson.id };
   const asked: StoredPriceQuery[] = [];
   let player = prices(100);
-  const storedPrices = { list: async (query: StoredPriceQuery): Promise<StoredPriceRow[]> => {
+  let collectedAt: string | null = ago(0);
+  const storedPrices = { lastPlayerCollection: async () => collectedAt, list: async (query: StoredPriceQuery): Promise<StoredPriceRow[]> => {
     asked.push(query);
     return (query.providerParticipantId === null ? prices(0) : player).map((row) => ({
       provider_market_key: row.marketKey, bookmaker_key: row.bookmakerKey, line: String(row.line),
       over_odds: row.overOdds, under_odds: row.underOdds, snapshot_at: row.observedAt }));
   } };
   return {
-    ...g, prop, asked, playerPrices: (rows: StoredPrice[]) => { player = rows; },
+    ...g, prop, asked, playerPrices: (rows: StoredPrice[]) => { player = rows; }, collected: (at: string | null) => { collectedAt = at; },
     propPick: (delivered = true, metadata: object = {}) => g.pick(null, prop, delivered, { player: 'Jalen Brunson', ...metadata }),
     check: (options: Partial<Parameters<typeof runPickAvailabilityUpdates>[1]> = {}) =>
       runPickAvailabilityUpdates(g.repositories, { storedPrices, now: NOW, ...options }),
@@ -152,6 +158,18 @@ test('a published player pick whose prices went quiet gets one update that names
   assert.deepEqual(g.asked.map((query) => [query.providerEventId, query.providerParticipantId, query.from, query.to]), [
     ['nyk-was', 'JALEN BRUNSON', ago(360), NOW.toISOString()], ['nyk-was', null, ago(360), NOW.toISOString()]]);
   assert.equal((await g.check()).saved, 0, 'once for each pick');
+});
+
+test('a player every book withdrew gets an update only while player prices are still being collected', async () => {
+  const g = await propGame();
+  g.propPick();
+  g.playerPrices(prices(100, { until: 30 }));
+  for (const at of [null, ago(30)]) {
+    g.collected(at);
+    assert.equal((await g.check()).saved, 0);
+  }
+  g.collected(ago(5));
+  assert.equal((await g.check()).saved, 1);
 });
 
 test('quiet for a team pick, an undelivered or Track Only pick, a started, distant or undated game', async () => {
@@ -211,6 +229,13 @@ test('stored prices are read past the server\'s 1000-row limit, for one player, 
     ['gte', 'snapshot_at', ago(360)], ['lte', 'snapshot_at', ago(0)], ['not', 'idempotency_key', 'like', '%:open'], ['not', 'idempotency_key', 'like', '%:close'], ['range', 1000, 1999]]) assert.ok(has(...call), String(call));
   await reader.list({ ...scope, providerParticipantId: null });
   assert.ok(has('is', 'provider_participant_id', null));
+  calls.length = 0;
+  query['limit'] = async (count) => { calls.push(['limit', count]); return { data: [{ snapshot_at: ago(5) }], error: null }; };
+  assert.equal(await reader.lastPlayerCollection(scope), ago(5));
+  for (const call of [['eq', 'provider_event_id', 'nyk-was'], ['gte', 'snapshot_at', ago(360)], ['lte', 'snapshot_at', ago(0)],
+    ['not', 'provider_participant_id', 'is', null], ['order', 'snapshot_at', { ascending: false }], ['limit', 1]]) assert.ok(has(...call), String(call));
+  query['limit'] = async () => ({ data: null, error: { message: 'no answer' } });
+  await assert.rejects(reader.lastPlayerCollection(scope), /no answer/);
   // Every stored live price of a game line is flagged as an opening one.
   assert.ok(!calls.some((entry) => entry.includes('is_opening')));
 });

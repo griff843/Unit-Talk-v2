@@ -24,6 +24,8 @@ export interface StoredPriceRow {
 
 export interface StoredPriceReader {
   list(query: StoredPriceQuery): Promise<StoredPriceRow[]>;
+  /** When any player's price in this game was last collected, or null. A withdrawn price's opening price still counts. */
+  lastPlayerCollection(query: Omit<StoredPriceQuery, 'providerParticipantId'>): Promise<string | null>;
 }
 
 /** PostgREST cuts every answer at this many rows without saying so. */
@@ -35,6 +37,21 @@ export class DatabaseStoredPriceReader implements StoredPriceReader {
   static fromConnection(connection: DatabaseConnectionConfig): DatabaseStoredPriceReader {
     // The table is not in the generated types.
     return new DatabaseStoredPriceReader(createDatabaseClientFromConnection(connection) as unknown as SupabaseClient);
+  }
+
+  async lastPlayerCollection(query: Omit<StoredPriceQuery, 'providerParticipantId'>): Promise<string | null> {
+    const { data, error } = await (this.client.from('provider_offer_history')
+      .select('snapshot_at')
+      .eq('provider_key', query.providerKey)
+      .eq('provider_event_id', query.providerEventId)
+      .gte('snapshot_at', query.from)
+      .lte('snapshot_at', query.to)
+      .in('provider_market_key', [...query.marketKeys])
+      .not('provider_participant_id', 'is', null)
+      .order('snapshot_at', { ascending: false })
+      .limit(1) as unknown as Promise<{ data: Array<{ snapshot_at: string }> | null; error: { message: string } | null }>);
+    if (error) throw new Error(`Failed to read the last player price collection: ${error.message}`);
+    return data?.[0]?.snapshot_at ?? null;
   }
 
   async list(query: StoredPriceQuery): Promise<StoredPriceRow[]> {
