@@ -255,7 +255,7 @@ function discord(
     sent.push({ method: 'POST', url, payload: JSON.parse(String(init?.body)), files: [] });
     posts += 1;
     // That one post fails with a temporary error; the recap stops after it.
-    if (posts === options.failPost) return new Response('{}', { status: 503 });
+    if (posts === options.failPost) return new Response('{}', { status: 429 });
     const id = String(next++);
     return new Response(JSON.stringify({ id }), { status: 200 });
   }) as typeof fetch;

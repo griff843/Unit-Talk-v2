@@ -15,6 +15,7 @@ import {
   buildManualEnteredParticipants,
   evaluateSubmissionGuards,
   participantAliasKey,
+  CLIENT_ONE_PERSON_SIDE_SPORT_IDS,
   CLIENT_TEAM_SPORT_IDS,
 } from '../lib/form-utils.ts';
 import { resolveDeliveryDisposition } from '../lib/delivery-disposition.ts';
@@ -582,6 +583,12 @@ test('the client team-sport list matches the API contract it mirrors', async () 
   const serverSports = [...declaration[1].matchAll(/'([^']+)'/gu)].map((match) => match[1]);
   assert.ok(serverSports.length > 0, 'TEAM_SPORTS parsed as empty');
   assert.deepEqual([...CLIENT_TEAM_SPORT_IDS].sort(), [...serverSports].sort());
+  const fights = /const ONE_PERSON_SIDE_SPORTS = new Set\(\[([^\]]*)\]\)/u.exec(source);
+  assert.ok(fights, 'ONE_PERSON_SIDE_SPORTS declaration not found in smart-form-validation.ts');
+  assert.deepEqual(
+    [...CLIENT_ONE_PERSON_SIDE_SPORT_IDS],
+    [...fights[1].matchAll(/'([^']+)'/gu)].map((match) => match[1]),
+  );
 });
 
 test('submitPick prefers the authoritative session bearer over a stored recovery token', () => {

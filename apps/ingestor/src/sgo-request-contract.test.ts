@@ -13,6 +13,8 @@ import {
   stripSgoSideSuffix,
 } from './sgo-request-contract.js';
 import { SGO_TEAM_IDS } from './sgo-team-ids.js';
+// Runs the entity resolver's tests in CI. Move that file to `test:apps-rest` once package.json is free.
+import './entity-resolver.test.js';
 
 /*
  * SGO contract regression suite.
