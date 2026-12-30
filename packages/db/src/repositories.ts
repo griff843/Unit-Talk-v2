@@ -910,6 +910,13 @@ export interface EventUpsertInput {
   metadata: Record<string, unknown>;
 }
 
+/** Limits a search by name. Dates are event dates (YYYY-MM-DD), both included. */
+export interface EventNameBounds {
+  sportId?: string | null;
+  from?: string | null;
+  to?: string | null;
+}
+
 export interface EventRepository {
   upsertByExternalId(input: EventUpsertInput): Promise<EventRow>;
   findById(eventId: string): Promise<EventRow | null>;
@@ -921,8 +928,11 @@ export interface EventRepository {
    */
   listByIds(eventIds: readonly string[]): Promise<EventRow[]>;
   listUpcoming(sportId?: string, windowDays?: number): Promise<EventRow[]>;
-  /** Returns all events whose event_name matches the given name (case-insensitive). */
-  listByName(eventName: string): Promise<EventRow[]>;
+  /**
+   * Returns all events whose event_name matches the given name (case-insensitive).
+   * Names have no index: pass what is known in `within`, so the sport and date index is used.
+   */
+  listByName(eventName: string, within?: EventNameBounds): Promise<EventRow[]>;
   /**
    * Returns all events whose event_date is on or before the given snapshotAt timestamp.
    * Used by the ingestor to identify started events for closing line detection.
