@@ -43,6 +43,19 @@ test('prices are quiet only when every book stopped, long enough, while the game
   assert.equal(evaluateQuietPrices([...prices(100)].reverse(), moving, NOW).state, 'quiet', 'order does not matter');
 });
 
+test('an over and an under with different lines are one answer, not a change at every collection', () => {
+  const split = (rows: StoredPrice[]) => rows.flatMap((row, index) => {
+    const halves = [{ ...row, underOdds: null }, { ...row, line: 25.5, overOdds: null }];
+    return index % 2 ? halves : halves.reverse();
+  });
+  const moving = prices(0);
+  assert.deepEqual(evaluateQuietPrices(split(prices(100)), moving, NOW), { state: 'quiet', quietMinutes: 100, books: 4 });
+  const stuck = evaluateQuietPrices(prices(100), split(prices(100)), NOW);
+  assert.match(stuck.state === 'none' ? stuck.reason : stuck.state, /game's own lines/);
+  const moved = evaluateQuietPrices(split(prices(10)), moving, NOW);
+  assert.match(moved.state === 'none' ? moved.reason : moved.state, /recently/);
+});
+
 type Injury = Extract<AvailabilityReport, { kind: 'injury' }>;
 type Lineup = Extract<AvailabilityReport, { kind: 'lineup' }>;
 const injury = (previousStatus: Injury['previousStatus'], currentStatus: Injury['currentStatus'], reportedAt = ago(30), participantId = 'p'): Injury =>

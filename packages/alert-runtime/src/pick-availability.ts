@@ -66,14 +66,20 @@ function readChanges(prices: readonly StoredPrice[], now: Date) {
   const last = new Map<string, string>();
   let newest = -Infinity;
   let lastChange = -Infinity;
-  const usable = prices
-    .map((price) => ({ price, at: Date.parse(price.observedAt ?? '') }))
-    .filter(({ price, at }) => price.bookmakerKey && at <= now.getTime() + MAX_CLOCK_SKEW_MS)
-    .sort((left, right) => left.at - right.at);
-  for (const { price, at } of usable) {
-    const book = price.bookmakerKey!;
+  // A book can give several prices for one market at once, such as an over and an under with
+  // different lines. Together they are its one answer at that collection, whatever their order.
+  const answers = new Map<string, { slot: string; book: string; at: number; values: Set<string> }>();
+  for (const price of prices) {
+    const at = Date.parse(price.observedAt ?? '');
+    const book = price.bookmakerKey;
+    if (!book || !(at <= now.getTime() + MAX_CLOCK_SKEW_MS)) continue;
     const slot = `${price.marketKey}:${book}`;
-    const value = [price.line, price.overOdds, price.underOdds].join('/');
+    const answer = answers.get(`${slot}:${at}`) ?? { slot, book, at, values: new Set<string>() };
+    answer.values.add([price.line, price.overOdds, price.underOdds].join('/'));
+    answers.set(`${slot}:${at}`, answer);
+  }
+  for (const { slot, book, at, values } of [...answers.values()].sort((left, right) => left.at - right.at)) {
+    const value = [...values].sort().join('|');
     books.add(book);
     newest = at;
     if (last.has(slot) && last.get(slot) !== value) {
