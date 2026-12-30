@@ -445,11 +445,6 @@
       "packageScripts": ["verify:live-db-verdict"]
     },
     {
-      "path": ".github/workflows/proof-coverage-guard.yml",
-      "mode": "control-only",
-      "packageScripts": []
-    },
-    {
       "path": ".github/workflows/proof-gate.yml",
       "mode": "writable-isolated",
       "packageScripts": ["ci:db-smoke"]

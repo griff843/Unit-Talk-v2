@@ -38,7 +38,6 @@ spawned.
 | `.github/workflows/t1-proof-gate.yml`          | `writable-isolated`, manual-only legacy workflow | `workflow_dispatch` → `pnpm ci:db-smoke` → `pnpm test:db` → isolated canonical tables                                        |
 | `.github/workflows/proof-regression.yml`       | `writable-isolated`                              | affected writable proof scripts → `pnpm ci:assert-staging` → staging-only execution                                         |
 | `.github/workflows/shadow-parity-required.yml` | `control-only`, fail-closed                      | no production credential; blocks until a mechanically read-only production role is provisioned                              |
-| `.github/workflows/proof-coverage-guard.yml`   | `control-only`                                   | static writer inventory and proof-path classification; receives no DB credential                                             |
 
 Production-read-only entrypoints are enumerated exactly in
 `db-writer-classification.json`. The inventory validator rejects `.insert()`,
