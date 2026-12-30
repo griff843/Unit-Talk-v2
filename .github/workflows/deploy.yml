@@ -1,6 +1,4 @@
 name: Deploy
-# .github/actions/deployed-version reads the deployed version from this title.
-run-name: Deploy ${{ inputs.image_tag || github.sha }}
 
 on:
   workflow_dispatch:

@@ -94,7 +94,10 @@ function find(replies: Record<string, unknown>) {
       path.join(dir, 'gh'),
       `#!/usr/bin/env bash
 key=$(sed -E 's#^repos/o/r/actions/##; s#\\?.*##' <<<"$2")
-jq -e --arg k "$key" '.[$k] // empty' "${dir}/replies.json"
+# As --paginate does: an array of pages comes out as one document after another.
+paged='.[$k] // empty | if type == "array" and (.[0] | has("workflow_runs") or has("jobs")) then .[] else . end'
+[[ "$*" == *--paginate* ]] || paged='.[$k] // empty'
+jq -e --arg k "$key" "$paged" "${dir}/replies.json"
 `,
     );
     chmodSync(path.join(dir, 'gh'), 0o755);
@@ -176,26 +179,32 @@ test('a promotion counts even when a later step of the same job failed', posix, 
   assert.equal(result.output, `sha=${B}\n`);
 });
 
-test('a deployment given an older version reports that version', posix, () => {
+test('runs and jobs on later pages count', posix, () => {
   const result = find({
-    'workflows/deploy.yml/runs': { workflow_runs: [{ ...run(2, B, 2), display_title: `Deploy ${A}` }] },
-    'runs/2/jobs': promotedOn(2),
+    'workflows/deploy.yml/runs': [{ workflow_runs: [run(1, A, 1)] }, { workflow_runs: [run(2, B, 2)] }],
+    'runs/1/jobs': promotedOn(1),
+    'runs/1/approvals': approved,
+    'runs/2/jobs': [{ jobs: [] }, promotedOn(2)],
     'runs/2/approvals': approved,
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.output, `sha=${A}\n`);
+  assert.equal(result.output, `sha=${B}\n`);
 });
 
 test('the lookup relies on the deploy workflow as it is', () => {
   const deploy = YAML.parse(readFileSync(path.join(WORKFLOWS, 'deploy.yml'), 'utf8')) as {
     jobs: Record<string, { name?: string; environment?: unknown; steps: Array<Step & { name?: string }> }>;
   };
-  assert.match(readFileSync(path.join(WORKFLOWS, 'deploy.yml'), 'utf8'), /^run-name: Deploy \$\{\{ inputs\.image_tag \|\| github\.sha \}\}$/mu);
   const promote = Object.values(deploy.jobs).find((job) => job.name === 'Promote production');
   assert.equal(promote?.environment, 'production');
   const index = promote.steps.findIndex((step) => step.name === ACTIVATION);
   assert.ok(index >= 0, `deploy.yml must keep the step "${ACTIVATION}"`);
   assert.match(readFileSync(FIND, 'utf8'), new RegExp(`activation='${ACTIVATION}'`));
+  // Every image is built from the commit the run started from, whatever it is tagged.
+  for (const step of Object.values(deploy.jobs).flatMap((job) => job.steps)) {
+    if (step.uses?.startsWith('actions/checkout@')) assert.equal(step.with?.['ref'], undefined);
+    if (step.uses?.startsWith('docker/build-push-action@')) assert.equal(step.with?.['context'], '.');
+  }
   for (const step of promote.steps.slice(index + 1)) {
     assert.doesNotMatch(step.run ?? '', /bash deploy\/rollback\.sh/, `${step.name} may change what is running after the promotion`);
   }
@@ -227,11 +236,6 @@ for (const [name, replies] of Object.entries({
     'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
     'runs/2/jobs': { jobs: [promotion(2, 'failure')] },
     'runs/2/approvals': approved,
-    'runs/1/jobs': promotedOn(1),
-    'runs/1/approvals': approved,
-  },
-  'the deployment was given a tag that is not a commit': {
-    'workflows/deploy.yml/runs': { workflow_runs: [{ ...run(1, A, 1), display_title: 'Deploy latest' }] },
     'runs/1/jobs': promotedOn(1),
     'runs/1/approvals': approved,
   },
