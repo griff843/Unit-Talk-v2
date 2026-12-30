@@ -8,7 +8,7 @@ name: Post-Merge QA Gate
 #
 # Decision logic:
 #   1. Resolve the PR that was just merged (GitHub API on commit SHA).
-#   2. Extract the tier:T1 / tier:T2 / tier:T3 label. No tier → non-lane PR → exit 0.
+#   2. Use its old tier label if it has one. Any other merged PR counts as T2, so QA still runs.
 #   3. Collect changed files: git diff --name-only HEAD~1 HEAD.
 #   4. Run policy engine: npx tsx scripts/ops/policy-engine.ts
 #        --trigger post_merge --tier <T> --path <file> ...
@@ -81,7 +81,8 @@ jobs:
           done
 
           if [ -z "$tier" ]; then
-            echo "::notice title=post-merge-qa-gate::PR #${pr_number} has no tier label — non-lane PR, exiting 0."
+            tier="T2"
+            echo "::notice title=post-merge-qa-gate::PR #${pr_number} has no tier label, treating it as T2."
           else
             echo "::notice title=post-merge-qa-gate::PR #${pr_number} resolved, tier=${tier}"
           fi
