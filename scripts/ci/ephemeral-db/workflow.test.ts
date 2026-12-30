@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { parse } from 'yaml';
 
 const SOURCE = readFileSync('.github/workflows/ephemeral-db-proof.yml', 'utf8');
@@ -82,4 +85,32 @@ test('population records a pass only when tests ran and none skipped, failed or 
   assert.match(up, /"\$\{skipped:-0\}" -eq 0/u, 'a population run with skipped tests must not count as pass');
   assert.match(up, /"\$\{passed:-0\}" -eq "\$\{tests:-0\}"/u, 'every population test must pass');
   assert.doesNotMatch(up, /tsx --test "\$f" >\/dev\/null 2>&1; then/u, 'the exit status alone must not decide a population pass');
+});
+
+test('a deployment stops first of all when its exact commit has no passing database proof', () => {
+  const deploy = parse(readFileSync('.github/workflows/deploy.yml', 'utf8')) as {
+    jobs: Record<string, { needs?: string | string[]; permissions?: Record<string, string>; steps: Array<{ name?: string; run?: string }> }>;
+  };
+  const verify = deploy.jobs['verify']!;
+  const at = verify.steps.findIndex((step) => step.name === 'Require the database checks on this commit');
+  assert.equal(at, 1, 'only the checkout comes before it');
+  assert.deepEqual(verify.permissions, { contents: 'read', actions: 'read' });
+  for (const [id, job] of Object.entries(deploy.jobs)) {
+    if (id !== 'verify') assert.ok(job.needs, `${id} must wait for an earlier job`);
+  }
+  const bin = mkdtempSync(path.join(tmpdir(), 'deploy-gate-'));
+  try {
+    const run = (gh: string) => {
+      writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\n${gh}\n`, { mode: 0o755 });
+      return spawnSync('bash', ['-c', verify.steps[at]!.run!], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${bin}:${process.env['PATH']}`, GITHUB_REPOSITORY: 'o/r', GITHUB_SHA: 'abc123' },
+      });
+    };
+    const asked = 'case "$2" in repos/o/r/actions/workflows/ephemeral-db-proof.yml/runs\\?head_sha=abc123\\&status=success\\&*) echo 1;; *) echo 0;; esac';
+    assert.equal(run(asked).status, 0);
+    for (const gh of ['echo 0', 'echo null', 'exit 0', 'echo 1; exit 1']) assert.notEqual(run(gh).status, 0, gh);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
