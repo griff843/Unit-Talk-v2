@@ -90,11 +90,17 @@ grep -q '^grant drill_member to authenticator with' "$T/good.sql" || bad "role m
 
 altered() { sed "$1" "$T/good.sql" | gzip -1 > "$T/altered.sql.gz"; ! cmp -s <(gzip -dc "$T/altered.sql.gz") "$T/good.sql" || bad "the '$1' alteration changed nothing"; restore "$T/altered.sql.gz" --throwaway; }
 
+# The fingerprints of permissions as the first backups wrote them. Files made then must keep passing.
+PGOPTIONS="-c search_path=pg_catalog" admin -c "select md5(pg_get_functiondef(f.oid) || ' grants=' || (select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type) from aclexplode(coalesce(f.proacl, acldefault('f', f.proowner))) a left join pg_roles g on g.oid = a.grantee)) from pg_proc f where f.pronamespace = 'public'::regnamespace and f.prokind = 'f'
+  union all select md5(string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)) from pg_namespace n, aclexplode(n.nspacl) a left join pg_roles g on g.oid = a.grantee where n.nspname = 'public' and g.rolname is distinct from 'pg_database_owner'
+  union all select md5(string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)) from pg_default_acl d, aclexplode(d.defaclacl) a left join pg_roles g on g.oid = a.grantee where d.defaclnamespace = 'public'::regnamespace and d.defaclrole = 'postgres'::regrole group by d.oid" | sort -u > "$T/first"
+[ "$(wc -l < "$T/first")" -gt 50 ] && [ "$(grep -oFf "$T/first" "$T/good.sql" | sort -u | wc -l)" = "$(wc -l < "$T/first")" ] || bad "older files keep passing"; ok "older files keep passing: $(wc -l < "$T/first") permission fingerprints are unchanged"
+
 # --- Old prices are being checked, put back or removed while it runs --------------------------------
-# Stand-ins run $T/meanwhile just before the structure dump, just before the data dump, and once everything is read.
+# Stand-ins run $T/meanwhile just before the structure dump, just before the data dump, and when the file is being written, after the last look at any table.
 mkdir "$T/bin"
 printf '#!/usr/bin/env bash\ncase "$*" in *"section pre-data"*|*"section data"*) bash "%s/meanwhile" "$*" ;; esac\nexec %s "$@"\n' "$T" "$(command -v pg_dump)" > "$T/bin/pg_dump"
-printf '#!/usr/bin/env bash\n[ "$*" != -6 ] || bash "%s/meanwhile" "all read"\nexec %s "$@"\n' "$T" "$(command -v gzip)" > "$T/bin/gzip"; chmod +x "$T/bin/"*
+printf '#!/usr/bin/env bash\n[ "$*" != -6 ] || bash "%s/meanwhile" "writing"\nexec %s "$@"\n' "$T" "$(command -v gzip)" > "$T/bin/gzip"; chmod +x "$T/bin/"*
 meanwhile() { rm -f "$T/count"; { echo "sql() { psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d app -c \"\$1\"; }"; echo "$1"; } > "$T/meanwhile"; }
 restarts() { grep -c 'a table was removed while the backup ran' "$T/log" || true; }
 COPY=proof_0123456789abcdef0123456789abcdef_0123456789abcdef
@@ -128,10 +134,10 @@ meanwhile 'case "$1" in *"section data"*) kill $PPID ;; esac'
 PATH="$T/bin:$PATH" refuses "any other failure, without starting again" "the data dump failed" backup; [ "$(restarts)" = 0 ] || bad "it started again after another failure"
 mkdir "$T/scripts"; cp "$B"/business-* "$T/scripts/"
 printf '#!/usr/bin/env bash\npsql -X -q -h 127.0.0.1 -U postgres -d app -c "drop table if exists public.provider_offer_history_p20990101" 2>/dev/null\necho "ERROR: the restored copy does not match production" >&2; exit 1\n' > "$T/scripts/business-restore.sh"
-DROP_DAY="case \"\$1\" in 'all read') [ -e '$T/count' ] || sql 'drop table public.provider_offer_history_p20990101'; touch '$T/count' ;; esac"
+DROP_DAY="case \"\$1\" in 'writing') [ -e '$T/count' ] || sql 'drop table public.provider_offer_history_p20990101'; touch '$T/count' ;; esac"
 admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"; meanwhile "$DROP_DAY"
-PATH="$T/bin:$PATH" backup || bad "an old price day removed once everything is read"
-[ "$(restarts)" = 0 ] || bad "an old price day removed once everything is read (it started again)"; ok "an old price day removed once everything is read: the finished copy is kept"
+PATH="$T/bin:$PATH" backup || bad "an old price day removed while the file is written"
+[ "$(restarts)" = 0 ] || bad "an old price day removed while the file is written (it started again)"; ok "an old price day removed while the file is written: the finished copy is kept"
 rm -rf "$T/out"; admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"; meanwhile "$DROP_DAY"
 SCRIPTS="$T/scripts" PATH="$T/bin:$PATH" refuses "a copy that doesn't match after a removal: one new start, then reported" "does not match production" backup; [ "$(restarts)" = 1 ] || bad "expected one new start after a removal"
 admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"
