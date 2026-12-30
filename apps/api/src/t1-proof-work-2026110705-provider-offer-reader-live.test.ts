@@ -932,6 +932,14 @@ test(
       };
       await save(away, home, true);
       await save(unlisted, home, false);
+
+      // WORK-2026122842: once the event is over, its minute-old price is no longer a current one.
+      const finished = await client.from('events').update({ status: 'completed' }).eq('id', event.id);
+      assert.equal(finished.error, null);
+      const afterEnd = await repositories.referenceData.getEventBrowse(event.id);
+      assert.deepEqual(afterEnd?.offers, [], 'a finished event shows no current price');
+      assert.equal(browsed?.offersState?.status, 'fresh');
+      assert.equal(afterEnd?.offersState?.status, 'stale');
     } finally {
       // Picks stay, like every other live proof. Everything a capper could browse is removed.
       const cleanup = [
