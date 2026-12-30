@@ -554,7 +554,7 @@ test('live-offer search flow supports canonical entity selection and successful 
 
   await page.getByPlaceholder('Type a player, team, or matchup').fill('Jam');
   await expect(page.getByRole('button', { name: /Jamal Murray/i })).toBeVisible();
-  await expect(page.getByText('Nuggets · Jazz @ Nuggets · Apr 2, 11:00 PM')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Jamal Murray/i })).toContainText('Jazz @ Nuggets');
   await page.getByRole('button', { name: /Jamal Murray/i }).click();
 
   await expect(page.getByRole('button', { name: /PROP Player Prop/i }).first()).toBeVisible();
@@ -921,6 +921,38 @@ test('player-prop fallback keeps the selected matchup compact when live offers a
   await expect(page.locator('input[name="line"]')).toBeVisible();
 });
 
+test.describe('search results in Eastern time', () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test('show the start time once and never the date read as midnight', async ({ page }) => {
+    const matchup = {
+      ...nbaLookupMatchupsResponse.data[0]!,
+      eventDate: '2026-04-02',
+      startTime: '2026-04-02T23:30:00.000Z',
+    };
+    const label = 'Apr 2, 12:00 AM';
+    await page.route('**/api/reference-data/catalog', (route) => route.fulfill({ json: catalogResponse }));
+    await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill({ json: { data: [matchup] } }));
+    await page.route('**/api/reference-data/search?**', (route) => route.fulfill({ json: { data: [
+      { resultType: 'matchup', participantId: null, displayName: 'Knicks @ Celtics', contextLabel: label, teamId: null, teamName: null, matchup },
+      { resultType: 'team', participantId: 'team-celtics', displayName: 'Celtics', contextLabel: `vs Knicks · ${label}`, teamId: 'team-celtics', teamName: 'Celtics', matchup },
+      { resultType: 'player', participantId: 'player-tatum', displayName: 'Jayson Tatum', contextLabel: `Celtics · Knicks @ Celtics · ${label}`, teamId: 'team-celtics', teamName: 'Celtics', matchup },
+    ] } }));
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+    await page.getByRole('button', { name: 'Search' }).click();
+    await page.getByPlaceholder('Type a player, team, or matchup').fill('Celtics');
+
+    await expect(page.getByText(/^Knicks @ Celtics · 7:30\sPM/)).toHaveCount(3);
+    await expect(page.getByText('vs Knicks', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Jayson Tatum/ }).getByText('Celtics', { exact: true })).toBeVisible();
+    await expect(page.getByText(/12:00\sAM/)).toHaveCount(0);
+  });
+});
+
 test('units and conviction expose operator-safe bounded controls', async ({ page }) => {
   await page.route('**/api/reference-data/catalog', async (route) => {
     await route.fulfill({
@@ -1174,6 +1206,7 @@ test('total fallback keeps the selected matchup compact when live offers are mis
   await expect(page.locator('form').getByText('Market Family', { exact: true })).toHaveCount(1);
   await expect(page.getByText('Matchup locked from Browse Setup: Knicks @ Celtics')).toBeVisible();
   await expect(page.getByRole('button', { name: /Over.*Enter total/i })).toBeVisible();
+  await expect(page.getByTestId('participant-artwork').getByRole('heading')).toHaveText('Knicks @ Celtics');
   await expect(page.getByRole('button', { name: /Under.*Enter total/i })).toBeVisible();
   await expect(page.getByLabel('Matchup')).toHaveCount(0);
   await expect(page.getByLabel('Over / Under')).toHaveCount(0);
