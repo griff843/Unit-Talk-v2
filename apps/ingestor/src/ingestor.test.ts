@@ -1632,52 +1632,57 @@ test('runIngestorCycles repolls local in-progress events for finalized SGO resul
   );
 });
 
-test('runIngestorCycles skips finalized repoll for stale events outside the lookback window', async () => {
+/** One started NBA game without a final, `hoursAgo` old, polled `cycles` times with `minutesApart` between polls. */
+async function pollOldGame(hoursAgo: number, cycles: number, minutesApart: number, finalFrom = Infinity) {
   const repositories = createInMemoryIngestorRepositoryBundle();
-  const staleStartsAt = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
   await resolveSgoEntities(
     [
       createResolvedEvent({
-        startsAt: staleStartsAt,
-        status: {
-          started: true,
-          completed: false,
-          cancelled: false,
-          ended: false,
-          live: true,
-          delayed: false,
-          finalized: false,
-          oddsAvailable: true,
-        },
+        startsAt: new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString(),
+        status: { started: true, completed: false, cancelled: false, ended: false, live: true, delayed: false, finalized: false, oddsAvailable: true },
       }),
     ],
     repositories,
   );
-
-  const fetchUrls: string[] = [];
-  const cycles = await runIngestorCycles({
+  let clock = 0;
+  let asked = 0;
+  await runIngestorCycles({
     repositories,
     leagues: ['NBA'],
     apiKey: 'test-key',
-    resultsLookbackHours: 24,
+    maxCycles: cycles,
+    now: () => clock,
+    sleep: async () => { clock += minutesApart * 60_000; },
     logger: { warn() {}, info() {} },
     fetchImpl: async (input) => {
-      const url = String(input);
-      fetchUrls.push(url);
-      return new Response(JSON.stringify({ data: [] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
+      const byId = String(input).includes('eventIDs=evt-entity-1');
+      if (byId) asked += 1;
+      return Response.json({ data: byId && asked >= finalFrom ? [createCompletedSgoResultsEvent()] : [] });
     },
   });
-
   const event = await repositories.events.findByExternalId('evt-entity-1');
-  assert.equal(event?.status, 'in_progress');
-  assert.equal(cycles[0]?.finalizedRepolls.length, 0);
-  assert.equal(
-    fetchUrls.some((url) => url.includes('eventIDs=evt-entity-1')),
-    false,
-  );
+  const saved = await repositories.gradeResults.listByEvent(event!.id);
+  return { asked, status: event?.status, results: saved.length };
+}
+
+test('WORK-2026122722: a game without a final is still asked for after the results window, once an hour', async () => {
+  const recent = await pollOldGame(24, 7, 10);
+  assert.equal(recent.asked, 7, 'inside the window: on every poll');
+
+  const late = await pollOldGame(72, 7, 10);
+  assert.equal(late.asked, 2, 'after the window: at 0 and 60 minutes, not on every poll');
+  assert.equal(late.status, 'in_progress');
+  assert.equal(late.results, 0);
+
+  assert.equal((await pollOldGame(29 * 24, 1, 10)).asked, 1);
+  assert.equal((await pollOldGame(31 * 24, 7, 10)).asked, 0, 'older than 30 days: never');
+});
+
+test('WORK-2026122722: a late final is saved, and the game is not asked for again', async () => {
+  const late = await pollOldGame(10 * 24, 25, 10, 2);
+  assert.equal(late.status, 'completed');
+  assert.ok(late.results > 0, 'the late final has results to grade from');
+  assert.equal(late.asked, 2, 'four hours of polls: asked until it was final, then left alone');
 });
 
 test('runIngestorCycles records rate limit backoff telemetry in quota summary', async () => {
@@ -2337,6 +2342,45 @@ test('SGO ignores finalized=true for a list of games, so an unfinished one is dr
   assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a', 'moved']);
   // They were returned, so they are not missing.
   assert.equal(fetched.gap, null);
+});
+
+test('WORK-2026122708: a cancelled game asked for by id is stored as cancelled, with no result', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const cancelled = { status: { started: false, completed: false, ended: false, finalized: false, cancelled: true } };
+  const poll = (games: unknown[]) => ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-03-25T12:00:00.000Z', resultsOnly: true, providerEventIds: ['a', 'b'],
+    fetchImpl: scopedAnswer([{ games }]), logger: { warn: () => {}, info: () => {} } as never,
+  });
+  const upcoming = { status: { started: false, completed: false, ended: false, finalized: false } };
+  await poll([finishedGame('a', upcoming), finishedGame('b', upcoming), finishedGame('x', cancelled)]);
+  for (const id of ['a', 'b', 'x']) assert.equal(await repositories.events.findByExternalId(id), null, id);
+  await poll([finishedGame('a', cancelled), finishedGame('b', upcoming)]);
+  const stored = await repositories.events.findByExternalId('a');
+  assert.equal(stored?.status, 'cancelled');
+  assert.deepEqual(await repositories.gradeResults.listByEvent(stored!.id), []);
+  assert.equal(await repositories.events.findByExternalId('b'), null);
+});
+
+test('a postponed game asked for by id is stored as last seen postponed, with no result', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const old = await repositories.events.upsertByExternalId({
+    externalId: 'a', sportId: 'NBA', eventName: 'a', eventDate: '2026-03-24', status: 'scheduled', metadata: {},
+  });
+  // The in-memory store hands out its own rows, so the last sighting can be moved back.
+  old.updated_at = '2026-03-24T00:00:00.000Z';
+  const status = { started: false, completed: false, ended: false, finalized: false };
+  const poll = (delayed: boolean) => ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-03-27T12:00:00.000Z', resultsOnly: true, providerEventIds: ['a'],
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a', { status: { ...status, delayed } })] }]),
+    logger: { warn: () => {}, info: () => {} } as never,
+  });
+  await poll(false);
+  assert.equal((await repositories.events.findByExternalId('a'))?.updated_at, old.updated_at);
+  await poll(true);
+  const stored = await repositories.events.findByExternalId('a');
+  assert.equal(stored?.status, 'postponed');
+  assert.ok(Date.parse(stored!.updated_at) > Date.parse('2026-03-27'));
+  assert.deepEqual(await repositories.gradeResults.listByEvent(stored!.id), []);
 });
 
 test('prices are held to the games that were asked for as well', async () => {
