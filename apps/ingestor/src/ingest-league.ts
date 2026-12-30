@@ -51,6 +51,7 @@ import type {
   ProviderOfferReplayMarketCoverage,
 } from './provider-offer-replay.js';
 import { resolveAndInsertResults } from './results-resolver.js';
+import { hasOnePersonSides } from './sgo-leagues.js';
 import { withCatalogTeamIds, type SgoTeamIds } from './sgo-team-ids.js';
 import {
   createEmptyLineDrops,
@@ -212,6 +213,8 @@ export async function ingestLeague(
   }
 
   const snapshotAt = options.snapshotAt ?? new Date().toISOString();
+  // Results are only credited to teams, so a fight's result is settled by hand for now.
+  const skipResults = options.skipResults || hasOnePersonSides(league);
   const providerDbWritePolicy = options.providerDbWritePolicy ?? {
     statementTimeoutMs: 15_000,
     lockTimeoutMs: 5_000,
@@ -773,7 +776,7 @@ export async function ingestLeague(
     let fetchedResults: Awaited<
       ReturnType<typeof fetchSGOResultsWithTelemetry>
     >;
-    if (options.skipResults) {
+    if (skipResults) {
       fetchedResults = emptyResults;
     } else {
       const resultsPages = openCollector('results');
@@ -855,7 +858,7 @@ export async function ingestLeague(
       Parameters<typeof resolveSgoEntities>[2]
     >['teamCache'] = new Map();
 
-    const resolvedResults = options.skipResults
+    const resolvedResults = skipResults
       ? {
           processedEvents: 0,
           completedEvents: 0,
