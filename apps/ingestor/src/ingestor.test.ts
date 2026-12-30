@@ -43,6 +43,7 @@ import {
   type SGOMarketScore,
   type SGOResolvedEvent,
 } from './sgo-fetcher.js';
+import { buildSgoOddsRequestUrl, buildSgoResultsRequestUrl } from './sgo-request-contract.js';
 import { normalizeSGOPairedProp } from './sgo-normalizer.js';
 import {
   resolveAndInsertResults,
@@ -508,7 +509,7 @@ test('fetchAndPairSGOProps historical mode can target provider event IDs for bou
 
   const requestedUrl = capturedUrl as URL | null;
   assert.ok(requestedUrl);
-  assert.equal(requestedUrl.searchParams.get('eventID'), 'evt-close-1,evt-close-2');
+  assert.equal(requestedUrl.searchParams.get('eventIDs'), 'evt-close-1,evt-close-2');
   assert.equal(requestedUrl.searchParams.get('finalized'), 'true');
   assert.equal(requestedUrl.searchParams.get('includeOpenCloseOdds'), 'true');
   assert.equal(requestedUrl.searchParams.get('startsAfter'), '2026-04-22T04:00:00.000Z');
@@ -1605,7 +1606,7 @@ test('runIngestorCycles repolls local in-progress events for finalized SGO resul
         });
       }
 
-      if (url.includes('eventID=evt-entity-1')) {
+      if (url.includes('eventIDs=evt-entity-1')) {
         return new Response(
           JSON.stringify({ data: [createCompletedSgoResultsEvent()] }),
           {
@@ -1626,7 +1627,7 @@ test('runIngestorCycles repolls local in-progress events for finalized SGO resul
   assert.equal(event?.status, 'completed');
   assert.equal(cycles[0]?.finalizedRepolls.length, 1);
   assert.equal(
-    fetchUrls.some((url) => url.includes('eventID=evt-entity-1')),
+    fetchUrls.some((url) => url.includes('eventIDs=evt-entity-1')),
     true,
   );
 });
@@ -1674,7 +1675,7 @@ test('runIngestorCycles skips finalized repoll for stale events outside the look
   assert.equal(event?.status, 'in_progress');
   assert.equal(cycles[0]?.finalizedRepolls.length, 0);
   assert.equal(
-    fetchUrls.some((url) => url.includes('eventID=evt-entity-1')),
+    fetchUrls.some((url) => url.includes('eventIDs=evt-entity-1')),
     false,
   );
 });
@@ -2151,7 +2152,7 @@ test('fetchSGOResults can target provider event IDs for bounded repair', async (
 
   const url = new URL(capturedUrl);
   assert.equal(
-    url.searchParams.get('eventID'),
+    url.searchParams.get('eventIDs'),
     'evt-finalized-1,evt-finalized-2',
   );
   assert.equal(url.searchParams.get('finalized'), 'true');
@@ -2177,7 +2178,7 @@ test('fetchSGOResultsWithTelemetry uses the same finalized request contract as f
   });
 
   const url = new URL(capturedUrl);
-  assert.equal(url.searchParams.get('eventID'), 'evt-finalized-1,evt-finalized-2');
+  assert.equal(url.searchParams.get('eventIDs'), 'evt-finalized-1,evt-finalized-2');
   assert.equal(url.searchParams.get('finalized'), 'true');
   assert.equal(url.searchParams.get('startsAfter'), '2026-04-22T04:00:00.000Z');
   assert.equal(url.searchParams.get('startsBefore'), '2026-04-23T04:00:00.000Z');
@@ -2248,38 +2249,169 @@ test('fetchSGOResults follows nextCursor pagination and merges events from all p
   );
 });
 
-test('fetchSGOResults treats a 404 page as end-of-results instead of failing', async () => {
-  let fetchCount = 0;
+// WORK-2026122707: SGO's reference pages, read 2026-12-27. `eventIDs` is the list parameter,
+// explicit ids override every other filter, a successful page with no games ends paging, and
+// 404 only means that the requested resource doesn't exist.
+function scopedAnswer(
+  pages: Array<{ games?: unknown[]; nextCursor?: string; status?: number }>,
+  requests: URL[] = [],
+): typeof fetch {
+  return (async (input: string | URL | Request) => {
+    requests.push(new URL(String(input)));
+    const page = pages[Math.min(requests.length, pages.length) - 1]!;
+    return new Response(
+      JSON.stringify({ success: true, data: page.games ?? [], ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) }),
+      { status: page.status ?? 200, headers: { 'content-type': 'application/json' } },
+    );
+  }) as typeof fetch;
+}
 
-  const results = await fetchSGOResults({
-    apiKey: 'test-key',
-    league: 'NBA',
-    snapshotAt: '2026-03-25T12:00:00.000Z',
-    fetchImpl: async () => {
-      fetchCount += 1;
-      if (fetchCount === 1) {
-        return new Response(
-          JSON.stringify({
-            data: [createCompletedSgoResultsEvent()],
-            nextCursor: 'page-2',
-          }),
-          {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          },
-        );
-      }
-
-      return new Response('not found', {
-        status: 404,
-        statusText: 'Not Found',
-      });
+function finishedGame(eventID: string, change: { leagueID?: string; status?: Record<string, unknown>; aliases?: string[] } = {}) {
+  const game = createCompletedSgoResultsEvent() as Record<string, unknown>;
+  return {
+    ...game,
+    eventID,
+    leagueID: change.leagueID ?? 'NBA',
+    status: {
+      started: true, completed: true, ended: true, finalized: true, cancelled: false, live: false, delayed: false,
+      startsAt: '2026-03-25T00:00:00.000Z', ...change.status,
     },
+    ...(change.aliases ? { aliases: change.aliases } : {}),
+  };
+}
+
+const scopedResults = (ids: string[], fetchImpl: typeof fetch) =>
+  fetchSGOResultsWithTelemetry({
+    apiKey: 'test-key', league: 'NBA', snapshotAt: '2026-03-25T12:00:00.000Z', providerEventIds: ids, fetchImpl,
   });
 
-  assert.equal(fetchCount, 2);
-  assert.equal(results.length, 1);
-  assert.equal(results[0]?.providerEventId, 'evt-entity-1');
+test('a list of games is asked for with eventIDs, for one, two and five ids, in both requests', () => {
+  for (const ids of [['a'], ['a', 'b'], ['a', 'b', 'c', 'd', 'e']]) {
+    const request = { apiKey: 'k', league: 'NBA', snapshotAt: '2026-03-25T12:00:00.000Z', providerEventIds: ids };
+    for (const url of [buildSgoOddsRequestUrl(request), buildSgoResultsRequestUrl(request)]) {
+      assert.equal(url.searchParams.get('eventIDs'), ids.join(','));
+      assert.equal(url.searchParams.has('eventID'), false);
+    }
+  }
+});
+
+test('a whole answer to a list of games has no gap', async () => {
+  const fetched = await scopedResults(['a', 'b'], scopedAnswer([{ games: [finishedGame('b'), finishedGame('a')] }]));
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['b', 'a']);
+  assert.equal(fetched.gap, null);
+});
+
+test('a game SGO left out of a list is named, and the others are still used', async () => {
+  const fetched = await scopedResults(['a', 'b', 'c'], scopedAnswer([{ games: [finishedGame('a')] }]));
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a']);
+  assert.deepEqual(fetched.gap, { stoppedEarly: null, missingEventIds: ['b', 'c'], unexpectedEventIds: [] });
+});
+
+test('an empty answer to a list of games is not read as every game having no result', async () => {
+  const fetched = await scopedResults(['a', 'b'], scopedAnswer([{}]));
+  assert.deepEqual(fetched.results, []);
+  assert.deepEqual(fetched.gap?.missingEventIds, ['a', 'b']);
+});
+
+test('a game that was not asked for is never graded: another game, another league, or a renamed one', async () => {
+  const fetched = await scopedResults(
+    ['a', 'b', 'old'],
+    scopedAnswer([{ games: [finishedGame('a'), finishedGame('x'), finishedGame('b', { leagueID: 'NHL' }), finishedGame('new', { aliases: ['old'] })] }]),
+  );
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a']);
+  assert.deepEqual(fetched.gap?.unexpectedEventIds, ['x', 'b', 'new']);
+  assert.deepEqual(fetched.gap?.missingEventIds, ['old']);
+});
+
+test('SGO ignores finalized=true for a list of games, so an unfinished one is dropped here', async () => {
+  const fetched = await scopedResults(
+    ['a', 'live', 'ended', 'moved'],
+    scopedAnswer([{ games: [
+      finishedGame('a'),
+      finishedGame('live', { status: { finalized: false, ended: false, completed: false, live: true } }),
+      finishedGame('ended', { status: { finalized: false } }),
+      // Finished, but its start is now outside the window the request named.
+      finishedGame('moved', { status: { startsAt: '2026-03-20T00:00:00.000Z' } }),
+    ] }]),
+  );
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a', 'moved']);
+  // They were returned, so they are not missing.
+  assert.equal(fetched.gap, null);
+});
+
+test('prices are held to the games that were asked for as well', async () => {
+  const request = { apiKey: 'k', league: 'NBA', snapshotAt: '2026-03-24T20:00:00.000Z', providerEventIds: ['a', 'b'] };
+  const upcoming = { status: { started: false, completed: false, ended: false, finalized: false } };
+  const fetched = await fetchAndPairSGOProps({
+    ...request, fetchImpl: scopedAnswer([{ games: [finishedGame('a', upcoming), finishedGame('x', upcoming)] }]),
+  });
+  assert.deepEqual(fetched.events.map((e) => e.providerEventId), ['a']);
+  assert.deepEqual(fetched.gap, { stoppedEarly: null, missingEventIds: ['b'], unexpectedEventIds: ['x'] });
+});
+
+test('a backfill by id takes no prices from a game that is not final', async () => {
+  const fetched = await fetchAndPairSGOProps({
+    apiKey: 'k', league: 'NBA', snapshotAt: '2026-03-26T00:00:00.000Z', startsAfter: '2026-03-25T00:00:00.000Z', historical: true, providerEventIds: ['a', 'b'],
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a'), finishedGame('b', { status: { finalized: false } })] }]),
+  });
+  assert.deepEqual(fetched.events.map((e) => e.providerEventId), ['a']);
+});
+
+test('a backfill by id saves a game under its own day only', async () => {
+  const day = (startsAfter: string, startsBefore: string) =>
+    fetchAndPairSGOProps({
+      apiKey: 'k', league: 'NBA', snapshotAt: startsBefore, startsAfter, startsBefore, historical: true,
+      providerEventIds: ['a'], fetchImpl: scopedAnswer([{ games: [finishedGame('a')] }]),
+    });
+  assert.equal((await day('2026-03-25T00:00:00.000Z', '2026-03-26T00:00:00.000Z')).events.length, 1);
+  assert.equal((await day('2026-03-26T00:00:00.000Z', '2026-03-27T00:00:00.000Z')).events.length, 0);
+});
+
+test('a successful page with no games ends paging, also when it still carries a cursor', async () => {
+  const requests: URL[] = [];
+  const fetched = await fetchSGOResultsWithTelemetry({
+    apiKey: 'test-key', league: 'NBA', snapshotAt: '2026-03-25T12:00:00.000Z',
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a')], nextCursor: 'page-2' }, { nextCursor: 'page-3' }], requests),
+  });
+  assert.equal(requests.length, 2);
+  assert.equal(fetched.results.length, 1);
+  assert.equal(fetched.gap, null);
+});
+
+test('404 on the first page is an error, not "no games", for results and for prices', async () => {
+  const request = { apiKey: 'test-key', league: 'NBA', snapshotAt: '2026-03-25T12:00:00.000Z' };
+  await assert.rejects(fetchSGOResults({ ...request, fetchImpl: scopedAnswer([{ status: 404 }]) }), /results fetch failed: 404/);
+  await assert.rejects(fetchSGOResults({ ...request, providerEventIds: ['a'], fetchImpl: scopedAnswer([{ status: 404 }]) }), /404/);
+  await assert.rejects(fetchAndPairSGOProps({ ...request, fetchImpl: scopedAnswer([{ status: 404 }]) }), /odds fetch failed: 404/);
+});
+
+test('404 on a later page keeps the games already read but reports the fetch as cut short', async () => {
+  const requests: URL[] = [];
+  const fetched = await scopedResults(
+    ['a', 'b'],
+    scopedAnswer([{ games: [finishedGame('a')], nextCursor: 'page-2' }, { status: 404 }], requests),
+  );
+  assert.equal(requests[1]?.searchParams.get('cursor'), 'page-2');
+  assert.equal(requests[1]?.searchParams.get('eventIDs'), 'a,b');
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a']);
+  assert.deepEqual(fetched.gap, { stoppedEarly: 'not_found', missingEventIds: ['b'], unexpectedEventIds: [] });
+});
+
+test('a game missing from a list is written to the run record and the log', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const details: unknown[] = [];
+  const completeRun = repositories.runs.completeRun.bind(repositories.runs);
+  repositories.runs.completeRun = async (input) => { details.push(input.details); return completeRun(input); };
+  const warnings: string[] = [];
+  await ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-03-25T12:00:00.000Z', resultsOnly: true, providerEventIds: ['a', 'b'],
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a')] }]),
+    logger: { warn: (m?: unknown) => warnings.push(String(m)), info: () => {} } as never,
+  });
+  assert.deepEqual((details[0] as { fetchGaps?: unknown }).fetchGaps, [
+    { fetch: 'results', stoppedEarly: null, missingEventIds: ['b'], unexpectedEventIds: [] },
+  ]);
+  assert.ok(warnings.some((w) => w.includes('results answer is not complete') && w.includes('"b"')), warnings.join('|'));
 });
 
 test('fetchSGOResults extracts scored markets from explicit SGO odd and participant fields', async () => {
