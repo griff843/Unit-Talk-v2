@@ -20,7 +20,7 @@ test('recognition permits only the exact governed path, never a marker or lookal
   for (const file of [
     `/${GOVERNED}`,
     `../${GOVERNED}`,
-    GOVERNED.replace('20261222090000', '20261222090001'),
+    GOVERNED.replace('20261230060000', '20261230060001'),
     '-- NO-PRECONDITION-REQUIRED: check swap',
     '',
   ])

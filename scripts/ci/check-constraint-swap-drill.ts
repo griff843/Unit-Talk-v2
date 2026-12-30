@@ -30,9 +30,9 @@ const BEFORE = [
 
 /** Exact repository paths only. Each entry states the one change it may make. */
 export const CHECK_SWAP_MIGRATIONS = {
-  'supabase/migrations/20261222090000_work_2026122292_allow_suppress_override.sql':
+  'supabase/migrations/20261230060000_work_2026122292_allow_suppress_override.sql':
     {
-      down: 'db/migrations-rollback/20261222090000_work_2026122292_allow_suppress_override.down.sql',
+      down: 'db/migrations-rollback/20261230060000_work_2026122292_allow_suppress_override.down.sql',
       added: 'suppress',
     },
 } as const;

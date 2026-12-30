@@ -469,7 +469,7 @@ jobs:
                 fi
                 continue
                 ;;
-              supabase/migrations/20261222090000_work_2026122292_allow_suppress_override.sql)
+              supabase/migrations/20261230060000_work_2026122292_allow_suppress_override.sql)
                 SWAP_DB="check_swap_drill_${GITHUB_RUN_ID}_${DRILLED}"
                 if ! PGPASSWORD=postgres createdb -h localhost -U postgres -T postgres "$SWAP_DB"; then
                   FAIL=1

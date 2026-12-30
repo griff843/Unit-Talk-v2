@@ -12,7 +12,6 @@ import {
   type ClosingHistoryRow,
 } from './closing-price.js';
 import crypto from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadEnvironment } from '@unit-talk/config';
 import { InvalidTransitionError, InvalidPickStateError } from './lifecycle.js';
