@@ -88,6 +88,13 @@ restore "$T/good.sql.gz" || bad "restore into a separate empty database"; ok "re
 grep -q 'business_backup_reader.*password' "$T/good.sql" && bad "no password in the file"; ok "no password in the file"
 grep -q '^grant drill_member to authenticator with' "$T/good.sql" || bad "role memberships are saved"; ok "role memberships are saved"
 
+# A copy of old prices that is being loaded while the backup runs.
+admin -c 'create table warehouse_load.proof_drill as select g from generate_series(1, 5) g'
+backup || bad "backup while old prices are being loaded"
+gzip -dc "$T/out/business.sql.gz" > "$T/loading.sql"; grep -q '^COPY warehouse_load' "$T/loading.sql" && bad "no rows of a price copy are saved"; ok "no rows of a price copy are saved"
+rm -rf "$T/out"; admin -c 'drop table warehouse_load.proof_drill'
+[ "$(DB=copy admin -c "select has_schema_privilege('warehouse_retention_recovery', 'warehouse_load', 'usage')")" = t ] || bad "the price copies' schema is restored with its permissions"; ok "the price copies' schema is restored with its permissions"
+
 # --- It refuses ----------------------------------------------------------------------------------
 refuses "a target that already has tables" "already has tables" restore "$T/good.sql.gz"
 RESTORE_TARGET_URL='postgresql://postgres.zfzdnfwdarxucxtaojxm@127.0.0.1/copy' refuses "the production project" "refusing to restore into production" restore "$T/good.sql.gz"

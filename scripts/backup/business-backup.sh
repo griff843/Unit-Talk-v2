@@ -53,8 +53,8 @@ done
 # --- Dump --------------------------------------------------------------------------------------
 DUMP=(pg_dump --dbname "$BACKUP_SOURCE_URL" --snapshot "$SNAPSHOT" --no-owner)
 for s in "${BUSINESS_SCHEMAS[@]}"; do DUMP+=(--schema "$s"); done
-# Every skipped table is named exactly, so a pattern can never catch a business table.
-SKIP=()
+# Every skipped table in public is named exactly, so a pattern can never catch a business table.
+SKIP=(--exclude-table-data "$SCRATCH_SCHEMA.*")
 PUBLIC_TABLES=$(ask "select relname from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p');")
 while IFS= read -r t; do
   [[ $t =~ $SKIPPED_ROWS ]] && SKIP+=(--exclude-table-data "public.$t")
