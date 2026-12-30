@@ -91,9 +91,10 @@ grep -q '^grant drill_member to authenticator with' "$T/good.sql" || bad "role m
 altered() { sed "$1" "$T/good.sql" | gzip -1 > "$T/altered.sql.gz"; ! cmp -s <(gzip -dc "$T/altered.sql.gz") "$T/good.sql" || bad "the '$1' alteration changed nothing"; restore "$T/altered.sql.gz" --throwaway; }
 
 # --- Old prices are being checked, put back or removed while it runs --------------------------------
-# A stand-in for pg_dump runs $T/meanwhile just before the structure dump and just before the data dump.
+# Stand-ins run $T/meanwhile just before the structure dump, just before the data dump, and once everything is read.
 mkdir "$T/bin"
-printf '#!/usr/bin/env bash\ncase "$*" in *"section pre-data"*|*"section data"*) bash "%s/meanwhile" "$*" ;; esac\nexec %s "$@"\n' "$T" "$(command -v pg_dump)" > "$T/bin/pg_dump"; chmod +x "$T/bin/pg_dump"
+printf '#!/usr/bin/env bash\ncase "$*" in *"section pre-data"*|*"section data"*) bash "%s/meanwhile" "$*" ;; esac\nexec %s "$@"\n' "$T" "$(command -v pg_dump)" > "$T/bin/pg_dump"
+printf '#!/usr/bin/env bash\n[ "$*" != -6 ] || bash "%s/meanwhile" "all read"\nexec %s "$@"\n' "$T" "$(command -v gzip)" > "$T/bin/gzip"; chmod +x "$T/bin/"*
 meanwhile() { rm -f "$T/count"; { echo "sql() { psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d app -c \"\$1\"; }"; echo "$1"; } > "$T/meanwhile"; }
 restarts() { grep -c 'a table was removed while the backup ran' "$T/log" || true; }
 COPY=proof_0123456789abcdef0123456789abcdef_0123456789abcdef
@@ -101,6 +102,9 @@ new_day() { echo "create table public.provider_offer_history_p$1 partition of pu
 
 [ "$(DB=copy admin -c "select has_schema_privilege('warehouse_retention_recovery', 'warehouse_load', 'usage')")" = t ] || bad "the price copies' schema is restored with its permissions"; ok "the price copies' schema is restored with its permissions"
 refuses "a lost permission on the price copies' schema" "schema.*warehouse_load" altered '/^GRANT USAGE ON SCHEMA warehouse_load TO warehouse_retention_recovery;/d'
+refuses "a role that may pass on its access to the price copies' schema" "schema.*warehouse_load" altered '/^GRANT USAGE ON SCHEMA warehouse_load TO warehouse_retention_recovery;/s/;/ with grant option;/'
+refuses "a role that may pass on a function" "function" altered '0,/^GRANT ALL ON FUNCTION .* TO service_role;/{/^GRANT ALL ON FUNCTION .* TO service_role;/s/;/ with grant option;/}'
+refuses "default grants that may be passed on" "default grants" altered '0,/^ALTER DEFAULT PRIVILEGES .* TO service_role;/{/^ALTER DEFAULT PRIVILEGES .* TO service_role;/s/;/ with grant option;/}'
 admin -c 'alter table public.member_tiers set schema warehouse_load'; refuses "a business table moved in with the price copies" "would not be saved: .*member_tiers" backup; admin -c 'alter table warehouse_load.member_tiers set schema public'
 for part in pre-data data; do
   admin -c "create table warehouse_load.$COPY (g bigint primary key)" -c "insert into warehouse_load.$COPY values (1)"
@@ -123,7 +127,13 @@ admin -c 'drop table public.provider_offer_history_p20990101'
 meanwhile 'case "$1" in *"section data"*) kill $PPID ;; esac'
 PATH="$T/bin:$PATH" refuses "any other failure, without starting again" "the data dump failed" backup; [ "$(restarts)" = 0 ] || bad "it started again after another failure"
 mkdir "$T/scripts"; cp "$B"/business-* "$T/scripts/"
-printf '#!/usr/bin/env bash\npsql -X -q -h 127.0.0.1 -U postgres -d app -c "drop table public.provider_offer_history_p20990101"\necho "ERROR: the restored copy does not match production" >&2; exit 1\n' > "$T/scripts/business-restore.sh"
+printf '#!/usr/bin/env bash\npsql -X -q -h 127.0.0.1 -U postgres -d app -c "drop table if exists public.provider_offer_history_p20990101" 2>/dev/null\necho "ERROR: the restored copy does not match production" >&2; exit 1\n' > "$T/scripts/business-restore.sh"
+DROP_DAY="case \"\$1\" in 'all read') [ -e '$T/count' ] || sql 'drop table public.provider_offer_history_p20990101'; touch '$T/count' ;; esac"
+admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"; meanwhile "$DROP_DAY"
+PATH="$T/bin:$PATH" backup || bad "an old price day removed once everything is read"
+[ "$(restarts)" = 0 ] || bad "an old price day removed once everything is read (it started again)"; ok "an old price day removed once everything is read: the finished copy is kept"
+rm -rf "$T/out"; admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"; meanwhile "$DROP_DAY"
+SCRIPTS="$T/scripts" PATH="$T/bin:$PATH" refuses "a copy that doesn't match after a removal: one new start, then reported" "does not match production" backup; [ "$(restarts)" = 1 ] || bad "expected one new start after a removal"
 admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"
 SCRIPTS="$T/scripts" refuses "a copy that doesn't match, without starting again even if a table is removed then" "does not match production" backup; [ "$(restarts)" = 0 ] || bad "it started again after a mismatch"
 rm -rf "$T/out"

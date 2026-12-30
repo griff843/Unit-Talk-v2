@@ -38,14 +38,14 @@ with every_s as (select oid, nspname from pg_namespace where nspname = any(strin
     from pg_policy p join pg_class c on c.oid = p.polrelid join s on s.oid = c.relnamespace
   union all
   select 'function', f.oid::regprocedure::text, pg_get_functiondef(f.oid) || ' grants=' || coalesce(
-         (select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)
+         (select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type || ':' || a.is_grantable, ' ' order by g.rolname, a.privilege_type)
           from aclexplode(coalesce(f.proacl, acldefault('f', f.proowner))) a left join pg_roles g on g.oid = a.grantee), '')
     from pg_proc f join every_s s on s.oid = f.pronamespace where f.prokind in ('f', 'p')
   union all
   select 'type', t.oid::regtype::text, t.typtype::text || ' ' || coalesce((select string_agg(e.enumlabel, ',' order by e.enumsortorder) from pg_enum e where e.enumtypid = t.oid), '')
     from pg_type t join every_s s on s.oid = t.typnamespace where t.typtype in ('e', 'd')
   union all
-  select 'schema', s.nspname, coalesce((select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)
+  select 'schema', s.nspname, coalesce((select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type || ':' || a.is_grantable, ' ' order by g.rolname, a.privilege_type)
          from pg_namespace n, aclexplode(n.nspacl) a left join pg_roles g on g.oid = a.grantee where n.oid = s.oid and g.rolname is distinct from 'pg_database_owner'), '') from every_s s
   union all
   -- Login is left out: a restored role can't log in until someone sets a password.
@@ -56,7 +56,7 @@ with every_s as (select oid, nspname from pg_namespace where nspname = any(strin
     from pg_auth_members a join pg_roles g on g.oid = a.roleid join pg_roles m on m.oid = a.member
     where (g.rolname !~ :'platform_roles' and m.rolname <> 'postgres') or m.rolname !~ :'platform_roles'
   union all
-  select 'default grants', s.nspname || ' ' || d.defaclobjtype::text, (select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)
+  select 'default grants', s.nspname || ' ' || d.defaclobjtype::text, (select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type || ':' || a.is_grantable, ' ' order by g.rolname, a.privilege_type)
          from aclexplode(d.defaclacl) a left join pg_roles g on g.oid = a.grantee)
     from pg_default_acl d join every_s s on s.oid = d.defaclnamespace where d.defaclrole = (select oid from pg_roles where rolname = 'postgres')
   union all

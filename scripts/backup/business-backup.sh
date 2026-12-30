@@ -141,11 +141,14 @@ TABLES=$(ask "$TABLES_SQL")
 } | gzip -6 > "$W/unproven.sql.gz"
 echo "commit;" >&"${HOLD[1]}"; kill "$HOLDER" 2>/dev/null || true; HOLDER=
 
-# From here on nothing starts the backup again: a copy that doesn't match is always reported.
-if table_removed; then exit "$RESTART"; fi
+# A table removed while the structure was being read can leave a wrong line in it, which the restore check finds.
+# Only then is a mismatch a reason to start again. A removal from here on is not.
+REMOVED=; if table_removed; then REMOVED=yes; fi
 rm -f "$W/tables"
 
 # --- Prove it restores -------------------------------------------------------------------------
-"$HERE/business-restore.sh" "$W/unproven.sql.gz" --throwaway
+status=0; "$HERE/business-restore.sh" "$W/unproven.sql.gz" --throwaway || status=$?
+[ "$status" = 0 ] || [ -z "$REMOVED" ] || exit "$RESTART"
+[ "$status" = 0 ] || exit "$status"
 mv "$W/unproven.sql.gz" "$OUT/business.sql.gz"
 echo "Backup written and proved: $(wc -c < "$OUT/business.sql.gz") bytes, $(wc -l <<<"$TABLES") tables."
