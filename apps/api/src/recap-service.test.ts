@@ -1021,6 +1021,31 @@ test('send once: HTTP 429 is retried and the retry posts once', async (t) => {
   assert.equal(f.posts.length, 1);
 });
 
+test('send once: a refusal before a lost reply does not make the row safe to send again', async (t) => {
+  const f = await sendOnceFixture(t);
+  await postRecapSummary('daily', f.repositories, {
+    ...f.options,
+    fetchImpl: async () => new Response('rate limited', { status: 429 }),
+  });
+  let accepted = 0;
+  const lost = await postRecapSummary('daily', f.repositories, {
+    ...f.options,
+    fetchImpl: async () => {
+      accepted++;
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+    },
+  });
+  assert.equal(lost.ok === false && lost.reason, 'recap send in doubt');
+
+  // Someone releases the claim by hand and leaves the rest of the row alone.
+  const [row] = await recapRows(f.repositories, f.pickId);
+  Object.assign(row!, { status: 'pending', claimed_at: null, claimed_by: null });
+
+  const retry = await postRecapSummary('daily', f.repositories, f.options);
+  assert.equal(retry.ok === false && retry.reason, 'recap send in doubt');
+  assert.equal(accepted + f.posts.length, 1);
+});
+
 test('send once: a repository without the claim refuses to send', async (t) => {
   const f = await sendOnceFixture(t);
   // An older repository without the method: shadow the class method on this instance.

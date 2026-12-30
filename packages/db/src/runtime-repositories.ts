@@ -1120,6 +1120,7 @@ export class InMemoryOutboxRepository implements OutboxRepository {
 
     const now = new Date().toISOString();
     existing.status = 'processing';
+    existing.last_error = null;
     existing.claimed_at = now;
     existing.claimed_by = claimedBy;
     existing.updated_at = now;
@@ -4559,6 +4560,7 @@ export class DatabaseOutboxRepository implements OutboxRepository {
       .from('distribution_outbox')
       .update({
         status: 'processing',
+        last_error: null,
         claimed_at: new Date().toISOString(),
         claimed_by: claimedBy,
       })

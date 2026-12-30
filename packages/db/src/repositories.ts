@@ -341,6 +341,7 @@ export interface OutboxRepository {
    * Claim one known row for a single send: pending -> processing, only if it is
    * still unclaimed at the attempt the caller checked. A sweep or retry can
    * make the row pending again, so compare the attempt in the same write.
+   * The write also clears `last_error`: it describes the attempt before this one.
    */
   claimForSend?(
     outboxId: string,

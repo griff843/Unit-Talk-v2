@@ -291,7 +291,9 @@ test(
     assert.equal(failed.last_error, 'recap post rejected: HTTP 429');
     assert.equal(failed.claimed_by, null);
     assert.equal(await repositories.outbox.claimForSend!(rejected.outboxId, 'delayed-reader', 0), null);
-    assert.ok(await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service', failed.attempt_count));
+    const reclaimedAfterRefusal = await repositories.outbox.claimForSend!(rejected.outboxId, 'recap-service', failed.attempt_count);
+    assert.ok(reclaimedAfterRefusal);
+    assert.equal(reclaimedAfterRefusal.last_error, null, 'an old refusal says nothing about the new attempt');
 
     // A sent row is finished.
     const sent = await createPickAndEnqueue(`sent-${RUN_ID}`, target);
