@@ -24,12 +24,16 @@ const HOST = 'https://api.balldontlie.io';
 /** The trial allows five requests a minute. */
 const PAUSE_MS = 12_500;
 type Row = Record<string, unknown>;
-type TrialLeague = 'nba' | 'nfl';
+type TrialLeague = 'nba' | 'nfl' | 'nhl';
 
 export const TRIAL_RULES: Record<TrialLeague, TrialRules & { regularMinutes: number }> = {
   nba: { cutoffMinutes: 30, recentGames: 5, minAppearances: 4, maxReadingAgeMinutes: 60, regularMinutes: 15 },
   nfl: { cutoffMinutes: 60, recentGames: 4, minAppearances: 3, maxReadingAgeMinutes: 60, regularMinutes: 0 },
+  // A fourth-line skater plays about eight minutes.
+  nhl: { cutoffMinutes: 30, recentGames: 5, minAppearances: 4, maxReadingAgeMinutes: 60, regularMinutes: 8 },
 };
+/** Where each league lists who played. */
+const PLAYED_PATH: Record<TrialLeague, string> = { nba: 'stats', nfl: 'stats', nhl: 'box_scores' };
 /** Set before any data was seen. Change it only with a written reason. */
 export const PASS_MARK = { minMissed: 30, minListedOutShare: 0.9, maxFalseOutShare: 0.02, minMedianLeadMinutes: 60 };
 
@@ -48,17 +52,20 @@ const idOf = (value: unknown) => (typeof value === 'object' && value !== null ? 
 const minutes = (value: unknown) => Number.parseInt(String(value ?? '').split(':')[0] || '0', 10) || 0;
 
 export function readTrialGame(row: Row): TrialGame | null {
-  const startsAt = [row['datetime'], row['date']].find((value) => typeof value === 'string' && value.includes('T'));
-  const teamIds = [idOf(row['home_team']), idOf(row['visitor_team'])].filter((id): id is number => typeof id === 'number');
+  const startsAt = [row['datetime'], row['start_time_utc'], row['date']].find((value) => typeof value === 'string' && value.includes('T'));
+  const teamIds = [idOf(row['home_team']), idOf(row['visitor_team'] ?? row['away_team'])].filter((id): id is number => typeof id === 'number');
   return typeof row['id'] === 'number' && typeof startsAt === 'string' && teamIds.length === 2 ? { id: row['id'], startsAt, teamIds } : null;
 }
 
 export function readTrialAppearance(league: TrialLeague, row: Row): TrialAppearance | null {
   const [gameId, teamId, playerId] = [idOf(row['game']), idOf(row['team']), idOf(row['player'])];
   if (typeof gameId !== 'number' || typeof teamId !== 'number' || typeof playerId !== 'number') return null;
-  // The NBA lists players who never came on, with no minutes. The NFL lists only players with a statistic.
-  const played = league === 'nfl' ? 1 : minutes(row['min']) || (/[1-9]/.test(String(row['min'] ?? '')) ? 1 : 0);
-  return played > 0 ? { gameId, teamId, playerId, regular: played >= TRIAL_RULES[league].regularMinutes } : null;
+  // The NBA and NHL can list players who never came on, with no minutes. The NFL lists only players with a statistic.
+  const clock = league === 'nhl' ? row['time_on_ice'] : row['min'];
+  const played = league === 'nfl' ? 1 : minutes(clock) || (/[1-9]/.test(String(clock ?? '')) ? 1 : 0);
+  if (played === 0) return null;
+  const goalie = league === 'nhl' && (row['position'] ?? (row['player'] as Row)['position_code']) === 'G';
+  return { gameId, teamId, playerId, regular: played >= TRIAL_RULES[league].regularMinutes, ...(goalie ? { goalie } : {}) };
 }
 
 const folder = (league: string) => join('out', 'injury-source-trial', league);
@@ -104,7 +111,7 @@ async function fetchDays(league: TrialLeague, from: string, to: string) {
     if (!existsSync(file('games'))) save(file('games'), await getAll(`${path}/games`, [['dates[]', date], ['per_page', '100']]));
     const games = (JSON.parse(readFileSync(file('games'), 'utf8')) as Row[]).map(readTrialGame).filter((game) => game !== null);
     if (games.length && !existsSync(file('stats'))) {
-      save(file('stats'), await getAll(`${path}/stats`, [...games.map((game) => ['game_ids[]', String(game.id)]), ['per_page', '100']]));
+      save(file('stats'), await getAll(`${path}/${PLAYED_PATH[league]}`, [...games.map((game) => ['game_ids[]', String(game.id)]), ['per_page', '100']]));
     }
     if (!existsSync(file('snapshots'))) save(file('snapshots'), await getAll(`${path}/injury_snapshots`, [['date', date]], join(folder(league), `progress-${date}.json`)));
     console.log(`${date}: ${games.length} games saved`);
@@ -134,7 +141,7 @@ function measure(league: TrialLeague, from: string) {
 
 async function main([command, league, from, to]: string[]) {
   const day = /^\d{4}-\d{2}-\d{2}$/;
-  if (league !== 'nba' && league !== 'nfl') throw new Error('Name a league: nba or nfl');
+  if (league !== 'nba' && league !== 'nfl' && league !== 'nhl') throw new Error('Name a league: nba, nfl or nhl');
   mkdirSync(folder(league), { recursive: true });
   if (command === 'fetch' && day.test(from ?? '') && day.test(to ?? '')) await fetchDays(league, from!, to!);
   else if (command === 'poll') await poll(league);

@@ -19,6 +19,8 @@ export interface TrialAppearance {
   playerId: number;
   /** Played enough to count towards being a regular. */
   regular: boolean;
+  /** A hockey goalie. Two share the net, so sitting out is usually the coach's choice, not an injury. */
+  goalie?: boolean;
 }
 export interface TrialRules {
   /** The status that counts is the last one this long before the start. */
@@ -46,6 +48,9 @@ export interface TrialResult {
   /** To check by hand. */
   notListed: Array<{ gameId: number; playerId: number; status: string }>;
   falseOut: Array<{ gameId: number; playerId: number }>;
+  /** Regular goalies who did not play. Kept out of every number above except the false alarms. */
+  goaliesMissed: number;
+  goaliesMissedListedOut: number;
 }
 
 export function measureInjurySource(
@@ -58,8 +63,9 @@ export function measureInjurySource(
   const result: TrialResult = {
     games: 0, gamesWithoutReading: 0, missed: 0, missedListedOut: 0, leadMinutes: [], listedOut: 0, listedOutButPlayed: 0,
     leftList: 0, leftListAndPlayed: 0,
-    notListed: [], falseOut: [],
+    notListed: [], falseOut: [], goaliesMissed: 0, goaliesMissedListedOut: 0,
   };
+  const goalies = new Set(appearances.filter((row) => row.goalie).map((row) => row.playerId));
   const inOrder = [...games].sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt));
   const times = readings.map((reading) => Date.parse(reading.observedAt));
   const played = new Map<number, TrialAppearance[]>();
@@ -100,6 +106,11 @@ export function measureInjurySource(
           if (took.has(playerId)) result.leftListAndPlayed += 1;
         }
         if (took.has(playerId) || (counts.get(playerId) ?? 0) < rules.minAppearances) continue;
+        if (goalies.has(playerId)) {
+          result.goaliesMissed += 1;
+          if (out) result.goaliesMissedListedOut += 1;
+          continue;
+        }
         result.missed += 1;
         if (!out) {
           result.notListed.push({ gameId: game.id, playerId, status: listed.get(playerId)?.statusText ?? 'not listed' });

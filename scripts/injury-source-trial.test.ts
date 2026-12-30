@@ -101,7 +101,7 @@ test('a game with no recent reading, or no players stored, is not measured', () 
 test('the pass mark needs enough absences, few misses, few false alarms and enough warning', () => {
   const base = {
     games: 40, gamesWithoutReading: 0, missed: 50, missedListedOut: 46, leadMinutes: Array<number>(46).fill(90), listedOut: 200, listedOutButPlayed: 2,
-    leftList: 0, leftListAndPlayed: 0, notListed: [], falseOut: [],
+    leftList: 0, leftListAndPlayed: 0, notListed: [], falseOut: [], goaliesMissed: 0, goaliesMissedListedOut: 0,
   };
   assert.equal(judge(base).verdict, 'pass');
   assert.equal(judge({ ...base, missed: 20, missedListedOut: 20 }).verdict, 'not enough games');
@@ -119,4 +119,19 @@ test('games and appearances are read from the documented shapes', () => {
   assert.equal(readTrialAppearance('nba', row('0:45'))?.regular, false);
   assert.equal(readTrialAppearance('nba', row('31:12'))?.regular, true);
   assert.equal(readTrialAppearance('nfl', row(undefined))?.regular, true);
+});
+
+test('hockey games and players are read from their own shapes, and a resting goalie is not a missed absence', () => {
+  assert.deepEqual(
+    readTrialGame({ id: 7, game_date: '2026-12-29', start_time_utc: '2026-12-30T00:00:00Z', home_team: { id: 10 }, away_team: { id: 20 } }),
+    { id: 7, startsAt: '2026-12-30T00:00:00Z', teamIds: [10, 20] },
+  );
+  const row = (time: string, position = 'C') => ({ game: { id: 7 }, team: { id: 10 }, player: { id: 5 }, position, time_on_ice: time });
+  assert.equal(readTrialAppearance('nhl', row('00:00', 'G')), null);
+  assert.equal(readTrialAppearance('nhl', row('06:03'))?.regular, false);
+  assert.deepEqual(readTrialAppearance('nhl', row('60:00', 'G')), { gameId: 7, teamId: 10, playerId: 5, regular: true, goalie: true });
+  const withGoalie = early.map((one) => (one.playerId === 1 ? { ...one, goalie: true } : one));
+  const reading = readInjuryList('nhl', [{ player: { id: 2 }, status: 'Injured Reserve' }], '2026-12-24T23:20:00Z');
+  const result = measureInjurySource(games, [...withGoalie, ...played(5, 3, 4)], [reading], '2026-12-25T00:00:00Z', TRIAL_RULES.nhl);
+  assert.deepEqual([result.missed, result.missedListedOut, result.goaliesMissed, result.goaliesMissedListedOut], [1, 1, 1, 0]);
 });

@@ -15,7 +15,7 @@ const MIN_KEPT_SHARE = 0.5;
 export const INJURY_LEAGUES = {
   nba: { path: '/nba/v1', timeField: null, noteField: 'description' },
   nfl: { path: '/nfl/v1', timeField: 'date', noteField: 'comment' },
-  nhl: { path: '/nhl/v1', timeField: null, noteField: 'injury_type' },
+  nhl: { path: '/nhl/v1', timeField: null, noteField: 'comment' },
 } as const;
 export type InjuryLeague = keyof typeof INJURY_LEAGUES;
 
