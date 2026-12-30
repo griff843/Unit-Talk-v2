@@ -3,11 +3,13 @@ import {
   resolveOutcome,
   DISCORD_FAMILIES,
   buildRecapEmbedData,
+  readSettledPickResult,
   resolveStakeUnits,
+  settledProfitLossUnits,
 } from '@unit-talk/domain';
 import { normalizePickMarketKey } from './pick-market-key.js';
 import { readReplacedResult } from './settlement-correction.js';
-import type { StakeUnitsResolution } from '@unit-talk/domain';
+import type { SettledPickResult, StakeUnitsResolution } from '@unit-talk/domain';
 import {
   isHumanCapperDeliveryAuthorized,
   type CanonicalPick,
@@ -250,7 +252,7 @@ export async function runGradingPass(
     | 'receipts'
     | 'runs'
   > &
-    Partial<Pick<RepositoryBundle, 'killSwitch'>>,
+    Partial<Pick<RepositoryBundle, 'killSwitch' | 'pickNotices'>>,
   options: RunGradingPassOptions = {},
 ): Promise<GradingPassResult> {
   const thresholdMs =
@@ -406,7 +408,7 @@ async function executeGradingPass(
     | 'receipts'
     | 'runs'
   > &
-    Partial<Pick<RepositoryBundle, 'killSwitch'>>,
+    Partial<Pick<RepositoryBundle, 'killSwitch' | 'pickNotices'>>,
   options: RunGradingPassOptions,
 ): Promise<GradingPassExecution> {
   let population: PickRecord[];
@@ -793,6 +795,9 @@ async function executeGradingPass(
             // WORK-2026092901: the recap gate needs the live kill switch.
             ...(repositories.killSwitch
               ? { killSwitch: repositories.killSwitch }
+              : {}),
+            ...(repositories.pickNotices
+              ? { pickNotices: repositories.pickNotices }
               : {}),
           },
           options,
@@ -1346,11 +1351,29 @@ function readNonEmptyString(value: unknown) {
  */
 export type { SettlementRecapOutcome } from './settlement-recap-observation.js';
 
+/**
+ * WORK-2026122995: why this result must not be posted directly, or null when it may be. The
+ * worker sends a saved notice, now or when its switches open. If that can't be checked, don't
+ * post: a second copy is worse than one an operator can see is missing.
+ */
+export async function readPickNoticeOwner(
+  settlementId: string,
+  repositories: Partial<Pick<RepositoryBundle, 'pickNotices'>>,
+): Promise<{ posted: false; reason: string; failed?: true } | null> {
+  try {
+    return (await repositories.pickNotices?.ownsSettlement(settlementId))
+      ? { posted: false, reason: 'sent_as_pick_notice' }
+      : null;
+  } catch {
+    return { posted: false, reason: 'pick_notice_owner_unreadable', failed: true };
+  }
+}
+
 export async function postSettlementRecapIfPossible(
   pick: PickRecord,
   settlementRecord: SettlementRecord,
   repositories: Pick<RepositoryBundle, 'outbox' | 'receipts' | 'runs'> &
-    Partial<Pick<RepositoryBundle, 'killSwitch' | 'settlements'>>,
+    Partial<Pick<RepositoryBundle, 'killSwitch' | 'settlements' | 'pickNotices'>>,
   options: RunGradingPassOptions,
 ): Promise<SettlementRecapOutcome> {
   return observeSettlementRecap(
@@ -1358,6 +1381,8 @@ export async function postSettlementRecapIfPossible(
     settlementRecord.id,
     repositories.runs,
     async () => {
+      const saved = await readPickNoticeOwner(settlementRecord.id, repositories);
+      if (saved) return saved;
       // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_START
       // The chokepoint for every per-pick recap, including the automated grading
       // pass, which never checked a kill switch. A recap about an authorized
@@ -1402,16 +1427,16 @@ export async function postSettlementRecapIfPossible(
       // the "emit a value indistinguishable from an observed one" failure. Refuse
       // to publish and say why, rather than substituting a stake of 1. Changing how
       // the embed RENDERS an unknown stake is deliberately not in this scope.
-      const result = readPublishableResult(settlementRecord.result);
+      const result = readSettledPickResult(settlementRecord.result);
       if (result === null) {
         return { posted: false, reason: 'settlement_has_no_final_result' };
       }
       const stakeResolution = readStakeUnitsResolution(pick);
-      const profitLossUnits = computeProfitLossUnits(
-        result,
-        stakeResolution.stake_units,
-        pick.odds,
-      );
+      // UTV2-1815: no stake, no profit or loss. The check below then refuses to publish.
+      const profitLossUnits =
+        stakeResolution.stake_units === null
+          ? null
+          : settledProfitLossUnits(result, stakeResolution.stake_units, pick.odds);
       if (stakeResolution.status !== 'canonical' || profitLossUnits === null) {
         options.logger?.warn?.(
           `Skipping recap for pick ${pick.id}: stake_units is ` +
@@ -1722,6 +1747,25 @@ export function comparePickDate(
   return easternDate(startMs) === eventDate ? 'same' : 'different';
 }
 
+/**
+ * The event dates `comparePickDate` can accept for this pick, for bounding a search. A start
+ * time is widened by two days, because a game with that exact start counts whatever its date.
+ * Null when the pick has no date.
+ */
+export function pickDateBounds(
+  pick: Pick<PickRecord, 'metadata'>,
+): { from: string; to: string } | null {
+  const metadata = asRecord(pick.metadata);
+  const statedDate = readFirstString(metadata, ['date', 'gameDate', 'eventDate']);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(statedDate)) {
+    return { from: statedDate, to: statedDate };
+  }
+  const startMs = Date.parse(readFirstString(metadata, ['eventStartTime', 'eventTime']));
+  if (!Number.isFinite(startMs)) return null;
+  const twoDays = 2 * 24 * 60 * 60 * 1000;
+  return { from: easternDate(startMs - twoDays), to: easternDate(startMs + twoDays) };
+}
+
 function easternDate(epochMs: number): string {
   return new Date(epochMs).toLocaleDateString('en-CA', {
     timeZone: 'America/New_York',
@@ -2013,19 +2057,6 @@ function mapOutcomeToSettlementResult(outcome: 'WIN' | 'LOSS' | 'PUSH') {
   return 'push' as const;
 }
 
-type PublishableResult = 'win' | 'loss' | 'push' | 'void';
-
-/** A cancelled bet is shown as a void. Null means there is no result to publish. */
-function readPublishableResult(result: string | null): PublishableResult | null {
-  if (result === 'cancelled') return 'void';
-  return result === 'win' ||
-    result === 'loss' ||
-    result === 'push' ||
-    result === 'void'
-    ? result
-    : null;
-}
-
 /**
  * What a correction adds to the notice, or nothing for a first result. The
  * notice is labelled a correction even when the replaced result cannot be read:
@@ -2033,18 +2064,18 @@ function readPublishableResult(result: string | null): PublishableResult | null 
  */
 async function readCorrection(
   settlementRecord: SettlementRecord,
-  correctedResult: PublishableResult,
+  correctedResult: SettledPickResult,
   repositories: Partial<Pick<RepositoryBundle, 'settlements'>>,
   options: RunGradingPassOptions,
 ) {
   if (!settlementRecord.corrects_id) return {};
-  let previous: PublishableResult | null = null;
+  let previous: SettledPickResult | null = null;
   try {
     const rows =
       (await repositories.settlements?.listByPick(settlementRecord.pick_id)) ?? [];
     const replaced = readReplacedResult(settlementRecord, rows);
     if (!replaced.corrected) return {};
-    previous = readPublishableResult(replaced.previousResult);
+    previous = readSettledPickResult(replaced.previousResult);
   } catch {
     options.logger?.warn?.(
       `Previous result for pick ${settlementRecord.pick_id} could not be read; the notice says only that it is a correction.`,
@@ -2132,37 +2163,6 @@ function readStakeUnitsResolution(pick: PickRecord): StakeUnitsResolution {
   return resolveStakeUnits(
     typeof pick.stake_units === 'number' ? pick.stake_units : null,
   );
-}
-
-/**
- * UTV2-1815: this used to be `const stake = stakeUnits ?? 1`, which emitted a
- * profit/loss figure indistinguishable from one computed against a real stake.
- * It now returns null when the stake is unknown, and the caller refuses to
- * publish rather than publishing a fabricated number.
- */
-function computeProfitLossUnits(
-  result: PublishableResult,
-  stakeUnits: number | null,
-  odds: number | null,
-): number | null {
-  if (stakeUnits === null) {
-    return null;
-  }
-  const stake = stakeUnits;
-
-  if (result === 'push' || result === 'void') {
-    return 0;
-  }
-
-  if (result === 'loss') {
-    return -stake;
-  }
-
-  if (typeof odds !== 'number' || !Number.isFinite(odds) || odds === 0) {
-    return stake;
-  }
-
-  return odds > 0 ? stake * (odds / 100) : stake * (100 / Math.abs(odds));
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

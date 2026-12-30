@@ -99,6 +99,10 @@ export interface AppEnv {
   UNIT_TALK_WORKER_RUNTIME_MODE?: string | undefined;
   /** Cards on official picks. On only when exactly 'true'. */
   UNIT_TALK_PICK_CARDS_ENABLED?: string | undefined;
+  /** The worker's pick notice sender. On only when exactly 'true'. */
+  UNIT_TALK_PICK_NOTICES_ENABLED?: string | undefined;
+  /** The API's line check on published picks. It only saves updates. On only when exactly 'true'. */
+  UNIT_TALK_PICK_LINE_UPDATES_ENABLED?: string | undefined;
   UNIT_TALK_DISCORD_BOT_RUNTIME_MODE?: string | undefined;
   UNIT_TALK_ALERT_AGENT_RUNTIME_MODE?: string | undefined;
   UNIT_TALK_GIT_SHA?: string | undefined;
@@ -313,6 +317,8 @@ export function loadEnvironment(rootDir = process.cwd()): AppEnv {
     UNIT_TALK_API_RUNTIME_MODE: optionalEnv('UNIT_TALK_API_RUNTIME_MODE', merged),
     UNIT_TALK_WORKER_RUNTIME_MODE: optionalEnv('UNIT_TALK_WORKER_RUNTIME_MODE', merged),
     UNIT_TALK_PICK_CARDS_ENABLED: optionalEnv('UNIT_TALK_PICK_CARDS_ENABLED', merged),
+    UNIT_TALK_PICK_NOTICES_ENABLED: optionalEnv('UNIT_TALK_PICK_NOTICES_ENABLED', merged),
+    UNIT_TALK_PICK_LINE_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_LINE_UPDATES_ENABLED', merged),
     UNIT_TALK_DISCORD_BOT_RUNTIME_MODE: optionalEnv(
       'UNIT_TALK_DISCORD_BOT_RUNTIME_MODE',
       merged,

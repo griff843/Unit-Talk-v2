@@ -9,6 +9,7 @@ import { isProductionLikeRuntime, loadEnvironment } from '@unit-talk/config';
 import { createWorkerRuntimeDependencies } from './runtime.js';
 import { createDeliveryAdapter, createSimulationDeliveryAdapter } from './delivery-adapters.js';
 import { pickCardsEnabled, runWorkerCycles } from './runner.js';
+import { pickNoticesEnabled, startPickNoticeLoop } from './pick-notices.js';
 import { invalidateExpiredCertificationProofs } from './certification-runtime.js';
 import {
   assertLoopWatchdogCoversCycle,
@@ -158,6 +159,19 @@ if (runtime.autorun) {
     ? pickCards.createPickCardStep({ repositories: runtime.repositories, botToken })
     : undefined;
   if (afterSent) console.log(JSON.stringify({ event: 'worker.pick-cards-on', workerId: runtime.workerId }));
+
+  // WORK-2026122995: results and updates on published picks. Every notice also waits on its switches.
+  const noticeToken = loadEnvironment().DISCORD_BOT_TOKEN ?? process.env['DISCORD_BOT_TOKEN'];
+  if (pickNoticesEnabled(loadEnvironment(), runtime) && noticeToken && runtime.repositories.pickNotices) {
+    startPickNoticeLoop({
+      notices: runtime.repositories.pickNotices,
+      workerId: runtime.workerId,
+      botToken: noticeToken,
+      pollIntervalMs: runtime.pollIntervalMs,
+      log: (line) => console.log(JSON.stringify(line)),
+    });
+    console.log(JSON.stringify({ event: 'worker.pick-notices-on', workerId: runtime.workerId }));
+  }
 
   const certificationStartup = runtime.certificationRuntime === null
     ? Promise.resolve([] as string[])

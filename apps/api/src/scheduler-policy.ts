@@ -15,6 +15,7 @@ export const SCHEDULER_CLASSIFICATIONS = {
   'closing-line-recovery': 'parked-enabled',
   'market-universe-materializer': 'parked-enabled',
   'line-movement-detector': 'parked-enabled',
+  'pick-line-updates': 'parked-enabled',
   'board-scan': 'parked-disabled',
   'candidate-scoring': 'parked-disabled',
   'ranked-selection': 'parked-disabled',
