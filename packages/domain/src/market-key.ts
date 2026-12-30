@@ -42,6 +42,16 @@ export const MARKET_KEY_MAP: Record<string, string> = {
   'player.rushing_attempts': 'rushing_attempts-all-game-ou',
   'player.receiving_yards': 'receiving_yards-all-game-ou',
   'player.receptions': 'receiving_receptions-all-game-ou',
+  // Checked against SGO's results of 11 NFL games (2026-12-27): rush + rec was the sum of the two,
+  // and touchdowns leave out the ones a quarterback throws. SGO names thrown and caught
+  // interceptions apart; the form's sit with the passing stats, so a defender's stays open.
+  // Tackles are absent on purpose: SGO splits solo from combined and the form doesn't say which.
+  'player.rush_rec_yards': 'rushing+receiving_yards-all-game-ou',
+  'player.touchdowns': 'touchdowns-all-game-ou',
+  'player.interceptions': 'passing_interceptions-all-game-ou',
+  // Production's own ids, which a pick on a live price keeps; its alias table misspells both SGO names.
+  player_rush_rec_yards_ou: 'rushing+receiving_yards-all-game-ou',
+  player_sacks_ou: 'defense_sacks-all-game-ou',
   'player.pim': 'pim-all-game-ou',
   'player.strikeouts': 'batting-strikeouts-all-game-ou',
   'NBA points': 'points-all-game-ou',

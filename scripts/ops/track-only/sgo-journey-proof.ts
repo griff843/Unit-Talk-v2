@@ -51,6 +51,7 @@ import type {
   SGOMarketScore,
 } from '../../../apps/ingestor/src/sgo-fetcher.js';
 import {
+  PLAYER_DID_NOT_PLAY_RESULT_KEY as INGESTOR_PLAYER_DID_NOT_PLAY_RESULT_KEY,
   SGO_GAME_LINE_CANONICAL_ID,
   SGO_MONEYLINE_RESULT_MARKET_KEY,
   resolveAndInsertResults,
@@ -68,6 +69,7 @@ import {
   classifyMarketFamilyForGrading,
   COMMON_GRADING_MARKET_ALIASES,
   MONEYLINE_RESULT_MARKET_KEY,
+  PLAYER_DID_NOT_PLAY_RESULT_KEY,
   runGradingPass,
 } from '../../../apps/api/src/grading-service.js';
 import type { MarketFamilyRule } from '../../../apps/api/src/grading-service.js';
@@ -98,6 +100,9 @@ if (SGO_MONEYLINE_RESULT_MARKET_KEY !== MONEYLINE_RESULT_MARKET_KEY) {
     )}, apps/api says ${JSON.stringify(MONEYLINE_RESULT_MARKET_KEY)}. ` +
       'These are two copies of one literal and must be changed together.',
   );
+}
+if (INGESTOR_PLAYER_DID_NOT_PLAY_RESULT_KEY !== PLAYER_DID_NOT_PLAY_RESULT_KEY) {
+  throw new Error('the did-not-play result key differs between apps/ingestor and apps/api');
 }
 
 /**
