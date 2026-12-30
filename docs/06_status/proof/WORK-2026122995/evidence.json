@@ -55,7 +55,16 @@
     "precondition_drill": {
       "result": "PASS",
       "run": 52629296019,
-      "job": 162863286604
+      "job": 162863286604,
+      "workflow": "migration-reversibility-gate / Fail-closed precondition drill (scratch Postgres)",
+      "cases": [
+        "refuses when public.pick_notice_facts pre-exists (42P07), with no DDL run",
+        "refuses when public.pick_notices pre-exists (42P07), with no DDL run",
+        "refuses when public.pick_notice_settings pre-exists (42P07), with no DDL run",
+        "public.pick_notice_facts: applies on an empty scratch schema",
+        "public.pick_notices: applies on an empty scratch schema",
+        "public.pick_notice_settings: applies on an empty scratch schema"
+      ]
     },
     "schema_roundtrip_drill": {
       "result": "PASS",
@@ -95,6 +104,11 @@
       "pass": 19,
       "fail": 0,
       "skipped": 0
+    },
+    "live_schema_parity": {
+      "result": "NOT_RUN",
+      "production_ddl_applied": false,
+      "reason": "The Live Schema Parity workflow has been disabled since 2026-12-23, so it has no run for this commit."
     }
   },
   "not_covered": [

@@ -71,7 +71,7 @@ PASS: All new migrations passed the schema round-trip drill.
 
 Refusal drill, job 162863286604: `migration-precondition-drill: PASS`, 1 migration drilled.
 
-That run's "Down-script presence check" failed because this evidence file did not exist yet.
+That run's "Down-script presence check" failed because this evidence file did not exist yet. It stays red until there is a Live Schema Parity run to cite: that workflow has been disabled since 2026-12-23. The undo-script part of the check passes.
 
 ### Disposable databases with the complete migration
 
