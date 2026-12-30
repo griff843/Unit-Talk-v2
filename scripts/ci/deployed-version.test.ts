@@ -223,6 +223,28 @@ test('a run that never promoted, or was not approved for production, is passed o
   assert.equal(result.output, `sha=${A}\n`);
 });
 
+test('a canary that waits for approval, or was refused, leaves the approved version in place', posix, () => {
+  const canary = {
+    name: 'Canary deploy',
+    conclusion: 'success',
+    steps: [{ name: 'Release API canary', conclusion: 'success', completed_at: at(2) }],
+  };
+  for (const promote of [
+    { name: 'Promote production', conclusion: null, steps: [] },
+    { name: 'Promote production', conclusion: 'failure', steps: [] },
+  ]) {
+    const result = find({
+      'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
+      'runs/2/jobs': { jobs: [canary, promote] },
+      'runs/2/approvals': [{ state: 'approved', environments: [{ name: 'canary' }] }],
+      'runs/1/jobs': promotedOn(1),
+      'runs/1/approvals': approved,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.output, `sha=${A}\n`);
+  }
+});
+
 for (const [name, replies] of Object.entries({
   'there is no deployment': { 'workflows/deploy.yml/runs': { workflow_runs: [] } },
   'GitHub does not answer': {},

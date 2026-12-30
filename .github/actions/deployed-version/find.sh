@@ -7,6 +7,11 @@
 # rerun of an older run replaces them too, and a check that fails afterwards doesn't put the
 # old ones back. If that step itself failed last, nobody can tell what is running: stop.
 #
+# The canary stage doesn't count, on purpose. It moves only the API, before anyone approved
+# that commit for production; the worker, ingestor and bot stay on the version named here.
+# These jobs hold production keys, so they run only a commit approved for production. They
+# are also the monitors, so they keep running while a promotion waits or was rejected.
+#
 # deploy.yml builds the commit it was started from. Its image_tag input only adds a name, so
 # the run's own commit is the answer.
 set -euo pipefail

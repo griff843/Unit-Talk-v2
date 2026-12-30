@@ -2,7 +2,7 @@ name: Find the deployed version
 description: >
   Reports the commit of the last approved production deployment, so that a scheduled
   production job runs the version that is deployed rather than whatever is newest on
-  main. It fails when it cannot tell. It never falls back to main.
+  main. A canary that was not promoted does not count. It fails when it cannot tell. It never falls back to main.
 
   The calling job needs `actions: read`.
 
