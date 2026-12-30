@@ -5,7 +5,8 @@
 #
 # What counts is the step that replaces the running containers, and when it finished. A
 # rerun of an older run replaces them too, and a check that fails afterwards doesn't put the
-# old ones back. If that step itself failed last, nobody can tell what is running: stop.
+# old ones back. If that step itself failed last, or is still at work, nobody can tell what is
+# running: stop.
 #
 # The canary stage doesn't count, on purpose. It moves only the API, before anyone approved
 # that commit for production; the worker, ingestor and bot stay on the version named here.
@@ -55,8 +56,9 @@ while read -r id sha updated; do
   jobs=$(read_api "$repo/actions/runs/$id/jobs?filter=all&per_page=100" --paginate) || stop "The jobs of deployment $id could not be read."
   latest=$(jq -rs --arg step "$activation" '
     [.[].jobs[] | select(.name == "Promote production") | .steps[]?
-      | select(.name == $step and .conclusion != null and .conclusion != "skipped")]
-    | max_by(.completed_at) // empty | "\(.completed_at) \(.conclusion)"' <<<"$jobs") ||
+      | select(.name == $step and .conclusion != "skipped" and (.conclusion != null or .status == "in_progress"))
+      | {at: (.completed_at // .started_at), result: (.conclusion // .status)}]
+    | max_by(.at) // empty | "\(.at) \(.result)"' <<<"$jobs") ||
     stop "The jobs of deployment $id could not be read."
   [ -n "$latest" ] || continue
   read -r promoted result <<<"$latest"
@@ -72,6 +74,7 @@ while read -r id sha updated; do
 done <<<"$candidates"
 
 [ -n "$best_run" ] || stop "No deployment that was approved for production and promoted was found."
+[ "$best_result" != in_progress ] || stop "Run $best_run is replacing the production containers right now."
 [ "$best_result" = success ] || stop "The last promotion, in run $best_run, did not finish, so the running version is unknown."
 [[ "$best_sha" =~ ^[0-9a-f]{40}$ ]] || stop "Deployment $best_run has no usable commit id."
 echo "sha=$best_sha" >> "${GITHUB_OUTPUT:?}"

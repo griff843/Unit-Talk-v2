@@ -232,6 +232,7 @@ test('a canary that waits for approval, or was refused, leaves the approved vers
   for (const promote of [
     { name: 'Promote production', conclusion: null, steps: [] },
     { name: 'Promote production', conclusion: 'failure', steps: [] },
+    { name: 'Promote production', conclusion: null, steps: [{ name: ACTIVATION, status: 'pending', conclusion: null }] },
   ]) {
     const result = find({
       'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
@@ -257,6 +258,21 @@ for (const [name, replies] of Object.entries({
   'the last promotion failed while replacing the containers': {
     'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
     'runs/2/jobs': { jobs: [promotion(2, 'failure')] },
+    'runs/2/approvals': approved,
+    'runs/1/jobs': promotedOn(1),
+    'runs/1/approvals': approved,
+  },
+  'a promotion is replacing the containers right now': {
+    'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
+    'runs/2/jobs': {
+      jobs: [
+        {
+          name: 'Promote production',
+          conclusion: null,
+          steps: [{ name: ACTIVATION, status: 'in_progress', conclusion: null, started_at: at(2), completed_at: null }],
+        },
+      ],
+    },
     'runs/2/approvals': approved,
     'runs/1/jobs': promotedOn(1),
     'runs/1/approvals': approved,
