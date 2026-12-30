@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122997
 
-MERGE_SHA: pending merge
+MERGE_SHA: 9959abbc670a6e3990dd8b7663253e14ddb6205c
 
 Issue: WORK-2026122997
 Tier: T1
@@ -47,5 +47,5 @@ Totals are summed over every test group in the `pr-static` job.
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `9959abbc670a6e3990dd8b7663253e14ddb6205c`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2096
