@@ -375,6 +375,40 @@ test('the service has matching complete behavior through actual Database reader 
   );
 });
 
+test('reading 301 settled picks takes a few database requests, not several for each pick', async () => {
+  const { repositories, pick, outbox, receipt, settlement } = await fixture();
+  const capper = await repositories.cappers!.findById('griff843');
+  const copies = Array.from({ length: 301 }, (_, index) => {
+    const pickId = randomUUID();
+    const outboxId = randomUUID();
+    return {
+      pick: { ...pick, id: pickId, created_at: new Date(Date.parse(at) + index).toISOString() },
+      outbox: { ...outbox, id: outboxId, pick_id: pickId },
+      receipt: { ...receipt, id: randomUUID(), outbox_id: outboxId, payload: { ...(receipt.payload as object), outboxId } },
+      settlement: { ...settlement, id: randomUUID(), pick_id: pickId, result: index % 3 ? 'loss' : 'win' },
+    };
+  });
+  const client = databaseReadClient({
+    picks: copies.map((row) => row.pick),
+    distribution_outbox: copies.map((row) => row.outbox),
+    distribution_receipts: copies.map((row) => row.receipt),
+    settlement_records: copies.map((row) => row.settlement),
+    cappers: [{ ...capper }],
+  });
+  const open = <T>(prototype: object) => Object.create(prototype, { client: { value: client } }) as T;
+  repositories.picks = open(DatabasePickRepository.prototype);
+  repositories.outbox = open(DatabaseOutboxRepository.prototype);
+  repositories.receipts = open(DatabaseReceiptRepository.prototype);
+  repositories.settlements = open(DatabaseSettlementRepository.prototype);
+  repositories.cappers = open(DatabaseCapperRepository.prototype);
+  const { stats } = await getMemberPerformance(repositories, options);
+  assert.equal(stats.picks, 301);
+  assert.equal(stats.wins, 101);
+  // Two full passes, each with one page of picks, one capper, and four groups of 100 picks
+  // for each of deliveries, receipts and settlements.
+  assert.equal(client.reads.length, 28);
+});
+
 for (const change of [
   { status: 'posted' },
   { status: 'queued' },

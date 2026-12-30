@@ -602,6 +602,67 @@ async function readByIdChunks<T>(
   return (await Promise.all(chunks.map(read))).flat();
 }
 
+/** Requests one batch read of child rows keeps in flight. */
+const CHILD_READ_CONCURRENCY = 8;
+/** The most child rows one batch read returns. */
+const CHILD_READ_MAX_ROWS = 100_000;
+
+type ChildRow = { id: string };
+type ChildPage = PromiseLike<{
+  data: unknown[] | null;
+  error: { message: string } | null;
+  count: number | null;
+}>;
+
+/**
+ * Reads every child row of many parents, in requests that each fit one URL. The parents'
+ * entries keep the order the query asked for. A page that is short, repeated or about another
+ * parent fails the whole read, because a missing row would look like a missing fact.
+ */
+async function readChildRows<T extends ChildRow>(
+  label: string,
+  parentIds: readonly string[],
+  parentOf: (row: T) => string,
+  fetchPage: (chunk: string[], from: number, to: number) => ChildPage,
+): Promise<Map<string, T[]>> {
+  const byParent = new Map<string, T[]>(parentIds.map((id) => [id, []]));
+  const chunks = chunkForUrl([...byParent.keys()], urlListBytes, PICK_ID_CHUNK);
+  const fail = (reason: string): never => {
+    throw new Error(`Failed to ${label}: ${reason}`);
+  };
+  let rows = 0;
+
+  const readChunk = async (chunk: string[]) => {
+    const asked = new Set(chunk);
+    const seen = new Set<string>();
+    let total: number | undefined;
+    do {
+      const from = seen.size;
+      const { data, error, count } = await fetchPage(chunk, from, from + POSTGREST_MAX_ROWS - 1);
+      if (error) fail(error.message);
+      if (!Number.isSafeInteger(count) || count! < 0) fail('missing row count');
+      if (total !== undefined && total !== count) fail('row count changed while paging');
+      total = count!;
+      const page = (data ?? []) as T[];
+      if (page.length !== Math.min(POSTGREST_MAX_ROWS, total - from)) fail('truncated page');
+      rows += page.length;
+      if (rows > CHILD_READ_MAX_ROWS) fail(`read exceeds ${CHILD_READ_MAX_ROWS} rows`);
+      for (const row of page) {
+        const parent = parentOf(row);
+        if (!asked.has(parent)) fail('row does not match requested filter');
+        if (!row.id || seen.has(row.id)) fail('missing or repeated row id');
+        seen.add(row.id);
+        byParent.get(parent)!.push(row);
+      }
+    } while (seen.size < total);
+  };
+
+  for (let start = 0; start < chunks.length; start += CHILD_READ_CONCURRENCY) {
+    await Promise.all(chunks.slice(start, start + CHILD_READ_CONCURRENCY).map(readChunk));
+  }
+  return byParent;
+}
+
 export class InMemoryPickRepository implements PickRepository {
   private readonly picks = new Map<string, PickRecord>();
   private readonly lifecycleEvents: PickLifecycleRecord[] = [];
@@ -1363,6 +1424,12 @@ export class InMemoryOutboxRepository implements OutboxRepository {
     return result;
   }
 
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, OutboxRecord[]>> {
+    const byPick = new Map<string, OutboxRecord[]>();
+    for (const id of pickIds) byPick.set(id, await this.listByPickId(id));
+    return byPick;
+  }
+
   async resetForRetry(outboxId: string): Promise<OutboxRecord> {
     const existing = this.entries.find((e) => e.id === outboxId);
     if (!existing) throw new Error(`Outbox record not found: ${outboxId}`);
@@ -1747,6 +1814,18 @@ export class InMemoryReceiptRepository implements ReceiptRepository {
 
     return matching[0] ?? null;
   }
+
+  async findLatestByOutboxIds(
+    outboxIds: readonly string[],
+    receiptType: string,
+  ): Promise<Map<string, ReceiptRecord>> {
+    const latest = new Map<string, ReceiptRecord>();
+    for (const id of outboxIds) {
+      const receipt = await this.findLatestByOutboxId(id, receiptType);
+      if (receipt) latest.set(id, receipt);
+    }
+    return latest;
+  }
 }
 
 export class InMemoryGradeResultRepository implements GradeResultRepository {
@@ -1908,6 +1987,12 @@ export class InMemorySettlementRepository implements SettlementRepository {
     if (result.length > 100_000)
       throw new Error('listByPick exceeds 100000-row safety budget');
     return result;
+  }
+
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, SettlementRecord[]>> {
+    const byPick = new Map<string, SettlementRecord[]>();
+    for (const id of pickIds) byPick.set(id, await this.listByPick(id));
+    return byPick;
   }
 
   async listRecent(limit = 12, since?: string): Promise<SettlementRecord[]> {
@@ -5024,6 +5109,22 @@ export class DatabaseOutboxRepository implements OutboxRepository {
     return data as OutboxRecord;
   }
 
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, OutboxRecord[]>> {
+    return readChildRows<OutboxRecord>(
+      'list outbox rows by pick ids',
+      pickIds,
+      (row) => row.pick_id,
+      (chunk, from, to) =>
+        this.client
+          .from('distribution_outbox')
+          .select('*', { count: 'exact' })
+          .in('pick_id', chunk)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+    );
+  }
+
   async listByPickId(pickId: string): Promise<OutboxRecord[]> {
     const start = 0;
     const limit: number | undefined = undefined;
@@ -5630,6 +5731,29 @@ export class DatabaseReceiptRepository implements ReceiptRepository {
 
     return (data as ReceiptRecord | null) ?? null;
   }
+
+  async findLatestByOutboxIds(
+    outboxIds: readonly string[],
+    receiptType: string,
+  ): Promise<Map<string, ReceiptRecord>> {
+    const byOutbox = await readChildRows<ReceiptRecord>(
+      'find latest receipts by outbox ids',
+      outboxIds,
+      (row) => row.outbox_id,
+      (chunk, from, to) =>
+        this.client
+          .from('distribution_receipts')
+          .select('*', { count: 'exact' })
+          .in('outbox_id', chunk)
+          .eq('receipt_type', receiptType)
+          .order('recorded_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+    );
+    return new Map(
+      [...byOutbox].flatMap(([id, receipts]) => (receipts[0] ? [[id, receipts[0]] as const] : [])),
+    );
+  }
 }
 
 export class DatabaseSettlementRepository implements SettlementRepository {
@@ -5753,6 +5877,22 @@ export class DatabaseSettlementRepository implements SettlementRepository {
 
         return data ?? [];
       },
+    );
+  }
+
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, SettlementRecord[]>> {
+    return readChildRows<SettlementRecord>(
+      'list settlements by pick ids',
+      pickIds,
+      (row) => row.pick_id,
+      (chunk, from, to) =>
+        this.client
+          .from('settlement_records')
+          .select('*', { count: 'exact' })
+          .in('pick_id', chunk)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
     );
   }
 
