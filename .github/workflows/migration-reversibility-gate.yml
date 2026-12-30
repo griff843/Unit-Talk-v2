@@ -336,6 +336,14 @@ jobs:
             -v ON_ERROR_STOP=1 -c "CREATE DATABASE retention_lifecycle_drill;"
           pnpm exec tsx --test apps/api/src/t1-proof-warehouse-retention.test.ts
 
+      # Every migration PR, not only the one that added it: a later change to the price tables
+      # must not break restoring a removed day. Uses the scratch database the drill has migrated.
+      - name: Prove a whole price day can be archived, removed and restored (WORK-2026122521)
+        if: steps.detect.outputs.has_migration == 'true'
+        env:
+          WAREHOUSE_DAY_TEST_DSN: postgresql://postgres:postgres@localhost:5432/postgres
+        run: pnpm exec tsx --test scripts/warehouse/retention-day.live.test.ts
+
   # UTV2-1718 — proves a migration's fail-closed precondition actually refuses.
   #
   # Deliberately a SEPARATE job from schema-roundtrip-drill, for two reasons:

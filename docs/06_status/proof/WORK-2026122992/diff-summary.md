@@ -13,6 +13,6 @@ No application code, workflow, setting or deploy changes. #2073's price-retentio
 
 ## SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: 1c788f61d1361048c99168600a6ed1a3cb4ee8e2
 Verified source commit: df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2083
