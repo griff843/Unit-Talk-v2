@@ -99,9 +99,11 @@ Up to 5,000 most recent settlement records are scanned per recap computation (`R
 
 ## 5. Top Play Selection
 
-Top play = the settlement row with highest `profitLossUnits`. Tie-breaking:
+**Shown only for a win.** The recap has a Top Play field only when the row chosen below is a win. Otherwise the field is left out and nothing replaces it; every result is still listed under Settled Picks. A win with a known stake always ranks above a push or a loss, so this never hides one.
 
-1. Any other result before a void. If every pick is a void, the recap has no Top Play field
+**Which row is chosen.** The settlement row with highest `profitLossUnits`, whatever its result. The recap's outbox row and audit entries are filed under this pick, shown or not. Tie-breaking:
+
+1. Any other result before a void
 2. Higher `profitLossUnits` first
 3. Higher `stake_units` first (default 1u if null)
 4. Later `created_at` first
@@ -140,7 +142,7 @@ Every recap embed (Discord rich embed) must include all of the following:
 | `Net Units` (inline) | `+X.XXu` format with sign |
 | `ROI` (inline) | `+X.XX%` format with sign |
 | `Sample` (inline) | `N picks over D days` |
-| `Top Play` (full width) | Selection (market), Result, P/L, Capper |
+| `Top Play` (full width) | Selection (market), Result, P/L, Capper. Only when the top play is a win (§5) |
 
 **Small sample warning:** If `totalPicks < 20`, the Sample field appends: `_Small sample — interpret with caution_`
 
