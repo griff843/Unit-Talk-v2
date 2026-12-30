@@ -260,7 +260,7 @@ function checkWorktrees(): HealthItem[] {
         items.push({
           severity: 'warn',
           category: 'Worktrees',
-          message: `'${entry}' in registry but not in git worktree list — run: git worktree prune`,
+          message: `'${entry}' in registry but not in git worktree list — check its lane record; do not run git worktree prune, it can drop live Windows checkouts`,
         });
       }
     }
