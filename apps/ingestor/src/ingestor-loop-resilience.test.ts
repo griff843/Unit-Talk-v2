@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createInMemoryIngestorRepositoryBundle, type EventUpsertInput } from '@unit-talk/db';
+import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 import {
   runIngestorCycles,
 } from './ingestor-runner.js';
