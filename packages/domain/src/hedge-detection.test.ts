@@ -1,3 +1,4 @@
+import './pick-line-update-cases.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';

@@ -779,6 +779,18 @@ export interface ProviderOfferRepository {
   findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
+  /**
+   * The named books' rows for one market of one game, from the current table. The caller judges age.
+   * Books are named because the table is only indexed by its whole identity: provider, game, market,
+   * player and book. Any other lookup reads all of it.
+   */
+  listCurrentMarketOffers?(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]>;
   listAll(): Promise<ProviderOfferRecord[]>;
   /**
    * Without `scope` this reads every partition of provider_offer_history, so its
@@ -1465,6 +1477,8 @@ export interface RepositoryBundle {
   executionIntents?: ExecutionIntentRepository;
   /** UTV2-1262: closing_for_clv snapshot evidence writes at settlement time. */
   pickOfferSnapshots?: PickOfferSnapshotRepository;
+  /** WORK-2026122995: results and updates on published picks. Only a real database has them. */
+  pickNotices?: import('./pick-notice-repository.js').PickNoticeRepository;
   /** UTV2-1427: live delivery kill switch, read by the worker before dequeue. */
   killSwitch?: DeliveryKillSwitchRepository;
   /**

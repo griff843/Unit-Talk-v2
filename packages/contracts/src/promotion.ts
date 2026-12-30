@@ -64,10 +64,17 @@ export function isGovernedDeliveryTarget(value: string): value is GovernedDelive
 export const humanCapperRecapControl = 'human-capper-recaps' as const;
 export type HumanCapperRecapControl = typeof humanCapperRecapControl;
 
-/** Every key the delivery kill switch accepts: the governed targets plus the recap control. */
+/**
+ * WORK-2026122995: stops every result and update the worker sends about a published pick.
+ * Not a delivery target. Like any control, no row means stopped.
+ */
+export const pickUpdatesControl = 'pick-updates' as const;
+
+/** Every key the delivery kill switch accepts: the governed targets plus the two controls. */
 export const deliveryControlKeys = [
   ...governedDeliveryTargets,
   humanCapperRecapControl,
+  pickUpdatesControl,
 ] as const;
 export type DeliveryControlKey = (typeof deliveryControlKeys)[number];
 
