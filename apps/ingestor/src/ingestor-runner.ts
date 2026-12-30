@@ -63,6 +63,14 @@ export interface IngestorRunnerOptions {
   fetchImpl?: typeof fetch;
   skipResults?: boolean;
   resultsLookbackHours?: number;
+  /**
+   * How far back the finalized repoll still asks SGO, by event id, about a game this
+   * database has not seen finish. Never below `resultsLookbackHours`; capped at
+   * MAX_RESULTS_CATCH_UP_HOURS. Unset means no catch-up: only the lookback applies.
+   * The production entrypoint sets it, to DEFAULT_RESULTS_CATCH_UP_HOURS unless the
+   * environment says otherwise.
+   */
+  resultsCatchUpHours?: number;
   /** Max total time for the results pagination loop (ms). Defaults to 300_000 in sgo-fetcher. */
   resultsMaxFetchMs?: number;
   logger?: Pick<Console, 'warn' | 'info'>;
@@ -120,7 +128,29 @@ export interface IngestorCycleSummary {
 /** Warn when a cycle gap exceeds this threshold (10 minutes). */
 const CYCLE_GAP_WARN_MS = 10 * 60 * 1000;
 const DEFAULT_RESULTS_LOOKBACK_HOURS = 48;
+/**
+ * The production entrypoint's catch-up: a game that started while results were off, or
+ * whose results never arrived, is repolled by id for this long after its start. Without
+ * it a game older than the lookback when results resume is never asked about again.
+ */
+export const DEFAULT_RESULTS_CATCH_UP_HOURS = 7 * 24;
+export const MAX_RESULTS_CATCH_UP_HOURS = 14 * 24;
 const FINALIZED_REPOLL_BATCH_SIZE = 25;
+
+/**
+ * The catch-up window actually used: at least the lookback, at most the cap. Unset, zero
+ * or unreadable means no catch-up, so only the lookback applies.
+ */
+export function resolveResultsCatchUpHours(
+  catchUpHours: number | undefined,
+  lookbackHours: number,
+): number {
+  const requested =
+    catchUpHours !== undefined && Number.isFinite(catchUpHours) && catchUpHours > 0
+      ? catchUpHours
+      : 0;
+  return Math.max(lookbackHours, Math.min(requested, MAX_RESULTS_CATCH_UP_HOURS));
+}
 /** Default hard per-league ingest bound — under the 300s default poll. (UTV2-1280) */
 const DEFAULT_LEAGUE_TIMEOUT_MS = 240_000;
 
@@ -624,10 +654,19 @@ async function runFinalizedRepollsForCycle(
   const resultsStartsAfter = new Date(
     Date.parse(snapshotAt) - lookbackHours * 60 * 60 * 1000,
   ).toISOString();
+  // Older games are still asked about by id, so the request stays bounded to them.
+  const catchUpStartsAfter = new Date(
+    Date.parse(snapshotAt) -
+      resolveResultsCatchUpHours(options.resultsCatchUpHours, lookbackHours) *
+        60 * 60 * 1000,
+  ).toISOString();
   const startedEvents = await options.repositories.events.listStartedBySnapshot(
     snapshotAt,
   );
-  const candidateIdsByLeague = new Map<string, string[]>();
+  const candidatesByLeague = new Map<
+    string,
+    Array<{ externalId: string; startsAt: string }>
+  >();
 
   for (const event of startedEvents) {
     if (
@@ -642,22 +681,30 @@ async function runFinalizedRepollsForCycle(
     }
 
     const startsAt = readEventStartsAt(event);
-    if (!startsAt || startsAt > snapshotAt || startsAt < resultsStartsAfter) {
+    if (!startsAt || startsAt > snapshotAt || startsAt < catchUpStartsAfter) {
       continue;
     }
 
-    const ids = candidateIdsByLeague.get(event.sport_id) ?? [];
-    ids.push(event.external_id);
-    candidateIdsByLeague.set(event.sport_id, ids);
+    const candidates = candidatesByLeague.get(event.sport_id) ?? [];
+    candidates.push({ externalId: event.external_id, startsAt });
+    candidatesByLeague.set(event.sport_id, candidates);
   }
 
   const repolls: IngestLeagueSummary[] = [];
   for (const league of options.leagues) {
-    const providerEventIds = candidateIdsByLeague.get(league) ?? [];
-    for (const batch of chunk(providerEventIds, FINALIZED_REPOLL_BATCH_SIZE)) {
-      if (batch.length === 0) {
+    // Newest first, so catch-up games share batches only after every recent one.
+    const candidates = [...(candidatesByLeague.get(league) ?? [])].sort((left, right) =>
+      right.startsAt.localeCompare(left.startsAt),
+    );
+    for (const candidateBatch of chunk(candidates, FINALIZED_REPOLL_BATCH_SIZE)) {
+      if (candidateBatch.length === 0) {
         continue;
       }
+      const batch = candidateBatch.map((candidate) => candidate.externalId);
+      // The request names its events, so the window only has to reach the oldest one.
+      const oldestStartsAt = candidateBatch[candidateBatch.length - 1]!.startsAt;
+      const batchStartsAfter =
+        oldestStartsAt < resultsStartsAfter ? oldestStartsAt : resultsStartsAfter;
       // The league's own cycle, or an earlier batch, has timed out and not stopped yet.
       if (runtime.leagueInFlight.has(league)) {
         options.logger?.warn?.(
@@ -685,7 +732,7 @@ async function runFinalizedRepollsForCycle(
             ...(options.sgoBudget ? { sgoBudget: options.sgoBudget } : {}),
             resultsOnly: true,
             providerEventIds: batch,
-            resultsStartsAfter,
+            resultsStartsAfter: batchStartsAfter,
             resultsStartsBefore: snapshotAt,
             resultsLookbackHours: lookbackHours,
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
