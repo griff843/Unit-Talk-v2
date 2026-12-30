@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122405",
+  "lane_type": "data-canonical",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122405-roster-load",
+  "branch": "claude/work-2026122405-roster-load",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2061",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/roster-load.yml",
+    ".ops/work/WORK-2026122405.md",
+    "package.json",
+    "scripts/ops/reference-catalog/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122405/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122405/evidence.json",
+    "docs/06_status/proof/WORK-2026122405/verification.md"
+  ],
+  "status": "parked",
+  "started_at": "2026-12-27T13:36:22.342Z",
+  "heartbeat_at": "2026-12-28T13:56:51.611Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122405-roster-load.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122405-roster-load",
+    "package_install": "verified",
+    "setup_command": "pnpm install --frozen-lockfile",
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=data-canonical; preserved_head=e4d254ea96007b7497a4b05632213cdf7310fdfb; open_pr=2061"
+}
