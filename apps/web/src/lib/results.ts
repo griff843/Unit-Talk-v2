@@ -8,6 +8,8 @@ export interface ResultRow {
   eventName: string | null;
   market: string;
   selection: string;
+  /** The posted handicap or total. The selection doesn't always repeat it. */
+  line: number | null;
   odds: number | null;
   stakeUnits: number | null;
   postedAt: string;
@@ -87,6 +89,7 @@ export function parseResultsRecord(body: unknown): ResultsRecord {
         row['eventName'] === null ? null : text(row['eventName'], 'eventName'),
       market: text(row['market'], 'market'),
       selection: text(row['selection'], 'selection'),
+      line: amount(row['line'], 'line'),
       odds: amount(row['odds'], 'odds'),
       stakeUnits: amount(row['stakeUnits'], 'stakeUnits'),
       postedAt: time(row['postedAt'], 'postedAt'),

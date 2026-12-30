@@ -31,6 +31,11 @@ export function formatRecord(record: {
   return `${record.wins}-${record.losses}-${record.pushes}`;
 }
 
+/** Said wherever units or ROI are shown, so a part total never passes for the whole. */
+export function withoutUnitsNote(count: number): string {
+  return `Units and ROI leave out ${count} pick${count === 1 ? '' : 's'} without a clear posted price.`;
+}
+
 const zone = { timeZone: 'America/New_York' } as const;
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', {
@@ -72,9 +77,22 @@ export function formatMarket(market: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-/** The post shortens over and under to a letter. */
-export function formatSelection(selection: string): string {
-  return selection.replace(/(^|\s)([OU])(?=\s\d)/g, (_, before, side) =>
+/** Adds the posted line when the selection leaves it out, and spells out over and under. */
+export function formatSelection(row: {
+  market: string;
+  selection: string;
+  line: number | null;
+}): string {
+  const { market, selection, line } = row;
+  const numbers = selection.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const isSpread = /spread/i.test(market);
+  const full =
+    line === null ||
+    /moneyline/i.test(market) ||
+    numbers.includes(Math.abs(line))
+      ? selection
+      : `${selection} ${isSpread && line > 0 ? '+' : ''}${line}`;
+  return full.replace(/(^|\s)([OU])(?=\s\d)/g, (_, before, side) =>
     `${before}${side === 'O' ? 'Over' : 'Under'}`,
   );
 }

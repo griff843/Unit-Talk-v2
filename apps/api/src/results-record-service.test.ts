@@ -219,15 +219,20 @@ test('a corrected result shows the new result and the one it replaced', async ()
   );
 });
 
-test('cappers who share a name keep separate records', async () => {
+test('a capper keeps one address when someone with the same name joins the record', async () => {
   const repositories = world();
-  await add(repositories, { result: 'win', capper: 'internal-2', day: 12 });
+  const slugs = async () =>
+    (await getResultsRecord(repositories, now)).rows.map((row) => row.capperSlug);
+  await add(repositories, { result: 'win', capper: 'internal-2', day: 10 });
+  const [before] = await slugs();
+  assert.match(before!, /^griff-[0-9a-f]{6}$/);
   await add(repositories, { result: 'loss', capper: 'internal-1', day: 11 });
-  await add(repositories, { result: 'win', capper: 'internal-3', day: 10 });
-  assert.deepEqual(
-    (await getResultsRecord(repositories, now)).rows.map((row) => row.capperSlug),
-    ['griff-2', 'griff', 'jose-b'],
-  );
+  await add(repositories, { result: 'win', capper: 'internal-3', day: 12 });
+  const [jose, other, after] = await slugs();
+  assert.equal(after, before);
+  assert.match(other!, /^griff-/);
+  assert.notEqual(other, before);
+  assert.match(jose!, /^jose-b-/);
 });
 
 test('the public address needs no key and returns nothing private', async () => {

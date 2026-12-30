@@ -4,6 +4,7 @@ import {
   formatPercent,
   formatRecord,
   formatUnits,
+  withoutUnitsNote,
 } from '@/lib/results-format';
 
 const tone = (value: number | null) =>
@@ -46,7 +47,7 @@ export function RecordSummary({ summary }: { summary: Summary }) {
           ? `${summary.voids} void${summary.voids === 1 ? '' : 's'} included in settled picks. `
           : ''}
         {summary.withoutUnits > 0
-          ? `Units and ROI leave out ${summary.withoutUnits} pick${summary.withoutUnits === 1 ? '' : 's'} without a clear posted price. `
+          ? `${withoutUnitsNote(summary.withoutUnits)} `
           : ''}
         {summary.picks > 0 && summary.picks < 20
           ? 'This is a small sample. It says little about future picks.'

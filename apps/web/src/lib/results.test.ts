@@ -21,6 +21,7 @@ const row: ResultRow = {
   eventName: 'Hawks @ Nuggets',
   market: 'moneyline',
   selection: 'Heat',
+  line: null,
   odds: 150,
   stakeUnits: 2,
   postedAt: '2026-12-17T20:00:00.000Z',
@@ -141,11 +142,6 @@ test('saved bet names read as plain words', () => {
   assert.equal(formatMarket('rebounds-all-game-ou'), 'Player rebounds');
   assert.equal(formatMarket('game_total_ou'), 'Game total');
   assert.equal(formatMarket('moneyline'), 'Moneyline');
-  assert.equal(formatSelection('O 212.5'), 'Over 212.5');
-  assert.equal(
-    formatSelection('Devin Booker Points U 29.5'),
-    'Devin Booker Points Under 29.5',
-  );
   assert.equal(formatUnits(-3), '−3u');
   assert.equal(formatUnits(1.8181818), '+1.82u');
 });
@@ -160,4 +156,17 @@ test('a correction and a changed pick are said on the pick itself', () => {
     rowNote({ ...loss, changedAfterPosting: true, profitLossUnits: null })!,
     /Changed after posting/,
   );
+});
+
+test('the posted line is shown once, whether or not the selection repeats it', () => {
+  for (const [market, selection, line, shown] of [
+    ['spread', 'Lakers', -3.5, 'Lakers -3.5'],
+    ['spread', 'Lakers', 3.5, 'Lakers +3.5'],
+    ['spread', 'Knicks -7', -7, 'Knicks -7'],
+    ['spread', '76ers', -7, '76ers -7'],
+    ['game_total_ou', 'O 212.5', 212.5, 'Over 212.5'],
+    ['player_points_ou', 'Booker Points U', 29.5, 'Booker Points Under 29.5'],
+    ['moneyline', 'Heat', null, 'Heat'],
+  ] as const)
+    assert.equal(formatSelection({ market, selection, line }), shown);
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
   resultsRecordUnits,
@@ -44,34 +45,22 @@ function readPosted(post: DeliveredPost): Posted {
   };
 }
 
-function slug(name: string): string {
-  return (
-    name
-      .normalize('NFD')
-      .replace(/\p{M}/gu, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'capper'
-  );
+/**
+ * The capper's name and a short mark made from their id, so an address never moves to another
+ * capper: not when two share a name, and not when the record changes.
+ */
+function capperSlug(id: string, name: string): string {
+  const words = name
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const mark = createHash('sha256').update(id).digest('hex').slice(0, 6);
+  return `${words || 'capper'}-${mark}`;
 }
 
-/** One slug per capper id, so two cappers with the same name never share a record. */
-function capperSlugs(sources: readonly CapperRecapSource[]): Map<string, string> {
-  const names = new Map(
-    sources.map(({ performance }) => [performance.capperId, performance.capperName]),
-  );
-  const slugs = new Map<string, string>();
-  const taken = new Set<string>();
-  for (const [id, name] of [...names].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    let candidate = slug(name);
-    for (let copy = 2; taken.has(candidate); copy++) candidate = `${slug(name)}-${copy}`;
-    taken.add(candidate);
-    slugs.set(id, candidate);
-  }
-  return slugs;
-}
-
-function toEntry(source: CapperRecapSource, capperSlug: string): ResultsRecordEntry {
+function toEntry(source: CapperRecapSource): ResultsRecordEntry {
   const { performance, pick, replaced, posts } = source;
   const { settlement } = performance;
   const result = recapResult(settlement.result);
@@ -92,7 +81,7 @@ function toEntry(source: CapperRecapSource, capperSlug: string): ResultsRecordEn
   const startsAt = text(metadata['eventStartTime']);
   return {
     capper: performance.capperName,
-    capperSlug,
+    capperSlug: capperSlug(performance.capperId, performance.capperName),
     sport: performance.sport ?? text(metadata['sport']),
     eventName: text(metadata['eventName']),
     eventStartsAt: startsAt && Number.isFinite(Date.parse(startsAt)) ? startsAt : null,
@@ -140,13 +129,12 @@ export async function getResultsRecord(
     readStableSnapshot(repositories),
     countAwaitingResult(repositories, now),
   ]);
-  const slugs = capperSlugs(sources);
   return {
     observedAt: new Date(now).toISOString(),
     heldForReview,
     awaitingResult,
     rows: newestFirst(sources).map((source) => {
-      const entry = toEntry(source, slugs.get(source.performance.capperId)!);
+      const entry = toEntry(source);
       const units = resultsRecordUnits(entry);
       return {
         ...entry,

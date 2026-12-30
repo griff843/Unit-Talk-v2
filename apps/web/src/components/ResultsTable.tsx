@@ -41,7 +41,7 @@ export function ResultsTable({
             <tr key={`${row.settledAt}-${row.capperSlug}-${index}`}>
               <td className="ut-results-date">{formatDate(row.settledAt)}</td>
               <td className="ut-results-pick">
-                <strong>{formatSelection(row.selection)}</strong>
+                <strong>{formatSelection(row)}</strong>
                 <span>
                   {[row.sport, formatMarket(row.market), row.eventName]
                     .filter(Boolean)

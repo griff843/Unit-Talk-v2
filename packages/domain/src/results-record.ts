@@ -6,7 +6,7 @@ export type ResultsRecordResult = 'win' | 'loss' | 'push' | 'void';
 
 export interface ResultsRecordEntry {
   capper: string;
-  /** URL-safe name of the capper, unique in one record. Never the internal id. */
+  /** The capper's permanent address: their name and a short mark. Never the internal id. */
   capperSlug: string;
   sport: string | null;
   eventName: string | null;

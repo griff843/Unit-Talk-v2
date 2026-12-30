@@ -3,7 +3,12 @@ import Link from 'next/link';
 import { PageHeader } from '@/components/PageHeader';
 import { RecordStatus, RecordUnavailable } from '@/components/RecordStatus';
 import { byCapper } from '@/lib/results';
-import { formatPercent, formatRecord, formatUnits } from '@/lib/results-format';
+import {
+  formatPercent,
+  formatRecord,
+  formatUnits,
+  withoutUnitsNote,
+} from '@/lib/results-format';
 import { readResults, resultsEnabled } from '@/lib/results-source';
 import { PAGE_TITLES } from '@/lib/site-config';
 import { pageMetadata } from '@/lib/site-metadata';
@@ -58,6 +63,11 @@ export default async function CappersPage() {
                     {summary.picks} settled pick{summary.picks === 1 ? '' : 's'}
                     {summary.picks < 20 ? ', a small sample' : ''}
                   </span>
+                  {summary.withoutUnits > 0 ? (
+                    <span className="ut-text-muted text-sm">
+                      {withoutUnitsNote(summary.withoutUnits)}
+                    </span>
+                  ) : null}
                 </Link>
               </li>
             ))}
