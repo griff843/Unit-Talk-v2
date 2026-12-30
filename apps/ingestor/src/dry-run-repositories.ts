@@ -151,8 +151,8 @@ export function createDryRunIngestorRepositoryBundle(
     listUpcoming: (sportId, windowDays) =>
       real.events.listUpcoming(sportId, windowDays),
     listByName: (eventName) => real.events.listByName(eventName),
-    listStartedBySnapshot: (snapshotAt) =>
-      real.events.listStartedBySnapshot(snapshotAt),
+    listStartedBySnapshot: (snapshotAt, sinceDate) =>
+      real.events.listStartedBySnapshot(snapshotAt, sinceDate),
   };
 
   const participants: IngestorRepositoryBundle['participants'] = {

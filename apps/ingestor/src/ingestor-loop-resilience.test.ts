@@ -2,9 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInMemoryIngestorRepositoryBundle, type EventUpsertInput } from '@unit-talk/db';
 import {
-  DEFAULT_RESULTS_CATCH_UP_HOURS,
-  MAX_RESULTS_CATCH_UP_HOURS,
-  resolveResultsCatchUpHours,
   runIngestorCycles,
 } from './ingestor-runner.js';
 import { RawPayloadCollector } from './raw-payload-collector.js';
@@ -420,6 +417,7 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
     ['evt-in-progress', 'in_progress', started],
     ['evt-postponed', 'postponed', started],
     ['evt-postponed-old', 'postponed', beforeLookback],
+    ['evt-postponed-ancient', 'postponed', new Date(Date.now() - 31 * 24 * 3_600_000).toISOString()],
     ['evt-cancelled', 'cancelled', started],
     ['evt-completed', 'completed', started],
   ] as const) {
@@ -440,7 +438,8 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
       return new Response(JSON.stringify({ data: [] }));
     }) as unknown as typeof fetch,
   });
-  assert.deepEqual([...new Set(retried)].sort(), ['evt-in-progress', 'evt-postponed', 'evt-scheduled']);
+  assert.deepEqual([...new Set(retried)].sort(), ['evt-in-progress', 'evt-postponed', 'evt-postponed-old', 'evt-scheduled']);
+  assert.equal(retried.at(-1), 'evt-postponed-old', 'games past the 48 hours come after the recent ones (WORK-2026122722)');
 });
 
 // The missing-odds monitor (WORK-2026121524) reads these fields from the `ingestor.cycle` rows.
@@ -551,130 +550,4 @@ test('WORK-2026121527: a cycle that timed out never records success, even during
     // Only a record already on its way may say so, and then it is corrected.
     assert.deepEqual(written, recordingSuccess ? ['succeeded', 'failed'] : ['failed'], slowStep);
   }
-});
-
-// ── Finalized repoll catch-up ────────────────────────────────────────────────
-
-// A game that started while SGO results were off is older than the 48-hour lookback by
-// the time results come back. The catch-up repolls it by id. (Dec 25 2026: five NBA games
-// stayed in_progress because results resumed 72 minutes after the last one left the window.)
-
-const catchUpHoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
-const catchUpQuiet = { warn() {}, info() {} };
-
-async function seedCatchUp(
-  games: ReadonlyArray<{
-    id: string;
-    startsAt: string;
-    status?: EventUpsertInput['status'];
-    sportId?: string;
-  }>,
-) {
-  const repositories = createInMemoryIngestorRepositoryBundle();
-  for (const game of games) {
-    await repositories.events.upsertByExternalId({
-      externalId: game.id,
-      sportId: game.sportId ?? 'NBA',
-      eventName: game.id,
-      eventDate: game.startsAt.slice(0, 10),
-      status: game.status ?? 'in_progress',
-      metadata: { starts_at: game.startsAt },
-    });
-  }
-  return repositories;
-}
-
-async function repollOnce(
-  repositories: ReturnType<typeof createInMemoryIngestorRepositoryBundle>,
-  options: { resultsLookbackHours?: number; resultsCatchUpHours?: number } = {},
-) {
-  const urls: URL[] = [];
-  const cycles = await runIngestorCycles({
-    repositories,
-    leagues: ['NBA'],
-    apiKey: 'test-key',
-    maxCycles: 1,
-    sleep: async () => undefined,
-    logger: catchUpQuiet,
-    ...options,
-    fetchImpl: (async (input: string | URL | Request) => {
-      urls.push(new URL(String(input)));
-      return new Response(JSON.stringify({ data: [] }), { status: 200 });
-    }) as typeof fetch,
-  });
-  const repolls = urls.filter(
-    (url) => url.searchParams.get('finalized') === 'true' && url.searchParams.has('eventIDs'),
-  );
-  return { cycles, repolls, ids: repolls.flatMap((url) => url.searchParams.get('eventIDs')!.split(',')) };
-}
-
-test('catch-up window: production default 7 days, capped at 14, never below the lookback, off when unset or 0', () => {
-  assert.equal(DEFAULT_RESULTS_CATCH_UP_HOURS, 168);
-  assert.equal(MAX_RESULTS_CATCH_UP_HOURS, 336);
-  assert.equal(resolveResultsCatchUpHours(undefined, 48), 48);
-  assert.equal(resolveResultsCatchUpHours(0, 48), 48);
-  assert.equal(resolveResultsCatchUpHours(Number.NaN, 48), 48);
-  assert.equal(resolveResultsCatchUpHours(-5, 48), 48);
-  assert.equal(resolveResultsCatchUpHours(24, 48), 48);
-  assert.equal(resolveResultsCatchUpHours(168, 48), 168);
-  assert.equal(resolveResultsCatchUpHours(10_000, 48), 336);
-});
-
-test('catch-up: a game 48-168 hours old that never finished here is repolled by id, its window reaching its start', async () => {
-  const startsAt = catchUpHoursAgo(72);
-  const repositories = await seedCatchUp([{ id: 'evt-xmas', startsAt }]);
-  const { cycles, repolls, ids } = await repollOnce(repositories, {
-    resultsLookbackHours: 48,
-    resultsCatchUpHours: DEFAULT_RESULTS_CATCH_UP_HOURS,
-  });
-  assert.deepEqual(ids, ['evt-xmas']);
-  assert.equal(cycles[0]?.finalizedRepolls.length, 1);
-  assert.ok(repolls[0]!.searchParams.get('startsAfter')! <= startsAt);
-});
-
-for (const status of ['scheduled', 'in_progress', 'postponed'] as const) {
-  test(`catch-up: an old game left ${status} is repolled`, async () => {
-    const repositories = await seedCatchUp([{ id: `evt-${status}`, startsAt: catchUpHoursAgo(100), status }]);
-    const { ids } = await repollOnce(repositories, { resultsLookbackHours: 48, resultsCatchUpHours: 168 });
-    assert.deepEqual(ids, [`evt-${status}`]);
-  });
-}
-
-test('catch-up: finished, cancelled and too-old games are not repolled, whatever the setting', async () => {
-  const repositories = await seedCatchUp([
-    { id: 'evt-completed', startsAt: catchUpHoursAgo(100), status: 'completed' },
-    { id: 'evt-cancelled', startsAt: catchUpHoursAgo(100), status: 'cancelled' },
-    { id: 'evt-beyond-cap', startsAt: catchUpHoursAgo(15 * 24) },
-    { id: 'evt-other-league', startsAt: catchUpHoursAgo(100), sportId: 'NFL' },
-  ]);
-  const { cycles, ids } = await repollOnce(repositories, { resultsLookbackHours: 48, resultsCatchUpHours: 10_000 });
-  assert.deepEqual(ids, []);
-  assert.equal(cycles[0]?.finalizedRepolls.length, 0);
-});
-
-test('catch-up: unset (every caller but the production entrypoint) keeps the 48-hour window alone', async () => {
-  const repositories = await seedCatchUp([{ id: 'evt-old', startsAt: catchUpHoursAgo(72) }]);
-  assert.deepEqual((await repollOnce(repositories, { resultsLookbackHours: 48 })).ids, []);
-  assert.deepEqual(
-    (await repollOnce(repositories, { resultsLookbackHours: 48, resultsCatchUpHours: 0 })).ids,
-    [],
-  );
-});
-
-test('catch-up: old games batch after every recent one, 25 per request, and only their batch reaches back', async () => {
-  const recent = Array.from({ length: 25 }, (_, index) => ({
-    id: `evt-recent-${String(index).padStart(2, '0')}`,
-    startsAt: catchUpHoursAgo(2 + index / 10),
-  }));
-  const old = { id: 'evt-old', startsAt: catchUpHoursAgo(100) };
-  const repositories = await seedCatchUp([old, ...recent]);
-  const { cycles, repolls } = await repollOnce(repositories, { resultsLookbackHours: 48, resultsCatchUpHours: 168 });
-  assert.equal(cycles[0]?.finalizedRepolls.length, 2);
-  assert.equal(repolls.length, 2);
-  const [first, second] = repolls.map((url) => url.searchParams.get('eventIDs')!.split(','));
-  assert.equal(first!.length, 25);
-  assert.ok(first!.every((id) => id.startsWith('evt-recent-')));
-  assert.deepEqual(second, ['evt-old']);
-  assert.ok(repolls[0]!.searchParams.get('startsAfter')! > old.startsAt, 'the recent batch keeps the 48-hour window');
-  assert.ok(repolls[1]!.searchParams.get('startsAfter')! <= old.startsAt);
 });

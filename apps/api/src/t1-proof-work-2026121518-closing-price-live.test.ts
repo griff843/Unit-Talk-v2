@@ -10,6 +10,7 @@
  * - That grading saves evidence with both labels, and that the database enforces them (1528-AC11a).
  * - WORK-2026122511: that another feed's price under the same key is never the close, as in memory.
  * - WORK-2026122511: that moneyline and spread picks get their own team's close, graded or by hand.
+ * - WORK-2026122722: that a game without a final is found among more than 1,000.
  * - WORK-2026122514: that a called-off game or a player who sat out saves a void, once.
  *
  * Offer rows are its own and are deleted. The picks stay, like those of the other live
@@ -915,6 +916,13 @@ test('real database AC4: today\'s game is found among more than 1,000 older game
   assert.ok((inRange.count ?? 0) > 1000, `the listing must page: ${inRange.count} games on these dates`);
   const listed = await repositories.closingPrices!.listGamesStartingBetween(from, to);
   assert.deepEqual(listed.filter((game) => game.providerEventId.startsWith(own.prefix)).map((game) => game.eventId), [target]);
+
+  // WORK-2026122722: the search for games without a final reads past 1,000 as well. This one is saved last.
+  const last = await own.game('last', now - 6 * HOUR);
+  const started = await repositories.events.listStartedBySnapshot(isoAt(now), isoAt(now - 2 * DAY_MS).slice(0, 10));
+  assert.ok(started.length > 1000 && started.some((event) => event.id === last), 'the newest of more than 1,000 games is found');
+  assert.equal(new Set(started.map((event) => event.id)).size, started.length, 'no game twice');
+  assert.deepEqual(await repositories.events.listStartedBySnapshot('2001-01-02T00:00:00.000Z', '2001-01-01'), [], 'older games are left out');
 
   // The close 5 minutes before the start, then a newer price after the start, before recovery runs.
   await own.save([own.price('today', start - 5 * MIN, { over: -125 })]);
