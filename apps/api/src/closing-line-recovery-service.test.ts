@@ -732,3 +732,87 @@ for (const failing of ['setHistoryMarks', 'setUniverseCloses'] as const) {
     assert.deepEqual(writes, [], 'once applied, later runs write nothing');
   });
 }
+
+/** Runs `meanwhile` once, just before the first call to this method reaches the store. */
+function pausedAt(repo: InMemoryClosingPriceRepository, method: keyof ClosingPriceRepository, meanwhile: () => Promise<void>) {
+  let paused = false;
+  return new Proxy(repo, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as (...a: unknown[]) => unknown;
+      if (prop === method && !paused) {
+        return async (...args: unknown[]) => {
+          paused = true;
+          await meanwhile();
+          return value.apply(target, args);
+        };
+      }
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+test('a price that arrives late for a start already applied reopens that start\'s finished day, not only the old one', async () => {
+  const first = Date.parse('2026-04-10T18:00:00.000Z');
+  const final = Date.parse('2026-04-12T18:00:00.000Z');
+  const t0 = Date.parse('2026-04-30T00:00:00.000Z');
+  const game = eventRow('e1', 'g1', iso(first));
+  const { offers, closingPrices } = setup([game]);
+
+  // A slow run holds the first start while the game moves, that start is dropped and the days are finished.
+  let clock = t0;
+  const slow = pausedAt(closingPrices, 'readHistoryWindow', async () => {
+    game.metadata = { starts_at: iso(final) };
+    await runClosingLineRecovery({ closingPrices }, { now: at(t0 + MIN) });
+    await runClosingLineRecovery({ closingPrices }, { now: at(t0 + 20 * MIN) });
+    await runClosingPriceRebuild({ closingPrices }, THREE_DAYS, { now: at(t0 + 21 * MIN) });
+    clock = t0 + 22 * MIN;
+  });
+  await runClosingPriceRebuild({ closingPrices: slow }, DAY_ONE, { now: at(t0), clock: () => new Date(clock) });
+  const saved = await closingPrices.readSavedStarts('e1');
+  assert.deepEqual([saved?.checkedStart, saved?.starts.some((start) => start.startsAt === iso(first))], [iso(final), true]);
+  const before = await closingPrices.readDay('2026-04-12');
+  assert.deepEqual([before?.finished, before?.games, before?.closes], [true, 1, 0]);
+
+  const late = offer({ event: 'g1', at: final - 5 * MIN });
+  await offers.upsertBatch([late]);
+  await runClosingLineRecovery({ closingPrices }, { now: at(t0 + 25 * MIN) });
+  assert.deepEqual(await marked(closingPrices), [late.idempotencyKey]);
+  assert.equal((await closingPrices.readDay('2026-04-12'))?.finished, false, 'its count of closes no longer holds');
+
+  await runClosingLineRecovery({ closingPrices }, { now: at(t0 + 40 * MIN) });
+  await runClosingPriceRebuild({ closingPrices }, THREE_DAYS, { now: at(t0 + 41 * MIN) });
+  const after = await closingPrices.readDay('2026-04-12');
+  assert.deepEqual([after?.finished, after?.games, after?.closes], [true, 1, 1]);
+});
+
+test('a corrected start that another run drops while it is being applied stays saved, so its close can still be cleared', async () => {
+  const game = eventRow('e1', 'g1', iso(START));
+  const { offers, closingPrices, universe } = setup([game]);
+  await universe.upsertMarketUniverse([universeRow('g1')]);
+  const CORRECTED = START + 2 * DAYS;
+  const POSTPONED = START + 21 * DAYS;
+  const close = offer({ event: 'g1', at: CORRECTED - 5 * MIN, line: 224.5 });
+  await offers.upsertBatch([close]);
+  await runClosingLineRecovery({ closingPrices }, { now: at(START + MIN) });
+  game.metadata = { starts_at: iso(POSTPONED) };
+  await runClosingLineRecovery({ closingPrices }, { now: at(START + 3 * DAYS) });
+  assert.deepEqual((await closingPrices.readSavedStarts('e1'))?.starts, [], 'no saved start is left');
+
+  // One run applies the corrected start. Before it marks anything the game is postponed again, and
+  // another run drops that start as unused.
+  game.metadata = { starts_at: iso(CORRECTED) };
+  const t1 = START + 3 * DAYS + 5 * MIN;
+  let dropped = false;
+  const slow = pausedAt(closingPrices, 'setHistoryMarks', async () => {
+    game.metadata = { starts_at: iso(POSTPONED) };
+    await runClosingLineRecovery({ closingPrices }, { now: at(t1 + 20 * MIN) });
+    dropped = (await closingPrices.readSavedStarts('e1'))?.starts.length === 0;
+  });
+  await runClosingLineRecovery({ closingPrices: slow }, { now: at(t1), clock: () => new Date(dropped ? t1 + 21 * MIN : t1) });
+  assert.equal(dropped, true, 'the other run dropped the start');
+  assert.deepEqual(await marked(closingPrices), [close.idempotencyKey], 'and this run marked its close afterwards');
+
+  await runClosingLineRecovery({ closingPrices }, { now: at(t1 + 25 * MIN) });
+  assert.deepEqual(await marked(closingPrices), []);
+  assert.equal(universe.allRows()[0]?.closing_line, null);
+});
